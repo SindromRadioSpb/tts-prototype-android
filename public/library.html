@@ -1583,7 +1583,10 @@
       }
     }
     #roomTvControls[hidden] { display: none; }
-    #roomTvControls { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; flex-basis: 100%; }
+    #roomTvControls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; flex-basis: 100%; }
+    body.room-tv > nav.lp-app-nav { display: none; }
+    body.room-tv.room-study.lp-has-app-nav #roomReader,
+    body.room-tv.room-reading.lp-has-app-nav #roomReader .reader-bar { top: 0 !important; }
     body.room-tv #roomMediaYtMount { flex-basis: 100%; min-width: 0; }
     body.room-tv.room-study #roomMediaYtMount iframe { display: block; width: 100%; min-height: 200px; }
     body.room-tv .room-media-note[data-youtube-error]:not([data-youtube-error=""])::after { content: " (" attr(data-youtube-error) ")"; overflow-wrap: anywhere; }
@@ -1599,8 +1602,10 @@
       html[dir="rtl"] body.room-tv.room-word-docked #roomReaderTable { grid-column: 1; }
       html[dir="rtl"] body.room-tv.room-word-docked .rm-sheet { inset-inline-start: auto; inset-inline-end: 3vw; }
       body.room-tv.room-word-docked .rm-sheet { width: var(--room-dock-w, min(43vw, 90vh)); }
-      body.room-tv.room-word-docked #roomReader #proTable td { font-size: clamp(17px, 1.3vw, 25px); }
-      body.room-tv #roomTvControls button { min-height: 44px; font-size: 1rem; }
+      body.room-tv.room-word-docked #roomReader #proTable td { font-size: clamp(16px, 1.2vw, 24px); padding-block: 6px; }
+      body.room-tv.room-word-docked #proTable col { width: auto !important; }
+      body.room-tv.room-word-docked #proTable col[data-col="action"] { width: 46px !important; }
+      body.room-tv #roomTvControls button { min-width: 44px; min-height: 44px; font-size: 1rem; padding-inline: 8px; }
     }
 
     /* Рельс: колонка сжата до кнопки ▶ 44px (цель пальца, R2 2026-09-25) — иконки центрируются и теряют лишние отступы.
@@ -3376,10 +3381,12 @@
        Post-render chrome — parity-locked билдер не тронут. Управление: library-ui.js (roomMedia*). -->
   <div id="roomMediaBar" hidden>
     <span id="roomMediaBarNote" class="room-media-note"></span>
-    <div id="roomTvControls" hidden>
-      <button id="roomTvPlay" class="reader-aids-toggle" type="button"></button>
-      <button id="roomTvRows" class="reader-aids-toggle" type="button"></button>
-      <a id="roomTvYoutube" class="reader-back" rel="noopener"></a>
+    <div id="roomTvControls" dir="ltr" hidden>
+      <button id="roomTvPlay" class="reader-aids-toggle" type="button" dir="auto"></button>
+      <button id="roomTvRows" class="reader-aids-toggle" type="button" dir="auto"></button>
+      <button id="roomTvPrev" class="reader-aids-toggle" type="button">↑</button>
+      <button id="roomTvNext" class="reader-aids-toggle" type="button">↓</button>
+      <a id="roomTvYoutube" class="reader-back" rel="noopener" dir="auto"></a>
     </div>
     <a id="roomMediaStudioLink" class="room-media-studio-link" hidden target="_blank" rel="noopener" data-i18n="room.media.openInStudio">Открыть в Студии ↗</a>
     <div id="roomMediaLocalStage" class="room-media-local-stage" hidden>
@@ -3449,7 +3456,7 @@
       <span class="room-footer-credit"><span data-i18n="footer.madeBy">Made with ❤️ by</span> <span data-i18n="footer.devName">Kolosei Peter</span></span>
       <a href="https://github.com/SindromRadioSpb/tts-prototype-android" target="_blank" rel="noopener" data-i18n="footer.githubLink">GitHub</a>
       <a href="/db-diagnostics.html" target="_blank" rel="noopener" data-i18n="dashboard.secDiag">Диагностика системы</a>
-      <button class="room-footer-version" id="roomFooterVersion" type="button" data-i18n-title="room.footer.about" title="О Зале">v3.11.931</button>
+      <button class="room-footer-version" id="roomFooterVersion" type="button" data-i18n-title="room.footer.about" title="О Зале">v3.11.932</button>
     </p>
   </div>
 </div>
@@ -3799,7 +3806,7 @@
 <script src="/js/news-outlets.js?v=918"></script>
 <script src="/js/news-reader.js?v=912"></script>
 <script src="/js/news-local-sweep.js?v=885"></script>
-<script type="module" src="/js/library-ui.js?v=931"></script>
+<script type="module" src="/js/library-ui.js?v=932"></script>
 <script src="/js/tutor-client.js?v=2"></script>
 <script src="/js/tutor-practice.js?v=2"></script>
 <script src="/js/tutor-notebook.js?v=718"></script>

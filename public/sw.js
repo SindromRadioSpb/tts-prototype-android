@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.931";
+const CACHE_VERSION = "v3.11.932";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -152,7 +152,7 @@ const PRECACHE_URLS = [
   "/css/pronunciation.css",
   "/js/pronunciation-lab.js",
   "/js/pronunciation-entry.js",
-  "/js/library-ui.js?v=931",
+  "/js/library-ui.js?v=932",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-reader.js?v=912",
@@ -600,6 +600,12 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
+  // Refresh the TV preview shell online, keeping the cached shell for offline reads.
+  if (req.mode === 'navigate' && url.searchParams.get('tv') === '1' &&
+    (url.pathname === '/mediatheque.html' || url.pathname === '/study-library.html')) {
+    event.respondWith(fetch(req).catch(async () => (await caches.open(PRECACHE)).match(url.pathname)));
+    return;
+  }
   // Public work HTML contains work-specific canonical metadata and source
   // text. A cached generic /library.html shell must not replace it online.
   if (req.mode === 'navigate' && url.pathname === '/library.html'

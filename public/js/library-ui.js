@@ -6646,7 +6646,10 @@ function roomMediaFollowRange(range) {
   }
   const MRC = window.MaterialRevisionCore;
   if (document.body.classList.contains('room-tv')) {
-    if (document.activeElement !== mount) positionReaderRow(range.rowStart, 'auto');
+    if (document.activeElement !== mount) {
+      if (range.rowStart === roomTvRow) mount.querySelector('.room-tv-target')?.classList.remove('room-tv-target');
+      positionReaderRow(range.rowStart, 'auto');
+    }
     return;
   }
   const prev = range.rowStart > 0 ? mount.querySelector('tr[data-row-idx="' + String(range.rowStart - 1) + '"]') : null;
@@ -6871,9 +6874,9 @@ async function roomMediaPlayOriginal() {
   await start(adapter);
 }
 const roomTvLabels = {
-  ru: ['Видео ▶ / ⏸', 'К строкам', 'Открыть в YouTube', 'Строки. Стрелки вверх и вниз — выбрать строку. ОК — перейти к ней в видео.'],
-  en: ['Video ▶ / ⏸', 'Go to lines', 'Open in YouTube', 'Transcript. Use Up and Down to select a line, then OK to seek to it.'],
-  he: ['וידאו ▶ / ⏸', 'לשורות', 'פתיחה ב-YouTube', 'תמלול. השתמשו בחצים למעלה ולמטה לבחירת שורה ובאישור למעבר אליה בסרטון.'],
+  ru: ['Видео ▶ / ⏸', 'К строкам', 'Открыть в YouTube', 'Строки. Стрелки вверх и вниз — выбрать строку. ОК — перейти к ней в видео.', 'Предыдущая строка', 'Следующая строка'],
+  en: ['Video ▶ / ⏸', 'Go to lines', 'Open in YouTube', 'Transcript. Use Up and Down to select a line, then OK to seek to it.', 'Previous line', 'Next line'],
+  he: ['וידאו ▶ / ⏸', 'לשורות', 'פתיחה ב-YouTube', 'תמלול. השתמשו בחצים למעלה ולמטה לבחירת שורה ובאישור למעבר אליה בסרטון.', 'השורה הקודמת', 'השורה הבאה'],
 };
 let roomTvRow = -1;
 function roomTvSync() {
@@ -6883,11 +6886,15 @@ function roomTvSync() {
   $('roomTvControls').hidden = !active;
   document.body.classList.toggle('room-tv', active);
   if (active) {
-    const [play, rows, youtube, instructions] = roomTvLabels[document.documentElement.lang] || roomTvLabels.en;
+    const [play, rows, youtube, instructions, previous, next] = roomTvLabels[document.documentElement.lang] || roomTvLabels.en;
     $('roomTvPlay').textContent = play;
     $('roomTvRows').textContent = rows;
     $('roomTvYoutube').textContent = youtube;
     $('roomTvYoutube').href = 'https://www.youtube.com/watch?v=' + encodeURIComponent(video);
+    $('roomTvPrev').setAttribute('aria-label', previous);
+    $('roomTvNext').setAttribute('aria-label', next);
+    $('roomTvPrev').title = previous;
+    $('roomTvNext').title = next;
     mount.tabIndex = 0;
     mount.setAttribute('aria-label', instructions);
   } else {
@@ -6905,14 +6912,28 @@ function roomTvSelectRow(index) {
     mount.querySelector('tr[data-row-idx="' + index + '"]')?.classList.add('room-tv-target');
   }
 }
+function roomTvSeekRow(index) {
+  if (!roomMediaAudio?.timing || !window.StudioMediaKaraoke?.getAudioEl()) return;
+  karaokeUserScrolled = false; _karaokeLeftBand = false;
+  StudioMediaKaraoke.seekToRow(index);
+}
 function roomTvWire() {
   const mount = $('roomReaderTable'), play = $('roomTvPlay'), rows = $('roomTvRows');
-  const youtube = $('roomTvYoutube');
+  const previous = $('roomTvPrev'), next = $('roomTvNext'), youtube = $('roomTvYoutube');
   play.addEventListener('click', () => {
     if (window.StudioMediaKaraoke?.isActive()) StudioMediaKaraoke.pause();
     else roomMediaPlayOriginal();
   });
   rows.addEventListener('click', () => mount.focus());
+  function step(delta) {
+    const selected = mount.querySelector('.room-tv-target');
+    const current = selected ? Number(selected.dataset.rowIdx) : Math.max(0, _sessionLastRow);
+    const target = Math.max(0, Math.min(readerRows.length - 1, current + delta));
+    roomTvSelectRow(target);
+    roomTvSeekRow(target);
+  }
+  previous.addEventListener('click', () => step(-1));
+  next.addEventListener('click', () => step(1));
   mount.addEventListener('focus', () => roomTvSelectRow(Math.max(0, _sessionLastRow)));
   mount.addEventListener('blur', () => mount.querySelector('.room-tv-target')?.classList.remove('room-tv-target'));
   mount.addEventListener('keydown', (event) => {
@@ -6922,15 +6943,13 @@ function roomTvWire() {
       if (next < 0) $('readerBack').focus();
       else if (next < readerRows.length) roomTvSelectRow(next);
     } else if (event.key === 'Enter') {
-      if (roomMediaAudio?.timing && StudioMediaKaraoke.getAudioEl()) {
-        play.focus();
-        StudioMediaKaraoke.seekToRow(roomTvRow);
-      }
+      play.focus();
+      roomTvSeekRow(roomTvRow);
     } else if (event.key === 'ArrowLeft') play.focus();
     else return;
     event.preventDefault();
   });
-  const controls = [$('readerBack'), play, rows, youtube];
+  const controls = [$('readerBack'), play, rows, previous, next, youtube];
   for (const control of controls) control.addEventListener('keydown', (event) => {
     if (!document.body.classList.contains('room-tv')) return;
     const index = controls.indexOf(control);
@@ -7124,14 +7143,22 @@ function positionReaderRow(idx, behavior) {
     const MRC = window.MaterialRevisionCore;
     if (MRC && typeof MRC.computeContextScrollTop === 'function') {
       const cRect = mount.getBoundingClientRect();
-      const headerHeight = document.body.classList.contains('room-tv')
-        ? (mount.querySelector('thead')?.getBoundingClientRect().height || 0) : 0;
+      const tv = document.body.classList.contains('room-tv');
+      const headerHeight = tv ? (mount.querySelector('thead')?.getBoundingClientRect().height || 0) : 0;
+      const rowRect = tr.getBoundingClientRect();
+      let previousHeight = prev ? prev.getBoundingClientRect().height : 0;
+      if (tv && prev) {
+        const next = mount.querySelector('tr[data-row-idx="' + (idx + 1) + '"]');
+        const nextHeight = next?.getBoundingClientRect().height || 0;
+        const contextHeight = Math.max(0, mount.clientHeight - headerHeight - rowRect.height - 4);
+        previousHeight = Math.min(previousHeight, contextHeight - Math.min(nextHeight, contextHeight / 2));
+      }
       mount.scrollTop = MRC.computeContextScrollTop({
         scroll_top: mount.scrollTop,
         container_top: cRect.top + headerHeight,
         container_height: mount.clientHeight - headerHeight,
-        row_top: tr.getBoundingClientRect().top,
-        previous_row_height: prev ? prev.getBoundingClientRect().height : 0,
+        row_top: rowRect.top,
+        previous_row_height: previousHeight,
         gap: 2,
         max_scroll_top: Math.max(0, mount.scrollHeight - mount.clientHeight),
       });
