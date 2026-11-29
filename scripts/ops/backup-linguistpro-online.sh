@@ -15,6 +15,16 @@ set -Eeuo pipefail
 #   LINGUISTPRO_BACKUP_EXCLUDE="backups"   # volume-relative dirs left OUT of a daily archive
 #   LINGUISTPRO_BACKUP_KEEP_FULL_DAYS=28   # retention for --full archives
 #   LINGUISTPRO_BACKUP_MIN_FREE_MB=2048    # room the live app must keep after the run
+#   LINGUISTPRO_BACKUP_REMOTE=uNNN@uNNN.your-storagebox.de   # off-server target (Hetzner Storage Box)
+#   LINGUISTPRO_BACKUP_REMOTE_PORT=23
+#   LINGUISTPRO_BACKUP_REMOTE_KEY=/root/.ssh/storagebox_ed25519
+#   LINGUISTPRO_BACKUP_REMOTE_DIR=linguistpro
+#
+# With LINGUISTPRO_BACKUP_REMOTE set (2026-11-29, owner chose a Storage Box) the
+# archive is streamed straight to the box and never lands on the server: the
+# server only needs room for the snapshot. Checksums of the archive and of the
+# database inside it are computed while streaming and compared with what the box
+# actually stored before the archive gets its final name; retention runs on the box.
 #
 # Disk budget (2026-11-29 incident: app.db reached 4.4 GB on a 38 GB disk, the old
 # run snapshotted into the container's /tmp, copied it out with docker cp and
@@ -48,6 +58,11 @@ DEST="${LINGUISTPRO_BACKUP_DIR:-/opt/backups/linguistpro}"
 KEEP_DAYS="${LINGUISTPRO_BACKUP_KEEP_DAYS:-14}"
 KEEP_FULL_DAYS="${LINGUISTPRO_BACKUP_KEEP_FULL_DAYS:-28}"
 MIN_FREE_MB="${LINGUISTPRO_BACKUP_MIN_FREE_MB:-2048}"
+REMOTE="${LINGUISTPRO_BACKUP_REMOTE:-}"
+REMOTE_PORT="${LINGUISTPRO_BACKUP_REMOTE_PORT:-23}"
+REMOTE_KEY="${LINGUISTPRO_BACKUP_REMOTE_KEY:-/root/.ssh/storagebox_ed25519}"
+REMOTE_DIR="${LINGUISTPRO_BACKUP_REMOTE_DIR:-linguistpro}"
+REMOTE_TMP=""
 # Дневной архив не хранит того, что восстанавливать незачем: вложенный каталог backups/ —
 # это снимки ВНУТРИ тома, и каждую ночь они переархивировались заново (замер 2026-09-11:
 # 598 МБ в каждой из 8 копий). Полный прогон (--full) не исключает ничего.
@@ -87,11 +102,14 @@ cleanup() {
   local rc=$?
   trap - EXIT INT TERM
   rm -f -- "$VOLUME_SNAPSHOT" "$VOLUME_SNAPSHOT-journal"
+  [[ -n "$REMOTE_TMP" ]] && rsh rm -f "$REMOTE_TMP" >/dev/null 2>&1
   [[ -n "$WORK_DIR" ]] && rm -rf -- "$WORK_DIR"
   rm -f -- "$ARCHIVE_TMP"
   exit "$rc"
 }
 trap cleanup EXIT INT TERM
+
+rsh() { ssh -p "$REMOTE_PORT" -i "$REMOTE_KEY" -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=30 "$REMOTE" "$@"; }
 
 [[ "$KEEP_DAYS" =~ ^[0-9]+$ ]] || die "LINGUISTPRO_BACKUP_KEEP_DAYS must be a non-negative integer"
 [[ "$KEEP_FULL_DAYS" =~ ^[0-9]+$ ]] || die "LINGUISTPRO_BACKUP_KEEP_FULL_DAYS must be a non-negative integer"
@@ -106,6 +124,15 @@ mapfile -t CONTAINERS < <(docker ps --filter "volume=$VOLUME_NAME" --format '{{.
 [[ ${#CONTAINERS[@]} -eq 1 ]] || die "expected exactly one running container for volume $VOLUME_NAME, found ${#CONTAINERS[@]}"
 CONTAINER_ID="${CONTAINERS[0]}"
 
+if [[ -n "$REMOTE" ]]; then
+  [[ "$REMOTE_DIR" =~ ^[A-Za-z0-9._/-]+$ ]] || die "LINGUISTPRO_BACKUP_REMOTE_DIR has unsafe characters"
+  rsh mkdir -p "$REMOTE_DIR" || die "remote $REMOTE is not reachable; nothing was written"
+  # A killed run's partial upload.
+  while read -r stale; do
+    [[ "$stale" =~ ^\.app-data-[A-Za-z0-9-]+\.tar\.gz\.tmp$ ]] && rsh rm -f "$REMOTE_DIR/$stale"
+  done < <(rsh ls -1a "$REMOTE_DIR" || true)
+fi
+
 # Leftovers of a run that was killed (we hold the lock, so none is in progress):
 # the volume snapshot dir, and the container /tmp snapshots of the pre-2026-11-29 script.
 rm -f -- "$VOLUME_SRC/$SNAPSHOT_DIR_NAME"/app-*.db "$VOLUME_SRC/$SNAPSHOT_DIR_NAME"/app-*.db-journal
@@ -117,10 +144,12 @@ docker exec "$CONTAINER_ID" sh -c 'rm -f /tmp/linguistpro-online-backup-*.db /tm
 # of the volume, compressed). Refuse up front rather than fill the disk under the live app.
 DB_BYTES="$(stat -c '%s' "$VOLUME_SRC/app.db")"
 [[ -f "$VOLUME_SRC/app.db-wal" ]] && DB_BYTES=$(( DB_BYTES + $(stat -c '%s' "$VOLUME_SRC/app.db-wal") ))
-NEED_BYTES=$(( DB_BYTES * 2 + MIN_FREE_MB * 1024 * 1024 ))
+# With a remote target the archive never lands here: one copy of the database is enough.
+COPIES=2; [[ -n "$REMOTE" ]] && COPIES=1
+NEED_BYTES=$(( DB_BYTES * COPIES + MIN_FREE_MB * 1024 * 1024 ))
 for fs_path in "$VOLUME_SRC" "$DEST"; do
   AVAIL_BYTES="$(df -B1 --output=avail "$fs_path" | tail -1 | tr -d ' ')"
-  [[ "$AVAIL_BYTES" -ge "$NEED_BYTES" ]] || die "not enough free space on $(df --output=target "$fs_path" | tail -1): need $(( NEED_BYTES / 1048576 )) MB (2 x app.db $(( DB_BYTES / 1048576 )) MB + ${MIN_FREE_MB} MB for the live app), have $(( AVAIL_BYTES / 1048576 )) MB; nothing was written"
+  [[ "$AVAIL_BYTES" -ge "$NEED_BYTES" ]] || die "not enough free space on $(df --output=target "$fs_path" | tail -1): need $(( NEED_BYTES / 1048576 )) MB (${COPIES} x app.db $(( DB_BYTES / 1048576 )) MB + ${MIN_FREE_MB} MB for the live app), have $(( AVAIL_BYTES / 1048576 )) MB; nothing was written"
 done
 
 WORK_DIR="$(mktemp -d "$DEST/.backup-work-$DATE.XXXXXX")"
@@ -156,6 +185,54 @@ printf '%s\n' \
 # while being read; retain the current best-effort behavior, but reject >1.
 TAR_EXCLUDES=(--exclude='./app.db' --exclude='./app.db-wal' --exclude='./app.db-shm' --exclude="./$SNAPSHOT_DIR_NAME")
 for path in $EXCLUDE_LIST; do TAR_EXCLUDES+=("--exclude=./${path#./}"); done
+ARCHIVE_LIST="$WORK_DIR/archive-list.txt"
+KIND="$([[ "$FULL_RUN" -eq 1 ]] && echo full || echo daily)"
+
+if [[ -n "$REMOTE" ]]; then
+  REMOTE_TMP="$REMOTE_DIR/.$ARCHIVE_PREFIX-$DATE.tar.gz.tmp"
+  REMOTE_FINAL="$REMOTE_DIR/$ARCHIVE_PREFIX-$DATE.tar.gz"
+  # One pass: the gzip stream goes to the box while local readers hash it, list it
+  # and hash the database inside it. Each reader writes a .done marker when finished.
+  set +e
+  tar --warning=no-file-changed -cz \
+    -C "$WORK_DIR" app.db app.db.sha256 backup-manifest.txt \
+    -C "$VOLUME_SRC" "${TAR_EXCLUDES[@]}" . \
+  | tee >(sha256sum | awk '{print $1}' > "$WORK_DIR/archive.sha256"; touch "$WORK_DIR/a.done") \
+        >(wc -c > "$WORK_DIR/archive.bytes"; touch "$WORK_DIR/b.done") \
+        >(tar -tz > "$ARCHIVE_LIST"; touch "$WORK_DIR/l.done") \
+        >(tar -xzO app.db | sha256sum | awk '{print $1}' > "$WORK_DIR/db.sha256"; touch "$WORK_DIR/d.done") \
+  | rsh dd of="$REMOTE_TMP" bs=1M status=none
+  RCS=("${PIPESTATUS[@]}")
+  set -e
+  [[ ${RCS[0]} -le 1 ]] || die "tar failed with exit ${RCS[0]}"
+  [[ ${RCS[1]} -eq 0 && ${RCS[2]} -eq 0 ]] || die "upload to $REMOTE failed (tee ${RCS[1]}, ssh ${RCS[2]})"
+  for _ in $(seq 1 600); do
+    [[ -f "$WORK_DIR/a.done" && -f "$WORK_DIR/b.done" && -f "$WORK_DIR/l.done" && -f "$WORK_DIR/d.done" ]] && break
+    sleep 1
+  done
+  [[ -f "$WORK_DIR/d.done" && -f "$WORK_DIR/l.done" ]] || die "local verification of the stream did not finish"
+  mapfile -t ROOT_DB_ENTRIES < <(grep -E '^(\./)?app\.db$' "$ARCHIVE_LIST" || true)
+  [[ ${#ROOT_DB_ENTRIES[@]} -eq 1 ]] || die "archive must contain exactly one root app.db"
+  ! grep -Eq '^(\./)?app\.db-(wal|shm)$' "$ARCHIVE_LIST" || die "archive contains a live root SQLite sidecar"
+  [[ "$(cat "$WORK_DIR/db.sha256")" == "$SNAPSHOT_SHA256" ]] || die "archived snapshot checksum mismatch"
+  LOCAL_ARCHIVE_SHA="$(cat "$WORK_DIR/archive.sha256")"
+  REMOTE_ARCHIVE_SHA="$(rsh sha256sum "$REMOTE_TMP" | awk '{print $1}')"
+  [[ -n "$LOCAL_ARCHIVE_SHA" && "$REMOTE_ARCHIVE_SHA" == "$LOCAL_ARCHIVE_SHA" ]] || die "stored archive differs from what was sent (local $LOCAL_ARCHIVE_SHA, remote ${REMOTE_ARCHIVE_SHA:-none})"
+  rsh mv "$REMOTE_TMP" "$REMOTE_FINAL"
+  REMOTE_TMP=""
+  # Retention on the box by the date in the name (the box has no find -mtime).
+  CUT_DAILY="$(date -d "-$KEEP_DAYS days" +%Y%m%d)"; CUT_FULL="$(date -d "-$KEEP_FULL_DAYS days" +%Y%m%d)"
+  while read -r name; do
+    if [[ "$name" =~ ^app-data-([0-9]{8})-[0-9]{6}\.tar\.gz$ ]]; then
+      [[ "${BASH_REMATCH[1]}" < "$CUT_DAILY" ]] && rsh rm -f "$REMOTE_DIR/$name"
+    elif [[ "$name" =~ ^app-data-full-([0-9]{8})-[0-9]{6}\.tar\.gz$ ]]; then
+      [[ "${BASH_REMATCH[1]}" < "$CUT_FULL" ]] && rsh rm -f "$REMOTE_DIR/$name"
+    fi
+  done < <(rsh ls -1 "$REMOTE_DIR" || true)
+  echo "$(date -Is) backup OK: $REMOTE:$REMOTE_FINAL bytes=$(tr -d ' ' < "$WORK_DIR/archive.bytes") archive_sha256=$LOCAL_ARCHIVE_SHA sqlite_snapshot_bytes=$SNAPSHOT_BYTES sqlite_sha256=$SNAPSHOT_SHA256 method=online_backup_api kind=$KIND excluded=${EXCLUDE_LIST:-none} target=remote"
+  exit 0
+fi
+
 set +e
 tar --warning=no-file-changed -czf "$ARCHIVE_TMP" \
   -C "$WORK_DIR" app.db app.db.sha256 backup-manifest.txt \
@@ -168,7 +245,6 @@ set -e
 
 gzip -t "$ARCHIVE_TMP"
 
-ARCHIVE_LIST="$WORK_DIR/archive-list.txt"
 tar -tzf "$ARCHIVE_TMP" > "$ARCHIVE_LIST"
 mapfile -t ROOT_DB_ENTRIES < <(grep -E '^(\./)?app\.db$' "$ARCHIVE_LIST" || true)
 [[ ${#ROOT_DB_ENTRIES[@]} -eq 1 ]] || die "archive must contain exactly one root app.db"

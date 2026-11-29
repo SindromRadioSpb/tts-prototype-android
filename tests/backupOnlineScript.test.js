@@ -18,7 +18,7 @@ test('the archived copy is checked by streaming, not by extracting a second data
   assert.match(code, /tar -xzOf "\$ARCHIVE_TMP"[^\n]*\| sha256sum/);
 });
 test('a run refuses before writing when the disk cannot hold it, and clears a killed run first', () => {
-  const preflight = code.indexOf('NEED_BYTES=$(( DB_BYTES * 2 + MIN_FREE_MB'), firstWrite = code.indexOf('WORK_DIR="$(mktemp');
+  const preflight = code.indexOf('NEED_BYTES=$(( DB_BYTES * COPIES + MIN_FREE_MB'), firstWrite = code.indexOf('WORK_DIR="$(mktemp');
   assert.ok(preflight > 0 && firstWrite > preflight, 'free-space check precedes the first write');
   assert.match(code, /die "not enough free space/);
   const stale = code.indexOf('rm -f -- "$VOLUME_SRC/$SNAPSHOT_DIR_NAME"/app-*.db');
@@ -27,4 +27,19 @@ test('a run refuses before writing when the disk cannot hold it, and clears a ki
   const cleanup = code.slice(code.indexOf('cleanup() {'), code.indexOf('trap cleanup'));
   assert.doesNotMatch(cleanup, /docker exec/);
   assert.match(cleanup, /rm -f -- "\$VOLUME_SNAPSHOT"/);
+});
+
+// 2026-11-29: the owner chose a Hetzner Storage Box. Its restricted shell has no redirects, so the upload is `dd of=`.
+test('remote mode streams to the box, verifies what the box stored, and keeps nothing locally', () => {
+  const remote = code.slice(code.indexOf('if [[ -n "$REMOTE" ]]; then\n  REMOTE_TMP='), code.indexOf('exit 0\nfi'));
+  assert.ok(remote.length > 500, 'remote block exists');
+  assert.match(remote, /\| rsh dd of="\$REMOTE_TMP" bs=1M status=none/);
+  assert.doesNotMatch(remote, /rsh "cat >/, 'the box shell has no redirects');
+  assert.doesNotMatch(remote, /-czf "\$ARCHIVE_TMP"/, 'no local archive in remote mode');
+  assert.match(remote, /REMOTE_ARCHIVE_SHA="\$\(rsh sha256sum "\$REMOTE_TMP"/);
+  assert.match(remote, /"\$REMOTE_ARCHIVE_SHA" == "\$LOCAL_ARCHIVE_SHA"/);
+  assert.match(remote, /db\.sha256"\)" == "\$SNAPSHOT_SHA256"/);
+  assert.ok(remote.indexOf('rsh mv "$REMOTE_TMP" "$REMOTE_FINAL"') > remote.indexOf('REMOTE_ARCHIVE_SHA=='.slice(0, 18)), 'final name only after verification');
+  assert.match(code, /COPIES=2; \[\[ -n "\$REMOTE" \]\] && COPIES=1/, 'one database copy of room is enough in remote mode');
+  assert.match(code, /\[\[ -n "\$REMOTE_TMP" \]\] && rsh rm -f "\$REMOTE_TMP"/, 'a failed run removes its partial upload');
 });
