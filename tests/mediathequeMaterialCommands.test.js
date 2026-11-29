@@ -8,7 +8,7 @@ const Portable=require('../public/js/studio-portable-learning-package');
 const Playback=require('../public/js/playback-source');
 const C=require('../public/js/mediatheque-core');
 const {createPublicationRepo}=require('../db/publicationRepo');
-const MIGRATIONS=['020_identity.sql','056_group_song_corpus_p0.sql','057_group_corpus_audio_revisions.sql','058_group_corpus_catalog_metadata.sql','063_publication_domain.sql','067_mediatheque_structure.sql','068_mediatheque_material_purge.sql','069_mediatheque_purge_sources.sql'];
+const MIGRATIONS=['020_identity.sql','056_group_song_corpus_p0.sql','057_group_corpus_audio_revisions.sql','058_group_corpus_catalog_metadata.sql','063_publication_domain.sql','067_mediatheque_structure.sql','068_mediatheque_material_purge.sql','069_mediatheque_purge_sources.sql','104_publication_snapshot_store.sql'];
 const exec=(db,s)=>new Promise((resolve,reject)=>db.exec(s,e=>e?reject(e):resolve()));
 const all=(db,s,p=[])=>new Promise((resolve,reject)=>db.all(s,p,(e,r)=>e?reject(e):resolve(r)));
 const run=(db,s,p=[])=>new Promise((resolve,reject)=>db.run(s,p,e=>e?reject(e):resolve()));

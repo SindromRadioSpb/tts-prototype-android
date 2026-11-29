@@ -52,6 +52,7 @@ async function fixture() {
   await exec(db, fs.readFileSync(path.join(ROOT, "migrations", "020_identity.sql"), "utf8"));
   await exec(db, fs.readFileSync(path.join(ROOT, "migrations", "063_publication_domain.sql"), "utf8")); await exec(db, fs.readFileSync(path.join(ROOT, "migrations", "068_mediatheque_material_purge.sql"), "utf8"));
   await exec(db, fs.readFileSync(UP, "utf8"));
+  await exec(db, fs.readFileSync(path.join(ROOT, "migrations", "104_publication_snapshot_store.sql"), "utf8"));
   const now = "2026-08-26T00:00:00.000Z";
   await run(db, "INSERT INTO users(id,role,display_name) VALUES('owner-a','owner','Owner')");
   await run(db, `INSERT INTO published_corpora(corpus_id,slug,title,description,status,current_edition_id,created_by,updated_by,created_at,updated_at)

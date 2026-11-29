@@ -48,6 +48,8 @@ async function fixture() {
   await applyBase(db);
   await exec(db, fs.readFileSync(UP, "utf8"));
   await exec(db, fs.readFileSync(UP66, "utf8"));
+  await exec(db, fs.readFileSync(path.join(ROOT, "migrations", "068_mediatheque_material_purge.sql"), "utf8"));
+  await exec(db, fs.readFileSync(path.join(ROOT, "migrations", "104_publication_snapshot_store.sql"), "utf8"));
   await run(db, "INSERT INTO users(id,role,display_name) VALUES('owner-a','owner','Owner')");
   await run(db, `INSERT INTO published_corpora(corpus_id,slug,title,description,status,current_edition_id,created_by,updated_by,created_at,updated_at)
                  VALUES('pc-songs','study-songs','Study Songs','', 'DRAFT_ACTIVE',NULL,'owner-a','owner-a',?,?)`, [now, now]);
