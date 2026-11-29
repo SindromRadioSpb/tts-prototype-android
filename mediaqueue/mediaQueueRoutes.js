@@ -7,7 +7,14 @@ const express = require('express');
 const { MediaQueueError } = require('./mediaQueueRepo');
 const { createMediaDotTask, TASK_URL } = require('./mediaDotTask');
 
-const safeEqual = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
+// SQLite's «no room» and «someone else holds the lock» → a code the page can explain; anything else → null.
+function storageErrorCode(error) {
+  const code = String(error && error.code || '');
+  if (/^SQLITE_(FULL|IOERR)/.test(code) || (error && error.code === 'ENOSPC')) return 'MEDIA_STORAGE_FULL';
+  if (/^SQLITE_(BUSY|LOCKED)/.test(code)) return 'MEDIA_STORAGE_BUSY';
+  return null;
+}
+const safeEqual =(a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 
 function mountMediaQueueRoutes(app, { queue, relayAuth, resolveUser, audit = () => {}, readLimiter = null, writeLimiter = null, workerLimiter = null,
   editorAuth = null, dailyPublisher = null, dotTask = null, editorLimiter = null, channels = null }) {
@@ -18,6 +25,9 @@ function mountMediaQueueRoutes(app, { queue, relayAuth, resolveUser, audit = () 
   const send = (res, error) => {
     if (error instanceof MediaQueueError) return res.status(error.status).json({ ok: false, error: error.code, detail: error.detail || null });
     try { console.warn('[media-queue]', error); } catch (_) {}
+    // The server's own storage state is not the owner's input (2026-11-29: a full prod disk read as «Проверьте поля»).
+    const storage = storageErrorCode(error);
+    if (storage) { res.set('Retry-After', '60'); return res.status(503).json({ ok: false, error: storage }); }
     return res.status(500).json({ ok: false, error: 'MEDIA_QUEUE_INTERNAL' });
   };
 

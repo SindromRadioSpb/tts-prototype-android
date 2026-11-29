@@ -300,3 +300,30 @@ test('the worker lease reports its yt-dlp version; the owner list shows the PC',
   const w = (await call('GET', '/api/media-queue/jobs', { headers: owner })).body.worker;
   assert.equal(w.ytdlp_version, '2026.11.23'); assert.ok(w.seen_at);
 });
+
+// 2026-11-29: the prod disk filled up and every «В очередь» answered MEDIA_QUEUE_INTERNAL, which the page showed as
+// «Проверьте поля». A full disk or a locked database is the server's state, not the owner's input: it gets its own code.
+test('a full disk or a busy database is named, not hidden behind MEDIA_QUEUE_INTERNAL', async t => {
+  const sqliteError = code => Object.assign(new Error(code + ': database or disk is full'), { code });
+  let next = null;
+  const queue = { enqueue: async () => { throw next; }, list: async () => [], workerStatus: async () => null };
+  const app = express();
+  const resolveUser = async () => ({ user: { id: 'owner', role: 'owner' }, session: { csrf: OWNER_CSRF } });
+  const warned = [], warn = console.warn; console.warn = (...a) => warned.push(a);
+  t.after(() => { console.warn = warn; });
+  mountMediaQueueRoutes(app, { queue, relayAuth: { resolve: async () => null }, resolveUser });
+  const server = await new Promise(r => { const s = app.listen(0, () => r(s)); });
+  t.after(() => new Promise(r => server.close(r)));
+  const base = 'http://127.0.0.1:' + server.address().port;
+  const post = () => fetch(base + '/api/media-queue/jobs', { method: 'POST', headers: { 'content-type': 'application/json', 'x-lp-csrf': OWNER_CSRF, origin: base },
+    body: JSON.stringify({ url: 'https://youtu.be/' + ID }) }).then(async r => ({ status: r.status, body: await r.json(), retry: r.headers.get('retry-after') }));
+  for (const [code, expected] of [['SQLITE_FULL', 'MEDIA_STORAGE_FULL'], ['SQLITE_IOERR', 'MEDIA_STORAGE_FULL'], ['SQLITE_BUSY', 'MEDIA_STORAGE_BUSY'], ['SQLITE_LOCKED', 'MEDIA_STORAGE_BUSY']]) {
+    next = sqliteError(code);
+    const r = await post();
+    assert.equal(r.status, 503, code); assert.equal(r.body.error, expected, code); assert.ok(Number(r.retry) > 0, code);
+  }
+  next = new Error('boom');
+  const other = await post();
+  assert.equal(other.status, 500); assert.equal(other.body.error, 'MEDIA_QUEUE_INTERNAL');
+  assert.equal(warned.length, 5, 'every server-side failure is still logged');
+});

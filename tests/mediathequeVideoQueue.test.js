@@ -160,3 +160,16 @@ test('the PC line: away but nothing waits is calm; never seen and something wait
   assert.ok(Q.workerLineHtml(null, [{ status: 'queued' }], { ...ctxT, now: NOW }).includes('videoQueue.pcNever'));
   assert.equal(Q.workerLineHtml(null, [], { ...ctxT, now: NOW }), '');
 });
+
+// 2026-11-29: a full prod disk answered MEDIA_QUEUE_INTERNAL and the page said «Проверьте поля» about a valid link.
+test('a server-side failure names the server, never the owner\'s fields', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'mediatheque-ui.js'), 'utf8');
+  assert.match(src, /MEDIA_\(URL_INVALID[^)]*STORAGE_FULL\|STORAGE_BUSY\)/, 'storage codes have their own hint');
+  assert.ok(src.includes(String.raw`if (/_INTERNAL$|^HTTP_5\d\d$/.test(code)) return t('serverFailed')`), '_INTERNAL and HTTP 5xx → serverFailed');
+  for (const lang of ['ru', 'en', 'he']) {
+    const m = localeObject(lang).mediatheque;
+    assert.ok(String(m.serverFailed || '').trim(), lang + ': serverFailed');
+    assert.notEqual(m.serverFailed, m.failed, lang);
+  }
+  assert.ok(!/пол[яе]/i.test(localeObject('ru').mediatheque.videoQueue.hint.MEDIA_STORAGE_FULL));
+});

@@ -90,9 +90,11 @@ function errorText(error) {
   if (/MATERIAL_ARCHIVE_NO_MATERIAL/.test(code)) return t('archiveNoMaterial');
   // The package verifier's own codes (GRAPH_EDGE_DUPLICATE, MANIFEST_…) name the defect: show it.
   if (/MATERIAL_ARCHIVE|PACKAGE_|ZIP_|GRAPH_|MANIFEST_|CANONICAL_|PLAYBACK_SOURCE_INVALID/.test(code)) return t('archiveInvalid') + withCode(code);
-  if (/^MEDIA_(URL_INVALID|QUEUE_FULL|CHANNEL_URL_INVALID|CHANNEL_NOT_FOUND|CHANNELS_FULL|CHANNEL_FETCH_FAILED)$/.test(code)) return t('videoQueue.hint.' + code);
+  if (/^MEDIA_(URL_INVALID|QUEUE_FULL|CHANNEL_URL_INVALID|CHANNEL_NOT_FOUND|CHANNELS_FULL|CHANNEL_FETCH_FAILED|STORAGE_FULL|STORAGE_BUSY)$/.test(code)) return t('videoQueue.hint.' + code);
   if (/^MEDIATHEQUE_PLACE_(UNKNOWN|INVALID)$/.test(code)) return t('place.error.' + code);
   if (/UNAUTHENTICATED|PUBLISHER_FORBIDDEN|BAD_CSRF|OWNER_ONLY/.test(code)) return t('signInOwner');
+  // A server-side failure is not the owner's input: «Проверьте поля» only for what the owner typed.
+  if (/_INTERNAL$|^HTTP_5\d\d$/.test(code)) return t('serverFailed') + withCode(code);
   return t('failed') + withCode(code);
 }
 async function api(path, body, idempotencyKey) {
