@@ -4,6 +4,22 @@ const C=require('../public/js/mediatheque-core');
 const source=fs.readFileSync(path.resolve(__dirname,'../public/js/mediatheque-ui.js'),'utf8');
 const deferred=()=>{let resolve;const promise=new Promise(r=>{resolve=r;});return {promise,resolve};};
 const turn=()=>new Promise(r=>setImmediate(r));
+test('ordinary catalog links detect both browsers on Xiaomi and preserve explicit overrides',()=>{
+  const context=vm.createContext({});
+  vm.runInContext(source.slice(source.indexOf('function catalogTvParam('),source.indexOf('\nconst catalogUrl')),context);
+  const mode=(agent,search='')=>context.catalogTvParam(new URLSearchParams(search),agent);
+  const browser='Mozilla/5.0 (Linux; Android 14; MiTV-MOEU0 Build/UKN1.240806.017; wv) AppleWebKit/537.36 Chrome/159.0.8154.33 Mobile Safari/537.36';
+  const yandex='Mozilla/5.0 (Linux; Android 14; MiTV-MOEU0 Build/UKN1.240806.017; wv) AppleWebKit/537.36 Chrome/159.0.8154.33 YaBrowser/26.8.1.703 (lite) TV Safari/537.36';
+  const phone='Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 Chrome/159.0.8154.33 Mobile Safari/537.36';
+  assert.equal(mode(browser),'1');
+  assert.equal(mode(yandex),'1');
+  assert.equal(mode(yandex.replace('MiTV-MOEU0','K')),'1');
+  assert.equal(mode(phone),'');
+  assert.equal(mode('Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) Mobile Safari/604.1'),'');
+  assert.equal(mode('Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/159.0.8154.33 Safari/537.36'),'');
+  assert.equal(mode(yandex,'?tv=0'),'0');
+  assert.equal(mode(phone,'?tv=1'),'1');
+});
 test('public catalogue is usable while local data, tutor and owner draft are pending',async()=>{
   const local=deferred(),tutor=deferred(),draft=deferred(),renders=[];
   const state={space:'public',personal:{structure:C.empty()},published:{items:[]},publicReady:false,localReady:false};

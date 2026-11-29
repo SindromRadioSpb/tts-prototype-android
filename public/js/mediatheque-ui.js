@@ -118,7 +118,18 @@ function documentState() { return state.space === 'personal' ? state.personal : 
 function structure() { return documentState().structure; }
 function canEdit() { return !state.preview && (state.space === 'personal' ? state.localReady : state.owner && state.editing && !!state.draft); }
 function organizeMode() { return state.editing && canEdit(); }
-const tvCatalog = new URLSearchParams(location.search).get('tv') === '1';
+function catalogTvParam(params, userAgent) {
+  const requested = params.get('tv');
+  if (requested === '1' || requested === '0') return requested;
+  return /\b(?:MiTV|Android TV|Google TV|SMART-TV|SmartTV|HbbTV|Tizen|Web0S|webOS)\b|\bTV Safari\//i.test(userAgent) ? '1' : '';
+}
+const catalogUrl = new URL(location.href);
+const tvParam = catalogTvParam(catalogUrl.searchParams, navigator.userAgent);
+const tvCatalog = tvParam === '1';
+if (tvCatalog && catalogUrl.searchParams.get('tv') !== '1') {
+  catalogUrl.searchParams.set('tv', '1');
+  history.replaceState(history.state, '', catalogUrl.href);
+}
 function structureActions(type, id) {
   if (!canEdit()) return '';
   return button('edit-' + type, t('edit'), `data-id="${esc(id)}"`)
@@ -126,7 +137,7 @@ function structureActions(type, id) {
 }
 function makeHref(next = {}) {
   const params = new URLSearchParams();
-  if (tvCatalog) params.set('tv', '1');
+  if (tvParam) params.set('tv', tvParam);
   params.set('space', next.space || state.space); params.set('section', next.section || state.section);
   const f = next.filters || state.filters;
   params.set('filters', JSON.stringify(f));

@@ -1352,7 +1352,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/dictionary-workbook.js?v=763",
   "/js/dictionary-ui.js?v=815",
   "/css/mediatheque.css?v=929",
-  "/js/mediatheque-ui.js?v=931",
+  "/js/mediatheque-ui.js?v=933",
   "/js/mediatheque-video-queue.js?v=929",
   "/js/mediatheque-placement.js?v=929",
   "/js/mediatheque-core.js",
