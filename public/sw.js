@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.930";
+const CACHE_VERSION = "v3.11.931";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -84,7 +84,7 @@ const PRECACHE_URLS = [
   "/js/dictionary-workbook.js?v=763",
   "/js/dictionary-ui.js?v=815",
   "/css/mediatheque.css?v=929",
-  "/js/mediatheque-ui.js?v=929",
+  "/js/mediatheque-ui.js?v=931",
   "/js/mediatheque-video-queue.js?v=929",
   "/js/mediatheque-placement.js?v=929",
   "/js/mediatheque-core.js",
@@ -152,7 +152,7 @@ const PRECACHE_URLS = [
   "/css/pronunciation.css",
   "/js/pronunciation-lab.js",
   "/js/pronunciation-entry.js",
-  "/js/library-ui.js?v=920",
+  "/js/library-ui.js?v=931",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-reader.js?v=912",
@@ -366,7 +366,7 @@ const PRECACHE_URLS = [
   "/js/media-host.js?v=783",
   // Studio Ingest W2-S5a — captions ingest (parser core + YouTube player adapter).
   "/js/captions-parse.js?v=796",
-  "/js/studio-yt-player.js?v=736",
+  "/js/studio-yt-player.js?v=931",
   // PAS-B — Studio agent UI (per-row 🤖 explain; весь агент-код Студии в этом модуле).
   "/js/studio-agent.js",
   // 3.11.904 — Studio row bookmarks (shared bookmarks table with the Room).

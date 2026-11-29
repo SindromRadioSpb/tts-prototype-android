@@ -1739,6 +1739,8 @@ function roomResetColWidths() {
 // автовключения для медиа-материалов. Класс body.room-study живёт лишь пока открыт
 // ридер: он прячет шапку и футер, а на домашнем экране это было бы тупиком.
 const STUDY_MODE_KEY = 'room.studyMode';
+const roomTvRequested = new URLSearchParams(location.search).get('tv') === '1';
+const roomTvLayout = roomTvRequested && window.matchMedia('(min-width: 850px) and (orientation: landscape)');
 const ACTION_COL_KEY = 'room.actionColMode';
 const ACTION_COL_MODES = ['full', 'rail', 'hidden'];
 function studyModeOn() { try { return localStorage.getItem(STUDY_MODE_KEY) === '1'; } catch (_) { return false; } }
@@ -1763,7 +1765,7 @@ function studyModeSet(on) {
 }
 function applyStudyModeClass() {
   const readerOpen = !!($('roomReader') && !$('roomReader').hidden);
-  const on = readerOpen && studyModeOn();
+  const on = readerOpen && (studyModeOn() || document.body.classList.contains('room-tv'));
   document.body.classList.toggle('room-study', on);
   document.body.classList.toggle('study-rail', on && actionColMode() === 'rail');
   // Окно таблицы становится собственным скроллером и БЕЗ медиа (обычное чтение тоже
@@ -2008,7 +2010,7 @@ function newsReturnHref() {
 function mediathequeReturnHref() {
   const query = new URLSearchParams(location.search);
   if (query.get('from') !== 'mediatheque') return null;
-  const fallback = '/mediatheque.html?space=' + (query.has('my_text') ? 'personal' : 'public');
+  const fallback = '/mediatheque.html?space=' + (query.has('my_text') ? 'personal' : 'public') + (query.get('tv') === '1' ? '&tv=1' : '');
   try {
     const raw = query.get('return_to'); if (!raw || raw.length > 12000) return fallback;
     const url = new URL(raw, location.origin);
@@ -6568,7 +6570,8 @@ function roomUpdateTheadTop() {
 // (480px, outside the scrolling table, so it never moves), the word card docked under it, the
 // table right. The word card stops being a modal sheet there: the table stays clickable.
 function roomWordDockSync(mediaVisible) {
-  const docked = document.body.classList.contains('room-study') && !!mediaVisible && window.innerWidth >= 1024;
+  const docked = document.body.classList.contains('room-study') && !!mediaVisible &&
+    (document.body.classList.contains('room-tv') || window.innerWidth >= 1024);
   document.body.classList.toggle('room-word-docked', docked);
   const hint = $('roomWordDockHint'); if (hint) hint.hidden = !docked;
   if (docked) {
@@ -6583,7 +6586,8 @@ function roomWordDockSync(mediaVisible) {
 function roomMediaApplyLayout() {
   const wrap = $('roomReaderTable'); if (!wrap) return;
   const stage = $('roomMediaLocalStage'), yt = $('roomMediaYtMount');
-  const mediaVisible = (stage && !stage.hidden) || (yt && !yt.hidden);
+  const mediaVisible = (stage && !stage.hidden) || (yt && !yt.hidden) ||
+    (document.body.classList.contains('room-tv') && !$('roomTvControls').hidden);
   roomWordDockSync(mediaVisible);
   const wasMediaScroll = wrap.classList.contains('room-media-scroll');
   const preserveWorkingRow = () => {
@@ -6641,6 +6645,10 @@ function roomMediaFollowRange(range) {
     karaokeUserScrolled = false; _karaokeLeftBand = false;
   }
   const MRC = window.MaterialRevisionCore;
+  if (document.body.classList.contains('room-tv')) {
+    if (document.activeElement !== mount) positionReaderRow(range.rowStart, 'auto');
+    return;
+  }
   const prev = range.rowStart > 0 ? mount.querySelector('tr[data-row-idx="' + String(range.rowStart - 1) + '"]') : null;
   const prevH = prev ? prev.getBoundingClientRect().height : 0;
   if (mount.classList.contains('room-media-scroll')) {
@@ -6686,6 +6694,7 @@ function roomMediaTeardown() {
   roomMediaSetupSerial++;
   roomMediaLifecycle().reset();
   roomMediaAudio = null;
+  if (roomTvRequested) roomTvSync();
   for (const id of ['roomMediaBar', 'roomMediaYtMount', 'roomMediaStudioLink']) { const n = $(id); if (n) n.hidden = true; }
   roomPlaybackSettings.replaceChildren(); roomAidsRefreshIfOpen();
   try { roomMediaApplyLayout(); } catch (_) {}   // выключить скролл-окно таблицы (медиа скрыто)
@@ -6739,6 +6748,10 @@ async function roomMediaSetup(textRow, textId) {
   const bar = $('roomMediaBar'); if (!bar) return;
   bar.hidden = false;
   roomMediaWireOnce();
+  if (roomTvRequested) {
+    roomTvSync();
+    if (document.body.classList.contains('room-tv') && document.activeElement === document.body) $('roomTvPlay').focus();
+  }
   roomMediaRefresh();
   const playbackRecord=PlaybackSource.fromText(textRow,roomMediaBaseAudio);
   if(window.StudyVideoSourceUI)StudyVideoSourceUI.playerActions(bar,{
@@ -6814,12 +6827,17 @@ async function roomMediaEnsureYoutubeStage(audio) {
   try { const titleEl = $('readerTitle'); if (titleEl && window.LpOriginalTitle) { titleEl.setAttribute('data-orig-video', audio.video.videoId); window.LpOriginalTitle.paint(titleEl.parentNode); } } catch (_) {}
   const note = $('roomMediaBarNote'); if (note) delete note.dataset.youtubeError;
   if (!window.StudioYtPlayer || !StudioYtPlayer.capability().supported) {
-    StudyVideoSourceUI.compatibleShell(); return null;
+    if (roomTvRequested && location.pathname === '/study-library.html') {
+      StudyVideoSourceUI.playerError(note, { ytCode: 'YT_UNSUPPORTED' });
+    } else StudyVideoSourceUI.compatibleShell();
+    return null;
   }
   const mount = $('roomMediaYtMount'); if (!mount) return null;
   try {
     const adapter = await roomMediaLifecycle().ensureYoutube({ owner: audio, videoId: audio.video.videoId,
-      mount, isCurrent, create: (...args) => StudioYtPlayer.create(...args), destroy: adapter => StudioYtPlayer.destroy(adapter),
+      mount, isCurrent, create: (host, id, options) => StudioYtPlayer.create(host, id, {
+        ...options, inlineOnly: roomTvRequested,
+      }), destroy: adapter => StudioYtPlayer.destroy(adapter),
       onReady: adapter => StudyVideoSourceUI.watchPlayer(adapter, note, audio) });
     if (!adapter || !isCurrent()) return null;
     StudioMediaKaraoke.bind({ media: adapter, entries: audio.timing ? audio.timing.entries : null,
@@ -6834,23 +6852,101 @@ async function roomMediaEnsureYoutubeStage(audio) {
 async function roomMediaPlayOriginal() {
   const audio = roomMediaAudio; if (!audio || !window.StudioMediaKaraoke) return;
   const entries = audio.timing ? audio.timing.entries : null;   // ссылка, не копия (контракт resume)
+  const start = media => StudioMediaKaraoke.start({ media, entries, rowCount: readerRows.length,
+    onRangeChange: roomMediaFollowRange, stopOtherAudio: roomMediaStopOthers });
+  if (roomMediaYtAdapter) return start(roomMediaYtAdapter);
   const res = roomMediaResolverInst();
   const blob = res ? await res.resolve(audio) : null;
   if (roomMediaAudio !== audio) return;
   if (blob) {
     const st = roomMediaStageInst(); if (!st) return;
     const player = st.ensure(audio, blob);
-    await window.StudioMediaKaraoke.start({ media: player || blob, entries, rowCount: readerRows.length, onRangeChange: roomMediaFollowRange, stopOtherAudio: roomMediaStopOthers });
+    await start(player || blob);
     return;
   }
   if (!audio.video || !audio.video.videoId) return;
   const adapter=await roomMediaEnsureYoutubeStage(audio);
   if(!adapter)return;
   // Row replay awaits the adapter's observed seek before arming the segment end.
-  await window.StudioMediaKaraoke.start({ media: roomMediaYtAdapter, entries, rowCount: readerRows.length, onRangeChange: roomMediaFollowRange, stopOtherAudio: roomMediaStopOthers });
+  await start(adapter);
+}
+const roomTvLabels = {
+  ru: ['Видео ▶ / ⏸', 'К строкам', 'Открыть в YouTube', 'Строки. Стрелки вверх и вниз — выбрать строку. ОК — перейти к ней в видео.'],
+  en: ['Video ▶ / ⏸', 'Go to lines', 'Open in YouTube', 'Transcript. Use Up and Down to select a line, then OK to seek to it.'],
+  he: ['וידאו ▶ / ⏸', 'לשורות', 'פתיחה ב-YouTube', 'תמלול. השתמשו בחצים למעלה ולמטה לבחירת שורה ובאישור למעבר אליה בסרטון.'],
+};
+let roomTvRow = -1;
+function roomTvSync() {
+  const mount = $('roomReaderTable');
+  const video = roomMediaAudio?.video?.videoId;
+  const active = !!(roomTvLayout.matches && video);
+  $('roomTvControls').hidden = !active;
+  document.body.classList.toggle('room-tv', active);
+  if (active) {
+    const [play, rows, youtube, instructions] = roomTvLabels[document.documentElement.lang] || roomTvLabels.en;
+    $('roomTvPlay').textContent = play;
+    $('roomTvRows').textContent = rows;
+    $('roomTvYoutube').textContent = youtube;
+    $('roomTvYoutube').href = 'https://www.youtube.com/watch?v=' + encodeURIComponent(video);
+    mount.tabIndex = 0;
+    mount.setAttribute('aria-label', instructions);
+  } else {
+    mount.removeAttribute('tabindex');
+    mount.removeAttribute('aria-label');
+    roomTvRow = -1;
+  }
+  applyStudyModeClass();
+}
+function roomTvSelectRow(index) {
+  const mount = $('roomReaderTable');
+  mount.querySelector('.room-tv-target')?.classList.remove('room-tv-target');
+  if (positionReaderRow(index, 'auto')) {
+    roomTvRow = index;
+    mount.querySelector('tr[data-row-idx="' + index + '"]')?.classList.add('room-tv-target');
+  }
+}
+function roomTvWire() {
+  const mount = $('roomReaderTable'), play = $('roomTvPlay'), rows = $('roomTvRows');
+  const youtube = $('roomTvYoutube');
+  play.addEventListener('click', () => {
+    if (window.StudioMediaKaraoke?.isActive()) StudioMediaKaraoke.pause();
+    else roomMediaPlayOriginal();
+  });
+  rows.addEventListener('click', () => mount.focus());
+  mount.addEventListener('focus', () => roomTvSelectRow(Math.max(0, _sessionLastRow)));
+  mount.addEventListener('blur', () => mount.querySelector('.room-tv-target')?.classList.remove('room-tv-target'));
+  mount.addEventListener('keydown', (event) => {
+    if (event.target !== mount || !document.body.classList.contains('room-tv')) return;
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      const next = roomTvRow + (event.key === 'ArrowDown' ? 1 : -1);
+      if (next < 0) $('readerBack').focus();
+      else if (next < readerRows.length) roomTvSelectRow(next);
+    } else if (event.key === 'Enter') {
+      if (roomMediaAudio?.timing && StudioMediaKaraoke.getAudioEl()) {
+        play.focus();
+        StudioMediaKaraoke.seekToRow(roomTvRow);
+      }
+    } else if (event.key === 'ArrowLeft') play.focus();
+    else return;
+    event.preventDefault();
+  });
+  const controls = [$('readerBack'), play, rows, youtube];
+  for (const control of controls) control.addEventListener('keydown', (event) => {
+    if (!document.body.classList.contains('room-tv')) return;
+    const index = controls.indexOf(control);
+    if (event.key === 'ArrowDown') (index === 0 ? play : mount).focus();
+    else if (event.key === 'ArrowUp' && index > 0) controls[0].focus();
+    else if (event.key === 'ArrowRight') (controls[index + 1] || mount).focus();
+    else if (event.key === 'ArrowLeft' && index > 0) controls[index - 1].focus();
+    else return;
+    event.preventDefault();
+  });
+  window.addEventListener('resize', roomTvSync, { passive: true });
+  document.addEventListener('i18n:changed', roomTvSync);
 }
 function roomMediaWireOnce() {
   if (_roomMediaWired) return; _roomMediaWired = true;
+  if (roomTvRequested) roomTvWire();
   // Tap-seek: делегат на СТАБИЛЬНОМ #roomReaderTable (innerHTML пересобирается ВНУТРИ него).
   // Интерактивные цели Зала (морфология .rm-w, кнопки, ссылки) не перехватываются — тап по
   // слову остаётся морфологией, тап по «пустому» месту строки во время playback = перемотка.
@@ -7028,10 +7124,12 @@ function positionReaderRow(idx, behavior) {
     const MRC = window.MaterialRevisionCore;
     if (MRC && typeof MRC.computeContextScrollTop === 'function') {
       const cRect = mount.getBoundingClientRect();
+      const headerHeight = document.body.classList.contains('room-tv')
+        ? (mount.querySelector('thead')?.getBoundingClientRect().height || 0) : 0;
       mount.scrollTop = MRC.computeContextScrollTop({
         scroll_top: mount.scrollTop,
-        container_top: cRect.top,
-        container_height: mount.clientHeight,
+        container_top: cRect.top + headerHeight,
+        container_height: mount.clientHeight - headerHeight,
         row_top: tr.getBoundingClientRect().top,
         previous_row_height: prev ? prev.getBoundingClientRect().height : 0,
         gap: 2,

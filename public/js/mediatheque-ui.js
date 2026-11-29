@@ -103,14 +103,22 @@ async function api(path, body, idempotencyKey) {
     headers['Content-Type'] = 'application/json'; headers['X-Idempotency-Key'] = idempotencyKey || uid();
     try { headers['X-LP-CSRF'] = localStorage.getItem('cloud.csrf') || ''; } catch (_) {}
   }
-  const response = await fetch(path, { signal: AbortSignal.timeout(/:publish|materials:/.test(path) ? 300000 : 30000), method: body === undefined ? 'GET' : 'POST', credentials: 'same-origin', cache: 'no-store', headers,
-    body: body === undefined ? undefined : JSON.stringify(body) });
-  return readPublicationResponse(response);
+  const timeout = /:publish|materials:/.test(path) ? 300000 : 30000;
+  const controller = typeof AbortSignal.timeout === 'function' ? null : new AbortController();
+  const timer = controller && setTimeout(() => controller.abort(), timeout);
+  try {
+    const response = await fetch(path, { signal: controller ? controller.signal : AbortSignal.timeout(timeout), method: body === undefined ? 'GET' : 'POST', credentials: 'same-origin', cache: 'no-store', headers,
+      body: body === undefined ? undefined : JSON.stringify(body) });
+    return await readPublicationResponse(response);
+  } finally {
+    if (controller) clearTimeout(timer);
+  }
 }
 function documentState() { return state.space === 'personal' ? state.personal : state.editing && state.draft ? state.draft : state.published; }
 function structure() { return documentState().structure; }
 function canEdit() { return !state.preview && (state.space === 'personal' ? state.localReady : state.owner && state.editing && !!state.draft); }
 function organizeMode() { return state.editing && canEdit(); }
+const tvCatalog = new URLSearchParams(location.search).get('tv') === '1';
 function structureActions(type, id) {
   if (!canEdit()) return '';
   return button('edit-' + type, t('edit'), `data-id="${esc(id)}"`)
@@ -118,6 +126,7 @@ function structureActions(type, id) {
 }
 function makeHref(next = {}) {
   const params = new URLSearchParams();
+  if (tvCatalog) params.set('tv', '1');
   params.set('space', next.space || state.space); params.set('section', next.section || state.section);
   const f = next.filters || state.filters;
   params.set('filters', JSON.stringify(f));
@@ -348,10 +357,11 @@ function duration(value) {
 }
 function materialHref(item) {
   if (!item.available) return '';
-  const back = '&from=mediatheque&return_to=' + encodeURIComponent(makeHref({ viewId: state.viewId, page: state.page }));
-  if (state.space === 'personal' && item.localId) return '/library.html?my_text=' + encodeURIComponent(item.localId) + back;
+  const reader = tvCatalog ? '/study-library.html?' : '/library.html?';
+  const back = (tvCatalog ? '&tv=1' : '') + '&from=mediatheque&return_to=' + encodeURIComponent(makeHref({ viewId: state.viewId, page: state.page }));
+  if (state.space === 'personal' && item.localId) return reader + 'my_text=' + encodeURIComponent(item.localId) + back;
   const r = item.ref;
-  return '/library.html?public_corpus=' + encodeURIComponent(r.slug) + '&public_work=' + encodeURIComponent(r.workId)
+  return reader + 'public_corpus=' + encodeURIComponent(r.slug) + '&public_work=' + encodeURIComponent(r.workId)
     + '&public_snapshot=' + r.snapshotHash + back;
 }
 function publicMaterialLink(item) {
@@ -1396,6 +1406,36 @@ window.addEventListener('localdb:refresh', refreshVisibleLibrary);
 $('ml-dialog').addEventListener('close', () => { if (externalRefreshDirty) refreshVisibleLibrary(); });
 document.addEventListener('visibilitychange', refreshVisibleLibrary);
 window.addEventListener('popstate', () => { clearTimeout(searchTimer); searchRouteStarted = false; state.editing = false; state.preview = false; restorePresentation(new URLSearchParams(location.search).get('space') === 'personal' ? 'personal' : 'public', true); render(); restoreLocation(history.state?.ml); });
+if (tvCatalog) {
+  document.body.classList.add('ml-tv');
+  document.addEventListener('keydown', (event) => {
+    const directions = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+    const direction = directions[event.key];
+    if (!direction || event.defaultPrevented || event.target.closest?.('input, select, textarea, [contenteditable]')) return;
+    const scope = $('ml-dialog').open ? $('ml-dialog') : $('ml-root');
+    const current = document.activeElement;
+    const targets = [...scope.querySelectorAll('a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled)')]
+      .filter(node => node !== current && node.tabIndex >= 0 && node.getClientRects().length);
+    let next = targets[0];
+    if (scope.contains(current) && current.matches('a, button')) {
+      const origin = current.getBoundingClientRect();
+      const [dx, dy] = direction;
+      let best = Infinity;
+      next = null;
+      for (const node of targets) {
+        const rect = node.getBoundingClientRect();
+        const x = (rect.left + rect.right - origin.left - origin.right) / 2;
+        const y = (rect.top + rect.bottom - origin.top - origin.bottom) / 2;
+        const forward = x * dx + y * dy;
+        const score = forward + 3 * Math.abs(x * dy + y * dx);
+        if (forward > 4 && score < best) { best = score; next = node; }
+      }
+    }
+    if (!next) return;
+    event.preventDefault();
+    next.focus();
+  });
+}
 applyTheme(); restorePresentation(new URLSearchParams(location.search).get('space') === 'personal' ? 'personal' : 'public', true);
 loadAll();
 

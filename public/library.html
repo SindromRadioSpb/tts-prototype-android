@@ -1553,7 +1553,7 @@
        (480px, 16:9, outside the scrolling table so it never moves), the word card docked under
        it, the table right. Header rows span both columns. RTL mirrors the grid by itself. */
     .room-word-dock-hint[hidden] { display: none; }
-    @media (min-width: 1024px) {
+    @media (min-width: 850px) {
       body.room-study.room-word-docked #roomReader {
         --room-dock-w: clamp(360px, 38vw, 480px);
         display: grid; grid-template-columns: var(--room-dock-w) minmax(0, 1fr);
@@ -1581,6 +1581,26 @@
         border: 1px solid var(--border-soft); border-radius: 8px; box-shadow: none; transform: none;
         padding-bottom: 16px;
       }
+    }
+    #roomTvControls[hidden] { display: none; }
+    #roomTvControls { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; flex-basis: 100%; }
+    body.room-tv #roomMediaYtMount { flex-basis: 100%; min-width: 0; }
+    body.room-tv.room-study #roomMediaYtMount iframe { display: block; width: 100%; min-height: 200px; }
+    body.room-tv .room-media-note[data-youtube-error]:not([data-youtube-error=""])::after { content: " (" attr(data-youtube-error) ")"; overflow-wrap: anywhere; }
+    body.room-tv .room-media-note { font-size: 1rem; }
+    body.room-tv #roomReader :focus { outline: 3px solid var(--accent); outline-offset: 2px; }
+    body.room-tv #roomReaderTable:focus { outline-offset: -4px; }
+    body.room-tv #proTable tr.room-tv-target td { box-shadow: inset 0 2px var(--accent), inset 0 -2px var(--accent); }
+    @media (min-width: 850px) {
+      body.room-tv.room-word-docked #roomReader { --room-dock-w: min(43vw, 90vh); padding-inline: 3vw; }
+      html[dir="rtl"] body.room-tv.room-word-docked #roomReader { grid-template-columns: minmax(0, 1fr) var(--room-dock-w); }
+      html[dir="rtl"] body.room-tv.room-word-docked #roomMediaBar,
+      html[dir="rtl"] body.room-tv.room-word-docked #roomWordDockHint { grid-column: 2; }
+      html[dir="rtl"] body.room-tv.room-word-docked #roomReaderTable { grid-column: 1; }
+      html[dir="rtl"] body.room-tv.room-word-docked .rm-sheet { inset-inline-start: auto; inset-inline-end: 3vw; }
+      body.room-tv.room-word-docked .rm-sheet { width: var(--room-dock-w, min(43vw, 90vh)); }
+      body.room-tv.room-word-docked #roomReader #proTable td { font-size: clamp(17px, 1.3vw, 25px); }
+      body.room-tv #roomTvControls button { min-height: 44px; font-size: 1rem; }
     }
 
     /* Рельс: колонка сжата до кнопки ▶ 44px (цель пальца, R2 2026-09-25) — иконки центрируются и теряют лишние отступы.
@@ -3356,6 +3376,11 @@
        Post-render chrome — parity-locked билдер не тронут. Управление: library-ui.js (roomMedia*). -->
   <div id="roomMediaBar" hidden>
     <span id="roomMediaBarNote" class="room-media-note"></span>
+    <div id="roomTvControls" hidden>
+      <button id="roomTvPlay" class="reader-aids-toggle" type="button"></button>
+      <button id="roomTvRows" class="reader-aids-toggle" type="button"></button>
+      <a id="roomTvYoutube" class="reader-back" rel="noopener"></a>
+    </div>
     <a id="roomMediaStudioLink" class="room-media-studio-link" hidden target="_blank" rel="noopener" data-i18n="room.media.openInStudio">Открыть в Студии ↗</a>
     <div id="roomMediaLocalStage" class="room-media-local-stage" hidden>
       <audio id="roomMediaLocalPlayer" controls preload="metadata" data-i18n-aria-label="studio.media.sourcePlayer" aria-label="Исходное аудио / видео"></audio>
@@ -3424,7 +3449,7 @@
       <span class="room-footer-credit"><span data-i18n="footer.madeBy">Made with ❤️ by</span> <span data-i18n="footer.devName">Kolosei Peter</span></span>
       <a href="https://github.com/SindromRadioSpb/tts-prototype-android" target="_blank" rel="noopener" data-i18n="footer.githubLink">GitHub</a>
       <a href="/db-diagnostics.html" target="_blank" rel="noopener" data-i18n="dashboard.secDiag">Диагностика системы</a>
-      <button class="room-footer-version" id="roomFooterVersion" type="button" data-i18n-title="room.footer.about" title="О Зале">v3.11.930</button>
+      <button class="room-footer-version" id="roomFooterVersion" type="button" data-i18n-title="room.footer.about" title="О Зале">v3.11.931</button>
     </p>
   </div>
 </div>
@@ -3714,7 +3739,7 @@
 <script src="/js/media-store.js?v=671"></script>
 <script src="/js/asr-transcript.js"></script>
 <script src="/js/studio-media-karaoke.js?v=729"></script>
-<script src="/js/studio-yt-player.js?v=736"></script>
+<script src="/js/studio-yt-player.js?v=931"></script>
 <script src="/js/table-presets.js?v=782"></script>
 <script src="/js/media-host.js?v=783"></script>
 <!-- Exact Studio text→revision binding is the canonical Room timing authority.
@@ -3774,7 +3799,7 @@
 <script src="/js/news-outlets.js?v=918"></script>
 <script src="/js/news-reader.js?v=912"></script>
 <script src="/js/news-local-sweep.js?v=885"></script>
-<script type="module" src="/js/library-ui.js?v=920"></script>
+<script type="module" src="/js/library-ui.js?v=931"></script>
 <script src="/js/tutor-client.js?v=2"></script>
 <script src="/js/tutor-practice.js?v=2"></script>
 <script src="/js/tutor-notebook.js?v=718"></script>

@@ -34,7 +34,9 @@
   function capability() {
     // A dedicated top-level reader has no COEP and needs no credentialless exception.
     // The isolated Studio/Room shells keep their existing capability gate.
-    if (typeof window !== 'undefined' && typeof HTMLIFrameElement !== 'undefined' && window.crossOriginIsolated === false) {
+    if (typeof window !== 'undefined' && typeof HTMLIFrameElement !== 'undefined' &&
+        (window.crossOriginIsolated === false ||
+         (window.crossOriginIsolated === undefined && typeof location !== 'undefined' && location.pathname === '/study-library.html'))) {
       return { supported: true, reason: 'ordinary-embed', credentialless: false };
     }
     if (typeof window === "undefined" || typeof HTMLIFrameElement === "undefined" ||
@@ -206,12 +208,14 @@
         var iframe = document.createElement("iframe");
         if (cap.reason !== 'ordinary-embed') iframe.setAttribute("credentialless", "");
         iframe.setAttribute("allow", "autoplay; encrypted-media; picture-in-picture");
-        iframe.setAttribute("allowfullscreen", "");
+        var inlineOnly = options && options.inlineOnly;
+        if (!inlineOnly) iframe.setAttribute("allowfullscreen", "");
         iframe.setAttribute("referrerpolicy", "strict-origin-when-cross-origin");
         iframe.setAttribute("title", "YouTube");
         iframe.width = "100%"; iframe.height = "200"; iframe.style.border = "0";
         iframe.src = "https://www.youtube.com/embed/" + videoId +
-                     "?enablejsapi=1&playsinline=1&rel=0&origin=" + encodeURIComponent(location.origin);
+                     "?enablejsapi=1&playsinline=1&rel=0&origin=" + encodeURIComponent(location.origin) +
+                     (inlineOnly ? "&fs=0" : "");
         mountEl.appendChild(iframe);
         var settled = false;
         function removeAbort() { if (signal) signal.removeEventListener('abort', abort); }

@@ -18,10 +18,16 @@ test('public catalogue is usable while local data, tutor and owner draft are pen
   local.resolve();tutor.resolve({enabled:true});await pending;assert.equal(context.tutorEnabled,true);
 });
 test('a public material link retains public identity even if its local copy exists',()=>{
-  const context={state:{space:'public'},makeHref:()=>'/mediatheque.html',encodeURIComponent};vm.createContext(context);
+  const context={state:{space:'public'},tvCatalog:false,makeHref:()=>'/mediatheque.html',encodeURIComponent};vm.createContext(context);
   vm.runInContext(source.slice(source.indexOf('function materialHref('),source.indexOf('\nfunction publicMaterialLink(')),context);
   context.item={available:true,localId:'private-browser-id',ref:{slug:'video',workId:'episode',snapshotHash:'abc'}};
   const href=vm.runInContext('materialHref(item)',context);
   assert.match(href,/public_corpus=video&public_work=episode&public_snapshot=abc/);assert.doesNotMatch(href,/my_text/);
+  context.tvCatalog=true;context.makeHref=()=>'/mediatheque.html?tv=1';
+  const tvHref=new URL(vm.runInContext('materialHref(item)',context),'https://example.test');
+  assert.equal(tvHref.pathname,'/study-library.html');
+  assert.equal(tvHref.searchParams.get('tv'),'1');
+  assert.equal(tvHref.searchParams.get('public_snapshot'),'abc');
+  assert.equal(tvHref.searchParams.get('return_to'),'/mediatheque.html?tv=1');
   context.state.space='personal';assert.match(vm.runInContext('materialHref(item)',context),/my_text=private-browser-id/);
 });

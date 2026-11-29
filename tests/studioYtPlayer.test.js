@@ -101,6 +101,11 @@ test('ordinary top-level study page supports browsers without credentialless, is
     assert.equal(freshModule().capability().supported,true);
     global.window.crossOriginIsolated = true;
     assert.equal(freshModule().capability().supported,false);
+    delete global.window.crossOriginIsolated;
+    global.location.pathname = '/study-library.html';
+    assert.equal(freshModule().capability().reason, 'ordinary-embed');
+    global.location.pathname = '/library.html';
+    assert.equal(freshModule().capability().supported, false);
   } finally { uninstallBrowserMocks(); }
 });
 
@@ -151,6 +156,23 @@ FakePlayer.prototype.getOption = function () { return []; };
 FakePlayer.prototype.playVideo = function () { this._state = 1; };
 FakePlayer.prototype.pauseVideo = function () { this._state = 2; };
 FakePlayer.prototype.destroy = function () { this._destroyed = true; };
+
+test('the TV player stays inline, with fullscreen still available in the regular player', async () => {
+  installBrowserMocks();
+  global.window.YT = { Player: FakePlayer };
+  try {
+    const player = freshModule();
+    const regular = makeFakeEl('div');
+    const tv = makeFakeEl('div');
+    await player.create(regular, 'iG9CE55wbtY');
+    await player.create(tv, 'iG9CE55wbtY', { inlineOnly: true });
+    assert.equal(regular.children[0]._attrs.allowfullscreen, '');
+    assert.equal(new URL(regular.children[0].src).searchParams.get('fs'), null);
+    assert.equal(tv.children[0]._attrs.allowfullscreen, undefined);
+    assert.equal(new URL(tv.children[0].src).searchParams.get('fs'), '0');
+    assert.equal(tv.children[0]._attrs.referrerpolicy, 'strict-origin-when-cross-origin');
+  } finally { uninstallBrowserMocks(); }
+});
 
 test("loadApi(): a failed script load clears the cached promise so a later create() retries (review finding: apiPromise never reset on rejection)", async () => {
   var mocks = installBrowserMocks();
