@@ -8,6 +8,8 @@ const read=p=>JSON.parse(fs.readFileSync(p));
 const arg=n=>process.argv.find(a=>a.startsWith('--'+n+'='))?.slice(n.length+3);
 const task=path.resolve(ROOT,arg('task')||'.tmp/context-ai'),candidate=path.join(task,'candidate');
 const version=Number(arg('version')||12),workIds=(arg('works')||'3557,42674,10291').split(',');
+const preservationOnly=process.argv.includes('--preservation-only');
+const warmWork=workIds[1];
 (async()=>{
  let child,browser,base=arg('base');const result={scope:base?'production anonymous disposable browser':'isolated loopback browser',cases:[],errors:[],denied:[]};
  const cards=read(path.join(candidate,'corpus-index-v'+version+'.json')).ready;
@@ -15,7 +17,7 @@ const version=Number(arg('version')||12),workIds=(arg('works')||'3557,42674,1029
   const dataDir=fs.mkdtempSync(path.join(os.tmpdir(),'lp-context-'));
   const works=path.join(dataDir,'benyehuda','works');
   fs.mkdirSync(works,{recursive:true});
-  for(const id of workIds){
+  for(const id of preservationOnly&&warmWork?[warmWork]:workIds){
    const card=cards.find(c=>c.id===id),body=path.join(candidate,card.file);
    if(fs.existsSync(body))fs.copyFileSync(body,path.join(works,path.basename(body)));
   }
@@ -24,20 +26,24 @@ const version=Number(arg('version')||12),workIds=(arg('works')||'3557,42674,1029
  }
  try{
   browser=await chromium.launch({headless:true});
-  const context=await browser.newContext({serviceWorkers:'block',viewport:{width:1280,height:900}});
-  await context.addInitScript(()=>{localStorage.setItem('app.locale','ru');localStorage.setItem('phase6Decision_v1','declined');localStorage.setItem('onboardingSeen_v1','1');localStorage.setItem('room.wordGloss','1');localStorage.setItem('room.wordGlossAi','0');});
-  await context.route('**/*',async route=>{
-   const r=route.request(),url=new URL(r.url());
-   if(url.origin!==base||!['GET','HEAD'].includes(r.method())){if(!['GET','HEAD'].includes(r.method()))result.denied.push(url.pathname);return route.abort();}
-   if(child&&url.pathname.startsWith('/data/benyehuda/')){
-    const file=path.join(candidate,url.pathname.slice('/data/benyehuda/'.length));
-    if(fs.existsSync(file))return route.fulfill({status:200,contentType:'application/json',body:fs.readFileSync(file)});
-   }
-   return route.continue();
-  });
-  const page=await context.newPage();page.setDefaultTimeout(90000);page.on('pageerror',e=>result.errors.push(e.message));
+  const readerSession=async()=>{
+   const context=await browser.newContext({serviceWorkers:'block',viewport:{width:1280,height:900}});
+   await context.addInitScript(()=>{localStorage.setItem('app.locale','ru');localStorage.setItem('phase6Decision_v1','declined');localStorage.setItem('onboardingSeen_v1','1');localStorage.setItem('room.wordGloss','1');localStorage.setItem('room.wordGlossAi','0');});
+   await context.route('**/*',async route=>{
+    const r=route.request(),url=new URL(r.url());
+    if(url.origin!==base||!['GET','HEAD'].includes(r.method())){if(!['GET','HEAD'].includes(r.method()))result.denied.push(url.pathname);return route.abort();}
+    if(child&&url.pathname.startsWith('/data/benyehuda/')){
+     const file=path.join(candidate,url.pathname.slice('/data/benyehuda/'.length));
+     if(fs.existsSync(file))return route.fulfill({status:200,contentType:'application/json',body:fs.readFileSync(file)});
+    }
+    return route.continue();
+   });
+   const page=await context.newPage();page.setDefaultTimeout(90000);page.on('pageerror',e=>result.errors.push(e.message));
+   return {context,page};
+  };
   // The real deep link imports and displays the publisher layer without a model key.
-  for(const id of workIds){
+  for(const id of preservationOnly?[]:workIds){
+   const {context,page}=await readerSession();
    let card=cards.find(c=>c.id===id),part='';
    if(card.toc_file){const toc=read(path.join(candidate,card.toc_file));const selected=toc.parts[1];part=selected.part_id;card={...card,segments:selected.rows};}
    console.log('Opening '+id);await page.goto(base+'/library.html?canon=skip&corpus_work='+id+(part?'&part='+encodeURIComponent(part):''),{waitUntil:'domcontentloaded'});
@@ -45,16 +51,20 @@ const version=Number(arg('version')||12),workIds=(arg('works')||'3557,42674,1029
    catch(e){console.log(await page.evaluate(()=>({url:location.href,errors:document.body.innerText.slice(-1800),rows:document.querySelectorAll('#roomReaderTable tbody tr').length,words:document.querySelectorAll('.rm-w').length,gloss:document.querySelector('.rm-w[data-gloss]')?.outerHTML})));throw e;}
    const evidence=await page.evaluate(()=>({rows:document.querySelectorAll('#roomReaderTable #proTable tbody tr').length,ai:document.querySelectorAll('#roomReaderTable .rm-w[data-gloss-source="ai"]').length,coverage:document.querySelector('.rm-context-coverage')?.textContent}));
    assert.ok(evidence.ai>0);result.cases.push({work:id,...evidence});console.log('Visible context '+id);
+   if(id===workIds.at(-1))await page.screenshot({path:path.join(task,child?'candidate-reader.png':'production-reader.png')});
+   await context.close();
   }
-  await page.screenshot({path:path.join(task,child?'candidate-reader.png':'production-reader.png')});
   // Existing saved edition: a user translation and manual gloss must survive.
+  const {page}=await readerSession();
   const card=cards.find(c=>c.id===workIds[0]);
   const oldBody=version===12
     ? read(path.join(task,'enrichment-report.json')).works.find(w=>w.work_id===card.id).parts[0].old_file
     : read(path.join(candidate,'learning-release-v'+version+'.json')).works.find(w=>w.work_id===card.id).old_body;
   const baseline=read(path.join(task,'baseline',oldBody));
-  await page.goto(base+'/library.html?canon=skip&corpus=skip',{waitUntil:'domcontentloaded'});
+  const warmUrl=warmWork?'corpus_work='+encodeURIComponent(warmWork):'corpus=skip';
+  await page.goto(base+'/library.html?canon=skip&'+warmUrl,{waitUntil:'domcontentloaded'});
   await page.waitForFunction(()=>window.__localDB&&window.WordGlossAI&&window.CorpusMaterialize);
+  if(warmWork)await page.waitForFunction(()=>!!document.querySelector('#roomReaderTable #proTable tbody tr'));
   const preserved=await page.evaluate(async({card,baseline,version})=>{
    const db=window.__localDB,AI=WordGlossAI;
    await db.importBundle(baseline,{mode:'skip'});
@@ -76,5 +86,5 @@ const version=Number(arg('version')||12),workIds=(arg('works')||'3557,42674,1029
   },{card,baseline,version});
   assert.equal(preserved.same,true);assert.equal(preserved.manual,'Моя правка слова');assert.equal(preserved.refresh.imported,false);assert.equal(preserved.refresh.wordGlossAi.rejected,1);assert.equal(preserved.reviewCount,1);
   result.preservation=preserved;assert.deepEqual(result.errors,[]);assert.deepEqual(result.denied,[]);result.result='PASS';console.log(JSON.stringify(result));
- }finally{if(browser)await browser.close();if(child)child.kill();fs.writeFileSync(path.join(task,arg('base')?'production-browser.json':'candidate-browser.json'),JSON.stringify(result,null,2));}
+ }finally{if(browser)await browser.close();if(child)child.kill();const label=arg('base')?'production':'candidate';fs.writeFileSync(path.join(task,label+(preservationOnly?'-preservation.json':'-browser.json')),JSON.stringify(result,null,2));}
 })().catch(e=>{console.error(e);process.exitCode=1;});
