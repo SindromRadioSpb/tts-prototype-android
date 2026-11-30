@@ -22,11 +22,11 @@ const fnSource = (name) => {
   return ui.slice(start, i + 1);
 };
 
-test("the layout flag: study mode + visible media + ≥1024px", () => {
+test("the layout flag: study mode docks visible media on desktop and TV", () => {
   const apply = fnSource("roomMediaApplyLayout");
   assert.match(apply, /roomWordDockSync\(mediaVisible\);/);
   const sync = fnSource("roomWordDockSync");
-  assert.match(sync, /document\.body\.classList\.contains\('room-study'\) && !!mediaVisible && window\.innerWidth >= 1024/);
+  assert.match(sync, /document\.body\.classList\.contains\('room-study'\) && !!mediaVisible &&\s*\(document\.body\.classList\.contains\('room-tv'\) \|\| window\.innerWidth >= 1024\)/);
   assert.match(sync, /document\.body\.classList\.toggle\('room-word-docked', docked\)/);
   assert.match(sync, /setProperty\('--room-dock-top'/);
   assert.match(sync, /setAttribute\('aria-modal', docked \? 'false' : 'true'\)/);
@@ -35,7 +35,7 @@ test("the layout flag: study mode + visible media + ≥1024px", () => {
 });
 
 test("two columns: video left, table right, header rows across", () => {
-  assert.match(html, /@media \(min-width: 1024px\) \{\s*body\.room-study\.room-word-docked #roomReader \{\s*--room-dock-w: clamp\(360px, 38vw, 480px\);\s*display: grid; grid-template-columns: var\(--room-dock-w\) minmax\(0, 1fr\);/);
+  assert.match(html, /@media \(min-width: 850px\) \{\s*body\.room-study\.room-word-docked #roomReader \{\s*--room-dock-w: clamp\(360px, 38vw, 480px\);\s*display: grid; grid-template-columns: var\(--room-dock-w\) minmax\(0, 1fr\);/);
   assert.match(html, /body\.room-study\.room-word-docked #roomReader > \* \{ grid-column: 1 \/ -1; \}/);
   assert.match(html, /body\.room-study\.room-word-docked #roomMediaBar \{ grid-column: 1; grid-row: 20;/);
   assert.match(html, /body\.room-study\.room-word-docked #roomReaderTable \{ grid-column: 2; grid-row: 20 \/ 22;/);

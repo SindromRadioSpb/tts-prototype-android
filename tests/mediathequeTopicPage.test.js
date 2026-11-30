@@ -35,7 +35,7 @@ function ui(opts = {}, st = {}) {
     published: { structure: s, items: rows }, draft: null, localItems: [], localReady: true, owner: false, editing: false, preview: false,
     selected: new Set(), page: 1, viewId: '', topicSearch: '', expanded: new Set(), ...st };
   if (st.filters) state.filters = C.filters(st.filters);
-  const context = { C, P, state, URLSearchParams, URL, CSS: { escape: x => x }, location: { origin: 'https://x', pathname: '/mediatheque.html', search: '' },
+  const context = { C, P, state, URLSearchParams, URL, CSS: { escape: x => x }, navigator: { userAgent: 'Chrome' }, location: { href: 'https://x/mediatheque.html', origin: 'https://x', pathname: '/mediatheque.html', search: '' },
     tutorEnabled: true, topicCounts: new Map(), topicSamples: new Map(), projectionInputs: [],
     t: (k, v) => k + (v ? JSON.stringify(v) : ''), esc: x => String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;') };
   vm.createContext(context);

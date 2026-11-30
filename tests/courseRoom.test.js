@@ -112,7 +112,7 @@ async function localeEnv(edit) {
  vm.runInContext(block('destroyAtlasReader','function detachAtlasWords'),ctx);
  vm.runInContext(block('renderCorpus','// The open section'),ctx);
  ctx.activeTrack='corpus';
- const listenerStart=source.indexOf("  document.addEventListener('i18n:changed',");
+ const listenerStart=source.indexOf("  document.addEventListener('i18n:changed', () => {");
  const listenerEnd=source.indexOf('\n  });',listenerStart)+6;
  vm.runInContext(source.slice(listenerStart,listenerEnd),ctx);
  const locale=async lang=>{e.document.documentElement.lang=lang;const n=e.requests.length;

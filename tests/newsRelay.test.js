@@ -232,6 +232,7 @@ async function pcDbWithPilot() {
 }
 async function relayServer(t, { dropFirstReply = false } = {}) {
   const clock = () => Date.parse('2026-11-26T06:00:00Z');
+  t.mock.method(Date, 'now', clock); // Keep the client photo retention window on the pilot harvest day.
   const server = await intakeSetup({ now: clock });
   const r = await routesSetup(t, { relayIntake: server.intake, db: server.db, now: clock });
   const { key } = await r.relayAuth.issue('home PC', 'owner');

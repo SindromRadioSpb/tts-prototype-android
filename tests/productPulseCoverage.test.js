@@ -13,7 +13,7 @@ test("cross-surface material integration uses canonical post-render success poin
   const openRoom=room.slice(room.indexOf("async function openReader"),room.indexOf("function closeReader"));
   assert.ok(openRoom.indexOf("readerCore.openText")<openRoom.indexOf("ProductTelemetry?.confirmMaterialOpen"));
   assert.match(openRoom,/res && res\.ok && readerRows\.length/);
-  assert.match(media,/from=mediatheque/);assert.match(media,/\/library\.html\?my_text=/);assert.match(media,/\/library\.html\?public_corpus=/);
+  assert.match(media,/from=mediatheque/);assert.match(media,/return reader \+ 'my_text='/);assert.match(media,/return reader \+ 'public_corpus='/);
 });
 
 test("revision 1.2 models material route, collection and media without identifiers",()=>{
