@@ -1452,7 +1452,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/studio-media-editor.js?v=628",
   "/js/learning-compass-core.js",
   "/library.html",
-  "/js/library-ui.js?v=932",
+  "/js/library-ui.js?v=934",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-prefs.js?v=920",

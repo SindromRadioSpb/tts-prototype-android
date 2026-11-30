@@ -3,12 +3,25 @@
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),assert=require('node:assert/strict');
 const {fork}=require('node:child_process');const {chromium}=require('playwright');
 const {smokeServerEnv,SMOKE_SERVER_BOOTSTRAP,waitForSmokeServer}=require('../smoke-server-env');
-const ROOT=path.resolve(__dirname,'../..'),task=path.join(ROOT,'.tmp/context-ai'),candidate=path.join(task,'candidate');
+const ROOT=path.resolve(__dirname,'../..');
 const read=p=>JSON.parse(fs.readFileSync(p));
 const arg=n=>process.argv.find(a=>a.startsWith('--'+n+'='))?.slice(n.length+3);
+const task=path.resolve(ROOT,arg('task')||'.tmp/context-ai'),candidate=path.join(task,'candidate');
+const version=Number(arg('version')||12),workIds=(arg('works')||'3557,42674,10291').split(',');
 (async()=>{
  let child,browser,base=arg('base');const result={scope:base?'production anonymous disposable browser':'isolated loopback browser',cases:[],errors:[],denied:[]};
- if(!base){child=fork('-e',[SMOKE_SERVER_BOOTSTRAP],{cwd:ROOT,env:smokeServerEnv(fs.mkdtempSync(path.join(os.tmpdir(),'lp-context-')),0),silent:true,windowsHide:true});const logs=[];child.stdout.on('data',b=>logs.push(String(b)));child.stderr.on('data',b=>logs.push(String(b)));try{base='http://127.0.0.1:'+await waitForSmokeServer(child,60000);console.log('Isolated server '+base);}catch(e){console.error(logs.join('').slice(-5000));child.kill();throw e;}}
+ const cards=read(path.join(candidate,'corpus-index-v'+version+'.json')).ready;
+ if(!base){
+  const dataDir=fs.mkdtempSync(path.join(os.tmpdir(),'lp-context-'));
+  const works=path.join(dataDir,'benyehuda','works');
+  fs.mkdirSync(works,{recursive:true});
+  for(const id of workIds){
+   const card=cards.find(c=>c.id===id),body=path.join(candidate,card.file);
+   if(fs.existsSync(body))fs.copyFileSync(body,path.join(works,path.basename(body)));
+  }
+  child=fork('-e',[SMOKE_SERVER_BOOTSTRAP],{cwd:ROOT,env:smokeServerEnv(dataDir,0),silent:true,windowsHide:true});
+  const logs=[];child.stdout.on('data',b=>logs.push(String(b)));child.stderr.on('data',b=>logs.push(String(b)));try{base='http://127.0.0.1:'+await waitForSmokeServer(child,60000);console.log('Isolated server '+base);}catch(e){console.error(logs.join('').slice(-5000));child.kill();throw e;}
+ }
  try{
   browser=await chromium.launch({headless:true});
   const context=await browser.newContext({serviceWorkers:'block',viewport:{width:1280,height:900}});
@@ -23,9 +36,8 @@ const arg=n=>process.argv.find(a=>a.startsWith('--'+n+'='))?.slice(n.length+3);
    return route.continue();
   });
   const page=await context.newPage();page.setDefaultTimeout(90000);page.on('pageerror',e=>result.errors.push(e.message));
-  const cards=read(path.join(candidate,'corpus-index-v12.json')).ready;
   // The real deep link imports and displays the publisher layer without a model key.
-  for(const id of ['3557','42674','10291']){
+  for(const id of workIds){
    let card=cards.find(c=>c.id===id),part='';
    if(card.toc_file){const toc=read(path.join(candidate,card.toc_file));const selected=toc.parts[1];part=selected.part_id;card={...card,segments:selected.rows};}
    console.log('Opening '+id);await page.goto(base+'/library.html?canon=skip&corpus_work='+id+(part?'&part='+encodeURIComponent(part):''),{waitUntil:'domcontentloaded'});
@@ -36,11 +48,14 @@ const arg=n=>process.argv.find(a=>a.startsWith('--'+n+'='))?.slice(n.length+3);
   }
   await page.screenshot({path:path.join(task,child?'candidate-reader.png':'production-reader.png')});
   // Existing saved edition: a user translation and manual gloss must survive.
-  const card=cards.find(c=>c.id==='3557'),entry=read(path.join(task,'enrichment-report.json')).works.find(w=>w.work_id==='3557').parts[0];
-  const baseline=read(path.join(task,'baseline',entry.old_file));
+  const card=cards.find(c=>c.id===workIds[0]);
+  const oldBody=version===12
+    ? read(path.join(task,'enrichment-report.json')).works.find(w=>w.work_id===card.id).parts[0].old_file
+    : read(path.join(candidate,'learning-release-v'+version+'.json')).works.find(w=>w.work_id===card.id).old_body;
+  const baseline=read(path.join(task,'baseline',oldBody));
   await page.goto(base+'/library.html?canon=skip&corpus=skip',{waitUntil:'domcontentloaded'});
   await page.waitForFunction(()=>window.__localDB&&window.WordGlossAI&&window.CorpusMaterialize);
-  const preserved=await page.evaluate(async({card,baseline})=>{
+  const preserved=await page.evaluate(async({card,baseline,version})=>{
    const db=window.__localDB,AI=WordGlossAI;
    await db.importBundle(baseline,{mode:'skip'});
    const id=(await db.dbQuery('SELECT id FROM texts WHERE text_key=?',[card.text_key]))[0].id,rows=await db.getSentences(id);
@@ -55,10 +70,10 @@ const arg=n=>process.argv.find(a=>a.startsWith('--'+n+'='))?.slice(n.length+3);
    await AI.remember({schema:AI.LAYER_SCHEMA,rows:[manual]},rows);
    const snapshot=async()=>({rows:await db.dbQuery('SELECT * FROM sentences WHERE text_id=? ORDER BY order_index',[id]),progress:await db.dbQuery('SELECT * FROM text_progress WHERE text_id=?',[id]),bookmarks:await db.dbQuery('SELECT * FROM bookmarks WHERE text_id=?',[id]),notes:await db.dbQuery('SELECT * FROM notes_v2 WHERE text_id=?',[id]),reviews:await db.dbQuery('SELECT * FROM review_log ORDER BY id')});
    const before=await snapshot();
-   const refresh=await CorpusMaterialize.ensureBenYehudaWork(card,{db,Edition:BenYehudaLearningEdition,fetch:(u,o)=>fetch(u,o),catalogVersion:12});
+   const refresh=await CorpusMaterialize.ensureBenYehudaWork(card,{db,Edition:BenYehudaLearningEdition,fetch:(u,o)=>fetch(u,o),catalogVersion:version});
    const after=await snapshot(),gloss=await AI.wordAtData((await db.getSentences(id))[0],0);
    return{same:JSON.stringify(before)===JSON.stringify(after),manual:gloss.gloss,refresh,reviewCount:after.reviews.length};
-  },{card,baseline});
+  },{card,baseline,version});
   assert.equal(preserved.same,true);assert.equal(preserved.manual,'Моя правка слова');assert.equal(preserved.refresh.imported,false);assert.equal(preserved.refresh.wordGlossAi.rejected,1);assert.equal(preserved.reviewCount,1);
   result.preservation=preserved;assert.deepEqual(result.errors,[]);assert.deepEqual(result.denied,[]);result.result='PASS';console.log(JSON.stringify(result));
  }finally{if(browser)await browser.close();if(child)child.kill();fs.writeFileSync(path.join(task,arg('base')?'production-browser.json':'candidate-browser.json'),JSON.stringify(result,null,2));}
