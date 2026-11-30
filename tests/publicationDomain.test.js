@@ -243,7 +243,20 @@ test("publish is idempotent, immutable, hash-read-back verified and pointer/even
     assert.match(receipt.manifest_sha256, /^[0-9a-f]{64}$/);
     const corpus = await get(fixture.db, "SELECT current_edition_id,status FROM published_corpora WHERE corpus_id=?", [prepared.created.corpus_id]);
     assert.deepEqual(corpus, { current_edition_id: receipt.edition_id, status: "PUBLISHED" });
-    const publicRead = await fixture.repo.getPublicCorpus("study-songs");
+    let facetQueries = 0;
+    const dbAll = fixture.db.all;
+    fixture.db.all = function(sql, ...args) {
+      if (sql.includes('json_each(snapshot_json')) facetQueries++;
+      return dbAll.call(this,sql,...args);
+    };
+    const [publicRead, secondRead] = await Promise.all([
+      fixture.repo.getPublicCorpus("study-songs"), fixture.repo.getPublicCorpus("study-songs")
+    ]);
+    publicRead.items[0].tags.push('local mutation');
+    const workRead = await fixture.repo.getPublicWork('study-songs',secondRead.items[0].public_work_id);
+    assert.deepEqual(workRead.items[0].tags, secondRead.items[0].tags);
+    assert.ok(!workRead.items[0].tags.includes('local mutation'));
+    assert.equal(facetQueries, 1, 'concurrent catalogue and subsequent work share the snapshot projection');
     assert.equal(publicRead.edition.edition_id, receipt.edition_id);
     assert.equal(publicRead.edition.manifest_sha256, receipt.manifest_sha256);
     const learning = await fixture.repo.getPublicLearningIndex("study-songs");

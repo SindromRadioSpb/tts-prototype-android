@@ -620,6 +620,43 @@ function createPublicationRepo(options = {}) {
       FROM published_corpora c JOIN published_corpus_editions e ON e.edition_id=c.current_edition_id
      WHERE c.status='PUBLISHED' ORDER BY c.title,c.corpus_id`);
   }
+  // Only the small fields derived from immutable snapshot bytes are reusable.
+  // Corpus publication status, membership and item permissions are read from SQLite on every call.
+  const catalogFacets = new Map();
+  async function readCatalogFacets(editionId) {
+    const rows = await dbAll(database, `SELECT snapshot_sha256,
+      SUBSTR(COALESCE(json_extract(snapshot_json,'$.library.texts[0].level'),''),1,64) AS level,
+      SUBSTR(COALESCE(json_extract(snapshot_json,'$.library.texts[0].topic'),''),1,256) AS topic,
+      COALESCE(json_extract(snapshot_json,'$.library.texts[0].tags'),json_extract(snapshot_json,'$.library.texts[0].tags_json'),'[]') AS catalog_tags_json,
+      COALESCE(json_array_length(snapshot_json,'$.library.texts[0].rows'),0) AS rows_count,
+      (SELECT GROUP_CONCAT(DISTINCT SUBSTR(json_extract(row.value,'$.translation_provider'),1,64))
+        FROM json_each(snapshot_json,'$.library.texts[0].rows') row) AS translation_providers
+      FROM published_corpus_edition_items WHERE edition_id=? AND public_read_allowed=1 ORDER BY position_no`, [editionId]);
+    return new Map(rows.map(row => {
+      let tags = [];
+      try { tags = JSON.parse(row.catalog_tags_json); } catch (_) {}
+      return [row.snapshot_sha256, {
+        level: row.level, topic: row.topic, rows_count: row.rows_count,
+        tags: Array.isArray(tags) ? [...new Set(tags.map(value => String(value).trim().slice(0,64)).filter(Boolean))].slice(0,64) : [],
+        translation_providers: CatalogDiscovery.translationProvenance(row).providers.slice(0,16),
+      }];
+    }));
+  }
+
+  function catalogFacetsFor(editionId, items) {
+    if (items.length > 256) return readCatalogFacets(editionId);
+    const signature = items.map(item => item.snapshot_sha256).join(',');
+    const cached = catalogFacets.get(editionId);
+    if (cached && cached.signature === signature) return cached.loading;
+    if (!cached && catalogFacets.size >= 12) catalogFacets.delete(catalogFacets.keys().next().value);
+    const loading = readCatalogFacets(editionId);
+    const entry = {signature, loading};
+    catalogFacets.set(editionId, entry);
+    loading.catch(() => {
+      if (catalogFacets.get(editionId) === entry) catalogFacets.delete(editionId);
+    });
+    return loading;
+  }
   async function getPublicCorpus(slug) {
     const clean = cleanSlug(slug);
     const corpus = await dbGet(database, `SELECT c.corpus_id,c.slug,c.title,c.description,c.status,c.current_edition_id,
@@ -627,20 +664,13 @@ function createPublicationRepo(options = {}) {
       FROM published_corpora c JOIN published_corpus_editions e ON e.edition_id=c.current_edition_id
      WHERE c.slug=? AND c.status='PUBLISHED'`, [clean]);
     if (!corpus) fail("CORPUS_NOT_FOUND", 404);
-    const itemRows = await dbAll(database, `SELECT public_work_id,position_no,title,creator,snapshot_sha256,public_read_allowed,public_stream_allowed,package_download_allowed,rights_basis,rights_asserted_at,expected_audio_count,included_audio_count,asset_missing,package_complete,
-      SUBSTR(COALESCE(json_extract(snapshot_json,'$.library.texts[0].level'),''),1,64) AS level,
-      SUBSTR(COALESCE(json_extract(snapshot_json,'$.library.texts[0].topic'),''),1,256) AS topic,
-      COALESCE(json_extract(snapshot_json,'$.library.texts[0].tags'),json_extract(snapshot_json,'$.library.texts[0].tags_json'),'[]') AS catalog_tags_json,
-      COALESCE(json_array_length(snapshot_json,'$.library.texts[0].rows'),0) AS rows_count,
-      (SELECT GROUP_CONCAT(DISTINCT SUBSTR(json_extract(row.value,'$.translation_provider'),1,64))
-        FROM json_each(snapshot_json,'$.library.texts[0].rows') row) AS translation_providers
+    const itemRows = await dbAll(database, `SELECT public_work_id,position_no,title,creator,snapshot_sha256,public_read_allowed,public_stream_allowed,package_download_allowed,rights_basis,rights_asserted_at,expected_audio_count,included_audio_count,asset_missing,package_complete
       FROM published_corpus_edition_items WHERE edition_id=? AND public_read_allowed=1 ORDER BY position_no`, [corpus.edition_id]);
-    // Additive read-only projection of the already public, immutable snapshot.
-    // No bodies, private source passports or learner fields enter the catalog.
-    const items = itemRows.map(({ catalog_tags_json, ...item }) => {
-      let tags = []; try { tags = JSON.parse(catalog_tags_json); } catch (_) {}
-      return { ...item, tags: Array.isArray(tags) ? Array.from(new Set(tags.map(String).map(value => value.trim().slice(0,64)).filter(Boolean))).slice(0,64) : [],
-        translation_providers: CatalogDiscovery.translationProvenance(item).providers.slice(0,16) };
+    const facets = await catalogFacetsFor(corpus.edition_id, itemRows);
+    const items = itemRows.flatMap(item => {
+      const fields = facets.get(item.snapshot_sha256);
+      if (!fields) return []; // The item may have been purged between the two reads.
+      return [{ ...item, ...fields, tags: fields.tags.slice(), translation_providers: fields.translation_providers.slice() }];
     });
     return { corpus: { corpus_id: corpus.corpus_id, slug: corpus.slug, title: corpus.title, description: corpus.description }, edition: { edition_id: corpus.edition_id, edition_number: Number(corpus.edition_number), manifest_sha256: corpus.manifest_sha256, item_count: Number(corpus.item_count), asset_count: Number(corpus.asset_count), asset_missing: Number(corpus.asset_missing), package_complete: !!corpus.package_complete, published_at: corpus.published_at }, items };
   }
