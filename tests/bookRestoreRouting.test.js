@@ -80,6 +80,14 @@ test('new book import and repeats preserve keys, manual rows, progress, review l
  const h=await harness();try{
  const p=h.ai.rowPayloadFromData(row),layer={schema:h.ai.LAYER_SCHEMA,rows:[{order_index:0,key:p.key,glosses:[{gloss:'привет'}],mwe:[]}]};
  const bundle={library:{texts:[{...item,progress:{last_row_idx:0},word_gloss_ai_layer:layer}]}};
+ const remember=h.ai.remember;
+ let layers=0;
+ h.ai.remember=async(...args)=>{
+   // An independent SQL transaction must be possible while IndexedDB saves this layer.
+   h.db.run('BEGIN; COMMIT;');
+   layers++;
+   return remember(...args);
+ };
  const first=await h.importBundle(bundle,{userRestore:true});assert.equal(first.imported,1);assert.equal(first.errors.length,0);
  const id=h.query('SELECT id FROM texts')[0].id;
  const restoredPayload=h.ai.rowPayloadFromData(h.query('SELECT * FROM sentences')[0]);
@@ -88,6 +96,7 @@ test('new book import and repeats preserve keys, manual rows, progress, review l
  h.ai._mem.get(restoredPayload.storageKey).glosses[0]={gloss:'ручная подсказка',manual:true,ai_gloss:'привет'};
  const before=JSON.stringify(h.db.exec('SELECT * FROM texts;SELECT * FROM sentences;SELECT * FROM text_progress;SELECT * FROM review_log'));
  for(let i=0;i<2;i++){const result=await h.importBundle(bundle,{userRestore:true});assert.equal(result.skipped,1);assert.equal(result.imported,0);assert.equal(result.errors.length,0);}
+ assert.equal(layers,3);
  assert.equal(h.query('SELECT id FROM texts')[0].id,id);
  assert.equal(JSON.stringify(h.db.exec('SELECT * FROM texts;SELECT * FROM sentences;SELECT * FROM text_progress;SELECT * FROM review_log')),before);
  assert.equal(h.ai._mem.get(restoredPayload.storageKey).glosses[0].gloss,'ручная подсказка');

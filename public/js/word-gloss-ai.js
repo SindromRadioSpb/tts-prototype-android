@@ -151,23 +151,72 @@
     return _db;
   }
   async function idbGet(keys) {
+    if (!keys.length) return {};
     var db = await idb(); if (!db) return {};
-    return new Promise(function (resolve) {
-      var out = {}, tx; try { tx = db.transaction("rows", "readonly"); } catch (_) { resolve(out); return; }
+    return new Promise(function (resolve, reject) {
+      var out = {}, tx = db.transaction("rows", "readonly");
       var st = tx.objectStore("rows");
-      keys.forEach(function (k) { var r = st.get(k); r.onsuccess = function () { if (r.result) out[k] = r.result; }; });
-      tx.oncomplete = function () { resolve(out); }; tx.onerror = function () { resolve(out); };
+      function getOne(key) {
+        var request = st.get(key);
+        request.onsuccess = function () { if (request.result) out[key] = request.result; };
+      }
+      // Probe bounded ranges of sorted keys. Empty ranges cost one request, and
+      // adjacent hits can be read together without loading other materials' glosses.
+      var sorted = Array.from(new Set(keys)).sort();
+      if (sorted.length < 32 || !st.getAllKeys || !st.getAll || typeof IDBKeyRange === 'undefined') {
+        sorted.forEach(getOne);
+      } else {
+        for (var offset = 0; offset < sorted.length; offset += 128) {
+          readRange(sorted.slice(offset, offset + 128));
+        }
+      }
+      function readRange(chunk) {
+        var range = IDBKeyRange.bound(chunk[0], chunk[chunk.length - 1]);
+        var probe = st.getAllKeys(range, chunk.length + 1);
+        probe.onsuccess = function () {
+          var found = probe.result;
+          if (found.length > chunk.length) { chunk.forEach(getOne); return; }
+          var wanted = new Set(chunk);
+          for (var i = 0; i < found.length;) {
+            if (!wanted.has(found[i])) { i++; continue; }
+            var start = i++;
+            while (i < found.length && wanted.has(found[i])) i++;
+            readHits(found.slice(start, i));
+          }
+        };
+      }
+      function readHits(hits) {
+        if (hits.length === 1) { getOne(hits[0]); return; }
+        var request = st.getAll(IDBKeyRange.bound(hits[0], hits[hits.length - 1]));
+        request.onsuccess = function () {
+          var values = request.result;
+          hits.forEach(function (key, index) { out[key] = values[index]; });
+        };
+      }
+      tx.oncomplete = function () { resolve(out); };
+      // An incomplete read must never authorise replacing a manual correction.
+      tx.onabort = tx.onerror = function () { reject(tx.error || new Error("Gloss read failed")); };
     });
   }
   async function idbPut(entries) {
     var db = await idb(); if (!db || !entries.length) return;
-    return new Promise(function (resolve) {
-      try {
+    try {
+      await new Promise(function (resolve, reject) {
         var tx = db.transaction("rows", "readwrite"), st = tx.objectStore("rows");
-        entries.forEach(function (e) { st.put(e[1], e[0]); });
-        tx.oncomplete = function () { resolve(); }; tx.onerror = function () { resolve(); }; tx.onabort = function () { resolve(); };
-      } catch (_) { resolve(); }
-    });
+        tx.oncomplete = resolve;
+        tx.onabort = tx.onerror = function () { reject(tx.error || new Error("Gloss write failed")); };
+        try {
+          entries.forEach(function (e) { st.put(e[1], e[0]); });
+          if (typeof tx.commit === "function") tx.commit();
+        } catch (error) { tx.abort(); reject(error); }
+      });
+    } catch (error) {
+      // A failed transaction must be retried even if the publication is identical.
+      entries.forEach(function (e) {
+        if (e[1].imported && mem.get(e[0]) === e[1]) mem.delete(e[0]);
+      });
+      throw error;
+    }
   }
   async function hydratePayloads(ps) {
     // Two passes: a row's own key first, the alias / shared / legacy keys only for the rows it
@@ -533,6 +582,10 @@
     todo.forEach(function (x) {
       var mine = mem.get(x.p.storageKey);
       if (mine && mine.glosses) mine.glosses.forEach(function (g, i) { if (g && g.manual === true && x.val.glosses[i]) x.val.glosses[i] = g; });
+      // Reopening the same publication need not rewrite an identical saved row.
+      if (mine && mine.imported === true && mine.model === x.val.model && mine.shared === x.val.shared &&
+          JSON.stringify(mine.glosses) === JSON.stringify(x.val.glosses) &&
+          JSON.stringify(mine.mwe) === JSON.stringify(x.val.mwe)) return;
       mem.set(x.p.storageKey, x.val); put.push([x.p.storageKey, x.val]);
     });
     await idbPut(put);

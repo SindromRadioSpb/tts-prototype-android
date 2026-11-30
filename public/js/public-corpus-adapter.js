@@ -62,7 +62,7 @@
     return Object.freeze({ corpus, item: corpus.items[0], snapshot: clone(snapshot), assets: Object.freeze(assets) });
   }
   function prepareImportBundle(payload) {
-    const work = normalizeWork(payload), bundle = clone(work.snapshot);
+    const work = normalizeWork(payload), bundle = work.snapshot;
     const streamable = new Set(work.assets.filter(asset => asset.stream).map(asset => asset.asset_key));
     for (const [index, sourceText] of bundle.library.texts.entries()) {
       if (index === 0 && payload.field_evidence && payload.field_evidence.schema === 'published-field-evidence-v1') {

@@ -10,20 +10,32 @@ const StudioImportCore = require('../public/js/studio-import.js');
 // ── a minimal IndexedDB: one database, object stores keyed out of line ──
 function fakeIndexedDB() {
   const dbs = new Map();
+  let failNextWrite = false;
+  const calls = { get: 0, getAllKeys: 0, getAll: 0, put: 0 };
   const later = (fn) => setTimeout(fn, 0);
   function database(stores) {
     return {
       objectStoreNames: { contains: (n) => stores.has(n) },
       createObjectStore(n) { stores.set(n, new Map()); },
-      transaction(name) {
+      transaction(name, mode) {
+        if (mode === "readwrite" && failNextWrite) { failNextWrite = false; throw new Error("write unavailable"); }
         const tx = { oncomplete: null, onerror: null, onabort: null };
         let pending = 0, done = false;
         const finish = () => { if (!done && pending === 0) { done = true; later(() => tx.oncomplete && tx.oncomplete()); } };
         tx.objectStore = () => {
           const st = stores.get(name);
+          function read(method, fn) {
+            calls[method]++;
+            const r = {}; pending++;
+            later(() => { r.result = structuredClone(fn()); r.onsuccess?.(); pending--; finish(); });
+            return r;
+          }
+          const keysIn = range => [...st.keys()].sort().filter(k => k >= range.lower && k <= range.upper);
           return {
-            get(k) { const r = {}; pending++; later(() => { r.result = st.has(k) ? structuredClone(st.get(k)) : undefined; r.onsuccess && r.onsuccess(); pending--; finish(); }); return r; },
-            put(v, k) { st.set(k, structuredClone(v)); },
+            get(k) { return read('get', () => st.get(k)); },
+            getAllKeys(range, count) { return read('getAllKeys', () => keysIn(range).slice(0, count)); },
+            getAll(range) { return read('getAll', () => keysIn(range).map(k => st.get(k))); },
+            put(v, k) { calls.put++; st.set(k, structuredClone(v)); },
           };
         };
         later(finish);
@@ -44,12 +56,14 @@ function fakeIndexedDB() {
       });
       return rq;
     },
+    calls, failNextWrite: () => { failNextWrite = true; },
     _raw: (name, store) => dbs.get(name) && dbs.get(name).get(store),
   };
 }
 
 const { window, document } = parseHTML('<!doctype html><html><body><div id="m"></div></body></html>');
 global.window = window; global.document = document;
+global.IDBKeyRange = { bound: (lower, upper) => ({lower, upper}) };
 window.indexedDB = global.indexedDB = fakeIndexedDB();
 window.ReaderMorph = require('../public/js/reader-morph.js');
 window.WordGloss = { glossFor: async () => ({ text: 'словарь' }) };
@@ -336,4 +350,51 @@ test('an occurrence correction is locked, exported, survives an import, and reve
   AI._mem.clear();
   await AI.hydrate([tr]);
   assert.equal(AI.wordAt(tr, 1).gloss, 'необходимы');
+});
+
+test('bulk publication reads sparse and dense ranges and preserves corrections on repeated import', async () => {
+  await reset();
+  const rows = Array.from({length: 150}, (_, i) => ({ ...ROW, id: 'bulk-' + String(i).padStart(3, '0'), order_index: i }));
+  const payloads = rows.map(r => AI.rowPayloadFromData(r));
+  const layer = { schema: AI.LAYER_SCHEMA, rows: payloads.map((p,i) => ({ order_index: i, key: p.key, glosses: GLOSSES, mwe: [] })) };
+  const store = await deviceStore(), calls = window.indexedDB.calls;
+  let probes = calls.getAllKeys, writes = calls.put;
+  await AI.remember(layer, rows);
+  assert.ok(calls.getAllKeys > probes);
+  assert.equal(calls.put - writes, rows.length);
+  const manual = store.get(payloads[12].storageKey);
+  manual.glosses[0] = {gloss:'моя правка', manual:true, ai_gloss:'зачем'};
+  store.set(payloads[12].storageKey, manual);
+  const unrelated = payloads[11].storageKey + '-unrelated';
+  store.set(unrelated, {other:true});
+  store.delete(payloads[44].storageKey);
+  AI._mem.clear();
+  let bulk = calls.getAll;
+  writes = calls.put;
+  await AI.remember(layer, rows);
+  assert.ok(calls.getAll > bulk);
+  assert.equal(calls.put - writes, 1);
+  assert.equal((await AI.wordAtData(rows[12], 0)).gloss, 'моя правка');
+  assert.deepEqual(store.get(unrelated), {other:true});
+  // Dense, interleaved keys exceed the bounded probe and use exact lookups.
+  for (const p of payloads) store.set(p.storageKey + '-other', {other:true});
+  AI._mem.clear();
+  const singles = calls.get;
+  writes = calls.put;
+  await AI.remember(layer, rows);
+  assert.ok(calls.get > singles);
+  assert.equal(calls.put, writes);
+  assert.equal((await AI.wordAtData(rows[12], 0)).gloss, 'моя правка');
+});
+
+test('a failed gloss write can be retried in the same reader session', async () => {
+  await reset();
+  const row = {...ROW, id:'retry-gloss'};
+  const p = AI.rowPayloadFromData(row);
+  const layer = {schema:AI.LAYER_SCHEMA, rows:[{order_index:0, key:p.key, glosses:GLOSSES}]};
+  window.indexedDB.failNextWrite();
+  await assert.rejects(AI.remember(layer,[row]), /write unavailable/);
+  assert.equal((await deviceStore()).has(p.storageKey), false);
+  await AI.remember(layer,[row]);
+  assert.equal((await deviceStore()).get(p.storageKey).glosses[0].gloss, GLOSSES[0].gloss);
 });

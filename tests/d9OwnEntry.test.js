@@ -99,3 +99,12 @@ test('Д9.2: a mark follows the word where ≥ 80 % of the old key\'s places mov
   assert.equal(r.cleared, 1);
   assert.equal(r.belowShare, 1);                       // הַיּוֹם: 40 % — the mark on יוֹם stays where it is
 });
+
+test('empty learner marks complete spelling and identity migrations without a dictionary or sentence scan', async () => {
+  const db = {
+    async dbQuery(sql) { assert.match(sql, /FROM word_status/); return []; },
+    async setWordStatus() { assert.fail('empty marks cannot be moved'); },
+  };
+  assert.equal((await RM.migrateSpellingMarks(db, { force: true })).candidates, 0);
+  assert.equal((await RM.migrateIdentityD9(db, { force: true, get engine() { assert.fail('unused dictionary'); } })).marked, 0);
+});

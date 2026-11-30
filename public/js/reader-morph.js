@@ -4072,7 +4072,6 @@
     opts = opts || {};
     try { if (!opts.force && typeof localStorage !== "undefined" && localStorage.getItem(MIGRATION_KEY)) return null; } catch (_) {}
     if (!ldb || typeof ldb.dbQuery !== "function" || typeof ldb.setWordStatus !== "function") return null;
-    var eng = await ensureEngine(), NA = (typeof window !== "undefined" && window.NotesAutoGen) || eng.NA;
     var rows = await ldb.dbQuery("SELECT lemma_key, status, updated_at FROM word_status WHERE status != '' AND lemma_key NOT LIKE 'pid:%' AND lemma_key NOT LIKE 'note:%' AND lemma_key NOT LIKE 'sent:%' AND lemma_key NOT LIKE 'dl:%'", []);
     var bySk = new Map();
     (rows || []).forEach(function (r) {
@@ -4084,6 +4083,7 @@
     var sum = { at: new Date().toISOString(), candidates: (rows || []).length, moved: 0, conflictLaterSpelling: 0, conflictLaterLemma: 0, ambiguous: 0, noPlace: 0, unchanged: 0 };
     var backup = [];   // every changed row as it was (reversible): spelling key + its mark, lemma key + its previous mark
     if (bySk.size) {
+      var eng = await ensureEngine(), NA = (typeof window !== "undefined" && window.NotesAutoGen) || eng.NA;
       // one pass over my texts' rows, a page at a time: the vocalized forms of those spellings
       var forms = new Map(), off = 0, PAGE = 1500;
       for (;;) {
@@ -4146,12 +4146,12 @@
     var FLAG = opts.places ? MIGRATION_D10_KEY : MIGRATION_D9_KEY;
     try { if (!opts.force && typeof localStorage !== "undefined" && localStorage.getItem(FLAG)) return null; } catch (_) {}
     if (!ldb || typeof ldb.dbQuery !== "function" || typeof ldb.setWordStatus !== "function") return null;
-    var eng = opts.engine || await ensureEngine(), NA = (typeof window !== "undefined" && window.NotesAutoGen) || eng.NA;
     var marks = (await ldb.dbQuery("SELECT lemma_key, status, updated_at FROM word_status WHERE status != '' AND lemma_key NOT LIKE 'note:%' AND lemma_key NOT LIKE 'sent:%'", [])) || [];
     var marked = new Map(marks.map(function (r) { return [String(r.lemma_key), r]; }));
     var sum = { at: new Date().toISOString(), marked: marked.size, keysMoving: 0, copied: 0, cleared: 0, conflictLaterOld: 0, conflictLaterNew: 0, belowShare: 0 };
     var backup = [];
     if (marked.size) {
+      var eng = opts.engine || await ensureEngine(), NA = (typeof window !== "undefined" && window.NotesAutoGen) || eng.NA;
       var total = new Map(), to = new Map(), memo = new Map(), off = 0, PAGE = 1500;
       for (;;) {
         var part = await ldb.dbQuery("SELECT s.id, s.he_plain, s.he_niqqud FROM sentences s JOIN texts t ON t.id = s.text_id ORDER BY s.rowid LIMIT ? OFFSET ?", [PAGE, off]);

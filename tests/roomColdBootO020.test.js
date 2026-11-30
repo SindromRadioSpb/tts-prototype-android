@@ -25,7 +25,8 @@ test("a cold profile with a corpus catalog does not wait for the canon import", 
   assert.match(boot, /_canonPending = true;/);
   assert.match(boot, /autoImportCanon\(\{ quiet: true \}\)[\s\S]{0,80}await loadData\(\)/);
   assert.match(boot, /finally \{[\s\S]{0,120}_canonPending = false;[\s\S]{0,120}activeTrack !== 'corpus'[\s\S]{0,40}renderTrack\(\)/);
-  assert.match(boot, /if \(!canonInBackground\) \{\s*if \(!_canonDeferred\) await autoImportCanon\(\);[^\n]*\n\s*await loadData\(\);\s*\}/);
+  assert.match(boot, /_canonDeferred = readerReturnRoute === 'mediatheque' \|\|/);
+  assert.match(boot, /if \(!canonInBackground && readerReturnRoute !== 'mediatheque'\) \{\s*if \(!_canonDeferred\) await autoImportCanon\(\);[^\n]*\n\s*await loadData\(\);\s*\}/);
 });
 
 test("the background import stays quiet over the home; shelf tabs wait on a skeleton", () => {

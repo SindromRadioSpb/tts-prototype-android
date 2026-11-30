@@ -20,6 +20,7 @@ export function scheduleRowWork(mount, prepare, options = {}) {
   const positions = new Map(rows.map((row, i) => [row, i]));
   const done = new Set(), priority = new Set();
   let cursor = 0, cancelled = false, timer = null, frame = null, observer = null, resolve;
+  let visibleOnly = options.visibleOnly && typeof IntersectionObserver !== 'undefined';
   const complete = new Promise(r => { resolve = r; });
   const isCurrent = options.isCurrent || (() => mount.isConnected);
   const framed = typeof requestAnimationFrame === 'function';
@@ -63,6 +64,7 @@ export function scheduleRowWork(mount, prepare, options = {}) {
     do {
       const next = priority.values().next().value;
       if (next) ensure(next);
+      else if (visibleOnly && done.size < rows.length) return;
       else if (cursor < rows.length) ensure(rows[cursor++]);
       else { stop(true); return; }
     } while (performance.now() < deadline);
@@ -96,5 +98,10 @@ export function scheduleRowWork(mount, prepare, options = {}) {
     if (performance.now() >= warmupDeadline) break;
   }
   timer = setTimeout(step, 0);
-  return { complete, ensure, cancel: () => stop(false) };
+  function prepareAll() {
+    visibleOnly = false;
+    schedule();
+    return complete;
+  }
+  return { complete, prepareAll, ensure, cancel: () => stop(false) };
 }

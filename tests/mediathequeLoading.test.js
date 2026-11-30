@@ -39,6 +39,14 @@ test('a public material link retains public identity even if its local copy exis
   context.item={available:true,localId:'private-browser-id',ref:{slug:'video',workId:'episode',snapshotHash:'abc'}};
   const href=vm.runInContext('materialHref(item)',context);
   assert.match(href,/public_corpus=video&public_work=episode&public_snapshot=abc/);assert.doesNotMatch(href,/my_text/);
+  context.item.videoId='abcdefghijk';
+  context.HTMLIFrameElement={prototype:{}};
+  const mobile=new URL(vm.runInContext('materialHref(item)',context),'https://example.test');
+  assert.equal(mobile.pathname,'/study-library.html');
+  assert.equal(mobile.searchParams.has('tv'),false);
+  assert.equal(mobile.searchParams.get('return_to'),'/mediatheque.html');
+  context.HTMLIFrameElement.prototype.credentialless=false;
+  assert.match(vm.runInContext('materialHref(item)',context),/^\/library\.html\?/);
   context.tvCatalog=true;context.makeHref=()=>'/mediatheque.html?tv=1';
   const tvHref=new URL(vm.runInContext('materialHref(item)',context),'https://example.test');
   assert.equal(tvHref.pathname,'/study-library.html');

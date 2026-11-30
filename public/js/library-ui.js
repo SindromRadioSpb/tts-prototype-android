@@ -9,7 +9,7 @@ import '/js/material-open.js?v=815';
 //
 // i18n globals (window.t / applyI18n / appSetLocale) come from i18n/index.js,
 // loaded before this module; <html dir> flips to rtl for Hebrew automatically.
-import * as localDbRaw from '/db/local-db.js?v=853';
+import * as localDbRaw from '/db/local-db.js?v=935';
 // O-020: while the canon imports in the background, its long transaction owns the DB worker, and
 // any other BEGIN fails («cannot start a transaction within a transaction» — measured: opening a
 // text then failed for good). Room writes wait for the import; reads and the import itself go
@@ -32,7 +32,7 @@ const localDb = new Proxy(localDbRaw, {
   },
 });
 import * as readerCore from '/js/reader-core.js?v=817';
-import { scheduleRowWork } from '/js/reader-row-work.js?v=908';
+import { scheduleRowWork } from '/js/reader-row-work.js?v=935';
 import { CORPORA, CAPABILITY_BADGES, corpusById } from '/js/corpus-registry.js?v=876';
 import { adaptBenYehudaItem, adaptMyTextItem, adaptGroupCorpusItem, adaptPublicCorpusItem, learningSignals } from '/js/corpus-item-presenter.js?v=877';
 import * as roomB6 from '/js/room-b6-core.js?v=861';
@@ -681,21 +681,26 @@ function beginReadingCalibration(meta, rows) {
     source_class: meta.source_class, source_key: meta.source_key,
     content_revision: meta.content_revision, entitlement_revision: meta.entitlement_revision || null,
   };
-  let ingredientsPromise = analyzeLearningRows({ rows, ...descriptor }, { foreground: true });
-  if (meta.cache_descriptor) {
-    ingredientsPromise = ingredientsPromise.then(async (ingredients) => {
-      try {
-        await localDb.putLearningCompassIngredients({ ...meta.cache_descriptor, ingredients, content_sha256: ingredients.content_sha256 });
-        const projection = await ensureLearningCompassProjection();
-        _compassPage.set(meta.cache_descriptor.cache_key, contextFromIngredients(ingredients, projection));
-      } catch (_) {}
-      return ingredients;
+  // Analyse when the familiarity chip or explicit reading completion needs it.
+  // A video opened with an empty vocabulary can play without a second lexical dictionary.
+  let pending;
+  function ingredients() {
+    if (!pending) pending = analyzeLearningRows({ rows, ...descriptor }, { foreground: true }).then(async value => {
+      if (meta.cache_descriptor) {
+        try {
+          await localDb.putLearningCompassIngredients({ ...meta.cache_descriptor, ingredients: value, content_sha256: value.content_sha256 });
+          const projection = await ensureLearningCompassProjection();
+          _compassPage.set(meta.cache_descriptor.cache_key, contextFromIngredients(value, projection));
+        } catch (_) {}
+      }
+      return value;
     });
+    return pending;
   }
   _readingCalibrationSession = {
     text_id: String(meta.text_id || ''), descriptor, foreground_ms: 0,
     active_since: calibrationEligibilityActive() ? performance.now() : null,
-    ingredients_promise: ingredientsPromise,
+    ingredients,
   };
 }
 
@@ -704,7 +709,7 @@ async function completeReadingCalibration(tid) {
   if (!session || String(session.text_id) !== String(tid) || !learningCompass || readingCalibrationDisabled()) return;
   tickReadingCalibration();
   try {
-    const ingredients = await session.ingredients_promise;
+    const ingredients = await session.ingredients();
     const qualified = learningCompass.qualifyReadingSample({
       content_revision: ingredients.content_revision, content_sha256: ingredients.content_sha256,
       resolver_version: ingredients.resolver_version, token_count: ingredients.total_token_count,
@@ -2212,7 +2217,14 @@ async function refreshCovChip() {
   try {
     const session = _readingCalibrationSession;
     if (!session || String(session.text_id) !== String(tid) || !learningCompass) return;
-    const [ingredients, projection] = await Promise.all([session.ingredients_promise, ensureLearningCompassProjection()]);
+    const projection = await ensureLearningCompassProjection();
+    if (session !== _readingCalibrationSession) return;
+    if (projection && !projection.tracked_lexeme_count && !projection.scheduled_keys?.length &&
+        !Object.keys(projection.state_by_key || {}).length && readerReturnRoute === 'mediatheque') {
+      clearCovChip();
+      return;
+    }
+    const ingredients = await session.ingredients();
     if (readerTextId !== tid) return;
     const fit = learningCompass.evaluateRecordedFamiliarityV2({ ingredients, learner_projection: projection });
     _covChipCache = { tid, fit };
@@ -3000,7 +3012,7 @@ async function recollectStudy() {
   let states = {}, words = [];
   try {
     const work = readerMorphWork;
-    if (work && !await work.complete) return;
+    if (work && !await work.prepareAll()) return;
     if (work !== readerMorphWork) return;
     states = (await ensureWordStates()) || {};
     const opts = {};
@@ -3173,7 +3185,7 @@ async function startTraining() {
     states = (await ensureWordStates()) || {};
     schedule = (await localDb.getSrsSchedule()) || {};   // C2 — per-lemma review schedule
     const work = readerMorphWork;
-    if (work && !await work.complete) return;
+    if (work && !await work.prepareAll()) return;
     if (work !== readerMorphWork) return;
     all = await window.ReaderMorph.collectReviewItems(mount, states, {});
   } catch (_) { all = []; }
@@ -8696,7 +8708,11 @@ function attachReaderMorph(mount, overrides) {
   try { readerMorph = window.ReaderMorph.attach(mount, opts); } catch (_) {}
   if (opts.deferWrap && readerMorph) {
     const handle = readerMorph, epoch = readerOpenEpoch;
-    readerMorphWork = scheduleRowWork(mount, row => handle.refresh(row), {
+    readerMorphWork = scheduleRowWork(mount, row => {
+      handle.refresh(row);
+      if (_findMatches.length) applyFindMarks(row);
+    }, {
+      visibleOnly: readerReturnRoute === 'mediatheque' && window.matchMedia?.('(pointer: coarse)')?.matches,
       isCurrent: () => handle === readerMorph && epoch === readerOpenEpoch && mount.isConnected,
     });
     readerMorphWork.complete.then(ok => { if (ok && handle === readerMorph) applyFindMarks(); });
@@ -9285,7 +9301,7 @@ function setReaderSubtitle(textRow) {
 async function loadProcliticOverlay(textId, text) {
   if (!(window.ReaderMorph && window.ReaderMorph.setProcliticOverlay)) return;
   let bid = (text && (text.byehuda_id || (text.corpus && text.corpus.byehuda_id))) || '';
-  if (!bid) { const m = String(textId == null ? '' : textId).match(/(\d+)/); bid = m ? m[1] : ''; }
+  if (!bid && !readerPublicCorpusSlug) { const m = String(textId == null ? '' : textId).match(/(\d+)/); bid = m ? m[1] : ''; }
   if (!bid) return;
   const tid = textId;
   try {
@@ -9302,7 +9318,7 @@ async function loadProcliticOverlay(textId, text) {
 // path exactly as before. Keyed by byehuda_id, like the proclitic overlay above.
 async function loadContextOverlay(textId, text) {
   let bid = (text && (text.byehuda_id || (text.corpus && text.corpus.byehuda_id))) || '';
-  if (!bid) { const m = String(textId == null ? '' : textId).match(/(\d+)/); bid = m ? m[1] : ''; }
+  if (!bid && !readerPublicCorpusSlug) { const m = String(textId == null ? '' : textId).match(/(\d+)/); bid = m ? m[1] : ''; }
   if (!bid) return;
   const tid = textId;
   try {
@@ -9444,7 +9460,7 @@ async function openReader(textId, title, opts) {
     if (!readerIsOwnText && !readerGroupCorpusId && readerTextKey) {
       const t0 = res.text || {};
       let bid = (t0.byehuda_id || (t0.corpus && t0.corpus.byehuda_id) || (meta && meta.corpus && meta.corpus.byehuda_id)) || '';
-      if (!bid) { const m = String(textId == null ? '' : textId).match(/(\d+)/); bid = m ? m[1] : ''; }
+      if (!bid && !readerPublicCorpusSlug) { const m = String(textId == null ? '' : textId).match(/(\d+)/); bid = m ? m[1] : ''; }
       readerCorpusWorkId = bid ? String(bid) : null;
       if (readerCorpusWorkId) probeCorpusExplain(readerCorpusWorkId);
     }
@@ -9471,7 +9487,7 @@ async function openReader(textId, title, opts) {
         content_revision: String((res.text && res.text.updated_at) || 'unknown'), cache_descriptor: cacheDescriptor };
     } else if (readerPublicCorpusSlug) {
       const publicCatalog = publicCatalogs.get(readerPublicCorpusSlug);
-      const publicWork = publicCatalog && publicCatalog.items && publicCatalog.items.find((work) => String(work.public_work_id) === String((res.text && JSON.parse(res.text.source_meta_json || '{}').public_corpus || {}).public_work_id));
+      const publicWork = publicCatalog && publicCatalog.items && publicCatalog.items.find((work) => String(work.public_work_id) === readerPublicWorkId);
       calibrationSource = { text_id: textId, source_class: 'public', source_key: String(readerTextKey || textId),
         content_revision: String(publicWork && publicWork.snapshot_sha256 || 'unknown'), cache_descriptor: null };
     } else if (readerGroupCorpusId) {
@@ -9753,7 +9769,7 @@ function gotoFindMatch() {
   const mount = $('roomReaderTable'); if (!mount || _findCur < 0) return;
   mount.querySelectorAll('.rm-find-row-current').forEach((t) => t.classList.remove('rm-find-row-current'));
   const tr = mount.querySelector('tr[data-row-idx="' + _findMatches[_findCur] + '"]');
-  if (tr && readerMorphWork?.ensure(tr)) applyFindMarks(tr);
+  if (tr) readerMorphWork?.ensure(tr);
   if (tr) { tr.classList.add('rm-find-row-current'); if (tr.scrollIntoView) { try { tr.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (_) {} } }
   updateFindCount();
 }
@@ -11438,11 +11454,13 @@ async function loadData() {
   // db/premium/corpusMeta.js) — parsed here for the P0-005 provenance badges.
   textByKey = new Map();
   try {
-    const rows = await localDb.dbQuery('SELECT id, text_key, title, source_meta_json FROM texts');
+    const rows = await localDb.dbQuery(`SELECT id, text_key, title,
+      CASE WHEN json_valid(source_meta_json) THEN json_extract(source_meta_json, '$.corpus') END AS corpus_json
+      FROM texts`);
     for (const r of (rows || [])) {
       if (!r || !r.text_key) continue;
       let corpus = null;
-      try { const sm = r.source_meta_json ? JSON.parse(r.source_meta_json) : null; if (sm && sm.corpus) corpus = sm.corpus; } catch (_) {}
+      try { if (r.corpus_json) corpus = JSON.parse(r.corpus_json); } catch (_) {}
       textByKey.set(String(r.text_key), { id: r.id, title: r.title, corpus });
     }
   } catch (e) { try { console.warn('[room] text resolution failed:', e); } catch (_) {} }
@@ -17294,7 +17312,8 @@ async function boot() {
     // O-020: on a cold profile the default «Библиотека» home does not wait for the canon import.
     // An atlas is served from its own JSON. Unpacking the unrelated canon ZIP
     // on first visit adds a large transient allocation before the book opens.
-    _canonDeferred = !incomingMaterialLink && String(initialPresentation?.corpus || '').startsWith('atlas:');
+    _canonDeferred = readerReturnRoute === 'mediatheque' ||
+      (!incomingMaterialLink && String(initialPresentation?.corpus || '').startsWith('atlas:'));
     let canonInBackground = false;
     if (!_canonDeferred && (publicLinkHandled || (canonImportLikelyNeeded() && !initialPresentation))) {
       if (!publicLinkHandled) await corpusCatalogLoad;
@@ -17313,8 +17332,8 @@ async function boot() {
         });
       }
     }
-    if (!canonInBackground) {
-      if (!_canonDeferred) await autoImportCanon();   // imported when the learner opens a canon shelf
+    if (!canonInBackground && readerReturnRoute !== 'mediatheque') {
+      if (!_canonDeferred) await autoImportCanon();
       await loadData();
     }
     await corpusCatalogLoad;   // BRR-P0-007 Проход-3 — catalog-driven "Корпус" track (served-on-open)

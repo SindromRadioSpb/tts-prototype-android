@@ -6679,8 +6679,10 @@ export async function importBundle(bundleObj, { mode = 'skip', canonVersion = nu
     // Optional AI word layer («в контексте (ИИ)»): what this device accepted, reported per text —
     // a layer row the device rejects is never a silent loss. Never fails the source import.
     wordGlossAi: { texts: 0, stored: 0, rejected: 0, failed: [] } };
-  const rememberGloss = async (layer, rows, title) => {
+  const glossLayers = [];
+  const rememberGloss = async ({ layer, textId, title }) => {
     try {
+      const rows = await getSentences(textId);
       const got = await globalThis.WordGlossAI.remember(layer, rows) || { stored: 0, rejected: 0 };
       result.wordGlossAi.texts++; result.wordGlossAi.stored += got.stored || 0; result.wordGlossAi.rejected += got.rejected || 0;
       if (got.rejected) result.wordGlossAi.failed.push({ title: String(title || ''), rejected: got.rejected, stored: got.stored || 0 });
@@ -6975,7 +6977,7 @@ export async function importBundle(bundleObj, { mode = 'skip', canonVersion = nu
           } catch (_) { /* absence of evidence is not an import error */ }
         }
         if (item?.word_gloss_ai_layer && globalThis.WordGlossAI) {
-          await rememberGloss(item.word_gloss_ai_layer, await getSentences(existing[0].id), textData.title);
+          glossLayers.push({ layer: item.word_gloss_ai_layer, textId: existing[0].id, title: textData.title });
         }
         continue;
       }
@@ -7139,7 +7141,7 @@ export async function importBundle(bundleObj, { mode = 'skip', canonVersion = nu
       result.importedIds.push(newTextId);
       await x('RELEASE sp_text;');
       if (item?.word_gloss_ai_layer && globalThis.WordGlossAI) {
-        await rememberGloss(item.word_gloss_ai_layer, await getSentences(newTextId), textData.title); // never throws: optional layer never fails source restore
+        glossLayers.push({ layer: item.word_gloss_ai_layer, textId: newTextId, title: textData.title });
       }
     } catch (e) {
       result.errors.push({ title: textData.title, error: e && e.message ? e.message : String(e) });
@@ -7208,6 +7210,9 @@ export async function importBundle(bundleObj, { mode = 'skip', canonVersion = nu
     throw eOuter;
   }
 
+  // IndexedDB can take longer than the SQLite idle lease on a phone.
+  // Bind glosses against committed rows and still await their persistence before returning.
+  for (const entry of glossLayers) await rememberGloss(entry);
   return result;
 }
 

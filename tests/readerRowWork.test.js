@@ -6,7 +6,7 @@ const vm = require('node:vm');
 const { parseHTML } = require('linkedom');
 const source = fs.readFileSync(require('node:path').join(__dirname, '../public/js/reader-row-work.js'), 'utf8').replace('export function', 'function');
 
-function setup({ rowCostMs = 1 } = {}) {
+function setup({ rowCostMs = 1, visibleOnly = false } = {}) {
   const { document } = parseHTML('<html><body><div id="mount"><table><tbody>' +
     Array.from({ length: 200 }, (_, i) => `<tr data-row-idx="${i}"><td>Text ${i}</td></tr>`).join('') + '</tbody></table></div></body></html>');
   const tasks = new Map(), prepared = [];
@@ -17,7 +17,7 @@ function setup({ rowCostMs = 1 } = {}) {
   });
   vm.runInContext(source, context);
   const mount = document.getElementById('mount');
-  const work = context.scheduleRowWork(mount, row => { prepared.push(Number(row.dataset.rowIdx)); clock += rowCostMs; });
+  const work = context.scheduleRowWork(mount, row => { prepared.push(Number(row.dataset.rowIdx)); clock += rowCostMs; }, { visibleOnly });
   const tick = () => { const [id, fn] = tasks.entries().next().value; tasks.delete(id); fn(); };
   return { mount, work, prepared, tasks, tick, intersect: row => intersect([{ target: row, isIntersecting: true }]), disconnected: () => disconnected };
 }
@@ -67,4 +67,18 @@ test('warmup stops at its time budget even when fewer than eight small rows fit'
   assert.deepEqual(f.prepared, [0, 1, 2]);
   f.work.cancel();
   assert.equal(await f.work.complete, false);
+});
+
+test('mobile viewing leaves distant text searchable and wraps it on scroll or explicit study', async () => {
+  const f = setup({ visibleOnly: true });
+  while (f.tasks.size) f.tick();
+  assert.equal(f.prepared.length, 8);
+  f.intersect(f.mount.querySelector('[data-row-idx="180"]'));
+  while (f.tasks.size) f.tick();
+  assert.ok(f.prepared.includes(180));
+  assert.ok(!f.prepared.includes(100));
+  const ready = f.work.prepareAll();
+  while (f.tasks.size) f.tick();
+  assert.equal(await ready, true);
+  assert.equal(new Set(f.prepared).size, 200);
 });

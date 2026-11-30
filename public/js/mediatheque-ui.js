@@ -1,4 +1,4 @@
-import * as localDb from '/db/local-db.js?v=853';
+import * as localDb from '/db/local-db.js?v=935';
 import './mediatheque-core.js';
 import './mediatheque-editorial-core.js';
 import './mediatheque-video-queue.js?v=928';
@@ -368,7 +368,10 @@ function duration(value) {
 }
 function materialHref(item) {
   if (!item.available) return '';
-  const reader = tvCatalog ? '/study-library.html?' : '/library.html?';
+  // The isolated reader would immediately replace itself on WebKit.
+  const needsCompatiblePlayer = item.videoId && typeof HTMLIFrameElement !== 'undefined'
+    && !('credentialless' in HTMLIFrameElement.prototype);
+  const reader = tvCatalog || needsCompatiblePlayer ? '/study-library.html?' : '/library.html?';
   const back = (tvCatalog ? '&tv=1' : '') + '&from=mediatheque&return_to=' + encodeURIComponent(makeHref({ viewId: state.viewId, page: state.page }));
   if (state.space === 'personal' && item.localId) return reader + 'my_text=' + encodeURIComponent(item.localId) + back;
   const r = item.ref;
