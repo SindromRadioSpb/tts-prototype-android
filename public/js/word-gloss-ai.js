@@ -218,6 +218,16 @@
       throw error;
     }
   }
+  async function idbDelete(keys) {
+    var db = await idb(); if (!db || !keys.length) return;
+    await new Promise(function (resolve, reject) {
+      var tx = db.transaction("rows", "readwrite"), st = tx.objectStore("rows");
+      tx.oncomplete = resolve;
+      tx.onabort = tx.onerror = function () { reject(tx.error || new Error("Gloss delete failed")); };
+      try { keys.forEach(function (k) { st.delete(k); }); if (typeof tx.commit === "function") tx.commit(); }
+      catch (error) { tx.abort(); reject(error); }
+    });
+  }
   async function hydratePayloads(ps) {
     // Two passes: a row's own key first, the alias / shared / legacy keys only for the rows it
     // missed. WebKit (the iPhone engine) pays per request — 968 rows took 4 s with all five keys
@@ -591,8 +601,25 @@
     await idbPut(put);
     return res;
   }
+  // A published layer row was taken away (dot's correction rolled back): drop the copy this device imported for those
+  // rows. A row the learner corrected by hand (any manual gloss) stays. orderIndexes: rows the publication no longer has.
+  async function forgetImported(orderIndexes, rows) {
+    var want = new Set((orderIndexes || []).map(Number)), ps = [];
+    (rows || []).forEach(function (r, i) { if (want.has(orderOf(r, i))) { var p = rowPayloadFromData(r); if (p) ps.push(p); } });
+    if (!ps.length) return 0;
+    await hydratePayloads(ps);
+    var gone = [];
+    ps.forEach(function (p) {
+      var mine = mem.get(p.storageKey);
+      if (!mine || mine.imported !== true || (mine.glosses || []).some(function (g) { return g && g.manual === true; })) return;
+      mem.delete(p.storageKey); gone.push(p.storageKey);
+    });
+    await idbDelete(gone);
+    return gone.length;
+  }
 
   window.WordGlossAI = {
+    forgetImported: forgetImported,
     bindRows: bindRows,
     hydrateDataRows: rows => hydratePayloads((rows || []).map(rowPayloadFromData).filter(Boolean)),
     rowPayload: rowPayload, rowPayloadFromData: rowPayloadFromData, lookup: lookup, ensureDataRows: ensureDataRows, estimateDataRows: estimateDataRows, glossCard: glossCard,

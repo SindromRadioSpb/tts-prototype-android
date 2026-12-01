@@ -33,7 +33,9 @@
   const CORR_KEYS = ['tabCorrections', 'correctionsIntro', 'correctionsEmpty', 'corrCounts', 'corrRollbackOf', 'corrRollbackBatch', 'corrRollbackOne',
     'corrRolledBack', 'corrRow', 'corrList', 'corrOpen', 'corrByOwner', 'corrStatus.applied', 'corrStatus.rejected', 'corrStatus.noop', 'corrStatus.rolled_back',
     // Wave 2: News articles and «Обзор дня» in the same journal.
-    'corrOpenNews', 'corrOpenOverview', 'corrField.title_ru', 'corrField.subtitle_ru', 'corrField.lead_ru'];
+    'corrOpenNews', 'corrOpenOverview', 'corrField.title_ru', 'corrField.subtitle_ru', 'corrField.lead_ru',
+    // The «В контексте (ИИ)» row of a lesson or article.
+    'corrField.gloss', 'corrGlossNone'];
   const CORR_FIELDS = ['title_ru', 'subtitle_ru', 'lead_ru'];
   // Where a journal row opens: a Mediatheque lesson, a News article (slug news-<outlet>) or a «Обзор дня» day.
   function correctionLink(c) {
@@ -123,13 +125,24 @@
   }
 
   const mmss = ms => { const s = Math.max(0, Math.floor(Number(ms) / 1000)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+  // A journal gloss row (canonical JSON) as the owner reads it: the word glosses, then the expressions.
+  function glossSummary(json, t) {
+    let v = null; try { v = json ? JSON.parse(json) : null; } catch (_) { return String(json || ''); }
+    if (!v || !Array.isArray(v.glosses)) return t('videoQueue.corrGlossNone');
+    const words = v.glosses.map(g => g && g.gloss).filter(Boolean).join(' · ');
+    const mwe = (v.mwe || []).map(m => m && m.gloss).filter(Boolean);
+    return mwe.length ? words + ' | ' + mwe.join(' · ') : words;
+  }
   // One correction: lesson row, «было» struck through, «стало», its status; a live one can be rolled back alone.
   function correctionRowHtml(c, { t, esc }) {
-    const where = [CORR_FIELDS.includes(c.field) ? t('videoQueue.corrField.' + c.field) : t('videoQueue.corrRow', { row: c.order_index + 1 }), c.start_ms != null ? mmss(c.start_ms) : null].filter(Boolean).join(' · ');
+    const gloss = c.field === 'gloss';
+    const where = [CORR_FIELDS.includes(c.field) ? t('videoQueue.corrField.' + c.field) : t('videoQueue.corrRow', { row: c.order_index + 1 }),
+      gloss ? t('videoQueue.corrField.gloss') : null, c.start_ms != null ? mmss(c.start_ms) : null].filter(Boolean).join(' · ');
     const link = correctionLink(c), href = link.href;
+    const shown = v => gloss ? glossSummary(v, t) : String(v || '');
     const text = c.status === 'applied' || c.status === 'rolled_back'
-      ? `<p class="ml-corr-text" dir="auto"><del>${esc(c.before_text || '')}</del></p><p class="ml-corr-text" dir="auto"><ins>${esc(c.after_text || '')}</ins></p>`
-      : `<p class="ml-corr-text" dir="auto">${esc(c.before_text || '')}</p>`;
+      ? `<p class="ml-corr-text" dir="auto"><del>${esc(shown(c.before_text))}</del></p><p class="ml-corr-text" dir="auto"><ins>${esc(shown(c.after_text))}</ins></p>`
+      : `<p class="ml-corr-text" dir="auto">${esc(shown(c.before_text))}</p>`;
     const status = t('videoQueue.corrStatus.' + c.status) + (c.reject_code ? ' · ' + c.reject_code : '');
     const action = c.status === 'applied' ? `<div class="ml-actions"><button type="button" data-vq-corr="one" data-id="${esc(c.correction_id)}">${esc(t('videoQueue.corrRollbackOne'))}</button></div>` : '';
     return `<li class="ml-vq-row ml-corr-row" data-status="corr-${esc(c.status)}"><div class="ml-vq-main"><span class="ml-vq-mark" aria-hidden="true">${CORR_MARK[c.status] || '·'}</span>`

@@ -96,3 +96,15 @@ test('no predecessor on the device → import as before', async () => {
   const r = await M.ensurePublicWork('s', { public_work_id: 'w', snapshot_sha256: NEW }, { db, Adapter, fetch: fetchWith(payload([{ snapshot_sha256: OLD, changes: [] }])) });
   assert.equal(db.calls.imported, 1); assert.equal(db.calls.rebase.length, 0); assert.equal(r.localId, 'fresh');
 });
+
+test('a «В контексте (ИИ)» row the publication no longer has is dropped from the device; a kept row is rewritten', async () => {
+  const db = fakeDb({ ['pub:s:w:' + OLD]: 'mine' });
+  const calls = { remember: 0, forget: null };
+  const WordGlossAI = { remember: async () => { calls.remember++; return {}; }, forgetImported: async (rows) => { calls.forget = rows; return rows.length; } };
+  const AdapterWithRow = { ...Adapter, prepareImportBundle: () => ({ library: { texts: [{ text_key: 'k', title: 'T', source_meta: { v: 2 },
+    word_gloss_ai_layer: { schema: 'word-gloss-ai-layer-v1', rows: [{ order_index: 3, key: 'k:1', glosses: [{ gloss: 'a' }], mwe: [] }] } }] } }) };
+  const changes = [{ order_index: 2, field: 'gloss', from: '{"glosses":[]}', to: '' }, { order_index: 3, field: 'gloss', from: '', to: '{"glosses":[]}' }];
+  await M.ensurePublicWork('s', { public_work_id: 'w', snapshot_sha256: NEW }, { db, Adapter: AdapterWithRow, WordGlossAI, fetch: fetchWith(payload([{ snapshot_sha256: OLD, changes }])) });
+  assert.equal(calls.remember, 1);
+  assert.deepEqual(calls.forget, [2], 'only the row the layer lost');
+});

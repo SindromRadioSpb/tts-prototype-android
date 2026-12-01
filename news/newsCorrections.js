@@ -100,15 +100,18 @@ function createNewsCorrections({ db, transaction, refresh = async () => {}, even
       const work = works.get(t.workId);
       if (!work) { for (const c of t.changes) pending.push({ t, c, status: 'rejected', code: 'NEWS_NOT_FOUND', before: null, after: null }); continue; }
       const version = (learning.versions || []).find(v => String(v.level).toLowerCase() === String(work.level).toLowerCase());
-      const rowList = t.changes.filter(c => c.field === 'russian');
+      // Row fields: the translation (also in the article body) and the «В контексте (ИИ)» row (only in the snapshot).
+      const rowList = t.changes.filter(c => c.field === 'russian' || c.field === 'gloss');
       // The body and the snapshot change together or not at all: without the level in the body, no row of it changes.
       if (rowList.length && !(version && Array.isArray(version.rows))) { for (const c of rowList) pending.push({ t, c, status: 'rejected', code: 'NEWS_NOT_FOUND', before: null, after: null }); }
       else if (rowList.length) {
-        const r = RowCorrections.applyRowChanges(work.snapshot, rowList);
+        const r = RowCorrections.applyRowChanges(work.snapshot, rowList, { allowRemove: reverse });
         work.snapshot = r.snapshot;
         rowList.forEach((c, i) => {
           const x = r.results[i];
-          if (x.status === 'applied') {
+          // The lineage carries the gloss row too: the Room drops a row the publication no longer has.
+          if (x.status === 'applied' && c.field === 'gloss') { work.glossChanged = true; work.rowChanges.push({ order_index: x.order_index, field: 'gloss', from: x.before, to: x.after }); }
+          else if (x.status === 'applied') {
             const row = version && version.rows && version.rows[x.order_index];
             if (!row) { pending.push({ t, c, status: 'rejected', code: 'CORRECTION_ROW_NOT_FOUND', before: x.before, after: null }); return; }
             row.ru = x.after; row.field_meta = { ...(row.field_meta || {}), ru: { ...RowCorrections.DOT_FIELD_META } };
@@ -117,7 +120,7 @@ function createNewsCorrections({ db, transaction, refresh = async () => {}, even
           pending.push({ t, c, status: x.status, code: x.code, before: x.before, after: x.status === 'rejected' ? null : x.after });
         });
       }
-      for (const c of t.changes.filter(c => c.field !== 'russian')) {
+      for (const c of t.changes.filter(c => c.field !== 'russian' && c.field !== 'gloss')) {
         if (!ARTICLE_FIELDS.has(c.field)) { pending.push({ t, c, status: 'rejected', code: 'CORRECTION_FIELD_FORBIDDEN', before: null, after: null }); continue; }
         const before = String(learning[c.field] == null ? '' : learning[c.field]);
         const problem = replacementProblem(c, reverse) || (titleChanges.has(c.field) ? 'CORRECTION_ROW_DUPLICATE' : null)
@@ -133,7 +136,7 @@ function createNewsCorrections({ db, transaction, refresh = async () => {}, even
     // The snapshots that change: a corrected level, and every level when the title or subtitle changed.
     const changed = [];
     for (const w of works.values()) {
-      if (!w.rowChanges.length && !titleChanges.size) continue;
+      if (!w.rowChanges.length && !w.glossChanged && !titleChanges.size) continue;
       const text = w.snapshot.library.texts[0];
       text.source_meta = text.source_meta && typeof text.source_meta === 'object' ? text.source_meta : {};
       const meta = text.source_meta.news && typeof text.source_meta.news === 'object' ? text.source_meta.news : null;
@@ -262,7 +265,7 @@ function createNewsCorrections({ db, transaction, refresh = async () => {}, even
       for (const t of out.targets) for (const r of t.results) {
         if (r.status !== 'applied' && r.status !== 'noop') continue;
         const id = t.item_key || t.work_id;
-        const original = rows.find(x => x.public_work_id === id && x.field === r.field && (r.field !== 'russian' || x.order_index === r.order_index));
+        const original = rows.find(x => x.public_work_id === id && x.field === r.field && ((r.field !== 'russian' && r.field !== 'gloss') || x.order_index === r.order_index));
         if (original) await dbRun(db, "UPDATE publication_corrections SET status='rolled_back', rolled_back_by=? WHERE correction_id=? AND status='applied'", [out.batch_id, original.correction_id]);
       }
       return out;

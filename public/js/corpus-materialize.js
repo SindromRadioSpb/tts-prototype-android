@@ -130,8 +130,17 @@
         throw error;
       }
       var Gloss = deps.WordGlossAI || (typeof window !== "undefined" ? window.WordGlossAI : null);
-      if (text.word_gloss_ai_layer && Gloss && typeof Gloss.remember === "function" && typeof db.getSentences === "function") {
-        try { await Gloss.remember(text.word_gloss_ai_layer, await db.getSentences(oldId)); } catch (_) {}
+      var layerRows = text.word_gloss_ai_layer && Array.isArray(text.word_gloss_ai_layer.rows) ? text.word_gloss_ai_layer.rows : [];
+      // «В контексте (ИИ)» rows dot changed: a row the publication still has is rewritten by remember(); a row it no
+      // longer has (an added row rolled back) is dropped from this device unless the learner corrected it by hand.
+      var glossRows = (p.changes || []).filter(function (c) { return c && c.field === "gloss"; }).map(function (c) { return Number(c.order_index); });
+      var removed = glossRows.filter(function (n) { return !layerRows.some(function (r) { return r && Number(r.order_index) === n; }); });
+      if (Gloss && typeof db.getSentences === "function" && (layerRows.length || removed.length)) {
+        try {
+          var sentences = await db.getSentences(oldId);
+          if (layerRows.length && typeof Gloss.remember === "function") await Gloss.remember(text.word_gloss_ai_layer, sentences);
+          if (removed.length && typeof Gloss.forgetImported === "function") await Gloss.forgetImported(removed, sentences);
+        } catch (_) {}
       }
       return { localId: oldId, imported: false, rebased: true };
     }

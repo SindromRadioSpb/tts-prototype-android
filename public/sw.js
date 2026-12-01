@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.938";
+const CACHE_VERSION = "v3.11.939";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -84,8 +84,8 @@ const PRECACHE_URLS = [
   "/js/dictionary-workbook.js?v=763",
   "/js/dictionary-ui.js?v=937",
   "/css/mediatheque.css?v=937",
-  "/js/mediatheque-ui.js?v=938",
-  "/js/mediatheque-video-queue.js?v=938",
+  "/js/mediatheque-ui.js?v=939",
+  "/js/mediatheque-video-queue.js?v=939",
   "/js/mediatheque-placement.js?v=929",
   "/js/mediatheque-core.js",
   "/js/mediatheque-editorial-core.js",
@@ -122,7 +122,7 @@ const PRECACHE_URLS = [
   "/js/catalog-discovery-core.js?v=780",
   "/js/catalog-discovery-ui.js?v=485",
   "/js/benyehuda-learning-edition.js?v=731",
-  "/js/corpus-materialize.js?v=937",
+  "/js/corpus-materialize.js?v=939",
   "/js/work-parts.js?v=820",
   "/js/work-zip.js?v=810",
   "/js/benyehuda-learning-niqqud.js?v=734",
@@ -254,7 +254,7 @@ const PRECACHE_URLS = [
   "/js/reader-morph.js?v=935",
   "/js/ru-forms.js?v=739",
   "/js/word-gloss.js?v=908",
-  "/js/word-gloss-ai.js?v=935",
+  "/js/word-gloss-ai.js?v=939",
   "/js/public-word-audio.js?v=453",
   "/js/corpus-place-parse.js?v=785",
   "/js/morph-host.js?v=807",
@@ -399,9 +399,9 @@ const PRECACHE_URLS = [
   "/data/benyehuda/corpus-catalog-v13.json",
   // i18n
   "/i18n/index.js",
-  "/i18n/locales/ru.js?v=938",
-  "/i18n/locales/en.js?v=938",
-  "/i18n/locales/he.js?v=938",
+  "/i18n/locales/ru.js?v=939",
+  "/i18n/locales/en.js?v=939",
+  "/i18n/locales/he.js?v=939",
   // Local DB layer (OPFS + wa-sqlite WASM glue)
   "/db/wa-sqlite.mjs",
   "/db/wa-sqlite.wasm",

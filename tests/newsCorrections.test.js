@@ -26,7 +26,7 @@ async function setup(t, { article = fixtureArticle() } = {}) {
   // A «В контексте (ИИ)» layer keyed like the browser keys it, so the re-keying is visible.
   const w = await get(db, 'SELECT snapshot_json FROM news_works WHERE work_id=?', [workId]);
   const snap = JSON.parse(w.snapshot_json), text = snap.library.texts[0];
-  text.word_gloss_ai_layer = { schema: 'word-gloss-ai-layer-v1', rows: text.rows.map(row => ({ order_index: row.order_index, key: rowGlossKey(row), glosses: [], mwe: [] })) };
+  text.word_gloss_ai_layer = { schema: 'word-gloss-ai-layer-v1', rows: text.rows.map(row => ({ order_index: row.order_index, key: rowGlossKey(row), model: 'm', glosses: Array.from({ length: Number(rowGlossKey(row).split(':')[1]) }, (_, i) => ({ gloss: 'w' + i })), mwe: [] })) };
   await run(db, 'UPDATE news_works SET snapshot_json=?, snapshot_sha256=? WHERE work_id=?', [JSON.stringify(snap), sha(canonicalJson(snap)), workId]);
   refreshed.length = 0;
   return { db, repo, articleId, workId, refreshed };
@@ -209,4 +209,27 @@ test('«Обзор дня»: a rollback restores an empty field and lets later p
   assert.equal(back.applied, 1);
   const row = await get(s.db, 'SELECT lead_ru, corrected_json FROM news_overview_items WHERE item_key=?', [key]);
   assert.equal(row.lead_ru, null); assert.equal(row.corrected_json, null);
+});
+
+test('«В контексте (ИИ)» of an article: a row is corrected live, the body keeps its translation, a rollback restores it', async t => {
+  const s = await setup(t);
+  const before = await work(s);
+  const text0 = before.item.snapshot.library.texts[0], entry = text0.word_gloss_ai_layer.rows[1];
+  const n = entry.glosses.length;
+  const replacement = { glosses: Array.from({ length: n }, (_, i) => ({ gloss: 'смысл' + i })), mwe: [{ from: 0, to: 1, gloss: 'это было' }] };
+  const r = await s.repo.applyCorrections(DOT, fix(s.workId, [{ order_index: 1, field: 'gloss', expected: { glosses: entry.glosses, mwe: entry.mwe }, replacement }]), { idempotencyKey: 'g1' });
+  assert.equal(r.applied, 1, JSON.stringify(r.targets));
+  const after = await work(s);
+  const row = after.item.snapshot.library.texts[0].word_gloss_ai_layer.rows[1];
+  assert.equal(row.glosses[0].gloss, 'смысл0'); assert.equal(row.mwe[0].gloss, 'это было'); assert.equal(row.key, entry.key);
+  assert.equal(after.item.snapshot.library.texts[0].rows[1].russian, text0.rows[1].russian);
+  assert.deepEqual(after.continuity.predecessors[0].changes.map(c => c.field + ':' + c.order_index), ['gloss:1']);
+  const body = JSON.parse((await get(s.db, 'SELECT body_json FROM news_articles')).body_json);
+  assert.equal(body.learning.versions[0].rows[1].ru, text0.rows[1].russian, 'the body has no layer; its translation stays');
+  const back = await s.repo.rollbackCorrections(OWNER, { batchId: r.batch_id }, {});
+  assert.equal(back.applied, 1);
+  assert.equal((await work(s)).item.snapshot.library.texts[0].word_gloss_ai_layer.rows[1].glosses[0].gloss, entry.glosses[0].gloss);
+  assert.equal((await work(s)).item.snapshot.library.texts[0].word_gloss_ai_layer.rows[1].model, 'm', 'the rollback restores the row exactly');
+  const bad = await s.repo.applyCorrections(DOT, fix(s.workId, [{ order_index: 1, field: 'gloss', expected: { glosses: entry.glosses, mwe: entry.mwe }, replacement: { glosses: [{ gloss: 'одно' }] } }]), {});
+  assert.equal(bad.targets[0].results[0].code, 'CORRECTION_GLOSS_INVALID');
 });

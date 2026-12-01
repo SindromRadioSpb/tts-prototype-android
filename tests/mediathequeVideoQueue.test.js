@@ -203,3 +203,14 @@ test('corrections journal: a News article row opens the article, a «Обзор 
   const ov = Q.correctionRowHtml({ correction_id: 'n3', slug: 'news-overview-2026-11-30', public_work_id: 'na_' + 'b'.repeat(24), order_index: 0, field: 'lead_ru', status: 'applied', before_text: 'a', after_text: 'b' }, { t, esc });
   assert.ok(ov.includes('href="/news.html?view=overview&amp;day=2026-11-30"') && ov.includes('videoQueue.corrOpenOverview') && ov.includes('videoQueue.corrField.lead_ru'));
 });
+
+test('corrections journal: a «В контексте (ИИ)» row shows its glosses, not JSON', () => {
+  const t = (k, v) => k + (v ? JSON.stringify(v) : ''), esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const before = JSON.stringify({ glosses: [{ gloss: 'старое', wrong_hint: false }], mwe: [] });
+  const after = JSON.stringify({ glosses: [{ gloss: 'новое', wrong_hint: false }, { gloss: 'слово', wrong_hint: false }], mwe: [{ from: 0, to: 1, gloss: 'выражение' }] });
+  const html = Q.correctionRowHtml({ correction_id: 'g1', slug: 'media-a', public_work_id: 'work-1', order_index: 2, field: 'gloss', status: 'applied', before_text: before, after_text: after }, { t, esc });
+  assert.ok(html.includes('<del>старое</del>') && html.includes('<ins>новое · слово | выражение</ins>'));
+  assert.ok(html.includes('videoQueue.corrField.gloss') && html.includes('videoQueue.corrRow{"row":3}'));
+  const added = Q.correctionRowHtml({ correction_id: 'g2', slug: 'media-a', public_work_id: 'work-1', order_index: 0, field: 'gloss', status: 'applied', before_text: '', after_text: after }, { t, esc });
+  assert.ok(added.includes('<del>videoQueue.corrGlossNone</del>'));
+});

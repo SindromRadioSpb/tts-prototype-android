@@ -136,4 +136,4 @@ function rejectedReasons(rejected){
 function wordGlossLayer(layer,rowCount){
   return wordGlossLayerReport(layer,rowCount).layer;
 }
-module.exports={inspectArchive,sha,wordGlossLayer,wordGlossLayerReport,fieldEvidence,boundedFieldMeta};
+module.exports={inspectArchive,sha,wordGlossLayer,wordGlossLayerReport,layerRowProblem,fieldEvidence,boundedFieldMeta};

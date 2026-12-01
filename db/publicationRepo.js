@@ -1477,7 +1477,7 @@ function createPublicationRepo(options = {}) {
       if (!targets.has(k)) targets.set(k, { slug: r.slug, workId: r.public_work_id, snapshotBefore: r.snapshot_before, snapshotAfter: null, results: [] });
       const t = targets.get(k);
       if (r.snapshot_after) t.snapshotAfter = r.snapshot_after;
-      t.results.push({ correction_id: r.correction_id, order_index: r.order_index, status: r.status, ...(r.reject_code ? { code: r.reject_code } : {}), before: r.before_text, after: r.after_text });
+      t.results.push({ correction_id: r.correction_id, order_index: r.order_index, field: r.field, status: r.status, ...(r.reject_code ? { code: r.reject_code } : {}), before: r.before_text, after: r.after_text });
     }
     return { batch_id: batchId, label: batch.label, source: batch.source, rolled_back_of: batch.rolled_back_of, state: batch.state,
       applied: batch.applied, rejected: batch.rejected, targets: [...targets.values()] };
@@ -1493,19 +1493,32 @@ function createPublicationRepo(options = {}) {
   async function reconcilePendingCorrections() {
     // News corrections (wave 2) commit in one transaction and are never pending; they are not reconciled here.
     const rows = await dbAll(database, "SELECT * FROM publication_corrections WHERE status='pending' AND corpus_id NOT IN ('news','news-overview')");
-    const touched = new Set();
+    const touched = new Set(), lineage = new Map();
     for (const r of rows) {
       touched.add(r.batch_id);
       let live = null;
       try { live = (await managedWork({ slug: r.slug, workId: r.public_work_id })).item; } catch (_) {}
-      const row = live && live.snapshot_json ? (((parseJson(live.snapshot_json).library || {}).texts || [])[0] || {}).rows : null;
-      const text = row && row[r.order_index] ? String(row[r.order_index].russian == null ? "" : row[r.order_index].russian) : null;
-      if (live && text === r.after_text && live.snapshot_sha256 !== r.snapshot_before) {
+      const liveText = live && live.snapshot_json ? (((parseJson(live.snapshot_json).library || {}).texts || [])[0] || {}) : null;
+      // A gloss row is compared by its glosses and expressions; a translation by the row text.
+      let same = false;
+      if (liveText && r.field === "gloss") {
+        const entry = ((liveText.word_gloss_ai_layer || {}).rows || []).find(x => x && x.order_index === r.order_index) || null;
+        try { same = RowCorrections.glossCompareText(RowCorrections.glossRecord(entry)) === RowCorrections.glossCompareText(r.after_text); } catch (_) { same = false; }
+      } else if (liveText) {
+        const row = (liveText.rows || [])[r.order_index];
+        same = !!row && String(row.russian == null ? "" : row.russian) === r.after_text;
+      }
+      if (live && same && live.snapshot_sha256 !== r.snapshot_before) {
         await dbRun(database, "UPDATE publication_corrections SET status='applied',snapshot_after=? WHERE correction_id=?", [live.snapshot_sha256, r.correction_id]);
-        await dbRun(database, `INSERT OR IGNORE INTO publication_snapshot_lineage(slug,public_work_id,from_sha256,to_sha256,kind,changes_json,created_at) VALUES(?,?,?,?,'TEXT_ONLY',?,?)`,
-          [r.slug, r.public_work_id, r.snapshot_before, live.snapshot_sha256, canonicalJson([{ order_index: r.order_index, field: "russian", from: r.before_text, to: r.after_text }]), now()]);
+        // One lineage hop per lesson, carrying every row of it (a hop is keyed by its target snapshot).
+        const k = [r.slug, r.public_work_id, r.snapshot_before, live.snapshot_sha256].join("\u0000");
+        if (!lineage.has(k)) lineage.set(k, { r, to: live.snapshot_sha256, changes: [] });
+        lineage.get(k).changes.push({ order_index: r.order_index, field: r.field || "russian", from: r.before_text, to: r.after_text });
       } else await dbRun(database, "UPDATE publication_corrections SET status='rejected',reject_code='CORRECTION_INTERRUPTED',after_text=NULL WHERE correction_id=?", [r.correction_id]);
     }
+    for (const { r, to, changes } of lineage.values())
+      await dbRun(database, `INSERT OR IGNORE INTO publication_snapshot_lineage(slug,public_work_id,from_sha256,to_sha256,kind,changes_json,created_at) VALUES(?,?,?,?,'TEXT_ONLY',?,?)`,
+        [r.slug, r.public_work_id, r.snapshot_before, to, canonicalJson(changes), now()]);
     for (const b of await dbAll(database, "SELECT batch_id FROM publication_correction_batches WHERE state='pending'")) touched.add(b.batch_id);
     for (const batchId of touched) await settleCorrectionBatch(batchId);
   }
@@ -1575,7 +1588,7 @@ function createPublicationRepo(options = {}) {
         for (const w of works) {
           let prepared = null, code = null, results = null;
           try {
-            const r = RowCorrections.applyRowChanges(parseJson(w.item.snapshot_json), w.t.changes);
+            const r = RowCorrections.applyRowChanges(parseJson(w.item.snapshot_json), w.t.changes, { allowRemove: !!req.batch.rolledBackOf });
             results = r.results;
             const applied = results.filter(x => x.status === "applied");
             if (applied.length) {
@@ -1584,7 +1597,10 @@ function createPublicationRepo(options = {}) {
                 const oldBytes = await fs.promises.readFile(sourcePath("publication-imports/packages/" + archive.package_sha256 + ".zip")).catch(() => null);
                 if (!oldBytes) code = "MATERIAL_ARCHIVE_UNAVAILABLE";
                 else {
-                  const patched = await RowCorrections.patchPackage(oldBytes, applied.map(x => ({ order_index: x.order_index, ru: x.after })));
+                  const glossChanged = applied.some(x => x.field === "gloss");
+                  // A corrected «В контексте (ИИ)» row: the archive carries the lesson's corrected layer as it is in the snapshot.
+                  const patched = await RowCorrections.patchPackage(oldBytes, applied.filter(x => x.field !== "gloss").map(x => ({ order_index: x.order_index, ru: x.after })),
+                    glossChanged ? { glossLayer: r.snapshot.library.texts[0].word_gloss_ai_layer || null } : {});
                   await fs.promises.mkdir(sourcePath("publication-imports/packages"), { recursive: true });
                   await fs.promises.writeFile(sourcePath("publication-imports/packages/" + patched.sha256 + ".zip"), patched.bytes, { flag: "wx" }).catch(e => { if (e.code !== "EEXIST") throw e; });
                   const previous = Array.isArray(archive.previous_package_sha256s) ? archive.previous_package_sha256s.filter(h => HEX64.test(String(h))) : [];
@@ -1631,7 +1647,7 @@ function createPublicationRepo(options = {}) {
           if (!bumped || bumped.changes !== 1) fail("DRAFT_VERSION_CONFLICT", 409);
           // The lineage goes in before the publish: the new snapshot is cached for a year as soon as it is public.
           for (const p of changing) await dbRun(database, `INSERT OR IGNORE INTO publication_snapshot_lineage(slug,public_work_id,from_sha256,to_sha256,kind,changes_json,created_at) VALUES(?,?,?,?,'TEXT_ONLY',?,?)`,
-            [corpus.slug, p.w.t.workId, p.w.item.snapshot_sha256, p.prepared.snapshotSha, canonicalJson(p.prepared.applied.map(r => ({ order_index: r.order_index, field: "russian", from: r.before, to: r.after }))), at]);
+            [corpus.slug, p.w.t.workId, p.w.item.snapshot_sha256, p.prepared.snapshotSha, canonicalJson(p.prepared.applied.map(r => ({ order_index: r.order_index, field: r.field || "russian", from: r.before, to: r.after }))), at]);
           await publish(actor, corpus.corpus_id, { expectedVersion: nextVersion }, { idempotencyKey: k("publish") });
           published = true;
           const fresh = await dbGet(database, "SELECT current_edition_id FROM published_corpora WHERE corpus_id=?", [corpus.corpus_id]);
@@ -1640,7 +1656,7 @@ function createPublicationRepo(options = {}) {
             const live = after.get(p.w.t.workId);
             if (live && live !== p.prepared.snapshotSha)
               await dbRun(database, `INSERT OR IGNORE INTO publication_snapshot_lineage(slug,public_work_id,from_sha256,to_sha256,kind,changes_json,created_at) VALUES(?,?,?,?,'TEXT_ONLY',?,?)`,
-                [corpus.slug, p.w.t.workId, p.w.item.snapshot_sha256, live, canonicalJson(p.prepared.applied.map(r => ({ order_index: r.order_index, field: "russian", from: r.before, to: r.after }))), at]);
+                [corpus.slug, p.w.t.workId, p.w.item.snapshot_sha256, live, canonicalJson(p.prepared.applied.map(r => ({ order_index: r.order_index, field: r.field || "russian", from: r.before, to: r.after }))), at]);
           }
           await settle("applied", null, after);
         } catch (e) {
@@ -1676,7 +1692,7 @@ function createPublicationRepo(options = {}) {
       source, rolledBackOf: origin.batch_id }, targets: [...targets.values()] }, { idempotencyKey: opts.idempotencyKey, actorLabel: opts.actorLabel });
     for (const t of result.targets) for (const r of t.results) {
       if (r.status !== "applied" && r.status !== "noop") continue;
-      const original = rows.find(x => x.slug === t.slug && x.public_work_id === t.workId && x.order_index === r.order_index);
+      const original = rows.find(x => x.slug === t.slug && x.public_work_id === t.workId && x.order_index === r.order_index && x.field === r.field);
       if (original) await dbRun(database, "UPDATE publication_corrections SET status='rolled_back',rolled_back_by=? WHERE correction_id=? AND status='applied'", [result.batch_id, original.correction_id]);
     }
     return result;
