@@ -18,6 +18,7 @@ const Mediatheque = require('../public/js/mediatheque-core.js');
 const Placement = require('../public/js/mediatheque-placement.js');
 const { createMediathequeCatalogReader } = require('./mediathequeCatalogReader');
 const MaterialArchive = require('../publication/materialArchive');
+const RowCorrections = require('../publication/rowCorrections');
 
 const PERMISSIONS = Object.freeze([
   ["PUBLIC_READ", "public_read_allowed"],
@@ -800,7 +801,26 @@ function createPublicationRepo(options = {}) {
       if (fieldEvidenceCache.size >= 8) fieldEvidenceCache.delete(fieldEvidenceCache.keys().next().value);
       fieldEvidenceCache.set(evidenceKey, fieldEvidence);
     }
-    return { ...published, item: { ...item, snapshot, snapshot_json: undefined }, assets, field_evidence: fieldEvidence };
+    const continuity = await continuityFor(slug, item.public_work_id, item.snapshot_sha256);
+    return { ...published, item: { ...item, snapshot, snapshot_json: undefined }, assets, field_evidence: fieldEvidence, ...(continuity ? { continuity } : {}) };
+  }
+  // Older snapshots of this lesson that differ from it only in row texts (dot corrections, card edits), newest first,
+  // each with the composed row changes from that snapshot to the current one. The Reading Room updates a learner's
+  // copy of an older snapshot in place by them (spec 2026-12-01-dot-corrections §6.3).
+  async function continuityFor(slug, workId, sha) {
+    const predecessors = [], rows = new Map(), seen = new Set([sha]);
+    let cursor = sha;
+    while (predecessors.length < 20) {
+      const hop = await dbGet(database, "SELECT from_sha256,changes_json FROM publication_snapshot_lineage WHERE slug=? AND public_work_id=? AND to_sha256=?", [slug, workId, cursor]);
+      if (!hop || seen.has(hop.from_sha256)) break;
+      for (const c of parseJson(hop.changes_json)) {
+        const prev = rows.get(c.order_index);
+        rows.set(c.order_index, { order_index: c.order_index, field: c.field, from: c.from, to: prev ? prev.to : c.to });
+      }
+      predecessors.push({ snapshot_sha256: hop.from_sha256, changes: [...rows.values()].filter(c => c.from !== c.to).sort((a, b) => a.order_index - b.order_index).map(c => ({ ...c })) });
+      seen.add(hop.from_sha256); cursor = hop.from_sha256;
+    }
+    return predecessors.length ? { predecessors } : null;
   }
   async function getPublicAsset(slug, assetKey, purpose = "stream") {
     const published = await getPublicCorpus(slug);
@@ -1197,6 +1217,19 @@ function createPublicationRepo(options = {}) {
         await dbRun(database, `INSERT OR IGNORE INTO published_corpus_purge_sources(corpus_id,public_work_id,title,package_sha256,media_sha256,content_root,recorded_at) VALUES(?,?,?,?,?,?,?)`,
           [corpusId, workId, live.title, hex(archive.package_sha256), hex(media.sha256), hex(archive.content_root_sha256), now()]);
       }
+      // Corrected lessons: every archive any revision pointed to, and the correction journal and lineage (they hold the text).
+      const packages = new Set();
+      for (const row of [...editionRows, ...draftRows]) {
+        if (row.snapshot_json === PURGED_SNAPSHOT) continue;
+        const a = ((((parseJson(row.snapshot_json).library || {}).texts || [])[0] || {}).source_meta || {}).publication_archive || {};
+        for (const h of [a.package_sha256, ...(Array.isArray(a.previous_package_sha256s) ? a.previous_package_sha256s : [])]) if (HEX64.test(String(h || ""))) packages.add(String(h));
+      }
+      for (const h of packages) await dbRun(database, "INSERT OR IGNORE INTO published_corpus_purge_packages(corpus_id,public_work_id,package_sha256) VALUES(?,?,?)", [corpusId, workId, h]);
+      const purgedSlug = (await dbGet(database, "SELECT slug FROM published_corpora WHERE corpus_id=?", [corpusId]) || {}).slug;
+      if (purgedSlug) {
+        await dbRun(database, "UPDATE publication_corrections SET before_text=NULL,after_text=NULL,defect=NULL WHERE slug=? AND public_work_id=?", [purgedSlug, workId]);
+        await dbRun(database, "DELETE FROM publication_snapshot_lineage WHERE slug=? AND public_work_id=?", [purgedSlug, workId]);
+      }
       const current = (await dbGet(database, "SELECT current_edition_id FROM published_corpora WHERE corpus_id=?", [corpusId])).current_edition_id;
       const editions = [...new Set(editionRows.map(r => r.edition_id))].filter(e => e !== current);
       for (const editionId of editions) {
@@ -1221,6 +1254,8 @@ function createPublicationRepo(options = {}) {
     const stillUsed = async needle => !!(needle && await dbGet(database, `SELECT 1 ok FROM published_corpus_edition_items WHERE snapshot_json LIKE ? AND snapshot_json<>?
       UNION ALL SELECT 1 FROM publication_draft_items WHERE snapshot_json LIKE ? AND snapshot_json<>? LIMIT 1`, ['%' + needle + '%', PURGED_SNAPSHOT, '%' + needle + '%', PURGED_SNAPSHOT]));
     if (HEX64.test(String(source.package_sha256 || "")) && !await stillUsed(source.package_sha256)) await remove(sourcePath("publication-imports/packages/" + source.package_sha256 + ".zip"));
+    for (const { package_sha256: h } of await dbAll(database, "SELECT package_sha256 FROM published_corpus_purge_packages WHERE corpus_id=? AND public_work_id=?", [corpusId, workId]))
+      if (HEX64.test(String(h || "")) && h !== source.package_sha256 && !await stillUsed(h)) await remove(sourcePath("publication-imports/packages/" + h + ".zip"));
     if (HEX64.test(String(source.media_sha256 || "")) && !await stillUsed(source.media_sha256)) await remove(sourcePath("publication-imports/media/" + source.media_sha256));
     if (HEX64.test(String(source.content_root || ""))) {
       const dir = sourcePath("publication-imports");
@@ -1389,7 +1424,16 @@ function createPublicationRepo(options = {}) {
     const draft = await activeDraftRow(corpus.corpus_id);
     const updated = await updateDraftWork(actor, corpus.corpus_id, { workId, expectedVersion: Number(draft.version), fields }, { idempotencyKey: k("update") });
     if (input.faultAfter === "draft") fail("FAULT_AFTER_DRAFT", 500);
+    // A card edit leaves the rows as they were: learners' copies follow it in place (no row changes). The lineage
+    // goes in before the publish — the new snapshot is cached for a year as soon as it is public.
+    if (updated.snapshot_sha256 !== item.snapshot_sha256)
+      await dbRun(database, `INSERT OR IGNORE INTO publication_snapshot_lineage(slug,public_work_id,from_sha256,to_sha256,kind,changes_json,created_at) VALUES(?,?,?,?,'TEXT_ONLY','[]',?)`,
+        [corpus.slug, workId, item.snapshot_sha256, updated.snapshot_sha256, now()]);
     await publish(actor, corpus.corpus_id, { expectedVersion: updated.draft_version }, { idempotencyKey: k("publish") });
+    const fresh = await managedWork(input);
+    if (fresh.item && fresh.item.snapshot_sha256 !== item.snapshot_sha256)
+      await dbRun(database, `INSERT OR IGNORE INTO publication_snapshot_lineage(slug,public_work_id,from_sha256,to_sha256,kind,changes_json,created_at) VALUES(?,?,?,?,'TEXT_ONLY','[]',?)`,
+        [corpus.slug, workId, item.snapshot_sha256, fresh.item.snapshot_sha256, now()]);
     return { slug: corpus.slug, workId, snapshotHash: updated.snapshot_sha256 };
   }
   async function mediathequeMaterialArchive(actor, input) {
@@ -1408,6 +1452,264 @@ function createPublicationRepo(options = {}) {
     return { absolute_path: absolute, filename: workId + (part === "media" ? ext : ".lplp.zip"), mime: part === "media" ? media.mime : "application/zip" };
   }
 
+  // dot-editor corrections (docs/superpowers/specs/2026-12-01-dot-corrections-design.md §6.1–§6.3, §6.6).
+  // A batch of row corrections: each corpus gets one revision (one new edition) carrying all of its corrected lessons;
+  // every change is journaled; every republished lesson records old → new snapshot for the Reading Room.
+  // Journal rows are written before the publish as `pending` and settled after it, so an interrupted batch is
+  // reconciled from the live lessons instead of leaving a published change without a journal row.
+  const RETRYABLE_CODES = new Set(["DRAFT_VERSION_CONFLICT", "CORRECTION_INTERRUPTED", "CORRECTION_INTERNAL", "MEDIA_PUBLISH_RETRY"]);
+  // One queue for everything that edits a Mediatheque corpus draft on dot's behalf: corrections and dot's daily
+  // publishing (mediaqueue/dailyPublisher.js uses it too), so their draft steps never interleave.
+  let mediathequeChain = Promise.resolve();
+  function mediathequeExclusive(fn) { const r = mediathequeChain.then(fn, fn); mediathequeChain = r.catch(() => {}); return r; }
+  const CORRECTION_SOURCES = new Set(["dot", "owner"]);
+  function correctionInput(input) {
+    const b = input && input.batch || {};
+    const label = cleanText(b.label, 300, true), reason = cleanText(b.reason || "", 2000);
+    const source = CORRECTION_SOURCES.has(b.source) ? b.source : fail("PUBLICATION_INPUT_INVALID", 400);
+    const targets = Array.isArray(input && input.targets) ? input.targets : fail("PUBLICATION_INPUT_INVALID", 400);
+    if (!targets.length || targets.length > 200) fail("PUBLICATION_INPUT_INVALID", 400);
+    let total = 0;
+    const out = targets.map(t => {
+      const changes = Array.isArray(t && t.changes) ? t.changes : fail("PUBLICATION_INPUT_INVALID", 400);
+      total += changes.length;
+      return { slug: cleanSlug(t.slug), workId: cleanId(t.workId, "MATERIAL_NOT_FOUND"),
+        changes: changes.map(c => ({ order_index: c && c.order_index, field: String(c && c.field || "russian"), expected: c && c.expected, replacement: c && c.replacement,
+          defect: c && c.defect != null ? cleanText(c.defect, 1000) : null, start_ms: Number.isInteger(c && c.start_ms) && c.start_ms >= 0 ? c.start_ms : null })) };
+    });
+    if (total > 5000) fail("PUBLICATION_INPUT_INVALID", 400);
+    return { batch: { label, reason, source, rolledBackOf: b.rolledBackOf ? cleanId(b.rolledBackOf, "PUBLICATION_INPUT_INVALID") : null }, targets: out };
+  }
+  async function correctionResult(batchId) {
+    const batch = await dbGet(database, "SELECT * FROM publication_correction_batches WHERE batch_id=?", [batchId]);
+    if (!batch) return null;
+    const rows = await dbAll(database, "SELECT * FROM publication_corrections WHERE batch_id=? ORDER BY slug,public_work_id,order_index,correction_id", [batchId]);
+    const targets = new Map();
+    for (const r of rows) {
+      const k = r.slug + "\u0000" + r.public_work_id;
+      if (!targets.has(k)) targets.set(k, { slug: r.slug, workId: r.public_work_id, snapshotBefore: r.snapshot_before, snapshotAfter: null, results: [] });
+      const t = targets.get(k);
+      if (r.snapshot_after) t.snapshotAfter = r.snapshot_after;
+      t.results.push({ correction_id: r.correction_id, order_index: r.order_index, status: r.status, ...(r.reject_code ? { code: r.reject_code } : {}), before: r.before_text, after: r.after_text });
+    }
+    return { batch_id: batchId, label: batch.label, source: batch.source, rolled_back_of: batch.rolled_back_of, state: batch.state,
+      applied: batch.applied, rejected: batch.rejected, targets: [...targets.values()] };
+  }
+  // A stored batch is replayed for the same idempotency key only when nothing in it is worth another try.
+  async function correctionRetryable(batchId) {
+    const b = await dbGet(database, "SELECT state FROM publication_correction_batches WHERE batch_id=?", [batchId]);
+    if (!b || b.state !== "done") return true;
+    const rows = await dbAll(database, "SELECT reject_code FROM publication_corrections WHERE batch_id=? AND status='rejected'", [batchId]);
+    return rows.some(r => RETRYABLE_CODES.has(r.reject_code));
+  }
+  // Rows left `pending` by an interrupted batch: applied when the live lesson carries their text, otherwise rejected.
+  async function reconcilePendingCorrections() {
+    const rows = await dbAll(database, "SELECT * FROM publication_corrections WHERE status='pending'");
+    const touched = new Set();
+    for (const r of rows) {
+      touched.add(r.batch_id);
+      let live = null;
+      try { live = (await managedWork({ slug: r.slug, workId: r.public_work_id })).item; } catch (_) {}
+      const row = live && live.snapshot_json ? (((parseJson(live.snapshot_json).library || {}).texts || [])[0] || {}).rows : null;
+      const text = row && row[r.order_index] ? String(row[r.order_index].russian == null ? "" : row[r.order_index].russian) : null;
+      if (live && text === r.after_text && live.snapshot_sha256 !== r.snapshot_before) {
+        await dbRun(database, "UPDATE publication_corrections SET status='applied',snapshot_after=? WHERE correction_id=?", [live.snapshot_sha256, r.correction_id]);
+        await dbRun(database, `INSERT OR IGNORE INTO publication_snapshot_lineage(slug,public_work_id,from_sha256,to_sha256,kind,changes_json,created_at) VALUES(?,?,?,?,'TEXT_ONLY',?,?)`,
+          [r.slug, r.public_work_id, r.snapshot_before, live.snapshot_sha256, canonicalJson([{ order_index: r.order_index, field: "russian", from: r.before_text, to: r.after_text }]), now()]);
+      } else await dbRun(database, "UPDATE publication_corrections SET status='rejected',reject_code='CORRECTION_INTERRUPTED',after_text=NULL WHERE correction_id=?", [r.correction_id]);
+    }
+    for (const b of await dbAll(database, "SELECT batch_id FROM publication_correction_batches WHERE state='pending'")) touched.add(b.batch_id);
+    for (const batchId of touched) await settleCorrectionBatch(batchId);
+  }
+  async function settleCorrectionBatch(batchId) {
+    const c = await dbGet(database, `SELECT SUM(status='applied' OR status='rolled_back') a, SUM(status='rejected') r, SUM(status='pending') p FROM publication_corrections WHERE batch_id=?`, [batchId]);
+    await dbRun(database, "UPDATE publication_correction_batches SET applied=?,rejected=?,state=? WHERE batch_id=?",
+      [Number(c && c.a || 0), Number(c && c.r || 0), Number(c && c.p || 0) ? "pending" : "done", batchId]);
+  }
+  // The corpus draft is ours to use when there is none, or when a correction batch created it and only lessons of
+  // this batch differ from the current edition (an unfinished step of ours). The owner's open draft — any edit,
+  // reorder or rights change — is never published by dot.
+  async function correctionDraftUsable(corpus, planned) {
+    const draft = await activeDraftRow(corpus.corpus_id);
+    if (!draft) return { draft: null, usable: true };
+    if (draft.based_on_edition_id !== corpus.current_edition_id) return { draft, usable: false };
+    const created = await dbAll(database, `SELECT detail_json FROM publication_events WHERE corpus_id=? AND event_type='DRAFT_CREATED' AND idempotency_key LIKE 'corr:%'`, [corpus.corpus_id]);
+    if (!created.some(e => Number((parseJson(e.detail_json) || {}).draft_number) === Number(draft.draft_number))) return { draft, usable: false };
+    const live = new Map((await dbAll(database, "SELECT public_work_id,snapshot_sha256 FROM published_corpus_edition_items WHERE edition_id=?", [corpus.current_edition_id])).map(r => [r.public_work_id, r.snapshot_sha256]));
+    const mine = new Map((await dbAll(database, "SELECT * FROM publication_draft_items WHERE draft_id=?", [draft.draft_id])).map(r => [publicWorkIdOf(r), r.snapshot_sha256]));
+    if (live.size !== mine.size) return { draft, usable: false };
+    for (const [work, sha] of live) {
+      if (!mine.has(work)) return { draft, usable: false };
+      if (mine.get(work) !== sha && planned.get(work) !== mine.get(work)) return { draft, usable: false };
+    }
+    return { draft, usable: true };
+  }
+  async function correctMediathequeRows(actor, input, opts = {}) {
+    mediathequeOwner(actor);
+    const base = idemKey(opts.idempotencyKey);
+    const req = correctionInput(input);
+    return mediathequeExclusive(async () => {
+      await reconcilePendingCorrections();
+      let batchId = null;
+      for (let attempt = 0; attempt < 50 && !batchId; attempt++) {
+        const candidate = "pcb_" + sha256(actorId(actor) + "\u0000" + base + (attempt ? "\u0000" + attempt : "")).slice(0, 24);
+        const prior = await correctionResult(candidate);
+        if (!prior) batchId = candidate;
+        else if (!await correctionRetryable(candidate)) return prior;
+      }
+      if (!batchId) fail("IDEMPOTENCY_CONFLICT", 409);
+      const at = now();
+      await dbRun(database, `INSERT INTO publication_correction_batches(batch_id,label,reason,actor_id,source,rolled_back_of,applied,rejected,state,created_at) VALUES(?,?,?,?,?,?,0,0,'pending',?)`,
+        [batchId, req.batch.label, req.batch.reason, opts.actorLabel ? String(opts.actorLabel).slice(0, 160) : actorId(actor), req.batch.source, req.batch.rolledBackOf, at]);
+      const journal = async (t, corpusId, c, status, code, before, after, snapBefore, snapAfter = null) => {
+        const cid = id("pcr_");
+        await dbRun(database, `INSERT INTO publication_corrections(correction_id,batch_id,corpus_id,slug,public_work_id,order_index,field,before_text,after_text,defect,start_ms,status,reject_code,snapshot_before,snapshot_after,created_at)
+          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, [cid, batchId, corpusId, t.slug, t.workId, Number.isInteger(c.order_index) && c.order_index >= 0 ? c.order_index : 0,
+          String(c.field || "russian").slice(0, 40), before, after, c.defect, c.start_ms, status, code || null, snapBefore || null, snapAfter, at]);
+        return cid;
+      };
+      const byCorpus = new Map();
+      for (const t of req.targets) {
+        let ref;
+        try { ref = await managedWork({ slug: t.slug, workId: t.workId }); } catch (e) { ref = { error: e.code || "MATERIAL_NOT_FOUND" }; }
+        if (ref.error || !ref.item || Number(ref.item.snapshot_purged) === 1) {
+          for (const c of t.changes) await journal(t, ref.corpus ? ref.corpus.corpus_id : "", c, "rejected", ref.error || "MATERIAL_NOT_FOUND", null, null, null);
+          continue;
+        }
+        const k = ref.corpus.corpus_id;
+        if (!byCorpus.has(k)) byCorpus.set(k, { corpus: ref.corpus, works: [] });
+        byCorpus.get(k).works.push({ t, item: ref.item });
+      }
+      for (const { corpus, works } of byCorpus.values()) {
+        const k = step => ("corr:" + batchId + ":" + corpus.corpus_id + ":" + step).slice(0, 200);
+        const planned = new Map(), changing = [];
+        // 1. Each lesson on its own: corrected snapshot and re-packed archive; a lesson that fails is rejected alone.
+        for (const w of works) {
+          let prepared = null, code = null, results = null;
+          try {
+            const r = RowCorrections.applyRowChanges(parseJson(w.item.snapshot_json), w.t.changes);
+            results = r.results;
+            const applied = results.filter(x => x.status === "applied");
+            if (applied.length) {
+              const meta = r.snapshot.library.texts[0].source_meta || {}, archive = meta.publication_archive || {};
+              if (HEX64.test(String(archive.package_sha256 || ""))) {
+                const oldBytes = await fs.promises.readFile(sourcePath("publication-imports/packages/" + archive.package_sha256 + ".zip")).catch(() => null);
+                if (!oldBytes) code = "MATERIAL_ARCHIVE_UNAVAILABLE";
+                else {
+                  const patched = await RowCorrections.patchPackage(oldBytes, applied.map(x => ({ order_index: x.order_index, ru: x.after })));
+                  await fs.promises.mkdir(sourcePath("publication-imports/packages"), { recursive: true });
+                  await fs.promises.writeFile(sourcePath("publication-imports/packages/" + patched.sha256 + ".zip"), patched.bytes, { flag: "wx" }).catch(e => { if (e.code !== "EEXIST") throw e; });
+                  const previous = Array.isArray(archive.previous_package_sha256s) ? archive.previous_package_sha256s.filter(h => HEX64.test(String(h))) : [];
+                  meta.publication_archive = { ...archive, package_sha256: patched.sha256, previous_package_sha256s: [...previous, archive.package_sha256].slice(-50) };
+                }
+              }
+              const snapshotJson = canonicalJson(r.snapshot);
+              if (!code) prepared = { snapshotJson, snapshotSha: sha256(Buffer.from(snapshotJson, "utf8")), applied };
+            }
+          } catch (e) { code = e && e.code ? String(e.code).slice(0, 80) : "CORRECTION_INTERNAL"; }
+          const rowIds = [];
+          for (let i = 0; i < w.t.changes.length; i++) {
+            const c = w.t.changes[i], r = results ? results[i] : { status: "rejected", before: null };
+            const failed = code && (!results || r.status === "applied");
+            const status = failed ? "rejected" : r.status === "applied" ? "pending" : r.status;
+            rowIds.push(await journal(w.t, corpus.corpus_id, c, status, failed ? code : r.code, r.before, status === "pending" ? r.after : null, w.item.snapshot_sha256));
+          }
+          if (prepared) { planned.set(w.t.workId, prepared.snapshotSha); changing.push({ w, prepared, rowIds: rowIds.filter((_, i) => results[i].status === "applied") }); }
+        }
+        if (!changing.length) continue;
+        // 2. One revision for the corpus. Any failure here rejects this corpus's pending rows with its code.
+        const settle = async (status, code, after = new Map()) => {
+          for (const p of changing) for (const cid of p.rowIds)
+            await dbRun(database, status === "applied"
+              ? "UPDATE publication_corrections SET status='applied',snapshot_after=? WHERE correction_id=? AND status='pending'"
+              : "UPDATE publication_corrections SET status='rejected',reject_code=?,after_text=NULL WHERE correction_id=? AND status='pending'",
+            [status === "applied" ? after.get(p.w.t.workId) : code, cid]);
+        };
+        let published = false;
+        try {
+          const state = await correctionDraftUsable(corpus, planned);
+          if (!state.usable) { await settle("rejected", "DRAFT_VERSION_CONFLICT"); continue; }
+          if (!state.draft) await createRevisionDraft(actor, corpus.corpus_id, { idempotencyKey: k("draft") });
+          const draft = await activeDraftRow(corpus.corpus_id);
+          const items = await dbAll(database, "SELECT * FROM publication_draft_items WHERE draft_id=?", [draft.draft_id]);
+          for (const p of changing) {
+            const target = items.find(i => publicWorkIdOf(i) === p.w.t.workId);
+            if (!target) fail("MATERIAL_NOT_FOUND", 404);
+            if (target.snapshot_sha256 !== p.prepared.snapshotSha)
+              await dbRun(database, "UPDATE publication_draft_items SET snapshot_json=?,snapshot_sha256=?,source_hash=? WHERE item_id=?", [p.prepared.snapshotJson, p.prepared.snapshotSha, p.prepared.snapshotSha, target.item_id]);
+          }
+          const nextVersion = Number(draft.version) + 1;
+          const bumped = await dbRun(database, "UPDATE publication_drafts SET version=?,updated_by=?,updated_at=? WHERE draft_id=? AND version=?", [nextVersion, actorId(actor), now(), draft.draft_id, draft.version]);
+          if (!bumped || bumped.changes !== 1) fail("DRAFT_VERSION_CONFLICT", 409);
+          // The lineage goes in before the publish: the new snapshot is cached for a year as soon as it is public.
+          for (const p of changing) await dbRun(database, `INSERT OR IGNORE INTO publication_snapshot_lineage(slug,public_work_id,from_sha256,to_sha256,kind,changes_json,created_at) VALUES(?,?,?,?,'TEXT_ONLY',?,?)`,
+            [corpus.slug, p.w.t.workId, p.w.item.snapshot_sha256, p.prepared.snapshotSha, canonicalJson(p.prepared.applied.map(r => ({ order_index: r.order_index, field: "russian", from: r.before, to: r.after }))), at]);
+          await publish(actor, corpus.corpus_id, { expectedVersion: nextVersion }, { idempotencyKey: k("publish") });
+          published = true;
+          const fresh = await dbGet(database, "SELECT current_edition_id FROM published_corpora WHERE corpus_id=?", [corpus.corpus_id]);
+          const after = new Map((await dbAll(database, "SELECT public_work_id,snapshot_sha256 FROM published_corpus_edition_items WHERE edition_id=?", [fresh.current_edition_id])).map(r => [r.public_work_id, r.snapshot_sha256]));
+          for (const p of changing) {
+            const live = after.get(p.w.t.workId);
+            if (live && live !== p.prepared.snapshotSha)
+              await dbRun(database, `INSERT OR IGNORE INTO publication_snapshot_lineage(slug,public_work_id,from_sha256,to_sha256,kind,changes_json,created_at) VALUES(?,?,?,?,'TEXT_ONLY',?,?)`,
+                [corpus.slug, p.w.t.workId, p.w.item.snapshot_sha256, live, canonicalJson(p.prepared.applied.map(r => ({ order_index: r.order_index, field: "russian", from: r.before, to: r.after }))), at]);
+          }
+          await settle("applied", null, after);
+        } catch (e) {
+          // Published but not settled: the rows stay pending and are reconciled from the live lesson.
+          if (published) { await reconcilePendingCorrections(); continue; }
+          await settle("rejected", e && e.code ? String(e.code).slice(0, 80) : "CORRECTION_INTERNAL");
+        }
+      }
+      await settleCorrectionBatch(batchId);
+      return correctionResult(batchId);
+    });
+  }
+  // Rollback = the reverse corrections applied as a new batch (history is only appended). The same "expected" rule
+  // holds: a row changed again after the correction keeps its later text and its rollback is rejected.
+  async function rollbackCorrections(actor, input, opts = {}) {
+    mediathequeOwner(actor);
+    const batchId = input && input.batchId ? cleanId(input.batchId, "CORRECTION_NOT_FOUND") : null;
+    const correctionId = input && input.correctionId ? cleanId(input.correctionId, "CORRECTION_NOT_FOUND") : null;
+    if (!batchId === !correctionId) fail("PUBLICATION_INPUT_INVALID", 400);
+    const rows = batchId
+      ? await dbAll(database, "SELECT * FROM publication_corrections WHERE batch_id=? AND status='applied' ORDER BY slug,public_work_id,order_index", [batchId])
+      : await dbAll(database, "SELECT * FROM publication_corrections WHERE correction_id=? AND status='applied'", [correctionId]);
+    if (!rows.length) fail("CORRECTION_NOT_FOUND", 404);
+    const origin = await dbGet(database, "SELECT * FROM publication_correction_batches WHERE batch_id=?", [rows[0].batch_id]);
+    const targets = new Map();
+    for (const r of rows) {
+      const k = r.slug + "\u0000" + r.public_work_id;
+      if (!targets.has(k)) targets.set(k, { slug: r.slug, workId: r.public_work_id, changes: [] });
+      targets.get(k).changes.push({ order_index: r.order_index, field: r.field, expected: r.after_text, replacement: r.before_text, defect: "rollback " + r.correction_id, start_ms: r.start_ms });
+    }
+    const source = opts.source === "dot" ? "dot" : "owner";
+    const result = await correctMediathequeRows(actor, { batch: { label: ("Откат: " + origin.label).slice(0, 300), reason: correctionId ? "correction " + correctionId : "batch " + origin.batch_id,
+      source, rolledBackOf: origin.batch_id }, targets: [...targets.values()] }, { idempotencyKey: opts.idempotencyKey, actorLabel: opts.actorLabel });
+    for (const t of result.targets) for (const r of t.results) {
+      if (r.status !== "applied" && r.status !== "noop") continue;
+      const original = rows.find(x => x.slug === t.slug && x.public_work_id === t.workId && x.order_index === r.order_index);
+      if (original) await dbRun(database, "UPDATE publication_corrections SET status='rolled_back',rolled_back_by=? WHERE correction_id=? AND status='applied'", [result.batch_id, original.correction_id]);
+    }
+    return result;
+  }
+  // The journal for the owner's screen and dot: newest batches first, each with its rows.
+  async function listCorrectionBatches({ limit = 30, batchId = null } = {}) {
+    const n = Math.max(1, Math.min(200, Number(limit) || 30));
+    const batches = batchId
+      ? await dbAll(database, "SELECT * FROM publication_correction_batches WHERE batch_id=?", [cleanId(batchId, "CORRECTION_NOT_FOUND")])
+      : await dbAll(database, "SELECT * FROM publication_correction_batches ORDER BY created_at DESC, rowid DESC LIMIT ?", [n]);
+    const out = [];
+    for (const b of batches) {
+      const rows = await dbAll(database, `SELECT correction_id,slug,public_work_id,order_index,field,before_text,after_text,defect,start_ms,status,reject_code,rolled_back_by,snapshot_after
+        FROM publication_corrections WHERE batch_id=? ORDER BY slug,public_work_id,order_index`, [b.batch_id]);
+      const rolledBack = rows.filter(r => r.status === "rolled_back").length;
+      out.push({ batch_id: b.batch_id, label: b.label, reason: b.reason, source: b.source, actor: b.actor_id, rolled_back_of: b.rolled_back_of, state: b.state,
+        applied: b.applied, rejected: b.rejected, rolled_back: rolledBack, created_at: b.created_at, corrections: rows });
+    }
+    return out;
+  }
+
   return {
     grantPublisher, createCorpus, copyGroupCorpusItems, copyMyTextItems, reorderDraftItems, applyRightsPreset,
     validateDraft, publish, createRevisionDraft, getPublisherCorpus, listPublisherCorpora,
@@ -1418,6 +1720,7 @@ function createPublicationRepo(options = {}) {
     publishMediathequeDailyAddition, withdrawMediathequeDailyItem, placeMediathequeItem, sweepMediathequeDaily,
     recordMaterialRights: (actor,corpusId,input,opts)=>applyRightsPreset(actor,corpusId,input,opts,true),
     deleteMediathequeMaterials, discardMediathequePendingImport, updateMediathequeMaterial, mediathequeMaterialArchive,
+    correctMediathequeRows, rollbackCorrections, listCorrectionBatches, mediathequeExclusive,
   };
 }
 

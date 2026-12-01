@@ -17,7 +17,7 @@ function storageErrorCode(error) {
 const safeEqual =(a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 
 function mountMediaQueueRoutes(app, { queue, relayAuth, resolveUser, audit = () => {}, readLimiter = null, writeLimiter = null, workerLimiter = null,
-  editorAuth = null, dailyPublisher = null, dotTask = null, editorLimiter = null, channels = null }) {
+  editorAuth = null, dailyPublisher = null, dotTask = null, editorLimiter = null, channels = null, corrections = null }) {
   const pass = (req, res, next) => next();
   const read = readLimiter || pass, write = writeLimiter || pass, worker = workerLimiter || pass;
   const json = express.json({ limit: '16kb' });
@@ -201,6 +201,46 @@ function mountMediaQueueRoutes(app, { queue, relayAuth, resolveUser, audit = () 
           }
           res.json({ ok: true, translated, picks: results, quota: await queue.dotQuota() });
         } catch (e) { send(res, e); }
+      });
+    }
+    if (corrections) {
+      // dot-editor corrections (spec 2026-12-01-dot-corrections §6.1–§6.2): a batch goes live at once and is journaled.
+      // The audit file of a day can hold a few hundred rows, hence the larger body limit.
+      const bigJson = express.json({ limit: '2mb' });
+      const sendCoded = (res, e) => {
+        if (!(e instanceof MediaQueueError) && e && typeof e.code === 'string' && Number.isInteger(e.status) && e.status >= 400 && e.status < 500)
+          return res.status(e.status).json({ ok: false, error: e.code });
+        return send(res, e);
+      };
+      const idem = req => req.get('idempotency-key') || (req.body && req.body.idempotency_key) || null;
+      app.post('/api/media-queue/editor/corrections', ed, bigJson, noStore, async (req, res) => {
+        const actor = await editorFor(req, res, { mutating: true }); if (!actor) return;
+        try {
+          const r = await corrections.apply(req.body, { editorId: actor.editor_id, idempotencyKey: idem(req) });
+          audit('media_corrections_applied', actor.id, { batch_id: r.batch_id, applied: r.applied, rejected: r.rejected, editor: actor.id }, req.ip);
+          res.json({ ok: true, ...r });
+        } catch (e) { sendCoded(res, e); }
+      });
+      app.get('/api/media-queue/editor/corrections', read, noStore, async (req, res) => {
+        const actor = await editorFor(req, res, { ownerMay: true }); if (!actor) return;
+        try { res.json({ ok: true, batches: await corrections.list({ limit: req.query.limit, batchId: req.query.batch || null }) }); } catch (e) { sendCoded(res, e); }
+      });
+      app.post('/api/media-queue/editor/corrections/rollback', ed, json, noStore, async (req, res) => {
+        const actor = await editorFor(req, res, { mutating: true }); if (!actor) return;
+        try {
+          const r = await corrections.rollback(req.body, { editorId: actor.editor_id, idempotencyKey: idem(req) });
+          audit('media_corrections_rolled_back', actor.id, { batch_id: r.batch_id, of: r.rolled_back_of, applied: r.applied, editor: actor.id }, req.ip);
+          res.json({ ok: true, ...r });
+        } catch (e) { sendCoded(res, e); }
+      });
+      // The owner's «Откатить» on the journal: an owner session with CSRF and same origin.
+      app.post('/api/media-queue/corrections/rollback', write, json, noStore, async (req, res) => {
+        const owner = await ownerFor(req, res, { mutating: true }); if (!owner) return;
+        try {
+          const r = await corrections.rollback(req.body, { idempotencyKey: idem(req) });
+          audit('media_corrections_rolled_back', owner.id, { batch_id: r.batch_id, of: r.rolled_back_of, applied: r.applied }, req.ip);
+          res.json({ ok: true, ...r });
+        } catch (e) { sendCoded(res, e); }
       });
     }
     app.post('/api/media-queue/jobs/:id/withdraw', write, json, noStore, async (req, res) => {

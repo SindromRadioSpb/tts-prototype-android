@@ -24,8 +24,10 @@ const coded = (code, status, detail = null) => Object.assign(new Error(code), { 
 function createDailyPublisher({ repo, queue, ownerActor, now = () => Date.now(), log = () => {} }) {
   const day = () => new Date(now()).toISOString().slice(0, 10);
   // One publication at a time: the steps share the corpus draft and the Mediatheque structure (review M2-I3).
+  // The repository's queue is shared with dot's corrections (spec 2026-12-01-dot-corrections): both edit the corpus draft.
   let chain = Promise.resolve();
-  const exclusive = fn => { const run = chain.then(fn, fn); chain = run.catch(() => {}); return run; };
+  const exclusive = typeof repo.mediathequeExclusive === 'function' ? fn => repo.mediathequeExclusive(fn)
+    : fn => { const run = chain.then(fn, fn); chain = run.catch(() => {}); return run; };
 
   async function publishNow(jobId, editorId, archiveBytes) {
     if (!Buffer.isBuffer(archiveBytes) || !archiveBytes.length) throw new MediaQueueError('MATERIAL_ARCHIVE_INVALID', 400, 'empty');

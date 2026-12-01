@@ -22,7 +22,7 @@ async function fixture() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "lp-study-songs-runner-")), dataDir = path.join(root, "data"), dbPath = path.join(dataDir, "app.db");
   fs.mkdirSync(dataDir, { recursive: true });
   const db = await open(dbPath);
-  for (const migration of ["020_identity.sql", "056_group_song_corpus_p0.sql", "057_group_corpus_audio_revisions.sql", "058_group_corpus_catalog_metadata.sql", "063_publication_domain.sql", "068_mediatheque_material_purge.sql", "104_publication_snapshot_store.sql"])
+  for (const migration of ["020_identity.sql", "056_group_song_corpus_p0.sql", "057_group_corpus_audio_revisions.sql", "058_group_corpus_catalog_metadata.sql", "063_publication_domain.sql", "068_mediatheque_material_purge.sql", "104_publication_snapshot_store.sql", "105_publication_corrections.sql"])
     await exec(db, fs.readFileSync(path.join(ROOT, "migrations", migration), "utf8"));
   const now = "2026-08-20T00:00:00.000Z";
   await run(db, "INSERT INTO users(id,role,display_name) VALUES('owner','owner','Owner')");

@@ -28,7 +28,11 @@
   const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
   // A candidate whose last job ended this way may be queued again.
   const REQUEUE = ['cancelled', 'withdrawn'];
-  const TABS = ['queue', 'candidates', 'channels'];
+  const TABS = ['queue', 'candidates', 'channels', 'corrections'];
+  // dot-editor corrections (spec 2026-12-01-dot-corrections §6.2): the owner's journal with rollback.
+  const CORR_KEYS = ['tabCorrections', 'correctionsIntro', 'correctionsEmpty', 'corrCounts', 'corrRollbackOf', 'corrRollbackBatch', 'corrRollbackOne',
+    'corrRolledBack', 'corrRow', 'corrList', 'corrOpen', 'corrByOwner', 'corrStatus.applied', 'corrStatus.rejected', 'corrStatus.noop', 'corrStatus.rolled_back'];
+  const CORR_MARK = { applied: '✓', rejected: '✕', noop: '=', rolled_back: '↶' };
   // These codes promise another try; on a failed_* job (attempts used up) the final wording is shown instead.
   const FINAL_HINT_CODES = ['ACQUIRE_FAILED', 'LEASE_EXPIRED', 'YOUTUBE_BLOCKED', 'TOOL_MISSING'];
   const POLL_MS = 15000;
@@ -108,6 +112,33 @@
       + `<div class="ml-actions"><button type="button" data-vq-ch="remove" data-id="${esc(ch.channel_id)}">${esc(t('videoQueue.channelRemove'))}</button></div></li>`;
   }
 
+  const mmss = ms => { const s = Math.max(0, Math.floor(Number(ms) / 1000)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+  // One correction: lesson row, «было» struck through, «стало», its status; a live one can be rolled back alone.
+  function correctionRowHtml(c, { t, esc }) {
+    const where = [t('videoQueue.corrRow', { row: c.order_index + 1 }), c.start_ms != null ? mmss(c.start_ms) : null].filter(Boolean).join(' · ');
+    const href = '/library.html?public_corpus=' + encodeURIComponent(c.slug) + '&amp;public_work=' + encodeURIComponent(c.public_work_id);
+    const text = c.status === 'applied' || c.status === 'rolled_back'
+      ? `<p class="ml-corr-text" dir="auto"><del>${esc(c.before_text || '')}</del></p><p class="ml-corr-text" dir="auto"><ins>${esc(c.after_text || '')}</ins></p>`
+      : `<p class="ml-corr-text" dir="auto">${esc(c.before_text || '')}</p>`;
+    const status = t('videoQueue.corrStatus.' + c.status) + (c.reject_code ? ' · ' + c.reject_code : '');
+    const action = c.status === 'applied' ? `<div class="ml-actions"><button type="button" data-vq-corr="one" data-id="${esc(c.correction_id)}">${esc(t('videoQueue.corrRollbackOne'))}</button></div>` : '';
+    return `<li class="ml-vq-row ml-corr-row" data-status="corr-${esc(c.status)}"><div class="ml-vq-main"><span class="ml-vq-mark" aria-hidden="true">${CORR_MARK[c.status] || '·'}</span>`
+      + `<div><small><a href="${href}" target="_blank" rel="noopener">${esc(t('videoQueue.corrOpen'))}</a> · ${esc(where)}</small>${text}`
+      + (c.defect ? `<p class="ml-vq-tr" dir="auto">${esc(c.defect)}</p>` : '') + `<p class="ml-vq-status">${esc(status)}</p></div></div>${action}</li>`;
+  }
+  // One batch: its label, date and counts; the rows open under it.
+  function correctionBatchHtml(b, { t, esc }) {
+    const live = (b.corrections || []).filter(c => c.status === 'applied').length;
+    const title = b.label;
+    const meta = [shortDate(b.created_at) + ' ' + clock(b.created_at), b.source === 'dot' ? 'dot' : t('videoQueue.corrByOwner')].filter(Boolean).join(' · ');
+    const counts = t('videoQueue.corrCounts', { applied: b.applied, rejected: b.rejected, rolled: b.rolled_back || 0 });
+    const action = live ? `<div class="ml-actions"><button type="button" data-vq-corr="batch" data-id="${esc(b.batch_id)}">${esc(t('videoQueue.corrRollbackBatch'))}</button></div>` : '';
+    return `<li class="ml-vq-row ml-corr-batch" data-status="${b.rolled_back_of ? 'corr-rollback' : 'corr-batch'}"><div class="ml-vq-main"><span class="ml-vq-mark" aria-hidden="true">${b.rolled_back_of ? '↶' : '✎'}</span>`
+      + `<div><span class="ml-vq-name" dir="auto">${esc(title)}</span><small>${esc(meta)}</small><p class="ml-vq-status">${esc(counts)}</p>`
+      + `<details><summary>${esc(t('videoQueue.corrList', { n: (b.corrections || []).length }))}</summary>`
+      + `<ul class="ml-vq-list">${(b.corrections || []).map(c => correctionRowHtml(c, { t, esc })).join('')}</ul></details></div></div>${action}</li>`;
+  }
+
   function rowHtml(job, { t, esc }) {
     const id = esc(job.job_id);
     // Without a title yet, the short address names the video.
@@ -140,7 +171,7 @@
     let timer = null, tab = 'queue';
     const q = sel => ctx.body.querySelector(sel);
     const all = sel => (ctx.body.querySelectorAll ? Array.from(ctx.body.querySelectorAll(sel)) : []);
-    const LIST = { queue: '#ml-vq-list', candidates: '#ml-vq-cands', channels: '#ml-vq-channels' };
+    const LIST = { queue: '#ml-vq-list', candidates: '#ml-vq-cands', channels: '#ml-vq-channels', corrections: '#ml-vq-corr' };
     const empty = key => `<li class="ml-muted">${esc(t(key))}</li>`;
     // Only the tab on screen is read; a switch reads its tab at once.
     async function refresh() {
@@ -156,6 +187,9 @@
           const { candidates, quota } = await api('/api/media-queue/candidates');
           const qEl = q('#ml-vq-quota'); if (qEl && quota) qEl.textContent = t('videoQueue.quota', { used: quota.used, limit: quota.limit });
           html = candidates.length ? candidates.map(c => candidateRowHtml(c, { t, esc })).join('') : empty('videoQueue.noCandidates');
+        } else if (shown === 'corrections') {
+          const { batches } = await api('/api/media-queue/editor/corrections?limit=30');
+          html = batches.length ? batches.map(b => correctionBatchHtml(b, { t, esc })).join('') : empty('videoQueue.correctionsEmpty');
         } else {
           const { channels } = await api('/api/media-queue/channels');
           html = channels.length ? channels.map(c => channelRowHtml(c, { t, esc })).join('') : empty('videoQueue.channelsEmpty');
@@ -183,13 +217,17 @@
     async function onClick(event) {
       const tabBtn = event.target.closest('[data-vq-tab]');
       if (tabBtn) { event.preventDefault(); return show(tabBtn.dataset.vqTab); }
-      const b = event.target.closest('[data-vq],[data-vq-cand],[data-vq-ch],[data-vq-add-channel]');
+      const b = event.target.closest('[data-vq],[data-vq-cand],[data-vq-ch],[data-vq-add-channel],[data-vq-corr]');
       if (!b) return;
       event.preventDefault(); b.disabled = true;
       try {
         if (b.dataset.vqCand) { const r = await api('/api/media-queue/jobs', { url: b.dataset.url }); ctx.announce(t(r.existing ? 'videoQueue.already' : 'videoQueue.added')); }
         else if (b.dataset.vqCh) { await api('/api/media-queue/channels/' + encodeURIComponent(b.dataset.id) + '/remove', {}); ctx.announce(t('videoQueue.channelRemoved')); }
         else if (b.hasAttribute('data-vq-add-channel')) await addChannel();
+        else if (b.dataset.vqCorr) {
+          const r = await api('/api/media-queue/corrections/rollback', b.dataset.vqCorr === 'batch' ? { batchId: b.dataset.id } : { correctionId: b.dataset.id });
+          ctx.announce(t('videoQueue.corrRolledBack', { applied: r.applied, rejected: r.rejected }));
+        }
         else await api('/api/media-queue/jobs/' + encodeURIComponent(b.dataset.id) + '/' + b.dataset.vq, {});
       } catch (e) { ctx.announce(ctx.errorText(e), true); }
       b.disabled = false;
@@ -207,7 +245,8 @@
       + `<section data-vq-panel="channels" hidden><p>${esc(t('videoQueue.channelsIntro'))}</p>`
       + `<div class="ml-vq-add"><label>${esc(t('videoQueue.channelUrl'))}<input name="channel" type="text" inputmode="url" autocomplete="off" dir="ltr" placeholder="https://www.youtube.com/@…"></label>`
       + `<button type="button" class="ml-primary" data-vq-add-channel>${esc(t('videoQueue.channelAdd'))}</button></div>`
-      + `<ul class="ml-vq-list" id="ml-vq-channels" aria-live="polite"></ul></section>`,
+      + `<ul class="ml-vq-list" id="ml-vq-channels" aria-live="polite"></ul></section>`
+      + `<section data-vq-panel="corrections" hidden><p>${esc(t('videoQueue.correctionsIntro'))}</p><ul class="ml-vq-list" id="ml-vq-corr" aria-live="polite"></ul></section>`,
       // Enter in either field submits the form: the tab on screen decides what is added.
       async data => {
         if (tab === 'channels') return addChannel();
@@ -235,5 +274,5 @@
     return refresh();
   }
 
-  return { STATUSES, HINT_CODES, FINAL_HINT_CODES, M3_KEYS, SHARE_KEYS, sharedLink, workerLineHtml, statusLabelKey, hintKey, canRetry, canCancel, canWithdraw, rowHtml, candidateRowHtml, channelRowHtml, open };
+  return { STATUSES, HINT_CODES, FINAL_HINT_CODES, M3_KEYS, CORR_KEYS, correctionBatchHtml, correctionRowHtml, SHARE_KEYS, sharedLink, workerLineHtml, statusLabelKey, hintKey, canRetry, canCancel, canWithdraw, rowHtml, candidateRowHtml, channelRowHtml, open };
 });

@@ -103,6 +103,40 @@
     if (/^[a-f0-9]{64}$/.test(String(snapshot || "")) && got !== snapshot) throw new Error("PUBLIC_WORK_SNAPSHOT_MISMATCH");
     return payload;
   }
+  // A corrected lesson (dot-editor corrections, spec 2026-12-01 §6.3): the server lists the lesson's older snapshots
+  // that differ only in row texts. A learner's copy of one of them is updated in place (same local id, so progress,
+  // notes and statuses stay) instead of importing a second copy. → { localId, imported:false, rebased:true } | null
+  async function rebaseOlderCopy(slug, card, payload, bundle, deps) {
+    var db = deps.db, Adapter = deps.Adapter;
+    var preds = payload && payload.continuity && Array.isArray(payload.continuity.predecessors) ? payload.continuity.predecessors : [];
+    if (!preds.length || typeof db.rebasePublicText !== "function") return null;
+    var text = bundle && bundle.library && bundle.library.texts && bundle.library.texts[0];
+    if (!text) return null;
+    for (var i = 0; i < preds.length; i++) {
+      var p = preds[i], oldKey;
+      try { oldKey = Adapter.localTextKey(slug, card.public_work_id, p.snapshot_sha256); } catch (_) { continue; }
+      var oldId = await localIdByKey(db, oldKey);
+      if (!oldId) continue;
+      var meta = text.source_meta && typeof text.source_meta === "object" ? JSON.stringify(text.source_meta) : (text.source_meta_json || null);
+      var newKey = Adapter.localTextKey(slug, card.public_work_id, card.snapshot_sha256);
+      var tags = Array.isArray(text.tags) ? JSON.stringify(text.tags) : (text.tags_json != null ? String(text.tags_json) : null);
+      try {
+        await db.rebasePublicText(oldId, { fromTextKey: oldKey, textKey: newKey, title: text.title || null, topic: text.topic != null ? text.topic : null,
+          tagsJson: tags, sourceMetaJson: meta, rowChanges: p.changes || [] });
+      } catch (error) {
+        // Another open of the same lesson rebased it a moment ago: that copy is the answer.
+        var already = await localIdByKey(db, newKey);
+        if (already) return { localId: already, imported: false, rebased: true };
+        throw error;
+      }
+      var Gloss = deps.WordGlossAI || (typeof window !== "undefined" ? window.WordGlossAI : null);
+      if (text.word_gloss_ai_layer && Gloss && typeof Gloss.remember === "function" && typeof db.getSentences === "function") {
+        try { await Gloss.remember(text.word_gloss_ai_layer, await db.getSentences(oldId)); } catch (_) {}
+      }
+      return { localId: oldId, imported: false, rebased: true };
+    }
+    return null;
+  }
   // A work of a public corpus (any corpus listed by /api/public-corpora). → { localId, imported }
   var evidenceRestored = new WeakMap();
   async function ensurePublicWork(slug, card, deps, opts) {
@@ -124,6 +158,10 @@
     var payload = expectPublicSnapshot(await response.json(), card.snapshot_sha256);
     var bundle = Adapter.prepareImportBundle(payload);
     if (opts.isCurrent && !opts.isCurrent()) return null;
+    if (!localId) {
+      var rebased = await rebaseOlderCopy(slug, card, payload, bundle, deps);
+      if (rebased) { restored.add(textKey); return rebased; }
+    }
     var importedPublic = await db.importBundle(bundle, { mode: "skip" });
     restored.add(textKey);
     var alreadyLocal = !!localId;

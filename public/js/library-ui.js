@@ -9,7 +9,7 @@ import '/js/material-open.js?v=815';
 //
 // i18n globals (window.t / applyI18n / appSetLocale) come from i18n/index.js,
 // loaded before this module; <html dir> flips to rtl for Hebrew automatically.
-import * as localDbRaw from '/db/local-db.js?v=935';
+import * as localDbRaw from '/db/local-db.js?v=937';
 // O-020: while the canon imports in the background, its long transaction owns the DB worker, and
 // any other BEGIN fails («cannot start a transaction within a transaction» — measured: opening a
 // text then failed for good). Room writes wait for the import; reads and the import itself go
@@ -17,7 +17,7 @@ import * as localDbRaw from '/db/local-db.js?v=935';
 let _canonPending = false;
 let _canonReadyPromise = null;
 let _canonDeferred = false;
-const ROOM_DB_WRITES = new Set(['importBundle', 'reconcileAudioLinks', 'setProgress', 'touchOpened', 'setTextFinished',
+const ROOM_DB_WRITES = new Set(['importBundle', 'rebasePublicText', 'reconcileAudioLinks', 'setProgress', 'touchOpened', 'setTextFinished',
   'clearTextFinished', 'setWordStatus', 'saveDerivedNiqqud', 'insertWordContexts', 'createNote', 'upsertAudioAsset',
   'linkSentenceAudio', 'addBookmark', 'removeBookmark', 'recordRecall', 'updateSrsSource', 'commitReviewAttempt',
   'appendReviewLog', 'commitLearningTargetMark', 'putLearningCompassIngredients', 'putLearningCompassIngredientsBatch', 'deleteLearningCompassGroupCorpus']);

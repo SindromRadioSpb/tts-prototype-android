@@ -1350,10 +1350,10 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/dictionary-progress-core.js?v=774",
   "/js/xlsx-core.js?v=753",
   "/js/dictionary-workbook.js?v=763",
-  "/js/dictionary-ui.js?v=935",
-  "/css/mediatheque.css?v=929",
-  "/js/mediatheque-ui.js?v=935",
-  "/js/mediatheque-video-queue.js?v=929",
+  "/js/dictionary-ui.js?v=937",
+  "/css/mediatheque.css?v=937",
+  "/js/mediatheque-ui.js?v=937",
+  "/js/mediatheque-video-queue.js?v=937",
   "/js/mediatheque-placement.js?v=929",
   "/js/mediatheque-core.js",
   "/js/mediatheque-editorial-core.js",
@@ -1393,7 +1393,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/subtitle-row-language.js?v=582",
   "/js/subtitle-timing-status.js?v=587",
   "/js/room-media-attach.js?v=796",
-  "/js/study-video-source-ui.js?v=935",
+  "/js/study-video-source-ui.js?v=937",
   "/js/youtube-asr.js?v=593",
   "/js/table-source-recovery.js?v=551",
   "/js/learning-material-task.js?v=797",
@@ -1429,7 +1429,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/catalog-discovery-core.js?v=780",
   "/js/catalog-discovery-ui.js?v=485",
   "/js/benyehuda-learning-edition.js?v=731",
-  "/js/corpus-materialize.js?v=820",
+  "/js/corpus-materialize.js?v=937",
   "/js/work-parts.js?v=820",
   "/js/work-zip.js?v=810",
   "/js/benyehuda-learning-niqqud.js?v=734",
@@ -1452,7 +1452,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/studio-media-editor.js?v=628",
   "/js/learning-compass-core.js",
   "/library.html",
-  "/js/library-ui.js?v=935",
+  "/js/library-ui.js?v=937",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-prefs.js?v=920",
@@ -1505,7 +1505,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/corpus-place-parse.js?v=785",
   "/js/morph-host.js?v=807",
   "/js/room-b6-core.js?v=861",
-  "/db/local-db.js?v=935",
+  "/db/local-db.js?v=937",
   "/db/migrations.js",
   "/db/db-worker.js",
   "/db/vfs-order.js",
@@ -1544,9 +1544,9 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/lesson-artifact.js",
   "/js/table-niqqud-normalizer.js?v=735",
   "/js/product-telemetry.js?v=669",
-  "/i18n/locales/ru.js?v=929",
-  "/i18n/locales/en.js?v=929",
-  "/i18n/locales/he.js?v=929",
+  "/i18n/locales/ru.js?v=937",
+  "/i18n/locales/en.js?v=937",
+  "/i18n/locales/he.js?v=937",
 ];
 let shellIntegrityCache = null;
 function shellIntegrity() {
@@ -4697,6 +4697,12 @@ require("./mediaqueue/mediaQueueRoutes").mountMediaQueueRoutes(app, {
   workerLimiter: makeRateLimiter({ windowMs: 60_000, max: 120, name: "media-worker" }),
   editorLimiter: makeRateLimiter({ windowMs: 60_000, max: 30, name: "media-queue-editor" }),
   channels: lazyChannels,
+  // dot-editor corrections of published lessons (docs/superpowers/specs/2026-12-01-dot-corrections-design.md).
+  corrections: (() => {
+    let c = null;
+    const get = () => c || (c = require("./mediaqueue/mediaCorrections").createMediaCorrections({ repo: getPublicationRepo(), ownerActor: mediaOwnerActor }));
+    return { apply: (...a) => get().apply(...a), rollback: (...a) => get().rollback(...a), list: (...a) => get().list(...a) };
+  })(),
 });
 // Stage M3 (spec §5.2): each channel's RSS is read about once an hour (poll() skips channels read in the last 55 minutes),
 // first a few minutes after boot so frequent deploys do not leave candidates stale.

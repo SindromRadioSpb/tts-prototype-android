@@ -140,3 +140,6 @@ input::placeholder,textarea::placeholder{color:var(--ml-muted);opacity:1}
 .ml-more[data-down]>.ml-more-menu{inset-block-end:auto;inset-block-start:calc(100% + 6px)}
 /* the editor keeps the rail as a wrapping grid: its order and edit buttons need the width */
 .ml-rail[data-wrap=true]{grid-auto-flow:row;grid-auto-columns:auto;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));overflow:visible;scroll-snap-type:none}
+/* dot-editor corrections journal (spec 2026-12-01): «было» struck through, «стало» under it */
+.ml-corr-text{margin-block-start:3px;overflow-wrap:anywhere}.ml-corr-text del{color:var(--ml-muted,#777);text-decoration-thickness:1px}.ml-corr-text ins{text-decoration:none;font-weight:600}
+.ml-corr-batch details{margin-block-start:6px}.ml-corr-batch details>.ml-vq-list{margin-block-start:6px}.ml-corr-batch summary{cursor:pointer}

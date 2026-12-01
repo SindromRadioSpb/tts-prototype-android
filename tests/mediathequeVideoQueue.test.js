@@ -82,7 +82,7 @@ function localeObject(lang) {
 }
 test('every key used exists in ru, en and he', () => {
   const keys = ['open', 'title', 'intro', 'url', 'add', 'added', 'already', 'empty', 'retry', 'cancel', 'download', 'duration', 'openMaterial', 'withdraw', 'withdrawn',
-    ...STATUSES.map(s => 'status.' + s), ...Q.HINT_CODES.map(c => 'hint.' + c), ...Q.FINAL_HINT_CODES.map(c => 'hint.' + c + '_final'), 'hint.unknown', ...Q.M3_KEYS];
+    ...STATUSES.map(s => 'status.' + s), ...Q.HINT_CODES.map(c => 'hint.' + c), ...Q.FINAL_HINT_CODES.map(c => 'hint.' + c + '_final'), 'hint.unknown', ...Q.M3_KEYS, ...Q.CORR_KEYS];
   for (const lang of ['ru', 'en', 'he']) {
     const vq = localeObject(lang).mediatheque.videoQueue;
     for (const k of keys) {
@@ -172,4 +172,23 @@ test('a server-side failure names the server, never the owner\'s fields', () => 
     assert.notEqual(m.serverFailed, m.failed, lang);
   }
   assert.ok(!/пол[яе]/i.test(localeObject('ru').mediatheque.videoQueue.hint.MEDIA_STORAGE_FULL));
+});
+
+test('corrections journal: rows show before/after, only live fixes can be rolled back, text is escaped', () => {
+  const t = (k, v) => k + (v ? JSON.stringify(v) : ''), esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const batch = { batch_id: 'pcb_1', label: 'аудит <28–30>', source: 'dot', created_at: '2026-12-01T10:00:00Z', applied: 2, rejected: 1, rolled_back: 1,
+    corrections: [
+      { correction_id: 'c1', slug: 'media-a', public_work_id: 'work-1', order_index: 228, start_ms: 1142520, status: 'applied', before_text: 'по его <оценке>', after_text: 'Ты должен', defect: 'лицо' },
+      { correction_id: 'c2', slug: 'media-a', public_work_id: 'work-1', order_index: 3, status: 'rolled_back', before_text: 'a', after_text: 'b' },
+      { correction_id: 'c3', slug: 'media-a', public_work_id: 'work-1', order_index: 4, status: 'rejected', reject_code: 'CORRECTION_EXPECTED_MISMATCH', before_text: 'x' }] };
+  const html = Q.correctionBatchHtml(batch, { t, esc });
+  assert.ok(html.includes('data-vq-corr="batch" data-id="pcb_1"'));
+  assert.equal((html.match(/data-vq-corr="one"/g) || []).length, 1, 'only the live fix has its own rollback');
+  assert.ok(html.includes('<del>по его &lt;оценке></del>') && html.includes('<ins>Ты должен</ins>'));
+  assert.ok(html.includes('19:02'), 'timecode');
+  assert.ok(html.includes('CORRECTION_EXPECTED_MISMATCH'));
+  assert.ok(html.includes('аудит &lt;28–30>'));
+  assert.ok(html.includes('public_corpus=media-a&amp;public_work=work-1'));
+  const done = Q.correctionBatchHtml({ ...batch, corrections: batch.corrections.slice(1) }, { t, esc });
+  assert.ok(!done.includes('data-vq-corr="batch"'), 'nothing live → no batch rollback');
 });

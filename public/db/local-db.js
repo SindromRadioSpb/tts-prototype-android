@@ -1085,6 +1085,36 @@ export async function replaceStudioText(id, { expectedUpdatedAt, fields, rows })
   } catch (error) { await x('ROLLBACK;').catch(() => {}); throw error; }
 }
 
+// dot-editor corrections (spec 2026-12-01-dot-corrections §6.3): a public lesson republished with corrected row
+// texts updates the learner's copy of the older snapshot in place — the same texts.id, so progress, notes, bookmarks,
+// word statuses and history stay attached. A row the learner changed (its text is not the older published one) keeps
+// the learner's text. One transaction; the copy must still carry the older key.
+export async function rebasePublicText(id, { fromTextKey, textKey, title, topic, tagsJson, sourceMetaJson, rowChanges }) {
+  if (!id || !fromTextKey || !textKey) throw new DbUnavailableError('DB_TEXT_CHANGED');
+  await x('BEGIN IMMEDIATE;');
+  try {
+    const current = await q('SELECT id FROM texts WHERE id=? AND text_key=?', [id, fromTextKey]);
+    if (!current.length) throw new DbUnavailableError('DB_TEXT_CHANGED');
+    let updated = 0, kept = 0;
+    for (const c of rowChanges || []) {
+      if (!Number.isInteger(c && c.order_index) || c.field !== 'russian') continue;
+      const row = await q('SELECT id, ru FROM sentences WHERE text_id=? AND order_index=?', [id, c.order_index]);
+      if (!row.length) continue;
+      if (String(row[0].ru == null ? '' : row[0].ru) !== String(c.from == null ? '' : c.from)) { kept++; continue; }
+      await r('UPDATE sentences SET ru=? WHERE id=?', [String(c.to), row[0].id]);
+      updated++;
+    }
+    const fields = ['text_key = ?', 'updated_at = ?'], vals = [textKey, new Date().toISOString()];
+    if (title) { fields.push('title = ?'); vals.push(String(title)); }
+    if (sourceMetaJson) { fields.push('source_meta_json = ?'); vals.push(String(sourceMetaJson)); }
+    if (topic !== undefined) { fields.push('topic = ?'); vals.push(topic == null ? null : String(topic)); }
+    if (tagsJson !== undefined) { fields.push('tags_json = ?'); vals.push(tagsJson == null ? null : String(tagsJson)); }
+    await r(`UPDATE texts SET ${fields.join(', ')} WHERE id = ?`, [...vals, id]);
+    await x('COMMIT;');
+    return { updated, kept };
+  } catch (error) { await x('ROLLBACK;').catch(() => {}); throw error; }
+}
+
 // B+C: a repeated local media import must not silently create another random text_key.
 // The media SHA lives in the versioned provenance passport (either save path may own it),
 // so this stays additive and requires no schema migration.

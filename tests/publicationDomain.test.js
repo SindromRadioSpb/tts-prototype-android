@@ -45,6 +45,7 @@ async function buildFixture({ missingSecondAudio = false, sharedAudio = false } 
   await exec(db, fs.readFileSync(path.join(ROOT, "migrations", "068_mediatheque_material_purge.sql"), "utf8"));
   await exec(db, fs.readFileSync(path.join(ROOT, "migrations", "064_physics_task_resources.sql"), "utf8"));
   await exec(db, fs.readFileSync(path.join(ROOT, "migrations", "104_publication_snapshot_store.sql"), "utf8"));
+  await exec(db, fs.readFileSync(path.join(ROOT, "migrations", "105_publication_corrections.sql"), "utf8"));
 
   const owner = { id: "owner-a", role: "owner" };
   const publisherA = { id: "publisher-a", role: "member" };
