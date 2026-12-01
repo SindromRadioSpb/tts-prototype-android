@@ -216,8 +216,10 @@
     });
     return out;
   }
-  function sameSource(a, b) {
-    return ['he', 'he_niqqud', 'ru'].every(function (field) { return String(a[field] || '') === String(b[field] || ''); });
+  // hebrewOnly: a section corrected live (lib/atlasLiveEdition.js, identity "hebrew") — a corrected translation is the
+  // same place for a learner's word mark; the Hebrew still has to be identical.
+  function sameSource(a, b, hebrewOnly) {
+    return (hebrewOnly ? ['he', 'he_niqqud'] : ['he', 'he_niqqud', 'ru']).every(function (field) { return String(a[field] || '') === String(b[field] || ''); });
   }
   function editionKey(atlasId, sectionId, revision) {
     return 'atlas-block-v1:' + atlasId + ':' + sectionId + ':' + String(revision || '');
@@ -266,12 +268,12 @@
         items.set(id, it); order.set(id, index);
         // Reuse an old source identity only on exact content equality, never merely
         // because an ordinal or id was retained. Split parents are not in this map.
-        var unchanged = old && sameSource(old, it) && (scoped || compatibility.source_revision && !(it.structure && it.structure.parent_ref));
+        var unchanged = old && sameSource(old, it, compatibility.identity === 'hebrew') && (scoped || compatibility.source_revision && !(it.structure && it.structure.parent_ref));
         textKeys.set(id, unchanged ? scoped ? old.text_key : editionKey(atlasId, section.id, compatibility.source_revision) : currentKey);
     });
     return {
       atlasId: String(atlasId || ""), sectionId: String(section && section.id || ""), RM: RM,
-      textKey: currentKey, textKeys: textKeys,
+      textKey: currentKey, textKeys: textKeys, hebrewIdentity: compatibility.identity === 'hebrew',
       terms: (section && section.terms) || {}, items: items, order: order, purpose: purpose || 'lexical',
       resolveReference: function (ref) { return resolveReference(section, ref); },
       located: function (id) {
@@ -326,7 +328,7 @@
     if (!it || ctx.order.get(String(it.id)) !== Number(occ.order_index)) return null;
     var key = ctx.textKeys.get(String(it.id));
     if (occ.text_key !== key || occ.text_id !== key) return null;
-    if (['he', 'he_niqqud', 'ru'].some(function (field) { return occ['sentence_' + field] != null && String(occ['sentence_' + field]) !== String(it[field] || ''); })) return null;
+    if ((ctx.hebrewIdentity ? ['he', 'he_niqqud'] : ['he', 'he_niqqud', 'ru']).some(function (field) { return occ['sentence_' + field] != null && String(occ['sentence_' + field]) !== String(it[field] || ''); })) return null;
     var off = Number(occ.word_offset), surface = bareWord(occ.surface);
     if (!Number.isInteger(off) || off < 0 || !surface) return null;
     var plain = plainWordsOf(it.he, ctx.RM)[off], pointed = plainWordsOf(it.he_niqqud, ctx.RM)[off];

@@ -120,3 +120,27 @@ _Обновлено: 2026-12-01._
 - `DRAFT_VERSION_CONFLICT` — владелец сейчас сам редактирует этот корпус; повтори позже тем же пакетом.
 - `MATERIAL_ARCHIVE_UNAVAILABLE` — у урока на сервере нет архива; скажи владельцу.
 - `CORRECTION_INTERRUPTED`, `CORRECTION_INTERNAL` — сбой на стороне сервера; повтори тот же пакет позже.
+
+## Правки Инженерного атласа 97001
+
+Атлас 97001 («Основы механики») правится так же сразу: правка на сайте, в том же журнале «Правки dot», откат одной кнопкой. Можно править **перевод элемента страницы** (`russian`, поле `ru`) и **строку слоя «В контексте (ИИ)»** этого элемента (`gloss`). Иврит, огласовку, термины, таблицы-структуру и страницы не трогай. Атласы 97002 и 97001 RC3.2 пока не правятся (отказ `PUBLICATION_INPUT_INVALID`).
+
+1. **Какое издание сейчас на сайте:** `GET /api/live-editions/atlas/a97001` (без ключа) → `payload.revision`, `payload.context_pin`. После каждой правки они новые — бери их заново.
+2. **Прочитай раздел:** `GET /data/atlas-editions/a97001/<revision>/index.json` (список разделов `sections[].id`), затем `GET /data/atlas-editions/a97001/<revision>/sections/<id>.json`. Элементы — `pages[].items[]`: `id` (например `a97001:p12:b003`), `he`, `he_niqqud`, `ru`.
+3. **Слой ИИ раздела:** `GET /data/atlas-context/a97001/<context_pin>/<id раздела>.json` → `rows[]`, элемент с `row_id` = `id` элемента (`glosses`, `mwe`).
+4. **Отправь пакет:** `POST /api/corpora/atlas/editor/corrections` под своим ключом (как правки уроков), `Idempotency-Key` по желанию:
+   ```json
+   { "batch": { "label": "атлас 97001: термины раздела 2", "reason": "по просьбе владельца" },
+     "targets": [ { "atlas_id": "a97001", "changes": [
+       { "item_id": "a97001:p12:b003", "field": "russian", "expected": "<текущий ru, точно>", "replacement": "<исправленный>", "defect": "что было не так" },
+       { "item_id": "a97001:p12:b003", "field": "gloss", "expected": { "glosses": [...], "mwe": [] }, "replacement": { "glosses": [...], "mwe": [] } } ] } ] }
+   ```
+   - `russian`: одна строка без переводов строк, до 2000 символов; `expected` — текущий `ru` точно.
+   - `gloss`: подсказок ровно столько, сколько слов в иврите элемента (как в уроках), каждая — по-русски, до 120 символов; выражения `mwe` — `{ from, to, gloss }` с номерами слов `0 ≤ from < to < числа слов`; `expected` — текущие `glosses`/`mwe` строки слоя (`null`, если строки нет).
+   - До 200 правок в пакете. Пакет собирается в новое издание за несколько секунд; пакеты выполняются по очереди.
+5. **Ответ:** `{ ok, batch_id, applied, rejected, edition, results: [ { correction_id, item_id, field, status, code?, before, after } ] }`; `edition` — новая ревизия.
+6. **Журнал:** `GET /api/corpora/atlas/editor/corrections?limit=30`. **Откат по просьбе владельца:** `POST /api/corpora/atlas/editor/corrections/rollback` с `{ "batchId": "…" }` или `{ "correctionId": "…" }`. Элемент, который после правки исправили ещё раз, откат не трогает (`CORRECTION_EXPECTED_MISMATCH`).
+
+Пометки слов и прогресс учеников правка не сбрасывает. Чтобы снова применить правку после её отката, пришли пакет с новым `Idempotency-Key` (тот же пакет с тем же ключом вернёт прежний итог и ничего не изменит).
+
+Коды отказа правки атласа: `ATLAS_ITEM_NOT_FOUND` (нет элемента с таким `item_id`), `CORRECTION_EXPECTED_MISMATCH`, `CORRECTION_REPLACEMENT_INVALID`, `CORRECTION_GLOSS_INVALID`, `CORRECTION_ROW_DUPLICATE` (одно поле элемента дважды в пакете), `CORRECTION_FIELD_UNSUPPORTED`, `ATLAS_CONTEXT_NOT_PUBLISHED` (у раздела нет слоя ИИ), `CORRECTION_INTERNAL` (сбой сервера — повтори тот же пакет позже).

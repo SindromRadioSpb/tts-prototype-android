@@ -35,10 +35,14 @@
     // Wave 2: News articles and «Обзор дня» in the same journal.
     'corrOpenNews', 'corrOpenOverview', 'corrField.title_ru', 'corrField.subtitle_ru', 'corrField.lead_ru',
     // The «В контексте (ИИ)» row of a lesson or article.
-    'corrField.gloss', 'corrGlossNone'];
+    'corrField.gloss', 'corrGlossNone',
+    // Live corpora: the engineering atlas 97001 (an item of a page).
+    'corrOpenAtlas', 'corrAtlasPage'];
   const CORR_FIELDS = ['title_ru', 'subtitle_ru', 'lead_ru'];
   // Where a journal row opens: a Mediatheque lesson, a News article (slug news-<outlet>) or a «Обзор дня» day.
   function correctionLink(c) {
+    const atlas = /^atlas-(a[0-9]{5})$/.exec(String(c.slug || ''));
+    if (atlas) return { href: '/library.html#room=atlas:' + atlas[1], key: 'videoQueue.corrOpenAtlas' };
     const day = /^news-overview-(\d{4}-\d{2}-\d{2})$/.exec(String(c.slug || ''));
     if (day) return { href: '/news.html?view=overview&amp;day=' + day[1], key: 'videoQueue.corrOpenOverview' };
     if (/^news-/.test(String(c.slug || ''))) return { href: '/library.html?news=' + encodeURIComponent(c.public_work_id), key: 'videoQueue.corrOpenNews' };
@@ -136,7 +140,8 @@
   // One correction: lesson row, «было» struck through, «стало», its status; a live one can be rolled back alone.
   function correctionRowHtml(c, { t, esc }) {
     const gloss = c.field === 'gloss';
-    const where = [CORR_FIELDS.includes(c.field) ? t('videoQueue.corrField.' + c.field) : t('videoQueue.corrRow', { row: c.order_index + 1 }),
+    const page = /^atlas-/.test(String(c.slug || '')) && /:p(\d+):/.exec(String(c.public_work_id || ''));
+    const where = [page ? t('videoQueue.corrAtlasPage', { page: page[1] }) : CORR_FIELDS.includes(c.field) ? t('videoQueue.corrField.' + c.field) : t('videoQueue.corrRow', { row: c.order_index + 1 }),
       gloss ? t('videoQueue.corrField.gloss') : null, c.start_ms != null ? mmss(c.start_ms) : null].filter(Boolean).join(' · ');
     const link = correctionLink(c), href = link.href;
     const shown = v => gloss ? glossSummary(v, t) : String(v || '');

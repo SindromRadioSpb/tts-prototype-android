@@ -214,3 +214,13 @@ test('corrections journal: a «В контексте (ИИ)» row shows its glos
   const added = Q.correctionRowHtml({ correction_id: 'g2', slug: 'media-a', public_work_id: 'work-1', order_index: 0, field: 'gloss', status: 'applied', before_text: '', after_text: after }, { t, esc });
   assert.ok(added.includes('<del>videoQueue.corrGlossNone</del>'));
 });
+
+test('corrections journal: an Engineering atlas row opens the atlas and names the page', () => {
+  const t = (k, v) => k + (v ? JSON.stringify(v) : ''), esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const row = Q.correctionRowHtml({ correction_id: 'a1', slug: 'atlas-a97001', public_work_id: 'a97001:p12:b003', order_index: 0, field: 'russian', status: 'applied', before_text: 'a', after_text: 'b' }, { t, esc });
+  assert.ok(row.includes('href="/library.html#room=atlas:a97001"') && row.includes('videoQueue.corrOpenAtlas'));
+  assert.ok(row.includes('videoQueue.corrAtlasPage{"page":"12"}') && !row.includes('corrRow'));
+  const gloss = Q.correctionRowHtml({ correction_id: 'a2', slug: 'atlas-a97001', public_work_id: 'a97001:p12:b003', order_index: 0, field: 'gloss', status: 'applied',
+    before_text: JSON.stringify({ glosses: [{ gloss: 'x' }], mwe: [] }), after_text: JSON.stringify({ glosses: [{ gloss: 'y' }], mwe: [] }) }, { t, esc });
+  assert.ok(gloss.includes('videoQueue.corrField.gloss') && gloss.includes('<ins>y</ins>'));
+});

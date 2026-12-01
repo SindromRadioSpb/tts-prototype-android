@@ -13817,9 +13817,14 @@ function atlasClient(atlasId) {
 }
 function atlasJson(atlasId, file) { return Promise.resolve().then(() => ['a97001','a97001rc32'].includes(atlasId) && /^context-ai\/s[0-9]{2}-[a-z0-9-]+\.json$/.test(file)
   ? atlasClient(atlasId).contextJson(file.slice('context-ai/'.length)) : atlasClient(atlasId).json(file)); }
-function renderAtlasCorpus(atlasId, token) {
+function renderAtlasCorpus(atlasId, token, liveResolved) {
   const main = $('roomContent');
   if (!main || token !== corpusRenderToken) return;
+  // Live corpora: the server names the current edition (a dot correction); offline the last known one opens.
+  if (!liveResolved && window.AtlasEdition && typeof window.AtlasEdition.resolve === 'function' && atlasId === 'a97001') {
+    window.AtlasEdition.resolve(atlasId).then(() => renderAtlasCorpus(atlasId, token, true));
+    return;
+  }
   main.innerHTML = '';
   const wrap = el('div', { class: 'corpus-view atlas-corpus' });
   wrap.appendChild(corpusSwitcherBar('atlas:' + atlasId));
@@ -14126,7 +14131,7 @@ function attachAtlasTrain(section, data, how, ctx, onTermsChanged) {
 const atlasTermsIndexes = new Map();
 const atlasSectionCache = new Map();
 function atlasLoadSection(atlasId, sid) {
-  const key = atlasId + ':' + sid;
+  const key = atlasId + ':' + atlasRevisionOf(atlasId) + ':' + sid;
   if (!atlasSectionCache.has(key)) {
     atlasSectionCache.set(key, atlasJson(atlasId, 'sections/' + encodeURIComponent(sid) + '.json').catch(() => null)
       .then((d) => { if (!d) atlasSectionCache.delete(key); return d; }));
@@ -14212,13 +14217,18 @@ function atlasHomeQueue(atlasId, home) {
 // memory: nothing is written into word_status/review_log. Opening the answer checks the fragment is still on its page.
 const ATLAS_FIND_KEY = 'room.atlas.find.v1', ATLAS_FIND_STALE_KEY = 'room.atlas.find.stale.v1';
 function atlasFindStorageKey(key, atlasId) { return atlasId === 'a97001rc32' ? key + '.a97001rc32' : key; }
+// The edition revision is part of the cache keys (sections, Find bank): a live correction mid-session must not pair
+// old data with a new edition.
+function atlasRevisionOf(atlasId) { try { return String(atlasClient(atlasId).revision || ''); } catch (_) { return ''; } }
 const atlasFindBanks = new Map(), atlasFindIndexes = new Map();
 function atlasFindHistory(atlasId) { try { const a = JSON.parse(localStorage.getItem(atlasFindStorageKey(ATLAS_FIND_KEY, atlasId)) || '[]'); return Array.isArray(a) ? a : []; } catch (_) { return []; } }
 function atlasFindStale(atlasId) { try { return new Set(JSON.parse(localStorage.getItem(atlasFindStorageKey(ATLAS_FIND_STALE_KEY, atlasId)) || '[]')); } catch (_) { return new Set(); } }
 function atlasFindLoad(atlasId) {
   const get = (file) => atlasJson(atlasId, file);
 
-  if (!atlasFindBanks.has(atlasId)) atlasFindBanks.set(atlasId, get('train/find.json').then((b) => (b && Array.isArray(b.items) ? b : null)).catch(() => null));
+  const rev = atlasRevisionOf(atlasId);
+  if (atlasFindBanks.has(atlasId) && atlasFindBanks.get(atlasId).rev !== rev) atlasFindBanks.delete(atlasId);
+  if (!atlasFindBanks.has(atlasId)) atlasFindBanks.set(atlasId, Object.assign(get('train/find.json').then((b) => (b && Array.isArray(b.items) ? b : null)).catch(() => null), { rev }));
   // Revalidate the edition for each session; a cached old index and old bank
   // must not validate one another after the reader data has changed.
   atlasFindIndexes.set(atlasId, get('index.json').catch(() => null));

@@ -22,13 +22,50 @@
     if(revision===PREVIOUS_NATIVE_PIN.revision)return Object.freeze({pin:PREVIOUS_NATIVE_PIN,contextPin:'2f782372d533cbbe47fff439683f84d7fbb23bf44edc5486629f0dd1cb3b0dfd',sourceBinding:PREVIOUS_RC32_SOURCE});
     return null;
   }
-  function pinFor(id){return id===NATIVE_ID?NATIVE_PIN:id===PIN.atlas_id?PIN:null;}
-  var clients=new Map();
+  // Live corpora (spec 2026-12-01-live-corpora §4): the server names the current edition of 97001 after a dot correction.
+  // The code pin is the edition-basis: used until the first answer, and when there is no pointer. The last known pointer
+  // is kept for offline opening. Bytes are verified against the pointer's hashes exactly as against the code pin.
+  var LIVE=Object.create(null),LIVE_KEY='lp.atlasLive.',HEX=/^[a-f0-9]{64}$/;
+  function liveValid(p){return !!p&&p.atlas_id===PIN.atlas_id&&p.basis===PIN.revision&&HEX.test(p.revision)&&HEX.test(p.manifest_sha256)&&HEX.test(p.context_pin);}
+  try{var stored=root&&root.localStorage&&JSON.parse(root.localStorage.getItem(LIVE_KEY+PIN.atlas_id)||'null');if(liveValid(stored))LIVE[PIN.atlas_id]=Object.freeze(stored);}catch(_){}
+  function pinFor(id){return id===NATIVE_ID?NATIVE_PIN:id===PIN.atlas_id?(LIVE[id]?{atlas_id:id,revision:LIVE[id].revision,manifest_sha256:LIVE[id].manifest_sha256}:PIN):null;}
+  function contextPinOf(id){return id===PIN.atlas_id&&LIVE[id]?LIVE[id].context_pin:CONTEXT_PIN;}
+  var clients=new Map(),resolving=Object.create(null),resolvedAt=Object.create(null);
+  function adopt(id,p){
+    var cur=LIVE[id];if(p&&cur&&cur.revision===p.revision&&cur.context_pin===p.context_pin)return;
+    if(p)LIVE[id]=Object.freeze({atlas_id:p.atlas_id,revision:p.revision,manifest_sha256:p.manifest_sha256,context_pin:p.context_pin,basis:p.basis});else if(cur)delete LIVE[id];else return;
+    clients.delete(id);
+    evict(id);
+    try{if(p)root.localStorage.setItem(LIVE_KEY+id,JSON.stringify(LIVE[id]));else root.localStorage.removeItem(LIVE_KEY+id);}catch(_){}
+  }
+  // A superseded corrected edition's JSON leaves the device cache (the code edition and the live one stay).
+  function evict(id){
+    try{if(!root.caches||id!==PIN.atlas_id)return;var keep=[PIN.revision,LIVE[id]&&LIVE[id].revision];
+      root.caches.open('atlas-editions-v1').then(function(c){return c.keys().then(function(keys){keys.forEach(function(req){
+        var m=/\/data\/atlas-editions\/a97001\/([a-f0-9]{64})\//.exec(new URL(req.url).pathname);if(m&&keep.indexOf(m[1])<0)c.delete(req);});});}).catch(function(){});
+    }catch(_){}
+  }
+  // → the pin to open (asks the server at most once a minute; a failure or 2.5 s of silence keeps the last known edition).
+  function resolve(id,options){
+    if(id!==PIN.atlas_id)return Promise.resolve(pinFor(id));
+    options=options||{};var f=options.fetch||(root&&root.fetch&&root.fetch.bind(root));
+    if(!f)return Promise.resolve(pinFor(id));
+    if(resolving[id])return resolving[id];
+    if(!options.force&&resolvedAt[id]&&Date.now()-resolvedAt[id]<60000)return Promise.resolve(pinFor(id));
+    resolving[id]=Promise.race([Promise.resolve().then(function(){return f('/api/live-editions/atlas/'+id,{cache:'no-cache',credentials:'same-origin'});}),
+        new Promise(function(_,reject){setTimeout(function(){reject(new Error('LIVE_EDITION_TIMEOUT'));},options.timeoutMs||2500);})])
+      .then(function(r){if(r.status===404)return null;if(!r.ok)throw new Error('LIVE_EDITION_UNAVAILABLE');return r.json();})
+      .then(function(j){resolvedAt[id]=Date.now();if(j===null||(j&&j.ok&&!liveValid(j.payload)))adopt(id,null);else if(j&&j.ok)adopt(id,j.payload);return pinFor(id);})
+      .catch(function(){return pinFor(id);})
+      .then(function(v){resolving[id]=null;return v;});
+    return resolving[id];
+  }
   var CONTRACT='atlas-97001-structure-4';
   function componentsReady(scope){return ['AtlasReader','AtlasWords','AtlasTrain','AtlasSearch'].every(k=>scope[k]&&scope[k].editionContract===CONTRACT);}
   function fail(code){var e=new Error(code);e.code=code;throw e;}
   function base(id){var pin=pinFor(id);return pin?'/data/atlas-editions/'+pin.atlas_id+'/'+pin.revision+'/':'/data/atlas/'+encodeURIComponent(id)+'/';}
-  function assetUrl(url){var prefix='/data/atlas/a97001/assets/';return typeof url==='string'&&url.startsWith(prefix)&&/^[A-Za-z0-9_.-]+\.(png|jpg|webp)$/.test(url.slice(prefix.length))?base('a97001')+'assets/'+url.slice(prefix.length):url;}
+  // Page images never change in a correction: they are always read from the code edition, so a learner's device keeps one copy.
+  function assetUrl(url){var prefix='/data/atlas/a97001/assets/';return typeof url==='string'&&url.startsWith(prefix)&&/^[A-Za-z0-9_.-]+\.(png|jpg|webp)$/.test(url.slice(prefix.length))?'/data/atlas-editions/'+PIN.atlas_id+'/'+PIN.revision+'/assets/'+url.slice(prefix.length):url;}
   // Supplier bytes stay immutable. Only application identities are projected after SHA verification.
   // Every projected object ID retains its original source_id for PDF provenance and comparison.
   function projectCorpus(value,prefix){
@@ -50,7 +87,7 @@
   function createClient(id,options){
     options=options||{};var pin=Object.hasOwn(options,'pin')?options.pin:pinFor(id);
     var release=id===NATIVE_ID&&pin?nativeReleaseFor(pin.revision):null;
-    var contextPin=Object.hasOwn(options,'contextPin')?options.contextPin:id===NATIVE_ID?(release&&release.contextPin):CONTEXT_PIN;
+    var contextPin=Object.hasOwn(options,'contextPin')?options.contextPin:id===NATIVE_ID?(release&&release.contextPin):contextPinOf(id);
     var rc32Loader;
     var prefix=pin?'/data/atlas-editions/'+pin.atlas_id+'/'+pin.revision+'/':'/data/atlas/'+encodeURIComponent(id)+'/',fetcher=options.fetch||root.fetch.bind(root),cryptoApi=options.crypto||root.crypto,manifestPromise,contextManifestPromise;
     async function hash(bytes){if(!cryptoApi||!cryptoApi.subtle)fail('ATLAS_EDITION_CRYPTO');return Array.from(new Uint8Array(await cryptoApi.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');}
@@ -108,5 +145,5 @@
     return {base:prefix,json:json,contextJson:contextJson,contextForRows:contextForRows,url:url,manifest:manifest,checkLink:checkLink,revision:pin&&pin.revision};
   }
   function client(id){if(!clients.has(id))clients.set(id,createClient(id));return clients.get(id);}
-  return {base:base,assetUrl:assetUrl,client:client,createClient:createClient,projectCorpus:projectCorpus,nativeReleaseFor:nativeReleaseFor,componentsReady:componentsReady,contract:CONTRACT,pin:Object.freeze(Object.assign({},PIN)),pinFor:id=>{var pin=pinFor(id);return pin?Object.freeze(Object.assign({},pin)):null;},contextPin:CONTEXT_PIN,contextPinFor:id=>id===NATIVE_ID?RC32_CONTEXT_PIN:id==='a97001'?CONTEXT_PIN:null,rc32SourceBinding:RC32_SOURCE};
+  return {resolve:resolve,base:base,assetUrl:assetUrl,client:client,createClient:createClient,projectCorpus:projectCorpus,nativeReleaseFor:nativeReleaseFor,componentsReady:componentsReady,contract:CONTRACT,pin:Object.freeze(Object.assign({},PIN)),pinFor:id=>{var pin=pinFor(id);return pin?Object.freeze(Object.assign({},pin)):null;},contextPin:CONTEXT_PIN,contextPinFor:id=>id===NATIVE_ID?RC32_CONTEXT_PIN:id==='a97001'?CONTEXT_PIN:null,rc32SourceBinding:RC32_SOURCE};
 });
