@@ -19,6 +19,7 @@ const Placement = require('../public/js/mediatheque-placement.js');
 const { createMediathequeCatalogReader } = require('./mediathequeCatalogReader');
 const MaterialArchive = require('../publication/materialArchive');
 const RowCorrections = require('../publication/rowCorrections');
+const Continuity = require('../publication/continuity');
 
 const PERMISSIONS = Object.freeze([
   ["PUBLIC_READ", "public_read_allowed"],
@@ -807,21 +808,7 @@ function createPublicationRepo(options = {}) {
   // Older snapshots of this lesson that differ from it only in row texts (dot corrections, card edits), newest first,
   // each with the composed row changes from that snapshot to the current one. The Reading Room updates a learner's
   // copy of an older snapshot in place by them (spec 2026-12-01-dot-corrections §6.3).
-  async function continuityFor(slug, workId, sha) {
-    const predecessors = [], rows = new Map(), seen = new Set([sha]);
-    let cursor = sha;
-    while (predecessors.length < 20) {
-      const hop = await dbGet(database, "SELECT from_sha256,changes_json FROM publication_snapshot_lineage WHERE slug=? AND public_work_id=? AND to_sha256=?", [slug, workId, cursor]);
-      if (!hop || seen.has(hop.from_sha256)) break;
-      for (const c of parseJson(hop.changes_json)) {
-        const prev = rows.get(c.order_index);
-        rows.set(c.order_index, { order_index: c.order_index, field: c.field, from: c.from, to: prev ? prev.to : c.to });
-      }
-      predecessors.push({ snapshot_sha256: hop.from_sha256, changes: [...rows.values()].filter(c => c.from !== c.to).sort((a, b) => a.order_index - b.order_index).map(c => ({ ...c })) });
-      seen.add(hop.from_sha256); cursor = hop.from_sha256;
-    }
-    return predecessors.length ? { predecessors } : null;
-  }
+  const continuityFor = (slug, workId, sha) => Continuity.continuityFor(database, slug, workId, sha);
   async function getPublicAsset(slug, assetKey, purpose = "stream") {
     const published = await getPublicCorpus(slug);
     const key = String(assetKey || "").trim().toLowerCase();
@@ -1504,7 +1491,8 @@ function createPublicationRepo(options = {}) {
   }
   // Rows left `pending` by an interrupted batch: applied when the live lesson carries their text, otherwise rejected.
   async function reconcilePendingCorrections() {
-    const rows = await dbAll(database, "SELECT * FROM publication_corrections WHERE status='pending'");
+    // News corrections (wave 2) commit in one transaction and are never pending; they are not reconciled here.
+    const rows = await dbAll(database, "SELECT * FROM publication_corrections WHERE status='pending' AND corpus_id NOT IN ('news','news-overview')");
     const touched = new Set();
     for (const r of rows) {
       touched.add(r.batch_id);

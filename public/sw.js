@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.937";
+const CACHE_VERSION = "v3.11.938";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -84,8 +84,8 @@ const PRECACHE_URLS = [
   "/js/dictionary-workbook.js?v=763",
   "/js/dictionary-ui.js?v=937",
   "/css/mediatheque.css?v=937",
-  "/js/mediatheque-ui.js?v=937",
-  "/js/mediatheque-video-queue.js?v=937",
+  "/js/mediatheque-ui.js?v=938",
+  "/js/mediatheque-video-queue.js?v=938",
   "/js/mediatheque-placement.js?v=929",
   "/js/mediatheque-core.js",
   "/js/mediatheque-editorial-core.js",
@@ -399,9 +399,9 @@ const PRECACHE_URLS = [
   "/data/benyehuda/corpus-catalog-v13.json",
   // i18n
   "/i18n/index.js",
-  "/i18n/locales/ru.js?v=937",
-  "/i18n/locales/en.js?v=937",
-  "/i18n/locales/he.js?v=937",
+  "/i18n/locales/ru.js?v=938",
+  "/i18n/locales/en.js?v=938",
+  "/i18n/locales/he.js?v=938",
   // Local DB layer (OPFS + wa-sqlite WASM glue)
   "/db/wa-sqlite.mjs",
   "/db/wa-sqlite.wasm",

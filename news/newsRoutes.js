@@ -312,6 +312,40 @@ function mountNewsRoutes(app, { repo, editorAuth, resolveUser, audit = () => {},
       res.json({ ok: true, receipt });
     } catch (e) { send(res, e); }
   });
+  // dot-editor corrections, wave 2 (docs/superpowers/plans/2026-12-01-dot-corrections-w2-news.md): dot's key (or the
+  // owner) corrects published article translations and «Обзор дня»; live at once, journaled, rolled back by reverse.
+  const corrJson = express.json({ limit: '2mb' });
+  const sendCorr = (res, e) => {
+    if (e instanceof NewsError) return send(res, e);
+    const status = Number(e && e.status);
+    if (status >= 400 && status < 500 && e.code) return res.status(status).json({ ok: false, error: e.code });
+    return send(res, e);
+  };
+  const corrMeta = (req, actor) => ({ idempotencyKey: String(req.get('idempotency-key') || '').trim().slice(0, 120),
+    actorLabel: actor.kind === 'editor' ? 'editor:' + actor.id : String(actor.id), source: actor.kind === 'editor' ? 'dot' : 'owner' });
+  app.post('/api/news/editor/corrections', write, noStore, corrJson, async (req, res) => {
+    const actor = await actorFor(req, res, { mutating: true }); if (!actor) return;
+    try {
+      const result = await repo.applyCorrections(actor, req.body, corrMeta(req, actor));
+      audit('news_corrections_applied', actor.kind === 'owner' ? actor.id : null, { editor: actor.kind === 'editor' ? actor.id : null, batch_id: result.batch_id, applied: result.applied, rejected: result.rejected }, req.ip);
+      res.json({ ok: true, ...result });
+    } catch (e) { sendCorr(res, e); }
+  });
+  app.get('/api/news/editor/corrections', read, noStore, async (req, res) => {
+    const actor = await actorFor(req, res); if (!actor) return;
+    try { res.json({ ok: true, batches: await repo.listCorrections({ limit: req.query.limit }) }); } catch (e) { sendCorr(res, e); }
+  });
+  app.post('/api/news/editor/corrections/rollback', write, noStore, json, async (req, res) => {
+    const actor = await actorFor(req, res, { mutating: true }); if (!actor) return;
+    try {
+      const b = req.body || {};
+      const ref = b.batchId ? { batchId: String(b.batchId) } : b.correctionId ? { correctionId: String(b.correctionId) } : null;
+      if (!ref) return res.status(400).json({ ok: false, error: 'PUBLICATION_INPUT_INVALID' });
+      const result = await repo.rollbackCorrections(actor, ref, corrMeta(req, actor));
+      audit('news_corrections_rolled_back', actor.kind === 'owner' ? actor.id : null, { editor: actor.kind === 'editor' ? actor.id : null, batch_id: result.batch_id, of: ref }, req.ip);
+      res.json({ ok: true, ...result });
+    } catch (e) { sendCorr(res, e); }
+  });
   app.get('/api/news/editor/journal', read, noStore, async (req, res) => {
     const actor = await actorFor(req, res); if (!actor) return;
     try { res.json({ ok: true, ...(await repo.journal({ limit: req.query.limit })) }); } catch (e) { send(res, e); }

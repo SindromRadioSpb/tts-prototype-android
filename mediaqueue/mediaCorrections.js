@@ -31,7 +31,9 @@ function normalize(body) {
   return { batch: { label: batch.label, reason: batch.reason || '', source: 'dot' }, targets: body.targets };
 }
 
-function createMediaCorrections({ repo, ownerActor }) {
+// news (optional): { owns(ref), rollback(actor, ref, opts) } — the owner's journal tab lists every correction, so a
+// rollback of a News correction (wave 2) arriving here is handed to News.
+function createMediaCorrections({ repo, ownerActor, news = null }) {
   const keyFor = (explicit, body) => String(explicit || '').trim().slice(0, 120) || 'corr-' + sha(JSON.stringify(stable(body))).slice(0, 40);
   async function apply(body, { editorId, idempotencyKey } = {}) {
     const input = normalize(body);
@@ -40,6 +42,11 @@ function createMediaCorrections({ repo, ownerActor }) {
   async function rollback(body, { editorId = null, idempotencyKey } = {}) {
     const ref = body && body.batchId ? { batchId: String(body.batchId) } : body && body.correctionId ? { correctionId: String(body.correctionId) } : null;
     if (!ref) throw coded('PUBLICATION_INPUT_INVALID', 400);
+    if (news && await news.owns(ref)) {
+      const owner = await ownerActor();
+      return news.rollback({ id: String(owner && owner.id), kind: editorId ? 'editor' : 'owner' }, ref, { idempotencyKey: keyFor(idempotencyKey, { rollback: ref }),
+        source: editorId ? 'dot' : 'owner', actorLabel: editorId ? 'editor:' + editorId : null });
+    }
     return repo.rollbackCorrections(await ownerActor(), ref, { idempotencyKey: keyFor(idempotencyKey, { rollback: ref }),
       source: editorId ? 'dot' : 'owner', actorLabel: editorId ? 'editor:' + editorId : null });
   }

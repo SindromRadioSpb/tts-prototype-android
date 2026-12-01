@@ -13,6 +13,8 @@ const { withTxnLock } = require('./txnLock');
 const { createOverviewItems } = require('./newsOverviewItems');
 const { fingerprintOf, paragraphsOfRows } = require('../news/newsFingerprint');
 const { ARCHIVE_ORDER_ID, archiveDraftHash } = require('../news/newsArchiveOrder');
+const { createNewsCorrections } = require('../news/newsCorrections');
+const { continuityFor } = require('../publication/continuity');
 
 const LIMITS = { packBytes: 50 * 1024 * 1024, articles: 1000, article: 1024 * 1024, image: 1024 * 1024, newsImage: 600 * 1024, gloss: 4 * 1024 * 1024, manifest: 1024 * 1024, overview: 8 * 1024 * 1024, total: 400 * 1024 * 1024 };
 const FRESH_MS = 72 * 3600 * 1000, ARCHIVE_MS = 183 * 24 * 3600 * 1000, TRASH_MS = 30 * 24 * 3600 * 1000, PHOTO_MS = 61 * 24 * 3600 * 1000;
@@ -129,6 +131,15 @@ function createNewsRepo({ db, now = () => Date.now(), index = { refresh: async (
   const event = (actor, type, { packId = null, articleId = null, detail = {} } = {}) => dbRun(db,
     'INSERT INTO news_events(event_id,at,actor_id,pack_id,article_id,type,detail_json) VALUES(?,?,?,?,?,?,?)',
     [newId('ne_'), iso(), String(actor.id), packId, articleId, type, JSON.stringify(detail)]);
+  // dot-editor corrections (wave 2): the shared journal of migration 105; a learner's copy follows the lineage.
+  let byLineage = null;
+  const hasLineage = async () => byLineage != null ? byLineage : (byLineage = !!(await dbGet(db, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='publication_snapshot_lineage'")));
+  const corrections = createNewsCorrections({ db, transaction, refresh: keys => touch(keys), event, now: iso });
+  const needJournal = async () => { if (!(await hasLineage())) fail('CORRECTIONS_UNAVAILABLE', 503); };
+  const applyCorrections = async (...a) => { await needJournal(); return corrections.apply(...a); };
+  const rollbackCorrections = async (...a) => { await needJournal(); return corrections.rollback(...a); };
+  const ownsCorrection = async ref => (await hasLineage()) && corrections.owns(ref);
+  const listCorrections = async opts => (await hasLineage()) ? corrections.list(opts) : [];
 
   async function ingestArticle(actor, manifest, ref, byName) {
     const item = { path: ref.path, status: 'rejected' };
@@ -505,8 +516,10 @@ function createNewsRepo({ db, now = () => Date.now(), index = { refresh: async (
       if (m && await hasOffload()) { const o = await dbGet(db, 'SELECT offloaded_day FROM news_articles WHERE article_id=? AND outlet_id=?', [m[1], String(outletId || '')]); if (o && o.offloaded_day) fail('NEWS_OFFLOADED', 410); }
       fail('NEWS_NOT_FOUND', 404);
     }
-    return publicWork({ outlet_id: row.outlet_id, work_id: row.work_id, position_no: row.position_no, title: row.title_he, snapshot: JSON.parse(row.snapshot_json),
+    const work = publicWork({ outlet_id: row.outlet_id, work_id: row.work_id, position_no: row.position_no, title: row.title_he, snapshot: JSON.parse(row.snapshot_json),
       snapshot_sha256: row.snapshot_sha256, published_at: row.published_at });
+    const continuity = (await hasLineage()) ? await continuityFor(db, work.corpus.slug, row.work_id, row.snapshot_sha256) : null;
+    return continuity ? { ...work, continuity } : work;
   }
   // A stored article photo, only while the article itself is readable (fresh or archive).
   async function getImage(articleId, name) {
@@ -640,7 +653,7 @@ function createNewsRepo({ db, now = () => Date.now(), index = { refresh: async (
   };
   const restoreIndexed = after(restoreArticle, (r, a) => [a[1]]);
   const lifecycleIndexed = after(runLifecycle, () => { const k = carded; carded = []; return k; });
-  return { setEditionListener, ingestPack: ingestPackIndexed, getOverview, getImage, withdrawArticle, withdrawPack, listFeed, getCard, getWork, listOutlets, cardsFor, runLifecycle: lifecycleIndexed, journal, archiveArticle, unarchiveArticle, deleteArticle, restoreArticle: restoreIndexed, listForEditor, _db: db, _iso: iso, _nowMs: nowMs, _serialize: serialize, _transaction: transaction, _event: event };
+  return { setEditionListener, applyCorrections, rollbackCorrections, ownsCorrection, listCorrections, ingestPack: ingestPackIndexed, getOverview, getImage, withdrawArticle, withdrawPack, listFeed, getCard, getWork, listOutlets, cardsFor, runLifecycle: lifecycleIndexed, journal, archiveArticle, unarchiveArticle, deleteArticle, restoreArticle: restoreIndexed, listForEditor, _db: db, _iso: iso, _nowMs: nowMs, _serialize: serialize, _transaction: transaction, _event: event };
 }
 
 // A news text in the public-corpus work shape the Reading Room opens (also the raw originals, W3).

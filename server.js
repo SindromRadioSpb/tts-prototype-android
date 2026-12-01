@@ -1352,8 +1352,8 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/dictionary-workbook.js?v=763",
   "/js/dictionary-ui.js?v=937",
   "/css/mediatheque.css?v=937",
-  "/js/mediatheque-ui.js?v=937",
-  "/js/mediatheque-video-queue.js?v=937",
+  "/js/mediatheque-ui.js?v=938",
+  "/js/mediatheque-video-queue.js?v=938",
   "/js/mediatheque-placement.js?v=929",
   "/js/mediatheque-core.js",
   "/js/mediatheque-editorial-core.js",
@@ -1544,9 +1544,9 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/lesson-artifact.js",
   "/js/table-niqqud-normalizer.js?v=735",
   "/js/product-telemetry.js?v=669",
-  "/i18n/locales/ru.js?v=937",
-  "/i18n/locales/en.js?v=937",
-  "/i18n/locales/he.js?v=937",
+  "/i18n/locales/ru.js?v=938",
+  "/i18n/locales/en.js?v=938",
+  "/i18n/locales/he.js?v=938",
 ];
 let shellIntegrityCache = null;
 function shellIntegrity() {
@@ -4700,7 +4700,9 @@ require("./mediaqueue/mediaQueueRoutes").mountMediaQueueRoutes(app, {
   // dot-editor corrections of published lessons (docs/superpowers/specs/2026-12-01-dot-corrections-design.md).
   corrections: (() => {
     let c = null;
-    const get = () => c || (c = require("./mediaqueue/mediaCorrections").createMediaCorrections({ repo: getPublicationRepo(), ownerActor: mediaOwnerActor }));
+    // A News correction (wave 2) rolled back from the owner's journal tab is handed to News.
+    const news = { owns: ref => newsStore().repo.ownsCorrection(ref), rollback: (...a) => newsStore().repo.rollbackCorrections(...a) };
+    const get = () => c || (c = require("./mediaqueue/mediaCorrections").createMediaCorrections({ repo: getPublicationRepo(), ownerActor: mediaOwnerActor, news }));
     return { apply: (...a) => get().apply(...a), rollback: (...a) => get().rollback(...a), list: (...a) => get().list(...a) };
   })(),
 });

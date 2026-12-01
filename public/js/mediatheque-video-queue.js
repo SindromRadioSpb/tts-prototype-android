@@ -31,7 +31,17 @@
   const TABS = ['queue', 'candidates', 'channels', 'corrections'];
   // dot-editor corrections (spec 2026-12-01-dot-corrections §6.2): the owner's journal with rollback.
   const CORR_KEYS = ['tabCorrections', 'correctionsIntro', 'correctionsEmpty', 'corrCounts', 'corrRollbackOf', 'corrRollbackBatch', 'corrRollbackOne',
-    'corrRolledBack', 'corrRow', 'corrList', 'corrOpen', 'corrByOwner', 'corrStatus.applied', 'corrStatus.rejected', 'corrStatus.noop', 'corrStatus.rolled_back'];
+    'corrRolledBack', 'corrRow', 'corrList', 'corrOpen', 'corrByOwner', 'corrStatus.applied', 'corrStatus.rejected', 'corrStatus.noop', 'corrStatus.rolled_back',
+    // Wave 2: News articles and «Обзор дня» in the same journal.
+    'corrOpenNews', 'corrOpenOverview', 'corrField.title_ru', 'corrField.subtitle_ru', 'corrField.lead_ru'];
+  const CORR_FIELDS = ['title_ru', 'subtitle_ru', 'lead_ru'];
+  // Where a journal row opens: a Mediatheque lesson, a News article (slug news-<outlet>) or a «Обзор дня» day.
+  function correctionLink(c) {
+    const day = /^news-overview-(\d{4}-\d{2}-\d{2})$/.exec(String(c.slug || ''));
+    if (day) return { href: '/news.html?view=overview&amp;day=' + day[1], key: 'videoQueue.corrOpenOverview' };
+    if (/^news-/.test(String(c.slug || ''))) return { href: '/library.html?news=' + encodeURIComponent(c.public_work_id), key: 'videoQueue.corrOpenNews' };
+    return { href: '/library.html?public_corpus=' + encodeURIComponent(c.slug) + '&amp;public_work=' + encodeURIComponent(c.public_work_id), key: 'videoQueue.corrOpen' };
+  }
   const CORR_MARK = { applied: '✓', rejected: '✕', noop: '=', rolled_back: '↶' };
   // These codes promise another try; on a failed_* job (attempts used up) the final wording is shown instead.
   const FINAL_HINT_CODES = ['ACQUIRE_FAILED', 'LEASE_EXPIRED', 'YOUTUBE_BLOCKED', 'TOOL_MISSING'];
@@ -115,15 +125,15 @@
   const mmss = ms => { const s = Math.max(0, Math.floor(Number(ms) / 1000)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
   // One correction: lesson row, «было» struck through, «стало», its status; a live one can be rolled back alone.
   function correctionRowHtml(c, { t, esc }) {
-    const where = [t('videoQueue.corrRow', { row: c.order_index + 1 }), c.start_ms != null ? mmss(c.start_ms) : null].filter(Boolean).join(' · ');
-    const href = '/library.html?public_corpus=' + encodeURIComponent(c.slug) + '&amp;public_work=' + encodeURIComponent(c.public_work_id);
+    const where = [CORR_FIELDS.includes(c.field) ? t('videoQueue.corrField.' + c.field) : t('videoQueue.corrRow', { row: c.order_index + 1 }), c.start_ms != null ? mmss(c.start_ms) : null].filter(Boolean).join(' · ');
+    const link = correctionLink(c), href = link.href;
     const text = c.status === 'applied' || c.status === 'rolled_back'
       ? `<p class="ml-corr-text" dir="auto"><del>${esc(c.before_text || '')}</del></p><p class="ml-corr-text" dir="auto"><ins>${esc(c.after_text || '')}</ins></p>`
       : `<p class="ml-corr-text" dir="auto">${esc(c.before_text || '')}</p>`;
     const status = t('videoQueue.corrStatus.' + c.status) + (c.reject_code ? ' · ' + c.reject_code : '');
     const action = c.status === 'applied' ? `<div class="ml-actions"><button type="button" data-vq-corr="one" data-id="${esc(c.correction_id)}">${esc(t('videoQueue.corrRollbackOne'))}</button></div>` : '';
     return `<li class="ml-vq-row ml-corr-row" data-status="corr-${esc(c.status)}"><div class="ml-vq-main"><span class="ml-vq-mark" aria-hidden="true">${CORR_MARK[c.status] || '·'}</span>`
-      + `<div><small><a href="${href}" target="_blank" rel="noopener">${esc(t('videoQueue.corrOpen'))}</a> · ${esc(where)}</small>${text}`
+      + `<div><small><a href="${href}" target="_blank" rel="noopener">${esc(t(link.key))}</a> · ${esc(where)}</small>${text}`
       + (c.defect ? `<p class="ml-vq-tr" dir="auto">${esc(c.defect)}</p>` : '') + `<p class="ml-vq-status">${esc(status)}</p></div></div>${action}</li>`;
   }
   // One batch: its label, date and counts; the rows open under it.

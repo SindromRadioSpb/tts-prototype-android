@@ -192,3 +192,14 @@ test('corrections journal: rows show before/after, only live fixes can be rolled
   const done = Q.correctionBatchHtml({ ...batch, corrections: batch.corrections.slice(1) }, { t, esc });
   assert.ok(!done.includes('data-vq-corr="batch"'), 'nothing live → no batch rollback');
 });
+
+test('corrections journal: a News article row opens the article, a «Обзор дня» row its day, names its field', () => {
+  const t = (k, v) => k + (v ? JSON.stringify(v) : ''), esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const article = Q.correctionRowHtml({ correction_id: 'n1', slug: 'news-ynet', public_work_id: 'na_' + 'a'.repeat(24) + '.b1', order_index: 4, field: 'russian', status: 'applied', before_text: 'a', after_text: 'b' }, { t, esc });
+  assert.ok(article.includes('href="/library.html?news=na_' + 'a'.repeat(24) + '.b1"') && article.includes('videoQueue.corrOpenNews'));
+  assert.ok(article.includes('videoQueue.corrRow{"row":5}'));
+  const title = Q.correctionRowHtml({ correction_id: 'n2', slug: 'news-ynet', public_work_id: 'na_' + 'a'.repeat(24) + '.b1', order_index: 0, field: 'title_ru', status: 'applied', before_text: 'a', after_text: 'b' }, { t, esc });
+  assert.ok(title.includes('videoQueue.corrField.title_ru') && !title.includes('corrRow'));
+  const ov = Q.correctionRowHtml({ correction_id: 'n3', slug: 'news-overview-2026-11-30', public_work_id: 'na_' + 'b'.repeat(24), order_index: 0, field: 'lead_ru', status: 'applied', before_text: 'a', after_text: 'b' }, { t, esc });
+  assert.ok(ov.includes('href="/news.html?view=overview&amp;day=2026-11-30"') && ov.includes('videoQueue.corrOpenOverview') && ov.includes('videoQueue.corrField.lead_ru'));
+});

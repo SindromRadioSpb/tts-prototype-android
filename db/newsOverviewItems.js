@@ -34,11 +34,11 @@ function createOverviewItems({ db, now = () => Date.now(), index = null }) {
   async function upsert(o, { packId = null } = {}) {
     let inserted = 0, updated = 0, kept = 0;
     const edition = o.schema_version === 2 ? o.edition_id || null : null, t = iso(), done = [];
-    for (const s of o.stories) for (const it of s.items) {
+    for (const s of o.stories) for (let it of s.items) {
       const key = keyOf(it);
       if (!key) continue;
       done.push(key);
-      const prev = await dbGet(db, 'SELECT item_key FROM news_overview_items WHERE item_key=?', [key]);
+      const prev = await dbGet(db, 'SELECT * FROM news_overview_items WHERE item_key=?', [key]);
       if (!prev) {
         await dbRun(db, `INSERT INTO news_overview_items(item_key, day, story_key, edition_id, outlet_id, url, published_at, section, title_he, title_ru, subtitle_he, subtitle_ru,
           lead_he, lead_ru, paywalled, pack_id, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
@@ -48,7 +48,11 @@ function createOverviewItems({ db, now = () => Date.now(), index = null }) {
         continue;
       }
       // A later pack fills translations; empty values never overwrite; a changed title (the outlet
-      // updated the article) comes with its new Hebrew and translation.
+      // updated the article) comes with its new Hebrew and translation. A translation dot corrected
+      // (corrected_json, wave 2 of the dot-editor corrections) stays until the outlet changes the title.
+      let marks = null; try { marks = prev.corrected_json ? JSON.parse(prev.corrected_json) : null; } catch (_) { marks = null; }
+      if (marks && !it.changed) { it = { ...it }; for (const f of ['title_ru', 'subtitle_ru', 'lead_ru']) if (marks[f]) it[f] = null; }
+      else if (marks && it.changed) await dbRun(db, 'UPDATE news_overview_items SET corrected_json=NULL WHERE item_key=?', [key]);
       const r = await dbRun(db, `UPDATE news_overview_items SET title_ru=COALESCE(?, title_ru), subtitle_ru=COALESCE(?, subtitle_ru), lead_ru=COALESCE(?, lead_ru),
         title_he=CASE WHEN ? IS NOT NULL THEN ? ELSE title_he END, pack_id=?, updated_at=? WHERE item_key=?
         AND (COALESCE(?, title_ru) IS NOT title_ru OR COALESCE(?, subtitle_ru) IS NOT subtitle_ru OR COALESCE(?, lead_ru) IS NOT lead_ru OR (? IS NOT NULL AND ? IS NOT title_he))`,
