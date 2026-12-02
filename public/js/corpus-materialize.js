@@ -55,12 +55,94 @@
     } catch (_) { return null; }
   }
 
+  // Live corpora, phase 3 (plan docs/superpowers/plans/2026-12-02-live-corpora-p3-benyehuda.md): after a dot correction
+  // the server names a work's current body. The card is opened with that body (same text_key, verified by the pointer's
+  // hash); a failure or 2.5 s of silence keeps the last known pointer of this device, or the catalog card.
+  var livePointers = Object.create(null), LIVE_KEY = "lp.byLive.";
+  function storage() { try { return globalThis.localStorage || null; } catch (_) { return null; } }
+  // wait=false (a copy is already on the device): answer at once with the last known pointer and ask the server in
+  // the background, so opening a saved work never waits for the network; the next open sees a new correction.
+  function knownPointer(id) {
+    var hit = livePointers[id];
+    if (hit) return hit.p;
+    var st = storage();
+    try { return st ? JSON.parse(st.getItem(LIVE_KEY + id) || "null") : null; } catch (_) { return null; }
+  }
+  async function livePointer(id, deps, wait) {
+    var hit = livePointers[id];
+    if (hit && Date.now() - hit.at < 60000) return hit.p;
+    if (wait === false) { var known = knownPointer(id); fetchPointer(id, deps).catch(function () {}); return known; }
+    return fetchPointer(id, deps);
+  }
+  async function fetchPointer(id, deps) {
+    var st = storage(), p = null;
+    try {
+      var r = await Promise.race([Promise.resolve().then(function () { return deps.fetch("/api/live-editions/benyehuda/" + id, { cache: "no-cache", credentials: "same-origin" }); }),
+        new Promise(function (_, reject) { setTimeout(function () { reject(new Error("LIVE_EDITION_TIMEOUT")); }, 2500); })]);
+      if (r.status !== 404) { if (!r.ok) throw new Error("LIVE_EDITION_UNAVAILABLE"); var j = await r.json(); p = j && j.ok && j.live ? j.payload : null; }
+      livePointers[id] = { p: p, at: Date.now() };
+      try { if (st) { if (p) st.setItem(LIVE_KEY + id, JSON.stringify(p)); else st.removeItem(LIVE_KEY + id); } } catch (_) {}
+    } catch (_) {
+      try { p = st ? JSON.parse(st.getItem(LIVE_KEY + id) || "null") : null; } catch (_) { p = null; }
+    }
+    return p;
+  }
+  var HEX = /^[a-f0-9]{64}$/;
+  async function liveCard(card, deps, wait) {
+    if (!card || card.live_revision || !/^\d{1,8}$/.test(String(card.id || "")) || typeof deps.fetch !== "function") return card;
+    var p = await livePointer(String(card.id), deps, wait);
+    // Only corrections of this card's body (a newer catalog in code starts from its own body).
+    if (!p || String(p.work_id) !== String(card.id) || p.text_key !== card.text_key || !HEX.test(p.bundle_sha256 || "")
+      || !/^works\/\d{1,8}-[a-f0-9]{32}\.json$/.test(p.file || "") || (card.bundle_sha256 && p.basis !== card.bundle_sha256)) return card;
+    var out = Object.assign({}, card, { file: p.file, bundle_sha256: p.bundle_sha256, live_revision: Number(p.revision) || 0, live_changes: Array.isArray(p.changes) ? p.changes : [] });
+    if (p.preview_file) { out.preview_file = p.preview_file; out.preview_sha256 = p.preview_sha256; }
+    if (p.word_gloss_ai) out.word_gloss_ai = p.word_gloss_ai;
+    return out;
+  }
+  function correctionRevisionOf(text) {
+    try { var m = JSON.parse((text && text.source_meta_json) || "{}"); return Number((m.public_learning && m.public_learning.correction_revision) || m.correction_revision || 0) || 0; }
+    catch (_) { return 0; }
+  }
+  // The device's copy of an older revision: rows still carrying an earlier published translation take the corrected
+  // one (same texts.id: marks, notes, progress stay); a row the learner changed keeps the learner's text.
+  async function rebaseBenYehudaCopy(card, localId, deps) {
+    var db = deps.db;
+    if (typeof db.rebasePublicText !== "function") return null;
+    var current = await db.getTextById(localId);
+    if (correctionRevisionOf(current) >= card.live_revision) return null;
+    var res = await deps.fetch("/data/benyehuda/" + card.file, { cache: "force-cache" });
+    if (!res.ok) return null;
+    var bundle = await deps.Edition.verifyBundle(card, await res.arrayBuffer());
+    var text = bundle && bundle.library && bundle.library.texts && bundle.library.texts[0];
+    if (!text) return null;
+    var meta = {};
+    try { meta = JSON.parse((current && current.source_meta_json) || "{}") || {}; } catch (_) { meta = {}; }
+    if (meta.public_learning && typeof meta.public_learning === "object") meta.public_learning.correction_revision = card.live_revision;
+    else meta.correction_revision = card.live_revision;
+    var rows = card.live_changes.filter(function (c) { return c && c.field === "russian"; })
+      .map(function (c) { return { order_index: c.order_index, field: "russian", from: c.from, to: c.to }; });
+    var done = await db.rebasePublicText(localId, { fromTextKey: card.text_key, textKey: card.text_key, sourceMetaJson: JSON.stringify(meta), rowChanges: rows });
+    var Gloss = deps.WordGlossAI || globalThis.WordGlossAI;
+    var layer = text.word_gloss_ai_layer, layerRows = layer && Array.isArray(layer.rows) ? layer.rows : [];
+    var removed = card.live_changes.filter(function (c) { return c && c.field === "gloss"; }).map(function (c) { return Number(c.order_index); })
+      .filter(function (n) { return !layerRows.some(function (r) { return r && Number(r.order_index) === n; }); });
+    if (Gloss && typeof db.getSentences === "function" && (layerRows.length || removed.length)) {
+      try {
+        var sentences = await db.getSentences(localId);
+        if (layerRows.length && typeof Gloss.remember === "function") await Gloss.remember(layer, sentences);
+        if (removed.length && typeof Gloss.forgetImported === "function") await Gloss.forgetImported(removed, sentences);
+      } catch (_) {}
+    }
+    return done;
+  }
+
   // → { localId, edition: 'published'|'previous', imported, wordGlossAi: { stored, rejected } | null }
   async function ensureBenYehudaWork(card, deps, opts) {
     deps = deps || {}; opts = opts || {};
     var db = deps.db, Edition = deps.Edition;
     if (!card || !card.text_key) throw new Error("BY_CARD_INCOMPLETE");
     var localId = await localIdByKey(db, card.text_key);
+    card = await liveCard(card, deps, !localId);
     if (localId && card.learning_edition_id) {
       var current = await db.getTextById(localId);
       if (String(byehudaIdOf(current)) !== String(card.id)) throw new Error("Published local key belongs to another source work");
@@ -77,8 +159,12 @@
     }
     var choice = Edition.deviceChoice(card, localId, previousIds, !!opts.openPublished);
     if (choice.id) {
+      var rebased = null;
+      if (choice.edition === 'published' && card.live_revision) {
+        try { rebased = await rebaseBenYehudaCopy(card, choice.id, deps); } catch (_) { rebased = null; }   // offline: the copy opens as it is
+      }
       var refreshed = choice.edition === 'published' ? await restoreBenYehudaLayer(card, choice.id, deps, opts) : null;
-      return { localId: choice.id, edition: choice.edition, imported: false, ...(refreshed ? { wordGlossAi: refreshed } : {}) };
+      return { localId: choice.id, edition: choice.edition, imported: false, ...(rebased ? { rebased: rebased } : {}), ...(refreshed ? { wordGlossAi: refreshed } : {}) };
     }
     if (!card.file) throw new Error("BY_CARD_INCOMPLETE");   // a copy on the device opens without it; a download needs it
     var res = await deps.fetch("/data/benyehuda/" + card.file + "?v=" + deps.catalogVersion, { cache: "force-cache" });
@@ -213,6 +299,6 @@
     return { items: out, total: total };
   }
 
-  return { ensureBenYehudaWork: ensureBenYehudaWork, ensurePublicWork: ensurePublicWork, publicWorkUrl: publicWorkUrl,
+  return { forgetLivePointers: function () { livePointers = Object.create(null); }, ensureBenYehudaWork: ensureBenYehudaWork, ensurePublicWork: ensurePublicWork, publicWorkUrl: publicWorkUrl,
     expectPublicSnapshot: expectPublicSnapshot, materializeMany: materializeMany, searchCards: searchCards, stripMarks: stripMarks, localIdByKey: localIdByKey };
 });

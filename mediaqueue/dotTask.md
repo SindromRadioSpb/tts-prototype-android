@@ -156,3 +156,25 @@ _Обновлено: 2026-12-01._
 **97002 (`a97002`).** Пина нет — файлы всегда текущие: `GET /data/atlas/a97002/index.json`, `/data/atlas/a97002/sections/<id>.json`. Слой ИИ: `GET /data/atlas/a97002/context-ai/<id раздела>.json` — строки без `row_id`, по `order_index`; в `expected` для `gloss` пиши `glosses`/`mwe` той строки, что относится к элементу (если не уверен, какая строка чья, — правь только `russian`). `edition` в ответе — отпечаток `index.json` после правки.
 
 Коды отказа правки атласа: `ATLAS_ITEM_NOT_FOUND` (нет элемента с таким `item_id`), `CORRECTION_EXPECTED_MISMATCH`, `CORRECTION_REPLACEMENT_INVALID`, `CORRECTION_GLOSS_INVALID`, `CORRECTION_ROW_DUPLICATE` (одно поле элемента дважды в пакете), `CORRECTION_FIELD_UNSUPPORTED`, `ATLAS_CONTEXT_NOT_PUBLISHED` (у раздела нет слоя ИИ), `CORRECTION_INTERNAL` (сбой сервера — повтори тот же пакет позже).
+
+## Правки произведений Бен-Иегуды
+
+Произведения Читального зала из проекта Бен-Иегуды правятся так же сразу: правка на сайте, в журнале «Правки dot», откат одной кнопкой; у учеников та же копия текста — пометки, заметки и прогресс остаются. Можно править **перевод строки** (`russian`) и **строку слоя «В контексте (ИИ)»** этой строки (`gloss`). Иврит, огласовку, транслитерацию и деление на строки не трогай. Правятся только произведения с телом в каталоге (`file`, их 1779); у остальных — отказ `BY_WORK_NOT_CORRECTABLE`.
+
+1. **Какое тело сейчас на сайте:** `GET /api/live-editions/benyehuda/<id произведения>` (без ключа). Если `live: true` — читай `payload.file`; если `live: false` — `payload.file` из каталога. После каждой правки файл новый — бери его заново.
+2. **Прочитай произведение:** `GET /data/benyehuda/<file>` → `library.texts[0].rows[]`: `order_index` (номер строки с 0), `hebrew_plain`, `hebrew_niqqud`, `russian`. Слой ИИ — `library.texts[0].word_gloss_ai_layer.rows[]`, строка с тем же `order_index` (`glosses`, `mwe`).
+3. **Отправь пакет:** `POST /api/corpora/benyehuda/editor/corrections` под своим ключом, `Idempotency-Key` по желанию. До 20 произведений и до 200 правок в пакете:
+   ```json
+   { "batch": { "label": "Бен-Иегуда: проверка перевода", "reason": "по просьбе владельца" },
+     "targets": [ { "work_id": "37811", "changes": [
+       { "order_index": 0, "field": "russian", "expected": "<текущий russian, точно>", "replacement": "<исправленный>", "defect": "что было не так" },
+       { "order_index": 0, "field": "gloss", "expected": { "glosses": [...], "mwe": [] }, "replacement": { "glosses": [...], "mwe": [] } } ] } ] }
+   ```
+   - `russian`: одна строка без переводов строк, до 4000 символов; `expected` — текущий `russian` точно.
+   - `gloss`: подсказок ровно столько, сколько слов в огласованном иврите строки, каждая — по-русски, до 120 символов; `mwe` — `{ from, to, gloss }`; `expected` — текущие `glosses`/`mwe` (`null`, если строки слоя нет).
+4. **Ответ:** `{ ok, batch_id, applied, rejected, results: [ { correction_id, work_id, order_index, field, status, code?, edition, before, after } ] }`; `edition` — отпечаток нового тела.
+5. **Журнал:** `GET /api/corpora/benyehuda/editor/corrections?limit=30`. **Откат по просьбе владельца:** `POST /api/corpora/benyehuda/editor/corrections/rollback` с `{ "batchId": "…" }` или `{ "correctionId": "…" }`. Строку, которую после правки исправили ещё раз, откат не трогает (`CORRECTION_EXPECTED_MISMATCH`).
+
+Если ученик сам переписал перевод строки в своей копии, его текст остаётся — правка его не перезаписывает.
+
+Коды отказа: `BY_WORK_NOT_CORRECTABLE`, `BY_ROW_NOT_FOUND` (нет строки с таким `order_index`), `BY_CONTEXT_NOT_PUBLISHED` (у произведения нет слоя ИИ), `CORRECTION_EXPECTED_MISMATCH`, `CORRECTION_REPLACEMENT_INVALID`, `CORRECTION_GLOSS_INVALID`, `CORRECTION_ROW_DUPLICATE`, `CORRECTION_FIELD_UNSUPPORTED`, `CORRECTION_INTERNAL` (сбой сервера — повтори позже).

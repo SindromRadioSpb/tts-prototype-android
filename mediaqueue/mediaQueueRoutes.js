@@ -17,7 +17,7 @@ function storageErrorCode(error) {
 const safeEqual =(a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 
 function mountMediaQueueRoutes(app, { queue, relayAuth, resolveUser, audit = () => {}, readLimiter = null, writeLimiter = null, workerLimiter = null,
-  editorAuth = null, dailyPublisher = null, dotTask = null, editorLimiter = null, channels = null, corrections = null, atlasCorrections = null }) {
+  editorAuth = null, dailyPublisher = null, dotTask = null, editorLimiter = null, channels = null, corrections = null, atlasCorrections = null, benyehudaCorrections = null }) {
   const pass = (req, res, next) => next();
   const read = readLimiter || pass, write = writeLimiter || pass, worker = workerLimiter || pass;
   const json = express.json({ limit: '16kb' });
@@ -233,29 +233,31 @@ function mountMediaQueueRoutes(app, { queue, relayAuth, resolveUser, audit = () 
           res.json({ ok: true, ...r });
         } catch (e) { sendCoded(res, e); }
       });
-      // Live corpora (spec 2026-12-01-live-corpora §3–§4): dot corrects the engineering atlas 97001 with its key.
-      if (atlasCorrections) {
-        const meta = (req, actor) => ({ idempotencyKey: idem(req) || '', actorLabel: 'editor:' + actor.editor_id, source: 'dot' });
-        app.post('/api/corpora/atlas/editor/corrections', ed, bigJson, noStore, async (req, res) => {
+      // Live corpora (spec 2026-12-01-live-corpora §3–§5): dot corrects the engineering atlases and Ben-Yehuda works
+      // with its key; one route set per corpus, the same request shape.
+      const meta = (req, actor) => ({ idempotencyKey: idem(req) || '', actorLabel: 'editor:' + actor.editor_id, source: 'dot' });
+      for (const [corpus, api] of [['atlas', atlasCorrections], ['benyehuda', benyehudaCorrections]]) {
+        if (!api) continue;
+        app.post('/api/corpora/' + corpus + '/editor/corrections', ed, bigJson, noStore, async (req, res) => {
           const actor = await editorFor(req, res, { mutating: true }); if (!actor) return;
           try {
-            const r = await atlasCorrections.apply({ id: String(actor.editor_id), kind: 'editor' }, req.body, meta(req, actor));
-            audit('atlas_corrections_applied', actor.id, { batch_id: r.batch_id, applied: r.applied, rejected: r.rejected, editor: actor.id }, req.ip);
+            const r = await api.apply({ id: String(actor.editor_id), kind: 'editor' }, req.body, meta(req, actor));
+            audit(corpus + '_corrections_applied', actor.id, { batch_id: r.batch_id, applied: r.applied, rejected: r.rejected, editor: actor.id }, req.ip);
             res.json({ ok: true, ...r });
           } catch (e) { sendCoded(res, e); }
         });
-        app.get('/api/corpora/atlas/editor/corrections', read, noStore, async (req, res) => {
+        app.get('/api/corpora/' + corpus + '/editor/corrections', read, noStore, async (req, res) => {
           const actor = await editorFor(req, res, { ownerMay: true }); if (!actor) return;
-          try { res.json({ ok: true, batches: await atlasCorrections.list({ limit: req.query.limit }) }); } catch (e) { sendCoded(res, e); }
+          try { res.json({ ok: true, batches: await api.list({ limit: req.query.limit }) }); } catch (e) { sendCoded(res, e); }
         });
-        app.post('/api/corpora/atlas/editor/corrections/rollback', ed, json, noStore, async (req, res) => {
+        app.post('/api/corpora/' + corpus + '/editor/corrections/rollback', ed, json, noStore, async (req, res) => {
           const actor = await editorFor(req, res, { mutating: true }); if (!actor) return;
           try {
             const b = req.body || {};
             const ref = b.batchId ? { batchId: String(b.batchId) } : b.correctionId ? { correctionId: String(b.correctionId) } : null;
             if (!ref) return res.status(400).json({ ok: false, error: 'PUBLICATION_INPUT_INVALID' });
-            const r = await atlasCorrections.rollback({ id: String(actor.editor_id), kind: 'editor' }, ref, meta(req, actor));
-            audit('atlas_corrections_rolled_back', actor.id, { batch_id: r.batch_id, of: r.rolled_back_of, applied: r.applied, editor: actor.id }, req.ip);
+            const r = await api.rollback({ id: String(actor.editor_id), kind: 'editor' }, ref, meta(req, actor));
+            audit(corpus + '_corrections_rolled_back', actor.id, { batch_id: r.batch_id, of: r.rolled_back_of, applied: r.applied, editor: actor.id }, req.ip);
             res.json({ ok: true, ...r });
           } catch (e) { sendCoded(res, e); }
         });

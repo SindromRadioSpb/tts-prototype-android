@@ -37,12 +37,15 @@
     // The «В контексте (ИИ)» row of a lesson or article.
     'corrField.gloss', 'corrGlossNone',
     // Live corpora: the engineering atlases 97001, 97001 RC3.2 and 97002 (an item of a page).
-    'corrOpenAtlas', 'corrAtlasPage'];
+    'corrOpenAtlas', 'corrAtlasPage',
+    // Live corpora: a Ben-Yehuda work (a row of the work).
+    'corrOpenWork'];
   const CORR_FIELDS = ['title_ru', 'subtitle_ru', 'lead_ru'];
   // Where a journal row opens: a Mediatheque lesson, a News article (slug news-<outlet>) or a «Обзор дня» day.
   function correctionLink(c) {
     const atlas = /^atlas-(a[0-9]{5}(?:rc[0-9]+)?)$/.exec(String(c.slug || ''));
     if (atlas) return { href: '/library.html#room=atlas:' + atlas[1], key: 'videoQueue.corrOpenAtlas' };
+    if (c.slug === 'benyehuda' && /^\d{1,8}$/.test(String(c.public_work_id || ''))) return { href: '/library.html?corpus_work=' + c.public_work_id, key: 'videoQueue.corrOpenWork' };
     const day = /^news-overview-(\d{4}-\d{2}-\d{2})$/.exec(String(c.slug || ''));
     if (day) return { href: '/news.html?view=overview&amp;day=' + day[1], key: 'videoQueue.corrOpenOverview' };
     if (/^news-/.test(String(c.slug || ''))) return { href: '/library.html?news=' + encodeURIComponent(c.public_work_id), key: 'videoQueue.corrOpenNews' };

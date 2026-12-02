@@ -1100,7 +1100,10 @@ export async function rebasePublicText(id, { fromTextKey, textKey, title, topic,
       if (!Number.isInteger(c && c.order_index) || c.field !== 'russian') continue;
       const row = await q('SELECT id, ru FROM sentences WHERE text_id=? AND order_index=?', [id, c.order_index]);
       if (!row.length) continue;
-      if (String(row[0].ru == null ? '' : row[0].ru) !== String(c.from == null ? '' : c.from)) { kept++; continue; }
+      // `from`: the older published text, or (Ben-Yehuda, live corpora phase 3) every earlier published text of the row.
+      const mine = String(row[0].ru == null ? '' : row[0].ru);
+      if (mine === String(c.to)) continue;
+      if (!(Array.isArray(c.from) ? c.from : [c.from]).some(f => mine === String(f == null ? '' : f))) { kept++; continue; }
       await r('UPDATE sentences SET ru=? WHERE id=?', [String(c.to), row[0].id]);
       updated++;
     }

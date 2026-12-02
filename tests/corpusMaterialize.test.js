@@ -15,7 +15,8 @@ function fakeDb(texts) {
     importBundle: async (bundle) => { imported.push(bundle); bundle.library.texts.forEach((t, i) => rows.set(t.text_key, { id: 'new-' + imported.length + '-' + i, source_meta_json: JSON.stringify(t.source_meta || {}) })); },
   };
 }
-const fetchOf = (map, calls) => async (url) => { calls.push(url); const body = map[url.split('?')[0]] ?? map[url]; if (body === undefined) return { ok: false, status: 404 };
+// The live pointer lookup (live corpora phase 3) is not a download: no pointer here, and it is not counted.
+const fetchOf = (map, calls) => async (url) => { if (url.startsWith('/api/live-editions/')) return { ok: false, status: 404 }; calls.push(url); const body = map[url.split('?')[0]] ?? map[url]; if (body === undefined) return { ok: false, status: 404 };
   return { ok: true, status: 200, json: async () => body, arrayBuffer: async () => new TextEncoder().encode(JSON.stringify(body)).buffer }; };
 
 test('Ben-Yehuda: a work already on the device is reused without a download', async () => {

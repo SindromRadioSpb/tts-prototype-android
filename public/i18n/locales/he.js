@@ -5836,3 +5836,6 @@ Object.assign(window.I18N_LOCALES.he.mediatheque.videoQueue, {"correctionsIntro"
 Object.assign(window.I18N_LOCALES.he.mediatheque.videoQueue.corrField, {"gloss": "תרגום מילים בבינה מלאכותית"});
 Object.assign(window.I18N_LOCALES.he.mediatheque.videoQueue, {"corrGlossNone": "אין רמזים", "correctionsIntro": "תיקוני תרגום ותרגום מילים בבינה מלאכותית ש-dot כבר הכניס לשיעורים שפורסמו, לכתבות בחדשות ול«סקירת היום». אפשר לבטל תיקון אחד או חבילה שלמה: החומר יחזור לנוסח הקודם, הקישור וההתקדמות של הלומדים יישמרו."});
 Object.assign(window.I18N_LOCALES.he.mediatheque.videoQueue, {"corrOpenAtlas": "פתיחת האטלס", "corrAtlasPage": "עמ׳ {page}", "correctionsIntro": "תיקוני תרגום ושכבת תרגום המילים בבינה מלאכותית ש-dot כבר הכניס לשיעורים שפורסמו, לכתבות בחדשות, לסקירה היומית ולאטלס ההנדסי 97001. אפשר לבטל תיקון אחד או חבילה שלמה: החומר יחזור לנוסח הקודם, הקישור וההתקדמות של הלומדים יישמרו."});
+
+// Live corpora phases 2–3 (3.11.942): atlases RC3.2/97002 and Ben-Yehuda works in the dot journal.
+Object.assign(window.I18N_LOCALES.he.mediatheque.videoQueue, {"corrOpenWork": "פתיחת היצירה", "correctionsIntro": "תיקוני תרגום ושכבת תרגום המילים בבינה מלאכותית ש-dot כבר הכניס לשיעורים שפורסמו, לכתבות בחדשות, לסקירה היומית, לאטלסים ההנדסיים וליצירות מפרויקט בן־יהודה. אפשר לבטל תיקון אחד או חבילה שלמה: החומר חוזר לנוסח הקודם, הקישור וההתקדמות של הלומדים נשמרים."});

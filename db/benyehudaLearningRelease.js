@@ -7,7 +7,26 @@ const ROOM_VERSION = Number((fs.readFileSync(path.join(__dirname, '../public/js/
 if (!Number.isInteger(ROOM_VERSION)) throw new Error('CORPUS_CATALOG_VERSION missing');
 const MANIFEST = path.join(__dirname, '../public/data/benyehuda/learning-release-v' + ROOM_VERSION + '.json');
 let cached;
+// Live corpora (plan docs/superpowers/plans/2026-12-02-live-corpora-p3-benyehuda.md): a dot correction moves a work to a
+// new immutable body. The server sets the pointers here at start and after each correction; every reader of a body
+// (agent sentences, SEO page) resolves through publishedFile and so reads the corrected one.
+const live = new Map();
+function setLive(workId, payload) {
+  const id = String(workId);
+  if (payload && /^works\/\d{1,8}-[a-f0-9]{32}\.json$/.test(String(payload.file || '')) && /^[a-f0-9]{64}$/.test(String(payload.bundle_sha256 || ''))) live.set(id, payload);
+  else live.delete(id);
+}
 function publishedFile(workId, manifestPath = MANIFEST) {
+  if (!/^\d{1,8}$/.test(String(workId))) return null;
+  const pointer = manifestPath === MANIFEST && live.get(String(workId));
+  if (pointer) {
+    const code = codePublishedFile(workId, manifestPath);
+    return { name: path.basename(pointer.file), sha256: pointer.bundle_sha256,
+      ...(code && code.textKey ? { textKey: code.textKey, rows: code.rows, editionId: code.editionId } : {}) };
+  }
+  return codePublishedFile(workId, manifestPath);
+}
+function codePublishedFile(workId, manifestPath = MANIFEST) {
   if (!/^\d{1,8}$/.test(String(workId))) return null;
   if (!fs.existsSync(manifestPath)) return null;
   let manifest;
@@ -37,4 +56,4 @@ function publishedFile(workId, manifestPath = MANIFEST) {
 function checkBody(bytes, expected) {
   if (crypto.createHash('sha256').update(bytes).digest('hex') !== expected) throw new Error('Published work checksum mismatch');
 }
-module.exports = { publishedFile, checkBody };
+module.exports = { publishedFile, codePublishedFile, setLive, checkBody };

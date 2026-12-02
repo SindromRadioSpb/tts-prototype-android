@@ -1356,10 +1356,10 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/dictionary-progress-core.js?v=774",
   "/js/xlsx-core.js?v=753",
   "/js/dictionary-workbook.js?v=763",
-  "/js/dictionary-ui.js?v=937",
+  "/js/dictionary-ui.js?v=942",
   "/css/mediatheque.css?v=937",
-  "/js/mediatheque-ui.js?v=941",
-  "/js/mediatheque-video-queue.js?v=941",
+  "/js/mediatheque-ui.js?v=942",
+  "/js/mediatheque-video-queue.js?v=942",
   "/js/mediatheque-placement.js?v=929",
   "/js/mediatheque-core.js",
   "/js/mediatheque-editorial-core.js",
@@ -1399,7 +1399,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/subtitle-row-language.js?v=582",
   "/js/subtitle-timing-status.js?v=587",
   "/js/room-media-attach.js?v=796",
-  "/js/study-video-source-ui.js?v=937",
+  "/js/study-video-source-ui.js?v=942",
   "/js/youtube-asr.js?v=593",
   "/js/table-source-recovery.js?v=551",
   "/js/learning-material-task.js?v=797",
@@ -1435,7 +1435,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/catalog-discovery-core.js?v=780",
   "/js/catalog-discovery-ui.js?v=485",
   "/js/benyehuda-learning-edition.js?v=731",
-  "/js/corpus-materialize.js?v=939",
+  "/js/corpus-materialize.js?v=942",
   "/js/work-parts.js?v=820",
   "/js/work-zip.js?v=810",
   "/js/benyehuda-learning-niqqud.js?v=734",
@@ -1458,7 +1458,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/studio-media-editor.js?v=628",
   "/js/learning-compass-core.js",
   "/library.html",
-  "/js/library-ui.js?v=941",
+  "/js/library-ui.js?v=942",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-prefs.js?v=920",
@@ -1511,7 +1511,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/corpus-place-parse.js?v=785",
   "/js/morph-host.js?v=807",
   "/js/room-b6-core.js?v=861",
-  "/db/local-db.js?v=937",
+  "/db/local-db.js?v=942",
   "/db/migrations.js",
   "/db/db-worker.js",
   "/db/vfs-order.js",
@@ -1550,9 +1550,9 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/lesson-artifact.js",
   "/js/table-niqqud-normalizer.js?v=735",
   "/js/product-telemetry.js?v=669",
-  "/i18n/locales/ru.js?v=940",
-  "/i18n/locales/en.js?v=940",
-  "/i18n/locales/he.js?v=940",
+  "/i18n/locales/ru.js?v=942",
+  "/i18n/locales/en.js?v=942",
+  "/i18n/locales/he.js?v=942",
 ];
 let shellIntegrityCache = null;
 function shellIntegrity() {
@@ -4711,6 +4711,39 @@ const atlasCorrections = () => _atlasCorrections || (_atlasCorrections = (() => 
 })());
 const atlasCorrectionsApi = { apply: (...a) => atlasCorrections().apply(...a), rollback: (...a) => atlasCorrections().rollback(...a),
   list: (...a) => atlasCorrections().list(...a), owns: (...a) => atlasCorrections().owns(...a) };
+// Ben-Yehuda works (phase 3, plan docs/superpowers/plans/2026-12-02-live-corpora-p3-benyehuda.md): the catalog shipped
+// with the code names each work's body (basis); a correction writes a new body and moves the work's pointer.
+const BY_WORKS_DIR = path.join(DATA_DIR, "benyehuda", "works");
+let _byCards = null;
+const byGenesis = async id => {
+  if (!/^\d{1,8}$/.test(String(id))) return null;
+  if (!_byCards) {
+    const src = fs.readFileSync(path.join(__dirname, "public", "js", "library-ui.js"), "utf8");
+    const v = Number((src.match(/const CORPUS_CATALOG_VERSION = (\d+);/) || [])[1]);
+    _byCards = new Map((require("./public/data/benyehuda/corpus-index-v" + v + ".json").ready || []).map(w => [String(w.id), w]));
+  }
+  const c = _byCards.get(String(id));
+  if (!c || !/^works\/\d{1,8}-[a-f0-9]{32}\.json$/.test(String(c.file || ""))) return null;
+  let bundle = c.bundle_sha256;
+  if (!/^[a-f0-9]{64}$/.test(String(bundle || ""))) {
+    try { bundle = require("crypto").createHash("sha256").update(fs.readFileSync(path.join(BY_WORKS_DIR, path.basename(c.file)))).digest("hex"); } catch (_) { return null; }
+  }
+  return { work_id: String(id), file: c.file, bundle_sha256: bundle, segments: c.segments,
+    ...(c.preview_file ? { preview_file: c.preview_file, preview_sha256: c.preview_sha256 } : {}), ...(c.word_gloss_ai ? { word_gloss_ai: c.word_gloss_ai } : {}) };
+};
+let _byCorrections = null;
+const byCorrections = () => _byCorrections || (_byCorrections = require("./lib/benyehudaCorrections").createBenYehudaCorrections({
+  db: require("./db/sqlite").getDb(), liveEditions: liveEditions(), genesis: byGenesis,
+  build: async opts => require("./lib/benyehudaLive").buildCorrectedWork({ worksDir: BY_WORKS_DIR, ...opts }),
+  onPointer: (id, p) => require("./db/benyehudaLearningRelease").setLive(id, p),
+}));
+const byCorrectionsApi = { apply: (...a) => byCorrections().apply(...a), rollback: (...a) => byCorrections().rollback(...a),
+  list: (...a) => byCorrections().list(...a), owns: (...a) => byCorrections().owns(...a) };
+// The server's readers of a body (agent, SEO) learn the corrected works at start (a few seconds after boot, DB ready).
+const _byPointersBoot = setTimeout(() => byCorrections().livePointers()
+  .then(m => { const R = require("./db/benyehudaLearningRelease"); for (const [id, p] of m) R.setLive(id, p); if (m.size) console.log("[benyehuda-live] pointers", m.size); })
+  .catch(e => console.error("[benyehuda-live] pointers failed:", e && e.message)), 5000);
+if (_byPointersBoot.unref) _byPointersBoot.unref();
 require("./mediaqueue/mediaQueueRoutes").mountMediaQueueRoutes(app, {
   queue: lazyQueue,
   relayAuth: lazyMember(s => s.relayAuth),
@@ -4732,10 +4765,11 @@ require("./mediaqueue/mediaQueueRoutes").mountMediaQueueRoutes(app, {
     let c = null;
     // A News correction (wave 2) rolled back from the owner's journal tab is handed to News.
     const news = { owns: ref => newsStore().repo.ownsCorrection(ref), rollback: (...a) => newsStore().repo.rollbackCorrections(...a) };
-    const get = () => c || (c = require("./mediaqueue/mediaCorrections").createMediaCorrections({ repo: getPublicationRepo(), ownerActor: mediaOwnerActor, news, delegates: [atlasCorrectionsApi] }));
+    const get = () => c || (c = require("./mediaqueue/mediaCorrections").createMediaCorrections({ repo: getPublicationRepo(), ownerActor: mediaOwnerActor, news, delegates: [atlasCorrectionsApi, byCorrectionsApi] }));
     return { apply: (...a) => get().apply(...a), rollback: (...a) => get().rollback(...a), list: (...a) => get().list(...a) };
   })(),
   atlasCorrections: atlasCorrectionsApi,
+  benyehudaCorrections: byCorrectionsApi,
 });
 // Stage M3 (spec §5.2): each channel's RSS is read about once an hour (poll() skips channels read in the last 55 minutes),
 // first a few minutes after boot so frequent deploys do not leave candidates stale.
@@ -4773,6 +4807,9 @@ const rlPublicCorpusRead = makeRateLimiter({ windowMs: 60_000, max: 300, name: "
 require("./publication/liveEditions").installLiveEditionRoutes(app, { liveEditions, limiter: rlPublicCorpusRead, genesis: {
   atlas: async id => { if (id !== "a97001" && id !== "a97001rc32") return null; const Pins = require("./public/js/atlas-edition.js"), pin = Pins.basisFor(id);
     return { atlas_id: id, revision: pin.revision, manifest_sha256: pin.manifest_sha256, context_pin: Pins.contextPinFor(id) }; },
+  // A work's catalog body: the route compares a pointer's basis with `revision` (here the body hash); `live:false`
+  // tells the Room to open the catalog card as it is.
+  benyehuda: async id => { const g = await byGenesis(id); return g ? { ...g, revision: g.bundle_sha256, manifest_sha256: g.bundle_sha256 } : null; },
 } });
 function publicCorpusNotFound(res, cacheControl = "public, max-age=30, must-revalidate") {
   res.set("Cache-Control", cacheControl);
