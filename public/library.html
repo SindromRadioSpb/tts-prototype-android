@@ -2695,6 +2695,31 @@
       grid-column: 2; grid-row: 2;
     }
     .learning-corpus-list { display: grid; gap: 6px; }
+    .learning-corpus-category { margin-top: 14px; }
+    .learning-corpus-category-title { margin: 0 0 6px; font-size: .82rem; font-weight: 650; letter-spacing: .02em; text-transform: uppercase; opacity: .72; }
+    .dot-corpus-volumes { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px; }
+    .reader-sub-chip.reader-sub-ai { font-weight: 600; }
+    .dco { margin-top: 18px; }
+    .dco-status:empty { display: none; }
+    .dco-status { margin: 4px 0 8px; font-size: .86rem; }
+    .dco-list { display: grid; gap: 8px; }
+    .dco-corpus { border: 1px solid rgba(0,0,0,.1); border-radius: 12px; padding: 10px 12px; background: rgba(255,255,255,.7); }
+    .dco-corpus.is-hidden, .dco-corpus.is-deleted { border-style: dashed; }
+    .dco-corpus-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; }
+    .dco-meta, .dco-note, .dco-item-meta { font-size: .8rem; opacity: .7; }
+    .dco-note { margin: 4px 0 0; }
+    .dco-badge { font-size: .74rem; font-weight: 700; padding: 1px 8px; border-radius: 999px; background: #f3e3b5; color: #6b4a00; }
+    .dco-corpus.is-deleted .dco-badge { background: #f6d0cc; color: #7a1d12; }
+    .dco-actions, .dco-tabs, .dco-bar, .dco-pager { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+    .dco-count { font-size: .8rem; opacity: .75; margin-inline-end: auto; }
+    .dco-all { font-size: .84rem; display: inline-flex; align-items: center; gap: 4px; }
+    .dco-danger.is-armed { background: #b3261e; color: #fff; border-color: #b3261e; }
+    .dco-items { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 2px; max-height: 420px; overflow: auto; }
+    .dco-item { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 6px 4px; border-top: 1px solid rgba(0,0,0,.06); }
+    .dco-item label { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; }
+    .dco-item.is-hidden .dco-item-title { opacity: .6; }
+    .dco-item-src { font-size: .8rem; }
+    .dco-empty { font-size: .86rem; opacity: .7; }
     .learning-corpus-entry {
       position: relative; width: 100%; min-height: 72px; box-sizing: border-box; overflow: hidden;
       display: grid; grid-template-columns: 34px minmax(0,1fr) auto 18px; align-items: center; gap: 10px;
@@ -3456,7 +3481,7 @@
       <span class="room-footer-credit"><span data-i18n="footer.madeBy">Made with ❤️ by</span> <span data-i18n="footer.devName">Kolosei Peter</span></span>
       <a href="https://github.com/SindromRadioSpb/tts-prototype-android" target="_blank" rel="noopener" data-i18n="footer.githubLink">GitHub</a>
       <a href="/db-diagnostics.html" target="_blank" rel="noopener" data-i18n="dashboard.secDiag">Диагностика системы</a>
-      <button class="room-footer-version" id="roomFooterVersion" type="button" data-i18n-title="room.footer.about" title="О Зале">v3.11.945</button>
+      <button class="room-footer-version" id="roomFooterVersion" type="button" data-i18n-title="room.footer.about" title="О Зале">v3.11.946</button>
     </p>
   </div>
 </div>
@@ -3633,9 +3658,9 @@
      до TTL 30 мин), завершение — только явной кнопкой с подтверждением. -->
 
 <!-- i18n: locales BEFORE core (sets <html dir> for Hebrew) -->
-    <script src="/i18n/locales/ru.js?v=943"></script>
-    <script src="/i18n/locales/en.js?v=943"></script>
-    <script src="/i18n/locales/he.js?v=943"></script>
+    <script src="/i18n/locales/ru.js?v=946"></script>
+    <script src="/i18n/locales/en.js?v=946"></script>
+    <script src="/i18n/locales/he.js?v=946"></script>
 <script src="/i18n/index.js"></script>
 
 <!-- JSZip (precached) — used by library-ui.js to unzip the shipped canon bundle on first visit. -->
@@ -3669,6 +3694,7 @@
 <!-- CLG-P3 — Cloud Sync engine (dormant until explicit login+sync; local-first Tier 1 untouched) -->
     <script src="/js/cloud-sync.js?v=943"></script>
     <script src="/js/personal-corrections.js?v=944"></script>
+    <script src="/js/dot-corpora-owner.js?v=946"></script>
     <!-- CLG-P9 — «Дом наставника»: API-only модуль (скелет Mini App P8); данные только из cloud API,
          действия через host-adapter Зала. Ничего не делает до explicit-открытия вида (🤖). -->
     <script src="/js/lesson-artifact.js"></script>
@@ -3807,7 +3833,7 @@
 <script src="/js/news-outlets.js?v=918"></script>
 <script src="/js/news-reader.js?v=912"></script>
 <script src="/js/news-local-sweep.js?v=885"></script>
-<script type="module" src="/js/library-ui.js?v=944"></script>
+<script type="module" src="/js/library-ui.js?v=946"></script>
 <script src="/js/tutor-client.js?v=2"></script>
 <script src="/js/tutor-practice.js?v=2"></script>
 <script src="/js/tutor-notebook.js?v=718"></script>

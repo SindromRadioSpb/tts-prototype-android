@@ -17,7 +17,7 @@ function storageErrorCode(error) {
 const safeEqual =(a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 
 function mountMediaQueueRoutes(app, { queue, relayAuth, resolveUser, audit = () => {}, readLimiter = null, writeLimiter = null, workerLimiter = null,
-  editorAuth = null, dailyPublisher = null, dotTask = null, editorLimiter = null, channels = null, corrections = null, atlasCorrections = null, benyehudaCorrections = null, personalCorrections = null }) {
+  editorAuth = null, dailyPublisher = null, dotTask = null, editorLimiter = null, channels = null, corrections = null, atlasCorrections = null, benyehudaCorrections = null, personalCorrections = null, dotCorpora = null }) {
   const pass = (req, res, next) => next();
   const read = readLimiter || pass, write = writeLimiter || pass, worker = workerLimiter || pass;
   const json = express.json({ limit: '16kb' });
@@ -201,6 +201,104 @@ function mountMediaQueueRoutes(app, { queue, relayAuth, resolveUser, audit = () 
           }
           res.json({ ok: true, translated, picks: results, quota: await queue.dotQuota() });
         } catch (e) { send(res, e); }
+      });
+    }
+    if (dotCorpora) {
+      // Public corpora made by dot (spec 2026-12-02-dot-corpora-design.md, K1): dot creates, uploads and hides.
+      const { DotCorpusError } = require('./dotCorpora');
+      const big = express.json({ limit: '16mb' });
+      const sendDot = (res, e) => {
+        if (e instanceof DotCorpusError || (e && typeof e.code === 'string' && Number.isInteger(e.status) && e.status >= 400 && e.status < 500))
+          return res.status(e.status).json({ ok: false, error: e.code, detail: e.detail || null });
+        return send(res, e);
+      };
+      const base = '/api/corpora/dot/editor/corpora';
+      const actorOf = a => a.owner ? 'owner:' + a.id : a.editor_id;
+      app.get(base, read, noStore, async (req, res) => {
+        const a = await editorFor(req, res, { ownerMay: true }); if (!a) return;
+        try { res.json({ ok: true, corpora: await dotCorpora.list(), task: task.meta() }); } catch (e) { sendDot(res, e); }
+      });
+      app.post(base, ed, json, noStore, async (req, res) => {
+        const a = await editorFor(req, res, { mutating: true }); if (!a) return;
+        try {
+          const corpus = await dotCorpora.create(a.editor_id, req.body || {});
+          audit('dot_corpus_created', a.id, { corpus_id: corpus.corpus_id, editor: a.id }, req.ip);
+          res.json({ ok: true, corpus });
+        } catch (e) { sendDot(res, e); }
+      });
+      app.patch(base + '/:id', ed, json, noStore, async (req, res) => {
+        const a = await editorFor(req, res, { mutating: true }); if (!a) return;
+        try { res.json({ ok: true, corpus: await dotCorpora.update(a.editor_id, req.params.id, req.body || {}) }); } catch (e) { sendDot(res, e); }
+      });
+      app.get(base + '/:id/materials', read, noStore, async (req, res) => {
+        const a = await editorFor(req, res, { ownerMay: true }); if (!a) return;
+        try { res.json({ ok: true, ...await dotCorpora.materials(req.params.id, { status: req.query.status || null, limit: req.query.limit, offset: req.query.offset }) }); } catch (e) { sendDot(res, e); }
+      });
+      app.post(base + '/:id/materials', ed, big, noStore, async (req, res) => {
+        const a = await editorFor(req, res, { mutating: true }); if (!a) return;
+        try {
+          const r = await dotCorpora.addTexts(a.editor_id, req.params.id, req.body && req.body.materials);
+          audit('dot_corpus_materials', a.id, { corpus_id: req.params.id, editor: a.id, ok: r.results.filter(x => x.ok && !x.existing).length }, req.ip);
+          res.json({ ok: true, ...r });
+        } catch (e) { sendDot(res, e); }
+      });
+      // The learning ZIP (as for the Mediatheque); its description travels in ?meta=<URL-encoded JSON>.
+      app.post(base + '/:id/archive', ed, noStore, editorFirst, express.raw({ type: 'application/zip', limit: '512mb' }), async (req, res) => {
+        const a = req.mqEditor;
+        try {
+          let meta = {};
+          try { meta = req.query.meta ? JSON.parse(String(req.query.meta)) : {}; } catch (_) { throw new DotCorpusError('DOT_CORPUS_INPUT_INVALID', 400, { field: 'meta' }); }
+          const r = await dotCorpora.addArchive(a.editor_id, req.params.id, Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0), meta || {});
+          audit('dot_corpus_archive', a.id, { corpus_id: req.params.id, editor: a.id, material_id: r.result.material_id }, req.ip);
+          res.json({ ok: true, ...r });
+        } catch (e) { sendDot(res, e); }
+      });
+      for (const action of ['hide', 'unhide']) {
+        app.post(base + '/:id/materials/' + action, ed, json, noStore, async (req, res) => {
+          const a = await editorFor(req, res, { mutating: true }); if (!a) return;
+          try { res.json({ ok: true, ...await dotCorpora.setMaterials(actorOf(a), req.params.id, action, req.body && req.body.material_ids) }); } catch (e) { sendDot(res, e); }
+        });
+      }
+      app.get(base + '/:id/journal', read, noStore, async (req, res) => {
+        const a = await editorFor(req, res, { ownerMay: true }); if (!a) return;
+        try { res.json({ ok: true, events: await dotCorpora.journal(req.params.id, req.query.limit) }); } catch (e) { sendDot(res, e); }
+      });
+
+      // ---- owner (session + CSRF): everything dot may do, plus delete and restore (owner decision V5) ----
+      const own = '/api/corpora/dot/owner/corpora';
+      app.get(own, read, noStore, async (req, res) => {
+        const o = await ownerFor(req, res); if (!o) return;
+        try { res.json({ ok: true, corpora: await dotCorpora.list({ includeDeleted: true }) }); } catch (e) { sendDot(res, e); }
+      });
+      app.get(own + '/:id/materials', read, noStore, async (req, res) => {
+        const o = await ownerFor(req, res); if (!o) return;
+        try { res.json({ ok: true, ...await dotCorpora.materials(req.params.id, { status: req.query.status || null, limit: req.query.limit, offset: req.query.offset, owner: true }) }); } catch (e) { sendDot(res, e); }
+      });
+      app.patch(own + '/:id', write, json, noStore, async (req, res) => {
+        const o = await ownerFor(req, res, { mutating: true }); if (!o) return;
+        try { res.json({ ok: true, corpus: await dotCorpora.update('owner:' + o.id, req.params.id, req.body || {}, { owner: true }) }); } catch (e) { sendDot(res, e); }
+      });
+      for (const action of ['hide', 'unhide', 'delete', 'restore']) {
+        app.post(own + '/:id/materials/' + action, write, json, noStore, async (req, res) => {
+          const o = await ownerFor(req, res, { mutating: true }); if (!o) return;
+          try {
+            const r = await dotCorpora.setMaterials('owner:' + o.id, req.params.id, action, req.body && req.body.material_ids, { owner: true });
+            audit('dot_corpus_material_' + action, o.id, { corpus_id: req.params.id, count: r.changed.length }, req.ip);
+            res.json({ ok: true, ...r });
+          } catch (e) { sendDot(res, e); }
+        });
+      }
+      app.post(own + '/:id/delete', write, json, noStore, async (req, res) => {
+        const o = await ownerFor(req, res, { mutating: true }); if (!o) return;
+        try { const corpus = await dotCorpora.deleteCorpus('owner:' + o.id, req.params.id); audit('dot_corpus_deleted', o.id, { corpus_id: req.params.id }, req.ip); res.json({ ok: true, corpus }); } catch (e) { sendDot(res, e); }
+      });
+      app.post(own + '/:id/restore', write, json, noStore, async (req, res) => {
+        const o = await ownerFor(req, res, { mutating: true }); if (!o) return;
+        try { const corpus = await dotCorpora.restoreCorpus('owner:' + o.id, req.params.id); audit('dot_corpus_restored', o.id, { corpus_id: req.params.id }, req.ip); res.json({ ok: true, corpus }); } catch (e) { sendDot(res, e); }
+      });
+      app.get(own + '/:id/journal', read, noStore, async (req, res) => {
+        const o = await ownerFor(req, res); if (!o) return;
+        try { res.json({ ok: true, events: await dotCorpora.journal(req.params.id, req.query.limit) }); } catch (e) { sendDot(res, e); }
       });
     }
     if (corrections) {

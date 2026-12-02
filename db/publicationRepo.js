@@ -861,6 +861,8 @@ function createPublicationRepo(options = {}) {
   async function createRevisionDraft(actor, corpusId, opts, excludeWorkId = null) {
     return withIdempotency(actor, "CREATE_REVISION_DRAFT", opts, excludeWorkId ? { corpusId, excludeWorkId } : { corpusId }, async key => {
       const corpus = await corpusForActor(actor, corpusId);
+      // One work id or a list of them (dot corpora remove several materials in one edition).
+      const excluded = new Set(excludeWorkId == null ? [] : [].concat(excludeWorkId));
       // Корпус без редакций (первый импорт отменён) или опустевший удалением последнего
       // материала (все элементы последней редакции вычищены) начинает пустую ревизию.
       // Обычный отзыв по-прежнему требует «Восстановить», а не пустой черновик поверх материалов.
@@ -880,11 +882,11 @@ function createPublicationRepo(options = {}) {
        WHERE ei.edition_id=? ORDER BY ei.position_no`, [corpus.current_edition_id]);
       let position = 0;
       for (const old of prior) {
-        if (excludeWorkId && old.public_work_id === excludeWorkId) continue;
+        if (excluded.has(old.public_work_id)) continue;
         position += 1;
         const newItemId = id("pi_");
         await dbRun(database, `INSERT INTO publication_draft_items(item_id,draft_id,position_no,source_domain,source_corpus_id,source_work_id,source_revision,source_hash,snapshot_json,snapshot_sha256,title,creator,expected_audio_count,copied_at)
-          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, [newItemId, draftId, excludeWorkId ? position : old.position_no, old.source_domain, old.source_corpus_id, old.source_work_id, old.source_revision, old.source_hash, old.snapshot_json, old.snapshot_sha256, old.title, old.creator, old.expected_audio_count, at]);
+          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, [newItemId, draftId, excluded.size ? position : old.position_no, old.source_domain, old.source_corpus_id, old.source_work_id, old.source_revision, old.source_hash, old.snapshot_json, old.snapshot_sha256, old.title, old.creator, old.expected_audio_count, at]);
         const rights = [["PUBLIC_READ", old.public_read_allowed], ["PUBLIC_STREAM", old.public_stream_allowed], ["PACKAGE_DOWNLOAD", old.package_download_allowed]];
         for (const [permission, allowed] of rights) await dbRun(database, `INSERT INTO publication_rights_facts(fact_id,item_id,permission,allowed,basis,asserted_at,asserted_by,created_at) VALUES(?,?,?,?,?,?,?,?)`, [id("prf_"), newItemId, permission, allowed, old.rights_basis, old.rights_asserted_at, actorId(actor), at]);
       }
@@ -939,6 +941,7 @@ function createPublicationRepo(options = {}) {
     text.title=cleanText(input.title||text.title,500,true);
     text.topic=cleanText(input.description,4000);
     if(meta.source.audio.video)meta.source.audio.video.author=cleanText(input.creator,200);
+    if(input.dotCorpus&&typeof input.dotCorpus==='object')meta.dot_corpus=input.dotCorpus;
     return copyMyTextItems(actor,corpusId,{expectedVersion:input.expectedVersion,items:[{sourceWorkId:'archive_'+prepared.contentRoot,title:text.title,creator:input.creator,
       expectedAudioCount:meta.publication_media?1:0,snapshot}]},opts);
   }
@@ -1340,6 +1343,12 @@ function createPublicationRepo(options = {}) {
       return { corpus_id: corpus.corpus_id, discarded: true };
     });
   }
+  // dot corpora: a draft that a crashed upload left behind is archived before the next batch (its rows stay as facts).
+  async function abandonActiveDraft(actor, corpusId) {
+    await corpusForActor(actor, corpusId);
+    const r = await dbRun(database, "UPDATE publication_drafts SET state='ARCHIVED',updated_by=?,updated_at=? WHERE corpus_id=? AND state='ACTIVE'", [actorId(actor), now(), corpusId]);
+    return { abandoned: r.changes > 0 };
+  }
   async function deleteMediathequeMaterials(actor, input, opts = {}) {
     mediathequeOwner(actor);
     const base = idemKey(opts.idempotencyKey), items = Array.isArray(input && input.items) ? input.items : [];
@@ -1722,11 +1731,13 @@ function createPublicationRepo(options = {}) {
     listPublicCorpora, getPublicCorpus, getPublicLearningIndex, prewarmPublicLearningIndexes, getPublicWork, getPublicAsset, getPublicPackage,
     withdraw, restore, rollback,
     getMediathequeDraft, getPublicMediatheque, saveMediathequeDraft, undoMediathequeDraft, repairMediathequeDraft, publishMediatheque, rollbackMediatheque,
-    prepareMediathequeArchive, attachMediathequeMedia, copyMediathequeArchive,
+    prepareMediathequeArchive, attachMediathequeMedia, copyMediathequeArchive, abandonActiveDraft,
     publishMediathequeDailyAddition, withdrawMediathequeDailyItem, placeMediathequeItem, sweepMediathequeDaily,
     recordMaterialRights: (actor,corpusId,input,opts)=>applyRightsPreset(actor,corpusId,input,opts,true),
     deleteMediathequeMaterials, discardMediathequePendingImport, updateMediathequeMaterial, mediathequeMaterialArchive,
     correctMediathequeRows, rollbackCorrections, listCorrectionBatches, mediathequeExclusive,
+    // dot corpora (K2): a material deleted by the owner 30 days ago is erased from every edition of its volume.
+    purgeDotWork: async (actor, corpusId, workId, opts) => { mediathequeOwner(actor); await purgeWork(actor, corpusId, workId, opts); return cleanupPurgedFiles(corpusId, workId); },
   };
 }
 

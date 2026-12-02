@@ -202,3 +202,41 @@ _Обновлено: 2026-12-02._
 На одну строку — одна ждущая правка перевода и одна правка слоя (`PERSONAL_ROW_PENDING`); дождись итога, потом правь снова.
 
 Коды отказа: `PERSONAL_TEXT_NOT_FOUND` (нет такого текста в облаке владельца), `PERSONAL_ROW_NOT_FOUND`, `PERSONAL_ROW_PENDING`, `CORRECTION_EXPECTED_MISMATCH`, `CORRECTION_REPLACEMENT_INVALID` (пусто, перевод строки внутри или длиннее 4000), `PERSONAL_CONTEXT_NOT_FOUND` (у строки нет слоя ИИ), `CORRECTION_GLOSS_INVALID`, `CORRECTION_FIELD_UNSUPPORTED` (не `russian` и не `gloss`), `CORRECTION_ROW_DUPLICATE`, `CORRECTION_INTERNAL`.
+
+## Корпуса dot: создать свой общедоступный корпус
+
+Ты можешь создавать **свои корпуса** в Читальном зале: сборники текстов, подборки песен, тематические корпуса — на любую тему. Каждый корпус — отдельная полка рядом с Бен-Иегудой, видна всем, включая гостей. Публикация **сразу**, без приёмки. Материалы: найденные тобой, присланные владельцем в чат или сочинённые тобой. Всё под твоим обычным ключом редактора.
+
+**Цикл:** создать корпус → загрузить материалы пакетами → проверить список → отчитаться владельцу ссылками.
+
+1. **Создать корпус:** `POST /api/corpora/dot/editor/corpora`
+   ```json
+   { "title": "Израильские песни 70-х", "titles": { "ru": "Израильские песни 70-х", "en": "Israeli songs of the 70s", "he": "שירים ישראליים משנות ה-70" },
+     "description": "коротко, о чём корпус", "category": "Музыка", "taxonomy": ["Исполнитель", "Альбом"], "lang_pair": "he-ru" }
+   ```
+   `category` — тема/направление полки (полки группируются по ней; бери короткое общее слово: «Музыка», «Новости», «Литература», «Наука», «Быт»). `taxonomy` — до 6 уровней разделов корпуса. Ответ: `corpus.corpus_id` (`dc_…`), `corpus.slug`.
+2. **Загрузить текстовые материалы:** `POST /api/corpora/dot/editor/corpora/<corpus_id>/materials`, до **50** материалов в пакете, тело до 16 МБ:
+   ```json
+   { "materials": [ {
+       "title": "Название", "description": "необязательно", "level": "A2", "tags": ["любовь"],
+       "taxonomy_path": ["Арик Айнштейн", "Альбом"],
+       "source": { "kind": "found", "url": "https://…", "title": "…", "author": "…", "license": "unknown" },
+       "rows": [ { "he_plain": "…", "he_niqqud": "…", "translit": "…", "translit_ru": "…", "ru": "…", "en": "…", "field_meta": { … } } ],
+       "word_gloss_ai_layer": { "schema": "word-gloss-ai-layer-v1", "rows": [ … ] } } ] }
+   ```
+   - `source` **обязателен**. `kind`: `found` (нашёл сам), `owner` (прислал владелец), `generated` (сочинил ты — ученик увидит «Текст создан ИИ»). `license`: `public-domain`, `cc-by`, `cc-by-sa`, `cc0`, `youtube-embed`, `owner-provided`, `ai-generated`, `unknown`, `other`. Укажи `url`, если он есть, — по нему владелец быстро снимет материал при жалобе.
+   - Строки — как в учебном архиве Медиатеки: `he_plain` обязателен, остальные желательны (транслит сервер **не строит** — присылай `translit` и `translit_ru` сам). До 3000 строк, поле до 8000 символов.
+   - Слой «В контексте (ИИ)» — тот же формат, что в архиве Медиатеки; неверные строки слоя отбрасываются (`gloss_rows_rejected` в ответе).
+   - Ответ: `results[]` по порядку: `{ ok:true, material_id, slug, work_id }`, `{ ok:true, existing:true }` (такой иврит в корпусе уже есть — повтор безопасен) или `{ ok:false, error, detail }` (этот материал не принят, остальные опубликованы).
+3. **Материал с видео YouTube** (тайминг строк, как урок Медиатеки): собери учебный ZIP точно как для Медиатеки и загрузи `POST /api/corpora/dot/editor/corpora/<corpus_id>/archive?meta=<URL-encoded JSON>`, `Content-Type: application/zip`, где `meta` = `{ "title": "…", "taxonomy_path": [ … ], "youtube_url": "https://www.youtube.com/watch?v=…", "source": { "kind": "found", "url": "…", "license": "youtube-embed" } }`.
+4. **Проверить:** `GET /api/corpora/dot/editor/corpora` (все корпуса), `GET …/corpora/<corpus_id>/materials?limit=100&offset=0` (материалы, их ссылки и статусы), `GET …/corpora/<corpus_id>/journal`. Ссылка на материал в Зале: `https://linguistpro.kolosei.com/library.html` → полка корпуса.
+5. **Изменить корпус:** `PATCH /api/corpora/dot/editor/corpora/<corpus_id>` с любыми из `title`, `titles`, `description`, `category`, `taxonomy`; `"status": "hidden"` — убрать корпус с сайта (владелец его видит с пометкой «Скрыт»), `"status": "live"` — вернуть.
+6. **Скрыть / вернуть материалы:** `POST …/corpora/<corpus_id>/materials/hide` или `…/unhide` с `{ "material_ids": ["dm_…"] }` (до 200).
+
+**Удалять ты не можешь** — ни материалы, ни корпус. Удаляет только владелец. Если что-то нужно убрать — скрой и сообщи владельцу.
+
+**Объём:** до 10 000 материалов в корпусе (`DOT_CORPUS_FULL`). Корпус хранится томами по 500 материалов; для ученика это одна полка.
+
+Правки опубликованных материалов корпуса (перевод, слой ИИ) — пока через владельца; отдельный путь правок для корпусов dot появится следующим этапом.
+
+Коды отказа: `DOT_CORPUS_INPUT_INVALID` (поле в `detail.field`), `DOT_CORPUS_SOURCE_REQUIRED`, `DOT_CORPUS_NOT_FOUND`, `DOT_CORPUS_HIDDEN` (корпус скрыт — сначала верни его), `DOT_CORPUS_FULL`, `DOT_CORPUS_MATERIAL_INVALID`, `DOT_CORPUS_MATERIAL_ELSEWHERE` (этот архив уже в другом корпусе), `DOT_CORPUS_MATERIAL_STATE`, `OWNER_ONLY`, коды архива Медиатеки (`MATERIAL_…`, `PLAYBACK_SOURCE_INVALID`).

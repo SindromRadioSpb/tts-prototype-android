@@ -9274,6 +9274,17 @@ function setReaderSubtitle(textRow) {
   const box = $('readerSubtitle');
   if (!box) return;
   box.innerHTML = '';
+  // A dot corpus material names its source; a text dot composed itself says so (owner decision 2026-12-02, V2).
+  const dotMeta = (() => { try { const m = textRow && (textRow.source_meta || JSON.parse(textRow.source_meta_json || '{}')); return m && m.dot_corpus || null; } catch (_) { return null; } })();
+  if (dotMeta) {
+    const src = dotMeta.source || {};
+    if (dotMeta.generated) box.appendChild(el('span', { class: 'reader-sub-chip reader-sub-ai', text: tt('room.dotCorpus.generated', 'Текст создан ИИ') }));
+    const label = [src.author, src.title].filter(Boolean).join(' — ');
+    if (label) box.appendChild(el('span', { class: 'reader-sub-author', text: label, dir: HEBREW_RE.test(label) ? 'rtl' : 'auto' }));
+    if (/^https?:\/\//i.test(String(src.url || ''))) box.appendChild(el('a', { class: 'reader-sub-source', attrs: { href: String(src.url), target: '_blank', rel: 'noopener' }, text: tt('room.dotCorpus.source', 'Источник') }));
+    box.hidden = !box.childNodes.length;
+    return;
+  }
   const c = readerCorpusMeta(textRow);
   if (!c) { box.hidden = true; return; }
   let any = false;
@@ -10151,6 +10162,24 @@ async function loadPublicCorpora() {
     return { ok: true };
   } catch (_) { return { ok: false }; }
 }
+
+// dot corpora (spec 2026-12-02-dot-corpora-design.md, K2): a corpus lives in volumes of up to 500 publications; the
+// learner sees one shelf per corpus, grouped by its category. → [{ dot, volumes: [published…] by volume_no, items }].
+function dotCorpusShelves() {
+  const by = new Map();
+  for (const p of publicCorpora) {
+    const d = p && p.dot_corpus; if (!d || !d.corpus_id) continue;
+    const s = by.get(d.corpus_id) || { dot: d, volumes: [], items: 0 };
+    s.volumes.push(p); s.items += Number(p.item_count || 0); by.set(d.corpus_id, s);
+  }
+  for (const s of by.values()) s.volumes.sort((a, b) => Number(a.dot_corpus.volume_no) - Number(b.dot_corpus.volume_no));
+  return [...by.values()];
+}
+function dotCorpusTitle(d) {
+  const lang = String(document.documentElement.lang || 'ru').slice(0, 2).toLowerCase();
+  return String((d && d.titles && d.titles[lang]) || (d && d.title) || '');
+}
+function dotShelfOf(slug) { return dotCorpusShelves().find(s => s.volumes.some(v => String(v.slug) === String(slug))) || null; }
 
 async function ensurePublicCatalog(slug) {
   const key = String(slug || '');
@@ -13535,6 +13564,18 @@ async function renderPublicCorpus(slug, token) {
     authority: '● ' + tt('room.publicCorpus.publicTrust', 'Публичная неизменяемая редакция · без аккаунта'),
     capabilityText: tt('room.publicCorpus.capabilities', 'Чтение, перевод, транслитерация, морфология и доступное аудио · прогресс хранится на этом устройстве'),
   }));
+  const dotShelf = dotShelfOf(slug);
+  if (dotShelf && dotShelf.volumes.length > 1) {
+    const vols = el('nav', { class: 'dot-corpus-volumes', attrs: { 'aria-label': tt('room.dotCorpus.volumes', 'Тома корпуса') } });
+    for (const v of dotShelf.volumes) {
+      const active = String(v.slug) === String(slug);
+      const b = el('button', { class: 'group-action' + (active ? ' primary' : ' quiet'), attrs: { type: 'button', 'aria-pressed': String(active) },
+        text: tt('room.dotCorpus.volume', 'том') + ' ' + v.dot_corpus.volume_no + ' · ' + roomNumber(Number(v.item_count || 0)) });
+      if (!active) b.addEventListener('click', () => corpusNavToCorpus('public:' + v.slug));
+      vols.appendChild(b);
+    }
+    wrap.appendChild(vols);
+  }
   const guest = el('aside', { class: 'public-corpus-guest', attrs: { role: 'note' } });
   const guestCopy = el('div'); guestCopy.appendChild(el('strong', { text: tt('room.publicCorpus.guestTitle', 'Можно начать сразу') })); guestCopy.appendChild(el('p', { text: tt('room.publicCorpus.guestCopy', 'Аккаунт нужен только для синхронизации и долговременной персонализации между устройствами.') }));
   const connect = el('button', { class: 'group-action quiet', attrs: { type: 'button' }, text: tt('room.publicCorpus.connectOptional', 'Подключить синхронизацию — необязательно') }); connect.addEventListener('click', () => openMentorView());
@@ -14792,6 +14833,13 @@ function authorizedCorpusOptions() {
   const options = CORPORA.filter(corpus => !corpus.ownerOnly || roomSessionRole === 'owner');
   for (const published of publicCorpora) {
     if (!published || !published.slug) continue;
+    if (published.dot_corpus) {
+      const shelf = dotShelfOf(published.slug), many = shelf && shelf.volumes.length > 1;
+      options.push({ id: 'public:' + String(published.slug), icon: '✦', kind: 'public-published',
+        title: { key: '', fb: dotCorpusTitle(published.dot_corpus) + (many ? ' · ' + tt('room.dotCorpus.volume', 'том') + ' ' + published.dot_corpus.volume_no : '') },
+        desc: { key: 'room.dotCorpus.desc', fb: 'Корпус dot · аккаунт не требуется' }, edition: published.edition_number });
+      continue;
+    }
     options.push({
       id: 'public:' + String(published.slug), icon: '♫', kind: 'public-published',
       title: { key: String(published.slug) === 'study-songs' ? 'room.publicCorpus.studySongsTitle' : '', fb: String(published.title || published.slug) },
@@ -15524,6 +15572,7 @@ async function renderCorpusHub(token) {
     list.appendChild(learningHomeCorpusEntry(corpus, count));
   }
   for (const published of publicCorpora) {
+    if (published.dot_corpus) continue;   // dot corpora: one shelf per corpus, by category, below
     const corpus = {
       id: 'public:' + published.slug, icon: '♫',
       title: { key: String(published.slug) === 'study-songs' ? 'room.publicCorpus.studySongsTitle' : '', fb: String(published.title || published.slug) },
@@ -15544,7 +15593,32 @@ async function renderCorpusHub(token) {
       : role;
     list.appendChild(learningHomeCorpusEntry(corpus, count));
   }
-  corpora.appendChild(list); wrap.appendChild(corpora);
+  corpora.appendChild(list);
+  // dot corpora: one shelf per corpus (its volumes counted together), grouped by category (owner decision V3).
+  const byCategory = new Map();
+  for (const shelf of dotCorpusShelves()) {
+    const cat = String(shelf.dot.category || '').trim() || tt('room.dotCorpus.otherCategory', 'Разное');
+    byCategory.set(cat, [...(byCategory.get(cat) || []), shelf]);
+  }
+  for (const [cat, shelves] of [...byCategory].sort((a, b) => a[0].localeCompare(b[0]))) {
+    const group = el('div', { class: 'learning-corpus-category' });
+    group.appendChild(markRoomTextLanguage(el('h3', { class: 'learning-corpus-category-title', text: cat }), cat));
+    const catList = el('div', { class: 'learning-corpus-list' });
+    for (const shelf of shelves.sort((a, b) => dotCorpusTitle(a.dot).localeCompare(dotCorpusTitle(b.dot)))) {
+      const corpus = { id: 'public:' + shelf.volumes[0].slug, icon: '✦', title: { key: '', fb: dotCorpusTitle(shelf.dot) },
+        desc: { key: 'room.dotCorpus.desc', fb: 'Корпус dot · аккаунт не требуется' } };
+      catList.appendChild(learningHomeCorpusEntry(corpus, roomNumber(shelf.items) + ' ' + tt('room.hub.textsN', 'текст(ов)')));
+    }
+    group.appendChild(catList); corpora.appendChild(group);
+  }
+  wrap.appendChild(corpora);
+  // The owner's «Управление» of dot corpora (hidden and deleted ones marked; only the owner deletes).
+  if (roomSessionRole === 'owner' && window.DotCorporaOwner) {
+    try {
+      window.DotCorporaOwner.mount(wrap, { tt, number: roomNumber,
+        onChange: () => { loadPublicCorpora().then(() => { roomRefreshCorpusSwitchers(); }).catch(() => {}); } });
+    } catch (_) {}
+  }
   // Roadmap promise is an aside, visually and semantically outside the authorized corpus list.
   wrap.appendChild(el('aside', { class: 'learning-home-teaser', text: tt('room.hub.soon', 'Скоро: тематические корпуса') }));
   main.innerHTML = '';

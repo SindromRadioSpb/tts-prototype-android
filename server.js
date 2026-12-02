@@ -1326,6 +1326,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/tutor-connect.html",
   "/js/cloud-sync.js?v=943",
   "/js/personal-corrections.js?v=944",
+  "/js/dot-corpora-owner.js?v=946",
   "/css/tutor-connect.css?v=1",
   "/js/tutor-connect.js?v=1",
   "/js/tutor-client.js?v=2",
@@ -1459,7 +1460,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/studio-media-editor.js?v=628",
   "/js/learning-compass-core.js",
   "/library.html",
-  "/js/library-ui.js?v=944",
+  "/js/library-ui.js?v=946",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-prefs.js?v=920",
@@ -1551,9 +1552,9 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/lesson-artifact.js",
   "/js/table-niqqud-normalizer.js?v=735",
   "/js/product-telemetry.js?v=669",
-  "/i18n/locales/ru.js?v=943",
-  "/i18n/locales/en.js?v=943",
-  "/i18n/locales/he.js?v=943",
+  "/i18n/locales/ru.js?v=946",
+  "/i18n/locales/en.js?v=946",
+  "/i18n/locales/he.js?v=946",
 ];
 let shellIntegrityCache = null;
 function shellIntegrity() {
@@ -4768,6 +4769,24 @@ const loadByPointers = attempt => {
   if (t.unref) t.unref();
 };
 loadByPointers(0);
+// Public corpora made by dot (docs/superpowers/specs/2026-12-02-dot-corpora-design.md, K1): one shelf per corpus, its
+// materials ordinary publications in volumes of up to 500. dot creates, uploads and hides; only the owner deletes.
+let _dotCorpora = null;
+const dotCorpora = () => _dotCorpora || (_dotCorpora = require("./mediaqueue/dotCorpora").createDotCorpora({
+  db: require("./db/sqlite").getDb(), repo: getPublicationRepo(), ownerActor: mediaOwnerActor, log: m => console.log(m),
+}));
+const dotCorporaApi = new Proxy({}, { get: (_, key) => (...a) => dotCorpora()[key](...a) });
+// Volume slug → its dot corpus (short cache: hiding must reach the public list within seconds).
+let _dotVolumes = { at: 0, map: null };
+async function dotVolumeIndex() {
+  if (_dotVolumes.map && Date.now() - _dotVolumes.at < 5000) return _dotVolumes.map;
+  try { _dotVolumes = { at: Date.now(), map: await dotCorpora().volumeIndex() }; } catch (_) { _dotVolumes = { at: Date.now(), map: new Map() }; }
+  return _dotVolumes.map;
+}
+// Hourly: what the owner deleted 30 days ago is erased for good.
+const sweepDotCorpora = () => dotCorpora().sweep().catch(e => console.error("[dot-corpora] sweep failed:", e && (e.code || e.message)));
+const _dotSweepTick = setInterval(sweepDotCorpora, 60 * 60 * 1000);
+if (_dotSweepTick.unref) _dotSweepTick.unref();
 require("./mediaqueue/mediaQueueRoutes").mountMediaQueueRoutes(app, {
   queue: lazyQueue,
   relayAuth: lazyMember(s => s.relayAuth),
@@ -4795,6 +4814,7 @@ require("./mediaqueue/mediaQueueRoutes").mountMediaQueueRoutes(app, {
   atlasCorrections: atlasCorrectionsApi,
   benyehudaCorrections: byCorrectionsApi,
   personalCorrections: personalCorrectionsApi,
+  dotCorpora: dotCorporaApi,
 });
 // Stage M3 (spec §5.2): each channel's RSS is read about once an hour (poll() skips channels read in the last 55 minutes),
 // first a few minutes after boot so frequent deploys do not leave candidates stale.
@@ -4858,8 +4878,23 @@ function publicCorpusEtag(res, hash) {
   return tag;
 }
 
+// A volume of a hidden or deleted dot corpus is not public (owner decision 2026-12-02, V5); the owner sees it in
+// /api/corpora/dot/owner/corpora. Registered before the routes below, so every read under the slug is covered.
+app.use("/api/public-corpora/:slug", async (req, res, next) => {
+  if (!/^dot-[a-f0-9]{12}-v\d+$/.test(req.params.slug)) return next();
+  const dot = (await dotVolumeIndex()).get(req.params.slug);
+  if (dot && dot.status !== "live") return res.status(404).json({ ok: false, error: "CORPUS_NOT_FOUND" });
+  return next();
+});
 app.get("/api/public-corpora", rlPublicCorpusRead, (req, res) => publicCorpusRead(res, async repo => {
-  const corpora = await repo.listPublicCorpora();
+  const dotIndex = await dotVolumeIndex();
+  // dot corpora: hidden/deleted volumes leave the list; live ones carry their shelf (corpus, category, volume).
+  const corpora = (await repo.listPublicCorpora()).flatMap(c => {
+    const dot = dotIndex.get(c.slug);
+    if (!dot) return [c];
+    if (dot.status !== "live") return [];
+    return [{ ...c, dot_corpus: { corpus_id: dot.corpus_id, slug: dot.slug, title: dot.title, titles: dot.titles, category: dot.category, lang_pair: dot.lang_pair, volume_no: dot.volume_no } }];
+  });
   res.set("Cache-Control", "public, max-age=30, stale-while-revalidate=120");
   return res.json({ ok: true, schema_version: "public_corpora.1.0.0", corpora });
 }));
