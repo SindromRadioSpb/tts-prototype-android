@@ -1,7 +1,7 @@
 import * as localDb from '/db/local-db.js?v=937';
 import './mediatheque-core.js';
 import './mediatheque-editorial-core.js';
-import './mediatheque-video-queue.js?v=940';
+import './mediatheque-video-queue.js?v=941';
 import './mediatheque-placement.js?v=928';
 import { openPublisher, publisherStep } from './mediatheque-publisher.js';
 import { readPublicationResponse } from './mediatheque-api.js?v=802';

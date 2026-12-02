@@ -16,19 +16,25 @@
   var V2_RELEASE=Object.freeze({"pin":{"atlas_id":"a97001","revision":"420c34275a26fe37cae12a41e77a77dde173de207164f6b5421c5a5dcf1c92bc","manifest_sha256":"20f06244b634c8296456693ec2a9620e5b19eb67f7df32a11efe3340f925018f"},"contextPin":"886489667313aaaf18d76676225af30395d1f5daebf16894b63ad6d921eb74d6","sourceBinding":{"edition_revision":"420c34275a26fe37cae12a41e77a77dde173de207164f6b5421c5a5dcf1c92bc","edition_manifest_sha256":"20f06244b634c8296456693ec2a9620e5b19eb67f7df32a11efe3340f925018f","source_pdf_sha256":"eb4e4ee7f154bce30dbd61b094d6a42a9925af909bd7ecb2f80bce4639af0e0c","ai_dependencies_sha256":"c994972077618ccc9c3d63277ee63ff1731a3180513fee8af702f8d2bd33a4f0","source_overlay_manifest_sha256":"f6749c7bea7b08d5539baef08e2a887da19824d15ec59a11d02fe901c2a5d1b9"}});
   Object.freeze(V2_RELEASE.pin);Object.freeze(V2_RELEASE.sourceBinding);
   function nativeReleaseFor(revision){
+    var live=LIVE[NATIVE_ID];
+    if(live&&revision===live.revision)return Object.freeze({pin:Object.freeze({atlas_id:NATIVE_PIN.atlas_id,revision:live.revision,manifest_sha256:live.manifest_sha256}),contextPin:live.context_pin,
+      sourceBinding:Object.freeze(Object.assign({},RC32_SOURCE,{edition_revision:live.revision,edition_manifest_sha256:live.manifest_sha256}))});
     if(revision===V2_RELEASE.pin.revision)return V2_RELEASE;
     if(revision===ADDENDUM_RELEASE.pin.revision)return ADDENDUM_RELEASE;
     if(revision===NATIVE_PIN.revision)return Object.freeze({pin:Object.freeze({...NATIVE_PIN}),contextPin:RC32_CONTEXT_PIN,sourceBinding:RC32_SOURCE});
     if(revision===PREVIOUS_NATIVE_PIN.revision)return Object.freeze({pin:PREVIOUS_NATIVE_PIN,contextPin:'2f782372d533cbbe47fff439683f84d7fbb23bf44edc5486629f0dd1cb3b0dfd',sourceBinding:PREVIOUS_RC32_SOURCE});
     return null;
   }
-  // Live corpora (spec 2026-12-01-live-corpora §4): the server names the current edition of 97001 after a dot correction.
+  // Live corpora (spec 2026-12-01-live-corpora §4): the server names the current edition of 97001 and of its native RC3.2
+  // projection (a97001rc32, plan 2026-12-02-live-corpora-p2) after a dot correction.
   // The code pin is the edition-basis: used until the first answer, and when there is no pointer. The last known pointer
   // is kept for offline opening. Bytes are verified against the pointer's hashes exactly as against the code pin.
-  var LIVE=Object.create(null),LIVE_KEY='lp.atlasLive.',HEX=/^[a-f0-9]{64}$/;
-  function liveValid(p){return !!p&&p.atlas_id===PIN.atlas_id&&p.basis===PIN.revision&&HEX.test(p.revision)&&HEX.test(p.manifest_sha256)&&HEX.test(p.context_pin);}
-  try{var stored=root&&root.localStorage&&JSON.parse(root.localStorage.getItem(LIVE_KEY+PIN.atlas_id)||'null');if(liveValid(stored))LIVE[PIN.atlas_id]=Object.freeze(stored);}catch(_){}
-  function pinFor(id){return id===NATIVE_ID?NATIVE_PIN:id===PIN.atlas_id?(LIVE[id]?{atlas_id:id,revision:LIVE[id].revision,manifest_sha256:LIVE[id].manifest_sha256}:PIN):null;}
+  var LIVE=Object.create(null),LIVE_KEY='lp.atlasLive.',HEX=/^[a-f0-9]{64}$/,LIVE_IDS=['a97001',NATIVE_ID];
+  // The edition in code a pointer's corrections descend from (its basis).
+  function basisFor(id){return id===NATIVE_ID?NATIVE_PIN:id===PIN.atlas_id?PIN:null;}
+  function liveValid(p,id){var b=basisFor(id);return !!p&&!!b&&p.atlas_id===id&&p.basis===b.revision&&HEX.test(p.revision)&&HEX.test(p.manifest_sha256)&&HEX.test(p.context_pin);}
+  LIVE_IDS.forEach(function(id){try{var stored=root&&root.localStorage&&JSON.parse(root.localStorage.getItem(LIVE_KEY+id)||'null');if(liveValid(stored,id))LIVE[id]=Object.freeze(stored);}catch(_){}});
+  function pinFor(id){var b=basisFor(id);if(!b)return null;return LIVE[id]?{atlas_id:b.atlas_id,revision:LIVE[id].revision,manifest_sha256:LIVE[id].manifest_sha256}:b;}
   function contextPinOf(id){return id===PIN.atlas_id&&LIVE[id]?LIVE[id].context_pin:CONTEXT_PIN;}
   var clients=new Map(),resolving=Object.create(null),resolvedAt=Object.create(null);
   function adopt(id,p){
@@ -38,16 +44,17 @@
     evict(id);
     try{if(p)root.localStorage.setItem(LIVE_KEY+id,JSON.stringify(LIVE[id]));else root.localStorage.removeItem(LIVE_KEY+id);}catch(_){}
   }
-  // A superseded corrected edition's JSON leaves the device cache (the code edition and the live one stay).
+  // A superseded corrected edition's JSON leaves the device cache. Both atlases share the a97001 edition folder, so every
+  // edition named in code and both live ones stay.
   function evict(id){
-    try{if(!root.caches||id!==PIN.atlas_id)return;var keep=[PIN.revision,LIVE[id]&&LIVE[id].revision];
+    try{if(!root.caches||LIVE_IDS.indexOf(id)<0)return;var keep=[PIN.revision,NATIVE_PIN.revision,PREVIOUS_NATIVE_PIN.revision,V2_RELEASE.pin.revision,ADDENDUM_RELEASE.pin.revision].concat(LIVE_IDS.map(function(x){return LIVE[x]&&LIVE[x].revision;}));
       root.caches.open('atlas-editions-v1').then(function(c){return c.keys().then(function(keys){keys.forEach(function(req){
         var m=/\/data\/atlas-editions\/a97001\/([a-f0-9]{64})\//.exec(new URL(req.url).pathname);if(m&&keep.indexOf(m[1])<0)c.delete(req);});});}).catch(function(){});
     }catch(_){}
   }
   // → the pin to open (asks the server at most once a minute; a failure or 2.5 s of silence keeps the last known edition).
   function resolve(id,options){
-    if(id!==PIN.atlas_id)return Promise.resolve(pinFor(id));
+    if(LIVE_IDS.indexOf(id)<0)return Promise.resolve(pinFor(id));
     options=options||{};var f=options.fetch||(root&&root.fetch&&root.fetch.bind(root));
     if(!f)return Promise.resolve(pinFor(id));
     if(resolving[id])return resolving[id];
@@ -55,7 +62,7 @@
     resolving[id]=Promise.race([Promise.resolve().then(function(){return f('/api/live-editions/atlas/'+id,{cache:'no-cache',credentials:'same-origin'});}),
         new Promise(function(_,reject){setTimeout(function(){reject(new Error('LIVE_EDITION_TIMEOUT'));},options.timeoutMs||2500);})])
       .then(function(r){if(r.status===404)return null;if(!r.ok)throw new Error('LIVE_EDITION_UNAVAILABLE');return r.json();})
-      .then(function(j){resolvedAt[id]=Date.now();if(j===null||(j&&j.ok&&!liveValid(j.payload)))adopt(id,null);else if(j&&j.ok)adopt(id,j.payload);return pinFor(id);})
+      .then(function(j){resolvedAt[id]=Date.now();if(j===null||(j&&j.ok&&!liveValid(j.payload,id)))adopt(id,null);else if(j&&j.ok)adopt(id,j.payload);return pinFor(id);})
       .catch(function(){return pinFor(id);})
       .then(function(v){resolving[id]=null;return v;});
     return resolving[id];
@@ -145,5 +152,5 @@
     return {base:prefix,json:json,contextJson:contextJson,contextForRows:contextForRows,url:url,manifest:manifest,checkLink:checkLink,revision:pin&&pin.revision};
   }
   function client(id){if(!clients.has(id))clients.set(id,createClient(id));return clients.get(id);}
-  return {resolve:resolve,base:base,assetUrl:assetUrl,client:client,createClient:createClient,projectCorpus:projectCorpus,nativeReleaseFor:nativeReleaseFor,componentsReady:componentsReady,contract:CONTRACT,pin:Object.freeze(Object.assign({},PIN)),pinFor:id=>{var pin=pinFor(id);return pin?Object.freeze(Object.assign({},pin)):null;},contextPin:CONTEXT_PIN,contextPinFor:id=>id===NATIVE_ID?RC32_CONTEXT_PIN:id==='a97001'?CONTEXT_PIN:null,rc32SourceBinding:RC32_SOURCE};
+  return {resolve:resolve,base:base,assetUrl:assetUrl,client:client,createClient:createClient,projectCorpus:projectCorpus,nativeReleaseFor:nativeReleaseFor,componentsReady:componentsReady,contract:CONTRACT,pin:Object.freeze(Object.assign({},PIN)),pinFor:id=>{var pin=pinFor(id);return pin?Object.freeze(Object.assign({},pin)):null;},basisFor:id=>{var pin=basisFor(id);return pin?Object.freeze(Object.assign({},pin)):null;},contextPin:CONTEXT_PIN,contextPinFor:id=>id===NATIVE_ID?RC32_CONTEXT_PIN:id==='a97001'?CONTEXT_PIN:null,rc32SourceBinding:RC32_SOURCE};
 });

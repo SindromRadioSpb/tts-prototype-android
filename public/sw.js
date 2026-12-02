@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.940";
+const CACHE_VERSION = "v3.11.941";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -84,8 +84,8 @@ const PRECACHE_URLS = [
   "/js/dictionary-workbook.js?v=763",
   "/js/dictionary-ui.js?v=937",
   "/css/mediatheque.css?v=937",
-  "/js/mediatheque-ui.js?v=940",
-  "/js/mediatheque-video-queue.js?v=940",
+  "/js/mediatheque-ui.js?v=941",
+  "/js/mediatheque-video-queue.js?v=941",
   "/js/mediatheque-placement.js?v=929",
   "/js/mediatheque-core.js",
   "/js/mediatheque-editorial-core.js",
@@ -152,7 +152,7 @@ const PRECACHE_URLS = [
   "/css/pronunciation.css",
   "/js/pronunciation-lab.js",
   "/js/pronunciation-entry.js",
-  "/js/library-ui.js?v=940",
+  "/js/library-ui.js?v=941",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-reader.js?v=912",
@@ -165,7 +165,7 @@ const PRECACHE_URLS = [
   "/js/news-ui.js?v=920",
   "/css/news.css?v=920",
   "/js/atlas-progress-export.js?v=876",
-  "/js/atlas-edition.js?v=940",
+  "/js/atlas-edition.js?v=941",
   "/js/corpus-registry.js?v=876",
   "/js/course-hebrew.js?v=854",
   "/js/course-checker.js?v=861",

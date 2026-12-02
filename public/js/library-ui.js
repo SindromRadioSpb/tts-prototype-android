@@ -13821,7 +13821,7 @@ function renderAtlasCorpus(atlasId, token, liveResolved) {
   const main = $('roomContent');
   if (!main || token !== corpusRenderToken) return;
   // Live corpora: the server names the current edition (a dot correction); offline the last known one opens.
-  if (!liveResolved && window.AtlasEdition && typeof window.AtlasEdition.resolve === 'function' && atlasId === 'a97001') {
+  if (!liveResolved && window.AtlasEdition && typeof window.AtlasEdition.resolve === 'function' && ['a97001','a97001rc32'].includes(atlasId)) {
     window.AtlasEdition.resolve(atlasId).then(() => renderAtlasCorpus(atlasId, token, true));
     return;
   }

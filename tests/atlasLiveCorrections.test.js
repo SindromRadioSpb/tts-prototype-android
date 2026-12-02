@@ -138,7 +138,7 @@ test('a correction of an edition whose base was removed from the volume still op
 test('input validation', async t => {
   const { corr } = await setup(t);
   await assert.rejects(corr.apply(DOT, { batch: { label: '' }, targets: [] }), /PUBLICATION_INPUT_INVALID/);
-  await assert.rejects(corr.apply(DOT, { batch: { label: 'x' }, targets: [{ atlas_id: 'a97002', changes: [{ item_id: 'x' }] }] }), /PUBLICATION_INPUT_INVALID/);
+  await assert.rejects(corr.apply(DOT, { batch: { label: 'x' }, targets: [{ atlas_id: 'a97003', changes: [{ item_id: 'x' }] }] }), /PUBLICATION_INPUT_INVALID/);
   const r = await corr.apply(DOT, batch([{ item_id: ITEM, field: 'title', expected: 'a', replacement: 'b' }]));
   assert.equal(r.results[0].code, 'CORRECTION_FIELD_UNSUPPORTED');
 });

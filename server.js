@@ -1358,8 +1358,8 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/dictionary-workbook.js?v=763",
   "/js/dictionary-ui.js?v=937",
   "/css/mediatheque.css?v=937",
-  "/js/mediatheque-ui.js?v=940",
-  "/js/mediatheque-video-queue.js?v=940",
+  "/js/mediatheque-ui.js?v=941",
+  "/js/mediatheque-video-queue.js?v=941",
   "/js/mediatheque-placement.js?v=929",
   "/js/mediatheque-core.js",
   "/js/mediatheque-editorial-core.js",
@@ -1458,7 +1458,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/studio-media-editor.js?v=628",
   "/js/learning-compass-core.js",
   "/library.html",
-  "/js/library-ui.js?v=940",
+  "/js/library-ui.js?v=941",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-prefs.js?v=920",
@@ -1466,7 +1466,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/news-local-sweep.js?v=885",
   "/css/news-reader.css?v=895",
   "/js/atlas-progress-export.js?v=876",
-  "/js/atlas-edition.js?v=940",
+  "/js/atlas-edition.js?v=941",
   "/js/atlas-train-ui.js?v=876",
   "/js/atlas-train.js?v=883",
   "/js/atlas-search.js?v=879",
@@ -4688,17 +4688,25 @@ if (_mediaDailyTick.unref) _mediaDailyTick.unref();
 const _mediaDailyBoot = setTimeout(sweepMediaDaily, 4 * 60 * 1000);
 if (_mediaDailyBoot.unref) _mediaDailyBoot.unref();
 // Live corpora (docs/superpowers/specs/2026-12-01-live-corpora-design.md): the server says which immutable edition of a
-// corpus is current (migration 107); dot's corrections of the engineering atlas 97001 build the next one.
+// corpus is current (migration 107); dot's corrections of the engineering atlases 97001, 97001 RC3.2 (new editions) and
+// 97002 (in place) build the next one.
 let _liveEditions = null, _atlasCorrections = null;
 const liveEditions = () => _liveEditions || (_liveEditions = require("./publication/liveEditions").createLiveEditions({ db: require("./db/sqlite").getDb() }));
 const atlasCorrections = () => _atlasCorrections || (_atlasCorrections = (() => {
   const Live = require("./lib/atlasLiveEdition"), Pins = require("./public/js/atlas-edition.js");
   return require("./lib/atlasCorrections").createAtlasCorrections({
     db: require("./db/sqlite").getDb(), liveEditions: liveEditions(),
-    genesis: async id => { const pin = Pins.pinFor(id); return { revision: pin.revision, manifest_sha256: pin.manifest_sha256, context_pin: Pins.contextPinFor(id) }; },
-    build: opts => Live.buildInChild({ editionsDir: path.join(DATA_DIR, "atlas-editions"), contextRoot: path.join(DATA_DIR, "atlas-context"),
-      gitContextRoot: path.join(__dirname, "atlas-context"), ...opts }),
-    discard: built => Live.discardBuilt({ editionsDir: path.join(DATA_DIR, "atlas-editions"), contextRoot: path.join(DATA_DIR, "atlas-context"), ...built }),
+    // 97002 has no edition in code: its files on the volume are corrected in place (lib/atlas97002Live.js).
+    genesis: async id => {
+      if (id === "a97002") return { revision: require("./lib/atlas97002Live").revisionOf(path.join(DATA_DIR, "atlas", "a97002")), mutable: true };
+      const pin = Pins.basisFor(id); return { revision: pin.revision, manifest_sha256: pin.manifest_sha256, context_pin: Pins.contextPinFor(id) };
+    },
+    build: opts => Live.buildInChild(opts.atlas === "a97002"
+      ? { dir: path.join(DATA_DIR, "atlas", "a97002"), historyDir: path.join(DATA_DIR, "atlas-history", "a97002"), ...opts }
+      : { editionsDir: path.join(DATA_DIR, "atlas-editions"), contextRoot: path.join(DATA_DIR, "atlas-context"),
+        gitContextRoot: path.join(__dirname, "atlas-context"), audioRoot: path.join(DATA_DIR, "atlas-audio"), ...opts }),
+    discard: built => Live.discardBuilt({ editionsDir: path.join(DATA_DIR, "atlas-editions"), contextRoot: path.join(DATA_DIR, "atlas-context"),
+      audioRoot: path.join(DATA_DIR, "atlas-audio"), ...built }),
   });
 })());
 const atlasCorrectionsApi = { apply: (...a) => atlasCorrections().apply(...a), rollback: (...a) => atlasCorrections().rollback(...a),
@@ -4763,7 +4771,7 @@ if (_newsHarvestTick.unref) _newsHarvestTick.unref();
 // intentionally have no session, CSRF, audit or publication-write middleware.
 const rlPublicCorpusRead = makeRateLimiter({ windowMs: 60_000, max: 300, name: "public-corpus-read" });
 require("./publication/liveEditions").installLiveEditionRoutes(app, { liveEditions, limiter: rlPublicCorpusRead, genesis: {
-  atlas: async id => { if (id !== "a97001") return null; const Pins = require("./public/js/atlas-edition.js"), pin = Pins.pinFor(id);
+  atlas: async id => { if (id !== "a97001" && id !== "a97001rc32") return null; const Pins = require("./public/js/atlas-edition.js"), pin = Pins.basisFor(id);
     return { atlas_id: id, revision: pin.revision, manifest_sha256: pin.manifest_sha256, context_pin: Pins.contextPinFor(id) }; },
 } });
 function publicCorpusNotFound(res, cacheControl = "public, max-age=30, must-revalidate") {
