@@ -17,7 +17,7 @@ function storageErrorCode(error) {
 const safeEqual =(a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 
 function mountMediaQueueRoutes(app, { queue, relayAuth, resolveUser, audit = () => {}, readLimiter = null, writeLimiter = null, workerLimiter = null,
-  editorAuth = null, dailyPublisher = null, dotTask = null, editorLimiter = null, channels = null, corrections = null, atlasCorrections = null, benyehudaCorrections = null, personalCorrections = null, dotCorpora = null }) {
+  editorAuth = null, dailyPublisher = null, dotTask = null, editorLimiter = null, channels = null, corrections = null, atlasCorrections = null, benyehudaCorrections = null, personalCorrections = null, dotCorpora = null, dotCoversDir = null }) {
   const pass = (req, res, next) => next();
   const read = readLimiter || pass, write = writeLimiter || pass, worker = workerLimiter || pass;
   const json = express.json({ limit: '16kb' });
@@ -259,6 +259,12 @@ function mountMediaQueueRoutes(app, { queue, relayAuth, resolveUser, audit = () 
           try { res.json({ ok: true, ...await dotCorpora.setMaterials(actorOf(a), req.params.id, action, req.body && req.body.material_ids) }); } catch (e) { sendDot(res, e); }
         });
       }
+      // Cover image (png/jpeg/webp up to 512 KB); colour and emoji go with PATCH { cover: { color, emoji } }.
+      const imageBody = express.raw({ type: ['image/png', 'image/jpeg', 'image/webp'], limit: '600kb' });
+      app.post(base + '/:id/cover', ed, noStore, editorFirst, imageBody, async (req, res) => {
+        try { res.json({ ok: true, corpus: await dotCorpora.setCoverImage(req.mqEditor.editor_id, req.params.id, Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0), req.get('content-type')) }); }
+        catch (e) { sendDot(res, e); }
+      });
       app.get(base + '/:id/journal', read, noStore, async (req, res) => {
         const a = await editorFor(req, res, { ownerMay: true }); if (!a) return;
         try { res.json({ ok: true, events: await dotCorpora.journal(req.params.id, req.query.limit) }); } catch (e) { sendDot(res, e); }
@@ -296,6 +302,29 @@ function mountMediaQueueRoutes(app, { queue, relayAuth, resolveUser, audit = () 
         const o = await ownerFor(req, res, { mutating: true }); if (!o) return;
         try { const corpus = await dotCorpora.restoreCorpus('owner:' + o.id, req.params.id); audit('dot_corpus_restored', o.id, { corpus_id: req.params.id }, req.ip); res.json({ ok: true, corpus }); } catch (e) { sendDot(res, e); }
       });
+      app.post(own + '/:id/cover', write, noStore, async (req, res, next) => { const o = await ownerFor(req, res, { mutating: true }); if (o) { req.dotOwner = o; next(); } },
+        express.raw({ type: ['image/png', 'image/jpeg', 'image/webp'], limit: '600kb' }), async (req, res) => {
+          try { res.json({ ok: true, corpus: await dotCorpora.setCoverImage('owner:' + req.dotOwner.id, req.params.id, Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0), req.get('content-type')) }); }
+          catch (e) { sendDot(res, e); }
+        });
+      // ---- public: search across every live dot corpus, and cover files (same origin, immutable by hash) ----
+      app.get('/api/dot-corpora/search', read, async (req, res) => {
+        try {
+          const q = String(req.query.q || '').slice(0, 200);
+          res.set('Cache-Control', 'public, max-age=30');
+          res.json({ ok: true, ...await dotCorpora.search(q, { limit: req.query.limit }) });
+        } catch (e) { sendDot(res, e); }
+      });
+      if (dotCoversDir) {
+        const path = require('node:path');
+        const types = { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp' };
+        app.get('/api/dot-corpora/covers/:file', read, (req, res) => {
+          const m = /^([a-f0-9]{40})\.(png|jpg|webp)$/.exec(String(req.params.file || ''));
+          if (!m) return res.status(404).json({ ok: false, error: 'NOT_FOUND' });
+          res.sendFile(path.join(dotCoversDir, req.params.file), { headers: { 'Content-Type': types[m[2]], 'Cache-Control': 'public, max-age=31536000, immutable',
+            'X-Content-Type-Options': 'nosniff', 'Cross-Origin-Resource-Policy': 'same-origin' } }, err => { if (err && !res.headersSent) res.status(404).json({ ok: false, error: 'NOT_FOUND' }); });
+        });
+      }
       app.get(own + '/:id/journal', read, noStore, async (req, res) => {
         const o = await ownerFor(req, res); if (!o) return;
         try { res.json({ ok: true, events: await dotCorpora.journal(req.params.id, req.query.limit) }); } catch (e) { sendDot(res, e); }

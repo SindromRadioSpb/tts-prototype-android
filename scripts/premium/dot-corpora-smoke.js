@@ -47,6 +47,20 @@ async function main() {
     assert.equal((await post(`/api/corpora/dot/editor/corpora/${news.corpus_id}/materials`, { materials: [{ title: "Сюжет", source: { kind: "owner" }, rows: [row("בחירות", "Выборы")] }] })).status, 200);
     assert.equal((await post(`/api/corpora/dot/editor/corpora/${hiddenC.corpus_id}/materials`, { materials: [{ title: "Скрытое", source: { kind: "owner" }, rows: [row("סוד", "Секрет")] }] })).status, 200);
     assert.equal((await post(`/api/corpora/dot/owner/corpora/${hiddenC.corpus_id}`, { status: "hidden" }, owner, "PATCH")).status, 200);
+    // K3: dot corrects a dot-corpus material through the Mediatheque corrections route
+    const songWork = up.body.results[0];
+    const corr = await post("/api/media-queue/editor/corrections", { batch: { label: "корпус dot", reason: "smoke" },
+      targets: [{ slug: songWork.slug, public_work_id: songWork.work_id, changes: [{ order_index: 0, field: "russian", expected: "Большое море", replacement: "Великое море" }] }] });
+    assert.equal(corr.status, 200, JSON.stringify(corr.body)); assert.equal(corr.body.applied, 1, JSON.stringify(corr.body));
+    // K4: covers — emoji on the news corpus, an image on the songs corpus
+    assert.equal((await post(`/api/corpora/dot/editor/corpora/${news.corpus_id}`, { cover: { color: "#2b4c7e", emoji: "🗳" } }, dot, "PATCH")).status, 200);
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGNk+M/AwMDAxMDAwMAAAA4WAQXz0LXwAAAAAElFTkSuQmCC", "base64");
+    const cov = await fetch(base + `/api/corpora/dot/editor/corpora/${songs.corpus_id}/cover`, { method: "POST", headers: { authorization: dot.authorization, "Content-Type": "image/png" }, body: png }).then(r => r.json());
+    assert.match(cov.corpus.cover.image, /^[a-f0-9]{40}\.png$/, JSON.stringify(cov));
+    assert.equal((await fetch(base + "/api/dot-corpora/covers/" + cov.corpus.cover.image)).headers.get("content-type"), "image/png");
+    const found = await fetch(base + "/api/dot-corpora/search?q=" + encodeURIComponent("הים")).then(r => r.json());
+    assert.equal(found.results.length, 1, JSON.stringify(found));
+    assert.equal((await fetch(base + "/api/dot-corpora/search?q=" + encodeURIComponent("סוד")).then(r => r.json())).results.length, 0, "hidden corpus not searchable");
     await new Promise(r => setTimeout(r, 5200));   // the public list's dot index caches for 5 s
     const pub = await fetch(base + "/api/public-corpora").then(r => r.json());
     const slugs = pub.corpora.map(c => c.slug);
@@ -92,6 +106,18 @@ async function main() {
       return page.$eval(".reader-sub-ai", n => n.textContent);
     });
     assert.equal(ai, "Текст создан ИИ");
+    const searched = await shoot("search-open", { viewport: { width: 390, height: 844 } }, false, async page => {
+      const covers = await page.$$eval(".dot-cover", n => n.map(x => (x.querySelector("img") ? "img" : x.textContent)));
+      await page.fill(".dot-corpus-search input", "הים");
+      await page.click(".dot-corpus-search button[type=submit]");
+      await page.waitForSelector(".dot-search-hit", { timeout: 20000 });
+      const hit = await page.$eval(".dot-search-hit", n => n.textContent);
+      await page.click(".dot-search-hit");
+      await page.waitForFunction(() => [...document.querySelectorAll("td, .reader-row, [class*=row]")].some(n => /Великое море/.test(n.textContent)), null, { timeout: 20000 });
+      return { covers, hit };
+    });
+    assert.deepEqual(searched.covers.sort(), ["img", "🗳"]);
+    assert.match(searched.hit, /Песня моря/);
     console.log("dot-corpora smoke OK · screenshots: " + out);
   } catch (e) {
     console.error(logs.slice(-3000));

@@ -1460,7 +1460,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/studio-media-editor.js?v=628",
   "/js/learning-compass-core.js",
   "/library.html",
-  "/js/library-ui.js?v=946",
+  "/js/library-ui.js?v=947",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-prefs.js?v=920",
@@ -1552,9 +1552,9 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/lesson-artifact.js",
   "/js/table-niqqud-normalizer.js?v=735",
   "/js/product-telemetry.js?v=669",
-  "/i18n/locales/ru.js?v=946",
-  "/i18n/locales/en.js?v=946",
-  "/i18n/locales/he.js?v=946",
+  "/i18n/locales/ru.js?v=947",
+  "/i18n/locales/en.js?v=947",
+  "/i18n/locales/he.js?v=947",
 ];
 let shellIntegrityCache = null;
 function shellIntegrity() {
@@ -4774,6 +4774,7 @@ loadByPointers(0);
 let _dotCorpora = null;
 const dotCorpora = () => _dotCorpora || (_dotCorpora = require("./mediaqueue/dotCorpora").createDotCorpora({
   db: require("./db/sqlite").getDb(), repo: getPublicationRepo(), ownerActor: mediaOwnerActor, log: m => console.log(m),
+  coversDir: path.join(DATA_DIR, "dot-corpora", "covers"),
 }));
 const dotCorporaApi = new Proxy({}, { get: (_, key) => (...a) => dotCorpora()[key](...a) });
 // Volume slug → its dot corpus (short cache: hiding must reach the public list within seconds).
@@ -4815,6 +4816,7 @@ require("./mediaqueue/mediaQueueRoutes").mountMediaQueueRoutes(app, {
   benyehudaCorrections: byCorrectionsApi,
   personalCorrections: personalCorrectionsApi,
   dotCorpora: dotCorporaApi,
+  dotCoversDir: path.join(DATA_DIR, "dot-corpora", "covers"),
 });
 // Stage M3 (spec §5.2): each channel's RSS is read about once an hour (poll() skips channels read in the last 55 minutes),
 // first a few minutes after boot so frequent deploys do not leave candidates stale.
@@ -4893,7 +4895,7 @@ app.get("/api/public-corpora", rlPublicCorpusRead, (req, res) => publicCorpusRea
     const dot = dotIndex.get(c.slug);
     if (!dot) return [c];
     if (dot.status !== "live") return [];
-    return [{ ...c, dot_corpus: { corpus_id: dot.corpus_id, slug: dot.slug, title: dot.title, titles: dot.titles, category: dot.category, lang_pair: dot.lang_pair, volume_no: dot.volume_no } }];
+    return [{ ...c, dot_corpus: { corpus_id: dot.corpus_id, slug: dot.slug, title: dot.title, titles: dot.titles, category: dot.category, lang_pair: dot.lang_pair, volume_no: dot.volume_no, cover: dot.cover || {} } }];
   });
   res.set("Cache-Control", "public, max-age=30, stale-while-revalidate=120");
   return res.json({ ok: true, schema_version: "public_corpora.1.0.0", corpora });

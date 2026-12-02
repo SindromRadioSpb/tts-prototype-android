@@ -17,6 +17,34 @@ const FIELDS = { he_plain: 'hebrew_plain', he_niqqud: 'hebrew_niqqud', translit:
 const SOURCE_KINDS = ['found', 'owner', 'generated'];
 const LICENSES = ['public-domain', 'cc-by', 'cc-by-sa', 'cc0', 'youtube-embed', 'owner-provided', 'ai-generated', 'unknown', 'other'];
 
+// Search text: Hebrew without niqqud/cantillation (U+0591–U+05C7), lower case; FTS5 unicode61 does the rest.
+const NIQQUD = /[\u0591-\u05C7]/g;
+const searchText = v => String(v == null ? '' : v).replace(NIQQUD, '').toLowerCase();
+// A query → FTS5 prefix terms, each quoted (no operators reach FTS5). Up to 8 terms of 2+ characters.
+function ftsQuery(q) {
+  const terms = searchText(q).split(/[^\p{L}\p{N}]+/u).filter(t => t.length >= 2).slice(0, 8);
+  return terms.length ? terms.map(t => '"' + t.replace(/"/g, '') + '"*').join(' ') : null;
+}
+const COVER_IMAGE = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' };
+const COVER_MAX = 512 * 1024;
+function cleanCover(input, prior = {}) {
+  if (input == null) return prior;
+  if (typeof input !== 'object' || Array.isArray(input)) fail('DOT_CORPUS_INPUT_INVALID', 400, { field: 'cover' });
+  const out = { ...prior };
+  if (input.color !== undefined) {
+    if (input.color === null || input.color === '') delete out.color;
+    else if (typeof input.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(input.color)) out.color = input.color.toLowerCase();
+    else fail('DOT_CORPUS_INPUT_INVALID', 400, { field: 'cover.color' });
+  }
+  if (input.emoji !== undefined) {
+    if (input.emoji === null || input.emoji === '') delete out.emoji;
+    else if (typeof input.emoji === 'string' && [...input.emoji].length <= 4 && input.emoji.length <= 16 && !/[<>&"'\s]/.test(input.emoji)) out.emoji = input.emoji;
+    else fail('DOT_CORPUS_INPUT_INVALID', 400, { field: 'cover.emoji' });
+  }
+  if (input.image === null) delete out.image;
+  return out;
+}
+
 class DotCorpusError extends Error {
   constructor(code, status = 400, detail = null) { super(code); this.code = code; this.status = status; this.detail = detail; }
 }
@@ -79,13 +107,15 @@ function textMaterial(input) {
     taxonomyPath: strList(input.taxonomy_path, 6, 120, 'taxonomy_path'), sourceWorkId: 'dotm_' + contentSha.slice(0, 40) };
 }
 
-function createDotCorpora({ db, repo, ownerActor, now = () => new Date().toISOString(), log = () => {} }) {
+function createDotCorpora({ db, repo, ownerActor, coversDir = null, now = () => new Date().toISOString(), log = () => {} }) {
   const all = (sql, p = []) => new Promise((res, rej) => db.all(sql, p, (e, r) => e ? rej(e) : res(r || [])));
   const get = (sql, p = []) => new Promise((res, rej) => db.get(sql, p, (e, r) => e ? rej(e) : res(r || null)));
   const run = (sql, p = []) => new Promise((res, rej) => db.run(sql, p, function (e) { e ? rej(e) : res(this); }));
   // One write at a time: volumes share drafts and the counters must not race.
+  // Shared with dot's corrections (publicationRepo.mediathequeExclusive): both write the volumes' drafts.
   let chain = Promise.resolve();
-  const exclusive = fn => { const r = chain.then(fn, fn); chain = r.catch(() => {}); return r; };
+  const exclusive = typeof repo.mediathequeExclusive === 'function' ? fn => repo.mediathequeExclusive(fn)
+    : fn => { const r = chain.then(fn, fn); chain = r.catch(() => {}); return r; };
   const event = (corpusId, materialId, action, actor, detail = {}) => run(
     'INSERT INTO dot_corpus_events(event_id,corpus_id,material_id,action,actor,detail_json,created_at) VALUES(?,?,?,?,?,?,?)',
     [rid('dce_'), corpusId, materialId, action, String(actor), JSON.stringify(detail), now()]);
@@ -100,7 +130,73 @@ function createDotCorpora({ db, repo, ownerActor, now = () => new Date().toISOSt
   }
   const view = c => c && ({ corpus_id: c.corpus_id, slug: c.slug, title: c.title, titles: JSON.parse(c.title_json || '{}'), description: c.description,
     category: c.category, taxonomy: JSON.parse(c.taxonomy_json || '[]'), lang_pair: c.lang_pair, status: c.status,
+    cover: JSON.parse(c.cover_json || '{}'),
     material_count: Number(c.material_count), created_at: c.created_at, updated_at: c.updated_at, deleted_at: c.deleted_at || null });
+  // The search index row of a material, from its current body (title, Hebrew without niqqud, translation).
+  async function indexMaterial(materialId) {
+    const m = await get('SELECT material_id,corpus_id,title,snapshot_sha256 FROM dot_corpus_materials WHERE material_id=?', [materialId]);
+    await run('DELETE FROM dot_corpus_fts WHERE material_id=?', [materialId]);
+    if (!m) return;
+    const body = await get('SELECT snapshot_json FROM publication_snapshots WHERE snapshot_sha256=?', [m.snapshot_sha256]);
+    let rows = [];
+    try { rows = ((JSON.parse(body.snapshot_json).library || {}).texts || [])[0].rows || []; } catch (_) { rows = []; }
+    const text = rows.map(r => [r.hebrew_plain || r.hebrew_niqqud || '', r.russian || '', r.english || ''].join(' ')).join('\n').slice(0, 200000);
+    await run('INSERT INTO dot_corpus_fts(material_id,corpus_id,title,body) VALUES(?,?,?,?)', [m.material_id, m.corpus_id, searchText(m.title), searchText(text)]);
+  }
+  // Fill what the index lacks (materials uploaded before migration 109, a crash between upload and indexing).
+  async function reindexMissing(limit = 500) {
+    const rows = await all(`SELECT m.material_id FROM dot_corpus_materials m WHERE m.status!='purged'
+      AND NOT EXISTS (SELECT 1 FROM dot_corpus_fts f WHERE f.material_id=m.material_id) LIMIT ?`, [limit]);
+    for (const r of rows) await indexMaterial(r.material_id);
+    return rows.length;
+  }
+  // A material dot corrected (a new body in its volume's edition): remember the body and re-index its text.
+  async function refreshCorrected() {
+    const rows = await all(`SELECT m.material_id,ei.snapshot_sha256 AS live FROM dot_corpus_materials m
+      JOIN dot_corpus_volumes v ON v.corpus_id=m.corpus_id AND v.volume_no=m.volume_no
+      JOIN published_corpora p ON p.corpus_id=v.pub_corpus_id
+      JOIN published_corpus_edition_items ei ON ei.edition_id=p.current_edition_id AND ei.public_work_id=m.public_work_id
+      WHERE m.status='live' AND ei.snapshot_sha256!=m.snapshot_sha256 LIMIT 500`);
+    for (const r of rows) {
+      await run('UPDATE dot_corpus_materials SET snapshot_sha256=?,updated_at=? WHERE material_id=?', [r.live, now(), r.material_id]);
+      await indexMaterial(r.material_id);
+    }
+    return rows.length;
+  }
+  // Search every live dot corpus (public: only live materials of live corpora). → [{ corpus, material, slug, work_id, snippet }].
+  async function search(q, { limit = 30 } = {}) {
+    const match = ftsQuery(q);
+    if (!match) return { results: [] };
+    const lim = Math.min(50, Math.max(1, Number(limit) || 30));
+    const rows = await all(`SELECT m.material_id,m.title,m.public_work_id,m.generated,c.corpus_id,c.slug,c.title AS corpus_title,c.title_json,c.category,v.pub_slug,
+        snippet(dot_corpus_fts,3,'[',']','…',12) AS snip
+      FROM dot_corpus_fts f JOIN dot_corpus_materials m ON m.material_id=f.material_id
+      JOIN dot_corpora c ON c.corpus_id=m.corpus_id JOIN dot_corpus_volumes v ON v.corpus_id=m.corpus_id AND v.volume_no=m.volume_no
+      WHERE dot_corpus_fts MATCH ? AND m.status='live' AND c.status='live' AND v.withdrawn=0
+      ORDER BY bm25(dot_corpus_fts, 0, 0, 4, 1) LIMIT ?`, [match, lim]);
+    return { results: rows.map(r => ({ material_id: r.material_id, title: r.title, generated: !!r.generated, slug: r.pub_slug, work_id: r.public_work_id,
+      corpus: { corpus_id: r.corpus_id, slug: r.slug, title: r.corpus_title, titles: JSON.parse(r.title_json || '{}'), category: r.category }, snippet: r.snip || '' })) };
+  }
+  // A cover image (png/jpeg/webp up to 512 KB), stored by hash on the volume; the old one stays until no corpus uses it.
+  async function setCoverImage(actorId, corpusId, bytes, mime) {
+    if (!coversDir) fail('DOT_CORPUS_COVER_UNAVAILABLE', 503);
+    const ext = COVER_IMAGE[String(mime || '').split(';')[0].trim().toLowerCase()];
+    if (!ext) fail('DOT_CORPUS_COVER_INVALID', 400, { field: 'content-type' });
+    if (!Buffer.isBuffer(bytes) || !bytes.length || bytes.length > COVER_MAX) fail('DOT_CORPUS_COVER_INVALID', 400, { field: 'size', max: COVER_MAX });
+    const magic = { png: b => b.slice(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])), jpg: b => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff,
+      webp: b => b.slice(0, 4).toString('latin1') === 'RIFF' && b.slice(8, 12).toString('latin1') === 'WEBP' };
+    if (!magic[ext](bytes)) fail('DOT_CORPUS_COVER_INVALID', 400, { field: 'bytes' });
+    return exclusive(async () => {
+      const c = await corpusRow(corpusId);
+      const file = sha(bytes).slice(0, 40) + '.' + ext;
+      await require('node:fs').promises.mkdir(coversDir, { recursive: true });
+      await require('node:fs').promises.writeFile(require('node:path').join(coversDir, file), bytes, { flag: 'wx' }).catch(e => { if (e.code !== 'EEXIST') throw e; });
+      const cover = { ...JSON.parse(c.cover_json || '{}'), image: file };
+      await run('UPDATE dot_corpora SET cover_json=?,updated_at=? WHERE corpus_id=?', [JSON.stringify(cover), now(), c.corpus_id]);
+      await event(c.corpus_id, null, 'cover_image', actorId, { file });
+      return view(await corpusRow(c.corpus_id));
+    });
+  }
 
   async function create(editorId, input = {}) {
     const titles = input.titles && typeof input.titles === 'object' ? input.titles : {};
@@ -108,12 +204,12 @@ function createDotCorpora({ db, repo, ownerActor, now = () => new Date().toISOSt
     const t = {}; for (const k of ['ru', 'en', 'he']) if (titles[k] != null) t[k] = str(titles[k], 300, 'titles.' + k);
     const row = { title, title_json: JSON.stringify(t), description: str(input.description, 4000, 'description'),
       category: str(input.category, 120, 'category'), taxonomy_json: JSON.stringify(strList(input.taxonomy, 6, 60, 'taxonomy')),
-      lang_pair: str(input.lang_pair, 16, 'lang_pair') || 'he-ru' };
+      lang_pair: str(input.lang_pair, 16, 'lang_pair') || 'he-ru', cover_json: JSON.stringify(cleanCover(input.cover, {})) };
     if (!/^[a-z]{2}-[a-z]{2}$/.test(row.lang_pair)) fail('DOT_CORPUS_INPUT_INVALID', 400, { field: 'lang_pair' });
     return exclusive(async () => {
       const corpusId = rid('dc_'), slug = 'dot-' + corpusId.slice(3, 15), at = now();
-      await run(`INSERT INTO dot_corpora(corpus_id,slug,title,title_json,description,category,taxonomy_json,lang_pair,status,created_by,created_at,updated_at)
-        VALUES(?,?,?,?,?,?,?,?,'live',?,?,?)`, [corpusId, slug, row.title, row.title_json, row.description, row.category, row.taxonomy_json, row.lang_pair, String(editorId), at, at]);
+      await run(`INSERT INTO dot_corpora(corpus_id,slug,title,title_json,description,category,taxonomy_json,lang_pair,cover_json,status,created_by,created_at,updated_at)
+        VALUES(?,?,?,?,?,?,?,?,?,'live',?,?,?)`, [corpusId, slug, row.title, row.title_json, row.description, row.category, row.taxonomy_json, row.lang_pair, row.cover_json, String(editorId), at, at]);
       await event(corpusId, null, 'created', editorId, { title });
       return view(await corpusRow(corpusId));
     });
@@ -128,6 +224,7 @@ function createDotCorpora({ db, repo, ownerActor, now = () => new Date().toISOSt
       if (input.description != null) { sets.push('description=?'); vals.push(str(input.description, 4000, 'description')); }
       if (input.category != null) { sets.push('category=?'); vals.push(str(input.category, 120, 'category')); }
       if (input.taxonomy != null) { sets.push('taxonomy_json=?'); vals.push(JSON.stringify(strList(input.taxonomy, 6, 60, 'taxonomy'))); }
+      if (input.cover != null) { sets.push('cover_json=?'); vals.push(JSON.stringify(cleanCover(input.cover, JSON.parse(c.cover_json || '{}')))); }
       if (input.status != null) {
         if (!['live', 'hidden'].includes(input.status)) fail('DOT_CORPUS_INPUT_INVALID', 400, { field: 'status' });
         sets.push('status=?'); vals.push(input.status);
@@ -205,6 +302,7 @@ function createDotCorpora({ db, repo, ownerActor, now = () => new Date().toISOSt
           results[m.i] = { ok: true, existing: false, material_id: materialId, slug: v.pub_slug, work_id: workId, gloss_rows_rejected: m.glossRejected };
         }
         await run('UPDATE dot_corpora SET material_count=material_count+?,updated_at=? WHERE corpus_id=?', [fresh.length, at, c.corpus_id]);
+        for (const res of results) if (res && res.ok && !res.existing && res.material_id) await indexMaterial(res.material_id);
         await event(c.corpus_id, null, 'materials_added', editorId, { count: fresh.length, volume: v.volume_no });
         log(`dot-corpora: ${fresh.length} material(s) → ${v.pub_slug} by ${editorId}`);
       }
@@ -240,6 +338,7 @@ function createDotCorpora({ db, repo, ownerActor, now = () => new Date().toISOSt
         VALUES(?,?,?,?,?,?,?,?,?,?,?,'live',?,?,?)`, [materialId, c.corpus_id, v.volume_no, sourceWorkId, workId, contentSha, copied.items[0].snapshot_sha256, title,
         JSON.stringify(taxonomyPath), JSON.stringify(source), source.kind === 'generated' ? 1 : 0, String(editorId), at, at]);
       await run('UPDATE dot_corpora SET material_count=material_count+1,updated_at=? WHERE corpus_id=?', [at, c.corpus_id]);
+      await indexMaterial(materialId);
       await event(c.corpus_id, materialId, 'archive_added', editorId, { volume: v.volume_no });
       return { corpus: view(await corpusRow(c.corpus_id)), result: { ok: true, existing: false, material_id: materialId, slug: v.pub_slug, work_id: workId, video_id: prepared.videoId } };
     });
@@ -253,6 +352,12 @@ function createDotCorpora({ db, repo, ownerActor, now = () => new Date().toISOSt
     for (const [no, list] of byVol) {
       const v = await get('SELECT * FROM dot_corpus_volumes WHERE corpus_id=? AND volume_no=?', [list[0].corpus_id, no]);
       if (!v || v.withdrawn) continue;
+      // A material dot corrected since upload: keep the corrected body for a later return (unhide/restore).
+      const pub = await get('SELECT current_edition_id FROM published_corpora WHERE corpus_id=?', [v.pub_corpus_id]);
+      for (const r of list) {
+        const live = pub && pub.current_edition_id ? await get('SELECT snapshot_sha256 FROM published_corpus_edition_items WHERE edition_id=? AND public_work_id=?', [pub.current_edition_id, r.public_work_id]) : null;
+        if (live && live.snapshot_sha256 !== r.snapshot_sha256) { await run('UPDATE dot_corpus_materials SET snapshot_sha256=? WHERE material_id=?', [live.snapshot_sha256, r.material_id]); r.snapshot_sha256 = live.snapshot_sha256; }
+      }
       const left = await liveCount(v.corpus_id, no);
       const k = key + '-v' + no;
       if (left <= list.length) {
@@ -305,6 +410,7 @@ function createDotCorpora({ db, repo, ownerActor, now = () => new Date().toISOSt
         if (to === 'live') {
           const v = await putBack(owner, c, rows, key);
           await run(`UPDATE dot_corpus_materials SET status='live',volume_no=?,deleted_at=NULL,updated_at=? WHERE material_id IN (${rows.map(() => '?').join(',')})`, [v.volume_no, now(), ...rows.map(r => r.material_id)]);
+          for (const r of rows) await indexMaterial(r.material_id);
         } else {
           if (wasLive.length) await takeOut(owner, wasLive, key);
           await run(`UPDATE dot_corpus_materials SET status=?,deleted_at=?,updated_at=? WHERE material_id IN (${rows.map(() => '?').join(',')})`, [to, to === 'deleted' ? now() : null, now(), ...rows.map(r => r.material_id)]);
@@ -365,10 +471,10 @@ function createDotCorpora({ db, repo, ownerActor, now = () => new Date().toISOSt
   }
   // For the public list: which publisher corpora (volumes) belong to which dot corpus, and which are hidden.
   async function volumeIndex() {
-    const rows = await all(`SELECT v.pub_slug,v.volume_no,c.corpus_id,c.slug,c.title,c.title_json,c.category,c.status,c.lang_pair FROM dot_corpus_volumes v
+    const rows = await all(`SELECT v.pub_slug,v.volume_no,c.corpus_id,c.slug,c.title,c.title_json,c.category,c.status,c.lang_pair,c.cover_json FROM dot_corpus_volumes v
       JOIN dot_corpora c ON c.corpus_id=v.corpus_id`);
     return new Map(rows.map(r => [r.pub_slug, { corpus_id: r.corpus_id, slug: r.slug, title: r.title, titles: JSON.parse(r.title_json || '{}'),
-      category: r.category, status: r.status, lang_pair: r.lang_pair, volume_no: r.volume_no }]));
+      category: r.category, status: r.status, lang_pair: r.lang_pair, volume_no: r.volume_no, cover: JSON.parse(r.cover_json || '{}') }]));
   }
   async function journal(corpusId, limit = 50) {
     const rows = await all('SELECT * FROM dot_corpus_events WHERE corpus_id=? ORDER BY created_at DESC,event_id LIMIT ?', [String(corpusId), Math.min(200, Number(limit) || 50)]);
@@ -381,6 +487,8 @@ function createDotCorpora({ db, repo, ownerActor, now = () => new Date().toISOSt
     const cutoff = new Date(nowMs - days * 24 * 3600 * 1000).toISOString();
     const rows = await all(`SELECT m.* FROM dot_corpus_materials m JOIN dot_corpora c ON c.corpus_id=m.corpus_id
       WHERE m.status!='purged' AND ((m.status='deleted' AND m.deleted_at<?) OR (c.status='deleted' AND c.deleted_at<?)) LIMIT 200`, [cutoff, cutoff]);
+    await reindexMissing().catch(() => 0);
+    await refreshCorrected().catch(() => 0);
     if (!rows.length) return { purged: 0 };
     return exclusive(async () => {
       const owner = await ownerActor();
@@ -393,6 +501,7 @@ function createDotCorpora({ db, repo, ownerActor, now = () => new Date().toISOSt
           if (known) await repo.purgeDotWork(owner, v.pub_corpus_id, r.public_work_id, { idempotencyKey: 'dotc-purge-' + r.material_id + '-' + v.pub_corpus_id });
         }
         await run("UPDATE dot_corpus_materials SET status='purged',updated_at=? WHERE material_id=?", [now(), r.material_id]);
+        await run('DELETE FROM dot_corpus_fts WHERE material_id=?', [r.material_id]);
         await event(r.corpus_id, r.material_id, 'material_purged', 'system', {});
         purged++;
       }
@@ -401,7 +510,7 @@ function createDotCorpora({ db, repo, ownerActor, now = () => new Date().toISOSt
     });
   }
 
-  return { sweep, create, update, addTexts, addArchive, setMaterials, deleteCorpus, restoreCorpus, list, materials, volumeIndex, journal };
+  return { search, reindexMissing, refreshCorrected, setCoverImage, sweep, create, update, addTexts, addArchive, setMaterials, deleteCorpus, restoreCorpus, list, materials, volumeIndex, journal };
 }
 
-module.exports = { createDotCorpora, DotCorpusError, textMaterial, VOLUME_MAX, CORPUS_MAX, BATCH_MAX };
+module.exports = { createDotCorpora, DotCorpusError, textMaterial, ftsQuery, searchText, COVER_MAX, VOLUME_MAX, CORPUS_MAX, BATCH_MAX };

@@ -231,12 +231,13 @@ _Обновлено: 2026-12-02._
 3. **Материал с видео YouTube** (тайминг строк, как урок Медиатеки): собери учебный ZIP точно как для Медиатеки и загрузи `POST /api/corpora/dot/editor/corpora/<corpus_id>/archive?meta=<URL-encoded JSON>`, `Content-Type: application/zip`, где `meta` = `{ "title": "…", "taxonomy_path": [ … ], "youtube_url": "https://www.youtube.com/watch?v=…", "source": { "kind": "found", "url": "…", "license": "youtube-embed" } }`.
 4. **Проверить:** `GET /api/corpora/dot/editor/corpora` (все корпуса), `GET …/corpora/<corpus_id>/materials?limit=100&offset=0` (материалы, их ссылки и статусы), `GET …/corpora/<corpus_id>/journal`. Ссылка на материал в Зале: `https://linguistpro.kolosei.com/library.html` → полка корпуса.
 5. **Изменить корпус:** `PATCH /api/corpora/dot/editor/corpora/<corpus_id>` с любыми из `title`, `titles`, `description`, `category`, `taxonomy`; `"status": "hidden"` — убрать корпус с сайта (владелец его видит с пометкой «Скрыт»), `"status": "live"` — вернуть.
+5а. **Обложка полки:** цвет и эмодзи — `PATCH …/corpora/<corpus_id>` с `{ "cover": { "color": "#1f6f5c", "emoji": "🌊" } }` (или сразу в `cover` при создании; `null` — убрать). Картинка — `POST …/corpora/<corpus_id>/cover`, тело — сам файл, `Content-Type: image/png`, `image/jpeg` или `image/webp`, до 512 КБ, лучше квадрат 256×256; убрать — `PATCH` с `{ "cover": { "image": null } }`. Картинку бери свою или свободную (её можно показать всем).
 6. **Скрыть / вернуть материалы:** `POST …/corpora/<corpus_id>/materials/hide` или `…/unhide` с `{ "material_ids": ["dm_…"] }` (до 200).
 
 **Удалять ты не можешь** — ни материалы, ни корпус. Удаляет только владелец. Если что-то нужно убрать — скрой и сообщи владельцу.
 
 **Объём:** до 10 000 материалов в корпусе (`DOT_CORPUS_FULL`). Корпус хранится томами по 500 материалов; для ученика это одна полка.
 
-Правки опубликованных материалов корпуса (перевод, слой ИИ) — пока через владельца; отдельный путь правок для корпусов dot появится следующим этапом.
+**Правки опубликованных материалов корпуса** (перевод `russian` и слой «В контексте (ИИ)» `gloss`) — **тем же путём, что правки уроков Медиатеки** (раздел «Правки опубликованных уроков»): `POST /api/media-queue/editor/corrections`, где в цели `slug` — том материала (`slug` из ответа загрузки или из `…/materials`, вида `dot-…-v1`), `workId` — `work_id` материала (имя `public_work_id` тоже принимается). Журнал и откат — там же. Правка выходит сразу, у учеников копия обновляется на месте.
 
 Коды отказа: `DOT_CORPUS_INPUT_INVALID` (поле в `detail.field`), `DOT_CORPUS_SOURCE_REQUIRED`, `DOT_CORPUS_NOT_FOUND`, `DOT_CORPUS_HIDDEN` (корпус скрыт — сначала верни его), `DOT_CORPUS_FULL`, `DOT_CORPUS_MATERIAL_INVALID`, `DOT_CORPUS_MATERIAL_ELSEWHERE` (этот архив уже в другом корпусе), `DOT_CORPUS_MATERIAL_STATE`, `OWNER_ONLY`, коды архива Медиатеки (`MATERIAL_…`, `PLAYBACK_SOURCE_INVALID`).

@@ -47,6 +47,9 @@ const DAILY_VIDEO = Object.freeze({ id: 'm_daily_video', title: 'Видео дн
 function sha256(value) { return crypto.createHash("sha256").update(value).digest("hex"); }
 function assetFileName(asset) { return asset.asset_key + ({'video/mp4':'.mp4','video/webm':'.webm','video/quicktime':'.mov','audio/mp4':'.m4a'}[asset.mime] || '.mp3'); }
 const MANAGED_SLUG = /^media-[a-f0-9]{20}$/;
+// Volumes of dot corpora (spec 2026-12-02-dot-corpora-design.md): dot corrects them like lessons; other material
+// commands (delete, edit) stay with the Mediatheque's own corpora — dot corpora are managed by mediaqueue/dotCorpora.js.
+const DOT_VOLUME_SLUG = /^dot-[a-f0-9]{12}-v\d{1,4}$/;
 const PURGED_SNAPSHOT = '{"purged":true}';
 const publicWorkIdOf = item => "work-" + sha256(`${item.source_domain}:${item.source_corpus_id || "local"}:${item.source_work_id}`).slice(0, 24);
 function id(prefix) { return prefix + crypto.randomBytes(12).toString("hex"); }
@@ -1159,11 +1162,11 @@ function createPublicationRepo(options = {}) {
 
   // ── Mediatheque material commands (spec MEDIATHEQUE_MATERIAL_COMMANDS_2026_09_23) ──
   const HEX64 = /^[a-f0-9]{64}$/;
-  async function managedWork(ref) {
+  async function managedWork(ref, { allowDot = false } = {}) {
     const slug = cleanSlug(ref && ref.slug), workId = cleanId(ref && ref.workId, "MATERIAL_NOT_FOUND");
     const corpus = await dbGet(database, "SELECT * FROM published_corpora WHERE slug=?", [slug]);
     if (!corpus) fail("MATERIAL_NOT_FOUND", 404);
-    if (!MANAGED_SLUG.test(corpus.slug)) fail("MATERIAL_NOT_MANAGED", 409);
+    if (!MANAGED_SLUG.test(corpus.slug) && !(allowDot && DOT_VOLUME_SLUG.test(corpus.slug))) fail("MATERIAL_NOT_MANAGED", 409);
     const item = corpus.current_edition_id ? await dbGet(database,
       "SELECT * FROM published_corpus_edition_items WHERE edition_id=? AND public_work_id=?", [corpus.current_edition_id, workId]) : null;
     return { corpus, item, workId };
@@ -1583,7 +1586,7 @@ function createPublicationRepo(options = {}) {
       const byCorpus = new Map();
       for (const t of req.targets) {
         let ref;
-        try { ref = await managedWork({ slug: t.slug, workId: t.workId }); } catch (e) { ref = { error: e.code || "MATERIAL_NOT_FOUND" }; }
+        try { ref = await managedWork({ slug: t.slug, workId: t.workId }, { allowDot: true }); } catch (e) { ref = { error: e.code || "MATERIAL_NOT_FOUND" }; }
         if (ref.error || !ref.item || Number(ref.item.snapshot_purged) === 1) {
           for (const c of t.changes) await journal(t, ref.corpus ? ref.corpus.corpus_id : "", c, "rejected", ref.error || "MATERIAL_NOT_FOUND", null, null, null);
           continue;

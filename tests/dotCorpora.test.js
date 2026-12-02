@@ -143,3 +143,63 @@ test('sweep erases what the owner deleted 30 days ago; restore is refused after 
   assert.equal(back.skipped[0].error, 'DOT_CORPUS_MATERIAL_NOT_FOUND');
   assert.equal((await h.repo.getPublicCorpus(c.slug + '-v1')).items.length, 1);
 });
+
+test('dot corrects a dot-corpus material like a lesson; a later hide/unhide keeps the corrected text', async t => {
+  const h = await setup(t);
+  const c = await h.dc.create('ed1', { title: 'Корпус' });
+  const r = await h.dc.addTexts('ed1', c.corpus_id, [mat(1), mat(2)]);
+  const slug = c.slug + '-v1', workId = r.results[0].work_id;
+  const owner = { id: 'owner', role: 'owner' };
+  const out = await h.repo.correctMediathequeRows(owner, { batch: { label: 'корпус dot', reason: 'тест', source: 'dot' },
+    targets: [{ slug, workId, changes: [{ order_index: 0, field: 'russian', expected: 'привет 1', replacement: 'Здравствуй, 1' }] }] }, { idempotencyKey: 'dc-corr-1' });
+  assert.equal(out.applied, 1, JSON.stringify(out).slice(0, 800));
+  const text = async () => (await h.repo.getPublicWork(slug, workId)).item.snapshot.library.texts[0].rows[0].russian;
+  assert.equal(await text(), 'Здравствуй, 1');
+  await h.dc.setMaterials('ed1', c.corpus_id, 'hide', [r.results[0].material_id]);
+  await h.dc.setMaterials('ed1', c.corpus_id, 'unhide', [r.results[0].material_id]);
+  assert.equal(await text(), 'Здравствуй, 1');
+  // the Mediatheque's own delete command does not reach dot volumes
+  const del = await h.repo.deleteMediathequeMaterials(owner, { items: [{ slug, workId }] }, { idempotencyKey: 'dc-del-x' });
+  assert.equal(del.failed[0].code, 'MATERIAL_NOT_MANAGED');
+});
+
+test('search finds materials of live corpora by Hebrew without niqqud, translation and title', async t => {
+  const h = await setup(t);
+  const a = await h.dc.create('ed1', { title: 'Песни', category: 'Музыка' });
+  const b = await h.dc.create('ed1', { title: 'Новости', category: 'Новости' });
+  const ra = await h.dc.addTexts('ed1', a.corpus_id, [{ ...mat(1), title: 'Море', rows: [{ he_plain: 'הַיָּם הַגָּדוֹל', ru: 'большое море' }] }]);
+  await h.dc.addTexts('ed1', b.corpus_id, [{ ...mat(2), title: 'Выборы', rows: [{ he_plain: 'בחירות', ru: 'выборы в кнессет' }] }]);
+  const hit = await h.dc.search('הים');
+  assert.equal(hit.results.length, 1);
+  assert.equal(hit.results[0].title, 'Море');
+  assert.equal(hit.results[0].slug, a.slug + '-v1');
+  assert.equal((await h.dc.search('кнесс')).results[0].corpus.title, 'Новости');
+  assert.equal((await h.dc.search('выборы')).results.length, 1);
+  await h.dc.update('ed1', a.corpus_id, { status: 'hidden' });
+  assert.equal((await h.dc.search('הים')).results.length, 0, 'hidden corpus not searchable');
+  await h.dc.update('ed1', a.corpus_id, { status: 'live' });
+  // a correction is picked up by the hourly refresh
+  await h.repo.correctMediathequeRows({ id: 'owner', role: 'owner' }, { batch: { label: 'x', reason: 'x', source: 'dot' },
+    targets: [{ slug: a.slug + '-v1', workId: ra.results[0].work_id, changes: [{ order_index: 0, field: 'russian', expected: 'большое море', replacement: 'великое море' }] }] }, { idempotencyKey: 'dc-s-1' });
+  assert.equal((await h.dc.search('великое')).results.length, 0);
+  assert.equal(await h.dc.refreshCorrected(), 1);
+  assert.equal((await h.dc.search('великое')).results.length, 1);
+  assert.equal((await h.dc.search('"); DROP')).results.length, 0);
+});
+
+test('covers: colour and emoji validated; image stored by hash with magic-byte check', async t => {
+  const h = await setup(t);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lp-dotc-cov-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dc = createDotCorpora({ db: h.db, repo: h.repo, ownerActor: async () => ({ id: 'owner', role: 'owner' }), coversDir: dir });
+  await assert.rejects(dc.create('ed1', { title: 'X', cover: { color: 'red' } }), { code: 'DOT_CORPUS_INPUT_INVALID' });
+  const c = await dc.create('ed1', { title: 'X', cover: { color: '#1F6F5C', emoji: '🌊' } });
+  assert.deepEqual(c.cover, { color: '#1f6f5c', emoji: '🌊' });
+  await assert.rejects(dc.setCoverImage('ed1', c.corpus_id, Buffer.from('not a png'), 'image/png'), { code: 'DOT_CORPUS_COVER_INVALID' });
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32)]);
+  const withImg = await dc.setCoverImage('ed1', c.corpus_id, png, 'image/png');
+  assert.match(withImg.cover.image, /^[a-f0-9]{40}\.png$/);
+  assert.ok(fs.existsSync(path.join(dir, withImg.cover.image)));
+  const cleared = await dc.update('ed1', c.corpus_id, { cover: { image: null, emoji: null } });
+  assert.deepEqual(cleared.cover, { color: '#1f6f5c' });
+});

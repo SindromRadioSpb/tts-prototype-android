@@ -10179,6 +10179,64 @@ function dotCorpusTitle(d) {
   const lang = String(document.documentElement.lang || 'ru').slice(0, 2).toLowerCase();
   return String((d && d.titles && d.titles[lang]) || (d && d.title) || '');
 }
+// The shelf's cover: an image on our own server, or an emoji on the corpus colour; null → the default icon stays.
+function dotCoverEl(cover) {
+  const c = cover || {};
+  const color = /^#[0-9a-f]{6}$/i.test(String(c.color || '')) ? c.color : '';
+  if (!c.image && !c.emoji && !color) return null;
+  const box = el('span', { class: 'dot-cover learning-corpus-icon', attrs: { 'aria-hidden': 'true' } });
+  if (color) box.style.background = color;
+  if (/^[a-f0-9]{40}\.(png|jpg|webp)$/.test(String(c.image || ''))) {
+    box.appendChild(el('img', { attrs: { src: '/api/dot-corpora/covers/' + c.image, alt: '', loading: 'lazy', decoding: 'async' } }));
+  } else if (c.emoji) box.appendChild(el('span', { class: 'dot-cover-emoji', text: String(c.emoji) }));
+  return box;
+}
+// Search across every live dot corpus (server FTS: Hebrew without niqqud, translation, titles). Results open the material.
+function dotCorpusSearch() {
+  const box = el('section', { class: 'dot-corpus-search', attrs: { 'aria-label': tt('room.dotCorpus.searchTitle', 'Поиск по корпусам dot') } });
+  const form = el('form', { class: 'hub-discovery-search', attrs: { role: 'search' } });
+  const input = el('input', { attrs: { type: 'search', 'aria-label': tt('room.dotCorpus.searchTitle', 'Поиск по корпусам dot'), placeholder: tt('room.dotCorpus.searchPlaceholder', 'Слово в корпусах dot') } });
+  const go = el('button', { text: tt('room.dotCorpus.find', 'Найти'), attrs: { type: 'submit' } });
+  form.append(input, go);
+  const status = el('p', { class: 'dot-search-status', attrs: { role: 'status', 'aria-live': 'polite' } });
+  const list = el('ul', { class: 'dot-search-results' });
+  box.append(form, status, list);
+  let seq = 0;
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const q = input.value.trim(), mine = ++seq;
+    list.replaceChildren();
+    if (q.length < 2) { status.textContent = tt('room.dotCorpus.searchShort', 'Введите хотя бы две буквы'); return; }
+    status.textContent = tt('room.state.loading', 'Загрузка…');
+    let data = null;
+    try { const r = await fetch('/api/dot-corpora/search?q=' + encodeURIComponent(q)); data = r.ok ? await r.json() : null; } catch (_) { data = null; }
+    if (mine !== seq) return;
+    if (!data) { status.textContent = tt('room.dotCorpus.searchFailed', 'Поиск сейчас недоступен'); return; }
+    status.textContent = data.results.length ? tt('room.dotCorpus.found', 'Найдено') + ': ' + roomNumber(data.results.length) : tt('room.dotCorpus.nothing', 'Ничего не найдено');
+    for (const r of data.results) {
+      const li = el('li');
+      const b = el('button', { class: 'dot-search-hit', attrs: { type: 'button' } });
+      b.appendChild(markRoomTextLanguage(el('bdi', { class: 'dot-search-title', text: r.title }), r.title));
+      b.appendChild(el('span', { class: 'dot-search-meta', text: [dotCorpusTitle(r.corpus), r.corpus.category, r.generated ? tt('room.dotCorpus.generated', 'Текст создан ИИ') : ''].filter(Boolean).join(' · ') }));
+      // The server marks hits with [ ]; painted as <mark> through text nodes only.
+      const snip = el('span', { class: 'dot-search-snippet', dir: 'auto' });
+      String(r.snippet || '').split(/(\[[^\]]*\])/).forEach(part => {
+        if (/^\[[^\]]*\]$/.test(part)) snip.appendChild(el('mark', { text: part.slice(1, -1) })); else if (part) snip.appendChild(document.createTextNode(part));
+      });
+      if (snip.childNodes.length) b.appendChild(snip);
+      b.addEventListener('click', async () => {
+        try {
+          const catalog = await ensurePublicCatalog(r.slug);
+          const card = catalog.items.find(item => String(item.public_work_id) === String(r.work_id));
+          if (!card) throw new Error('missing');
+          await openPublicCorpusWork(r.slug, card);
+        } catch (_) { roomToast(tt('room.publicCorpus.unavailable', 'Публичный материал сейчас недоступен')); }
+      });
+      li.appendChild(b); list.appendChild(li);
+    }
+  });
+  return box;
+}
 function dotShelfOf(slug) { return dotCorpusShelves().find(s => s.volumes.some(v => String(v.slug) === String(slug))) || null; }
 
 async function ensurePublicCatalog(slug) {
@@ -15600,6 +15658,7 @@ async function renderCorpusHub(token) {
     const cat = String(shelf.dot.category || '').trim() || tt('room.dotCorpus.otherCategory', 'Разное');
     byCategory.set(cat, [...(byCategory.get(cat) || []), shelf]);
   }
+  if (byCategory.size) corpora.appendChild(dotCorpusSearch());
   for (const [cat, shelves] of [...byCategory].sort((a, b) => a[0].localeCompare(b[0]))) {
     const group = el('div', { class: 'learning-corpus-category' });
     group.appendChild(markRoomTextLanguage(el('h3', { class: 'learning-corpus-category-title', text: cat }), cat));
@@ -15607,7 +15666,11 @@ async function renderCorpusHub(token) {
     for (const shelf of shelves.sort((a, b) => dotCorpusTitle(a.dot).localeCompare(dotCorpusTitle(b.dot)))) {
       const corpus = { id: 'public:' + shelf.volumes[0].slug, icon: '✦', title: { key: '', fb: dotCorpusTitle(shelf.dot) },
         desc: { key: 'room.dotCorpus.desc', fb: 'Корпус dot · аккаунт не требуется' } };
-      catList.appendChild(learningHomeCorpusEntry(corpus, roomNumber(shelf.items) + ' ' + tt('room.hub.textsN', 'текст(ов)')));
+      const entry = learningHomeCorpusEntry(corpus, roomNumber(shelf.items) + ' ' + tt('room.hub.textsN', 'текст(ов)'));
+      const cover = dotCoverEl(shelf.dot.cover);
+      const icon = entry.querySelector('.learning-corpus-icon');
+      if (cover && icon) icon.replaceWith(cover);
+      catList.appendChild(entry);
     }
     group.appendChild(catList); corpora.appendChild(group);
   }

@@ -28,7 +28,9 @@ function normalize(body) {
     };
   }
   const batch = body.batch || {};
-  return { batch: { label: batch.label, reason: batch.reason || '', source: 'dot' }, targets: body.targets };
+  // `public_work_id` is accepted for `workId` (dot reads that name in every public answer).
+  const targets = Array.isArray(body.targets) ? body.targets.map(t => t && t.workId == null && t.public_work_id != null ? { ...t, workId: t.public_work_id } : t) : body.targets;
+  return { batch: { label: batch.label, reason: batch.reason || '', source: 'dot' }, targets };
 }
 
 // news / delegates (optional): { owns(ref), rollback(actor, ref, opts) } — the owner's journal tab lists every
