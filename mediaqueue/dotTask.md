@@ -1,6 +1,6 @@
 # Задание для dot: видео для Медиатеки — учебный материал из готового ASR
 
-_Обновлено: 2026-12-01._
+_Обновлено: 2026-12-02._
 
 ## Где эта инструкция и как узнать, что она изменилась
 
@@ -181,20 +181,24 @@ _Обновлено: 2026-12-01._
 
 ## Правки личных материалов владельца
 
-Только библиотека владельца (его личные тексты в облаке), только перевод строки (`russian`). Чужие аккаунты недоступны. Правка не сразу на сайте: тексты живут на устройствах владельца, поэтому сервер записывает правку в журнал со статусом «ждёт» (`pending`), а устройство владельца применяет её при ближайшей синхронизации Зала и отвечает итогом. Если владелец сам переписал строку, его текст остаётся (`PERSONAL_ROW_CHANGED`).
+Только библиотека владельца (его личные тексты в облаке). Можно править **перевод строки** (`russian`) и **строку слоя «В контексте (ИИ)»** этой строки (`gloss`). Иврит, огласовку и деление на строки не трогай. Чужие аккаунты недоступны. Правка не сразу на сайте: тексты живут на устройствах владельца, поэтому сервер записывает правку в журнал со статусом «ждёт» (`pending`), а устройство владельца применяет её при ближайшей синхронизации Зала и отвечает итогом. Если владелец сам переписал строку, его текст остаётся (`PERSONAL_ROW_CHANGED`).
 
 1. **Список текстов:** `GET /api/corpora/personal/editor/texts?q=<часть названия>` под своим ключом → `texts[]: { text_key, title, rows, updated_at }` (свежие сверху).
-2. **Строки текста:** `GET /api/corpora/personal/editor/texts/<text_key>` → `text.rows[]: { row_id, order_index, hebrew_niqqud, hebrew_plain, russian }`. Это облачная копия; если владелец недавно правил на устройстве без синхронизации, она может отставать — тогда отказ `CORRECTION_EXPECTED_MISMATCH`, перечитай позже.
+2. **Строки текста:** `GET /api/corpora/personal/editor/texts/<text_key>` → `text.rows[]: { row_id, order_index, hebrew_niqqud, hebrew_plain, russian, context_ai }`; `context_ai` — строка слоя ИИ `{ glosses, mwe }` (`null` — у строки нет слоя, её слой не правится). Это облачная копия; если владелец недавно правил на устройстве без синхронизации, она может отставать — тогда отказ `CORRECTION_EXPECTED_MISMATCH`, перечитай позже.
 3. **Пакет:** `POST /api/corpora/personal/editor/corrections`, до 20 текстов и 200 правок:
    ```json
    { "batch": { "label": "Личное: проверка перевода", "reason": "по просьбе владельца" },
      "targets": [ { "text_key": "<text_key>", "changes": [
-       { "order_index": 3, "field": "russian", "expected": "<текущий russian, точно>", "replacement": "<исправленный>", "defect": "что было не так" } ] } ] }
+       { "order_index": 3, "field": "russian", "expected": "<текущий russian, точно>", "replacement": "<исправленный>", "defect": "что было не так" },
+       { "order_index": 3, "field": "gloss", "expected": { "glosses": [...], "mwe": [] }, "replacement": { "glosses": [...], "mwe": [] } } ] } ] }
    ```
+   - `gloss`: `expected` — текущий `context_ai` строки точно; подсказок ровно столько, сколько слов в огласованном иврите строки, каждая — по-русски, до 120 символов; `mwe` — `{ from, to, gloss }`. Перевод и слой одной строки можно править в одном пакете: `expected` слоя — тот, что ты прочитал (слой переезжает к новому переводу сам).
+   - Владелец увидит твою подсказку как свою правку этого слова; ответ ИИ сохраняется, откат возвращает его.
+
    Ответ: `{ ok, batch_id, applied, rejected, pending, results: [ { correction_id, text_key, order_index, status, code?, before, after } ] }`; `status: "pending"` — правка принята и ждёт устройство.
 4. **Журнал:** `GET /api/corpora/personal/editor/corrections?limit=30`; статусы: `pending` (ждёт устройство), `applied`, `noop` (уже было так), `rejected` (`PERSONAL_ROW_CHANGED` — владелец изменил строку сам; `PERSONAL_ROW_NOT_FOUND` — строки больше нет), `rolled_back`.
 5. **Откат по просьбе владельца:** `POST /api/corpora/personal/editor/corrections/rollback` с `{ "batchId": "…" }` или `{ "correctionId": "…" }`. Ждущая правка просто отзывается; применённая получает обратную правку, которую так же применит устройство.
 
-На одну строку — одна ждущая правка (`PERSONAL_ROW_PENDING`); дождись итога, потом правь снова.
+На одну строку — одна ждущая правка перевода и одна правка слоя (`PERSONAL_ROW_PENDING`); дождись итога, потом правь снова.
 
-Коды отказа: `PERSONAL_TEXT_NOT_FOUND` (нет такого текста в облаке владельца), `PERSONAL_ROW_NOT_FOUND`, `PERSONAL_ROW_PENDING`, `CORRECTION_EXPECTED_MISMATCH`, `CORRECTION_REPLACEMENT_INVALID` (пусто, перевод строки внутри или длиннее 4000), `CORRECTION_FIELD_UNSUPPORTED` (не `russian`), `CORRECTION_ROW_DUPLICATE`, `CORRECTION_INTERNAL`.
+Коды отказа: `PERSONAL_TEXT_NOT_FOUND` (нет такого текста в облаке владельца), `PERSONAL_ROW_NOT_FOUND`, `PERSONAL_ROW_PENDING`, `CORRECTION_EXPECTED_MISMATCH`, `CORRECTION_REPLACEMENT_INVALID` (пусто, перевод строки внутри или длиннее 4000), `PERSONAL_CONTEXT_NOT_FOUND` (у строки нет слоя ИИ), `CORRECTION_GLOSS_INVALID`, `CORRECTION_FIELD_UNSUPPORTED` (не `russian` и не `gloss`), `CORRECTION_ROW_DUPLICATE`, `CORRECTION_INTERNAL`.

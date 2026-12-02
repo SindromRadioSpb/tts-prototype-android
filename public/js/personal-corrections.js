@@ -1,11 +1,16 @@
 // public/js/personal-corrections.js — dot's corrections of the owner's personal materials reach the owner's device
-// (live corpora phase 4, plan docs/superpowers/plans/2026-12-02-live-corpora-p4-personal.md).
+// (live corpora phase 4, plan docs/superpowers/plans/2026-12-02-live-corpora-p4-personal.md; the layer: 3.11.944).
 //
 // The server only journals a change (status pending); this device applies it right after its regular cloud sync,
 // when its copy is current, and the next sync carries the corrected text to the cloud and the owner's other devices.
 // Rule (as for public corrections in the Room): a row still holding the expected text takes the replacement; a row
 // the owner changed keeps the owner's text (verdict "changed"); a text not on this device waits for another device.
 // A promoted Studio material changes only through a new table revision (as a Studio inline edit does).
+//
+// The «В контексте (ИИ)» layer lives on each device (WordGlossAI, keyed by the row's content), never in the cloud copy:
+//  - a gloss change is written as the owner's own correction of those words (locked, the AI answer kept for undo);
+//  - a translation change moves the row's layer to the corrected translation (else the paid glosses are orphaned);
+//  - the owner's other devices replay applied changes from a cursor feed (applyFeed), idempotently.
 (function (root, factory) {
   var api = factory();
   if (typeof module === "object" && module.exports) module.exports = api;
@@ -13,19 +18,76 @@
 })(typeof globalThis !== "undefined" ? globalThis : this, function () {
   "use strict";
   var ID = /^pcr_[a-f0-9]{24}$/;
+  var FEED_KEY = "lp.personalCorrections.appliedSeq";
   function same(a, b) { return String(a == null ? "" : a) === String(b == null ? "" : b); }
   function verdict(current, c) { return same(current, c.replacement) ? "noop" : same(current, c.expected) ? "applied" : "changed"; }
 
+  // Gloss values compared exactly as the server does (lib/personalCorrections.js glossText).
+  function stable(v) {
+    if (Array.isArray(v)) return v.map(stable);
+    if (v && typeof v === "object") { var o = {}; Object.keys(v).sort().forEach(function (k) { o[k] = stable(v[k]); }); return o; }
+    return v;
+  }
+  function glossValue(row) {
+    return row ? { glosses: (row.glosses || []).map(function (g) { var o = { gloss: String(g && g.gloss || "") }; if (g && g.wrong_hint) o.wrong_hint = true; return o; }),
+      mwe: (row.mwe || []).map(function (m) { return { from: m && m.from, to: m && m.to, gloss: String(m && m.gloss || "") }; }) } : null;
+  }
+  function glossText(v) { return v == null || v === "" ? null : JSON.stringify(stable(glossValue(v))); }
+  function validGloss(v) { return !!(v && typeof v === "object" && Array.isArray(v.glosses) && v.glosses.length); }
+
+  // The row as the Room binds it (reader-core mapSentenceRowToUiRow identity + content).
+  function layerRow(s, ru) {
+    return { _v3_sentenceId: String(s.id), he: String(s.he_plain || ""), he_niqqud: String(s.he_niqqud || ""), ru: String(ru == null ? s.ru || "" : ru),
+      meta_json: s.meta_json || null, edit_meta_json: s.edit_meta_json || null };
+  }
+  // base: the device's entry for the row (or the server-verified expected value when this device has none yet).
+  function mergeLayer(base, repl) {
+    var glosses = repl.glosses.map(function (g, k) {
+      var o = base.glosses[k] || { gloss: "" }, n = String(g.gloss), hint = !!g.wrong_hint;
+      if (n === o.gloss && hint === !!o.wrong_hint) return o;
+      var aiGloss = o.manual === true ? String(o.ai_gloss || "") : o.gloss, aiHint = o.manual === true ? !!o.ai_wrong_hint : !!o.wrong_hint;
+      if (o.manual === true && n === aiGloss && hint === aiHint) return { gloss: aiGloss, wrong_hint: aiHint };
+      return { gloss: n, wrong_hint: hint, manual: true, ai_gloss: aiGloss, ai_wrong_hint: aiHint, at: Date.now() };
+    });
+    return Object.assign({}, base, { glosses: glosses, mwe: (repl.mwe || []).map(function (m) { return { from: m.from, to: m.to, gloss: String(m.gloss) }; }) });
+  }
+  async function applyGloss(ai, row, c) {
+    var cur = await ai.readData(row);
+    var now = glossText(cur);
+    if (now != null && now === glossText(c.replacement)) return "noop";
+    if (now != null && now !== glossText(c.expected)) return "changed";
+    var base = cur || { glosses: glossValue(c.expected).glosses, mwe: glossValue(c.expected).mwe, model: "" };
+    if (base.glosses.length !== c.replacement.glosses.length) return "changed";
+    await ai.writeData(row, mergeLayer(base, c.replacement));
+    return "applied";
+  }
+  // The row's layer follows its corrected translation (nothing to do when the new one already has a layer).
+  async function carryLayer(ai, s, fromRu, toRu) {
+    if (!ai || same(fromRu, toRu)) return false;
+    if (await ai.readData(layerRow(s, toRu))) return false;
+    var src = await ai.readData(layerRow(s, fromRu));
+    if (!src) return false;
+    await ai.writeData(layerRow(s, toRu), src);
+    return true;
+  }
+
+  function accepted(c) {
+    if (!c || !ID.test(String(c.correction_id))) return false;
+    if (c.field === "russian") return typeof c.replacement === "string";
+    if (c.field === "gloss") return validGloss(c.replacement) && validGloss(c.expected);
+    return false;
+  }
+
   // deps: { ldb (local-db module), jfetch(method, path, body) → { status, json }, repo: MaterialRevisionRepository
-  //   instance or null, device: short label }
+  //   instance or null, ai: { readData(row), writeData(row, entry) } or null, device: short label }
   // → { ok, applied, noop, changed, missing, waiting, withdrawn, failed }
   async function applyPending(deps) {
-    var out = { ok: true, applied: 0, noop: 0, changed: 0, missing: 0, waiting: 0, withdrawn: 0, failed: 0 };
+    var out = { ok: true, applied: 0, noop: 0, changed: 0, missing: 0, waiting: 0, withdrawn: 0, failed: 0, layer: 0 };
     var res = await deps.jfetch("GET", "/api/personal-corrections/pending");
     if (!res || res.status !== 200 || !res.json || !Array.isArray(res.json.pending)) return { ok: false, skipped: res ? res.status : 0 };
     var byText = new Map();
     res.json.pending.forEach(function (c) {
-      if (!c || !ID.test(String(c.correction_id)) || c.field !== "russian" || typeof c.replacement !== "string") return;
+      if (!accepted(c)) return;
       if (!byText.has(c.text_key)) byText.set(c.text_key, []);
       byText.get(c.text_key).push(c);
     });
@@ -42,14 +104,16 @@
       }
       for (var i = 0; i < results.length; i++) {
         var r = results[i];
+        if (r.result === "waiting") { out.waiting++; continue; }
         var sent = await deps.jfetch("POST", "/api/personal-corrections/" + encodeURIComponent(r.c.correction_id) + "/receipt", { result: r.result, device: deps.device || "" });
         if (!sent || sent.status !== 200) { out.failed++; continue; }
         // Withdrawn while this device applied it: put the row back if it still holds the replacement.
         if (sent.json && sent.json.withdrawn && r.result === "applied") {
-          try { await applyToText(deps, r.textId, [{ correction_id: r.c.correction_id, order_index: r.c.order_index, row_id: r.c.row_id, field: "russian", expected: r.c.replacement, replacement: r.c.expected }]); } catch (_) {}
+          try { await applyToText(deps, r.textId, [{ correction_id: r.c.correction_id, order_index: r.c.order_index, row_id: r.c.row_id, field: r.c.field, expected: r.c.replacement, replacement: r.c.expected }]); } catch (_) {}
           out.withdrawn++;
           continue;
         }
+        if (r.c.field === "gloss" && r.result === "applied") out.layer++;
         out[r.result]++;
       }
     }
@@ -60,8 +124,11 @@
     var byId = c.row_id ? rows.find(function (x) { return same(idOf(x), c.row_id); }) : null;
     return byId || rows.find(function (x) { return Number(indexOf(x)) === Number(c.order_index); }) || null;
   }
+  function sentencesOf(ldb, textId) {
+    return ldb.dbQuery("SELECT id, order_index, he_plain, he_niqqud, ru, meta_json, edit_meta_json FROM sentences WHERE text_id = ?", [textId]);
+  }
 
-  async function applyToText(deps, textId, changes) {
+  async function applyTranslations(deps, textId, changes) {
     var ldb = deps.ldb, results = [];
     var material = deps.repo ? await deps.repo.getMaterialByText(textId) : null;
     if (material) {
@@ -85,7 +152,7 @@
       }
       return results;
     }
-    var sentences = await ldb.dbQuery("SELECT id, order_index, ru FROM sentences WHERE text_id = ?", [textId]);
+    var sentences = await sentencesOf(ldb, textId);
     for (var i = 0; i < changes.length; i++) {
       var c = changes[i];
       var s = findRow(sentences, c, function (x) { return x.id; }, function (x) { return x.order_index; });
@@ -97,5 +164,60 @@
     return results;
   }
 
-  return { applyPending: applyPending, applyToText: applyToText };
+  // Translations first (their layer moves with them), then the layer changes.
+  async function applyToText(deps, textId, changes) {
+    var ru = changes.filter(function (c) { return c.field !== "gloss"; }), gl = changes.filter(function (c) { return c.field === "gloss"; });
+    var results = ru.length ? await applyTranslations(deps, textId, ru) : [];
+    if (!deps.ai) return results.concat(gl.map(function (c) { return { c: c, textId: textId, result: "waiting" }; }));
+    var sentences = await sentencesOf(deps.ldb, textId);
+    for (var i = 0; i < results.length; i++) {
+      if (results[i].result !== "applied") continue;
+      var s0 = findRow(sentences, results[i].c, function (x) { return x.id; }, function (x) { return x.order_index; });
+      if (s0) { try { await carryLayer(deps.ai, s0, results[i].c.expected, results[i].c.replacement); } catch (_) {} }
+    }
+    for (var j = 0; j < gl.length; j++) {
+      var c = gl[j], s = findRow(sentences, c, function (x) { return x.id; }, function (x) { return x.order_index; });
+      results.push({ c: c, textId: textId, result: s ? await applyGloss(deps.ai, layerRow(s), c) : "missing" });
+    }
+    return results;
+  }
+
+  // The owner's other devices: replay applied changes after the stored cursor. A gloss change goes by the same rule as
+  // a pending one (the owner's own later correction stays); a translation change moves the row's layer (the text itself
+  // arrives through the sync). deps: { ldb, jfetch, ai, store: { get(k), set(k, v) } }.
+  async function applyFeed(deps) {
+    var out = { ok: true, layer: 0, carried: 0, seen: 0 };
+    if (!deps.ai || !deps.store) return { ok: true, skipped: "no_layer" };
+    var cursor = Number(deps.store.get(FEED_KEY)) || 0;
+    for (var page = 0; page < 10; page++) {
+      var res = await deps.jfetch("GET", "/api/personal-corrections/applied?after=" + cursor + "&limit=200");
+      if (!res || res.status !== 200 || !res.json || !Array.isArray(res.json.applied)) return Object.assign(out, { ok: false, skipped: res ? res.status : 0 });
+      var list = res.json.applied;
+      for (var i = 0; i < list.length; i++) {
+        var c = list[i];
+        if (!(Number(c.seq) > cursor)) continue;
+        try {
+          if (accepted(c)) {
+            var t = await deps.ldb.dbQuery("SELECT id FROM texts WHERE text_key = ?", [c.text_key]);
+            if (t && t.length) {
+              var sentences = await sentencesOf(deps.ldb, String(t[0].id));
+              var s = findRow(sentences, c, function (x) { return x.id; }, function (x) { return x.order_index; });
+              if (s && c.field === "gloss" && (await applyGloss(deps.ai, layerRow(s), c)) === "applied") out.layer++;
+              if (s && c.field === "russian" && (await carryLayer(deps.ai, s, c.expected, c.replacement))) out.carried++;
+            }
+          }
+        } catch (e) {
+          try { console.warn("[personal-corrections] feed replay failed:", c && c.correction_id, e && e.message); } catch (_) {}
+          deps.store.set(FEED_KEY, String(cursor));
+          return Object.assign(out, { ok: false });
+        }
+        cursor = Number(c.seq); out.seen++;
+      }
+      deps.store.set(FEED_KEY, String(cursor));
+      if (list.length < 200) break;
+    }
+    return out;
+  }
+
+  return { applyPending: applyPending, applyToText: applyToText, applyFeed: applyFeed, glossText: glossText, mergeLayer: mergeLayer, FEED_KEY: FEED_KEY };
 });

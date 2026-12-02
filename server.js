@@ -1325,7 +1325,7 @@ app.use("/mockups", express.static(path.join(__dirname, "mockups")));
 const SHELL_INTEGRITY_PATHS = [
   "/tutor-connect.html",
   "/js/cloud-sync.js?v=943",
-  "/js/personal-corrections.js?v=943",
+  "/js/personal-corrections.js?v=944",
   "/css/tutor-connect.css?v=1",
   "/js/tutor-connect.js?v=1",
   "/js/tutor-client.js?v=2",
@@ -1459,7 +1459,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/studio-media-editor.js?v=628",
   "/js/learning-compass-core.js",
   "/library.html",
-  "/js/library-ui.js?v=943",
+  "/js/library-ui.js?v=944",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-prefs.js?v=920",
@@ -1503,7 +1503,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/pealim-function-links.js?v=802",
   "/js/ru-forms.js?v=739",
   "/js/word-gloss.js?v=908",
-  "/js/word-gloss-ai.js?v=939",
+  "/js/word-gloss-ai.js?v=944",
   "/js/atlas-context-contract.js?v=879",
   "/js/atlas-context-addressed.js?v=879",
   "/js/atlas-context-rc32-loader.js?v=879",
@@ -4745,6 +4745,7 @@ const byCorrectionsApi = { apply: (...a) => byCorrections().apply(...a), rollbac
 let _personalCorrections = null;
 const personalCorrections = () => _personalCorrections || (_personalCorrections = require("./lib/personalCorrections").createPersonalCorrections({
   db: require("./db/sqlite").getDb(), artifacts: require("./db/learnerArtifactsRepo"), ownerId: async () => (await mediaOwnerActor()).id,
+  aiRow: row => require("./ingest/wordGlossCache").readCachedRow(geminiCacheDir, row),
 }));
 const personalCorrectionsApi = { apply: (...a) => personalCorrections().apply(...a), rollback: (...a) => personalCorrections().rollback(...a),
   list: (...a) => personalCorrections().list(...a), owns: (...a) => personalCorrections().owns(...a),

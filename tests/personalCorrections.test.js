@@ -40,7 +40,7 @@ test('dot reads only the owner library; a valid change waits for the device, inv
     { order_index: 1, expected: 'дома', replacement: 'жильё' },
     { order_index: 9, expected: 'x', replacement: 'y' },
     { order_index: 2, expected: 'море', replacement: 'a\nb' },
-    { order_index: 2, field: 'gloss', expected: null, replacement: {} },
+    { order_index: 2, field: 'hebrew_niqqud', expected: 'ים', replacement: 'יָם' },
   ]), { idempotencyKey: 'a' });
   assert.deepEqual(r.results.map(x => x.status + ':' + (x.code || '')), ['pending:', 'rejected:CORRECTION_EXPECTED_MISMATCH', 'rejected:PERSONAL_ROW_NOT_FOUND', 'rejected:CORRECTION_REPLACEMENT_INVALID', 'rejected:CORRECTION_FIELD_UNSUPPORTED']);
   assert.equal(r.pending, 1);

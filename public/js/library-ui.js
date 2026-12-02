@@ -5581,10 +5581,17 @@ async function _cloudRunSync(auto) {
   if (isOwner && res && res.ok && window.PersonalCorrections && typeof CS.jfetch === 'function') {
     try {
       const repo = window.MaterialRevisionRepository && window.MaterialRevisionCore ? window.MaterialRevisionRepository.createRepository(localDbRaw, window.MaterialRevisionCore) : null;
-      const pc = await window.PersonalCorrections.applyPending({ ldb: localDbRaw, jfetch: CS.jfetch, repo, device: 'room' });
+      const ai = window.WordGlossAI && typeof window.WordGlossAI.readData === 'function' ? window.WordGlossAI : null;
+      const pc = await window.PersonalCorrections.applyPending({ ldb: localDbRaw, jfetch: CS.jfetch, repo, ai, device: 'room' });
+      // The «В контексте (ИИ)» layer stays on each device: replay what other devices applied (gloss changes, and the
+      // layer moving with a corrected translation once the text arrived through this sync).
+      const store = { get: k => { try { return localStorage.getItem(k); } catch (_) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (_) {} } };
+      const feed = await window.PersonalCorrections.applyFeed({ ldb: localDbRaw, jfetch: CS.jfetch, ai, store });
       if (pc && pc.ok && (pc.applied || pc.withdrawn)) {
         const again = await CS.fullSync(localDb, { auto: true });
         res = { ...res, personalCorrections: pc, artifacts: (again && again.artifacts) || res.artifacts, down: { ...(res.down || {}), lwwApplied: Number((res.down || {}).lwwApplied || 0) + 1 } };
+      } else if (feed && (feed.layer || feed.carried)) {
+        res = { ...res, down: { ...(res.down || {}), lwwApplied: Number((res.down || {}).lwwApplied || 0) + 1 } };
       }
     } catch (e) { try { console.warn('[personal-corrections]', e && e.message); } catch (_) {} }
   }

@@ -618,7 +618,27 @@
     return gone.length;
   }
 
+  // dot's corrections of the owner's personal texts (public/js/personal-corrections.js): the entry of a stored row, and
+  // its replacement under the row's own key and the shared content key (a copy of the text with regenerated row ids,
+  // e.g. after a sync replace on another device, finds it there).
+  async function readData(row) {
+    var p = rowPayloadFromData(row);
+    if (!p) return null;
+    await hydratePayloads([p]);
+    var v = mem.get(p.storageKey);
+    return v && validEntry(v, p.words.length) ? v : null;
+  }
+  async function writeData(row, value) {
+    var p = rowPayloadFromData(row);
+    if (!p || !validEntry(value, p.words.length)) throw new Error("WORD_GLOSS_ENTRY_INVALID");
+    var own = Object.assign({}, value, { at: Date.now() }), common = Object.assign({}, own);
+    delete common.shared; delete common.imported;
+    mem.set(p.storageKey, own); mem.set(p.key, common);
+    await idbPut([[p.storageKey, own], [p.key, common]]);
+  }
+
   window.WordGlossAI = {
+    readData: readData, writeData: writeData,
     forgetImported: forgetImported,
     bindRows: bindRows,
     hydrateDataRows: rows => hydratePayloads((rows || []).map(rowPayloadFromData).filter(Boolean)),

@@ -14,6 +14,16 @@ const normText = s => String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
 function parseObj(v) { if (v && typeof v === 'object') return v; try { const o = JSON.parse(v); return o && typeof o === 'object' ? o : null; } catch (_) { return null; } }
 
 // row: a snapshot row ({hebrew_niqqud, hebrew_plain, russian, meta?}) or a local sentence ({he_niqqud, he_plain, ru}).
+// The row's words and translation exactly as the device sends them to /api/word-gloss-ctx: { he, ru, words:[{ w }] }.
+function rowGlossInput(row) {
+  if (!row) return null;
+  let niq = String(row.he_niqqud || row.hebrew_niqqud || '').trim();
+  if (!niq) { const m = parseObj(row.meta_json) || parseObj(row.meta); niq = String(m && m.niqqud_derived && m.niqqud_derived.value || '').trim(); }
+  const words = niq ? ReaderMorph.words(niq) : ReaderMorph.words(String(row.he || row.he_plain || row.hebrew_plain || ''));
+  if (!words.length) return null;
+  return { he: words.join(' '), ru: normText(row.ru != null ? row.ru : row.russian), words: words.map(w => ({ w })) };
+}
+
 function rowGlossKey(row) {
   if (!row) return null;
   let niq = String(row.he_niqqud || row.hebrew_niqqud || '').trim();
@@ -24,4 +34,4 @@ function rowGlossKey(row) {
   return 'r2' + fnv(words.join(' ') + '\u0001' + ru) + ':' + words.length;
 }
 
-module.exports = { rowGlossKey, fnv, normText };
+module.exports = { rowGlossKey, rowGlossInput, fnv, normText };

@@ -280,10 +280,7 @@ function registerIngestRoutes(app, deps) {
       return res.status(400).json({ ok: false, error: "Неверный формат Gemini API Key", error_code: "GEMINI_KEY_INVALID" });
     }
     const scenario = getGeminiScenario("word-gloss-ctx");
-    const fileFor = (r) => {
-      const contentSha256 = crypto.createHash("sha256").update(wordGlossCtx.rowCacheKeyInput(r)).digest("hex");
-      return path.join(deps.geminiCacheDir, `word-gloss-ctx-v1-${buildGeminiCacheKey({ ...scenario, contentSha256 })}.json`);
-    };
+    const fileFor = (r) => require("./wordGlossCache.js").cacheFileFor(deps.geminiCacheDir, r, scenario);
     const done = [], todo = [];
     for (const r of rows) {
       const f = fileFor(r);
