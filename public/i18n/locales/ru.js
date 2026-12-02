@@ -5845,3 +5845,7 @@ Object.assign(window.I18N_LOCALES.ru.mediatheque.videoQueue, {"corrOpenAtlas": "
 
 // Live corpora phases 2–3 (3.11.942): atlases RC3.2/97002 and Ben-Yehuda works in the dot journal.
 Object.assign(window.I18N_LOCALES.ru.mediatheque.videoQueue, {"corrOpenWork": "Открыть произведение", "correctionsIntro": "Правки перевода и слоя «В контексте (ИИ)», которые dot уже выложил в опубликованные уроки, статьи Новостей, «Обзор дня», Инженерные атласы и произведения Бен-Иегуды. Каждую правку или весь пакет можно откатить: материал вернётся к прежнему тексту, ссылка и прогресс учеников сохранятся."});
+
+// Live corpora phase 4 (3.11.943): the owner's personal materials in the dot journal.
+Object.assign(window.I18N_LOCALES.ru.mediatheque.videoQueue, {"corrOpenRoom": "Открыть Зал", "correctionsIntro": "Правки перевода и слоя «В контексте (ИИ)», которые dot выложил в опубликованные уроки, статьи Новостей, «Обзор дня», Инженерные атласы, произведения Бен-Иегуды и ваши личные материалы. Правка личного материала доходит до текста, когда ваше устройство синхронизируется. Каждую правку или весь пакет можно откатить: материал вернётся к прежнему тексту, ссылка и прогресс сохранятся."});
+Object.assign(window.I18N_LOCALES.ru.mediatheque.videoQueue.corrStatus, {"pending": "ждёт синхронизации вашего устройства"});

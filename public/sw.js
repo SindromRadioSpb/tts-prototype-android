@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.942";
+const CACHE_VERSION = "v3.11.943";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -84,8 +84,8 @@ const PRECACHE_URLS = [
   "/js/dictionary-workbook.js?v=763",
   "/js/dictionary-ui.js?v=942",
   "/css/mediatheque.css?v=937",
-  "/js/mediatheque-ui.js?v=942",
-  "/js/mediatheque-video-queue.js?v=942",
+  "/js/mediatheque-ui.js?v=943",
+  "/js/mediatheque-video-queue.js?v=943",
   "/js/mediatheque-placement.js?v=929",
   "/js/mediatheque-core.js",
   "/js/mediatheque-editorial-core.js",
@@ -152,7 +152,7 @@ const PRECACHE_URLS = [
   "/css/pronunciation.css",
   "/js/pronunciation-lab.js",
   "/js/pronunciation-entry.js",
-  "/js/library-ui.js?v=942",
+  "/js/library-ui.js?v=943",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-reader.js?v=912",
@@ -238,7 +238,8 @@ const PRECACHE_URLS = [
   "/js/train-queue.js?v=461",
   "/js/retention-report.js?v=461",
   // CLG-P3 — Cloud Sync engine (dormant until explicit login+sync)
-  "/js/cloud-sync.js?v=837",
+  "/js/cloud-sync.js?v=943",
+  "/js/personal-corrections.js?v=943",
   "/js/publication-center.js?v=520",
   "/js/public-corpus-adapter.js?v=935",
   // CLG-P9 — «Дом наставника»: API-only модуль (данные из cloud API, действия через host-adapter)
@@ -399,9 +400,9 @@ const PRECACHE_URLS = [
   "/data/benyehuda/corpus-catalog-v13.json",
   // i18n
   "/i18n/index.js",
-  "/i18n/locales/ru.js?v=942",
-  "/i18n/locales/en.js?v=942",
-  "/i18n/locales/he.js?v=942",
+  "/i18n/locales/ru.js?v=943",
+  "/i18n/locales/en.js?v=943",
+  "/i18n/locales/he.js?v=943",
   // Local DB layer (OPFS + wa-sqlite WASM glue)
   "/db/wa-sqlite.mjs",
   "/db/wa-sqlite.wasm",

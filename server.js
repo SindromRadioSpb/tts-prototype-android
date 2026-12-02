@@ -1324,7 +1324,8 @@ app.use("/mockups", express.static(path.join(__dirname, "mockups")));
 // activates a new shell cache, so a mixed release fails closed and retries.
 const SHELL_INTEGRITY_PATHS = [
   "/tutor-connect.html",
-  "/js/cloud-sync.js?v=837",
+  "/js/cloud-sync.js?v=943",
+  "/js/personal-corrections.js?v=943",
   "/css/tutor-connect.css?v=1",
   "/js/tutor-connect.js?v=1",
   "/js/tutor-client.js?v=2",
@@ -1358,8 +1359,8 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/dictionary-workbook.js?v=763",
   "/js/dictionary-ui.js?v=942",
   "/css/mediatheque.css?v=937",
-  "/js/mediatheque-ui.js?v=942",
-  "/js/mediatheque-video-queue.js?v=942",
+  "/js/mediatheque-ui.js?v=943",
+  "/js/mediatheque-video-queue.js?v=943",
   "/js/mediatheque-placement.js?v=929",
   "/js/mediatheque-core.js",
   "/js/mediatheque-editorial-core.js",
@@ -1458,7 +1459,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/studio-media-editor.js?v=628",
   "/js/learning-compass-core.js",
   "/library.html",
-  "/js/library-ui.js?v=942",
+  "/js/library-ui.js?v=943",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-prefs.js?v=920",
@@ -1550,9 +1551,9 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/lesson-artifact.js",
   "/js/table-niqqud-normalizer.js?v=735",
   "/js/product-telemetry.js?v=669",
-  "/i18n/locales/ru.js?v=942",
-  "/i18n/locales/en.js?v=942",
-  "/i18n/locales/he.js?v=942",
+  "/i18n/locales/ru.js?v=943",
+  "/i18n/locales/en.js?v=943",
+  "/i18n/locales/he.js?v=943",
 ];
 let shellIntegrityCache = null;
 function shellIntegrity() {
@@ -4739,11 +4740,33 @@ const byCorrections = () => _byCorrections || (_byCorrections = require("./lib/b
 }));
 const byCorrectionsApi = { apply: (...a) => byCorrections().apply(...a), rollback: (...a) => byCorrections().rollback(...a),
   list: (...a) => byCorrections().list(...a), owns: (...a) => byCorrections().owns(...a) };
-// The server's readers of a body (agent, SEO) learn the corrected works at start (a few seconds after boot, DB ready).
-const _byPointersBoot = setTimeout(() => byCorrections().livePointers()
-  .then(m => { const R = require("./db/benyehudaLearningRelease"); for (const [id, p] of m) R.setLive(id, p); if (m.size) console.log("[benyehuda-live] pointers", m.size); })
-  .catch(e => console.error("[benyehuda-live] pointers failed:", e && e.message)), 5000);
-if (_byPointersBoot.unref) _byPointersBoot.unref();
+// The owner's personal materials (phase 4, plan docs/superpowers/plans/2026-12-02-live-corpora-p4-personal.md): dot reads
+// the owner's cloud copies and journals changes; the owner's device applies them after its sync.
+let _personalCorrections = null;
+const personalCorrections = () => _personalCorrections || (_personalCorrections = require("./lib/personalCorrections").createPersonalCorrections({
+  db: require("./db/sqlite").getDb(), artifacts: require("./db/learnerArtifactsRepo"), ownerId: async () => (await mediaOwnerActor()).id,
+}));
+const personalCorrectionsApi = { apply: (...a) => personalCorrections().apply(...a), rollback: (...a) => personalCorrections().rollback(...a),
+  list: (...a) => personalCorrections().list(...a), owns: (...a) => personalCorrections().owns(...a),
+  texts: (...a) => personalCorrections().texts(...a), text: (...a) => personalCorrections().text(...a) };
+require("./lib/personalCorrections").installDeviceRoutes(app, { api: personalCorrections, requireUser, requireCsrf,
+  json: bodyParser.json({ limit: "4kb" }), limiter: makeRateLimiter({ windowMs: 60_000, max: 240, name: "personal-corrections" }) });
+// The server's readers of a body (agent, SEO) learn the corrected works at start. The DB may still be migrating
+// (a fresh volume takes longer than a few seconds): getDb() throws until it is ready, so try again later and never
+// let the error escape the timer (3.11.942 crashed a slow boot here).
+const loadByPointers = attempt => {
+  const t = setTimeout(() => {
+    Promise.resolve().then(() => byCorrections().livePointers())
+      .then(m => { const R = require("./db/benyehudaLearningRelease"); for (const [id, p] of m) R.setLive(id, p); if (m.size) console.log("[benyehuda-live] pointers", m.size); })
+      .catch(e => {
+        _byCorrections = null;   // built against a DB that was not ready
+        if (attempt < 60) return loadByPointers(attempt + 1);
+        console.error("[benyehuda-live] pointers failed:", e && e.message);
+      });
+  }, 5000);
+  if (t.unref) t.unref();
+};
+loadByPointers(0);
 require("./mediaqueue/mediaQueueRoutes").mountMediaQueueRoutes(app, {
   queue: lazyQueue,
   relayAuth: lazyMember(s => s.relayAuth),
@@ -4765,11 +4788,12 @@ require("./mediaqueue/mediaQueueRoutes").mountMediaQueueRoutes(app, {
     let c = null;
     // A News correction (wave 2) rolled back from the owner's journal tab is handed to News.
     const news = { owns: ref => newsStore().repo.ownsCorrection(ref), rollback: (...a) => newsStore().repo.rollbackCorrections(...a) };
-    const get = () => c || (c = require("./mediaqueue/mediaCorrections").createMediaCorrections({ repo: getPublicationRepo(), ownerActor: mediaOwnerActor, news, delegates: [atlasCorrectionsApi, byCorrectionsApi] }));
+    const get = () => c || (c = require("./mediaqueue/mediaCorrections").createMediaCorrections({ repo: getPublicationRepo(), ownerActor: mediaOwnerActor, news, delegates: [atlasCorrectionsApi, byCorrectionsApi, personalCorrectionsApi] }));
     return { apply: (...a) => get().apply(...a), rollback: (...a) => get().rollback(...a), list: (...a) => get().list(...a) };
   })(),
   atlasCorrections: atlasCorrectionsApi,
   benyehudaCorrections: byCorrectionsApi,
+  personalCorrections: personalCorrectionsApi,
 });
 // Stage M3 (spec §5.2): each channel's RSS is read about once an hour (poll() skips channels read in the last 55 minutes),
 // first a few minutes after boot so frequent deploys do not leave candidates stale.

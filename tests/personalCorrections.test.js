@@ -1,0 +1,149 @@
+'use strict';
+// Live corrections, phase 4: the owner's personal materials (docs/superpowers/plans/2026-12-02-live-corpora-p4-personal.md).
+const test = require('node:test'), assert = require('node:assert/strict');
+const { openDb } = require('./helpers/newsDb.cjs');
+const { createPersonalCorrections, normalize } = require('../lib/personalCorrections');
+const PC = require('../public/js/personal-corrections.js');
+const initSqlJs = require('sql.js');
+const Core = require('../public/js/material-revision-core.js');
+const Repository = require('../public/js/material-revision-repository.js');
+
+const OWNER = 'owner-1';
+function cloudCopy(rows) {
+  return JSON.stringify({ schema_version: 1, texts: [{ title: 'Мой текст', text_key: 'tk-1', rows: rows.map((r, i) => ({ row_id: 's' + (i + 1), order_index: i, hebrew_plain: r[0], hebrew_niqqud: r[0], russian: r[1] })) }] });
+}
+async function setup(t, rows = [['שלום', 'привет'], ['בית', 'дом'], ['ים', 'море']]) {
+  const db = await openDb(['105_publication_corrections.sql']);
+  t.after(() => new Promise(r => db.close(r)));
+  const store = new Map([['tk-1', { payload_json: cloudCopy(rows), updated_at: '2026-12-01T00:00:00Z' }]]);
+  const reads = [];
+  const artifacts = {
+    listWithMeta: async uid => { reads.push(uid); return [...store].map(([k, v]) => ({ artifact_key: k, updated_at: v.updated_at, title: 'Мой текст', rows_count: rows.length })).concat([{ artifact_key: '__state__', updated_at: 'x' }]); },
+    get: async (uid, key) => { reads.push(uid); return store.has(key) ? { artifact_key: key, ...store.get(key) } : null; },
+    payloadJsonFor: async row => row.payload_json,
+  };
+  const pc = createPersonalCorrections({ db, artifacts, ownerId: async () => OWNER });
+  return { db, pc, store, reads, setCloud: r => store.set('tk-1', { payload_json: cloudCopy(r), updated_at: '2026-12-02T00:00:00Z' }) };
+}
+const DOT = { id: 'ed', kind: 'editor' };
+const batch = changes => ({ batch: { label: 'личное' }, targets: [{ text_key: 'tk-1', changes }] });
+
+test('dot reads only the owner library; a valid change waits for the device, invalid ones are rejected at once', async t => {
+  const { pc, reads } = await setup(t);
+  const list = await pc.texts();
+  assert.deepEqual(list.map(x => x.text_key), ['tk-1'], 'the state bundle is not a text');
+  const text = await pc.text('tk-1');
+  assert.deepEqual(text.rows.map(r => [r.row_id, r.order_index, r.russian]), [['s1', 0, 'привет'], ['s2', 1, 'дом'], ['s3', 2, 'море']]);
+  assert.ok(reads.every(u => u === OWNER));
+  const r = await pc.apply(DOT, batch([
+    { order_index: 0, expected: 'привет', replacement: 'здравствуй' },
+    { order_index: 1, expected: 'дома', replacement: 'жильё' },
+    { order_index: 9, expected: 'x', replacement: 'y' },
+    { order_index: 2, expected: 'море', replacement: 'a\nb' },
+    { order_index: 2, field: 'gloss', expected: null, replacement: {} },
+  ]), { idempotencyKey: 'a' });
+  assert.deepEqual(r.results.map(x => x.status + ':' + (x.code || '')), ['pending:', 'rejected:CORRECTION_EXPECTED_MISMATCH', 'rejected:PERSONAL_ROW_NOT_FOUND', 'rejected:CORRECTION_REPLACEMENT_INVALID', 'rejected:CORRECTION_FIELD_UNSUPPORTED']);
+  assert.equal(r.pending, 1);
+  const again = await pc.apply(DOT, batch([{ order_index: 0, expected: 'привет', replacement: 'салют' }]), { idempotencyKey: 'b' });
+  assert.equal(again.results[0].code, 'PERSONAL_ROW_PENDING', 'one waiting change per row');
+  const same = await pc.apply(DOT, batch([{ order_index: 0, expected: 'привет', replacement: 'здравствуй' }]), { idempotencyKey: 'a' });
+  assert.equal(same.batch_id, r.batch_id, 'idempotent');
+  const missing = await pc.apply(DOT, { batch: { label: 'x' }, targets: [{ text_key: 'nope', changes: [{ order_index: 0, expected: 'a', replacement: 'b' }] }] }, { idempotencyKey: 'c' });
+  assert.equal(missing.results[0].code, 'PERSONAL_TEXT_NOT_FOUND');
+  assert.deepEqual(await pc.pending(), [{ correction_id: r.results[0].correction_id, text_key: 'tk-1', order_index: 0, row_id: 's1', field: 'russian', expected: 'привет', replacement: 'здравствуй' }]);
+  assert.throws(() => normalize({ batch: { label: 'x' }, targets: [{ text_key: 'bad key!', changes: [] }] }), /PUBLICATION_INPUT_INVALID/);
+});
+
+test('receipts settle the journal; rollback withdraws a waiting change and reverses an applied one through the device', async t => {
+  const { pc, setCloud } = await setup(t);
+  const a = await pc.apply(DOT, batch([{ order_index: 0, expected: 'привет', replacement: 'здравствуй' }, { order_index: 1, expected: 'дом', replacement: 'жилище' }]), { idempotencyKey: 'a' });
+  const [c0, c1] = a.results.map(x => x.correction_id);
+  assert.deepEqual(await pc.receipt(c0, { result: 'applied', device: 'room' }), { ok: true, status: 'applied' });
+  assert.deepEqual(await pc.receipt(c0, { result: 'applied' }), { ok: true, status: 'applied', withdrawn: false }, 'a repeated receipt changes nothing');
+  await assert.rejects(pc.receipt(c1, { result: 'bogus' }), /PUBLICATION_INPUT_INVALID/);
+  // row 1 still waits: rolling back the batch withdraws it and reverses row 0 (the cloud copy has the device's text now)
+  setCloud([['שלום', 'здравствуй'], ['בית', 'дом'], ['ים', 'море']]);
+  const back = await pc.rollback(DOT, { batchId: a.batch_id });
+  assert.equal(back.withdrawn, 1);
+  assert.deepEqual(back.results.map(x => [x.order_index, x.status, x.before, x.after]), [[0, 'pending', 'здравствуй', 'привет']]);
+  assert.deepEqual(await pc.receipt(c1, { result: 'applied' }), { ok: true, status: 'rolled_back', withdrawn: true }, 'a device that applied a withdrawn change hears it');
+  const reverse = (await pc.pending())[0];
+  assert.equal(reverse.expected, 'здравствуй');
+  await pc.receipt(reverse.correction_id, { result: 'applied' });
+  const journal = await pc.list();
+  const original = journal.find(b => b.batch_id === a.batch_id);
+  assert.deepEqual(original.corrections.map(c => c.status), ['rolled_back', 'rolled_back']);
+  assert.ok(await pc.owns({ batchId: a.batch_id }));
+  assert.equal(await pc.owns({ batchId: 'pcb_nothing' }), false);
+  // the owner's own text wins
+  const b = await pc.apply(DOT, batch([{ order_index: 2, expected: 'море', replacement: 'морской простор' }]), { idempotencyKey: 'd' });
+  assert.deepEqual(await pc.receipt(b.results[0].correction_id, { result: 'changed' }), { ok: true, status: 'rejected' });
+  assert.equal((await pc.list()).find(x => x.batch_id === b.batch_id).corrections[0].reject_code, 'PERSONAL_ROW_CHANGED');
+});
+
+// ── device ──
+function fakeServer(pending) {
+  const receipts = [], withdrawn = new Set();
+  return { receipts, withdrawn, jfetch: async (method, path, body) => {
+    if (method === 'GET' && path === '/api/personal-corrections/pending') return { status: 200, json: { ok: true, pending } };
+    const m = /^\/api\/personal-corrections\/(pcr_[a-f0-9]{24})\/receipt$/.exec(path);
+    if (method === 'POST' && m) { receipts.push([m[1], body.result]); return { status: 200, json: withdrawn.has(m[1]) ? { ok: true, status: 'rolled_back', withdrawn: true } : { ok: true, status: body.result } }; }
+    return { status: 404, json: null };
+  } };
+}
+const id = n => 'pcr_' + String(n).repeat(24).slice(0, 24);
+async function device() {
+  const SQL = await initSqlJs(), db = new SQL.Database();
+  db.run(`CREATE TABLE texts(id TEXT PRIMARY KEY, text_key TEXT, source_meta_json TEXT, updated_at TEXT);
+    CREATE TABLE sentences(id TEXT PRIMARY KEY, text_id TEXT NOT NULL, order_index INTEGER NOT NULL, he_plain TEXT, he_niqqud TEXT, translit TEXT, translit_ru TEXT, ru TEXT,
+      meta_json TEXT, edit_meta_json TEXT, translation_provider TEXT, translation_meta_json TEXT, created_at TEXT, UNIQUE(text_id, order_index));
+    CREATE TABLE studio_media_packages(package_id TEXT PRIMARY KEY);
+    CREATE TABLE studio_caption_revisions(revision_id TEXT PRIMARY KEY, canonical_sha256 TEXT);
+    CREATE TABLE studio_text_media_bindings(text_id TEXT PRIMARY KEY, package_id TEXT, revision_id TEXT, revision_sha256 TEXT, mapping_json TEXT);`);
+  const migrations = await import('../public/db/migrations.js');
+  db.run(migrations.MIGRATIONS[45]);
+  const rows = (sql, p = []) => { const s = db.prepare(sql); s.bind(p); const out = []; while (s.step()) out.push(s.getAsObject()); s.free(); return out; };
+  const adapter = { dbQuery: async (sql, p) => rows(sql, p), dbRun: async (sql, p) => { const s = db.prepare(sql); s.run(p || []); s.free(); return { changes: db.getRowsModified() }; }, execRaw: async sql => db.run(sql) };
+  db.run("INSERT INTO texts VALUES ('t1','tk-1','{}','2026-12-01T00:00:00Z'),('t2','tk-2','{}','2026-12-01T00:00:00Z')");
+  db.run("INSERT INTO sentences(id,text_id,order_index,he_plain,he_niqqud,ru) VALUES ('s1','t1',0,'שלום','שלום','привет'),('s2','t1',1,'בית','בית','мой дом'),('s3','t1',2,'ים','ים','море'),('m1','t2',0,'ספר','ספר','книга'),('m2','t2',1,'עט','עט','ручка')");
+  const ldb = { ...adapter, updateSentence: async (textId, sid, f) => { await adapter.dbRun('UPDATE sentences SET ru=? WHERE id=? AND text_id=?', [f.ru, sid, textId]); await adapter.dbRun('UPDATE texts SET updated_at=? WHERE id=?', [new Date().toISOString(), textId]); } };
+  return { rows, ldb, repo: Repository.createRepository(adapter, Core) };
+}
+
+test('the device applies waiting changes: the owner text wins, a missing text waits, a withdrawn change is put back', async () => {
+  const d = await device();
+  const pending = [
+    { correction_id: id(1), text_key: 'tk-1', order_index: 0, row_id: 's1', field: 'russian', expected: 'привет', replacement: 'здравствуй' },
+    { correction_id: id(2), text_key: 'tk-1', order_index: 1, row_id: 's2', field: 'russian', expected: 'дом', replacement: 'жилище' },
+    { correction_id: id(3), text_key: 'tk-1', order_index: 2, row_id: 'gone', field: 'russian', expected: 'море', replacement: 'море' },
+    { correction_id: id(4), text_key: 'tk-1', order_index: 7, row_id: 'gone', field: 'russian', expected: 'x', replacement: 'y' },
+    { correction_id: id(5), text_key: 'tk-elsewhere', order_index: 0, row_id: 'z', field: 'russian', expected: 'a', replacement: 'b' },
+  ];
+  const srv = fakeServer(pending);
+  const out = await PC.applyPending({ ldb: d.ldb, jfetch: srv.jfetch, repo: d.repo, device: 'test' });
+  assert.deepEqual({ applied: out.applied, noop: out.noop, changed: out.changed, missing: out.missing, waiting: out.waiting }, { applied: 1, noop: 1, changed: 1, missing: 1, waiting: 1 });
+  assert.deepEqual(d.rows("SELECT ru FROM sentences WHERE text_id='t1' ORDER BY order_index").map(r => r.ru), ['здравствуй', 'мой дом', 'море']);
+  assert.notEqual(d.rows("SELECT updated_at FROM texts WHERE id='t1'")[0].updated_at, '2026-12-01T00:00:00Z', 'the next sync uploads the text');
+  assert.deepEqual(srv.receipts.map(r => r[1]), ['applied', 'changed', 'noop', 'missing']);
+  // withdrawn meanwhile: the row goes back
+  const srv2 = fakeServer([{ correction_id: id(6), text_key: 'tk-1', order_index: 2, row_id: 's3', field: 'russian', expected: 'море', replacement: 'морская гладь' }]);
+  srv2.withdrawn.add(id(6));
+  const out2 = await PC.applyPending({ ldb: d.ldb, jfetch: srv2.jfetch, repo: d.repo });
+  assert.equal(out2.withdrawn, 1);
+  assert.equal(d.rows("SELECT ru FROM sentences WHERE id='s3'")[0].ru, 'море');
+  // not the owner / signed out: nothing happens
+  assert.equal((await PC.applyPending({ ldb: d.ldb, jfetch: async () => ({ status: 403, json: { ok: false } }), repo: d.repo })).ok, false);
+});
+
+test('a promoted Studio material changes through a new table revision', async () => {
+  const d = await device();
+  const material = await d.repo.promoteLegacyText('t2');
+  const before = await d.repo.getCurrentRevision(material.material_id);
+  const srv = fakeServer([{ correction_id: id(7), text_key: 'tk-2', order_index: 1, row_id: 'm2', field: 'russian', expected: 'ручка', replacement: 'перо' }]);
+  const out = await PC.applyPending({ ldb: d.ldb, jfetch: srv.jfetch, repo: d.repo });
+  assert.equal(out.applied, 1);
+  const after = await d.repo.getCurrentRevision(material.material_id);
+  assert.equal(after.revision_no, before.revision_no + 1);
+  assert.equal(after.rows.find(r => r.stable_row_id === 'm2').ru, 'перо');
+  assert.equal(d.rows("SELECT ru FROM sentences WHERE id='m2'")[0].ru, 'перо', 'the projection follows the revision');
+});

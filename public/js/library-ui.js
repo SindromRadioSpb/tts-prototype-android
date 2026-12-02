@@ -5570,11 +5570,24 @@ function cloudSyncChangedLocalTruth(res) {
 async function _cloudRunSync(auto) {
   const CS = window.CloudSync; if (!CS) return;
   const els = _cloudEls();
-  try { const s=await CS.me(); if(!s||!roomCloudAccountBinding(s.user&&s.user.id).ok){if(!auto)_cloudStatus('✗ '+tt('room.groupAccess.profileMismatchShort','Профиль браузера принадлежит другому аккаунту'),'err');return {ok:false,error:'ACCOUNT_PROFILE_MISMATCH'};} } catch (_) { return {ok:false,error:'UNAUTHENTICATED'}; }
+  let isOwner = false;
+  try { const s=await CS.me(); isOwner=!!(s&&s.user&&String(s.user.role||'').toLowerCase()==='owner'); if(!s||!roomCloudAccountBinding(s.user&&s.user.id).ok){if(!auto)_cloudStatus('✗ '+tt('room.groupAccess.profileMismatchShort','Профиль браузера принадлежит другому аккаунту'),'err');return {ok:false,error:'ACCOUNT_PROFILE_MISMATCH'};} } catch (_) { return {ok:false,error:'UNAUTHENTICATED'}; }
   if (els.syncBtn) els.syncBtn.disabled = true;
   if (!auto) _cloudStatus(tt('room.cloud.syncing', 'Синхронизация…'));
   let res = null;
   try { res = await CS.fullSync(localDb, { auto: !!auto }); } catch (e) { res = { ok: false, error: String(e && e.message || e) }; }
+  // Live corpora phase 4: dot's corrections of the owner's personal materials are applied here, after the sync (this
+  // copy is current now), and a second sync carries the corrected texts to the cloud and the other devices.
+  if (isOwner && res && res.ok && window.PersonalCorrections && typeof CS.jfetch === 'function') {
+    try {
+      const repo = window.MaterialRevisionRepository && window.MaterialRevisionCore ? window.MaterialRevisionRepository.createRepository(localDbRaw, window.MaterialRevisionCore) : null;
+      const pc = await window.PersonalCorrections.applyPending({ ldb: localDbRaw, jfetch: CS.jfetch, repo, device: 'room' });
+      if (pc && pc.ok && (pc.applied || pc.withdrawn)) {
+        const again = await CS.fullSync(localDb, { auto: true });
+        res = { ...res, personalCorrections: pc, artifacts: (again && again.artifacts) || res.artifacts, down: { ...(res.down || {}), lwwApplied: Number((res.down || {}).lwwApplied || 0) + 1 } };
+      }
+    } catch (e) { try { console.warn('[personal-corrections]', e && e.message); } catch (_) {} }
+  }
   if (els.syncBtn) els.syncBtn.disabled = false;
   if (res && res.ok) {
     const up = res.up || {}, down = res.down || {};

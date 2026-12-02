@@ -178,3 +178,23 @@ _Обновлено: 2026-12-01._
 Если ученик сам переписал перевод строки в своей копии, его текст остаётся — правка его не перезаписывает.
 
 Коды отказа: `BY_WORK_NOT_CORRECTABLE`, `BY_ROW_NOT_FOUND` (нет строки с таким `order_index`), `BY_CONTEXT_NOT_PUBLISHED` (у произведения нет слоя ИИ), `CORRECTION_EXPECTED_MISMATCH`, `CORRECTION_REPLACEMENT_INVALID`, `CORRECTION_GLOSS_INVALID`, `CORRECTION_ROW_DUPLICATE`, `CORRECTION_FIELD_UNSUPPORTED`, `CORRECTION_INTERNAL` (сбой сервера — повтори позже).
+
+## Правки личных материалов владельца
+
+Только библиотека владельца (его личные тексты в облаке), только перевод строки (`russian`). Чужие аккаунты недоступны. Правка не сразу на сайте: тексты живут на устройствах владельца, поэтому сервер записывает правку в журнал со статусом «ждёт» (`pending`), а устройство владельца применяет её при ближайшей синхронизации Зала и отвечает итогом. Если владелец сам переписал строку, его текст остаётся (`PERSONAL_ROW_CHANGED`).
+
+1. **Список текстов:** `GET /api/corpora/personal/editor/texts?q=<часть названия>` под своим ключом → `texts[]: { text_key, title, rows, updated_at }` (свежие сверху).
+2. **Строки текста:** `GET /api/corpora/personal/editor/texts/<text_key>` → `text.rows[]: { row_id, order_index, hebrew_niqqud, hebrew_plain, russian }`. Это облачная копия; если владелец недавно правил на устройстве без синхронизации, она может отставать — тогда отказ `CORRECTION_EXPECTED_MISMATCH`, перечитай позже.
+3. **Пакет:** `POST /api/corpora/personal/editor/corrections`, до 20 текстов и 200 правок:
+   ```json
+   { "batch": { "label": "Личное: проверка перевода", "reason": "по просьбе владельца" },
+     "targets": [ { "text_key": "<text_key>", "changes": [
+       { "order_index": 3, "field": "russian", "expected": "<текущий russian, точно>", "replacement": "<исправленный>", "defect": "что было не так" } ] } ] }
+   ```
+   Ответ: `{ ok, batch_id, applied, rejected, pending, results: [ { correction_id, text_key, order_index, status, code?, before, after } ] }`; `status: "pending"` — правка принята и ждёт устройство.
+4. **Журнал:** `GET /api/corpora/personal/editor/corrections?limit=30`; статусы: `pending` (ждёт устройство), `applied`, `noop` (уже было так), `rejected` (`PERSONAL_ROW_CHANGED` — владелец изменил строку сам; `PERSONAL_ROW_NOT_FOUND` — строки больше нет), `rolled_back`.
+5. **Откат по просьбе владельца:** `POST /api/corpora/personal/editor/corrections/rollback` с `{ "batchId": "…" }` или `{ "correctionId": "…" }`. Ждущая правка просто отзывается; применённая получает обратную правку, которую так же применит устройство.
+
+На одну строку — одна ждущая правка (`PERSONAL_ROW_PENDING`); дождись итога, потом правь снова.
+
+Коды отказа: `PERSONAL_TEXT_NOT_FOUND` (нет такого текста в облаке владельца), `PERSONAL_ROW_NOT_FOUND`, `PERSONAL_ROW_PENDING`, `CORRECTION_EXPECTED_MISMATCH`, `CORRECTION_REPLACEMENT_INVALID` (пусто, перевод строки внутри или длиннее 4000), `CORRECTION_FIELD_UNSUPPORTED` (не `russian`), `CORRECTION_ROW_DUPLICATE`, `CORRECTION_INTERNAL`.

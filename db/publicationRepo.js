@@ -1492,7 +1492,7 @@ function createPublicationRepo(options = {}) {
   // Rows left `pending` by an interrupted batch: applied when the live lesson carries their text, otherwise rejected.
   async function reconcilePendingCorrections() {
     // News corrections (wave 2) commit in one transaction and are never pending; they are not reconciled here.
-    const rows = await dbAll(database, "SELECT * FROM publication_corrections WHERE status='pending' AND corpus_id NOT IN ('news','news-overview','atlas','benyehuda')");
+    const rows = await dbAll(database, "SELECT * FROM publication_corrections WHERE status='pending' AND corpus_id NOT IN ('news','news-overview','atlas','benyehuda','personal')");
     const touched = new Set(), lineage = new Map();
     for (const r of rows) {
       touched.add(r.batch_id);

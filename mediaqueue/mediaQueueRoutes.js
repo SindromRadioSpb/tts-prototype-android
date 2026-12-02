@@ -17,7 +17,7 @@ function storageErrorCode(error) {
 const safeEqual =(a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 
 function mountMediaQueueRoutes(app, { queue, relayAuth, resolveUser, audit = () => {}, readLimiter = null, writeLimiter = null, workerLimiter = null,
-  editorAuth = null, dailyPublisher = null, dotTask = null, editorLimiter = null, channels = null, corrections = null, atlasCorrections = null, benyehudaCorrections = null }) {
+  editorAuth = null, dailyPublisher = null, dotTask = null, editorLimiter = null, channels = null, corrections = null, atlasCorrections = null, benyehudaCorrections = null, personalCorrections = null }) {
   const pass = (req, res, next) => next();
   const read = readLimiter || pass, write = writeLimiter || pass, worker = workerLimiter || pass;
   const json = express.json({ limit: '16kb' });
@@ -236,8 +236,20 @@ function mountMediaQueueRoutes(app, { queue, relayAuth, resolveUser, audit = () 
       // Live corpora (spec 2026-12-01-live-corpora §3–§5): dot corrects the engineering atlases and Ben-Yehuda works
       // with its key; one route set per corpus, the same request shape.
       const meta = (req, actor) => ({ idempotencyKey: idem(req) || '', actorLabel: 'editor:' + actor.editor_id, source: 'dot' });
-      for (const [corpus, api] of [['atlas', atlasCorrections], ['benyehuda', benyehudaCorrections]]) {
+      for (const [corpus, api] of [['atlas', atlasCorrections], ['benyehuda', benyehudaCorrections], ['personal', personalCorrections]]) {
         if (!api) continue;
+        // Personal materials (phase 4): dot reads the owner's cloud copies to find the rows it corrects.
+        if (typeof api.texts === 'function') {
+          app.get('/api/corpora/' + corpus + '/editor/texts', read, noStore, async (req, res) => {
+            const actor = await editorFor(req, res, { ownerMay: true }); if (!actor) return;
+            try { res.json({ ok: true, texts: await api.texts({ q: req.query.q, limit: req.query.limit }) }); } catch (e) { sendCoded(res, e); }
+          });
+          app.get('/api/corpora/' + corpus + '/editor/texts/:key', read, noStore, async (req, res) => {
+            const actor = await editorFor(req, res, { ownerMay: true }); if (!actor) return;
+            try { const t = await api.text(req.params.key); if (!t) return res.status(404).json({ ok: false, error: 'PERSONAL_TEXT_NOT_FOUND' }); res.json({ ok: true, text: t }); }
+            catch (e) { sendCoded(res, e); }
+          });
+        }
         app.post('/api/corpora/' + corpus + '/editor/corrections', ed, bigJson, noStore, async (req, res) => {
           const actor = await editorFor(req, res, { mutating: true }); if (!actor) return;
           try {

@@ -5830,3 +5830,7 @@ Object.assign(window.I18N_LOCALES.en.mediatheque.videoQueue, {"corrOpenAtlas": "
 
 // Live corpora phases 2–3 (3.11.942): atlases RC3.2/97002 and Ben-Yehuda works in the dot journal.
 Object.assign(window.I18N_LOCALES.en.mediatheque.videoQueue, {"corrOpenWork": "Open the work", "correctionsIntro": "Fixes to translations and the AI word translation layer that dot has already put into published lessons, News articles, the Daily overview, the Engineering atlases and Ben-Yehuda works. Roll back one fix or a whole batch: the material returns to its previous text, its link and learners' progress stay."});
+
+// Live corpora phase 4 (3.11.943): the owner's personal materials in the dot journal.
+Object.assign(window.I18N_LOCALES.en.mediatheque.videoQueue, {"corrOpenRoom": "Open the Reading Room", "correctionsIntro": "Fixes to translations and the AI word translation layer that dot has put into published lessons, News articles, the Daily overview, the Engineering atlases, Ben-Yehuda works and your personal materials. A fix to a personal material reaches the text when your device syncs. Roll back one fix or a whole batch: the material returns to its previous text, its link and progress stay."});
+Object.assign(window.I18N_LOCALES.en.mediatheque.videoQueue.corrStatus, {"pending": "waiting for your device to sync"});

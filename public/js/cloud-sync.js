@@ -701,7 +701,7 @@
   }
 
   return {
-    me: me, login: login, logout: logout,
+    me: me, login: login, logout: logout, jfetch: jfetch,
     syncUp: syncUp, syncDown: syncDown, fullSync: fullSync, reconcile: reconcile,
     healLocalProjections: healLocalProjections,
     syncArtifacts: syncArtifacts,

@@ -5839,3 +5839,7 @@ Object.assign(window.I18N_LOCALES.he.mediatheque.videoQueue, {"corrOpenAtlas": "
 
 // Live corpora phases 2–3 (3.11.942): atlases RC3.2/97002 and Ben-Yehuda works in the dot journal.
 Object.assign(window.I18N_LOCALES.he.mediatheque.videoQueue, {"corrOpenWork": "פתיחת היצירה", "correctionsIntro": "תיקוני תרגום ושכבת תרגום המילים בבינה מלאכותית ש-dot כבר הכניס לשיעורים שפורסמו, לכתבות בחדשות, לסקירה היומית, לאטלסים ההנדסיים וליצירות מפרויקט בן־יהודה. אפשר לבטל תיקון אחד או חבילה שלמה: החומר חוזר לנוסח הקודם, הקישור וההתקדמות של הלומדים נשמרים."});
+
+// Live corpora phase 4 (3.11.943): the owner's personal materials in the dot journal.
+Object.assign(window.I18N_LOCALES.he.mediatheque.videoQueue, {"corrOpenRoom": "פתיחת חדר הקריאה", "correctionsIntro": "תיקוני תרגום ושכבת תרגום המילים בבינה מלאכותית ש-dot הכניס לשיעורים שפורסמו, לכתבות בחדשות, לסקירה היומית, לאטלסים ההנדסיים, ליצירות מפרויקט בן־יהודה ולחומרים האישיים שלך. תיקון בחומר אישי מגיע לטקסט כשהמכשיר שלך מסתנכרן. אפשר לבטל תיקון אחד או חבילה שלמה: החומר חוזר לנוסח הקודם, הקישור וההתקדמות נשמרים."});
+Object.assign(window.I18N_LOCALES.he.mediatheque.videoQueue.corrStatus, {"pending": "ממתין לסנכרון המכשיר שלך"});

@@ -39,19 +39,24 @@
     // Live corpora: the engineering atlases 97001, 97001 RC3.2 and 97002 (an item of a page).
     'corrOpenAtlas', 'corrAtlasPage',
     // Live corpora: a Ben-Yehuda work (a row of the work).
-    'corrOpenWork'];
+    'corrOpenWork',
+    // Personal materials (phase 4): a change waits for the owner's device.
+    'corrOpenRoom', 'corrStatus.pending'];
   const CORR_FIELDS = ['title_ru', 'subtitle_ru', 'lead_ru'];
   // Where a journal row opens: a Mediatheque lesson, a News article (slug news-<outlet>) or a «Обзор дня» day.
   function correctionLink(c) {
     const atlas = /^atlas-(a[0-9]{5}(?:rc[0-9]+)?)$/.exec(String(c.slug || ''));
     if (atlas) return { href: '/library.html#room=atlas:' + atlas[1], key: 'videoQueue.corrOpenAtlas' };
+    if (c.slug === 'personal') return { href: '/library.html', key: 'videoQueue.corrOpenRoom' };
     if (c.slug === 'benyehuda' && /^\d{1,8}$/.test(String(c.public_work_id || ''))) return { href: '/library.html?corpus_work=' + c.public_work_id, key: 'videoQueue.corrOpenWork' };
     const day = /^news-overview-(\d{4}-\d{2}-\d{2})$/.exec(String(c.slug || ''));
     if (day) return { href: '/news.html?view=overview&amp;day=' + day[1], key: 'videoQueue.corrOpenOverview' };
     if (/^news-/.test(String(c.slug || ''))) return { href: '/library.html?news=' + encodeURIComponent(c.public_work_id), key: 'videoQueue.corrOpenNews' };
     return { href: '/library.html?public_corpus=' + encodeURIComponent(c.slug) + '&amp;public_work=' + encodeURIComponent(c.public_work_id), key: 'videoQueue.corrOpen' };
   }
-  const CORR_MARK = { applied: '✓', rejected: '✕', noop: '=', rolled_back: '↶' };
+  const CORR_MARK = { applied: '✓', rejected: '✕', noop: '=', rolled_back: '↶', pending: '⏳' };
+  // A correction that can still be rolled back: live, or (personal materials) waiting for the owner's device.
+  const CORR_LIVE = c => c.status === 'applied' || (c.status === 'pending' && c.slug === 'personal');
   // These codes promise another try; on a failed_* job (attempts used up) the final wording is shown instead.
   const FINAL_HINT_CODES = ['ACQUIRE_FAILED', 'LEASE_EXPIRED', 'YOUTUBE_BLOCKED', 'TOOL_MISSING'];
   const POLL_MS = 15000;
@@ -148,18 +153,18 @@
       gloss ? t('videoQueue.corrField.gloss') : null, c.start_ms != null ? mmss(c.start_ms) : null].filter(Boolean).join(' · ');
     const link = correctionLink(c), href = link.href;
     const shown = v => gloss ? glossSummary(v, t) : String(v || '');
-    const text = c.status === 'applied' || c.status === 'rolled_back'
+    const text = c.status === 'applied' || c.status === 'rolled_back' || c.status === 'pending'
       ? `<p class="ml-corr-text" dir="auto"><del>${esc(shown(c.before_text))}</del></p><p class="ml-corr-text" dir="auto"><ins>${esc(shown(c.after_text))}</ins></p>`
       : `<p class="ml-corr-text" dir="auto">${esc(shown(c.before_text))}</p>`;
     const status = t('videoQueue.corrStatus.' + c.status) + (c.reject_code ? ' · ' + c.reject_code : '');
-    const action = c.status === 'applied' ? `<div class="ml-actions"><button type="button" data-vq-corr="one" data-id="${esc(c.correction_id)}">${esc(t('videoQueue.corrRollbackOne'))}</button></div>` : '';
+    const action = CORR_LIVE(c) ? `<div class="ml-actions"><button type="button" data-vq-corr="one" data-id="${esc(c.correction_id)}">${esc(t('videoQueue.corrRollbackOne'))}</button></div>` : '';
     return `<li class="ml-vq-row ml-corr-row" data-status="corr-${esc(c.status)}"><div class="ml-vq-main"><span class="ml-vq-mark" aria-hidden="true">${CORR_MARK[c.status] || '·'}</span>`
       + `<div><small><a href="${href}" target="_blank" rel="noopener">${esc(t(link.key))}</a> · ${esc(where)}</small>${text}`
       + (c.defect ? `<p class="ml-vq-tr" dir="auto">${esc(c.defect)}</p>` : '') + `<p class="ml-vq-status">${esc(status)}</p></div></div>${action}</li>`;
   }
   // One batch: its label, date and counts; the rows open under it.
   function correctionBatchHtml(b, { t, esc }) {
-    const live = (b.corrections || []).filter(c => c.status === 'applied').length;
+    const live = (b.corrections || []).filter(CORR_LIVE).length;
     const title = b.label;
     const meta = [shortDate(b.created_at) + ' ' + clock(b.created_at), b.source === 'dot' ? 'dot' : t('videoQueue.corrByOwner')].filter(Boolean).join(' · ');
     const counts = t('videoQueue.corrCounts', { applied: b.applied, rejected: b.rejected, rolled: b.rolled_back || 0 });
