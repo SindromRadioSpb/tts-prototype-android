@@ -275,7 +275,8 @@ function createMediaQueue({ db, dataDir, now = () => Date.now() } = {}) {
       [clip(code, 60), clip(detail, 300), iso(), r.job_id]);
     return get(r.job_id);
   }
-  async function markPublished(jobId, { slug, workId }) {
+  async function markPublished(jobId, { slug, workId }, transactionDb = db) {
+    if (transactionDb !== db) throw new Error('Media queue finalization must use the publication transaction connection');
     const r = await mustRow(jobId), t = iso();
     // The same result recorded twice (a resend raced the first answer) is not an error.
     if (r.status === 'published' && r.published_slug === String(slug) && r.published_work_id === String(workId)) return publicJob(r);

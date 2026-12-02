@@ -151,14 +151,14 @@ function createPublicationRepo(options = {}) {
   const saveIdempotency = (actor, operation, key, hash, result) => dbRun(database,
     `INSERT INTO publication_idempotency(actor_user_id,operation,idempotency_key,request_sha256,result_json,created_at)
      VALUES(?,?,?,?,?,?)`, [actorId(actor), operation, key, hash, canonicalJson(result), now()]);
-  const withIdempotency = (actor, operation, opts, request, action) => serialize(async () => {
+  const withIdempotency = (actor, operation, opts, request, action, beforeCommit) => serialize(async () => {
     const key = idemKey(opts && opts.idempotencyKey);
     const hash = requestHash(request);
     return transaction(async () => {
       const prior = await existingIdempotency(actor, operation, key, hash);
-      if (prior) return prior;
-      const result = await action(key);
-      await saveIdempotency(actor, operation, key, hash, result);
+      const result = prior || await action(key);
+      if (!prior) await saveIdempotency(actor, operation, key, hash, result);
+      if (beforeCommit) await beforeCommit(database);
       return result;
     });
   });
@@ -1064,7 +1064,9 @@ function createPublicationRepo(options = {}) {
       undo_json=NULL,updated_by=excluded.updated_by,updated_at=excluded.updated_at`, [revision, canonicalJson(Mediatheque.validate(draftStructure, { publicOnly: true })), actorId(actor), at]);
     return { edition_id: editionId, revision };
   }
-  async function publishMediathequeDailyAddition(actor, input = {}, opts) {
+  // beforeCommit is an internal queue hook, never accepted from an HTTP body.
+  // The shelf, draft and job receipt must become visible as one SQLite transaction.
+  async function publishMediathequeDailyAddition(actor, input = {}, opts, beforeCommit) {
     mediathequeOwner(actor);
     const ref = input.ref, retireKeys = Array.isArray(input.retireKeys) ? input.retireKeys.map(String) : [];
     if (!ref || ref.kind !== 'public') fail('PUBLICATION_INPUT_INVALID', 400);
@@ -1076,7 +1078,7 @@ function createPublicationRepo(options = {}) {
       // «Разложить» (spec 2026-11-28): the 5-day stay in «Видео дня» counts from here.
       await dbRun(database, 'INSERT OR IGNORE INTO media_daily_seen(item_key,first_seen_at) VALUES(?,?)', [Mediatheque.refKey(ref), now()]);
       return writeNarrowEdition(actor, dailyCommands(published.structure, ref, retireKeys), dailyCommands(draftBase, ref, retireKeys), draft.revision);
-    });
+    }, beforeCommit);
   }
   // «Разложить» (docs/superpowers/specs/2026-11-28-mediatheque-daily-sorting-design.md): the owner places one material
   // into public topics/collections at once — the same narrow edition as dot's, so no other draft edit gets published.

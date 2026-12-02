@@ -184,7 +184,54 @@ test('an archive defect stays 400 for dot; a server-side failure is MEDIA_PUBLIS
   const h = await setup(t);
   const job = await takenJob(h, 'bbbbbbbbbbb');
   await assert.rejects(h.publisher.publish(job.job_id, 'ed1', await archiveBytes('x', VIDEO)), e => e.code === 'MATERIAL_SOURCE_MISMATCH' && e.status === 400);
-  const p = failOnce(h, 'publish', 'SQLITE_BUSY', undefined);
-  await assert.rejects(p.publish(job.job_id, 'ed1', await archiveBytes('y', 'bbbbbbbbbbb')), e => e.code === 'MEDIA_PUBLISH_RETRY' && e.status === 409 && /SQLITE_BUSY/.test(JSON.stringify(e.detail)));
+  const p = failOnce(h, 'publish', 'SQLITE_IOERR', undefined);
+  await assert.rejects(p.publish(job.job_id, 'ed1', await archiveBytes('y', 'bbbbbbbbbbb')), e => e.code === 'MEDIA_PUBLISH_RETRY' && e.status === 409 && e.detail.code === 'SQLITE_IOERR' && e.detail.stage === 'publish-corpus');
   assert.equal((await h.queue.get(job.job_id)).error_code, 'MEDIA_PUBLISH_RETRY');
+});
+
+
+test('finalization rolls back both shelf and queue when the last write fails; identical replay closes the job', async t => {
+  const h = await setup(t);
+  const job = await takenJob(h);
+  const bytes = await archiveBytes('atomic');
+  let armed = true;
+  const queue = new Proxy(h.queue, { get: (target, key) => key === 'markPublished' ? async (...args) => {
+    const done = await target.markPublished(...args);
+    if (armed) {
+      armed = false;
+      throw Object.assign(new Error('write interrupted'), { code: 'SQLITE_IOERR' });
+    }
+    return done;
+  } : target[key] });
+  const p = createDailyPublisher({ repo: h.repo, queue, ownerActor: async () => ({ id: 'owner', role: 'owner' }) });
+  await assert.rejects(p.publish(job.job_id, 'ed1', bytes),
+    e => e.code === 'MEDIA_PUBLISH_RETRY' && e.detail.stage === 'finalize');
+  assert.equal((await h.queue.get(job.job_id)).status, 'dot_taken');
+  assert.equal((await h.repo.getPublicMediatheque()).items.length, 1, 'corpus publish survived');
+  assert.equal((await daily(h)).length, 0, 'no half-committed shelf entry');
+  const r = await p.publish(job.job_id, 'ed1', bytes);
+  assert.equal(r.job.status, 'published');
+  assert.equal((await h.repo.getPublicMediatheque()).items.length, 1);
+  assert.equal((await daily(h)).length, 1);
+});
+
+test('transient SQLite contention is retried without a second upload or shelf entry', async t => {
+  const h = await setup(t);
+  const job = await takenJob(h);
+  const bytes = await archiveBytes('contention');
+  const delays = [];
+  let attempted = 0;
+  const repo = new Proxy(h.repo, { get: (target, key) => key === 'publishMediathequeDailyAddition' ? async (...args) => {
+    if (++attempted === 1) throw Object.assign(new Error('SQLITE_ERROR: cannot start a transaction within a transaction'), { code: 'SQLITE_ERROR' });
+    if (attempted === 2) throw Object.assign(new Error('database is locked'), { code: 'SQLITE_BUSY' });
+    return target[key](...args);
+  } : target[key] });
+  const p = createDailyPublisher({ repo, queue: h.queue, ownerActor: async () => ({ id: 'owner', role: 'owner' }),
+    wait: async ms => delays.push(ms) });
+  const r = await p.publish(job.job_id, 'ed1', bytes);
+  assert.equal(r.job.status, 'published');
+  assert.equal(r.job.upload_count, 1);
+  assert.deepEqual(delays, [80, 200]);
+  assert.equal((await daily(h)).length, 1);
+  assert.equal((await h.repo.getPublicMediatheque()).items.length, 1);
 });

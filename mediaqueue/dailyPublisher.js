@@ -20,8 +20,18 @@ const workIdOf = sourceWorkId => 'work-' + sha('MY_TEXTS:local:' + sourceWorkId)
 // Codes of the archive checks: dot can fix these by changing the archive. Everything else is the server's (review M2-I5).
 const ARCHIVE_CODE = /^(MATERIAL_|PACKAGE_|ZIP_|MANIFEST_|CANONICAL_|GRAPH_|PLAYBACK_SOURCE_INVALID|SOURCE_SNAPSHOT_INVALID)/;
 const coded = (code, status, detail = null) => Object.assign(new Error(code), { code, status, detail });
+const isWriteContention = e => /^SQLITE_(BUSY|LOCKED)(_|$)/.test(String(e?.code || ''))
+  || (e?.code === 'SQLITE_ERROR' && /cannot start a transaction within a transaction/i.test(e.message || ''));
+async function retryWriteContention(work, wait) {
+  for (const delay of [0, 80, 200]) {
+    if (delay) await wait(delay);
+    try { return await work(); }
+    catch (error) { if (!isWriteContention(error) || delay === 200) throw error; }
+  }
+}
 
-function createDailyPublisher({ repo, queue, ownerActor, now = () => Date.now(), log = () => {} }) {
+
+function createDailyPublisher({ repo, queue, ownerActor, now = () => Date.now(), log = () => {}, wait = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
   const day = () => new Date(now()).toISOString().slice(0, 10);
   // One publication at a time: the steps share the corpus draft and the Mediatheque structure (review M2-I3).
   // The repository's queue is shared with dot's corrections (spec 2026-12-01-dot-corrections): both edit the corpus draft.
@@ -36,13 +46,16 @@ function createDailyPublisher({ repo, queue, ownerActor, now = () => Date.now(),
       const item = (await repo.getPublicMediatheque()).items.find(i => i.ref.slug === begun.job.published_slug && i.ref.workId === begun.job.published_work_id);
       return { job: begun.job, material: { slug: begun.job.published_slug, workId: begun.job.published_work_id, title: item ? item.title : null }, repeat: true };
     }
-    const job = begun.job, owner = await ownerActor();
+    const job = begun.job;
     const o = step => ({ idempotencyKey: `mq-${job.job_id}-${begun.uploadNo}-${step}` });
-    let copiedSource = null, corpusPublished = false;
+    let owner, copiedSource = null, corpusPublished = false, stage = 'owner';
     try {
+      owner = await ownerActor();
+      stage = 'prepare';
       // An unreadable ZIP throws without a code: it is an invalid archive, as on the owner's route.
       const prepared = await repo.prepareMediathequeArchive(owner, archiveBytes, { mode: 'youtube', youtubeUrl: job.url })
         .catch(e => { throw e && e.code ? e : coded('MATERIAL_ARCHIVE_INVALID', 400); });
+      stage = 'corpus';
       let corpus = (await repo.listPublisherCorpora(owner)).find(c => c.slug === DAILY_SLUG);
       if (!corpus) corpus = await repo.createCorpus(owner, { slug: DAILY_SLUG, title: DAILY_VIDEO.title, description: '' }, o('corpus'));
       const fresh = async () => {
@@ -50,9 +63,10 @@ function createDailyPublisher({ repo, queue, ownerActor, now = () => Date.now(),
         if (!d.draft) { await repo.createRevisionDraft(owner, corpus.corpus_id, o('revision-' + Date.now())); d = await repo.getPublisherCorpus(owner, corpus.corpus_id); }
         return d;
       };
-      const liveWorks = async () => new Set((await repo.getPublicMediatheque()).items.filter(i => i.ref.slug === DAILY_SLUG).map(i => i.ref.workId));
+      const listLive = async () => (await repo.getPublicMediatheque()).items;
       const target = workIdOf('archive_' + prepared.contentRoot);
-      let live = await liveWorks();
+      let items = await listLive();
+      const live = new Set(items.filter(i => i.ref.slug === DAILY_SLUG).map(i => i.ref.workId));
       if (!live.has(target)) {
         // A copy that a crashed upload left in the draft is dropped first, so it is never published by this job (M2-I2).
         let detail = await fresh();
@@ -62,29 +76,36 @@ function createDailyPublisher({ repo, queue, ownerActor, now = () => Date.now(),
           await repo.discardMediathequePendingImport(owner, { slug: DAILY_SLUG, sourceWorkId: extras[0].source_work_id }, o('residue'));
           detail = await fresh();
         }
+        stage = 'copy';
         const title = prepared.title || job.title || job.video_id;
         const copied = await repo.copyMediathequeArchive(owner, corpus.corpus_id, { token: prepared.token, title, description: '',
           creator: job.channel_title || 'YouTube', expectedVersion: detail.draft.version }, o('copy'));
         copiedSource = copied.items[0].source_work_id;
+        stage = 'rights';
         const date = day();
         const rights = await repo.recordMaterialRights(owner, corpus.corpus_id, { itemIds: copied.items.map(i => i.item_id), expectedVersion: copied.draft_version,
           preset: { public_read_allowed: true, public_stream_allowed: true, package_download_allowed: true, basis: 'OWNER_ATTESTATION_MEDIA_' + date.replaceAll('-', '_'), asserted_at: date } }, o('rights'));
+        stage = 'validate';
         const validation = await repo.validateDraft(owner, corpus.corpus_id, rights.draft_version);
         if (!validation.ready) throw coded((validation.blockers[0] && validation.blockers[0].code) || 'SOURCE_SNAPSHOT_INVALID', 400);
-        await repo.publish(owner, corpus.corpus_id, { expectedVersion: rights.draft_version }, o('publish'));
+        stage = 'publish-corpus';
+        await retryWriteContention(() => repo.publish(owner, corpus.corpus_id, { expectedVersion: rights.draft_version }, o('publish')), wait);
         corpusPublished = true;
-        live = await liveWorks();
+        items = await listLive();
       }
       // Already public (an earlier upload of this archive stopped after the corpus publish, M2-I1): go on from here.
-      const items = (await repo.getPublicMediatheque()).items;
+      stage = 'find-public-work';
       const item = items.find(i => i.ref.slug === DAILY_SLUG && i.ref.workId === target);
       if (!item) throw coded('MEDIA_PUBLISH_RETRY', 409, { code: 'NOT_PUBLIC_AFTER_PUBLISH' });
       // Materials of dot older than 30 days leave «Видео дня» (they stay public in their corpus).
+      stage = 'finalize';
       const old = await queue.retireCandidates(new Date(now() - RETIRE_AFTER_MS).toISOString());
       const retireKeys = old.map(r => items.find(i => i.ref.slug === r.published_slug && i.ref.workId === r.published_work_id))
         .filter(Boolean).map(i => Mediatheque.refKey(i.ref));
-      await repo.publishMediathequeDailyAddition(owner, { ref: item.ref, retireKeys }, o('daily'));
-      const done = await queue.markPublished(job.job_id, { slug: DAILY_SLUG, workId: target });
+      let done;
+      await retryWriteContention(() => repo.publishMediathequeDailyAddition(owner, { ref: item.ref, retireKeys }, o('daily'), async transactionDb => {
+        done = await queue.markPublished(job.job_id, { slug: DAILY_SLUG, workId: target }, transactionDb);
+      }), wait);
       log(`media-queue: ${job.video_id} published as ${DAILY_SLUG}/${target} by ${editorId}`);
       return { job: done, material: { slug: DAILY_SLUG, workId: target, title: item.title }, repeat: false };
     } catch (e) {
@@ -97,8 +118,10 @@ function createDailyPublisher({ repo, queue, ownerActor, now = () => Date.now(),
       if (e instanceof MediaQueueError) err = e;
       else if (ARCHIVE_CODE.test(raw)) err = new MediaQueueError(raw, 400, e.detail || null);
       else if (raw === 'MEDIA_DAILY_DRAFT_BUSY' || raw === 'MEDIA_PUBLISH_RETRY') err = new MediaQueueError(raw, 409, e.detail || null);
-      else { err = new MediaQueueError('MEDIA_PUBLISH_RETRY', 409, { code: raw || 'INTERNAL' }); log('media-queue: publish failed ' + (raw || (e && e.stack) || e)); }
-      await queue.publishFailed(job.job_id, err.code, err.detail ? JSON.stringify(err.detail).slice(0, 300) : null).catch(() => {});
+      else err = new MediaQueueError('MEDIA_PUBLISH_RETRY', 409, { code: raw || 'INTERNAL', stage });
+      if (err.code === 'MEDIA_PUBLISH_RETRY') log(`media-queue: ${job.job_id} publish failed at ${stage}: ${raw || 'INTERNAL'} ${String(e?.message || '').slice(0, 180)}`);
+      await retryWriteContention(() => queue.publishFailed(job.job_id, err.code, err.detail ? JSON.stringify(err.detail).slice(0, 300) : null), wait)
+        .catch(failure => log(`media-queue: ${job.job_id} could not record publish failure: ${failure?.code || 'INTERNAL'}`));
       throw err;
     }
   }
