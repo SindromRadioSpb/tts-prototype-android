@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.947";
+const CACHE_VERSION = "v3.11.948";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -585,6 +585,9 @@ self.addEventListener("fetch", (event) => {
   // Product Pulse is an owner-only operational shell. Never let CacheStorage
   // bypass the server-side auth boundary or serve an old contract after deploy.
   if (url.pathname === "/pulse.html") return;
+
+  // YAEL HTML/assets and attempt responses are account-scoped, online-only.
+  if (/^\/(?:api\/)?yael(?:\/|$)/i.test(url.pathname)) return;
 
   // O-015: a plain reload of the only open tab brings a waiting release. The
   // reloading document is already leaving, so nothing else runs this worker's

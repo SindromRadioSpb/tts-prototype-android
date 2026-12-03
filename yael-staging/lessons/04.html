@@ -1,0 +1,253 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>YAEL · Письменная мастерская: от позиции к аргументу</title>
+<style>
+:root{color:#132825;background:#f2f6f4;font:17px/1.55 system-ui,sans-serif;--accent:#125849;--line:#c7d9d3}
+*{box-sizing:border-box}body{margin:0}header,main,footer{max-width:1060px;margin:auto;padding:1.2rem clamp(.8rem,4vw,2rem)}header{padding-top:2rem;border-bottom:1px solid var(--line)}h1,h2,h3{line-height:1.2}h1{margin:.3em 0;font-size:clamp(1.8rem,5vw,2.7rem)}h2,h3,p{margin-top:0}.minor{font-size:.9rem;color:#43615b}nav{display:flex;gap:.4rem;flex-wrap:wrap;margin:1rem 0}button{font:inherit;background:white;color:inherit;border:1px solid var(--line);border-radius:.55rem;cursor:pointer;padding:.42rem .72rem}button:hover{border-color:var(--accent)}button:focus-visible,summary:focus-visible,input:focus-visible{outline:3px solid #147eaf;outline-offset:3px}button[aria-current=step],.primary{background:var(--accent);color:white}button:disabled{opacity:.65;cursor:default}article,fieldset{border:1px solid var(--line);border-radius:.65rem;background:white;padding:1rem;margin:.65rem 0;min-inline-size:0}.row [dir=rtl],blockquote[dir=rtl]{font-size:1.32rem;text-align:start;line-height:1.65;overflow-wrap:anywhere}blockquote{margin:.8rem 0}label.choice{display:flex;align-items:baseline;gap:.65rem;padding:.6rem .5rem;border-block-end:1px solid var(--line);cursor:pointer}label.choice span{flex:1;font-size:1.08rem}.options{margin-bottom:.7rem}.correct{color:#13523e;font-weight:650}.mistake{color:#873517;font-weight:650}.feedback,.summary{background:#edf4ef;padding:.75rem;border-radius:.45rem;margin:.7rem 0}.flow{display:flex;gap:.6rem;flex-wrap:wrap}.heTokens{line-height:2.4;overflow-wrap:anywhere}.heTokens button{margin:.08rem .13rem;font-size:1.1rem}.gloss{padding:.3rem .1rem;color:#125849}summary{font-weight:600;cursor:pointer}.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}[hidden]{display:none!important}ol{padding-inline-start:1.45em}
+
+.clickable-he{line-height:2.12;text-align:start;overflow-wrap:anywhere}.clickable-he button{font:inherit;margin-inline:0;line-height:1.35;padding:.08rem .16rem;border:0;border-radius:.2rem;background:transparent;color:inherit;text-decoration:underline dotted;text-underline-offset:.22rem}.clickable-he button:hover{background:#d7ebe1}.review-stem,.study-he{font-size:1.3rem}.review-translation{margin:.15rem 0 .45rem;font-size:.96rem;color:#204b41}.review-rationale{font-weight:400;margin:0 0 .7rem}.feedback h3{font-size:1rem;margin:.5rem 0 .3rem}
+dialog{border:1px solid var(--line);border-radius:.85rem;padding:1rem clamp(.8rem,4vw,1.6rem);background:white;color:#132825;width:min(92vw,32rem);max-height:min(88dvh,46rem);overflow:auto;box-shadow:0 12px 65px #0a302760}dialog::backdrop{background:#0a29277d}.dialog-head{display:flex;align-items:center;justify-content:space-between;gap:1rem;margin-bottom:1rem}.dialog-head h2{margin:0}.current-gloss{font-size:1.12rem}.phrase,.morph-info{background:#edf4ef;padding:.65rem .8rem;border-radius:.4rem}.morph-info p{margin:0 0 .35rem}.morph-info h3{margin:.1rem 0 .4rem}
+@media(max-width:560px){dialog{margin:auto auto .45rem}.clickable-he button{padding-block:.22rem}}
+
+.entry-grid,.compare-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.75rem}.entry-grid article{display:flex;flex-direction:column;justify-content:space-between;align-items:flex-start}.review-jumps{margin-bottom:.9rem}.sig-0{background:#f6e8b6!important}.sig-1{background:#d7eaf7!important}.sig-2{background:#d9eddf!important}.signal-notes{list-style:none;padding:0;margin:.6rem 0}.signal-notes li{border-radius:.3rem;padding:.25rem .5rem;margin:.25rem 0}.chosen-option,.right-option{padding:.65rem;border-radius:.5rem;border:1px solid var(--line);background:#fff}.chosen-option{border-left:4px solid #9a542d}.right-option{border-left:4px solid #368069}.review-lead,.specific-contrast{font-size:1.04rem;font-weight:650}.specific-contrast{margin-top:.55rem}.logic-details,.all-options,.self-explain{margin:.6rem 0}.compare-options:has(>:only-child){grid-template-columns:1fr}.worked-example{margin-bottom:1rem}.worked-example+button{margin-right:.4rem}.morph-info[open] summary{margin-bottom:.5rem}
+@media(max-width:580px){.entry-grid,.compare-options{grid-template-columns:1fr}.worked-example+button{margin-bottom:.45rem}}
+.repeat-lesson{margin-top:.6rem}.answer-status{margin:.12rem 0 .25rem}.question-explainer{margin:.2rem 0 .85rem}.row+.row{border-top:1px solid var(--line);margin-top:.85rem;padding-top:.65rem}.routes-note{max-width:66ch}
+.passage{background:#fff;border:1px solid var(--line);border-radius:.65rem;margin:.7rem 0 1rem;padding:.7rem .9rem}.passage p{display:grid;grid-template-columns:auto minmax(0,1fr);gap:.65rem;margin:.18rem 0;padding:.17rem 0;border-bottom:1px solid #edf1ef}.passage p:last-child{border-bottom:none}.lineno{color:#46635d;font-size:.78em}.passage [lang=he]{text-align:start;font-size:1.23rem;line-height:1.65;overflow-wrap:anywhere}.evidence{background:#fff9e6;border:1px solid #e5c66c;padding:.55rem .75rem;border-radius:.45rem;margin:.55rem 0 .85rem}.evidence-label{font-weight:650;margin:0 0 .1rem}.ev-word{background:#ffebad!important}.evidence-pick{margin:.65rem 0}.evidence-pick button[aria-pressed=true]{background:var(--accent);color:#fff}.marker-result{font-size:.93rem;margin:.2rem 0 .45rem}.post p{margin-bottom:.4rem}.study-row{margin:.6rem 0}.post .review-stem{font-size:1.2rem}.secondary{font-size:.92rem}.block-layout{display:grid;grid-template-columns:1fr;gap:.5rem}.check-label{font-size:.93rem;color:#3d5651}.answer-panel{min-inline-size:0}.reply-section{padding:.45rem 0}.passage-wrap h3{margin-bottom:.55rem}.snip bdi{font-size:1.16rem}.passage-wrap{min-width:0}.mini{font-size:.9rem;color:#3d5651;margin-bottom:.35rem}.repeat-lesson{margin-top:.6rem}.passage-jump{font-size:.89rem;color:#125849;display:inline-block;margin-bottom:.38rem}.passage-jump:focus-visible{outline:3px solid #147eaf;outline-offset:3px}.nav-practice{margin:.6rem 0}.entry-grid article p{margin:0 0 .7rem}
+@media(min-width:880px){.passage-jump{display:none}.block-layout.split{grid-template-columns:.86fr 1fr;gap:1rem}.split .passage{margin-top:0}.split fieldset:first-child{margin-top:0}}
+
+.write-head{display:flex;gap:.5rem 1rem;justify-content:space-between;align-items:baseline;flex-wrap:wrap}.prompt{background:#e7f0ed;border:1px solid #c1d5ce;border-radius:.65rem;padding:.8rem 1rem;margin:.6rem 0}.prompt p{margin:.15rem 0}.prompt [lang=he]{font-size:1.27rem;line-height:1.7;text-align:start}.flow{align-items:center}.phase-actions{margin-top:1rem}.support{margin:.7rem 0}.essay{display:block;width:100%;min-height:15rem;resize:vertical;border:1px solid #628a7f;border-radius:.45rem;font:1.24rem/1.75 system-ui,sans-serif;padding:.65rem;white-space:pre-wrap;color:#132825;background:white}.essay:focus-visible{outline:3px solid #147eaf;outline-offset:2px}.review-text{background:#fff;border:1px solid var(--line);border-radius:.5rem;padding:.65rem 1rem;white-space:pre-wrap;line-height:1.8;font-size:1.14rem;overflow-wrap:anywhere}.word-count{font-variant-numeric:tabular-nums;color:#204b41}.plan-fields label{display:block;margin-top:.65rem}.plan-fields input{display:block;width:100%;padding:.42rem;border:1px solid #628a7f;border-radius:.35rem;font:inherit}.rubric label{display:flex;align-items:baseline;gap:.55rem}.rubric input{flex:none}.rubric h3{margin:.1rem 0 .45rem}.rubric p{margin:.2rem 0}.model-role{color:#285c50;font-weight:700;font-size:.86rem}.model-row{margin:.7rem 0}.model-trans{margin:.3rem 0}.model-comment{margin:.15rem 0 .6rem;color:#42665d}.model-par{border-bottom:1px solid var(--line);padding-block:.34rem}.model-par:last-child{border-bottom:0}.clock{font-variant-numeric:tabular-nums;border-radius:.35rem;background:#e7f0ed;padding:.2rem .5rem;font-weight:700}.clock.low{background:#ffedc4;color:#6e4200}.limit{padding:.6rem .8rem;background:#fff7dd;border-radius:.35rem}.pair .review-text{font-size:1.12rem}.model-row details{margin-bottom:.45rem}.modetext p{margin:.35rem 0}.hidden{display:none!important}.timer-choice article{margin:0}
+@media(max-width:560px){.essay{min-height:12rem}.timer-choice{grid-template-columns:1fr}}
+.yael-course-bar{display:flex;flex-wrap:wrap;gap:.6rem 1.2rem;padding:1rem max(1rem,calc((100% - 950px)/2));background:#def0e9}.yael-course-bar a{font-weight:650;color:#104638}.yael-course-bar a:focus-visible{outline:3px solid #147eaf;outline-offset:3px}</style>
+<nav class="yael-course-bar" aria-label="Курс YAEL"><a href="/yael">Все уроки YAEL</a><a hidden id="yael-return">Вернуться к результату</a></nav><script src="/yael/return.js" defer></script><header><div class="minor">LINGUISTPRO · YAEL / YAELNET · УРОК 04 · ПИЛОТ</div><h1>Письменная мастерская: от позиции к аргументу</h1><p>Разбери тему, выбери позицию, объясни её на конкретном примере и перечитай черновик. Авторский учебный пилот, не официальный пробник и не прогноз балла.</p></header>
+<main><nav id="nav" aria-label="Этапы"></nav><section id="view" aria-label="Содержание урока"></section><p id="announce" class="sr" role="status"></p></main>
+<footer><p class="minor">Прогресс этого урока сохраняется в этом браузере. Попытки диагностики сохраняются отдельно в аккаунте.</p><p class="minor" id="privacy">Самостоятельный файл: ничего не отправляется на сервер. Тексты хранятся только в этом браузере, если он разрешает хранение. Никакой отправки и автоматической оценки сочинения.</p></footer>
+<script id="data" type="application/json">{"demo":{"title":"Места в читальном зале","he":"בספריית המכללה אפשר להזמין מראש מקומות ישיבה. האם לדעתכם כדאי להשאיר חלק מהמקומות לסטודנטים שלא הזמינו מקום מראש? נמקו את עמדתכם.","model":[{"he":"לדעתי, כדאי להשאיר חלק ממקומות הישיבה בספריית המכללה לסטודנטים שלא הזמינו מקום מראש.","ru":"На мой взгляд, часть мест в библиотеке колледжа стоит оставить для студентов, которые не забронировали место заранее.","role":"position","comment":"Одна ясная позиция: оставить часть мест без брони, а не отменить бронирование.","gloss":["на мой взгляд","стоит","оставить","часть","из числа мест","для сидения","в библиотеке","колледж","для студентов","которые не","забронировали","место","заранее"],"paragraph":0,"tokens":[{"text":"לדעתי","isWord":true},{"text":", ","isWord":false},{"text":"כדאי","isWord":true},{"text":" ","isWord":false},{"text":"להשאיר","isWord":true},{"text":" ","isWord":false},{"text":"חלק","isWord":true},{"text":" ","isWord":false},{"text":"ממקומות","isWord":true},{"text":" ","isWord":false},{"text":"הישיבה","isWord":true},{"text":" ","isWord":false},{"text":"בספריית","isWord":true},{"text":" ","isWord":false},{"text":"המכללה","isWord":true},{"text":" ","isWord":false},{"text":"לסטודנטים","isWord":true},{"text":" ","isWord":false},{"text":"שלא","isWord":true},{"text":" ","isWord":false},{"text":"הזמינו","isWord":true},{"text":" ","isWord":false},{"text":"מקום","isWord":true},{"text":" ","isWord":false},{"text":"מראש","isWord":true},{"text":".","isWord":false}]},{"he":"עם זאת, אין צורך לבטל לגמרי את האפשרות להזמין מקום.","ru":"При этом нет необходимости совсем отказываться от возможности забронировать место.","role":"qualification","comment":"Уточнение границы: автор сохраняет оба способа получить место.","gloss":["при (часть оборота)","этом","нет","необходимость","отменять","совсем","показатель прямого дополнения","возможность","забронировать","место"],"paragraph":0,"tokens":[{"text":"עם","isWord":true},{"text":" ","isWord":false},{"text":"זאת","isWord":true},{"text":", ","isWord":false},{"text":"אין","isWord":true},{"text":" ","isWord":false},{"text":"צורך","isWord":true},{"text":" ","isWord":false},{"text":"לבטל","isWord":true},{"text":" ","isWord":false},{"text":"לגמרי","isWord":true},{"text":" ","isWord":false},{"text":"את","isWord":true},{"text":" ","isWord":false},{"text":"האפשרות","isWord":true},{"text":" ","isWord":false},{"text":"להזמין","isWord":true},{"text":" ","isWord":false},{"text":"מקום","isWord":true},{"text":".","isWord":false}]},{"he":"ראשית, לא כל הסטודנטים יודעים מראש מתי יוכלו להגיע לספרייה.","ru":"Во-первых, не все студенты заранее знают, когда смогут прийти в библиотеку.","role":"argument","comment":"Причина относится к конкретной группе: тем, чьё свободное время нельзя заранее предсказать.","gloss":["во-первых","не","все","студенты","знают","заранее","когда","смогут","прийти","в библиотеку"],"paragraph":1,"tokens":[{"text":"ראשית","isWord":true},{"text":", ","isWord":false},{"text":"לא","isWord":true},{"text":" ","isWord":false},{"text":"כל","isWord":true},{"text":" ","isWord":false},{"text":"הסטודנטים","isWord":true},{"text":" ","isWord":false},{"text":"יודעים","isWord":true},{"text":" ","isWord":false},{"text":"מראש","isWord":true},{"text":" ","isWord":false},{"text":"מתי","isWord":true},{"text":" ","isWord":false},{"text":"יוכלו","isWord":true},{"text":" ","isWord":false},{"text":"להגיע","isWord":true},{"text":" ","isWord":false},{"text":"לספרייה","isWord":true},{"text":".","isWord":false}]},{"he":"למשל, סטודנטית שהשיעור שלה הסתיים מוקדם מהצפוי יכולה לנצל את הזמן שהתפנה כדי לקרוא לפני תחילת השיעור הבא.","ru":"Например, студентка, у которой занятие закончилось раньше, чем ожидалось, может использовать освободившееся время, чтобы почитать до начала следующего занятия.","role":"example","comment":"Пример делает причину видимой: свободное время появилось неожиданно.","gloss":["например","студентка","у которой занятие","её","закончилось","рано","чем ожидалось","может","использовать","показатель прямого дополнения","время","которое освободилось","чтобы","почитать","до","начала","занятие","следующее"],"paragraph":1,"tokens":[{"text":"למשל","isWord":true},{"text":", ","isWord":false},{"text":"סטודנטית","isWord":true},{"text":" ","isWord":false},{"text":"שהשיעור","isWord":true},{"text":" ","isWord":false},{"text":"שלה","isWord":true},{"text":" ","isWord":false},{"text":"הסתיים","isWord":true},{"text":" ","isWord":false},{"text":"מוקדם","isWord":true},{"text":" ","isWord":false},{"text":"מהצפוי","isWord":true},{"text":" ","isWord":false},{"text":"יכולה","isWord":true},{"text":" ","isWord":false},{"text":"לנצל","isWord":true},{"text":" ","isWord":false},{"text":"את","isWord":true},{"text":" ","isWord":false},{"text":"הזמן","isWord":true},{"text":" ","isWord":false},{"text":"שהתפנה","isWord":true},{"text":" ","isWord":false},{"text":"כדי","isWord":true},{"text":" ","isWord":false},{"text":"לקרוא","isWord":true},{"text":" ","isWord":false},{"text":"לפני","isWord":true},{"text":" ","isWord":false},{"text":"תחילת","isWord":true},{"text":" ","isWord":false},{"text":"השיעור","isWord":true},{"text":" ","isWord":false},{"text":"הבא","isWord":true},{"text":".","isWord":false}]},{"he":"אם אפשר להזמין את כל המקומות מראש, היא עלולה לגלות שכולם כבר הוזמנו, גם כשהאולם נראה ריק.","ru":"Если все места можно бронировать заранее, она может обнаружить, что они уже забронированы, даже когда зал выглядит пустым.","role":"mechanism","comment":"Пояснение механизма: свободный на вид стул может быть уже забронирован. עלולה отмечает риск, а не неизбежность.","gloss":["если","можно","забронировать","показатель прямого дополнения","все","места","заранее","она","рискует","обнаружить","что все они","уже","были забронированы","даже","когда зал","выглядит","пустым"],"paragraph":1,"tokens":[{"text":"אם","isWord":true},{"text":" ","isWord":false},{"text":"אפשר","isWord":true},{"text":" ","isWord":false},{"text":"להזמין","isWord":true},{"text":" ","isWord":false},{"text":"את","isWord":true},{"text":" ","isWord":false},{"text":"כל","isWord":true},{"text":" ","isWord":false},{"text":"המקומות","isWord":true},{"text":" ","isWord":false},{"text":"מראש","isWord":true},{"text":", ","isWord":false},{"text":"היא","isWord":true},{"text":" ","isWord":false},{"text":"עלולה","isWord":true},{"text":" ","isWord":false},{"text":"לגלות","isWord":true},{"text":" ","isWord":false},{"text":"שכולם","isWord":true},{"text":" ","isWord":false},{"text":"כבר","isWord":true},{"text":" ","isWord":false},{"text":"הוזמנו","isWord":true},{"text":", ","isWord":false},{"text":"גם","isWord":true},{"text":" ","isWord":false},{"text":"כשהאולם","isWord":true},{"text":" ","isWord":false},{"text":"נראה","isWord":true},{"text":" ","isWord":false},{"text":"ריק","isWord":true},{"text":".","isWord":false}]},{"he":"מצד שני, הזמנה מראש חשובה לסטודנטים שמתכננים ללמוד בין שני שיעורים ורוצים לדעת שיהיה להם מקום.","ru":"С другой стороны, предварительное бронирование важно для студентов, которые собираются позаниматься между двумя парами и хотят знать, что у них будет место.","role":"counterpoint","comment":"Возражение не выдумано для галочки: другой группе важно заранее понимать, где она будет заниматься.","gloss":["со стороны","другой (в обороте «с другой стороны»)","бронирование","заранее","важно","для студентов","которые собираются","заниматься","между","двумя","занятиями","и хотят","знать","что будет","у них","место"],"paragraph":2,"tokens":[{"text":"מצד","isWord":true},{"text":" ","isWord":false},{"text":"שני","isWord":true},{"text":", ","isWord":false},{"text":"הזמנה","isWord":true},{"text":" ","isWord":false},{"text":"מראש","isWord":true},{"text":" ","isWord":false},{"text":"חשובה","isWord":true},{"text":" ","isWord":false},{"text":"לסטודנטים","isWord":true},{"text":" ","isWord":false},{"text":"שמתכננים","isWord":true},{"text":" ","isWord":false},{"text":"ללמוד","isWord":true},{"text":" ","isWord":false},{"text":"בין","isWord":true},{"text":" ","isWord":false},{"text":"שני","isWord":true},{"text":" ","isWord":false},{"text":"שיעורים","isWord":true},{"text":" ","isWord":false},{"text":"ורוצים","isWord":true},{"text":" ","isWord":false},{"text":"לדעת","isWord":true},{"text":" ","isWord":false},{"text":"שיהיה","isWord":true},{"text":" ","isWord":false},{"text":"להם","isWord":true},{"text":" ","isWord":false},{"text":"מקום","isWord":true},{"text":".","isWord":false}]},{"he":"אפשר להתחשב בשתי הקבוצות אם מייעדים חלק מהמקומות להזמנה ומשאירים את היתר לסטודנטים שבאים בלי להזמין מראש.","ru":"Можно учесть интересы обеих групп, если отвести одни места под бронирование, а остальные оставить студентам, которые приходят без предварительной записи.","role":"response","comment":"Ответ на возражение: разделить места так, чтобы работали оба способа.","gloss":["можно","учесть интересы","обеих","групп","если","отводят","часть","из числа мест","для бронирования","и оставляют","показатель прямого дополнения","остальные","студентам","которые приходят","не (перед действием)","бронировать","заранее"],"paragraph":2,"tokens":[{"text":"אפשר","isWord":true},{"text":" ","isWord":false},{"text":"להתחשב","isWord":true},{"text":" ","isWord":false},{"text":"בשתי","isWord":true},{"text":" ","isWord":false},{"text":"הקבוצות","isWord":true},{"text":" ","isWord":false},{"text":"אם","isWord":true},{"text":" ","isWord":false},{"text":"מייעדים","isWord":true},{"text":" ","isWord":false},{"text":"חלק","isWord":true},{"text":" ","isWord":false},{"text":"מהמקומות","isWord":true},{"text":" ","isWord":false},{"text":"להזמנה","isWord":true},{"text":" ","isWord":false},{"text":"ומשאירים","isWord":true},{"text":" ","isWord":false},{"text":"את","isWord":true},{"text":" ","isWord":false},{"text":"היתר","isWord":true},{"text":" ","isWord":false},{"text":"לסטודנטים","isWord":true},{"text":" ","isWord":false},{"text":"שבאים","isWord":true},{"text":" ","isWord":false},{"text":"בלי","isWord":true},{"text":" ","isWord":false},{"text":"להזמין","isWord":true},{"text":" ","isWord":false},{"text":"מראש","isWord":true},{"text":".","isWord":false}]},{"he":"לכן אני מציע לשמור על שתי האפשרויות ולבדוק בסוף הסמסטר אם החלוקה מתאימה לצורכי הסטודנטים.","ru":"Поэтому я предлагаю сохранить обе возможности и в конце семестра проверить, подходит ли такое распределение студентам.","role":"conclusion","comment":"Вывод возвращается к позиции и добавляет проверяемый шаг. Нового аргумента здесь нет.","gloss":["поэтому","я","предлагаю","сохранить","предлог при «сохранять»","две","возможности","и проверить","в конце","семестра","ли","распределение","подходит","для потребностей","студенты"],"paragraph":3,"tokens":[{"text":"לכן","isWord":true},{"text":" ","isWord":false},{"text":"אני","isWord":true},{"text":" ","isWord":false},{"text":"מציע","isWord":true},{"text":" ","isWord":false},{"text":"לשמור","isWord":true},{"text":" ","isWord":false},{"text":"על","isWord":true},{"text":" ","isWord":false},{"text":"שתי","isWord":true},{"text":" ","isWord":false},{"text":"האפשרויות","isWord":true},{"text":" ","isWord":false},{"text":"ולבדוק","isWord":true},{"text":" ","isWord":false},{"text":"בסוף","isWord":true},{"text":" ","isWord":false},{"text":"הסמסטר","isWord":true},{"text":" ","isWord":false},{"text":"אם","isWord":true},{"text":" ","isWord":false},{"text":"החלוקה","isWord":true},{"text":" ","isWord":false},{"text":"מתאימה","isWord":true},{"text":" ","isWord":false},{"text":"לצורכי","isWord":true},{"text":" ","isWord":false},{"text":"הסטודנטים","isWord":true},{"text":".","isWord":false}]}],"ru":"В библиотеке колледжа можно заранее бронировать места. Стоит ли, по вашему мнению, оставить часть мест для студентов, которые не забронировали место заранее? Обоснуйте свою позицию.","plan":[{"label":"Позиция","he":"להשאיר חלק מהמקומות ללא הזמנה מראש.","ru":"Оставить часть мест без предварительной брони."},{"label":"Аргумент и пример","he":"לא תמיד יודעים מראש מתי יתפנה זמן. למשל, שיעור שמסתיים מוקדם משאיר זמן לקריאה.","ru":"Не всегда можно заранее знать, когда освободится время. Например, если занятие закончится раньше, появится время почитать."},{"label":"Возражение и ответ","he":"יש מי שזקוקים לוודאות, ולכן כדאי לשמור גם על אפשרות ההזמנה.","ru":"Некоторым нужна уверенность, что место будет, поэтому стоит сохранить и бронирование."},{"label":"Вывод","he":"לשמור על שתי האפשרויות ולבדוק אם החלוקה מתאימה.","ru":"Сохранить оба способа и проверить, подходит ли распределение."}],"revision":{"before":"השיטה טובה לסטודנטים.","after":"מקומות ללא הזמנה נותנים לסטודנטים שמתפנים במפתיע סיכוי למצוא מקום גם בלי לתכנן את הביקור מראש.","beforeRu":"Этот способ хорош для студентов.","afterRu":"Места без бронирования дают студентам, у которых неожиданно освободилось время, шанс найти место, даже если они не планировали приход заранее.","why":"Вместо общей оценки стало понятно, кому и как помогает решение. Смысл ограничен словом סיכוי («шанс»): место не гарантировано. Проверь согласование: מְקוֹמוֹת («места») — мужской род, множественное число, поэтому נוֹתְנִים («дают»)."}},"practice":{"title":"Муниципальный центр ремонта","he":"העירייה שוקלת לפתוח מרכז שבו תושבים יוכלו לתקן חפצים מהבית בעזרת מדריכים במקום לזרוק אותם. האם לדעתכם כדאי לעירייה לפתוח מרכז כזה? נמקו את עמדתכם.","ru":"Муниципалитет рассматривает возможность открыть центр, где жители смогут под руководством наставников чинить бытовые вещи, вместо того чтобы их выбрасывать. Стоит ли, по вашему мнению, открыть такой центр? Обоснуйте свою позицию.","hints":["Сформулируй ответ на вопрос в одном предложении. Если твой ответ зависит от условия, назови это условие.","Для одного аргумента проверь цепочку: кто → что сможет или не сможет сделать → почему это важно.","Представь вопрос или возражение человека, который не согласен с тобой. Ответь на него, не меняя тему.","В выводе вернись к своему решению. Не добавляй там новый аргумент."]},"control":{"title":"Групповые задания","he":"יש בתי ספר שבהם חלק מהציון נקבע לפי עבודות שנעשות בקבוצות. האם לדעתכם כדאי לתת ציון קבוצתי זהה לכל חברי הקבוצה על עבודה משותפת? נמקו את עמדתכם.","ru":"В некоторых школах часть оценки зависит от заданий, которые выполняют в группах. Стоит ли, по вашему мнению, ставить всем участникам группы одинаковую оценку за общую работу? Обоснуйте свою позицию."},"rubrics":[{"title":"Содержательность","question":"Моя позиция прямо отвечает на вопрос? Объяснено, почему последствие связано с моим решением?","example":"«Хорошо для студентов» — оценка. «Студентка сможет использовать неожиданно освободившееся время» — конкретное объяснение."},{"title":"Композиция","question":"У каждой части есть своя задача? Вывод продолжает мысль, а не начинает новую тему?","example":"Позиция → причина с примером → возражение и ответ → вывод. Это один удобный вариант, не обязательное число абзацев."},{"title":"Языковое богатство","question":"Связки уточняют отношение мыслей, а слова достаточно конкретны? Не подменяю ли я ясное слово редким только для разнообразия?","example":"למשל вводит конкретный случай, а מצד שני показывает другой интерес. Они не заменяют друг друга."},{"title":"Точность","question":"Согласованы ли род, число и время? Уточнено, где речь о возможности, а где о факте?","example":"Сравни מקומות נותנים (м. р., мн. ч.) и אפשרות נותנת (ж. р., ед. ч.). Слово עלולה выражает риск, а не обязательный результат."}],"phrases":[{"he":"לדעתי","ru":"на мой взгляд","use":"В начале: обозначить позицию. Не повторяй перед каждым доводом.","gloss":["на мой взгляд"],"tokens":[{"text":"לדעתי","isWord":true}]},{"he":"ראשית","ru":"во-первых; прежде всего","use":"Начать основной довод или первый пункт. Слово не обязывает добавлять «во-вторых», если структура и без того ясна.","gloss":["во-первых"],"tokens":[{"text":"ראשית","isWord":true}]},{"he":"למשל","ru":"например","use":"Привести один конкретный случай, который иллюстрирует предыдущий аргумент.","gloss":["например"],"tokens":[{"text":"למשל","isWord":true}]},{"he":"עם זאת","ru":"при этом; тем не менее","use":"Ограничить или уточнить предыдущее утверждение, не отменяя его.","gloss":["в обороте «при этом»","в обороте «при этом»"],"tokens":[{"text":"עם","isWord":true},{"text":" ","isWord":false},{"text":"זאת","isWord":true}]},{"he":"מצד שני","ru":"с другой стороны","use":"Показать другой интерес или довод. Не используй просто вместо «кроме того».","gloss":["со стороны","другой (буквально «второй»)"],"tokens":[{"text":"מצד","isWord":true},{"text":" ","isWord":false},{"text":"שני","isWord":true}]},{"he":"משום ש","ru":"потому что","use":"Объяснить причину. ש־ обычно пишется слитно со следующим словом.","gloss":["в обороте «потому что»","что (присоединяет следующую часть)"],"tokens":[{"text":"משום","isWord":true},{"text":" ","isWord":false},{"text":"ש","isWord":true}]},{"he":"כדי לבדוק","ru":"чтобы проверить","use":"Назвать цель проверки. После כדי здесь стоит инфинитив.","gloss":["чтобы","проверить"],"tokens":[{"text":"כדי","isWord":true},{"text":" ","isWord":false},{"text":"לבדוק","isWord":true}]},{"he":"אם","ru":"если; ли","use":"В условии означает «если». После глагола «проверить» может ввести косвенный вопрос: «ли».","gloss":["если / ли"],"tokens":[{"text":"אם","isWord":true}]},{"he":"לכן","ru":"поэтому","use":"Показать вывод из предыдущей мысли. После לכן идёт следствие, а не причина.","gloss":["поэтому"],"tokens":[{"text":"לכן","isWord":true}]},{"he":"אפשר לשקול","ru":"можно рассмотреть","use":"Предложить решение осторожно, не выдавая возможность за принятое решение.","gloss":["можно","рассмотреть"],"tokens":[{"text":"אפשר","isWord":true},{"text":" ","isWord":false},{"text":"לשקול","isWord":true}]}],"modelCount":116,"id":"yael-writing-04","morph":{"לדעתי":{"pointed":"לְדַעְתִּי","lemma":"דַּעַת","grammar":"Предлог לְ־ + «мнение» + суффикс 1-го лица ед. ч.; «по-моему»."},"כדאי":{"pointed":"כְּדַאי","lemma":"כְּדַאי","grammar":"Безличное слово со значением целесообразности; «стоит»."},"להשאיר":{"pointed":"לְהַשְׁאִיר","lemma":"הִשְׁאִיר","grammar":"Хифиль, инфинитив; «оставить»."},"ממקומות":{"pointed":"מִמְּקוֹמוֹת","lemma":"מָקוֹם","grammar":"Предлог מִ־ + существительное муж. рода, мн. ч.; «из мест»."},"הישיבה":{"pointed":"הַיְּשִׁיבָה","lemma":"יְשִׁיבָה","grammar":"Артикль + существительное жен. рода, ед. ч.; здесь «для сидения»."},"המכללה":{"pointed":"הַמִּכְלָלָה","lemma":"מִכְלָלָה","grammar":"Артикль + существительное жен. рода, ед. ч.; здесь «колледж»."},"הזמינו":{"pointed":"הִזְמִינוּ","lemma":"הִזְמִין","grammar":"Хифиль, прошедшее, 3-е лицо, мн. ч.; здесь «забронировали»."},"מראש":{"pointed":"מֵרֹאשׁ","lemma":"מֵרֹאשׁ","grammar":"Наречие «заранее»."},"לבטל":{"pointed":"לְבַטֵּל","lemma":"בִּטֵּל","grammar":"Пиэль, инфинитив; «отменить»."},"ראשית":{"pointed":"רֵאשִׁית","lemma":"רֵאשִׁית","grammar":"Здесь вводное «во-первых»."},"להזמין":{"pointed":"לְהַזְמִין","lemma":"הִזְמִין","grammar":"Хифиль, инфинитив; здесь «забронировать»."},"יוכלו":{"pointed":"יוּכְלוּ","lemma":"יָכֹל","grammar":"Пааль, будущее, 3-е лицо, мн. ч.; «смогут»."},"להגיע":{"pointed":"לְהַגִּיעַ","lemma":"הִגִּיעַ","grammar":"Хифиль, инфинитив; «прийти / добраться»."},"למשל":{"pointed":"לְמָשָׁל","lemma":"לְמָשָׁל","grammar":"Вводное «например»."},"הסתיים":{"pointed":"הִסְתַּיֵּם","lemma":"הִסְתַּיֵּם","grammar":"Хитпаэль, прошедшее, 3-е лицо, муж. род, ед. ч.; «закончился»."},"לנצל":{"pointed":"לְנַצֵּל","lemma":"נִצֵּל","grammar":"Пиэль, инфинитив; здесь «использовать (время)»."},"שהתפנה":{"pointed":"שֶׁהִתְפַּנָּה","lemma":"הִתְפַּנָּה","grammar":"Относительная частица שֶׁ־ + хитпаэль, прошедшее, 3-е лицо, муж. род, ед. ч.; «которое освободилось»."},"כדי":{"pointed":"כְּדֵי","lemma":"כְּדֵי","grammar":"Перед инфинитивом вводит цель: «чтобы»."},"עלולה":{"pointed":"עֲלוּלָה","lemma":"עָלוּל","grammar":"Прилагательное жен. рода, ед. ч.; с инфинитивом обозначает возможность нежелательного результата."},"לגלות":{"pointed":"לְגַלּוֹת","lemma":"גִּלָּה","grammar":"Пиэль, инфинитив; «обнаружить / узнать»."},"הוזמנו":{"pointed":"הֻזְמְנוּ","lemma":"הֻזְמַן","grammar":"Хуфаль, прошедшее, 3-е лицо, мн. ч.; здесь «были забронированы»."},"להתחשב":{"pointed":"לְהִתְחַשֵּׁב","lemma":"הִתְחַשֵּׁב","grammar":"Хитпаэль, инфинитив; с בְּ־: «учесть», «принять во внимание»."},"מייעדים":{"pointed":"מְיַעֲדִים","lemma":"יִעֵד","grammar":"Пиэль, причастие муж. рода, мн. ч.; здесь «выделяют для определённой цели»."},"ומשאירים":{"pointed":"וּמַשְׁאִירִים","lemma":"הִשְׁאִיר","grammar":"Союз וּ־ + хифиль, причастие муж. рода, мн. ч.; «и оставляют»."},"לכן":{"pointed":"לָכֵן","lemma":"לָכֵן","grammar":"Связка следствия; «поэтому»."},"לשמור":{"pointed":"לִשְׁמֹר","lemma":"שָׁמַר","grammar":"Пааль, инфинитив; здесь «сохранить»."},"לבדוק":{"pointed":"לִבְדֹּק","lemma":"בָּדַק","grammar":"Пааль, инфинитив; «проверить»."},"ולבדוק":{"pointed":"וְלִבְדֹּק","lemma":"בָּדַק","grammar":"Союз וְ־ + пааль, инфинитив; «и проверить»."},"החלוקה":{"pointed":"הַחֲלוּקָה","lemma":"חֲלוּקָה","grammar":"Артикль + существительное жен. рода, ед. ч.; «распределение»."},"לצורכי":{"pointed":"לְצוֹרְכֵי","lemma":"צֹרֶךְ","grammar":"Предлог לְ־ + сопряжённая форма мн. ч.; «потребностям / для нужд»."},"לשקול":{"pointed":"לִשְׁקֹל","lemma":"שָׁקַל","grammar":"Пааль, инфинитив; здесь «рассмотреть, взвесить вариант»."}}}</script><script nonce="YAEL_SCRIPT_NONCE">'use strict';
+(() => {
+ const d=JSON.parse(document.querySelector('#data').textContent), nav=document.querySelector('#nav'),view=document.querySelector('#view'),status=document.querySelector('#announce');
+ const phases=[['entry','Начало'],['model','Разбор примера'],['practice','Практика'],['control','На время']];
+ const pattern=/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*(?:['״׳’"־-][\p{L}\p{N}][\p{L}\p{M}\p{N}]*)*/gu;
+ const words=(s)=>s.match(pattern)?.length||0;
+ const key=d.id+':r1',empty=()=>({phase:'entry',practice:{plan:{},draft:'',original:null,checks:{}},control:{mode:null,deadline:null,draft:'',finished:null,checks:{}}});
+ let state=empty(),persist=true,interval=null;let lastFocus=null;
+ try{
+  const x=JSON.parse(localStorage.getItem('YAEL_LEARNER_SCOPE:'+ key)||'null');
+  if(x&&phases.some(([p])=>p===x.phase)&&x.practice&&x.control){
+   state.phase=x.phase;
+   for(const p of ['practice','control']){
+    if(typeof x[p].draft==='string')state[p].draft=x[p].draft;
+    for(const [i,v] of Object.entries(x[p].checks||{}))if(/^[0-3]$/.test(i)&&v===true)state[p].checks[i]=true;
+   }
+   if(x.practice.original===null||typeof x.practice.original==='string')state.practice.original=x.practice.original;
+   for(const [i,v] of Object.entries(x.practice.plan||{}))if(/^[0-2]$/.test(i)&&typeof v==='string')state.practice.plan[i]=v;
+   if(['paper','screen'].includes(x.control.mode)&&Number.isFinite(x.control.deadline)){
+    state.control.mode=x.control.mode;state.control.deadline=x.control.deadline;
+    if(x.control.finished==='manual'||x.control.finished==='time')state.control.finished=x.control.finished;
+   }
+  }
+ }catch{persist=false;}
+ const e=(tag,txt,attrs)=>{const n=document.createElement(tag);if(txt!=null)n.textContent=txt;for(const [k,v] of Object.entries(attrs||{}))n.setAttribute(k,v);return n;};
+ const he=(tag,t)=>e(tag,t,{dir:'rtl',lang:'he'});
+ function b(t,action,attrs){const n=e('button',t,{type:'button',...attrs});n.addEventListener('click',action);return n;}
+ function save(){if(persist)try{localStorage.setItem('YAEL_LEARNER_SCOPE:'+ key,JSON.stringify(state));}catch{persist=false;status.textContent='Браузер запретил сохранение. Перед закрытием скачай черновик.';}}
+ function change(phase){state.phase=phase;save();render();view.firstElementChild?.focus();}
+ function details(title,...children){const n=e('details',null,{class:'support'});n.append(e('summary',title),...children);return n;}
+ const dialog=e('dialog',null,{'aria-labelledby':'word-title'});document.body.append(dialog);
+ dialog.addEventListener('close',()=>{lastFocus?.focus();lastFocus=null;});
+ function word(item,token,index,trigger){
+  const head=e('div',null,{class:'dialog-head'}), title=he('h2',token);title.id='word-title';
+  const m=d.morph[token];head.append(title,b('Закрыть',()=>dialog.close(),{autofocus:''}));
+  dialog.replaceChildren(head,e('h3','В контексте (ИИ)'),e('p',item.gloss[index],{class:'current-gloss'}));
+  const lex=e('p','Вся фраза: ');lex.append(he('bdi',item.he),document.createTextNode(' · '+item.ru));
+  dialog.append(lex);
+  const morph=e('div',null);
+  if(m){const form=e('p','Форма с огласовками: '), lemma=e('p','Словарная форма: ');form.append(he('bdi',m.pointed));lemma.append(he('bdi',m.lemma));morph.append(form,lemma,e('p',m.grammar));}
+  else morph.append(e('p','Для этой формы есть подсказка в контексте. Отдельную морфологию пока не размечали.'));
+  dialog.append(details('Морфология и словарная форма',morph));lastFocus=trigger;dialog.showModal();
+ }
+ function tokenLine(item){
+  const n=he('div','');n.className='clickable-he study-he';let i=0;
+  for(const tok of item.tokens){
+   if(!tok.isWord){n.append(document.createTextNode(tok.text));continue;}
+   const j=i++;const t=b(tok.text,()=>word(item,tok.text,j,t),{'data-word':tok.text,dir:'rtl',lang:'he','aria-haspopup':'dialog'});n.append(t);
+  }
+  return n;
+ }
+ function prompt(item,option){
+  const a=e('div',null,{class:'prompt'});
+  a.append(e('p','Тема',{class:'minor'}),he('p',item.he));
+  if(option)a.append(details('Показать перевод темы',e('p',item.ru,{class:'translation'})));
+  return a;
+ }
+ function modeText(name){
+  return name==='paper'?'15 минут. Пиши на бумаге: ориентир 12–15 рукописных строк. Строки на экране не считаются.':'20 минут. Печатай на иврите. Ориентир 100–130 слов; счётчик приближённый.';
+ }
+ function choices(){
+  const wrap=e('div',null,{class:'entry-grid'});
+  for(const [title,desc,id] of [['Покажите на примере','От разбора темы до целого текста. Посмотри, как общая мысль превращается в аргумент.','model'],['Хочу написать сам','Новая тема, поле для короткого плана и черновик без таймера.','practice']]){
+   const a=e('article');a.append(e('p',desc),b(title,()=>change(id),{class:id==='model'?'primary':''}));wrap.append(a);
+  }
+  view.append(wrap,e('p','Отдельная тема на время доступна на вкладке «На время».'));
+ }
+ function model(){
+  const item=d.demo;view.append(prompt(item,true));
+  const plan=e('article');plan.append(e('h3','Сначала — короткий план'));
+  for(const l of item.plan){
+   const row=e('div',null,{class:'model-row'});row.append(e('strong',l.label),he('div',l.he),e('p',l.ru,{class:'model-trans'}));plan.append(row);
+  }
+  view.append(plan);
+  const markup=e('article');markup.append(e('h3','А теперь — сочинение'),e('p','Это один из возможных ответов. Другую позицию тоже можно обосновать. · '+d.modelCount+' слов в образце.',{class:'minor'}));
+  const full=e('div',null,{class:'review-text',lang:'he',dir:'rtl'});
+  const grouped=new Map();
+  for(const row of item.model){if(!grouped.has(row.paragraph))grouped.set(row.paragraph,[]);grouped.get(row.paragraph).push(row);}
+  for(const rows of grouped.values())full.append(he('p',rows.map(row=>row.he).join(' ')));
+  markup.append(details('Сначала прочитать целиком',full));
+  for(const rows of grouped.values()){
+   const group=e('div',null,{class:'model-par'});
+   for(const row of rows){
+    const r=e('div',null,{class:'model-row'});r.append(e('div',row.role,{class:'model-role'}),tokenLine(row),details('Перевод и зачем нужна эта фраза',e('p',row.ru,{class:'model-trans'}),e('p',row.comment,{class:'model-comment'})));group.append(r);
+   }
+   markup.append(group);
+  }
+  view.append(markup);
+  const fix=e('article'), a=item.revision, pair=e('div',null,{class:'compare-options pair'});
+  fix.append(e('h3','Что изменилось после правки?'));
+  for(const [title,source,ru,klass] of [['Было',a.before,a.beforeRu,'chosen-option'],['Стало',a.after,a.afterRu,'right-option']]){
+   const r=e('div',null,{class:klass});r.append(e('h4',title),he('p',source),e('p',ru));pair.append(r);
+  }
+  fix.append(pair,e('p',a.why));view.append(fix,b('Попробовать на новой теме',()=>change('practice'),{class:'primary'}));
+ }
+ function phraseBank(){
+  const body=e('div');for(const item of d.phrases){
+    const row=e('div',null,{class:'model-row'});row.append(tokenLine(item),e('p',item.ru+' · '+item.use));body.append(row);
+  }
+  return details('Связки: когда какую использовать',body);
+ }
+ function countBadge(holder,target){
+  const n=e('p',null,{class:'word-count'});
+  const update=()=>{const amount=words(holder.draft);n.textContent='Слов: '+amount+(target?' · ориентир 100–130':'');};
+  update();return {n,update};
+ }
+ function field(holder,id,target,title='Твой текст'){
+  const area=e('textarea',null,{class:'essay',dir:'rtl',lang:'he',id,placeholder:'Пиши на иврите…',spellcheck:'false',autocorrect:'off',autocomplete:'off',autocapitalize:'off'});
+  area.value=holder.draft;
+  const badge=countBadge(holder,target);
+  area.addEventListener('input',()=>{
+   if(holder===state.control&&Date.now()>=holder.deadline){area.value=holder.draft;expire();return;}
+   holder.draft=area.value;badge.update();save();
+  });
+  const wrapper=e('div');wrapper.append(e('label',title,{for:id}),area,badge.n);
+  return wrapper;
+ }
+ function planInput(){
+  const a=e('div',null,{class:'plan-fields'});
+  for(const [i,text] of ['Моя позиция в одном предложении','Почему я так считаю','Пример, который это показывает'].entries()){
+   const id='plan-'+i;{
+    const inp=e('input',null,{id,dir:'auto',type:'text',maxlength:'300'});inp.value=state.practice.plan[i]||'';
+    inp.addEventListener('input',()=>{state.practice.plan[i]=inp.value;save();});a.append(e('label',text,{for:id}),inp);
+   }
+  }
+  return details('Записать план в три строки',a);
+ }
+ function reviewList(holder){
+  const n=e('section',null,{class:'rubric','aria-label':'Самопроверка'});
+  n.append(e('h3','Перечитай по четырём вопросам',{tabindex:'-1'}),e('p','Отметки только для тебя. Они не превращаются в балл.'));
+  for(const [i,r] of d.rubrics.entries()){
+   const a=e('article'),l=e('label'), inp=e('input',null,{type:'checkbox'});
+   inp.checked=holder.checks[i]===true;
+   inp.addEventListener('change',()=>{holder.checks[i]=inp.checked;if(!inp.checked)delete holder.checks[i];save();});
+   l.append(inp,e('span',r.question));a.append(e('h4',r.title),l,e('p',r.example,{class:'minor'}));n.append(a);
+  }
+  return n;
+ }
+ function download(text,name){
+  const url=URL.createObjectURL(new Blob([text],{type:'text/plain;charset=utf-8'}));const a=e('a',null,{href:url,download:name});a.click();setTimeout(()=>URL.revokeObjectURL(url),800);
+ }
+ function practice(){
+  const h=state.practice;view.append(e('p','Выбери позицию. Для начала достаточно одной причины и примера, который её поясняет.'),prompt(d.practice,true),planInput());
+  if(h.original===null){
+   view.append(details('Не знаю, с чего начать',e('ul',null)),phraseBank());
+   const list=view.querySelector('.support ul');for(const text of d.practice.hints)list.append(e('li',text));
+   view.append(field(h,'practice-draft',true),b('Перейти к самопроверке',()=>{
+    if(!h.draft.trim()){status.textContent='Сначала напиши хотя бы одну фразу.';document.getElementById('practice-draft').focus();return;}
+    h.original=h.draft;save();render();document.querySelector('.rubric h3')?.focus();
+   },{class:'primary'}));
+  }else{
+   const initial=he('div',h.original);initial.className='review-text';
+   view.append(reviewList(h),field(h,'practice-revision',true,'Версия после самопроверки'),details('Сравнить с первым черновиком',initial),phraseBank());
+  }
+  const actions=e('div',null,{class:'flow phase-actions'});
+  actions.append(b('Скачать свой текст',()=>{if(h.draft.trim())download(h.draft,'YAEL-04-Черновик.txt');else status.textContent='Пока нечего скачивать.';}));
+  if(h.original!==null)actions.append(b('Начать новый черновик',()=>{
+   if(!confirm('Удалить черновик и план только этой практики? Контроль не изменится.'))return;
+   state.practice=empty().practice;change('practice');
+  }));
+  view.append(actions);
+ }
+ function expire(){
+  const s=state.control;
+  if(s.mode&&!s.finished&&Date.now()>=s.deadline){
+   s.finished='time';save();if(state.phase==='control'){render();view.firstElementChild?.focus();}status.textContent='Время учебной попытки закончилось.';
+   return true;
+  }
+  return false;
+ }
+ function tick(){
+  if(expire())return;
+  const n=document.querySelector('#time-left');if(!n)return;
+  const s=Math.max(0,Math.ceil((state.control.deadline-Date.now())/1000));
+  n.textContent=Math.floor(s/60)+':'+String(s%60).padStart(2,'0');n.classList.toggle('low',s<120);
+ }
+ function control(){
+  const h=state.control, topic=d.control;
+  if(!h.mode){
+   view.append(e('p','Тема откроется после старта. Таймер идёт и при перезагрузке страницы. До завершения не будет перевода и подсказок.'));
+   const m=e('div',null,{class:'entry-grid timer-choice'});
+   for(const [id,title,mins] of [['paper','Бумажный YAEL',15],['screen','Компьютерный YAELNET',20]]){
+    const a=e('article',null,{class:'modetext'});
+    a.append(e('h3',title),e('p',modeText(id)),b('Начать · '+mins+' мин',()=>{
+      state.control={...empty().control,mode:id,deadline:Date.now()+mins*60*1000};
+      change('control');
+    },{class:'primary'}));m.append(a);
+   }
+   view.append(m);return;
+  }
+  view.append(e('p',modeText(h.mode)));
+  if(!h.finished){
+   const l=e('div',null,{class:'write-head'});l.append(e('span','Осталось'),e('span','',{id:'time-left',class:'clock','aria-label':'Осталось времени'}));view.append(l,prompt(topic,false));
+   if(h.mode==='screen')view.append(field(h,'timed-draft',true));
+   else view.append(e('p','Оставь этот экран с темой и таймером, а сочинение пиши на листе.',{class:'limit'}));
+   view.append(b('Завершить попытку',()=>{
+    if(h.mode==='screen'&&!h.draft.trim()&&!confirm('Текст пустой. Завершить попытку?'))return;
+    h.finished='manual';save();render();view.firstElementChild?.focus();
+   },{class:'primary'}));tick();
+  }else{
+   view.append(e('p',h.finished==='time'?'Время вышло.':'Попытка завершена.',{class:'limit'}),prompt(topic,true));
+   if(h.mode==='screen'){
+    const txt=he('div',h.draft||'');txt.className='review-text';
+    if(h.draft.trim())view.append(e('h3','Текст на момент завершения'),txt,e('p','Слов: '+words(h.draft),{class:'word-count'}));
+    else view.append(e('p','В учебной попытке текст остался пустым.'));
+   }else view.append(e('p','Возьми лист и перечитай написанное. Длину проверь по реальным рукописным строкам.'));
+   view.append(reviewList(h));
+   const a=e('div',null,{class:'flow'});
+   if(h.mode==='screen'&&h.draft.trim())a.append(b('Скачать текст попытки',()=>download(h.draft,'YAEL-04-Попытка.txt')));
+   a.append(b('Начать новую попытку',()=>{
+    if(!confirm('Сбросить только попытку на время? Черновик из практики сохранится.'))return;
+    state.control=empty().control;change('control');
+   }));
+   view.append(a);
+  }
+ }
+ function render(){
+  nav.replaceChildren();view.replaceChildren();
+  const locked=state.control.mode&&!state.control.finished;
+  for(const [p,title] of phases){
+   const attrs=state.phase===p?{'aria-current':'step'}:{};
+   if(locked&&p!=='control')attrs.disabled='';
+   nav.append(b(title,()=>change(p),attrs));
+  }
+  view.append(e('h2',phases.find(([p])=>p===state.phase)[1],{tabindex:'-1'}));
+  if(state.phase==='entry')choices();if(state.phase==='model')model();if(state.phase==='practice')practice();if(state.phase==='control')control();
+ }
+ if(state.control.mode&&!state.control.finished&&Date.now()>=state.control.deadline){state.control.finished='time';save();}
+ render();interval=setInterval(tick,500);addEventListener('pagehide',()=>clearInterval(interval));
+ addEventListener('pageshow',e=>{if(e.persisted){interval=setInterval(tick,500);tick();}});
+})();
+</script></html>
