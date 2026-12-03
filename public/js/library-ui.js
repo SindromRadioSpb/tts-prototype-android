@@ -10179,6 +10179,19 @@ function dotCorpusTitle(d) {
   const lang = String(document.documentElement.lang || 'ru').slice(0, 2).toLowerCase();
   return String((d && d.titles && d.titles[lang]) || (d && d.title) || '');
 }
+// The public manifest advertises an allowlisted course kind; it cannot supply navigation URLs.
+function dotInteractiveHref(dot) {
+  return dot?.interactive_entry === 'yael' && navigator.onLine ? '/yael' : null;
+}
+function dotInteractiveDescription() {
+  const lang = String(document.documentElement.lang || 'ru').slice(0, 2).toLowerCase();
+  const labels = {
+    ru: 'Интерактивный тренажёр · 4 урока и диагностика',
+    en: 'Interactive trainer · 4 lessons and a diagnostic',
+    he: 'תרגול אינטראקטיבי · 4 שיעורים ואבחון',
+  };
+  return labels[lang] || labels.ru;
+}
 // The shelf's cover: an image on our own server, or an emoji on the corpus colour; null → the default icon stays.
 function dotCoverEl(cover) {
   const c = cover || {};
@@ -14893,7 +14906,7 @@ function authorizedCorpusOptions() {
     if (!published || !published.slug) continue;
     if (published.dot_corpus) {
       const shelf = dotShelfOf(published.slug), many = shelf && shelf.volumes.length > 1;
-      options.push({ id: 'public:' + String(published.slug), icon: '✦', kind: 'public-published',
+      options.push({ id: 'public:' + String(published.slug), icon: '✦', kind: 'public-published', interactiveHref: dotInteractiveHref(published.dot_corpus),
         title: { key: '', fb: dotCorpusTitle(published.dot_corpus) + (many ? ' · ' + tt('room.dotCorpus.volume', 'том') + ' ' + published.dot_corpus.volume_no : '') },
         desc: { key: 'room.dotCorpus.desc', fb: 'Корпус dot · аккаунт не требуется' }, edition: published.edition_number });
       continue;
@@ -15162,12 +15175,13 @@ function corpusSwitcherBar(currentId) {
     const focusedId = focused && focused.getAttribute('data-corpus');
     menu.replaceChildren();
     for (const c of authorizedCorpusOptions()) {
-      const item = el('button', { class: 'corpus-switch-item room-vf1-focus' + (c.id === currentId ? ' on' : ''), attrs: { type: 'button', role: 'menuitem', 'data-corpus': c.id } });
+      const item = el(c.interactiveHref ? 'a' : 'button', { class: 'corpus-switch-item room-vf1-focus' + (c.id === currentId ? ' on' : ''),
+        attrs: { ...(c.interactiveHref ? { href: c.interactiveHref } : { type: 'button' }), role: 'menuitem', 'data-corpus': c.id } });
       const itemIcon = roomCorpusIconSpec(c);
       item.appendChild(roomIcon(itemIcon.symbol, itemIcon.fallback));
       item.appendChild(markRoomTextLanguage(el('bdi', { class: 'corpus-switch-label', text: corpusTitleOf(c) }), corpusTitleOf(c)));
       if (c.id === currentId) item.appendChild(roomIcon('lp-icon-success', '✓', 'corpus-switch-current'));
-      item.addEventListener('click', () => { if (c.id !== currentId) corpusNavToCorpus(c.id); });
+      if (!c.interactiveHref) item.addEventListener('click', () => { if (c.id !== currentId) corpusNavToCorpus(c.id); });
       menu.appendChild(item);
     }
     if (focused) {
@@ -15364,7 +15378,8 @@ function learningHomeToday(readyCards) {
 }
 
 function learningHomeCorpusEntry(corpus, countText) {
-  const entry = el('button', { class: 'learning-corpus-entry room-vf1-focus room-vf1-lift', attrs: { type: 'button', 'data-corpus': corpus.id } });
+  const entry = el(corpus.interactiveHref ? 'a' : 'button', { class: 'learning-corpus-entry room-vf1-focus room-vf1-lift',
+    attrs: { ...(corpus.interactiveHref ? { href: corpus.interactiveHref } : { type: 'button' }), 'data-corpus': corpus.id } });
   entry.appendChild(el('span', { class: 'learning-corpus-edge', attrs: { 'aria-hidden': 'true' } }));
   const iconSpec = roomCorpusIconSpec(corpus);
   entry.appendChild(roomIcon(iconSpec.symbol, iconSpec.fallback, 'learning-corpus-icon'));
@@ -15376,7 +15391,7 @@ function learningHomeCorpusEntry(corpus, countText) {
   entry.appendChild(copy);
   if (countText) entry.appendChild(el('span', { class: 'learning-corpus-count', text: countText }));
   entry.appendChild(roomIcon('lp-icon-chevron-right', '›', 'learning-corpus-arrow room-icon-directional'));
-  entry.addEventListener('click', () => corpusNavToCorpus(corpus.id));
+  if (!corpus.interactiveHref) entry.addEventListener('click', () => corpusNavToCorpus(corpus.id));
   return entry;
 }
 
@@ -15664,9 +15679,10 @@ async function renderCorpusHub(token) {
     group.appendChild(markRoomTextLanguage(el('h3', { class: 'learning-corpus-category-title', text: cat }), cat));
     const catList = el('div', { class: 'learning-corpus-list' });
     for (const shelf of shelves.sort((a, b) => dotCorpusTitle(a.dot).localeCompare(dotCorpusTitle(b.dot)))) {
-      const corpus = { id: 'public:' + shelf.volumes[0].slug, icon: '✦', title: { key: '', fb: dotCorpusTitle(shelf.dot) },
-        desc: { key: 'room.dotCorpus.desc', fb: 'Корпус dot · аккаунт не требуется' } };
-      const entry = learningHomeCorpusEntry(corpus, roomNumber(shelf.items) + ' ' + tt('room.hub.textsN', 'текст(ов)'));
+      const interactiveHref = dotInteractiveHref(shelf.dot);
+      const corpus = { id: 'public:' + shelf.volumes[0].slug, icon: '✦', title: { key: '', fb: dotCorpusTitle(shelf.dot) }, interactiveHref,
+        desc: interactiveHref ? { key: '', fb: dotInteractiveDescription() } : { key: 'room.dotCorpus.desc', fb: 'Корпус dot · аккаунт не требуется' } };
+      const entry = learningHomeCorpusEntry(corpus, interactiveHref ? '' : roomNumber(shelf.items) + ' ' + tt('room.hub.textsN', 'текст(ов)'));
       const cover = dotCoverEl(shelf.dot.cover);
       const icon = entry.querySelector('.learning-corpus-icon');
       if (cover && icon) icon.replaceWith(cover);

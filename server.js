@@ -1460,7 +1460,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/studio-media-editor.js?v=628",
   "/js/learning-compass-core.js",
   "/library.html",
-  "/js/library-ui.js?v=947",
+  "/js/library-ui.js?v=949",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-prefs.js?v=920",
@@ -2207,8 +2207,8 @@ function requireCsrf(req, res, auth) {
   return true;
 }
 
-// YAEL is a separate training path, not a corpus upload or an official NITE score.
-require("./yael-staging/routes.cjs").register(app, {
+// YAEL attempts retain their own authenticated route and never enter public snapshots.
+const yaelPublicCourse = require("./yael-staging/routes.cjs").register(app, {
   getDb: () => require("./db/sqlite").getDb(),
   getIdentity: req => identityRepo.validateSession(getSessionCookie(req)).catch(() => null),
   requireCsrf,
@@ -2216,7 +2216,7 @@ require("./yael-staging/routes.cjs").register(app, {
   dataDir: DATA_DIR,
   mode: process.env.YAEL_BETA_MODE,
   previewIds: process.env.YAEL_BETA_PREVIEW_USER_IDS,
-});
+}) === "enabled";
 
 const readTogetherStore = require("./agent/readTogether/store").createStore({
   liveConnection: require("./agent/readTogether/consentGuard").createConsentGuard({
@@ -4906,7 +4906,11 @@ app.get("/api/public-corpora", rlPublicCorpusRead, (req, res) => publicCorpusRea
     const dot = dotIndex.get(c.slug);
     if (!dot) return [c];
     if (dot.status !== "live") return [];
-    return [{ ...c, dot_corpus: { corpus_id: dot.corpus_id, slug: dot.slug, title: dot.title, titles: dot.titles, category: dot.category, lang_pair: dot.lang_pair, volume_no: dot.volume_no, cover: dot.cover || {} } }];
+    // Pin the action to the actual corpus identity, not its mutable title or category.
+    // Advertise only the public rollout: this response is shared with guests and can be cached.
+    const interactiveEntry = yaelPublicCourse && dot.corpus_id === "dc_0c0237ae62ac34d16936212b"
+      ? { interactive_entry: "yael" } : {};
+    return [{ ...c, dot_corpus: { corpus_id: dot.corpus_id, slug: dot.slug, title: dot.title, titles: dot.titles, category: dot.category, lang_pair: dot.lang_pair, volume_no: dot.volume_no, cover: dot.cover || {}, ...interactiveEntry } }];
   });
   res.set("Cache-Control", "public, max-age=30, stale-while-revalidate=120");
   return res.json({ ok: true, schema_version: "public_corpora.1.0.0", corpora });

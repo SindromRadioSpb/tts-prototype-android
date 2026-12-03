@@ -52,7 +52,7 @@ function register(app, {getDb,getIdentity,requireCsrf,jsonParser,mode,previewIds
     }
     return next();
   });
-  if (selected==='off')return;
+  if (selected==='off')return selected;
 
   function htmlPolicy(res,nonce) {
     const scripts = nonce ? `'self' 'nonce-${nonce}'` : "'self'";
@@ -120,6 +120,7 @@ function register(app, {getDb,getIdentity,requireCsrf,jsonParser,mode,previewIds
     const rendered=lessons[req.params.id].replaceAll('YAEL_SCRIPT_NONCE',nonce).replaceAll('YAEL_LEARNER_SCOPE','lp-yael:'+scope);
     return res.type('html').send(rendered);
   });
+  return selected;
 }
 
 module.exports={register,betaMode,configuredMode};
