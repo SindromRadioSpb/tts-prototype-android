@@ -1,7 +1,8 @@
 'use strict';
 (() => {
   const link = document.getElementById('roomYaelBeta');
-  if (!link) return;
+  const entry = document.getElementById('roomYaelEntry');
+  if (!link || !entry) return;
   const labels = {
     ru:'Подготовка к YAEL · бета',
     en:'YAEL preparation · beta',
@@ -12,6 +13,6 @@
   new MutationObserver(label).observe(document.documentElement,{attributes:true,attributeFilter:['lang']});
   fetch('/api/yael/availability',{credentials:'same-origin',cache:'no-store'})
     .then(res=>res.ok?res.json():null)
-    .then(value=>{if(value?.available===true)link.hidden=false;})
+    .then(value=>{if(value?.available===true)entry.hidden=false;})
     .catch(()=>{});
 })();

@@ -460,7 +460,11 @@ async function checkActiveWorker(browser) {
     assert.equal((await page.goto(new URL('/library.html',base).href,{waitUntil:'domcontentloaded'})).status(),200);
     await page.evaluate(async()=>{await navigator.serviceWorker.register('/sw.js',{scope:'/'});});
     await page.waitForFunction(()=>navigator.serviceWorker.controller?.scriptURL.endsWith('/sw.js'),null,{timeout:45000});
-    assert.equal((await page.goto(new URL(entry,base).href)).status(),200);
+    await page.locator('body.lp-has-app-nav').waitFor({state:'attached'});
+    const roomLink=page.getByRole('link',{name:'Подготовка к YAEL · бета',exact:true});
+    await roomLink.waitFor({state:'visible'});
+    assert.equal(await page.locator('.room-mediatheque-entry').isVisible(),false,'the historical menu suppression is active');
+    await Promise.all([page.waitForURL(new URL(entry,base).href),roomLink.click()]);
     assert.equal(await page.evaluate(()=>Boolean(navigator.serviceWorker.controller)),true);
     await trigger(page,'Начать диагностику');
     await page.waitForURL('**/yael/attempt/**');
@@ -483,7 +487,7 @@ async function checkActiveWorker(browser) {
     assert.equal(offline,true,'network disconnect must not serve a prior account response from worker cache');
     await a.context.setOffline(false);
     assert.equal((await get(a.context,suffix)).body.attempt.id,id);
-    console.log('PASS enabled active service worker: YAEL routes not cached; offline read never falls back to a stored attempt');
+    console.log('PASS enabled active service worker: actual Room menu reveals and opens YAEL; YAEL routes not cached; offline read never falls back to a stored attempt');
   }finally{await a.context.close();}
 }
 async function main(){
