@@ -227,7 +227,7 @@ app.use("/api/tutor", _tutorJson, (err, _req, res, next) => {
   res.set("Cache-Control", "no-store").status(err.type === "entity.too.large" ? 413 : 400).json({ok:false,error:"invalid_request"});
 });
 const _globalJson = bodyParser.json({ limit: "10mb" });
-app.use((req, res, next) => ([TELEGRAM_WEBHOOK_PATH, AGENT_ACCESS_MCP_PATH, AGENT_ACCESS_TUTOR_MCP_PATH, AGENT_ACCESS_READ_TOGETHER_MCP_PATH, LEARNER_ARTIFACTS_PUT_PATH].includes(req.path) || GROUP_CORPUS_IMPORT_RE.test(req.path) ? next() : _globalJson(req, res, next)));
+app.use((req, res, next) => ([TELEGRAM_WEBHOOK_PATH, AGENT_ACCESS_MCP_PATH, AGENT_ACCESS_TUTOR_MCP_PATH, AGENT_ACCESS_READ_TOGETHER_MCP_PATH, LEARNER_ARTIFACTS_PUT_PATH].includes(req.path) || GROUP_CORPUS_IMPORT_RE.test(req.path) || /^\/api\/yael(?:\/|$)/i.test(req.path) ? next() : _globalJson(req, res, next)));
 
 // ── Content-Security-Policy: REPORT-ONLY rollout ───────────────────────────
 // index.html is inline-script/style heavy, so we can't enforce a strict CSP
@@ -2206,6 +2206,17 @@ function requireCsrf(req, res, auth) {
   }
   return true;
 }
+
+// YAEL is a separate training path, not a corpus upload or an official NITE score.
+require("./yael-staging/routes.cjs").register(app, {
+  getDb: () => require("./db/sqlite").getDb(),
+  getIdentity: req => identityRepo.validateSession(getSessionCookie(req)).catch(() => null),
+  requireCsrf,
+  jsonParser: bodyParser.json({ limit: "64kb" }),
+  dataDir: DATA_DIR,
+  mode: process.env.YAEL_BETA_MODE,
+  previewIds: process.env.YAEL_BETA_PREVIEW_USER_IDS,
+});
 
 const readTogetherStore = require("./agent/readTogether/store").createStore({
   liveConnection: require("./agent/readTogether/consentGuard").createConsentGuard({
