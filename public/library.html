@@ -3309,7 +3309,8 @@
        touching it would break index.html / smoke:reader-parity). CSS-only: parity is
        HTML byte-parity of the builder, so this stays green. */
     @media (min-width: 1024px) {
-      .room-header-row, .room-tabs, .room-mediatheque-entry, .room-yael-entry { max-width: 1120px; margin-inline: auto; }
+      .room-header-row, .room-tabs, .room-mediatheque-entry { max-width: 1120px; margin-inline: auto; }
+      .room-yael-entry { max-width: 1120px; margin-inline: auto; }
       main#roomContent { max-width: 1120px; margin-inline: auto; }
       .room-footer { max-width: 1120px; margin-inline: auto; }
       /* read view = narrower, book-like centered column */
@@ -3325,7 +3326,8 @@
     }
 
 .room-mediatheque-entry,.room-yael-entry{margin-block:12px}
-.room-mediatheque-entry a,.room-yael-entry a{display:inline-flex;align-items:center;min-height:44px;padding:8px 18px;color:var(--accent);background:var(--bg-card);border:1px solid var(--border-soft);border-radius:12px;font-weight:650;text-decoration:none}
+.room-mediatheque-entry a{display:inline-flex;align-items:center;min-height:44px;padding:8px 18px;color:var(--accent);background:var(--bg-card);border:1px solid var(--border-soft);border-radius:12px;font-weight:650;text-decoration:none}
+.room-yael-entry a{display:inline-flex;align-items:center;min-height:44px;padding:8px 18px;color:var(--accent);background:var(--bg-card);border:1px solid var(--border-soft);border-radius:12px;font-weight:650;text-decoration:none}
 .room-mediatheque-entry a:hover,.room-yael-entry a:hover{border-color:var(--accent)}
 .room-mediatheque-entry a:focus-visible,.room-yael-entry a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 #roomYaelEntry[hidden]{display:none!important}
