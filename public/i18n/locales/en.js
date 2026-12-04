@@ -5783,7 +5783,8 @@ window.I18N_LOCALES.en.news.list = {"search":"A word in the title or text","kind
 Object.assign(window.I18N_LOCALES.en.news.list, {"clearSearch":"× back to one day, no search"});
 Object.assign(window.I18N_LOCALES.en.news.list, {"building":"The news list is being rebuilt after a server update — open the page again in a couple of minutes."});
 Object.assign(window.I18N_LOCALES.en.news.list, {"textFrom":"Full-text search starts from {day}: the server is short of space, older texts were removed; titles are searched over 45 days."});
-Object.assign(window.I18N_LOCALES.en.news.list, {"readRaw":"Original, no translation"});
+Object.assign(window.I18N_LOCALES.en.news.list, {"readRaw":"Open original"});
+Object.assign(window.I18N_LOCALES.en.news.overview, {"translationPending":"Translation in progress"});
 Object.assign(window.I18N_LOCALES.en.news.plate, {"raw":"the original as published, no translation"});
 Object.assign(window.I18N_LOCALES.en.news.list, {"marksLocal":"Your ★ and tags are kept in this browser only. Sign in to keep them in your account.","marksOff":"Marks are not kept on this device: browser storage is unavailable. Sign in to keep ★ and tags in your account.","starOnly":"★ Favourites only","tag":"Tag","allTags":"All marks","unstar":"Remove from favourites","star":"Add to favourites","untag":"Remove tag {tag}","addTag":"# tag","tagPlaceholder":"e.g. elections","addTagGo":"Add","read":"read"});
 window.I18N_LOCALES.en.newsEditor.orders = {"empty":"No orders. Order from the feed: «Make a study material» on an article or «Give to dot» for a tag.","reason":"Reason: {r}","open":"Open the material","title":"Orders for dot","status":{"open":"waiting for dot","taken":"taken by dot","done":"published","failed":"refused","expired":"text removed"}};

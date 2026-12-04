@@ -14,7 +14,7 @@ const { sourceFor } = require('./harvest/newsHarvestSources');
 const WORK_PAYLOAD_VERSION = 'news-work-v2';
 const safeEqual = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 
-function mountNewsRoutes(app, { repo, editorAuth, resolveUser, audit = () => {}, readLimiter, writeLimiter, packLimitPerHour = 20, harvester = null, offload = null, list = null, marks = null, orders = null, dotTask = null, outletState = null, relayAuth = null, relayIntake = null, relayLimiter = null, prefs = null }) {
+function mountNewsRoutes(app, { repo, editorAuth, resolveUser, audit = () => {}, readLimiter, writeLimiter, packLimitPerHour = 20, harvester = null, offload = null, list = null, marks = null, orders = null, dotTask = null, outletState = null, relayAuth = null, relayIntake = null, relayLimiter = null, prefs = null, cardTranslations = null }) {
   const pass = (req, res, next) => next();
   const read = readLimiter || pass, write = writeLimiter || pass;
   const json = express.json({ limit: '64kb' });
@@ -58,6 +58,32 @@ function mountNewsRoutes(app, { repo, editorAuth, resolveUser, audit = () => {},
   app.get('/api/news/dot-task', read, (req, res) => {
     try { res.set('Cache-Control', 'no-cache'); res.json({ ok: true, task: task.meta(), text: task.get().text }); } catch (e) { send(res, e); }
   });
+
+  if (cardTranslations) {
+    app.get('/api/news/editor/card-translations/next', read, noStore, async (req, res) => {
+      const actor = await actorFor(req, res); if (!actor) return;
+      try {
+        const items = await cardTranslations.next(req.query.limit);
+        if (!items) return res.status(400).json({ ok: false, error: 'CARD_TRANSLATIONS_LIMIT_INVALID' });
+        res.json({ ok: true, items, task: task.meta() });
+      } catch (e) { send(res, e); }
+    });
+    // Check authorization before reading a body, and do not emit translated content in audit logs.
+    const requireEditor = async (req, res, next) => {
+      const actor = await actorFor(req, res, { mutating: true }); if (!actor) return;
+      req.newsCardEditor = actor;
+      next();
+    };
+    app.post('/api/news/editor/card-translations', write, noStore, requireEditor, express.json({ limit: '512kb' }), async (req, res) => {
+      try {
+        const items = await cardTranslations.submit(req.body);
+        if (!items) return res.status(400).json({ ok: false, error: 'CARD_TRANSLATIONS_INVALID' });
+        const published = items.reduce((n, i) => n + Object.values(i.fields).filter(x => x === 'published').length, 0);
+        if (published) audit('news_card_translations_published', req.newsCardEditor.id, { published }, req.ip);
+        res.json({ ok: true, published, items });
+      } catch (e) { send(res, e); }
+    });
+  }
 
   app.get('/api/news/outlets', read, async (req, res) => {
     try {

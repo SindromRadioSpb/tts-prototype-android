@@ -248,6 +248,24 @@ test('slice row with a kept body offers the original; without a body or as a stu
   assert.equal(UI.renderOverviewItem(document, { ...it, body_until: null }, { rawLink: true }).querySelector('a.nw-ov-raw'), null);
   assert.equal(UI.renderOverviewItem(document, { ...it, work_id: 'na_' + 'a'.repeat(24) + '.b1' }, { rawLink: true }).querySelector('a.nw-ov-raw'), null);
 });
+test('live slice cards show pending status, not a fake headline; ready cards are bilingual', () => {
+  const { document } = parseHTML('<html></html>');
+  const source = { ...ovIt(1), title_he: 'כותרת', title_ru: ' ', subtitle_he: 'כותרת משנה', lead_he: 'כותרת   משנה',
+    translation_pending: true, full_ok: true, body_until: '2027-01-01T00:00:00.000Z' };
+  const options = { liveCard: true, rawLink: true, now: Date.parse('2026-12-04T00:00:00Z') };
+  const pending = UI.renderOverviewItem(document, source, options);
+  assert.equal(pending.querySelector('.nw-ov-translation-pending').textContent, 'Перевод готовится');
+  assert.equal(pending.querySelector('.nw-ov-title').getAttribute('dir'), 'rtl');
+  assert.equal(pending.querySelector('.nw-ov-raw').textContent, 'Открыть оригинал');
+  assert.equal(pending.querySelectorAll('.nw-ov-lead').length, 1);
+  const ready = UI.renderOverviewItem(document, { ...source, title_ru: 'Русский заголовок', subtitle_ru: 'Русский подзаголовок', lead_ru: 'Русский  подзаголовок', translation_pending: false }, options);
+  assert.equal(ready.querySelector('.nw-ov-translation-pending'), null);
+  const ru = Array.from(ready.querySelectorAll('[lang=ru]'));
+  assert.deepEqual(ru.map(x => x.textContent), ['Русский заголовок', 'Русский подзаголовок']);
+  assert.ok(ru.every(x => x.getAttribute('dir') === 'ltr'));
+  assert.equal(UI.renderOverviewItem(document, { ...source, translation_pending: false }, options).querySelector('.nw-ov-translation-pending'), null);
+  assert.equal(UI.renderOverviewItem(document, source, { ...options, liveCard: false }).querySelector('.nw-ov-translation-pending'), null);
+});
 test('url state keeps ★ and tag filters', () => {
   const s = UI.parseState('view=overview&star=1&tag=' + encodeURIComponent('выборы'));
   assert.equal(s.star, true); assert.equal(s.tag, 'выборы');

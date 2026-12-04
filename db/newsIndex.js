@@ -39,13 +39,23 @@ function createNewsIndex({ db, now = () => Date.now(), bodyText = defaultBodyTex
       WHERE i.item_key IN (${q}) ORDER BY i.updated_at DESC LIMIT 1`, keys).catch(() => null);
     let work = null;
     if (a && (a.tier === 'fresh' || a.tier === 'archive')) work = await dbGet(db, 'SELECT work_id FROM news_works WHERE article_id=? AND position_no=1', [a.article_id]);
-    return { h: h && h.status !== 'failed' ? h : null, a, o, work, keys };
+    const live = await dbAll(db, `SELECT field,source_text,translation FROM news_card_translations WHERE item_key IN (${q}) ORDER BY updated_at DESC`, keys)
+      .catch(e => { if (e.code === 'SQLITE_ERROR' && /no such table: news_card_translations/.test(e.message)) return []; throw e; });
+    return { live, h: h && h.status !== 'failed' ? h : null, a, o, work, keys };
   }
 
-  function rowOf({ h, a, o, work }) {
+  function rowOf({ h, a, o, work, live = [] }) {
     const itemKey = (a && a.article_id) || (h && (h.canonical_key || h.url_key));
     const title = (h && (h.title_he || h.feed_title)) || (o && o.title_he) || (a && a.title_he);
     if (!itemKey || !title) return null;
+    const subtitle = (h && h.subtitle_he) || (o && o.subtitle_he) || null;
+    const lead = (h && h.lead_he) || (o && o.lead_he) || null;
+    const russian = (f, source) => {
+      if (!source) return null;
+      if (o && o[f + '_he'] === source && o[f + '_ru']) return o[f + '_ru'];
+      if (f === 'title' && a && a.title_ru) return a.title_ru;
+      return live.find(x => x.field === f && x.source_text === source)?.translation || null;
+    };
     const published = (h && (h.published_at || h.feed_pub_at)) || (a && a.published_at) || (o && o.published_at) || null;
     const day = h ? israelDay(h.first_seen_at) : israelDay(published);
     if (!day) return null;
@@ -57,8 +67,8 @@ function createNewsIndex({ db, now = () => Date.now(), bodyText = defaultBodyTex
       edition_slot: (o && o.edition_slot) || null, edition_published_at: (o && o.edition_published_at) || null, published_at: published, fresh_at: new Date(fresh || ms(h && h.first_seen_at)).toISOString(),
       kind: a ? 'learn' : 'slice', work_id: work ? work.work_id : null, selected_by: (h && h.selected_by) || null,
       paywalled: (h && h.paywalled) || (o && o.paywalled) ? 1 : 0, full_ok: h && h.full_ok ? 1 : 0,
-      title_he: title, title_ru: (o && o.title_ru) || (a && a.title_ru) || null, subtitle_he: (h && h.subtitle_he) || (o && o.subtitle_he) || null,
-      subtitle_ru: (o && o.subtitle_ru) || null, lead_he: (h && h.lead_he) || (o && o.lead_he) || null, lead_ru: (o && o.lead_ru) || null,
+      title_he: title, title_ru: russian('title', title), subtitle_he: subtitle,
+      subtitle_ru: russian('subtitle', subtitle), lead_he: lead, lead_ru: russian('lead', lead),
       url: (h && h.url) || (o && o.url) || (a && a.canonical_url) || null,
       body_until: searchableBody(h) && ms(h.first_seen_at) ? new Date(ms(h.first_seen_at) + BODY_DAYS * 86400000).toISOString() : null, updated_at: new Date(now()).toISOString(),
     };
@@ -128,6 +138,10 @@ function createNewsIndex({ db, now = () => Date.now(), bodyText = defaultBodyTex
     const old = await dbAll(db, `SELECT item_key FROM news_index WHERE kind='slice' AND day < ?${pins ? ' AND item_key NOT IN (SELECT item_key FROM news_pins)' : ''}`, [cut]);
     let n = 0;
     for (const r of old) n += await dropKey(r.item_key);
+    // Keep translations for any retained cards (including pins); prune only orphaned provisional rows.
+    await dbRun(db, `DELETE FROM news_card_translations WHERE updated_at < ?
+      AND item_key NOT IN (SELECT item_key FROM news_index)`, [new Date(nowMs - KEEP_DAYS * 86400000).toISOString()])
+      .catch(e => { if (e.code !== 'SQLITE_ERROR' || !/no such table: news_card_translations/.test(e.message)) throw e; });
     return n;
   }
 

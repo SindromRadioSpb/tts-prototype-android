@@ -5792,7 +5792,8 @@ window.I18N_LOCALES.he.news.list = {"search":"מילה בכותרת או בטק�
 Object.assign(window.I18N_LOCALES.he.news.list, {"clearSearch":"× חזרה ליום אחד בלי חיפוש"});
 Object.assign(window.I18N_LOCALES.he.news.list, {"building":"רשימת החדשות נבנית אחרי עדכון השרת — פתחו את הדף שוב בעוד כמה דקות."});
 Object.assign(window.I18N_LOCALES.he.news.list, {"textFrom":"חיפוש בטקסט המלא — מ־{day}: חסר מקום בשרת, טקסטים ישנים יותר נמחקו; כותרות נמצאות בחיפוש של 45 יום."});
-Object.assign(window.I18N_LOCALES.he.news.list, {"readRaw":"המקור ללא תרגום"});
+Object.assign(window.I18N_LOCALES.he.news.list, {"readRaw":"פתיחת המקור"});
+Object.assign(window.I18N_LOCALES.he.news.overview, {"translationPending":"התרגום בהכנה"});
 Object.assign(window.I18N_LOCALES.he.news.plate, {"raw":"המקור כפי שפורסם, ללא תרגום"});
 Object.assign(window.I18N_LOCALES.he.news.list, {"marksLocal":"הכוכבים והתגיות שלך נשמרים רק בדפדפן הזה. התחברו כדי לשמור אותם בחשבון.","marksOff":"הסימונים לא נשמרים במכשיר הזה: אחסון הדפדפן אינו זמין. התחברו כדי לשמור כוכבים ותגיות בחשבון.","starOnly":"★ מועדפים בלבד","tag":"תגית","allTags":"כל הסימונים","unstar":"הסרה מהמועדפים","star":"הוספה למועדפים","untag":"הסרת התגית {tag}","addTag":"# תגית","tagPlaceholder":"למשל, בחירות","addTagGo":"הוספה","read":"נקרא"});
 window.I18N_LOCALES.he.newsEditor.orders = {"empty":"אין הזמנות. אפשר להזמין מהפיד: «להפוך לחומר לימוד» בכתבה או «למסור ל-dot» לתגית.","reason":"סיבה: {r}","open":"פתיחת החומר","title":"הזמנות ל-dot","status":{"open":"ממתין ל-dot","taken":"dot לקח","done":"פורסם","failed":"סירוב","expired":"הטקסט נמחק"}};

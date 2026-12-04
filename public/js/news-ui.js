@@ -337,6 +337,7 @@
     var o = outletOf(it.outlet_id), tag = h(doc, "span", { class: "nw-outlet-tag", text: o.name_latin });
     tag.style.setProperty("--nw-outlet", o.color);
     var since = opts.lastVisit && it.edition_published_at && it.edition_published_at > opts.lastVisit;
+    var titleRu = String(it.title_ru || "").trim();
     var box = h(doc, "div", { class: "nw-ov-item" + (big ? " nw-ov-item-lead" : "") + (since ? " nw-ov-item-since" : "") }, [
       h(doc, "p", { class: "nw-ov-meta" }, [tag, opts.showTime && it.published_at ? h(doc, "span", { class: "nw-ov-time", text: " · " + (opts.day && israelDate(Date.parse(it.published_at)) !== opts.day ? israelDayLabel(it.published_at, opts.locale) + ", " : "") + israelTime(it.published_at, opts.locale) }) : null, it.paywalled ? " · " + t("news.overview.paywalled", "платная") : "",
         it.work_id ? h(doc, "span", { class: "nw-ov-learn", text: t("news.overview.learnBadge", "учебная") }) : null,
@@ -346,10 +347,23 @@
         it.changed_at ? h(doc, "span", { class: "nw-ov-changed", text: fill(t("news.overview.changed", "обновлено изданием в {time}"), { time: israelTime(it.changed_at, opts.locale) }) }) : null,
         " ", originalLink(doc, it, t)]),
       h(doc, big ? "h3" : "p", { class: "nw-ov-title", lang: "he", dir: "rtl", text: it.title_he }),
-      it.title_ru ? h(doc, "p", { class: "nw-ov-ru", dir: "auto", text: it.title_ru }) : null]);
-    if (big && it.lead_he) {
-      box.appendChild(h(doc, "p", { class: "nw-ov-lead", lang: "he", dir: "rtl", text: it.lead_he }));
-      if (it.lead_ru) box.appendChild(h(doc, "p", { class: "nw-ov-ru nw-ov-lead-ru", dir: "auto", text: it.lead_ru }));
+      titleRu ? h(doc, "p", { class: "nw-ov-ru", lang: "ru", dir: "ltr", text: titleRu }) :
+        opts.liveCard && it.translation_pending === true ? h(doc, "p", { class: "nw-ov-ru nw-ov-translation-pending", dir: "auto", text: t("news.overview.translationPending", "Перевод готовится") }) : null]);
+    if (big) {
+      var seenHe = new Set(), seenRu = new Set();
+      function addLine(text, title, seen, translation) {
+        var value = String(text || "").trim(), key = value.replace(/\s+/g, " ");
+        if (!value || key === String(title || "").trim().replace(/\s+/g, " ") || seen.has(key)) return;
+        seen.add(key);
+        box.appendChild(h(doc, "p", { class: translation ? "nw-ov-ru nw-ov-lead-ru" : "nw-ov-lead",
+          lang: translation ? "ru" : "he", dir: translation ? "ltr" : "rtl", text: value }));
+      }
+      if (opts.liveCard) {
+        addLine(it.subtitle_he, it.title_he, seenHe, false);
+        addLine(it.subtitle_ru, titleRu, seenRu, true);
+      }
+      addLine(it.lead_he, it.title_he, seenHe, false);
+      if (it.lead_he || opts.liveCard) addLine(it.lead_ru, titleRu, seenRu, true);
     }
     return box;
   }
@@ -361,7 +375,7 @@
     if (it.work_id) box.appendChild(h(doc, "a", { class: "nw-button nw-ov-read", href: readerHref({ work_id: it.work_id }, opts.returnTo), text: t("news.overview.read", "Читать с переводом и огласовкой") }));
     // «Читать оригинал» (findability W3): the outlet's text as is, while its body is kept on the server.
     else if (opts.rawLink && it.full_ok && !it.paywalled && it.body_until && Date.parse(it.body_until) > (opts.now || Date.now()))
-      box.appendChild(h(doc, "a", { class: "nw-button nw-button-quiet nw-ov-raw", href: readerHref({ work_id: it.item_key + ".rw" }, opts.returnTo), text: t("news.list.readRaw", "Оригинал без перевода") }));
+      box.appendChild(h(doc, "a", { class: "nw-button nw-button-quiet nw-ov-raw", href: readerHref({ work_id: it.item_key + ".rw" }, opts.returnTo), text: t("news.list.readRaw", "Открыть оригинал") }));
     return box;
   }
   // One story: its main article big (the one with a full study article first), the other outlets folded.
@@ -685,7 +699,7 @@
         go: function (next) { go(next); },
         replaceUrl: function (next) { try { win.history.replaceState({}, "", stateHref(next)); } catch (_) {} },
         isCurrent: function () { return my === token; },
-        renderItem: function (row) { return renderOverviewItem(doc, row, { t: t, returnTo: returnTo, lastVisit: lastVisit, locale: locale(), showTime: true, day: row.day, rawLink: true }); },
+        renderItem: function (row) { return renderOverviewItem(doc, row, { t: t, returnTo: returnTo, lastVisit: lastVisit, locale: locale(), showTime: true, day: row.day, rawLink: true, liveCard: state.view === "overview" && row.kind === "slice" }); },
         renderCard: function (card) { return renderCard(doc, card, { t: t, returnTo: returnTo, locale: locale(), manage: manageOpts() }); },
         noHeavy: noHeavy, setNoHeavy: function (v) { store.set(HEAVY_KEY, v ? "1" : "0"); },
       });
