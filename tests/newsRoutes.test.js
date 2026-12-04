@@ -182,6 +182,8 @@ test('GET /api/news/list returns rows and counts; bad params → 400', async t =
   const body = await ok.json();
   assert.equal(body.ok, true); assert.deepEqual(body.counts, { learn: 1, slice: 0 });
   assert.deepEqual(calls[0], { day: '2026-11-21', outlet: 'ynet', group: 'politics', kind: 'learn', q: 'בחירות', sort: 'match' });
+  assert.equal((await fetch(base + '/api/news/list?translated=1')).status, 200);
+  assert.deepEqual(calls[1], { translatedOnly: true });
   for (const bad of ['day=21-11-2026', 'outlet=cnn', 'section=junk', 'kind=x', 'sort=x', 'from=2026-1-1', 'q=' + 'א'.repeat(201)]) {
     const r = await fetch(base + '/api/news/list?' + bad);
     assert.equal(r.status, 400, bad); assert.equal((await r.json()).error, 'NEWS_PARAM_INVALID');

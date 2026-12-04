@@ -138,7 +138,7 @@ body.nw-dark .nw-ov-since{color:#0e1726}
 /* Findability W2: one list screen for the overview and every outlet. */
 .nw-list-search{margin:8px 0}.nw-list-search input{width:100%;box-sizing:border-box;font-size:1rem;padding:10px 12px;border:1px solid var(--nw-line);border-radius:var(--nw-radius);background:var(--nw-paper);color:var(--nw-text)}
 .nw-list-bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0}.nw-list-bar .nw-kinds{flex:1 1 auto;margin:0}
-.nw-filter-btn{flex:0 0 auto}
+.nw-list-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0}.nw-list-actions .nw-chip{flex:0 0 auto;min-height:44px;max-width:100%;white-space:normal}
 .nw-sheet{display:grid;gap:10px;margin:6px 0 10px;padding:12px;border:1px solid var(--nw-line);border-radius:var(--nw-radius);background:var(--nw-paper)}.nw-sheet[hidden]{display:none}
 .nw-sheet-field{display:grid;gap:4px;font-size:.85rem;color:var(--nw-muted)}.nw-sheet-field select,.nw-sheet-field input{font-size:1rem;padding:8px;border:1px solid var(--nw-line);border-radius:8px;background:var(--nw-bg);color:var(--nw-text)}
 .nw-sheet-range{display:grid;grid-template-columns:1fr 1fr;gap:8px}.nw-sheet-actions{display:flex;gap:12px;align-items:center}

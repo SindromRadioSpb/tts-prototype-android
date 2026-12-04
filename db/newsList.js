@@ -15,6 +15,16 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const OUT = ['item_key', 'day', 'outlet_id', 'section', 'story_key', 'edition_slot', 'edition_published_at', 'published_at', 'fresh_at', 'kind', 'work_id', 'selected_by', 'paywalled', 'full_ok',
   'title_he', 'title_ru', 'subtitle_he', 'subtitle_ru', 'lead_he', 'lead_ru', 'url', 'body_until'];
 
+// Apply before counts and pagination, using the current indexed translations (not work availability).
+const translationFields = ['subtitle', 'lead'];
+const sqlTextLength = field => `length(trim(coalesce(i.${field}, ''), char(9, 10, 13, 32, 160, 8239)))`;
+const completeSliceTranslation = [
+  `${sqlTextLength('title_ru')} > 0`,
+  ...translationFields.map(f => `(${sqlTextLength(f + '_he')} = 0 OR ${sqlTextLength(f + '_ru')} > 0)`),
+].join(' AND ');
+const nonblank = s => Boolean(String(s || '').trim());
+const pendingTranslation = r => !nonblank(r.title_ru) || translationFields.some(f => nonblank(r[f + '_he']) && !nonblank(r[f + '_ru']));
+
 const encodeCursor = o => Buffer.from(JSON.stringify({ o })).toString('base64url');
 const decodeCursor = c => { try { const v = JSON.parse(Buffer.from(String(c), 'base64url').toString('utf8')).o; return Number.isInteger(v) && v >= 0 ? v : 0; } catch (_) { return 0; } };
 
@@ -100,6 +110,7 @@ function createNewsList({ db, now = () => Date.now(), bodyOf = slicePara(db), ca
     if (p.edition) { where.push('i.edition_slot = ?'); params.push(p.edition); }
     if (p.story) { where.push('i.story_key = ?'); params.push(p.story); }
     if (Array.isArray(p.keys)) { where.push(`i.item_key IN (${p.keys.map(() => '?').join(',') || "''"})`); params.push(...p.keys); }
+    if (p.translatedOnly) where.push(`(i.kind = 'learn' OR (${completeSliceTranslation}))`);
     const match = p.q ? ftsQuery(p.q) : null;
     let from = 'news_index i';
     if (p.q && !match) where.push('0');
@@ -116,7 +127,7 @@ function createNewsList({ db, now = () => Date.now(), bodyOf = slicePara(db), ca
     const rows = await dbAll(db, `SELECT ${OUT.map(c => 'i.' + c).join(', ')} FROM ${from} ${kindWhere} ORDER BY (i.kind = 'learn') DESC, ${order}, i.rid DESC LIMIT ? OFFSET ?`,
       [...kindParams, PAGE + 1, offset]);
     const page = rows.slice(0, PAGE);
-    for (const r of page) if (r.kind === 'slice') r.translation_pending = ['title', 'subtitle', 'lead'].some(f => Boolean(r[f + '_he']) && !r[f + '_ru']);
+    for (const r of page) if (r.kind === 'slice') r.translation_pending = pendingTranslation(r);
     if (cardsFor) {
       const cards = await cardsFor(page.filter(r => r.kind === 'learn').map(r => r.item_key));
       for (const r of page) if (r.kind === 'learn' && cards.get(r.item_key)) r.card = cards.get(r.item_key);

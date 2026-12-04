@@ -227,6 +227,7 @@ function mountNewsRoutes(app, { repo, editorAuth, resolveUser, audit = () => {},
     // W4: a visitor without an account filters by the keys kept in the browser (≤150).
     // An empty keys= is a filter too: a visitor with no matching marks sees nothing, not everything (review W4 I1).
     if (q.keys !== undefined) { const raw = String(q.keys).split(',').filter(Boolean); if (raw.length > 150) bad('keys'); p.keys = raw.filter(k => /^na_[0-9a-f]{24}$/.test(k)); }
+    if (q.translated === '1') p.translatedOnly = true;
     if (q.star === '1') p.star = true;
     if (q.tag) { const tag = validTag(String(q.tag)); if (!tag) bad('tag'); p.tag = tag; }
     return p;
