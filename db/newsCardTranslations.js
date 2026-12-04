@@ -24,7 +24,7 @@ function validateBatch(body) {
     if (!fields.length || fields.some(f => !FIELDS.includes(f))) return false;
     for (const f of fields) {
       const v = i.fields[f];
-      if (!plain(v) || !str(v.source) || !str(v.translation) || /[\r\n]/.test(v.translation)) return false;
+      if (!plain(v) || !str(v.source) || !str(v.translation) || (Object.hasOwn(v, 'expected') && !str(v.expected)) || /[\r\n]/.test(v.translation)) return false;
     }
   }
   return true;
@@ -64,12 +64,17 @@ function createNewsCardTranslations({ db, index, now = Date.now }) {
             const current = field === 'title' ? h.title_he || h.feed_title : h[field + '_he'];
             if (current !== v.source) { outcomes[field] = 'source_changed'; continue; }
             const saved = await get(db, 'SELECT source_text,translation FROM news_card_translations WHERE item_key=? AND field=?', [i.item_key, field]);
-            if (saved && saved.source_text === current) { outcomes[field] = 'already_translated'; continue; }
             const editorial = await get(db, `SELECT ${field}_he AS he,${field}_ru AS ru FROM news_overview_items WHERE item_key=?`, [i.item_key]);
             if (editorial && editorial.he === current && editorial.ru) { outcomes[field] = 'already_translated'; continue; }
+            const matchesSource = saved && saved.source_text === current;
+            const replacement = v.translation.trim();
+            if (Object.hasOwn(v, 'expected')) {
+              if (matchesSource && saved.translation === replacement) { outcomes[field] = 'already_translated'; continue; }
+              if (!matchesSource || saved.translation !== v.expected) { outcomes[field] = 'translation_changed'; continue; }
+            } else if (matchesSource) { outcomes[field] = 'already_translated'; continue; }
             await run(db, `INSERT INTO news_card_translations(item_key,field,source_text,translation,updated_at) VALUES (?,?,?,?,?)
               ON CONFLICT(item_key,field) DO UPDATE SET source_text=excluded.source_text,
-              translation=excluded.translation,updated_at=excluded.updated_at`, [i.item_key, field, current, v.translation.trim(), new Date(now()).toISOString()]);
+              translation=excluded.translation,updated_at=excluded.updated_at`, [i.item_key, field, current, replacement, new Date(now()).toISOString()]);
             outcomes[field] = 'published';
           }
           if (Object.values(outcomes).includes('published')) await index.refresh([i.item_key]);
