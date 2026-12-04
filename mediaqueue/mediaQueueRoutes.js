@@ -184,6 +184,8 @@ function mountMediaQueueRoutes(app, { queue, relayAuth, resolveUser, audit = () 
         try {
           const body = req.body || {}, picks = body.picks == null ? [] : body.picks;
           if (!Array.isArray(picks) || picks.length > 5) throw new MediaQueueError('MEDIA_INPUT_INVALID', 400, 'picks');
+          if (body.previews != null && (!Array.isArray(body.previews) || body.previews.length > 100))
+            throw new MediaQueueError('MEDIA_INPUT_INVALID', 400, 'previews');
           const { translated } = await channels.translate(body.translations == null ? [] : body.translations, actor.editor_id);
           const results = [];
           // Each pick on its own: one refused video does not stop the others (per-item best-effort).
@@ -199,7 +201,8 @@ function mountMediaQueueRoutes(app, { queue, relayAuth, resolveUser, audit = () 
               results.push({ video_id: String(id).slice(0, 20), ok: false, error: e.code });
             }
           }
-          res.json({ ok: true, translated, picks: results, quota: await queue.dotQuota() });
+          const previews = body.previews == null ? undefined : await channels.preview(body.previews);
+          res.json({ ok: true, translated, ...(previews ? { previews } : {}), picks: results, quota: await queue.dotQuota() });
         } catch (e) { send(res, e); }
       });
     }
