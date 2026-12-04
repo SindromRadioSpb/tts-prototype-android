@@ -5798,7 +5798,8 @@ window.I18N_LOCALES.ru.news.list = {"search":"Слово в заголовке �
 Object.assign(window.I18N_LOCALES.ru.news.list, {"clearSearch":"× к одному дню без поиска"});
 Object.assign(window.I18N_LOCALES.ru.news.list, {"building":"Список новостей собирается после обновления сервера — откройте страницу через пару минут."});
 Object.assign(window.I18N_LOCALES.ru.news.list, {"textFrom":"Поиск по полному тексту — с {day}: на сервере мало места, более старые тексты удалены; заголовки ищутся за 45 дней."});
-Object.assign(window.I18N_LOCALES.ru.news.list, {"readRaw":"Оригинал без перевода"});
+Object.assign(window.I18N_LOCALES.ru.news.list, {"readRaw":"Открыть оригинал"});
+Object.assign(window.I18N_LOCALES.ru.news.overview, {"translationPending":"Перевод готовится"});
 Object.assign(window.I18N_LOCALES.ru.news.plate, {"raw":"оригинал без перевода, как в издании"});
 Object.assign(window.I18N_LOCALES.ru.news.list, {"marksLocal":"Ваши ★ и теги хранятся только в этом браузере. Войдите, чтобы они хранились в аккаунте.","marksOff":"Отметки не сохраняются на этом устройстве: хранилище браузера недоступно. Войдите, чтобы ★ и теги хранились в аккаунте.","starOnly":"★ Только избранное","tag":"Тег","allTags":"Все отметки","unstar":"Убрать из избранного","star":"В избранное","untag":"Снять тег {tag}","addTag":"# тег","tagPlaceholder":"например, выборы","addTagGo":"Добавить","read":"прочитано"});
 window.I18N_LOCALES.ru.newsEditor.orders = {"empty":"Заказов нет. Заказать можно в ленте: «Сделать учебной» у статьи или «Отдать dot» для тега.","reason":"Причина: {r}","open":"Открыть материал","title":"Заказы для dot","status":{"open":"ждёт dot","taken":"dot взял","done":"опубликован","failed":"отказ","expired":"текст удалён"}};

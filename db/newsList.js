@@ -116,6 +116,7 @@ function createNewsList({ db, now = () => Date.now(), bodyOf = slicePara(db), ca
     const rows = await dbAll(db, `SELECT ${OUT.map(c => 'i.' + c).join(', ')} FROM ${from} ${kindWhere} ORDER BY (i.kind = 'learn') DESC, ${order}, i.rid DESC LIMIT ? OFFSET ?`,
       [...kindParams, PAGE + 1, offset]);
     const page = rows.slice(0, PAGE);
+    for (const r of page) if (r.kind === 'slice') r.translation_pending = ['title', 'subtitle', 'lead'].some(f => Boolean(r[f + '_he']) && !r[f + '_ru']);
     if (cardsFor) {
       const cards = await cardsFor(page.filter(r => r.kind === 'learn').map(r => r.item_key));
       for (const r of page) if (r.kind === 'learn' && cards.get(r.item_key)) r.card = cards.get(r.item_key);
