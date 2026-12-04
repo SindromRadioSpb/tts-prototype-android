@@ -224,3 +224,16 @@ test('corrections journal: an Engineering atlas row opens the atlas and names th
     before_text: JSON.stringify({ glosses: [{ gloss: 'x' }], mwe: [] }), after_text: JSON.stringify({ glosses: [{ gloss: 'y' }], mwe: [] }) }, { t, esc });
   assert.ok(gloss.includes('videoQueue.corrField.gloss') && gloss.includes('<ins>y</ins>'));
 });
+
+test('candidate keeps the translation visible and reveals only a valid escaped preview', () => {
+  const esc = s => String(s).replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const ctx = { t: k => k, esc };
+  const candidate = { video_id: 'aaaaaaaaaaa', title: 'כותרת', title_ru: 'Перевод' };
+  const html = Q.candidateRowHtml({ ...candidate, preview_ru: 'Текст <b>как есть</b>', preview_state: 'ready' }, ctx);
+  assert.ok(html.indexOf('כותרת') < html.indexOf('Перевод') && html.indexOf('Перевод') < html.indexOf('<details'));
+  assert.match(html, /lang="ru" dir="ltr">Перевод/);
+  assert.match(html, /data-vq-preview="aaaaaaaaaaa"><summary>/);
+  assert.match(html, /Текст &lt;b&gt;как есть&lt;\/b&gt;/);
+  assert.match(Q.candidateRowHtml({ ...candidate, preview_ru: 'Текст', preview_state: 'ready' }, ctx, true), /data-vq-preview="aaaaaaaaaaa" open>/);
+  assert.doesNotMatch(Q.candidateRowHtml({ ...candidate, preview_state: 'unavailable' }, ctx), /<details/);
+});

@@ -19,7 +19,7 @@
     'MEDIA_TOO_LONG', 'MEDIA_DOT_DAILY_LIMIT', 'MEDIA_CHANNEL_URL_INVALID', 'MEDIA_CHANNEL_NOT_FOUND', 'MEDIA_CHANNELS_FULL', 'MEDIA_CHANNEL_FETCH_FAILED'];
   // Stage M3: the candidates and channels tabs.
   const M3_KEYS = ['tabQueue', 'tabCandidates', 'tabChannels', 'channelsIntro', 'channelUrl', 'channelAdd', 'channelAdded', 'channelAlready', 'channelRemove',
-    'channelRemoved', 'channelsEmpty', 'channelOk', 'channelError', 'channelNever', 'quota', 'noCandidates', 'byDot', 'candidatesIntro',
+    'channelRemoved', 'channelsEmpty', 'channelOk', 'channelError', 'channelNever', 'quota', 'noCandidates', 'byDot', 'candidatesIntro', 'candidateAbout', 'candidateAboutSource',
     // Stage M4: «Поделиться» and the PC line.
     'pcSeen', 'pcAway', 'pcNever', 'shared', 'sharedNoLink', 'shareSignIn'];
   // What a phone's «Поделиться» (share_target in the manifests) and the iPhone shortcut put into the page address.
@@ -112,7 +112,7 @@
     return esc(t('videoQueue.pcSeen', { time: when(worker.seen_at, now) })) + (worker.ytdlp_version ? ` · <bdi dir="ltr">yt-dlp ${esc(worker.ytdlp_version)}</bdi>` : '');
   }
 
-  function candidateRowHtml(c, { t, esc }) {
+  function candidateRowHtml(c, { t, esc }, expanded = false) {
     const url = 'https://www.youtube.com/watch?v=' + c.video_id;
     const byDot = c.job_status && c.job_source === 'dot';
     const meta = [c.channel_title ? `<bdi>${esc(c.channel_title)}</bdi>` : null, shortDate(c.published_at) ? esc(shortDate(c.published_at)) : null].filter(Boolean).join(' · ');
@@ -122,8 +122,11 @@
     return `<li class="ml-vq-row" data-status="${esc(c.job_status || 'candidate')}"><div class="ml-vq-main">`
       + `<span class="ml-vq-mark" aria-hidden="true">${byDot ? '★' : open ? '' : '✓'}</span>`
       + `<div><a class="ml-vq-name" dir="auto" href="${esc(url)}" target="_blank" rel="noopener">${esc(c.title || 'youtu.be/' + c.video_id)}</a>`
-      + (c.title_ru ? `<p class="ml-vq-tr" dir="auto">${esc(c.title_ru)}</p>` : '')
-      + (meta ? `<small>${meta}</small>` : '') + status + `</div></div>${action}</li>`;
+      + (c.title_ru ? `<p class="ml-vq-tr" lang="ru" dir="ltr">${esc(c.title_ru)}</p>` : '')
+      + (meta ? `<small>${meta}</small>` : '')
+      + (c.preview_ru && c.preview_state === 'ready'
+        ? `<details class="ml-vq-about" data-vq-preview="${esc(c.video_id)}"${expanded ? ' open' : ''}><summary>${esc(t('videoQueue.candidateAbout'))}</summary><p lang="ru" dir="ltr">${esc(c.preview_ru)}</p><small>${esc(t('videoQueue.candidateAboutSource'))}</small></details>`
+        : '') + status + `</div></div>${action}</li>`;
   }
 
   function channelRowHtml(ch, { t, esc }) {
@@ -222,7 +225,8 @@
         } else if (shown === 'candidates') {
           const { candidates, quota } = await api('/api/media-queue/candidates');
           const qEl = q('#ml-vq-quota'); if (qEl && quota) qEl.textContent = t('videoQueue.quota', { used: quota.used, limit: quota.limit });
-          html = candidates.length ? candidates.map(c => candidateRowHtml(c, { t, esc })).join('') : empty('videoQueue.noCandidates');
+          const expanded = new Set(all('#ml-vq-cands details[open][data-vq-preview]').map(d => d.dataset.vqPreview));
+          html = candidates.length ? candidates.map(c => candidateRowHtml(c, { t, esc }, expanded.has(c.video_id))).join('') : empty('videoQueue.noCandidates');
         } else if (shown === 'corrections') {
           const { batches } = await api('/api/media-queue/editor/corrections?limit=30');
           html = batches.length ? batches.map(b => correctionBatchHtml(b, { t, esc })).join('') : empty('videoQueue.correctionsEmpty');

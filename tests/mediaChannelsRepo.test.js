@@ -197,3 +197,24 @@ test('candidates of a removed channel leave the list even when they have a job',
   assert.deepEqual(await ch.candidates(), []);
   db.close();
 });
+
+test('candidate preview is independent, rejects stale source and expires after RSS changes', async () => {
+  const db = await openDb();
+  let input = feed([entry('aaaaaaaaaaa', 'Interview', day(1), { desc: 'original description' })]);
+  const ch = createChannels({ db, fetchText: async () => ({ status: 200, text: input }), now: () => NOW });
+  await ch.add({ input: C14 });
+  const make = (overrides = {}) => ({ video_id: 'aaaaaaaaaaa', source_title: 'Interview', source_description: 'original description', preview_ru: 'Интервью с автором.', ...overrides });
+  assert.deepEqual(await ch.preview([make()]), [{ video_id: 'aaaaaaaaaaa', ok: true, state: 'ready' }]);
+  assert.equal((await ch.get('aaaaaaaaaaa')).preview_ru, 'Интервью с автором.');
+  assert.equal((await ch.get('aaaaaaaaaaa')).job_status, null);
+  assert.equal((await ch.preview([make({ source_description: 'old' })]))[0].error, 'MEDIA_CANDIDATE_SOURCE_CHANGED');
+  assert.equal((await ch.preview([make({ preview_ru: 'Только реклама https://example.org' })]))[0].error, 'MEDIA_CANDIDATE_PREVIEW_INVALID');
+  await ch.poll({ force: true });
+  assert.equal((await ch.get('aaaaaaaaaaa')).preview_state, 'ready');
+  input = feed([entry('aaaaaaaaaaa', 'Interview', day(1), { desc: 'different' })]);
+  await ch.poll({ force: true });
+  assert.equal((await ch.get('aaaaaaaaaaa')).preview_ru, null);
+  assert.deepEqual(await ch.preview([make({ source_description: 'different', preview_ru: undefined, no_description: true })]), [{ video_id: 'aaaaaaaaaaa', ok: true, state: 'unavailable' }]);
+  assert.equal((await ch.get('aaaaaaaaaaa')).preview_ru, null);
+  db.close();
+});

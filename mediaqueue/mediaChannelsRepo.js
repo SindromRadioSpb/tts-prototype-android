@@ -8,7 +8,7 @@ const { MediaQueueError } = require('./mediaQueueRepo');
 
 const fail = (code, status, detail) => { throw new MediaQueueError(code, status, detail); };
 const DAY_MS = 24 * 3600 * 1000;
-const CHANNEL_LIMITS = { MAX_CHANNELS: 50, CANDIDATE_DAYS: 7, KEEP_DAYS: 14, POLL_MS: 55 * 60 * 1000, TITLE_RU_MAX: 300, TRANSLATE_MAX: 100 };
+const CHANNEL_LIMITS = { MAX_CHANNELS: 50, CANDIDATE_DAYS: 7, KEEP_DAYS: 14, POLL_MS: 55 * 60 * 1000, TITLE_RU_MAX: 300, PREVIEW_RU_MAX: 420, TRANSLATE_MAX: 100 };
 const FEED_MAX_BYTES = 2 * 1024 * 1024;
 const PAGE_MAX_BYTES = 4 * 1024 * 1024;
 const CHANNEL_ID = /^UC[A-Za-z0-9_-]{22}$/;
@@ -96,7 +96,14 @@ function createChannels({ db, fetchText = httpFetchText, now = () => Date.now() 
       const r = await dbRun(db, `INSERT OR IGNORE INTO media_candidates(video_id,channel_id,title,description,published_at,first_seen_at) VALUES(?,?,?,?,?,?)`,
         [e.video_id, channelId, e.title, e.description, e.published_at, t]);
       if (r.changes) added++;
-      else await dbRun(db, 'UPDATE media_candidates SET title=?, description=? WHERE video_id=?', [e.title, e.description, e.video_id]);
+      else await dbRun(db, `UPDATE media_candidates SET
+        title_ru=CASE WHEN title IS ? THEN title_ru ELSE NULL END,
+        title_ru_by=CASE WHEN title IS ? THEN title_ru_by ELSE NULL END,
+        title_ru_at=CASE WHEN title IS ? THEN title_ru_at ELSE NULL END,
+        preview_ru=CASE WHEN title IS ? AND description IS ? THEN preview_ru ELSE NULL END,
+        preview_state=CASE WHEN title IS ? AND description IS ? THEN preview_state ELSE NULL END,
+        title=?, description=? WHERE video_id=?`,
+      [e.title, e.title, e.title, e.title, e.description, e.title, e.description, e.title, e.description, e.video_id]);
     }
     return added;
   }
@@ -183,7 +190,33 @@ function createChannels({ db, fetchText = httpFetchText, now = () => Date.now() 
     return { translated };
   }
 
-  return { add, list, remove, poll, candidates, get, translate };
+  async function preview(items) {
+    if (!Array.isArray(items) || items.length > CHANNEL_LIMITS.TRANSLATE_MAX) fail('MEDIA_INPUT_INVALID', 400, 'previews');
+    const results = [];
+    for (const item of items) {
+      const id = item && typeof item.video_id === 'string' ? item.video_id : '';
+      const validSource = item && (item.source_title === null || typeof item.source_title === 'string')
+        && (item.source_description === null || typeof item.source_description === 'string');
+      const ru = item && typeof item.preview_ru === 'string' ? item.preview_ru.replace(/\s+/g, ' ').trim() : '';
+      const absent = item?.no_description === true && item.preview_ru == null;
+      if (!VIDEO_ID.test(id) || !validSource || (!absent && (!item.source_description?.trim() || !/[А-Яа-яЁё]/u.test(ru)
+        || ru.length > CHANNEL_LIMITS.PREVIEW_RU_MAX || /https?:\/\//i.test(ru)))) {
+        results.push({ video_id: id.slice(0, 11), ok: false, error: 'MEDIA_CANDIDATE_PREVIEW_INVALID' });
+        continue;
+      }
+      const existing = await get(id);
+      if (!existing) { results.push({ video_id: id, ok: false, error: 'MEDIA_CANDIDATE_NOT_FOUND' }); continue; }
+      const state = absent ? 'unavailable' : 'ready';
+      const r = await dbRun(db, `UPDATE media_candidates SET preview_ru=?, preview_state=?
+        WHERE video_id=? AND title IS ? AND description IS ?`,
+      [absent ? null : ru, state, id, item.source_title, item.source_description]);
+      results.push(r.changes ? { video_id: id, ok: true, state }
+        : { video_id: id, ok: false, error: 'MEDIA_CANDIDATE_SOURCE_CHANGED' });
+    }
+    return results;
+  }
+
+  return { add, list, remove, poll, candidates, get, translate, preview };
 }
 
 module.exports = { parseChannelInput, parseChannelFeed, createChannels, httpFetchText, CHANNEL_LIMITS };

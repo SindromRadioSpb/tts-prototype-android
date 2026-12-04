@@ -327,3 +327,21 @@ test('a full disk or a busy database is named, not hidden behind MEDIA_QUEUE_INT
   assert.equal(other.status, 500); assert.equal(other.body.error, 'MEDIA_QUEUE_INTERNAL');
   assert.equal(warned.length, 5, 'every server-side failure is still logged');
 });
+
+test('editor preview flows to owner list without making a job or consuming quota', async t => {
+  const { call, owner, editorKey, audits } = await setup(t);
+  await call('POST', '/api/media-queue/channels', { json: { url: C14 }, headers: owner });
+  const first = (await call('GET', '/api/media-queue/editor/candidates', { headers: bearer(editorKey) })).body.candidates[0];
+  const preview = { video_id: first.video_id, source_title: first.title, source_description: first.description, no_description: true };
+  const posted = await call('POST', '/api/media-queue/editor/candidates', { headers: bearer(editorKey), json: { translations: [{ video_id: first.video_id, title_ru: 'Русский заголовок' }], previews: [preview], picks: [] } });
+  assert.equal(posted.status, 200);
+  assert.deepEqual(posted.body.previews, [{ video_id: first.video_id, ok: true, state: 'unavailable' }]);
+  assert.equal(posted.body.quota.used, 0);
+  assert.deepEqual(posted.body.picks, []);
+  assert.ok(!audits.some(x => x[0] === 'media_dot_picked'));
+  const row = (await call('GET', '/api/media-queue/candidates', { headers: owner })).body.candidates.find(x => x.video_id === first.video_id);
+  assert.equal(row.title_ru, 'Русский заголовок');
+  assert.equal(row.preview_state, 'unavailable');
+  assert.equal(row.job_status, null);
+  assert.equal((await call('POST', '/api/media-queue/editor/candidates', { headers: owner, json: { previews: [preview] } })).status, 403);
+});
