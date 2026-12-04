@@ -114,3 +114,24 @@ test('editor endpoints reject anonymous and invalid input; pending raw card surv
     body: JSON.stringify(batch({ unrelated: pair('x', 'y') })) })).status, 400);
   assert.equal((await s.live())[0].translation_pending, true);
 });
+
+
+test('live editorial change requires exact previous translation and never overrides an edition', async t => {
+  const s = await scenario(t);
+  const edit = (expected, source = HEADLINE) => ({ title: { source, translation: 'Проверенный текст', expected } });
+  assert.equal((await s.submit(edit(ru.title))).items[0].fields.title, 'translation_changed');
+  await s.submit({ title: pair(HEADLINE, ru.title), lead: pair(LEAD, ru.lead) });
+  assert.equal((await s.submit(edit('Не текущий'))).items[0].fields.title, 'translation_changed');
+  assert.equal((await s.submit(edit(ru.title, NEW_HEADLINE))).items[0].fields.title, 'source_changed');
+  assert.equal((await s.submit(edit(ru.title))).published, 1);
+  assert.equal((await s.submit(edit(ru.title))).items[0].fields.title, 'already_translated');
+  assert.equal((await s.live())[0].lead_ru, ru.lead);
+  const response = await s.request('/api/news/list?day=2026-12-04&q=' + encodeURIComponent('Проверенный'));
+  assert.equal(response.data.items[0].title_ru, 'Проверенный текст');
+  await run(s.db, `INSERT INTO news_overview_items(item_key,day,story_key,outlet_id,url,title_he,title_ru,created_at,updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, [KEY,'2026-12-04','story','ynet',URL,HEADLINE,'Из выпуска',new Date(NOW).toISOString(),new Date(NOW).toISOString()]);
+  await s.index.refresh([KEY]);
+  const field = { source: HEADLINE, translation: 'Пытаться заменить', expected: 'Проверенный текст' };
+  assert.equal((await s.submit({title: field})).items[0].fields.title, 'already_translated');
+  assert.equal((await s.live())[0].title_ru, 'Из выпуска');
+});
