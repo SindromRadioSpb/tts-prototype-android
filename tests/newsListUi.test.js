@@ -252,3 +252,36 @@ test('an outlet page has no «Все | Мои»', async () => {
   assert.equal(document.querySelector('[data-scope]'), null);
   assert.equal(new URLSearchParams(calls[0].url.split('?')[1]).get('outlets'), null);
 });
+test('only-translated switch beside Filters preserves study rows and resets paging', async () => {
+  const { document, window } = parseHTML('<html><body><main id="r"></main></body></html>');
+  const root = document.getElementById('r');
+  const lesson = { ...learnRow(1), title_ru: null };
+  const pending = { ...sliceRow(2), title_ru: null, translation_pending: true };
+  const ready = { ...sliceRow(3), translation_pending: false };
+  const { ctx, calls } = ctxFor(document, [page([lesson, pending, ready], { next_cursor: 'OLD' }), page([lesson, ready]), page([lesson, pending, ready])]);
+  const api = LU.render(root, { view: 'overview', kind: 'all' }, ctx);
+  await api.ready;
+  const b = root.querySelector('.nw-translated-btn');
+  assert.equal(b.textContent, 'Только с переводом');
+  assert.equal(b.previousElementSibling.classList.contains('nw-filter-btn'), true);
+  assert.equal(b.getAttribute('aria-pressed'), 'false');
+  b.dispatchEvent(new window.Event('click'));
+  await api.ready;
+  assert.match(calls[1].url, /translated=1/);
+  assert.doesNotMatch(calls[1].url, /cursor=/);
+  assert.equal(b.getAttribute('aria-pressed'), 'true');
+  assert.equal(root.querySelectorAll('.nw-list-learn .nw-ov-read').length, 1);
+  assert.equal(root.querySelectorAll('.nw-list-slice .nw-ov-item').length, 1);
+  b.dispatchEvent(new window.Event('click'));
+  await api.ready;
+  assert.doesNotMatch(calls[2].url, /translated=/);
+  assert.equal(root.querySelectorAll('.nw-list-slice .nw-ov-item').length, 2);
+});
+
+test('translated-only state survives share URLs and overview outlet selection', () => {
+  const s = UI.parseState('view=overview&outlet=ynet&day=2026-11-21&translated=1');
+  assert.equal(s.view, 'outlet');
+  assert.equal(s.translatedOnly, true);
+  assert.equal(UI.stateHref(s), '/news.html?outlet=ynet&day=2026-11-21&translated=1');
+  assert.equal(UI.parseState('view=overview&translated=1').translatedOnly, true);
+});

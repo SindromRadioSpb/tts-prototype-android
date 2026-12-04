@@ -138,3 +138,25 @@ test('list: a reader\'s outlets (W5) — only those, and the day neighbours of t
   assert.equal(latest.day, '2026-11-21');
   db.close();
 });
+test('translated-only counts and pages include ready slice cards and never exclude a lesson by translation', async () => {
+  const db = await openDb();
+  await row(db, { kind: 'learn', work_id: 'w', title_ru: null, lead_he: 'פתיח', lead_ru: null });
+  await row(db, { title_ru: ' \t ' });
+  await row(db, { lead_he: 'פתיח', lead_ru: null });
+  await row(db, { subtitle_he: 'כותרת משנה', subtitle_ru: '\u00a0' });
+  await row(db, { subtitle_he: 'כותרת משנה', subtitle_ru: 'Подзаголовок', lead_he: 'פתיח', lead_ru: 'Вводка' });
+  for (let i = 0; i < 60; i++) await row(db);
+  const L = createNewsList({ db });
+  const p = { day: '2026-11-21', translatedOnly: true };
+  const first = await L.list(p);
+  assert.deepEqual(first.counts, { learn: 1, slice: 61 });
+  assert.equal(first.items[0].kind, 'learn');
+  assert.equal(first.items.length, 60);
+  assert.ok(first.items.filter(r => r.kind === 'slice').every(r => !r.translation_pending));
+  const second = await L.list({ ...p, cursor: first.next_cursor });
+  assert.equal(second.items.length, 2);
+  assert.equal(second.next_cursor, null);
+  assert.equal(new Set(first.items.concat(second.items).map(r => r.item_key)).size, 62);
+  assert.equal((await L.list({ ...p, kind: 'slice' })).items[0].kind, 'slice');
+  assert.deepEqual((await L.list({ day: p.day })).counts, { learn: 1, slice: 64 });
+});

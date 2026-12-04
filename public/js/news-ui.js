@@ -416,7 +416,7 @@
     return { view: outlet ? "outlet" : q.get("view") === "overview" ? "overview" : null, outlet: outlet, section: section,
       q: (q.get("q") || "").slice(0, 200) || null, from: day(q.get("from")), to: day(q.get("to")), day: day(q.get("day")), group: group,
       ed: EDITION_SLOTS.indexOf(q.get("ed")) >= 0 ? q.get("ed") : null, kind: KINDS.indexOf(q.get("kind")) >= 0 ? q.get("kind") : "all",
-      sort: SORTS.indexOf(q.get("sort")) >= 0 ? q.get("sort") : "fresh", story: story, star: q.get("star") === "1", tag: tag };
+      sort: SORTS.indexOf(q.get("sort")) >= 0 ? q.get("sort") : "fresh", story: story, star: q.get("star") === "1", tag: tag, translatedOnly: q.get("translated") === "1" };
   }
   function stateHref(s) {
     var q = new URLSearchParams();
@@ -429,6 +429,7 @@
     if (s.group) q.set("group", s.group);
     if (s.ed) q.set("ed", s.ed);
     if (s.kind && s.kind !== "all") q.set("kind", s.kind);
+    if (s.translatedOnly) q.set("translated", "1");
     if (s.story) q.set("story", s.story);
     if (s.q) q.set("q", s.q);
     if (s.sort && s.sort !== "fresh") q.set("sort", s.sort);

@@ -35,6 +35,7 @@
     if (s.group) q.set("group", s.group);
     if (s.ed) q.set("edition", s.ed);
     if (s.kind && s.kind !== "all") q.set("kind", s.kind);
+    if (s.translatedOnly) q.set("translated", "1");
     if (s.story) q.set("story", s.story);
     if (s.q) q.set("q", s.q);
     if (s.sort && s.sort !== "fresh") q.set("sort", s.sort);
@@ -73,6 +74,17 @@
     var kinds = h(doc, "div", { class: "nw-chips nw-kinds", role: "group", "aria-label": t("news.list.kinds", "Что показывать") });
     // --- filters ---
     var filterBtn = h(doc, "button", { type: "button", class: "nw-chip nw-filter-btn", "aria-expanded": "false" });
+    var translatedBtn = h(doc, "button", {
+      type: "button", class: "nw-chip nw-translated-btn",
+      "aria-pressed": s.translatedOnly ? "true" : "false",
+      text: t("news.list.translatedOnly", "Только с переводом"),
+    });
+    translatedBtn.addEventListener("click", function () {
+      var next = !s.translatedOnly;
+      translatedBtn.setAttribute("aria-pressed", String(next));
+      setState(Object.assign({}, s, { translatedOnly: next }), true);
+      load(true);
+    });
     var sheet = h(doc, "div", { class: "nw-sheet", hidden: true });
     filterBtn.addEventListener("click", function () { var open = sheet.hidden; sheet.hidden = !open; filterBtn.setAttribute("aria-expanded", open ? "true" : "false"); });
     var storyChip = h(doc, "div", { class: "nw-story-chip-host" });
@@ -96,7 +108,7 @@
     }
     if (RO) { scope = h(doc, "div", { class: "nw-chips nw-scope", role: "group", "aria-label": t("news.myOutlets", "Мои издания") }); paintScope(); }
 
-    root.replaceChildren.apply(root, [ctx.heading, ctx.statusHost || null, scope, nav, form, note, marksNote, h(doc, "div", { class: "nw-list-bar" }, [kinds, filterBtn]), sheet, storyChip, counts, learnSec, sliceSec, empty, more].filter(Boolean));
+    root.replaceChildren.apply(root, [ctx.heading, ctx.statusHost || null, scope, nav, form, note, marksNote, h(doc, "div", { class: "nw-list-bar" }, [kinds, h(doc, "div", { class: "nw-list-actions" }, [filterBtn, translatedBtn])]), sheet, storyChip, counts, learnSec, sliceSec, empty, more].filter(Boolean));
 
     function setState(next, replace) { s = next; ctx.replaceUrl(s, replace); }
     // The range on screen: the one chosen, or the 45 days a search looks through (the server says which).
@@ -193,7 +205,7 @@
         if (heavy && ctx.setNoHeavy) ctx.setNoHeavy(heavy.checked);
         ctx.go(Object.assign({}, s, { outlet: s.view === "overview" ? v("outlet") : s.outlet, section: null, group: v("group"), ed: v("ed"), sort: v("sort") || "fresh", from: from.value || null, to: to.value || null, star: starBox ? starBox.checked : s.star, tag: tagSel ? (tagSel.value || null) : s.tag }));
       });
-      reset.addEventListener("click", function () { ctx.go({ view: s.view, outlet: s.view === "outlet" ? s.outlet : null, day: s.day, kind: s.kind, sort: "fresh" }); });
+      reset.addEventListener("click", function () { ctx.go({ view: s.view, outlet: s.view === "outlet" ? s.outlet : null, day: s.day, kind: s.kind, sort: "fresh", translatedOnly: s.translatedOnly }); });
       sheet.replaceChildren.apply(sheet, fields.concat([h(doc, "div", { class: "nw-sheet-actions" }, [apply, reset])]));
       if (s.story) {
         var x = h(doc, "button", { type: "button", class: "nw-chip", "aria-pressed": "true", text: t("news.list.storyOnly", "Один сюжет") + " ×" });
@@ -280,11 +292,12 @@
       learnSec.hidden = !c.learn || s.kind === "slice";
       sliceSec.hidden = !c.slice || s.kind === "learn";
       counts.textContent = fill(t("news.overview.counts", "Учебных {learn} · в срезе {slice}"), c);
-      var none = !c.learn && !c.slice;
+      var none = s.translatedOnly ? !(s.kind === "slice" ? c.slice : s.kind === "learn" ? c.learn : c.learn + c.slice) : !c.learn && !c.slice;
       empty.hidden = !none; counts.hidden = none;
       if (none) {
         var when = rangeText() || (lastData && lastData.day ? dayLabel(lastData.day, loc) : "");
         empty.textContent = lastData && lastData.building ? t("news.list.building", "Список новостей собирается после обновления сервера — откройте страницу через пару минут.") : s.q ? fill(t("news.list.emptyQuery", "Ничего не найдено за {when} по запросу «{q}»"), { when: when, q: s.q })
+          : s.translatedOnly && s.kind !== "learn" ? fill(t("news.list.emptyTranslated", "За {when} пока нет карточек с переводом."), { when: when })
           : fill(t("news.list.emptyDay", "За {when} статей нет"), { when: when });
       }
     }
