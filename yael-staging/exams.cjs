@@ -124,14 +124,16 @@ function normalizeExam(input) {
   const title = titles(input.title);
   if (!title.ru || title.ru.length > 120) bad('title');
   const description = titles(input.description);
-  if (!Array.isArray(input.sections) || !input.sections.length || input.sections.length > MAX_BLOCKS) bad('sections');
+  // An essay set (Б5): no sections, only `writing` — one timed essay, its criteria and arguments shown after it.
+  const sections = input.sections == null ? [] : input.sections;
+  if (!Array.isArray(sections) || sections.length > MAX_BLOCKS || (!sections.length && input.writing == null)) bad('sections');
   const glossary = {};
   if (input.glossary != null) {
     if (!isObject(input.glossary)) bad('glossary');
     for (const [k, v] of Object.entries(input.glossary)) { if (!str(k, 60) || !str(v, 200)) bad('glossary.' + k); glossary[stripNiqqud(k)] = v; }
   }
   const blocks = [], specs = {}, aliases = {}, used = new Set(); let total = 0;
-  input.sections.forEach((sec, si) => {
+  sections.forEach((sec, si) => {
     const at = 'sections[' + si + ']';
     if (!isObject(sec)) bad(at);
     const k = String(sec.kind || '').toUpperCase();
@@ -229,12 +231,12 @@ function normalizeExam(input) {
       rubrics: Array.isArray(w.rubrics) ? w.rubrics.filter(r => isObject(r) && str(r.title, 120) && str(r.question, 400)).map(r => ({ title: r.title, question: r.question, example: str(r.example, 600) ? r.example : '' })) : [],
       angles: Array.isArray(w.angles) ? w.angles.filter(a => isObject(a) && str(a.he, 800)).map(a => ({ label: str(a.label, 80) ? a.label : '', he: a.he, ru: str(a.ru, 800) ? a.ru : '' })) : [] };
     if (w.minutes != null && (!Number.isInteger(w.minutes) || w.minutes < 5 || w.minutes > 60)) bad('writing.minutes');
-    if (parts) writing.minutes = w.minutes == null ? 15 : w.minutes;
+    if (parts || !blocks.length) writing.minutes = w.minutes == null ? 15 : w.minutes;
   }
   const bank = { id: slug, blocks, specs, aliases, morph: {}, writing, ...(parts ? { parts } : {}) };
   validateBank(bank);
   // A parted exam lasts as long as its parts and the essay; «minutes» of the input is ignored then.
-  const total_minutes = parts ? parts.reduce((n, p) => n + p.minutes, 0) + (writing ? writing.minutes : 0) : minutes;
+  const total_minutes = parts ? parts.reduce((n, p) => n + p.minutes, 0) + (writing ? writing.minutes : 0) : blocks.length ? minutes : writing.minutes;
   return {
     slug, kind, level, minutes: total_minutes, title, description, ord: Number.isInteger(input.ord) ? input.ord : 100, bank,
     sections: blocks.map(b => ({ id: b.id, kind: b.kind, title: b.title, count: b.items.length })), item_count: total,
@@ -244,8 +246,10 @@ function normalizeExam(input) {
 /** The internal bank (r1 diagnostic file or a normalized exam): any number of sections, 4 options per item. */
 function validateBank(bank) {
   const no = () => fail(503, 'YAEL_BANK_INVALID');
-  if (typeof bank?.id !== 'string' || !Array.isArray(bank.blocks) || !bank.blocks.length || bank.blocks.length > MAX_BLOCKS || !isObject(bank.specs)) no();
+  if (typeof bank?.id !== 'string' || !Array.isArray(bank.blocks) || bank.blocks.length > MAX_BLOCKS || !isObject(bank.specs)) no();
   if (bank.writing != null && (typeof bank.writing.he !== 'string' || typeof bank.writing.title !== 'string')) no();
+  // No questions is allowed only for an essay set: an essay and nothing else.
+  if (!bank.blocks.length && (bank.writing == null || bank.parts != null)) no();
   const ids = new Set(), blockIds = new Set(); let total = 0;
   for (const block of bank.blocks) {
     if (!BLOCK_ID.test(block?.id || '') || blockIds.has(block.id) || typeof bank.specs[block.id]?.title !== 'string'
@@ -276,7 +280,10 @@ function validateBank(bank) {
  * The clock of a timed parted exam: parts in order, then the essay. A part starts when the previous one ends and
  * ends at its time limit or earlier when the learner finishes it (ends[id], ms). → [{ id, blocks, start, end, closed }].
  */
+/** An essay set: no questions, only the essay — always written, on its own clock (writing.minutes, 15). */
+const essayOnly = bank => Boolean(bank && Array.isArray(bank.blocks) && !bank.blocks.length && bank.writing);
 function partPlan(bank, withWriting) {
+  if (essayOnly(bank)) return [{ id: 'W', title: 'Сочинение', minutes: bank.writing.minutes || 15, blocks: [] }];
   if (!Array.isArray(bank?.parts) || !bank.parts.length) return null;
   const plan = bank.parts.map(p => ({ id: p.id, title: p.title, minutes: p.minutes, blocks: p.blocks.slice() }));
   if (withWriting && bank.writing) plan.push({ id: 'W', title: 'Сочинение', minutes: bank.writing.minutes || 15, blocks: [] });
@@ -349,7 +356,7 @@ function draftBank(bank, withWriting) {
       ...(b.numbering ? { numbering: b.numbering } : {}),
     })),
     specs: Object.fromEntries(bank.blocks.map(b => [b.id, { title: bank.specs[b.id].title }])),
-    writing: withWriting && bank.writing ? { title: bank.writing.title, he: bank.writing.he, ...(bank.writing.minutes ? { minutes: bank.writing.minutes } : {}) } : null,
+    writing: (withWriting || essayOnly(bank)) && bank.writing ? { title: bank.writing.title, he: bank.writing.he, ...(bank.writing.minutes ? { minutes: bank.writing.minutes } : {}) } : null,
     ...(bank.parts ? { parts: bank.parts.map(p => ({ id: p.id, title: p.title, minutes: p.minutes, blocks: p.blocks.slice() })) } : {}),
   };
 }
@@ -371,4 +378,4 @@ function score(bank, answers) {
 }
 const versionOf = bank => createHash('sha256').update(JSON.stringify(bank)).digest('hex');
 
-module.exports = { partPlan, partSchedule, glossTokens, glossGaps, KINDS, STRATEGY, EXAM_KINDS, normalizeExam, validateBank, tokenize, hint, context, itemReview, draftBank, blockKinds, score, findItem, eliminate, versionOf, kindOf, stripNiqqud, text };
+module.exports = { essayOnly, partPlan, partSchedule, glossTokens, glossGaps, KINDS, STRATEGY, EXAM_KINDS, normalizeExam, validateBank, tokenize, hint, context, itemReview, draftBank, blockKinds, score, findItem, eliminate, versionOf, kindOf, stripNiqqud, text };

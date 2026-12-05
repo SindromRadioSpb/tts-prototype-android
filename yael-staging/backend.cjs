@@ -252,7 +252,8 @@ function createYaelService({
       const bank = bankJson && JSON.parse(bankJson);
       if (!bankJson || Buffer.byteLength(bankJson, 'utf8') > MAX_BANK_BYTES) fail(503, 'YAEL_BANK_INVALID');
       validateBank(bank);
-      const withWriting = Boolean(body.withWriting && bank.writing);
+      // An essay set is the essay: it is always on, whatever the client asked.
+      const withWriting = Boolean((body.withWriting || ex.essayOnly(bank)) && bank.writing);
       const plan = ex.partPlan(bank, withWriting);
       const limit = mode === 'exam' && body.timed !== false && (plan || minutes > 0) ? (plan ? plan.reduce((n, p) => n + p.minutes, 0) : minutes) * 60 : null;
       const version = createHash('sha256').update(bankJson).digest('hex');

@@ -130,6 +130,42 @@ test('a timed exam in parts: each part has its clock; a closed part and a closed
   } finally { await new Promise(r => db.close(r)); await rm(dir, { recursive: true, force: true }); }
 });
 
+test('an essay set: no questions, one timed essay; criteria and arguments only after submitting', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'lp-yael-essay-'));
+  const db = await open(path.join(dir, 't.sqlite'));
+  try {
+    const sql = ['020_identity.sql', '110_yael_attempts.sql', '113_yael_exams.sql', '118_yael_attempt_parts.sql'];
+    await exec(db, 'PRAGMA foreign_keys=ON;' + (await Promise.all(sql.map(f => readFile(path.join(mig, f), 'utf8')))).join('\n') + " INSERT INTO users(id,role) VALUES ('u1','learner');");
+    const ESSAY = { slug: 'writing-qa', kind: 'section', level: 2, title: { ru: 'Сочинение: QA' },
+      writing: { title: 'Сочинение: QA', he: 'האם כדאי? נמקו.', ru: 'Стоит ли? Обоснуйте.',
+        rubrics: [{ title: 'Позиция', question: 'Ясна ли позиция?' }], angles: [{ label: 'В пользу', he: 'נימוק.', ru: 'Довод.' }] } };
+    const norm = normalizeExam(ESSAY);
+    assert.deepEqual([norm.item_count, norm.minutes, norm.bank.blocks.length, norm.bank.writing.minutes], [0, 15, 0, 15]);
+    assert.throws(() => normalizeExam({ ...ESSAY, writing: undefined }), e => e.detail.field === 'sections');
+    assert.throws(() => normalizeExam({ ...ESSAY, writing: undefined, sections: [] }), e => e.detail.field === 'sections');
+    const catalog = createCatalog({ getDb: () => db });
+    await catalog.upsert('dot', ESSAY);
+    const meta = (await catalog.list()).find(e => e.slug === 'writing-qa');
+    assert.deepEqual([meta.item_count, meta.minutes, meta.writing, meta.sections], [0, 15, true, []]);
+    let t = Date.parse('2026-12-06T10:00:00Z');
+    const svc = createYaelService({ getDb: () => db, catalog, now: () => new Date(t).toISOString() });
+    const a = await svc.create('u1', { exam: 'writing-qa', mode: 'exam', timed: true });   // withWriting not asked: the essay is on
+    assert.equal(a.withWriting, true); assert.equal(a.timeLimit, 15 * 60);
+    assert.deepEqual(a.parts.map(p => [p.id, p.minutes]), [['W', 15]]);
+    assert.equal(a.bank.writing.he, ESSAY.writing.he);
+    assert.equal(a.bank.writing.rubrics, undefined, 'criteria and arguments wait for the submit');
+    let s = await svc.write('u1', a.id, { revision: a.revision, answers: {}, essay: 'לדעתי כדאי.' });
+    t = Date.parse('2026-12-06T10:16:00Z');                                  // the essay closed at 10:15
+    s = await svc.write('u1', a.id, { revision: s.revision, answers: {}, essay: 'שיניתי.' });
+    assert.equal(s.essay, 'לדעתי כדאי.');
+    const done = await svc.write('u1', a.id, { revision: s.revision, answers: {}, essay: 'לדעתי כדאי.' }, true);
+    assert.equal(done.status, 'submitted'); assert.equal(done.result.total, 0);
+    assert.equal(done.bank.writing.angles.length, 1); assert.equal(done.bank.writing.rubrics[0].title, 'Позиция');
+    const untimed = await svc.create('u1', { exam: 'writing-qa', mode: 'exam', timed: false });
+    assert.equal(untimed.timeLimit, null); assert.deepEqual(untimed.parts, []);
+  } finally { await new Promise(r => db.close(r)); await rm(dir, { recursive: true, force: true }); }
+});
+
 test('importDir retries a busy database instead of losing the exam', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'lp-yael-import-'));
   try {

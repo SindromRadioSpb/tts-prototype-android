@@ -148,6 +148,72 @@ async function checks(browser, base, secret, out) {
     assert.equal(await page.getByRole("button", { name: "Закончить раздел →" }).count(), 0);
     await ctx.close();
   }
+  // 5. an essay set (Б5): its own group, one 15-minute essay; after submitting — criteria and arguments, the next topic
+  {
+    const essay = (slug, title) => ({ slug, kind: "section", level: 2, title: { ru: title },
+      writing: { title, he: "יש המציעים לקבוע כלל כזה. האם כדאי? הציגו את עמדתכם, נמקו אותה והביאו דוגמה.", ru: "Стоит ли? Обоснуйте и приведите пример.",
+        rubrics: [{ title: "Позиция", question: "Ясно ли, какую позицию вы заняли?" }, { title: "Иврит", question: "Точны ли формы?" }],
+        angles: [{ label: "В пользу", he: "כלל פשוט חוסך ויכוחים.", ru: "Простое правило экономит споры." }, { label: "Против", he: "כלל אחיד אינו מתאים לכולם.", ru: "Одно правило подходит не всем." }] } });
+    for (const e of [essay("writing-qa-1", "Сочинение: первая тема"), essay("writing-qa-2", "Сочинение: вторая тема")]) {
+      const r = await json(base, "/api/corpora/dot/editor/yael/exams", { method: "PUT", headers: { authorization: "Bearer " + key }, body: e });
+      assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(r.body.exam.minutes, 15); assert.equal(r.body.exam.item_count, 0);
+    }
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 850 }, serviceWorkers: "block" });
+    const page = await ctx.newPage(); watch(page);
+    await page.clock.install();
+    await page.goto(base + "/yael#exam=writing-qa-1");
+    await page.locator(".section-h h2", { hasText: /^Сочинение$/ }).waitFor();
+    const card = page.locator("#exam-writing-qa-1");
+    if (out) await card.screenshot({ path: path.join(out, "yael-essay-card.png") });
+    assert.match(await card.innerText(), /⏱ 15 мин/); assert.doesNotMatch(await card.innerText(), /0 заданий/);
+    await card.getByRole("button", { name: "✍ Написать" }).click();
+    await page.locator("dialog[open]").getByRole("button", { name: "Начать", exact: true }).click();
+    await page.locator(".mode-chip", { hasText: "Сочинение" }).waitFor();
+    assert.equal(await page.locator(".tabs .tab").count(), 0, "an essay set has no tabs");
+    assert.equal(await page.getByRole("button", { name: "← К заданиям" }).count(), 0);
+    assert.match(await page.locator(".timer").innerText(), /⏱ (15:00|14:5\d)/);
+    await page.locator("textarea.essay").fill("לדעתי כדאי לקבוע כלל כזה, כי הוא חוסך ויכוחים מיותרים בכל בוקר.");
+    assert.match(await page.locator(".dock .count").innerText(), /Слов: 1[0-9]/);
+    assert.equal(await page.locator(".dock").evaluate(e => e.scrollWidth <= innerWidth + 1), true);
+    if (out) await page.screenshot({ path: path.join(out, "yael-essay-writing.png"), fullPage: false });
+    await page.reload();
+    await page.locator(".mode-chip", { hasText: "Сочинение" }).waitFor();
+    assert.match(await page.locator("textarea.essay").inputValue(), /לדעתי כדאי/, "the draft survives a reload");
+    await page.getByRole("button", { name: "Сдать сочинение" }).click();
+    await page.locator("dialog[open]").getByRole("button", { name: "Сдать", exact: true }).click();
+    await page.locator(".runner .rubric").waitFor();
+    assert.equal(await page.locator(".rubric label").count(), 2);
+    assert.equal(await page.locator("details summary", { hasText: "Возможные аргументы" }).count(), 1);
+    assert.equal(await page.locator(".ring").count(), 0, "no score ring for an essay");
+    await page.locator("details summary", { hasText: "Возможные аргументы" }).click();
+    if (out) await page.screenshot({ path: path.join(out, "yael-essay-result.png"), fullPage: true });
+    // the next topic, and its clock running out submits the text
+    await page.getByRole("button", { name: /Следующая тема: вторая тема/ }).click();
+    await page.locator("dialog[open]").getByRole("button", { name: "Начать", exact: true }).click();
+    await page.locator(".mode-chip", { hasText: "Сочинение" }).waitFor();
+    await page.locator("textarea.essay").fill("טיוטה קצרה.");
+    await page.clock.fastForward("15:05");
+    await page.locator(".runner .writing-out").waitFor({ timeout: 15000 });
+    assert.equal(await page.locator(".runner h1").innerText(), "Сочинение: вторая тема");
+    assert.match(await page.locator(".writing-out").innerText(), /טיוטה קצרה/);
+    await ctx.close();
+    // an account attempt: the essay is on without asking, its clock is the essay's
+    const a = (await json(base, "/api/yael/attempts", { method: "POST", headers: owner, body: { exam: "writing-qa-1", mode: "exam" } })).body.attempt;
+    assert.equal(a.withWriting, true); assert.deepEqual(a.parts.map(p => [p.id, p.minutes]), [["W", 15]]);
+    const actx = await browser.newContext({ viewport: { width: 1280, height: 850 }, serviceWorkers: "block" });
+    const [cn, ...cv] = cookie.split("=");
+    await actx.addCookies([{ name: cn, value: cv.join("="), url: base, httpOnly: true, sameSite: "Lax" }]);
+    const ap = await actx.newPage(); watch(ap);
+    await ap.goto(base + "/yael/attempt/" + a.id);
+    await ap.locator(".mode-chip", { hasText: "Сочинение" }).waitFor();
+    await ap.locator("textarea.essay").fill("בחשבון: טקסט נשמר בשרת.");
+    await ap.waitForTimeout(1200);
+    assert.equal((await json(base, "/api/yael/attempts/" + a.id, { headers: owner })).body.attempt.essay, "בחשבון: טקסט נשמר בשרת.");
+    await ap.getByRole("button", { name: "Сдать сочинение" }).click();
+    await ap.locator("dialog[open]").getByRole("button", { name: "Сдать", exact: true }).click();
+    await ap.locator(".rubric label").first().waitFor();
+    await actx.close();
+  }
   assert.deepEqual(errors, []);
   console.log("PASS YAEL parts: per-part clock, early finish, timeout → next part → essay → result, line-numbered passage, server lock, plain exam unchanged, phone flow, ranges, grouped support");
 }

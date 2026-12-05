@@ -12,7 +12,12 @@
     G: { ru: 'Понимание прочитанного', he: 'הבנת הנקרא', icon: '📖' },
   };
   const GROUPS = [['diagnostic', 'Диагностика', 'С чего начать: короткий набор по всем разделам'], ['section', 'Тренировка по разделам', 'Один навык за раз — с подсказками и разбором'],
-    ['mock', 'Пробные экзамены', 'Все разделы и время, как на экзамене']];
+    ['mock', 'Пробные экзамены', 'Все разделы и время, как на экзамене'], ['essay', 'Сочинение', 'Одна тема и 15 минут, как во второй части экзамена; после сдачи — критерии и возможные доводы']];
+  // An essay set has no questions, only the essay (YAEL_EXAM_BLUEPRINT.md §8, Б5).
+  const isEssay = ex => Boolean(ex && !ex.item_count && ex.writing);
+  const groupOf = ex => isEssay(ex) ? 'essay' : ex.kind;
+  const essayRun = run => !run.bank.blocks.length && Boolean(run.bank.writing);
+  const essayTitle = ex => /^Сочинение/.test(titleOf(ex)) ? titleOf(ex) : 'Сочинение · ' + titleOf(ex);
   const LETTERS = ['א', 'ב', 'ג', 'ד'];
   const WORD = /[\p{L}\p{N}][\p{L}\p{M}\p{N}]*(?:['״׳’"־-][\p{L}\p{N}][\p{L}\p{M}\p{N}]*)*/gu;
   const strip = s => String(s || '').replace(/[֑-ׇ]/g, '');
@@ -185,8 +190,8 @@
   function scheduleOfRun(run, nowMs) {
     if (run.mode !== 'exam' || !run.timeLimit) return null;
     if (run.kind === 'server') return run.parts?.length ? run.parts.map(p => ({ ...p, start: Date.parse(p.start), end: Date.parse(p.end), closed: nowMs >= Date.parse(p.end) })) : null;
-    if (!run.bank.parts?.length) return null;
-    const plan = run.bank.parts.map(p => ({ id: p.id, title: p.title, minutes: p.minutes, blocks: p.blocks }));
+    if (!run.bank.parts?.length && !essayRun(run)) return null;
+    const plan = (run.bank.parts || []).map(p => ({ id: p.id, title: p.title, minutes: p.minutes, blocks: p.blocks }));
     if (run.withWriting && run.bank.writing) plan.push({ id: 'W', title: 'Сочинение', minutes: run.bank.writing.minutes || 15, blocks: [] });
     let at = run.startedAt;
     return plan.map(p => {
@@ -286,6 +291,18 @@
   }
   // Before a start: what this mode means, in two lines, plus the options of the exam.
   function startSheet(ex, mode, trigger) {
+    if (isEssay(ex)) {
+      const min = ex.minutes || 15, timedBox = h('input', { type: 'checkbox', id: 'opt-timed', checked: true });
+      sheet([
+        h('h2', { id: 'dlg-title', text: '✍ ' + essayTitle(ex) }),
+        h('p', { text: 'Тема откроется сразу. На экзамене на сочинение даётся ' + min + ' минут: 12–15 строк, около 100–140 слов, с позицией, доводами и примером.' }),
+        h('p', { class: 'muted', text: 'Автоматической оценки нет. После сдачи откроются критерии для самопроверки и возможные доводы «за» и «против». ' + (me ? 'Черновик сохраняется в аккаунте.' : 'Черновик сохраняется на этом устройстве.') }),
+        h('label', {}, timedBox, ' Засекать время (' + min + ' мин)'),
+        h('div', { class: 'row' }, btn('Отмена', () => dialog.close(), 'btn'),
+          btn('Начать', e => { e.currentTarget.disabled = true; dialog.close(); start(ex, 'exam', { withWriting: true, timed: timedBox.checked }); }, 'btn primary', { autofocus: true })),
+      ], trigger);
+      return;
+    }
     const isExam = mode === 'exam';
     const writing = ex.writing ? h('input', { type: 'checkbox', id: 'opt-writing' }) : null;
     const timed = isExam && ex.minutes ? h('input', { type: 'checkbox', id: 'opt-timed', checked: true }) : null;
@@ -328,7 +345,7 @@
     const kinds = Object.entries(prog).filter(([, a]) => a.total).sort((a, b) => a[1].correct / a[1].total - b[1].correct / b[1].total);
     const done = new Set(results().map(r => r.exam));
     if (!kinds.length) {
-      const diag = catalog.find(e => e.kind === 'diagnostic') || catalog[0];
+      const diag = catalog.find(e => e.kind === 'diagnostic') || catalog.find(e => !isEssay(e));
       if (!diag) return null;
       return diag.kind === 'diagnostic' ? { ex: diag, mode: 'exam', title: 'Начните с диагностики', text: 'Короткий набор по всем разделам без таймера. По результату подскажем, что тренировать.' }
         : { ex: diag, mode: 'practice', title: 'Начните с тренировки', text: '«' + titleOf(diag) + '» — с подсказками и разбором каждого ответа. Потом подскажем, что дальше.' };
@@ -337,7 +354,7 @@
     const sections = catalog.filter(e => e.kind === 'section' && e.sections.some(s => s.kind === weak));
     const ex = sections.find(e => !done.has(e.slug)) || sections.sort((x, y) => (bestOf(x.slug) ?? 0) - (bestOf(y.slug) ?? 0))[0];
     if (pct(a.correct, a.total) >= 85) {
-      const mock = catalog.find(e => e.kind === 'mock' && !done.has(e.slug)) || catalog.find(e => e.kind === 'mock');
+      const mock = catalog.find(e => groupOf(e) === 'mock' && !done.has(e.slug)) || catalog.find(e => groupOf(e) === 'mock');
       if (mock) return { ex: mock, mode: 'exam', title: 'Готовы к пробному экзамену', text: 'Все разделы держатся уверенно. Проверьте себя по времени.' };
     }
     return ex ? { ex, mode: 'practice', title: 'Следующий шаг: ' + KIND[weak].ru.toLowerCase(), text: 'Здесь пока больше всего ошибок (' + pct(a.correct, a.total) + '% верно). Потренируйтесь с подсказками.', kind: weak } : null;
@@ -345,12 +362,21 @@
   function drafts() {
     if (me) return attemptsList.filter(a => a.status === 'draft');
     const out = [];
-    for (const ex of catalog) for (const mode of ['practice', 'exam']) { const r = store.get(localKey(ex.slug, mode), null); if (r && r.status === 'draft' && Object.keys(r.answers || {}).length) out.push({ exam: ex.slug, mode, local: true }); }
+    for (const ex of catalog) for (const mode of ['practice', 'exam']) { const r = store.get(localKey(ex.slug, mode), null); if (r && r.status === 'draft' && (Object.keys(r.answers || {}).length || String(r.essay || '').trim())) out.push({ exam: ex.slug, mode, local: true }); }
     return out;
   }
   const resume = d => d.local ? (() => { location.hash = 'run=' + d.exam + '.' + d.mode; route(); }) : (() => location.assign('/yael/attempt/' + encodeURIComponent(d.id)));
 
+  function essayCard(ex, highlight) {
+    const done = results().some(r => r.exam === ex.slug) || attemptsList.some(a => a.exam === ex.slug && a.status === 'submitted');
+    return h('article', { class: 'card exam essay-set' + (highlight ? ' highlight' : ''), id: 'exam-' + ex.slug },
+      h('div', { class: 'meta' }, h('span', { class: 'tag', text: '✍ сочинение' }), h('span', { class: 'tag', text: '⏱ ' + (ex.minutes || 15) + ' мин' }), done ? h('span', { class: 'tag', text: '✓ написано' }) : null),
+      h('h3', { text: titleOf(ex) }),
+      ex.description?.ru ? h('p', { text: ex.description.ru }) : null,
+      h('div', { class: 'actions' }, btn('✍ Написать', e => startSheet(ex, 'exam', e.currentTarget), 'btn primary small')));
+  }
   function examCard(ex, highlight) {
+    if (isEssay(ex)) return essayCard(ex, highlight);
     const best = bestOf(ex.slug);
     const lvl = h('span', { class: 'level', title: 'Уровень ' + ex.level + ' из 3', 'aria-label': 'Уровень ' + ex.level + ' из 3' }, [1, 2, 3].map(i => h('i', { class: i <= ex.level ? 'on' : '' })));
     const card = h('article', { class: 'card exam' + (highlight ? ' highlight' : ''), id: 'exam-' + ex.slug },
@@ -468,7 +494,7 @@
     // catalog
     if (!catalog.length) nodes.push(h('div', { class: 'card empty', text: 'Экзамены скоро появятся. Пока можно открыть уроки ниже.' }));
     for (const [kind, title, sub] of GROUPS) {
-      const list = catalog.filter(e => e.kind === kind); if (!list.length) continue;
+      const list = catalog.filter(e => groupOf(e) === kind); if (!list.length) continue;
       nodes.push(h('div', { class: 'section-h' }, h('h2', { text: title }), h('p', { text: sub })), h('div', { class: 'grid' }, list.map(ex => examCard(ex, ex.slug === focusSlug))));
     }
     const wp = wordsPanel();
@@ -480,7 +506,7 @@
       for (const a of attemptsList.slice(0, 12)) {
         const ex = exOf(a.exam); const date = new Intl.DateTimeFormat('ru', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(a.updatedAt));
         ul.append(h('li', {}, h('a', { href: '/yael/attempt/' + encodeURIComponent(a.id) }, (a.status === 'draft' ? 'Продолжить · ' : '') + titleOf(ex || { slug: a.exam }) + (a.mode === 'practice' ? ' · тренировка' : '')),
-          h('span', { class: 'tag', text: a.score ? pct(a.score.correct, a.score.total) + '% · ' + date : date })));
+          h('span', { class: 'tag', text: a.score?.total ? pct(a.score.correct, a.score.total) + '% · ' + date : a.score ? '✍ · ' + date : date })));
       }
       nodes.push(h('div', { class: 'section-h' }, h('h2', { text: 'Мои попытки' })), h('div', { class: 'card', style: 'padding:6px 18px' }, ul));
     }
@@ -499,9 +525,11 @@
     document.title = titleOf(run.exam) + ' · YAEL';
     const blocks = run.bank.blocks, practice = run.mode === 'practice';
     const posKey = 'lp-yael-pos:' + (run.id || run.exam.slug + run.mode);
+    const essay = essayRun(run);
     let pos = run.pos || store.get(posKey, null) || { b: 0, q: 0 };
     if (pos.b === 'W' && !run.withWriting) pos = { b: 0, q: 0 };
     if (pos.b !== 'W' && !blocks[pos.b]) pos = { b: 0, q: 0 };
+    if (essay) pos = { b: 'W', q: 0 };
     const total = blocks.reduce((n, b) => n + b.items.length, 0);
     const answered = () => blocks.reduce((n, b) => n + b.items.filter(q => run.answers[q.id] !== undefined).length, 0);
     const go = p => { pos = p; run.pos = p; store.set(posKey, p); if (run.kind === 'local') persistLocal(run); draw(); app.querySelector('.qcard,.writing')?.focus?.(); window.scrollTo({ top: 0, behavior: 'smooth' }); };
@@ -539,7 +567,7 @@
     }
     async function partOver(was, cur) {
       await flush(run);
-      if (!cur) { clearInterval(timerTick); announce('Время экзамена вышло'); toast('Время экзамена вышло — ответы сданы'); finish(); return; }
+      if (!cur) { clearInterval(timerTick); announce(essay ? 'Время вышло' : 'Время экзамена вышло'); toast(essay ? 'Время вышло — сочинение сдано' : 'Время экзамена вышло — ответы сданы'); finish(); return; }
       const title = was === 'W' ? 'Сочинение' : 'Раздел ' + partNo(was);
       draw();
       sheet([h('h2', { id: 'dlg-title', text: 'Время вышло: ' + title.toLowerCase() }),
@@ -571,6 +599,14 @@
         h('div', { class: 'row' }, btn('Доделать', () => dialog.close(), 'btn'), btn('Сдать сейчас', () => { dialog.close(); finish(); }, 'btn primary', { autofocus: true }))]);
     }
     function finishSheet(trigger) {
+      if (essay) {
+        const n = (run.essay.match(WORD) || []).length;
+        sheet([h('h2', { id: 'dlg-title', text: 'Сдать сочинение?' }),
+          h('p', { text: n ? 'Слов: ' + n + (n < 90 ? ' — на экзамене ждут 12–15 строк, около 100–140 слов.' : '.') : 'Текст пока пустой.' }),
+          h('p', { class: 'muted', text: 'После сдачи текст уже не изменить. Откроются критерии для самопроверки и возможные доводы.' }),
+          h('div', { class: 'row' }, btn('Вернуться', () => dialog.close(), 'btn'), btn('Сдать', () => { dialog.close(); finish(); }, 'btn primary', { autofocus: true }))], trigger);
+        return;
+      }
       const missing = total - answered();
       const unchecked = practice ? blocks.flatMap(b => b.items).filter(q => run.answers[q.id] !== undefined && !run.support[q.id]?.checked).length : 0;
       const essayEmpty = run.withWriting && !run.essay.trim();
@@ -599,7 +635,7 @@
       const lastSlot = !sc || !cur || sc[sc.length - 1].id === cur.id;
       const head = h('div', { class: 'run-head' },
         h('div', {}, h('h1', { text: titleOf(run.exam) })),
-        h('div', { class: 'help-row' }, h('span', { class: 'mode-chip' + (practice ? '' : ' exam'), text: practice ? '💡 Тренировка' : cur ? (cur.id === 'W' ? '✍ Сочинение' : 'Раздел ' + partNo(cur.id) + ' из ' + partCount()) : '⏱ Экзамен' }), timerEl,
+        h('div', { class: 'help-row' }, h('span', { class: 'mode-chip' + (practice ? '' : ' exam'), text: practice ? '💡 Тренировка' : essay ? '✍ Сочинение' : cur ? (cur.id === 'W' ? '✍ Сочинение' : 'Раздел ' + partNo(cur.id) + ' из ' + partCount()) : '⏱ Экзамен' }), timerEl,
           h('a', { class: 'btn small ghost', href: '/yael', onclick: async e => { e.preventDefault(); await flush(run); location.href = '/yael'; } }, 'Выйти')));
       const tabs = h('nav', { class: 'tabs', 'aria-label': 'Разделы' });
       blocks.forEach((b, i) => {
@@ -607,12 +643,12 @@
         const k = kindOfBlock(run, b.id), done = b.items.filter(q => run.answers[q.id] !== undefined).length;
         tabs.append(h('button', { type: 'button', class: 'tab', 'aria-current': pos.b === i ? 'true' : null, onclick: () => go({ b: i, q: 0 }) }, (KIND[k]?.icon || '') + ' ' + b.title, h('small', { text: done + '/' + b.items.length })));
       });
-      if (run.withWriting && (!sc || cur?.id === 'W')) tabs.append(h('button', { type: 'button', class: 'tab', 'aria-current': pos.b === 'W' ? 'true' : null, onclick: () => go({ b: 'W', q: 0 }) }, '✍ Сочинение', h('small', { text: run.essay.trim() ? '✓' : '' })));
+      if (run.withWriting && !essay && (!sc || cur?.id === 'W')) tabs.append(h('button', { type: 'button', class: 'tab', 'aria-current': pos.b === 'W' ? 'true' : null, onclick: () => go({ b: 'W', q: 0 }) }, '✍ Сочинение', h('small', { text: run.essay.trim() ? '✓' : '' })));
       const inScope = scope.flatMap(i => blocks[i].items), doneScope = inScope.filter(q => run.answers[q.id] !== undefined).length;
       const dock = h('div', { class: 'dock' }, h('div', { class: 'wrap' },
-        h('span', { class: 'count', text: cur && cur.id !== 'W' ? 'В разделе отвечено ' + doneScope + ' из ' + inScope.length : 'Отвечено ' + answered() + ' из ' + total }),
+        h('span', { class: 'count', text: essay ? 'Слов: ' + (run.essay.match(WORD) || []).length : cur && cur.id !== 'W' ? 'В разделе отвечено ' + doneScope + ' из ' + inScope.length : 'Отвечено ' + answered() + ' из ' + total }),
         cur && !lastSlot ? btn(cur.id === 'W' ? 'Закончить сочинение →' : 'Закончить раздел →', e => endPartSheet(e.currentTarget), doneScope === inScope.length ? 'btn primary' : 'btn')
-          : btn('Завершить', e => finishSheet(e.currentTarget), answered() === total ? 'btn primary' : 'btn')));
+          : btn(essay ? 'Сдать' : 'Завершить', e => finishSheet(e.currentTarget), answered() === total ? 'btn primary' : 'btn')));
       app.replaceChildren(h('div', { class: 'runner' }, head, tabs, pos.b === 'W' ? writingView() : questionView()), dock);
     }
     function writingView() {
@@ -620,14 +656,17 @@
       const count = h('p', { class: 'muted' });
       const area = h('textarea', { class: 'essay', id: 'essay', dir: 'rtl', lang: 'he', spellcheck: 'false', autocomplete: 'off', maxlength: '12000' });
       area.value = run.essay;
-      const upd = () => { const n = (run.essay.match(WORD) || []).length; count.textContent = 'Слов: ' + n + ' · ориентир 100–130'; };
+      const upd = () => {
+        const n = (run.essay.match(WORD) || []).length; count.textContent = 'Слов: ' + n + ' · ориентир 100–130';
+        const dockCount = essay && document.querySelector('.dock .count'); if (dockCount) dockCount.textContent = 'Слов: ' + n;
+      };
       area.addEventListener('input', () => { run.essay = area.value; upd(); save(run, 600); });
       upd();
       return h('section', { class: 'card qcard writing', tabindex: '-1' }, h('div', { class: 'qtop' }, h('span', { class: 'qkind', text: '✍ ' + (w.title || 'Сочинение') })),
         he('p', w.he || '', { class: 'stem' }),
         h('div', { class: 'coach' }, h('span', { text: '🧭' }), h('div', {}, h('p', { text: 'План на 4 абзаца: позиция (לדעתי…) → два аргумента (ראשית… שנית…) → оговорка (עם זאת…) → вывод (לסיכום…). Автоматической оценки нет: после сдачи сверитесь с чек-листом.' }))),
         h('label', { for: 'essay', class: 'qkind' }, 'Ваш текст на иврите'), area, count,
-        h('div', { class: 'qnav' }, btn('← К заданиям', () => go({ b: blocks.length - 1, q: blocks[blocks.length - 1].items.length - 1 })), btn('Завершить', e => finishSheet(e.currentTarget), 'btn primary')));
+        h('div', { class: 'qnav' }, essay ? null : btn('← К заданиям', () => go({ b: blocks.length - 1, q: blocks[blocks.length - 1].items.length - 1 })), btn(essay ? 'Сдать сочинение' : 'Завершить', e => finishSheet(e.currentTarget), 'btn primary')));
     }
     function questionView() {
       const block = blocks[pos.b], q = block.items[pos.q], k = kindOfBlock(run, block.id);
@@ -771,6 +810,7 @@
   function result(run, focusBlock) {
     clearInterval(timerTick);
     document.title = 'Результат · ' + titleOf(run.exam) + ' · YAEL';
+    if (essayRun(run)) return essayResult(run);
     const r = run.result, bank = run.bank, p = pct(r.correct, r.total);
     const verdict = p >= 85 ? 'Отличный результат' : p >= 60 ? 'Хорошая база' : r.correct + r.wrong === 0 ? 'Ответов пока нет' : 'Есть над чем поработать — это нормально';
     const sup = r.support || {};
@@ -792,7 +832,7 @@
         h('div', { class: 'row' }, sec ? btn('💡 ' + titleOf(sec), e => startSheet(sec, 'practice', e.currentTarget), 'btn primary small') : null,
           (l => lessonLink(l, '📘 Урок: ' + (l?.title.ru || ''), 'btn small', 'idea'))(lessonForRun(run, weak.kind))));
     } else {
-      const mock = catalog.find(e => e.kind === 'mock' && e.slug !== run.exam.slug);
+      const mock = catalog.find(e => groupOf(e) === 'mock' && e.slug !== run.exam.slug);
       nextBox.append(h('h3', { text: 'Ошибок нет' }), h('p', { text: run.mode === 'practice' ? 'Проверьте себя в режиме экзамена — без подсказок и по времени.' : 'Возьмите следующий набор, чтобы закрепить результат.' }),
         h('div', { class: 'row' }, run.mode === 'practice' ? btn('⏱ Этот же набор как экзамен', e => startSheet(run.exam, 'exam', e.currentTarget), 'btn primary small') : mock ? btn(titleOf(mock), e => startSheet(mock, 'exam', e.currentTarget), 'btn primary small') : null));
     }
@@ -833,6 +873,19 @@
     q.options.forEach((t, j) => ol.append(h('li', {}, tokens(optRow(j).he || t, { tag: 'span', gloss: rowGloss(optRow(j)) }), optRow(j).ru ? h('p', { class: 'tr-line', text: optRow(j).ru }) : null, h('p', {}, (j === q.correct ? '✓ ' : ''), mixed(q.why[j])))));
     card.append(h('details', {}, h('summary', {}, 'Все четыре варианта'), ol));
     return card;
+  }
+  // An essay set: no score — the text, the criteria to tick and the arguments, then another topic.
+  function essayResult(run) {
+    const written = new Set([...results().map(x => x.exam), ...attemptsList.filter(a => a.status === 'submitted').map(a => a.exam), run.exam.slug]);
+    const essays = catalog.filter(isEssay), next = essays.find(e => !written.has(e.slug)) || essays.find(e => e.slug !== run.exam.slug);
+    const overtime = run.result?.overtime;
+    app.replaceChildren(h('div', { class: 'runner' },
+      h('div', { class: 'run-head', style: 'margin-top:18px' }, h('h1', { text: essayTitle(run.exam) }), h('a', { class: 'btn small ghost', href: '/yael' }, 'К тренажёру')),
+      overtime ? h('p', { class: 'muted', text: '⏱ Время превышено — на экзамене текст собрали бы раньше.' }) : null,
+      writingReview(run),
+      h('div', { class: 'qnav', style: 'margin:24px 0 60px' },
+        next ? btn('✍ Следующая тема: ' + titleOf(next).replace(/^Сочинение:\s*/, ''), e => startSheet(next, 'exam', e.currentTarget), 'btn primary') : null,
+        h('a', { class: next ? 'btn' : 'btn primary', href: '/yael' }, 'К тренажёру'))));
   }
   function writingReview(run) {
     const w = run.bank.writing, txt = run.essay.trim();
