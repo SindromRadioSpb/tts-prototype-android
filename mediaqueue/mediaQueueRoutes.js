@@ -17,7 +17,7 @@ function storageErrorCode(error) {
 const safeEqual =(a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 
 function mountMediaQueueRoutes(app, { queue, relayAuth, resolveUser, audit = () => {}, readLimiter = null, writeLimiter = null, workerLimiter = null,
-  editorAuth = null, dailyPublisher = null, dotTask = null, editorLimiter = null, channels = null, corrections = null, atlasCorrections = null, benyehudaCorrections = null, personalCorrections = null, dotCorpora = null, dotCoversDir = null, yaelCatalog = null }) {
+  editorAuth = null, dailyPublisher = null, dotTask = null, editorLimiter = null, channels = null, corrections = null, atlasCorrections = null, benyehudaCorrections = null, personalCorrections = null, dotCorpora = null, dotCoversDir = null, yaelCatalog = null, translationReview = null }) {
   const pass = (req, res, next) => next();
   const read = readLimiter || pass, write = writeLimiter || pass, worker = workerLimiter || pass;
   const json = express.json({ limit: '16kb' });
@@ -83,6 +83,13 @@ function mountMediaQueueRoutes(app, { queue, relayAuth, resolveUser, audit = () 
     } catch (e) { send(res, e); }
   });
 
+  if (translationReview) {
+    app.get('/api/media-queue/jobs/:id/translation-review', read, noStore, async (req, res) => {
+      if (!await ownerFor(req, res)) return;
+      try { res.json({ ok: true, review: await translationReview.get(req.params.id) }); } catch (e) { send(res, e); }
+    });
+  }
+
   // ---- channels and candidates (stage M3, spec §5.2): the owner manages channels, everyone with the owner session sees candidates ----
   if (channels) {
     app.get('/api/media-queue/channels', read, noStore, async (req, res) => {
@@ -141,7 +148,24 @@ function mountMediaQueueRoutes(app, { queue, relayAuth, resolveUser, audit = () 
     }
     // Who may upload is known before the body is read: an anonymous 512 MB upload is refused at once (review M2-I4).
     const editorFirst = async (req, res, next) => { const a = await editorFor(req, res, { mutating: true }); if (a) { req.mqEditor = a; next(); } };
-    const links = job => job && { ...job, asr_zip: '/api/media-queue/editor/jobs/' + job.job_id + '/asr-zip', archive: '/api/media-queue/editor/jobs/' + job.job_id + '/archive' };
+    if (translationReview) {
+      const reviewPath = '/api/media-queue/editor/jobs/:id/translation-review';
+      app.get(reviewPath, read, noStore, async (req, res) => {
+        if (!await editorFor(req, res)) return;
+        try { res.json({ ok: true, review: await translationReview.get(req.params.id) }); } catch (e) { send(res, e); }
+      });
+      app.put(reviewPath + '/draft', ed, noStore, editorFirst, express.raw({ type: 'application/zip', limit: '48mb' }), async (req, res) => {
+        if (!Buffer.isBuffer(req.body) || !req.body.length) return send(res,new MediaQueueError('MATERIAL_ARCHIVE_INVALID',400));
+        try { res.json({ ok: true, review: await translationReview.draft(req.params.id, req.mqEditor.editor_id, req.body) }); } catch (e) { send(res, e); }
+      });
+      app.post(reviewPath + '/published', ed, noStore, editorFirst, async (req, res) => {
+        try { res.json({ ok: true, review: await translationReview.inspectPublished(req.params.id) }); } catch (e) { send(res, e); }
+      });
+      app.post(reviewPath + '/verdict', ed, noStore, editorFirst, express.json({ limit: '512kb' }), async (req, res) => {
+        try { res.json({ ok: true, review: await translationReview.submit(req.params.id, req.mqEditor.editor_id, req.body) }); } catch (e) { send(res, e); }
+      });
+    }
+    const links = job => job && { ...job, ...(translationReview ? { translation_review: '/api/media-queue/editor/jobs/' + job.job_id + '/translation-review' } : {}), asr_zip: '/api/media-queue/editor/jobs/' + job.job_id + '/asr-zip', archive: '/api/media-queue/editor/jobs/' + job.job_id + '/archive' };
     app.get('/api/media-queue/editor/jobs/next', read, noStore, async (req, res) => {
       const actor = await editorFor(req, res, { ownerMay: true }); if (!actor) return;
       try { res.json({ ok: true, job: links(await queue.nextForDot()), task: task.meta() }); } catch (e) { send(res, e); }
@@ -163,6 +187,7 @@ function mountMediaQueueRoutes(app, { queue, relayAuth, resolveUser, audit = () 
         const r = await dailyPublisher.publish(req.params.id, actor.editor_id, Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0));
         audit('media_job_published', actor.id, { job_id: r.job.job_id, editor: actor.id, slug: r.material.slug, work_id: r.material.workId, repeat: !!r.repeat }, req.ip);
         res.json({ ok: true, job: r.job, material: r.material });
+        if (translationReview?.observe && !r.repeat) Promise.resolve().then(() => translationReview.observe(r.job.job_id)).catch(() => {});
       } catch (e) { send(res, e); }
     });
     app.post('/api/media-queue/editor/jobs/:id/fail', ed, json, noStore, async (req, res) => {
