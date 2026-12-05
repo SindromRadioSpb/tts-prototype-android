@@ -35,6 +35,17 @@ test('dueSlot: a failed build is retried once, then left', () => {
   assert.equal(dueSlot(t, DEFAULT_SCHEDULE, [{ slot: 'morning', status: 'failed' }]).slot, 'morning');
   assert.equal(dueSlot(t, DEFAULT_SCHEDULE, [{ slot: 'morning', status: 'failed' }, { slot: 'morning', status: 'failed' }]), null);
 });
+
+test('legacy stale recovery grants only one new attempt, not infinite retries or retries after real failures', () => {
+  const t = israelAt('2026-11-16', '18:00');
+  const stale = {slot: 'evening', status: 'failed', legacy_stale: 1};
+  const fresh = {slot: 'evening', status: 'failed'};
+  assert.equal(dueSlot(t, DEFAULT_SCHEDULE, [stale, stale]).slot, 'evening');
+  assert.equal(dueSlot(t, DEFAULT_SCHEDULE, [stale, stale, fresh]), null);
+  assert.equal(dueSlot(t, DEFAULT_SCHEDULE, [fresh, fresh]), null);
+  assert.equal(dueSlot(t, DEFAULT_SCHEDULE, [stale, {slot: 'evening', status:'archived'}]), null);
+});
+
 test('normalizeSchedule rejects cut-offs out of order and ready before cut-off', () => {
   assert.throws(() => normalizeSchedule({ slots: { midday: { cutoff: '05:00' } } }), /SCHEDULE_INVALID/);
   assert.throws(() => normalizeSchedule({ slots: { evening: { cutoff: '16:30', ready: '16:00' } } }), /SCHEDULE_INVALID/);

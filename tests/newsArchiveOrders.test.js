@@ -36,7 +36,7 @@ async function harness(t, { closed = true, paywalled = false, full = true, photo
   const db = new sqlite3.Database(':memory:'), exec = query => sql(db, 'exec', query);
   const run = (query, p) => sql(db, 'run', query, p), all = (query, p) => sql(db, 'all', query, p);
   t.after(() => new Promise(resolve => db.close(() => { fs.rmSync(dataDir, { recursive: true, force: true }); resolve(); })));
-  for (const name of fs.readdirSync(path.join(__dirname, '../migrations')).filter(f => /^(07[89]|08\d|09\d)_news.*\.sql$/.test(f)).sort())
+  for (const name of fs.readdirSync(path.join(__dirname, '../migrations')).filter(f => /^(07[89]|08\d|09\d|117)_news.*\.sql$/.test(f)).sort())
     await exec(fs.readFileSync(path.join(__dirname, '../migrations', name), 'utf8'));
   const itemKey = C.articleKey(outletId, sourceUrl);
   const article = { title_he: title, url: sourceUrl, canonical_url: sourceUrl, published_at: SOURCE_TIME, section_original_he: 'חדשות', section: 'local',
