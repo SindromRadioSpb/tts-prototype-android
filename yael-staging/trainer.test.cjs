@@ -83,3 +83,61 @@ test('practice attempts: hint ladder, context, check locks the answer; exam mode
     await assert.rejects(svc.create('u1', { exam: 'section-qa' }), { code: 'YAEL_EXAM_NOT_FOUND' });
   } finally { await new Promise(r => db.close(r)); await rm(dir, { recursive: true, force: true }); }
 });
+
+test('a timed exam in parts: each part has its clock; a closed part and a closed essay are locked', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'lp-yael-parts-'));
+  const db = await open(path.join(dir, 't.sqlite'));
+  try {
+    const sql = ['020_identity.sql', '110_yael_attempts.sql', '113_yael_exams.sql', '118_yael_attempt_parts.sql'];
+    await exec(db, 'PRAGMA foreign_keys=ON;' + (await Promise.all(sql.map(f => readFile(path.join(mig, f), 'utf8')))).join('\n') + " INSERT INTO users(id,role) VALUES ('u1','learner');");
+    const PARTED = { ...EXAM, slug: 'mock-parts', kind: 'mock', part_minutes: 20,
+      sections: [{ ...EXAM.sections[0], part: 1 }, { ...EXAM.sections[1], part: 2, numbering: 'lines',
+        passage: [{ he: 'משפט ראשון בטקסט', ru: 'Первое' }, { he: 'ממשיך כאן.', ru: '' }, { he: 'משפט שני.', ru: 'Второе.', para: true }] }],
+      writing: { he: 'כתבו חיבור.', ru: 'Напишите.', minutes: 15 } };
+    const norm = normalizeExam(PARTED);
+    assert.deepEqual(norm.bank.parts.map(p => [p.id, p.minutes, p.blocks]), [['P1', 20, ['C']], ['P2', 20, ['G']]]);
+    assert.equal(norm.minutes, 55);
+    assert.equal(norm.bank.blocks[1].numbering, 'lines'); assert.equal(norm.bank.blocks[1].lines[2].para, true);
+    assert.throws(() => normalizeExam({ ...PARTED, sections: [{ ...EXAM.sections[0], part: 2 }, PARTED.sections[1]] }), e => e.detail.field === 'sections.part');
+    assert.throws(() => normalizeExam({ ...PARTED, sections: [EXAM.sections[0], PARTED.sections[1]] }), e => e.detail.field === 'sections.part');
+    const catalog = createCatalog({ getDb: () => db });
+    await catalog.upsert('dot', PARTED);
+    let t = Date.parse('2026-12-05T10:00:00Z');
+    const svc = createYaelService({ getDb: () => db, catalog, now: () => new Date(t).toISOString() });
+    const a = await svc.create('u1', { exam: 'mock-parts', mode: 'exam', withWriting: true });
+    assert.equal(a.timeLimit, 55 * 60);
+    assert.deepEqual(a.parts.map(p => [p.id, p.closed]), [['P1', false], ['P2', false], ['W', false]]);
+    assert.equal(a.bank.parts.length, 2); assert.equal(a.bank.blocks[1].numbering, 'lines');
+    let s = await svc.write('u1', a.id, { revision: a.revision, answers: { C01: 1 }, essay: '' });
+    t += 5 * 60000;
+    s = await svc.nextPart('u1', a.id);                                    // P1 finished early at 10:05
+    assert.equal(s.parts[0].closed, true); assert.equal(s.parts[1].start, '2026-12-05T10:05:00.000Z');
+    s = await svc.write('u1', a.id, { revision: s.revision, answers: { C01: 0 }, essay: '' });
+    assert.equal(s.answers.C01, 1, 'a part finished early takes no grace');
+    t += 60000;
+    s = await svc.write('u1', a.id, { revision: s.revision, answers: { C01: 0, C02: 1, G01: 2 }, essay: 'טיוטה' });
+    assert.deepEqual(s.answers, { C01: 1, G01: 2 }, 'P1 is locked; P2 is open');
+    assert.equal(s.essay, 'טיוטה', 'the essay is written while its part has not closed');
+    t = Date.parse('2026-12-05T10:25:10Z');                                 // P2 ran out at 10:25; inside the grace
+    s = await svc.write('u1', a.id, { revision: s.revision, answers: { C01: 1, G01: 3 }, essay: 'טיוטה' });
+    assert.equal(s.answers.G01, 3);
+    assert.deepEqual(s.parts.map(p => p.closed), [true, true, false]);
+    t = Date.parse('2026-12-05T10:41:00Z');                                 // the essay closed at 10:40
+    s = await svc.write('u1', a.id, { revision: s.revision, answers: { C01: 1, G01: 0 }, essay: 'אחר כך' });
+    assert.equal(s.answers.G01, 3); assert.equal(s.essay, 'טיוטה');
+    const p = await svc.create('u1', { exam: 'mock-parts', mode: 'practice' });
+    assert.deepEqual(p.parts, [], 'practice has no clock');
+  } finally { await new Promise(r => db.close(r)); await rm(dir, { recursive: true, force: true }); }
+});
+
+test('importDir retries a busy database instead of losing the exam', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'lp-yael-import-'));
+  try {
+    require('node:fs').writeFileSync(path.join(dir, 'mock-x.json'), JSON.stringify({ slug: 'mock-x' }));
+    const catalog = createCatalog({ getDb: () => null });
+    let calls = 0;
+    catalog.upsert = async () => { calls++; if (calls < 3) { const e = new Error('busy'); e.code = 'SQLITE_BUSY'; throw e; } };
+    assert.deepEqual(await catalog.importDir(dir), { imported: 1, failed: [] });
+    assert.equal(calls, 3);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});

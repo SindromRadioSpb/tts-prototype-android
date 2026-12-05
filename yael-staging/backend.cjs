@@ -61,7 +61,16 @@ function supportTotals(bank, support) {
   }
   return t;
 }
-function view(row) {
+// A timed exam in parts: the schedule of its parts (and essay) from the start and the early finishes. null otherwise.
+const parseEnds = row => { try { const e = JSON.parse(row.parts_json || '{}'); return isObject(e) ? e : {}; } catch (_) { return {}; } };
+function scheduleOf(row, bank, nowMs) {
+  if ((row.mode || 'exam') !== 'exam' || !row.time_limit_s) return null;
+  const plan = ex.partPlan(bank, Boolean(row.with_writing));
+  return plan ? ex.partSchedule(plan, Date.parse(row.created_at), parseEnds(row), nowMs) : null;
+}
+// Answers sent up to this long after a part closed still count (a save in flight when the clock ran out).
+const PART_GRACE_MS = 30_000;
+function view(row, nowMs = Date.now()) {
   const bank = JSON.parse(row.bank_json);
   const answers = JSON.parse(row.answers_json);
   const support = parseSupport(row);
@@ -78,11 +87,14 @@ function view(row) {
     bank: submitted ? { ...bank, writing: withWriting ? bank.writing : null } : ex.draftBank(bank, withWriting),
     kinds: ex.blockKinds(bank),
     help: submitted ? {} : revealed(bank, answers, support),
+    parts: submitted ? null : (scheduleOf(row, bank, nowMs) || []).map(p => ({ id: p.id, title: p.title, minutes: p.minutes, blocks: p.blocks,
+      start: new Date(p.start).toISOString(), end: new Date(p.end).toISOString(), closed: p.closed })),
+    serverNow: new Date(nowMs).toISOString(),
     support: Object.fromEntries(Object.entries(support).map(([id, s]) => [id, { hint: s.hint || 0, context: Boolean(s.context), checked: Boolean(s.checked) }])),
     result,
   };
 }
-function normalizeState(body, row) {
+function normalizeState(body, row, nowMs = Date.now()) {
   if (!hasOnly(body, ['revision', 'answers', 'essay']) || !Number.isSafeInteger(body.revision)
       || body.revision < 0 || !isObject(body.answers) || typeof body.essay !== 'string') {
     fail(400, 'YAEL_INVALID_INPUT');
@@ -102,7 +114,20 @@ function normalizeState(body, row) {
   for (const [id, s] of Object.entries(support)) {
     if (s && s.checked && own(stored, id)) clean[id] = stored[id];
   }
-  return { answers: JSON.stringify(clean), essay: body.essay, revision: body.revision };
+  // A closed part of a timed exam is locked like the real one: its answers and a closed essay stay as they were.
+  let essay = body.essay;
+  const bank = JSON.parse(row.bank_json), sched = scheduleOf(row, bank, nowMs);
+  if (sched) {
+    for (const slot of sched) {
+      // The grace covers a save in flight when the clock ran out; a part the learner finished closes at once.
+      if (nowMs < slot.end + (slot.early ? 0 : PART_GRACE_MS)) continue;
+      if (slot.id === 'W') { essay = row.essay || ''; continue; }
+      for (const b of bank.blocks.filter(x => slot.blocks.includes(x.id))) for (const q of b.items) {
+        if (own(stored, q.id)) clean[q.id] = stored[q.id]; else delete clean[q.id];
+      }
+    }
+  }
+  return { answers: JSON.stringify(clean), essay, revision: body.revision };
 }
 function compactScore(bank, answers, support) {
   const s = ex.score(bank, answers);
@@ -151,7 +176,7 @@ function createYaelService({
       WHERE id=? AND user_id=? AND revision=? AND submitted_at IS NULL`,
     [JSON.stringify(support), JSON.stringify(answers), now(), row.id, user, row.revision]);
     if (!changed) fail(409, 'YAEL_STALE');
-    return { out, attempt: view(await owned(db, user, row.id)) };
+    return { out, attempt: view(await owned(db, user, row.id), Date.parse(now())) };
   }
   async function practiceRow(user, id, item) {
     const db = await ready();
@@ -228,7 +253,8 @@ function createYaelService({
       if (!bankJson || Buffer.byteLength(bankJson, 'utf8') > MAX_BANK_BYTES) fail(503, 'YAEL_BANK_INVALID');
       validateBank(bank);
       const withWriting = Boolean(body.withWriting && bank.writing);
-      const limit = mode === 'exam' && body.timed !== false && minutes > 0 ? minutes * 60 : null;
+      const plan = ex.partPlan(bank, withWriting);
+      const limit = mode === 'exam' && body.timed !== false && (plan || minutes > 0) ? (plan ? plan.reduce((n, p) => n + p.minutes, 0) : minutes) * 60 : null;
       const version = createHash('sha256').update(bankJson).digest('hex');
       const db = await ready();
       const time = now();
@@ -242,7 +268,7 @@ function createYaelService({
         SELECT ?,?,?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM yael_attempts WHERE user_id=?) < ?`,
       [id, user, version, withWriting ? 1 : 0, time, time, slug, mode, limit, user, MAX_ATTEMPTS]);
       if (!changed) fail(429, 'YAEL_ATTEMPT_LIMIT');
-      return view(await owned(db, user, id));
+      return view(await owned(db, user, id), Date.parse(now()));
     },
     async mistakes(user) {
       checkUser(user);
@@ -252,16 +278,16 @@ function createYaelService({
       return { count: list.length, kinds };
     },
     async read(user, id) {
-      return view(await owned(await ready(), user, id));
+      return view(await owned(await ready(), user, id), Date.parse(now()));
     },
     async write(user, id, body, submit = false) {
       const db = await ready();
       const row = await owned(db, user, id);
       if (row.submitted_at) {
-        if (submit) return view(row);
+        if (submit) return view(row, Date.parse(now()));
         fail(409, 'YAEL_SUBMITTED');
       }
-      const state = normalizeState(body, row);
+      const state = normalizeState(body, row, Date.parse(now()));
       if (row.revision !== state.revision) fail(409, 'YAEL_STALE');
       const time = now();
       const result = submit ? JSON.stringify(compactScore(JSON.parse(row.bank_json), JSON.parse(state.answers), parseSupport(row))) : null;
@@ -271,10 +297,24 @@ function createYaelService({
       [state.answers, state.essay, time, submit ? time : null, result, id, user, state.revision]);
       const latest = await owned(db, user, id);
       if (!changed) {
-        if (latest.submitted_at && submit) return view(latest);
+        if (latest.submitted_at && submit) return view(latest, Date.parse(now()));
         fail(409, latest.submitted_at ? 'YAEL_SUBMITTED' : 'YAEL_STALE');
       }
-      return view(latest);
+      return view(latest, Date.parse(now()));
+    },
+    /** A timed exam in parts: finish the current part now; the next one (or the essay) starts at once. */
+    async nextPart(user, id) {
+      const db = await ready();
+      const row = await owned(db, user, id), nowMs = Date.parse(now());
+      if (row.submitted_at) fail(409, 'YAEL_SUBMITTED');
+      const sched = scheduleOf(row, JSON.parse(row.bank_json), nowMs);
+      if (!sched) fail(409, 'YAEL_MODE');
+      const current = sched.find(p => !p.closed);
+      if (current) {
+        const ends = { ...parseEnds(row), [current.id]: nowMs };
+        await run(db, 'UPDATE yael_attempts SET parts_json=?, updated_at=? WHERE id=? AND user_id=? AND submitted_at IS NULL', [JSON.stringify(ends), now(), id, user]);
+      }
+      return view(await owned(db, user, id), nowMs);
     },
     /** Practice: the next rung of the hint ladder for one item (1 strategy → 2 where to look → 3 two options removed). */
     async hint(user, id, item) {
@@ -339,6 +379,7 @@ function registerYael(app, { requireUser, requireCsrf, ...deps }) {
     { mutation: true }));
   app.post(BASE + '/:id/submit', wrap(async (user, req) => ({ attempt: await service.write(user, req.params.id, req.body, true) }),
     { mutation: true }));
+  app.post(BASE + '/:id/next-part', wrap(async (user, req) => ({ attempt: await service.nextPart(user, req.params.id) }), { mutation: true }));
   app.post(BASE + '/:id/hint', wrap(async (user, req) => service.hint(user, req.params.id, req.body?.item), { mutation: true }));
   app.post(BASE + '/:id/context', wrap(async (user, req) => service.context(user, req.params.id, req.body?.item), { mutation: true }));
   app.post(BASE + '/:id/check', wrap(async (user, req) => service.check(user, req.params.id, req.body?.item, req.body?.answer), { mutation: true }));

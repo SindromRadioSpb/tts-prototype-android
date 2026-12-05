@@ -390,3 +390,9 @@ textarea.note{min-height:8rem;font-size:1rem}
 /* A mastered lesson: the mark and «take again» under the title (3.11.963). */
 .lesson-done { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
 .lesson-done > span:not(.tag) { flex: 1 1 100%; }
+
+/* A passage numbered by printed lines (3.11.965): one row per line of the exam, paragraphs, numbers 5, 10, 15 stand out. */
+.pline.by-line { padding-top: 0; padding-bottom: 0; }
+.pline.by-line.para { margin-top: 12px; }
+.pline.by-line .no { opacity: .45; font-size: .78em; }
+.pline.by-line.n5 .no { opacity: 1; font-weight: 700; }

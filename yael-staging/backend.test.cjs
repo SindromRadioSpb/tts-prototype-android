@@ -17,6 +17,8 @@ const exec = (db,sql) => new Promise((resolve,reject) => db.exec(sql,e => e ? re
 const close = db => new Promise((resolve,reject) => db.close(e => e ? reject(e) : resolve()));
 const state = (row, answers = row.answers, essay = row.essay) => ({revision:row.revision, answers, essay});
 
+// serverNow is the clock of each response, not part of the stored attempt.
+const noClock = ({ serverNow, ...rest }) => rest;
 test('SQLite practice attempts are isolated, resume exactly, and freeze scoring and the editorial version', async () => {
   const folder = await mkdtemp(path.join(tmpdir(), 'lp-yael-tests-'));
   const file = path.join(folder,'staging.sqlite');
@@ -67,7 +69,7 @@ test('SQLite practice attempts are isolated, resume exactly, and freeze scoring 
     db = await open(file);
     await exec(db,'PRAGMA foreign_keys=ON;');
     service = build();
-    assert.deepEqual(await service.read('learner-a',a.id),saved);
+    assert.deepEqual(noClock(await service.read('learner-a',a.id)),noClock(saved));
 
     const oldLabel = current.blocks[0].items[0].why[0];
     current = structuredClone(current);
@@ -77,7 +79,7 @@ test('SQLite practice attempts are isolated, resume exactly, and freeze scoring 
       service.write('learner-a',a.id,state(saved),true),
       service.write('learner-a',a.id,state(saved),true),
     ]);
-    assert.deepEqual(finished,retry);
+    assert.deepEqual(noClock(finished),noClock(retry));
     assert.equal(finished.revision,2);
     assert.equal(finished.version,a.version);
     assert.equal(finished.bank.blocks[0].items[0].why[0],oldLabel);
@@ -89,7 +91,7 @@ test('SQLite practice attempts are isolated, resume exactly, and freeze scoring 
     assert.equal(finished.result.items.find(q=>q.id==='G04').status,'blank');
     assert.equal(finished.essay,essay);
     await assert.rejects(service.write('learner-a',a.id,state(finished,{},'перезапись')),{code:'YAEL_SUBMITTED'});
-    assert.deepEqual(await service.write('learner-a',a.id,state(finished,{},'перезапись'),true),finished);
+    assert.deepEqual(noClock(await service.write('learner-a',a.id,state(finished,{},'перезапись'),true)),noClock(finished));
 
     const next = await service.create('learner-a',{withWriting:false});
     assert.notEqual(a.id,next.id);
@@ -107,7 +109,7 @@ test('SQLite practice attempts are isolated, resume exactly, and freeze scoring 
     const nextFinished = await service.write('learner-a',next.id,state(live,{C01:chosen.C01}),true);
     assert.equal(nextFinished.result.correct,1);
     assert.equal(nextFinished.bank.blocks[0].items[0].why[0],'Правка для проверки версии');
-    assert.deepEqual(await service.read('learner-a',a.id),finished);
+    assert.deepEqual(noClock(await service.read('learner-a',a.id)),noClock(finished));
     assert.equal((await service.list('learner-a')).length,2);
     assert.doesNotMatch(JSON.stringify(await service.list('learner-a')),/essay|bank|answers|result/);
     await exec(db,"DELETE FROM users WHERE id='learner-a';");

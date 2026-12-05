@@ -142,10 +142,15 @@ function normalizeExam(input) {
     if (sec.glossary != null) { if (!isObject(sec.glossary)) bad(at + '.glossary'); for (const [w, g] of Object.entries(sec.glossary)) if (str(w, 60) && str(g, 200)) local[stripNiqqud(w)] = g; }
     const passage = sec.passage == null ? [] : sec.passage;
     if (!Array.isArray(passage) || passage.length > 40) bad(at + '.passage');
+    // numbering "lines": the passage is printed lines of the exam (questions say «שורה 7»), a line may break a
+    // sentence; { para: true } starts a new paragraph. The default numbers whole sentences.
+    if (sec.numbering != null && !['lines', 'sentences'].includes(sec.numbering)) bad(at + '.numbering');
+    const byLines = sec.numbering === 'lines';
+    if (byLines && !passage.length) bad(at + '.numbering');
     const lines = passage.map((p, li) => {
       const he = isObject(p) ? p.he : p, ru = isObject(p) ? p.ru : '';
       if (!str(he, 1200) || !he.trim() || (ru != null && !str(ru, 1600))) bad(at + '.passage[' + li + ']');
-      return { id: 'L' + (li + 1), ...row(he, ru, full(local)) };
+      return { id: 'L' + (li + 1), ...row(he, ru, full(local)), ...(byLines && li > 0 && isObject(p) && p.para === true ? { para: true } : {}) };
     });
     if (k === 'G' && !lines.length) bad(at + '.passage');
     if (!Array.isArray(sec.items) || !sec.items.length || sec.items.length > MAX_ITEMS) bad(at + '.items');
@@ -199,9 +204,23 @@ function normalizeExam(input) {
     });
     const secTitle = str(sec.title, 120) && sec.title ? sec.title : KINDS[k].ru;
     specs[id] = { title: secTitle };
-    blocks.push({ id, kind: k, title: secTitle, lines, items });
+    if (sec.part != null && (!Number.isInteger(sec.part) || sec.part < 1 || sec.part > 3)) bad(at + '.part');
+    blocks.push({ id, kind: k, title: secTitle, lines, items, ...(byLines ? { numbering: 'lines' } : {}), ...(sec.part != null ? { _part: sec.part } : {}) });
   });
   if (total > MAX_TOTAL) bad('sections');
+  // Timed parts like the real exam (YAEL_EXAM_BLUEPRINT.md §1): sections carry part 1..3 in order; each part has its
+  // own clock (part_minutes, 20 by default), the essay its own (writing.minutes, 15). Every section or none.
+  let parts = null;
+  const withPart = blocks.filter(b => b._part != null).length;
+  if (withPart) {
+    if (withPart !== blocks.length) bad('sections.part');
+    const nums = blocks.map(b => b._part);
+    if (nums[0] !== 1 || nums.some((n, i) => i && (n < nums[i - 1] || n > nums[i - 1] + 1))) bad('sections.part');
+    const pm = input.part_minutes == null ? 20 : input.part_minutes;
+    if (!Number.isInteger(pm) || pm < 5 || pm > 60) bad('part_minutes');
+    parts = [...new Set(nums)].map(n => ({ id: 'P' + n, title: 'Раздел ' + n, minutes: pm, blocks: blocks.filter(b => b._part === n).map(b => b.id) }));
+  }
+  for (const b of blocks) delete b._part;
   let writing = null;
   if (input.writing != null) {
     const w = input.writing;
@@ -209,11 +228,15 @@ function normalizeExam(input) {
     writing = { title: str(w.title, 120) && w.title ? w.title : 'Сочинение', he: w.he, ru: str(w.ru, 2000) ? w.ru : '',
       rubrics: Array.isArray(w.rubrics) ? w.rubrics.filter(r => isObject(r) && str(r.title, 120) && str(r.question, 400)).map(r => ({ title: r.title, question: r.question, example: str(r.example, 600) ? r.example : '' })) : [],
       angles: Array.isArray(w.angles) ? w.angles.filter(a => isObject(a) && str(a.he, 800)).map(a => ({ label: str(a.label, 80) ? a.label : '', he: a.he, ru: str(a.ru, 800) ? a.ru : '' })) : [] };
+    if (w.minutes != null && (!Number.isInteger(w.minutes) || w.minutes < 5 || w.minutes > 60)) bad('writing.minutes');
+    if (parts) writing.minutes = w.minutes == null ? 15 : w.minutes;
   }
-  const bank = { id: slug, blocks, specs, aliases, morph: {}, writing };
+  const bank = { id: slug, blocks, specs, aliases, morph: {}, writing, ...(parts ? { parts } : {}) };
   validateBank(bank);
+  // A parted exam lasts as long as its parts and the essay; «minutes» of the input is ignored then.
+  const total_minutes = parts ? parts.reduce((n, p) => n + p.minutes, 0) + (writing ? writing.minutes : 0) : minutes;
   return {
-    slug, kind, level, minutes, title, description, ord: Number.isInteger(input.ord) ? input.ord : 100, bank,
+    slug, kind, level, minutes: total_minutes, title, description, ord: Number.isInteger(input.ord) ? input.ord : 100, bank,
     sections: blocks.map(b => ({ id: b.id, kind: b.kind, title: b.title, count: b.items.length })), item_count: total,
   };
 }
@@ -239,6 +262,35 @@ function validateBank(bank) {
     }
   }
   if (total > MAX_TOTAL) no();
+  if (bank.parts != null) {
+    if (!Array.isArray(bank.parts) || !bank.parts.length) no();
+    const seen = new Set();
+    for (const p of bank.parts) {
+      if (!/^P[1-3]$/.test(p?.id || '') || !Number.isInteger(p.minutes) || p.minutes < 1 || !Array.isArray(p.blocks) || !p.blocks.length) no();
+      for (const b of p.blocks) { if (!blockIds.has(b) || seen.has(b)) no(); seen.add(b); }
+    }
+    if (seen.size !== blockIds.size) no();
+  }
+}
+/**
+ * The clock of a timed parted exam: parts in order, then the essay. A part starts when the previous one ends and
+ * ends at its time limit or earlier when the learner finishes it (ends[id], ms). → [{ id, blocks, start, end, closed }].
+ */
+function partPlan(bank, withWriting) {
+  if (!Array.isArray(bank?.parts) || !bank.parts.length) return null;
+  const plan = bank.parts.map(p => ({ id: p.id, title: p.title, minutes: p.minutes, blocks: p.blocks.slice() }));
+  if (withWriting && bank.writing) plan.push({ id: 'W', title: 'Сочинение', minutes: bank.writing.minutes || 15, blocks: [] });
+  return plan;
+}
+function partSchedule(plan, startMs, ends, nowMs) {
+  let at = startMs;
+  return plan.map(p => {
+    const natural = at + p.minutes * 60000, early = Number(ends?.[p.id]);
+    const end = Number.isFinite(early) && early >= at && early < natural ? early : natural;
+    const slot = { id: p.id, title: p.title, minutes: p.minutes, blocks: p.blocks, start: at, end, closed: nowMs >= end, early: end !== natural };
+    at = end;
+    return slot;
+  });
 }
 const kindOf = block => KINDS[block?.kind] ? block.kind : (KINDS[String(block?.id || '')[0]] ? String(block.id)[0] : 'C');
 const findItem = (bank, itemId) => {
@@ -262,7 +314,7 @@ function hint(bank, itemId, level) {
     const ev = (q.evidence || [])[0];
     const lineNo = ev ? block.lines.findIndex(l => l.id === ev.line) + 1 : 0;
     const where = authored[1] || (q.focus ? 'Обрати внимание на выделенное: «' + q.focus + '». Как это меняет смысл предложения?'
-      : lineNo ? 'Опора в тексте — предложение ' + lineNo + '. Перечитай его и сравни с вариантами.'
+      : lineNo ? (block.numbering === 'lines' ? 'Опора в тексте — строка ' + lineNo + ' и её предложение. Перечитай и сравни с вариантами.' : 'Опора в тексте — предложение ' + lineNo + '. Перечитай его и сравни с вариантами.')
         : q.review?.[0]?.ru ? 'Смысл вопроса: «' + q.review[0].ru + '»' : STRATEGY[k]);
     return { level, kind: 'focus', text: where, ...(q.focus ? { focus: q.focus } : {}), ...(lineNo ? { line: lineNo } : {}) };
   }
@@ -292,11 +344,13 @@ function draftBank(bank, withWriting) {
     id: bank.id,
     blocks: bank.blocks.map(b => ({
       id: b.id, title: b.title,
-      lines: b.lines.map(l => ({ id: l.id, he: l.he })),
+      lines: b.lines.map(l => ({ id: l.id, he: l.he, ...(l.para ? { para: true } : {}) })),
       items: b.items.map(q => ({ id: q.id, stem: q.stem, options: q.options })),
+      ...(b.numbering ? { numbering: b.numbering } : {}),
     })),
     specs: Object.fromEntries(bank.blocks.map(b => [b.id, { title: bank.specs[b.id].title }])),
-    writing: withWriting && bank.writing ? { title: bank.writing.title, he: bank.writing.he } : null,
+    writing: withWriting && bank.writing ? { title: bank.writing.title, he: bank.writing.he, ...(bank.writing.minutes ? { minutes: bank.writing.minutes } : {}) } : null,
+    ...(bank.parts ? { parts: bank.parts.map(p => ({ id: p.id, title: p.title, minutes: p.minutes, blocks: p.blocks.slice() })) } : {}),
   };
 }
 // Block kinds for the client (kept outside the draft bank, whose shape is a tested contract).
@@ -317,4 +371,4 @@ function score(bank, answers) {
 }
 const versionOf = bank => createHash('sha256').update(JSON.stringify(bank)).digest('hex');
 
-module.exports = { glossTokens, glossGaps, KINDS, STRATEGY, EXAM_KINDS, normalizeExam, validateBank, tokenize, hint, context, itemReview, draftBank, blockKinds, score, findItem, eliminate, versionOf, kindOf, stripNiqqud, text };
+module.exports = { partPlan, partSchedule, glossTokens, glossGaps, KINDS, STRATEGY, EXAM_KINDS, normalizeExam, validateBank, tokenize, hint, context, itemReview, draftBank, blockKinds, score, findItem, eliminate, versionOf, kindOf, stripNiqqud, text };

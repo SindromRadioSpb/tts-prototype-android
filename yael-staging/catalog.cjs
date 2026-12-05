@@ -78,8 +78,14 @@ function createCatalog({ getDb, loadDiagnostic = async () => null, now = () => n
       try { names = fs.readdirSync(dir).filter(n => /^[a-z0-9-]+\.json$/.test(n)).sort(); } catch (_) { return { imported: 0, failed: [] }; }
       let imported = 0; const failed = [];
       for (const name of names) {
-        try { await this.upsert('operator', JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'))); imported++; }
-        catch (e) { failed.push({ name, code: e.code || 'PARSE', detail: e.detail || null }); }
+        // At boot other writers share the database: a busy lock is retried (3.11.963 lost mock-1 to SQLITE_BUSY once).
+        for (let attempt = 1; ; attempt++) {
+          try { await this.upsert('operator', JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'))); imported++; break; }
+          catch (e) {
+            if (e.code === 'SQLITE_BUSY' && attempt < 5) { await new Promise(r => setTimeout(r, 400 * attempt)); continue; }
+            failed.push({ name, code: e.code || 'PARSE', detail: e.detail || null }); break;
+          }
+        }
       }
       return { imported, failed };
     },

@@ -133,6 +133,9 @@
     if (at < s.length) pushText(s.slice(at));
     return box;
   }
+  // A passage numbered by printed lines (numbering "lines"): paragraph breaks, every fifth number stands out.
+  const unitOf = block => block?.numbering === 'lines' ? 'строка' : 'предложение';
+  const lineCls = (block, l, i) => block?.numbering === 'lines' ? ' by-line' + (l.para ? ' para' : '') + ((i + 1) % 5 === 0 ? ' n5' : '') : '';
   const rowGloss = row => row && Array.isArray(row.gloss) ? (j => row.gloss[j] || '') : (() => '');
   // The context layer: a gloss for each word of the stem and of the item's text lines, in order (3.11.963);
   // an older server sends only the «words» map.
@@ -151,7 +154,23 @@
   function serverRun(a) {
     const ex = catalog.find(x => x.slug === a.exam) || { slug: a.exam, title: { ru: a.exam === 'diagnostic' ? 'Стартовая диагностика' : a.exam === 'mistakes' ? 'Работа над ошибками' : a.exam } };
     return { kind: 'server', id: a.id, exam: ex, mode: a.mode, bank: a.bank, kinds: a.kinds || {}, answers: { ...a.answers }, support: a.support || {}, help: a.help || {},
-      withWriting: a.withWriting, essay: a.essay || '', status: a.status, result: a.result, revision: a.revision, timeLimit: a.timeLimit, startedAt: Date.parse(a.createdAt) };
+      withWriting: a.withWriting, essay: a.essay || '', status: a.status, result: a.result, revision: a.revision, timeLimit: a.timeLimit, startedAt: Date.parse(a.createdAt),
+      parts: a.parts || [], skew: a.serverNow ? Date.parse(a.serverNow) - Date.now() : 0 };
+  }
+  // A timed exam in parts (YAEL_EXAM_BLUEPRINT.md §1): each part, then the essay, has its own clock; a closed part is
+  // locked. The server keeps the schedule of an account attempt; a guest's is computed here the same way. null = no parts.
+  function scheduleOfRun(run, nowMs) {
+    if (run.mode !== 'exam' || !run.timeLimit) return null;
+    if (run.kind === 'server') return run.parts?.length ? run.parts.map(p => ({ ...p, start: Date.parse(p.start), end: Date.parse(p.end), closed: nowMs >= Date.parse(p.end) })) : null;
+    if (!run.bank.parts?.length) return null;
+    const plan = run.bank.parts.map(p => ({ id: p.id, title: p.title, minutes: p.minutes, blocks: p.blocks }));
+    if (run.withWriting && run.bank.writing) plan.push({ id: 'W', title: 'Сочинение', minutes: run.bank.writing.minutes || 15, blocks: [] });
+    let at = run.startedAt;
+    return plan.map(p => {
+      const natural = at + p.minutes * 60000, early = Number(run.partEnds?.[p.id]);
+      const end = Number.isFinite(early) && early >= at && early < natural ? early : natural;
+      const slot = { ...p, start: at, end, closed: nowMs >= end }; at = end; return slot;
+    });
   }
   const localKey = (slug, mode) => scoped('run:' + slug + ':' + mode);
   function persistLocal(run) { if (run.kind === 'local') store.set(localKey(run.exam.slug, run.mode), { ...run, exam: { slug: run.exam.slug } }); }
@@ -179,7 +198,7 @@
   }
   function save(run, wait = 400) { dirty = true; if (run.kind === 'local') { persistLocal(run); dirty = false; return; } saveState('Сохраняю…', 'pending'); clearTimeout(saveTimer); saveTimer = setTimeout(() => flush(run), wait); }
   addEventListener('beforeunload', e => { if (dirty || inFlight) { e.preventDefault(); e.returnValue = ''; } });
-  function adopt(run, a) { run.revision = a.revision; run.support = a.support || run.support; run.help = a.help || run.help; run.status = a.status; if (a.status === 'submitted') { run.bank = a.bank; run.result = a.result; run.answers = a.answers; } }
+  function adopt(run, a) { if (Array.isArray(a.parts)) run.parts = a.parts; if (a.serverNow) run.skew = Date.parse(a.serverNow) - Date.now(); run.revision = a.revision; run.support = a.support || run.support; run.help = a.help || run.help; run.status = a.status; if (a.status === 'submitted') { run.bank = a.bank; run.result = a.result; run.answers = a.answers; } }
 
   // Help actions — the same for both kinds of run.
   async function askHint(run, id) {
@@ -466,7 +485,25 @@
     const timerEl = h('span', { class: 'timer', hidden: true, role: 'timer', 'aria-live': 'off' });
     let timeoutShown = false;
     clearInterval(timerTick);
-    if (run.timeLimit) {
+    const clock = () => Date.now() + (run.skew || 0);
+    const slots = () => scheduleOfRun(run, clock());
+    const current = () => { const sc = slots(); return sc ? sc.find(x => !x.closed) || null : null; };
+    let shownPart = slots() ? current()?.id || 'over' : null, scope = blocks.map((_, i) => i);
+    const partNo = id => (slots() || []).filter(x => x.id !== 'W').findIndex(x => x.id === id) + 1;
+    const partCount = () => (slots() || []).filter(x => x.id !== 'W').length;
+    if (slots()) {
+      // The part clock: when a part runs out, its answers are saved and the next part (or the essay) opens.
+      const tick = () => {
+        const cur = current(), id = cur ? cur.id : 'over';
+        if (id !== shownPart) { const was = shownPart; shownPart = id; partOver(was, cur); return; }
+        if (!cur) { timerEl.hidden = false; timerEl.textContent = 'Время вышло'; if (!timeoutShown) { timeoutShown = true; clearInterval(timerTick); finish(); } return; }
+        const left = Math.max(0, Math.round((cur.end - clock()) / 1000));
+        timerEl.hidden = false;
+        timerEl.textContent = '⏱ ' + Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0');
+        timerEl.classList.toggle('low', left < 120);
+      };
+      tick(); timerTick = setInterval(tick, 1000);
+    } else if (run.timeLimit) {
       const end = run.startedAt + run.timeLimit * 1000;
       const tick = () => {
         const left = Math.round((end - Date.now()) / 1000);
@@ -476,6 +513,34 @@
         timerEl.classList.toggle('low', left < 120);
       };
       tick(); timerTick = setInterval(tick, 1000);
+    }
+    async function partOver(was, cur) {
+      await flush(run);
+      if (!cur) { clearInterval(timerTick); announce('Время экзамена вышло'); toast('Время экзамена вышло — ответы сданы'); finish(); return; }
+      const title = was === 'W' ? 'Сочинение' : 'Раздел ' + partNo(was);
+      draw();
+      sheet([h('h2', { id: 'dlg-title', text: 'Время вышло: ' + title.toLowerCase() }),
+        h('p', { text: 'Ответы сохранены. Вернуться к закончившемуся разделу нельзя — как на экзамене.' }),
+        h('p', { class: 'muted', text: cur.id === 'W' ? 'Дальше — сочинение, ' + cur.minutes + ' мин.' : 'Дальше — раздел ' + partNo(cur.id) + ' из ' + partCount() + ', ' + cur.minutes + ' мин.' }),
+        h('div', { class: 'row' }, btn('Дальше', () => dialog.close(), 'btn primary', { autofocus: true }))]);
+    }
+    function endPartSheet(trigger) {
+      const cur = current(); if (!cur) return;
+      const inPart = cur.id === 'W' ? [] : blocks.filter(b => cur.blocks.includes(b.id)).flatMap(b => b.items);
+      const missing = inPart.filter(q => run.answers[q.id] === undefined).length;
+      sheet([h('h2', { id: 'dlg-title', text: cur.id === 'W' ? 'Закончить сочинение?' : 'Закончить раздел ' + partNo(cur.id) + '?' }),
+        h('p', { text: 'Вернуться к нему будет нельзя. Оставшееся время раздела не переносится — как на экзамене.' }),
+        missing ? h('p', { class: 'muted', text: 'Без ответа: ' + missing + '. Пропуск баллов не приносит — на экзамене лучше отвечать на всё.' }) : null,
+        h('div', { class: 'row' }, btn('Вернуться', () => dialog.close(), 'btn'), btn('Закончить раздел', async e => {
+          e.currentTarget.disabled = true;
+          try {
+            if (run.kind === 'server') { if (!await flush(run)) throw new Error('save'); adopt(run, (await request(API + '/attempts/' + run.id + '/next-part', 'POST', {})).attempt); }
+            else { run.partEnds = { ...(run.partEnds || {}), [cur.id]: clock() }; persistLocal(run); }
+            dialog.close(); shownPart = current()?.id || 'over';
+            if (!current()) { clearInterval(timerTick); finish(); return; }
+            announce('Раздел закончен'); draw(); window.scrollTo({ top: 0 });
+          } catch { toast('Не удалось закончить раздел — проверьте связь'); e.currentTarget.disabled = false; }
+        }, 'btn primary', { autofocus: true }))], trigger);
     }
     function timeUp() {
       sheet([h('h2', { id: 'dlg-title', text: 'Время вышло' }),
@@ -502,17 +567,29 @@
     }
 
     function draw() {
+      const sc = slots(), cur = sc ? current() : null;
+      if (sc && cur) {
+        scope = blocks.map((b, i) => cur.blocks.includes(b.id) ? i : -1).filter(i => i >= 0);
+        if (cur.id === 'W') pos = { b: 'W', q: 0 };
+        else if (pos.b === 'W' || !scope.includes(pos.b)) pos = { b: scope[0], q: 0 };
+      } else scope = blocks.map((_, i) => i);
+      const lastSlot = !sc || !cur || sc[sc.length - 1].id === cur.id;
       const head = h('div', { class: 'run-head' },
         h('div', {}, h('h1', { text: titleOf(run.exam) })),
-        h('div', { class: 'help-row' }, h('span', { class: 'mode-chip' + (practice ? '' : ' exam'), text: practice ? '💡 Тренировка' : '⏱ Экзамен' }), timerEl,
+        h('div', { class: 'help-row' }, h('span', { class: 'mode-chip' + (practice ? '' : ' exam'), text: practice ? '💡 Тренировка' : cur ? (cur.id === 'W' ? '✍ Сочинение' : 'Раздел ' + partNo(cur.id) + ' из ' + partCount()) : '⏱ Экзамен' }), timerEl,
           h('a', { class: 'btn small ghost', href: '/yael', onclick: async e => { e.preventDefault(); await flush(run); location.href = '/yael'; } }, 'Выйти')));
       const tabs = h('nav', { class: 'tabs', 'aria-label': 'Разделы' });
       blocks.forEach((b, i) => {
+        if (!scope.includes(i) || pos.b === 'W' && sc) return;
         const k = kindOfBlock(run, b.id), done = b.items.filter(q => run.answers[q.id] !== undefined).length;
         tabs.append(h('button', { type: 'button', class: 'tab', 'aria-current': pos.b === i ? 'true' : null, onclick: () => go({ b: i, q: 0 }) }, (KIND[k]?.icon || '') + ' ' + b.title, h('small', { text: done + '/' + b.items.length })));
       });
-      if (run.withWriting) tabs.append(h('button', { type: 'button', class: 'tab', 'aria-current': pos.b === 'W' ? 'true' : null, onclick: () => go({ b: 'W', q: 0 }) }, '✍ Сочинение', h('small', { text: run.essay.trim() ? '✓' : '' })));
-      const dock = h('div', { class: 'dock' }, h('div', { class: 'wrap' }, h('span', { class: 'count', text: 'Отвечено ' + answered() + ' из ' + total }), btn('Завершить', e => finishSheet(e.currentTarget), answered() === total ? 'btn primary' : 'btn')));
+      if (run.withWriting && (!sc || cur?.id === 'W')) tabs.append(h('button', { type: 'button', class: 'tab', 'aria-current': pos.b === 'W' ? 'true' : null, onclick: () => go({ b: 'W', q: 0 }) }, '✍ Сочинение', h('small', { text: run.essay.trim() ? '✓' : '' })));
+      const inScope = scope.flatMap(i => blocks[i].items), doneScope = inScope.filter(q => run.answers[q.id] !== undefined).length;
+      const dock = h('div', { class: 'dock' }, h('div', { class: 'wrap' },
+        h('span', { class: 'count', text: cur && cur.id !== 'W' ? 'В разделе отвечено ' + doneScope + ' из ' + inScope.length : 'Отвечено ' + answered() + ' из ' + total }),
+        cur && !lastSlot ? btn(cur.id === 'W' ? 'Закончить сочинение →' : 'Закончить раздел →', e => endPartSheet(e.currentTarget), doneScope === inScope.length ? 'btn primary' : 'btn')
+          : btn('Завершить', e => finishSheet(e.currentTarget), answered() === total ? 'btn primary' : 'btn')));
       app.replaceChildren(h('div', { class: 'runner' }, head, tabs, pos.b === 'W' ? writingView() : questionView()), dock);
     }
     function writingView() {
@@ -553,7 +630,7 @@
           h('h2', {}, h('span', { text: 'Текст для чтения' }), canSpeak && practice ? btn('🔊 Озвучить', () => speak(block.lines.map(l => l.he).join(' ')), 'chip') : null));
         const evLines = new Set((review?.evidence || []).map(e => e.line));
         block.lines.forEach((l, i) => {
-          const line = h('div', { class: 'pline' + (litLine === i + 1 || evLines.has(l.id) ? ' lit' : ''), id: 'line-' + (i + 1) }, h('span', { class: 'no', text: i + 1 }),
+          const line = h('div', { class: 'pline' + lineCls(block, l, i) + (litLine === i + 1 || evLines.has(l.id) ? ' lit' : ''), id: 'line-' + (i + 1) }, h('span', { class: 'no', text: i + 1 }),
             tokens(l.he, { focus, tag: 'div', gloss: cg.line(l.id), ev: evLines.has(l.id) }));
           const tr = review?.lines?.find(x => x.id === l.id)?.ru; if (tr) line.append(h('p', { class: 'tr', text: tr }));
           passage.append(line);
@@ -615,9 +692,12 @@
       let checkBtn = null; const dock = document.querySelector('.dock');
 
       if (checked) card.append(feedback(run, block, q, review));
-      const isLastQ = pos.q === block.items.length - 1, isLastB = pos.b === blocks.length - 1;
+      // Navigation stays inside the open part of a timed exam (scope); otherwise scope is every block.
+      const si = scope.indexOf(pos.b), prevB = scope[si - 1], nextB = scope[si + 1];
+      const curSlot = current(), partEnd = Boolean(curSlot) && scope[scope.length - 1] === pos.b;
+      const isLastQ = pos.q === block.items.length - 1, isLastB = nextB === undefined;
       const nav = h('div', { class: 'qnav' });
-      nav.append(pos.q > 0 || pos.b > 0 ? btn('← Назад', () => go(pos.q > 0 ? { b: pos.b, q: pos.q - 1 } : { b: pos.b - 1, q: blocks[pos.b - 1].items.length - 1 })) : h('span'));
+      nav.append(pos.q > 0 || prevB !== undefined ? btn('← Назад', () => go(pos.q > 0 ? { b: pos.b, q: pos.q - 1 } : { b: prevB, q: blocks[prevB].items.length - 1 })) : h('span'));
       const right = h('div', { class: 'help-row' });
       if (practice && !checked) {
         checkBtn = btn('Проверить', async e => {
@@ -626,12 +706,14 @@
         }, 'btn primary', { disabled: run.answers[q.id] === undefined ? true : null });
         right.append(btn(isLastQ && isLastB && !run.withWriting ? 'Пропустить' : 'Пропустить →', () => next(), 'btn ghost'), checkBtn);
       } else {
-        right.append(isLastQ && isLastB && !run.withWriting ? btn('Завершить', e => finishSheet(e.currentTarget), 'btn primary') : btn(isLastQ ? (isLastB ? 'К сочинению →' : 'Следующий раздел →') : 'Дальше →', () => next(), 'btn primary'));
+        right.append(isLastQ && partEnd ? btn((slots() || []).slice(-1)[0]?.id === curSlot.id ? 'Завершить' : 'Закончить раздел →', e => (slots() || []).slice(-1)[0]?.id === curSlot.id ? finishSheet(e.currentTarget) : endPartSheet(e.currentTarget), 'btn primary')
+          : isLastQ && isLastB && !run.withWriting ? btn('Завершить', e => finishSheet(e.currentTarget), 'btn primary') : btn(isLastQ ? (isLastB ? 'К сочинению →' : 'Следующий раздел →') : 'Дальше →', () => next(), 'btn primary'));
       }
       nav.append(right); card.append(nav);
       function next() {
         if (!isLastQ) return go({ b: pos.b, q: pos.q + 1 });
-        if (!isLastB) return go({ b: pos.b + 1, q: 0 });
+        if (!isLastB) return go({ b: nextB, q: 0 });
+        if (curSlot) return endPartSheet();
         if (run.withWriting) return go({ b: 'W', q: 0 });
         finishSheet();
       }
@@ -650,7 +732,7 @@
     if (review.completed) box.append(h('div', { class: 'evidence' }, h('div', { class: 'lbl', text: 'Фраза целиком' }), he('p', review.completed)));
     for (const l of review.lines || []) {
       const i = block.lines.findIndex(x => x.id === l.id);
-      box.append(h('div', { class: 'evidence' }, h('div', { class: 'lbl', text: 'Опора в тексте · предложение ' + (i + 1) }), tokens(l.he, { gloss: rowGloss(l), ev: true }), l.ru ? h('p', { class: 'tr-line', text: l.ru }) : null));
+      box.append(h('div', { class: 'evidence' }, h('div', { class: 'lbl', text: 'Опора в тексте · ' + unitOf(block) + ' ' + (i + 1) }), tokens(l.he, { gloss: rowGloss(l), ev: true }), l.ru ? h('p', { class: 'tr-line', text: l.ru }) : null));
     }
     const ol = h('ol');
     review.review.slice(1).forEach((r, j) => ol.append(h('li', { class: j === review.correct ? 'correct' : '' }, tokens(r.he || q.options[j], { tag: 'span', gloss: rowGloss(r) }), r.ru ? h('p', { class: 'tr-line', text: r.ru }) : null, h('p', {}, mixed(review.why[j])))));
@@ -703,7 +785,7 @@
     const block = bank.blocks.find(b => b.id === selected) || bank.blocks[0];
     nodes.push(h('h2', { id: 'review-h', tabindex: '-1', style: 'margin:28px 0 4px', text: 'Разбор: ' + (bank.specs[block.id]?.title || block.title) }));
     if (block.lines.length) nodes.push(h('details', { class: 'card about' }, h('summary', {}, 'Весь текст с переводом'),
-      h('div', { class: 'body' }, block.lines.map((l, i) => h('div', { class: 'pline' }, h('span', { class: 'no', text: i + 1 }), h('div', {}, tokens(l.he, { tag: 'div', gloss: rowGloss(l) }), l.ru ? h('p', { class: 'tr-line', text: l.ru }) : null))))));
+      h('div', { class: 'body' }, block.lines.map((l, i) => h('div', { class: 'pline' + lineCls(block, l, i) }, h('span', { class: 'no', text: i + 1 }), h('div', {}, tokens(l.he, { tag: 'div', gloss: rowGloss(l) }), l.ru ? h('p', { class: 'tr-line', text: l.ru }) : null))))));
     block.items.forEach((q, i) => nodes.push(reviewItem(run, block, q, i)));
     nodes.push(h('div', { class: 'qnav', style: 'margin:24px 0 60px' }, btn('💡 Пройти этот набор в тренировке', e => startSheet(run.exam, 'practice', e.currentTarget), 'btn'), h('a', { class: 'btn primary', href: '/yael' }, 'К тренажёру')));
     app.replaceChildren(h('div', { class: 'runner' }, nodes));
@@ -721,7 +803,7 @@
     if (q.completed) card.append(h('div', { class: 'evidence' }, h('div', { class: 'lbl', text: 'Фраза целиком' }), he('p', q.completed)));
     for (const m of q.evidence || []) {
       const li = block.lines.findIndex(l => l.id === m.line), l = block.lines[li]; if (!l) continue;
-      card.append(h('div', { class: 'evidence' }, h('div', { class: 'lbl', text: 'Опора в тексте · предложение ' + (li + 1) }), tokens(l.he, { gloss: rowGloss(l), ev: true }), l.ru ? h('p', { class: 'tr-line', text: l.ru }) : null));
+      card.append(h('div', { class: 'evidence' }, h('div', { class: 'lbl', text: 'Опора в тексте · ' + unitOf(block) + ' ' + (li + 1) }), tokens(l.he, { gloss: rowGloss(l), ev: true }), l.ru ? h('p', { class: 'tr-line', text: l.ru }) : null));
     }
     const optRow = j => q.review?.[j + 1] || { he: q.options[j] };
     const cmp = h('div', { class: 'compare' });
