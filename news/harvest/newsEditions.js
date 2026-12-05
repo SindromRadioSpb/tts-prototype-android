@@ -54,11 +54,18 @@ function slotTimes(day, schedule = DEFAULT_SCHEDULE) {
   return SLOTS.map(slot => ({ slot, cutoffMs: israelAt(day, schedule.slots[slot].cutoff), readyMs: israelAt(day, schedule.slots[slot].ready) }));
 }
 
+// Before build_started_at existed one schedule time could expire several retries prematurely.
+// Treat only these legacy STALE rows as one failure, allowing one real recovery attempt.
+function failedBuildCount(editions) {
+  const failed = editions.filter(e => e.status === 'failed');
+  return failed.filter(e => !e.legacy_stale).length + Number(failed.some(e => e.legacy_stale));
+}
+
 // The latest passed slot of the day that has no edition yet (a failed build is retried once); the
 // earlier passed slots without an edition are skipped — never two archives in a row.
 function dueSlot(ms, schedule, editionsOfDay) {
   const day = dayOf(ms, schedule), eds = editionsOfDay || [];
-  const has = slot => { const mine = eds.filter(e => e.slot === slot); return mine.some(e => e.status !== 'failed') || mine.length >= 2; };
+  const has = slot => { const mine = eds.filter(e => e.slot === slot); return mine.some(e => e.status !== 'failed') || failedBuildCount(mine) >= 2; };
   const passed = slotTimes(day, schedule).filter(s => s.cutoffMs <= ms);
   if (!passed.length) return null;
   const last = passed[passed.length - 1];
@@ -66,4 +73,4 @@ function dueSlot(ms, schedule, editionsOfDay) {
   return { day, slot: last.slot, cutoffMs: last.cutoffMs, readyMs: last.readyMs, skip: passed.slice(0, -1).filter(s => !has(s.slot)).map(s => s.slot) };
 }
 
-module.exports = { SLOTS, DEFAULT_SCHEDULE, normalizeSchedule, israelAt, dayOf, slotTimes, dueSlot };
+module.exports = { SLOTS, DEFAULT_SCHEDULE, normalizeSchedule, israelAt, dayOf, slotTimes, dueSlot, failedBuildCount };

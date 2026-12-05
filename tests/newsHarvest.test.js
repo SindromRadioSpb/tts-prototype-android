@@ -122,7 +122,7 @@ test('RSS items and robots.txt', () => {
 // ---- end to end with a fake web ---------------------------------------------------------------------
 async function harvesterSetup(t, { clock, pages = {}, onFetch = null, index } = {}) {
   const db = await new Promise((res, rej) => { const d = new sqlite3.Database(':memory:', e => e ? rej(e) : res(d)); });
-  for (const m of ['081_news_harvest.sql', '082_news_harvest_items.sql', '083_news_editions.sql', '092_news_body_gz.sql']) await exec(db, fs.readFileSync(path.join(__dirname, '..', 'migrations', m), 'utf8'));
+  for (const m of ['081_news_harvest.sql', '082_news_harvest_items.sql', '083_news_editions.sql', '092_news_body_gz.sql', '117_news_edition_build_started.sql']) await exec(db, fs.readFileSync(path.join(__dirname, '..', 'migrations', m), 'utf8'));
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lp-harvest-'));
   t.after(() => { fs.rmSync(dataDir, { recursive: true, force: true }); db.close(); });
   const photo = await sharp({ create: { width: 2400, height: 1600, channels: 3, background: '#8899aa' } }).jpeg().toBuffer();
@@ -211,6 +211,62 @@ test('hourly poll keeps every new article; an edition makes main drafts + «Об
 });
 
 const editionRows = db => new Promise((res, rej) => db.all('SELECT slot, status FROM news_editions ORDER BY rowid', (e, r) => e ? rej(e) : res(r)));
+
+test('a late retry after two legacy STALE records stays active and emits a downloadable ZIP', async t => {
+  const clock = { now: Date.parse('2026-11-16T18:00:00+02:00') };
+  let enter, unblock;
+  const entered = new Promise(resolve => { enter = resolve; });
+  const barrier = new Promise(resolve => { unblock = resolve; });
+  let pause = true;
+  const { harvester, db, dataDir } = await harvesterSetup(t, { clock, onFetch: async url => {
+    if (pause && url.endsWith('/robots.txt')) { pause = false; enter(); await barrier; }
+  } });
+  const asOf = new Date(clock.now).toISOString();
+  const cutoff = '2026-11-16T14:30:00.000Z';
+  await exec(db, `INSERT INTO news_editions (edition_id,day,slot,trigger,status,cutoff_at,closed_at,report_json)
+    VALUES ('ne_111111111111111111','2026-11-16','evening','schedule','failed','${cutoff}','${asOf}','{"error":"STALE"}'),
+           ('ne_222222222222222222','2026-11-16','evening','schedule','failed','${cutoff}','${asOf}','{"error":"STALE"}')`);
+  const attempt = harvester.tick();
+  await Promise.race([entered, attempt.then(() => { throw Error('No scheduled retry started'); })]);
+  try {
+    await harvester.cleanup();
+    assert.equal((await editionRows(db)).filter(r => r.slot === 'evening' && r.status === 'building').length, 1,
+      'cleanup must not expire an active attempt just because the scheduled cutoff is old');
+  } finally { unblock(); }
+  const result = await attempt;
+  assert.equal(result.slot, 'evening');
+  assert.equal(result.status, 'archived');
+  const available = await harvester.nextEdition();
+  assert.equal(available.edition_id, result.edition_id);
+  assert.equal(available.build_started_at, asOf);
+  assert.equal(available.cutoff_at, cutoff);
+  const zip = new AdmZip(path.join(dataDir, 'news-harvest', result.file_name));
+  assert.equal(zip.test(), true);
+  assert.ok(zip.getEntry('overview.json'));
+  assert.ok(zip.getEntry('README-dot.md'));
+});
+
+
+test('cleanup ages orphan builds by the actual start, preserving the schedule and terminal rows', async t => {
+  const clock = { now: Date.parse('2026-11-16T18:00:00+02:00') };
+  const { harvester, db } = await harvesterSetup(t, { clock });
+  await exec(db, `INSERT INTO news_editions (edition_id,day,slot,trigger,status,cutoff_at,build_started_at)
+    VALUES ('ne_a11111111111111111','2026-11-16','evening','schedule','building','2026-11-16T14:30:00.000Z','2026-11-16T15:55:00.000Z'),
+           ('ne_b11111111111111111','2026-11-16','midday','schedule','published','2026-11-16T08:30:00.000Z','2026-11-16T08:31:00.000Z')`);
+  await harvester.cleanup();
+  let rows = await harvester.listEditions();
+  assert.equal(rows.find(r => r.slot === 'evening').status, 'building', 'a fresh orphan is not expired at the old cutoff');
+  clock.now += 55 * 60 * 1000;
+  await harvester.cleanup();
+  assert.equal((await harvester.listEditions()).find(r => r.slot === 'evening').status, 'building', 'exactly one hour is still within the timeout');
+  clock.now += 1;
+  await harvester.cleanup();
+  rows = await harvester.listEditions();
+  assert.equal(rows.find(r => r.slot === 'evening').failure_code, 'STALE');
+  assert.equal(rows.find(r => r.slot === 'evening').build_started_at, '2026-11-16T15:55:00.000Z');
+  assert.equal(rows.find(r => r.slot === 'midday').status, 'published');
+});
+
 test('tick: morning at 06:00 builds an edition; the next tick before 10:30 only polls', async t => {
   const clock = { now: Date.parse('2026-11-16T06:05:00+02:00') };
   const { harvester, db } = await harvesterSetup(t, { clock });

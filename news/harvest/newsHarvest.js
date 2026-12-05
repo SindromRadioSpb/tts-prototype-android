@@ -21,7 +21,7 @@ const { refineSection } = require('./newsStories');
 const Probe = require('./newsProbe');
 const REPROBE_MS = 7 * 86400e3, HOSTS = 4;
 const { createStoryStore } = require('./newsStoryStore');
-const { normalizeSchedule, dayOf, dueSlot, slotTimes } = require('./newsEditions');
+const { normalizeSchedule, dayOf, dueSlot, slotTimes, failedBuildCount } = require('./newsEditions');
 const { buildEdition, makeDraft } = require('./newsEditionBuild');
 const { fingerprintOf, diffPrints, paragraphsOfRows } = require('../newsFingerprint');
 const { ARTICLE_ID, ORDER_TTL_MS, ARCHIVE_WINDOW_MS, archiveDraftHash } = require('../newsArchiveOrder');
@@ -147,7 +147,7 @@ function createNewsHarvester({ db, dataDir, fetchImpl = globalThis.fetch, loadSh
   const reindex = keys => keys && keys.length ? index.refresh(keys).catch(e => log('[news-index] refresh failed: ' + (e && e.message))) : Promise.resolve();
   const L = { ...LIMITS, ...limits };
   const dir = path.join(dataDir, 'news-harvest');
-  let busy = null, lastPollAt = 0, lastPollReport = null;
+  let busy = null, activeEditionId = null, lastPollAt = 0, lastPollReport = null;
 
   async function get(url, { max, accept, redirect = 'follow', timeoutMs = 25000, streamBounded = false }) {
     const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), timeoutMs);
@@ -407,20 +407,29 @@ function createNewsHarvester({ db, dataDir, fetchImpl = globalThis.fetch, loadSh
     // Stories were assigned to the day's rows: the index takes their story keys.
     await reindex((await dbAll(db, 'SELECT url_key FROM news_harvest_items WHERE first_seen_at >= ?', [iso(now() - 26 * 3600000)])).map(x => x.url_key));
     const t = iso(now()), status = r.file_name ? 'archived' : 'skipped';
-    await dbRun(db, `UPDATE news_editions SET status=?, cut_at=?, archive_ready_at=?, main_count=?, rework_count=?, overview_count=?, file_name=?, bytes=?, report_json=? WHERE edition_id=?`,
+    const stored = await dbRun(db, `UPDATE news_editions SET status=?, cut_at=?, archive_ready_at=?, main_count=?, rework_count=?, overview_count=?, file_name=?, bytes=?, report_json=? WHERE edition_id=? AND status='building'`,
       [status, t, r.file_name ? t : null, r.main, r.rework, r.overview_items, r.file_name, r.bytes, JSON.stringify(r.report), editionId]);
+    if (!stored.changes) {
+      // A replacement process may already have expired this attempt. Don't revive or serve it.
+      if (r.file_name) try { fs.rmSync(path.join(dir, path.basename(r.file_name)), { force: true }); } catch (_) {}
+      throw new Error('EDITION_BUILD_EXPIRED');
+    }
     return { run_id: editionId, edition_id: editionId, day, slot, trigger, status, articles: r.articles, images: r.images, bytes: r.bytes,
       file_name: r.file_name, overview_items: r.overview_items, stories: r.stories, report: r.report };
   }
   async function startEdition({ day, slot, trigger, schedule, cutoffMs, readyMs }) {
     const editionId = newEditionId();
-    await dbRun(db, `INSERT INTO news_editions(edition_id, day, slot, trigger, status, cutoff_at, target_ready_at) VALUES (?,?,?,?,'building',?,?)`,
-      [editionId, day, slot, trigger, iso(cutoffMs || now()), readyMs ? iso(readyMs) : null]);
-    try { return await buildNow(editionId, { day, slot, trigger, schedule }); }
-    catch (e) {
-      await dbRun(db, `UPDATE news_editions SET status='failed', closed_at=?, report_json=? WHERE edition_id=?`, [iso(now()), JSON.stringify({ error: String(e && e.message || e) }), editionId]).catch(() => {});
+    const started = now();
+    activeEditionId = editionId;
+    try {
+      await dbRun(db, `INSERT INTO news_editions(edition_id, day, slot, trigger, status, cutoff_at, target_ready_at, build_started_at) VALUES (?,?,?,?,'building',?,?,?)`,
+        [editionId, day, slot, trigger, iso(cutoffMs ?? started), readyMs ? iso(readyMs) : null, iso(started)]);
+      return await buildNow(editionId, { day, slot, trigger, schedule });
+    } catch (e) {
+      await dbRun(db, `UPDATE news_editions SET status='failed', closed_at=?, report_json=? WHERE edition_id=? AND status='building'`,
+        [iso(now()), JSON.stringify({ error: String(e && e.message || e) }), editionId]).catch(() => {});
       throw e;
-    }
+    } finally { activeEditionId = null; }
   }
 
   // Articles the owner marked are kept beyond every retention (findability W4, news_pins); before migration 093 none.
@@ -471,9 +480,20 @@ function createNewsHarvester({ db, dataDir, fetchImpl = globalThis.fetch, loadSh
       let total = 0;
       for (const f of files) { total += f.size; if (Date.now() - f.at > 3 * 86400000 || total > 500 * 1024 * 1024 || f.p.endsWith('.part')) fs.rmSync(f.p, { force: true }); }
     } catch (_) {}
-    await dbRun(db, `UPDATE news_editions SET status='failed', closed_at=?, report_json=? WHERE status='building' AND cutoff_at < ?`,
-      [iso(now()), JSON.stringify({ error: 'STALE' }), iso(now() - L.staleRunMs)]).catch(() => {});
+    await expireStaleEditions();
   }
+
+  async function expireStaleEditions() {
+    const t = now();
+    // Legacy rows predate the build timestamp; only they fall back to the scheduled cutoff.
+    await dbRun(db, `UPDATE news_editions SET status='failed', closed_at=?, report_json=?
+      WHERE status='building' AND edition_id IS NOT ? AND COALESCE(build_started_at, cutoff_at) < ?`,
+      [iso(t), JSON.stringify({ error: 'STALE' }), activeEditionId, iso(t - L.staleRunMs)]);
+  }
+
+  const editionsOfDay = day => dbAll(db, `SELECT slot, status, published_at,
+    CASE WHEN build_started_at IS NULL AND report_json = '{"error":"STALE"}' THEN 1 ELSE 0 END AS legacy_stale
+    FROM news_editions WHERE day=?`, [day]);
 
   // «Читать оригинал» (findability spec §2 п.8): any slice article with a kept body opens in the Reading Room
   // as the original without translation, built on request — nothing extra is stored. Photos only while cached.
@@ -571,7 +591,9 @@ function createNewsHarvester({ db, dataDir, fetchImpl = globalThis.fetch, loadSh
     if (busy) return null;
     const schedule = await loadSchedule(), t = now();
     const day = dayOf(t, schedule);
-    const eds = await dbAll(db, 'SELECT slot, status FROM news_editions WHERE day=?', [day]);
+    // Recover orphaned builds before choosing the due slot, even if no hourly poll is due.
+    await expireStaleEditions();
+    const eds = await editionsOfDay(day);
     const due = dueSlot(t, schedule, eds);
     if (due) return exclusive(async () => {
       for (const slot of due.skip) await dbRun(db, `INSERT INTO news_editions(edition_id, day, slot, trigger, status, closed_at, report_json) VALUES (?,?,?,'schedule','skipped',?,?)`,
@@ -1033,12 +1055,13 @@ function createNewsHarvester({ db, dataDir, fetchImpl = globalThis.fetch, loadSh
   // ---- the editions API -----------------------------------------------------------------------------
   const lateOf = e => !!e.target_ready_at && (e.published_at ? e.published_at > e.target_ready_at : (!['skipped', 'superseded', 'failed'].includes(e.status) && iso(now()) > e.target_ready_at));
   const shape = e => ({ edition_id: e.edition_id, day: e.day, slot: e.slot, trigger: e.trigger, status: e.status, cutoff_at: e.cutoff_at, target_ready_at: e.target_ready_at,
+    build_started_at: e.build_started_at, failure_code: e.status === 'failed' ? (parse(e.report_json)?.error === 'STALE' ? 'STALE' : 'ARCHIVE_BUILD_FAILED') : null,
     cut_at: e.cut_at, archive_ready_at: e.archive_ready_at, downloaded_at: e.downloaded_at, published_at: e.published_at, late: lateOf(e), main_count: e.main_count,
     overview_count: e.overview_count, published_count: e.published_count, rework_count: e.rework_count, refused_count: e.refused_count || 0, extras_count: e.extras_count,
     has_file: !!(e.file_name && fs.existsSync(path.join(dir, path.basename(e.file_name)))) });
   async function listEditions(limit = 28) {
     const lim = Math.max(1, Math.min(100, Number(limit) || 28));
-    return (await dbAll(db, 'SELECT * FROM news_editions ORDER BY day DESC, COALESCE(cutoff_at, closed_at) DESC LIMIT ?', [lim])).map(shape);
+    return (await dbAll(db, 'SELECT * FROM news_editions ORDER BY day DESC, COALESCE(cutoff_at, closed_at) DESC, COALESCE(build_started_at, closed_at) DESC LIMIT ?', [lim])).map(shape);
   }
   async function nextEdition() {
     // An archive nobody took, or one dot downloaded and never answered (it crashed): offered again.
@@ -1055,10 +1078,12 @@ function createNewsHarvester({ db, dataDir, fetchImpl = globalThis.fetch, loadSh
     let next = null;
     const today = dayOf(t, schedule), tomorrow = new Date(Date.parse(today + 'T12:00:00Z') + 86400e3).toISOString().slice(0, 10); // calendar, not +24 h (DST)
     for (const day of [today, tomorrow]) {
-      const eds = await dbAll(db, 'SELECT * FROM news_editions WHERE day=?', [day]);
+      const eds = await dbAll(db, `SELECT *,
+        CASE WHEN build_started_at IS NULL AND report_json = '{"error":"STALE"}' THEN 1 ELSE 0 END AS legacy_stale
+        FROM news_editions WHERE day=?`, [day]);
       const slots = slotTimes(day, schedule);
       const lastDone = Math.max(-1, ...slots.map((s, i) => eds.some(e => e.slot === s.slot && e.published_at) ? i : -1));
-      const passedOver = x => { const mine = eds.filter(e => e.slot === x.slot); return mine.some(e => ['skipped', 'superseded'].includes(e.status)) || mine.filter(e => e.status === 'failed').length >= 2; };
+      const passedOver = x => { const mine = eds.filter(e => e.slot === x.slot); return mine.some(e => ['skipped', 'superseded'].includes(e.status)) || failedBuildCount(mine) >= 2; };
       const s = slots.slice(lastDone + 1).find(x => !passedOver(x) || x.cutoffMs > t);
       if (!s) continue;
       const ed = eds.find(e => e.slot === s.slot && !['skipped', 'superseded', 'failed'].includes(e.status));
