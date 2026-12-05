@@ -162,6 +162,49 @@ function createYaelService({
     return { db, row, bank: JSON.parse(row.bank_json) };
   }
 
+  // «Работа над ошибками»: every item the learner got wrong in a submitted attempt and has not answered correctly since.
+  // The identity of an item is its text (stem + options), so the same question matches across exams, versions and
+  // earlier mistake sets. Reading items keep their own passage: one block per passage.
+  const itemKey = q => createHash('sha1').update(q.stem + '\n' + q.options.join('\n')).digest('hex');
+  async function openMistakes(db, user) {
+    const rows = await all(db, `SELECT a.answers_json, v.bank_json FROM yael_attempts a JOIN yael_content_versions v ON v.version=a.version
+      WHERE a.user_id=? AND a.submitted_at IS NOT NULL ORDER BY a.submitted_at DESC LIMIT 80`, [user]);
+    const open = new Map();
+    for (const row of rows.reverse()) {
+      let bank, answers; try { bank = JSON.parse(row.bank_json); answers = JSON.parse(row.answers_json); } catch (_) { continue; }
+      for (const block of bank.blocks || []) for (const q of block.items || []) {
+        const a = answers[q.id], key = itemKey(q);
+        if (a === undefined || a === null) continue;
+        if (a === q.correct) open.delete(key);
+        else { open.delete(key); open.set(key, { q, block, aliases: bank.aliases || {} }); }
+      }
+    }
+    return [...open.values()].reverse();
+  }
+  async function mistakesBank(db, user) {
+    const list = (await openMistakes(db, user)).slice(0, 15);
+    if (!list.length) fail(409, 'YAEL_NO_MISTAKES');
+    const blocks = [], specs = {}, aliases = {}, used = new Set(), byPassage = new Map();
+    const blockFor = (kind, lines) => {
+      const pk = kind === 'G' ? 'G:' + lines.map(l => l.he).join('|') : kind;
+      if (byPassage.has(pk)) return byPassage.get(pk);
+      let id = kind, n = 2; while (used.has(id)) id = kind + n++;
+      used.add(id);
+      const b = { id, kind, title: { C: 'Завершение предложений', R: 'Переформулирование', G: 'Понимание прочитанного' }[kind] || 'Задания', lines: kind === 'G' ? lines : [], items: [] };
+      byPassage.set(pk, b); blocks.push(b); specs[id] = { title: b.title }; return b;
+    };
+    for (const { q, block, aliases: al } of list) {
+      const kind = ex.kindOf(block);
+      if (blocks.length >= 8 && !byPassage.has(kind === 'G' ? 'G:' + block.lines.map(l => l.he).join('|') : kind)) continue;
+      const b = blockFor(kind, block.lines);
+      const item = { ...q, id: b.id + String(b.items.length + 1).padStart(2, '0') };
+      if (kind !== 'G') item.evidence = [];
+      b.items.push(item);
+      if (al[q.skill]) aliases[q.skill] = al[q.skill];
+    }
+    return { id: 'mistakes', blocks, specs, aliases, morph: {}, writing: null };
+  }
+
   return {
     async list(user) {
       checkUser(user);
@@ -178,8 +221,8 @@ function createYaelService({
         || (own(body, 'timed') && typeof body.timed !== 'boolean')) {
         fail(400, 'YAEL_INVALID_INPUT');
       }
-      const slug = body.exam || 'diagnostic', mode = body.mode || 'exam';
-      const { bank: loaded, minutes } = await examBank(slug);
+      const slug = body.exam || 'diagnostic', mode = body.mode || (slug === 'mistakes' ? 'practice' : 'exam');
+      const { bank: loaded, minutes } = slug === 'mistakes' ? { bank: await mistakesBank(await ready(), user), minutes: 0 } : await examBank(slug);
       const bankJson = JSON.stringify(loaded);
       const bank = bankJson && JSON.parse(bankJson);
       if (!bankJson || Buffer.byteLength(bankJson, 'utf8') > MAX_BANK_BYTES) fail(503, 'YAEL_BANK_INVALID');
@@ -200,6 +243,13 @@ function createYaelService({
       [id, user, version, withWriting ? 1 : 0, time, time, slug, mode, limit, user, MAX_ATTEMPTS]);
       if (!changed) fail(429, 'YAEL_ATTEMPT_LIMIT');
       return view(await owned(db, user, id));
+    },
+    async mistakes(user) {
+      checkUser(user);
+      const list = await openMistakes(await ready(), user);
+      const kinds = {};
+      for (const { block } of list) { const k = ex.kindOf(block); kinds[k] = (kinds[k] || 0) + 1; }
+      return { count: list.length, kinds };
     },
     async read(user, id) {
       return view(await owned(await ready(), user, id));
@@ -283,6 +333,7 @@ function registerYael(app, { requireUser, requireCsrf, ...deps }) {
   app.get(BASE, wrap(async user => ({ attempts: await service.list(user) })));
   app.post(BASE, wrap(async (user, req) => ({ attempt: await service.create(user, req.body ?? {}) }),
     { mutation: true, status: 201 }));
+  app.get('/api/yael/mistakes', wrap(async user => service.mistakes(user)));
   app.get(BASE + '/:id', wrap(async (user, req) => ({ attempt: await service.read(user, req.params.id) })));
   app.patch(BASE + '/:id', wrap(async (user, req) => ({ attempt: await service.write(user, req.params.id, req.body) }),
     { mutation: true }));

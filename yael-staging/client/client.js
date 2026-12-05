@@ -17,7 +17,7 @@
   const LETTERS = ['א', 'ב', 'ג', 'ד'];
   const WORD = /[\p{L}\p{N}][\p{L}\p{M}\p{N}]*(?:['״׳’"־-][\p{L}\p{N}][\p{L}\p{M}\p{N}]*)*/gu;
   const strip = s => String(s || '').replace(/[֑-ׇ]/g, '');
-  let me = null, csrf = null, scope = 'guest', catalog = [], attemptsList = [];
+  let me = null, csrf = null, scope = 'guest', catalog = [], attemptsList = [], mistakes = { count: 0, kinds: {} };
 
   // ---------- tiny DOM helpers (text only, never innerHTML) ----------
   function h(tag, attrs, ...kids) {
@@ -141,7 +141,7 @@
   // RUN: one pass through an exam, on the server (account) or on this device (guest)
   // =====================================================================================================
   function serverRun(a) {
-    const ex = catalog.find(x => x.slug === a.exam) || { slug: a.exam, title: { ru: a.exam === 'diagnostic' ? 'Стартовая диагностика' : a.exam } };
+    const ex = catalog.find(x => x.slug === a.exam) || { slug: a.exam, title: { ru: a.exam === 'diagnostic' ? 'Стартовая диагностика' : a.exam === 'mistakes' ? 'Работа над ошибками' : a.exam } };
     return { kind: 'server', id: a.id, exam: ex, mode: a.mode, bank: a.bank, kinds: a.kinds || {}, answers: { ...a.answers }, support: a.support || {}, help: a.help || {},
       withWriting: a.withWriting, essay: a.essay || '', status: a.status, result: a.result, revision: a.revision, timeLimit: a.timeLimit, startedAt: Date.parse(a.createdAt) };
   }
@@ -209,7 +209,7 @@
     persistLocal(run);
     // A compact copy for the guest's progress panel.
     const done = store.get(scoped('results'), []);
-    done.unshift({ exam: run.exam.slug, mode: run.mode, at: Date.now(), score: { correct: r.result.correct, total: r.result.total,
+    done.unshift({ exam: run.exam.slug, mode: run.mode, at: Date.now(), score: { correct: r.result.correct, total: r.result.total, blank: r.result.blank,
       groups: Object.fromEntries(Object.entries(r.result.groups).map(([k, g]) => [k, { kind: g.kind, correct: g.correct, total: g.total }])), support } });
     store.set(scoped('results'), done.slice(0, 60));
     return true;
@@ -221,9 +221,10 @@
         const { attempt } = await request(API + '/attempts', 'POST', { exam: ex.slug, mode, withWriting, timed });
         location.assign('/yael/attempt/' + encodeURIComponent(attempt.id)); return;
       } catch (e) {
-        if (e.status !== 401) { toast(e.code === 'YAEL_ATTEMPT_LIMIT' ? 'Достигнут предел попыток в аккаунте' : 'Не удалось открыть попытку. Попробуйте ещё раз.'); return; }
+        if (e.status !== 401) { toast(e.code === 'YAEL_NO_MISTAKES' ? 'Ошибок для повторения нет — отличная работа!' : e.code === 'YAEL_ATTEMPT_LIMIT' ? 'Достигнут предел попыток в аккаунте' : 'Не удалось открыть попытку. Попробуйте ещё раз.'); return; }
       }
     }
+    if (ex.slug === 'mistakes') { toast('Войдите, чтобы собирать ошибки из всех наборов'); return; }
     try {
       const r = await request(API + '/exams/' + encodeURIComponent(ex.slug));
       const run = { kind: 'local', exam: r.exam, mode, bank: { ...r.bank, writing: withWriting ? r.bank.writing : null }, kinds: r.kinds, answers: {}, support: {}, help: {},
@@ -347,6 +348,34 @@
         h('p', { text: 'Подсказки идут лесенкой: «как подойти» → «где искать» → «убрать два варианта». Перевод и слова — отдельный слой «Контекст». Всё это доступно в тренировке и не считается ошибкой: в итоге мы отдельно покажем, что вы решили сами.' }),
         h('p', { class: 'muted', text: 'Задания авторские, в формате экзамена. Это не официальный пробник NITE, и проценты здесь — не экзаменационный балл.' })));
   }
+  // ---------- today: daily goal + streak (answered items of finished sets) ----------
+  const dayKey = t => { const d = new Date(t); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); };
+  function today() {
+    const goal = store.get(scoped('goal'), 10);
+    const byDay = new Map();
+    for (const r of results()) { if (!r.at) continue; const k = dayKey(r.at); byDay.set(k, (byDay.get(k) || 0) + Math.max(0, (r.score.total || 0) - (r.score.blank || 0))); }
+    const done = byDay.get(dayKey(Date.now())) || 0;
+    let streak = 0; const d = new Date(); if (!byDay.has(dayKey(d))) d.setDate(d.getDate() - 1);
+    while (byDay.has(dayKey(d))) { streak++; d.setDate(d.getDate() - 1); }
+    return { goal, done, streak };
+  }
+  function todayPanel(rec) {
+    const t = today(), p = Math.min(100, pct(t.done, t.goal));
+    const box = h('section', { class: 'card today', 'aria-label': 'Сегодня' });
+    const ring = h('div', { class: 'ring small', style: '--p:' + p, role: 'img', 'aria-label': t.done + ' из ' + t.goal + ' заданий сегодня' }, h('div', {}, h('b', { text: String(t.done) }), h('small', { text: 'из ' + t.goal })));
+    const body = h('div', { class: 'today-body' },
+      h('h2', { text: t.done >= t.goal ? 'Цель на сегодня выполнена 🎉' : t.done ? 'Сегодня: ещё ' + (t.goal - t.done) + ' до цели' : 'Сегодня' }),
+      h('p', { class: 'muted', text: t.streak ? '🔥 Серия: ' + t.streak + ' ' + plural(t.streak, 'день', 'дня', 'дней') + ' подряд' : 'Закончите любой набор — начнётся серия дней.' }));
+    const acts = h('div', { class: 'row-left' });
+    if (mistakes.count) acts.append(btn('🔁 Работа над ошибками · ' + mistakes.count, () => start({ slug: 'mistakes' }, 'practice'), 'btn primary small'));
+    if (rec) acts.append(btn(rec.mode === 'exam' ? 'Начать: ' + titleOf(rec.ex) : '💡 ' + titleOf(rec.ex), e => startSheet(rec.ex, rec.mode, e.currentTarget), mistakes.count ? 'btn small' : 'btn primary small'));
+    const goalSel = h('div', { class: 'goal', role: 'group', 'aria-label': 'Цель в день' }, h('span', { class: 'muted', text: 'Цель в день:' }),
+      [5, 10, 20].map(n => btn(String(n), () => { store.set(scoped('goal'), n); home(); }, 'chip' + (n === t.goal ? ' on' : ''), { 'aria-pressed': n === t.goal ? 'true' : 'false' })));
+    body.append(acts, goalSel);
+    box.append(ring, body);
+    return box;
+  }
+  const plural = (n, one, few, many) => { const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many; };
   function home() {
     document.title = 'Подготовка к YAEL · LinguistPro';
     const focusSlug = (location.hash.match(/exam=([a-z0-9-]+)/) || [])[1];
@@ -361,7 +390,8 @@
       h('h1', { text: 'Готовимся к YAEL спокойно и по шагам' }),
       h('p', { class: 'lead', text: 'Короткие наборы заданий в формате экзамена, подсказки там, где застряли, перевод по запросу и разбор каждого ответа. Без регистрации — можно начать прямо сейчас.' }),
       heroActions)];
-    if (!store.get('lp-yael:steps-hidden', false)) {
+    if (results().length || mistakes.count) nodes.push(todayPanel(rec));
+    if (!store.get('lp-yael:steps-hidden', false) && !results().length) {
       const steps = h('div', { class: 'card steps', role: 'list' },
         [['Диагностика', 'Найдём слабое место за 15 минут'], ['Тренировка', 'Подсказки, перевод и разбор каждого ответа'], ['Пробный экзамен', 'Все разделы, без помощи, по времени']]
           .map(([t, p], i) => h('div', { class: 'step', role: 'listitem' }, h('span', { class: 'num', text: i + 1 }), h('div', {}, h('h3', { text: t }), h('p', { text: p })))),
@@ -651,6 +681,7 @@
       nextBox.append(h('h3', { text: 'Ошибок нет' }), h('p', { text: run.mode === 'practice' ? 'Проверьте себя в режиме экзамена — без подсказок и по времени.' : 'Возьмите следующий набор, чтобы закрепить результат.' }),
         h('div', { class: 'row' }, run.mode === 'practice' ? btn('⏱ Этот же набор как экзамен', e => startSheet(run.exam, 'exam', e.currentTarget), 'btn primary small') : mock ? btn(titleOf(mock), e => startSheet(mock, 'exam', e.currentTarget), 'btn primary small') : null));
     }
+    if (me && r.wrong) nextBox.querySelector('.row')?.append(btn('🔁 Работа над ошибками', () => start({ slug: 'mistakes' }, 'practice'), 'btn small'));
     let selected = focusBlock || (weak && weak.correct < weak.total ? weak.id : groups[0].id);
     const groupsEl = h('div', { class: 'groups' }, groups.map(g => h('article', { class: 'card group' },
       h('h3', { text: (KIND[g.kind]?.icon || '') + ' ' + (bank.specs[g.id]?.title || g.id) }), h('div', { class: 'big', text: g.correct + '/' + g.total }),
@@ -737,6 +768,7 @@
     }
     const [cat, hist] = await Promise.allSettled([request(API + '/exams'), me ? request(API + '/attempts') : Promise.resolve({ attempts: [] })]);
     catalog = cat.status === 'fulfilled' ? cat.value.exams : [];
+    if (me) { try { mistakes = await request(API + '/mistakes'); } catch { /* optional */ } }
     attemptsList = hist.status === 'fulfilled' ? hist.value.attempts : [];
     if (cat.status !== 'fulfilled' && !location.pathname.startsWith('/yael/attempt/')) saveState('Каталог временно недоступен', 'error', ['Обновить', () => location.reload()]);
     route();

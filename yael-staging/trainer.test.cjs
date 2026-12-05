@@ -58,6 +58,15 @@ test('practice attempts: hint ladder, context, check locks the answer; exam mode
     const e = await svc.create('u1', { exam: 'section-qa', mode: 'exam' });
     await assert.rejects(svc.hint('u1', e.id, 'C01'), { code: 'YAEL_MODE' });
     await assert.rejects(svc.check('u1', e.id, 'C01', 1), { code: 'YAEL_MODE' });
+    // mistakes: C01 answered 0 (key 1) is open; C02 answered 0 = key, G01 unanswered
+    const m = await svc.mistakes('u1');
+    assert.equal(m.count, 1); assert.equal(m.kinds.C, 1);
+    const ma = await svc.create('u1', { exam: 'mistakes' });
+    assert.equal(ma.mode, 'practice'); assert.equal(ma.bank.blocks[0].items.length, 1);
+    const fixed = await svc.check('u1', ma.id, 'C01', 1);
+    await svc.write('u1', ma.id, { revision: fixed.attempt.revision, answers: fixed.attempt.answers, essay: '' }, true);
+    assert.equal((await svc.mistakes('u1')).count, 0);
+    await assert.rejects(svc.create('u1', { exam: 'mistakes' }), { code: 'YAEL_NO_MISTAKES' });
     await catalog.setStatus('section-qa', 'hidden');
     await assert.rejects(svc.create('u1', { exam: 'section-qa' }), { code: 'YAEL_EXAM_NOT_FOUND' });
   } finally { await new Promise(r => db.close(r)); await rm(dir, { recursive: true, force: true }); }
