@@ -383,7 +383,9 @@ function mountMediaQueueRoutes(app, { queue, relayAuth, resolveUser, audit = () 
           const { skillCode } = require('../yael-staging/skills.cjs');
           const warnings = [];
           (req.body.sections || []).forEach((sec, si) => (sec.items || []).forEach((q, qi) => {
-            if (q.skill != null && !skillCode(q.skill)) warnings.push({ field: 'sections[' + si + '].items[' + qi + '].skill', text: 'Навык не из справочника — укажите код (yael-staging/skills.cjs).' });
+            const field = 'sections[' + si + '].items[' + qi + '].skill';
+            if (q.skill == null) warnings.push({ field, text: 'Задание без навыка: ошибка в нём не поведёт в урок по теме. Укажите код из справочника.' });
+            else if (!skillCode(q.skill)) warnings.push({ field, text: 'Навык не из справочника — укажите код (yael-staging/skills.cjs) или предложите владельцу новый.' });
           }));
           res.json({ ok: true, exam, url: '/yael#exam=' + exam.slug, warnings });
         } catch (e) { ysend(res, e); }
