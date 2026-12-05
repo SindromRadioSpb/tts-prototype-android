@@ -187,7 +187,7 @@ function mountMediaQueueRoutes(app, { queue, relayAuth, resolveUser, audit = () 
         const r = await dailyPublisher.publish(req.params.id, actor.editor_id, Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0));
         audit('media_job_published', actor.id, { job_id: r.job.job_id, editor: actor.id, slug: r.material.slug, work_id: r.material.workId, repeat: !!r.repeat }, req.ip);
         res.json({ ok: true, job: r.job, material: r.material });
-        if (translationReview?.observe && !r.repeat) translationReview.observe(r.job.job_id);
+        if (translationReview?.observe && !r.repeat) Promise.resolve().then(() => translationReview.observe(r.job.job_id)).catch(() => {});
       } catch (e) { send(res, e); }
     });
     app.post('/api/media-queue/editor/jobs/:id/fail', ed, json, noStore, async (req, res) => {
