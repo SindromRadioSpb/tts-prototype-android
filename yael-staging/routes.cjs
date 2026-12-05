@@ -104,10 +104,12 @@ function register(app, {getDb,getIdentity,requireCsrf,jsonParser,mode,previewIds
   // Operator provisioning: DATA_DIR/yael/exams/*.json are upserted at start (unchanged files are no-ops).
   const dbReady=()=>{try{return Boolean(require('../db/migrate').getMigrationsHealth().ok&&getDb());}catch{return false;}};
   let importTries=0;
+  // The database is busy while the rest of the server starts: both imports are idempotent, so a busy file is retried.
+  const busy=r=>r.failed.some(f=>f.code==='SQLITE_BUSY');
   const importTick=()=>{
     if(!dbReady()){if(++importTries<60){const t=setTimeout(importTick,2000);t.unref?.();}return;}
     catalog.importDir(path.resolve(dataDir,'yael','exams'))
-      .then(r=>{if(r.imported||r.failed.length)console.log('[yael] exams import',JSON.stringify(r));}).catch(()=>{});
+      .then(r=>{if(r.imported||r.failed.length)console.log('[yael] exams import',JSON.stringify(r));if(busy(r)&&++importTries<60){const t=setTimeout(importTick,3000);t.unref?.();}}).catch(()=>{});
   };
   {const t=setTimeout(importTick,1500);t.unref?.();}
   // Lessons v2 (docs/planning/YAEL_LESSONS_V2.md): repo seeds at start; a lesson dot edited is kept.
@@ -117,7 +119,7 @@ function register(app, {getDb,getIdentity,requireCsrf,jsonParser,mode,previewIds
   const seedTick=()=>{
     if(!dbReady()){if(++seedTries<60){const t=setTimeout(seedTick,2000);t.unref?.();}return;}
     lessonStore.seedDir(path.join(root,'lessons','v2'))
-      .then(r=>{if(r.seeded||r.failed.length)console.log('[yael] lessons seed',JSON.stringify(r));}).catch(()=>{});
+      .then(r=>{if(r.seeded||r.failed.length)console.log('[yael] lessons seed',JSON.stringify(r));if(busy(r)&&++seedTries<60){const t=setTimeout(seedTick,3000);t.unref?.();}}).catch(()=>{});
   };
   {const t=setTimeout(seedTick,1600);t.unref?.();}
   app.get('/api/yael/availability',async (_req,res)=>{
