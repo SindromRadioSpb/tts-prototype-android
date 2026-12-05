@@ -40,7 +40,10 @@ async function setup(t) {
   // A fake YouTube for the channels: C14's feed with three fresh videos.
   const fetchText = async url => url.includes('channel_id=' + C14) ? { status: 200, text: FEED } : { status: 404, text: '' };
   const channels = createChannels({ db, fetchText, now });
-  mountMediaQueueRoutes(app, { queue, relayAuth, resolveUser, audit: (...a) => audits.push(a), editorAuth, dailyPublisher, channels });
+  mountMediaQueueRoutes(app, { queue, relayAuth, resolveUser, audit: (...a) => audits.push(a), editorAuth, dailyPublisher, channels, translationReview: {
+    get: async id => ({id,mode:'shadow'}), draft: async (id,editor,bytes) => ({id,editor,n:bytes.length}),
+    inspectPublished: async id => ({id,origin:'published'}), submit: async (id,editor,body) => ({id,editor,body}),
+  } });
   const server = await new Promise(r => { const s = app.listen(0, () => r(s)); });
   t.after(() => new Promise(r => server.close(() => { fs.rmSync(dataDir, { recursive: true, force: true }); db.close(); r(); })));
   const base = 'http://127.0.0.1:' + server.address().port;
@@ -344,4 +347,20 @@ test('editor preview flows to owner list without making a job or consuming quota
   assert.equal(row.preview_state, 'unavailable');
   assert.equal(row.job_status, null);
   assert.equal((await call('POST', '/api/media-queue/editor/candidates', { headers: owner, json: { previews: [preview] } })).status, 403);
+});
+
+test('shadow review HTTP routes are isolated from guests, relay and owner write access', async t=>{
+  const h=await setup(t), id='mj_1234567890123456';
+  const editor='/api/media-queue/editor/jobs/'+id+'/translation-review';
+  const owner='/api/media-queue/jobs/'+id+'/translation-review';
+  assert.equal((await h.call('GET',owner)).status,401);
+  assert.equal((await h.call('GET',owner,{headers:{cookie:READER_COOKIE}})).status,403);
+  assert.equal((await h.call('GET',owner,{headers:h.owner})).body.review.mode,'shadow');
+  assert.equal((await h.call('GET',editor,{headers:bearer(h.key)})).status,401);
+  assert.equal((await h.call('GET',editor,{headers:bearer(h.editorKey)})).status,200);
+  assert.equal((await h.call('PUT',editor+'/draft',{headers:h.owner,type:'application/zip',body:Buffer.from('x')})).status,403);
+  assert.equal((await h.call('PUT',editor+'/draft',{headers:bearer(h.editorKey),type:'application/zip',body:Buffer.from('x')})).body.review.n,1);
+  assert.equal((await h.call('POST',editor+'/verdict',{headers:bearer(h.editorKey),json:{evidence:'asr'}})).body.review.body.evidence,'asr');
+  assert.equal((await h.call('POST',editor+'/published',{headers:bearer(h.editorKey)})).body.review.origin,'published');
+  assert.equal(h.published.length,0);
 });

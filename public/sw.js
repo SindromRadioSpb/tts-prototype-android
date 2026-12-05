@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.954";
+const CACHE_VERSION = "v3.11.955";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -83,9 +83,9 @@ const PRECACHE_URLS = [
   "/js/xlsx-core.js?v=753",
   "/js/dictionary-workbook.js?v=763",
   "/js/dictionary-ui.js?v=942",
-  "/css/mediatheque.css?v=953",
-  "/js/mediatheque-ui.js?v=953",
-  "/js/mediatheque-video-queue.js?v=953",
+  "/css/mediatheque.css?v=955",
+  "/js/mediatheque-ui.js?v=955",
+  "/js/mediatheque-video-queue.js?v=955",
   "/js/mediatheque-placement.js?v=929",
   "/js/mediatheque-core.js",
   "/js/mediatheque-editorial-core.js",

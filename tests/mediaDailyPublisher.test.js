@@ -15,7 +15,7 @@ const { createDailyPublisher } = require('../mediaqueue/dailyPublisher');
 
 const MIGRATIONS = ['020_identity.sql', '056_group_song_corpus_p0.sql', '057_group_corpus_audio_revisions.sql', '058_group_corpus_catalog_metadata.sql',
   '063_publication_domain.sql', '067_mediatheque_structure.sql', '068_mediatheque_material_purge.sql', '069_mediatheque_purge_sources.sql',
-  '099_media_queue.sql', '100_media_queue_publish.sql', '101_media_channels.sql', '102_media_worker_seen.sql', '103_media_daily_seen.sql'];
+  '099_media_queue.sql', '100_media_queue_publish.sql', '101_media_channels.sql', '102_media_worker_seen.sql', '103_media_daily_seen.sql', '105_publication_corrections.sql', '114_media_translation_review.sql'];
 const exec = (db, s) => new Promise((resolve, reject) => db.exec(s, e => e ? reject(e) : resolve()));
 const VIDEO = 'sYd4zgR7f6w';
 const DAY = 24 * 3600 * 1000;
@@ -33,7 +33,7 @@ async function setup(t) {
   const publisher = createDailyPublisher({ repo, queue, ownerActor: async () => ({ id: 'owner', role: 'owner' }), now: () => clock.now });
   return { db, repo, queue, publisher, clock };
 }
-function asrZip() { const z = new AdmZip(); z.addFile('manifest.json', Buffer.from('{"completed":true}')); return z.toBuffer(); }
+function asrZip() { const z = new AdmZip(); z.addFile('manifest.json', Buffer.from('{"completed":true}')); z.addFile('raw/segments.json',Buffer.from(JSON.stringify({segments:[{start:0,end:4,text:'שלום'}]}))); return z.toBuffer(); }
 // A job of the owner for VIDEO (or another id), with ASR ready and taken by dot.
 async function takenJob(h, videoId = VIDEO, title = 'Сюжет') {
   const { job } = await h.queue.enqueue({ url: 'https://youtu.be/' + videoId, source: 'owner', actorId: 'owner' });
@@ -234,4 +234,27 @@ test('transient SQLite contention is retried without a second upload or shelf en
   assert.deepEqual(delays, [80, 200]);
   assert.equal((await daily(h)).length, 1);
   assert.equal((await h.repo.getPublicMediatheque()).items.length, 1);
+});
+
+test('shadow review accepts real independent verdict for a verified draft; different archive leaves it stale but does not block publication', async t=>{
+  const h=await setup(t), job=await takenJob(h);
+  const {createTranslationReview}=require('../mediaqueue/translationReview');
+  const service=createTranslationReview({db:h.db,queue:h.queue,repo:h.repo,now:()=>new Date(h.clock.now).toISOString()});
+  const bytes=await archiveBytes('reviewed'), other=await archiveBytes('revised');
+  const draft=await service.draft(job.job_id,'ed1',bytes);
+  assert.equal(draft.origin,'draft');
+  assert.equal((await h.queue.get(job.job_id)).status,'dot_taken');
+  assert.deepEqual(await daily(h),[]);
+  const verdict={revision_sha256:draft.revision_sha256,evidence:'asr',checked_rows:draft.rows.map(r=>r.order_index),issues:[]};
+  const checked=await service.submit(job.job_id,'ed2',verdict);
+  assert.equal(checked.verdict.status,'reviewed');
+  assert.equal((await service.draft(job.job_id,'ed1',bytes)).verdict.status,'reviewed');
+  const published=await h.publisher.publish(job.job_id,'ed1',other);
+  assert.equal(published.job.status,'published');
+  assert.equal((await service.get(job.job_id)).stale,true);
+  const audit=await service.inspectPublished(job.job_id);
+  assert.equal(audit.origin,'published');
+  assert.equal(audit.stale,false);
+  assert.equal(audit.verdict,null);
+  assert.equal((await daily(h)).length,1);
 });

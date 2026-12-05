@@ -4801,8 +4801,13 @@ async function dotVolumeIndex() {
 const sweepDotCorpora = () => dotCorpora().sweep().catch(e => console.error("[dot-corpora] sweep failed:", e && (e.code || e.message)));
 const _dotSweepTick = setInterval(sweepDotCorpora, 60 * 60 * 1000);
 if (_dotSweepTick.unref) _dotSweepTick.unref();
+let _mediaTranslationReview;
+const mediaTranslationReview = () => _mediaTranslationReview ||= require('./mediaqueue/translationReview').createTranslationReview({
+  db: require('./db/sqlite').getDb(), queue: lazyQueue, repo: getPublicationRepo(),
+});
 require("./mediaqueue/mediaQueueRoutes").mountMediaQueueRoutes(app, {
   queue: lazyQueue,
+  translationReview: Object.fromEntries(['get','draft','inspectPublished','submit','observe'].map(k => [k, (...a) => mediaTranslationReview()[k](...a)])),
   relayAuth: lazyMember(s => s.relayAuth),
   editorAuth: lazyMember(s => s.auth),
   dailyPublisher: { publish: (...a) => dailyPublisher().publish(...a), withdraw: (...a) => dailyPublisher().withdraw(...a) },

@@ -178,6 +178,24 @@
       + `<ul class="ml-vq-list">${(b.corrections || []).map(c => correctionRowHtml(c, { t, esc })).join('')}</ul></details></div></div>${action}</li>`;
   }
 
+  function translationReviewHtml(review, { t, esc }) {
+    if (!review) return '<p>' + esc(t('videoQueue.reviewEmpty')) + '</p>';
+    const msg = review.stale ? 'reviewStale' : review.verdict ? 'reviewVerdict' : 'reviewSignals';
+    const rows = new Map((review.rows || []).map(r => [r.order_index,r]));
+    const verdict = review.verdict?.issues || [];
+    const seconds = x => x == null ? '•' : Math.floor(x / 60000) + ':' + String(Math.floor(x / 1000) % 60).padStart(2,'0');
+    const show = (findings, label) => findings.length ? '<h4>' + esc(t('videoQueue.' + label)) + '</h4><ol>' + findings.map(f => {
+      const row = rows.get(f.order_index) || {};
+      return '<li><strong>' + esc(seconds(row.start_ms)) + ' · ' + esc(t('videoQueue.reviewCode.' + f.code)) +
+        '</strong><p dir="auto">' + esc(f.source_quote || row.he || '') + '</p><p dir="ltr">' + esc(row.ru || '') + '</p>' +
+        (f.reason ? '<p dir="auto">' + esc(f.reason) + '</p>' : '') +
+        (f.replacement ? '<p dir="auto"><strong>' + esc(t('videoQueue.reviewReplacement')) + '</strong> ' + esc(f.replacement) + '</p>' : '') + '</li>';
+    }).join('') + '</ol>' : '';
+    return '<p>' + esc(t('videoQueue.' + msg)) + '</p>' +
+      (review.verdict ? '<p>' + esc(t('videoQueue.reviewEvidence.' + review.verdict.evidence, { n:review.verdict.checked_rows })) + '</p>' : '') +
+      show(verdict,'reviewFindings') + show(review.signals || [],'reviewFlags');
+  }
+
   function rowHtml(job, { t, esc }) {
     const id = esc(job.job_id);
     // Without a title yet, the short address names the video.
@@ -200,6 +218,7 @@
       + (meta ? `<small>${meta}</small>` : '')
       + `<p class="ml-vq-status">${esc(t(statusLabelKey(job)))}</p>`
       + (hint ? `<p class="ml-vq-hint" dir="auto">${esc(t(hint, { code: job.error_code, detail: job.error_detail || '' }))}</p>` : '')
+      + (['dot_taken','publishing','published'].includes(job.status) ? `<button type="button" data-vq-review="${id}" aria-expanded="false" aria-controls="vq-review-${id}">${esc(t('videoQueue.reviewOpen'))}</button><section id="vq-review-${id}" class="ml-vq-review" hidden></section>` : '')
       + `</div></div>${actions ? `<div class="ml-actions">${actions}</div>` : ''}</li>`;
   }
 
@@ -216,6 +235,7 @@
     async function refresh() {
       const shown = tab, el = q(LIST[shown]);
       if (!el || !ctx.dialog.open) { stop(); return; }
+      if (shown === 'queue' && el.querySelector?.('[data-vq-review][aria-expanded="true"]')) return;
       try {
         let html;
         if (shown === 'queue') {
@@ -257,6 +277,19 @@
     async function onClick(event) {
       const tabBtn = event.target.closest('[data-vq-tab]');
       if (tabBtn) { event.preventDefault(); return show(tabBtn.dataset.vqTab); }
+      const review = event.target.closest('[data-vq-review]');
+      if (review) {
+        const panel = q('#' + review.getAttribute('aria-controls'));
+        if (!panel) return;
+        const open = review.getAttribute('aria-expanded') !== 'true';
+        review.setAttribute('aria-expanded',String(open)); panel.hidden = !open;
+        if (!open) return;
+        panel.textContent = t('videoQueue.reviewLoading');
+        try { const response = await api('/api/media-queue/jobs/' + encodeURIComponent(review.dataset.vqReview) + '/translation-review');
+          if (review.isConnected && !panel.hidden) panel.innerHTML = translationReviewHtml(response.review, { t, esc });
+        } catch (e) { if (review.isConnected && !panel.hidden) panel.textContent = ctx.errorText(e); }
+        return;
+      }
       const b = event.target.closest('[data-vq],[data-vq-cand],[data-vq-ch],[data-vq-add-channel],[data-vq-corr]');
       if (!b) return;
       event.preventDefault(); b.disabled = true;
@@ -314,5 +347,5 @@
     return refresh();
   }
 
-  return { STATUSES, HINT_CODES, FINAL_HINT_CODES, M3_KEYS, CORR_KEYS, correctionBatchHtml, correctionRowHtml, SHARE_KEYS, sharedLink, workerLineHtml, statusLabelKey, hintKey, canRetry, canCancel, canWithdraw, rowHtml, candidateRowHtml, channelRowHtml, open };
+  return { STATUSES, HINT_CODES, FINAL_HINT_CODES, M3_KEYS, CORR_KEYS, correctionBatchHtml, correctionRowHtml, translationReviewHtml, SHARE_KEYS, sharedLink, workerLineHtml, statusLabelKey, hintKey, canRetry, canCancel, canWithdraw, rowHtml, candidateRowHtml, channelRowHtml, open };
 });
