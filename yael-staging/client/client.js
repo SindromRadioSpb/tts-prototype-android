@@ -1,22 +1,16 @@
 'use strict';
-// YAEL trainer v2 (docs/planning/YAEL_TRAINER_V2.md). One page: home (catalog, progress, words, lessons, about),
+// YAEL trainer v2 (docs/planning/YAEL_TRAINER_V2.md). One page: home (catalog, progress, words, course, about),
+// lessons v2 (docs/planning/YAEL_LESSONS_V2.md: #lesson=<slug>/<stage>, #sheets),
 // runner (exam | practice with the hint ladder and the context layer) and result (score, next step, review).
 // Guests run everything locally through stateless endpoints; an account keeps attempts on the server.
 (() => {
   const app = document.getElementById('app'), saveEl = document.getElementById('save-status'), live = document.getElementById('announce');
   const API = '/api/yael';
   const KIND = {
-    C: { ru: 'Завершение предложений', he: 'השלמת משפטים', lesson: '01', icon: '🧩' },
-    R: { ru: 'Переформулирование', he: 'ניסוח מחדש', lesson: '02', icon: '🔁' },
-    G: { ru: 'Понимание прочитанного', he: 'הבנת הנקרא', lesson: '03', icon: '📖' },
+    C: { ru: 'Завершение предложений', he: 'השלמת משפטים', icon: '🧩' },
+    R: { ru: 'Переформулирование', he: 'ניסוח מחדש', icon: '🔁' },
+    G: { ru: 'Понимание прочитанного', he: 'הבנת הנקרא', icon: '📖' },
   };
-  // Lessons (yael-staging/lessons/*.html): what each teaches and which trainer section it prepares for.
-  // Progress comes from lesson-shell.js, which mirrors the lesson's current step into lp-yael:<scope>:lessons.
-  const LESSONS = [
-    { n: '01', kind: 'C', icon: '🧩', title: 'Связки и логика предложения', he: 'מילות קישור', min: 30, learn: ['причина и следствие', 'уступка и контраст', 'условие'] },
-    { n: '02', kind: 'R', icon: '🔁', title: 'Переформулирование без подмены смысла', he: 'ניסוח מחדש', min: 30, learn: ['охват: все / часть / только', 'отрицание', 'направление причины'] },
-    { n: '03', kind: 'G', icon: '📖', title: 'Чтение: найди опору в тексте', he: 'הבנת הנקרא', min: 35, learn: ['строка-доказательство', 'роль связки в тексте', 'вывод не сильнее текста'] },
-    { n: '04', kind: 'W', icon: '✍️', title: 'Письменная мастерская', he: 'חיבור', min: 40, learn: ['позиция', 'два довода', 'связки и вывод'] }];
   const GROUPS = [['diagnostic', 'Диагностика', 'С чего начать: короткий набор по всем разделам'], ['section', 'Тренировка по разделам', 'Один навык за раз — с подсказками и разбором'],
     ['mock', 'Пробные экзамены', 'Все разделы и время, как на экзамене']];
   const LETTERS = ['א', 'ב', 'ג', 'ד'];
@@ -295,7 +289,7 @@
       const mock = catalog.find(e => e.kind === 'mock' && !done.has(e.slug)) || catalog.find(e => e.kind === 'mock');
       if (mock) return { ex: mock, mode: 'exam', title: 'Готовы к пробному экзамену', text: 'Все разделы держатся уверенно. Проверьте себя по времени.' };
     }
-    return ex ? { ex, mode: 'practice', title: 'Следующий шаг: ' + KIND[weak].ru.toLowerCase(), text: 'Здесь пока больше всего ошибок (' + pct(a.correct, a.total) + '% верно). Потренируйтесь с подсказками.', lesson: KIND[weak].lesson } : null;
+    return ex ? { ex, mode: 'practice', title: 'Следующий шаг: ' + KIND[weak].ru.toLowerCase(), text: 'Здесь пока больше всего ошибок (' + pct(a.correct, a.total) + '% верно). Потренируйтесь с подсказками.', kind: weak } : null;
   }
   function drafts() {
     if (me) return attemptsList.filter(a => a.status === 'draft');
@@ -352,25 +346,6 @@
         h('p', { text: 'Как заниматься здесь: 1) диагностика покажет слабое место; 2) тренировка по разделу — с подсказками, переводом и разбором каждого ответа; 3) пробный экзамен — без помощи и по времени.' }),
         h('p', { text: 'Подсказки идут лесенкой: «как подойти» → «где искать» → «убрать два варианта». Перевод и слова — отдельный слой «Контекст». Всё это доступно в тренировке и не считается ошибкой: в итоге мы отдельно покажем, что вы решили сами.' }),
         h('p', { class: 'muted', text: 'Задания авторские, в формате экзамена. Это не официальный пробник NITE, и проценты здесь — не экзаменационный балл.' })));
-  }
-  // ---------- lessons: one card per skill, with the step reached and the trainer section it leads to ----------
-  function lessonsPanel() {
-    const prog = store.get(scoped('lessons'), {});
-    return h('div', { class: 'lessons' }, LESSONS.map(L => {
-      const p = prog[L.n] || null, done = !!(p && p.done), started = !!p && !done;
-      const sets = catalog.filter(x => x.kind === 'section' && (x.sections || []).some(sc => sc.kind === L.kind));
-      const set = sets.find(x => !results().some(r => r.exam === x.slug)) || sets[0] || null;
-      const state = done ? '✓ Пройден' : started ? 'Шаг ' + (p.step + 1) + ' из ' + p.steps + (p.label ? ' · ' + p.label : '') : 'Не начат';
-      const card = h('article', { class: 'card lesson' + (done ? ' done' : '') },
-        h('div', { class: 'lesson-top' }, h('span', { class: 'lesson-icon', 'aria-hidden': 'true', text: L.icon }),
-          h('div', {}, h('div', { class: 'lesson-meta', text: 'Урок ' + L.n + ' · ' + L.min + ' мин' }), h('h3', { text: L.title }), h('span', { class: 'lesson-he', lang: 'he', dir: 'rtl', text: L.he }))),
-        h('ul', { class: 'lesson-learn' }, L.learn.map(t => h('li', { text: t }))),
-        h('div', { class: 'lesson-progress' }, h('div', { class: 'bar', role: 'img', 'aria-label': state }, h('span', { style: 'width:' + (done ? 100 : started ? Math.round(100 * p.step / Math.max(1, p.steps - 1)) : 0) + '%' })), h('small', { class: 'muted', text: state })),
-        h('div', { class: 'row-left' },
-          h('a', { class: 'btn small' + (done ? '' : ' primary'), href: '/yael/lesson/' + L.n }, done ? 'Повторить урок' : started ? 'Продолжить' : 'Открыть урок'),
-          set ? btn(done ? 'Закрепить: ' + KIND[L.kind].ru.toLowerCase() : 'Сразу к заданиям', e => startSheet(set, 'practice', e.currentTarget), 'btn small ghost') : null));
-      return card;
-    }));
   }
   // ---------- today: daily goal + streak (answered items of finished sets) ----------
   const dayKey = t => { const d = new Date(t); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); };
@@ -432,7 +407,7 @@
     }
     const next = rec ? h('div', { class: 'next-box' }, h('h3', { text: rec.title }), h('p', { text: rec.text }),
       h('div', { class: 'row' }, btn(rec.mode === 'exam' ? 'Начать' : '💡 Тренироваться', e => startSheet(rec.ex, rec.mode, e.currentTarget), 'btn primary small'),
-        rec.lesson ? h('a', { class: 'btn small', href: '/yael/lesson/' + rec.lesson }, 'Урок ' + rec.lesson) : null)) : null;
+        rec.kind ? lessonLink(lessonFor(rec.kind), '📘 Урок: ' + (lessonFor(rec.kind)?.title.ru || ''), 'btn small', 'idea') : null)) : null;
     nodes.push(h('div', { class: 'section-h' }, h('h2', { text: 'Мой прогресс' }), h('p', { text: results().length ? 'по последним попыткам' : 'появится после первой попытки' })),
       h('div', { class: 'card progress-panel' }, bars, next));
     // catalog
@@ -443,7 +418,7 @@
     }
     const wp = wordsPanel();
     if (wp) nodes.push(h('div', { class: 'section-h' }, h('h2', { text: 'Мои слова' }), h('p', { text: 'сохраняйте слова из заданий — повторение по интервалам' })), wp);
-    nodes.push(h('div', { class: 'section-h', id: 'lessons' }, h('h2', { text: 'Уроки-шпаргалки' }), h('p', { text: 'по одному на каждый навык: пример → свои ответы → разбор → контроль' })), lessonsPanel());
+    nodes.push(h('div', { class: 'section-h', id: 'lessons' }, h('h2', { text: 'Курс: уроки-шпаргалки' }), h('p', { text: 'короткие уроки по порядку: метод → логика предложения → тот же смысл → чтение → письмо' })), lessonsPanel());
     const ab = about(); ab.id = 'about'; nodes.push(h('div', { class: 'section-h' }, h('h2', { text: 'Об экзамене' })), ab);
     if (me && attemptsList.length) {
       const ul = h('ul', { class: 'list-plain history' });
@@ -668,7 +643,8 @@
     review.review.slice(1).forEach((r, j) => ol.append(h('li', { class: j === review.correct ? 'correct' : '' }, tokens(r.he || q.options[j], { tag: 'span', gloss: rowGloss(r) }), r.ru ? h('p', { class: 'tr-line', text: r.ru }) : null, h('p', {}, mixed(review.why[j])))));
     box.append(h('details', {}, h('summary', {}, 'Разобрать все четыре варианта'), ol));
     const k = kindOfBlock(run, block.id);
-    if (!ok && KIND[k]) box.append(h('a', { href: '/yael/lesson/' + KIND[k].lesson + (run.id ? '?return=' + encodeURIComponent(run.id) : ''), class: 'qkind' }, '📘 Урок ' + KIND[k].lesson + ' по этому навыку'));
+    const lesson = !ok ? lessonFor(k, review.alias?.[0]) : null;
+    if (lesson) box.append(lessonLink(lesson, '📘 Урок по этому навыку: ' + lesson.title.ru, 'qkind', 'idea'));
     return box;
   }
 
@@ -697,7 +673,7 @@
       nextBox.append(h('h3', { text: 'Что дальше: ' + (KIND[weak.kind]?.ru || weak.id).toLowerCase() }),
         h('p', { text: 'Здесь больше всего ошибок (' + weak.correct + ' из ' + weak.total + '). Разберите их ниже, затем закрепите в тренировке.' }),
         h('div', { class: 'row' }, sec ? btn('💡 ' + titleOf(sec), e => startSheet(sec, 'practice', e.currentTarget), 'btn primary small') : null,
-          KIND[weak.kind] ? h('a', { class: 'btn small', href: '/yael/lesson/' + KIND[weak.kind].lesson + (run.id ? '?return=' + encodeURIComponent(run.id) : '') }, 'Урок ' + KIND[weak.kind].lesson) : null));
+          lessonLink(lessonFor(weak.kind), '📘 Урок: ' + (lessonFor(weak.kind)?.title.ru || ''), 'btn small', 'idea')));
     } else {
       const mock = catalog.find(e => e.kind === 'mock' && e.slug !== run.exam.slug);
       nextBox.append(h('h3', { text: 'Ошибок нет' }), h('p', { text: run.mode === 'practice' ? 'Проверьте себя в режиме экзамена — без подсказок и по времени.' : 'Возьмите следующий набор, чтобы закрепить результат.' }),
@@ -747,13 +723,426 @@
   function writingReview(run) {
     const w = run.bank.writing, txt = run.essay.trim();
     const card = h('article', { class: 'card review-item' }, h('h3', { text: '✍ ' + w.title }), he('p', w.he), w.ru ? h('p', { class: 'tr-line', text: w.ru }) : null);
-    if (!txt) { card.append(h('p', { text: 'Сочинение не написано. Его можно потренировать в уроке 04.' }), h('a', { href: '/yael/lesson/04' }, 'Урок 04 · Письменная мастерская')); return card; }
+    if (!txt) { card.append(h('p', { text: 'Сочинение не написано. Его можно потренировать в уроке курса.' }), lessonLink(lessonFor('W'), '✍️ ' + (lessonFor('W')?.title.ru || 'Урок сочинения'), 'btn small')); return card; }
     card.append(h('div', { class: 'writing-out', lang: 'he', dir: 'rtl', text: txt }), h('p', { class: 'muted', text: 'Слов: ' + (txt.match(WORD) || []).length + '. Автоматической оценки нет — пройдитесь по чек-листу.' }));
     const rub = h('div', { class: 'rubric' });
     for (const r of w.rubrics || []) rub.append(h('label', {}, h('input', { type: 'checkbox' }), h('span', {}, h('b', { text: r.title + '. ' }), r.question, r.example ? h('span', { class: 'muted' }, ' ', he('bdi', r.example)) : null)));
     card.append(rub);
     if ((w.angles || []).length) card.append(h('details', {}, h('summary', {}, 'Возможные аргументы (не ключ)'), (w.angles || []).map(a => h('div', { class: 'evidence' }, h('div', { class: 'lbl', text: a.label }), he('p', a.he), a.ru ? h('p', { class: 'tr-line', text: a.ru }) : null))));
     return card;
+  }
+
+  // =====================================================================================================
+  // LESSONS v2 (docs/planning/YAEL_LESSONS_V2.md): the course map, one lesson in seven stages, cheat sheets.
+  // Progress lives on the device: lp-yael:<scope>:lesson:<slug>. Keys come from the server only after an answer.
+  // =====================================================================================================
+  let course = { lessons: [], parts: {} };
+  const STAGE_TITLES = { why: 'Зачем', idea: 'Главное', worked: 'Разбор', guided: 'С подсказкой', practice: 'Сам', check: 'Проверка', summary: 'Итог' };
+  const PART_ICON = { start: '🧭', logic: '🧩', restate: '🔁', reading: '📖', writing: '✍️' };
+  const lessonCache = new Map();
+  const lpKey = slug => scoped('lesson:' + slug);
+  const lpFresh = () => ({ stage: 'why', reached: 0, answers: {}, reviews: {}, hints: {}, ctx: {}, pos: {}, wstep: 1, essay: {}, rubric: {}, hintOpen: {} });
+  function lpGet(L) {
+    const p = store.get(lpKey(L.slug), null);
+    if (!p) return { ...lpFresh(), version: L.version };
+    // The author changed the lesson: its answers no longer match; what the learner mastered stays.
+    if (p.version && L.version && p.version !== L.version) return { ...lpFresh(), version: L.version, done: p.done, grade: p.grade ? { ...p.grade, reviews: {} } : null, stale: true };
+    return { ...lpFresh(), ...p };
+  }
+  const lpSave = (L, p) => { p.at = Date.now(); p.version = L.version; store.set(lpKey(L.slug), p); };
+  function lessonStatus(meta) { const p = store.get(lpKey(meta.slug), null); return !p ? 'new' : p.done ? 'done' : 'started'; }
+  /** A trainer skill title (or a section kind) → the lesson that teaches it. */
+  function lessonFor(kind, skill) {
+    const L = course.lessons;
+    return (skill && L.find(l => (l.skills || []).includes(skill))) || L.find(l => l.kind === kind) || null;
+  }
+  const lessonHref = (l, stage) => '/yael#lesson=' + l.slug + (stage ? '/' + stage : '');
+  const lessonLink = (l, label, cls = 'btn small', stage) => l ? h('a', { class: cls, href: lessonHref(l, stage) }, label || '📘 ' + l.title.ru) : null;
+  function stagesOf(L) {
+    if (L.kind === 'W') { const t = st => (L.writing?.tasks || []).some(x => x.stage === st); return ['why', 'idea', 'worked', ...['practice', 'check'].filter(t), 'summary']; }
+    return ['why', 'idea', 'worked', ...['guided', 'practice', 'check'].filter(st => L.items.some(i => i.stage === st)), 'summary'];
+  }
+  const goalShort = g => { const t = String(g || '').replace(/^После урока вы /, ''); return t.charAt(0).toUpperCase() + t.slice(1); };
+  const nextLesson = () => course.lessons.find(l => lessonStatus(l) !== 'done') || null;
+  async function loadLesson(slug) {
+    if (lessonCache.has(slug)) return lessonCache.get(slug);
+    const x = await request(API + '/lessons/' + encodeURIComponent(slug));
+    lessonCache.set(slug, x.lesson); return x.lesson;
+  }
+  const lpost = (L, what, body) => request(API + '/lessons/' + encodeURIComponent(L.slug) + '/' + what, 'POST', body || {});
+
+  // ---------- home: the course as a path, part by part ----------
+  function lessonsPanel() {
+    const list = course.lessons;
+    if (!list.length) return h('div', { class: 'card empty', text: 'Уроки сейчас недоступны. Обновите страницу чуть позже.' });
+    const done = list.filter(l => lessonStatus(l) === 'done').length, nx = nextLesson();
+    const head = h('div', { class: 'card course-head' },
+      h('div', { class: 'course-score' }, h('b', { text: done + ' из ' + list.length }), h('span', { class: 'muted', text: ' ' + plural(list.length, 'урока', 'уроков', 'уроков') + ' пройдено' }),
+        h('div', { class: 'bar', role: 'img', 'aria-label': done + ' из ' + list.length + ' уроков пройдено' }, h('span', { style: 'width:' + pct(done, list.length) + '%' }))),
+      h('div', { class: 'row-left' },
+        nx ? h('a', { class: 'btn primary small', href: lessonHref(nx) }, (lessonStatus(nx) === 'started' ? 'Продолжить: ' : done ? 'Дальше: ' : 'Начать: ') + nx.title.ru) : h('span', { class: 'tag', text: '✓ Курс пройден' }),
+        h('a', { class: 'btn small', href: '/yael#sheets' }, '📋 Мои шпаргалки')));
+    const parts = [];
+    for (const l of list) { let g = parts.find(x => x.part === l.part); if (!g) parts.push(g = { part: l.part, title: l.partTitle || course.parts[l.part] || l.part, items: [] }); g.items.push(l); }
+    let n = 0;
+    const path = h('ol', { class: 'course' }, parts.map(g => h('li', { class: 'course-part' },
+      h('h3', { class: 'course-part-h' }, h('span', { 'aria-hidden': 'true', text: PART_ICON[g.part] || '•' }), ' ' + g.title),
+      h('ol', { class: 'course-list' }, g.items.map(l => {
+        const st = lessonStatus(l), p = st === 'started' ? store.get(lpKey(l.slug), {}) : null; n++;
+        const state = st === 'done' ? '✓ Освоено' : p ? 'Этап: ' + (STAGE_TITLES[p.stage] || '…') : l.minutes + ' мин';
+        return h('li', {}, h('a', { class: 'course-lesson ' + st, href: lessonHref(l), 'aria-label': 'Урок ' + n + ': ' + l.title.ru + '. ' + state },
+          h('span', { class: 'course-dot', 'aria-hidden': 'true', text: st === 'done' ? '✓' : String(n) }),
+          h('span', { class: 'course-body' }, h('b', { text: l.title.ru }), l.title.he ? h('span', { class: 'lesson-he', lang: 'he', dir: 'rtl', text: l.title.he }) : null,
+            h('small', { class: 'muted', text: goalShort(l.goal) })),
+          h('span', { class: 'tag' + (st === 'done' ? ' ok' : ''), text: state })));
+      })))));
+    return h('div', { class: 'course-wrap' }, head, path);
+  }
+
+  // ---------- cheat sheet ----------
+  function sheetView(L, { topic = null, traps = true } = {}) {
+    const groups = L.sheet.groups.filter(g => !topic || g.title === topic);
+    const box = h('div', { class: 'cheat' });
+    for (const g of groups) {
+      box.append(h('section', { class: 'cheat-group' }, h('h3', { text: g.title }), g.note ? h('p', { class: 'muted cheat-note', text: g.note }) : null,
+        h('div', { class: 'cheat-rows' }, g.rows.map(r => h('div', { class: 'cheat-row' + (r.he ? '' : ' plain') },
+          r.he ? h('div', { class: 'cheat-he', lang: 'he', dir: 'rtl', text: r.he }) : null,
+          h('div', { class: 'cheat-ru' }, h('b', { text: r.ru }), r.use ? h('span', { class: 'muted' }, ' — ', mixed(r.use)) : null),
+          r.example ? h('div', { class: 'cheat-ex' }, he('p', r.example.he), r.example.ru ? h('p', { class: 'tr-line', text: r.example.ru }) : null) : null)))));
+    }
+    if (traps && !topic && L.sheet.traps.length) box.append(h('section', { class: 'cheat-group traps' }, h('h3', { text: '⚠️ Ловушки' }),
+      h('div', { class: 'trap-list' }, L.sheet.traps.map(t => h('div', { class: 'trap' }, h('b', { text: t.title }), h('p', {}, mixed(t.text)))))));
+    return box;
+  }
+  function sheetModal(L, topic, trigger) {
+    sheet([h('h2', { id: 'dlg-title', text: '📋 Шпаргалка' + (topic ? ': ' + topic.toLowerCase() : '') }), sheetView(L, { topic }),
+      h('div', { class: 'row' }, h('a', { class: 'btn small', href: '/yael#sheets' }, 'Все шпаргалки'), btn('Закрыть', () => dialog.close(), 'btn small primary', { autofocus: true }))], trigger);
+  }
+
+  // ---------- one item of a lesson ----------
+  // mode: try (worked example, cold) | guided (hints, context, sheet) | practice (context, sheet) | check (nothing; graded later) | show (read-only)
+  function lessonItem(L, it, p, mode, redraw, { noPassage = false } = {}) {
+    const review = p.reviews[it.id] || null, chosen = p.answers[it.id], ctx = p.ctx[it.id] || null, hints = p.hints[it.id] || [];
+    const checked = Boolean(review) && mode !== 'check';
+    const focus = [hints.find(x => x.focus)?.focus, ...(it._marks || [])].filter(Boolean).join(' ');
+    const litLine = hints.find(x => x.line)?.line || 0;
+    const elim = new Set(checked ? [] : hints.find(x => x.eliminate)?.eliminate || []);
+    const glossFn = ctx && Object.keys(ctx.words || {}).length ? mapGloss(ctx.words) : null;
+    const wrap = h('div', { class: 'litem' });
+    if (it.text && L.texts[it.text] && !noPassage) {
+      const T = L.texts[it.text], ev = new Set((review && mode !== 'check' ? review.lines : []).map(l => l.no));
+      const ruOf = no => (ctx?.lines || []).find(x => x.no === no)?.ru || (checked ? review.lines.find(x => x.no === no)?.ru : '') || '';
+      const passage = h('section', { class: 'card passage', 'aria-label': 'Текст' }, h('h2', {}, h('span', { text: '📄 ' + T.title }),
+        canSpeak && mode !== 'check' ? btn('🔊 Озвучить', () => speak(T.lines.map(l => l.he).join(' ')), 'chip') : null));
+      T.lines.forEach((l, i) => {
+        const no = i + 1, ru = ruOf(no);
+        passage.append(h('div', { class: 'pline' + (litLine === no || ev.has(no) ? ' lit' : '') }, h('span', { class: 'no', text: no }),
+          tokens(l.he, { focus, tag: 'div', gloss: glossFn, ev: ev.has(no) }), ru ? h('p', { class: 'tr', text: ru }) : null));
+      });
+      wrap.append(passage);
+    }
+    const card = h('section', { class: 'card qcard' });
+    const stemGloss = checked ? rowGloss(review.review?.[0]) : glossFn;
+    card.append(tokens(it.stem, { cls: 'stem', focus, gloss: stemGloss }));
+    const tr = checked ? review.review?.[0]?.ru : ctx?.translation;
+    if (tr) card.append(h('p', { class: 'tr-line', text: tr }));
+    if (!checked && ['guided', 'practice'].includes(mode)) {
+      const row = h('div', { class: 'help-row' });
+      if (mode === 'guided') {
+        const lv = hints.length;
+        const label = !lv ? '💡 Подсказка' : lv === 1 ? '💡 Где искать (2/3)' : lv === 2 ? '💡 Убрать 2 варианта (3/3)' : '💡 Подсказки открыты';
+        row.append(btn(label, async e => {
+          const b = e.currentTarget; b.disabled = true;
+          try { const x = await lpost(L, 'hint', { item: it.id, level: lv + 1 }); p.hints[it.id] = [...hints, x.hint]; lpSave(L, p); announce('Подсказка: ' + x.hint.text); redraw(); }
+          catch { toast('Подсказка сейчас недоступна'); b.disabled = false; }
+        }, 'chip hint', { disabled: lv >= 3 ? true : null }));
+      }
+      if (!ctx) row.append(btn('🌐 Перевод и слова', async e => {
+        const b = e.currentTarget; b.disabled = true;
+        try { const x = await lpost(L, 'context', { item: it.id }); p.ctx[it.id] = x.context; lpSave(L, p); redraw(); } catch { toast('Перевод сейчас недоступен'); b.disabled = false; }
+      }, 'chip ctx'));
+      if (it.topic) row.append(btn('📋 Шпаргалка: ' + it.topic.toLowerCase(), e => sheetModal(L, it.topic, e.currentTarget), 'chip'));
+      if (canSpeak) row.append(btn('🔊', () => speak(it.stem), 'chip', { 'aria-label': 'Озвучить' }));
+      card.append(row);
+    }
+    if (hints.length && !checked) {
+      const titles = { strategy: ['🧭', 'Как подойти'], focus: ['🔎', 'Где искать'], eliminate: ['✂️', 'Меньше вариантов'] };
+      card.append(h('div', { class: 'hints' }, hints.map(x => h('div', { class: 'hint-card' }, h('span', { class: 'ico', 'aria-hidden': 'true', text: titles[x.kind]?.[0] || '💡' }), h('div', {}, h('b', { text: titles[x.kind]?.[1] || 'Подсказка' }), h('p', {}, mixed(x.text)))))));
+    }
+    if (ctx && !checked && Object.keys(ctx.words || {}).length) {
+      card.append(h('div', { class: 'ctx-card' }, h('b', { text: 'Слова задания' }), h('ul', { class: 'ctx-words' }, Object.entries(ctx.words).map(([w, g]) => h('li', {}, he('bdi', w), ' — ' + g)))));
+    }
+    const fs = h('fieldset', { class: 'options' }, h('legend', { class: 'sr', text: 'Варианты ответа' }));
+    let checkBtn = null;
+    it.options.forEach((t, i) => {
+      const input = h('input', { type: 'radio', name: 'opt-' + it.id, value: String(i) }); input.checked = chosen === i;
+      const out = elim.has(i);
+      let cls = 'opt' + (out ? ' out' : '');
+      if (checked) cls += ' locked' + (i === review.correct ? ' right' : i === chosen ? ' wrong' : '');
+      input.disabled = checked || out || mode === 'show';
+      input.addEventListener('change', () => { p.answers[it.id] = i; lpSave(L, p); if (checkBtn) checkBtn.disabled = false; if (mode === 'check') redraw(true); });
+      const txt = h('span', { class: 'txt' }, tokens(t, { tag: 'span', gloss: checked ? rowGloss(review.review?.[i + 1]) : null }));
+      if (checked && review.review?.[i + 1]?.ru) txt.append(h('span', { class: 'tr', text: review.review[i + 1].ru }));
+      fs.append(h('label', { class: cls }, input, h('span', { class: 'letter', 'aria-hidden': 'true', text: LETTERS[i] }), txt));
+    });
+    card.append(fs);
+    if (!checked && ['try', 'guided', 'practice'].includes(mode)) {
+      checkBtn = btn('Проверить', async e => {
+        const b = e.currentTarget; b.disabled = true;
+        try {
+          const x = await lpost(L, 'check', { item: it.id, answer: p.answers[it.id] });
+          p.reviews[it.id] = x.review; if (x.worked) p.worked = { ...x.worked, review: x.review };
+          lpSave(L, p); announce(x.ok ? 'Верно' : 'Неверно'); redraw();
+        } catch { toast('Не удалось проверить — попробуйте ещё раз'); b.disabled = false; }
+      }, 'btn primary', { disabled: chosen === undefined ? true : null });
+      card.append(h('div', { class: 'qnav end' }, checkBtn));
+    }
+    if (checked && mode !== 'try') card.append(lessonFeedback(L, it, review, chosen));
+    wrap.append(card);
+    return wrap;
+  }
+  function lessonFeedback(L, it, review, chosen, { open = false } = {}) {
+    const ok = chosen === review.correct;
+    const box = h('div', { class: 'feedback ' + (chosen === undefined || chosen === null ? 'neutral' : ok ? 'good' : 'bad'), role: 'status' });
+    box.append(h('h3', { text: chosen === undefined || chosen === null ? 'Без ответа' : ok ? '✓ Верно' : '✗ Не совсем' }));
+    if (!ok && chosen != null) box.append(h('p', {}, mixed(review.why[chosen])));
+    box.append(h('p', { class: 'why-right' }, mixed(review.why[review.correct])));
+    if (review.completed) box.append(h('div', { class: 'evidence' }, h('div', { class: 'lbl', text: 'Фраза целиком' }), he('p', review.completed)));
+    for (const l of review.lines || []) box.append(h('div', { class: 'evidence' }, h('div', { class: 'lbl', text: 'Опора в тексте · предложение ' + l.no }), tokens(l.he, { gloss: rowGloss(l), ev: true }), l.ru ? h('p', { class: 'tr-line', text: l.ru }) : null));
+    const ol = h('ol');
+    review.review.slice(1).forEach((r, j) => ol.append(h('li', { class: j === review.correct ? 'correct' : '' }, tokens(r.he || it.options[j], { tag: 'span', gloss: rowGloss(r) }), r.ru ? h('p', { class: 'tr-line', text: r.ru }) : null, h('p', {}, mixed(review.why[j])))));
+    box.append(h('details', open ? { open: true } : {}, h('summary', {}, 'Разобрать все четыре варианта'), ol));
+    if (!ok && it.topic) box.append(btn('📋 Повторить по шпаргалке: ' + it.topic.toLowerCase(), e => sheetModal(L, it.topic, e.currentTarget), 'btn small ghost'));
+    return box;
+  }
+
+  // ---------- a lesson ----------
+  let lessonTimer = null;
+  async function lessonView(slug, wanted) {
+    clearInterval(lessonTimer);
+    let L;
+    try { L = await loadLesson(slug); }
+    catch (e) {
+      app.replaceChildren(h('div', { class: 'card empty', style: 'margin-top:40px' }, h('h2', { text: e.status === 404 ? 'Урок не найден' : 'Урок сейчас недоступен' }),
+        h('p', { text: e.status === 404 ? 'Возможно, его переименовали. Все уроки — в курсе.' : 'Проверьте связь и обновите страницу.' }), h('a', { class: 'btn primary', href: '/yael#lessons' }, 'К курсу')));
+      return;
+    }
+    const p = lpGet(L), stages = stagesOf(L);
+    const stage = stages.includes(wanted) ? wanted : stages.includes(p.stage) ? p.stage : 'why';
+    const idx = stages.indexOf(stage), moved = p.stage !== stage || !app.querySelector('.lesson-page');
+    p.stage = stage; p.reached = Math.max(p.reached || 0, idx);
+    if (stage === 'summary' && (L.kind === 'X' || L.kind === 'W' || !L.items.some(i => i.stage === 'check'))) p.done = true;
+    lpSave(L, p);
+    const no = course.lessons.findIndex(l => l.slug === L.slug) + 1;
+    document.title = L.title.ru + ' · Уроки YAEL';
+    const go = st => { location.hash = 'lesson=' + L.slug + '/' + st; };
+    const redraw = keep => { const y = scrollY; lessonView(L.slug, stage).then(() => { if (keep !== false) scrollTo(0, y); }); };
+
+    const head = h('header', { class: 'lesson-head' },
+      h('a', { class: 'back', href: '/yael#lessons' }, '← Все уроки'),
+      h('div', { class: 'kicker', text: [(PART_ICON[L.part] || '') + ' ' + (L.partTitle || ''), no ? 'урок ' + no + ' из ' + course.lessons.length : '', L.minutes + ' мин'].filter(Boolean).join(' · ') }),
+      h('h1', { text: L.title.ru }), L.title.he ? he('p', L.title.he, { class: 'lesson-he' }) : null);
+    const nav = h('nav', { class: 'lstepper', 'aria-label': 'Этапы урока' }, h('ol', {}, stages.map((st, i) => h('li', {},
+      h('button', { type: 'button', class: 'lstep' + (i < idx || (i <= p.reached && i !== idx) ? ' passed' : ''), 'aria-current': i === idx ? 'step' : null, onclick: () => go(st) },
+        h('span', { class: 'n', 'aria-hidden': 'true', text: i < idx || (i <= p.reached && i !== idx) ? '✓' : String(i + 1) }), STAGE_TITLES[st])))));
+    let body;
+    try { body = await stageView(L, p, stage, redraw, go, stages); }
+    catch { body = h('div', { class: 'card empty' }, h('p', { text: 'Этот этап сейчас не загрузился.' }), btn('Попробовать ещё раз', () => redraw(), 'btn primary small')); }
+    const prev = stages[idx - 1], nextSt = stages[idx + 1];
+    const foot = h('div', { class: 'lesson-foot' },
+      prev ? btn('← ' + STAGE_TITLES[prev], () => go(prev)) : h('a', { class: 'btn ghost', href: '/yael#lessons' }, '← К курсу'),
+      nextSt ? btn(STAGE_TITLES[nextSt] + ' →', () => go(nextSt), 'btn primary') : null);
+    app.replaceChildren(h('div', { class: 'lesson-page', 'data-stage': stage }, head, nav, body, foot));
+    const ol = nav.firstChild, cur = ol.querySelector('[aria-current=step]');
+    if (cur && ol.scrollWidth > ol.clientWidth) ol.scrollLeft += cur.getBoundingClientRect().left - ol.getBoundingClientRect().left - (ol.clientWidth - cur.offsetWidth) / 2;
+    if (moved) { scrollTo(0, 0); body.querySelector?.('h2')?.focus?.({ preventScroll: true }); }
+  }
+
+  async function stageView(L, p, stage, redraw, go, stages) {
+    const h2 = t => h('h2', { class: 'stage-h', tabindex: '-1', text: t });
+    const box = h('section', { class: 'lstage' });
+    const items = st => L.items.filter(i => i.stage === st);
+    if (stage === 'why') {
+      box.append(h2('Зачем этот урок'), h('div', { class: 'card goal-card' }, h('div', { class: 'goal-ico', 'aria-hidden': 'true', text: '🎯' }), h('p', { class: 'goal', text: L.goal })),
+        h('p', { class: 'lead' }, mixed(L.intro)));
+      if (p.stale) box.append(h('div', { class: 'banner' }, h('span', { text: 'Урок обновился — ответы начаты заново. Освоенное засчитано.' })));
+      if (L.kind === 'W') {
+        const m = L.writing.model;
+        box.append(h('h3', { text: 'Так выглядит задание' }), h('div', { class: 'card qcard' }, he('p', m.prompt.he, { class: 'stem' }), m.prompt.ru ? h('p', { class: 'tr-line', text: m.prompt.ru }) : null));
+      } else if (L.worked) {
+        const it = L.worked, tried = Boolean(p.reviews[it.id]);
+        box.append(h('h3', { text: 'Попробуйте сами' }),
+          h('p', { class: 'muted', text: tried ? 'Ответ записан. На этапе «Разбор» это задание пройдём по шагам.' : 'Без подсказок, как на экзамене. Ошибиться здесь нормально: на этапе «Разбор» это задание пройдём по шагам.' }),
+          lessonItem(L, it, p, 'try', redraw));
+        if (tried) {
+          const ok = p.reviews[it.id].correct === p.answers[it.id];
+          box.append(h('div', { class: 'feedback ' + (ok ? 'good' : 'bad') }, h('h3', { text: ok ? '✓ Верно. Дальше — главная мысль урока и разбор: почему именно так.' : '✗ Пока нет. Дальше — главная мысль урока и разбор по шагам, как прийти к ответу.' }),
+            btn('Дальше: главное →', () => go('idea'), 'btn primary small')));
+        } else box.append(h('p', {}, btn('Не знаю — дальше →', () => go('idea'), 'btn ghost small')));
+      }
+      return box;
+    }
+    if (stage === 'idea') {
+      box.append(h2('Главное'),
+        h('div', { class: 'card idea-card' }, h('p', { class: 'idea' }, mixed(L.idea.text)), h('div', { class: 'self-q' }, h('span', { 'aria-hidden': 'true', text: '❓' }), h('div', {}, h('b', { text: 'Вопрос к себе в каждом задании' }), h('p', {}, mixed(L.idea.question))))),
+        h('div', { class: 'section-h' }, h('h2', { text: '📋 Шпаргалка' }), h('p', { text: 'она открывается из каждого задания и собрана в «Моих шпаргалках»' })),
+        h('div', { class: 'card cheat-card' }, sheetView(L)));
+      return box;
+    }
+    if (stage === 'worked' && L.kind === 'W') {
+      const m = L.writing.model, show = Boolean(p.showModel);
+      const paras = [];
+      for (const l of m.lines) { (paras[l.paragraph] = paras[l.paragraph] || []).push(l); }
+      box.append(h2('Разбор образца'), h('p', { class: 'lead', text: 'Прочитайте образец. У каждого предложения своя роль — так сочинение держится на плане, а не на вдохновении.' }),
+        h('div', { class: 'card qcard' }, h('p', { class: 'muted', text: m.title }), he('p', m.prompt.he, { class: 'stem' }), m.prompt.ru ? h('p', { class: 'tr-line', text: m.prompt.ru }) : null),
+        h('div', { class: 'row-left' }, btn(show ? 'Скрыть перевод и комментарии' : 'Показать перевод и комментарии', () => { p.showModel = !show; lpSave(L, p); redraw(); }, 'btn small')),
+        h('div', { class: 'card model' }, paras.filter(Boolean).map(ls => h('div', { class: 'model-p' }, ls.map(l => h('div', { class: 'model-line' },
+          h('span', { class: 'role-chip', text: l.role }), tokens(l.he, { tag: 'div' }),
+          show && l.ru ? h('p', { class: 'tr-line', text: l.ru }) : null, show && l.comment ? h('p', { class: 'model-comment' }, mixed(l.comment)) : null))))));
+      return box;
+    }
+    if (stage === 'worked') {
+      if (!p.worked) { const x = await lpost(L, 'worked'); p.worked = x; lpSave(L, p); }
+      const W = p.worked, n = W.steps.length, open = Math.min(n, Math.max(1, p.wstep || 1)), all = open >= n;
+      const marks = W.steps.slice(0, open).map(s => s.mark).filter(Boolean);
+      const it = { ...L.worked, _marks: marks };
+      const view = { ...p, reviews: {}, hints: {} };
+      box.append(h2('Разбор по шагам'), h('p', { class: 'lead', text: p.answers[it.id] !== undefined ? 'Ваш ответ на пробе: ' + LETTERS[p.answers[it.id]] + '. Теперь — как к ответу приходят шаг за шагом.' : 'Пройдём задание так, как его стоит решать на экзамене.' }),
+        lessonItem(L, it, view, 'show', redraw));
+      const ol = h('ol', { class: 'wsteps' }, W.steps.slice(0, open).map((s, i) => h('li', { class: 'card wstep' + (i === open - 1 ? ' new' : '') },
+        h('span', { class: 'n', text: i + 1 }), h('div', {}, h('b', { text: s.title }), h('p', {}, mixed(s.text)), s.mark ? h('p', { class: 'muted' }, 'Смотрим на: ', he('bdi', s.mark, { class: 'mark' })) : null))));
+      box.append(ol);
+      if (!all) box.append(h('div', { class: 'row-left' }, btn('Следующий шаг (' + (open + 1) + ' из ' + n + ')', () => { p.wstep = open + 1; lpSave(L, p); redraw(); }, 'btn primary'), btn('Показать все шаги', () => { p.wstep = n; lpSave(L, p); redraw(); }, 'btn ghost small')));
+      else {
+        if (W.takeaway) box.append(h('div', { class: 'card takeaway' }, h('b', { text: '🔑 Что унести из примера' }), h('p', {}, mixed(W.takeaway))));
+        box.append(lessonFeedback(L, it, W.review, p.answers[it.id] ?? null, { open: true }));
+      }
+      return box;
+    }
+    if (L.kind === 'W' && (stage === 'practice' || stage === 'check')) return writingTask(L, p, stage, redraw, box, h2);
+    if (stage === 'guided' || stage === 'practice') {
+      const list = items(stage), pos = Math.min(list.length - 1, p.pos[stage] || 0), it = list[pos];
+      const right = list.filter(x => p.reviews[x.id] && p.reviews[x.id].correct === p.answers[x.id]).length, checkedN = list.filter(x => p.reviews[x.id]).length;
+      box.append(h2(stage === 'guided' ? 'С подсказкой' : 'Сам'),
+        h('p', { class: 'lead', text: stage === 'guided' ? 'Подсказки идут лесенкой: как подойти → где искать → убрать два варианта. Перевод и шпаргалка — под рукой. Это не штраф: так закрепляется метод.' : 'Теперь сами: подсказок нет, но перевод слов и шпаргалка доступны. Задайте себе вопрос урока: ' + L.idea.question }));
+      const qmap = h('div', { class: 'qmap', role: 'group', 'aria-label': 'Задания этапа' }, list.map((x, i) => {
+        const rv = p.reviews[x.id], st = rv ? (rv.correct === p.answers[x.id] ? ' right' : ' wrong') : p.answers[x.id] !== undefined ? ' answered' : '';
+        return h('button', { type: 'button', class: 'qdot' + st, 'aria-current': i === pos ? 'true' : null, 'aria-label': 'Задание ' + (i + 1), onclick: () => { p.pos[stage] = i; lpSave(L, p); redraw(); } }, String(i + 1));
+      }), h('span', { class: 'muted qmap-score', text: checkedN ? 'Верно ' + right + ' из ' + checkedN : '' }));
+      box.append(qmap, lessonItem(L, it, p, stage, redraw));
+      const nextNav = h('div', { class: 'qnav' }, pos > 0 ? btn('← Предыдущее', () => { p.pos[stage] = pos - 1; lpSave(L, p); redraw(); }) : h('span'),
+        pos < list.length - 1 ? btn('Следующее →', () => { p.pos[stage] = pos + 1; lpSave(L, p); redraw(false); }, p.reviews[it.id] ? 'btn primary' : 'btn') : null);
+      box.append(nextNav);
+      return box;
+    }
+    if (stage === 'check') {
+      const list = items('check'), g = p.grade && Object.keys(p.grade.reviews || {}).length ? p.grade : null;
+      box.append(h2('Проверка'));
+      if (!g) {
+        const answered = list.filter(x => p.answers[x.id] !== undefined).length;
+        box.append(h('p', { class: 'lead', text: list.length + ' ' + plural(list.length, 'новое задание', 'новых задания', 'новых заданий') + ' без подсказок и шпаргалки. Разбор — после того как ответите на все. Освоено — от ' + L.pass + ' верных из ' + list.length + '.' }));
+        list.forEach((it, i) => box.append(h('div', { class: 'check-item' }, h('p', { class: 'qkind', text: 'Задание ' + (i + 1) + ' из ' + list.length }), lessonItem(L, it, p, 'check', redraw, { noPassage: i > 0 && list[i - 1].text === it.text }))));
+        box.append(h('div', { class: 'card submit-row' }, h('span', { class: 'muted', text: 'Отвечено ' + answered + ' из ' + list.length }),
+          btn('Сдать проверку', async e => {
+            const b = e.currentTarget; b.disabled = true;
+            try {
+              const answers = Object.fromEntries(list.filter(x => p.answers[x.id] !== undefined).map(x => [x.id, p.answers[x.id]]));
+              const r = await lpost(L, 'grade', { answers });
+              p.grade = { correct: r.correct, total: r.total, pass: r.pass, passed: r.passed, reviews: r.reviews, at: Date.now() };
+              if (r.passed) p.done = true;
+              lpSave(L, p); announce(r.passed ? 'Освоено' : 'Пока не освоено'); redraw(false); scrollTo(0, 0);
+            } catch { toast('Не удалось проверить — попробуйте ещё раз'); b.disabled = false; }
+          }, 'btn primary', { disabled: answered ? null : true })));
+        return box;
+      }
+      const pc = pct(g.correct, g.total);
+      box.append(h('div', { class: 'card score' },
+        h('div', { class: 'ring', style: '--p:' + pc, role: 'img', 'aria-label': g.correct + ' из ' + g.total }, h('div', {}, h('b', { text: g.correct + '/' + g.total }), h('small', { text: 'верно' }))),
+        h('div', {}, h('h2', { text: g.passed ? '✓ Освоено' : 'Пока не освоено' }),
+          h('p', { text: g.passed ? 'Метод работает и без подсказок. Дальше — итог урока и задания тренажёра.' : 'Порог — ' + g.pass + ' из ' + g.total + '. Посмотрите разбор ниже, повторите шпаргалку и пройдите проверку ещё раз.' }),
+          h('div', { class: 'row-left' }, g.passed ? btn('Итог урока →', () => go('summary'), 'btn primary small') : null,
+            btn('Пройти проверку ещё раз', () => { for (const x of list) delete p.answers[x.id]; p.grade = p.grade.passed ? { ...p.grade, reviews: {} } : null; lpSave(L, p); redraw(false); }, g.passed ? 'btn small' : 'btn primary small')))));
+      const weakTopics = [...new Set(list.filter(x => g.reviews[x.id] && g.reviews[x.id].correct !== g.reviews[x.id].selected).map(x => x.topic).filter(Boolean))];
+      if (!g.passed && weakTopics.length) box.append(h('div', { class: 'card repeat' }, h('b', { text: 'Что повторить' }), h('div', { class: 'row-left' }, weakTopics.map(t => btn('📋 ' + t, e => sheetModal(L, t, e.currentTarget), 'btn small')),
+        btn('← Ещё раз «Сам»', () => go('practice'), 'btn small ghost'))));
+      list.forEach((it, i) => {
+        const rv = g.reviews[it.id];
+        const view = { ...p, reviews: { [it.id]: rv }, answers: { [it.id]: rv.selected ?? undefined }, hints: {}, ctx: {} };
+        box.append(h('div', { class: 'check-item' }, h('p', { class: 'qkind', text: 'Задание ' + (i + 1) }), lessonItem(L, it, view, 'show', redraw, { noPassage: i > 0 && list[i - 1].text === it.text })));
+      });
+      return box;
+    }
+    if (stage === 'summary') {
+      box.append(h2('Итог'), h('div', { class: 'card remember' }, h('h3', { text: '🔑 Что запомнить' }), h('ul', {}, L.idea.remember.map(r => h('li', {}, mixed(r))))));
+      const g = p.grade;
+      if (L.items.some(i => i.stage === 'check')) box.append(h('div', { class: 'card result-line' }, g
+        ? h('p', {}, h('b', { text: g.passed ? '✓ Урок освоен' : 'Проверка пока не пройдена' }), ' · верно ' + g.correct + ' из ' + g.total + (g.passed ? '' : ', порог ' + g.pass))
+        : h('p', { text: 'Проверка ещё не пройдена — без неё урок не засчитывается.' }), !g || !g.passed ? btn('К проверке', () => go('check'), 'btn small primary') : null));
+      const i = course.lessons.findIndex(l => l.slug === L.slug), nl = course.lessons[i + 1];
+      const sets = L.kind === 'X' ? catalog.filter(e => e.kind === 'diagnostic') : catalog.filter(e => e.kind === 'section' && (e.sections || []).some(sc => sc.kind === L.kind));
+      const fresh = sets.filter(e => !results().some(r => r.exam === e.slug));
+      const pick = (fresh.length ? fresh : sets).slice(0, 3);
+      const next = h('div', { class: 'card next-steps' }, h('h3', { text: 'Что дальше' }));
+      if (nl) next.append(h('p', {}, 'Следующий урок: ', h('b', { text: nl.title.ru }), ' — ', h('span', { class: 'muted', text: nl.goal.replace(/^После урока вы /, 'вы ') })), h('div', { class: 'row-left' }, lessonLink(nl, 'Следующий урок →', 'btn primary small')));
+      else next.append(h('p', { text: 'Это последний урок курса. Дальше — пробный экзамен по времени.' }));
+      if (pick.length) next.append(h('p', { class: 'muted', text: L.kind === 'X' ? 'Чтобы понять, с чего начать, пройдите короткую диагностику.' : 'Закрепите в тренажёре: те же навыки в заданиях формата экзамена.' }),
+        h('div', { class: 'row-left' }, pick.map((e, j) => btn((L.kind === 'X' ? '🧭 ' : '💡 ') + titleOf(e), ev => startSheet(e, L.kind === 'X' ? 'exam' : 'practice', ev.currentTarget), j || nl ? 'btn small' : 'btn primary small'))));
+      next.append(h('div', { class: 'row-left' }, h('a', { class: 'btn small ghost', href: '/yael#sheets' }, '📋 Мои шпаргалки'), h('a', { class: 'btn small ghost', href: '/yael#lessons' }, 'Все уроки')));
+      box.append(next);
+      return box;
+    }
+    return box;
+  }
+
+  function writingTask(L, p, st, redraw, box, h2) {
+    const t = L.writing.tasks.find(x => x.stage === st);
+    const shown = p.hintOpen[st] || 0, text = p.essay[st] || '', rub = p.rubric[st] || {};
+    box.append(h2(st === 'practice' ? 'Сам: сочинение по плану' : 'Проверка: сочинение на время'),
+      h('p', { class: 'lead', text: st === 'practice' ? 'Напишите своё сочинение по плану из шпаргалки. Подсказки — по одной, если застряли.' : 'Как на экзамене: ' + (t.minutes ? t.minutes + ' минут, ' : '') + 'без подсказок. Потом проверьте себя по чек-листу.' }),
+      h('div', { class: 'card qcard' }, h('p', { class: 'qkind', text: t.title }), he('p', t.he, { class: 'stem' }), t.ru ? h('p', { class: 'tr-line', text: t.ru }) : null));
+    if (t.hints.length) {
+      box.append(h('div', { class: 'hints' }, t.hints.slice(0, shown).map((x, i) => h('div', { class: 'hint-card' }, h('span', { class: 'ico', 'aria-hidden': 'true', text: '💡' }), h('div', {}, h('b', { text: 'Подсказка ' + (i + 1) }), h('p', {}, mixed(x)))))),
+        shown < t.hints.length ? btn('💡 Подсказка ' + (shown + 1) + ' из ' + t.hints.length, () => { p.hintOpen[st] = shown + 1; lpSave(L, p); redraw(); }, 'chip hint') : null);
+    }
+    if (st === 'check' && t.minutes) {
+      const clock = h('span', { class: 'tag', text: '⏱ ' + t.minutes + ':00' });
+      const startAt = p.timer?.[st];
+      const tick = () => { const left = Math.max(0, t.minutes * 60 - Math.floor((Date.now() - startAt) / 1000)); clock.textContent = left ? '⏱ ' + Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0') : '⏱ Время вышло'; };
+      if (startAt) { tick(); lessonTimer = setInterval(tick, 1000); }
+      box.append(h('div', { class: 'row-left' }, clock, startAt ? null : btn('Засечь ' + t.minutes + ' мин', () => { p.timer = { ...(p.timer || {}), [st]: Date.now() }; lpSave(L, p); redraw(); }, 'btn small')));
+    }
+    const count = h('p', { class: 'muted' });
+    const area = h('textarea', { class: 'essay', dir: 'rtl', lang: 'he', spellcheck: 'false', autocomplete: 'off', maxlength: '12000', 'aria-label': 'Ваш текст на иврите' });
+    area.value = text;
+    const upd = () => { count.textContent = 'Слов: ' + (area.value.match(WORD) || []).length + ' · ориентир 100–130'; };
+    area.addEventListener('input', () => { p.essay[st] = area.value; lpSave(L, p); upd(); });
+    upd();
+    box.append(area, count);
+    const rubric = h('div', { class: 'card rubric' }, h('h3', { text: 'Чек-лист' }), L.writing.rubric.map((r, i) => {
+      const cb = h('input', { type: 'checkbox' }); cb.checked = Boolean(rub[i]);
+      cb.addEventListener('change', () => { p.rubric[st] = { ...(p.rubric[st] || {}), [i]: cb.checked }; lpSave(L, p); });
+      return h('label', {}, cb, h('span', {}, h('b', { text: r.title + '. ' }), mixed(r.question), r.example ? h('span', { class: 'muted' }, ' ', mixed(r.example)) : null));
+    }));
+    box.append(rubric);
+    return box;
+  }
+
+  // ---------- my cheat sheets: every lesson's sheet on one page, for the last evenings before the exam ----------
+  async function sheetsView() {
+    clearInterval(lessonTimer);
+    document.title = 'Мои шпаргалки · YAEL';
+    app.replaceChildren(h('div', { class: 'card empty', style: 'margin-top:40px', text: 'Собираю шпаргалки…' }));
+    const list = await Promise.all(course.lessons.map(l => loadLesson(l.slug).catch(() => null)));
+    const toc = h('nav', { class: 'sheets-toc', 'aria-label': 'Уроки' }, list.filter(Boolean).map(L => h('a', { class: 'chip', href: '#sheet-' + L.slug, onclick: e => { e.preventDefault(); document.getElementById('sheet-' + L.slug)?.scrollIntoView({ behavior: 'smooth' }); } }, L.title.ru)));
+    app.replaceChildren(h('div', { class: 'lesson-page sheets-page' },
+      h('header', { class: 'lesson-head' }, h('a', { class: 'back', href: '/yael#lessons' }, '← Все уроки'), h('div', { class: 'kicker', text: 'Повторение перед экзаменом' }), h('h1', { text: 'Мои шпаргалки' }),
+        h('p', { class: 'lead', text: 'Все сигналы, конструкции и ловушки курса на одной странице. Пробегите её накануне экзамена.' }),
+        h('div', { class: 'row-left' }, btn('🖨 Распечатать', () => print(), 'btn small'))),
+      toc,
+      list.filter(Boolean).map(L => h('section', { class: 'card sheet-lesson', id: 'sheet-' + L.slug },
+        h('div', { class: 'sheet-lesson-h' }, h('div', {}, h('div', { class: 'kicker', text: (PART_ICON[L.part] || '') + ' ' + (L.partTitle || '') }), h('h2', { text: L.title.ru })), lessonLink(L, 'Открыть урок', 'btn small ghost')),
+        h('p', { class: 'idea' }, mixed(L.idea.text)), sheetView(L)))));
+    scrollTo(0, 0);
   }
 
   // =====================================================================================================
@@ -771,6 +1160,10 @@
       }
       return;
     }
+    const lm = location.hash.match(/^#lesson=([a-z0-9-]+)(?:\/([a-z]+))?/);
+    if (lm) return lessonView(lm[1], lm[2]);
+    if (location.hash === '#sheets') return sheetsView();
+    clearInterval(lessonTimer);
     if (local[1]) {
       const saved = store.get(localKey(local[1], local[2]), null);
       if (saved) { saved.exam = catalog.find(e => e.slug === local[1]) || { slug: local[1] }; return runner(saved); }
@@ -788,7 +1181,8 @@
       let hsh = 0; for (const c of String(me.id || 'acct')) hsh = (hsh * 31 + c.charCodeAt(0)) >>> 0;
       scope = 'u' + hsh.toString(36);
     }
-    const [cat, hist] = await Promise.allSettled([request(API + '/exams'), me ? request(API + '/attempts') : Promise.resolve({ attempts: [] })]);
+    const [cat, hist, les] = await Promise.allSettled([request(API + '/exams'), me ? request(API + '/attempts') : Promise.resolve({ attempts: [] }), request(API + '/lessons')]);
+    if (les.status === 'fulfilled') course = { lessons: les.value.lessons || [], parts: les.value.parts || {} };
     catalog = cat.status === 'fulfilled' ? cat.value.exams : [];
     if (me) { try { mistakes = await request(API + '/mistakes'); } catch { /* optional */ } }
     attemptsList = hist.status === 'fulfilled' ? hist.value.attempts : [];

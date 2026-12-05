@@ -17,7 +17,7 @@ function storageErrorCode(error) {
 const safeEqual =(a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 
 function mountMediaQueueRoutes(app, { queue, relayAuth, resolveUser, audit = () => {}, readLimiter = null, writeLimiter = null, workerLimiter = null,
-  editorAuth = null, dailyPublisher = null, dotTask = null, editorLimiter = null, channels = null, corrections = null, atlasCorrections = null, benyehudaCorrections = null, personalCorrections = null, dotCorpora = null, dotCoversDir = null, yaelCatalog = null, translationReview = null }) {
+  editorAuth = null, dailyPublisher = null, dotTask = null, editorLimiter = null, channels = null, corrections = null, atlasCorrections = null, benyehudaCorrections = null, personalCorrections = null, dotCorpora = null, dotCoversDir = null, yaelCatalog = null, yaelLessons = null, translationReview = null }) {
   const pass = (req, res, next) => next();
   const read = readLimiter || pass, write = writeLimiter || pass, worker = workerLimiter || pass;
   const json = express.json({ limit: '16kb' });
@@ -386,6 +386,32 @@ function mountMediaQueueRoutes(app, { queue, relayAuth, resolveUser, audit = () 
         const a = await editorFor(req, res, { mutating: true }); if (!a) return;
         try { res.json({ ok: true, exam: await cat().setStatus(req.params.slug, req.params.action === 'hide' ? 'hidden' : 'live') }); } catch (e) { ysend(res, e); }
       });
+      // Lessons v2 (docs/planning/YAEL_LESSONS_V2.md §5): dot writes «уроки-шпаргалки» in the lesson format. A PUT
+      // records dot as the author, so the repo seed of the same slug no longer overwrites it; dot may hide, never delete.
+      if (yaelLessons) {
+        const lb = '/api/corpora/dot/editor/yael/lessons';
+        const les = () => { const c = yaelLessons(); if (!c) throw Object.assign(new Error('YAEL_UNAVAILABLE'), { status: 503, code: 'YAEL_UNAVAILABLE' }); return c; };
+        app.get(lb, read, noStore, async (req, res) => {
+          const a = await editorFor(req, res, { ownerMay: true }); if (!a) return;
+          try { res.json({ ok: true, lessons: await les().list({ includeHidden: true }), format: 'docs/planning/YAEL_LESSONS_V2.md#5' }); } catch (e) { ysend(res, e); }
+        });
+        app.get(lb + '/:slug', read, noStore, async (req, res) => {
+          const a = await editorFor(req, res, { ownerMay: true }); if (!a) return;
+          try { const r = await les().get(req.params.slug, { includeHidden: true, raw: true }); res.json({ ok: true, ...r }); } catch (e) { ysend(res, e); }
+        });
+        app.put(lb, ed, yjson, noStore, async (req, res) => {
+          const a = await editorFor(req, res, { mutating: true }); if (!a) return;
+          try {
+            const lesson = await les().upsert(a.editor_id, req.body || {});
+            audit('yael_lesson_upserted', a.id, { slug: lesson.slug, editor: a.id, version: lesson.version }, req.ip);
+            res.json({ ok: true, lesson, url: '/yael#lesson=' + lesson.slug });
+          } catch (e) { ysend(res, e); }
+        });
+        app.post(lb + '/:slug/:action(hide|unhide)', ed, noStore, async (req, res) => {
+          const a = await editorFor(req, res, { mutating: true }); if (!a) return;
+          try { res.json({ ok: true, lesson: await les().setStatus(req.params.slug, req.params.action === 'hide' ? 'hidden' : 'live') }); } catch (e) { ysend(res, e); }
+        });
+      }
     }
     if (corrections) {
       // dot-editor corrections (spec 2026-12-01-dot-corrections §6.1–§6.2): a batch goes live at once and is journaled.

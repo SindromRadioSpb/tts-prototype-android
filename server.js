@@ -1460,7 +1460,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/studio-media-editor.js?v=628",
   "/js/learning-compass-core.js",
   "/library.html",
-  "/js/library-ui.js?v=957",
+  "/js/library-ui.js?v=958",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-prefs.js?v=920",
@@ -4837,6 +4837,7 @@ require("./mediaqueue/mediaQueueRoutes").mountMediaQueueRoutes(app, {
   dotCoversDir: path.join(DATA_DIR, "dot-corpora", "covers"),
   // YAEL trainer v2: dot authors exams (null while the course is off).
   yaelCatalog: () => require("./yael-staging/routes.cjs").getCatalog(),
+  yaelLessons: () => require("./yael-staging/routes.cjs").getLessons(),
 });
 // Stage M3 (spec §5.2): each channel's RSS is read about once an hour (poll() skips channels read in the last 55 minutes),
 // first a few minutes after boot so frequent deploys do not leave candidates stale.

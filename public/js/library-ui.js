@@ -10193,9 +10193,9 @@ function corpusTrainerHref(id) {
 function dotInteractiveDescription() {
   const lang = String(document.documentElement.lang || 'ru').slice(0, 2).toLowerCase();
   const labels = {
-    ru: 'Интерактивный тренажёр · 4 урока и диагностика',
-    en: 'Interactive trainer · 4 lessons and a diagnostic',
-    he: 'תרגול אינטראקטיבי · 4 שיעורים ואבחון',
+    ru: 'Интерактивный тренажёр · курс из 9 уроков, диагностика и экзамены',
+    en: 'Interactive trainer · a 9-lesson course, a diagnostic and exams',
+    he: 'תרגול אינטראקטיבי · קורס של 9 שיעורים, אבחון ומבחנים',
   };
   return labels[lang] || labels.ru;
 }
@@ -13624,9 +13624,9 @@ function openPublicShare(catalog, work, returnFocus) {
 function renderTrainerCorpus(slug, main) {
   const lang = String(document.documentElement.lang || 'ru').slice(0, 2).toLowerCase();
   const T = {
-    ru: { kind: 'Корпус-тренажёр', lead: 'Здесь не читают тексты подряд, а готовятся к экзамену: диагностика, тренировка по разделам с подсказками, пробные экзамены и уроки по каждому навыку.', open: 'Открыть тренажёр', lessons: 'Уроки-шпаргалки', offline: 'Тренажёру нужен интернет.', sets: ['набор', 'набора', 'наборов'], items: ['задание', 'задания', 'заданий'],
+    ru: { kind: 'Корпус-тренажёр', lead: 'Здесь не читают тексты подряд, а готовятся к экзамену: диагностика, тренировка по разделам с подсказками, пробные экзамены и курс уроков-шпаргалок — от метода решения до сочинения.', open: 'Открыть тренажёр', lessons: 'Уроки-шпаргалки', offline: 'Тренажёру нужен интернет.', sets: ['набор', 'набора', 'наборов'], items: ['задание', 'задания', 'заданий'],
       steps: ['Диагностика — 12 заданий, покажет, с чего начать', 'Тренировка с подсказками и переводом по запросу', 'Пробный экзамен на время', 'Работа над ошибками и цель на день'] },
-    en: { kind: 'Trainer corpus', lead: 'Not texts to read in a row, but exam preparation: a diagnostic, section practice with hints, mock exams and a lesson per skill.', open: 'Open the trainer', lessons: 'Lessons', offline: 'The trainer needs a connection.', sets: ['set', 'sets', 'sets'], items: ['item', 'items', 'items'],
+    en: { kind: 'Trainer corpus', lead: 'Not texts to read in a row, but exam preparation: a diagnostic, section practice with hints, mock exams and a course of cheat-sheet lessons, from method to essay.', open: 'Open the trainer', lessons: 'Lessons', offline: 'The trainer needs a connection.', sets: ['set', 'sets', 'sets'], items: ['item', 'items', 'items'],
       steps: ['A 12-item diagnostic shows where to start', 'Practice with hints and translation on request', 'A timed mock exam', 'Mistakes review and a daily goal'] },
   }[lang === 'en' ? 'en' : 'ru'];
   const pub = publicCorpora.find(item => String(item.slug) === String(slug)) || {};

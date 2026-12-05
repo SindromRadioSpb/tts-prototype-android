@@ -9,15 +9,11 @@ const ex = require('./exams.cjs');
 
 const root = __dirname;
 const html = path.join(root,'client/index.html');
-const scriptFiles = {'client.js':'client.js','return.js':'return.js','app.css':'app.css','theme.js':'theme.js','lesson-shell.js':'lesson-shell.js','lesson.css':'lesson.css'};
-// Lesson → the trainer skill it prepares for (the sets offered at its end).
-const lessonKind = {'01':'C','02':'R','03':'G','04':'W'};
-const attr = v => String(v).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-// The trainer's device scope (client.js): the same 31-hash of the account id, so lesson progress shows on its home.
-const clientScope = id => { let h = 0; for (const c of String(id || 'acct')) h = (h * 31 + c.charCodeAt(0)) >>> 0; return 'u' + h.toString(36); };
-let sharedCatalog = null;
+const scriptFiles = {'client.js':'client.js','app.css':'app.css','theme.js':'theme.js'};
+const lessonsV2 = require('./lessons.cjs');
+let sharedCatalog = null, sharedLessons = null;
 const getCatalog = () => sharedCatalog;
-const lessonIds = ['01','02','03','04'];
+const getLessons = () => sharedLessons;
 
 function betaMode(raw) {
   // An invalid flag fails closed. The release explicitly opts in only on deployment.
@@ -38,8 +34,6 @@ function configuredMode(envValue, dataDir) {
 function register(app, {getDb,getIdentity,requireCsrf,jsonParser,mode,previewIds,dataDir}) {
   const selected = configuredMode(mode,dataDir);
   const allow = new Set(String(previewIds||'').split(',').map(x=>x.trim()).filter(Boolean));
-  const lessons = selected === 'off' ? null : Object.fromEntries(lessonIds.map(id=>
-    [id,fs.readFileSync(path.join(root,'lessons',id+'.html'),'utf8')]));
 
   const unavailable = res => res.status(404).json({ok:false,error:'YAEL_UNAVAILABLE'});
   function noStore(res) {
@@ -116,6 +110,16 @@ function register(app, {getDb,getIdentity,requireCsrf,jsonParser,mode,previewIds
       .then(r=>{if(r.imported||r.failed.length)console.log('[yael] exams import',JSON.stringify(r));}).catch(()=>{});
   };
   {const t=setTimeout(importTick,1500);t.unref?.();}
+  // Lessons v2 (docs/planning/YAEL_LESSONS_V2.md): repo seeds at start; a lesson dot edited is kept.
+  const lessonStore = lessonsV2.createLessons({getDb});
+  sharedLessons = lessonStore;
+  let seedTries=0;
+  const seedTick=()=>{
+    if(!dbReady()){if(++seedTries<60){const t=setTimeout(seedTick,2000);t.unref?.();}return;}
+    lessonStore.seedDir(path.join(root,'lessons','v2'))
+      .then(r=>{if(r.seeded||r.failed.length)console.log('[yael] lessons seed',JSON.stringify(r));}).catch(()=>{});
+  };
+  {const t=setTimeout(seedTick,1600);t.unref?.();}
   app.get('/api/yael/availability',async (_req,res)=>{
     const ready=dbReady();
     const diagnosticsReady=await loadBank().then(()=>ready,()=>false);
@@ -151,6 +155,30 @@ function register(app, {getDb,getIdentity,requireCsrf,jsonParser,mode,previewIds
       res.json({ok:true,bank,result:ex.score(bank,answers),kinds:ex.blockKinds(bank)});}catch(e){sendErr(res,e);}
   });
 
+  // ---- lessons v2: the course map, a lesson without keys, and its checks (stateless; progress lives on the device) ----
+  app.get('/api/yael/lessons',async(_req,res)=>{try{res.json({ok:true,lessons:await lessonStore.list(),parts:lessonsV2.PARTS});}catch(e){sendErr(res,e);}});
+  app.get('/api/yael/lessons/:slug',async(req,res)=>{try{res.json({ok:true,lesson:lessonsV2.draftLesson(await lessonStore.get(req.params.slug))});}catch(e){sendErr(res,e);}});
+  const answerOf=req=>{const a=req.body?.answer;return Number.isInteger(a)&&a>=0&&a<=3?a:null;};
+  app.post('/api/yael/lessons/:slug/hint',parsed,async(req,res)=>{
+    try{const L=await lessonStore.get(req.params.slug);const level=Number(req.body?.level);
+      if(![1,2,3].includes(level))return res.status(400).json({ok:false,error:'YAEL_INVALID_INPUT'});
+      res.json({ok:true,hint:lessonsV2.lessonHint(L,item(req),level)});}catch(e){sendErr(res,e);}
+  });
+  app.post('/api/yael/lessons/:slug/context',parsed,async(req,res)=>{
+    try{res.json({ok:true,context:lessonsV2.lessonContext(await lessonStore.get(req.params.slug),item(req))});}catch(e){sendErr(res,e);}
+  });
+  app.post('/api/yael/lessons/:slug/check',parsed,async(req,res)=>{
+    try{const a=answerOf(req);if(a===null)return res.status(400).json({ok:false,error:'YAEL_INVALID_ANSWER'});
+      res.json({ok:true,...lessonsV2.lessonCheck(await lessonStore.get(req.params.slug),item(req),a)});}catch(e){sendErr(res,e);}
+  });
+  app.post('/api/yael/lessons/:slug/worked',parsed,async(req,res)=>{
+    try{res.json({ok:true,...lessonsV2.lessonWorked(await lessonStore.get(req.params.slug))});}catch(e){sendErr(res,e);}
+  });
+  app.post('/api/yael/lessons/:slug/grade',parsed,async(req,res)=>{
+    try{const raw=req.body?.answers;if(raw===null||typeof raw!=='object'||Array.isArray(raw))return res.status(400).json({ok:false,error:'YAEL_INVALID_INPUT'});
+      res.json({ok:true,...lessonsV2.lessonGrade(await lessonStore.get(req.params.slug),raw)});}catch(e){sendErr(res,e);}
+  });
+
   function file(res,filePath){
     res.sendFile(filePath,{cacheControl:false,lastModified:false,etag:false});
   }
@@ -161,28 +189,12 @@ function register(app, {getDb,getIdentity,requireCsrf,jsonParser,mode,previewIds
     return file(res,html);
   });
   app.get('/yael/:script',(req,res)=>Object.hasOwn(scriptFiles,req.params.script)?file(res,path.join(root,'client',scriptFiles[req.params.script])):res.sendStatus(404));
-  app.get('/yael/lesson/:id',async (req,res)=>{
-    if(!Object.hasOwn(lessons,req.params.id))return res.sendStatus(404);
-    const nonce=randomBytes(18).toString('base64');
-    htmlPolicy(res,nonce);
-    const auth=await identity(req);
-    const scope=auth?createHash('sha256').update('lp-yael:v1:'+auth.user.id).digest('hex').slice(0,24):'guest';
-    let sets=[];
-    try {
-      const kind=lessonKind[req.params.id], list=sharedCatalog?await sharedCatalog.list():[];
-      sets=list.filter(e=>kind==='W'?e.kind==='mock':e.kind==='section'&&(e.sections||[]).some(x=>x.kind===kind)).slice(0,3)
-        .map(e=>({slug:e.slug,title:String((e.title&&e.title.ru)||e.slug)}));
-    } catch { sets=[]; }
-    // The trainer's shell around the lesson: one top bar, its theme and look, the step counter and the way back.
-    const shell='<link rel="stylesheet" href="/yael/app.css?v=4"><link rel="stylesheet" href="/yael/lesson.css?v=4"><script src="/yael/theme.js?v=4"></script>'
-      +'<div class="topbar"><div class="wrap"><a class="brand" href="/yael"><span class="brand-mark" aria-hidden="true">י</span><span>Подготовка к YAEL</span></a><span class="spacer"></span>'
-      +'<button class="icon-btn" id="theme-btn" type="button" hidden>🌗</button><a class="btn small ghost" id="yael-back" href="/yael#lessons">← Все уроки</a></div></div>'
-      +'<script src="/yael/lesson-shell.js?v=4" defer data-lesson="'+attr(req.params.id)+'" data-scope="'+attr(auth?clientScope(auth.user.id):'guest')+'" data-sets="'+attr(JSON.stringify(sets))+'"></script>';
-    const rendered=lessons[req.params.id].replace(/<nav class="yael-course-bar"[\s\S]*?<\/nav><script src="\/yael\/return\.js" defer><\/script>/,()=>shell)
-      .replaceAll('YAEL_SCRIPT_NONCE',nonce).replaceAll('YAEL_LEARNER_SCOPE','lp-yael:'+scope);
-    return res.type('html').send(rendered);
+  // r1 lesson pages are gone: their links (history, bookmarks) land on the same place in the v2 course.
+  app.get('/yael/lesson/:id',(req,res)=>{
+    const slug=Object.hasOwn(lessonsV2.LEGACY,req.params.id)?lessonsV2.LEGACY[req.params.id]:'';
+    res.redirect(302,slug?'/yael#lesson='+slug:'/yael#lessons');
   });
   return selected;
 }
 
-module.exports={register,betaMode,configuredMode,getCatalog};
+module.exports={register,betaMode,configuredMode,getCatalog,getLessons};
