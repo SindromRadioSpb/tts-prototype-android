@@ -10183,6 +10183,13 @@ function dotCorpusTitle(d) {
 function dotInteractiveHref(dot) {
   return dot?.interactive_entry === 'yael' && navigator.onLine ? '/yael' : null;
 }
+// A trainer corpus (interactive_entry) is entered as its trainer: its texts are the trainer's raw material,
+// not reading for the learner (owner decision 2026-12-05). Returns the trainer's address, or null.
+function corpusTrainerHref(id) {
+  const slug = String(id || '').startsWith('public:') ? String(id).slice(7) : String(id || '');
+  const pub = publicCorpora.find(item => item && String(item.slug) === slug);
+  return pub && pub.dot_corpus && pub.dot_corpus.interactive_entry === 'yael' ? '/yael' : null;
+}
 function dotInteractiveDescription() {
   const lang = String(document.documentElement.lang || 'ru').slice(0, 2).toLowerCase();
   const labels = {
@@ -13431,6 +13438,13 @@ function corpusNavTo(level, era, author) {
 }
 // Multi-corpus (B+C «витрина + линза», BRR_MULTI_CORPUS_DESIGN_2026_07_02.md): lateral switch.
 function corpusNavToCorpus(id, options = {}) {
+  // Entering a trainer corpus opens the trainer itself (online); a material link still opens its text.
+  const trainer = !options.preserveMaterialLink && typeof navigator !== 'undefined' && navigator.onLine ? corpusTrainerHref(id) : null;
+  if (trainer) {
+    // A link that landed on the corpus replaces itself, so Back from the trainer does not bounce into it again.
+    if (new URLSearchParams(location.search).has('public_corpus')) location.replace(trainer); else location.assign(trainer);
+    return;
+  }
   corpusNav = { corpus: id, level: 'home', era: null, author: null };
   roomCoursePosition = null; roomCourseAnchor = null;
   roomAtlasPosition = null;  // entering any corpus starts at its contents
@@ -13606,8 +13620,48 @@ function openPublicShare(catalog, work, returnFocus) {
   });
 }
 
+// The screen of a trainer corpus reached by Back or a saved state: not its texts, the way into the trainer.
+function renderTrainerCorpus(slug, main) {
+  const lang = String(document.documentElement.lang || 'ru').slice(0, 2).toLowerCase();
+  const T = {
+    ru: { kind: 'Корпус-тренажёр', lead: 'Здесь не читают тексты подряд, а готовятся к экзамену: диагностика, тренировка по разделам с подсказками, пробные экзамены и уроки по каждому навыку.', open: 'Открыть тренажёр', lessons: 'Уроки-шпаргалки', offline: 'Тренажёру нужен интернет.', sets: ['набор', 'набора', 'наборов'], items: ['задание', 'задания', 'заданий'],
+      steps: ['Диагностика — 12 заданий, покажет, с чего начать', 'Тренировка с подсказками и переводом по запросу', 'Пробный экзамен на время', 'Работа над ошибками и цель на день'] },
+    en: { kind: 'Trainer corpus', lead: 'Not texts to read in a row, but exam preparation: a diagnostic, section practice with hints, mock exams and a lesson per skill.', open: 'Open the trainer', lessons: 'Lessons', offline: 'The trainer needs a connection.', sets: ['set', 'sets', 'sets'], items: ['item', 'items', 'items'],
+      steps: ['A 12-item diagnostic shows where to start', 'Practice with hints and translation on request', 'A timed mock exam', 'Mistakes review and a daily goal'] },
+  }[lang === 'en' ? 'en' : 'ru'];
+  const pub = publicCorpora.find(item => String(item.slug) === String(slug)) || {};
+  const dot = pub.dot_corpus || {};
+  main.innerHTML = '';
+  const wrap = el('div', { class: 'corpus-nav public-corpus trainer-corpus', attrs: { 'data-public-corpus': slug } });
+  wrap.appendChild(corpusSwitcherBar('public:' + slug));
+  const card = el('section', { class: 'trainer-corpus-card', attrs: { 'aria-labelledby': 'trainerCorpusTitle' } });
+  const cover = dotCoverEl(dot.cover);
+  if (cover) card.appendChild(cover);
+  card.appendChild(el('p', { class: 'trainer-corpus-kind', text: T.kind }));
+  card.appendChild(el('h2', { text: dotCorpusTitle(dot) || String(pub.title || ''), attrs: { id: 'trainerCorpusTitle' } }));
+  card.appendChild(el('p', { class: 'trainer-corpus-lead', text: T.lead }));
+  const stats = el('p', { class: 'trainer-corpus-stats', attrs: { 'aria-live': 'polite' } });
+  card.appendChild(stats);
+  const ol = el('ol', { class: 'trainer-corpus-steps' });
+  for (const t of T.steps) ol.appendChild(el('li', { text: t }));
+  card.appendChild(ol);
+  const actions = el('div', { class: 'trainer-corpus-actions' });
+  actions.appendChild(el('a', { class: 'trainer-corpus-open', text: T.open, attrs: { href: '/yael' } }));
+  actions.appendChild(el('a', { class: 'trainer-corpus-lessons', text: T.lessons, attrs: { href: '/yael#lessons' } }));
+  card.appendChild(actions);
+  if (!navigator.onLine) card.appendChild(el('p', { class: 'trainer-corpus-offline', text: T.offline }));
+  wrap.appendChild(card);
+  main.appendChild(wrap);
+  fetch('/api/yael/exams', { credentials: 'same-origin' }).then(r => r.ok ? r.json() : null).then(j => {
+    if (!j || !Array.isArray(j.exams) || !stats.isConnected) return;
+    const items = j.exams.reduce((n, e) => n + (Number(e.item_count) || 0), 0);
+    const form = (n, w) => { const a = n % 10, b = n % 100; return w[n === 1 || (lang !== 'en' && a === 1 && b !== 11) ? 0 : lang !== 'en' && a >= 2 && a <= 4 && (b < 12 || b > 14) ? 1 : 2]; };
+    stats.textContent = roomNumber(j.exams.length) + ' ' + form(j.exams.length, T.sets) + ' · ' + roomNumber(items) + ' ' + form(items, T.items);
+  }).catch(() => {});
+}
 async function renderPublicCorpus(slug, token) {
   const main = $('roomContent'); if (!main || token !== corpusRenderToken) return;
+  if (corpusTrainerHref(slug)) { renderTrainerCorpus(slug, main); return; }
   showState('room.state.loading', '⏳');
   let catalog;
   try { catalog = await ensurePublicCatalog(slug); }

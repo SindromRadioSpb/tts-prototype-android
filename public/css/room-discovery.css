@@ -59,3 +59,21 @@ body.room-discovery-home .corpus-curated-link { margin:8px 16px; min-height:44px
   .discovery-primary { flex-wrap:wrap; }
   .discovery-search { flex-basis:100%; }
 }
+
+/* A trainer corpus (YAEL): its screen in the Room is the way into the trainer, not a list of texts. */
+.trainer-corpus-card{max-width:680px;margin:18px auto;padding:clamp(20px,4vw,34px);border-radius:22px;border:1px solid var(--theme-border-soft,#d5e2dd);
+  background:var(--theme-bg-surface,#fff);box-shadow:0 1px 2px #0d2a2210,0 8px 28px #0d2a2214;display:flex;flex-direction:column;gap:10px;align-items:flex-start}
+.trainer-corpus-card .dot-cover{width:56px;height:56px;border-radius:16px;font-size:1.7rem}
+.trainer-corpus-kind{margin:0;font-size:.78rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#17614e}
+.trainer-corpus-card h2{margin:0;font-size:clamp(1.5rem,4vw,2rem);line-height:1.2}
+.trainer-corpus-lead{margin:0;color:var(--theme-text-secondary,#4c625c);max-width:56ch}
+.trainer-corpus-stats{margin:0;font-weight:600;color:var(--theme-text-secondary,#4c625c);font-variant-numeric:tabular-nums}
+.trainer-corpus-stats:empty{display:none}
+.trainer-corpus-steps{margin:4px 0;padding-inline-start:1.3em;display:flex;flex-direction:column;gap:4px}
+.trainer-corpus-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:6px}
+.trainer-corpus-actions a{display:inline-flex;align-items:center;min-height:46px;padding:0 20px;border-radius:12px;font-weight:700;text-decoration:none}
+.trainer-corpus-open{background:#17614e;color:#fff}
+.trainer-corpus-lessons{border:1px solid var(--theme-border-medium,#c7d9d3);color:inherit}
+.trainer-corpus-offline{margin:0;color:#9a3412}
+body.theme-dark .trainer-corpus-kind{color:#67c9ac}body.theme-dark .trainer-corpus-open{background:#4fb79a;color:#06231b}
+@media (prefers-color-scheme:dark){body:not(.theme-light) .trainer-corpus-kind{color:#67c9ac}body:not(.theme-light) .trainer-corpus-open{background:#4fb79a;color:#06231b}}

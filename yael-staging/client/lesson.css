@@ -1,0 +1,89 @@
+/* Lessons in the trainer's look: loaded after each lesson's own <style>, so the same selectors win here.
+   Tokens come from app.css (light, dark, «Гуашь»); the lessons' engines and markup stay untouched. */
+:root{color:var(--ink);background:var(--bg);font:17px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.topbar{border-bottom:1px solid var(--line)}
+.topbar .wrap{max-width:900px}
+.topbar button.icon-btn{padding:0;border-radius:12px;background:var(--surface);border:1px solid var(--line)}
+.topbar .btn{border-radius:12px}
+
+/* header: the lesson's title card */
+body>header{max-width:none;margin:22px max(14px,calc((100% - 900px)/2)) 0;padding:clamp(20px,4vw,32px);border:1px solid var(--line);border-radius:22px;
+  background:var(--surface);box-shadow:var(--shadow)}
+html[data-look=gouache] body>header{background:color-mix(in srgb,var(--surface) 92%,transparent);backdrop-filter:blur(6px)}
+body>header .minor{font-size:.76rem;letter-spacing:.06em;text-transform:uppercase;font-weight:600;color:var(--accent)}
+body>header h1{font-size:clamp(1.6rem,4.6vw,2.3rem);margin:.25em 0 .35em}
+body>header p{color:var(--muted);margin:0}
+main,footer{max-width:900px}
+footer .minor{color:var(--muted)}
+#privacy{display:none}
+
+/* steps: numbered pills with the passed ones ticked */
+.lesson-step{margin:18px 0 4px;font-size:.82rem;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--muted)}
+#nav{counter-reset:step;gap:6px;margin:6px 0 18px;padding:6px;border-radius:16px;background:var(--surface-2);border:1px solid var(--line);
+  flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+#nav button{counter-increment:step;flex:none;display:inline-flex;align-items:center;gap:8px;min-height:40px;padding:0 14px 0 8px;border-radius:12px;
+  border:0;background:transparent;color:var(--muted);font-weight:600;font-size:.92rem}
+#nav button::before{content:counter(step);display:inline-grid;place-items:center;width:24px;height:24px;border-radius:999px;
+  background:var(--surface);border:1px solid var(--line);font-size:.78rem;color:var(--muted)}
+#nav button.passed::before{content:"✓";background:var(--ok-bg);border-color:transparent;color:var(--ok)}
+#nav button[aria-current=step]{background:var(--surface);color:var(--ink);box-shadow:var(--shadow)}
+#nav button[aria-current=step]::before{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+#nav button:hover{color:var(--ink)}
+
+/* buttons */
+button{background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:12px;min-height:44px;padding:0 16px;font-weight:600}
+button:hover{border-color:var(--accent)}
+button[aria-current=step],.primary,button.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.secondary{background:var(--surface-2)}
+.clickable-he button,.heTokens button{min-height:0;font-weight:400}
+.clickable-he button:hover{background:var(--accent-soft)}
+
+/* cards: questions, articles, feedback */
+#view h2{font-size:1.35rem;margin:.2em 0 .5em}
+article,fieldset{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);padding:clamp(14px,3vw,22px);margin:14px 0}
+legend{font-size:.82rem;font-weight:600;letter-spacing:.03em;color:var(--muted);text-transform:uppercase;padding:0 6px}
+blockquote[dir=rtl],.row [dir=rtl],.review-stem,.study-he{font-size:1.38rem;line-height:1.7}
+blockquote{margin:6px 0 14px;padding:12px 16px;border-radius:var(--radius-s);background:var(--surface-2);border-inline-start:0}
+.options{display:flex;flex-direction:column;gap:8px;margin-bottom:12px}
+label.choice{border:1.5px solid var(--line);border-radius:12px;padding:10px 14px;background:var(--surface);align-items:center;transition:border-color .15s,background .15s}
+label.choice:hover{border-color:var(--accent-2)}
+label.choice:has(input:checked){border-color:var(--accent);background:var(--accent-soft)}
+label.choice input{accent-color:var(--accent);width:18px;height:18px;flex:none}
+label.choice span{font-size:1.15rem}
+.correct{color:var(--ok)}.mistake{color:var(--bad)}
+.feedback,.summary{background:var(--accent-soft);border-radius:var(--radius-s);padding:14px 16px}
+.chosen-option,.right-option{background:var(--surface);border-color:var(--line);border-radius:12px}
+.phrase,.morph-info{background:var(--surface-2)}
+.gloss{color:var(--accent)}
+.sig-0{background:var(--hint-bg)!important}.sig-1{background:var(--ctx-bg)!important}.sig-2{background:var(--ok-bg)!important}
+.review-translation{color:var(--muted)}
+summary{color:var(--accent)}
+dialog{background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:20px}
+textarea,input[type=text]{background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:12px}
+.yael-course-bar{display:none}
+[lang=he]{font-family:"Noto Sans Hebrew","Arial Hebrew","Segoe UI",system-ui,sans-serif}
+
+/* the end of a lesson: straight into the trainer */
+.lesson-next{margin:22px 0;padding:20px;border-radius:var(--radius);background:var(--accent-soft);border:1px solid var(--line)}
+.lesson-next h2{margin:0 0 4px;font-size:1.15rem}.lesson-next p{margin:0 0 12px;color:var(--muted)}
+.lesson-next-row{display:flex;gap:8px;flex-wrap:wrap}
+.lesson-next .btn{border-radius:12px}
+@media(max-width:560px){body>header{margin:12px 10px 0;border-radius:18px}#nav button{padding:0 10px 0 6px}}
+
+/* the lessons' own surfaces, mapped onto the trainer's tokens (light, dark, «Гуашь») */
+.passage,.review-text,.chosen-option,.right-option{background:var(--surface);color:var(--ink)}
+.passage{border-radius:var(--radius-s)}
+.passage p{border-bottom-color:var(--line)}
+.lineno,.check-label,.mini,.minor,.model-comment,.model-role,.word-count{color:var(--muted)}
+.passage-jump,.gloss{color:var(--accent)}
+.evidence,.limit{background:var(--hint-bg);border-color:var(--hint-line);color:var(--ink)}
+.ev-word{background:var(--hint-bg)!important;box-shadow:inset 0 -2px 0 var(--hint-line)}
+.clock,.prompt{background:var(--surface-2);border-color:var(--line);color:var(--ink)}
+.clock.low{background:var(--hint-bg);color:var(--hint)}
+.essay,.plan-fields input{background:var(--surface);color:var(--ink);border-color:var(--line);border-radius:12px}
+.chosen-option{border-left-color:var(--bad)}.right-option{border-left-color:var(--ok)}
+.evidence-pick button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+dialog::backdrop{background:#0a2927a0}
+[tabindex="-1"]:focus{outline:none}
+.topbar .btn{white-space:nowrap}
+@media(max-width:430px){.topbar .brand span:not(.brand-mark){display:none}}

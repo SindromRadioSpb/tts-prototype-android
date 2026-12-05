@@ -9,7 +9,12 @@ const ex = require('./exams.cjs');
 
 const root = __dirname;
 const html = path.join(root,'client/index.html');
-const scriptFiles = {'client.js':'client.js','return.js':'return.js','app.css':'app.css'};
+const scriptFiles = {'client.js':'client.js','return.js':'return.js','app.css':'app.css','theme.js':'theme.js','lesson-shell.js':'lesson-shell.js','lesson.css':'lesson.css'};
+// Lesson → the trainer skill it prepares for (the sets offered at its end).
+const lessonKind = {'01':'C','02':'R','03':'G','04':'W'};
+const attr = v => String(v).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+// The trainer's device scope (client.js): the same 31-hash of the account id, so lesson progress shows on its home.
+const clientScope = id => { let h = 0; for (const c of String(id || 'acct')) h = (h * 31 + c.charCodeAt(0)) >>> 0; return 'u' + h.toString(36); };
 let sharedCatalog = null;
 const getCatalog = () => sharedCatalog;
 const lessonIds = ['01','02','03','04'];
@@ -162,7 +167,19 @@ function register(app, {getDb,getIdentity,requireCsrf,jsonParser,mode,previewIds
     htmlPolicy(res,nonce);
     const auth=await identity(req);
     const scope=auth?createHash('sha256').update('lp-yael:v1:'+auth.user.id).digest('hex').slice(0,24):'guest';
-    const rendered=lessons[req.params.id].replaceAll('YAEL_SCRIPT_NONCE',nonce).replaceAll('YAEL_LEARNER_SCOPE','lp-yael:'+scope);
+    let sets=[];
+    try {
+      const kind=lessonKind[req.params.id], list=sharedCatalog?await sharedCatalog.list():[];
+      sets=list.filter(e=>kind==='W'?e.kind==='mock':e.kind==='section'&&(e.sections||[]).some(x=>x.kind===kind)).slice(0,3)
+        .map(e=>({slug:e.slug,title:String((e.title&&e.title.ru)||e.slug)}));
+    } catch { sets=[]; }
+    // The trainer's shell around the lesson: one top bar, its theme and look, the step counter and the way back.
+    const shell='<link rel="stylesheet" href="/yael/app.css?v=4"><link rel="stylesheet" href="/yael/lesson.css?v=4"><script src="/yael/theme.js?v=4"></script>'
+      +'<div class="topbar"><div class="wrap"><a class="brand" href="/yael"><span class="brand-mark" aria-hidden="true">י</span><span>Подготовка к YAEL</span></a><span class="spacer"></span>'
+      +'<button class="icon-btn" id="theme-btn" type="button" hidden>🌗</button><a class="btn small ghost" id="yael-back" href="/yael#lessons">← Все уроки</a></div></div>'
+      +'<script src="/yael/lesson-shell.js?v=4" defer data-lesson="'+attr(req.params.id)+'" data-scope="'+attr(auth?clientScope(auth.user.id):'guest')+'" data-sets="'+attr(JSON.stringify(sets))+'"></script>';
+    const rendered=lessons[req.params.id].replace(/<nav class="yael-course-bar"[\s\S]*?<\/nav><script src="\/yael\/return\.js" defer><\/script>/,()=>shell)
+      .replaceAll('YAEL_SCRIPT_NONCE',nonce).replaceAll('YAEL_LEARNER_SCOPE','lp-yael:'+scope);
     return res.type('html').send(rendered);
   });
   return selected;

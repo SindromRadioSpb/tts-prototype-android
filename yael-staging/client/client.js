@@ -10,8 +10,13 @@
     R: { ru: 'Переформулирование', he: 'ניסוח מחדש', lesson: '02', icon: '🔁' },
     G: { ru: 'Понимание прочитанного', he: 'הבנת הנקרא', lesson: '03', icon: '📖' },
   };
-  const LESSONS = [['01', 'Связки', 'Как части предложения связаны между собой'], ['02', 'Переформулирование', 'Тот же смысл — другими словами'],
-    ['03', 'Чтение', 'Как находить опору в тексте'], ['04', 'Письменная мастерская', 'Позиция, аргументы, связки, вывод']];
+  // Lessons (yael-staging/lessons/*.html): what each teaches and which trainer section it prepares for.
+  // Progress comes from lesson-shell.js, which mirrors the lesson's current step into lp-yael:<scope>:lessons.
+  const LESSONS = [
+    { n: '01', kind: 'C', icon: '🧩', title: 'Связки и логика предложения', he: 'מילות קישור', min: 30, learn: ['причина и следствие', 'уступка и контраст', 'условие'] },
+    { n: '02', kind: 'R', icon: '🔁', title: 'Переформулирование без подмены смысла', he: 'ניסוח מחדש', min: 30, learn: ['охват: все / часть / только', 'отрицание', 'направление причины'] },
+    { n: '03', kind: 'G', icon: '📖', title: 'Чтение: найди опору в тексте', he: 'הבנת הנקרא', min: 35, learn: ['строка-доказательство', 'роль связки в тексте', 'вывод не сильнее текста'] },
+    { n: '04', kind: 'W', icon: '✍️', title: 'Письменная мастерская', he: 'חיבור', min: 40, learn: ['позиция', 'два довода', 'связки и вывод'] }];
   const GROUPS = [['diagnostic', 'Диагностика', 'С чего начать: короткий набор по всем разделам'], ['section', 'Тренировка по разделам', 'Один навык за раз — с подсказками и разбором'],
     ['mock', 'Пробные экзамены', 'Все разделы и время, как на экзамене']];
   const LETTERS = ['א', 'ב', 'ג', 'ד'];
@@ -348,6 +353,25 @@
         h('p', { text: 'Подсказки идут лесенкой: «как подойти» → «где искать» → «убрать два варианта». Перевод и слова — отдельный слой «Контекст». Всё это доступно в тренировке и не считается ошибкой: в итоге мы отдельно покажем, что вы решили сами.' }),
         h('p', { class: 'muted', text: 'Задания авторские, в формате экзамена. Это не официальный пробник NITE, и проценты здесь — не экзаменационный балл.' })));
   }
+  // ---------- lessons: one card per skill, with the step reached and the trainer section it leads to ----------
+  function lessonsPanel() {
+    const prog = store.get(scoped('lessons'), {});
+    return h('div', { class: 'lessons' }, LESSONS.map(L => {
+      const p = prog[L.n] || null, done = !!(p && p.done), started = !!p && !done;
+      const sets = catalog.filter(x => x.kind === 'section' && (x.sections || []).some(sc => sc.kind === L.kind));
+      const set = sets.find(x => !results().some(r => r.exam === x.slug)) || sets[0] || null;
+      const state = done ? '✓ Пройден' : started ? 'Шаг ' + (p.step + 1) + ' из ' + p.steps + (p.label ? ' · ' + p.label : '') : 'Не начат';
+      const card = h('article', { class: 'card lesson' + (done ? ' done' : '') },
+        h('div', { class: 'lesson-top' }, h('span', { class: 'lesson-icon', 'aria-hidden': 'true', text: L.icon }),
+          h('div', {}, h('div', { class: 'lesson-meta', text: 'Урок ' + L.n + ' · ' + L.min + ' мин' }), h('h3', { text: L.title }), h('span', { class: 'lesson-he', lang: 'he', dir: 'rtl', text: L.he }))),
+        h('ul', { class: 'lesson-learn' }, L.learn.map(t => h('li', { text: t }))),
+        h('div', { class: 'lesson-progress' }, h('div', { class: 'bar', role: 'img', 'aria-label': state }, h('span', { style: 'width:' + (done ? 100 : started ? Math.round(100 * p.step / Math.max(1, p.steps - 1)) : 0) + '%' })), h('small', { class: 'muted', text: state })),
+        h('div', { class: 'row-left' },
+          h('a', { class: 'btn small' + (done ? '' : ' primary'), href: '/yael/lesson/' + L.n }, done ? 'Повторить урок' : started ? 'Продолжить' : 'Открыть урок'),
+          set ? btn(done ? 'Закрепить: ' + KIND[L.kind].ru.toLowerCase() : 'Сразу к заданиям', e => startSheet(set, 'practice', e.currentTarget), 'btn small ghost') : null));
+      return card;
+    }));
+  }
   // ---------- today: daily goal + streak (answered items of finished sets) ----------
   const dayKey = t => { const d = new Date(t); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); };
   function today() {
@@ -385,11 +409,11 @@
     if (d && exOf(d.exam)) heroActions.append(btn('Продолжить: ' + titleOf(exOf(d.exam)), resume(d), 'btn primary'));
     if (rec) heroActions.append(btn(!results().length ? (rec.ex.kind === 'diagnostic' ? 'Начать с диагностики' : 'Начать тренировку') : rec.title.replace(/^Следующий шаг: /, 'Тренировать: '), e => startSheet(rec.ex, rec.mode, e.currentTarget), d ? 'btn' : 'btn primary'));
     heroActions.append(h('a', { class: 'btn ghost', href: '#about', onclick: e => { e.preventDefault(); const a = document.getElementById('about'); a.open = true; a.scrollIntoView({ behavior: 'smooth' }); } }, 'Как устроен экзамен'));
-    const nodes = [h('section', { class: 'hero' },
+    const nodes = [h('div', { class: 'scene' }, h('section', { class: 'hero' },
       h('div', { class: 'kicker', text: 'LinguistPro · экзамен по ивриту NITE' }),
       h('h1', { text: 'Готовимся к YAEL спокойно и по шагам' }),
       h('p', { class: 'lead', text: 'Короткие наборы заданий в формате экзамена, подсказки там, где застряли, перевод по запросу и разбор каждого ответа. Без регистрации — можно начать прямо сейчас.' }),
-      heroActions)];
+      heroActions))];
     if (results().length || mistakes.count) nodes.push(todayPanel(rec));
     if (!store.get('lp-yael:steps-hidden', false) && !results().length) {
       const steps = h('div', { class: 'card steps', role: 'list' },
@@ -419,10 +443,7 @@
     }
     const wp = wordsPanel();
     if (wp) nodes.push(h('div', { class: 'section-h' }, h('h2', { text: 'Мои слова' }), h('p', { text: 'сохраняйте слова из заданий — повторение по интервалам' })), wp);
-    nodes.push(h('div', { class: 'section-h' }, h('h2', { text: 'Уроки-шпаргалки' }), h('p', { text: 'коротко о каждом навыке, с примерами' })),
-      h('div', { class: 'lessons' }, LESSONS.map(([n, t, s]) => h('a', { class: 'card lesson', href: '/yael/lesson/' + n }, h('b', { text: n + ' · ' + t }), h('span', { text: s })))),
-      h('div', { class: 'section-h' }, h('h2', { text: 'Тексты для чтения' }), h('p', { text: 'полные материалы корпуса в Читальном зале' })),
-      h('a', { class: 'card lesson', href: '/library.html?public_corpus=dot-0c0237ae62ac-v1' }, h('b', { text: '📚 Корпус «Подготовка к YAEL»' }), h('span', { text: 'Тексты с огласовкой, переводом, статусами слов и тренажёром Зала' })));
+    nodes.push(h('div', { class: 'section-h', id: 'lessons' }, h('h2', { text: 'Уроки-шпаргалки' }), h('p', { text: 'по одному на каждый навык: пример → свои ответы → разбор → контроль' })), lessonsPanel());
     const ab = about(); ab.id = 'about'; nodes.push(h('div', { class: 'section-h' }, h('h2', { text: 'Об экзамене' })), ab);
     if (me && attemptsList.length) {
       const ul = h('ul', { class: 'list-plain history' });
@@ -436,6 +457,7 @@
     nodes.push(h('footer', { class: 'footer' }, h('span', { text: 'Авторские задания в формате экзамена. Не официальный пробник NITE и не прогноз балла.' }), h('a', { href: '/library.html' }, 'Читальный зал LinguistPro')));
     app.replaceChildren(...nodes);
     if (focusSlug) document.getElementById('exam-' + focusSlug)?.scrollIntoView({ block: 'center' });
+    else if (location.hash === '#lessons') document.getElementById('lessons')?.scrollIntoView({ block: 'start' });
   }
 
   // =====================================================================================================

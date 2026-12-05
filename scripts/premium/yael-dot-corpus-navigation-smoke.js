@@ -143,14 +143,18 @@ async function checks(browser, base, {fixtures, owner}, mode, out) {
         await page.getByRole("heading", { level: 1, name: /YAEL/ }).waitFor();
         assert.equal((await ctx.request.get(base + "/api/yael/attempts")).status(), 401, "navigation does not grant diagnostic access");
         await save("trainer");
-        await page.getByText("Дополнительные материалы", { exact: true }).click();
-        const supplemental = page.getByRole("link", { name: /Тексты для разбора/ });
-        const auxiliary = new URL(await supplemental.getAttribute("href"), base);
-        assert.equal(auxiliary.pathname, roomPath);
-        assert.equal(auxiliary.searchParams.get("public_corpus"), canonical.volume);
-        assert.equal(auxiliary.searchParams.has("public_work"), false);
-        await supplemental.click();
-        await readNavigation(page, base, canonical, true);
+        // A trainer corpus (owner decision 2026-12-05): the trainer does not send learners to the corpus texts,
+        // and the corpus page itself is the way into the trainer, not a list of texts.
+        assert.equal(await page.locator('a[href*="public_corpus="]').count(), 0, "trainer offers no raw corpus texts");
+        await page.goto(base + roomPath + "?public_corpus=" + encodeURIComponent(canonical.volume), { waitUntil: "domcontentloaded" });
+        await page.waitForURL(u => u.pathname === "/yael", { timeout: 20000 });
+        // A restored Room state (Back, saved presentation) shows the way into the trainer instead of texts.
+        await page.goto(base + roomPath + "#room=" + encodeURIComponent("public:" + canonical.volume), { waitUntil: "domcontentloaded" });
+        const landing = page.locator(".trainer-corpus-card");
+        await landing.waitFor({ timeout: 30000 });
+        assert.equal(await landing.locator('a[href="/yael"]').count(), 1, "trainer corpus page opens the trainer");
+        assert.equal(await page.locator('[data-public-work]').count(), 0, "trainer corpus page lists no texts");
+        await save("trainer-corpus");
       } else {
         assert.notEqual(await primary.getAttribute("href"), "/yael", "disabled trainer must not produce a dead course link");
         await primary.click();
@@ -183,10 +187,10 @@ async function checks(browser, base, {fixtures, owner}, mode, out) {
       await ownerPage.goto(base+roomPath+"#room=hub",{waitUntil:"domcontentloaded"});
       await ownerPage.locator(`.learning-corpus-category a[data-corpus="public:${canonical.volume}"]`).click();
       await ownerPage.getByRole("heading",{name:"Мои попытки"}).waitFor();
-      const resume=ownerPage.getByRole("link",{name:/Продолжить черновик/});
+      const resume=ownerPage.getByRole("link",{name:/^Продолжить ·/});
       assert.equal(await resume.getAttribute("href"),"/yael/attempt/"+attempt.id);
       await resume.click();
-      await ownerPage.locator('input[name=C01][value="2"]:checked').waitFor();
+      await ownerPage.locator('input[name=opt-C01][value="2"]:checked').waitFor();
       const continued=await ctx.request.get(base+"/api/yael/attempts/"+attempt.id);
       assert.equal(continued.status(),200);
       assert.deepEqual((await continued.json()).attempt.answers,existing.answers);
