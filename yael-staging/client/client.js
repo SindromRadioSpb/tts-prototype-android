@@ -120,7 +120,7 @@
   function tokens(text, { gloss = null, focus = '', ev = false, cls = '', tag = 'p' } = {}) {
     const box = h(tag, { class: 'tokens ' + cls + (gloss ? ' tappable' : ''), lang: 'he', dir: 'rtl' });
     const focusSet = new Set((strip(focus).match(WORD) || []));
-    const s = String(text || ''); let at = 0, j = 0;
+    const s = ltrRanges(text); let at = 0, j = 0;
     const pushText = t => t.split(/(_{2,})/).forEach(part => { if (/^_{2,}$/.test(part)) box.append(h('span', { class: 'blank', 'aria-label': 'пропуск' })); else if (part) box.append(part); });
     for (const m of s.matchAll(WORD)) {
       if (m.index > at) pushText(s.slice(at, m.index));
@@ -132,6 +132,29 @@
     }
     if (at < s.length) pushText(s.slice(at));
     return box;
+  }
+  // «שורות 2–5» in a right-to-left line would show as 5–2: a number range is isolated left to right when drawn
+  // (3.11.966). Isolates already stored in the text are dropped first. They are not letters, so the word
+  // indices of the context gloss stay the same.
+  function ltrRanges(text) {
+    return String(text || '').replace(/[\u2066-\u2069]/g, '').replace(/(\d+)(\s*[–—-]\s*)(\d+)/g, '\u2066$1$2$3\u2069');
+  }
+  // The text support of a review: consecutive printed lines go in one box («строки 2–5»), read as one passage.
+  function evidenceBoxes(block, rows) {
+    const list = rows.map(l => ({ l, i: block.lines.findIndex(x => x.id === l.id) })).filter(x => x.i >= 0).sort((a, b) => a.i - b.i);
+    const groups = [];
+    for (const x of list) {
+      const last = groups[groups.length - 1];
+      if (block.numbering === 'lines' && last && x.i === last[last.length - 1].i + 1) last.push(x); else groups.push([x]);
+    }
+    return groups.map(g => {
+      const a = g[0].i + 1, b = g[g.length - 1].i + 1;
+      const label = 'Опора в тексте · ' + (g.length > 1 ? 'строки ' + a + '–' + b : unitOf(block) + ' ' + a);
+      const body = h('p', { class: 'tokens ev-run', lang: 'he', dir: 'rtl' });
+      g.forEach((x, k) => { if (k) body.append(' '); body.append(tokens(x.l.he, { gloss: rowGloss(x.l), ev: true, tag: 'span' })); });
+      const ru = g.map(x => x.l.ru).filter(Boolean).join(' ');
+      return h('div', { class: 'evidence' }, h('div', { class: 'lbl', text: label }), body, ru ? h('p', { class: 'tr-line', text: ru }) : null);
+    });
   }
   // A passage numbered by printed lines (numbering "lines"): paragraph breaks, every fifth number stands out.
   const unitOf = block => block?.numbering === 'lines' ? 'строка' : 'предложение';
@@ -629,11 +652,13 @@
         passage = h('section', { class: 'card passage', 'aria-label': 'Текст' },
           h('h2', {}, h('span', { text: 'Текст для чтения' }), canSpeak && practice ? btn('🔊 Озвучить', () => speak(block.lines.map(l => l.he).join(' ')), 'chip') : null));
         const evLines = new Set((review?.evidence || []).map(e => e.line));
+        const holder = block.numbering === 'lines' ? h('div', { class: 'plines by-lines' }) : passage;
+        if (holder !== passage) passage.append(holder);
         block.lines.forEach((l, i) => {
           const line = h('div', { class: 'pline' + lineCls(block, l, i) + (litLine === i + 1 || evLines.has(l.id) ? ' lit' : ''), id: 'line-' + (i + 1) }, h('span', { class: 'no', text: i + 1 }),
             tokens(l.he, { focus, tag: 'div', gloss: cg.line(l.id), ev: evLines.has(l.id) }));
           const tr = review?.lines?.find(x => x.id === l.id)?.ru; if (tr) line.append(h('p', { class: 'tr', text: tr }));
-          passage.append(line);
+          holder.append(line);
         });
       }
 
@@ -730,10 +755,7 @@
     box.append(h('p', { class: 'why-right' }, mixed(review.why[review.correct])));
     if (review.alias) box.append(h('p', { class: 'muted', text: 'Навык: ' + review.alias[0] + ' — ' + review.alias[1] }));
     if (review.completed) box.append(h('div', { class: 'evidence' }, h('div', { class: 'lbl', text: 'Фраза целиком' }), he('p', review.completed)));
-    for (const l of review.lines || []) {
-      const i = block.lines.findIndex(x => x.id === l.id);
-      box.append(h('div', { class: 'evidence' }, h('div', { class: 'lbl', text: 'Опора в тексте · ' + unitOf(block) + ' ' + (i + 1) }), tokens(l.he, { gloss: rowGloss(l), ev: true }), l.ru ? h('p', { class: 'tr-line', text: l.ru }) : null));
-    }
+    box.append(...evidenceBoxes(block, review.lines || []));
     const ol = h('ol');
     review.review.slice(1).forEach((r, j) => ol.append(h('li', { class: j === review.correct ? 'correct' : '' }, tokens(r.he || q.options[j], { tag: 'span', gloss: rowGloss(r) }), r.ru ? h('p', { class: 'tr-line', text: r.ru }) : null, h('p', {}, mixed(review.why[j])))));
     box.append(h('details', {}, h('summary', {}, 'Разобрать все четыре варианта'), ol));
@@ -801,10 +823,7 @@
     if (stemRow?.ru) card.append(h('p', { class: 'tr-line', text: stemRow.ru }));
     card.append(h('p', { class: 'why-right', style: 'margin:0;font-weight:600' }, mixed(q.why[ch ?? q.correct])));
     if (q.completed) card.append(h('div', { class: 'evidence' }, h('div', { class: 'lbl', text: 'Фраза целиком' }), he('p', q.completed)));
-    for (const m of q.evidence || []) {
-      const li = block.lines.findIndex(l => l.id === m.line), l = block.lines[li]; if (!l) continue;
-      card.append(h('div', { class: 'evidence' }, h('div', { class: 'lbl', text: 'Опора в тексте · ' + unitOf(block) + ' ' + (li + 1) }), tokens(l.he, { gloss: rowGloss(l), ev: true }), l.ru ? h('p', { class: 'tr-line', text: l.ru }) : null));
-    }
+    card.append(...evidenceBoxes(block, (q.evidence || []).map(m => block.lines.find(l => l.id === m.line)).filter(Boolean)));
     const optRow = j => q.review?.[j + 1] || { he: q.options[j] };
     const cmp = h('div', { class: 'compare' });
     if (ch !== undefined && !ok) cmp.append(h('div', { class: 'mine' }, h('h4', { text: 'Ваш ответ' }), tokens(optRow(ch).he || q.options[ch], { gloss: rowGloss(optRow(ch)) }), optRow(ch).ru ? h('p', { class: 'tr-line', text: optRow(ch).ru }) : null));

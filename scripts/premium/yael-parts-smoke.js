@@ -26,12 +26,12 @@ const EXAM = {
     "משחקים": "игры", "הראשון": "первую", "הגיעו": "пришли", "מאות": "сотни", "תושבים": "жителей", "מהם": "из них", "ביקשו": "просили",
     "שעות": "часы", "פתיחה": "работы", "ארוכות": "длинные", "בערב": "вечером", "הבטיחה": "обещала", "לבדוק": "проверить", "הבקשה": "просьбу",
     "בספרייה": "в библиотеке", "הגשם": "дождь", "ירד": "шёл", "נשארנו": "мы остались", "בבית": "дома", "מה": "что", "ביקשו התושבים": "о чём просили жители",
-    "שעות פתיחה ארוכות": "долгие часы работы", "ספרים": "книги", "חדשים": "новые", "יותר": "больше", "חניה": "парковка", "בערב?": "вечером" },
+    "שעות פתיחה ארוכות": "долгие часы работы", "ספרים": "книги", "חדשים": "новые", "יותר": "больше", "חניה": "парковка", "בערב?": "вечером", "לפי": "согласно", "שורות": "строкам" },
   sections: [
     { kind: "C", part: 1, items: [item("הגשם ירד כל היום, ___ נשארנו בבית.", "Дождь шёл весь день, ___ мы остались дома.", "cause"),
       item("ירד גשם, ___ נשארנו בבית.", "Шёл дождь, ___ мы остались дома.", "cause")] },
     { kind: "G", part: 2, numbering: "lines", passage: lines.map((he, i) => ({ he, ru: "", ...(i === 4 ? { para: true } : {}) })),
-      items: [{ stem: "מה ביקשו התושבים?", stem_ru: "О чём просили жители?", skill: "evidence", correct: 2, evidence: [6, 7],
+      items: [{ stem: "לפי שורות 6–7, מה ביקשו התושבים?", stem_ru: "Согласно строкам 6–7, о чём просили жители?", skill: "evidence", correct: 2, evidence: [6, 7],
         options: [{ he: "ספרים חדשים", ru: "новые книги" }, { he: "חדר שקט", ru: "тихую комнату" }, { he: "שעות פתיחה ארוכות", ru: "долгие часы работы" }, { he: "חניה", ru: "парковку" }],
         why: ["О книгах в тексте не сказано.", "Комната уже есть (строка 3).", "Верно: строки 6–7.", "О парковке не сказано."] }] },
   ],
@@ -74,6 +74,9 @@ async function checks(browser, base, secret, out) {
     assert.equal(await page.locator(".pline.by-line").count(), 8);
     assert.equal(await page.locator(".pline.by-line.para").count(), 1);
     assert.equal(await page.locator(".pline.by-line.n5 .no").innerText(), "5");
+    // 3.11.966: on a phone the printed lines flow as paragraphs with small line markers
+    assert.equal(await page.locator(".pline.by-line").first().evaluate(e => getComputedStyle(e).display), "inline");
+    assert.equal(await page.locator(".plines.by-lines").evaluate(e => getComputedStyle(e).direction), "rtl");
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
     assert.ok(overflow <= 1, "part 2 overflows by " + overflow + "px");
     if (out) await page.screenshot({ path: path.join(out, "yael-parts-part2.png"), fullPage: false });
@@ -111,6 +114,25 @@ async function checks(browser, base, secret, out) {
     assert.equal(w.body.attempt.answers.C02, undefined, "a closed part takes no new answer");
     await ctx.close();
   }
+  // 4. practice on a phone: the range in the stem reads 6–7 left to right; the support of lines 6–7 is one box
+  {
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 850 }, serviceWorkers: "block" });
+    const page = await ctx.newPage(); watch(page);
+    await page.goto(base + "/yael#exam=mock-parts-qa");
+    await page.locator("#exam-mock-parts-qa").getByRole("button", { name: /Тренировка/ }).click();
+    await page.locator("dialog[open]").getByRole("button", { name: /Начать/ }).first().click();
+    await page.locator(".tabs .tab").nth(1).click();
+    const six = page.locator(".stem .w", { hasText: /^6$/ }), seven = page.locator(".stem .w", { hasText: /^7$/ });
+    const [x6, x7] = [await six.boundingBox(), await seven.boundingBox()];
+    assert.ok(x6.x < x7.x, "the range shows 6–7, not 7–6");
+    await page.locator(".opt").nth(2).click();
+    await page.getByRole("button", { name: "Проверить" }).click();
+    await page.locator(".feedback").waitFor();
+    assert.deepEqual(await page.locator(".feedback .evidence .lbl").allInnerTexts(), ["Опора в тексте · строки 6–7"]);
+    if (out) await page.locator(".feedback").screenshot({ path: path.join(out, "yael-parts-evidence.png") });
+    if (out) await page.screenshot({ path: path.join(out, "yael-parts-phone-practice.png"), fullPage: true });
+    await ctx.close();
+  }
   // 3. an exam without parts keeps one clock and every block at once (the format before 3.11.965)
   {
     const PLAIN = { ...EXAM, slug: "mock-plain-qa", minutes: 30, part_minutes: undefined, sections: EXAM.sections.map(({ part, ...s }) => s) };
@@ -127,7 +149,7 @@ async function checks(browser, base, secret, out) {
     await ctx.close();
   }
   assert.deepEqual(errors, []);
-  console.log("PASS YAEL parts: per-part clock, early finish, timeout → next part → essay → result, line-numbered passage, server lock, plain exam unchanged");
+  console.log("PASS YAEL parts: per-part clock, early finish, timeout → next part → essay → result, line-numbered passage, server lock, plain exam unchanged, phone flow, ranges, grouped support");
 }
 
 async function main() {

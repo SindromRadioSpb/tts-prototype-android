@@ -396,3 +396,17 @@ textarea.note{min-height:8rem;font-size:1rem}
 .pline.by-line.para { margin-top: 12px; }
 .pline.by-line .no { opacity: .45; font-size: .78em; }
 .pline.by-line.n5 .no { opacity: 1; font-weight: 700; }
+
+/* 3.11.966 — on a phone a printed line wraps into two or three rows: the passage flows as paragraphs and each line
+   number becomes a small marker where the line begins, like the margin of the paper exam. */
+@media (max-width: 640px) {
+  .plines.by-lines { direction: rtl; }
+  .plines.by-lines .pline.by-line { display: inline; padding: 0; margin: 0; border-radius: 4px; box-shadow: none; }
+  .plines.by-lines .pline.by-line > .tokens { display: inline; }
+  .plines.by-lines .pline.by-line::after { content: " "; }
+  .plines.by-lines .pline.by-line.para::before { content: ""; display: block; height: 12px; }
+  .plines.by-lines .pline.by-line .no { display: inline-block; vertical-align: super; font-size: .62rem; line-height: 1; padding: 0; margin: 0 .1em 0 .3em; min-width: 0; }
+  .plines.by-lines .pline.by-line .tr { display: block; }
+  .plines.by-lines [lang=he] { font-size: 1.18rem; line-height: 1.9; }
+}
+.evidence .ev-run [lang=he], .evidence .ev-run { font-size: 1.1rem; line-height: 1.7; }
