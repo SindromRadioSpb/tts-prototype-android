@@ -311,3 +311,22 @@
 Поле `requires` — уроки части, на которые опирается новый (для пилота — `["logic-cause"]`). Тексты и предложения —
 новые, не из других уроков и экзаменов (линтер это проверит).
 
+## 10. Уроки для навыков 3.11.964 (план 2026-12-06)
+
+Задания банка Б1–Б4 с этими навыками уже есть, а урока нет: ошибка ведёт в первый урок раздела. Каждый урок — один
+навык первым в `skills`; после публикации ошибки тренажёра по нему ведут сюда сами. Порядок — по доле на экзамене
+(паспорт §2–4), по одному уроку полным циклом §8.
+
+| # | slug | ord | part | Раздел | `skills` | `requires` |
+|---|---|---|---|---|---|---|
+| 1 | `logic-collocation` | 32 | logic | C | `collocation` | `start` |
+| 2 | `restate-lexical` | 52 | restate | R | `lexical` | `start` |
+| 3 | `logic-prepositions` | 34 | logic | C | `prepositions` | `start` |
+| 4 | `reading-vocab` | 64 | reading | G | `vocab-in-context` | `reading-evidence` |
+| 5 | `logic-word-form` | 36 | logic | C | `word-form` | `start` |
+| 6 | `restate-modality` | 42 | restate | R | `modality` | `restate-scope` |
+| 7 | `logic-time` | 38 | logic | C | `time` | `logic-cause` |
+| 8 | `reading-reference` | 66 | reading | G | `reference` | `reading-evidence` |
+
+`elaboration` (C) остаётся без урока до отдельного решения. Подробное задание автору — в сообщении dot от 2026-12-06.
+
