@@ -1,13 +1,16 @@
 'use strict';
 
-// YAEL practice beta. The payload is a frozen version per attempt. Only the explicitly projected
-// diagnostic is sent before submission; source JSON must stay outside static roots.
+// YAEL attempts. The payload is a frozen version per attempt. Only the explicitly projected draft is sent before an
+// answer is given; source JSON stays outside static roots. v2 (migration 113): an attempt belongs to an exam of the
+// catalog and runs in a mode — `exam` (no help, optional time limit) or `practice` (hint ladder, context layer, each
+// answer checked at once and then locked). The support the learner used is recorded and shown in the result.
 const { createHash, randomUUID } = require('node:crypto');
+const ex = require('./exams.cjs');
 
 const BASE = '/api/yael/attempts';
 const MAX_ESSAY_BYTES = 16_384;
 const MAX_BANK_BYTES = 524_288;
-const MAX_ATTEMPTS = 100;
+const MAX_ATTEMPTS = 300;
 const ATTEMPT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 function fail(status, code) {
   throw Object.assign(new Error(code), { status, code });
@@ -23,80 +26,60 @@ const own = Object.hasOwn;
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const hasOnly = (object, keys) => isObject(object) && Object.keys(object).every(k => keys.includes(k));
 const grouped = bank => bank.blocks.flatMap(block => block.items);
+const validateBank = ex.validateBank;
 
-function validateBank(bank) {
-  const ids = new Set();
-  const blockIds = ['C', 'R', 'G'];
-  if (typeof bank?.id !== 'string' || !Array.isArray(bank.blocks) || bank.blocks.length !== 3 || !isObject(bank.specs)
-      || typeof bank.writing?.he !== 'string' || typeof bank.writing.title !== 'string') {
-    fail(503, 'YAEL_BANK_INVALID');
-  }
-  for (const [index, block] of bank.blocks.entries()) {
-    if (block?.id !== blockIds[index] || typeof bank.specs[block.id]?.title !== 'string'
-        || typeof block.title !== 'string' || !Array.isArray(block.lines) || !Array.isArray(block.items) || block.items.length !== 4) {
-      fail(503, 'YAEL_BANK_INVALID');
-    }
-    for (const line of block.lines) {
-      if (typeof line?.id !== 'string' || typeof line.he !== 'string') fail(503, 'YAEL_BANK_INVALID');
-    }
-    for (const q of block.items) {
-      if (!new RegExp(`^${block.id}0[1-4]$`).test(q?.id) || ids.has(q.id) || typeof q.stem !== 'string'
-          || !Array.isArray(q.options) || q.options.length !== 4 || q.options.some(o => typeof o !== 'string')
-          || !Number.isInteger(q.correct) || q.correct < 0 || q.correct > 3
-          || !Array.isArray(q.why) || q.why.length !== 4 || q.why.some(reason => typeof reason !== 'string')
-          || typeof q.skill !== 'string' || !Array.isArray(q.review) || !Array.isArray(q.evidence)) {
-        fail(503, 'YAEL_BANK_INVALID');
-      }
-      ids.add(q.id);
-    }
-  }
-}
-
-function draftBank(bank, withWriting) {
-  return {
-    id: bank.id,
-    blocks: bank.blocks.map(b => ({
-      id: b.id, title: b.title,
-      lines: b.lines.map(l => ({ id: l.id, he: l.he })),
-      items: b.items.map(q => ({ id: q.id, stem: q.stem, options: q.options })),
-    })),
-    specs: Object.fromEntries(bank.blocks.map(b => [b.id, { title: bank.specs[b.id].title }])),
-    writing: withWriting ? { title: bank.writing.title, he: bank.writing.he } : null,
-  };
-}
 function summary(row) {
+  let result = null;
+  try { result = row.result_json ? JSON.parse(row.result_json) : null; } catch (_) { result = null; }
   return {
     id: row.id, status: row.submitted_at ? 'submitted' : 'draft',
     version: row.version, revision: row.revision, withWriting: Boolean(row.with_writing),
     createdAt: row.created_at, updatedAt: row.updated_at, submittedAt: row.submitted_at,
+    exam: row.exam_slug || 'diagnostic', mode: row.mode || 'exam', timeLimit: row.time_limit_s || null, score: result,
   };
 }
-function score(bank, answers) {
-  const counts = { total: 0, correct: 0, wrong: 0, blank: 0 };
-  const items = [];
-  const groups = {};
-  for (const block of bank.blocks) {
-    const group = groups[block.id] = { total: block.items.length, correct: 0, wrong: 0, blank: 0 };
-    for (const question of block.items) {
-      const selected = answers[question.id] ?? null;
-      const status = selected === null ? 'blank' : selected === question.correct ? 'correct' : 'wrong';
-      counts[status]++;
-      counts.total++;
-      group[status]++;
-      items.push({ id: question.id, block: block.id, status, selected, correct: question.correct });
-    }
+const parseSupport = row => { try { const s = JSON.parse(row.support_json || '{}'); return isObject(s) ? s : {}; } catch (_) { return {}; } };
+// Revealed help, re-sent on every read so a reload shows exactly what the learner had opened.
+function revealed(bank, answers, support) {
+  const out = {};
+  for (const [id, s] of Object.entries(support)) {
+    if (!isObject(s) || !ex.findItem(bank, id)) continue;
+    const item = {};
+    if (s.hint) item.hints = [1, 2, 3].slice(0, s.hint).map(level => ex.hint(bank, id, level));
+    if (s.context) item.context = ex.context(bank, id);
+    if (s.checked) item.review = { ...ex.itemReview(bank, id), selected: answers[id] ?? null };
+    out[id] = item;
   }
-  return { ...counts, groups, items };
+  return out;
+}
+function supportTotals(bank, support) {
+  const t = { hinted: 0, context: 0, independent: 0 };
+  for (const q of grouped(bank)) {
+    const s = support[q.id] || {};
+    if (s.hint) t.hinted++; if (s.context) t.context++;
+    if (!s.hint && !s.context) t.independent++;
+  }
+  return t;
 }
 function view(row) {
   const bank = JSON.parse(row.bank_json);
   const answers = JSON.parse(row.answers_json);
+  const support = parseSupport(row);
   const withWriting = Boolean(row.with_writing);
+  const submitted = Boolean(row.submitted_at);
+  const result = submitted ? { ...ex.score(bank, answers), support: supportTotals(bank, support) } : null;
+  if (result && row.time_limit_s) {
+    const spent = (Date.parse(row.submitted_at) - Date.parse(row.created_at)) / 1000;
+    result.overtime = Number.isFinite(spent) && spent > row.time_limit_s + 30;
+  }
   return {
     ...summary(row),
     answers, essay: row.essay,
-    bank: row.submitted_at ? { ...bank, writing: withWriting ? bank.writing : null } : draftBank(bank, withWriting),
-    result: row.submitted_at ? score(bank, answers) : null,
+    bank: submitted ? { ...bank, writing: withWriting ? bank.writing : null } : ex.draftBank(bank, withWriting),
+    kinds: ex.blockKinds(bank),
+    help: submitted ? {} : revealed(bank, answers, support),
+    support: Object.fromEntries(Object.entries(support).map(([id, s]) => [id, { hint: s.hint || 0, context: Boolean(s.context), checked: Boolean(s.checked) }])),
+    result,
   };
 }
 function normalizeState(body, row) {
@@ -107,6 +90,7 @@ function normalizeState(body, row) {
   if (!row.with_writing && body.essay !== '') fail(400, 'YAEL_WRITING_DISABLED');
   if (Buffer.byteLength(body.essay, 'utf8') > MAX_ESSAY_BYTES) fail(413, 'YAEL_ESSAY_TOO_LONG');
   const ids = new Set(grouped(JSON.parse(row.bank_json)).map(q => q.id));
+  const support = parseSupport(row), stored = JSON.parse(row.answers_json);
   const clean = {};
   for (const [id, answer] of Object.entries(body.answers)) {
     if (!ids.has(id) || !Number.isInteger(answer) || answer < 0 || answer > 3) {
@@ -114,13 +98,25 @@ function normalizeState(body, row) {
     }
     clean[id] = answer;
   }
+  // A checked practice answer is locked: the client may not rewrite it after seeing the key.
+  for (const [id, s] of Object.entries(support)) {
+    if (s && s.checked && own(stored, id)) clean[id] = stored[id];
+  }
   return { answers: JSON.stringify(clean), essay: body.essay, revision: body.revision };
+}
+function compactScore(bank, answers, support) {
+  const s = ex.score(bank, answers);
+  return { correct: s.correct, total: s.total, wrong: s.wrong, blank: s.blank,
+    groups: Object.fromEntries(Object.entries(s.groups).map(([id, g]) => [id, { kind: g.kind, correct: g.correct, total: g.total }])),
+    support: supportTotals(bank, support),
+    misses: s.items.filter(i => i.status !== 'correct').map(i => i.id) };
 }
 
 function createYaelService({
   getDb,
   migrationsReady = () => true,
-  loadBank = async () => fail(503,'YAEL_BANK_UNAVAILABLE'),
+  loadBank = async () => fail(503, 'YAEL_BANK_UNAVAILABLE'),
+  catalog = null,
   now = () => new Date().toISOString(),
 }) {
   const ready = () => {
@@ -140,24 +136,56 @@ function createYaelService({
   function checkUser(user) {
     if (typeof user !== 'string' || !user) fail(401, 'UNAUTHENTICATED');
   }
+  async function examBank(slug) {
+    if (slug === 'diagnostic' || !catalog) {
+      if (slug !== 'diagnostic') fail(404, 'YAEL_EXAM_NOT_FOUND');
+      return { bank: await loadBank(), minutes: 0 };
+    }
+    const { bank, meta } = await catalog.get(slug);
+    return { bank, minutes: meta.minutes || 0 };
+  }
+  async function supportWrite(db, row, user, mutate) {
+    const support = parseSupport(row), answers = JSON.parse(row.answers_json);
+    const out = mutate(support, answers);
+    const changed = await run(db, `UPDATE yael_attempts SET support_json=?, answers_json=?, revision=revision+1, updated_at=?
+      WHERE id=? AND user_id=? AND revision=? AND submitted_at IS NULL`,
+    [JSON.stringify(support), JSON.stringify(answers), now(), row.id, user, row.revision]);
+    if (!changed) fail(409, 'YAEL_STALE');
+    return { out, attempt: view(await owned(db, user, row.id)) };
+  }
+  async function practiceRow(user, id, item) {
+    const db = await ready();
+    const row = await owned(db, user, id);
+    if (row.submitted_at) fail(409, 'YAEL_SUBMITTED');
+    if ((row.mode || 'exam') !== 'practice') fail(409, 'YAEL_MODE');
+    if (typeof item !== 'string' || !ex.findItem(JSON.parse(row.bank_json), item)) fail(400, 'YAEL_INVALID_INPUT');
+    return { db, row, bank: JSON.parse(row.bank_json) };
+  }
 
   return {
     async list(user) {
       checkUser(user);
       const db = await ready();
-      const rows = await all(db, `SELECT id, version, revision, with_writing, created_at, updated_at, submitted_at
+      const rows = await all(db, `SELECT id, version, revision, with_writing, created_at, updated_at, submitted_at,
+        exam_slug, mode, time_limit_s, result_json
         FROM yael_attempts WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT ?`, [user, MAX_ATTEMPTS]);
       return rows.map(summary);
     },
     async create(user, body) {
       checkUser(user);
-      if (!hasOnly(body, ['withWriting']) || (own(body, 'withWriting') && typeof body.withWriting !== 'boolean')) {
+      if (!hasOnly(body, ['withWriting', 'exam', 'mode', 'timed']) || (own(body, 'withWriting') && typeof body.withWriting !== 'boolean')
+        || (own(body, 'exam') && typeof body.exam !== 'string') || (own(body, 'mode') && !['exam', 'practice'].includes(body.mode))
+        || (own(body, 'timed') && typeof body.timed !== 'boolean')) {
         fail(400, 'YAEL_INVALID_INPUT');
       }
-      const bankJson = JSON.stringify(await loadBank());
+      const slug = body.exam || 'diagnostic', mode = body.mode || 'exam';
+      const { bank: loaded, minutes } = await examBank(slug);
+      const bankJson = JSON.stringify(loaded);
       const bank = bankJson && JSON.parse(bankJson);
       if (!bankJson || Buffer.byteLength(bankJson, 'utf8') > MAX_BANK_BYTES) fail(503, 'YAEL_BANK_INVALID');
       validateBank(bank);
+      const withWriting = Boolean(body.withWriting && bank.writing);
+      const limit = mode === 'exam' && body.timed !== false && minutes > 0 ? minutes * 60 : null;
       const version = createHash('sha256').update(bankJson).digest('hex');
       const db = await ready();
       const time = now();
@@ -167,9 +195,9 @@ function createYaelService({
       await run(db, 'INSERT INTO yael_content_versions(version,bank_json) VALUES (?,?) ON CONFLICT(version) DO NOTHING',
         [version, bankJson]);
       const changed = await run(db, `INSERT INTO yael_attempts
-        (id,user_id,version,with_writing,created_at,updated_at)
-        SELECT ?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM yael_attempts WHERE user_id=?) < ?`,
-      [id, user, version, body.withWriting ? 1 : 0, time, time, user, MAX_ATTEMPTS]);
+        (id,user_id,version,with_writing,created_at,updated_at,exam_slug,mode,time_limit_s)
+        SELECT ?,?,?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM yael_attempts WHERE user_id=?) < ?`,
+      [id, user, version, withWriting ? 1 : 0, time, time, slug, mode, limit, user, MAX_ATTEMPTS]);
       if (!changed) fail(429, 'YAEL_ATTEMPT_LIMIT');
       return view(await owned(db, user, id));
     },
@@ -186,16 +214,48 @@ function createYaelService({
       const state = normalizeState(body, row);
       if (row.revision !== state.revision) fail(409, 'YAEL_STALE');
       const time = now();
+      const result = submit ? JSON.stringify(compactScore(JSON.parse(row.bank_json), JSON.parse(state.answers), parseSupport(row))) : null;
       const changed = await run(db, `UPDATE yael_attempts
-        SET revision = revision + 1, answers_json=?, essay=?, updated_at=?, submitted_at=?
+        SET revision = revision + 1, answers_json=?, essay=?, updated_at=?, submitted_at=?, result_json=?
         WHERE id=? AND user_id=? AND revision=? AND submitted_at IS NULL`,
-      [state.answers, state.essay, time, submit ? time : null, id, user, state.revision]);
+      [state.answers, state.essay, time, submit ? time : null, result, id, user, state.revision]);
       const latest = await owned(db, user, id);
       if (!changed) {
         if (latest.submitted_at && submit) return view(latest);
         fail(409, latest.submitted_at ? 'YAEL_SUBMITTED' : 'YAEL_STALE');
       }
       return view(latest);
+    },
+    /** Practice: the next rung of the hint ladder for one item (1 strategy → 2 where to look → 3 two options removed). */
+    async hint(user, id, item) {
+      const { db, row, bank } = await practiceRow(user, id, item);
+      const { out, attempt } = await supportWrite(db, row, user, support => {
+        const s = support[item] = isObject(support[item]) ? support[item] : {};
+        if (s.checked) return null;
+        s.hint = Math.min(3, (s.hint || 0) + 1);
+        return ex.hint(bank, item, s.hint);
+      });
+      return { hint: out, attempt };
+    },
+    /** Practice: the context layer of an item (translation + words). Recorded as support, not as a mistake. */
+    async context(user, id, item) {
+      const { db, row, bank } = await practiceRow(user, id, item);
+      const { attempt } = await supportWrite(db, row, user, support => {
+        const s = support[item] = isObject(support[item]) ? support[item] : {};
+        s.context = true;
+      });
+      return { context: ex.context(bank, item), attempt };
+    },
+    /** Practice: check one answer; it is then locked and its full review is returned. */
+    async check(user, id, item, answer) {
+      if (!Number.isInteger(answer) || answer < 0 || answer > 3) fail(400, 'YAEL_INVALID_ANSWER');
+      const { db, row, bank } = await practiceRow(user, id, item);
+      const { attempt } = await supportWrite(db, row, user, (support, answers) => {
+        const s = support[item] = isObject(support[item]) ? support[item] : {};
+        if (s.checked) return;
+        s.checked = true; answers[item] = answer;
+      });
+      return { review: attempt.help[item]?.review || null, attempt };
     },
   };
 }
@@ -228,6 +288,9 @@ function registerYael(app, { requireUser, requireCsrf, ...deps }) {
     { mutation: true }));
   app.post(BASE + '/:id/submit', wrap(async (user, req) => ({ attempt: await service.write(user, req.params.id, req.body, true) }),
     { mutation: true }));
+  app.post(BASE + '/:id/hint', wrap(async (user, req) => service.hint(user, req.params.id, req.body?.item), { mutation: true }));
+  app.post(BASE + '/:id/context', wrap(async (user, req) => service.context(user, req.params.id, req.body?.item), { mutation: true }));
+  app.post(BASE + '/:id/check', wrap(async (user, req) => service.check(user, req.params.id, req.body?.item, req.body?.answer), { mutation: true }));
   return service;
 }
 

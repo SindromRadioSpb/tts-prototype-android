@@ -4,10 +4,14 @@ const path = require('node:path');
 const fs = require('node:fs');
 const {createHash, randomBytes} = require('node:crypto');
 const { registerYael, validateBank, MAX_BANK_BYTES } = require('./backend.cjs');
+const { createCatalog } = require('./catalog.cjs');
+const ex = require('./exams.cjs');
 
 const root = __dirname;
 const html = path.join(root,'client/index.html');
-const scriptFiles = {'client.js':'client.js','return.js':'return.js'};
+const scriptFiles = {'client.js':'client.js','return.js':'return.js','app.css':'app.css'};
+let sharedCatalog = null;
+const getCatalog = () => sharedCatalog;
 const lessonIds = ['01','02','03','04'];
 
 function betaMode(raw) {
@@ -56,7 +60,7 @@ function register(app, {getDb,getIdentity,requireCsrf,jsonParser,mode,previewIds
 
   function htmlPolicy(res,nonce) {
     const scripts = nonce ? `'self' 'nonce-${nonce}'` : "'self'";
-    res.set('Content-Security-Policy', `default-src 'none'; style-src 'unsafe-inline'; script-src ${scripts}; connect-src 'self'; img-src 'self' data:; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'none'`);
+    res.set('Content-Security-Policy', `default-src 'none'; style-src 'self' 'unsafe-inline'; script-src ${scripts}; connect-src 'self'; img-src 'self' data:; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'none'`);
   }
   // Cookie-based write requests are gated before even the small JSON parser. The
   // real API handlers retain their own authorization via the request-scoped identity.
@@ -95,10 +99,51 @@ function register(app, {getDb,getIdentity,requireCsrf,jsonParser,mode,previewIds
       throw Object.assign(new Error('YAEL_BANK_UNAVAILABLE'),{status:503,code:'YAEL_BANK_UNAVAILABLE'});
     }
   };
-  registerYael(app,{getDb,requireUser:needIdentity,requireCsrf,loadBank});
+  const catalog = createCatalog({getDb,loadDiagnostic:()=>loadBank()});
+  sharedCatalog = catalog;
+  registerYael(app,{getDb,requireUser:needIdentity,requireCsrf,loadBank,catalog});
+  // Operator provisioning: DATA_DIR/yael/exams/*.json are upserted at start (unchanged files are no-ops).
+  const dbReady=()=>{try{return Boolean(require('../db/migrate').getMigrationsHealth().ok&&getDb());}catch{return false;}};
+  let importTries=0;
+  const importTick=()=>{
+    if(!dbReady()){if(++importTries<60){const t=setTimeout(importTick,2000);t.unref?.();}return;}
+    catalog.importDir(path.resolve(dataDir,'yael','exams'))
+      .then(r=>{if(r.imported||r.failed.length)console.log('[yael] exams import',JSON.stringify(r));}).catch(()=>{});
+  };
+  {const t=setTimeout(importTick,1500);t.unref?.();}
   app.get('/api/yael/availability',async (_req,res)=>{
-    const diagnosticsReady=await loadBank().then(()=>require('../db/migrate').getMigrationsHealth().ok,()=>false);
-    res.json({available:true,diagnosticsReady});
+    const ready=dbReady();
+    const diagnosticsReady=await loadBank().then(()=>ready,()=>false);
+    const exams=ready?await catalog.list().then(l=>l.length,()=>0):0;
+    res.json({available:true,diagnosticsReady,examsReady:exams>0});
+  });
+  // ---- catalog + guest practice (stateless: nothing is stored; an account keeps history) ----
+  const sendErr=(res,e)=>{const known=/^YAEL_/.test(e?.code||'')&&Number.isInteger(e.status);res.status(known?e.status:500).json({ok:false,error:known?e.code:'YAEL_SERVICE_ERROR',detail:known?e.detail||null:null});};
+  const parsed=(req,res,next)=>jsonParser(req,res,err=>err?res.status(400).json({ok:false,error:'YAEL_INVALID_JSON'}):next());
+  app.get('/api/yael/exams',async(_req,res)=>{try{res.json({ok:true,exams:await catalog.list()});}catch(e){sendErr(res,e);}});
+  app.get('/api/yael/exams/:slug',async(req,res)=>{
+    try{const {meta,bank}=await catalog.get(req.params.slug);res.json({ok:true,exam:meta,bank:ex.draftBank(bank,true),kinds:ex.blockKinds(bank)});}catch(e){sendErr(res,e);}
+  });
+  const item=req=>typeof req.body?.item==='string'?req.body.item:'';
+  app.post('/api/yael/exams/:slug/hint',parsed,async(req,res)=>{
+    try{const {bank}=await catalog.get(req.params.slug);const level=Number(req.body?.level);
+      if(![1,2,3].includes(level))return res.status(400).json({ok:false,error:'YAEL_INVALID_INPUT'});
+      res.json({ok:true,hint:ex.hint(bank,item(req),level)});}catch(e){sendErr(res,e);}
+  });
+  app.post('/api/yael/exams/:slug/context',parsed,async(req,res)=>{
+    try{const {bank}=await catalog.get(req.params.slug);res.json({ok:true,context:ex.context(bank,item(req))});}catch(e){sendErr(res,e);}
+  });
+  app.post('/api/yael/exams/:slug/check',parsed,async(req,res)=>{
+    try{const {bank}=await catalog.get(req.params.slug);const answer=req.body?.answer;
+      if(!Number.isInteger(answer)||answer<0||answer>3)return res.status(400).json({ok:false,error:'YAEL_INVALID_ANSWER'});
+      res.json({ok:true,review:{...ex.itemReview(bank,item(req)),selected:answer}});}catch(e){sendErr(res,e);}
+  });
+  app.post('/api/yael/exams/:slug/grade',parsed,async(req,res)=>{
+    try{const {bank}=await catalog.get(req.params.slug);const raw=req.body?.answers;
+      if(raw===null||typeof raw!=='object'||Array.isArray(raw))return res.status(400).json({ok:false,error:'YAEL_INVALID_INPUT'});
+      const ids=new Set(bank.blocks.flatMap(b=>b.items.map(q=>q.id)));const answers={};
+      for(const [k,v] of Object.entries(raw))if(ids.has(k)&&Number.isInteger(v)&&v>=0&&v<=3)answers[k]=v;
+      res.json({ok:true,bank,result:ex.score(bank,answers),kinds:ex.blockKinds(bank)});}catch(e){sendErr(res,e);}
   });
 
   function file(res,filePath){
@@ -123,4 +168,4 @@ function register(app, {getDb,getIdentity,requireCsrf,jsonParser,mode,previewIds
   return selected;
 }
 
-module.exports={register,betaMode,configuredMode};
+module.exports={register,betaMode,configuredMode,getCatalog};

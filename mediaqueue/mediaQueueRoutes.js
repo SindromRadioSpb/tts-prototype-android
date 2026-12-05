@@ -17,7 +17,7 @@ function storageErrorCode(error) {
 const safeEqual =(a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 
 function mountMediaQueueRoutes(app, { queue, relayAuth, resolveUser, audit = () => {}, readLimiter = null, writeLimiter = null, workerLimiter = null,
-  editorAuth = null, dailyPublisher = null, dotTask = null, editorLimiter = null, channels = null, corrections = null, atlasCorrections = null, benyehudaCorrections = null, personalCorrections = null, dotCorpora = null, dotCoversDir = null }) {
+  editorAuth = null, dailyPublisher = null, dotTask = null, editorLimiter = null, channels = null, corrections = null, atlasCorrections = null, benyehudaCorrections = null, personalCorrections = null, dotCorpora = null, dotCoversDir = null, yaelCatalog = null }) {
   const pass = (req, res, next) => next();
   const read = readLimiter || pass, write = writeLimiter || pass, worker = workerLimiter || pass;
   const json = express.json({ limit: '16kb' });
@@ -331,6 +331,35 @@ function mountMediaQueueRoutes(app, { queue, relayAuth, resolveUser, audit = () 
       app.get(own + '/:id/journal', read, noStore, async (req, res) => {
         const o = await ownerFor(req, res); if (!o) return;
         try { res.json({ ok: true, events: await dotCorpora.journal(req.params.id, req.query.limit) }); } catch (e) { sendDot(res, e); }
+      });
+    }
+    if (yaelCatalog) {
+      // YAEL trainer v2 (docs/planning/YAEL_TRAINER_V2.md): dot authors exams of the «Подготовка к YAEL» corpus.
+      // PUT replaces an exam by slug (old attempts stay on their frozen version); dot may hide, never delete.
+      const yb = '/api/corpora/dot/editor/yael/exams';
+      const yjson = express.json({ limit: '1mb' });
+      const ysend = (res, e) => (e && /^YAEL_/.test(e.code || '') && Number.isInteger(e.status))
+        ? res.status(e.status).json({ ok: false, error: e.code, detail: e.detail || null }) : send(res, e);
+      const cat = () => { const c = yaelCatalog(); if (!c) throw Object.assign(new Error('YAEL_UNAVAILABLE'), { status: 503, code: 'YAEL_UNAVAILABLE' }); return c; };
+      app.get(yb, read, noStore, async (req, res) => {
+        const a = await editorFor(req, res, { ownerMay: true }); if (!a) return;
+        try { res.json({ ok: true, exams: await cat().list({ includeHidden: true }), format: '/api/corpora/dot/editor/yael/format' }); } catch (e) { ysend(res, e); }
+      });
+      app.get(yb + '/:slug', read, noStore, async (req, res) => {
+        const a = await editorFor(req, res, { ownerMay: true }); if (!a) return;
+        try { const { meta, bank } = await cat().get(req.params.slug, { includeHidden: true }); res.json({ ok: true, exam: meta, bank }); } catch (e) { ysend(res, e); }
+      });
+      app.put(yb, ed, yjson, noStore, async (req, res) => {
+        const a = await editorFor(req, res, { mutating: true }); if (!a) return;
+        try {
+          const exam = await cat().upsert(a.editor_id, req.body || {});
+          audit('yael_exam_upserted', a.id, { slug: exam.slug, editor: a.id, items: exam.item_count }, req.ip);
+          res.json({ ok: true, exam, url: '/yael#exam=' + exam.slug });
+        } catch (e) { ysend(res, e); }
+      });
+      app.post(yb + '/:slug/:action(hide|unhide)', ed, noStore, async (req, res) => {
+        const a = await editorFor(req, res, { mutating: true }); if (!a) return;
+        try { res.json({ ok: true, exam: await cat().setStatus(req.params.slug, req.params.action === 'hide' ? 'hidden' : 'live') }); } catch (e) { ysend(res, e); }
       });
     }
     if (corrections) {

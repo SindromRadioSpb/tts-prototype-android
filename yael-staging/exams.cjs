@@ -1,0 +1,255 @@
+'use strict';
+// YAEL trainer v2 (docs/planning/YAEL_TRAINER_V2.md): the exam model shared by the server, dot's authoring API and
+// the operator import. An exam is authored in a compact form (normalizeExam) and stored in the internal form the
+// client already renders (blocks → lines + items with review rows), so the r1 diagnostic and dot exams look alike.
+const { createHash } = require('node:crypto');
+
+const KINDS = Object.freeze({
+  C: { ru: 'Завершение предложений', he: 'השלמת משפטים', en: 'Sentence completion', lesson: '01',
+    skill: ['Связь между частями предложения', 'Определи, как связаны части: противопоставление, причина, следствие, уступка или условие.'] },
+  R: { ru: 'Переформулирование', he: 'ניסוח מחדש', en: 'Restatements', lesson: '02',
+    skill: ['Тот же смысл другими словами', 'Ответ сохраняет всё утверждение и его оттенок — не больше и не меньше.'] },
+  G: { ru: 'Понимание прочитанного', he: 'הבנת הנקרא', en: 'Reading comprehension', lesson: '03',
+    skill: ['Опора на текст', 'Найди в тексте одно-два предложения, на которые опирается вопрос, и сверь с ними каждый вариант.'] },
+});
+// Strategy hints (level 1) when the author gave none: what to look for, never which option.
+const STRATEGY = Object.freeze({
+  C: 'Прочитай всё предложение и найди слово-сигнал (אבל, לכן, למרות, כיוון ש…, אם). Какая связь нужна между частями: противопоставление, причина, следствие, уступка?',
+  R: 'Выдели в исходной фразе главное утверждение и его оттенок: условие, причину, уступку, степень уверенности. Правильный вариант передаёт именно это — без добавлений и потерь.',
+  G: 'Сначала найди в тексте место, о котором спрашивают. Ответ почти всегда держится на одном-двух предложениях; варианты с «всегда», «никогда», «только» проверь особенно строго.',
+});
+const EXAM_KINDS = ['diagnostic', 'section', 'mock'];
+const SLUG = /^[a-z0-9][a-z0-9-]{1,63}$/;
+const BLOCK_ID = /^[A-Z][A-Z0-9]{0,3}$/;
+const ITEM_ID = /^[A-Z][A-Z0-9]{1,7}$/;
+const MAX_BLOCKS = 8, MAX_ITEMS = 40, MAX_TOTAL = 120;
+
+function fail(status, code, detail) { throw Object.assign(new Error(code), { status, code, detail }); }
+const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+const str = (v, max = 4000) => typeof v === 'string' && v.length <= max;
+const WORD = /[\p{L}\p{N}][\p{L}\p{M}\p{N}]*(?:['״׳’"־-][\p{L}\p{N}][\p{L}\p{M}\p{N}]*)*/gu;
+const stripNiqqud = s => String(s || '').replace(/[֑-ׇ]/g, '');
+
+function tokenize(text) {
+  const out = []; let at = 0; const s = String(text || '');
+  for (const m of s.matchAll(WORD)) {
+    if (m.index > at) out.push({ text: s.slice(at, m.index), isWord: false });
+    out.push({ text: m[0], isWord: true }); at = m.index + m[0].length;
+  }
+  if (at < s.length) out.push({ text: s.slice(at), isWord: false });
+  return out;
+}
+// A review row: tokens + per-word context gloss (from the exam glossary) + translation.
+function row(he, ru, glossary) {
+  const tokens = tokenize(he);
+  const gloss = tokens.filter(t => t.isWord).map(t => glossFor(t.text, glossary));
+  return { he: String(he || ''), tokens, gloss, phrases: [], ru: String(ru || '') };
+}
+function glossFor(word, glossary) {
+  if (!glossary) return '';
+  const w = stripNiqqud(word);
+  if (glossary[w]) return glossary[w];
+  // Hebrew clitics: ו, ה, ב, ל, מ, ש, כ (one or two) before the dictionary form.
+  for (let n = 1; n <= 2; n++) {
+    const tail = w.slice(n);
+    if (tail.length >= 2 && /^[והבלמשכ]+$/.test(w.slice(0, n)) && glossary[tail]) return glossary[tail];
+  }
+  return '';
+}
+const text = (v, lang = 'ru') => isObject(v) ? String(v[lang] || v.ru || v.en || v.he || '') : String(v || '');
+const titles = v => isObject(v) ? { ru: text(v, 'ru'), en: text(v, 'en'), he: text(v, 'he') } : { ru: String(v || ''), en: '', he: '' };
+
+/** Authoring form (dot, operator) → internal bank. Throws YAEL_EXAM_INVALID with a pointer to the field. */
+function normalizeExam(input) {
+  const bad = field => fail(400, 'YAEL_EXAM_INVALID', { field });
+  if (!isObject(input)) bad('$');
+  const slug = String(input.slug || '').trim().toLowerCase();
+  if (!SLUG.test(slug) || slug === 'diagnostic') bad('slug');
+  const kind = EXAM_KINDS.includes(input.kind) ? input.kind : bad('kind');
+  const level = input.level == null ? 2 : Number(input.level);
+  if (![1, 2, 3].includes(level)) bad('level');
+  const minutes = input.minutes == null ? 0 : Number(input.minutes);
+  if (!Number.isInteger(minutes) || minutes < 0 || minutes > 240) bad('minutes');
+  const title = titles(input.title);
+  if (!title.ru || title.ru.length > 120) bad('title');
+  const description = titles(input.description);
+  if (!Array.isArray(input.sections) || !input.sections.length || input.sections.length > MAX_BLOCKS) bad('sections');
+  const glossary = {};
+  if (input.glossary != null) {
+    if (!isObject(input.glossary)) bad('glossary');
+    for (const [k, v] of Object.entries(input.glossary)) { if (!str(k, 60) || !str(v, 200)) bad('glossary.' + k); glossary[stripNiqqud(k)] = v; }
+  }
+  const blocks = [], specs = {}, aliases = {}, used = new Set(); let total = 0;
+  input.sections.forEach((sec, si) => {
+    const at = 'sections[' + si + ']';
+    if (!isObject(sec)) bad(at);
+    const k = String(sec.kind || '').toUpperCase();
+    if (!KINDS[k]) bad(at + '.kind');
+    let id = k, n = 2; while (used.has(id)) id = k + n++;
+    used.add(id);
+    const local = { ...glossary };
+    if (sec.glossary != null) { if (!isObject(sec.glossary)) bad(at + '.glossary'); for (const [w, g] of Object.entries(sec.glossary)) if (str(w, 60) && str(g, 200)) local[stripNiqqud(w)] = g; }
+    const passage = sec.passage == null ? [] : sec.passage;
+    if (!Array.isArray(passage) || passage.length > 40) bad(at + '.passage');
+    const lines = passage.map((p, li) => {
+      const he = isObject(p) ? p.he : p, ru = isObject(p) ? p.ru : '';
+      if (!str(he, 1200) || !he.trim() || (ru != null && !str(ru, 1600))) bad(at + '.passage[' + li + ']');
+      return { id: 'L' + (li + 1), ...row(he, ru, local) };
+    });
+    if (k === 'G' && !lines.length) bad(at + '.passage');
+    if (!Array.isArray(sec.items) || !sec.items.length || sec.items.length > MAX_ITEMS) bad(at + '.items');
+    const items = sec.items.map((q, qi) => {
+      const qa = at + '.items[' + qi + ']';
+      if (!isObject(q) || !str(q.stem, 1200) || !q.stem.trim()) bad(qa + '.stem');
+      if (!Array.isArray(q.options) || q.options.length !== 4) bad(qa + '.options');
+      const opts = q.options.map((o, oi) => {
+        const he = isObject(o) ? o.he : o, ru = isObject(o) ? o.ru : (Array.isArray(q.options_ru) ? q.options_ru[oi] : '');
+        if (!str(he, 600) || !he.trim()) bad(qa + '.options[' + oi + ']');
+        return { he, ru: str(ru, 800) ? ru : '' };
+      });
+      if (!Number.isInteger(q.correct) || q.correct < 0 || q.correct > 3) bad(qa + '.correct');
+      if (!Array.isArray(q.why) || q.why.length !== 4 || q.why.some(w => !str(w, 800) || !w.trim())) bad(qa + '.why');
+      const hints = q.hints == null ? [] : q.hints;
+      if (!Array.isArray(hints) || hints.length > 2 || hints.some(h => !str(h, 600))) bad(qa + '.hints');
+      if (q.focus != null && (!str(q.focus, 200) || !(stripNiqqud(q.stem).includes(stripNiqqud(q.focus)) || lines.some(l => stripNiqqud(l.he).includes(stripNiqqud(q.focus)))))) bad(qa + '.focus');
+      const qg = { ...local };
+      if (q.glossary != null) { if (!isObject(q.glossary)) bad(qa + '.glossary'); for (const [w, g] of Object.entries(q.glossary)) if (str(w, 60) && str(g, 200)) qg[stripNiqqud(w)] = g; }
+      const evidence = (q.evidence == null ? [] : q.evidence).map(e => {
+        const li = Number(e) - 1;
+        if (!Number.isInteger(li) || !lines[li]) bad(qa + '.evidence');
+        return { line: lines[li].id, from: 0, to: 9999 };
+      });
+      let skill = k.toLowerCase() + ':base';
+      if (isObject(q.skill) && str(q.skill.title, 120)) {
+        skill = k.toLowerCase() + ':' + createHash('sha1').update(q.skill.title).digest('hex').slice(0, 8);
+        aliases[skill] = [q.skill.title, str(q.skill.desc, 400) ? q.skill.desc : KINDS[k].skill[1]];
+      } else aliases[skill] = KINDS[k].skill.slice();
+      total++;
+      return {
+        id: id + String(qi + 1).padStart(2, '0'), stem: q.stem, options: opts.map(o => o.he), correct: q.correct,
+        why: q.why.slice(), skill, review: [row(q.stem, str(q.stem_ru, 1600) ? q.stem_ru : '', qg), ...opts.map(o => row(o.he, o.ru, qg))],
+        evidence, ...(str(q.completed, 1200) && q.completed ? { completed: q.completed } : {}),
+        hints: hints.filter(Boolean), ...(q.focus ? { focus: q.focus } : {}),
+        glossary: Object.fromEntries(Object.entries(qg).filter(([w]) => stripNiqqud(q.stem + ' ' + q.options.map(o => isObject(o) ? o.he : o).join(' ')).includes(w)).slice(0, 12)),
+      };
+    });
+    const secTitle = str(sec.title, 120) && sec.title ? sec.title : KINDS[k].ru;
+    specs[id] = { title: secTitle };
+    blocks.push({ id, kind: k, title: secTitle, lines, items });
+  });
+  if (total > MAX_TOTAL) bad('sections');
+  let writing = null;
+  if (input.writing != null) {
+    const w = input.writing;
+    if (!isObject(w) || !str(w.he, 2000) || !w.he.trim()) bad('writing');
+    writing = { title: str(w.title, 120) && w.title ? w.title : 'Сочинение', he: w.he, ru: str(w.ru, 2000) ? w.ru : '',
+      rubrics: Array.isArray(w.rubrics) ? w.rubrics.filter(r => isObject(r) && str(r.title, 120) && str(r.question, 400)).map(r => ({ title: r.title, question: r.question, example: str(r.example, 600) ? r.example : '' })) : [],
+      angles: Array.isArray(w.angles) ? w.angles.filter(a => isObject(a) && str(a.he, 800)).map(a => ({ label: str(a.label, 80) ? a.label : '', he: a.he, ru: str(a.ru, 800) ? a.ru : '' })) : [] };
+  }
+  const bank = { id: slug, blocks, specs, aliases, morph: {}, writing };
+  validateBank(bank);
+  return {
+    slug, kind, level, minutes, title, description, ord: Number.isInteger(input.ord) ? input.ord : 100, bank,
+    sections: blocks.map(b => ({ id: b.id, kind: b.kind, title: b.title, count: b.items.length })), item_count: total,
+  };
+}
+
+/** The internal bank (r1 diagnostic file or a normalized exam): any number of sections, 4 options per item. */
+function validateBank(bank) {
+  const no = () => fail(503, 'YAEL_BANK_INVALID');
+  if (typeof bank?.id !== 'string' || !Array.isArray(bank.blocks) || !bank.blocks.length || bank.blocks.length > MAX_BLOCKS || !isObject(bank.specs)) no();
+  if (bank.writing != null && (typeof bank.writing.he !== 'string' || typeof bank.writing.title !== 'string')) no();
+  const ids = new Set(), blockIds = new Set(); let total = 0;
+  for (const block of bank.blocks) {
+    if (!BLOCK_ID.test(block?.id || '') || blockIds.has(block.id) || typeof bank.specs[block.id]?.title !== 'string'
+      || typeof block.title !== 'string' || !Array.isArray(block.lines) || !Array.isArray(block.items) || !block.items.length || block.items.length > MAX_ITEMS) no();
+    blockIds.add(block.id);
+    for (const line of block.lines) if (typeof line?.id !== 'string' || typeof line.he !== 'string') no();
+    for (const q of block.items) {
+      if (!ITEM_ID.test(q?.id || '') || ids.has(q.id) || typeof q.stem !== 'string'
+        || !Array.isArray(q.options) || q.options.length !== 4 || q.options.some(o => typeof o !== 'string')
+        || !Number.isInteger(q.correct) || q.correct < 0 || q.correct > 3
+        || !Array.isArray(q.why) || q.why.length !== 4 || q.why.some(r => typeof r !== 'string')
+        || typeof q.skill !== 'string' || !Array.isArray(q.review) || !Array.isArray(q.evidence)) no();
+      ids.add(q.id); total++;
+    }
+  }
+  if (total > MAX_TOTAL) no();
+}
+const kindOf = block => KINDS[block?.kind] ? block.kind : (KINDS[String(block?.id || '')[0]] ? String(block.id)[0] : 'C');
+const findItem = (bank, itemId) => {
+  for (const block of bank.blocks) { const q = block.items.find(x => x.id === itemId); if (q) return { block, q }; }
+  return null;
+};
+// Level 3 removes two wrong options; which two is stable per item so a reload shows the same.
+function eliminate(q) {
+  const wrong = [0, 1, 2, 3].filter(i => i !== q.correct);
+  const h = createHash('sha1').update(q.id + ':' + q.stem).digest()[0];
+  const keep = wrong[h % 3];
+  return wrong.filter(i => i !== keep);
+}
+/** Hint `level` (1..3) for an item: strategy → where to look → two options removed. Never the key itself. */
+function hint(bank, itemId, level) {
+  const hit = findItem(bank, itemId);
+  if (!hit) fail(404, 'YAEL_ITEM_NOT_FOUND');
+  const { block, q } = hit, k = kindOf(block), authored = Array.isArray(q.hints) ? q.hints : [];
+  if (level === 1) return { level, kind: 'strategy', text: authored[0] || STRATEGY[k] };
+  if (level === 2) {
+    const ev = (q.evidence || [])[0];
+    const lineNo = ev ? block.lines.findIndex(l => l.id === ev.line) + 1 : 0;
+    const where = authored[1] || (q.focus ? 'Обрати внимание на выделенное: «' + q.focus + '». Как это меняет смысл предложения?'
+      : lineNo ? 'Опора в тексте — предложение ' + lineNo + '. Перечитай его и сравни с вариантами.'
+        : q.review?.[0]?.ru ? 'Смысл вопроса: «' + q.review[0].ru + '»' : STRATEGY[k]);
+    return { level, kind: 'focus', text: where, ...(q.focus ? { focus: q.focus } : {}), ...(lineNo ? { line: lineNo } : {}) };
+  }
+  if (level === 3) return { level, kind: 'eliminate', text: 'Два варианта точно не подходят — они убраны. Выбери из оставшихся.', eliminate: eliminate(q) };
+  fail(400, 'YAEL_INVALID_INPUT');
+}
+/** The context layer (practice / after the answer): translation of the stem and the words of the item. */
+function context(bank, itemId) {
+  const hit = findItem(bank, itemId);
+  if (!hit) fail(404, 'YAEL_ITEM_NOT_FOUND');
+  const { q } = hit;
+  const words = isObject(q.glossary) && Object.keys(q.glossary).length ? q.glossary
+    : Object.fromEntries((q.review?.[0]?.tokens || []).filter(t => t.isWord).map((t, j) => [t.text, q.review[0].gloss?.[j] || '']).filter(([, g]) => g));
+  return { translation: q.review?.[0]?.ru || '', words };
+}
+/** What the learner sees of an item after checking it: the key, reasons and the full review. */
+function itemReview(bank, itemId) {
+  const hit = findItem(bank, itemId);
+  if (!hit) fail(404, 'YAEL_ITEM_NOT_FOUND');
+  const { block, q } = hit;
+  return { id: q.id, correct: q.correct, why: q.why, skill: q.skill, review: q.review, evidence: q.evidence, completed: q.completed || null,
+    lines: block.lines.filter(l => (q.evidence || []).some(e => e.line === l.id)), alias: (bank.aliases || {})[q.skill] || KINDS[kindOf(block)].skill };
+}
+function draftBank(bank, withWriting) {
+  return {
+    id: bank.id,
+    blocks: bank.blocks.map(b => ({
+      id: b.id, title: b.title,
+      lines: b.lines.map(l => ({ id: l.id, he: l.he })),
+      items: b.items.map(q => ({ id: q.id, stem: q.stem, options: q.options })),
+    })),
+    specs: Object.fromEntries(bank.blocks.map(b => [b.id, { title: bank.specs[b.id].title }])),
+    writing: withWriting && bank.writing ? { title: bank.writing.title, he: bank.writing.he } : null,
+  };
+}
+// Block kinds for the client (kept outside the draft bank, whose shape is a tested contract).
+const blockKinds = bank => Object.fromEntries(bank.blocks.map(b => [b.id, kindOf(b)]));
+function score(bank, answers) {
+  const counts = { total: 0, correct: 0, wrong: 0, blank: 0 };
+  const items = [], groups = {};
+  for (const block of bank.blocks) {
+    const group = groups[block.id] = { total: block.items.length, correct: 0, wrong: 0, blank: 0, kind: kindOf(block) };
+    for (const question of block.items) {
+      const selected = answers[question.id] ?? null;
+      const status = selected === null ? 'blank' : selected === question.correct ? 'correct' : 'wrong';
+      counts[status]++; counts.total++; group[status]++;
+      items.push({ id: question.id, block: block.id, status, selected, correct: question.correct });
+    }
+  }
+  return { ...counts, groups, items };
+}
+const versionOf = bank => createHash('sha256').update(JSON.stringify(bank)).digest('hex');
+
+module.exports = { KINDS, STRATEGY, EXAM_KINDS, normalizeExam, validateBank, tokenize, hint, context, itemReview, draftBank, blockKinds, score, findItem, eliminate, versionOf, kindOf, stripNiqqud, text };

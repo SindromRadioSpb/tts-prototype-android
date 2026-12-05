@@ -24,7 +24,7 @@ test('SQLite practice attempts are isolated, resume exactly, and freeze scoring 
   try {
     db = await open(file);
     const identitySql = await readFile(path.join(migrationDir,'020_identity.sql'),'utf8');
-    const yaelSql = await readFile(path.join(migrationDir,'110_yael_attempts.sql'),'utf8');
+    const yaelSql = await readFile(path.join(migrationDir,'110_yael_attempts.sql'),'utf8') + await readFile(path.join(migrationDir,'113_yael_exams.sql'),'utf8');
     await exec(db,`PRAGMA foreign_keys=ON; ${identitySql} ${yaelSql}
       INSERT INTO users(id,role) VALUES ('learner-a','learner'),('learner-b','learner');`);
     let current = makeTestBank();

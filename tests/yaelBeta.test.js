@@ -3,6 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {betaMode,configuredMode} = require('../yael-staging/routes.cjs');
 require('../yael-staging/backend.test.cjs');
+require('../yael-staging/trainer.test.cjs');
 test('YAEL beta rollout recognizes only explicitly configured modes',()=>{
   for(const value of [undefined,null,'OFF','on','enabled,preview',''])assert.equal(betaMode(value),'off');
   assert.equal(betaMode('preview'),'preview');

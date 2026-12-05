@@ -39,6 +39,12 @@ if(fs.existsSync(bankSource)&&!fs.existsSync(bankTarget)){
   fs.copyFileSync(bankSource,bankTarget,fs.constants.COPYFILE_EXCL);
   if(process.platform!=='win32')fs.chmodSync(bankTarget,0o600);
 }
+// Exams of the catalog (operator-provisioned like the bank): private/exams/*.json → DATA_DIR/yael/exams.
+const examsSource=path.join(__dirname,'private','exams'), examsTarget=path.join(state,'yael','exams');
+if(fs.existsSync(examsSource)){
+  fs.mkdirSync(examsTarget,{recursive:true,mode:0o700});
+  for(const name of fs.readdirSync(examsSource).filter(n=>/^[a-z0-9-]+\.json$/.test(n)))fs.copyFileSync(path.join(examsSource,name),path.join(examsTarget,name));
+}
 const child=spawn(process.execPath,['server.js'],{cwd:root,env,stdio:'inherit'});
 child.on('error',err=>{console.error(err.message);process.exitCode=1;});
 child.on('exit',(code)=>{process.exitCode=code??0;});

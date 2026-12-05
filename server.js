@@ -4830,6 +4830,8 @@ require("./mediaqueue/mediaQueueRoutes").mountMediaQueueRoutes(app, {
   personalCorrections: personalCorrectionsApi,
   dotCorpora: dotCorporaApi,
   dotCoversDir: path.join(DATA_DIR, "dot-corpora", "covers"),
+  // YAEL trainer v2: dot authors exams (null while the course is off).
+  yaelCatalog: () => require("./yael-staging/routes.cjs").getCatalog(),
 });
 // Stage M3 (spec §5.2): each channel's RSS is read about once an hour (poll() skips channels read in the last 55 minutes),
 // first a few minutes after boot so frequent deploys do not leave candidates stale.
