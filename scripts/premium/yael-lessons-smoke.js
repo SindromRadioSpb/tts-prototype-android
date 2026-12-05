@@ -99,8 +99,35 @@ async function checks(browser, base, secret, out) {
     await page.waitForURL(/#lesson=restate-scope/);
     await ctx.close();
   }
+  // 6. every word of a question explains itself: «אף» of «אף על פי ש־» (lesson 1, «Сам») shows the expression;
+  //    a mastered lesson is taken again from the lesson page (3.11.963)
+  {
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 850 }, serviceWorkers: "block" });
+    const page = await ctx.newPage(); watch(page);
+    await page.goto(base + "/yael#lesson=start/practice");
+    const item = page.locator(".litem", { hasText: "אף על פי" }).first();
+    await item.locator(".chip.ctx").click();
+    await item.locator(".stem button.w", { hasText: /^אף$/ }).waitFor();
+    await item.locator(".stem button.w", { hasText: /^אף$/ }).click();
+    const card = page.locator("dialog[open]");
+    assert.match(await card.innerText(), /אף על פי ש» — хотя/);
+    assert.equal(await card.locator("p bdi[dir=rtl]", { hasText: "אף על פי ש" }).count(), 1, "the Hebrew of a gloss is isolated (bidi)");
+    if (out) await page.screenshot({ path: path.join(out, "yael-lessons-word-card.png"), fullPage: false });
+    await card.getByRole("button", { name: "Закрыть" }).click();
+    await page.goto(base + "/yael#lesson=start/summary");
+    await page.locator(".lesson-done").waitFor();
+    await page.getByRole("button", { name: /Пройти заново/ }).click();
+    if (out) await page.screenshot({ path: path.join(out, "yael-lessons-take-again.png"), fullPage: false });
+    await page.getByRole("button", { name: /Да, пройти заново/ }).click();
+    await page.locator(".lesson-page[data-stage=why]").waitFor();
+    assert.equal(await page.locator(".lesson-done").count(), 0);
+    await page.goto(base + "/yael#lessons");
+    await page.locator(".course-lesson").first().waitFor();
+    assert.doesNotMatch(await page.locator(".course-lesson").first().innerText(), /Освоено/);
+    await ctx.close();
+  }
   assert.deepEqual(errors, []);
-  console.log("PASS lessons v2.1: draft → independent review → publish, lint gate, owner preview, account progress, phone + desktop walk");
+  console.log("PASS lessons v2.1: draft → independent review → publish, lint gate, owner preview, account progress, phone + desktop walk, word glosses, take a lesson again");
 }
 
 async function main() {

@@ -228,6 +228,11 @@ function lintLesson(input, L, { otherStems = new Map() } = {}) {
     const checkKeys = L.items.filter(i => i.stage === 'check').map(i => keyOf(i.id));
     if (checkKeys.length >= 3 && new Set(checkKeys).size === 1) E('check', 'Все ответы проверки на одной позиции — её проходят, не читая.');
   }
+  // Every Hebrew word of a question, its options and its text explains itself on a tap (the context layer).
+  if (L.bank) {
+    const gaps = ex.glossGaps(L.bank), words = [...new Set(gaps.map(g => ex.stripNiqqud(g.word)))];
+    if (words.length) E('glossary', 'Нет перевода в контексте для ' + words.length + ' ' + (words.length % 10 === 1 && words.length % 100 !== 11 ? 'слова' : 'слов') + ': ' + words.slice(0, 40).join(', ') + (words.length > 40 ? ' …' : '') + '. Добавьте их в glossary урока (выражение из нескольких слов — одним ключом, например «אף על פי ש»).');
+  }
   if (L.sheet.traps.length < 2) W('sheet.traps', 'Ловушек меньше двух.');
   if (L.kind !== 'W') L.sheet.groups.forEach((g, gi) => g.rows.forEach((r, ri) => { if (r.he && !r.example) W('sheet.groups[' + gi + '].rows[' + ri + ']', 'Строка шпаргалки без примера.'); }));
   if (L.idea.remember.length < 3) W('idea.remember', 'В итоге меньше трёх пунктов «что запомнить».');

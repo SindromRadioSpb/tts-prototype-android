@@ -386,3 +386,7 @@ html[data-look=gouache] .lesson-page .lstepper{background:color-mix(in srgb,var(
 .lint code{font-size:.8rem;background:var(--surface-2);padding:1px 5px;border-radius:5px;color:var(--ink)}
 .drafts{padding:14px 18px;border:2px dashed var(--hint-line)}.drafts h3{margin:0 0 6px;font-size:1rem}.drafts li{padding:4px 0}
 textarea.note{min-height:8rem;font-size:1rem}
+
+/* A mastered lesson: the mark and «take again» under the title (3.11.963). */
+.lesson-done { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+.lesson-done > span:not(.tag) { flex: 1 1 100%; }

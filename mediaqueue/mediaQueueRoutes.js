@@ -387,6 +387,9 @@ function mountMediaQueueRoutes(app, { queue, relayAuth, resolveUser, audit = () 
             if (q.skill == null) warnings.push({ field, text: 'Задание без навыка: ошибка в нём не поведёт в урок по теме. Укажите код из справочника.' });
             else if (!skillCode(q.skill)) warnings.push({ field, text: 'Навык не из справочника — укажите код (yael-staging/skills.cjs) или предложите владельцу новый.' });
           }));
+          const { glossGaps, normalizeExam, stripNiqqud } = require('../yael-staging/exams.cjs');
+          const gapWords = [...new Set(glossGaps(normalizeExam(req.body).bank).map(g => stripNiqqud(g.word)))];
+          if (gapWords.length) warnings.push({ field: 'glossary', text: 'Нет перевода в контексте для ' + gapWords.length + ' слов: ' + gapWords.slice(0, 40).join(', ') + (gapWords.length > 40 ? ' …' : '') + '. Добавьте их в glossary экзамена.' });
           res.json({ ok: true, exam, url: '/yael#exam=' + exam.slug, warnings });
         } catch (e) { ysend(res, e); }
       });

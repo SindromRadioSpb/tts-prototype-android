@@ -110,6 +110,12 @@ test('lint: blocks clustered keys, copied check items and missing translations',
     const c = q.correct; [q.options[0], q.options[c]] = [q.options[c], q.options[0]]; [q.why[0], q.why[c]] = [q.why[c], q.why[0]]; q.correct = 0;
   }
   assert.ok(lint(allFirst).errors.some(e => e.field === 'correct'));
+  // a word without a context gloss blocks publishing; adding it to the glossary clears the error
+  const ungl = JSON.parse(JSON.stringify(base)); ungl.practice[0].stem = ungl.practice[0].stem.replace(/\.$/, '') + ' קרנף.';
+  const ge = lint(ungl).errors.find(e => e.field === 'glossary');
+  assert.ok(ge && /קרנף/.test(ge.text), JSON.stringify(lint(ungl).errors));
+  ungl.glossary = { ...ungl.glossary, 'קרנף': 'носорог' };
+  assert.equal(lint(ungl).errors.some(e => e.field === 'glossary'), false);
   const noRu = JSON.parse(JSON.stringify(base)); delete noRu.check[0].stem_ru;
   assert.ok(lint(noRu).errors.some(e => e.field === 'check[0].stem_ru'));
   const stems = new Map([[m.normStem(base.check[0].stem), 'экзамене «QA»']]);

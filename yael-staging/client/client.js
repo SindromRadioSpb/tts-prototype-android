@@ -109,7 +109,7 @@
     }, 'btn small');
     sheet([
       he('p', word, { class: 'he-big', id: 'dlg-title' }),
-      gloss ? h('p', { text: gloss }) : h('p', { class: 'muted', text: 'Перевода в контексте для этого слова пока нет.' }),
+      gloss ? h('p', {}, mixed(gloss)) : h('p', { class: 'muted', text: 'Перевода в контексте для этого слова пока нет.' }),
       h('p', { class: 'muted', text: 'Значение дано для этого предложения. Полная словарная статья — по ссылке.' }),
       h('div', { class: 'row' }, canSpeak ? btn('🔊 Озвучить', () => speak(word), 'btn small') : null, save,
         h('a', { class: 'btn small', href: 'https://www.pealim.com/ru/search/?q=' + encodeURIComponent(strip(word)), target: '_blank', rel: 'noopener noreferrer' }, 'Pealim ↗'),
@@ -134,6 +134,15 @@
     return box;
   }
   const rowGloss = row => row && Array.isArray(row.gloss) ? (j => row.gloss[j] || '') : (() => '');
+  // The context layer: a gloss for each word of the stem and of the item's text lines, in order (3.11.963);
+  // an older server sends only the «words» map.
+  const ctxGloss = ctx => {
+    if (!ctx) return { stem: null, line: () => null };
+    const byWord = Object.keys(ctx.words || {}).length ? mapGloss(ctx.words) : null;
+    const seq = arr => (j, w) => arr[j] || (byWord ? byWord(j, w) : '');
+    return { stem: Array.isArray(ctx.stem) && ctx.stem.length ? seq(ctx.stem) : byWord,
+      line: id => Array.isArray(ctx.lineGloss?.[id]) ? seq(ctx.lineGloss[id]) : byWord };
+  };
   const mapGloss = map => (j, w) => { const k = strip(w); if (map[k]) return map[k]; for (const [key, val] of Object.entries(map || {})) if (strip(key) === k || (k.length > 2 && k.endsWith(strip(key)) && /^[והבלמשכ]{1,2}$/.test(k.slice(0, k.length - strip(key).length)))) return val; return ''; };
 
   // =====================================================================================================
@@ -528,7 +537,7 @@
       const litLine = hints.find(x => x.line)?.line || 0;
       const elim = new Set(hints.find(x => x.eliminate)?.eliminate || []);
       const ctx = help.context;
-      const glossFn = ctx && Object.keys(ctx.words || {}).length ? mapGloss(ctx.words) : null;
+      const cg = ctxGloss(ctx);
 
       const qmap = h('div', { class: 'qmap', role: 'group', 'aria-label': 'Вопросы раздела' });
       block.items.forEach((x, i) => {
@@ -545,7 +554,7 @@
         const evLines = new Set((review?.evidence || []).map(e => e.line));
         block.lines.forEach((l, i) => {
           const line = h('div', { class: 'pline' + (litLine === i + 1 || evLines.has(l.id) ? ' lit' : ''), id: 'line-' + (i + 1) }, h('span', { class: 'no', text: i + 1 }),
-            tokens(l.he, { focus, tag: 'div', gloss: glossFn, ev: evLines.has(l.id) }));
+            tokens(l.he, { focus, tag: 'div', gloss: cg.line(l.id), ev: evLines.has(l.id) }));
           const tr = review?.lines?.find(x => x.id === l.id)?.ru; if (tr) line.append(h('p', { class: 'tr', text: tr }));
           passage.append(line);
         });
@@ -560,7 +569,7 @@
           btn('Понятно', () => { store.set('lp-yael:coach-done', true); coach.remove(); }, 'btn small')));
         card.append(coach);
       }
-      const stemGloss = checked ? rowGloss(review.review?.[0]) : glossFn;
+      const stemGloss = checked ? rowGloss(review.review?.[0]) : cg.stem;
       card.append(tokens(q.stem, { cls: 'stem', focus, gloss: stemGloss }));
       if (checked && review.review?.[0]?.ru) card.append(h('p', { class: 'tr-line', text: review.review[0].ru }));
       else if (ctx?.translation) card.append(h('p', { class: 'tr-line', text: ctx.translation }));
@@ -756,6 +765,7 @@
     return { ...lpFresh(), ...p };
   }
   // What an account syncs: the learner's own work, not the server's reviews (they are fetched again on demand).
+  const ctxRefresh = new Set();
   const slim = p => { const { reviews, ctx, worked, ...rest } = p; return { ...rest, grade: p.grade ? { ...p.grade, reviews: {} } : null }; };
   const syncTimers = new Map();
   function lpSave(L, p) {
@@ -860,7 +870,12 @@
     const focus = [hints.find(x => x.focus)?.focus, ...(it._marks || [])].filter(Boolean).join(' ');
     const litLine = hints.find(x => x.line)?.line || 0;
     const elim = new Set(checked ? [] : hints.find(x => x.eliminate)?.eliminate || []);
-    const glossFn = ctx && Object.keys(ctx.words || {}).length ? mapGloss(ctx.words) : null;
+    // A context layer saved on this device before 3.11.963 has no gloss per word: fetch it again once.
+    if (ctx && !Array.isArray(ctx.stem) && mode !== 'check' && !ctxRefresh.has(L.slug + '|' + it.id)) {
+      ctxRefresh.add(L.slug + '|' + it.id);
+      lpost(L, 'context', { item: it.id }).then(x => { p.ctx[it.id] = x.context; lpSave(L, p); redraw(); }).catch(() => {});
+    }
+    const cg = ctxGloss(ctx);
     const wrap = h('div', { class: 'litem' });
     if (it.text && L.texts[it.text] && !noPassage) {
       const T = L.texts[it.text], ev = new Set((review && mode !== 'check' ? review.lines : []).map(l => l.no));
@@ -870,12 +885,12 @@
       T.lines.forEach((l, i) => {
         const no = i + 1, ru = ruOf(no);
         passage.append(h('div', { class: 'pline' + (litLine === no || ev.has(no) ? ' lit' : '') }, h('span', { class: 'no', text: no }),
-          tokens(l.he, { focus, tag: 'div', gloss: glossFn, ev: ev.has(no) }), ru ? h('p', { class: 'tr', text: ru }) : null));
+          tokens(l.he, { focus, tag: 'div', gloss: cg.line('L' + no), ev: ev.has(no) }), ru ? h('p', { class: 'tr', text: ru }) : null));
       });
       wrap.append(passage);
     }
     const card = h('section', { class: 'card qcard' });
-    const stemGloss = checked ? rowGloss(review.review?.[0]) : glossFn;
+    const stemGloss = checked ? rowGloss(review.review?.[0]) : cg.stem;
     card.append(tokens(it.stem, { cls: 'stem', focus, gloss: stemGloss }));
     const tr = checked ? review.review?.[0]?.ru : ctx?.translation;
     if (tr) card.append(h('p', { class: 'tr-line', text: tr }));
@@ -1042,10 +1057,22 @@
     const go = st => { location.hash = (L._isDraft ? 'draft=' : 'lesson=') + L.slug + '/' + st; };
     const redraw = keep => { const y = scrollY; lessonView(L.slug, stage, Boolean(L._isDraft)).then(() => { if (keep !== false) scrollTo(0, y); }); };
 
+    // A mastered lesson can be taken again from scratch: the mark, answers and the check result go away
+    // (on this device and in the account). Two taps, no browser dialog.
+    const restart = () => {
+      const box = h('div', { class: 'lesson-done', role: 'status' });
+      const ask = () => box.replaceChildren(h('span', { text: 'Снять отметку «Освоено» и стереть ответы этого урока?' }),
+        btn('Да, пройти заново', () => { lpSave(L, { ...lpFresh(), done: false, grade: null }); announce('Отметка снята — урок начат заново'); if (stage === 'why') redraw(false); else go('why'); }, 'btn small primary'),
+        btn('Отмена', show, 'btn small ghost'));
+      const show = () => box.replaceChildren(h('span', { class: 'tag ok', text: '✓ Освоено' }), btn('↺ Пройти заново', ask, 'btn small ghost'));
+      show();
+      return box;
+    };
     const head = h('header', { class: 'lesson-head' },
       h('a', { class: 'back', href: '/yael#lessons' }, '← Все уроки'),
       h('div', { class: 'kicker', text: [(PART_ICON[L.part] || '') + ' ' + (L.partTitle || ''), no ? 'урок ' + no + ' из ' + course.lessons.length : '', L.minutes + ' мин'].filter(Boolean).join(' · ') }),
-      h('h1', { text: L.title.ru }), L.title.he ? he('p', L.title.he, { class: 'lesson-he' }) : null);
+      h('h1', { text: L.title.ru }), L.title.he ? he('p', L.title.he, { class: 'lesson-he' }) : null,
+      p.done && !L._isDraft ? restart() : null);
     const nav = h('nav', { class: 'lstepper', 'aria-label': 'Этапы урока' }, h('ol', {}, stages.map((st, i) => h('li', {},
       h('button', { type: 'button', class: 'lstep' + (i < idx || (i <= p.reached && i !== idx) ? ' passed' : ''), 'aria-current': i === idx ? 'step' : null, onclick: () => go(st) },
         h('span', { class: 'n', 'aria-hidden': 'true', text: i < idx || (i <= p.reached && i !== idx) ? '✓' : String(i + 1) }), STAGE_TITLES[st])))));

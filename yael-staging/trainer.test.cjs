@@ -8,7 +8,7 @@ const { test } = require('node:test');
 const sqlite = require('sqlite3');
 const { createYaelService } = require('./backend.cjs');
 const { createCatalog } = require('./catalog.cjs');
-const { normalizeExam } = require('./exams.cjs');
+const { normalizeExam, glossTokens, glossGaps, tokenize } = require('./exams.cjs');
 
 const mig = path.resolve(__dirname, '../migrations');
 const open = f => new Promise((res, rej) => { const db = new sqlite.Database(f, e => e ? rej(e) : res(db)); });
@@ -22,10 +22,22 @@ test('normalizeExam validates the authoring form and points at the bad field', (
   const ex = normalizeExam(EXAM);
   assert.equal(ex.item_count, 3);
   assert.deepEqual(ex.sections.map(s => s.id), ['C', 'G']);
-  assert.equal(ex.bank.blocks[0].items[0].review[0].gloss.filter(Boolean).length, 1);
+  // The item's glossary plus the shared one (function words): הוא, לא; הרבה and הצליח are left for the author.
+  assert.deepEqual(ex.bank.blocks[0].items[0].review[0].gloss, ['он', 'тренировался', '', 'не; нет', '', '']);
+  assert.ok(glossGaps(ex.bank).some(g => g.word === 'הרבה' && g.where === 'stem'));
   assert.throws(() => normalizeExam({ ...EXAM, slug: 'diagnostic' }), { code: 'YAEL_EXAM_INVALID' });
   assert.throws(() => normalizeExam({ ...EXAM, sections: [{ kind: 'G', items: [item(1, 0)] }] }), e => e.detail.field === 'sections[0].passage');
   assert.throws(() => normalizeExam({ ...EXAM, sections: [{ kind: 'C', items: [{ ...item(1, 0), focus: 'אין' }] }] }), e => e.detail.field === 'sections[0].items[0].focus');
+});
+
+test('context gloss: an expression glosses each of its words; a glued ש takes a known word only', () => {
+  const g = { 'אף על פי ש': 'хотя', 'המבחן': 'экзамен', 'קשה': 'трудный' };
+  assert.deepEqual(glossTokens(tokenize('אף על פי שהמבחן היה קשה'), g),
+    ['«אף על פי ש» — хотя', '«אף על פי ש» — хотя', '«אף על פי ש» — хотя', '«אף על פי ש» — хотя · המבחן — экзамен', '', 'трудный']);
+  // «לפני שבוע» is «a week ago», not «לפני ש» + «בוע»
+  assert.deepEqual(glossTokens(tokenize('לפני שבוע'), { 'לפני ש': 'прежде чем', 'לפני': 'до, перед' }), ['до, перед', '']);
+  // a clitic on the first word: «ובכל זאת»
+  assert.deepEqual(glossTokens(tokenize('ובכל זאת'), { 'בכל זאת': 'всё же' }), ['«בכל זאת» — всё же', '«בכל זאת» — всё же']);
 });
 
 test('practice attempts: hint ladder, context, check locks the answer; exam mode refuses help', async () => {

@@ -29,6 +29,9 @@ const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const str = (v, max = 4000) => typeof v === 'string' && v.length <= max;
 const WORD = /[\p{L}\p{N}][\p{L}\p{M}\p{N}]*(?:['״׳’"־-][\p{L}\p{N}][\p{L}\p{M}\p{N}]*)*/gu;
 const { SKILLS, skillCode } = require('./skills.cjs');
+const { COMMON } = require('./glossary-common.cjs');
+// The material's own glossary over the shared one (function words, connectors).
+const full = g => ({ ...COMMON, ...g });
 const stripNiqqud = s => String(s || '').replace(/[֑-ׇ]/g, '');
 
 function tokenize(text) {
@@ -43,8 +46,55 @@ function tokenize(text) {
 // A review row: tokens + per-word context gloss (from the exam glossary) + translation.
 function row(he, ru, glossary) {
   const tokens = tokenize(he);
-  const gloss = tokens.filter(t => t.isWord).map(t => glossFor(t.text, glossary));
-  return { he: String(he || ''), tokens, gloss, phrases: [], ru: String(ru || '') };
+  return { he: String(he || ''), tokens, gloss: glossTokens(tokens, glossary), phrases: [], ru: String(ru || '') };
+}
+const CLITIC = /^[והבלמשכ]{1,2}$/;
+/**
+ * The context gloss of every word of a line. A glossary key of several words («אף על פי ש־», «יתרה מזאת») glosses
+ * each of its words, so a tap on «אף» explains the whole expression; a final one-letter part («ש־») may be glued to
+ * the next word («שהמבחן»), which then shows the expression and its own word.
+ */
+function glossTokens(tokens, glossary) {
+  const words = tokens.filter(t => t.isWord).map(t => stripNiqqud(t.text));
+  const out = words.map(w => glossFor(w, glossary));
+  if (!glossary) return out;
+  const phrases = Object.keys(glossary).filter(k => /\s/.test(k.trim()))
+    .map(k => ({ k, parts: k.trim().split(/\s+/).map(x => x.replace(/[־-]+$/, '')) })).sort((a, b) => b.parts.length - a.parts.length);
+  const taken = new Array(words.length).fill(false);
+  for (const { k, parts } of phrases) {
+    for (let i = 0; i + parts.length <= words.length; i++) {
+      const tails = [];
+      const ok = parts.every((x, j) => {
+        const w = words[i + j], last = j === parts.length - 1;
+        if (taken[i + j]) return false;
+        if (w === x) return true;
+        if (j === 0 && w.endsWith(x) && CLITIC.test(w.slice(0, w.length - x.length))) return true;
+        // «שהמבחן» = ש + a word the glossary knows; «שבוע» after «לפני» is not «לפני ש».
+        if (last && x.length === 1 && w.length > 2 && w.startsWith(x) && glossFor(w.slice(1), glossary)) { tails[j] = w.slice(1); return true; }
+        return false;
+      });
+      if (!ok) continue;
+      const label = '«' + k.trim() + '» — ' + glossary[k];
+      parts.forEach((_, j) => {
+        const own = tails[j] ? glossFor(tails[j], glossary) : '';
+        out[i + j] = own ? label + ' · ' + tails[j] + ' — ' + own : label;
+        taken[i + j] = true;
+      });
+    }
+  }
+  return out;
+}
+/** Words of a bank left without a context gloss: [{ item, where, word }] (stem, options and the item's text lines). */
+function glossGaps(bank) {
+  const gaps = [];
+  for (const b of bank.blocks) for (const q of b.items) {
+    const add = (where, r, gl) => r.tokens.filter(t => t.isWord).forEach((t, j) => { if (!gl[j] && /[א-ת]/.test(t.text)) gaps.push({ item: q.id, where, word: t.text }); });
+    add('stem', q.review[0], q.review[0].gloss);
+    q.review.slice(1).forEach((r, j) => add('options[' + j + ']', r, r.gloss));
+    b.lines.forEach((l, li) => add('line ' + (li + 1), l, (q.lineGloss && q.lineGloss[l.id]) || l.gloss));
+  }
+  const seen = new Set();
+  return gaps.filter(g => { const k = g.where.startsWith('line') ? g.where + '|' + g.word : g.item + '|' + g.where + '|' + g.word; if (seen.has(k)) return false; seen.add(k); return true; });
 }
 function glossFor(word, glossary) {
   if (!glossary) return '';
@@ -95,7 +145,7 @@ function normalizeExam(input) {
     const lines = passage.map((p, li) => {
       const he = isObject(p) ? p.he : p, ru = isObject(p) ? p.ru : '';
       if (!str(he, 1200) || !he.trim() || (ru != null && !str(ru, 1600))) bad(at + '.passage[' + li + ']');
-      return { id: 'L' + (li + 1), ...row(he, ru, local) };
+      return { id: 'L' + (li + 1), ...row(he, ru, full(local)) };
     });
     if (k === 'G' && !lines.length) bad(at + '.passage');
     if (!Array.isArray(sec.items) || !sec.items.length || sec.items.length > MAX_ITEMS) bad(at + '.items');
@@ -113,8 +163,12 @@ function normalizeExam(input) {
       const hints = q.hints == null ? [] : q.hints;
       if (!Array.isArray(hints) || hints.length > 2 || hints.some(h => !str(h, 600))) bad(qa + '.hints');
       if (q.focus != null && (!str(q.focus, 200) || !(stripNiqqud(q.stem).includes(stripNiqqud(q.focus)) || lines.some(l => stripNiqqud(l.he).includes(stripNiqqud(q.focus)))))) bad(qa + '.focus');
-      const qg = { ...local };
-      if (q.glossary != null) { if (!isObject(q.glossary)) bad(qa + '.glossary'); for (const [w, g] of Object.entries(q.glossary)) if (str(w, 60) && str(g, 200)) qg[stripNiqqud(w)] = g; }
+      const qg = { ...local }, own = {};
+      if (q.glossary != null) { if (!isObject(q.glossary)) bad(qa + '.glossary'); for (const [w, g] of Object.entries(q.glossary)) if (str(w, 60) && str(g, 200)) { qg[stripNiqqud(w)] = g; own[stripNiqqud(w)] = g; } }
+      // A key is «in» a sentence as a word (or a word with a clitic), an expression as a substring.
+      const hasKey = text => { const plain = stripNiqqud(text), ws = new Set(tokenize(plain).filter(t => t.isWord).map(t => t.text));
+        return w => /\s/.test(w) ? plain.includes(w) : ws.has(w) || [...ws].some(x => x.endsWith(w) && CLITIC.test(x.slice(0, x.length - w.length))); };
+      const inStem = hasKey(q.stem), inAll = hasKey(q.stem + ' ' + q.options.map(o => isObject(o) ? o.he : o).join(' '));
       const evidence = (q.evidence == null ? [] : q.evidence).map(e => {
         const li = Number(e) - 1;
         if (!Number.isInteger(li) || !lines[li]) bad(qa + '.evidence');
@@ -133,10 +187,14 @@ function normalizeExam(input) {
       total++;
       return {
         id: id + String(qi + 1).padStart(2, '0'), stem: q.stem, options: opts.map(o => o.he), correct: q.correct,
-        why: q.why.slice(), skill, review: [row(q.stem, str(q.stem_ru, 1600) ? q.stem_ru : '', qg), ...opts.map(o => row(o.he, o.ru, qg))],
+        why: q.why.slice(), skill, review: [row(q.stem, str(q.stem_ru, 1600) ? q.stem_ru : '', full(qg)), ...opts.map(o => row(o.he, o.ru, full(qg)))],
         evidence, ...(str(q.completed, 1200) && q.completed ? { completed: q.completed } : {}),
         hints: hints.filter(Boolean), ...(q.focus ? { focus: q.focus } : {}),
-        glossary: Object.fromEntries(Object.entries(qg).filter(([w]) => stripNiqqud(q.stem + ' ' + q.options.map(o => isObject(o) ? o.he : o).join(' ')).includes(w)).slice(0, 12)),
+        // «Слова задания» (the list): the item's own key words, else the material's words of the stem — never
+        // the options' words before the answer. Every word of the stem and of the text has its gloss (context()).
+        glossary: Object.keys(own).length ? Object.fromEntries(Object.entries(own).filter(([w]) => inAll(w)).slice(0, 12))
+          : Object.fromEntries(Object.entries(local).filter(([w]) => inStem(w)).slice(0, 6)),
+        ...(lines.length ? { lineGloss: Object.fromEntries(lines.map(l => [l.id, glossTokens(l.tokens, full(qg))])) } : {}),
       };
     });
     const secTitle = str(sec.title, 120) && sec.title ? sec.title : KINDS[k].ru;
@@ -217,8 +275,9 @@ function context(bank, itemId) {
   if (!hit) fail(404, 'YAEL_ITEM_NOT_FOUND');
   const { q } = hit;
   const words = isObject(q.glossary) && Object.keys(q.glossary).length ? q.glossary
-    : Object.fromEntries((q.review?.[0]?.tokens || []).filter(t => t.isWord).map((t, j) => [t.text, q.review[0].gloss?.[j] || '']).filter(([, g]) => g));
-  return { translation: q.review?.[0]?.ru || '', words };
+    : Object.fromEntries((q.review?.[0]?.tokens || []).filter(t => t.isWord).map((t, j) => [t.text, q.review[0].gloss?.[j] || '']).filter(([, g]) => g).slice(0, 12));
+  // stem / lineGloss: the gloss of each word in order, so a tap on any word (and on a word of an expression) explains it.
+  return { translation: q.review?.[0]?.ru || '', words, stem: q.review?.[0]?.gloss || [], lineGloss: q.lineGloss || {} };
 }
 /** What the learner sees of an item after checking it: the key, reasons and the full review. */
 function itemReview(bank, itemId) {
@@ -258,4 +317,4 @@ function score(bank, answers) {
 }
 const versionOf = bank => createHash('sha256').update(JSON.stringify(bank)).digest('hex');
 
-module.exports = { KINDS, STRATEGY, EXAM_KINDS, normalizeExam, validateBank, tokenize, hint, context, itemReview, draftBank, blockKinds, score, findItem, eliminate, versionOf, kindOf, stripNiqqud, text };
+module.exports = { glossTokens, glossGaps, KINDS, STRATEGY, EXAM_KINDS, normalizeExam, validateBank, tokenize, hint, context, itemReview, draftBank, blockKinds, score, findItem, eliminate, versionOf, kindOf, stripNiqqud, text };
