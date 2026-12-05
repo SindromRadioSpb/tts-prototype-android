@@ -379,33 +379,70 @@ function mountMediaQueueRoutes(app, { queue, relayAuth, resolveUser, audit = () 
         try {
           const exam = await cat().upsert(a.editor_id, req.body || {});
           audit('yael_exam_upserted', a.id, { slug: exam.slug, editor: a.id, items: exam.item_count }, req.ip);
-          res.json({ ok: true, exam, url: '/yael#exam=' + exam.slug });
+          // Skills outside the registry still work, but a mistake on them cannot lead to a lesson.
+          const { skillCode } = require('../yael-staging/skills.cjs');
+          const warnings = [];
+          (req.body.sections || []).forEach((sec, si) => (sec.items || []).forEach((q, qi) => {
+            if (q.skill != null && !skillCode(q.skill)) warnings.push({ field: 'sections[' + si + '].items[' + qi + '].skill', text: 'Навык не из справочника — укажите код (yael-staging/skills.cjs).' });
+          }));
+          res.json({ ok: true, exam, url: '/yael#exam=' + exam.slug, warnings });
         } catch (e) { ysend(res, e); }
       });
       app.post(yb + '/:slug/:action(hide|unhide)', ed, noStore, async (req, res) => {
         const a = await editorFor(req, res, { mutating: true }); if (!a) return;
         try { res.json({ ok: true, exam: await cat().setStatus(req.params.slug, req.params.action === 'hide' ? 'hidden' : 'live') }); } catch (e) { ysend(res, e); }
       });
-      // Lessons v2 (docs/planning/YAEL_LESSONS_V2.md §5): dot writes «уроки-шпаргалки» in the lesson format. A PUT
-      // records dot as the author, so the repo seed of the same slug no longer overwrites it; dot may hide, never delete.
+      // Lessons v2.1 (docs/planning/YAEL_LESSONS_V2.md §5–§6): dot writes «уроки-шпаргалки» as drafts. A draft is
+      // live only after an independent review (another editor, or the owner in the trainer) approves that exact
+      // version and the quality lint has no errors; the live lesson stays as it is meanwhile. dot never deletes.
       if (yaelLessons) {
         const lb = '/api/corpora/dot/editor/yael/lessons';
         const les = () => { const c = yaelLessons(); if (!c) throw Object.assign(new Error('YAEL_UNAVAILABLE'), { status: 503, code: 'YAEL_UNAVAILABLE' }); return c; };
         app.get(lb, read, noStore, async (req, res) => {
           const a = await editorFor(req, res, { ownerMay: true }); if (!a) return;
-          try { res.json({ ok: true, lessons: await les().list({ includeHidden: true }), format: 'docs/planning/YAEL_LESSONS_V2.md#5' }); } catch (e) { ysend(res, e); }
+          try { res.json({ ok: true, lessons: await les().list({ editor: true }), format: 'docs/planning/YAEL_LESSONS_V2.md#5' }); } catch (e) { ysend(res, e); }
         });
         app.get(lb + '/:slug', read, noStore, async (req, res) => {
           const a = await editorFor(req, res, { ownerMay: true }); if (!a) return;
-          try { const r = await les().get(req.params.slug, { includeHidden: true, raw: true }); res.json({ ok: true, ...r }); } catch (e) { ysend(res, e); }
+          try {
+            const L = les(), live = await L.get(req.params.slug, { includeHidden: true, raw: true }).catch(() => null);
+            const draft = await L.get(req.params.slug, { draft: true, raw: true }).catch(() => null);
+            if (!live && !draft) return res.status(404).json({ ok: false, error: 'YAEL_LESSON_NOT_FOUND' });
+            const lint = draft ? (await L.validate(draft.data)).lint : null;
+            res.json({ ok: true, live, draft: draft ? { ...draft, lint, preview: '/yael#draft=' + req.params.slug } : null });
+          } catch (e) { ysend(res, e); }
+        });
+        app.post(lb + '/validate', ed, yjson, noStore, async (req, res) => {
+          const a = await editorFor(req, res, { ownerMay: true }); if (!a) return;
+          try { res.json({ ok: true, ...(await les().validate(req.body || {})) }); } catch (e) { ysend(res, e); }
         });
         app.put(lb, ed, yjson, noStore, async (req, res) => {
           const a = await editorFor(req, res, { mutating: true }); if (!a) return;
           try {
-            const lesson = await les().upsert(a.editor_id, req.body || {});
-            audit('yael_lesson_upserted', a.id, { slug: lesson.slug, editor: a.id, version: lesson.version }, req.ip);
+            const r = await les().saveDraft(a.editor_id, req.body || {});
+            audit('yael_lesson_draft_saved', a.id, { slug: r.lesson.slug, editor: a.id, version: r.lesson.version, errors: r.lint.errors.length }, req.ip);
+            res.json({ ok: true, ...r, preview: '/yael#draft=' + r.lesson.slug, next: r.lint.ok ? 'review' : 'fix_lint' });
+          } catch (e) { ysend(res, e); }
+        });
+        app.post(lb + '/:slug/review', ed, yjson, noStore, async (req, res) => {
+          const a = await editorFor(req, res, { mutating: true }); if (!a) return;
+          try {
+            const review = await les().review(a.editor_id, req.params.slug, req.body || {});
+            audit('yael_lesson_reviewed', a.id, { slug: req.params.slug, editor: a.id, verdict: review.verdict, version: review.version }, req.ip);
+            res.json({ ok: true, review });
+          } catch (e) { ysend(res, e); }
+        });
+        app.post(lb + '/:slug/publish', ed, noStore, async (req, res) => {
+          const a = await editorFor(req, res, { mutating: true }); if (!a) return;
+          try {
+            const lesson = await les().publish(a.editor_id, req.params.slug);
+            audit('yael_lesson_published', a.id, { slug: lesson.slug, editor: a.id, version: lesson.version }, req.ip);
             res.json({ ok: true, lesson, url: '/yael#lesson=' + lesson.slug });
           } catch (e) { ysend(res, e); }
+        });
+        app.post(lb + '/:slug/discard', ed, noStore, async (req, res) => {
+          const a = await editorFor(req, res, { mutating: true }); if (!a) return;
+          try { res.json({ ok: true, ...(await les().discardDraft(req.params.slug)) }); } catch (e) { ysend(res, e); }
         });
         app.post(lb + '/:slug/:action(hide|unhide)', ed, noStore, async (req, res) => {
           const a = await editorFor(req, res, { mutating: true }); if (!a) return;

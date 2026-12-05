@@ -368,6 +368,9 @@
     const acts = h('div', { class: 'row-left' });
     if (mistakes.count) acts.append(btn('🔁 Работа над ошибками · ' + mistakes.count, () => start({ slug: 'mistakes' }, 'practice'), 'btn primary small'));
     if (rec) acts.append(btn(rec.mode === 'exam' ? 'Начать: ' + titleOf(rec.ex) : '💡 ' + titleOf(rec.ex), e => startSheet(rec.ex, rec.mode, e.currentTarget), mistakes.count ? 'btn small' : 'btn primary small'));
+    const back = revisitLesson(), nl = nextLesson();
+    if (back) acts.append(lessonLink(back, '🔁 Повторить: ' + back.title.ru, 'btn small', 'idea'));
+    else if (nl) acts.append(lessonLink(nl, '📘 ' + (lessonStatus(nl) === 'started' ? 'Продолжить урок: ' : 'Урок курса: ') + nl.title.ru, 'btn small'));
     const goalSel = h('div', { class: 'goal', role: 'group', 'aria-label': 'Цель в день' }, h('span', { class: 'muted', text: 'Цель в день:' }),
       [5, 10, 20].map(n => btn(String(n), () => { store.set(scoped('goal'), n); home(); }, 'chip' + (n === t.goal ? ' on' : ''), { 'aria-pressed': n === t.goal ? 'true' : 'false' })));
     body.append(acts, goalSel);
@@ -383,6 +386,7 @@
     const heroActions = h('div', { class: 'actions' });
     if (d && exOf(d.exam)) heroActions.append(btn('Продолжить: ' + titleOf(exOf(d.exam)), resume(d), 'btn primary'));
     if (rec) heroActions.append(btn(!results().length ? (rec.ex.kind === 'diagnostic' ? 'Начать с диагностики' : 'Начать тренировку') : rec.title.replace(/^Следующий шаг: /, 'Тренировать: '), e => startSheet(rec.ex, rec.mode, e.currentTarget), d ? 'btn' : 'btn primary'));
+    if (!results().length && course.lessons.length && lessonStatus(course.lessons[0]) !== 'done') heroActions.append(lessonLink(course.lessons[0], '📘 Сначала урок: ' + course.lessons[0].title.ru.toLowerCase(), 'btn'));
     heroActions.append(h('a', { class: 'btn ghost', href: '#about', onclick: e => { e.preventDefault(); const a = document.getElementById('about'); a.open = true; a.scrollIntoView({ behavior: 'smooth' }); } }, 'Как устроен экзамен'));
     const nodes = [h('div', { class: 'scene' }, h('section', { class: 'hero' },
       h('div', { class: 'kicker', text: 'LinguistPro · экзамен по ивриту NITE' }),
@@ -673,7 +677,7 @@
       nextBox.append(h('h3', { text: 'Что дальше: ' + (KIND[weak.kind]?.ru || weak.id).toLowerCase() }),
         h('p', { text: 'Здесь больше всего ошибок (' + weak.correct + ' из ' + weak.total + '). Разберите их ниже, затем закрепите в тренировке.' }),
         h('div', { class: 'row' }, sec ? btn('💡 ' + titleOf(sec), e => startSheet(sec, 'practice', e.currentTarget), 'btn primary small') : null,
-          lessonLink(lessonFor(weak.kind), '📘 Урок: ' + (lessonFor(weak.kind)?.title.ru || ''), 'btn small', 'idea')));
+          (l => lessonLink(l, '📘 Урок: ' + (l?.title.ru || ''), 'btn small', 'idea'))(lessonForRun(run, weak.kind))));
     } else {
       const mock = catalog.find(e => e.kind === 'mock' && e.slug !== run.exam.slug);
       nextBox.append(h('h3', { text: 'Ошибок нет' }), h('p', { text: run.mode === 'practice' ? 'Проверьте себя в режиме экзамена — без подсказок и по времени.' : 'Возьмите следующий набор, чтобы закрепить результат.' }),
@@ -736,25 +740,50 @@
   // LESSONS v2 (docs/planning/YAEL_LESSONS_V2.md): the course map, one lesson in seven stages, cheat sheets.
   // Progress lives on the device: lp-yael:<scope>:lesson:<slug>. Keys come from the server only after an answer.
   // =====================================================================================================
-  let course = { lessons: [], parts: {} };
+  let course = { lessons: [], parts: {}, skills: {}, drafts: [] };
   const STAGE_TITLES = { why: 'Зачем', idea: 'Главное', worked: 'Разбор', guided: 'С подсказкой', practice: 'Сам', check: 'Проверка', summary: 'Итог' };
   const PART_ICON = { start: '🧭', logic: '🧩', restate: '🔁', reading: '📖', writing: '✍️' };
   const lessonCache = new Map();
   const lpKey = slug => scoped('lesson:' + slug);
+  const lpKeyOf = L => L._isDraft ? scoped('lesson-draft:' + L.slug) : lpKey(L.slug);
   const lpFresh = () => ({ stage: 'why', reached: 0, answers: {}, reviews: {}, hints: {}, ctx: {}, pos: {}, wstep: 1, essay: {}, rubric: {}, hintOpen: {} });
   function lpGet(L) {
-    const p = store.get(lpKey(L.slug), null);
-    if (!p) return { ...lpFresh(), version: L.version };
-    // The author changed the lesson: its answers no longer match; what the learner mastered stays.
-    if (p.version && L.version && p.version !== L.version) return { ...lpFresh(), version: L.version, done: p.done, grade: p.grade ? { ...p.grade, reviews: {} } : null, stale: true };
+    const p = store.get(lpKeyOf(L), null);
+    if (!p) return { ...lpFresh(), items_version: L.items_version };
+    // The author changed the items: the answers no longer match; what the learner mastered stays. A fixed typo in an
+    // explanation or the sheet keeps items_version, so the progress stays too.
+    if (p.items_version && L.items_version && p.items_version !== L.items_version) return { ...lpFresh(), items_version: L.items_version, done: p.done, grade: p.grade ? { ...p.grade, reviews: {} } : null, stale: true };
     return { ...lpFresh(), ...p };
   }
-  const lpSave = (L, p) => { p.at = Date.now(); p.version = L.version; store.set(lpKey(L.slug), p); };
+  // What an account syncs: the learner's own work, not the server's reviews (they are fetched again on demand).
+  const slim = p => { const { reviews, ctx, worked, ...rest } = p; return { ...rest, grade: p.grade ? { ...p.grade, reviews: {} } : null }; };
+  const syncTimers = new Map();
+  function lpSave(L, p) {
+    p.at = Date.now(); p.items_version = L.items_version; p.version = L.version;
+    store.set(lpKeyOf(L), p);
+    if (!me || L._isDraft) return;
+    clearTimeout(syncTimers.get(L.slug));
+    syncTimers.set(L.slug, setTimeout(() => { request(API + '/lesson-progress/' + encodeURIComponent(L.slug), 'PUT', { data: slim(p) }).catch(() => { /* the device copy stays; next save retries */ }); }, 1200));
+  }
+  /** Account progress → this device: the newer copy of each lesson wins; reviews of the same answers are kept. */
+  async function pullProgress() {
+    if (!me) return;
+    let remote = {};
+    try { remote = (await request(API + '/lesson-progress')).progress || {}; } catch { return; }
+    for (const [slug, data] of Object.entries(remote)) {
+      const local = store.get(lpKey(slug), null);
+      if (local && (local.at || 0) >= (data.at || 0)) continue;
+      const keep = local && local.items_version === data.items_version ? { reviews: local.reviews || {}, ctx: local.ctx || {}, worked: local.worked } : {};
+      for (const id of Object.keys(keep.reviews || {})) if (!data.answers || data.answers[id] !== local.answers?.[id]) delete keep.reviews[id];
+      store.set(lpKey(slug), { ...data, ...keep });
+    }
+  }
   function lessonStatus(meta) { const p = store.get(lpKey(meta.slug), null); return !p ? 'new' : p.done ? 'done' : 'started'; }
-  /** A trainer skill title (or a section kind) → the lesson that teaches it. */
+  /** A trainer skill (registry code or its title, skills.cjs) or a section kind → the lesson that teaches it. */
+  const skillCodeOf = s => !s ? null : course.skills[s] ? s : (Object.entries(course.skills).find(([, v]) => v.title === s) || [])[0] || null;
   function lessonFor(kind, skill) {
-    const L = course.lessons;
-    return (skill && L.find(l => (l.skills || []).includes(skill))) || L.find(l => l.kind === kind) || null;
+    const L = course.lessons, code = skillCodeOf(skill);
+    return (code && L.find(l => (l.skills || []).includes(code))) || L.find(l => l.kind === kind) || null;
   }
   const lessonHref = (l, stage) => '/yael#lesson=' + l.slug + (stage ? '/' + stage : '');
   const lessonLink = (l, label, cls = 'btn small', stage) => l ? h('a', { class: cls, href: lessonHref(l, stage) }, label || '📘 ' + l.title.ru) : null;
@@ -764,12 +793,14 @@
   }
   const goalShort = g => { const t = String(g || '').replace(/^После урока вы /, ''); return t.charAt(0).toUpperCase() + t.slice(1); };
   const nextLesson = () => course.lessons.find(l => lessonStatus(l) !== 'done') || null;
-  async function loadLesson(slug) {
-    if (lessonCache.has(slug)) return lessonCache.get(slug);
-    const x = await request(API + '/lessons/' + encodeURIComponent(slug));
-    lessonCache.set(slug, x.lesson); return x.lesson;
+  async function loadLesson(slug, draft = false) {
+    const key = (draft ? 'draft:' : '') + slug;
+    if (!draft && lessonCache.has(key)) return lessonCache.get(key);
+    const x = await request(API + '/lessons/' + encodeURIComponent(slug) + (draft ? '?draft=1' : ''));
+    const L = draft ? { ...x.lesson, _isDraft: true, _draft: x.draft } : x.lesson;
+    lessonCache.set(key, L); return L;
   }
-  const lpost = (L, what, body) => request(API + '/lessons/' + encodeURIComponent(L.slug) + '/' + what, 'POST', body || {});
+  const lpost = (L, what, body) => request(API + '/lessons/' + encodeURIComponent(L.slug) + '/' + what + (L._isDraft ? '?draft=1' : ''), 'POST', body || {});
 
   // ---------- home: the course as a path, part by part ----------
   function lessonsPanel() {
@@ -796,7 +827,7 @@
             h('small', { class: 'muted', text: goalShort(l.goal) })),
           h('span', { class: 'tag' + (st === 'done' ? ' ok' : ''), text: state })));
       })))));
-    return h('div', { class: 'course-wrap' }, head, path);
+    return h('div', { class: 'course-wrap' }, draftsPanel(), head, path);
   }
 
   // ---------- cheat sheet ----------
@@ -916,12 +947,83 @@
     return box;
   }
 
+  // ---------- drafts: what dot (or another author) wrote, before it reaches learners ----------
+  async function refreshCourse() {
+    try {
+      const x = await request(API + '/lessons' + (me && me.role === 'owner' ? '?drafts=1' : ''));
+      course = { lessons: x.lessons || [], parts: x.parts || {}, skills: x.skills || {}, drafts: x.drafts || [] };
+      lessonCache.clear();
+    } catch { /* the course keeps what it had */ }
+  }
+  const fmtTime = t => { try { return new Intl.DateTimeFormat('ru', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(t)); } catch { return ''; } };
+  function draftBanner(L) {
+    const d = L._draft || {}, lint = d.lint || { errors: [], warnings: [] }, rv = d.review;
+    const box = h('section', { class: 'card draft-banner', 'aria-label': 'Черновик урока' },
+      h('div', { class: 'draft-top' }, h('b', { text: '📝 Черновик ' + (d.published ? 'новой версии урока' : 'нового урока') }),
+        h('span', { class: 'muted', text: 'автор: ' + (d.by || '—') + (d.at ? ' · ' + fmtTime(d.at) : '') }),
+        h('span', { class: 'tag ' + (lint.errors.length ? 'bad' : 'ok'), text: lint.errors.length ? 'Ошибок проверки: ' + lint.errors.length : '✓ Проверка формы пройдена' }),
+        lint.warnings.length ? h('span', { class: 'tag', text: 'Замечаний: ' + lint.warnings.length }) : null,
+        rv ? h('span', { class: 'tag ' + (rv.verdict === 'approve' ? 'ok' : 'bad'), text: (rv.verdict === 'approve' ? '✓ Одобрено' : '↩ На доработке') + ' · ' + (rv.owner ? 'владелец' : rv.by) }) : h('span', { class: 'tag', text: 'Рецензии ещё нет' })),
+      h('p', { class: 'muted', text: 'Ученики этот черновик не видят. Пройдите урок как ученик: задания, объяснения вариантов, шпаргалку.' }));
+    if (lint.errors.length || lint.warnings.length) box.append(h('details', lint.errors.length ? { open: true } : {}, h('summary', {}, 'Что нашла автоматическая проверка'),
+      h('ul', { class: 'lint' }, [...lint.errors.map(e => h('li', { class: 'err' }, h('code', { text: e.field }), ' — ' + e.text)), ...lint.warnings.map(w => h('li', {}, h('code', { text: w.field }), ' — ' + w.text))])));
+    if (rv && rv.notes) box.append(h('p', {}, h('b', { text: 'Рецензия: ' }), rv.notes));
+    if (me && me.role === 'owner') {
+      box.append(h('div', { class: 'row-left' },
+        btn('✓ Одобрить и опубликовать', async e => {
+          const b = e.currentTarget; b.disabled = true;
+          try {
+            await request(API + '/lessons/' + encodeURIComponent(L.slug) + '/review', 'POST', { version: d.version, verdict: 'approve', notes: 'Проверено владельцем в тренажёре.' });
+            await request(API + '/lessons/' + encodeURIComponent(L.slug) + '/publish', 'POST', {});
+            toast('Урок опубликован'); await refreshCourse(); location.hash = 'lesson=' + L.slug;
+          } catch (err) { toast(err.code === 'YAEL_LESSON_LINT' ? 'Сначала нужно исправить ошибки проверки' : err.code === 'YAEL_DRAFT_CHANGED' ? 'Автор уже изменил черновик — обновите страницу' : 'Не удалось опубликовать'); b.disabled = false; }
+        }, 'btn primary small', { disabled: lint.errors.length ? true : null }),
+        btn('↩ Вернуть на доработку', e => returnSheet(L, d, e.currentTarget), 'btn small')));
+    }
+    return box;
+  }
+  function returnSheet(L, d, trigger) {
+    const ta = h('textarea', { class: 'essay note', dir: 'auto', 'aria-label': 'Что исправить' });
+    sheet([h('h2', { id: 'dlg-title', text: 'Вернуть на доработку' }), h('p', { class: 'muted', text: 'Что исправить: номер задания, вариант, объяснение, строку шпаргалки. Это прочитает автор.' }), ta,
+      h('div', { class: 'row' }, btn('Отмена', () => dialog.close()), btn('Отправить', async e => {
+        const b = e.currentTarget; if (!ta.value.trim()) return ta.focus(); b.disabled = true;
+        try { await request(API + '/lessons/' + encodeURIComponent(L.slug) + '/review', 'POST', { version: d.version, verdict: 'changes', notes: ta.value.trim() }); dialog.close(); toast('Рецензия отправлена'); lessonCache.delete('draft:' + L.slug); lessonView(L.slug, null, true); }
+        catch { toast('Не удалось отправить'); b.disabled = false; }
+      }, 'btn primary'))], trigger);
+  }
+  function draftsPanel() {
+    if (!course.drafts.length) return null;
+    return h('div', { class: 'card drafts' }, h('h3', { text: '📝 Черновики на проверке · ' + course.drafts.length }),
+      h('ul', { class: 'list-plain' }, course.drafts.map(dr => h('li', {}, h('a', { href: '/yael#draft=' + dr.slug }, dr.title.ru),
+        h('span', { class: 'muted', text: ' · ' + (dr.published ? 'новая версия' : 'новый урок') + ' · ' + (dr.draft.by || '') + (dr.draft.review ? ' · ' + (dr.draft.review.verdict === 'approve' ? 'одобрен' : 'на доработке') : ' · ждёт рецензии') })))));
+  }
+  // A mistake pattern → the lesson of that skill: the most frequent skill among the wrong answers of a run.
+  function lessonForRun(run, kind) {
+    const bank = run.bank || {}, count = new Map(), items = (bank.blocks || []).flatMap(b => b.items || []);
+    for (const it of run.result?.items || []) {
+      if (it.status !== 'wrong') continue;
+      const q = items.find(x => x.id === it.id), t = q && bank.aliases && bank.aliases[q.skill] ? bank.aliases[q.skill][0] : null;
+      const code = skillCodeOf(t), l = code && course.lessons.find(x => (x.skills || []).includes(code));
+      if (l && (!kind || l.kind === kind)) count.set(l, (count.get(l) || 0) + 1);
+    }
+    return [...count.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || lessonFor(kind);
+  }
+  // A section that keeps going wrong after its lesson was mastered → back to that lesson's sheet.
+  function revisitLesson() {
+    const prog = progressByKind();
+    for (const l of course.lessons) {
+      const a = prog[l.kind];
+      if (lessonStatus(l) === 'done' && a && a.total >= 4 && pct(a.correct, a.total) < 60) return l;
+    }
+    return null;
+  }
+
   // ---------- a lesson ----------
   let lessonTimer = null;
-  async function lessonView(slug, wanted) {
+  async function lessonView(slug, wanted, draft = false) {
     clearInterval(lessonTimer);
     let L;
-    try { L = await loadLesson(slug); }
+    try { L = await loadLesson(slug, draft); }
     catch (e) {
       app.replaceChildren(h('div', { class: 'card empty', style: 'margin-top:40px' }, h('h2', { text: e.status === 404 ? 'Урок не найден' : 'Урок сейчас недоступен' }),
         h('p', { text: e.status === 404 ? 'Возможно, его переименовали. Все уроки — в курсе.' : 'Проверьте связь и обновите страницу.' }), h('a', { class: 'btn primary', href: '/yael#lessons' }, 'К курсу')));
@@ -935,8 +1037,8 @@
     lpSave(L, p);
     const no = course.lessons.findIndex(l => l.slug === L.slug) + 1;
     document.title = L.title.ru + ' · Уроки YAEL';
-    const go = st => { location.hash = 'lesson=' + L.slug + '/' + st; };
-    const redraw = keep => { const y = scrollY; lessonView(L.slug, stage).then(() => { if (keep !== false) scrollTo(0, y); }); };
+    const go = st => { location.hash = (L._isDraft ? 'draft=' : 'lesson=') + L.slug + '/' + st; };
+    const redraw = keep => { const y = scrollY; lessonView(L.slug, stage, Boolean(L._isDraft)).then(() => { if (keep !== false) scrollTo(0, y); }); };
 
     const head = h('header', { class: 'lesson-head' },
       h('a', { class: 'back', href: '/yael#lessons' }, '← Все уроки'),
@@ -952,7 +1054,7 @@
     const foot = h('div', { class: 'lesson-foot' },
       prev ? btn('← ' + STAGE_TITLES[prev], () => go(prev)) : h('a', { class: 'btn ghost', href: '/yael#lessons' }, '← К курсу'),
       nextSt ? btn(STAGE_TITLES[nextSt] + ' →', () => go(nextSt), 'btn primary') : null);
-    app.replaceChildren(h('div', { class: 'lesson-page', 'data-stage': stage }, head, nav, body, foot));
+    app.replaceChildren(h('div', { class: 'lesson-page' + (L._isDraft ? ' is-draft' : ''), 'data-stage': stage }, L._isDraft ? draftBanner(L) : null, head, nav, body, foot));
     const ol = nav.firstChild, cur = ol.querySelector('[aria-current=step]');
     if (cur && ol.scrollWidth > ol.clientWidth) ol.scrollLeft += cur.getBoundingClientRect().left - ol.getBoundingClientRect().left - (ol.clientWidth - cur.offsetWidth) / 2;
     if (moved) { scrollTo(0, 0); body.querySelector?.('h2')?.focus?.({ preventScroll: true }); }
@@ -1162,6 +1264,8 @@
     }
     const lm = location.hash.match(/^#lesson=([a-z0-9-]+)(?:\/([a-z]+))?/);
     if (lm) return lessonView(lm[1], lm[2]);
+    const dm = location.hash.match(/^#draft=([a-z0-9-]+)(?:\/([a-z]+))?/);
+    if (dm) return lessonView(dm[1], dm[2], true);
     if (location.hash === '#sheets') return sheetsView();
     clearInterval(lessonTimer);
     if (local[1]) {
@@ -1181,8 +1285,7 @@
       let hsh = 0; for (const c of String(me.id || 'acct')) hsh = (hsh * 31 + c.charCodeAt(0)) >>> 0;
       scope = 'u' + hsh.toString(36);
     }
-    const [cat, hist, les] = await Promise.allSettled([request(API + '/exams'), me ? request(API + '/attempts') : Promise.resolve({ attempts: [] }), request(API + '/lessons')]);
-    if (les.status === 'fulfilled') course = { lessons: les.value.lessons || [], parts: les.value.parts || {} };
+    const [cat, hist] = await Promise.allSettled([request(API + '/exams'), me ? request(API + '/attempts') : Promise.resolve({ attempts: [] }), refreshCourse(), pullProgress()]);
     catalog = cat.status === 'fulfilled' ? cat.value.exams : [];
     if (me) { try { mistakes = await request(API + '/mistakes'); } catch { /* optional */ } }
     attemptsList = hist.status === 'fulfilled' ? hist.value.attempts : [];

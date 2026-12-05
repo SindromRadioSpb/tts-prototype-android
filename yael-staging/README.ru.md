@@ -14,10 +14,10 @@
 
 ```sh
 node --test tests/yaelBeta.test.js
-YAEL_QA_BANK=/path/to/approved-bank.r1.json node yael-staging/release-acceptance.cjs
-YAEL_QA_SW=1 YAEL_QA_BANK=/path/to/approved-bank.r1.json node yael-staging/release-acceptance.cjs enabled
+node scripts/premium/yael-lessons-smoke.js
+node scripts/premium/yael-dot-corpus-navigation-smoke.js
 ```
 
-Runner использует обычные сессии на временной базе, запускает реальный сервер на loopback, не требует токенов и не трогает боевые данные. Для ручного теста `YAEL_QA_BANK` можно передать также `start.cjs`. Проверка Chromium не заменяет приёмку в физическом Safari или на учениках.
+Runner использует обычные сессии на временной базе, запускает реальный сервер на loopback, не требует токенов и не трогает боевые данные. Проверка Chromium не заменяет приёмку в физическом Safari или на учениках.
 
 Новая попытка в этом выпуске повторяет тот же тренировочный набор. Полный пробник с отдельными формами, серверным временем и оценкой сочинений требует следующего этапа. Диагностика не преобразует сырой счёт в экзаменационный балл.

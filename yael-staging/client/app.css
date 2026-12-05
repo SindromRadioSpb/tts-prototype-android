@@ -377,3 +377,12 @@ html[data-look=gouache] .lesson-page .lstepper{background:color-mix(in srgb,var(
   .cheat-row{break-inside:avoid;background:#f4f4f4}
   .sheet-lesson{break-before:auto}
 }
+/* lesson drafts (owner preview) */
+.draft-banner{padding:14px 16px;display:flex;flex-direction:column;gap:8px;border:2px dashed var(--hint-line);background:var(--hint-bg);margin-top:14px}
+.draft-top{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.draft-banner p{margin:0}
+.tag.bad{background:var(--bad-bg);color:var(--bad)}
+.lint{margin:6px 0 0;padding-inline-start:1.2em;font-size:.9rem}.lint li{margin:.25em 0}.lint li.err{color:var(--bad)}
+.lint code{font-size:.8rem;background:var(--surface-2);padding:1px 5px;border-radius:5px;color:var(--ink)}
+.drafts{padding:14px 18px;border:2px dashed var(--hint-line)}.drafts h3{margin:0 0 6px;font-size:1rem}.drafts li{padding:4px 0}
+textarea.note{min-height:8rem;font-size:1rem}

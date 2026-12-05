@@ -85,8 +85,6 @@ public/data/course/
 
 # YAEL-05 editorial keys are provisioned into the runtime volume, not source or image.
 yael-staging/private/
-yael-staging/acceptance.cjs
-yael-staging/release-acceptance.cjs
 yael-staging/preview.cjs
 yael-staging/start.cjs
 yael-staging/*.test.cjs

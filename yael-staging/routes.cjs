@@ -113,7 +113,16 @@ function register(app, {getDb,getIdentity,requireCsrf,jsonParser,mode,previewIds
   };
   {const t=setTimeout(importTick,1500);t.unref?.();}
   // Lessons v2 (docs/planning/YAEL_LESSONS_V2.md): repo seeds at start; a lesson dot edited is kept.
-  const lessonStore = lessonsV2.createLessons({getDb});
+  // Lint context: every exam item stem, so a lesson check item is never a copy of an exam question.
+  const examStems=async()=>{
+    const out=new Map();
+    for(const m of await catalog.list({includeHidden:true})){
+      try{const {bank}=await catalog.get(m.slug,{includeHidden:true});
+        for(const b of bank.blocks)for(const q of b.items)out.set(lessonsV2.normStem(q.stem),'экзамене «'+(m.title?.ru||m.slug)+'»');}catch{}
+    }
+    return out;
+  };
+  const lessonStore = lessonsV2.createLessons({getDb,examStems});
   sharedLessons = lessonStore;
   let seedTries=0;
   const seedTick=()=>{
@@ -157,28 +166,69 @@ function register(app, {getDb,getIdentity,requireCsrf,jsonParser,mode,previewIds
       res.json({ok:true,bank,result:ex.score(bank,answers),kinds:ex.blockKinds(bank)});}catch(e){sendErr(res,e);}
   });
 
-  // ---- lessons v2: the course map, a lesson without keys, and its checks (stateless; progress lives on the device) ----
-  app.get('/api/yael/lessons',async(_req,res)=>{try{res.json({ok:true,lessons:await lessonStore.list(),parts:lessonsV2.PARTS});}catch(e){sendErr(res,e);}});
-  app.get('/api/yael/lessons/:slug',async(req,res)=>{try{res.json({ok:true,lesson:lessonsV2.draftLesson(await lessonStore.get(req.params.slug))});}catch(e){sendErr(res,e);}});
+  // ---- lessons v2: the course map, a lesson without keys, and its checks (stateless) ----
+  // ?draft=1 serves a lesson's pending draft — only to the owner, who reviews and publishes it from the trainer.
+  const isOwner=async req=>{const auth=await identity(req);return auth&&auth.user.role==='owner'?auth:null;};
+  const lessonFor=async req=>{
+    if(req.query.draft!=='1')return lessonStore.get(req.params.slug);
+    if(!await isOwner(req))throw Object.assign(new Error('YAEL_LESSON_NOT_FOUND'),{status:404,code:'YAEL_LESSON_NOT_FOUND'});
+    return lessonStore.get(req.params.slug,{draft:true});
+  };
+  app.get('/api/yael/lessons',async(req,res)=>{
+    try{
+      const owner=req.query.drafts==='1'&&await isOwner(req);
+      const drafts=owner?(await lessonStore.list({editor:true})).filter(l=>l.draft):[];
+      res.json({ok:true,lessons:await lessonStore.list(),parts:lessonsV2.PARTS,skills:lessonsV2.publicSkills(),...(owner?{drafts}:{})});
+    }catch(e){sendErr(res,e);}
+  });
+  app.get('/api/yael/lessons/:slug',async(req,res)=>{
+    try{const L=await lessonFor(req);const out={ok:true,lesson:lessonsV2.draftLesson(L)};
+      if(L.draftInfo){const raw=await lessonStore.get(req.params.slug,{draft:true,raw:true});const lint=await lessonStore.validate(raw.data).then(v=>v.lint);
+        out.draft={...L.draftInfo,published:raw.published,lint};}
+      res.json(out);}catch(e){sendErr(res,e);}
+  });
   const answerOf=req=>{const a=req.body?.answer;return Number.isInteger(a)&&a>=0&&a<=3?a:null;};
   app.post('/api/yael/lessons/:slug/hint',parsed,async(req,res)=>{
-    try{const L=await lessonStore.get(req.params.slug);const level=Number(req.body?.level);
+    try{const L=await lessonFor(req);const level=Number(req.body?.level);
       if(![1,2,3].includes(level))return res.status(400).json({ok:false,error:'YAEL_INVALID_INPUT'});
       res.json({ok:true,hint:lessonsV2.lessonHint(L,item(req),level)});}catch(e){sendErr(res,e);}
   });
   app.post('/api/yael/lessons/:slug/context',parsed,async(req,res)=>{
-    try{res.json({ok:true,context:lessonsV2.lessonContext(await lessonStore.get(req.params.slug),item(req))});}catch(e){sendErr(res,e);}
+    try{res.json({ok:true,context:lessonsV2.lessonContext(await lessonFor(req),item(req))});}catch(e){sendErr(res,e);}
   });
   app.post('/api/yael/lessons/:slug/check',parsed,async(req,res)=>{
     try{const a=answerOf(req);if(a===null)return res.status(400).json({ok:false,error:'YAEL_INVALID_ANSWER'});
-      res.json({ok:true,...lessonsV2.lessonCheck(await lessonStore.get(req.params.slug),item(req),a)});}catch(e){sendErr(res,e);}
+      res.json({ok:true,...lessonsV2.lessonCheck(await lessonFor(req),item(req),a)});}catch(e){sendErr(res,e);}
   });
   app.post('/api/yael/lessons/:slug/worked',parsed,async(req,res)=>{
-    try{res.json({ok:true,...lessonsV2.lessonWorked(await lessonStore.get(req.params.slug))});}catch(e){sendErr(res,e);}
+    try{res.json({ok:true,...lessonsV2.lessonWorked(await lessonFor(req))});}catch(e){sendErr(res,e);}
   });
   app.post('/api/yael/lessons/:slug/grade',parsed,async(req,res)=>{
     try{const raw=req.body?.answers;if(raw===null||typeof raw!=='object'||Array.isArray(raw))return res.status(400).json({ok:false,error:'YAEL_INVALID_INPUT'});
-      res.json({ok:true,...lessonsV2.lessonGrade(await lessonStore.get(req.params.slug),raw)});}catch(e){sendErr(res,e);}
+      res.json({ok:true,...lessonsV2.lessonGrade(await lessonFor(req),raw)});}catch(e){sendErr(res,e);}
+  });
+  // Owner: review and publish a draft from the trainer (the independent check of an author's lesson).
+  const ownerWrite=async(req,res)=>{const auth=await isOwner(req);if(!auth){res.status(403).json({ok:false,error:'YAEL_FORBIDDEN'});return null;}
+    if(!requireCsrf(req,res,auth))return null;return auth;};
+  app.post('/api/yael/lessons/:slug/review',parsed,async(req,res)=>{
+    const auth=await ownerWrite(req,res);if(!auth)return;
+    try{res.json({ok:true,review:await lessonStore.review('owner:'+auth.user.id,req.params.slug,req.body||{},{owner:true})});}catch(e){sendErr(res,e);}
+  });
+  app.post('/api/yael/lessons/:slug/publish',parsed,async(req,res)=>{
+    const auth=await ownerWrite(req,res);if(!auth)return;
+    try{res.json({ok:true,lesson:await lessonStore.publish('owner:'+auth.user.id,req.params.slug,{owner:true})});}catch(e){sendErr(res,e);}
+  });
+  // An account's lesson progress, so a lesson started on the phone continues on the computer.
+  app.get('/api/yael/lesson-progress',async(req,res)=>{
+    const auth=await needIdentity(req,res);if(!auth)return;
+    try{res.json({ok:true,progress:await lessonStore.progress(auth.user.id)});}catch(e){sendErr(res,e);}
+  });
+  app.put('/api/yael/lesson-progress/:slug',async(req,res,next)=>{
+    const auth=await needIdentity(req,res);if(!auth)return;
+    if(!requireCsrf(req,res,auth))return;
+    req.yaelAuth=auth;next();
+  },parsed,async(req,res)=>{
+    try{res.json({ok:true,...await lessonStore.saveProgress(req.yaelAuth.user.id,req.params.slug,req.body?.data)});}catch(e){sendErr(res,e);}
   });
 
   function file(res,filePath){

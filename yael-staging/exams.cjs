@@ -28,6 +28,7 @@ function fail(status, code, detail) { throw Object.assign(new Error(code), { sta
 const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const str = (v, max = 4000) => typeof v === 'string' && v.length <= max;
 const WORD = /[\p{L}\p{N}][\p{L}\p{M}\p{N}]*(?:['״׳’"־-][\p{L}\p{N}][\p{L}\p{M}\p{N}]*)*/gu;
+const { SKILLS, skillCode } = require('./skills.cjs');
 const stripNiqqud = s => String(s || '').replace(/[֑-ׇ]/g, '');
 
 function tokenize(text) {
@@ -120,9 +121,14 @@ function normalizeExam(input) {
         return { line: lines[li].id, from: 0, to: 9999 };
       });
       let skill = k.toLowerCase() + ':base';
-      if (isObject(q.skill) && str(q.skill.title, 120)) {
-        skill = k.toLowerCase() + ':' + createHash('sha1').update(q.skill.title).digest('hex').slice(0, 8);
-        aliases[skill] = [q.skill.title, str(q.skill.desc, 400) ? q.skill.desc : KINDS[k].skill[1]];
+      // A registry code (skills.cjs) — "scope" or { code: "scope" } — names the skill without retyping its title.
+      const byCode = typeof q.skill === 'string' || (isObject(q.skill) && q.skill.code != null);
+      if (byCode && !skillCode(q.skill)) bad(qa + '.skill');
+      const reg = byCode ? SKILLS[skillCode(q.skill)] : null;
+      const sk = reg ? { title: reg.title, desc: isObject(q.skill) && str(q.skill.desc, 400) ? q.skill.desc : reg.desc } : q.skill;
+      if (isObject(sk) && str(sk.title, 120)) {
+        skill = k.toLowerCase() + ':' + createHash('sha1').update(sk.title).digest('hex').slice(0, 8);
+        aliases[skill] = [sk.title, str(sk.desc, 400) ? sk.desc : KINDS[k].skill[1]];
       } else aliases[skill] = KINDS[k].skill.slice();
       total++;
       return {

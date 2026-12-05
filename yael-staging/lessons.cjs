@@ -7,6 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
 const ex = require('./exams.cjs');
+const { SKILLS, skillCode, publicSkills } = require('./skills.cjs');
 
 const PARTS = Object.freeze({ start: 'Старт', logic: 'Логика предложения', restate: 'Тот же смысл', reading: 'Чтение', writing: 'Письмо' });
 const LESSON_KINDS = ['C', 'R', 'G', 'W', 'X'];
@@ -39,7 +40,9 @@ function normalizeLesson(input) {
   const requires = input.requires == null ? [] : input.requires;
   if (!Array.isArray(requires) || requires.length > 6 || requires.some(s => !SLUG.test(String(s)))) bad('requires');
   const skills = input.skills == null ? [] : input.skills;
-  if (!Array.isArray(skills) || skills.length > 8 || skills.some(s => !req(s, 120))) bad('skills');
+  if (!Array.isArray(skills) || skills.length > 8) bad('skills');
+  // Skills are registry codes (skills.cjs); a registry title is accepted and stored as its code.
+  const skillCodes = skills.map((s, i) => skillCode(s) || bad('skills[' + i + ']'));
 
   const idea = isObject(input.idea) ? input.idea : bad('idea');
   if (!req(idea.text, 400)) bad('idea.text');
@@ -168,18 +171,69 @@ function normalizeLesson(input) {
 
   const lesson = {
     slug, ord, part: input.part, kind, minutes, title: { ru: title.ru, he: title.he || '' }, goal: input.goal, intro: input.intro,
-    requires: requires.map(String), skills: skills.slice(), idea: { text: idea.text, question: idea.question, remember: remember.slice() },
+    requires: requires.map(String), skills: [...new Set(skillCodes)], idea: { text: idea.text, question: idea.question, remember: remember.slice() },
     sheet: { groups, traps: traps.map(t => ({ title: t.title, text: t.text })) }, texts, items, worked: workedOut, pass: checkCount ? pass : 0, bank, writing,
   };
   lesson.version = createHash('sha256').update(JSON.stringify(input)).digest('hex');
+  // What the learner's answers depend on: the items (stems, options, keys) and texts. A typo fixed in an
+  // explanation or the sheet keeps this, so progress survives; a changed item resets the lesson's answers.
+  const hashItems = bank ? bank.blocks.flatMap(b => b.items.map(q => [q.id, q.stem, q.options, q.correct])) : [];
+  lesson.items_version = createHash('sha256').update(JSON.stringify([hashItems, Object.values(texts).map(t => t.lines.map(l => l.he)), writing ? writing.tasks.map(t => t.he) : []])).digest('hex').slice(0, 16);
   return lesson;
+}
+
+// ---------- quality lint (docs/planning/YAEL_LESSONS_V2.md §6): errors block publishing, warnings are advice ----------
+const normStem = t => strip(String(t || '')).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+/**
+ * input: the authoring form; L: normalizeLesson(input); otherStems: Map(normalized stem → where) of every other
+ * lesson's and exam's items, so a check item cannot be a copy of something the learner (or an exam) already has.
+ */
+function lintLesson(input, L, { otherStems = new Map() } = {}) {
+  const errors = [], warnings = [];
+  const E = (field, text) => errors.push({ field, text }), W = (field, text) => warnings.push({ field, text });
+  const stages = ['guided', 'practice', 'check'];
+  const all = L.kind === 'W' ? [] : [{ at: 'worked.item', st: 'worked', q: input.worked.item }, ...stages.flatMap(st => (input[st] || []).map((q, i) => ({ at: st + '[' + i + ']', st, q })))];
+  const keyOf = id => ex.findItem(L.bank, id).q.correct;
+  if (L.kind !== 'W') {
+    const n = st => (input[st] || []).length;
+    if (L.kind !== 'X') {
+      if (n('guided') < 2 || n('guided') > 4) E('guided', 'На этапе «С подсказкой» нужно 2–4 задания.');
+      if (n('practice') < 2 || n('practice') > 4) E('practice', 'На этапе «Сам» нужно 2–4 задания.');
+      if (n('check') < 2 || n('check') > 4) E('check', 'В проверке нужно 2–4 задания.');
+      if (input.worked.steps.length < 3 || input.worked.steps.length > 5) E('worked.steps', 'В разборе 3–5 шагов.');
+    }
+    const seen = new Map();
+    all.forEach(({ at, st, q }) => {
+      if (!req(q.stem_ru, 1600)) E(at + '.stem_ru', 'Нет перевода вопроса (stem_ru).');
+      (q.options || []).forEach((o, j) => { if (!isObject(o) || !req(o.ru, 1600)) E(at + '.options[' + j + '].ru', 'Нет перевода варианта.'); });
+      (q.why || []).forEach((w, j) => { if (String(w || '').trim().length < 12) E(at + '.why[' + j + ']', 'Объяснение варианта слишком короткое: скажите, чем он неверен или верен.'); });
+      if (!q.topic) W(at + '.topic', 'Задание без группы шпаргалки — кнопка «Шпаргалка» в нём не появится.');
+      if (L.kind !== 'X' && q.skill == null && st === 'check') W(at + '.skill', 'Задание проверки без навыка: ошибку не к чему привязать.');
+      if (q.skill != null && !skillCode(q.skill)) W(at + '.skill', 'Навык не из справочника — укажите код (skills.cjs).');
+      const k = normStem(q.stem) + (q.text ? '#' + q.text : '');
+      if (seen.has(k)) E(at + '.stem', 'Повторяет задание ' + seen.get(k) + '.');
+      seen.set(k, at);
+      if (st === 'check' && !q.text && otherStems.has(normStem(q.stem))) E(at + '.stem', 'Задание проверки уже есть в ' + otherStems.get(normStem(q.stem)) + ': в проверке — только новые предложения.');
+    });
+    const keys = L.items.map(i => keyOf(i.id)), cnt = [0, 1, 2, 3].map(p => keys.filter(x => x === p).length);
+    if (keys.length >= 4 && Math.max(...cnt) > Math.ceil(keys.length / 2)) E('correct', 'Верные ответы скопились на одной позиции (' + cnt.join('/') + ' по א–ד): разнесите их.');
+    else if (keys.length >= 8 && cnt.includes(0)) W('correct', 'Одна из позиций א–ד ни разу не верная (' + cnt.join('/') + ').');
+    const checkKeys = L.items.filter(i => i.stage === 'check').map(i => keyOf(i.id));
+    if (checkKeys.length >= 3 && new Set(checkKeys).size === 1) E('check', 'Все ответы проверки на одной позиции — её проходят, не читая.');
+  }
+  if (L.sheet.traps.length < 2) W('sheet.traps', 'Ловушек меньше двух.');
+  if (L.kind !== 'W') L.sheet.groups.forEach((g, gi) => g.rows.forEach((r, ri) => { if (r.he && !r.example) W('sheet.groups[' + gi + '].rows[' + ri + ']', 'Строка шпаргалки без примера.'); }));
+  if (L.idea.remember.length < 3) W('idea.remember', 'В итоге меньше трёх пунктов «что запомнить».');
+  if (!/^После урока вы /.test(L.goal)) W('goal', 'Цель лучше начинать «После урока вы …» и глаголом действия.');
+  if (!L.skills.length && L.kind !== 'X') W('skills', 'Урок без навыков: тренажёр не сможет на него сослаться.');
+  return { errors, warnings, ok: !errors.length };
 }
 
 const stageCount = (L, st) => L.items.filter(i => i.stage === st).length;
 /** List entry: what the course map needs. */
 function lessonMeta(L, status = 'live') {
   return { slug: L.slug, ord: L.ord, part: L.part, partTitle: PARTS[L.part], kind: L.kind, minutes: L.minutes, title: L.title, goal: L.goal,
-    requires: L.requires, skills: L.skills, status, version: L.version,
+    requires: L.requires, skills: L.skills, status, version: L.version, items_version: L.items_version,
     counts: { guided: stageCount(L, 'guided'), practice: stageCount(L, 'practice'), check: stageCount(L, 'check'), pass: L.pass, writing: Boolean(L.writing) } };
 }
 /** What the learner receives before answering: everything but keys, reasons, translations and worked steps. */
@@ -236,45 +290,130 @@ const run = (db, sql, args = []) => new Promise((res, rej) => db.run(sql, args, 
 const all = (db, sql, args = []) => new Promise((res, rej) => db.all(sql, args, (e, r) => e ? rej(e) : res(r)));
 const get = (db, sql, args = []) => new Promise((res, rej) => db.get(sql, args, (e, r) => e ? rej(e) : res(r)));
 
-function createLessons({ getDb, now = () => new Date().toISOString() }) {
+function createLessons({ getDb, examStems = async () => new Map(), now = () => new Date().toISOString() }) {
   const db = () => { const d = getDb(); if (!d) fail(503, 'YAEL_DB_UNAVAILABLE'); return d; };
   const cache = new Map();
-  const load = row => {
-    const hit = cache.get(row.slug);
-    if (hit && hit.version === row.version) return hit.L;
-    const L = normalizeLesson(JSON.parse(row.data_json));
-    cache.set(row.slug, { version: row.version, L });
+  const load = (json, version) => {
+    const hit = cache.get(version);
+    if (hit) return hit;
+    const L = normalizeLesson(JSON.parse(json));
+    if (cache.size > 64) cache.clear();
+    cache.set(version, L);
     return L;
   };
-  const missingTable = e => /no such table/.test(String(e && e.message));
+  const missingTable = e => /no such table|no such column/.test(String(e && e.message));
+  const row = slug => get(db(), 'SELECT * FROM yael_lessons WHERE slug=?', [slug]).catch(e => { if (missingTable(e)) return null; throw e; });
+  const reviewOf = r => r.review_json ? JSON.parse(r.review_json) : null;
+  const draftInfo = r => r.draft_json ? { version: r.draft_version, by: r.draft_by, at: r.draft_at, review: reviewOf(r)?.version === r.draft_version ? reviewOf(r) : null } : null;
+  /** Map(normalized stem → where) of every exam item and every other lesson's items (live and draft). */
+  async function otherStems(slug) {
+    const out = new Map(await examStems().catch(() => new Map()));
+    const rows = await all(db(), 'SELECT slug,data_json,version,draft_json,draft_version FROM yael_lessons WHERE slug<>?', [slug]).catch(e => { if (missingTable(e)) return []; throw e; });
+    for (const r of rows) for (const [json, v] of [[r.data_json, r.version], [r.draft_json, r.draft_version]]) {
+      if (!json) continue;
+      try { const L = load(json, v); if (L.bank) for (const b of L.bank.blocks) for (const q of b.items) out.set(normStem(q.stem), 'уроке «' + L.title.ru + '»'); } catch { /* an invalid row adds nothing */ }
+    }
+    return out;
+  }
+  async function check(input, slug) {
+    const L = normalizeLesson(input);
+    return { L, lint: lintLesson(input, L, { otherStems: await otherStems(slug || L.slug) }) };
+  }
   return {
-    async list({ includeHidden = false } = {}) {
-      const rows = await all(db(), `SELECT * FROM yael_lessons ${includeHidden ? '' : "WHERE status='live'"} ORDER BY ord, slug`).catch(e => { if (missingTable(e)) return []; throw e; });
+    otherStems,
+    async list({ includeHidden = false, editor = false } = {}) {
+      const where = editor ? '' : includeHidden ? 'WHERE published=1' : "WHERE status='live' AND published=1";
+      const rows = await all(db(), `SELECT * FROM yael_lessons ${where} ORDER BY ord, slug`).catch(e => { if (missingTable(e)) return []; throw e; });
       const out = [];
-      for (const r of rows) { try { out.push(lessonMeta(load(r), r.status)); } catch { /* an invalid stored lesson stays out of the course */ } }
+      for (const r of rows) {
+        try {
+          const meta = r.published ? lessonMeta(load(r.data_json, r.version), r.status) : lessonMeta(load(r.draft_json || r.data_json, r.draft_version || r.version), 'draft');
+          if (editor) Object.assign(meta, { published: Boolean(r.published), author: r.created_by, draft: draftInfo(r) });
+          out.push(meta);
+        } catch { /* an invalid stored lesson stays out of the course */ }
+      }
       return out;
     },
-    async get(slug, { includeHidden = false, raw = false } = {}) {
+    /** The live lesson (draft: true → its pending draft, for the author, reviewers and the owner). */
+    async get(slug, { includeHidden = false, raw = false, draft = false } = {}) {
       if (typeof slug !== 'string' || !SLUG.test(slug)) fail(404, 'YAEL_LESSON_NOT_FOUND');
-      const row = await get(db(), 'SELECT * FROM yael_lessons WHERE slug=?', [slug]).catch(e => { if (missingTable(e)) return null; throw e; });
-      if (!row || (row.status !== 'live' && !includeHidden)) fail(404, 'YAEL_LESSON_NOT_FOUND');
-      return raw ? { status: row.status, created_by: row.created_by, updated_at: row.updated_at, data: JSON.parse(row.data_json) } : load(row);
+      const r = await row(slug);
+      if (!r) fail(404, 'YAEL_LESSON_NOT_FOUND');
+      if (draft) {
+        if (!r.draft_json) fail(404, 'YAEL_DRAFT_NOT_FOUND');
+        if (raw) return { status: r.status, published: Boolean(r.published), data: JSON.parse(r.draft_json), draft: draftInfo(r) };
+        const L = load(r.draft_json, r.draft_version);
+        return Object.assign(Object.create(L), { draftInfo: draftInfo(r) });
+      }
+      if (!r.published || (r.status !== 'live' && !includeHidden)) fail(404, 'YAEL_LESSON_NOT_FOUND');
+      return raw ? { status: r.status, created_by: r.created_by, updated_at: r.updated_at, data: JSON.parse(r.data_json), draft: draftInfo(r) } : load(r.data_json, r.version);
     },
-    /** dot / operator: create or replace. The author is recorded, so a later seed import leaves the edit alone. */
+    /** Dry run: form + quality lint, nothing stored. */
+    async validate(input) { const { L, lint } = await check(input); return { lesson: lessonMeta(L, 'draft'), lint }; },
+    /** An author's edit becomes the lesson's draft; the live lesson (if any) is untouched until publish. */
+    async saveDraft(actor, input) {
+      const { L, lint } = await check(input), t = now(), json = JSON.stringify(input), r = await row(L.slug);
+      if (!r) {
+        await run(db(), `INSERT INTO yael_lessons(slug,ord,status,data_json,version,created_by,created_at,updated_at,published,draft_json,draft_version,draft_by,draft_at,review_json)
+          VALUES (?,?,'hidden',?,?,?,?,?,0,?,?,?,?,NULL)`, [L.slug, L.ord, json, L.version, String(actor), t, t, json, L.version, String(actor), t]);
+      } else {
+        await run(db(), `UPDATE yael_lessons SET draft_json=?, draft_version=?, draft_by=?, draft_at=?, review_json=CASE WHEN draft_version=? THEN review_json ELSE NULL END,
+          data_json=CASE WHEN published=0 THEN ? ELSE data_json END, version=CASE WHEN published=0 THEN ? ELSE version END, updated_at=? WHERE slug=?`,
+        [json, L.version, String(actor), t, L.version, json, L.version, t, L.slug]);
+      }
+      return { lesson: lessonMeta(L, 'draft'), lint };
+    },
+    /** An independent review of the current draft: someone other than its author (the owner may review any). */
+    async review(actor, slug, { version, verdict, notes = '', items = {} } = {}, { owner = false } = {}) {
+      const r = await row(String(slug));
+      if (!r || !r.draft_json) fail(404, 'YAEL_DRAFT_NOT_FOUND');
+      if (version !== r.draft_version) fail(409, 'YAEL_DRAFT_CHANGED', { version: r.draft_version });
+      if (!owner && String(actor) === r.draft_by) fail(403, 'YAEL_REVIEW_NOT_INDEPENDENT');
+      if (!['approve', 'changes'].includes(verdict)) fail(400, 'YAEL_INVALID_INPUT', { field: 'verdict' });
+      if (!str(notes, 4000) || (verdict === 'changes' && !notes.trim())) fail(400, 'YAEL_INVALID_INPUT', { field: 'notes' });
+      if (!isObject(items) || Object.keys(items).length > 40) fail(400, 'YAEL_INVALID_INPUT', { field: 'items' });
+      const clean = {};
+      for (const [id, v] of Object.entries(items)) if (/^[A-Z0-9]{2,8}$/.test(id) && str(v, 1000)) clean[id] = v;
+      const rec = { by: String(actor), owner, at: now(), version, verdict, notes: notes.trim(), items: clean };
+      await run(db(), 'UPDATE yael_lessons SET review_json=?, updated_at=? WHERE slug=?', [JSON.stringify(rec), rec.at, r.slug]);
+      return rec;
+    },
+    /** Publish the draft: no lint errors and an approving independent review of exactly this version. */
+    async publish(actor, slug, { owner = false } = {}) {
+      const r = await row(String(slug));
+      if (!r || !r.draft_json) fail(404, 'YAEL_DRAFT_NOT_FOUND');
+      const input = JSON.parse(r.draft_json), { L, lint } = await check(input, r.slug);
+      if (!lint.ok) fail(409, 'YAEL_LESSON_LINT', { errors: lint.errors });
+      const rev = reviewOf(r);
+      if (!rev || rev.version !== r.draft_version || rev.verdict !== 'approve') fail(409, 'YAEL_REVIEW_REQUIRED');
+      if (!owner && !rev.owner && String(actor) === r.draft_by && rev.by === r.draft_by) fail(403, 'YAEL_REVIEW_NOT_INDEPENDENT');
+      const t = now();
+      await run(db(), `UPDATE yael_lessons SET data_json=draft_json, version=draft_version, ord=?, created_by=draft_by, status=CASE WHEN published=0 THEN 'live' ELSE status END,
+        published=1, draft_json=NULL, draft_version=NULL, draft_by=NULL, draft_at=NULL, updated_at=? WHERE slug=?`, [L.ord, t, r.slug]);
+      return lessonMeta(L, r.published ? r.status : 'live');
+    },
+    async discardDraft(slug) {
+      const r = await row(String(slug));
+      if (!r || !r.draft_json) fail(404, 'YAEL_DRAFT_NOT_FOUND');
+      if (!r.published) await run(db(), 'DELETE FROM yael_lessons WHERE slug=? AND published=0', [r.slug]);
+      else await run(db(), 'UPDATE yael_lessons SET draft_json=NULL, draft_version=NULL, draft_by=NULL, draft_at=NULL, review_json=NULL, updated_at=? WHERE slug=?', [now(), r.slug]);
+      return { slug: r.slug, removed: !r.published };
+    },
+    /** Repo seeds and operator imports go live directly (reviewed in git). */
     async upsert(actor, input) {
       const L = normalizeLesson(input), t = now();
       await run(db(), `INSERT INTO yael_lessons(slug,ord,status,data_json,version,created_by,created_at,updated_at) VALUES (?,?,'live',?,?,?,?,?)
-        ON CONFLICT(slug) DO UPDATE SET ord=excluded.ord, data_json=excluded.data_json, version=excluded.version, created_by=excluded.created_by, updated_at=excluded.updated_at
-        WHERE yael_lessons.version <> excluded.version`, [L.slug, L.ord, JSON.stringify(input), L.version, String(actor), t, t]);
+        ON CONFLICT(slug) DO UPDATE SET ord=excluded.ord, data_json=excluded.data_json, version=excluded.version, created_by=excluded.created_by, updated_at=excluded.updated_at, published=1
+        WHERE yael_lessons.version <> excluded.version OR yael_lessons.published = 0`, [L.slug, L.ord, JSON.stringify(input), L.version, String(actor), t, t]);
       return lessonMeta(L);
     },
     async setStatus(slug, status) {
       if (!['live', 'hidden'].includes(status)) fail(400, 'YAEL_INVALID_INPUT');
-      const changed = await run(db(), 'UPDATE yael_lessons SET status=?, updated_at=? WHERE slug=?', [status, now(), String(slug)]);
+      const changed = await run(db(), 'UPDATE yael_lessons SET status=?, updated_at=? WHERE slug=? AND published=1', [status, now(), String(slug)]);
       if (!changed) fail(404, 'YAEL_LESSON_NOT_FOUND');
       return lessonMeta(await this.get(slug, { includeHidden: true }), status);
     },
-    /** Repo seeds: inserted when absent, refreshed while still the seed's own; a lesson someone edited is kept. */
+    /** Repo seeds: inserted when absent, refreshed while still the seed's own; a lesson someone else published is kept. */
     async seedDir(dir) {
       let names = [];
       try { names = fs.readdirSync(dir).filter(n => /^[a-z0-9-]+\.json$/.test(n)).sort(); } catch { return { seeded: 0, kept: 0, failed: [] }; }
@@ -283,12 +422,29 @@ function createLessons({ getDb, now = () => new Date().toISOString() }) {
         try {
           const input = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'));
           const L = normalizeLesson(input);
-          const row = await get(db(), 'SELECT created_by,version FROM yael_lessons WHERE slug=?', [L.slug]);
-          if (row && (row.created_by !== 'seed' || row.version === L.version)) { kept++; continue; }
+          const r = await get(db(), 'SELECT created_by,version,published FROM yael_lessons WHERE slug=?', [L.slug]);
+          if (r && r.published && (r.created_by !== 'seed' || r.version === L.version)) { kept++; continue; }
+          if (r && !r.published) { kept++; continue; }   // someone's unpublished draft holds the slug
           await this.upsert('seed', input); seeded++;
         } catch (e) { failed.push({ name, code: e.code || 'PARSE', detail: e.detail || null }); }
       }
       return { seeded, kept, failed };
+    },
+    // ---- an account's lesson progress (the device keeps its own copy; the newer one wins on both sides) ----
+    async progress(userId) {
+      const rows = await all(db(), 'SELECT slug,data_json,updated_at FROM yael_lesson_progress WHERE user_id=?', [String(userId)]).catch(e => { if (missingTable(e)) return []; throw e; });
+      return Object.fromEntries(rows.map(r => [r.slug, JSON.parse(r.data_json)]));
+    },
+    async saveProgress(userId, slug, data) {
+      if (typeof slug !== 'string' || !SLUG.test(slug) || !isObject(data)) fail(400, 'YAEL_INVALID_INPUT');
+      const json = JSON.stringify(data);
+      if (json.length > 60000) fail(413, 'YAEL_REQUEST_TOO_LARGE');
+      const at = Number.isFinite(data.at) ? data.at : Date.now();
+      // An older copy (a second tab or device that was offline) never overwrites a newer one.
+      await run(db(), `INSERT INTO yael_lesson_progress(user_id,slug,data_json,updated_at) VALUES (?,?,?,?)
+        ON CONFLICT(user_id,slug) DO UPDATE SET data_json=excluded.data_json, updated_at=excluded.updated_at
+        WHERE COALESCE(json_extract(yael_lesson_progress.data_json,'$.at'),0) <= ?`, [String(userId), slug, json, now(), at]);
+      return { slug, at };
     },
   };
 }
@@ -296,4 +452,4 @@ function createLessons({ getDb, now = () => new Date().toISOString() }) {
 // The old r1 lesson pages → their place in the v2 course (links in history, bookmarks, results).
 const LEGACY = Object.freeze({ '01': 'logic-cause', '02': 'restate-scope', '03': 'reading-evidence', '04': 'writing-essay' });
 
-module.exports = { PARTS, STAGES, normalizeLesson, lessonMeta, draftLesson, lessonHint, lessonContext, lessonCheck, lessonGrade, lessonWorked, createLessons, LEGACY };
+module.exports = { PARTS, STAGES, SKILLS, publicSkills, lintLesson, normStem, normalizeLesson, lessonMeta, draftLesson, lessonHint, lessonContext, lessonCheck, lessonGrade, lessonWorked, createLessons, LEGACY };
