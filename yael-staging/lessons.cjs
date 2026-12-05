@@ -215,6 +215,13 @@ function lintLesson(input, L, { otherStems = new Map() } = {}) {
       seen.set(k, at);
       if (st === 'check' && !q.text && otherStems.has(normStem(q.stem))) E(at + '.stem', 'Задание проверки уже есть в ' + otherStems.get(normStem(q.stem)) + ': в проверке — только новые предложения.');
     });
+    // A check item that offers the very same four options as a worked or guided item tests recognition of a set
+    // the learner has just seen, not the skill on a new sentence.
+    const optSet = q => (q.options || []).map(o => normStem(isObject(o) ? o.he : o)).sort().join('|');
+    const taught = new Map(all.filter(x => x.st === 'worked' || x.st === 'guided').map(x => [optSet(x.q), x.at]));
+    all.filter(x => x.st === 'check').forEach(({ at, q }) => { if (taught.has(optSet(q))) W(at + '.options', 'Те же четыре варианта, что в ' + taught.get(optSet(q)) + ': в проверке дайте другой набор (другие связки или формы).'); });
+    const ruBlank = all.filter(({ q }) => /___/.test(q.stem || '') && !/___/.test(q.stem_ru || ''));
+    ruBlank.forEach(({ at }) => W(at + '.stem_ru', 'В вопросе есть пропуск ___, а в переводе нет: перевод должен показывать пропуск в том же месте.'));
     const keys = L.items.map(i => keyOf(i.id)), cnt = [0, 1, 2, 3].map(p => keys.filter(x => x === p).length);
     if (keys.length >= 4 && Math.max(...cnt) > Math.ceil(keys.length / 2)) E('correct', 'Верные ответы скопились на одной позиции (' + cnt.join('/') + ' по א–ד): разнесите их.');
     else if (keys.length >= 8 && cnt.includes(0)) W('correct', 'Одна из позиций א–ד ни разу не верная (' + cnt.join('/') + ').');

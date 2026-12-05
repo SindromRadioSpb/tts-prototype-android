@@ -117,6 +117,10 @@ test('lint: blocks clustered keys, copied check items and missing translations',
   const few = { ...base, check: base.check.slice(0, 1), pass: 1 };
   assert.ok(lint(few).errors.some(e => e.field === 'check'));
   assert.throws(() => m.normalizeLesson({ ...base, skills: ['нет-такого'] }), e => e.detail.field === 'skills[0]');
+  // a check item reusing the worked item's four options, and a translation that hides the blank, are flagged
+  const same = JSON.parse(JSON.stringify(base)); same.check[0].options = JSON.parse(JSON.stringify(same.worked.item.options)); same.check[0].stem_ru = same.check[0].stem_ru.replace('___', '…');
+  const sw = lint(same).warnings.map(w => w.field);
+  assert.ok(sw.includes('check[0].options')); assert.ok(sw.includes('check[0].stem_ru'));
   // a fixed explanation keeps items_version (learner progress survives); a changed key does not
   const typo = JSON.parse(JSON.stringify(base)); typo.check[0].why[0] += ' Уточнено.';
   assert.equal(m.normalizeLesson(typo).items_version, m.normalizeLesson(base).items_version);

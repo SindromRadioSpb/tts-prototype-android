@@ -781,9 +781,11 @@
   function lessonStatus(meta) { const p = store.get(lpKey(meta.slug), null); return !p ? 'new' : p.done ? 'done' : 'started'; }
   /** A trainer skill (registry code or its title, skills.cjs) or a section kind → the lesson that teaches it. */
   const skillCodeOf = s => !s ? null : course.skills[s] ? s : (Object.entries(course.skills).find(([, v]) => v.title === s) || [])[0] || null;
+  // The lesson whose main (first) skill it is wins over a lesson that only touches it on the way.
+  const lessonOfCode = code => course.lessons.find(l => (l.skills || [])[0] === code) || course.lessons.find(l => (l.skills || []).includes(code)) || null;
   function lessonFor(kind, skill) {
     const L = course.lessons, code = skillCodeOf(skill);
-    return (code && L.find(l => (l.skills || []).includes(code))) || L.find(l => l.kind === kind) || null;
+    return (code && lessonOfCode(code)) || L.find(l => l.kind === kind) || null;
   }
   const lessonHref = (l, stage) => '/yael#lesson=' + l.slug + (stage ? '/' + stage : '');
   const lessonLink = (l, label, cls = 'btn small', stage) => l ? h('a', { class: cls, href: lessonHref(l, stage) }, label || '📘 ' + l.title.ru) : null;
@@ -1003,7 +1005,7 @@
     for (const it of run.result?.items || []) {
       if (it.status !== 'wrong') continue;
       const q = items.find(x => x.id === it.id), t = q && bank.aliases && bank.aliases[q.skill] ? bank.aliases[q.skill][0] : null;
-      const code = skillCodeOf(t), l = code && course.lessons.find(x => (x.skills || []).includes(code));
+      const code = skillCodeOf(t), l = code && lessonOfCode(code);
       if (l && (!kind || l.kind === kind)) count.set(l, (count.get(l) || 0) + 1);
     }
     return [...count.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || lessonFor(kind);
