@@ -328,5 +328,7 @@
 | 7 | `logic-time` | 38 | logic | C | `time` | `logic-cause` |
 | 8 | `reading-reference` | 66 | reading | G | `reference` | `reading-evidence` |
 
-`elaboration` (C) остаётся без урока до отдельного решения. Подробное задание автору — в сообщении dot от 2026-12-06.
+| 9 | `logic-elaboration` | 25 | logic | C | `elaboration` | `logic-cause` |
+
+Уроки 1–8 одобрены 2026-12-06. Урок 9 добавлен по решению владельца в тот же день. Подробные задания автору — в сообщениях dot от 2026-12-06.
 
