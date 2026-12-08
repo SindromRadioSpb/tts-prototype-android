@@ -183,24 +183,54 @@ function validateArticle(a, { now = Date.now() } = {}) {
 const OVERVIEW_LIMITS = { stories: 1500, items: 4000, title: 400, subtitle: 700, lead: 900, ru: 1500 };
 function validateOverview(o) {
   const bad = code => ({ ok: false, code, warnings: [], stories: 0, items: 0 });
-  if (!obj(o) || o.schema !== 'linguistpro-news-overview' || ![1, 2].includes(o.schema_version) || !/^\d{4}-\d{2}-\d{2}$/.test(String(o.day || ''))
+  if (!obj(o) || o.schema !== 'linguistpro-news-overview' || ![1, 2, 3].includes(o.schema_version) || !/^\d{4}-\d{2}-\d{2}$/.test(String(o.day || ''))
     || !Array.isArray(o.stories) || o.stories.length > OVERVIEW_LIMITS.stories) return bad('OVERVIEW_INVALID');
   // v2 — one edition's rows (docs/superpowers/specs/2026-11-15-news-editions-design.md §5.4); a restore pack has no edition.
-  const v2 = o.schema_version === 2;
-  if (v2 && !(o.edition_id === null && o.restore === true) && (!/^ne_[0-9a-f]{18}$/.test(String(o.edition_id || '')) || !['morning', 'midday', 'evening', 'late', 'extra'].includes(o.slot))) return bad('OVERVIEW_INVALID');
-  let items = 0, missing = 0;
+  const exclusions = o.schema_version === 3;
+  const edition = o.schema_version >= 2;
+  if (edition && !(o.schema_version === 2 && o.edition_id === null && o.restore === true) && (!/^ne_[0-9a-f]{18}$/.test(String(o.edition_id || '')) || !['morning', 'midday', 'evening', 'late', 'extra'].includes(o.slot))) return bad('OVERVIEW_INVALID');
+  // Version 3 fails closed on old servers. Keep the original item in the package
+  // for audit, but never upsert it or mark its harvest row as published.
+  const omitted = new Map(), seen = new Set();
+  if (exclusions) {
+    if (o.restore || !Array.isArray(o.excluded_items) || !o.excluded_items.length || o.excluded_items.length > OVERVIEW_LIMITS.items) return bad('OVERVIEW_EXCLUSIONS_INVALID');
+    for (const x of o.excluded_items) {
+      if (!obj(x) || !/^na_[0-9a-f]{24}$/.test(String(x.item_key || '')) || omitted.has(x.item_key)
+        || !['SOURCE_MISMATCH', 'SOURCE_DAMAGED'].includes(x.reason)
+        || typeof x.note !== 'string' || !x.note.trim() || x.note.length > 300) return bad('OVERVIEW_EXCLUSIONS_INVALID');
+      omitted.set(x.item_key, { item_key: x.item_key, reason: x.reason, note: x.note.trim() });
+    }
+  } else if (o.excluded_items != null) return bad('OVERVIEW_EXCLUSIONS_INVALID');
+  let items = 0, missing = 0, total = 0;
+  const publishableStories = [];
   const textOk = (v, max) => v == null || (typeof v === 'string' && v.length <= max);
   for (const s of o.stories) {
     if (!obj(s) || typeof s.story_key !== 'string' || s.story_key.length > 64 || !Array.isArray(s.items) || !s.items.length) return bad('OVERVIEW_INVALID');
+    const publishableItems = [];
     for (const it of s.items) {
+      total++;
+      if (total > OVERVIEW_LIMITS.items || !obj(it) || !Outlets.byId(it.outlet_id) || !httpsUrl(it.url) || Outlets.outletForUrl(it.url) !== it.outlet_id) return bad('OVERVIEW_ITEM_INVALID');
+      if (it.item_key != null || exclusions) {
+        let k = null;
+        try { k = articleKey(it.outlet_id, canonicalizeUrl(it.url)); } catch (_) {}
+        if (!k || it.item_key !== k || (exclusions && seen.has(k))) return bad('OVERVIEW_ITEM_INVALID');
+        if (exclusions) seen.add(k);
+        if (omitted.has(k)) continue;
+      }
       items++;
-      if (items > OVERVIEW_LIMITS.items || !obj(it) || !Outlets.byId(it.outlet_id) || !httpsUrl(it.url) || Outlets.outletForUrl(it.url) !== it.outlet_id) return bad('OVERVIEW_ITEM_INVALID');
+      if (exclusions) publishableItems.push(it);
       if (!HEBREW.test(String(it.title_he || '')) || !textOk(it.title_he, OVERVIEW_LIMITS.title) || !textOk(it.subtitle_he, OVERVIEW_LIMITS.subtitle) || !textOk(it.lead_he, OVERVIEW_LIMITS.lead)
         || !['title_ru', 'subtitle_ru', 'lead_ru'].every(k => textOk(it[k], OVERVIEW_LIMITS.ru))
         || (it.section != null && !SECTIONS.includes(it.section)) || (it.published_at != null && !ISO_TZ.test(String(it.published_at)) && !isFinite(Date.parse(it.published_at)))) return bad('OVERVIEW_ITEM_INVALID');
-      if (it.item_key != null) { let k = null; try { k = articleKey(it.outlet_id, canonicalizeUrl(it.url)); } catch (_) {} if (it.item_key !== k) return bad('OVERVIEW_ITEM_INVALID'); }
       if (!str(it.title_ru) || (it.subtitle_he && !str(it.subtitle_ru)) || (it.lead_he && !str(it.lead_ru))) missing++;
     }
+    if (publishableItems.length) publishableStories.push({ ...s, items: publishableItems });
+  }
+  if (exclusions) {
+    if ([...omitted.keys()].some(k => !seen.has(k))) return bad('OVERVIEW_EXCLUSIONS_INVALID');
+    if (!items) return bad('OVERVIEW_EMPTY_AFTER_EXCLUSIONS');
+    if (missing) return bad('OVERVIEW_TRANSLATION_MISSING');
+    return { ok: true, warnings: [], stories: publishableStories.length, items, excluded: [...omitted.values()], publishableStories };
   }
   return { ok: true, warnings: missing ? ['OVERVIEW_TRANSLATION_MISSING:' + missing] : [], stories: o.stories.length, items };
 }

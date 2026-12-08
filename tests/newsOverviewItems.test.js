@@ -138,3 +138,65 @@ test('overview day: selected_by from the harvest row is on the item', async () =
   assert.equal(items.find(x => x.item_key !== one.item_key).selected_by, undefined);
   db.close();
 });
+
+test('v3 exclusions: explicit source defect only; keep siblings and reject unknown or ambiguous keys', () => {
+  const bad = it(2, { subtitle_he: 'טקסט מכתבה אחרת', subtitle_ru: null });
+  const good = it(1), third = it(3);
+  const excluded_items = [{ item_key: bad.item_key, reason: 'SOURCE_MISMATCH', note: 'Чужой подзаголовок' }];
+  const source = { ...v2('morning', [{ story_key: 'mixed', items: [good, bad] }, { story_key: 'other', items: [third] }]), schema_version: 3, excluded_items };
+  const frozen = JSON.stringify(source);
+  const result = C.validateOverview(source);
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.excluded, excluded_items);
+  assert.deepEqual(result.publishableStories.map(s => s.items.map(x => x.item_key)), [[good.item_key], [third.item_key]]);
+  assert.equal(JSON.stringify(source), frozen, 'source was not changed');
+  const validate = x => C.validateOverview({ ...source, ...x }).code;
+  assert.equal(validate({ schema_version: 2 }), 'OVERVIEW_EXCLUSIONS_INVALID');
+  assert.equal(validate({ excluded_items: [{ ...excluded_items[0], item_key: it(9).item_key }] }), 'OVERVIEW_EXCLUSIONS_INVALID');
+  assert.equal(validate({ excluded_items: [...excluded_items, ...excluded_items] }), 'OVERVIEW_EXCLUSIONS_INVALID');
+  assert.equal(validate({ excluded_items: [{ ...excluded_items[0], reason: 'NO_TRANSLATION' }] }), 'OVERVIEW_EXCLUSIONS_INVALID');
+  assert.equal(validate({ stories: [{ story_key: 'all', items: [bad] }] }), 'OVERVIEW_EMPTY_AFTER_EXCLUSIONS');
+  assert.equal(validate({ stories: [{ story_key: 'all', items: [bad, bad, good] }] }), 'OVERVIEW_ITEM_INVALID');
+  assert.equal(validate({ stories: [{ story_key: 'mixed', items: [bad, { ...good, title_ru: '' }] }] }), 'OVERVIEW_TRANSLATION_MISSING');
+});
+
+test('v3 ZIP → importer → published overview: defect stays in the slice, repeat does not duplicate', async t => {
+  const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
+  const { buildPack } = require('../scripts/news/build-pack');
+  const { createNewsRepo } = require('../db/newsRepo');
+  const { db } = await setup();
+  t.after(() => new Promise(resolve => db.close(resolve)));
+  const repo = createNewsRepo({ db, now: () => NOW });
+  const good = it(1), bad = it(2, { title_ru: null, subtitle_he: 'טקסט מכתבה אחרת' }), good2 = it(3);
+  const excluded_items = [{ item_key: bad.item_key, reason: 'SOURCE_MISMATCH', note: 'Subheading belongs to a different article.' }];
+  await run(db, "INSERT INTO news_harvest_items(url_key,outlet_id,url,first_seen_at,status,overview_state) VALUES (?,?,?,?,'ready','sent')", [bad.item_key, bad.outlet_id, bad.url, '2026-11-16T07:00:00Z']);
+  const before = await all(db, 'SELECT * FROM news_harvest_items WHERE url_key=?', [bad.item_key]);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'news-overview-test-'));
+  t.after(() => { for (const file of fs.readdirSync(dir)) fs.unlinkSync(path.join(dir, file)); fs.rmdirSync(dir); });
+  const o = { ...v2('morning', [
+    { story_key: 'good', items: [good, good2] }, { story_key: 'empty-after-filter', items: [bad] },
+  ]), schema_version: 3, excluded_items };
+  const write = (name, json) => fs.writeFileSync(path.join(dir, name), JSON.stringify(json));
+  write('harvest.json', { edition_id: ED.evening });
+  write('overview.json', o);
+  assert.equal((await buildPack(dir, { checkOnly: true })).overview.code, 'OVERVIEW_EDITION_MISMATCH');
+  write('harvest.json', { edition_id: ED.morning });
+  const result = await buildPack(dir);
+  assert.equal(result.ok, true);
+  assert.equal(result.overview.items, 2);
+  const first = await repo.ingestPack({ id: 'owner' }, fs.readFileSync(result.written));
+  assert.equal(first.overview.status, 'published');
+  assert.deepEqual(first.overview.excluded, excluded_items);
+  assert.equal(first.overview.inserted, 2);
+  const repeat = await repo.ingestPack({ id: 'owner' }, fs.readFileSync(result.written));
+  assert.equal(repeat.overview.inserted, 0);
+  const visible = await repo.getOverview(o.day);
+  assert.deepEqual(visible.stories.map(s => s.story_key), ['good']);
+  assert.deepEqual(visible.stories[0].items.map(x => x.item_key).sort(), [good.item_key, good2.item_key].sort());
+  assert.deepEqual(await all(db, 'SELECT * FROM news_harvest_items WHERE url_key=?', [bad.item_key]), before);
+  const AdmZip = require('adm-zip'), zip = new AdmZip(fs.readFileSync(result.written));
+  const manifest = JSON.parse(zip.readAsText('manifest.json'));
+  manifest.edition_id = ED.evening;
+  zip.updateFile('manifest.json', Buffer.from(JSON.stringify(manifest)));
+  assert.equal((await repo.ingestPack({ id: 'owner' }, zip.toBuffer())).overview.code, 'OVERVIEW_EDITION_MISMATCH');
+});
