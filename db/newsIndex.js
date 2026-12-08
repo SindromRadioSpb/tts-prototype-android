@@ -2,8 +2,8 @@
 // The news index (docs/superpowers/specs/2026-11-21-news-findability-design.md §7.1): one row per article —
 // a slice article of the hourly harvest or a study article — and its search row. Derived data: every
 // row is rebuilt from news_harvest_items, news_overview_items and news_articles/news_works.
-// Day of an article = Israel date of first_seen_at (when it entered the slice); a study article without
-// a slice row — Israel date of published_at (spec §8а п.2).
+// Slice day is when the story first entered the slice. For a study article, its first successful
+// full import schedules it in the existing Overview list, independently of the publisher's date.
 const { normHe, stemsHe, normRu } = require('../news/newsSearchNorm');
 const { withTxnLock } = require('./txnLock');
 const { bodyOf } = require('../news/harvest/newsBody');
@@ -33,18 +33,27 @@ function createNewsIndex({ db, now = () => Date.now(), bodyText = defaultBodyTex
     const h = await dbGet(db, `SELECT * FROM news_harvest_items WHERE url_key=? OR canonical_key=? ORDER BY (status='failed') LIMIT 1`, [k, k]);
     const keys = [...new Set([k, h && h.url_key, h && h.canonical_key].filter(Boolean))];
     const q = keys.map(() => '?').join(',');
-    const a = await dbGet(db, `SELECT article_id, outlet_id, canonical_url, section, published_at, title_he, title_ru, story_key, tier, deleted_at FROM news_articles
+    const a = await dbGet(db, `SELECT article_id, outlet_id, canonical_url, section, published_at, title_he, title_ru, story_key, tier, deleted_at, created_at FROM news_articles
       WHERE article_id IN (${q}) AND tier<>'withdrawn' AND deleted_at IS NULL`, keys).catch(() => null);
     const o = await dbGet(db, `SELECT i.*, e.slot edition_slot, e.published_at edition_published_at FROM news_overview_items i LEFT JOIN news_editions e ON e.edition_id=i.edition_id
       WHERE i.item_key IN (${q}) ORDER BY i.updated_at DESC LIMIT 1`, keys).catch(() => null);
-    let work = null;
-    if (a && (a.tier === 'fresh' || a.tier === 'archive')) work = await dbGet(db, 'SELECT work_id FROM news_works WHERE article_id=? AND position_no=1', [a.article_id]);
+    let work = null, lessonAt = null;
+    if (a && (a.tier === 'fresh' || a.tier === 'archive')) {
+      work = await dbGet(db, 'SELECT work_id FROM news_works WHERE article_id=? AND position_no=1', [a.article_id]);
+      // A card can be promoted by a revision. Only imports which actually stored a full
+      // lesson set its date; later revisions, lifecycle events and corrections do not move it.
+      const first = await dbGet(db, `SELECT at FROM news_events WHERE article_id=? AND pack_id IS NOT NULL
+        AND type IN ('published','archived','revised')
+        AND CASE WHEN json_valid(detail_json) THEN json_extract(detail_json, '$.tier') END IN ('fresh','archive')
+        ORDER BY at LIMIT 1`, [a.article_id]);
+      lessonAt = first?.at || (work ? a.created_at : null);
+    }
     const live = await dbAll(db, `SELECT field,source_text,translation FROM news_card_translations WHERE item_key IN (${q}) ORDER BY updated_at DESC`, keys)
       .catch(e => { if (e.code === 'SQLITE_ERROR' && /no such table: news_card_translations/.test(e.message)) return []; throw e; });
-    return { live, h: h && h.status !== 'failed' ? h : null, a, o, work, keys };
+    return { live, h: h && h.status !== 'failed' ? h : null, a, o, work, lessonAt, keys };
   }
 
-  function rowOf({ h, a, o, work, live = [] }) {
+  function rowOf({ h, a, o, work, lessonAt, live = [] }) {
     const itemKey = (a && a.article_id) || (h && (h.canonical_key || h.url_key));
     const title = (h && (h.title_he || h.feed_title)) || (o && o.title_he) || (a && a.title_he);
     if (!itemKey || !title) return null;
@@ -57,9 +66,9 @@ function createNewsIndex({ db, now = () => Date.now(), bodyText = defaultBodyTex
       return live.find(x => x.field === f && x.source_text === source)?.translation || null;
     };
     const published = (h && (h.published_at || h.feed_pub_at)) || (a && a.published_at) || (o && o.published_at) || null;
-    const day = h ? israelDay(h.first_seen_at) : israelDay(published);
+    const day = israelDay(lessonAt) || (h ? israelDay(h.first_seen_at) : israelDay(published));
     if (!day) return null;
-    const fresh = Math.max(ms(o && o.changed_at), ms(o && o.edition_published_at), ms(published), h ? 0 : ms(a && a.published_at));
+    const fresh = ms(lessonAt) || Math.max(ms(o && o.changed_at), ms(o && o.edition_published_at), ms(published), h ? 0 : ms(a && a.published_at));
     return {
       item_key: itemKey, day, outlet_id: (h && h.outlet_id) || (a && a.outlet_id) || (o && o.outlet_id),
       section: (h && h.section) || (o && o.section) || (a && a.section) || null,

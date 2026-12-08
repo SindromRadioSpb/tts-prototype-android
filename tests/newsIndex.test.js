@@ -56,12 +56,12 @@ test('refresh: published study article turns the row into learn with work_id', a
   assert.equal(r.kind, 'learn'); assert.match(r.work_id, /^na_[0-9a-f]{24}\.b1$/); assert.equal(r.title_ru, 'Бюджет прошёл первое чтение');
   db.close();
 });
-test('refresh: study article without a harvest row is indexed by published_at day', async () => {
+test('refresh: study article without a harvest row is indexed by first full import day', async () => {
   const db = await openDb(), ix = createNewsIndex({ db, now: () => NOW });
-  await publish(db);
+  await publish(db, Date.parse('2026-11-12T22:10:00Z'));
   await ix.refresh([key(URL1)]);
   const [r] = await rows(db);
-  assert.equal(r.kind, 'learn'); assert.equal(r.day, '2026-11-12'); assert.equal(r.outlet_id, 'ynet');
+  assert.equal(r.kind, 'learn'); assert.equal(r.day, '2026-11-13'); assert.equal(r.outlet_id, 'ynet');
   db.close();
 });
 test('refresh: url_key and canonical_key of one article give one row', async () => {
@@ -193,4 +193,35 @@ test('a word only in the body is found, with a snippet from the body; body_until
   assert.equal(found.items.length, 1);
   assert.match(found.items[0].snippet, /הפרלמנט האירופי/);
   db.close();
+});
+
+test('Overview shows a historical-news lesson only on its first full release day, not on a revision day', async t => {
+  const db = await openDb(['119_news_lesson_release_lookup.sql']);
+  t.after(() => db.close());
+  const ix = createNewsIndex({ db, now: () => NOW });
+  const { createNewsList } = require('../db/newsList');
+  const { createNewsRepo } = require('../db/newsRepo');
+  const { fixtureArticle, fixturePack } = require('./helpers/newsFixture.cjs');
+  const h = await harvestRow(db, { first_seen_at: '2026-11-12T05:00:00Z', published_at: '2026-11-12T04:00:00Z' });
+  const other = await harvestRow(db, { url_key: 'na_' + 'd'.repeat(24), url: 'https://www.ynet.co.il/news/article/kept', first_seen_at: '2026-11-12T06:00:00Z' });
+  await ix.refresh([h.url_key, other.url_key]);
+  const when = '2026-11-12T22:10:00.000Z'; // already November 13 in Israel
+  await publish(db, Date.parse(when));
+  // An earlier accepted card import is not a full lesson.
+  await run(db, "INSERT INTO news_events(event_id,at,actor_id,pack_id,article_id,type,detail_json) VALUES (?,?,?,?,?,?,?)",
+    ['card-event', '2026-11-12T08:00:00Z', 'owner', 'card-pack', h.url_key, 'archived', JSON.stringify({tier:'card'})]);
+  const repo = createNewsRepo({ db, index: ix, now: () => Date.parse('2026-11-15T12:00:00Z') });
+  const revision = await repo.ingestPack({ id: 'owner', kind: 'owner' }, fixturePack([fixtureArticle({revision: 2})]));
+  assert.equal(revision.items[0].status, 'revised');
+  assert.equal(await ix.ensureBuilt(3), 3);
+  assert.equal(await ix.ensureBuilt(3), 0);
+  const list = createNewsList({ db });
+  const onReleaseDay = await list.list({day: '2026-11-13', translatedOnly: true});
+  assert.deepEqual(onReleaseDay.counts, {learn: 1, slice: 0});
+  assert.equal(onReleaseDay.items.length, 1);
+  assert.equal(onReleaseDay.items[0].work_id, h.url_key + '.b1');
+  assert.equal(onReleaseDay.items[0].fresh_at, when);
+  assert.equal(onReleaseDay.items[0].published_at, '2026-11-12T04:00:00Z');
+  assert.deepEqual((await list.list({day: '2026-11-12'})).items.map(r => [r.item_key, r.kind]), [[other.url_key, 'slice']]);
+  assert.equal((await list.list({day: '2026-11-15', kind: 'learn'})).items.length, 0);
 });
