@@ -59,7 +59,7 @@ jobs:
         run: |
           # Regional cloud mirrors stalled package downloads in runs 40011970101 and 48100064006.
           if [ -f /etc/apt/apt-mirrors.txt ]; then
-            sudo sed -Ei 's|https?://(azure|[a-z0-9-]+\.ec2)\.archive\.ubuntu\.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' /etc/apt/apt-mirrors.txt
+            sudo sed -Ei 's#https?://(azure|[a-z0-9-]+\.ec2)\.archive\.ubuntu\.com/ubuntu#https://archive.ubuntu.com/ubuntu#g' /etc/apt/apt-mirrors.txt
           fi
           npx playwright install --with-deps chromium
 
