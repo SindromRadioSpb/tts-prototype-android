@@ -33,7 +33,7 @@ function createOverviewItems({ db, now = () => Date.now(), index = null }) {
   // o: a validated overview (v1 or v2) → { inserted, updated, kept }.
   async function upsert(o, { packId = null } = {}) {
     let inserted = 0, updated = 0, kept = 0;
-    const edition = o.schema_version === 2 ? o.edition_id || null : null, t = iso(), done = [];
+    const edition = o.schema_version >= 2 ? o.edition_id || null : null, t = iso(), done = [];
     for (const s of o.stories) for (let it of s.items) {
       const key = keyOf(it);
       if (!key) continue;

@@ -336,9 +336,17 @@ function createNewsRepo({ db, now = () => Date.now(), index = { refresh: async (
     let o; try { o = JSON.parse(buf.toString('utf8').replace(/^﻿/, '')); } catch (_) { return { status: 'rejected', code: 'OVERVIEW_INVALID' }; }
     const v = C.validateOverview(o);
     if (!v.ok) return { status: 'rejected', code: v.code };
-    if (await hasRows()) {
+    const rows = await hasRows();
+    if (v.excluded) {
+      if (!rows || manifest.edition_id !== o.edition_id) return { status: 'rejected', code: 'OVERVIEW_EDITION_MISMATCH' };
+      const ed = await dbGet(db, 'SELECT day, slot FROM news_editions WHERE edition_id=?', [o.edition_id]);
+      if (!ed || ed.day !== o.day || ed.slot !== o.slot) return { status: 'rejected', code: 'OVERVIEW_EDITION_MISMATCH' };
+      o = { ...o, stories: v.publishableStories };
+    }
+    if (rows) {
       const u = await overviewItems.upsert(o, { packId: manifest.pack_id });
-      return { status: 'published', day: o.day, stories: v.stories, items: v.items, warnings: v.warnings, inserted: u.inserted, updated: u.updated };
+      return { status: 'published', day: o.day, stories: v.stories, items: v.items, warnings: v.warnings, inserted: u.inserted, updated: u.updated,
+        ...(v.excluded ? { excluded: v.excluded } : {}) };
     }
     const t = iso(), body = { day: o.day, created_at: o.created_at || null, stories: o.stories };
     await dbRun(db, `INSERT INTO news_overviews(day, pack_id, body_json, stories, items, created_at, updated_at) VALUES (?,?,?,?,?,?,?)

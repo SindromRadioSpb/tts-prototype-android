@@ -101,10 +101,14 @@ async function buildPack(dir, { out, checkOnly = false, producer = 'dot', now = 
   if (fs.existsSync(overviewFile)) {
     const buf = fs.readFileSync(overviewFile);
     let o = null; try { o = JSON.parse(buf.toString('utf8').replace(/^﻿/, '')); } catch (e) { overview = { ok: false, code: 'OVERVIEW_INVALID', message: 'JSON: ' + e.message }; }
-    if (o) { const v = C.validateOverview(o); overview = { ...v, buf }; }
+    if (o) {
+      let v = C.validateOverview(o);
+      if (v.excluded && harvest?.edition_id !== o.edition_id) v = { ok: false, code: 'OVERVIEW_EDITION_MISMATCH' };
+      overview = { ...v, buf };
+    }
   }
   const ok = manifestArticles.length > 0 || !!(overview && overview.ok);
-  const overviewReport = overview && { ok: overview.ok, code: overview.code, message: overview.message, stories: overview.stories, items: overview.items, warnings: overview.warnings };
+  const overviewReport = overview && { ok: overview.ok, code: overview.code, message: overview.message, stories: overview.stories, items: overview.items, warnings: overview.warnings, ...(overview.excluded ? { excluded: overview.excluded } : {}) };
   if (checkOnly || !ok) return { ok, articles, overview: overviewReport, rejected };
   const manifest = { schema: 'linguistpro-news-pack', schema_version: 1, pack_id: crypto.randomUUID(), created_at: localIso(now),
     producer: { name: producer }, ui_languages: ['ru'], articles: manifestArticles,
@@ -125,6 +129,7 @@ if (require.main === module) {
   buildPack(dir, { out: opt('--out'), producer: opt('--producer') || 'dot', checkOnly: args.includes('--check-only') }).then(r => {
     for (const a of r.articles) console.log((a.ok ? (a.flagged ? '⚠ ' : '✓ ') : '✗ ') + a.file + (a.code ? ' — ' + a.code : '') + (a.message ? ' (' + a.message + ')' : '') + (a.overlap != null ? ' · совпадение пересказа ' + Math.round(a.overlap * 100) + '%' : '') + (a.fidelity != null ? ' · оригинал совпал на ' + Math.round(a.fidelity * 100) + '%' : ''));
     if (r.overview) console.log((r.overview.ok ? '✓ ' : '✗ ') + 'overview.json' + (r.overview.ok ? ` · сюжетов ${r.overview.stories}, статей ${r.overview.items}` : ' — ' + r.overview.code + (r.overview.message ? ' (' + r.overview.message + ')' : '')) + ((r.overview.warnings || []).length ? ' · ' + r.overview.warnings.join(', ') : ''));
+    for (const x of r.overview?.excluded || []) console.log('Overview exclusion: ' + x.item_key + ' ' + x.reason);
     const good = r.articles.filter(a => a.ok).length;
     console.log(`Итого: принято ${good}, отклонено ${r.articles.length - good}` + (r.written ? `\nАрхив: ${r.written}` : ''));
     process.exit(r.ok ? 0 : 1);
