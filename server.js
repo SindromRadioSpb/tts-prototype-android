@@ -4860,7 +4860,7 @@ const _newsLifecycleBoot = setTimeout(() => {
 if (_newsLifecycleBoot.unref) _newsLifecycleBoot.unref();
 // The news index is built once per index version (in the background, after boot settles).
 const _newsIndexBoot = setTimeout(() => {
-  newsStore().index.ensureBuilt(2).then(n => { if (n) console.log("[news-index] built:", n, "keys"); }).catch(e => console.error("[news-index] build failed:", e && e.message));
+  newsStore().index.ensureBuilt(3).then(n => { if (n) console.log("[news-index] built:", n, "keys"); }).catch(e => console.error("[news-index] build failed:", e && e.message));
 }, 120 * 1000);
 if (_newsIndexBoot.unref) _newsIndexBoot.unref();
 // Article harvester: checks every 10 minutes — an edition at each cut-off (06:00, 10:30, 16:30, 20:30 Israel time by default), an hourly poll between.

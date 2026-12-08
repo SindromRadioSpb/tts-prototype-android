@@ -55,11 +55,11 @@ jobs:
         run: npm run smoke:fsrs
 
       - name: Install fixture browser
-        timeout-minutes: 4
+        timeout-minutes: 8
         run: |
-          # Azure's Ubuntu mirror stalled package downloads in run 40011970101.
+          # Regional cloud mirrors stalled package downloads in runs 40011970101 and 48100064006.
           if [ -f /etc/apt/apt-mirrors.txt ]; then
-            sudo sed -i 's|http://azure.archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|g;s|https://azure.archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' /etc/apt/apt-mirrors.txt
+            sudo sed -Ei 's#https?://(azure|[a-z0-9-]+\.ec2)\.archive\.ubuntu\.com/ubuntu#https://archive.ubuntu.com/ubuntu#g' /etc/apt/apt-mirrors.txt
           fi
           npx playwright install --with-deps chromium
 
@@ -111,10 +111,10 @@ jobs:
           cache: "npm"
       - run: npm ci --no-audit --no-fund
       - name: Install fixture browser
-        timeout-minutes: 4
+        timeout-minutes: 8
         run: |
           if [ -f /etc/apt/apt-mirrors.txt ]; then
-            sudo sed -i 's|http://azure.archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|g;s|https://azure.archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' /etc/apt/apt-mirrors.txt
+            sudo sed -Ei 's#https?://(azure|[a-z0-9-]+\.ec2)\.archive\.ubuntu\.com/ubuntu#https://archive.ubuntu.com/ubuntu#g' /etc/apt/apt-mirrors.txt
           fi
           npx playwright install --with-deps chromium
       - name: Studio background completion and saved context
@@ -144,10 +144,10 @@ jobs:
       - name: Native course, review and legacy isolation contracts
         run: node scripts/course/course-cafe-b-gates.cjs
       - name: Install fixture browser
-        timeout-minutes: 4
+        timeout-minutes: 8
         run: |
           if [ -f /etc/apt/apt-mirrors.txt ]; then
-            sudo sed -i 's|http://azure.archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|g;s|https://azure.archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' /etc/apt/apt-mirrors.txt
+            sudo sed -Ei 's#https?://(azure|[a-z0-9-]+\.ec2)\.archive\.ubuntu\.com/ubuntu#https://archive.ubuntu.com/ubuntu#g' /etc/apt/apt-mirrors.txt
           fi
           npx playwright install --with-deps chromium
       - name: Separate text pilot at narrow and desktop widths
