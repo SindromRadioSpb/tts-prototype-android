@@ -144,6 +144,15 @@ function mountNewsRoutes(app, { repo, editorAuth, resolveUser, audit = () => {},
       const actor = await actorFor(req, res); if (!actor) return;
       try { res.json({ ok: true, orders: await orders.list({ status: ['open', 'taken', 'done', 'failed', 'expired'].includes(String(req.query.status)) ? String(req.query.status) : 'open' }), task: task.meta() }); } catch (e) { send(res, e); }
     });
+    app.post('/api/news/editor/orders/:id/retry', write, json, noStore, async (req, res) => {
+      const actor = await actorFor(req, res, { mutating: true }); if (!actor) return;
+      try {
+        const r = await orders.retry(actor, req.params.id);
+        if (r.reason) return res.json({ ok: true, created: [], skipped: [{ item_key: r.item_key, reason: r.reason }] });
+        if (r.reopened) audit('news_owner_order_retry', actor.id, { order_id: r.order.order_id, item_key: r.order.item_key }, req.ip);
+        res.json({ ok: true, created: [r.order], skipped: [], reopened: r.reopened });
+      } catch (e) { orderFail(res, e); }
+    });
     app.post('/api/news/editor/orders/:id/take', write, json, noStore, async (req, res) => {
       const actor = await actorFor(req, res, { mutating: true }); if (!actor) return;
       let o = null;

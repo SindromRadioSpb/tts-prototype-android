@@ -79,6 +79,31 @@ function createOwnerOrders({ db, now = () => Date.now(), marks = null } = {}) {
     await dbRun(db, "UPDATE news_owner_orders SET status='taken', attempts=attempts+1, reason=NULL, updated_at=? WHERE order_id=?", [iso(), o.order_id]);
     return get(o.order_id);
   }
+  // Explicit retry only. Reuse the order and the owner's note; ordinary take never reopens a failed order.
+  async function retry(actor, orderId) {
+    const o = await get(orderId);
+    if (!o) throw new OrderError('ORDER_UNKNOWN', 404);
+    if (o.status === 'open' || o.status === 'taken') return { order: o, reopened: false };
+    if (o.status !== 'failed') throw new OrderError('ORDER_CLOSED', 409);
+    const reason = await blocker(o.item_key);
+    if (reason) {
+      const current = await get(o.order_id);
+      if (current.status === 'open' || current.status === 'taken') return { order: current, reopened: false };
+      return { order: null, reopened: false, reason, item_key: o.item_key };
+    }
+    const r = await dbRun(db, `UPDATE news_owner_orders SET status='open', reason=NULL, updated_at=?
+      WHERE order_id=? AND status='failed'
+        AND NOT EXISTS (SELECT 1 FROM news_owner_orders AS active
+          WHERE active.item_key=? AND active.status IN ('open','taken'))
+        AND NOT EXISTS (SELECT 1 FROM news_index WHERE item_key=? AND kind='learn')`,
+      [iso(), o.order_id, o.item_key, o.item_key]);
+    const after = await get(o.order_id);
+    if (r.changes || after.status === 'open' || after.status === 'taken')
+      return { order: after, reopened: r.changes > 0 };
+    const why = await blocker(o.item_key);
+    if (why) return { order: null, reopened: false, reason: why, item_key: o.item_key };
+    throw new OrderError('ORDER_CLOSED', 409);
+  }
   async function fail(editor, orderId, reason) {
     const o = await get(orderId);
     if (!o) throw new OrderError('ORDER_UNKNOWN', 404);
@@ -128,7 +153,7 @@ function createOwnerOrders({ db, now = () => Date.now(), marks = null } = {}) {
     }
     return out;
   }
-  return { orderArticle, orderTag, get, list, take, fail, noteError, setArchiveOrder, onPublished, expire, forItems };
+  return { orderArticle, orderTag, get, list, take, retry, fail, noteError, setArchiveOrder, onPublished, expire, forItems };
 }
 
 module.exports = { createOwnerOrders, OrderError, MAX_TAG_ORDER };

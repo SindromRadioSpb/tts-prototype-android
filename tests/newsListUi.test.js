@@ -195,6 +195,22 @@ test('order status badge with reason', async () => {
   assert.match(root.querySelector('.nw-order-status').textContent, /отказ.*Слишком коротко/);
   assert.equal(root.querySelector('.nw-order-btn'), null, 'already ordered');
 });
+test('failed order shows a retry on an eligible card without losing the previous reason', async () => {
+  const { document } = parseHTML('<html><body><main id="r"></main></body></html>');
+  const root = document.getElementById('r'), sent = [];
+  const { ctx } = ctxFor(document, [page([{ ...orderable(1), order: { order_id: 'noo_1', status: 'failed', reason: 'Temporary issue' } }])], {
+    orders: { order: async () => { throw new Error('Must retry the same order'); }, retry: async id => {
+      sent.push(id); return { created: [{ order_id: id, status: 'open' }], skipped: [] };
+    } }
+  });
+  await LU.render(root, { view: 'overview', kind: 'all', sort: 'fresh' }, ctx).ready;
+  assert.match(root.querySelector('.nw-order-status').textContent, /Temporary issue/);
+  assert.match(root.querySelector('.nw-order-btn').textContent, /Повторить заказ/);
+  root.querySelector('.nw-order-btn').click(); await new Promise(r => setTimeout(r, 0));
+  assert.deepEqual(sent, ['noo_1']);
+  assert.equal(root.querySelector('.nw-order-status').getAttribute('data-status'), 'open');
+  assert.equal(root.querySelector('.nw-order-btn'), null);
+});
 test('tag order dialog sends tag and date range and shows skipped reasons', async () => {
   const { document } = parseHTML('<html><body><main id="r"></main></body></html>');
   const root = document.getElementById('r'), sent = [];
