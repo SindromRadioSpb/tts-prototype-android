@@ -322,6 +322,22 @@ test('orders: owner creates, dot lists, takes (draft zip) and fails with a reaso
   const mine = await (await call('GET', '/api/news/orders', OWN)).json();
   assert.deepEqual(mine.orders.map(o => [o.item_key, o.status, o.reason]).sort(), [[K(1), 'taken', null], [K(2), 'failed', 'Текст слишком короткий']]);
 });
+test('orders: explicit retry works for the editor and requires authentication and owner CSRF', async t => {
+  const { call, OWN, DOTH, K } = await ordersApp(t);
+  const made = await (await call('POST', '/api/news/orders', OWN, { item_key: K(1), note_ru: 'x' })).json();
+  const url = '/api/news/editor/orders/' + made.created[0].order_id;
+  await call('POST', url + '/fail', DOTH, { reason: 'temporary' });
+  assert.equal((await call('POST', url + '/take', DOTH, {})).status, 409);
+  assert.equal((await call('POST', url + '/retry', {}, {})).status, 401);
+  assert.equal((await call('POST', url + '/retry', { cookie: 'o' }, {})).status, 403);
+  const queued = await (await call('POST', url + '/retry', DOTH, {})).json();
+  assert.equal(queued.reopened, true);
+  assert.equal(queued.created[0].order_id, made.created[0].order_id);
+  assert.equal((await (await call('POST', url + '/retry', OWN, {})).json()).reopened, false);
+  const retryTake = await call('POST', url + '/take', DOTH, {});
+  assert.equal(retryTake.status, 200);
+  assert.equal(Buffer.from(await retryTake.arrayBuffer()).toString(), 'ZIP:' + K(1));
+});
 test('orders: a tag order over 50 is refused; a take that cannot be built says why and keeps the order open', async t => {
   const { call, OWN, DOTH, K, marks, orders } = await ordersApp(t, { orderForOwner: async () => { throw Object.assign(new Error('SOURCES_EXPIRED'), { code: 'SOURCES_EXPIRED' }); } });
   await marks.mark({ id: 'owner', kind: 'owner' }, K(1), 'выборы');

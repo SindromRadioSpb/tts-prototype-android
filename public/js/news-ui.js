@@ -604,10 +604,10 @@
       });
       return marksApi;
     }
-    function orderPost(body) {
+    function orderPost(body, url) {
       var headers = { "content-type": "application/json" };
       if (manage && manage.csrf) headers["x-lp-csrf"] = manage.csrf;
-      return win.fetch("/api/news/orders", { method: "POST", credentials: "same-origin", headers: headers, body: JSON.stringify(body) }).then(function (r) {
+      return win.fetch(url || "/api/news/orders", { method: "POST", credentials: "same-origin", headers: headers, body: JSON.stringify(body) }).then(function (r) {
         return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) throw new Error((j && j.error) || "HTTP_" + r.status); return j; });
       });
     }
@@ -692,6 +692,7 @@
         // The owner's (or an editor's) orders for dot (findability W5).
         orders: manage ? {
           order: function (r) { return orderPost({ item_key: r.item_key, note_ru: t("news.list.orderNote", "Выбор владельца из ленты") }); },
+          retry: function (id) { return orderPost({}, "/api/news/editor/orders/" + encodeURIComponent(id) + "/retry"); },
           orderTag: function (p) { return orderPost({ tag: p.tag, from: p.from, to: p.to, note_ru: fill(t("news.list.orderTagNote", "Заказ по тегу #{tag}"), { tag: p.tag }) }); },
         } : null,
         t: t, locale: locale(), heading: head, statusHost: statusHost(my),

@@ -71,6 +71,33 @@ test('dot takes an order, fails it with a reason; another order closes when its 
   assert.deepEqual([map.get(K(1)).status, map.get(K(2)).status], ['failed', 'done']);
   await assert.rejects(orders.take(DOT, a.order_id), e => e.code === 'ORDER_CLOSED');
 });
+test('explicit retry is idempotent, preserves the note and never reopens a published order', async t => {
+  const { db, orders } = await setup(t);
+  await slice(db, 1);
+  const [o] = (await orders.orderArticle(OWNER, { item_key: K(1), note_ru: 'keep this note' })).created;
+  await orders.take(DOT, o.order_id);
+  await orders.fail(DOT, o.order_id, 'Temporary issue');
+  const results = await Promise.all([orders.retry(DOT, o.order_id), orders.retry(OWNER, o.order_id)]);
+  assert.equal(results.filter(r => r.reopened).length, 1);
+  assert.deepEqual(results.map(r => r.order.order_id), [o.order_id, o.order_id]);
+  const row = await orders.get(o.order_id);
+  assert.deepEqual([row.status, row.note_ru, row.reason, row.attempts], ['open', 'keep this note', null, 1]);
+  await orders.onPublished([K(1)]);
+  await assert.rejects(orders.retry(DOT, o.order_id), e => e.code === 'ORDER_CLOSED');
+});
+test('retry still respects source availability and another active order', async t => {
+  const { db, orders } = await setup(t);
+  await slice(db, 1); await slice(db, 2);
+  const [a] = (await orders.orderArticle(OWNER, { item_key: K(1), note_ru: 'a' })).created;
+  const [b] = (await orders.orderArticle(OWNER, { item_key: K(2), note_ru: 'b' })).created;
+  await orders.fail(DOT, a.order_id, 'a'); await orders.fail(DOT, b.order_id, 'b');
+  await run(db, 'UPDATE news_harvest_items SET data_gz=NULL WHERE url_key=?', [K(1)]);
+  assert.equal((await orders.retry(DOT, a.order_id)).reason, 'SOURCES_EXPIRED');
+  await orders.orderArticle(OWNER, { item_key: K(2), note_ru: 'other' });
+  assert.equal((await orders.retry(DOT, b.order_id)).reason, 'ALREADY_ORDERED');
+  assert.equal((await orders.get(a.order_id)).status, 'failed');
+  assert.equal((await orders.get(b.order_id)).status, 'failed');
+});
 test('expired body expires the order', async t => {
   const { db, orders } = await setup(t);
   await slice(db, 1);

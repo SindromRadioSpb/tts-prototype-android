@@ -218,22 +218,24 @@
     function orderBox(r) {
       var box = h(doc, "div", { class: "nw-order" });
       function paint() {
+        var retry = r.order && r.order.status === "failed" && r.order.order_id && typeof ctx.orders.retry === "function";
+        box.replaceChildren();
         if (r.order) {
           var st = t("news.list.order." + r.order.status, ORDER_TEXT[r.order.status] || r.order.status) + (r.order.reason ? ": " + t("news.list.skip." + r.order.reason, r.order.reason) : "");
-          box.replaceChildren(h(doc, "span", { class: "nw-order-status", "data-status": r.order.status, text: st }));
-          return;
+          box.appendChild(h(doc, "span", { class: "nw-order-status", "data-status": r.order.status, text: st }));
+          if (!retry) return;
         }
-        if (!(r.full_ok && !r.paywalled && r.body_until)) { box.replaceChildren(); return; }
-        var b = h(doc, "button", { type: "button", class: "nw-button nw-button-quiet nw-order-btn", text: t("news.list.orderOne", "Сделать учебной (заказ dot)") });
+        if (!(r.full_ok && !r.paywalled && r.body_until)) return;
+        var b = h(doc, "button", { type: "button", class: "nw-button nw-button-quiet nw-order-btn", text: retry ? t("news.list.orderRetry", "Повторить заказ") : t("news.list.orderOne", "Сделать учебной (заказ dot)") });
         b.addEventListener("click", function () {
           b.disabled = true;
-          Promise.resolve(ctx.orders.order(r)).then(function (res) {
-            if (res && res.created && res.created.length) r.order = { status: "open" };
+          Promise.resolve(retry ? ctx.orders.retry(r.order.order_id) : ctx.orders.order(r)).then(function (res) {
+            if (res && res.created && res.created.length) r.order = Object.assign({ status: "open" }, res.created[0]);
             else if (res && res.skipped && res.skipped[0]) r.order = { status: "skipped", reason: res.skipped[0].reason };
             paint();
           }).catch(function () { b.disabled = false; });
         });
-        box.replaceChildren(b);
+        box.appendChild(b);
       }
       paint();
       return box.childNodes.length ? box : null;
