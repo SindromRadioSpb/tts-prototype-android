@@ -124,7 +124,8 @@ function mountNewsRoutes(app, { repo, editorAuth, resolveUser, audit = () => {},
   // The owner's orders for dot (findability W5): the owner (or an editor) orders, dot takes and answers.
   if (orders && harvester) {
     const ORDER_STATUS = { ORDER_TOO_BIG: 400, NOTE_REQUIRED: 400, NEWS_PARAM_INVALID: 400, ORDER_UNKNOWN: 404, ORDER_CLOSED: 409, SOURCES_EXPIRED: 410, ALREADY_TAKEN: 409,
-      PAYWALL: 409, NO_BODY: 409, UNKNOWN_ITEM: 404, ARCHIVE_SOURCE_CHANGED: 409, ARCHIVE_PHOTOS_UNAVAILABLE: 409, ARCHIVE_ORDER_ACTOR: 403 };
+      PAYWALL: 409, NO_BODY: 409, UNKNOWN_ITEM: 404, ARCHIVE_SOURCE_CHANGED: 409, ARCHIVE_PHOTOS_UNAVAILABLE: 409, ARCHIVE_ORDER_ACTOR: 403,
+      SOURCE_REPAIR_INVALID: 400, SOURCE_REPAIR_ORDER_STATE: 409, SOURCE_REPAIR_STALE: 409, SOURCE_REPAIR_ANCHORED_IMAGE: 409 };
     const orderFail = (res, e) => { const st = e && ORDER_STATUS[e.code]; if (st) return res.status(st).json({ ok: false, error: e.code }); send(res, e); };
     app.post('/api/news/orders', write, json, noStore, async (req, res) => {
       const actor = await actorFor(req, res, { mutating: true }); if (!actor) return;
@@ -168,6 +169,17 @@ function mountNewsRoutes(app, { repo, editorAuth, resolveUser, audit = () => {},
         orderFail(res, e);
       }
     });
+    app.post('/api/news/editor/orders/:id/source-repair', write, json, noStore, async (req, res) => {
+      const actor = await actorFor(req, res, { mutating: true }); if (!actor) return;
+      try {
+        const r = await harvester.repairOwnerOrder({ order_id: req.params.id }, actor, req.body);
+        if (r.applied) audit('news_owner_order_source_repair', actor.id, { order_id: req.params.id,
+          archive_order_id: r.order_id, source_draft_sha256: r.from, repaired_draft_sha256: r.to, removed_paragraphs: r.paragraphs }, req.ip);
+        res.set({ 'Content-Type': 'application/zip', 'Content-Disposition': 'attachment; filename="' + r.name + '"', 'X-Content-Type-Options': 'nosniff' });
+        res.send(r.buffer);
+      } catch (e) { orderFail(res, e); }
+    });
+
     app.post('/api/news/editor/orders/:id/fail', write, json, noStore, async (req, res) => {
       const actor = await actorFor(req, res, { mutating: true }); if (!actor) return;
       try { res.json({ ok: true, order: await orders.fail(actor, req.params.id, (req.body || {}).reason) }); } catch (e) { orderFail(res, e); }

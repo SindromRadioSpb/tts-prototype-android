@@ -26,6 +26,9 @@ const { buildEdition, makeDraft } = require('./newsEditionBuild');
 const { fingerprintOf, diffPrints, paragraphsOfRows } = require('../newsFingerprint');
 const { ARTICLE_ID, ORDER_TTL_MS, ARCHIVE_WINDOW_MS, archiveDraftHash } = require('../newsArchiveOrder');
 
+const { repairRequest, buildRepairedArchive } = require('../newsOwnerSourceRepair');
+const { withTxnLock } = require('../../db/txnLock');
+
 const USER_AGENT = 'LinguistProNewsReader/1.0 (+https://linguistpro.kolosei.com)';
 const LIMITS = { mainStories: 22, imagesPerArticle: 8, rows: 400, page: 4 * 1024 * 1024, feed: 2 * 1024 * 1024, image: 15 * 1024 * 1024,
   imageOut: 600 * 1024, minChars: 400, minParagraphs: 2, maxAgeMs: 36 * 3600 * 1000, pagesPerPoll: 120, pagesPerOutlet: 30, pollEveryMs: 55 * 60 * 1000,
@@ -807,7 +810,7 @@ function createNewsHarvester({ db, dataDir, fetchImpl = globalThis.fetch, loadSh
             AND (h.lease_until IS NULL OR h.lease_until<=?) AND NOT EXISTS(SELECT 1 FROM news_articles WHERE article_id=?)
           ON CONFLICT(article_id) DO UPDATE SET order_id=excluded.order_id,edition_id=excluded.edition_id,actor_kind=excluded.actor_kind,
             actor_id=excluded.actor_id,url_key=excluded.url_key,note_ru=excluded.note_ru,created_at=excluded.created_at,expires_at=excluded.expires_at,
-            draft_sha256=excluded.draft_sha256,file_name=excluded.file_name
+            draft_sha256=excluded.draft_sha256,file_name=excluded.file_name${old && old.source_repair_json ? ',source_repair_json=NULL' : ''}
           WHERE news_archive_orders.expires_at<=? AND news_archive_orders.emitted_pack_id IS NULL`,
           [itemKey, id, editionId, actor.kind, String(actor.id), row.url_key, note, when, expires, draftSha, name,
             row.url_key, mainStates[0], mainStates[mainStates.length - 1], row.data_json, row.data_gz || null, storyKey, iso(readyAt), itemKey, iso(readyAt)]);
@@ -817,6 +820,57 @@ function createNewsHarvester({ db, dataDir, fetchImpl = globalThis.fetch, loadSh
       return { order_id: id, buffer, name };
     });
   }
+
+  // Explicit, lease-local editorial removal. The raw archive and cached harvest never change.
+  async function repairOwnerOrder(order, actor, body) {
+    const request = repairRequest(body);
+    const task = archiveOrders.then(async () => {
+      const current = await dbGet(db, 'SELECT * FROM news_owner_orders WHERE order_id=?', [order.order_id]);
+      if (!current || current.status !== 'taken' || !current.archive_order_id) throw extrasError('SOURCE_REPAIR_ORDER_STATE');
+      const row = await dbGet(db, 'SELECT * FROM news_archive_orders WHERE order_id=? AND article_id=?', [current.archive_order_id, current.item_key]);
+      if (!row || row.emitted_pack_id || row.expires_at <= iso(now()) || !row.file_name) throw extrasError('SOURCE_REPAIR_ORDER_STATE');
+      if (row.actor_kind !== actor.kind || row.actor_id !== String(actor.id)) throw extrasError('ARCHIVE_ORDER_ACTOR');
+      const prior = row.source_repair_json ? JSON.parse(row.source_repair_json) : null;
+      if (prior ? JSON.stringify(prior.request) !== JSON.stringify(request) : row.draft_sha256 !== request.source_sha256)
+        throw extrasError('SOURCE_REPAIR_STALE');
+      const raw = readRawOwnerArchive(row);
+      const repair = prior || { request, at: iso(now()) };
+      const result = buildRepairedArchive(raw, row.order_id, repair.request);
+      const effective = result.manifest.draft_sha256;
+      if (prior) {
+        if (row.draft_sha256 !== effective) throw extrasError('SOURCE_REPAIR_STALE');
+      } else {
+        const saved = await withTxnLock(() => dbRun(db, `UPDATE news_archive_orders SET draft_sha256=?, source_repair_json=?
+          WHERE order_id=? AND article_id=? AND actor_kind=? AND actor_id=? AND draft_sha256=? AND source_repair_json IS NULL
+            AND emitted_pack_id IS NULL AND file_name=? AND expires_at>?
+            AND EXISTS(SELECT 1 FROM news_owner_orders WHERE order_id=? AND status='taken' AND archive_order_id=?)
+            AND NOT EXISTS(SELECT 1 FROM news_articles WHERE article_id=?)`,
+          [effective, JSON.stringify(repair), row.order_id, current.item_key, actor.kind, String(actor.id), request.source_sha256,
+            row.file_name, iso(now()), current.order_id, row.order_id, current.item_key]));
+        if (!saved.changes) throw extrasError('SOURCE_REPAIR_STALE');
+      }
+      return { order_id: row.order_id, name: row.file_name, buffer: result.buffer, applied: !prior,
+        from: request.source_sha256, to: effective, paragraphs: request.removals.map(x => x.p) };
+    });
+    archiveOrders = task.catch(() => {});
+    return task;
+  }
+
+  function readRawOwnerArchive(row) {
+    if (row.file_name !== `news-archive-order-${row.order_id}.zip`) throw extrasError('SOURCES_EXPIRED');
+    try { return fs.readFileSync(path.join(dir, row.file_name)); }
+    catch (_) { throw extrasError('SOURCES_EXPIRED'); }
+  }
+
+  function readOwnerArchive(row) {
+    const buffer = readRawOwnerArchive(row);
+    if (!row.source_repair_json) return buffer;
+    const repair = JSON.parse(row.source_repair_json);
+    const result = buildRepairedArchive(buffer, row.order_id, repair.request);
+    if (result.manifest.draft_sha256 !== row.draft_sha256) throw extrasError('SOURCE_REPAIR_STALE');
+    return result.buffer;
+  }
+
 
   // The owner's order (findability W5): the same draft as an archive order, built from the kept full text of
   // the slice row — no edition archive needed, so it works for the 45 days the text is kept. The order is
@@ -832,8 +886,7 @@ function createNewsHarvester({ db, dataDir, fetchImpl = globalThis.fetch, loadSh
       if (old && old.emitted_pack_id) throw extrasError('ALREADY_TAKEN');
       if (old && old.expires_at > when) {
         if (old.actor_kind !== actor.kind || old.actor_id !== String(actor.id) || old.note_ru !== note) throw extrasError('ALREADY_TAKEN');
-        try { return { order_id: old.order_id, buffer: fs.readFileSync(path.join(dir, path.basename(old.file_name))), name: old.file_name }; }
-        catch (_) { throw extrasError('SOURCES_EXPIRED'); }
+        return { order_id: old.order_id, buffer: readOwnerArchive(old), name: old.file_name };
       }
       const row = await dbGet(db, "SELECT * FROM news_harvest_items WHERE (url_key=? OR canonical_key=?) AND status='ready' ORDER BY first_seen_at LIMIT 1", [itemKey, itemKey]);
       const firstSeen = row && Date.parse(row.first_seen_at);
@@ -1097,7 +1150,7 @@ function createNewsHarvester({ db, dataDir, fetchImpl = globalThis.fetch, loadSh
   // The owner's «Проверить»: never beside a poll or an edition (one request per site at a time).
   const probeNow = outletId => exclusive(() => probeOutlet(outletId));
   return { probeOutlet, probeNow, isProbing: () => probing, runOnce, poll, tick, listRuns, pending, runFile, downloadEdition, loadSchedule, saveSchedule, setCloseExpired, stories, accountPack, closeEdition,
-    closeExpired: () => closeExpired(), recheckPublished, orderExtras, orderArchivedCandidate, recordRead, readingSummary, interestsText, interestsRow, saveInterests, listEditions, nextEdition, status, isRunning: () => !!busy, cleanup, rawWork, rawImage, orderForOwner, cachedPhotoBytes: src => { try { return cachedPhoto(src); } catch (_) { return null; } },
+    closeExpired: () => closeExpired(), recheckPublished, orderExtras, orderArchivedCandidate, recordRead, readingSummary, interestsText, interestsRow, saveInterests, listEditions, nextEdition, status, isRunning: () => !!busy, cleanup, rawWork, rawImage, orderForOwner, repairOwnerOrder, cachedPhotoBytes: src => { try { return cachedPhoto(src); } catch (_) { return null; } },
     // A photo the home PC fetched (spec 2026-11-26 §6.2): into the same 3-day cache the edition build reads first.
     // The home PC sends the photos of its cards (spec 2026-11-26 §6.2): fetched and resized as for an edition, cached 3 days.
     photoFor: src => photo(src, loadSharp()),
