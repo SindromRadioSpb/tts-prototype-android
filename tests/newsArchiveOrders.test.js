@@ -6,6 +6,7 @@ const { createNewsRepo } = require('../db/newsRepo');
 const { createNewsHarvester } = require('../news/harvest/newsHarvest');
 const { createNewsEditorAuth } = require('../news/newsEditorAuth');
 const { mountNewsRoutes } = require('../news/newsRoutes');
+const { createOwnerOrders } = require('../news/newsOwnerOrders');
 const { buildPack } = require('../scripts/news/build-pack');
 const C = require('../news/newsPackCore');
 const { studyRows, glossFor } = require('./helpers/newsFixture.cjs');
@@ -25,7 +26,7 @@ const sql = (db, mode, query, params = []) => new Promise((resolve, reject) => {
   if (mode === 'exec') db.exec(query, cb); else db[mode](query, params, cb);
 });
 
-async function harness(t, { closed = true, paywalled = false, full = true, photo = true, images = [{ src: PHOTO, role: 'hero', credit_he: 'דוגמה' }], servePhoto = null, outletId = 'ynet', sourceUrl = URL } = {}) {
+async function harness(t, { closed = true, paywalled = false, full = true, photo = true, images = [{ src: PHOTO, role: 'hero', credit_he: 'דוגמה' }], servePhoto = null, outletId = 'ynet', sourceUrl = URL, articleParagraphs = paragraphs } = {}) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'news-archive-order-')), dir = path.join(dataDir, 'news-harvest');
   fs.mkdirSync(path.join(dir, 'photo-cache'), { recursive: true });
   let fakeImage;
@@ -36,11 +37,11 @@ async function harness(t, { closed = true, paywalled = false, full = true, photo
   const db = new sqlite3.Database(':memory:'), exec = query => sql(db, 'exec', query);
   const run = (query, p) => sql(db, 'run', query, p), all = (query, p) => sql(db, 'all', query, p);
   t.after(() => new Promise(resolve => db.close(() => { fs.rmSync(dataDir, { recursive: true, force: true }); resolve(); })));
-  for (const name of fs.readdirSync(path.join(__dirname, '../migrations')).filter(f => /^(07[89]|08\d|09\d|117)_news.*\.sql$/.test(f)).sort())
+  for (const name of fs.readdirSync(path.join(__dirname, '../migrations')).filter(f => /^(07[89]|08\d|09\d|117|120)_news.*\.sql$/.test(f)).sort())
     await exec(fs.readFileSync(path.join(__dirname, '../migrations', name), 'utf8'));
   const itemKey = C.articleKey(outletId, sourceUrl);
   const article = { title_he: title, url: sourceUrl, canonical_url: sourceUrl, published_at: SOURCE_TIME, section_original_he: 'חדשות', section: 'local',
-    content_type: 'news', paywalled, paragraphs, images };
+    content_type: 'news', paywalled, paragraphs: articleParagraphs, images };
   await run(`INSERT INTO news_harvest_items(url_key, canonical_key, url, outlet_id, first_seen_at, status, title_he, published_at,
     story_key, full_ok, paywalled, data_json, edition_id, overview_state) VALUES(?,?,?,?,?,'ready',?,?,?,?,?,?,?,'done')`,
     [itemKey, itemKey, sourceUrl, outletId, iso(Date.parse(SOURCE_TIME)), title, SOURCE_TIME, STORY, full ? 1 : 0, paywalled ? 1 : 0, JSON.stringify(article), ED]);
@@ -64,11 +65,12 @@ async function harness(t, { closed = true, paywalled = false, full = true, photo
     if (!servePhoto || opts.redirect !== 'error' || url === sourceUrl) throw new Error('article or unrestricted network forbidden for order');
     return servePhoto(url, fakeImage);
   } });
-  const repo = createNewsRepo({ db, now: () => now }), auth = createNewsEditorAuth({ db, now: () => now });
+  const orders = createOwnerOrders({ db, now: () => now });
+  const repo = createNewsRepo({ db, now: () => now, onPublished: orders.onPublished }), auth = createNewsEditorAuth({ db, now: () => now });
   let scheduledAccounting = 0;
   repo.setEditionListener(args => { scheduledAccounting++; return harvester.accountPack(args); });
   const audits = [], app = express();
-  mountNewsRoutes(app, { repo, harvester, editorAuth: auth, packLimitPerHour: 50, audit: (...args) => audits.push(args),
+  mountNewsRoutes(app, { repo, harvester, orders, editorAuth: auth, packLimitPerHour: 50, audit: (...args) => audits.push(args),
     resolveUser: req => req.headers.cookie === 'owner=yes' ? { user: { role: 'owner', id: 'owner' }, session: { csrf: 'owner-csrf' } } : null });
   const server = await new Promise(resolve => { const srv = app.listen(0, '127.0.0.1', () => resolve(srv)); });
   t.after(() => new Promise(resolve => server.close(resolve)));
@@ -100,7 +102,7 @@ async function harness(t, { closed = true, paywalled = false, full = true, photo
     all('SELECT * FROM news_settings ORDER BY key'), harvester.nextEdition(), harvester.status(),
     Promise.resolve(C.sha256(fs.readFileSync(path.join(dir, filename)))),
   ]));
-  return { db, dir, all, run, harvester, order, ingest, prep, snapshot, key, second, audits, advance: ms => { now += ms; },
+  return { db, dir, all, run, harvester, orders, POST, order, ingest, prep, snapshot, key, second, audits, advance: ms => { now += ms; },
     fetches: () => fetches, scheduledAccounting: () => scheduledAccounting };
 }
 
@@ -306,4 +308,91 @@ test('owner order: a main article dot dropped can still be ordered by the owner 
   const editor = (await s.all("SELECT editor_id FROM news_editors LIMIT 1"))[0];
   const built = await s.harvester.orderForOwner({ item_key: KEY, note_ru: 'Заказ' }, { id: 'editor:' + editor.editor_id, kind: 'editor' });
   assert.match(built.order_id, /^nso_/);
+});
+
+test('owner source repair keeps the raw archive, rejects old packs, and closes only the same order', async t => {
+  const card = 'עוד כתבה לקריאה על סיפור אחר לגמרי.';
+  const clean = [...paragraphs, paragraphs[1].replace('אולם קריאה', 'חדר ילדים')];
+  const s = await harness(t, { articleParagraphs: [clean[0], card, clean[1], clean[2]] });
+  const baseline = await s.snapshot();
+  const owner = { cookie: 'owner=yes', 'x-lp-csrf': 'owner-csrf', 'content-type': 'application/json' };
+  const editor = { authorization: 'Bearer ' + s.key, 'content-type': 'application/json' };
+  const start = await s.POST('/api/news/orders', JSON.stringify({ item_key: KEY, note_ru: 'Проверка' }), owner);
+  assert.equal(start.status, 200);
+  const id = (await start.json()).created[0].order_id;
+  const take = '/api/news/editor/orders/' + id + '/take';
+  const sourceRepair = '/api/news/editor/orders/' + id + '/source-repair';
+  const original = await s.prep(await s.POST(take, '{}', editor));
+  const onDisk = path.join(s.dir, 'news-archive-order-' + original.m.order_id + '.zip');
+  const change = { expected_draft_sha256: original.m.draft_sha256, reason: 'UNRELATED_RECOMMENDATION', remove: [{ p: 2, expected_he: card }] };
+  const post = (x, h = editor) => s.POST(sourceRepair, JSON.stringify(x), h);
+  assert.equal((await post(change, { 'content-type': 'application/json' })).status, 401);
+  assert.equal((await post(change, { ...editor, authorization: 'Bearer ' + s.second })).status, 403);
+  assert.equal((await post(change, { cookie: 'owner=yes', 'content-type': 'application/json' })).status, 403);
+  assert.equal((await (await post({ ...change, remove: [{ p: 1, expected_he: card }] })).json()).error, 'SOURCE_REPAIR_INVALID');
+  assert.equal((await (await post({ ...change, expected_draft_sha256: '0'.repeat(64) })).json()).error, 'SOURCE_REPAIR_STALE');
+  assert.equal((await (await post({ ...change, remove: [{ p: 2, expected_he: card + 'x' }] })).json()).error, 'SOURCE_REPAIR_STALE');
+  const correctedResponse = await post(change);
+  assert.equal(correctedResponse.status, 200);
+  const corrected = await s.prep(correctedResponse);
+  const imageKey = original.m.draft.replace('.draft.json', '/img-1.jpg');
+  assert.deepEqual(corrected.z.readFile(imageKey), original.z.readFile(imageKey));
+  assert.deepEqual(corrected.m.images, original.m.images);
+  assert.deepEqual(fs.readFileSync(onDisk), original.bytes);
+  assert.equal(corrected.m.order_id, original.m.order_id);
+  assert.equal(corrected.m.expires_at, original.m.expires_at);
+  assert.equal(corrected.m.source_repair.source_sha256, original.m.draft_sha256);
+  assert.equal(corrected.draft.source_text_he, clean.join('\n\n'));
+  assert.equal(corrected.draft.learning.versions[0].rows.some(r => r.he_plain === card), false);
+  assert.notEqual(corrected.m.draft_sha256, original.m.draft_sha256);
+  for (const result of [await post(change), await s.POST(take, '{}', editor)]) {
+    assert.equal(result.status, 200);
+    assert.equal(JSON.parse(new AdmZip(Buffer.from(await result.arrayBuffer())).readAsText('archive-order.json')).draft_sha256, corrected.m.draft_sha256);
+  }
+  assert.equal(s.audits.filter(a => a[0] === 'news_owner_order_source_repair').length, 1);
+  assert.equal((await s.ingest(original.packed)).receipt.items[0].code, 'ARCHIVE_SOURCE_CHANGED');
+  assert.equal((await s.ingest(corrected.packed)).receipt.totals.published, 1);
+  assert.equal((await s.ingest(corrected.packed)).receipt.totals.duplicate, 1);
+  assert.equal((await s.orders.get(id)).status, 'done');
+  assert.equal((await (await post(change)).json()).error, 'SOURCE_REPAIR_ORDER_STATE');
+  assert.equal(await s.snapshot(), baseline);
+  assert.equal(s.scheduledAccounting(), 0);
+  assert.equal(s.fetches(), 0);
+});
+
+test('owner source repair refuses a photo anchor and cannot outlive or carry over to a new lease', async t => {
+  const recommendation = 'ידיעה נוספת ממדור אחר שאינה חלק מהכתבה.';
+  const opts = { articleParagraphs: [paragraphs[0], recommendation, paragraphs[1]],
+    images: [{ src: PHOTO, role: 'hero' }, { src: PHOTO, role: 'inline', after_p: 2 }] };
+  const s = await harness(t, opts);
+  const h = { authorization: 'Bearer ' + s.key, 'content-type': 'application/json' };
+  const made = await s.orders.orderArticle({ id: 'owner' }, { item_key: KEY, note_ru: 'Проверка' });
+  const id = made.created[0].order_id;
+  const route = '/api/news/editor/orders/' + id;
+  const start = await s.POST(route + '/take', '{}', h);
+  const zip = new AdmZip(Buffer.from(await start.arrayBuffer()));
+  const initial = JSON.parse(zip.readAsText('archive-order.json'));
+  const change = { expected_draft_sha256: initial.draft_sha256, reason: 'UNRELATED_RECOMMENDATION',
+    remove: [{ p: 2, expected_he: recommendation }] };
+  const draft = JSON.parse(zip.readAsText(initial.draft)); assert.equal(draft.images[1].after_p, 2);
+  assert.equal((await (await s.POST(route + '/source-repair', JSON.stringify(change), h)).json()).error, 'SOURCE_REPAIR_ANCHORED_IMAGE');
+
+  const a = await harness(t, { articleParagraphs: opts.articleParagraphs, photo: false, images: [] });
+  const h2 = { authorization: 'Bearer ' + a.key, 'content-type': 'application/json' };
+  const made2 = await a.orders.orderArticle({ id: 'owner' }, { item_key: KEY, note_ru: 'Проверка' });
+  const route2 = '/api/news/editor/orders/' + made2.created[0].order_id;
+  const raw = new AdmZip(Buffer.from(await (await a.POST(route2 + '/take', '{}', h2)).arrayBuffer()));
+  const m = JSON.parse(raw.readAsText('archive-order.json'));
+  change.expected_draft_sha256 = m.draft_sha256;
+  const first = await a.POST(route2 + '/source-repair', JSON.stringify(change), h2);
+  assert.equal(first.status, 200); await first.arrayBuffer();
+  a.advance(7 * 3600e3);
+  const expired = await a.POST(route2 + '/source-repair', JSON.stringify(change), h2);
+  assert.equal((await expired.json()).error, 'SOURCE_REPAIR_ORDER_STATE');
+  const next = new AdmZip(Buffer.from(await (await a.POST(route2 + '/take', '{}', h2)).arrayBuffer()));
+  const nextManifest = JSON.parse(next.readAsText('archive-order.json'));
+  assert.notEqual(nextManifest.order_id, m.order_id);
+  assert.ok(!nextManifest.source_repair);
+  assert.ok(JSON.parse(next.readAsText(nextManifest.draft)).source_text_he.includes(recommendation));
+  assert.equal((await a.all('SELECT source_repair_json FROM news_archive_orders'))[0].source_repair_json, null);
 });
