@@ -257,8 +257,9 @@
     }
     var whole = radio('all', t('assistantStudio.correctWhole'), !(marked && marked.length));
     var some = radio('marked', marked && marked.length ? t('assistantStudio.correctMarked', { n: marked.length }) : t('assistantStudio.correctMarkRows'), !!(marked && marked.length));
-    var markBtn = el('button', { type: 'button', class: 'btn-secondary lp-assistant-markbtn' }, t(marked && marked.length ? 'assistantStudio.correctRemark' : 'assistantStudio.correctMarkRows'));
+    var markBtn = el('button', { type: 'button', class: 'btn-secondary lp-assistant-markbtn' }, t('assistantStudio.correctRemark'));
     scope.appendChild(markBtn);
+    show(markBtn, !!(marked && marked.length));
     v.body.appendChild(scope);
     var fields = el('fieldset', { class: 'lp-assistant-options lp-assistant-fields' });
     fields.appendChild(el('legend', null, t('assistantStudio.correctFields')));

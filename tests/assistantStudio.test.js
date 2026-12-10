@@ -256,7 +256,8 @@ test('correction dialog: wish, scope by marked rows, chosen fields go to the ser
   d.querySelector('.lp-assistant-note').value = 'מחסום — блокпост';
   d.querySelector('[data-field="translit"]').checked = false;
   // empty wish is refused before any request
-  d.querySelector('.lp-assistant-markbtn').click();
+  assert.equal(d.querySelector('.lp-assistant-markbtn').hasAttribute('hidden'), true, 'no marks yet: the radio itself starts marking');
+  const some = d.querySelector('input[value="marked"]'); some.checked = true; some.dispatchEvent(new window_Event(document, 'change'));
   assert.equal(document.querySelector('dialog.lp-assistant-correct'), null, 'marking closes the dialog');
   assert.equal(document.querySelectorAll('.lp-assistant-mark input').length, 3);
   const boxes = document.querySelectorAll('.lp-assistant-mark input');
@@ -268,6 +269,7 @@ test('correction dialog: wish, scope by marked rows, chosen fields go to the ser
   assert.equal(d.querySelector('.lp-assistant-note').value, 'מחסום — блокпост', 'the wish survives marking');
   assert.equal(d.querySelector('[data-field="translit"]').checked, false, 'the fields survive marking');
   assert.equal(d.querySelector('input[value="marked"]').checked, true);
+  assert.equal(d.querySelector('.lp-assistant-markbtn').hasAttribute('hidden'), false, 'marked: «Изменить отметки» is offered');
   d.querySelector('.lp-assistant-send').click();
   await settle(); await settle();
   assert.deepEqual(sent, { text_key: 'tk-1', note: 'מחסום — блокпост', fields: ['russian', 'hebrew_niqqud', 'translit_ru'], rows: [0, 2] });
