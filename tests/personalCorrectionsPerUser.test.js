@@ -93,3 +93,19 @@ test('device routes serve every signed-in person from their own journal', async 
   const stranger = await call('POST /api/personal-corrections/:id/receipt', { params: { id: mine.json.pending[0].correction_id }, body: { result: 'applied' } });
   assert.equal(stranger.status, 404);
 });
+
+test('rolling back an applied niqqud or transliteration change journals the reverse change', async t => {
+  const db = await openDb(['105_publication_corrections.sql']);
+  t.after(() => new Promise(r => db.close(r)));
+  let payload = copy('Мой', [{ he: 'בית', ru: 'дом', nq: 'בית', tr: 'bayt' }]);
+  const artifacts = { listWithMeta: async () => [{ artifact_key: 'tk-1', updated_at: 'x', title: 't', rows_count: 1 }],
+    get: async (uid, key) => uid === 'ua' && key === 'tk-1' ? { artifact_key: key, payload_json: payload, updated_at: 'x' } : null, payloadJsonFor: async row => row.payload_json };
+  const a = await createPersonalCorrections({ db, artifacts, ownerId: async () => OWNER }).forUser('ua');
+  const r = await a.apply(AS, one('tk-1', [{ order_index: 0, field: 'hebrew_niqqud', expected: 'בית', replacement: 'בַּיִת' }, { order_index: 0, field: 'translit', expected: 'bayt', replacement: 'báyit' }]),
+    { idempotencyKey: 'k1', source: 'assistant', fields: ALL });
+  assert.equal(r.pending, 2);
+  for (const c of r.results) await a.receipt(c.correction_id, { result: 'applied' });
+  payload = copy('Мой', [{ he: 'בית', ru: 'дом', nq: 'בַּיִת', tr: 'báyit' }]);   // the device synced the corrected row
+  const back = await a.rollback({ id: 'ua', kind: 'person' }, { batchId: r.batch_id }, { source: 'owner' });
+  assert.deepEqual(back.results.map(x => [x.field, x.status, x.after]), [['hebrew_niqqud', 'pending', 'בית'], ['translit', 'pending', 'bayt']]);
+});
