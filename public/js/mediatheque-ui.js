@@ -1,4 +1,4 @@
-import * as localDb from '/db/local-db.js?v=942';
+import * as localDb from '/db/local-db.js?v=971';
 import './mediatheque-core.js';
 import './mediatheque-editorial-core.js';
 import './mediatheque-video-queue.js?v=955';

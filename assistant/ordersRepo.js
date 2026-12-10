@@ -111,6 +111,14 @@ function createOrdersRepo({ db, now = () => new Date().toISOString(), rid = () =
     const r = await get(d(), 'SELECT attempts FROM assistant_orders WHERE user_id=? AND order_id=?', [userId, orderId]);
     return r ? r.attempts : 0;
   }
+  // A FAILED or DECLINED order goes back to the queue with a clean slate (its text is kept for this).
+  async function retry(userId, orderId) {
+    const r = await run(d(), `UPDATE assistant_orders SET status='QUEUED', attempts=0, last_error=NULL, taken_at=NULL, lease_until=NULL
+      WHERE user_id=? AND order_id=? AND status IN ('FAILED','DECLINED') AND inputs_json IS NOT NULL`, [userId, orderId]);
+    if (!r.changes) return null;
+    await event(orderId, userId, 'retried', {});
+    return get1(userId, orderId);
+  }
   async function cancel(userId, orderId) {
     const ok = await setStatus(userId, orderId, OPEN, 'CANCELLED', {});
     if (ok) { await dropParts(userId, orderId); await event(orderId, userId, 'cancelled', {}); }
@@ -126,7 +134,7 @@ function createOrdersRepo({ db, now = () => new Date().toISOString(), rid = () =
       .map(r => ({ type: r.type, detail: parse(r.detail_json, {}), at: r.at }));
   }
 
-  return { create, get: get1, take, listOpen, list, putPart, parts, dropParts, setStatus, recordFailure, cancel, event, events };
+  return { create, get: get1, take, listOpen, list, putPart, parts, dropParts, setStatus, recordFailure, retry, cancel, event, events };
 }
 
 module.exports = { createOrdersRepo, orderLines, unpointed, hebrewMatchKey, LEASE_MS, OPEN_MAX, LINES_MAX };

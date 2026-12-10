@@ -8,6 +8,6 @@ function safeRoutes(app, body = () => ({ ok: false, error: 'SERVER_ERROR' })) {
     else try { res.end(); } catch (_) {}
   });
   const mount = method => (path, ...handlers) => app[method](path, ...handlers.slice(0, -1), wrap(handlers[handlers.length - 1]));
-  return { get: mount('get'), post: mount('post'), delete: mount('delete'), all: mount('all') };
+  return { get: mount('get'), post: mount('post'), patch: mount('patch'), delete: mount('delete'), all: mount('all') };
 }
 module.exports = { safeRoutes };

@@ -21,7 +21,7 @@ function install(rawApp, { db, origin, requireUser, requireCsrf, artifacts, limi
   const roleOf = async userId => { const r = await get(d(), 'SELECT role FROM users WHERE id=?', [userId]); return r ? r.role : null; };
   const work = createOrderWork({ repo, artifacts,
     quotaFor: async userId => cloudQuotaFor({ user: { role: await roleOf(userId) } }),
-    assistantName: async userId => { const c = await oauth.connection(userId); return c ? c.client_name : ''; } });
+    assistantName: async userId => { const c = await oauth.connection(userId); return c ? c.assistant_name : ''; } });
 
   oauth.install(rawApp, { origin, requireUser, requireCsrf, limiter });
   installAssistantMcp(rawApp, { origin, oauth, work, event: (orderId, userId, type, detail) => repo.event(orderId, userId, type, detail) });
@@ -33,6 +33,7 @@ function install(rawApp, { db, origin, requireUser, requireCsrf, artifacts, limi
     res.set('Cache-Control', 'private, no-store');
     return auth;
   };
+  const connView = c => ({ client_name: c.client_name, assistant_name: c.assistant_name, created_at: c.created_at, last_seen_at: c.last_seen_at });
   const publicOrder = async (userId, o) => ({ order_id: o.order_id, status: o.status, title: o.title, kind: o.kind,
     lines: o.inputs ? orderLines(o.inputs).length : null, attempts: o.attempts, last_error: o.last_error,
     created_at: o.created_at, taken_at: o.taken_at, lease_until: o.lease_until, delivered_at: o.delivered_at,
@@ -44,7 +45,7 @@ function install(rawApp, { db, origin, requireUser, requireCsrf, artifacts, limi
     const c = await oauth.connection(u);
     const orders = await repo.list(u, { limit: 20 });
     res.json({ ok: true, mcp_url: origin(req) + MCP_PATH,
-      connection: c ? { client_name: c.client_name, created_at: c.created_at, last_seen_at: c.last_seen_at } : null,
+      connection: c ? connView(c) : null,
       cloud: await cloudState(u).then(s => (s === 'on' ? true : s === 'reconsent' ? 'reconsent' : false)),
       open_orders: orders.filter(o => o.status === 'QUEUED' || o.status === 'TAKEN').length,
       orders: await Promise.all(orders.map(o => publicOrder(u, o))) });
@@ -71,6 +72,25 @@ function install(rawApp, { db, origin, requireUser, requireCsrf, artifacts, limi
     if (!o) return res.status(404).json({ ok: false, error: 'ORDER_NOT_FOUND' });
     if (!(await repo.cancel(auth.user.id, o.order_id))) return res.status(409).json({ ok: false, error: 'ORDER_STATE', status: o.status });
     res.json({ ok: true });
+  });
+
+  app.post('/api/me/assistant/orders/:id/retry', async (req, res) => {
+    const auth = await gate(req, res, { write: true }); if (!auth) return;
+    const o = await repo.get(auth.user.id, req.params.id);
+    if (!o) return res.status(404).json({ ok: false, error: 'ORDER_NOT_FOUND' });
+    const back = await repo.retry(auth.user.id, o.order_id);
+    if (!back) return res.status(409).json({ ok: false, error: 'ORDER_STATE', status: o.status });
+    res.json({ ok: true, order: await publicOrder(auth.user.id, back) });
+  });
+
+  // The person's name for their assistant: one line, control characters as spaces, at most 40 characters.
+  app.patch('/api/me/assistant/connection', json, async (req, res) => {
+    const auth = await gate(req, res, { write: true }); if (!auth) return;
+    const name = String((req.body || {}).assistant_name || '').replace(/[\u0000-\u001F\u007F]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40);
+    const c = await oauth.connection(auth.user.id);
+    if (!c) return res.status(404).json({ ok: false, error: 'NO_CONNECTION' });
+    if (!name) return res.status(400).json({ ok: false, error: 'NAME_REQUIRED' });
+    res.json({ ok: true, connection: connView(await oauth.rename(auth.user.id, name)) });
   });
 
   app.delete('/api/me/assistant/connection', async (req, res) => {

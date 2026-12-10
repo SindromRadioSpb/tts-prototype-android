@@ -14,7 +14,7 @@ const mig = f => fs.readFileSync(path.join(__dirname, '..', 'migrations', f), 'u
 const exec = (db, s) => new Promise((res, rej) => db.exec(s, e => e ? rej(e) : res()));
 
 const LINES = ['שלום עולם', 'מה שלומך', 'תודה רבה'];
-const row = (he, extra = {}) => ({ he_plain: he, he_niqqud: he, translit: 'x', translit_ru: 'х', ru: 'п', ...extra });
+const row = (he, extra = {}) => ({ he_plain: he, he_niqqud: he, translit: 'x', translit_ru: 'х', ru: 'п', en: 'e', ...extra });
 
 async function fresh({ consent = true } = {}) {
   const db = new sqlite3.Database(':memory:');
@@ -55,7 +55,7 @@ test('he_plain matches after trim and niqqud removal', async () => {
   assert.equal(r.ok, true, JSON.stringify(r));
 });
 
-test('submitPart rejects a missing required field, and en only when asked', async () => {
+test('submitPart rejects a missing required field, en is required unless the order turns it off', async () => {
   const { work, o } = await fresh(); await work.nextOrder('ua');
   const r = await work.submitPart('ua', o.order_id, { row_from: 0, row_to: 0, rows: [row(LINES[0], { ru: '' })] });
   assert.equal(r.error, 'ROW_FIELD_MISSING'); assert.deepEqual(r.detail, { row: 0, field: 'ru' });

@@ -368,6 +368,8 @@
     var impact=whole ? window.MaterialRevisionCore.analyzeImpact({rows:state.rows,change:{kind:'provider',fields:window.MaterialRevisionCore.FIELD_NAMES}}) : state.impact;
     if (impact.conflicts && impact.conflicts.length) { setStatus(tr('studio.material.resolveMapping','Сначала разрешите mapping-конфликты вручную.'),'error'); return; }
     var provider=typeof getSelectedProvider==='function'?getSelectedProvider():'', model=provider;
+    // The AI assistant works by orders, not by row calls: say so before any confirm.
+    if(provider==='assistant'){setStatus(tr('assistantStudio.rowsUnsupported','ИИ-ассистент не обновляет отдельные строки.'),'error');return;}
     // MADLAD is an MT provider, not a niqqud/transliteration authority. Preserve
     // those invalidated fields honestly and regenerate only the unlocked RU field.
     if(provider==='madlad')impact={...impact,impacted:impact.impacted.map(function(item){return{...item,fields:item.fields.filter(function(field){return field==='ru';})};}).filter(function(item){return item.fields.length;})};

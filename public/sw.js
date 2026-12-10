@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.970";
+const CACHE_VERSION = "v3.11.971";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -82,9 +82,9 @@ const PRECACHE_URLS = [
   "/js/dictionary-progress-core.js?v=774",
   "/js/xlsx-core.js?v=753",
   "/js/dictionary-workbook.js?v=763",
-  "/js/dictionary-ui.js?v=942",
+  "/js/dictionary-ui.js?v=971",
   "/css/mediatheque.css?v=955",
-  "/js/mediatheque-ui.js?v=955",
+  "/js/mediatheque-ui.js?v=971",
   "/js/mediatheque-video-queue.js?v=955",
   "/js/mediatheque-placement.js?v=929",
   "/js/mediatheque-core.js",
@@ -112,15 +112,15 @@ const PRECACHE_URLS = [
   "/js/subtitle-row-language.js?v=582",
   "/js/subtitle-timing-status.js?v=587",
   "/js/room-media-attach.js?v=796",
-  "/js/study-video-source-ui.js?v=942",
+  "/js/study-video-source-ui.js?v=971",
   "/js/youtube-asr.js?v=593",
   "/js/table-source-recovery.js?v=551",
   "/js/learning-material-task.js?v=797",
-  "/js/learning-material-task-ui.js?v=797",
+  "/js/learning-material-task-ui.js?v=971",
 
   "/css/catalog-discovery.css?v=643",
-  "/js/catalog-discovery-core.js?v=780",
-  "/js/catalog-discovery-ui.js?v=485",
+  "/js/catalog-discovery-core.js?v=971",
+  "/js/catalog-discovery-ui.js?v=971",
   "/js/benyehuda-learning-edition.js?v=731",
   "/js/corpus-materialize.js?v=942",
   "/js/work-parts.js?v=820",
@@ -152,7 +152,7 @@ const PRECACHE_URLS = [
   "/css/pronunciation.css",
   "/js/pronunciation-lab.js",
   "/js/pronunciation-entry.js",
-  "/js/library-ui.js?v=970",
+  "/js/library-ui.js?v=971",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-reader.js?v=912",
@@ -182,7 +182,7 @@ const PRECACHE_URLS = [
   "/js/course-review-reader.js?v=861",
   "/js/course-reader.js?v=861",
   "/css/course-reader.css?v=859",
-  "/js/room-b6-core.js?v=861",
+  "/js/room-b6-core.js?v=971",
   "/js/learning-compass-core.js",
   "/js/learning-compass-ingredients.js",
   "/js/learning-compass-worker.js",
@@ -240,6 +240,8 @@ const PRECACHE_URLS = [
   // CLG-P3 — Cloud Sync engine (dormant until explicit login+sync)
   "/js/cloud-sync.js?v=968",
   "/js/personal-corrections.js?v=944",
+  "/js/assistant-studio.js?v=971",
+  "/css/assistant-studio.css?v=971",
   "/js/dot-corpora-owner.js?v=946",
   "/js/publication-center.js?v=520",
   "/js/public-corpus-adapter.js?v=935",
@@ -401,9 +403,9 @@ const PRECACHE_URLS = [
   "/data/benyehuda/corpus-catalog-v13.json",
   // i18n
   "/i18n/index.js",
-  "/i18n/locales/ru.js?v=970",
-  "/i18n/locales/en.js?v=970",
-  "/i18n/locales/he.js?v=970",
+  "/i18n/locales/ru.js?v=971",
+  "/i18n/locales/en.js?v=971",
+  "/i18n/locales/he.js?v=971",
   // Local DB layer (OPFS + wa-sqlite WASM glue)
   "/db/wa-sqlite.mjs",
   "/db/wa-sqlite.wasm",
@@ -416,7 +418,7 @@ const PRECACHE_URLS = [
   "/db/AccessHandlePoolVFS.js",
   "/db/VFS.js",
   "/db/WebLocks.js",
-  "/db/local-db.js?v=942",
+  "/db/local-db.js?v=971",
   "/js/nakdan-derived-core.js",
   "/db/migrations.js",
   "/db/tag.js",

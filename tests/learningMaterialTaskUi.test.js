@@ -765,3 +765,11 @@ test('total build time is the sum of journal phases, shown while running and at 
   assert.equal(UI.totalLine(ready), 'Общее время сборки: 1:02:05');
   assert.equal(UI.totalLine({ state: 'running', phase: 'translating' }), '', 'no journal, no invented time');
 });
+
+test('the AI assistant cannot build a material task: the dialog points to a Studio translator instead', () => {
+  for (const link of [null, { video_id: 'x' }]) for (const key of [true, false]) {
+    const r = UI.geminiRecommendation('assistant', key, link);
+    assert.equal(r.canContinue, false);
+    assert.match(r.message, /ассистент/i);
+  }
+});

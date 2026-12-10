@@ -9,7 +9,7 @@ import '/js/material-open.js?v=815';
 //
 // i18n globals (window.t / applyI18n / appSetLocale) come from i18n/index.js,
 // loaded before this module; <html dir> flips to rtl for Hebrew automatically.
-import * as localDbRaw from '/db/local-db.js?v=942';
+import * as localDbRaw from '/db/local-db.js?v=971';
 // O-020: while the canon imports in the background, its long transaction owns the DB worker, and
 // any other BEGIN fails («cannot start a transaction within a transaction» — measured: opening a
 // text then failed for good). Room writes wait for the import; reads and the import itself go
@@ -35,7 +35,7 @@ import * as readerCore from '/js/reader-core.js?v=817';
 import { scheduleRowWork } from '/js/reader-row-work.js?v=935';
 import { CORPORA, CAPABILITY_BADGES, corpusById } from '/js/corpus-registry.js?v=876';
 import { adaptBenYehudaItem, adaptMyTextItem, adaptGroupCorpusItem, adaptPublicCorpusItem, learningSignals } from '/js/corpus-item-presenter.js?v=877';
-import * as roomB6 from '/js/room-b6-core.js?v=861';
+import * as roomB6 from '/js/room-b6-core.js?v=971';
 
 // Studio exposes the same adapter for repository-backed media bindings. Room
 // reuses it read-only so exact timing survives a cold open without duplicating
@@ -15141,6 +15141,18 @@ function catalogSortOptions(extra = []) {
   ];
   return extra.concat(standard);
 }
+// Assistant stage B: the person's AI assistant in My materials — order-date sorts and a name refinement,
+// offered only once a material from an assistant is on this device.
+function myAssistantSorts(facets) {
+  if (!(facets && (facets.assistantNames || []).length)) return [];
+  return [['assistant_ordered_desc', tt('library.sortAssistantOrdered')], ['assistant_delivered_desc', tt('library.sortAssistantDelivered')]];
+}
+function myAssistantNameFacet(facets) {
+  const names = (facets && facets.assistantNames) || [];
+  if (!names.length) return [];
+  return [{ key: 'assistantName', label: tt('library.assistantName'), defaultValue: '',
+    options: [['', tt('library.allAssistants')]].concat(names.map(x => [String(x.value), String(x.value) + ' · ' + x.count])) }];
+}
 function catalogSearchScopes() {
   return [['texts', tt('discovery.scopeCatalog')], ['both', tt('discovery.scopeBoth')],
     ['rows', tt('discovery.scopeRows')], ['notes', tt('discovery.scopeNotes')]];
@@ -15154,7 +15166,8 @@ function catalogStatusOptions() {
 }
 function catalogProviderLabel(value) {
   const labels = { gemini: 'library.providerGemini', madlad: 'library.providerMadlad', gcp: 'library.providerGcp',
-    'google-free': 'library.providerGoogleFree', mixed: 'library.providerMixed', unknown: 'library.providerUnknown' };
+    'google-free': 'library.providerGoogleFree', mixed: 'library.providerMixed', unknown: 'library.providerUnknown',
+    assistant: 'library.providerAssistant' };
   return labels[value] ? tt(labels[value]) : value;
 }
 function catalogTags(item, key, personal) {
@@ -15981,9 +15994,10 @@ async function renderMyTextsCorpus(token) {
   const filterChrome = window.CatalogDiscoveryUI.create({
     id: 'roomMyTexts', state: myCorpusState, t: tt,
     ids: { q: 'roomMyTextsSearch', scope: 'roomMyTextsScope', sort: 'roomMyTextsSort' },
-    scopes: catalogSearchScopes(), sorts: catalogSortOptions(),
+    scopes: catalogSearchScopes(), sorts: catalogSortOptions().concat(myAssistantSorts(facetsData)),
     tags: facetsData.tags || [], levels: facetsData.levels || [], providers: facetsData.providers || [],
     providerLabel: catalogProviderLabel, smart: true, smartCounts: facetsData.smartCounts,
+    extra: myAssistantNameFacet(facetsData),
     beforeSort: async value => value !== 'familiar_desc' || await familiaritySortProfileAvailable(),
     onChange: key => { roomPushPresentationState(); if (key === 'q') schedulePaint(); else { clearTimeout(paintTimer); paint({ reset: true }); } },
   });

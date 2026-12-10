@@ -1,0 +1,40 @@
+/* The person's AI assistant in the Studio: dialogs and the orders chip (public/js/assistant-studio.js). */
+.lp-assistant-dialog { width: min(560px, calc(100vw - 24px)); max-height: calc(100vh - 32px); overflow: auto; padding: 0;
+  border: 1px solid var(--border-soft, var(--theme-border-soft, #cbd5e1)); border-radius: 14px;
+  background: var(--surface, var(--theme-surface, #fff)); color: var(--text-primary, var(--theme-text-primary, #0f172a));
+  box-shadow: 0 18px 50px rgba(15, 23, 42, .18); }
+.lp-assistant-dialog::backdrop { background: rgba(15, 23, 42, .45); }
+.lp-assistant-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 18px;
+  border-bottom: 1px solid var(--border-soft, var(--theme-border-soft, #e2e8f0)); }
+.lp-assistant-head h2 { margin: 0; font-size: 18px; }
+.lp-assistant-x { flex: 0 0 auto; width: 40px; min-height: 40px; padding: 0; border: 0; background: none; color: inherit; font-size: 24px; cursor: pointer; }
+.lp-assistant-body { display: grid; gap: 12px; padding: 16px 18px 20px; }
+.lp-assistant-body p { margin: 0; line-height: 1.45; }
+.lp-assistant-steps { margin: 0; padding-inline-start: 22px; display: grid; gap: 6px; }
+.lp-assistant-copy { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-width: 0; }
+.lp-assistant-copy button, .lp-assistant-name button, .lp-assistant-list li button, .lp-assistant-send, .lp-assistant-off { flex: 0 0 auto; width: auto; }
+.lp-assistant-copy code { flex: 1 1 240px; min-width: 0; word-break: break-all; overflow-wrap: anywhere; padding: 8px 10px; border-radius: 8px;
+  background: var(--surface-2, var(--theme-surface-2, #f1f5f9)); font-size: 13px; }
+.lp-assistant-status { font-weight: 600; }
+.lp-assistant-name { display: flex; gap: 8px; }
+.lp-assistant-name input, .lp-assistant-title, .lp-assistant-tags { flex: 1; min-width: 0; min-height: 40px; padding: 0 10px;
+  border: 1px solid var(--border-soft, var(--theme-border-soft, #cbd5e1)); border-radius: 8px; background: inherit; color: inherit; font: inherit; }
+.lp-assistant-options { display: grid; gap: 6px; margin: 0; padding: 10px 12px; border: 1px solid var(--border-soft, var(--theme-border-soft, #e2e8f0)); border-radius: 10px; }
+.lp-assistant-options label { display: flex; align-items: center; gap: 8px; min-height: 32px; cursor: pointer; }
+.lp-assistant-msg:empty { display: none; }
+.lp-assistant-msg { color: var(--danger, #a13b32); font-weight: 600; }
+.lp-assistant-send { justify-self: start; }
+.lp-assistant-hint { padding: 10px 12px; border-radius: 10px; background: #fff7e6; color: #7a4b00; }
+.lp-assistant-hint[hidden], .lp-assistant-chip[hidden], .lp-assistant-name[hidden], .lp-assistant-off[hidden] { display: none; }
+.lp-assistant-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+.lp-assistant-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 10px 12px; border-radius: 10px;
+  background: var(--surface-2, var(--theme-surface-2, #f8fafc)); }
+.lp-assistant-list li button { margin-inline-start: auto; }
+.lp-assistant-chip { min-height: 36px; padding: 0 14px; border: 1px solid var(--border-soft, var(--theme-border-soft, #cbd5e1)); border-radius: 999px;
+  background: var(--surface, var(--theme-surface, #fff)); color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
+.lp-assistant-chip-alert { border-color: #e0a100; background: #fff7e6; color: #7a4b00; }
+#assistantChipSlot { display: inline-flex; align-items: center; }
+/* the phone keeps the two build buttons on one row; the chip takes the row under them */
+@media (max-width: 600px) { .classic-primary-actions { flex-wrap: wrap !important; } #assistantChipSlot { flex: 1 1 100%; } }
+.lp-assistant-link { display: inline-flex; align-items: center; justify-self: start; min-height: 42px; padding: 0 18px; border-radius: 10px; text-decoration: none; font-weight: 700; }
+#assistantChipSlot:empty, #assistantChipSlot[hidden] { display: none; }

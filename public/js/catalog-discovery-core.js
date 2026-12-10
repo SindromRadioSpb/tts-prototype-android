@@ -12,8 +12,10 @@
     ['mastered', 'discovery.smartMastered'], ['fresh', 'discovery.smartNew'],
     ['with-note', 'discovery.smartWithNote'], ['audio-noted', 'discovery.smartAudio'],
     ['srs-noted', 'discovery.smartSrs'], ['templated', 'discovery.smartTemplated'],
+    // Assistant stage B: shown only where a source counts them (My materials) and the count is not zero.
+    ['assistant-new', 'discovery.smartAssistantNew'], ['assistant-ai', 'discovery.smartAssistantAi'],
   ].map(Object.freeze));
-  const SORTS = Object.freeze(['position', 'opened_desc', 'updated_desc', 'title_asc', 'title_desc', 'level_asc', 'topic_asc', 'creator_asc', 'familiar_desc', 'length', 'progress']);
+  const SORTS = Object.freeze(['position', 'opened_desc', 'updated_desc', 'title_asc', 'title_desc', 'level_asc', 'topic_asc', 'creator_asc', 'familiar_desc', 'length', 'progress', 'assistant_ordered_desc', 'assistant_delivered_desc']);
   const normalize = value => String(value == null ? '' : value).normalize('NFKC').replace(/[\u0591-\u05bd\u05bf-\u05c7]/g, '').toLocaleLowerCase().trim();
   const unique = values => {
     const seen = new Set();
@@ -120,6 +122,7 @@
       sort: SORTS.includes(input.sort) ? input.sort : defaults.sort || 'opened_desc',
       smart: SMART_FILTERS.some(x => x[0] === input.smart) ? input.smart : '',
       level: String(input.level || ''), provider: String(input.provider || ''),
+      ...(input.assistantName ? { assistantName: String(input.assistantName) } : {}),
     };
   }
   return Object.freeze({ SMART_FILTERS, SORTS, normalize, parseQuery, matchesText, matchesTags, familiarityValue, familiarityTier, compareFamiliarity, tagFacets, normalizeProvider, translationProvenance, matchesProvider, state });

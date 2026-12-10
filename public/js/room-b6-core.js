@@ -20,7 +20,7 @@ export const ROOM_B6_LIMITS = Object.freeze({
 
 const CURSOR_VERSION = 1;
 const PRESENTATION_VERSION = 1;
-const SORTS = new Set(['opened_desc', 'updated_desc', 'title_asc', 'title_desc', 'topic_asc', 'level_asc']);
+const SORTS = new Set(['opened_desc', 'updated_desc', 'title_asc', 'title_desc', 'topic_asc', 'level_asc', 'assistant_ordered_desc', 'assistant_delivered_desc']);
 const PRESENTATION_SORTS = new Set([...SORTS, 'opened', 'ready', 'alpha', 'length', 'position', 'creator_asc', 'familiar_desc', 'progress']);
 const PUBLIC_SORTS = new Set(['ready', 'alpha', 'length', 'position', 'title_asc', 'title_desc', 'creator_asc']);
 const SCOPES = new Set(['texts', 'both', 'rows', 'notes']);
@@ -97,6 +97,7 @@ export function normalizeBrowseFilters(input = {}) {
     sort: SORTS.has(input.sort) ? input.sort : 'opened_desc',
     smart: boundedString(input.smart, 48),
     ...(input.provider ? { provider: boundedString(input.provider, 64) } : {}),
+    ...(input.assistantName ? { assistantName: boundedString(input.assistantName, 64) } : {}),
   };
 }
 

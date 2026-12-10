@@ -30,7 +30,7 @@
          cold start before the browser discovers the <script type="module">
          tags below. (Direction 7 Phase D.) -->
     <link rel="modulepreload" href="/db/sqlite-api.js">
-    <link rel="modulepreload" href="/db/local-db.js?v=942">
+    <link rel="modulepreload" href="/db/local-db.js?v=971">
     <link rel="modulepreload" href="/i18n/index.js">
 
     <!-- PWA: manifest + theme color (light/dark via media). Apple iOS
@@ -11141,7 +11141,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <!-- JSZip is loaded lazily via v3LoadJSZip() on first ZIP export/import.
      See v3LoadJSZip in the main script block below (Phase B). -->
 <script type="module">
-  import * as _ldb from '/db/local-db.js?v=942';
+  import * as _ldb from '/db/local-db.js?v=971';
   window.__localDB = _ldb;
   window.__localDBInitError = null;
   // Room↔Studio cross-nav (owner iPhone repro 2026-07-05): a bare `location.href` hard-navigation
@@ -11944,6 +11944,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
                             <div class="classic-primary-actions">
                                 <button id="btnAiTranslate" class="btn-success" onclick="translateTable()" data-i18n="classic.buildTable">Собрать таблицу</button>
                                 <button id="btnMainTts" class="btn-primary" onclick="playTTS()" data-i18n="classic.speak">Озвучить</button>
+                                <span id="assistantChipSlot" aria-live="polite"></span>
                             </div>
                             <button id="v3TableJobMini" type="button" class="v3-tbp-mini" hidden onclick="v3TableProgressReveal()">
                                 <span class="v3-tbp-mini-bar" aria-hidden="true"><span id="v3TableJobMiniFill"></span></span>
@@ -12071,6 +12072,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 			                            <option value="gcp">GCP Translate (API)</option>
 			                            <option value="madlad">MADLAD (local)</option>
 			                            <option value="gemini">Gemini</option>
+			                            <option value="assistant" data-i18n="assistantStudio.provider">ИИ-ассистент</option>
 		                            </select>
                                     <div id="localMtProviderStatus" class="v3-import-hint" aria-live="polite"></div>
                                     <button id="localMtCancelTranslation" type="button" class="btn-secondary" data-i18n="studio.localMt.cancelTranslation" hidden>Cancel local translation</button>
@@ -13754,9 +13756,9 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 </div>
 
 <!-- i18n: locales + core module (must load before main script) -->
-<script src="/i18n/locales/ru.js?v=970"></script>
-<script src="/i18n/locales/en.js?v=970"></script>
-<script src="/i18n/locales/he.js?v=970"></script>
+<script src="/i18n/locales/ru.js?v=971"></script>
+<script src="/i18n/locales/en.js?v=971"></script>
+<script src="/i18n/locales/he.js?v=971"></script>
 <script src="/i18n/index.js"></script>
 <script src="/js/pronunciation-entry.js"></script>
 
@@ -13898,6 +13900,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <script src="/js/material-revision-core.js"></script>
 <script src="/js/material-revision-repository.js?v=783"></script>
 <link rel="stylesheet" href="/css/study-video-source.css?v=788">
+<link rel="stylesheet" href="/css/assistant-studio.css?v=971">
 <script src="/js/playback-source.js?v=624"></script>
 <script src="/js/youtube-timing.js?v=593"></script>
 <script src="/js/youtube-full-timing.js?v=557"></script>
@@ -13907,14 +13910,14 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <script src="/js/subtitle-row-language.js?v=582"></script>
 <script src="/js/subtitle-timing-status.js?v=587"></script>
 <script src="/js/room-media-attach.js?v=796"></script>
-<script src="/js/study-video-source-ui.js?v=942"></script>
+<script src="/js/study-video-source-ui.js?v=971"></script>
 <script src="/js/youtube-asr.js?v=593"></script>
 <script src="/js/table-source-recovery.js?v=551"></script>
 <script src="/js/learning-material-task.js?v=797"></script>
-<script src="/js/learning-material-task-ui.js?v=797"></script>
+<script src="/js/learning-material-task-ui.js?v=971"></script>
 <script src="/js/portable-learning-package-core.js?v=742"></script>
 <script src="/js/import-center-core.js?v=527"></script>
-<script src="/js/catalog-discovery-core.js?v=780"></script>
+<script src="/js/catalog-discovery-core.js?v=971"></script>
 <script src="/js/learning-compass-core.js"></script>
 <script src="/js/text-key-scan.js?v=777"></script>
 <script src="/js/local-text-familiarity.js?v=884"></script>
@@ -13990,6 +13993,18 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
      паттерн studio-karaoke; room-mode = читальный вид, инъекция скипается).
      cloud-sync.js — dormant UMD (нужен CS.me()/consents; ничего не вызывает сам). -->
 <script src="/js/cloud-sync.js?v=968"></script>
+<script src="/js/assistant-studio.js?v=971"></script>
+<script>
+  // Orders chip in the utility bar; state comes from /api/me/assistant (signed-out → hidden).
+  (function () {
+    function go() {
+      if (!window.AssistantStudio) return;
+      window.AssistantStudio.mountChip(document.getElementById("assistantChipSlot"));
+      window.AssistantStudio.load();
+    }
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", go); else go();
+  })();
+</script>
 <script src="/js/publication-center.js?v=520"></script>
 <!-- Wave 2 C3a — shared browser-owned voice -> editable draft controller. -->
 <script src="/js/voice-draft.js"></script>
@@ -14024,7 +14039,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
     // tests/i18n.smoke.js (Suite 10) валит сборку при расхождении.
     // Потребители: stale-tab guard транскрипции (studio-import.js), штамп
     // провенанса asr.codeVersion, source_client_version синка (cloud-sync.js).
-    window.APP_VERSION = "3.11.970";
+    window.APP_VERSION = "3.11.971";
 
     // ── LOCAL MODE (OPFS storage on device) ───────────────────────────────────
     // D5 kill switch: if a previous /api/client-config response stashed
@@ -37064,6 +37079,12 @@ try { v3DashCloseViewMenu(); } catch (_) {}
 
         const currentText = getText().trim();
         const requestedProvider = getSelectedProvider();
+        // The assistant builds the material on its side and delivers it to "My materials": here only the order.
+        if (requestedProvider === "assistant") {
+            if (window.AssistantStudio) await window.AssistantStudio.orderFromStudio({ text: currentText, title: "" });
+            else showToast(window.t("assistantStudio.unavailable"), "error");
+            return;
+        }
         const requestedTranslitProfile = getSelectedTranslitProfile();
         const requestedDirection = getTableDirection();
 
@@ -38914,12 +38935,21 @@ try {
     // ----------------------------
     // PROVIDER SELECTOR (Phase 1.9)
     // ----------------------------
+    // Stage B (plan 2026-12-10-assistant-studio-stage-b): the person's AI assistant as a provider.
+    function assistantProviderSync() {
+        const btn = document.getElementById("btnAiTranslate");
+        if (!btn) return;
+        const key = getSelectedProvider() === "assistant" ? "assistantStudio.orderButton" : "classic.buildTable";
+        btn.setAttribute("data-i18n", key);
+        try { if (typeof window.t === "function") btn.textContent = window.t(key); } catch (_) {}
+    }
+    window.assistantProviderSync = assistantProviderSync;
     function initProviderSelect() {
         const el = document.getElementById("providerSelect");
         if (!el) return;
         try {
             const saved = localStorage.getItem(PROVIDER_LS_KEY);
-            if (saved && ["gemini", "gcp", "madlad", "google-free"].includes(saved)) {
+            if (saved && ["gemini", "gcp", "madlad", "google-free", "assistant"].includes(saved)) {
                 el.value = saved;                 // явный выбор владельца — молча не меняем
             } else {
                 // Ключ Gemini настроен ⇒ и таблицу по умолчанию строит Gemini: держать человека
@@ -38938,7 +38968,10 @@ try {
             syncTranslitSelectEnabled();
             try { geminiKeyGroupSync(); } catch (_) {}
             try { gcpTranslateKeyGroupSync(); } catch (_) {}
+            assistantProviderSync();
+            if (el.value === "assistant") { try { window.AssistantStudio.onProviderChosen(); } catch (_) {} }
         });
+        assistantProviderSync();
         syncTranslitSelectEnabled();
         try { geminiKeyGroupSync(); } catch (_) {}
         try { gcpTranslateKeyGroupSync(); } catch (_) {}
@@ -45023,6 +45056,8 @@ async function v3TcbProcessJob(job) {
     // Use the same direct local-MT mapper as the main table. Other providers
     // retain their established server contracts.
     const provider = (typeof getSelectedProvider === 'function') ? getSelectedProvider() : 'gemini';
+    // The assistant takes one order at a time from the build button; a batch must not fall through to Gemini.
+    if (provider === 'assistant') throw new Error(typeof window.t === 'function' ? window.t('assistantStudio.batchUnsupported') : 'assistant');
     const usePremium = provider === 'gcp' || provider === 'google-free';
     const endpoint = usePremium ? '/api/translate-table-v2' : '/api/translate-table';
     const translitEl = document.getElementById('translitProfileSelect');

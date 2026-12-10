@@ -20,7 +20,10 @@ const OPEN = ['QUEUED', 'TAKEN'];
 // controls, no niqqud/cantillation (the maqaf stays, as a hyphen), geresh/gershayim as ASCII quotes.
 const { hebrewMatchKey: plainHebrew, unpointed } = require('./ordersRepo');
 const err = (error, extra = {}) => ({ ok: false, error, ...extra });
-const required = options => ['he_plain', 'he_niqqud', 'translit', 'translit_ru', 'ru'].concat(options && options.en === true ? ['en'] : []);
+// The person's choices in the order dialog; an absent key means "on".
+const on = (options, k) => !(options && options[k] === false);
+const required = options => ['he_plain', 'ru']
+  .concat(on(options, 'niqqud') ? ['he_niqqud'] : [], on(options, 'translit') ? ['translit', 'translit_ru'] : [], on(options, 'en') ? ['en'] : []);
 
 function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => new Date().toISOString(), assistantName = async () => '' }) {
   // The order must be this person's and held by the assistant right now.
@@ -82,7 +85,7 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
     const table = rows.map((r, k) => tableRow(r, row_from + k, lines[row_from + k]));
     const gloss = [], gloss_rows_rejected = [];
     rows.forEach((r, k) => {
-      const g = glossRow(r, row_from + k, table[k], model);
+      const g = on(o.options, 'context') ? glossRow(r, row_from + k, table[k], model) : null;
       if (!g) return;
       const rep = MaterialArchive.wordGlossLayerReport({ schema: 'word-gloss-ai-layer-v1', rows: [g] }, lines.length);
       if (rep.layer) gloss.push(rep.layer.rows[0]);
@@ -125,11 +128,14 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
       return err(code);
     }
     const at = now(), name = await assistantName(userId), textKey = 'assistant:' + o.order_id;
+    // Provenance the device keeps: the text's source_meta and each row's translation provider (the Room's
+    // provider filter reads both).
+    const rows = c.rows.map(r => ({ ...r, translation_provider: 'assistant', translation_meta: { assistant_name: name, order_id: o.order_id } }));
     const text = {
       title: o.title || lines[0].slice(0, 80), topic: '', level: '', tags: Array.isArray(o.tags) ? o.tags : [], language: 'he',
       text_key: textKey, provider: 'assistant', updated_at: at, created_at: at,
-      source_meta: { assistant: { name, order_id: o.order_id, ordered_at: o.created_at, delivered_at: at } },
-      rows: c.rows,
+      source_meta: { provider: 'assistant', assistant: { name, order_id: o.order_id, ordered_at: o.created_at, delivered_at: at, gloss_rows: c.gloss.length } },
+      rows,
       ...(c.gloss.length ? { word_gloss_ai_layer: { schema: 'word-gloss-ai-layer-v1', rows: c.gloss } } : {}),
     };
     const put = await artifacts.put(userId, 'assistant', { artifact_key: textKey, updated_at: at, payload: { texts: [text] } },
@@ -149,7 +155,7 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
     const attempts = await repo.recordFailure(userId, o.order_id, code);
     await repo.event(o.order_id, userId, 'finish_rejected', { code, attempts });
     if (attempts >= FAILS_MAX) {
-      await repo.setStatus(userId, o.order_id, OPEN, 'FAILED', { inputs_json: null });
+      await repo.setStatus(userId, o.order_id, OPEN, 'FAILED', {});
       await repo.dropParts(userId, o.order_id);
       await repo.event(o.order_id, userId, 'failed', { code });
     }
@@ -161,7 +167,7 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
     const o = await repo.get(userId, orderId);
     if (!o) return err('ORDER_NOT_FOUND');
     if (!why) return err('REASON_REQUIRED');
-    if (!(await repo.setStatus(userId, orderId, OPEN, 'DECLINED', { last_error: why, inputs_json: null }))) return err('ORDER_STATE', { status: o.status });
+    if (!(await repo.setStatus(userId, orderId, OPEN, 'DECLINED', { last_error: why }))) return err('ORDER_STATE', { status: o.status });
     await repo.dropParts(userId, orderId);
     await repo.event(orderId, userId, 'declined', { reason: why });
     return { ok: true, status: 'DECLINED' };

@@ -88,6 +88,7 @@
         const b = button(t(labelKey), () => { state.smart = state.smart === key ? '' : key; refresh(); config.onChange('smart'); });
         b.dataset.smart = key;
         const count = config.smartCounts && config.smartCounts[key];
+        if (key.startsWith('assistant-') && !(count > 0) && state.smart !== key) continue;
         if (Number.isFinite(count)) b.append(node('span', 'discovery-count', String(count)));
         b.title = t('discovery.' + (key === 'recent' ? 'recentHelp' : key === 'fresh' ? 'newHelp' : 'personalHelp'));
         smartRail.append(b);

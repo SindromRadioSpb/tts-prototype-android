@@ -46,12 +46,12 @@ import '../js/lexical-resolution-core.js';
 import '../js/lexical-resolution-repository.js';
 import '../js/learning-targets.js?v=804';
 import '../js/learning-target-repository.js?v=804';
-import '../js/catalog-discovery-core.js?v=780';
+import '../js/catalog-discovery-core.js?v=971';
 import '../js/mediatheque-core.js';
 import '../js/mediatheque-local-repository.js';
 import '../js/mediatheque-metadata.js';
 import { LEXICAL_RESOLUTION_SCHEMA_SQL } from './migrations.js';
-import { encodeBrowseCursor, decodeBrowseCursor, fingerprintBrowseFilters, normalizeBrowseFilters, ROOM_B6_LIMITS } from '../js/room-b6-core.js?v=485';
+import { encodeBrowseCursor, decodeBrowseCursor, fingerprintBrowseFilters, normalizeBrowseFilters, ROOM_B6_LIMITS } from '../js/room-b6-core.js?v=971';
 
 const _nakdanDerived = globalThis.NakdanDerivedCore;
 
@@ -672,6 +672,9 @@ function _b6SortSpec(sort) {
     case 'title_asc': return { primary: `COALESCE(t.title, '')`, secondary: `''`, dir: 'asc', topic: false, collate: true };
     case 'title_desc': return { primary: `COALESCE(t.title, '')`, secondary: `''`, dir: 'desc', topic: false, collate: true };
     case 'topic_asc': return { primary: `COALESCE(t.topic, '')`, secondary: `COALESCE(t.title, '')`, dir: 'asc', topic: true, collate: true };
+    // Materials without the date sort last: '' is the smallest key in a descending order.
+    case 'assistant_ordered_desc': return { primary: `COALESCE(${_assistantMetaSql('ordered_at')}, '')`, secondary: `''`, dir: 'desc', topic: false };
+    case 'assistant_delivered_desc': return { primary: `COALESCE(${_assistantMetaSql('delivered_at')}, '')`, secondary: `''`, dir: 'desc', topic: false };
     default: return { primary: `COALESCE(t.last_opened_at, t.updated_at, t.created_at, '')`, secondary: `''`, dir: 'desc', topic: false };
   }
 }
@@ -741,6 +744,17 @@ function _b6AudioSegmentCountSql() {
   return `COALESCE(${count('audio')}, ${count('captions')}, 0)`;
 }
 
+// Assistant stage B: a material the person's AI assistant delivered (assistant/orderWork.js). Its text_key
+// is 'assistant:<order>'; from 3.11.971 source_meta also says provider 'assistant' and carries
+// assistant.{name, ordered_at, delivered_at, gloss_rows}. Deliveries of 3.11.970 have the key and the name only.
+function _assistantMetaSql(field) {
+  return `json_extract(CASE WHEN json_valid(t.source_meta_json) THEN t.source_meta_json ELSE '{}' END, '$.assistant.${field}')`;
+}
+function _assistantTextSql() {
+  // Every delivery has the key (orderWork.js), so the cheap key test is enough — no JSON per text on Room open.
+  return `(t.text_key LIKE 'assistant:%')`;
+}
+
 // Same provider precedence as Studio: sentence facts, then the saved table/source
 // passport. SQL returns only the small provider set, never table bodies.
 function _catalogProvidersSql() {
@@ -755,8 +769,8 @@ function _catalogProvidersSql() {
     const safe = `CASE WHEN json_valid(t.${column}) THEN t.${column} ELSE '{}' END`;
     return normalize(`COALESCE(json_extract(${safe},'$.provider'),json_extract(${safe},'$.actual_provider'),json_extract(${safe},'$.translator_provider'))`);
   };
-  return `COALESCE(NULLIF((SELECT GROUP_CONCAT(DISTINCT ${normalize('s.translation_provider')}) FROM sentences s
-    WHERE s.text_id=t.id AND TRIM(COALESCE(s.translation_provider,''))<>''),''),NULLIF(${meta('table_model_meta_json')},''),${meta('source_meta_json')})`;
+  return `CASE WHEN t.text_key LIKE 'assistant:%' THEN 'assistant' ELSE COALESCE(NULLIF((SELECT GROUP_CONCAT(DISTINCT ${normalize('s.translation_provider')}) FROM sentences s
+    WHERE s.text_id=t.id AND TRIM(COALESCE(s.translation_provider,''))<>''),''),NULLIF(${meta('table_model_meta_json')},''),${meta('source_meta_json')}) END`;
 }
 
 // Keep note-backed discovery on the two indexed text_id paths. A correlated
@@ -823,6 +837,7 @@ export async function listPersonalTextsPage(options = {}) {
     else if (filters.provider === 'unknown') where.push(`${providers} = ''`);
     else { where.push(`instr(',' || ${providers} || ',', ',' || ? || ',') > 0`); params.push(filters.provider); }
   }
+  if (filters.assistantName) { where.push(`${_assistantMetaSql('name')} = ?`); params.push(filters.assistantName); }
   if (allTags.length) {
     if (filters.tagMode === 'any') {
       const variants = Array.from(new Set(allTags.flatMap(_b6TextVariants)));
@@ -867,6 +882,8 @@ export async function listPersonalTextsPage(options = {}) {
   else if (filters.smart === 'audio-noted') where.push(_noteForTextExistsSql('n.audio_anchor_ms IS NOT NULL'));
   else if (filters.smart === 'srs-noted') where.push(_noteForTextExistsSql('n.srs_card_id IS NOT NULL'));
   else if (filters.smart === 'templated') where.push(_noteForTextExistsSql("n.note_type IN ('word_study','grammar_rule','translation_discrepancy','pronunciation_note')"));
+  else if (filters.smart === 'assistant-new') where.push(`${_assistantTextSql()} AND t.last_opened_at IS NULL`);
+  else if (filters.smart === 'assistant-ai') where.push(`${_assistantTextSql()} AND COALESCE(${_assistantMetaSql('gloss_rows')}, 0) > 0`);
   else if (filters.smart === 'struggling' || filters.smart === 'mastered') {
     if (smartIds.length) {
       where.push(`EXISTS (SELECT 1 FROM json_each(?) ids WHERE CAST(ids.value AS TEXT) = t.id)`);
@@ -1002,12 +1019,17 @@ export async function getPersonalTextFacets() {
       SUM(COALESCE(flags.with_note, 0)) AS with_note,
       SUM(COALESCE(flags.audio_noted, 0)) AS audio_noted,
       SUM(COALESCE(flags.srs_noted, 0)) AS srs_noted,
-      SUM(COALESCE(flags.templated, 0)) AS templated
+      SUM(COALESCE(flags.templated, 0)) AS templated,
+      SUM(CASE WHEN ${_assistantTextSql()} AND t.last_opened_at IS NULL THEN 1 ELSE 0 END) AS assistant_new,
+      SUM(CASE WHEN ${_assistantTextSql()} AND COALESCE(${_assistantMetaSql('gloss_rows')}, 0) > 0 THEN 1 ELSE 0 END) AS assistant_ai
     FROM texts t LEFT JOIN note_flags flags ON flags.text_id=t.id
     WHERE ${_PERSONAL_TEXT_PREDICATE}`);
   const smart = smartRows[0] || {};
   const providerRows = await q(`SELECT ${_catalogProvidersSql()} AS translation_providers, COUNT(*) AS count
     FROM texts t WHERE ${_PERSONAL_TEXT_PREDICATE} GROUP BY translation_providers`);
+  const assistantNames = await q(`SELECT ${_assistantMetaSql('name')} AS value, COUNT(*) AS count
+    FROM texts t WHERE ${_PERSONAL_TEXT_PREDICATE} AND ${_assistantTextSql()} AND TRIM(COALESCE(${_assistantMetaSql('name')}, '')) <> ''
+    GROUP BY value ORDER BY count DESC, value COLLATE NOCASE ASC`);
   const providerCounts = new Map();
   for (const row of providerRows) {
     const provenance = globalThis.CatalogDiscovery.translationProvenance(row);
@@ -1015,11 +1037,12 @@ export async function getPersonalTextFacets() {
       providerCounts.set(provider, (providerCounts.get(provider) || 0) + Number(row.count));
   }
   return {
-    total, levels, tags, providers: Array.from(providerCounts, ([value, count]) => ({ value, count })),
+    total, levels, tags, providers: Array.from(providerCounts, ([value, count]) => ({ value, count })), assistantNames,
     smartCounts: {
       recent: Number(smart.recent || 0), 'with-note': Number(smart.with_note || 0),
       'audio-noted': Number(smart.audio_noted || 0), 'srs-noted': Number(smart.srs_noted || 0),
       templated: Number(smart.templated || 0),
+      'assistant-new': Number(smart.assistant_new || 0), 'assistant-ai': Number(smart.assistant_ai || 0),
     },
   };
 }

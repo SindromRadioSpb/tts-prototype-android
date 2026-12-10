@@ -18,7 +18,7 @@ const REDIRECT = 'https://chatgpt.com/connector_platform_oauth_redirect';
 
 async function harness() {
   const db = new sqlite3.Database(':memory:');
-  await exec(db, 'PRAGMA foreign_keys=ON;' + mig('020_identity.sql') + mig('123_assistant_oauth.sql'));
+  await exec(db, 'PRAGMA foreign_keys=ON;' + mig('020_identity.sql') + mig('123_assistant_oauth.sql') + mig('124_assistant_display_name.sql'));
   await exec(db, "INSERT INTO users(id, role) VALUES ('ua','learner'),('ub','learner')");
   let t = Date.UTC(2026, 11, 10, 12, 0, 0);
   const clock = { now: () => new Date(t).toISOString(), add: ms => { t += ms; } };

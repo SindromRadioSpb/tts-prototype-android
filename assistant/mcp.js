@@ -14,7 +14,7 @@ const id = { type: 'string', description: 'order_id from next_order' };
 const TOOLS = [
   { name: 'next_order', description: 'Call this first. Takes the next LinguistPro order of the person you work for (a Hebrew text to turn into a study material) and returns its lines, options and the full instruction (with its version). Returns {order:null} when there is nothing to do. Taking an order holds it for you for 4 hours.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
-  { name: 'submit_part', description: 'Submit fields for a range of lines of a taken order (row_from..row_to inclusive, at most 100 rows, one object per line in order: he_plain, he_niqqud, translit, translit_ru, ru, optional en, field_meta, glosses, mwe). Each part is checked at once; on {ok:false} fix by the error code and send the same part again. Resending a part is safe.',
+  { name: 'submit_part', description: 'Submit fields for a range of lines of a taken order (row_from..row_to inclusive, at most 100 rows, one object per line in order: he_plain and ru always; he_niqqud, translit, translit_ru and en unless order.options turns them off; optional field_meta, glosses, mwe). Each part is checked at once; on {ok:false} fix by the error code and send the same part again. Resending a part is safe.',
     inputSchema: { type: 'object', required: ['order_id', 'row_from', 'row_to', 'rows'], properties: { order_id: id, row_from: { type: 'integer', minimum: 0 }, row_to: { type: 'integer', minimum: 0 }, rows: { type: 'array', maxItems: 100, items: { type: 'object' } } } } },
   { name: 'finish_order', description: 'Call when every line of the order is submitted. The server assembles the material and puts it in the person\'s "My materials". Calling it again never creates a second material.',
     inputSchema: { type: 'object', required: ['order_id'], properties: { order_id: id }, additionalProperties: false } },
@@ -23,6 +23,9 @@ const TOOLS = [
   { name: 'order_status', description: 'Status of an order: status, lease, attempts, last error and the line ranges still missing.',
     inputSchema: { type: 'object', required: ['order_id'], properties: { order_id: id }, additionalProperties: false } },
 ];
+// Explicit hints for ChatGPT's directory review: no tool reaches outside LinguistPro; only order_status only reads;
+// decline_order closes the person's order for good.
+for (const t of TOOLS) t.annotations = { readOnlyHint: t.name === 'order_status', destructiveHint: t.name === 'decline_order', openWorldHint: false };
 const TOOL_NAMES = new Set(TOOLS.map(t => t.name));
 
 function readBody(req) {

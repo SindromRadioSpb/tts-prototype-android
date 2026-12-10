@@ -54,8 +54,15 @@ function createAssistantOAuth({ db, now = () => new Date().toISOString() }) {
   }
 
   async function connection(userId) {
-    const c = await get(d(), 'SELECT connection_id, client_id, client_name, created_at, last_seen_at FROM assistant_connections WHERE user_id=? AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1', [userId]);
-    return c || null;
+    const c = await get(d(), 'SELECT connection_id, client_id, client_name, display_name, created_at, last_seen_at FROM assistant_connections WHERE user_id=? AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1', [userId]);
+    return c ? { ...c, assistant_name: c.display_name || c.client_name } : null;
+  }
+  // The person's own name for their assistant: one line, at most 40 characters. null when there is no connection.
+  async function rename(userId, name) {
+    const c = await connection(userId);
+    if (!c) return null;
+    await run(d(), 'UPDATE assistant_connections SET display_name=? WHERE connection_id=?', [name, c.connection_id]);
+    return connection(userId);
   }
 
   // Bearer → { user_id, connection_id, client_name } for a live access token of a live connection; else null.
@@ -181,7 +188,7 @@ function createAssistantOAuth({ db, now = () => new Date().toISOString() }) {
     });
   }
 
-  return { install, verifyBearer, revokeForUser, connection };
+  return { install, verifyBearer, revokeForUser, connection, rename };
 }
 
 module.exports = { createAssistantOAuth, MCP_PATH, PR_PATH, AS_PATH, SCOPE, redirectAllowed };

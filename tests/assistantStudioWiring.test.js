@@ -1,0 +1,70 @@
+'use strict';
+// Assistant stage B, Task 4: the Studio offers the assistant as a provider and orders instead of building.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const read = f => fs.readFileSync(path.join(__dirname, '..', 'public', f), 'utf8');
+const html = read('index.html');
+
+test('provider list offers the assistant and remembers the choice', () => {
+  assert.match(html, /<option value="assistant" data-i18n="assistantStudio\.provider">/);
+  assert.match(html, /\["gemini", "gcp", "madlad", "google-free", "assistant"\]\.includes\(saved\)/);
+});
+
+test('the build button orders from the assistant before any table work', () => {
+  const run = html.slice(html.indexOf('async function translateTableRun()'));
+  const branch = run.indexOf('if (requestedProvider === "assistant")');
+  assert.ok(branch > 0);
+  assert.ok(branch < run.indexOf('v3ResolveMediaContext()'), 'order branch must come before media/cache/translate work');
+  assert.ok(branch > run.indexOf('if (!validate()) return;'));
+  assert.match(run.slice(branch, branch + 300), /AssistantStudio\.orderFromStudio\(\{ text: currentText/);
+});
+
+test('batch builds refuse the assistant instead of falling through to Gemini', () => {
+  const job = html.slice(html.indexOf('async function v3TcbProcessJob(job)'));
+  assert.ok(job.indexOf("if (provider === 'assistant') throw") < job.indexOf("const endpoint ="));
+});
+
+test('module, styles and chip slot are wired and precached', () => {
+  assert.match(html, /<script src="\/js\/assistant-studio\.js\?v=\d+"><\/script>/);
+  assert.match(html, /<link rel="stylesheet" href="\/css\/assistant-studio\.css\?v=\d+">/);
+  assert.match(html, /id="assistantChipSlot"/);
+  const sw = read('sw.js');
+  assert.match(sw, /"\/js\/assistant-studio\.js\?v=\d+"/);
+  assert.match(sw, /"\/css\/assistant-studio\.css\?v=\d+"/);
+});
+
+test('every assistantStudio key the module uses exists in ru, en and he', () => {
+  const src = read('js/assistant-studio.js');
+  const keys = [...new Set([...src.matchAll(/'assistantStudio\.([a-zA-Z.]+)'/g)].map(m => m[1]).filter(k => !k.endsWith('.')))];
+  keys.push('option.niqqud', 'option.translit', 'option.en', 'option.context', 'provider', 'orderButton', 'batchUnsupported');
+  for (const l of ['ru', 'en', 'he']) {
+    global.window = { I18N_LOCALES: {} };
+    delete require.cache[require.resolve(`../public/i18n/locales/${l}.js`)];
+    require(`../public/i18n/locales/${l}.js`);
+    const sec = window.I18N_LOCALES[l].assistantStudio;
+    for (const k of keys) {
+      const v = k.split('.').reduce((o, p) => (o ? o[p] : undefined), sec);
+      assert.equal(typeof v, 'string', `${l}.assistantStudio.${k}`);
+    }
+    assert.doesNotMatch(JSON.stringify(window.I18N_LOCALES[l].assistantPage.schedule), /15/);
+  }
+  assert.doesNotMatch(JSON.stringify(window.I18N_LOCALES), /библиотек/i);
+});
+
+test('row regeneration refuses the assistant before asking to confirm a provider call', () => {
+  const src = read('js/studio-material-revision.js');
+  const regen = src.slice(src.indexOf('async function regenerate(whole)'));
+  const guard = regen.indexOf("if(provider==='assistant')");
+  assert.ok(guard > 0 && guard < regen.indexOf('window.confirm('));
+  assert.match(regen.slice(guard, guard + 200), /assistantStudio\.rowsUnsupported/);
+});
+
+test('the build button says so when the assistant module is missing', () => {
+  const run = html.slice(html.indexOf('async function translateTableRun()'));
+  const branch = run.slice(run.indexOf('if (requestedProvider === "assistant")'), run.indexOf('const requestedTranslitProfile'));
+  assert.match(branch, /showToast\(/);
+  assert.match(branch, /assistantStudio\.unavailable/);
+});
