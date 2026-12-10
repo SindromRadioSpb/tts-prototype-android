@@ -17,6 +17,14 @@
 .lp-app-nav-item:focus-visible { outline: 2px solid #1B4FB8; outline-offset: 2px; }
 .lp-app-nav-icon { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 
+/* Accounts for everyone (2026-12-10): sign-in / account at the end of the strip, set apart. */
+.lp-app-nav-account { margin-inline-start: 10px; font-weight: 600; }
+.lp-app-nav-account-mark { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; flex: none; font-weight: 800; font-size: 14px; line-height: 1; }
+.lp-app-nav-account-signin { background: #1B4FB8; color: #ffffff; }
+.lp-app-nav-account-signin:hover { background: #163f93; color: #ffffff; }
+.lp-app-nav-account-alert { box-shadow: inset 0 0 0 2px #d97706; color: #92400e; }
+.lp-app-nav-label-short { display: none; }
+
 /* Desktop and tablet: a strip at the top of the page. */
 @media (min-width: 600px) {
   .lp-app-nav { position: sticky; top: 0; z-index: 50; }
@@ -38,6 +46,12 @@
   }
   .lp-app-nav-item { flex: 1 1 0; flex-direction: column; gap: 2px; min-height: 48px; padding: 4px 2px; font-size: 11.5px; }
   .lp-app-nav-icon { width: 22px; height: 22px; }
+  /* seven places on a phone: the account item is narrow, labels a touch smaller (2026-12-10) */
+  .lp-app-nav:has(.lp-app-nav-account) .lp-app-nav-item { font-size: 10.5px; letter-spacing: -.01em; min-width: 0; }
+  .lp-app-nav-account { flex: 0 0 50px; margin-inline-start: 0; border-radius: 10px; }
+  .lp-app-nav-account-mark { width: 22px; height: 22px; font-size: 16px; }
+  .lp-app-nav-account .lp-app-nav-label-long { display: none; }
+  .lp-app-nav-account .lp-app-nav-label-short { display: inline; }
   body.lp-has-app-nav { padding-bottom: calc(64px + env(safe-area-inset-bottom, 0px)); }
   /* Studio toasts sit above the bar, not on it (R7). */
   body.lp-has-app-nav #toastContainer,

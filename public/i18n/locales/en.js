@@ -2155,7 +2155,7 @@ window.I18N_LOCALES.en = {
     elections: { note: "Pixel Jerusalem on the eve of the elections. Fictional characters, no campaigning, no rankings." },
   },
   // UI release program R6: one navigation for Studio, Reading Room and Mediatheque.
-  appNav: { room: "Reading", mediatheque: "Media", studio: "Studio", review: "Review", dictionary: "Dictionary", label: "Sections" },
+  appNav: { signIn: "Sign in", account: "Account", linkGoogle: "Link Google", room: "Reading", mediatheque: "Media", studio: "Studio", review: "Review", dictionary: "Dictionary", label: "Sections" },
   dictionary: {
     hist: {
       title: "One history per word",
@@ -2633,7 +2633,7 @@ window.I18N_LOCALES.en = {
   onboarding: {
     title: "Welcome to LinguistPro",
     tagline: "Read and listen to Hebrew with translation, vowel marks and a breakdown of every word.",
-    intro: "Everything you save stays on this device.",
+    signInGoogle: "Sign in with Google — and continue on any device", intro: "Everything you save stays on this device.",
     goRoom: "Read texts",
     goRoomHint: "Stories and poems with translation",
     goMedia: "Learn from video",
@@ -2956,7 +2956,7 @@ window.I18N_LOCALES.en = {
         deletedLocalFailed: "Account deleted, but tutor conversations could not be cleared from this browser.", failed: "Could not complete this action. Check your sign-in and try again."
       },
       privacyLink: "Privacy", termsLink: "Terms", googleLogin: "Sign in with Google", ownerLogin: "Owner sign-in", googleLink: "Link Google sign-in", googleLinked: "✓ Google sign-in linked",
-      googleErrState: "The sign-in expired — press “Sign in with Google” again.", googleErrCancelled: "Google sign-in was cancelled.", googleErrGeneric: "Could not sign in with Google. Please try again.", googleErrTaken: "This Google account is already linked to another LinguistPro account.",
+      introOwnerLink: "You are signed in as the owner. Link Google to sign in to this same account on any device without the secret. Until you link it, do not sign in with Google: that would create a separate empty account.", introSignedIn: "Word memory and manual marks sync across your devices.", googleErrState: "The sign-in expired — press “Sign in with Google” again.", googleErrCancelled: "Google sign-in was cancelled.", googleErrGeneric: "Could not sign in with Google. Please try again.", googleErrTaken: "This Google account is already linked to another LinguistPro account.",
       badSecret: "Wrong secret",
       tooMany: "Too many attempts — wait 10 minutes",
       oracleOk: "Cloud projections (oracle)",

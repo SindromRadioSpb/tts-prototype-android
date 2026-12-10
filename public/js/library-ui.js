@@ -5385,6 +5385,7 @@ function _cloudEls() {
     localArchive: $('roomAccountLocalArchive'), accountDelete: $('roomAccountDelete'),
     accountDataStatus: $('roomAccountDataStatus'),
     google: $('roomCloudGoogle'), googleLink: $('roomCloudGoogleLink'), googleLinked: $('roomCloudGoogleLinked'),
+    intro: $('roomCloudIntro'),
   };
 }
 const CLOUD_ACCOUNT_BINDING_KEY = 'cloud.account_user_id';
@@ -5478,6 +5479,15 @@ async function _cloudRender() {
   const els = _cloudEls(); if (!els.modal) return;
   const CS = window.CloudSync; if (!CS) return;
   const providers = CS.providers ? await CS.providers() : { google: { enabled: false, linked: false } };
+  // the section strip's account item follows sign-in / sign-out / link made here
+  try { if (window.LpAppNav && window.LpAppNav.refreshAccount) window.LpAppNav.refreshAccount(); } catch (_) {}
+  // The intro speaks to the person: a guest is invited to sign in with Google; the owner without
+  // Google is told to link it (signing in with Google first would make a separate empty account).
+  const setIntro = (key, fb) => { if (els.intro) { els.intro.setAttribute('data-i18n', key); els.intro.textContent = tt(key, fb); } };
+  const ownerNoGoogle = !!session && String(session.user && session.user.role || '').toLowerCase() === 'owner' && providers.google.enabled && !providers.google.linked;
+  if (!session) setIntro('room.cloud.intro', 'Память слов и ручные пометки синхронизируются между вашими устройствами. Войдите через Google — аккаунт создастся сам. Участник закрытой группы входит по одноразовой ссылке.');
+  else if (ownerNoGoogle) setIntro('room.cloud.introOwnerLink', 'Вы вошли как владелец. Привяжите Google — и входите в этот же аккаунт на любом устройстве без секрета. До привязки не входите через Google: так создастся отдельный пустой аккаунт.');
+  else setIntro('room.cloud.introSignedIn', 'Память слов и ручные пометки синхронизируются между вашими устройствами.');
   if (!session) {
     els.loginBox.hidden = false; els.panel.hidden = true;
     if (els.google) els.google.hidden = !providers.google.enabled;

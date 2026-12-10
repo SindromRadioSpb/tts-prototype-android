@@ -64,6 +64,26 @@ test('new locale keys exist in ru, en, he', () => {
   }
 });
 
+// Owner 2026-12-10: the link was a small underlined line; it must be the big button at the top of
+// the signed-in panel, and the intro must not tell the owner to "sign in with Google".
+test('owner link is a big button above the role line, intro speaks to the role', () => {
+  const html = read('public/library.html');
+  const panel = html.slice(html.indexOf('id="roomCloudPanel"'));
+  const link = panel.indexOf('id="roomCloudGoogleLink"'), role = panel.indexOf('id="roomCloudRole"');
+  assert.ok(link > 0 && link < role, 'link before the role line');
+  assert.match(panel.slice(link, link + 200), /class="room-cloud-google[^"]*"/);
+  assert.match(html, /id="roomCloudIntro"/);
+  const js = read('public/js/library-ui.js');
+  const r = js.slice(js.indexOf('async function _cloudRender()'), js.indexOf('async function _cloudRender()') + 6000);
+  assert.match(r, /room\.cloud\.introOwnerLink/);
+  assert.match(r, /room\.cloud\.introSignedIn/);
+  assert.match(r, /LpAppNav\.refreshAccount/);
+  for (const l of ['ru', 'en', 'he']) {
+    const src = read(`public/i18n/locales/${l}.js`);
+    for (const k of ['introOwnerLink:', 'introSignedIn:', 'signIn:', 'linkGoogle:', 'account:']) assert.ok(src.includes(k), `${l}: ${k}`);
+  }
+});
+
 // Final review I-2: a learner (signed in with Google) is refused the server's AI; say so honestly.
 test('ai refusal for learners is an honest message, not a raw code', () => {
   const js = read('public/js/library-ui.js');

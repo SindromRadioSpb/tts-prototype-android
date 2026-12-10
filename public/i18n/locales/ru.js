@@ -2169,7 +2169,7 @@ window.I18N_LOCALES.ru = {
     elections: { note: "Пиксельный Иерусалим накануне выборов. Вымышленные персонажи, без агитации и рейтингов." },
   },
   // UI release program R6: one navigation for Studio, Reading Room and Mediatheque.
-  appNav: { room: "Зал", mediatheque: "Медиатека", studio: "Студия", review: "Повторение", dictionary: "Словарь", label: "Разделы" },
+  appNav: { signIn: "Войти", account: "Аккаунт", linkGoogle: "Привяжите Google", room: "Зал", mediatheque: "Медиатека", studio: "Студия", review: "Повторение", dictionary: "Словарь", label: "Разделы" },
   dictionary: {
     hist: {
       title: "Одна история слова",
@@ -2647,7 +2647,7 @@ window.I18N_LOCALES.ru = {
   onboarding: {
     title: "Добро пожаловать в LinguistPro",
     tagline: "Читайте и слушайте иврит с переводом, огласовкой и разбором каждого слова.",
-    intro: "Всё, что вы сохраняете, хранится на этом устройстве.",
+    signInGoogle: "Войти через Google — и продолжать на любом устройстве", intro: "Всё, что вы сохраняете, хранится на этом устройстве.",
     goRoom: "Читать тексты",
     goRoomHint: "Рассказы и стихи с переводом",
     goMedia: "Учить по видео",
@@ -2970,7 +2970,7 @@ window.I18N_LOCALES.ru = {
         deletedLocalFailed: "Аккаунт удалён, но очистить историю наставника в этом браузере не удалось.", failed: "Не удалось выполнить действие. Проверьте вход и повторите."
       },
       privacyLink: "Конфиденциальность", termsLink: "Условия", googleLogin: "Войти через Google", ownerLogin: "Вход владельца", googleLink: "Привязать вход через Google", googleLinked: "✓ Вход через Google привязан",
-      googleErrState: "Вход устарел — нажмите «Войти через Google» ещё раз.", googleErrCancelled: "Вход через Google отменён.", googleErrGeneric: "Не удалось войти через Google. Попробуйте ещё раз.", googleErrTaken: "Этот аккаунт Google уже связан с другим аккаунтом LinguistPro.",
+      introOwnerLink: "Вы вошли как владелец. Привяжите Google — и входите в этот же аккаунт на любом устройстве без секрета. До привязки не входите через Google: так создастся отдельный пустой аккаунт.", introSignedIn: "Память слов и ручные пометки синхронизируются между вашими устройствами.", googleErrState: "Вход устарел — нажмите «Войти через Google» ещё раз.", googleErrCancelled: "Вход через Google отменён.", googleErrGeneric: "Не удалось войти через Google. Попробуйте ещё раз.", googleErrTaken: "Этот аккаунт Google уже связан с другим аккаунтом LinguistPro.",
       badSecret: "Неверный секрет",
       tooMany: "Слишком много попыток — подождите 10 минут",
       oracleOk: "Облачные проекции (оракул)",

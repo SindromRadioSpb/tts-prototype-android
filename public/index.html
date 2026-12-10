@@ -51,7 +51,7 @@
     <!-- ROOM-UX-VF/VF0: additive primitives load before the complete legacy
          surface stylesheet below, preserving old/new SW compatibility. -->
     <link rel="stylesheet" href="/css/visual-foundations.css">
-    <link rel="stylesheet" href="/css/app-nav.css?v=908">
+    <link rel="stylesheet" href="/css/app-nav.css?v=969">
     <link rel="stylesheet" href="/css/publication-center.css?v=643">
 
     <style>
@@ -10873,6 +10873,10 @@ body:not(.theme-light) .v3-heatmap-cell {
 .v3-onb-go-title { font-size: 17px; font-weight: 600; line-height: 1.3; }
 .v3-onb-go-hint { font-size: 14px; line-height: 1.4; color: #4A5563; }
 .v3-onb-intro { margin: 16px 0 0; font-size: 14px; line-height: 1.5; color: #4A5563; text-align: center; }
+.v3-onb-signin { margin: 10px 0 0; text-align: center; }
+.v3-onb-signin a { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 8px 16px; border-radius: 10px; border: 1px solid #1B4FB8; color: #1B4FB8; font-size: 14.5px; font-weight: 600; text-decoration: none; }
+.v3-onb-signin a[hidden] { display: none; }
+.v3-onb-signin a span[aria-hidden] { font-weight: 800; }
 @media (max-width: 600px) {
   #v3OnboardingPanel { border-radius: 16px 16px 0 0; max-height: 92vh; margin-top: auto; }
   #v3OnboardingModal { padding: 0; align-items: flex-end; }
@@ -11322,10 +11326,10 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 
 <link rel="stylesheet" href="/css/catalog-discovery.css?v=643">
 <style>.subtitle-speech-badge::after { content: attr(aria-label); }</style>
-  <link rel="stylesheet" href="/css/lp-gouache.css?v=908">
+  <link rel="stylesheet" href="/css/lp-gouache.css?v=969">
 </head>
 <body>
-<script src="/js/app-nav.js?v=908"></script>
+<script src="/js/app-nav.js?v=969"></script>
 <div class="lp-world-backdrop" data-world-slot="page-backdrop" aria-hidden="true" hidden></div>
 
 <!-- BRR-P0-002a — Room-mode return bar (visible only in body.room-mode; the one
@@ -13750,9 +13754,9 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 </div>
 
 <!-- i18n: locales + core module (must load before main script) -->
-<script src="/i18n/locales/ru.js?v=968"></script>
-<script src="/i18n/locales/en.js?v=968"></script>
-<script src="/i18n/locales/he.js?v=968"></script>
+<script src="/i18n/locales/ru.js?v=969"></script>
+<script src="/i18n/locales/en.js?v=969"></script>
+<script src="/i18n/locales/he.js?v=969"></script>
 <script src="/i18n/index.js"></script>
 <script src="/js/pronunciation-entry.js"></script>
 
@@ -14020,7 +14024,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
     // tests/i18n.smoke.js (Suite 10) валит сборку при расхождении.
     // Потребители: stale-tab guard транскрипции (studio-import.js), штамп
     // провенанса asr.codeVersion, source_client_version синка (cloud-sync.js).
-    window.APP_VERSION = "3.11.968";
+    window.APP_VERSION = "3.11.969";
 
     // ── LOCAL MODE (OPFS storage on device) ───────────────────────────────────
     // D5 kill switch: if a previous /api/client-config response stashed
@@ -51794,6 +51798,8 @@ document.addEventListener("i18n:changed", function () {
         <button type="button" class="v3-onb-go" data-onb-go="studio" onclick="v3OnboardingGo('studio')"><span class="v3-onb-go-title" data-i18n="onboarding.goStudio">Добавить свой текст</span><span class="v3-onb-go-hint" data-i18n="onboarding.goStudioHint">Вставьте текст — соберём учебную таблицу</span></button>
       </div>
       <p class="v3-onb-intro" data-i18n="onboarding.intro">Всё, что вы сохраняете, хранится на этом устройстве.</p>
+      <!-- accounts for everyone (2026-12-10): app-nav.js shows this to a guest when Google sign-in is on -->
+      <p class="v3-onb-signin"><a id="v3OnbSignin" data-lp-guest-only hidden href="/api/auth/google/start?return=%2F&amp;mode=login" onclick="event.preventDefault();v3OnboardingGo('signin')"><span aria-hidden="true">G</span> <span data-i18n="onboarding.signInGoogle">Войти через Google — и продолжать на любом устройстве</span></a></p>
     </div>
   </div>
 </div>
@@ -52529,6 +52535,11 @@ document.addEventListener("i18n:changed", function () {
   }
   // R1: three plain first choices. Every choice is remembered, so the welcome never repeats.
   function v3OnboardingGo(where) {
+    if (where === "signin") {
+      try { localStorage.setItem(V3_ONB_KEY, JSON.stringify({ ts: Date.now(), action: "go-signin" })); } catch (_) {}
+      location.href = "/api/auth/google/start?return=%2F&mode=login";
+      return;
+    }
     if (where === "room" || where === "mediatheque") {
       try { localStorage.setItem(V3_ONB_KEY, JSON.stringify({ ts: Date.now(), action: "go-" + where })); } catch (_) {}
       location.href = where === "room" ? "/library.html" : "/mediatheque.html";

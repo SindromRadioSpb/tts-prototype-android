@@ -29,7 +29,7 @@
   <!-- ROOM-UX-VF/VF0: primitives first; Reader and Room remain complete
        fallbacks until their later serialized adoption slices. -->
   <link rel="stylesheet" href="/css/visual-foundations.css">
-  <link rel="stylesheet" href="/css/app-nav.css?v=908">
+  <link rel="stylesheet" href="/css/app-nav.css?v=969">
   <link rel="stylesheet" href="/css/reader-core.css?v=661">
   <!-- Общие стили морф-карточки + палитра статусов (одна реализация со Студией). Подключён ДО
        инлайн-<style>, чтобы Room-специфичные правила при равной специфичности выигрывали каскадом. -->
@@ -1852,6 +1852,7 @@
 .room-cloud-login-wrap[hidden] { display: none; }
 .room-cloud-google { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 10px 16px; border-radius: 8px; background: var(--accent); color: var(--accent-contrast); font-size: 15px; font-weight: 600; text-decoration: none; }
 .room-cloud-google[hidden] { display: none; }
+.room-cloud-google-link { margin: 4px 0 12px; }
 .room-cloud-owner-login summary { cursor: pointer; font-size: 13px; color: var(--text-secondary); padding: 4px 0; }
 .room-cloud-owner-login .room-cloud-login { margin-top: 8px; }   /* author display:flex beats UA [hidden] — known trap */
     .room-cloud-login input { flex: 1 1 180px; min-width: 0; padding: 8px 10px; border: 1px solid var(--border-soft); border-radius: 8px; background: var(--bg-main); color: var(--text-primary); font-size: 14px; }
@@ -3336,10 +3337,10 @@
 <link rel="stylesheet" href="/css/catalog-discovery.css?v=643">
 <link rel="stylesheet" href="/css/room-discovery.css?v=957">
 <style>.subtitle-speech-badge::after { content: attr(aria-label); }</style>
-  <link rel="stylesheet" href="/css/lp-gouache.css?v=908">
+  <link rel="stylesheet" href="/css/lp-gouache.css?v=969">
 </head>
 <body>
-<script src="/js/app-nav.js?v=908"></script>
+<script src="/js/app-nav.js?v=969"></script>
 <!-- No-flash theme: apply the shared Studio theme choice (appTheme_v1) before paint. -->
 <script>(function(){try{var t=localStorage.getItem("appTheme_v1");if(t==="light")document.body.classList.add("theme-light");else if(t==="dark")document.body.classList.add("theme-dark");}catch(_){}})();</script>
 
@@ -3502,7 +3503,7 @@
       <a href="/db-diagnostics.html" target="_blank" rel="noopener" data-i18n="dashboard.secDiag">Диагностика системы</a>
       <a href="/privacy.html" target="_blank" rel="noopener" data-i18n="room.cloud.privacyLink">Конфиденциальность</a>
       <a href="/terms.html" target="_blank" rel="noopener" data-i18n="room.cloud.termsLink">Условия</a>
-      <button class="room-footer-version" id="roomFooterVersion" type="button" data-i18n-title="room.footer.about" title="О Зале">v3.11.968</button>
+      <button class="room-footer-version" id="roomFooterVersion" type="button" data-i18n-title="room.footer.about" title="О Зале">v3.11.969</button>
     </p>
   </div>
 </div>
@@ -3515,7 +3516,7 @@
   <div class="room-about-card">
     <button class="room-about-x room-vf1-focus" type="button" aria-label="Закрыть" data-i18n-aria-label="room.about.close" data-i18n-title="room.about.close" title="Закрыть" data-room-icon="lp-icon-close" data-cloud-close="1"><span class="room-icon-fallback" aria-hidden="true">✕</span></button>
     <h2 id="roomCloudTitle" class="room-modal-title"><span data-room-icon="lp-icon-sync" aria-hidden="true"><span class="room-icon-fallback" aria-hidden="true">☁</span></span><span data-i18n="room.cloud.title">Синхронизация</span></h2>
-    <p class="room-cloud-intro" data-i18n="room.cloud.intro">Память слов и ручные пометки синхронизируются между вашими устройствами. Войдите через Google — аккаунт создастся сам. Участник закрытой группы входит по одноразовой ссылке.</p>
+    <p id="roomCloudIntro" class="room-cloud-intro" data-i18n="room.cloud.intro">Память слов и ручные пометки синхронизируются между вашими устройствами. Войдите через Google — аккаунт создастся сам. Участник закрытой группы входит по одноразовой ссылке.</p>
     <div id="roomCloudStatus" class="room-cloud-status" aria-live="polite"></div>
     <details id="roomCloudAccountHelp" class="group-access-help">
       <summary data-i18n="room.groupAccess.helpTitle">Как устроен вход и доступ</summary>
@@ -3534,9 +3535,10 @@
       <p class="room-cloud-hint room-cloud-legal"><a href="/privacy.html" target="_blank" rel="noopener" data-i18n="room.cloud.privacyLink">Конфиденциальность</a> · <a href="/terms.html" target="_blank" rel="noopener" data-i18n="room.cloud.termsLink">Условия</a></p>
     </div>
     <div id="roomCloudPanel" hidden>
+      <!-- owner 2026-12-10: linking Google is the big first action for an owner who has not linked it -->
+      <a id="roomCloudGoogleLink" class="room-cloud-google room-cloud-google-link" href="/api/auth/google/start?return=%2Flibrary.html%23cloud&amp;mode=link" hidden><span aria-hidden="true">G</span> <span data-i18n="room.cloud.googleLink">Привязать вход через Google</span></a>
       <div id="roomCloudRole" class="group-access-role"></div>
       <div class="group-access-actions"><button id="roomCloudGroupAccess" type="button" class="room-cloud-ghost" hidden data-i18n="room.groupAccess.open">Доступ к учебной группе</button>
-        <a id="roomCloudGoogleLink" class="room-cloud-ghost" href="/api/auth/google/start?return=%2Flibrary.html%23cloud&amp;mode=link" hidden data-i18n="room.cloud.googleLink">Привязать вход через Google</a>
         <span id="roomCloudGoogleLinked" class="room-cloud-hint" hidden data-i18n="room.cloud.googleLinked">✓ Вход через Google привязан</span></div>
       <div id="roomCloudInfo" class="room-cloud-info"></div>
       <!-- тап по строке с ⓘ раскрывает пояснение (title-тултипы не работают @380px) -->
@@ -3689,9 +3691,9 @@
      до TTL 30 мин), завершение — только явной кнопкой с подтверждением. -->
 
 <!-- i18n: locales BEFORE core (sets <html dir> for Hebrew) -->
-    <script src="/i18n/locales/ru.js?v=968"></script>
-    <script src="/i18n/locales/en.js?v=968"></script>
-    <script src="/i18n/locales/he.js?v=968"></script>
+    <script src="/i18n/locales/ru.js?v=969"></script>
+    <script src="/i18n/locales/en.js?v=969"></script>
+    <script src="/i18n/locales/he.js?v=969"></script>
 <script src="/i18n/index.js"></script>
 
 <!-- JSZip (precached) — used by library-ui.js to unzip the shipped canon bundle on first visit. -->
@@ -3865,7 +3867,7 @@
 <script src="/js/news-reader.js?v=912"></script>
 <script src="/js/news-local-sweep.js?v=885"></script>
 <script src="/js/yael-room-entry.js?v=1" defer></script>
-<script type="module" src="/js/library-ui.js?v=969"></script>
+<script type="module" src="/js/library-ui.js?v=970"></script>
 <script src="/js/tutor-client.js?v=2"></script>
 <script src="/js/tutor-practice.js?v=2"></script>
 <script src="/js/tutor-notebook.js?v=718"></script>

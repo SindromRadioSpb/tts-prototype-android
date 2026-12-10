@@ -2163,7 +2163,7 @@ window.I18N_LOCALES.he = {
     elections: { note: "ירושלים בפיקסלים ערב הבחירות. דמויות בדויות, בלי תעמולה ובלי דירוגים." },
   },
   // UI release program R6: one navigation for Studio, Reading Room and Mediatheque.
-  appNav: { room: "קריאה", mediatheque: "מדיה", studio: "סטודיו", review: "חזרה", dictionary: "מילון", label: "אזורים" },
+  appNav: { signIn: "כניסה", account: "חשבון", linkGoogle: "קשרו את Google", room: "קריאה", mediatheque: "מדיה", studio: "סטודיו", review: "חזרה", dictionary: "מילון", label: "אזורים" },
   dictionary: {
     hist: {
       title: "היסטוריה אחת למילה",
@@ -2641,7 +2641,7 @@ window.I18N_LOCALES.he = {
   onboarding: {
     title: "ברוכים הבאים ל-LinguistPro",
     tagline: "קוראים ומאזינים לעברית עם תרגום, ניקוד ופירוק של כל מילה.",
-    intro: "כל מה שתשמרו נשאר במכשיר הזה.",
+    signInGoogle: "כניסה עם Google — והמשך בכל מכשיר", intro: "כל מה שתשמרו נשאר במכשיר הזה.",
     goRoom: "לקרוא טקסטים",
     goRoomHint: "סיפורים ושירים עם תרגום",
     goMedia: "ללמוד מסרטונים",
@@ -2966,7 +2966,7 @@ window.I18N_LOCALES.he = {
         deletedLocalFailed: "החשבון נמחק, אך לא ניתן היה לנקות את השיחות עם המורה בדפדפן הזה.", failed: "לא ניתן להשלים את הפעולה. בדקו את הכניסה ונסו שוב."
       },
       privacyLink: "פרטיות", termsLink: "תנאים", googleLogin: "כניסה עם Google", ownerLogin: "כניסת בעלים", googleLink: "קישור כניסה עם Google", googleLinked: "✓ כניסה עם Google מקושרת",
-      googleErrState: "פג תוקף הכניסה — לחצו שוב על „כניסה עם Google”.", googleErrCancelled: "הכניסה עם Google בוטלה.", googleErrGeneric: "הכניסה עם Google נכשלה. נסו שוב.", googleErrTaken: "חשבון Google זה כבר מקושר לחשבון LinguistPro אחר.",
+      introOwnerLink: "נכנסתם כבעלים. קשרו את Google כדי להיכנס לאותו חשבון בכל מכשיר בלי הסוד. עד הקישור אל תיכנסו עם Google: כך ייווצר חשבון ריק נפרד.", introSignedIn: "זיכרון המילים והסימונים הידניים מסתנכרנים בין המכשירים שלך.", googleErrState: "פג תוקף הכניסה — לחצו שוב על „כניסה עם Google”.", googleErrCancelled: "הכניסה עם Google בוטלה.", googleErrGeneric: "הכניסה עם Google נכשלה. נסו שוב.", googleErrTaken: "חשבון Google זה כבר מקושר לחשבון LinguistPro אחר.",
       badSecret: "סוד שגוי",
       tooMany: "יותר מדי ניסיונות — המתן 10 דקות",
       oracleOk: "תחזיות בענן (אורקל)",

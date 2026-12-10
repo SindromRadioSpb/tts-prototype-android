@@ -54,6 +54,78 @@
     return "";
   }
 
+  // Accounts for everyone (owner 2026-12-10): sign-in in plain sight in every section. A guest gets
+  // "Войти" straight to Google and back to this page; a signed-in person gets "Аккаунт" (the ☁
+  // dialog of the Room); the owner without Google linked is asked to link it (signing in with Google
+  // before linking would create a separate empty learner account).
+  var account = null; // { kind: "signin" | "account" | "link" }
+  function isRoomPage() { var p = String((window.location || {}).pathname || ""); return p === "/library.html" || p === "/study-library.html"; }
+  function returnPath() {
+    var loc = window.location || {};
+    return String(loc.pathname || "/") + String(loc.hash || "");
+  }
+  function renderAccount(nav) {
+    var old = nav.querySelector(".lp-app-nav-account"); if (old) old.remove();
+    if (!account) return;
+    var a = document.createElement("a");
+    a.className = "lp-app-nav-item lp-app-nav-account lp-app-nav-account-" + account.kind;
+    var text, short, icon;
+    if (account.kind === "signin") {
+      a.setAttribute("href", "/api/auth/google/start?return=" + encodeURIComponent(returnPath()) + "&mode=login");
+      text = short = label("appNav.signIn", "Войти"); icon = "G";
+    } else {
+      a.setAttribute("href", "/library.html#cloud");
+      if (account.kind === "link") { a.className += " lp-app-nav-account-alert"; text = label("appNav.linkGoogle", "Привяжите Google"); short = "Google"; icon = "G"; }
+      else { text = short = label("appNav.account", "Аккаунт"); icon = "☁"; }
+    }
+    // the phone bar is narrow: the long label on a desktop strip, the short one under the icon
+    a.setAttribute("aria-label", text);
+    var mark = document.createElement("span"); mark.className = "lp-app-nav-account-mark"; mark.setAttribute("aria-hidden", "true"); mark.textContent = icon;
+    var span = document.createElement("span"); span.className = "lp-app-nav-label lp-app-nav-label-long"; span.textContent = text;
+    var sh = document.createElement("span"); sh.className = "lp-app-nav-label lp-app-nav-label-short"; sh.setAttribute("aria-hidden", "true"); sh.textContent = short;
+    a.appendChild(mark); a.appendChild(span); a.appendChild(sh);
+    nav.appendChild(a);
+  }
+  function getJson(url) {
+    return fetch(url, { credentials: "same-origin", cache: "no-store" })
+      .then(function (r) { return r.json().then(function (j) { return { status: r.status, json: j }; }); })
+      .catch(function () { return { status: 0, json: null }; });
+  }
+  function loadAccount() {
+    if (typeof fetch !== "function") return Promise.resolve();
+    return Promise.all([getJson("/api/auth/me"), getJson("/api/auth/providers")]).then(function (r) {
+      var me = r[0].status === 200 && r[0].json && r[0].json.user;
+      var g = (r[1].json && r[1].json.google) || {};
+      if (!me) account = g.enabled ? { kind: "signin" } : null;
+      else account = { kind: String(me.role || "").toLowerCase() === "owner" && g.enabled && !g.linked ? "link" : "account" };
+      var nav = document.querySelector("nav.lp-app-nav"); if (nav) renderAccount(nav);
+      accountKnown = true;
+      applyGuestOnly();
+    });
+  }
+  // Other sign-in offers on the page (the Studio welcome sheet) are for a guest only. Run again at
+  // DOMContentLoaded: on the long Studio page the answer can arrive before the sheet is parsed.
+  var accountKnown = false;
+  function applyGuestOnly() {
+    if (!accountKnown) return;
+    var guest = !!account && account.kind === "signin";
+    var offers = document.querySelectorAll("[data-lp-guest-only]");
+    for (var i = 0; i < offers.length; i++) { if (guest) offers[i].removeAttribute("hidden"); else offers[i].setAttribute("hidden", ""); }
+  }
+  // Back from Google outside the Room (the Room's library-ui handles its own return): an error goes to
+  // the ☁ dialog that explains it; success just leaves the address clean.
+  function handleSigninReturn() {
+    if (isRoomPage()) return;
+    var loc = window.location || {}, q;
+    try { q = new URLSearchParams(String(loc.search || "")); } catch (_) { return; }
+    var code = q.get("signin_error"), ok = q.get("signin") === "ok";
+    if (code) { loc.replace("/library.html?signin_error=" + encodeURIComponent(code) + "#cloud"); return; }
+    if (!ok) return;
+    q.delete("signin");
+    var rest = q.toString();
+    try { window.history.replaceState(null, "", String(loc.pathname || "/") + (rest ? "?" + rest : "") + String(loc.hash || "")); } catch (_) {}
+  }
+
   function render(nav) {
     var cur = currentId();
     nav.setAttribute("aria-label", label("appNav.label", "Разделы"));
@@ -63,6 +135,7 @@
         '<svg class="lp-app-nav-icon" aria-hidden="true" focusable="false"><use href="' + SPRITE + "#" + it.icon + '"></use></svg>' +
         '<span class="lp-app-nav-label">' + label(it.key, it.fallback).replace(/[<>&]/g, "") + "</span></a>";
     }).join("");
+    renderAccount(nav);
   }
 
   function mount() {
@@ -131,7 +204,9 @@
     early.observe(document.documentElement, { childList: true });
   }
 
-  window.LpAppNav = { mount: mount, currentId: currentId, syncRootStates: syncRootStates };
+  handleSigninReturn();
+  var accountReady = loadAccount();
+  window.LpAppNav = { mount: mount, currentId: currentId, syncRootStates: syncRootStates, accountReady: accountReady, refreshAccount: loadAccount };
   // Loaded right after <body>: mount at once (no late jump on a heavy page), then re-render when
   // the locale scripts further down have defined window.t.
   if (document.body) mount();
@@ -140,6 +215,7 @@
     mount();
     var nav = document.querySelector("nav.lp-app-nav");
     if (nav) render(nav);
+    applyGuestOnly();
     setTimeout(gouacheAir, 350);
   });
 })();
