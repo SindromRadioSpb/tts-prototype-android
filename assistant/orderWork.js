@@ -39,7 +39,9 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
   async function nextOrder(userId) {
     const o = await repo.take(userId);
     if (!o) return { order: null };
-    return { order: { order_id: o.order_id, title: o.title, lines: orderLines(o.inputs), options: o.options, lease_until: o.lease_until, ...(o.retry ? { retry: true } : {}) },
+    const lines = orderLines(o.inputs);
+    const resume = o.retry ? { retry: true, missing_ranges: coverage(await repo.parts(userId, o.order_id), lines.length).missing } : {};
+    return { order: { order_id: o.order_id, title: o.title, lines, options: o.options, lease_until: o.lease_until, ...resume },
       instruction: { version: INSTRUCTION_VERSION, text: INSTRUCTION_TEXT } };
   }
 

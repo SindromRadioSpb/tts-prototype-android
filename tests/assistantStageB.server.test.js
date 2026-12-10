@@ -28,8 +28,8 @@ async function work({ options = {}, name = 'dot (ChatGPT)' } = {}) {
 }
 const full = (he, extra = {}) => ({ he_plain: he, he_niqqud: he, translit: 'x', translit_ru: 'х', ru: 'п', en: 'e', ...extra });
 
-test('instruction is version 2 and explains every option', () => {
-  assert.equal(INSTRUCTION_VERSION, 2);
+test('instruction is version 3 and explains every option', () => {
+  assert.equal(INSTRUCTION_VERSION, 3);
   const text = fs.readFileSync(path.join(__dirname, '..', 'assistant', 'instruction.md'), 'utf8');
   for (const k of ['niqqud', 'translit', 'en', 'context']) assert.match(text, new RegExp('options\\.' + k));
 });
@@ -134,4 +134,15 @@ test('every MCP tool carries explicit annotations; only order_status is read-onl
     assert.equal(t.annotations.destructiveHint, t.name === 'decline_order', t.name);
   }
   assert.doesNotMatch(TOOLS.find(t => t.name === 'submit_part').description, /optional en/);
+});
+
+// Probe 3.11.971: the assistant lost the thread mid-order and next_order answered {order:null} for 4 hours.
+test('next_order gives back the assistant\'s own unfinished order with what is still missing', async () => {
+  const { w, o } = await work();
+  await w.submitPart('ua', o.order_id, { row_from: 0, row_to: 0, rows: [full(LINES[0])] });
+  const again = await w.nextOrder('ua');
+  assert.equal(again.order.order_id, o.order_id);
+  assert.equal(again.order.retry, true);
+  assert.deepEqual(again.order.missing_ranges, [[1, 1]]);
+  assert.match(again.instruction.text, /missing_ranges/);
 });

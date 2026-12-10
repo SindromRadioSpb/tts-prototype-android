@@ -59,15 +59,17 @@ function createOrdersRepo({ db, now = () => new Date().toISOString(), rid = () =
     return view(await get(d(), 'SELECT * FROM assistant_orders WHERE user_id=? AND order_id=?', [userId, String(orderId || '')]));
   }
 
-  // The oldest waiting order, or one whose lease ran out. Taking it starts a 4-hour lease.
+  // The assistant's own unfinished order first (a person has one assistant; a chat or a scheduled run that
+  // lost the thread must be able to resume it — probe 3.11.971), then the oldest waiting order. Taking or
+  // resuming starts a fresh 4-hour lease.
   async function take(userId) {
     const at = now();
-    const r = await get(d(), `SELECT * FROM assistant_orders WHERE user_id=? AND (status='QUEUED' OR (status='TAKEN' AND lease_until < ?))
-      ORDER BY created_at, order_id LIMIT 1`, [userId, at]);
+    const r = await get(d(), `SELECT * FROM assistant_orders WHERE user_id=? AND status IN ('QUEUED','TAKEN')
+      ORDER BY CASE status WHEN 'TAKEN' THEN 0 ELSE 1 END, created_at, order_id LIMIT 1`, [userId]);
     if (!r) return null;
     const lease = new Date(Date.parse(at) + LEASE_MS).toISOString();
-    const ok = await run(d(), `UPDATE assistant_orders SET status='TAKEN', taken_at=?, lease_until=? WHERE order_id=? AND user_id=? AND status=? AND (status='QUEUED' OR lease_until < ?)`,
-      [at, lease, r.order_id, userId, r.status, at]);
+    const ok = await run(d(), `UPDATE assistant_orders SET status='TAKEN', taken_at=COALESCE(taken_at, ?), lease_until=? WHERE order_id=? AND user_id=? AND status=?`,
+      [at, lease, r.order_id, userId, r.status]);
     if (!ok.changes) return null;
     await event(r.order_id, userId, 'taken', { retry: !!r.taken_at });
     return { ...(await get1(userId, r.order_id)), retry: !!r.taken_at };

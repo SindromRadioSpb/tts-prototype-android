@@ -39,13 +39,13 @@ test('create rejects more than 400 lines and an empty text', async () => {
   await assert.rejects(repo.create('ua', { ...order(), inputs: [{ type: 'image', url: 'x' }] }), { code: 'ORDER_INPUT_UNSUPPORTED' });
 });
 
-test('take leases for 4 hours and re-offers after expiry', async () => {
+test('take leases for 4 hours; the same order comes back to resume, also after expiry', async () => {
   const { repo, clock } = await fresh();
   const o = await repo.create('ua', order());
   const first = await repo.take('ua');
   assert.equal(first.order_id, o.order_id);
   assert.equal(first.status, 'TAKEN');
-  assert.equal(await repo.take('ua'), null);
+  const resumed = await repo.take('ua'); assert.equal(resumed.order_id, o.order_id); assert.equal(resumed.retry, true);
   clock.add(LEASE_MS + 1);
   const again = await repo.take('ua');
   assert.equal(again.order_id, o.order_id);
