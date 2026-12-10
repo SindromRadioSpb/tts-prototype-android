@@ -1327,7 +1327,7 @@ app.use("/mockups", express.static(path.join(__dirname, "mockups")));
 const SHELL_INTEGRITY_PATHS = [
   "/tutor-connect.html",
   "/js/cloud-sync.js?v=968",
-  "/js/personal-corrections.js?v=944",
+  "/js/personal-corrections.js?v=976",
   "/js/dot-corpora-owner.js?v=946",
   "/css/tutor-connect.css?v=1",
   "/js/tutor-connect.js?v=1",
@@ -1462,7 +1462,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/studio-media-editor.js?v=628",
   "/js/learning-compass-core.js",
   "/library.html",
-  "/js/library-ui.js?v=975",
+  "/js/library-ui.js?v=976",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-prefs.js?v=920",
@@ -1554,9 +1554,9 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/lesson-artifact.js",
   "/js/table-niqqud-normalizer.js?v=735",
   "/js/product-telemetry.js?v=669",
-  "/i18n/locales/ru.js?v=975",
-  "/i18n/locales/en.js?v=975",
-  "/i18n/locales/he.js?v=975",
+  "/i18n/locales/ru.js?v=976",
+  "/i18n/locales/en.js?v=976",
+  "/i18n/locales/he.js?v=976",
 ];
 let shellIntegrityCache = null;
 function shellIntegrity() {
@@ -2895,6 +2895,8 @@ require("./assistant/routes").install(app, {
   origin: (req) => (req.hostname === "localhost" ? `http://localhost:${PORT}` : "https://linguistpro.kolosei.com"),
   requireUser, requireCsrf,
   artifacts: require("./db/learnerArtifactsRepo"),
+  // Corrections ordered from the assistant go through the person's journal of personal corrections (applied on the device).
+  corrections: (userId) => personalCorrections().forUser(userId),
   limiter: makeRateLimiter({ windowMs: 60_000, max: 30, name: "assistant-oauth" }),
 });
 
