@@ -283,7 +283,42 @@
     return step;
   }
 
-  window.AssistantStudio = { load: load, statusText: statusText, silentTooLong: silentTooLong, order: order, cancel: cancel,
+  // ── delivery ── A READY order lives in the person's cloud copy; this device sees it only after a cloud
+  // sync. watch() asks the server while orders are open (every 2 min, visible tab only) and on return to
+  // the tab; a newly READY order calls onDelivered (the page's sync) once — a failed sync is retried.
+  var SYNCED_KEY = 'lp.assistant.syncedOrders';
+  var deliveryHook = null, checking = null;
+  function syncedIds() { try { return JSON.parse(localStorage.getItem(SYNCED_KEY) || '[]'); } catch (_) { return []; } }
+  function markSynced(ids) {
+    var all = syncedIds().concat(ids).filter(function (x, i, a) { return a.indexOf(x) === i; }).slice(-200);
+    try { localStorage.setItem(SYNCED_KEY, JSON.stringify(all)); } catch (_) {}
+  }
+  function checkDeliveries() {
+    if (checking) return checking;
+    checking = (async function () {
+      var s = await load();
+      if (!deliveryHook || !s || !s.signedIn || s.offline) return false;
+      var done = syncedIds();
+      var fresh = (s.orders || []).filter(function (o) { return o.status === 'READY' && done.indexOf(o.order_id) < 0; });
+      if (!fresh.length) return false;
+      var ok = false;
+      try { ok = await deliveryHook(fresh); } catch (_) { ok = false; }
+      if (ok) markSynced(fresh.map(function (o) { return o.order_id; }));
+      return ok;
+    })().finally(function () { checking = null; });
+    return checking;
+  }
+  function watch(o) {
+    deliveryHook = o && o.onDelivered || null;
+    var every = o && o.intervalMs != null ? o.intervalMs : 120000;
+    if (every > 0) setInterval(function () {
+      if (document.visibilityState === 'hidden') return;
+      if (state && state.openOrders > 0) checkDeliveries();
+    }, every);
+    try { document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') checkDeliveries(); }); } catch (_) {}
+  }
+
+  window.AssistantStudio = { watch: watch, checkDeliveries: checkDeliveries, load: load, statusText: statusText, silentTooLong: silentTooLong, order: order, cancel: cancel,
     retry: retry, rename: rename, disconnect: disconnect, openSignin: openSignin, openConnect: openConnect,
     openOrder: openOrder, openOrders: openOrders, mountChip: mountChip, onProviderChosen: onProviderChosen,
     orderFromStudio: orderFromStudio, linesOf: linesOf, get state() { return state; } };

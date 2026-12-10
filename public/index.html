@@ -13756,9 +13756,9 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 </div>
 
 <!-- i18n: locales + core module (must load before main script) -->
-<script src="/i18n/locales/ru.js?v=971"></script>
-<script src="/i18n/locales/en.js?v=971"></script>
-<script src="/i18n/locales/he.js?v=971"></script>
+<script src="/i18n/locales/ru.js?v=974"></script>
+<script src="/i18n/locales/en.js?v=974"></script>
+<script src="/i18n/locales/he.js?v=974"></script>
 <script src="/i18n/index.js"></script>
 <script src="/js/pronunciation-entry.js"></script>
 
@@ -13993,14 +13993,15 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
      паттерн studio-karaoke; room-mode = читальный вид, инъекция скипается).
      cloud-sync.js — dormant UMD (нужен CS.me()/consents; ничего не вызывает сам). -->
 <script src="/js/cloud-sync.js?v=968"></script>
-<script src="/js/assistant-studio.js?v=971"></script>
+<script src="/js/assistant-studio.js?v=974"></script>
 <script>
   // Orders chip in the utility bar; state comes from /api/me/assistant (signed-out → hidden).
   (function () {
     function go() {
       if (!window.AssistantStudio) return;
       window.AssistantStudio.mountChip(document.getElementById("assistantChipSlot"));
-      window.AssistantStudio.load();
+      window.AssistantStudio.watch({ onDelivered: list => (window.assistantDeliverySync ? window.assistantDeliverySync(list) : false) });
+      window.AssistantStudio.checkDeliveries();
     }
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", go); else go();
   })();
@@ -14039,7 +14040,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
     // tests/i18n.smoke.js (Suite 10) валит сборку при расхождении.
     // Потребители: stale-tab guard транскрипции (studio-import.js), штамп
     // провенанса asr.codeVersion, source_client_version синка (cloud-sync.js).
-    window.APP_VERSION = "3.11.973";
+    window.APP_VERSION = "3.11.974";
 
     // ── LOCAL MODE (OPFS storage on device) ───────────────────────────────────
     // D5 kill switch: if a previous /api/client-config response stashed
@@ -26683,6 +26684,8 @@ async function v3Delete(url) {
 function v3LibraryOpen() {
   const m = v3LibEl("v3LibraryModal");
   if (!m) return;
+  // A material the AI assistant finished may still be only in the cloud copy: fetch it (refreshes the list).
+  try { if (window.AssistantStudio) window.AssistantStudio.checkDeliveries(); } catch (_) {}
   m.classList.remove("hidden");
   try { orientationFabUpdate(); } catch (_) {}
 
@@ -38946,6 +38949,26 @@ try {
         try { if (typeof window.t === "function") btn.textContent = window.t(key); } catch (_) {}
     }
     window.assistantProviderSync = assistantProviderSync;
+    // A READY order is in the person's cloud copy: pull it into this device's "My materials" (same cloud sync
+    // and account binding as the Room's automatic sync), then refresh the open library list.
+    async function assistantDeliverySync(list) {
+        const CS = window.CloudSync;
+        if (!CS || typeof CS.fullSync !== "function") return false;
+        const session = await CS.me();
+        if (!session || !session.user || !session.user.id) return false;
+        const uid = String(session.user.id), KEY = "cloud.account_user_id";
+        let bound = ""; try { bound = localStorage.getItem(KEY) || ""; } catch (_) {}
+        if (bound && bound !== uid) return false;           // this browser profile belongs to another account
+        if (!bound) { try { localStorage.setItem(KEY, uid); } catch (_) {} }
+        const ldb = await ensureLocalDB();
+        const res = await CS.fullSync(ldb || window.__localDB, { auto: true });
+        if (!res || !res.ok) return false;
+        const first = list && list[0];
+        try { showToast(t("assistantStudio.delivered", { title: (first && first.title) || "" }), "success"); } catch (_) {}
+        try { const m = document.getElementById("v3LibraryModal"); if (m && !m.classList.contains("hidden")) await v3LibraryRefresh(); } catch (_) {}
+        return true;
+    }
+    window.assistantDeliverySync = assistantDeliverySync;
     function initProviderSelect() {
         const el = document.getElementById("providerSelect");
         if (!el) return;

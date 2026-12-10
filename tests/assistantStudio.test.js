@@ -23,7 +23,8 @@ function boot(routes) {
     return { status: r.status, json: async () => r.json };
   };
   window.t = (k, p) => k + (p ? ' ' + JSON.stringify(p) : '');
-  const ctx = { window, document, console, Date, location: { pathname: '/', search: '' }, setTimeout, clearTimeout, setInterval: () => 0, clearInterval: () => {},
+  const store = new Map(); const localStorage = { getItem: k => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: k => store.delete(k) };
+  const ctx = { window, document, console, Date, localStorage, location: { pathname: '/', search: '' }, setTimeout, clearTimeout, setInterval: () => 0, clearInterval: () => {},
     navigator: { clipboard: { writeText: async () => {} } }, fetch };
   ctx.globalThis = ctx;
   vm.runInNewContext(SRC, ctx);
@@ -191,4 +192,29 @@ test('offline is a network error, not a request to connect', async () => {
   const { A, document } = boot({ 'GET /api/me/assistant': () => { throw new Error('offline'); } });
   assert.equal(await A.onProviderChosen(), 'offline');
   assert.equal(document.querySelector('dialog.lp-assistant-connect'), null);
+});
+
+// Delivery reaches the device only through a cloud sync; the Studio never synced by itself (owner 2026-12-10).
+test('a newly READY order triggers one delivery sync; a failed sync is retried next time', async () => {
+  const at = new Date(Date.now() - 60000).toISOString();
+  const ready = st({ open_orders: 0, orders: [{ order_id: 'r1', status: 'READY', title: 'Проба', lines: 11, created_at: at, delivered_at: at }] });
+  const { A } = boot({ 'GET /api/me/assistant': ready });
+  const calls = [];
+  let ok = false;
+  A.watch({ onDelivered: async list => { calls.push(list.map(o => o.order_id)); return ok; }, intervalMs: 0 });
+  await A.checkDeliveries();
+  assert.deepEqual(calls, [['r1']]);
+  ok = true;
+  await A.checkDeliveries();
+  assert.deepEqual(calls, [['r1'], ['r1']]);
+  await A.checkDeliveries();
+  assert.equal(calls.length, 2, 'a synced delivery is not synced again');
+});
+
+test('no READY orders, no sync', async () => {
+  const { A } = boot({ 'GET /api/me/assistant': st({ open_orders: 1, orders: [{ order_id: 'q', status: 'QUEUED', lines: 2, created_at: new Date().toISOString() }] }) });
+  let n = 0;
+  A.watch({ onDelivered: async () => { n++; return true; }, intervalMs: 0 });
+  await A.checkDeliveries();
+  assert.equal(n, 0);
 });

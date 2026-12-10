@@ -75,3 +75,13 @@ test('the classic status refresh keeps "Order from the assistant" on the build b
   const block = html.slice(at - 300, at);
   assert.match(block, /getSelectedProvider\(\) === "assistant"\) btnAiTranslateEl\.textContent = t\("assistantStudio\.orderButton"\)/);
 });
+
+test('delivery: the Studio and the Room pull a READY order and the Studio library asks on open', () => {
+  assert.match(html, /AssistantStudio\.watch\(\{ onDelivered:/);
+  assert.match(html, /async function assistantDeliverySync\(list\)[\s\S]{0,900}CS\.fullSync\([\s\S]{0,600}v3LibraryRefresh\(\)/);
+  assert.match(html, /function v3LibraryOpen\(\) \{[\s\S]{0,300}AssistantStudio\.checkDeliveries\(\)/);
+  const room = fs.readFileSync(path.join(__dirname, '..', 'public', 'library.html'), 'utf8');
+  assert.ok(room.indexOf('/js/assistant-studio.js?v=') > 0 && room.indexOf('/js/assistant-studio.js?v=') < room.indexOf('/js/library-ui.js?v='));
+  const ui = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'library-ui.js'), 'utf8');
+  assert.match(ui, /AssistantStudio\.watch\(\{ onDelivered: async \(\) => \{ const res = await roomCloudMaybeResync\(true\)/);
+});

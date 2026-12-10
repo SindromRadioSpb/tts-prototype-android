@@ -5988,9 +5988,10 @@ async function roomCloudMaybeResync(force = false) {
       const session = await CS.me(); if (!session) return;
       if (!roomCloudAccountBinding(session.user && session.user.id).ok) return;
       _cloudLastAutoAt = Date.now();
-      await _cloudRunSync(true);
+      const res = await _cloudRunSync(true);
       _asdCache = null;                          // merged streak fold must see pulled rows
       try { refreshDueBadge(); } catch (_) {}    // counters/streak reflect the fresh log now
+      return res;
     } catch (_) {}
   })();
   _cloudSyncInFlight = run;
@@ -6003,6 +6004,14 @@ async function roomCloudMaybeResync(force = false) {
     }
   }
 }
+// Assistant stage B: a READY order is pulled by the same single-flight sync; the 'localdb:changed' event of
+// the import repaints My materials (refreshExternalLibrary).
+try {
+  if (window.AssistantStudio) {
+    window.AssistantStudio.watch({ onDelivered: async () => { const res = await roomCloudMaybeResync(true); return !!(res && res.ok); } });
+    window.AssistantStudio.checkDeliveries();
+  }
+} catch (_) {}
 try {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') roomCloudMaybeResync(true);
