@@ -1324,7 +1324,7 @@ app.use("/mockups", express.static(path.join(__dirname, "mockups")));
 // activates a new shell cache, so a mixed release fails closed and retries.
 const SHELL_INTEGRITY_PATHS = [
   "/tutor-connect.html",
-  "/js/cloud-sync.js?v=943",
+  "/js/cloud-sync.js?v=968",
   "/js/personal-corrections.js?v=944",
   "/js/dot-corpora-owner.js?v=946",
   "/css/tutor-connect.css?v=1",
@@ -1460,7 +1460,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/studio-media-editor.js?v=628",
   "/js/learning-compass-core.js",
   "/library.html",
-  "/js/library-ui.js?v=958",
+  "/js/library-ui.js?v=969",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-prefs.js?v=920",
@@ -1552,9 +1552,9 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/lesson-artifact.js",
   "/js/table-niqqud-normalizer.js?v=735",
   "/js/product-telemetry.js?v=669",
-  "/i18n/locales/ru.js?v=952",
-  "/i18n/locales/en.js?v=952",
-  "/i18n/locales/he.js?v=952",
+  "/i18n/locales/ru.js?v=968",
+  "/i18n/locales/en.js?v=968",
+  "/i18n/locales/he.js?v=968",
 ];
 let shellIntegrityCache = null;
 function shellIntegrity() {
@@ -2191,12 +2191,12 @@ function setSessionCookie(req, res, value, maxAgeSec) {
     `lp_session=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Lax${secure ? "; Secure" : ""}; Max-Age=${Math.max(0, maxAgeSec | 0)}`);
 }
 
-// Session gate: writes 401 and returns null when unauthenticated.
-async function requireUser(req, res) {
-  const auth = await identityRepo.validateSession(getSessionCookie(req)).catch(() => null);
-  if (!auth) { res.status(401).json({ ok: false, error: "UNAUTHENTICATED" }); return null; }
-  return auth;
-}
+// Session gate: writes 401 (no session) or 403 ROLE_FORBIDDEN and returns null. Deny-by-default:
+// requireUser(req, res) admits the owner only; routes for learners/members pass 'account'
+// (the full list is pinned in tests/authRolePolicy.test.js).
+const requireUser = require("./auth/rolePolicy").makeRequireUser({
+  validateSession: (cookie) => identityRepo.validateSession(cookie), getSessionCookie,
+});
 // CSRF gate for cookie-authenticated mutations (double-submit header).
 function requireCsrf(req, res, auth) {
   const provided = String(req.get("X-LP-CSRF") || "");
@@ -2246,7 +2246,7 @@ const tutorMcpStore = require("./agent/access/tutorMcpStore").createTutorMcpStor
 });
 require("./agent/tutor/routes").installRoutes(app, {
   store: tutorTransportStore, tutorMcpStore, enabled: tutorTransportEnabled, requireUser, requireCsrf,
-  capability: async req=>{const auth=await identityRepo.validateSession(getSessionCookie(req)).catch(()=>null);return auth? tutorRollout.allowed(auth.user.id):false;},
+  capability: async req=>{const auth=await identityRepo.validateSession(getSessionCookie(req)).catch(()=>null);return auth&&String(auth.user.role||'').toLowerCase()!=='learner'? tutorRollout.allowed(auth.user.id):false;},
   enrollmentLimiter:makeRateLimiter({windowMs:60000,max:6,name:"tutor-enrollment"}),
   limiter: makeRateLimiter({ windowMs: 60_000, max: 120, name: "tutor-transport" }),
 });
@@ -2863,6 +2863,26 @@ app.post("/api/agent-access/admin/transition", requireAgentAccessBoundary, async
   }
 });
 
+// Accounts for everyone (docs/superpowers/specs/2026-12-10-personal-dot-studio-design.md §6): sign in with
+// Google creates/finds a 'learner' by Google sub. The client id is public (every browser sees it).
+const GOOGLE_CLIENT_ID = "691429955217-qd87qtnhpp995fpiq48j6a0jbtfbvkaq.apps.googleusercontent.com";
+require("./auth/googleSignInRoutes").mountGoogleSignIn(app, {
+  clientId: GOOGLE_CLIENT_ID,
+  redirectUri: (req) => {
+    if (req.hostname === "localhost") return `http://localhost:${PORT}/api/auth/google/callback`;
+    if (req.hostname === "linguistpro.kolosei.com") return "https://linguistpro.kolosei.com/api/auth/google/callback";
+    throw new Error("GOOGLE_HOST_UNSUPPORTED");
+  },
+  verifier: require("./auth/googleIdToken").createGoogleVerifier({ clientId: GOOGLE_CLIENT_ID }),
+  identities: require("./db/userIdentityRepo").createUserIdentityRepo({ db: () => require("./db/sqlite").getDb() }),
+  sessions: { create: identityRepo.createSession, list: identityRepo.listSessions, revoke: identityRepo.revokeSession },
+  sessionTtlSec: Math.floor(identityRepo.SESSION_TTL_MS / 1000),
+  setSessionCookie,
+  readSession: (req) => identityRepo.validateSession(getSessionCookie(req)).catch(() => null),
+  audit: (...a) => identityRepo.audit(...a),
+  limiter: makeRateLimiter({ windowMs: 60_000, max: 20, name: "google-signin" }),
+});
+
 app.post("/api/auth/bootstrap-login", async (req, res) => {
   const secret = process.env.AUTH_BOOTSTRAP_SECRET || "";
   if (!secret || secret.length < AUTH_BOOTSTRAP_MIN_LEN) {
@@ -2893,7 +2913,7 @@ app.post("/api/auth/bootstrap-login", async (req, res) => {
 });
 
 app.get("/api/auth/me", async (req, res) => {
-  const auth = await requireUser(req, res); if (!auth) return;
+  const auth = await requireUser(req, res, "account"); if (!auth) return;
   let consents = { current: {}, history: [] };
   try { consents = await identityRepo.listConsents(auth.user.id); } catch (_) {}
   res.json({
@@ -2980,7 +3000,7 @@ app.get("/api/product-pulse/v1/dashboard", async (req, res) => {
 });
 
 app.post("/api/auth/logout", async (req, res) => {
-  const auth = await requireUser(req, res); if (!auth) return;
+  const auth = await requireUser(req, res, "account"); if (!auth) return;
   if (!requireCsrf(req, res, auth)) return;
   try { await identityRepo.revokeSession(auth.user.id, auth.session.id); } catch (_) {}
   setSessionCookie(req, res, "", 0);
@@ -2989,7 +3009,7 @@ app.post("/api/auth/logout", async (req, res) => {
 });
 
 app.get("/api/auth/sessions", async (req, res) => {
-  const auth = await requireUser(req, res); if (!auth) return;
+  const auth = await requireUser(req, res, "account"); if (!auth) return;
   try {
     const rows = await identityRepo.listSessions(auth.user.id);
     res.json({ ok: true, currentSessionId: auth.session.id, sessions: rows });
@@ -2997,7 +3017,7 @@ app.get("/api/auth/sessions", async (req, res) => {
 });
 
 app.post("/api/auth/sessions/revoke", async (req, res) => {
-  const auth = await requireUser(req, res); if (!auth) return;
+  const auth = await requireUser(req, res, "account"); if (!auth) return;
   if (!requireCsrf(req, res, auth)) return;
   const sid = String((req.body && req.body.sessionId) || "");
   if (!sid) return res.status(400).json({ ok: false, error: "NO_SESSION_ID" });
@@ -3012,7 +3032,7 @@ app.post("/api/auth/sessions/revoke", async (req, res) => {
 // 2000×8МБ строк в single-writer sqlite) — toggle-спам не должен блокировать event-loop.
 const rlConsent = makeRateLimiter({ windowMs: 60_000, max: 10, name: "auth-consent" });
 app.post("/api/auth/consent", rlConsent, async (req, res) => {
-  const auth = await requireUser(req, res); if (!auth) return;
+  const auth = await requireUser(req, res, "account"); if (!auth) return;
   if (!requireCsrf(req, res, auth)) return;
   const key = String((req.body && req.body.key) || "");
   const granted = !!(req.body && req.body.granted);
@@ -3139,7 +3159,7 @@ app.post("/api/auth/consent", rlConsent, async (req, res) => {
 
 // Full user-stream export (recon §5 — working function from day one, not a promise).
 app.get("/api/account/export", async (req, res) => {
-  const auth = await requireUser(req, res); if (!auth) return;
+  const auth = await requireUser(req, res, "account"); if (!auth) return;
   try {
     const data = await identityRepo.exportUserData(auth.user.id);
     identityRepo.audit("account_export", auth.user.id, { tables: data.table_list.length }, req.ip);
@@ -3152,8 +3172,10 @@ app.get("/api/account/export", async (req, res) => {
 // forget-the-stream account deletion (recon §1.3 carve-out (а) + §11 deletion-journal).
 // The durable record of the erasure is deletion_journal (audit_log cascade-deletes with the user).
 app.post("/api/account/delete", async (req, res) => {
-  const auth = await requireUser(req, res); if (!auth) return;
+  const auth = await requireUser(req, res, "account"); if (!auth) return;
   if (!requireCsrf(req, res, auth)) return;
+  const refusal = require("./auth/accountGuards").accountDeleteRefusal(auth);
+  if (refusal) return res.status(refusal.status).json({ ok: false, error: refusal.error });
   if (String((req.body && req.body.confirm) || "") !== "DELETE") {
     return res.status(400).json({ ok: false, error: "CONFIRM_REQUIRED", message: 'Pass {"confirm":"DELETE"}.' });
   }
@@ -3185,7 +3207,7 @@ const rlLearnerIngest = makeRateLimiter({ windowMs: 60_000, max: 60, name: "lear
 const rlLearnerRead = makeRateLimiter({ windowMs: 60_000, max: 120, name: "learner-read" });
 
 app.post("/api/learner/ingest", rlLearnerIngest, async (req, res) => {
-  const auth = await requireUser(req, res); if (!auth) return;
+  const auth = await requireUser(req, res, "account"); if (!auth) return;
   if (!requireCsrf(req, res, auth)) return;
   const body = req.body || {};
   // B2 — a caller-supplied user_id is NEVER authorization: mismatch → 403, zero writes.
@@ -3223,7 +3245,7 @@ const learnerProjectionRepo = require("./db/learnerProjectionRepo");
 const rlLearnerProj = makeRateLimiter({ windowMs: 60_000, max: 30, name: "learner-projections" });
 
 app.get("/api/learner/projections", rlLearnerProj, async (req, res) => {
-  const auth = await requireUser(req, res); if (!auth) return;
+  const auth = await requireUser(req, res, "account"); if (!auth) return;
   try {
     const rows = await learnerProjectionRepo.listProjections(auth.user.id, {
       dueBeforeMs: req.query.due_before ? Number(req.query.due_before) : null, limit: req.query.limit,
@@ -3233,7 +3255,7 @@ app.get("/api/learner/projections", rlLearnerProj, async (req, res) => {
 });
 
 app.post("/api/learner/projections/rebuild", rlLearnerProj, async (req, res) => {
-  const auth = await requireUser(req, res); if (!auth) return;
+  const auth = await requireUser(req, res, "account"); if (!auth) return;
   if (!requireCsrf(req, res, auth)) return;
   try { res.json({ ok: true, ...(await learnerProjectionRepo.rebuildAll(auth.user.id)) }); }
   catch (e) { res.status(500).json({ ok: false, error: "REBUILD_FAILED", message: e.message }); }
@@ -3243,7 +3265,7 @@ app.post("/api/learner/projections/rebuild", rlLearnerProj, async (req, res) => 
 // projection. Surfaced in the Room's ☁ modal so the owner's profile continuously re-proves
 // replay==stored on every sync (the recon's «на реальном профиле» requirement, always-on).
 app.get("/api/learner/oracle", rlLearnerProj, async (req, res) => {
-  const auth = await requireUser(req, res); if (!auth) return;
+  const auth = await requireUser(req, res, "account"); if (!auth) return;
   try { res.json({ ok: true, ...(await learnerProjectionRepo.oracle(auth.user.id, { sample: req.query.sample })) }); }
   catch (e) { res.status(500).json({ ok: false, error: "ORACLE_FAILED", message: e.message }); }
 });
@@ -3259,7 +3281,7 @@ const learnerGraphRepo = require("./db/learnerGraphRepo");
 const rlLearnerGraph = makeRateLimiter({ windowMs: 60_000, max: 60, name: "learner-graph" });
 
 app.get("/api/learner/due", rlLearnerGraph, async (req, res) => {
-  const auth = await requireUser(req, res); if (!auth) return;
+  const auth = await requireUser(req, res, "account"); if (!auth) return;
   try {
     const rows = await learnerGraphRepo.getDue(auth.user.id, { nowMs: req.query.now ? Number(req.query.now) : null, limit: req.query.limit });
     res.json({ ok: true, rows });
@@ -3267,19 +3289,19 @@ app.get("/api/learner/due", rlLearnerGraph, async (req, res) => {
 });
 
 app.get("/api/learner/known", rlLearnerGraph, async (req, res) => {
-  const auth = await requireUser(req, res); if (!auth) return;
+  const auth = await requireUser(req, res, "account"); if (!auth) return;
   try { res.json({ ok: true, words: await learnerGraphRepo.getKnownWords(auth.user.id) }); }
   catch (e) { res.status(500).json({ ok: false, error: "KNOWN_FAILED", message: e.message }); }
 });
 
 app.get("/api/learner/weak", rlLearnerGraph, async (req, res) => {
-  const auth = await requireUser(req, res); if (!auth) return;
+  const auth = await requireUser(req, res, "account"); if (!auth) return;
   try { res.json({ ok: true, rows: await learnerGraphRepo.getWeakWords(auth.user.id, { limit: req.query.limit }) }); }
   catch (e) { res.status(500).json({ ok: false, error: "WEAK_FAILED", message: e.message }); }
 });
 
 app.get("/api/learner/context", rlLearnerGraph, async (req, res) => {
-  const auth = await requireUser(req, res); if (!auth) return;
+  const auth = await requireUser(req, res, "account"); if (!auth) return;
   try { res.json({ ok: true, ...(await learnerGraphRepo.getAgentContext(auth.user.id, { nowMs: req.query.now ? Number(req.query.now) : null })) }); }
   catch (e) { res.status(500).json({ ok: false, error: "CONTEXT_FAILED", message: e.message }); }
 });
@@ -3296,7 +3318,7 @@ const keyingService = require("./db/keyingService");
 const rlLearnerKeying = makeRateLimiter({ windowMs: 60_000, max: 30, name: "learner-keying" });
 
 app.post("/api/learner/keying/resolve", rlLearnerKeying, async (req, res) => {
-  const auth = await requireUser(req, res); if (!auth) return;
+  const auth = await requireUser(req, res, "account"); if (!auth) return;
   if (!requireCsrf(req, res, auth)) return;
   const words = Array.isArray(req.body && req.body.words) ? req.body.words : null;
   if (!words || !words.length) return res.status(400).json({ ok: false, error: "NO_WORDS" });
@@ -3308,7 +3330,7 @@ app.post("/api/learner/keying/resolve", rlLearnerKeying, async (req, res) => {
 });
 
 app.get("/api/learner/keying/status", rlLearnerKeying, async (req, res) => {
-  const auth = await requireUser(req, res); if (!auth) return;
+  const auth = await requireUser(req, res, "account"); if (!auth) return;
   res.json({ ok: true, ...keyingService.status() });
 });
 
@@ -4380,7 +4402,7 @@ function requireCourseIdentity(req, res, auth) {
 }
 
 app.get('/api/learner/course-progress/:courseId', rlLearnerArtifacts, async (req, res) => {
-  const auth = await requireUser(req, res); if (!auth) return;
+  const auth = await requireUser(req, res, "account"); if (!auth) return;
   if (!requireCourseIdentity(req, res, auth)) return;
   if (!(await requireArtifactConsent(req, res, auth))) return;
   try {
@@ -4391,21 +4413,22 @@ app.get('/api/learner/course-progress/:courseId', rlLearnerArtifacts, async (req
   } catch (_) { res.status(500).json({ error: 'COURSE_PROGRESS_GET_FAILED' }); }
 });
 app.put('/api/learner/course-progress/:courseId', rlLearnerArtifacts, async (req, res) => {
-  const auth = await requireUser(req, res); if (!auth) return;
+  const auth = await requireUser(req, res, "account"); if (!auth) return;
   if (!requireCourseIdentity(req, res, auth)) return;
   if (!requireCsrf(req, res, auth)) return;
   if (!(await requireArtifactConsent(req, res, auth))) return;
   try {
     const out = await learnerArtifactsRepo.putCourseProgress(auth.user.id, auth.session.deviceId,
-      req.params.courseId, req.body?.payload, req.body?.baseDigest);
+      req.params.courseId, req.body?.payload, req.body?.baseDigest,
+      { quotaBytes: require("./auth/accountGuards").cloudQuotaFor(auth) });
     if (out.conflict) return res.status(409).json(out);
-    if (!out.ok) return res.status(out.error === 'PAYLOAD_TOO_BIG' ? 413 : 400).json(out);
+    if (!out.ok) return res.status(out.error === 'PAYLOAD_TOO_BIG' || out.error === 'CLOUD_QUOTA_EXCEEDED' ? 413 : 400).json(out);
     res.json(out);
   } catch (_) { res.status(500).json({ error: 'COURSE_PROGRESS_PUT_FAILED' }); }
 });
 
 app.get("/api/learner/artifacts", rlLearnerArtifacts, async (req, res) => {
-  const auth = await requireUser(req, res); if (!auth) return;
+  const auth = await requireUser(req, res, "account"); if (!auth) return;
   if (!(await requireArtifactConsent(req, res, auth))) return;
   try {
     const rows = await learnerArtifactsRepo.list(auth.user.id);
@@ -4423,7 +4446,7 @@ app.get("/api/learner/artifacts", rlLearnerArtifacts, async (req, res) => {
 });
 
 app.get("/api/learner/artifacts/get", rlLearnerArtifacts, async (req, res) => {
-  const auth = await requireUser(req, res); if (!auth) return;
+  const auth = await requireUser(req, res, "account"); if (!auth) return;
   if (!(await requireArtifactConsent(req, res, auth))) return;
   try {
     const kind = String(req.query.kind || learnerArtifactsRepo.KIND);
@@ -4446,7 +4469,7 @@ app.get("/api/learner/artifacts/get", rlLearnerArtifacts, async (req, res) => {
 // парсить мегабайты. Порядок: rate-limit → auth → CSRF (заголовок, тело не нужно) → consent → parse.
 const _artifactsJson = bodyParser.json({ limit: "32mb" });
 const _mwArtifactsUser = (req, res, next) => {
-  requireUser(req, res).then((auth) => { if (!auth) return; req._auth = auth; next(); })
+  requireUser(req, res, "account").then((auth) => { if (!auth) return; req._auth = auth; next(); })
     .catch(() => { try { res.status(500).json({ ok: false, error: "AUTH_FAILED" }); } catch (_) {} });
 };
 app.post(LEARNER_ARTIFACTS_PUT_PATH, rlLearnerArtifacts,
@@ -4456,8 +4479,9 @@ app.post(LEARNER_ARTIFACTS_PUT_PATH, rlLearnerArtifacts,
   _artifactsJson,
   async (req, res) => {
     try {
-      const out = await learnerArtifactsRepo.put(req._auth.user.id, req._auth.session.deviceId, req.body || {});
-      if (out.ok === false) return res.status(400).json(out);
+      const out = await learnerArtifactsRepo.put(req._auth.user.id, req._auth.session.deviceId, req.body || {},
+        { quotaBytes: require("./auth/accountGuards").cloudQuotaFor(req._auth) });
+      if (out.ok === false) return res.status(out.error === "CLOUD_QUOTA_EXCEEDED" ? 413 : 400).json(out);
       res.json(out);
     } catch (e) { res.status(500).json({ ok: false, error: "ARTIFACT_PUT_FAILED", message: e.message }); }
   });
@@ -4467,7 +4491,7 @@ app.post(LEARNER_ARTIFACTS_PUT_PATH, rlLearnerArtifacts,
 // (сокращение данных НЕ запирается за новым согласием — критика F2-10; requireArtifactConsent
 // проверяет только granted, и при ужесточении карты до v2 этот роут ОСТАЁТСЯ на any-version).
 app.post("/api/learner/artifacts/delete", rlLearnerArtifacts, async (req, res) => {
-  const auth = await requireUser(req, res); if (!auth) return;
+  const auth = await requireUser(req, res, "account"); if (!auth) return;
   if (!requireCsrf(req, res, auth)) return;
   if (!(await requireArtifactConsentAnyVersion(req, res, auth))) return;
   try {
@@ -5317,7 +5341,7 @@ function groupCorpusFileSha256(file) {
 }
 
 app.get("/api/group-corpora", rlGroupCorpus, async (req, res) => {
-  const auth = await requireUser(req, res); if (!auth) return;
+  const auth = await requireUser(req, res, "account"); if (!auth) return;
   try {
     const corpora = await groupCorpusRepo.listCorpora(auth.user.id);
     return res.json({ ok: true, schema_version: "group_corpora.1.0.0", corpora });
@@ -5362,7 +5386,7 @@ app.post("/api/group-corpora/:corpusId/members/:userId/status",rlGroupInviteOwne
 });
 
 app.get("/api/group-corpora/:corpusId/works", rlGroupCorpus, async (req, res) => {
-  const auth = await requireUser(req, res); if (!auth) return;
+  const auth = await requireUser(req, res, "account"); if (!auth) return;
   try {
     const out = await groupCorpusRepo.listWorks(auth.user.id, req.params.corpusId);
     return res.json({ ok: true, schema_version: "group_corpus_catalog.1.0.0", ...out });
@@ -5386,7 +5410,7 @@ function decodeGroupLearningCursor(value, signature) {
 // corpus. The Worker-built sidecar contains only aggregate pid frequencies and
 // exact revision bindings: no title/body/translation, learner state or identity.
 app.get("/api/group-corpora/:corpusId/learning-index", rlGroupCorpus, async (req, res) => {
-  const auth = await requireUser(req, res); if (!auth) return;
+  const auth = await requireUser(req, res, "account"); if (!auth) return;
   try {
     const out = await groupCorpusRepo.getLearningIndex(auth.user.id, req.params.corpusId);
     const index = out.index;
@@ -5484,7 +5508,7 @@ app.post("/api/group-corpora/:corpusId/import/backup",rlGroupCorpus,requireGroup
   });
 
 app.get("/api/group-corpora/:corpusId/works/:workId", rlGroupCorpus, async (req, res) => {
-  const auth = await requireUser(req, res); if (!auth) return;
+  const auth = await requireUser(req, res, "account"); if (!auth) return;
   try {
     const out = await groupCorpusRepo.getWork(auth.user.id, req.params.corpusId, req.params.workId);
     const st = await fs.promises.stat(out.absolute_path);
@@ -5497,7 +5521,7 @@ app.get("/api/group-corpora/:corpusId/works/:workId", rlGroupCorpus, async (req,
 });
 
 app.get("/api/group-corpora/:corpusId/audio/:assetKey/timing", rlGroupCorpus, async (req, res) => {
-  const auth = await requireUser(req, res); if (!auth) return;
+  const auth = await requireUser(req, res, "account"); if (!auth) return;
   try {
     const out = await groupCorpusRepo.getAudioTiming(auth.user.id, req.params.corpusId, req.params.assetKey);
     const st = await fs.promises.stat(out.absolute_path);
@@ -5512,7 +5536,7 @@ app.get("/api/group-corpora/:corpusId/audio/:assetKey/timing", rlGroupCorpus, as
 });
 
 app.get("/api/group-corpora/:corpusId/audio/:assetKey", rlGroupCorpus, async (req, res) => {
-  const auth = await requireUser(req, res); if (!auth) return;
+  const auth = await requireUser(req, res, "account"); if (!auth) return;
   try {
     const out = await groupCorpusRepo.getAudio(auth.user.id, req.params.corpusId, req.params.assetKey);
     const st = await fs.promises.stat(out.absolute_path);
@@ -5537,13 +5561,13 @@ const nudgeCoordinator = require("./db/nudgeCoordinator");              // Wave 
 const rlPush = makeRateLimiter({ windowMs: 60_000, max: 30, name: "push" });
 
 app.get("/api/push/vapid-key", rlPush, async (req, res) => {
-  const auth = await requireUser(req, res); if (!auth) return;
+  const auth = await requireUser(req, res, "account"); if (!auth) return;
   try { res.json({ ok: true, key: pushRepo.ensureVapid().publicKey }); }
   catch (e) { res.status(503).json({ ok: false, error: "PUSH_UNAVAILABLE", message: e.message }); }
 });
 
 app.post("/api/push/subscribe", rlPush, async (req, res) => {
-  const auth = await requireUser(req, res); if (!auth) return;
+  const auth = await requireUser(req, res, "account"); if (!auth) return;
   if (!requireCsrf(req, res, auth)) return;
   try {
     const out = await pushRepo.subscribe(auth.user.id, auth.session.deviceId, (req.body && req.body.subscription) || req.body);
@@ -5554,14 +5578,14 @@ app.post("/api/push/subscribe", rlPush, async (req, res) => {
 });
 
 app.post("/api/push/unsubscribe", rlPush, async (req, res) => {
-  const auth = await requireUser(req, res); if (!auth) return;
+  const auth = await requireUser(req, res, "account"); if (!auth) return;
   if (!requireCsrf(req, res, auth)) return;
   try { res.json(await pushRepo.unsubscribe(auth.user.id, req.body && req.body.endpoint)); }
   catch (e) { res.status(500).json({ ok: false, error: "UNSUBSCRIBE_FAILED", message: e.message }); }
 });
 
 app.get("/api/push/status", rlPush, async (req, res) => {
-  const auth = await requireUser(req, res); if (!auth) return;
+  const auth = await requireUser(req, res, "account"); if (!auth) return;
   try { res.json({ ok: true, ...(await pushRepo.status(auth.user.id)) }); }
   catch (e) { res.status(500).json({ ok: false, error: "STATUS_FAILED", message: e.message }); }
 });
@@ -5610,7 +5634,7 @@ setInterval(() => {
 }, 15 * 60_000).unref();
 
 app.get("/api/learner/log", rlLearnerRead, async (req, res) => {
-  const auth = await requireUser(req, res); if (!auth) return;
+  const auth = await requireUser(req, res, "account"); if (!auth) return;
   try {
     // ROWID cursor (hole-free under the txn-lock; see learnerLogRepo.readLog). Legacy `since`
     // (ISO ingested_at) is deliberately IGNORED — an old cursor value restarts the scan from 0,
@@ -5623,7 +5647,7 @@ app.get("/api/learner/log", rlLearnerRead, async (req, res) => {
 });
 
 app.get("/api/learner/counts", rlLearnerRead, async (req, res) => {
-  const auth = await requireUser(req, res); if (!auth) return;
+  const auth = await requireUser(req, res, "account"); if (!auth) return;
   try { res.json({ ok: true, ...(await learnerLogRepo.counts(auth.user.id)) }); }
   catch (e) { res.status(500).json({ ok: false, error: "COUNTS_FAILED", message: e.message }); }
 });

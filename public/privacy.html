@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="ru" dir="ltr">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LinguistPro · Конфиденциальность / Privacy</title>
+<style>
+  body { margin: 0; font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; color: #1f2933; background: #faf8f4; }
+  main { max-width: 720px; margin: 0 auto; padding: 24px 20px 64px; }
+  h1 { font-size: 26px; margin: 8px 0 4px; } h2 { font-size: 19px; margin: 28px 0 6px; }
+  .brand { color: inherit; text-decoration: none; font-weight: 700; }
+  .meta { color: #616e7c; font-size: 14px; } a { color: #1d5fa8; }
+  hr { border: 0; border-top: 1px solid #e4ded3; margin: 40px 0; }
+</style>
+</head>
+<body>
+<main>
+<a class="brand" href="/library.html">LinguistPro</a> · <a href="#en">English</a> · <a href="/terms.html">Условия / Terms</a>
+
+<section lang="ru">
+<h1>Политика конфиденциальности</h1>
+<p class="meta">Действует с 10 декабря 2026 г.</p>
+<p>LinguistPro — некоммерческое приложение для изучения иврита. Оно работает и без аккаунта: всё, что вы делаете, хранится на вашем устройстве. Аккаунт нужен только для синхронизации между устройствами.</p>
+
+<h2 id="ru-stored">Что хранится на сервере</h2>
+<ul>
+  <li>При входе через Google — только постоянный идентификатор вашего аккаунта Google (поле <code>sub</code>). По нему сервер узнаёт вас при следующем входе.</li>
+  <li>Данные, которые вы сами синхронизируете: память слов, пометки, прогресс курса и — только если вы включили эту галочку — тексты из «Мои тексты» с заметками.</li>
+  <li>Служебные записи: сессии входа (идентификатор устройства, IP-адрес и строка браузера (User-Agent), время входа и истечения), подписка на уведомления, если вы её включили, и журнал безопасности (время действия и IP-адрес). Записи о неудачных попытках входа не связаны ни с каким аккаунтом и хранятся для защиты сервиса.</li>
+</ul>
+
+<h2 id="ru-notStored">Что не хранится</h2>
+<p>Адрес почты и имя не хранятся: приложение запрашивает у Google только идентификатор (scope <code>openid</code>). Пароли от Google приложение не видит. Рекламы нет, данные не продаются. Когда вы сами пользуетесь озвучкой, переводом или ИИ-объяснением, нужный фрагмент текста отправляется на обработку сервису, который это делает (Google Cloud — озвучка и перевод, Google Gemini — объяснения), или сервису вашего собственного ключа. Файл cookie нужен только для входа (<code>lp_session</code>) и для защиты входа через Google (<code>lp_g_state</code>, живёт 10 минут).</p>
+
+<h2 id="ru-deletion">Удаление и выгрузка</h2>
+<p>В окне ☁ «Синхронизация» → «Мои данные» можно скачать всё, что хранит сервер, и удалить аккаунт. Удаление стирает с сервера все ваши данные, сессии и связь с аккаунтом Google сразу. Копии на ваших устройствах остаются у вас, пока вы не удалите их там.</p>
+
+<h2 id="ru-contact">Связь</h2>
+<p>Вопросы и запросы — через страницу проекта: <a href="https://github.com/SindromRadioSpb/tts-prototype-android/issues">github.com/SindromRadioSpb/tts-prototype-android/issues</a>.</p>
+</section>
+
+<hr>
+
+<section id="en" lang="en">
+<h1>Privacy policy</h1>
+<p class="meta">Effective 10 December 2026.</p>
+<p>LinguistPro is a non-commercial app for learning Hebrew. It works without an account: everything you do is kept on your device. An account is needed only to sync between your devices.</p>
+
+<h2 id="en-stored">What the server stores</h2>
+<ul>
+  <li>When you sign in with Google — only the permanent identifier of your Google account (the <code>sub</code> field), used to recognise you next time.</li>
+  <li>The data you choose to sync: word memory, marks, course progress and — only if you tick that box — the texts in “My texts” with their notes.</li>
+  <li>Service records: sign-in sessions (device identifier, IP address and browser string (User-Agent), sign-in and expiry times), a notification subscription if you turn it on, and a security log (time of action and IP address). Records of failed sign-in attempts are not tied to any account and are kept to protect the service.</li>
+</ul>
+
+<h2 id="en-notStored">What is not stored</h2>
+<p>Your email address and name are not stored: the app asks Google only for the identifier (scope <code>openid</code>). The app never sees your Google password. There is no advertising and data is not sold. When you use speech, translation or AI explanations, the piece of text involved is sent for processing to the service that does it (Google Cloud for speech and translation, Google Gemini for explanations), or to the service of your own key. Cookies are used only for sign-in (<code>lp_session</code>) and to protect the Google sign-in (<code>lp_g_state</code>, lives 10 minutes).</p>
+
+<h2 id="en-deletion">Deletion and export</h2>
+<p>In the ☁ “Sync” dialog → “My data” you can download everything the server keeps and delete your account. Deletion erases all your data, sessions and the link to your Google account from the server at once. Copies on your devices stay yours until you remove them there.</p>
+
+<h2 id="en-contact">Contact</h2>
+<p>Questions and requests — through the project page: <a href="https://github.com/SindromRadioSpb/tts-prototype-android/issues">github.com/SindromRadioSpb/tts-prototype-android/issues</a>.</p>
+</section>
+</main>
+</body>
+</html>

@@ -1847,7 +1847,13 @@
     .room-cloud-status.err { color: #c0392b; }
     .room-cloud-status.ok { color: var(--accent); }
     .room-cloud-login { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-    .room-cloud-login[hidden] { display: none; }   /* author display:flex beats UA [hidden] — known trap */
+    .room-cloud-login[hidden] { display: none; }
+.room-cloud-login-wrap { display: grid; gap: 10px; }
+.room-cloud-login-wrap[hidden] { display: none; }
+.room-cloud-google { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 10px 16px; border-radius: 8px; background: var(--accent); color: var(--accent-contrast); font-size: 15px; font-weight: 600; text-decoration: none; }
+.room-cloud-google[hidden] { display: none; }
+.room-cloud-owner-login summary { cursor: pointer; font-size: 13px; color: var(--text-secondary); padding: 4px 0; }
+.room-cloud-owner-login .room-cloud-login { margin-top: 8px; }   /* author display:flex beats UA [hidden] — known trap */
     .room-cloud-login input { flex: 1 1 180px; min-width: 0; padding: 8px 10px; border: 1px solid var(--border-soft); border-radius: 8px; background: var(--bg-main); color: var(--text-primary); font-size: 14px; }
     .room-cloud-login button, .room-cloud-actions button, .room-cloud-actions a { width: auto; background: var(--accent); color: var(--accent-contrast); border: 0; border-radius: 8px; padding: 8px 14px; font-size: 14px; cursor: pointer; }
     .room-cloud-actions a { display: inline-flex; align-items: center; text-decoration: none; min-height: 40px; }
@@ -3494,7 +3500,9 @@
       <span class="room-footer-credit"><span data-i18n="footer.madeBy">Made with ❤️ by</span> <span data-i18n="footer.devName">Kolosei Peter</span></span>
       <a href="https://github.com/SindromRadioSpb/tts-prototype-android" target="_blank" rel="noopener" data-i18n="footer.githubLink">GitHub</a>
       <a href="/db-diagnostics.html" target="_blank" rel="noopener" data-i18n="dashboard.secDiag">Диагностика системы</a>
-      <button class="room-footer-version" id="roomFooterVersion" type="button" data-i18n-title="room.footer.about" title="О Зале">v3.11.967</button>
+      <a href="/privacy.html" target="_blank" rel="noopener" data-i18n="room.cloud.privacyLink">Конфиденциальность</a>
+      <a href="/terms.html" target="_blank" rel="noopener" data-i18n="room.cloud.termsLink">Условия</a>
+      <button class="room-footer-version" id="roomFooterVersion" type="button" data-i18n-title="room.footer.about" title="О Зале">v3.11.968</button>
     </p>
   </div>
 </div>
@@ -3507,19 +3515,29 @@
   <div class="room-about-card">
     <button class="room-about-x room-vf1-focus" type="button" aria-label="Закрыть" data-i18n-aria-label="room.about.close" data-i18n-title="room.about.close" title="Закрыть" data-room-icon="lp-icon-close" data-cloud-close="1"><span class="room-icon-fallback" aria-hidden="true">✕</span></button>
     <h2 id="roomCloudTitle" class="room-modal-title"><span data-room-icon="lp-icon-sync" aria-hidden="true"><span class="room-icon-fallback" aria-hidden="true">☁</span></span><span data-i18n="room.cloud.title">Синхронизация</span></h2>
-    <p class="room-cloud-intro" data-i18n="room.cloud.intro">Память слов и ручные пометки синхронизируются между вашими устройствами. Владелец входит по секрету, участник закрытой группы — по одноразовой ссылке.</p>
+    <p class="room-cloud-intro" data-i18n="room.cloud.intro">Память слов и ручные пометки синхронизируются между вашими устройствами. Войдите через Google — аккаунт создастся сам. Участник закрытой группы входит по одноразовой ссылке.</p>
     <div id="roomCloudStatus" class="room-cloud-status" aria-live="polite"></div>
     <details id="roomCloudAccountHelp" class="group-access-help">
       <summary data-i18n="room.groupAccess.helpTitle">Как устроен вход и доступ</summary>
-      <p id="roomCloudAccountHelpBody" data-i18n="room.groupAccess.helpGuest">Владелец входит по секрету ниже. Участник открывает одноразовую ссылку, которую прислал владелец. Ссылку следует открывать на своём устройстве или в отдельном профиле браузера.</p>
+      <p id="roomCloudAccountHelpBody" data-i18n="room.groupAccess.helpGuest">Войдите через Google: отдельной регистрации нет, почта и имя не сохраняются. Владелец входит по секрету в блоке «Вход владельца». Участник открывает одноразовую ссылку, которую прислал владелец. Ссылку следует открывать на своём устройстве или в отдельном профиле браузера.</p>
     </details>
-    <div id="roomCloudLoginBox" class="room-cloud-login" hidden>
-      <input id="roomCloudSecret" type="password" autocomplete="off" data-i18n-placeholder="room.cloud.secretPh" placeholder="Секрет владельца" data-i18n-aria-label="room.cloud.secretPh" aria-label="Секрет владельца">
-      <button id="roomCloudLoginBtn" type="button" data-i18n="room.cloud.login">Войти</button>
+    <div id="roomCloudLoginBox" class="room-cloud-login-wrap" hidden>
+      <!-- Accounts for everyone (2026-12-10): Google first; the owner's secret folded below it. -->
+      <a id="roomCloudGoogle" class="room-cloud-google" href="/api/auth/google/start?return=%2Flibrary.html%23cloud&amp;mode=login" hidden><span aria-hidden="true">G</span> <span data-i18n="room.cloud.googleLogin">Войти через Google</span></a>
+      <details id="roomCloudOwnerLogin" class="room-cloud-owner-login">
+        <summary data-i18n="room.cloud.ownerLogin">Вход владельца</summary>
+        <div class="room-cloud-login">
+          <input id="roomCloudSecret" type="password" autocomplete="off" data-i18n-placeholder="room.cloud.secretPh" placeholder="Секрет владельца" data-i18n-aria-label="room.cloud.secretPh" aria-label="Секрет владельца">
+          <button id="roomCloudLoginBtn" type="button" data-i18n="room.cloud.login">Войти</button>
+        </div>
+      </details>
+      <p class="room-cloud-hint room-cloud-legal"><a href="/privacy.html" target="_blank" rel="noopener" data-i18n="room.cloud.privacyLink">Конфиденциальность</a> · <a href="/terms.html" target="_blank" rel="noopener" data-i18n="room.cloud.termsLink">Условия</a></p>
     </div>
     <div id="roomCloudPanel" hidden>
       <div id="roomCloudRole" class="group-access-role"></div>
-      <div class="group-access-actions"><button id="roomCloudGroupAccess" type="button" class="room-cloud-ghost" hidden data-i18n="room.groupAccess.open">Доступ к учебной группе</button></div>
+      <div class="group-access-actions"><button id="roomCloudGroupAccess" type="button" class="room-cloud-ghost" hidden data-i18n="room.groupAccess.open">Доступ к учебной группе</button>
+        <a id="roomCloudGoogleLink" class="room-cloud-ghost" href="/api/auth/google/start?return=%2Flibrary.html%23cloud&amp;mode=link" hidden data-i18n="room.cloud.googleLink">Привязать вход через Google</a>
+        <span id="roomCloudGoogleLinked" class="room-cloud-hint" hidden data-i18n="room.cloud.googleLinked">✓ Вход через Google привязан</span></div>
       <div id="roomCloudInfo" class="room-cloud-info"></div>
       <!-- тап по строке с ⓘ раскрывает пояснение (title-тултипы не работают @380px) -->
       <div id="roomCloudExplain" class="room-cloud-hint room-cloud-explain" hidden></div>
@@ -3671,9 +3689,9 @@
      до TTL 30 мин), завершение — только явной кнопкой с подтверждением. -->
 
 <!-- i18n: locales BEFORE core (sets <html dir> for Hebrew) -->
-    <script src="/i18n/locales/ru.js?v=952"></script>
-    <script src="/i18n/locales/en.js?v=952"></script>
-    <script src="/i18n/locales/he.js?v=952"></script>
+    <script src="/i18n/locales/ru.js?v=968"></script>
+    <script src="/i18n/locales/en.js?v=968"></script>
+    <script src="/i18n/locales/he.js?v=968"></script>
 <script src="/i18n/index.js"></script>
 
 <!-- JSZip (precached) — used by library-ui.js to unzip the shipped canon bundle on first visit. -->
@@ -3705,7 +3723,7 @@
 <script src="/js/train-queue.js?v=461"></script>
 <script src="/js/retention-report.js?v=461"></script>
 <!-- CLG-P3 — Cloud Sync engine (dormant until explicit login+sync; local-first Tier 1 untouched) -->
-    <script src="/js/cloud-sync.js?v=943"></script>
+    <script src="/js/cloud-sync.js?v=968"></script>
     <script src="/js/personal-corrections.js?v=944"></script>
     <script src="/js/dot-corpora-owner.js?v=946"></script>
     <!-- CLG-P9 — «Дом наставника»: API-only модуль (скелет Mini App P8); данные только из cloud API,
@@ -3847,7 +3865,7 @@
 <script src="/js/news-reader.js?v=912"></script>
 <script src="/js/news-local-sweep.js?v=885"></script>
 <script src="/js/yael-room-entry.js?v=1" defer></script>
-<script type="module" src="/js/library-ui.js?v=958"></script>
+<script type="module" src="/js/library-ui.js?v=969"></script>
 <script src="/js/tutor-client.js?v=2"></script>
 <script src="/js/tutor-practice.js?v=2"></script>
 <script src="/js/tutor-notebook.js?v=718"></script>

@@ -2931,7 +2931,7 @@ window.I18N_LOCALES.en = {
     cloud: {
       btn: "Sync",
       title: "Sync",
-      intro: "Word memory and manual marks sync across your devices. The owner signs in with the secret; a private-group member uses a one-time link.",
+      intro: "Word memory and manual marks sync across your devices. Sign in with Google — the account is created for you. A private-group member uses a one-time link.",
       secretPh: "Owner secret",
       login: "Log in",
       loggingIn: "Logging in…",
@@ -2955,6 +2955,8 @@ window.I18N_LOCALES.en = {
         serverSaved: "Server data downloaded. Download tutor conversations separately.", deleted: "Account deleted. Remove local materials on other devices separately.",
         deletedLocalFailed: "Account deleted, but tutor conversations could not be cleared from this browser.", failed: "Could not complete this action. Check your sign-in and try again."
       },
+      privacyLink: "Privacy", termsLink: "Terms", googleLogin: "Sign in with Google", ownerLogin: "Owner sign-in", googleLink: "Link Google sign-in", googleLinked: "✓ Google sign-in linked",
+      googleErrState: "The sign-in expired — press “Sign in with Google” again.", googleErrCancelled: "Google sign-in was cancelled.", googleErrGeneric: "Could not sign in with Google. Please try again.", googleErrTaken: "This Google account is already linked to another LinguistPro account.",
       badSecret: "Wrong secret",
       tooMany: "Too many attempts — wait 10 minutes",
       oracleOk: "Cloud projections (oracle)",
@@ -3046,7 +3048,7 @@ window.I18N_LOCALES.en = {
       draftCreateFail: "Could not create the draft in the library",
       compFail: "Could not build questions — try again.",
       ownCompAck: "The mentor will send up to 5 sentences of this text (from the selected one) to an external LLM and spend 1 call from the daily limit. Continue?",
-      err: "Could not get an explanation",
+      learnerOnly: "The server AI helper is available to the owner and study-group members for now.", err: "Could not get an explanation",
       purged: "Stored explanations cleared",
     },
     // PAS-C2 — constrained writing practice (mentor home)
@@ -3361,8 +3363,8 @@ window.I18N_LOCALES.en = {
       audioPresent: "Audio", audioFull: "Full audio", audioPartial: "Partial audio", audioNone: "Audio unavailable", video: "Video",
     },
     groupAccess: {
-      title: "Study group access", open: "Study group access", manage: "Members and invitations", helpTitle: "How sign-in and access work", helpGuest: "The owner signs in with the secret below. A member opens the one-time link sent by the owner. Open it on your own device or in a separate browser profile.",
-      ownerRole: "Signed in as owner", memberRole: "Signed in as member", owner: "owner", memberBadge: "member", newMemberEyebrow: "New person", ownerIntro: "This link creates a separate member and separate learning progress.",
+      title: "Study group access", open: "Study group access", manage: "Members and invitations", helpTitle: "How sign-in and access work", helpGuest: "Sign in with Google: there is no separate sign-up, and your email and name are not stored. The owner uses the secret under “Owner sign-in”. A member opens the one-time link sent by the owner. Open it on your own device or in a separate browser profile.",
+      ownerRole: "Signed in as owner", learnerRole: "Signed in with Google", memberRole: "Signed in as member", owner: "owner", memberBadge: "member", newMemberEyebrow: "New person", ownerIntro: "This link creates a separate member and separate learning progress.",
       createJoin: "Invite a new member", copy: "Copy", copied: "Link copied", copyManual: "Copy the selected link manually", expires: "Valid until", membersTitle: "Members", invitesTitle: "Invitation and sign-in history", active: "access active", revoked: "access revoked", activeMembers: "with active access", revokedMembers: "access revoked", pendingInvites: "awaiting acceptance", refresh: "↻ Refresh", refreshed: "Updated",
       newLogin: "Link to this account", loginDoesNotCreate: "Opens this account; does not create a new member.", revokeMember: "Revoke access", restoreMember: "Restore access", revokeConfirm: "Revoke this member's corpus access? Their open sessions will immediately stop seeing the corpus.", revokeInvite: "Revoke link", joinKind: "New member creation", loginKind: "Existing account sign-in", joinTicket: "Invitation for a new member", loginTicket: "Link to account",
       historyHint: "This ledger shows whether a new member was created or an existing account signed in.", noHistory: "No history yet", inviteActive: "pending", inviteUsed: "used", inviteRevoked: "revoked", inviteExpired: "expired", newMember: "new member", unknownMember: "unknown member", added: "Added", lastSignIn: "Last sign-in", neverSignedIn: "not signed in yet", created: "Created", usedAt: "Used", revokedAt: "Revoked",

@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.967";
+const CACHE_VERSION = "v3.11.968";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -152,7 +152,7 @@ const PRECACHE_URLS = [
   "/css/pronunciation.css",
   "/js/pronunciation-lab.js",
   "/js/pronunciation-entry.js",
-  "/js/library-ui.js?v=958",
+  "/js/library-ui.js?v=969",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-reader.js?v=912",
@@ -238,7 +238,7 @@ const PRECACHE_URLS = [
   "/js/train-queue.js?v=461",
   "/js/retention-report.js?v=461",
   // CLG-P3 — Cloud Sync engine (dormant until explicit login+sync)
-  "/js/cloud-sync.js?v=943",
+  "/js/cloud-sync.js?v=968",
   "/js/personal-corrections.js?v=944",
   "/js/dot-corpora-owner.js?v=946",
   "/js/publication-center.js?v=520",
@@ -401,9 +401,9 @@ const PRECACHE_URLS = [
   "/data/benyehuda/corpus-catalog-v13.json",
   // i18n
   "/i18n/index.js",
-  "/i18n/locales/ru.js?v=952",
-  "/i18n/locales/en.js?v=952",
-  "/i18n/locales/he.js?v=952",
+  "/i18n/locales/ru.js?v=968",
+  "/i18n/locales/en.js?v=968",
+  "/i18n/locales/he.js?v=968",
   // Local DB layer (OPFS + wa-sqlite WASM glue)
   "/db/wa-sqlite.mjs",
   "/db/wa-sqlite.wasm",

@@ -2941,7 +2941,7 @@ window.I18N_LOCALES.he = {
     cloud: {
       btn: "סנכרון",
       title: "סנכרון",
-      intro: "זיכרון המילים והסימונים הידניים מסתנכרנים בין המכשירים שלך. הבעלים נכנס באמצעות הסוד, וחבר בקבוצה סגורה באמצעות קישור חד-פעמי.",
+      intro: "זיכרון המילים והסימונים הידניים מסתנכרנים בין המכשירים שלך. היכנסו עם Google — החשבון נוצר אוטומטית. חבר בקבוצה סגורה נכנס באמצעות קישור חד-פעמי.",
       secretPh: "סוד הבעלים",
       login: "כניסה",
       loggingIn: "נכנס…",
@@ -2965,6 +2965,8 @@ window.I18N_LOCALES.he = {
         serverSaved: "נתוני השרת הורדו. הורידו את השיחות עם המורה בנפרד.", deleted: "החשבון נמחק. מחקו חומרים מקומיים במכשירים אחרים בנפרד.",
         deletedLocalFailed: "החשבון נמחק, אך לא ניתן היה לנקות את השיחות עם המורה בדפדפן הזה.", failed: "לא ניתן להשלים את הפעולה. בדקו את הכניסה ונסו שוב."
       },
+      privacyLink: "פרטיות", termsLink: "תנאים", googleLogin: "כניסה עם Google", ownerLogin: "כניסת בעלים", googleLink: "קישור כניסה עם Google", googleLinked: "✓ כניסה עם Google מקושרת",
+      googleErrState: "פג תוקף הכניסה — לחצו שוב על „כניסה עם Google”.", googleErrCancelled: "הכניסה עם Google בוטלה.", googleErrGeneric: "הכניסה עם Google נכשלה. נסו שוב.", googleErrTaken: "חשבון Google זה כבר מקושר לחשבון LinguistPro אחר.",
       badSecret: "סוד שגוי",
       tooMany: "יותר מדי ניסיונות — המתן 10 דקות",
       oracleOk: "תחזיות בענן (אורקל)",
@@ -3056,7 +3058,7 @@ window.I18N_LOCALES.he = {
       draftCreateFail: "לא הצלחנו ליצור טיוטה בספרייה",
       compFail: "לא הצלחנו להרכיב שאלות — נסו שוב.",
       ownCompAck: "המנטור ישלח ל-LLM חיצוני עד 5 משפטים מהטקסט הזה (החל מהנבחר) וינצל קריאה אחת מהמכסה היומית. להמשיך?",
-      err: "לא ניתן היה לקבל הסבר",
+      learnerOnly: "עוזר ה-AI של השרת זמין כרגע לבעלים ולחברי קבוצת הלימוד בלבד.", err: "לא ניתן היה לקבל הסבר",
       purged: "ההסברים השמורים נמחקו",
     },
     // PAS-C2 — תרגול כתיבה מונחה (בית המנטור)
@@ -3371,8 +3373,8 @@ window.I18N_LOCALES.he = {
       audioPresent: "שמע", audioFull: "שמע מלא", audioPartial: "שמע חלקי", audioNone: "אין שמע", video: "וידאו",
     },
     groupAccess: {
-      title: "גישה לקבוצת הלימוד", open: "גישה לקבוצת הלימוד", manage: "חברים והזמנות", helpTitle: "איך הכניסה והגישה פועלות", helpGuest: "הבעלים נכנס באמצעות הסוד שלמטה. חבר פותח קישור חד-פעמי שקיבל מהבעלים. יש לפתוח אותו במכשיר האישי או בפרופיל דפדפן נפרד.",
-      ownerRole: "מחובר כבעלים", memberRole: "מחובר כחבר", owner: "בעלים", memberBadge: "חבר", newMemberEyebrow: "אדם חדש", ownerIntro: "קישור זה ייצור חבר נפרד והתקדמות לימודית נפרדת.",
+      title: "גישה לקבוצת הלימוד", open: "גישה לקבוצת הלימוד", manage: "חברים והזמנות", helpTitle: "איך הכניסה והגישה פועלות", helpGuest: "היכנסו עם Google: אין הרשמה נפרדת, והדוא״ל והשם אינם נשמרים. הבעלים נכנס בסוד תחת „כניסת בעלים”. חבר פותח קישור חד-פעמי שקיבל מהבעלים. יש לפתוח אותו במכשיר האישי או בפרופיל דפדפן נפרד.",
+      ownerRole: "מחובר כבעלים", learnerRole: "מחובר עם Google", memberRole: "מחובר כחבר", owner: "בעלים", memberBadge: "חבר", newMemberEyebrow: "אדם חדש", ownerIntro: "קישור זה ייצור חבר נפרד והתקדמות לימודית נפרדת.",
       createJoin: "הזמנת חבר חדש", copy: "העתקה", copied: "הקישור הועתק", copyManual: "יש להעתיק את הקישור המסומן ידנית", expires: "בתוקף עד", membersTitle: "חברים", invitesTitle: "היסטוריית הזמנות וכניסות", active: "הגישה פעילה", revoked: "הגישה בוטלה", activeMembers: "עם גישה פעילה", revokedMembers: "הגישה בוטלה", pendingInvites: "ממתינות לאישור", refresh: "↻ רענון", refreshed: "עודכן",
       newLogin: "קישור לחשבון הזה", loginDoesNotCreate: "פותח חשבון זה; אינו יוצר חבר חדש.", revokeMember: "ביטול גישה", restoreMember: "החזרת גישה", revokeConfirm: "לבטל לחבר זה את הגישה לקורפוס? הקורפוס ייסגר מיד בכל ההפעלות הפתוחות שלו.", revokeInvite: "ביטול קישור", joinKind: "יצירת חבר חדש", loginKind: "כניסה לחשבון קיים", joinTicket: "הזמנה לחבר חדש", loginTicket: "קישור לחשבון",
       historyHint: "ביומן זה ניתן לראות אם נוצר חבר חדש או בוצעה כניסה לחשבון קיים.", noHistory: "אין עדיין היסטוריה", inviteActive: "ממתין", inviteUsed: "נוצל", inviteRevoked: "בוטל", inviteExpired: "פג תוקף", newMember: "חבר חדש", unknownMember: "חבר לא ידוע", added: "נוסף", lastSignIn: "כניסה אחרונה", neverSignedIn: "טרם נכנס", created: "נוצר", usedAt: "נוצל", revokedAt: "בוטל",

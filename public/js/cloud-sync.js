@@ -91,6 +91,15 @@
     setCsrf(r.json.csrf);
     return { ok: true, user: r.json.user };
   }
+  // Accounts for everyone: which sign-in providers the server offers, and whether the signed-in
+  // account already has Google linked. A failure means "no Google button", never an error state.
+  async function providers() {
+    try {
+      var r = await jfetch("GET", "/api/auth/providers");
+      var g = r.status === 200 && r.json && r.json.google;
+      return { google: { enabled: !!(g && g.enabled), linked: !!(g && g.linked) } };
+    } catch (_) { return { google: { enabled: false, linked: false } }; }
+  }
   async function logout() {
     _meShared = null;
     try { await jfetch("POST", "/api/auth/logout"); } catch (_) {}
@@ -701,7 +710,7 @@
   }
 
   return {
-    me: me, login: login, logout: logout, jfetch: jfetch,
+    me: me, login: login, logout: logout, jfetch: jfetch, providers: providers,
     syncUp: syncUp, syncDown: syncDown, fullSync: fullSync, reconcile: reconcile,
     healLocalProjections: healLocalProjections,
     syncArtifacts: syncArtifacts,

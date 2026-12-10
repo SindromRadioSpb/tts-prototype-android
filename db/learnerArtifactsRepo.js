@@ -105,7 +105,14 @@ async function get(userId, artifactKey, kind = KIND) {
 }
 
 // LWW upsert: refuses (ok:false, reason) rather than silently clobbering a newer server copy.
-async function put(userId, deviceId, { artifact_key, updated_at, payload, kind = KIND, replace_equal = false } = {}) {
+// Bytes of the user's stored artifacts (accounts for everyone: the learner cloud ceiling).
+async function usageBytes(userId) {
+  const db = getDb(); if (!db) throw new Error("DB_NOT_AVAILABLE");
+  const r = await dbGet(db, `SELECT COALESCE(SUM(length(payload_json)), 0) AS b FROM learner_artifacts WHERE user_id = ?`, [userId]);
+  return Number(r && r.b) || 0;
+}
+
+async function put(userId, deviceId, { artifact_key, updated_at, payload, kind = KIND, replace_equal = false } = {}, { quotaBytes = null } = {}) {
   const db = getDb(); if (!db) throw new Error("DB_NOT_AVAILABLE");
   const k = String(kind || KIND);
   if (!KINDS.has(k)) return { ok: false, error: "BAD_KIND" };
@@ -152,6 +159,12 @@ async function put(userId, deviceId, { artifact_key, updated_at, payload, kind =
   if (!existing && k === KIND) {
     const n = await dbGet(db, `SELECT COUNT(*) c FROM learner_artifacts WHERE user_id = ? AND kind = ?`, [userId, k]);
     if (Number(n && n.c) >= MAX_ARTIFACTS_PER_USER) return { ok: false, error: "TOO_MANY_ARTIFACTS" };
+  }
+  if (Number.isFinite(quotaBytes) && quotaBytes != null) {
+    const others = await dbGet(db, `SELECT COALESCE(SUM(length(payload_json)), 0) AS b FROM learner_artifacts
+      WHERE user_id = ? AND NOT (kind = ? AND artifact_key = ?)`, [userId, k, key]);
+    const used = Number(others && others.b) || 0;
+    if (used + bytes > quotaBytes) return { ok: false, error: "CLOUD_QUOTA_EXCEEDED", used, limit: quotaBytes };
   }
   await dbRun(db,
     `INSERT INTO learner_artifacts (user_id, kind, artifact_key, updated_at, payload_json, device_id)
@@ -387,7 +400,7 @@ async function getCourseProgress(userId, courseId) {
   if (!/^[a-z0-9-]{1,40}$/.test(String(courseId))) return null;
   return courseRow(await get(userId, courseId, COURSE_KIND));
 }
-async function putCourseProgress(userId, deviceId, courseId, payload, baseDigest) {
+async function putCourseProgress(userId, deviceId, courseId, payload, baseDigest, { quotaBytes = null } = {}) {
   const key = String(courseId);
   if (!/^[a-z0-9-]{1,40}$/.test(key)) return { ok: false, error: 'BAD_KEY' };
   const raw = JSON.stringify(payload);
@@ -398,6 +411,12 @@ async function putCourseProgress(userId, deviceId, courseId, payload, baseDigest
   const current = await get(userId, key, COURSE_KIND);
   const existing = courseRow(current);
   if ((existing?.digest || null) !== (baseDigest || null)) return { ok: false, conflict: true, ...existing };
+  if (Number.isFinite(quotaBytes) && quotaBytes != null) {
+    const others = await dbGet(db, `SELECT COALESCE(SUM(length(payload_json)), 0) AS b FROM learner_artifacts
+      WHERE user_id = ? AND NOT (kind = ? AND artifact_key = ?)`, [userId, COURSE_KIND, key]);
+    const used = Number(others && others.b) || 0;
+    if (used + Buffer.byteLength(raw, 'utf8') > quotaBytes) return { ok: false, error: 'CLOUD_QUOTA_EXCEEDED', used, limit: quotaBytes };
+  }
   const updatedAt = new Date().toISOString();
   let written;
   if (current) {
@@ -413,4 +432,4 @@ async function putCourseProgress(userId, deviceId, courseId, payload, baseDigest
   return { ok: true, digest: CourseEvidence.progressDigest(payload), updatedAt };
 }
 
-module.exports = { inflateEnvelope, payloadJsonFor, STATE_ENVELOPE_FORMAT, hasConsent, hasConsentVersioned, list, listWithMeta, findTextKeyByNormalizedBody, get, getMeta, put, getCourseProgress, putCourseProgress, deleteArtifact, restoreArtifact, listTombstones, purgeAllForUser, pruneTombstones, markConsentPurged, reconcileRevokedPurges, reconcileArtifactMeta, CONSENT_KEY, REQUIRED_CONSENT_VERSION, KIND, STATE_KIND, COURSE_KIND, KINDS, MAX_PAYLOAD_BYTES, MAX_STATE_PAYLOAD_BYTES, MAX_COURSE_PAYLOAD_BYTES };
+module.exports = { inflateEnvelope, payloadJsonFor, STATE_ENVELOPE_FORMAT, hasConsent, hasConsentVersioned, list, listWithMeta, findTextKeyByNormalizedBody, get, getMeta, put, usageBytes,getCourseProgress, putCourseProgress, deleteArtifact, restoreArtifact, listTombstones, purgeAllForUser, pruneTombstones, markConsentPurged, reconcileRevokedPurges, reconcileArtifactMeta, CONSENT_KEY, REQUIRED_CONSENT_VERSION, KIND, STATE_KIND, COURSE_KIND, KINDS, MAX_PAYLOAD_BYTES, MAX_STATE_PAYLOAD_BYTES, MAX_COURSE_PAYLOAD_BYTES };

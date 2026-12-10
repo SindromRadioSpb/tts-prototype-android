@@ -5384,6 +5384,7 @@ function _cloudEls() {
     accountData: $('roomAccountData'), serverExport: $('roomAccountServerExport'),
     localArchive: $('roomAccountLocalArchive'), accountDelete: $('roomAccountDelete'),
     accountDataStatus: $('roomAccountDataStatus'),
+    google: $('roomCloudGoogle'), googleLink: $('roomCloudGoogleLink'), googleLinked: $('roomCloudGoogleLinked'),
   };
 }
 const CLOUD_ACCOUNT_BINDING_KEY = 'cloud.account_user_id';
@@ -5427,7 +5428,8 @@ async function _cloudRenderPush() {
   }
   let sub = null;
   try { sub = await reg.pushManager.getSubscription(); } catch (_) {}
-  if (sub) { setState('✓ ' + tt('room.cloud.pushOn', 'включён на этом устройстве')); show(false, true, true); }
+  // The test push uses the owner/group route; a learner is refused it, so no button for them.
+  if (sub) { setState('✓ ' + tt('room.cloud.pushOn', 'включён на этом устройстве')); show(false, roomSessionRole !== 'learner', true); }
   else { setState(''); show(true, false, false); }
 }
 async function _cloudPushEnable() {
@@ -5475,8 +5477,10 @@ async function _cloudRender() {
   const session = await roomRefreshSessionRole();
   const els = _cloudEls(); if (!els.modal) return;
   const CS = window.CloudSync; if (!CS) return;
+  const providers = CS.providers ? await CS.providers() : { google: { enabled: false, linked: false } };
   if (!session) {
     els.loginBox.hidden = false; els.panel.hidden = true;
+    if (els.google) els.google.hidden = !providers.google.enabled;
     if (els.accountData) els.accountData.dataset.owner = '';
     _cloudStatus(tt('room.cloud.off', 'Не подключено. Локальный режим работает как обычно.'));
     return;
@@ -5493,8 +5497,17 @@ async function _cloudRender() {
   els.loginBox.hidden = true; els.panel.hidden = false;
   if (els.accountData) { els.accountData.hidden = false; els.accountData.dataset.owner = String(session.user.id); }
   _cloudStatus('✓ ' + tt('room.cloud.connected', 'Подключено'), 'ok');
-  const isOwner = String(session.user && session.user.role || '').toLowerCase() === 'owner';
-  if (els.role) els.role.innerHTML = '<strong>' + (isOwner ? tt('room.groupAccess.ownerRole','Вы вошли как владелец') : tt('room.groupAccess.memberRole','Вы вошли как участник')) + '</strong>';
+  const role = String(session.user && session.user.role || '').toLowerCase();
+  const isOwner = role === 'owner';
+  const roleText = isOwner ? tt('room.groupAccess.ownerRole','Вы вошли как владелец')
+    : role === 'learner' ? tt('room.groupAccess.learnerRole','Вы вошли через Google')
+    : tt('room.groupAccess.memberRole','Вы вошли как участник');
+  if (els.role) { const strong = document.createElement('strong'); strong.textContent = roleText; els.role.replaceChildren(strong); }
+  // Only the owner links Google to an existing account; learners already signed in with it.
+  if (els.googleLink) els.googleLink.hidden = !(isOwner && providers.google.enabled && !providers.google.linked);
+  if (els.googleLinked) els.googleLinked.hidden = !(isOwner && providers.google.linked);
+  // The owner account carries the whole site: the server refuses OWNER_DELETE_FORBIDDEN, so no button.
+  if (els.accountDelete) els.accountDelete.hidden = isOwner;
   if (els.accountHelp) els.accountHelp.textContent = isOwner
     ? tt('room.groupAccess.ownerHelp','JOIN-ссылка создаёт нового участника. «Новая ссылка входа» сохраняет существующий аккаунт и прогресс. Каждая ссылка одноразовая и действует 24 часа. «Отозвать доступ» немедленно закрывает корпус во всех сессиях участника.')
     : tt('room.groupAccess.memberHelp','Корпус и общее аудио доступны только участникам. Ваш прогресс, память слов и личные пометки не видны другим участникам. Для входа на новом устройстве попросите владельца прислать новую одноразовую ссылку входа — она откроет тот же аккаунт.');
@@ -5672,9 +5685,38 @@ function _roomStudioNavInit() {
   });
   document.querySelectorAll('.room-mediatheque-entry a').forEach(wire);
 }
+// Accounts for everyone (final review I-2): a learner signed in with Google is refused the server's AI
+// (ROLE_FORBIDDEN); tell them so instead of showing a raw code.
+function roomAiErrorText(code) {
+  if (code === 'ROLE_FORBIDDEN') return '✗ ' + tt('room.explain.learnerOnly', 'ИИ-помощник сервера пока доступен владельцу и участникам учебной группы.');
+  return '✗ ' + tt('room.explain.err', 'Не удалось получить объяснение') + (code ? ' (' + code + ')' : '');
+}
+// Accounts for everyone: back from Google (auth-google-return.js) with ?signin=ok or ?signin_error=CODE.
+// Open the ☁ dialog, run the first sync after a successful sign-in, and drop the parameter from the URL.
+function roomCloudSigninReturn() {
+  let q; try { q = new URLSearchParams(location.search); } catch (_) { return; }
+  const ok = q.get('signin') === 'ok', code = q.get('signin_error');
+  if (!ok && !code) return;
+  q.delete('signin'); q.delete('signin_error');
+  // Drop #cloud as well: this path opens the dialog itself, and the #cloud opener would render it a
+  // second time and wipe the sign-in message.
+  try { history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : '') + (location.hash === '#cloud' ? '' : location.hash)); } catch (_) {}
+  const els = _cloudEls(); if (!els.modal) return;
+  els.modal.hidden = false;
+  (async () => {
+    await _cloudRender();
+    if (ok) { await _cloudRunSync(false); return; }
+    const msg = code === 'GOOGLE_STATE_MISMATCH' ? tt('room.cloud.googleErrState', 'Вход устарел — нажмите «Войти через Google» ещё раз.')
+      : code === 'GOOGLE_CANCELLED' ? tt('room.cloud.googleErrCancelled', 'Вход через Google отменён.')
+      : code === 'IDENTITY_ALREADY_LINKED' ? tt('room.cloud.googleErrTaken', 'Этот аккаунт Google уже связан с другим аккаунтом LinguistPro.')
+      : tt('room.cloud.googleErrGeneric', 'Не удалось войти через Google. Попробуйте ещё раз.');
+    _cloudStatus('✗ ' + msg, 'err');
+  })().catch(() => {});
+}
 function roomCloudInit() {
   const btn = $('roomCloud'); const els = _cloudEls();
   if (!btn || !els.modal) return;
+  roomCloudSigninReturn();
   btn.addEventListener('click', () => { els.modal.hidden = false; _cloudRender(); });
   // PAS-B1 — deep-link #cloud (лестница Студии шлёт сюда за входом/тумблером; паттерн
   // #mentor): открыть ☁-модал по хэшу и снять хэш из URL, чтобы reload не переоткрывал.
@@ -7782,7 +7824,7 @@ async function _draftRun() {
       : code === 'CLOUD_TEXTS_CONSENT_REQUIRED' ? tt('room.explain.needTexts', 'Сначала включите «Синхронизировать Мои тексты» в ☁ и запустите синк.')
       : code === 'AGENT_READ_TEXTS_CONSENT_REQUIRED' ? tt('room.explain.needConsent', 'Разрешите наставнику читать тексты (галочка 🤖 в доме наставника).')
       : code === 'TEXT_NOT_IN_CLOUD' ? tt('room.explain.notInCloud', 'Текст ещё не синхронизирован — запустите синк в ☁ и повторите.')
-      : '✗ ' + tt('room.explain.err', 'Не удалось получить объяснение') + (code ? ' (' + code + ')' : '');
+      : roomAiErrorText(code);
     return;
   }
   out.textContent = '';
@@ -7978,7 +8020,7 @@ function _talkErrMsg(code, providerError) {
   if (code === 'AGENT_READ_TEXTS_CONSENT_REQUIRED') return tt('room.explain.needConsent', 'Разрешите наставнику читать тексты (галочка 🤖 в доме наставника).');
   if (code === 'CORPUS_WORK_NOT_FOUND' || code === 'CORPUS_SENTENCE_NOT_FOUND' || code === 'CORPUS_WORK_TOO_LARGE')
     return tt('room.explain.corpusUnavailable', 'Эта работа ещё не опубликована на сервере — объяснение недоступно.');
-  return '✗ ' + tt('room.explain.err', 'Не удалось получить объяснение') + (code ? ' (' + code + ')' : '');
+  return roomAiErrorText(code);
 }
 // Коды, после которых серверная сессия гарантированно мертва — чистим клиентский id
 const _TALK_FATAL = { SESSION_NOT_FOUND: 1, TEXT_NOT_IN_CLOUD: 1, SENTENCE_NOT_FOUND: 1,
@@ -8199,7 +8241,7 @@ async function _followupSend() {
     else if (code === 'USER_LIMIT' || code === 'GLOBAL_LIMIT') msg = tt('room.mentor.planLimit', 'дневной лимит LLM исчерпан');
     else if (code === 'LLM_UNAVAILABLE') msg = tt('room.explain.noLlm', 'без AI: перевод и морфология офлайн');
     else if (code === 'AGENT_READ_TEXTS_CONSENT_REQUIRED') msg = tt('room.explain.needConsent', 'Разрешите наставнику читать тексты (галочка 🤖 в доме наставника).');
-    else msg = '✗ ' + tt('room.explain.err', 'Не удалось получить объяснение') + (code ? ' (' + code + ')' : '');
+    else msg = roomAiErrorText(code);
     if (els.body) els.body.textContent = _followupCtx.baseText + '\n\n❓ ' + q + '\n' + msg;
     _followupPaintTurns();
     return;
@@ -8414,7 +8456,7 @@ async function _explainRequest(textKey, orderIndex, opts) {
     else if (code === 'TEXT_NOT_IN_CLOUD' || code === 'SENTENCE_NOT_FOUND') msg = tt('room.explain.notInCloud', 'Текст ещё не синхронизирован — запустите синк в ☁ и повторите.');
     else if (code === 'CLOUD_TEXTS_CONSENT_REQUIRED') msg = tt('room.explain.needTexts', 'Сначала включите «Синхронизировать Мои тексты» в ☁ и запустите синк.');
     else if (code === 'AGENT_READ_TEXTS_CONSENT_REQUIRED') msg = tt('room.explain.needConsent', 'Разрешите наставнику читать тексты (галочка 🤖 в доме наставника).');
-    else msg = '✗ ' + tt('room.explain.err', 'Не удалось получить объяснение') + (code ? ' (' + code + ')' : '');
+    else msg = roomAiErrorText(code);
     if (els.body) { els.body.hidden = false; els.body.textContent = msg; }
     return;
   }
@@ -8483,7 +8525,7 @@ async function explainWordFromCard(p) {
       message = tt('room.explain.corpusUnavailable', 'Эта работа ещё не опубликована на сервере — объяснение недоступно.');
     else if (!r && typeof navigator !== 'undefined' && navigator.onLine === false)
       message = tt('room.explain.offline', '🤖 Наставник доступен онлайн — объяснение появится при подключении.');
-    else message = '✗ ' + tt('room.explain.err', 'Не удалось получить объяснение') + (code ? ' (' + code + ')' : '');
+    else message = roomAiErrorText(code);
     return { ok: false, message };
   }
   const metaParts = [];
