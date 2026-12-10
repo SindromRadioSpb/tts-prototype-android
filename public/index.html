@@ -14039,7 +14039,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
     // tests/i18n.smoke.js (Suite 10) валит сборку при расхождении.
     // Потребители: stale-tab guard транскрипции (studio-import.js), штамп
     // провенанса asr.codeVersion, source_client_version синка (cloud-sync.js).
-    window.APP_VERSION = "3.11.971";
+    window.APP_VERSION = "3.11.972";
 
     // ── LOCAL MODE (OPFS storage on device) ───────────────────────────────────
     // D5 kill switch: if a previous /api/client-config response stashed
@@ -22071,7 +22071,9 @@ updatePlaylistButtonUI();
 
         let primaryPriority = "secondary";
         if (btnAiTranslateEl) {
-            if (!text) btnAiTranslateEl.textContent = t("classic.buildTable");
+            // The AI assistant does not build here: the button orders, whatever the table state.
+            if (typeof getSelectedProvider === "function" && getSelectedProvider() === "assistant") btnAiTranslateEl.textContent = t("assistantStudio.orderButton");
+            else if (!text) btnAiTranslateEl.textContent = t("classic.buildTable");
             else if (tableIsStale) btnAiTranslateEl.textContent = t("classic.rebuildTable");
             else if (hasTable) btnAiTranslateEl.textContent = t("classic.updateTable");
             else btnAiTranslateEl.textContent = t("classic.buildTable");

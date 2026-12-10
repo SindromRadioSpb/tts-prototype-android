@@ -68,3 +68,10 @@ test('the build button says so when the assistant module is missing', () => {
   assert.match(branch, /showToast\(/);
   assert.match(branch, /assistantStudio\.unavailable/);
 });
+
+test('the classic status refresh keeps "Order from the assistant" on the build button', () => {
+  const at = html.indexOf('if (!text) btnAiTranslateEl.textContent = t("classic.buildTable");');
+  assert.ok(at > 0);
+  const block = html.slice(at - 300, at);
+  assert.match(block, /getSelectedProvider\(\) === "assistant"\) btnAiTranslateEl\.textContent = t\("assistantStudio\.orderButton"\)/);
+});
