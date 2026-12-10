@@ -46,7 +46,7 @@ import '../js/lexical-resolution-core.js';
 import '../js/lexical-resolution-repository.js';
 import '../js/learning-targets.js?v=804';
 import '../js/learning-target-repository.js?v=804';
-import '../js/catalog-discovery-core.js?v=971';
+import '../js/catalog-discovery-core.js?v=975';
 import '../js/mediatheque-core.js';
 import '../js/mediatheque-local-repository.js';
 import '../js/mediatheque-metadata.js';

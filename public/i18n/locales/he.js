@@ -5866,3 +5866,6 @@ window.I18N_LOCALES.he.assistantStudio = {"provider":"עוזר AI","orderButton"
 Object.assign(window.I18N_LOCALES.he.assistantStudio, {"rowsUnsupported":"עוזר ה־AI אינו מעדכן שורות בודדות. בחרו מתרגם של הסטודיו כדי לתקן שורות.","unavailable":"מודול עוזר ה־AI לא נטען. רעננו את הדף.","textGone":"טקסט ההזמנה לא נשמר — הזמינו שוב"});
 Object.assign(window.I18N_LOCALES.he.assistantPage.error, {"ORDER_STATE":"ההזמנה כבר במצב אחר — רעננו את הרשימה.","NAME_REQUIRED":"הזינו שם לעוזר.","NO_CONNECTION":"אין עוזר מחובר.","ORDER_NOT_FOUND":"ההזמנה לא נמצאה."});
 window.I18N_LOCALES.he.assistantStudio.delivered = "מוכן מהעוזר: „{title}” ב„החומרים שלי”.";
+window.I18N_LOCALES.he.assistantStudio.providerNamed = "עוזר AI: {name}";
+window.I18N_LOCALES.he.library.assistantNameAll = "כל העוזרים";
+window.I18N_LOCALES.he.library.assistantNameTitle = "איזה עוזר";

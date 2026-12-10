@@ -48,7 +48,18 @@
     // No answer: keep what we knew and say so — never read it as "not connected".
     else state = Object.assign({ signedIn: true, connection: null, cloud: false, orders: [], openOrders: 0, mcpUrl: '' }, state || {}, { offline: true });
     chips.forEach(function (c) { c(); });
+    nameProviderOption();
     return state;
+  }
+  // Spec §7.1 п.1: «ИИ-ассистент: dot» once connected. The i18n pass would reset a data-i18n label, so the
+  // attribute goes while the name is shown and comes back when there is no connection.
+  function nameProviderOption() {
+    var opt = document.querySelector('#providerSelect option[value="assistant"]');
+    if (!opt) return;
+    var c = state && state.connection;
+    var name = c && (c.assistant_name || c.client_name);
+    if (name) { opt.removeAttribute('data-i18n'); opt.textContent = t('assistantStudio.providerNamed', { name: name }); }
+    else if (state && !state.offline) { opt.setAttribute('data-i18n', 'assistantStudio.provider'); opt.textContent = t('assistantStudio.provider'); }
   }
   function statusText(o, now) {
     if (o.status === 'TAKEN') return t('assistantPage.status.TAKEN', { min: o.taken_at ? minsAgo(o.taken_at, now) : 0 });

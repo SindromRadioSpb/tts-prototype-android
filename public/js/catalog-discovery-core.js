@@ -97,6 +97,9 @@
       const raw = text.translation_providers ?? text.translationProviders ?? '';
       for (const value of Array.isArray(raw) ? raw : String(raw).split(',')) { const p = normalizeProvider(value); if (p) providers.add(p); }
     }
+    // A material the person's AI assistant delivered (text_key assistant:<order_id>) is the assistant's, also the
+    // 3.11.970 probe delivery whose source_meta carries no provider.
+    if (!providers.size && /^assistant:/.test(String(text.text_key ?? text.textKey ?? ''))) providers.add('assistant');
     const authority = providers.size ? rows.length ? 'sentences' : 'sentence-summary' : 'table-meta-fallback';
     const metas = [object(text.table_model_meta_json ?? text.tableModelMetaJson ?? text.tableModelMeta), object(text.source_meta_json ?? text.sourceMetaJson)];
     if (!providers.size) for (const meta of metas) {

@@ -116,3 +116,21 @@ test('My materials wires the name refinement and the assistant sorts', () => {
   }
   assert.equal(window.I18N_LOCALES.he.library.providerAssistant.length > 0, true);
 });
+
+// The Studio library reads the provider from the text row (no sentence rows): an assistant: text_key is the assistant,
+// also for the 3.11.970 probe delivery that has no provider in source_meta.
+test('translationProvenance: an assistant: text_key is the assistant provider', () => {
+  const CD = require('../public/js/catalog-discovery-core.js');
+  const p = CD.translationProvenance({ text_key: 'assistant:ao_1', source_meta_json: '{"assistant":{"name":"ChatGPT"}}' }, []);
+  assert.deepEqual(p.providers, ['assistant']);
+  assert.equal(p.kind, 'single');
+});
+
+test('Studio library: an AI-assistant provider option, its label and an assistant-name filter', () => {
+  const html = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'public', 'index.html'), 'utf8');
+  const sel = html.slice(html.indexOf('id="v3LibraryProvider"'), html.indexOf('</select>', html.indexOf('id="v3LibraryProvider"')));
+  assert.match(sel, /<option value="assistant" data-i18n="library.providerAssistant">/);
+  assert.match(html, /assistant: \["library.providerAssistant", "ИИ-ассистент"\]/);
+  assert.match(html, /id="v3LibraryAssistantName"/);
+  assert.match(html, /function v3LibraryAssistantNameOf\(t\)/);
+});

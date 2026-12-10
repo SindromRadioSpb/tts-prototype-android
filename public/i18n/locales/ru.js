@@ -5872,3 +5872,6 @@ window.I18N_LOCALES.ru.assistantStudio = {"provider":"ИИ-ассистент","
 Object.assign(window.I18N_LOCALES.ru.assistantStudio, {"rowsUnsupported":"ИИ-ассистент не обновляет отдельные строки. Для правки строк выберите переводчик Студии.","unavailable":"Модуль ИИ-ассистента не загрузился. Обновите страницу.","textGone":"текст заказа не сохранился — закажите заново"});
 Object.assign(window.I18N_LOCALES.ru.assistantPage.error, {"ORDER_STATE":"Заказ уже в другом состоянии — обновите список.","NAME_REQUIRED":"Введите имя ассистента.","NO_CONNECTION":"Ассистент не подключён.","ORDER_NOT_FOUND":"Заказ не найден."});
 window.I18N_LOCALES.ru.assistantStudio.delivered = "Готово от ассистента: «{title}» — в «Моих материалах».";
+window.I18N_LOCALES.ru.assistantStudio.providerNamed = "ИИ-ассистент: {name}";
+window.I18N_LOCALES.ru.library.assistantNameAll = "Все ассистенты";
+window.I18N_LOCALES.ru.library.assistantNameTitle = "Какой ассистент";

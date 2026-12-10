@@ -218,3 +218,20 @@ test('no READY orders, no sync', async () => {
   await A.checkDeliveries();
   assert.equal(n, 0);
 });
+
+// Spec §7.1 п.1: after connecting, the provider item carries the assistant's name.
+test('the provider option shows the assistant name once connected', async () => {
+  const { A, document } = boot({ 'GET /api/me/assistant': st() });
+  document.body.insertAdjacentHTML('beforeend', '<select id="providerSelect"><option value="gemini">G</option><option value="assistant" data-i18n="assistantStudio.provider">ИИ-ассистент</option></select>');
+  await A.load();
+  const opt = document.querySelector('#providerSelect option[value="assistant"]');
+  assert.equal(opt.textContent, 'assistantStudio.providerNamed {"name":"dot"}');
+  assert.equal(opt.getAttribute('data-i18n'), null, 'the i18n pass must not reset the named label');
+});
+
+test('no connection: the provider option keeps the plain label', async () => {
+  const { A, document } = boot({ 'GET /api/me/assistant': st({ connection: null }) });
+  document.body.insertAdjacentHTML('beforeend', '<select id="providerSelect"><option value="assistant" data-i18n="assistantStudio.provider">x</option></select>');
+  await A.load();
+  assert.equal(document.querySelector('#providerSelect option[value="assistant"]').textContent, 'assistantStudio.provider');
+});

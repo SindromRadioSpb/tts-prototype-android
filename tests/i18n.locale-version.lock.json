@@ -1,7 +1,7 @@
 {
   "_purpose": "Cache-bust lock for public/i18n/locales/*.js, checked by Suite 10 in tests/i18n.smoke.js (npm run smoke:i18n). If the content hash below no longer matches the locale files AND `version` was not bumped past this value in public/index.html's locale <script ?v=> tags, the gate fails: browsers/service-worker keep serving the stale locale file and users see raw i18n keys instead of translations. Regenerate with: node tests/i18n.smoke.js --write-lock",
-  "version": "974",
-  "sha256": "56b2bca3539db970c44f0dfe262a8c305cd540266ed7635a8af9c76c6cde8dea",
+  "version": "975",
+  "sha256": "53cd0a7e42427c9a19d518f5d31155a45acbf6a2fad0a74fe9ecefefaa4649b4",
   "files": [
     "public/i18n/locales/ru.js",
     "public/i18n/locales/en.js",

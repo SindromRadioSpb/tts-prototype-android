@@ -30,7 +30,7 @@
          cold start before the browser discovers the <script type="module">
          tags below. (Direction 7 Phase D.) -->
     <link rel="modulepreload" href="/db/sqlite-api.js">
-    <link rel="modulepreload" href="/db/local-db.js?v=971">
+    <link rel="modulepreload" href="/db/local-db.js?v=975">
     <link rel="modulepreload" href="/i18n/index.js">
 
     <!-- PWA: manifest + theme color (light/dark via media). Apple iOS
@@ -11141,7 +11141,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <!-- JSZip is loaded lazily via v3LoadJSZip() on first ZIP export/import.
      See v3LoadJSZip in the main script block below (Phase B). -->
 <script type="module">
-  import * as _ldb from '/db/local-db.js?v=971';
+  import * as _ldb from '/db/local-db.js?v=975';
   window.__localDB = _ldb;
   window.__localDBInitError = null;
   // Room↔Studio cross-nav (owner iPhone repro 2026-07-05): a bare `location.href` hard-navigation
@@ -12469,8 +12469,19 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
     <option value="gemini" data-i18n="library.providerGemini">Gemini</option>
     <option value="gcp" data-i18n="library.providerGcp">Google Cloud Translation</option>
     <option value="google-free" data-i18n="library.providerGoogleFree">Google Translate (free)</option>
+    <option value="assistant" data-i18n="library.providerAssistant">ИИ-ассистент</option>
     <option value="mixed" data-i18n="library.providerMixed">Несколько провайдеров</option>
     <option value="unknown" data-i18n="library.providerUnknown">Провайдер неизвестен</option>
+  </select>
+
+  <select
+    id="v3LibraryAssistantName"
+    onchange="v3LibraryOnProviderChange(true)"
+    data-i18n-title="library.assistantNameTitle"
+    title="Какой ассистент"
+    hidden
+  >
+    <option value="" data-i18n="library.assistantNameAll">Все ассистенты</option>
   </select>
 
   <select
@@ -13756,9 +13767,9 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 </div>
 
 <!-- i18n: locales + core module (must load before main script) -->
-<script src="/i18n/locales/ru.js?v=974"></script>
-<script src="/i18n/locales/en.js?v=974"></script>
-<script src="/i18n/locales/he.js?v=974"></script>
+<script src="/i18n/locales/ru.js?v=975"></script>
+<script src="/i18n/locales/en.js?v=975"></script>
+<script src="/i18n/locales/he.js?v=975"></script>
 <script src="/i18n/index.js"></script>
 <script src="/js/pronunciation-entry.js"></script>
 
@@ -13910,14 +13921,14 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <script src="/js/subtitle-row-language.js?v=582"></script>
 <script src="/js/subtitle-timing-status.js?v=587"></script>
 <script src="/js/room-media-attach.js?v=796"></script>
-<script src="/js/study-video-source-ui.js?v=971"></script>
+<script src="/js/study-video-source-ui.js?v=975"></script>
 <script src="/js/youtube-asr.js?v=593"></script>
 <script src="/js/table-source-recovery.js?v=551"></script>
 <script src="/js/learning-material-task.js?v=797"></script>
 <script src="/js/learning-material-task-ui.js?v=971"></script>
 <script src="/js/portable-learning-package-core.js?v=742"></script>
 <script src="/js/import-center-core.js?v=527"></script>
-<script src="/js/catalog-discovery-core.js?v=971"></script>
+<script src="/js/catalog-discovery-core.js?v=975"></script>
 <script src="/js/learning-compass-core.js"></script>
 <script src="/js/text-key-scan.js?v=777"></script>
 <script src="/js/local-text-familiarity.js?v=884"></script>
@@ -13993,7 +14004,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
      паттерн studio-karaoke; room-mode = читальный вид, инъекция скипается).
      cloud-sync.js — dormant UMD (нужен CS.me()/consents; ничего не вызывает сам). -->
 <script src="/js/cloud-sync.js?v=968"></script>
-<script src="/js/assistant-studio.js?v=974"></script>
+<script src="/js/assistant-studio.js?v=975"></script>
 <script>
   // Orders chip in the utility bar; state comes from /api/me/assistant (signed-out → hidden).
   (function () {
@@ -14040,7 +14051,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
     // tests/i18n.smoke.js (Suite 10) валит сборку при расхождении.
     // Потребители: stale-tab guard транскрипции (studio-import.js), штамп
     // провенанса asr.codeVersion, source_client_version синка (cloud-sync.js).
-    window.APP_VERSION = "3.11.974";
+    window.APP_VERSION = "3.11.975";
 
     // ── LOCAL MODE (OPFS storage on device) ───────────────────────────────────
     // D5 kill switch: if a previous /api/client-config response stashed
@@ -25392,10 +25403,32 @@ function v3LibraryOnLevelChange() {
   v3LibraryApplyFilter();
 }
 
-function v3LibraryOnProviderChange() {
+// The assistant that delivered a material (source_meta.assistant.name, set by the server per order).
+function v3LibraryAssistantNameOf(t) {
+  try {
+    const meta = v3ParseJsonObject(t && (t.source_meta_json ?? t.sourceMetaJson));
+    return String((meta && meta.assistant && meta.assistant.name) || "").trim();
+  } catch (_) { return ""; }
+}
+// Show the assistant-name select only under the AI-assistant provider, with the names present in the library.
+function v3LibraryAssistantNamesSync(texts) {
+  const sel = v3LibEl("v3LibraryAssistantName");
+  if (!sel) return;
+  const on = String(v3LibEl("v3LibraryProvider")?.value || "") === "assistant";
+  const names = Array.from(new Set((texts || []).map(v3LibraryAssistantNameOf).filter(Boolean))).sort();
+  const keep = sel.value;
+  while (sel.options.length > 1) sel.remove(1);
+  names.forEach(n => { const o = document.createElement("option"); o.value = n; o.textContent = n; sel.appendChild(o); });
+  sel.value = names.includes(keep) ? keep : "";
+  sel.hidden = !on || names.length < 2;
+}
+
+function v3LibraryOnProviderChange(fromName) {
   try {
     const provider = String(v3LibEl("v3LibraryProvider")?.value || "");
     localStorage.setItem(V3_LIB_FILTER_PROVIDER_KEY, provider);
+    const nameSel = v3LibEl("v3LibraryAssistantName");
+    if (!fromName && nameSel) nameSel.value = "";
   } catch (_) {}
   v3LibraryLastRenderKey = null;
   v3LibraryApplyFilter();
@@ -25444,7 +25477,8 @@ function v3LibraryRenderActiveChips() {
       : provider === "unknown"
         ? v3TranslationT("library.providerUnknown", "Провайдер неизвестен")
         : v3TranslationProviderLabel(provider);
-    chips.push({ kind: "provider", value: provider, label: v3TranslationT("library.providerChip", "Перевод") + ": " + label });
+    const who = provider === "assistant" ? String(v3LibEl("v3LibraryAssistantName")?.value || "") : "";
+    chips.push({ kind: "provider", value: provider, label: v3TranslationT("library.providerChip", "Перевод") + ": " + label + (who ? " · " + who : "") });
   }
   v3RenderActiveChips(v3LibEl("v3LibraryActiveChips"), chips);
   v3LibraryUpdateResetBtn();
@@ -25474,6 +25508,8 @@ function v3LibraryResetFilters() {
   if (level) level.value = "";
   const provider = v3LibEl("v3LibraryProvider");
   if (provider) provider.value = "";
+  const assistantName = v3LibEl("v3LibraryAssistantName");
+  if (assistantName) { assistantName.value = ""; assistantName.hidden = true; }
 
   // clear persisted query
   try {
@@ -25553,6 +25589,8 @@ function v3LibraryBindFilterUiOnce() {
       if (kind === "provider") {
         const provider = v3LibEl("v3LibraryProvider");
         if (provider) provider.value = "";
+        const assistantName = v3LibEl("v3LibraryAssistantName");
+        if (assistantName) { assistantName.value = ""; assistantName.hidden = true; }
         try { localStorage.removeItem(V3_LIB_FILTER_PROVIDER_KEY); } catch (_) {}
         v3LibraryLastRenderKey = null;
         v3LibraryApplyFilter();
@@ -26960,6 +26998,7 @@ function v3TranslationProviderLabel(provider) {
     gemini: ["library.providerGemini", "Gemini"],
     gcp: ["library.providerGcp", "Google Cloud Translation"],
     "google-free": ["library.providerGoogleFree", "Google Translate (free)"],
+    assistant: ["library.providerAssistant", "ИИ-ассистент"],
   };
   const item = labels[p];
   if (!item) return p || v3TranslationT("library.providerUnknown", "Провайдер неизвестен");
@@ -27455,6 +27494,7 @@ function v3LibraryApplyFilter() {
   const qRaw = String((v3LibEl("v3LibrarySearch") && v3LibEl("v3LibrarySearch").value) || "").trim();
   const levelFilter = String((v3LibEl("v3LibraryLevel") && v3LibEl("v3LibraryLevel").value) || "").trim();
   const providerFilter = String(v3LibEl("v3LibraryProvider")?.value || "").trim();
+  const assistantNameFilter = providerFilter === "assistant" ? String(v3LibEl("v3LibraryAssistantName")?.value || "").trim() : "";
   const sortKey = String((v3LibEl("v3LibrarySort") && v3LibEl("v3LibrarySort").value) || "opened_desc").trim() || "opened_desc";
 
   // If query hasn't changed and data hasn't changed, v3LibraryRenderList memo will skip rebuild.
@@ -27549,6 +27589,7 @@ function v3LibraryApplyFilter() {
   // сохраняет локально ради прогресса; «Мои» — только собственные тексты.
   if (v3LibraryCorpusMode === "mine") filtered = filtered.filter((t) => !t._corpus && !t._shared);
   else if (v3LibraryCorpusMode === "benyehuda") filtered = filtered.filter((t) => !!t._corpus);
+  try { v3LibraryAssistantNamesSync(filtered); } catch (_) {}
 
   if (hasAny) {
     const out = [];
@@ -27560,7 +27601,8 @@ function v3LibraryApplyFilter() {
       const providerMatch = !providerFilter
         || (providerFilter === "mixed" && provenance.kind === "mixed")
         || (providerFilter === "unknown" && provenance.kind === "unknown")
-        || provenance.providers.includes(providerFilter);
+        || (provenance.providers.includes(providerFilter)
+          && !(providerFilter === "assistant" && assistantNameFilter && v3LibraryAssistantNameOf(t) !== assistantNameFilter));
       if (providerMatch && v3TextMatchesQuery(t, qObj, levelFilter || null)) out.push(t);
     }
     filtered = out;
@@ -27590,7 +27632,7 @@ function v3LibraryRenderList(texts) {
   // memo-key: query + count + ids + archived flags + last_opened_at
   // (достаточно для P0, чтобы не перерендеривать одинаковое)
   const q = String((v3LibEl("v3LibrarySearch") && v3LibEl("v3LibrarySearch").value) || "").trim().toLowerCase();
-  const providerFilter = String(v3LibEl("v3LibraryProvider")?.value || "");
+  const providerFilter = String(v3LibEl("v3LibraryProvider")?.value || "") + "|" + String(v3LibEl("v3LibraryAssistantName")?.value || "");
   const idsKey = (texts || []).map(t =>
     String(t.id || "") + ":" +
     String(t.is_archived || t.isArchived ? "1" : "0") + ":" +

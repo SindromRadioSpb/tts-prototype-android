@@ -5857,3 +5857,6 @@ window.I18N_LOCALES.en.assistantStudio = {"provider":"AI assistant","orderButton
 Object.assign(window.I18N_LOCALES.en.assistantStudio, {"rowsUnsupported":"The AI assistant does not update single rows. Choose a Studio translator to fix rows.","unavailable":"The AI assistant module did not load. Reload the page.","textGone":"the order text was not kept — order it again"});
 Object.assign(window.I18N_LOCALES.en.assistantPage.error, {"ORDER_STATE":"The order is already in another state — refresh the list.","NAME_REQUIRED":"Enter a name for the assistant.","NO_CONNECTION":"No assistant is connected.","ORDER_NOT_FOUND":"Order not found."});
 window.I18N_LOCALES.en.assistantStudio.delivered = "Ready from the assistant: “{title}” is in My materials.";
+window.I18N_LOCALES.en.assistantStudio.providerNamed = "AI assistant: {name}";
+window.I18N_LOCALES.en.library.assistantNameAll = "All assistants";
+window.I18N_LOCALES.en.library.assistantNameTitle = "Which assistant";
