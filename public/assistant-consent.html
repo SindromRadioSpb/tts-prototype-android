@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<title>LinguistPro — ассистент</title>
+<style>
+body{font:16px/1.55 system-ui,-apple-system,Segoe UI,sans-serif;margin:0;min-height:100vh;display:grid;place-items:center;background:#faf8f3;color:#1f2933}
+main{max-width:460px;margin:24px;padding:28px 26px;background:#fff;border-radius:14px;box-shadow:0 6px 28px rgba(20,30,50,.10)}
+h1{font-size:21px;margin:0 0 12px}
+p{margin:0 0 12px}
+ul{margin:0 0 14px;padding-inline-start:20px}
+.ac-muted{color:#5b6573;font-size:14px}
+.ac-row{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}
+.ac-btn{display:inline-flex;align-items:center;justify-content:center;min-height:46px;padding:0 20px;border-radius:10px;border:1px solid #1B4FB8;font:inherit;font-weight:600;cursor:pointer;text-decoration:none}
+.ac-primary{background:#1B4FB8;color:#fff}
+.ac-secondary{background:#fff;color:#1B4FB8}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <h1 data-i18n="assistantConsent.title">Подключить ассистента к LinguistPro</h1>
+  <p id="acStatus" class="ac-muted" data-i18n="assistantConsent.loading">Загрузка…</p>
+  <p id="acExpired" hidden data-i18n="assistantConsent.expired">Запрос устарел. Начните подключение в ассистенте заново.</p>
+  <a id="acSignin" class="ac-btn ac-primary" hidden href="/api/auth/google/start?mode=login"><span aria-hidden="true">G</span>&nbsp;<span data-i18n="assistantConsent.signin">Войти через Google</span></a>
+  <div id="acAllowBox" hidden>
+    <p id="acClient"></p>
+    <ul>
+      <li data-i18n="assistantConsent.can">Сможет: брать ваши заказы LinguistPro и сдавать готовые материалы в «Мои материалы».</li>
+      <li data-i18n="assistantConsent.cannot">Не сможет: видеть остальные ваши материалы, ваши настройки и данные других людей.</li>
+    </ul>
+    <p class="ac-muted" data-i18n="assistantConsent.revoke">Отключить можно в любой момент — на странице ассистента LinguistPro или в самом ассистенте.</p>
+    <div class="ac-row">
+      <button id="acAllow" type="button" class="ac-btn ac-primary" data-i18n="assistantConsent.allow">Разрешить</button>
+      <button id="acDeny" type="button" class="ac-btn ac-secondary" data-i18n="assistantConsent.deny">Отказать</button>
+    </div>
+  </div>
+</main>
+<script src="/i18n/locales/ru.js?v=970"></script>
+<script src="/i18n/locales/en.js?v=970"></script>
+<script src="/i18n/locales/he.js?v=970"></script>
+<script src="/i18n/index.js"></script>
+<script src="/js/assistant-consent.js?v=970"></script>
+</body>
+</html>

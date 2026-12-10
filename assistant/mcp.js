@@ -1,0 +1,92 @@
+'use strict';
+// /mcp/assistant — the narrow connector a person's own AI assistant uses (spec 2026-12-10 §7.2).
+// Stateless Streamable HTTP (the transport of agent/access/mcpAdapter.js, none of its gates). Five tools;
+// each acts only on the orders of the user the bearer token belongs to. Every call is logged as an order
+// event — that log is the measurement's evidence (a server event, not the agent's word).
+const { Server, createMcpHandler } = require('@modelcontextprotocol/server');
+const { toNodeHandler } = require('@modelcontextprotocol/node');
+const { MCP_PATH, PR_PATH } = require('./oauth');
+
+const MAX_BODY_BYTES = 512 * 1024;
+const PROTOCOLS = ['2025-11-25', '2026-07-28', '2025-06-18', '2025-03-26'];
+
+const id = { type: 'string', description: 'order_id from next_order' };
+const TOOLS = [
+  { name: 'next_order', description: 'Call this first. Takes the next LinguistPro order of the person you work for (a Hebrew text to turn into a study material) and returns its lines, options and the full instruction (with its version). Returns {order:null} when there is nothing to do. Taking an order holds it for you for 4 hours.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
+  { name: 'submit_part', description: 'Submit fields for a range of lines of a taken order (row_from..row_to inclusive, at most 100 rows, one object per line in order: he_plain, he_niqqud, translit, translit_ru, ru, optional en, field_meta, glosses, mwe). Each part is checked at once; on {ok:false} fix by the error code and send the same part again. Resending a part is safe.',
+    inputSchema: { type: 'object', required: ['order_id', 'row_from', 'row_to', 'rows'], properties: { order_id: id, row_from: { type: 'integer', minimum: 0 }, row_to: { type: 'integer', minimum: 0 }, rows: { type: 'array', maxItems: 100, items: { type: 'object' } } } } },
+  { name: 'finish_order', description: 'Call when every line of the order is submitted. The server assembles the material and puts it in the person\'s "My materials". Calling it again never creates a second material.',
+    inputSchema: { type: 'object', required: ['order_id'], properties: { order_id: id }, additionalProperties: false } },
+  { name: 'decline_order', description: 'Decline an order you cannot do (not Hebrew, empty, meaningless) with a short reason the person will see.',
+    inputSchema: { type: 'object', required: ['order_id', 'reason'], properties: { order_id: id, reason: { type: 'string', maxLength: 500 } }, additionalProperties: false } },
+  { name: 'order_status', description: 'Status of an order: status, lease, attempts, last error and the line ranges still missing.',
+    inputSchema: { type: 'object', required: ['order_id'], properties: { order_id: id }, additionalProperties: false } },
+];
+const TOOL_NAMES = new Set(TOOLS.map(t => t.name));
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let size = 0; const chunks = [];
+    // Past the limit the rest is drained, not kept, so the client still gets the 413 answer.
+    // Past 8 MB the connection is cut; 'close' then settles the promise instead of leaving it pending.
+    const tooLarge = () => reject(Object.assign(new Error('too large'), { code: 'TOO_LARGE' }));
+    req.on('data', c => { size += c.length; if (size <= MAX_BODY_BYTES) chunks.push(c); else if (size > 16 * MAX_BODY_BYTES) { tooLarge(); req.destroy(); } });
+    req.on('end', () => (size > MAX_BODY_BYTES ? tooLarge() : resolve(Buffer.concat(chunks))));
+    req.on('error', reject);
+    req.on('close', () => { if (!req.complete) reject(Object.assign(new Error('aborted'), { code: 'ABORTED' })); });
+  });
+}
+
+function installAssistantMcp(rawApp, { origin, oauth, work, event = async () => {} }) {
+  const app = require('./safeRoutes').safeRoutes(rawApp, () => ({ jsonrpc: '2.0', error: { code: -32603, message: 'Internal error.' }, id: null }));
+  const challenge = req => `Bearer resource_metadata="${origin(req)}${PR_PATH}"`;
+
+  async function callTool(principal, name, a) {
+    const u = principal.user_id;
+    switch (name) {
+      case 'next_order': return work.nextOrder(u);
+      case 'submit_part': return work.submitPart(u, String(a.order_id || ''), { row_from: a.row_from, row_to: a.row_to, rows: a.rows });
+      case 'finish_order': return work.finishOrder(u, String(a.order_id || ''));
+      case 'decline_order': return work.declineOrder(u, String(a.order_id || ''), a.reason);
+      case 'order_status': return work.orderStatus(u, String(a.order_id || ''));
+      default: return { ok: false, error: 'UNKNOWN_TOOL' };
+    }
+  }
+
+  function protocolServer(principal, bytes) {
+    const server = new Server({ name: 'linguistpro-assistant', version: '1.0.0' },
+      { capabilities: { tools: { listChanged: false } }, supportedProtocolVersions: PROTOCOLS });
+    server.setRequestHandler('tools/list', async () => ({ tools: TOOLS }));
+    server.setRequestHandler('tools/call', async (request) => {
+      const name = String(request.params && request.params.name || '');
+      const args = request.params && request.params.arguments && typeof request.params.arguments === 'object' ? request.params.arguments : {};
+      let out;
+      try { out = TOOL_NAMES.has(name) ? await callTool(principal, name, args) : { ok: false, error: 'UNKNOWN_TOOL' }; }
+      catch (_) { out = { ok: false, error: 'SERVER_ERROR' }; }
+      try { await event(args.order_id ? String(args.order_id) : (out && out.order && out.order.order_id) || null, principal.user_id, 'tool',
+        { tool: name, bytes, ok: out && out.ok !== false, error: out && out.ok === false ? out.error : undefined, client: principal.client_name }); } catch (_) {}
+      const text = JSON.stringify(out);
+      return out && out.ok === false ? { isError: true, content: [{ type: 'text', text }], structuredContent: out } : { content: [{ type: 'text', text }], structuredContent: out };
+    });
+    return server;
+  }
+
+  app.all(MCP_PATH, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (req.method !== 'POST') return res.status(405).set('Allow', 'POST').json({ error: 'METHOD_NOT_ALLOWED' });
+    const principal = await oauth.verifyBearer(req);
+    if (!principal) return res.status(401).set('WWW-Authenticate', challenge(req)).json({ error: 'invalid_token' });
+    let raw, body;
+    try { raw = await readBody(req); }
+    catch (e) { return res.status(e.code === 'TOO_LARGE' ? 413 : 400).json({ jsonrpc: '2.0', error: { code: -32700, message: 'Request too large or unreadable.' }, id: null }); }
+    try { body = JSON.parse(raw.toString('utf8')); }
+    catch (_) { return res.status(400).json({ jsonrpc: '2.0', error: { code: -32700, message: 'Invalid JSON.' }, id: null }); }
+    const handler = createMcpHandler(() => protocolServer(principal, raw.length), { legacy: 'stateless', responseMode: 'auto' });
+    try { await toNodeHandler(handler)(req, res, body); }
+    catch (_) { if (!res.headersSent) res.status(500).json({ jsonrpc: '2.0', error: { code: -32603, message: 'Internal error.' }, id: body && body.id || null }); }
+    finally { try { await handler.close(); } catch (_) {} }
+  });
+}
+
+module.exports = { installAssistantMcp, TOOLS, TOOL_NAMES, MAX_BODY_BYTES };

@@ -1,0 +1,81 @@
+'use strict';
+// Assistant connector stage A, Task 4: /mcp/assistant — five order tools behind the assistant's bearer.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const express = require('express');
+const { installAssistantMcp, TOOL_NAMES } = require('../assistant/mcp');
+
+const PROTOCOL = '2025-11-25';
+function fakeWork(calls) {
+  const answer = name => async (userId, ...a) => { calls.push([name, userId, ...a]); return name === 'nextOrder' ? { order: { order_id: 'o1', lines: ['שלום'] } } : { ok: true, tool: name }; };
+  return { nextOrder: answer('nextOrder'), submitPart: answer('submitPart'), finishOrder: answer('finishOrder'), declineOrder: answer('declineOrder'), orderStatus: answer('orderStatus') };
+}
+async function harness() {
+  const calls = [], events = [];
+  const app = express();
+  let base = '';
+  installAssistantMcp(app, {
+    origin: () => base,
+    oauth: { verifyBearer: async req => ({ 'Bearer tok-a': { user_id: 'ua', connection_id: 'c1', client_name: 'dot' }, 'Bearer tok-b': { user_id: 'ub', connection_id: 'c2', client_name: 'x' } })[req.get('authorization')] || null },
+    work: fakeWork(calls),
+    event: async (...a) => { events.push(a); },
+  });
+  const server = await new Promise(r => { const s = app.listen(0, () => r(s)); });
+  base = 'http://127.0.0.1:' + server.address().port;
+  const post = (body, tok = 'tok-a', extra = {}) => fetch(base + '/mcp/assistant', { method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': PROTOCOL, ...(tok ? { authorization: 'Bearer ' + tok } : {}), ...extra },
+    body: typeof body === 'string' ? body : JSON.stringify(body) });
+  const read = async r => { const t = await r.text(); if (!t) return null;
+    if (t.startsWith('event:')) { const p = t.split(/\r?\n\r?\n/).map(b => b.split(/\r?\n/).filter(l => l.startsWith('data:')).map(l => l.slice(5).trim()).join('')).filter(Boolean); return JSON.parse(p[p.length - 1]); }
+    return JSON.parse(t); };
+  const rpc = (method, params, id = 1) => ({ jsonrpc: '2.0', id, method, params });
+  const call = async (name, args, tok) => { const r = await post(rpc('tools/call', { name, arguments: args }), tok); return { status: r.status, body: await read(r) }; };
+  return { base, calls, events, post, read, rpc, call, close: () => new Promise(r => server.close(r)) };
+}
+
+test('no token → 401 with resource_metadata', async (t) => {
+  const h = await harness(); t.after(h.close);
+  const r = await h.post(h.rpc('tools/list', {}), null);
+  assert.equal(r.status, 401);
+  assert.equal(r.headers.get('www-authenticate'), `Bearer resource_metadata="${h.base}/.well-known/oauth-protected-resource/mcp/assistant"`);
+  assert.equal((await h.post(h.rpc('tools/list', {}), 'bad')).status, 401);
+});
+
+test('initialize and tools/list return exactly the five tools', async (t) => {
+  const h = await harness(); t.after(h.close);
+  const init = await h.post(h.rpc('initialize', { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: { name: 't', version: '1' } }));
+  assert.equal(init.status, 200);
+  const list = await h.read(await h.post(h.rpc('tools/list', {})));
+  assert.deepEqual(list.result.tools.map(x => x.name).sort(), ['decline_order', 'finish_order', 'next_order', 'order_status', 'submit_part']);
+  assert.deepEqual([...TOOL_NAMES].sort(), ['decline_order', 'finish_order', 'next_order', 'order_status', 'submit_part']);
+  for (const tool of list.result.tools) { assert.ok(tool.description.length > 30, tool.name); assert.equal(tool.inputSchema.type, 'object'); }
+  assert.match(list.result.tools.find(x => x.name === 'next_order').description, /first/i);
+});
+
+test('tools call the order work as the token\'s user, with the right arguments', async (t) => {
+  const h = await harness(); t.after(h.close);
+  const n = await h.call('next_order', {});
+  assert.equal(n.status, 200);
+  assert.deepEqual(n.body.result.structuredContent, { order: { order_id: 'o1', lines: ['שלום'] } });
+  await h.call('submit_part', { order_id: 'o1', row_from: 0, row_to: 0, rows: [{ he_plain: 'שלום' }] });
+  await h.call('finish_order', { order_id: 'o1' });
+  await h.call('decline_order', { order_id: 'o1', reason: 'r' });
+  await h.call('order_status', { order_id: 'o1' }, 'tok-b');
+  assert.deepEqual(h.calls.map(c => [c[0], c[1]]), [['nextOrder', 'ua'], ['submitPart', 'ua'], ['finishOrder', 'ua'], ['declineOrder', 'ua'], ['orderStatus', 'ub']]);
+  assert.deepEqual(h.calls[1][3], { row_from: 0, row_to: 0, rows: [{ he_plain: 'שלום' }] });
+  assert.equal(h.calls[3][3], 'r');
+  assert.ok(h.events.some(e => e[1] === 'ua' && e[2] === 'tool' && e[3].tool === 'submit_part' && e[3].bytes > 0));
+});
+
+test('an unknown tool is an error, not a crash', async (t) => {
+  const h = await harness(); t.after(h.close);
+  const r = await h.call('read_library', {});
+  assert.equal(r.status, 200);
+  assert.equal(r.body.result.isError, true);
+});
+
+test('body over 512 KB → 413', async (t) => {
+  const h = await harness(); t.after(h.close);
+  const big = JSON.stringify(h.rpc('tools/call', { name: 'submit_part', arguments: { pad: 'x'.repeat(530 * 1024) } }));
+  assert.equal((await h.post(big)).status, 413);
+});

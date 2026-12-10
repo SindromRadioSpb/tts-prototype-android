@@ -1,0 +1,85 @@
+'use strict';
+// The assistant connector, installed in one call (plan 2026-12-10-assistant-connector-probe, Task 5):
+// OAuth for assistants, /mcp/assistant, and the person's own routes under /api/me/assistant.
+const express = require('express');
+const { createOrdersRepo, orderLines } = require('./ordersRepo');
+const { createOrderWork } = require('./orderWork');
+const { createAssistantOAuth, MCP_PATH } = require('./oauth');
+const { installAssistantMcp } = require('./mcp');
+const { cloudQuotaFor } = require('../auth/accountGuards');
+
+const STATUS_HTTP = { OPEN_ORDERS_LIMIT: 409, ORDER_TOO_LONG: 400, ORDER_EMPTY: 400, ORDER_INPUT_UNSUPPORTED: 400 };
+const get = (db, sql, p = []) => new Promise((res, rej) => db.get(sql, p, (e, r) => e ? rej(e) : res(r)));
+
+function install(rawApp, { db, origin, requireUser, requireCsrf, artifacts, limiter = (req, res, next) => next() }) {
+  const app = require('./safeRoutes').safeRoutes(rawApp);
+  const d = () => (typeof db === 'function' ? db() : db);
+  // 'on' | 'reconsent' (an old consent map: the device's sync is paused) | 'off'
+  const cloudState = async userId => { const c = await artifacts.hasConsentVersioned(userId); return c && c.ok ? 'on' : c && c.reconsent ? 'reconsent' : 'off'; };
+  const repo = createOrdersRepo({ db });
+  const oauth = createAssistantOAuth({ db });
+  const roleOf = async userId => { const r = await get(d(), 'SELECT role FROM users WHERE id=?', [userId]); return r ? r.role : null; };
+  const work = createOrderWork({ repo, artifacts,
+    quotaFor: async userId => cloudQuotaFor({ user: { role: await roleOf(userId) } }),
+    assistantName: async userId => { const c = await oauth.connection(userId); return c ? c.client_name : ''; } });
+
+  oauth.install(rawApp, { origin, requireUser, requireCsrf, limiter });
+  installAssistantMcp(rawApp, { origin, oauth, work, event: (orderId, userId, type, detail) => repo.event(orderId, userId, type, detail) });
+
+  const json = express.json({ limit: '256kb' });
+  const gate = async (req, res, { write = false } = {}) => {
+    const auth = await requireUser(req, res, 'account'); if (!auth) return null;
+    if (write && !requireCsrf(req, res, auth)) return null;
+    res.set('Cache-Control', 'private, no-store');
+    return auth;
+  };
+  const publicOrder = async (userId, o) => ({ order_id: o.order_id, status: o.status, title: o.title, kind: o.kind,
+    lines: o.inputs ? orderLines(o.inputs).length : null, attempts: o.attempts, last_error: o.last_error,
+    created_at: o.created_at, taken_at: o.taken_at, lease_until: o.lease_until, delivered_at: o.delivered_at,
+    events: await repo.events(userId, o.order_id, { limit: 12 }) });
+
+  app.get('/api/me/assistant', async (req, res) => {
+    const auth = await gate(req, res); if (!auth) return;
+    const u = auth.user.id;
+    const c = await oauth.connection(u);
+    const orders = await repo.list(u, { limit: 20 });
+    res.json({ ok: true, mcp_url: origin(req) + MCP_PATH,
+      connection: c ? { client_name: c.client_name, created_at: c.created_at, last_seen_at: c.last_seen_at } : null,
+      cloud: await cloudState(u).then(s => (s === 'on' ? true : s === 'reconsent' ? 'reconsent' : false)),
+      open_orders: orders.filter(o => o.status === 'QUEUED' || o.status === 'TAKEN').length,
+      orders: await Promise.all(orders.map(o => publicOrder(u, o))) });
+  });
+
+  app.post('/api/me/assistant/orders', json, async (req, res) => {
+    const auth = await gate(req, res, { write: true }); if (!auth) return;
+    const cloud = await cloudState(auth.user.id);
+    if (cloud !== 'on') return res.status(409).json({ ok: false, error: cloud === 'reconsent' ? 'CLOUD_RECONSENT_REQUIRED' : 'CLOUD_CONSENT_REQUIRED' });
+    const b = req.body || {};
+    try {
+      const o = await repo.create(auth.user.id, { inputs: [{ type: 'text', text: String(b.text || '') }],
+        options: b.options && typeof b.options === 'object' ? b.options : {}, title: b.title, tags: b.tags });
+      res.status(201).json({ ok: true, order: await publicOrder(auth.user.id, o) });
+    } catch (e) {
+      if (!STATUS_HTTP[e.code]) throw e;
+      res.status(STATUS_HTTP[e.code]).json({ ok: false, error: e.code, detail: e.detail });
+    }
+  });
+
+  app.post('/api/me/assistant/orders/:id/cancel', async (req, res) => {
+    const auth = await gate(req, res, { write: true }); if (!auth) return;
+    const o = await repo.get(auth.user.id, req.params.id);
+    if (!o) return res.status(404).json({ ok: false, error: 'ORDER_NOT_FOUND' });
+    if (!(await repo.cancel(auth.user.id, o.order_id))) return res.status(409).json({ ok: false, error: 'ORDER_STATE', status: o.status });
+    res.json({ ok: true });
+  });
+
+  app.delete('/api/me/assistant/connection', async (req, res) => {
+    const auth = await gate(req, res, { write: true }); if (!auth) return;
+    await oauth.revokeForUser(auth.user.id);
+    res.json({ ok: true });
+  });
+
+  return { repo, oauth, work };
+}
+
+module.exports = { install };

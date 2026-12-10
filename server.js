@@ -227,7 +227,9 @@ app.use("/api/tutor", _tutorJson, (err, _req, res, next) => {
   res.set("Cache-Control", "no-store").status(err.type === "entity.too.large" ? 413 : 400).json({ok:false,error:"invalid_request"});
 });
 const _globalJson = bodyParser.json({ limit: "10mb" });
-app.use((req, res, next) => ([TELEGRAM_WEBHOOK_PATH, AGENT_ACCESS_MCP_PATH, AGENT_ACCESS_TUTOR_MCP_PATH, AGENT_ACCESS_READ_TOGETHER_MCP_PATH, LEARNER_ARTIFACTS_PUT_PATH].includes(req.path) || GROUP_CORPUS_IMPORT_RE.test(req.path) || /^\/api\/yael(?:\/|$)/i.test(req.path) ? next() : _globalJson(req, res, next)));
+// The assistant connector reads its own body after the bearer check (assistant/mcp.js, 512 KB cap).
+const ASSISTANT_MCP_PATH = "/mcp/assistant";
+app.use((req, res, next) => ([TELEGRAM_WEBHOOK_PATH, ASSISTANT_MCP_PATH, AGENT_ACCESS_MCP_PATH, AGENT_ACCESS_TUTOR_MCP_PATH, AGENT_ACCESS_READ_TOGETHER_MCP_PATH, LEARNER_ARTIFACTS_PUT_PATH].includes(req.path) || GROUP_CORPUS_IMPORT_RE.test(req.path) || /^\/api\/yael(?:\/|$)/i.test(req.path) ? next() : _globalJson(req, res, next)));
 
 // ── Content-Security-Policy: REPORT-ONLY rollout ───────────────────────────
 // index.html is inline-script/style heavy, so we can't enforce a strict CSP
@@ -1552,9 +1554,9 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/lesson-artifact.js",
   "/js/table-niqqud-normalizer.js?v=735",
   "/js/product-telemetry.js?v=669",
-  "/i18n/locales/ru.js?v=969",
-  "/i18n/locales/en.js?v=969",
-  "/i18n/locales/he.js?v=969",
+  "/i18n/locales/ru.js?v=970",
+  "/i18n/locales/en.js?v=970",
+  "/i18n/locales/he.js?v=970",
 ];
 let shellIntegrityCache = null;
 function shellIntegrity() {
@@ -2881,6 +2883,19 @@ require("./auth/googleSignInRoutes").mountGoogleSignIn(app, {
   readSession: (req) => identityRepo.validateSession(getSessionCookie(req)).catch(() => null),
   audit: (...a) => identityRepo.audit(...a),
   limiter: makeRateLimiter({ windowMs: 60_000, max: 20, name: "google-signin" }),
+  // owner 2026-12-10: the cloud copy turns on at Google sign-in unless the person once turned it off
+  cloudConsent: require("./auth/cloudConsentOnSignIn").createCloudConsentOnSignIn({
+    listConsents: identityRepo.listConsents, recordConsent: identityRepo.recordConsent }),
+});
+
+// A person's own AI assistant (spec 2026-12-10 §7.2, stage A): OAuth for assistants, /mcp/assistant, the
+// person's orders under /api/me/assistant. Materials land in the person's cloud copy of texts.
+require("./assistant/routes").install(app, {
+  db: () => require("./db/sqlite").getDb(),
+  origin: (req) => (req.hostname === "localhost" ? `http://localhost:${PORT}` : "https://linguistpro.kolosei.com"),
+  requireUser, requireCsrf,
+  artifacts: require("./db/learnerArtifactsRepo"),
+  limiter: makeRateLimiter({ windowMs: 60_000, max: 30, name: "assistant-oauth" }),
 });
 
 app.post("/api/auth/bootstrap-login", async (req, res) => {

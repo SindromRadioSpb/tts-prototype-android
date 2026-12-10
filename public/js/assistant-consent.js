@@ -1,0 +1,44 @@
+// Consent page of the assistant connector (plan 2026-12-10-assistant-connector-probe, Task 3).
+// A guest signs in with Google and comes back here; a signed-in person sees what the assistant can and
+// cannot do and presses Allow or Deny. The server answers with the URL to send the browser back to.
+(function () {
+  'use strict';
+  var t = function (k, p) { return typeof window.t === 'function' ? window.t(k, p) : k; };
+  var $ = function (id) { return document.getElementById(id); };
+  var id = new URLSearchParams(location.search).get('i') || '';
+  var csrf = '';
+
+  function show(el, on) { if (on) el.removeAttribute('hidden'); else el.setAttribute('hidden', ''); }
+  async function getJson(url) {
+    try { var r = await fetch(url, { credentials: 'same-origin', cache: 'no-store' }); return r.ok ? await r.json() : null; } catch (_) { return null; }
+  }
+
+  async function load() {
+    var info = await getJson('/assistant-oauth/request/' + encodeURIComponent(id));
+    show($('acStatus'), false);
+    if (!info || !info.ok) { show($('acExpired'), true); return; }
+    var me = await getJson('/api/auth/me');
+    if (!me || !me.ok) {
+      $('acSignin').setAttribute('href', '/api/auth/google/start?return=' + encodeURIComponent('/assistant-consent.html?i=' + id) + '&mode=login');
+      show($('acSignin'), true);
+      return;
+    }
+    csrf = me.csrf || '';
+    $('acClient').textContent = t('assistantConsent.client', { client: info.client_name || info.redirect_host, host: info.redirect_host });
+    show($('acAllowBox'), true);
+  }
+
+  async function decide(decision) {
+    var r = await fetch('/assistant-oauth/request/' + encodeURIComponent(id) + '/' + decision, {
+      method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json', 'X-LP-CSRF': csrf }, body: '{}' });
+    var body = null; try { body = await r.json(); } catch (_) {}
+    if (body && body.redirect) { location.replace(body.redirect); return; }
+    show($('acAllowBox'), false); show($('acExpired'), true);
+  }
+
+  var ready = load();
+  var allow = $('acAllow'), deny = $('acDeny');
+  if (allow) allow.addEventListener('click', function () { allow.disabled = true; decide('approve'); });
+  if (deny) deny.addEventListener('click', function () { deny.disabled = true; decide('deny'); });
+  window.AssistantConsent = { ready: ready, decide: decide };
+})();

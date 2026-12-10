@@ -1,0 +1,97 @@
+// /assistant.html — the probe page of the assistant connector (plan 2026-12-10, Task 5). Stage B moves this
+// into the Studio; until then it shows the connector address, whether the assistant has called, orders and
+// their server events (the measurement's evidence).
+(function () {
+  'use strict';
+  var t = function (k, p) { return typeof window.t === 'function' ? window.t(k, p) : k; };
+  var $ = function (id) { return document.getElementById(id); };
+  var csrf = '';
+  var HINT_AFTER_MS = 2 * 3600 * 1000;
+
+  function show(el, on) { if (!el) return; if (on) el.removeAttribute('hidden'); else el.setAttribute('hidden', ''); }
+  function minsAgo(iso) { return Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000)); }
+  async function req(method, url, body) {
+    try {
+      var r = await fetch(url, { method: method, credentials: 'same-origin', cache: 'no-store',
+        headers: body || method !== 'GET' ? { 'content-type': 'application/json', 'X-LP-CSRF': csrf } : {}, body: body ? JSON.stringify(body) : undefined });
+      var j = null; try { j = await r.json(); } catch (_) {}
+      return { status: r.status, json: j };
+    } catch (_) { return { status: 0, json: null }; }
+  }
+
+  function statusText(o) {
+    if (o.status === 'TAKEN') return t('assistantPage.status.TAKEN', { min: o.taken_at ? minsAgo(o.taken_at) : 0 });
+    if (o.status === 'FAILED') return t('assistantPage.status.FAILED', { n: o.attempts || 3, reason: o.last_error || '' });
+    if (o.status === 'DECLINED') return t('assistantPage.status.DECLINED', { reason: o.last_error || '' });
+    return t('assistantPage.status.' + o.status);
+  }
+
+  function render(state) {
+    $('apMcpUrl').textContent = state.mcp_url || '';
+    var c = state.connection;
+    $('apConn').textContent = !c ? t('assistantPage.waiting')
+      : c.last_seen_at ? t('assistantPage.connected', { name: c.client_name || '', min: minsAgo(c.last_seen_at) })
+      : t('assistantPage.connectedNever', { name: c.client_name || '' });
+    show($('apDisconnect'), !!c);
+    var stale = !!c && state.open_orders > 0 && (!c.last_seen_at || Date.now() - Date.parse(c.last_seen_at) > HINT_AFTER_MS);
+    show($('apHint'), stale);
+    show($('apCloudOff'), state.cloud !== true);
+    var list = $('apOrders');
+    while (list.firstChild) list.removeChild(list.firstChild);
+    var orders = state.orders || [];
+    show($('apEmpty'), !orders.length);
+    orders.forEach(function (o) {
+      var li = document.createElement('li');
+      var head = document.createElement('div');
+      var title = document.createElement('strong'); title.textContent = o.title || t('assistantPage.untitled');
+      head.appendChild(title);
+      head.appendChild(document.createTextNode(' · ' + statusText(o)));
+      li.appendChild(head);
+      if (o.status === 'QUEUED' || o.status === 'TAKEN') {
+        var b = document.createElement('button'); b.type = 'button'; b.className = 'ap-btn'; b.setAttribute('data-cancel', o.order_id);
+        b.textContent = t('assistantPage.cancel');
+        b.addEventListener('click', async function () { b.disabled = true; await req('POST', '/api/me/assistant/orders/' + encodeURIComponent(o.order_id) + '/cancel'); refresh(); });
+        li.appendChild(b);
+      }
+      (o.events || []).slice(0, 6).forEach(function (e) {
+        var ev = document.createElement('div'); ev.className = 'ap-ev';
+        var d = e.detail || {};
+        ev.textContent = String(e.at || '').replace('T', ' ').slice(0, 19) + ' · ' + e.type + (d.tool ? ' ' + d.tool : '') + (d.code || d.error ? ' · ' + (d.code || d.error) : '')
+          + (d.row_from != null ? ' · ' + d.row_from + '–' + d.row_to : '') + (d.bytes ? ' · ' + d.bytes + ' B' : '');
+        li.appendChild(ev);
+      });
+      list.appendChild(li);
+    });
+  }
+
+  async function refresh() {
+    var r = await req('GET', '/api/me/assistant');
+    if (r.json && r.json.ok) render(r.json);
+    return r;
+  }
+
+  async function load() {
+    var me = await req('GET', '/api/auth/me');
+    if (!me.json || !me.json.ok) { show($('apSignin'), true); return; }
+    csrf = me.json.csrf || '';
+    show($('apBody'), true);
+    await refresh();
+  }
+
+  var form = $('apForm');
+  if (form) form.addEventListener('submit', async function (e) {
+    e.preventDefault();
+    var msg = $('apFormMsg');
+    var r = await req('POST', '/api/me/assistant/orders', { text: $('apText').value, title: $('apTitle').value });
+    if (r.status === 201) { $('apText').value = ''; $('apTitle').value = ''; msg.textContent = t('assistantPage.ordered'); refresh(); }
+    else msg.textContent = t('assistantPage.error.' + ((r.json && r.json.error) || 'NETWORK'));
+  });
+  var copy = $('apCopy');
+  if (copy) copy.addEventListener('click', function () { try { navigator.clipboard.writeText($('apMcpUrl').textContent); copy.textContent = t('assistantPage.copied'); } catch (_) {} });
+  var off = $('apDisconnect');
+  if (off) off.addEventListener('click', async function () { off.disabled = true; await req('DELETE', '/api/me/assistant/connection'); off.disabled = false; refresh(); });
+
+  var ready = load();
+  setInterval(function () { if (document.visibilityState !== 'hidden') refresh(); }, 30000);
+  window.AssistantPage = { ready: ready, refresh: refresh, render: render };
+})();

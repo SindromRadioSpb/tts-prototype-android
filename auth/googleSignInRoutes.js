@@ -40,6 +40,7 @@ function sameText(a, b) {
 function mountGoogleSignIn(app, {
   clientId, redirectUri, verifier, identities, sessions, sessionTtlSec, setSessionCookie, readSession,
   audit = () => {}, limiter = (req, res, next) => next(),
+  cloudConsent = { ensure: async () => 'kept' },
   returnHtmlPath = path.join(__dirname, '..', 'public', 'auth-google-return.html'),
 }) {
   const secure = req => req.secure || req.get('x-forwarded-proto') === 'https';
@@ -105,7 +106,8 @@ function mountGoogleSignIn(app, {
       try { await identities.linkSubject({ userId: current.user.id, provider: 'google', subject: sub }); }
       catch (e) { if (e.code === 'IDENTITY_ALREADY_LINKED') return fail(res, 409, 'IDENTITY_ALREADY_LINKED'); throw e; }
       audit('google_linked', current.user.id, {}, req.ip);
-      return res.json({ ok: true, linked: true, return: ret });
+      const cloud = await cloudConsent.ensure(current.user.id).catch(() => 'kept');
+      return res.json({ ok: true, linked: true, cloud, return: ret });
     }
 
     const { user, created } = await identities.findOrCreateBySubject({ provider: 'google', subject: sub });
@@ -118,7 +120,8 @@ function mountGoogleSignIn(app, {
       for (const old of live.slice(0, Math.max(0, live.length - LEARNER_SESSION_CAP))) await sessions.revoke(user.id, old.id);
     }
     audit(created ? 'google_signup' : 'google_login', user.id, { sessionId: s.sessionId }, req.ip);
-    return res.json({ ok: true, created, return: ret });
+    const cloud = await cloudConsent.ensure(user.id).catch(() => 'kept');
+    return res.json({ ok: true, created, cloud, return: ret });
   }
 }
 

@@ -513,4 +513,4 @@ function createDotCorpora({ db, repo, ownerActor, coversDir = null, now = () => 
   return { search, reindexMissing, refreshCorrected, setCoverImage, sweep, create, update, addTexts, addArchive, setMaterials, deleteCorpus, restoreCorpus, list, materials, volumeIndex, journal };
 }
 
-module.exports = { createDotCorpora, DotCorpusError, textMaterial, ftsQuery, searchText, COVER_MAX, VOLUME_MAX, CORPUS_MAX, BATCH_MAX };
+module.exports = { createDotCorpora, DotCorpusError, textMaterial, FIELDS, ftsQuery, searchText, COVER_MAX, VOLUME_MAX, CORPUS_MAX, BATCH_MAX };

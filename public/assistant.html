@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<title>LinguistPro — мой ассистент</title>
+<style>
+body{font:16px/1.55 system-ui,-apple-system,Segoe UI,sans-serif;margin:0;background:#faf8f3;color:#1f2933}
+main{max-width:720px;margin:0 auto;padding:22px 18px 60px}
+h1{font-size:23px;margin:6px 0 14px}
+h2{font-size:17px;margin:22px 0 8px}
+section{background:#fff;border-radius:12px;padding:16px 18px;box-shadow:0 3px 16px rgba(20,30,50,.07);margin-bottom:14px}
+.ap-muted{color:#5b6573;font-size:14px}
+.ap-url{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+code{background:#f1efe8;border-radius:6px;padding:4px 8px;font-size:14px;word-break:break-all}
+.ap-btn{min-height:42px;padding:0 16px;border-radius:9px;border:1px solid #1B4FB8;background:#fff;color:#1B4FB8;font:inherit;font-weight:600;cursor:pointer}
+.ap-primary{background:#1B4FB8;color:#fff}
+textarea,input{width:100%;box-sizing:border-box;font:inherit;border:1px solid #c9ccd3;border-radius:9px;padding:9px 11px}
+textarea{min-height:150px;direction:rtl}
+.ap-form{display:grid;gap:10px}
+#apOrders{list-style:none;padding:0;margin:0}
+#apOrders li{border-top:1px solid #eceae4;padding:10px 0}
+#apOrders li:first-child{border-top:0}
+.ap-ev{font-size:13px;color:#5b6573}
+.ap-warn{background:#fff5e0;border-radius:9px;padding:9px 12px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <a href="/" data-i18n="assistantPage.back">← В Студию</a>
+  <h1 data-i18n="assistantPage.title">Мой ИИ-ассистент</h1>
+  <p id="apSignin" hidden><a href="/api/auth/google/start?return=%2Fassistant.html&amp;mode=login" data-i18n="assistantPage.signin">Войдите через Google, чтобы подключить ассистента</a></p>
+  <div id="apBody" hidden>
+    <section>
+      <h2 data-i18n="assistantPage.connectTitle">Подключение</h2>
+      <p class="ap-muted" data-i18n="assistantPage.connectHow">В ассистенте добавьте приложение (коннектор) по этому адресу, войдите через Google и нажмите «Разрешить».</p>
+      <div class="ap-url"><code id="apMcpUrl"></code><button id="apCopy" type="button" class="ap-btn" data-i18n="assistantPage.copy">Скопировать</button></div>
+      <p id="apConn"></p>
+      <p class="ap-muted" data-i18n="assistantPage.schedule">Скажите ассистенту: «Каждые 15 минут проверяй мои заказы LinguistPro».</p>
+      <p id="apHint" class="ap-warn" hidden data-i18n="assistantPage.hint">Ассистент давно не заходил. Напишите ему в чат: «проверь заказы».</p>
+      <button id="apDisconnect" type="button" class="ap-btn" hidden data-i18n="assistantPage.disconnect">Отключить</button>
+    </section>
+    <section>
+      <h2 data-i18n="assistantPage.orderTitle">Заказать материал</h2>
+      <p class="ap-muted" data-i18n="assistantPage.privacy">Текст уйдёт вашему ассистенту (например, в ваш ChatGPT — OpenAI). Готовый материал появится в «Моих материалах».</p>
+      <p id="apCloudOff" class="ap-warn" hidden data-i18n="assistantPage.cloudOff">Облачная копия текстов выключена или ждёт подтверждения — материалу некуда прийти. Откройте окно ☁.</p>
+      <form id="apForm" class="ap-form">
+        <input id="apTitle" maxlength="300" data-i18n-placeholder="assistantPage.titlePh" placeholder="Название (необязательно)">
+        <textarea id="apText" lang="he" data-i18n-placeholder="assistantPage.textPh" placeholder="Текст на иврите, по строке на предложение"></textarea>
+        <div><button type="submit" class="ap-btn ap-primary" data-i18n="assistantPage.order">Заказать у ассистента</button> <span id="apFormMsg" class="ap-muted"></span></div>
+      </form>
+    </section>
+    <section>
+      <h2 data-i18n="assistantPage.ordersTitle">Заказы</h2>
+      <p id="apEmpty" class="ap-muted" hidden data-i18n="assistantPage.empty">Заказов пока нет.</p>
+      <ul id="apOrders"></ul>
+    </section>
+  </div>
+</main>
+<script src="/i18n/locales/ru.js?v=970"></script>
+<script src="/i18n/locales/en.js?v=970"></script>
+<script src="/i18n/locales/he.js?v=970"></script>
+<script src="/i18n/index.js"></script>
+<script src="/js/assistant-page.js?v=970"></script>
+</body>
+</html>

@@ -1,0 +1,132 @@
+'use strict';
+// A person's orders to their own AI assistant (migration 122; spec 2026-12-10 §7.2).
+// Every query is scoped by user_id: the store never hands one person's order to another.
+const crypto = require('node:crypto');
+
+const LEASE_MS = 4 * 3600 * 1000;
+const OPEN_MAX = 20;
+const LINES_MAX = 400;
+const OPEN = ['QUEUED', 'TAKEN'];
+
+const run = (db, sql, p = []) => new Promise((res, rej) => db.run(sql, p, function (e) { e ? rej(e) : res(this); }));
+const get = (db, sql, p = []) => new Promise((res, rej) => db.get(sql, p, (e, r) => e ? rej(e) : res(r)));
+const all = (db, sql, p = []) => new Promise((res, rej) => db.all(sql, p, (e, r) => e ? rej(e) : res(r || [])));
+const fail = (code, detail) => Object.assign(new Error(code), { code, detail });
+const parse = (s, d) => { try { return s == null ? d : JSON.parse(s); } catch (_) { return d; } };
+const sha = s => crypto.createHash('sha256').update(s).digest('hex');
+
+// The order's text as lines: one table row per non-empty line, trimmed.
+const BIDI = /[‎‏‪-‮⁦-⁩﻿]/g;
+function orderLines(inputs) {
+  const t = (inputs || []).find(x => x && x.type === 'text');
+  return t ? String(t.text || '').split(/\r?\n/).map(s => s.replace(BIDI, '').trim()).filter(Boolean) : [];
+}
+// Hebrew without niqqud and cantillation (U+0591–U+05C7 except the maqaf U+05BE, which joins words).
+const unpointed = s => String(s == null ? '' : s).normalize('NFC').replace(BIDI, '').replace(/[֑-ֽֿ-ׇ]/g, '').trim();
+// What an order line and an assistant's he_plain are compared by.
+function hebrewMatchKey(s) {
+  return unpointed(String(s == null ? '' : s).normalize('NFKC')).replace(/[־‐-―−-]/g, '-')
+    .replace(/[׳‘’ʼ]/g, "'").replace(/[״“”]/g, '"').replace(/\s+/g, ' ').trim();
+}
+
+function view(r) {
+  if (!r) return null;
+  return { order_id: r.order_id, kind: r.kind, status: r.status, title: r.title, inputs: parse(r.inputs_json, null),
+    options: parse(r.options_json, {}), tags: parse(r.tags_json, []), attempts: r.attempts, last_error: r.last_error,
+    result_key: r.result_key, created_at: r.created_at, taken_at: r.taken_at, lease_until: r.lease_until,
+    delivered_at: r.delivered_at, received_at: r.received_at };
+}
+
+function createOrdersRepo({ db, now = () => new Date().toISOString(), rid = () => 'ao_' + crypto.randomBytes(12).toString('hex') }) {
+  const d = () => (typeof db === 'function' ? db() : db);
+
+  async function create(userId, { kind = 'material', inputs, options = {}, title = '', tags = [] } = {}) {
+    if (!Array.isArray(inputs) || !inputs.length || inputs.some(x => !x || x.type !== 'text')) throw fail('ORDER_INPUT_UNSUPPORTED');
+    const lines = orderLines(inputs);
+    if (!lines.length) throw fail('ORDER_EMPTY');
+    if (lines.length > LINES_MAX) throw fail('ORDER_TOO_LONG', { limit: LINES_MAX, lines: lines.length });
+    const open = await get(d(), `SELECT COUNT(*) n FROM assistant_orders WHERE user_id=? AND status IN ('QUEUED','TAKEN')`, [userId]);
+    if (open.n >= OPEN_MAX) throw fail('OPEN_ORDERS_LIMIT', { limit: OPEN_MAX });
+    const id = rid(), at = now();
+    await run(d(), `INSERT INTO assistant_orders(order_id,user_id,kind,status,inputs_json,options_json,title,tags_json,created_at)
+      VALUES(?,?,?,'QUEUED',?,?,?,?,?)`, [id, userId, kind, JSON.stringify(inputs.map(x => ({ type: 'text', text: String(x.text) }))),
+      JSON.stringify(options || {}), String(title || '').slice(0, 300), JSON.stringify(Array.isArray(tags) ? tags.slice(0, 32) : []), at]);
+    await event(id, userId, 'created', { lines: lines.length });
+    return get1(userId, id);
+  }
+
+  async function get1(userId, orderId) {
+    return view(await get(d(), 'SELECT * FROM assistant_orders WHERE user_id=? AND order_id=?', [userId, String(orderId || '')]));
+  }
+
+  // The oldest waiting order, or one whose lease ran out. Taking it starts a 4-hour lease.
+  async function take(userId) {
+    const at = now();
+    const r = await get(d(), `SELECT * FROM assistant_orders WHERE user_id=? AND (status='QUEUED' OR (status='TAKEN' AND lease_until < ?))
+      ORDER BY created_at, order_id LIMIT 1`, [userId, at]);
+    if (!r) return null;
+    const lease = new Date(Date.parse(at) + LEASE_MS).toISOString();
+    const ok = await run(d(), `UPDATE assistant_orders SET status='TAKEN', taken_at=?, lease_until=? WHERE order_id=? AND user_id=? AND status=? AND (status='QUEUED' OR lease_until < ?)`,
+      [at, lease, r.order_id, userId, r.status, at]);
+    if (!ok.changes) return null;
+    await event(r.order_id, userId, 'taken', { retry: !!r.taken_at });
+    return { ...(await get1(userId, r.order_id)), retry: !!r.taken_at };
+  }
+
+  async function listOpen(userId) {
+    return (await all(d(), `SELECT * FROM assistant_orders WHERE user_id=? AND status IN ('QUEUED','TAKEN') ORDER BY created_at`, [userId])).map(view);
+  }
+  async function list(userId, { limit = 20 } = {}) {
+    return (await all(d(), 'SELECT * FROM assistant_orders WHERE user_id=? ORDER BY created_at DESC, order_id DESC LIMIT ?', [userId, Math.min(100, limit)])).map(view);
+  }
+
+  async function putPart(userId, orderId, { from, to, body }) {
+    const json = JSON.stringify(body), h = sha(json);
+    const prev = await get(d(), 'SELECT body_sha256 FROM assistant_order_parts WHERE order_id=? AND user_id=? AND row_from=? AND row_to=?', [orderId, userId, from, to]);
+    if (prev && prev.body_sha256 === h) return { ok: true, stored: 'same' };
+    await run(d(), `INSERT INTO assistant_order_parts(order_id,user_id,row_from,row_to,body_json,body_sha256,stored_at) VALUES(?,?,?,?,?,?,?)
+      ON CONFLICT(order_id,row_from,row_to) DO UPDATE SET body_json=excluded.body_json, body_sha256=excluded.body_sha256, stored_at=excluded.stored_at`,
+      [orderId, userId, from, to, json, h, now()]);
+    return { ok: true, stored: 'new' };
+  }
+  async function parts(userId, orderId) {
+    return (await all(d(), 'SELECT row_from,row_to,body_json FROM assistant_order_parts WHERE order_id=? AND user_id=? ORDER BY row_from, row_to', [orderId, userId]))
+      .map(r => ({ from: r.row_from, to: r.row_to, body: parse(r.body_json, null) }));
+  }
+  async function dropParts(userId, orderId) {
+    await run(d(), 'DELETE FROM assistant_order_parts WHERE order_id=? AND user_id=?', [orderId, userId]);
+  }
+
+  // Compare-and-set on status; patch may set the other columns this module knows.
+  const PATCHABLE = ['inputs_json', 'attempts', 'last_error', 'result_key', 'delivered_at', 'received_at', 'lease_until'];
+  async function setStatus(userId, orderId, from, to, patch = {}) {
+    const keys = Object.keys(patch).filter(k => PATCHABLE.includes(k));
+    const sets = ['status=?'].concat(keys.map(k => k + '=?'));
+    const r = await run(d(), `UPDATE assistant_orders SET ${sets.join(',')} WHERE user_id=? AND order_id=? AND status IN (${from.map(() => '?').join(',')})`,
+      [to, ...keys.map(k => patch[k]), userId, orderId, ...from]);
+    return r.changes > 0;
+  }
+  async function recordFailure(userId, orderId, code) {
+    await run(d(), 'UPDATE assistant_orders SET attempts=attempts+1, last_error=? WHERE user_id=? AND order_id=?', [String(code), userId, orderId]);
+    const r = await get(d(), 'SELECT attempts FROM assistant_orders WHERE user_id=? AND order_id=?', [userId, orderId]);
+    return r ? r.attempts : 0;
+  }
+  async function cancel(userId, orderId) {
+    const ok = await setStatus(userId, orderId, OPEN, 'CANCELLED', {});
+    if (ok) { await dropParts(userId, orderId); await event(orderId, userId, 'cancelled', {}); }
+    return ok;
+  }
+
+  async function event(orderId, userId, type, detail = {}) {
+    await run(d(), 'INSERT INTO assistant_order_events(order_id,user_id,type,detail_json,at) VALUES(?,?,?,?,?)',
+      [orderId || null, userId, String(type), JSON.stringify(detail || {}), now()]);
+  }
+  async function events(userId, orderId, { limit = 50 } = {}) {
+    return (await all(d(), 'SELECT type,detail_json,at FROM assistant_order_events WHERE user_id=? AND order_id=? ORDER BY id DESC LIMIT ?', [userId, orderId, limit]))
+      .map(r => ({ type: r.type, detail: parse(r.detail_json, {}), at: r.at }));
+  }
+
+  return { create, get: get1, take, listOpen, list, putPart, parts, dropParts, setStatus, recordFailure, cancel, event, events };
+}
+
+module.exports = { createOrdersRepo, orderLines, unpointed, hebrewMatchKey, LEASE_MS, OPEN_MAX, LINES_MAX };
