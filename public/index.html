@@ -14004,6 +14004,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
      паттерн studio-karaoke; room-mode = читальный вид, инъекция скипается).
      cloud-sync.js — dormant UMD (нужен CS.me()/consents; ничего не вызывает сам). -->
 <script src="/js/cloud-sync.js?v=968"></script>
+<script src="/js/personal-corrections.js?v=976"></script>
 <script src="/js/assistant-studio.js?v=975"></script>
 <script>
   // Orders chip in the utility bar; state comes from /api/me/assistant (signed-out → hidden).
@@ -39003,10 +39004,34 @@ try {
         if (bound && bound !== uid) return false;           // this browser profile belongs to another account
         if (!bound) { try { localStorage.setItem(KEY, uid); } catch (_) {} }
         const ldb = await ensureLocalDB();
-        const res = await CS.fullSync(ldb || window.__localDB, { auto: true });
+        const db = ldb || window.__localDB;
+        const res = await CS.fullSync(db, { auto: true });
         if (!res || !res.ok) return false;
+        // Corrections ordered from the assistant wait in the person's journal: apply them now (this copy is current),
+        // then a second sync carries the corrected texts to the cloud and the other devices.
+        let fixed = null;
+        if (window.PersonalCorrections && typeof CS.jfetch === "function") {
+            try {
+                const repo = window.MaterialRevisionRepository && window.MaterialRevisionCore ? window.MaterialRevisionRepository.createRepository(db, window.MaterialRevisionCore) : null;
+                const ai = window.WordGlossAI && typeof window.WordGlossAI.readData === "function" ? window.WordGlossAI : null;
+                fixed = await window.PersonalCorrections.applyPending({ ldb: db, jfetch: CS.jfetch, repo, ai, device: "studio" });
+                if (fixed && fixed.ok && fixed.applied) await CS.fullSync(db, { auto: true });
+            } catch (e) { try { console.warn("[assistant] corrections", e && e.message); } catch (_) {} }
+        }
         const first = list && list[0];
-        try { showToast(t("assistantStudio.delivered", { title: (first && first.title) || "" }), "success"); } catch (_) {}
+        const correction = first && first.kind === "correction";
+        try {
+            showToast(correction ? t("assistantStudio.correctionDelivered", { title: String(first.title || "").replace(/^Правка: /, ""), n: (fixed && fixed.applied) || 0 })
+                : t("assistantStudio.delivered", { title: (first && first.title) || "" }), "success");
+        } catch (_) {}
+        // The open material was corrected: read it again (only when the table matches its saved text).
+        try {
+            const key = correction && first.correction && first.correction.text_key;
+            if (key && fixed && fixed.applied && v3ActiveTextId && !tableIsStale) {
+                const hit = await db.dbQuery("SELECT id FROM texts WHERE text_key = ?", [key]);
+                if (hit && hit[0] && String(hit[0].id) === String(v3ActiveTextId)) await v3LibraryOpenText(String(v3ActiveTextId), { resume: true, origin: "assistant-correction" });
+            }
+        } catch (_) {}
         try { const m = document.getElementById("v3LibraryModal"); if (m && !m.classList.contains("hidden")) await v3LibraryRefresh(); } catch (_) {}
         return true;
     }

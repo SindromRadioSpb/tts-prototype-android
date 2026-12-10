@@ -5599,9 +5599,10 @@ async function _cloudRunSync(auto) {
   if (!auto) _cloudStatus(tt('room.cloud.syncing', 'Синхронизация…'));
   let res = null;
   try { res = await CS.fullSync(localDb, { auto: !!auto }); } catch (e) { res = { ok: false, error: String(e && e.message || e) }; }
-  // Live corpora phase 4: dot's corrections of the owner's personal materials are applied here, after the sync (this
-  // copy is current now), and a second sync carries the corrected texts to the cloud and the other devices.
-  if (isOwner && res && res.ok && window.PersonalCorrections && typeof CS.jfetch === 'function') {
+  // Live corpora phase 4: dot's corrections of the owner's personal materials — and, since the assistant corrections
+  // (plan 2026-12-11), every person's corrections ordered from their AI assistant — are applied here, after the sync
+  // (this copy is current now); a second sync carries the corrected texts to the cloud and the other devices.
+  if (res && res.ok && window.PersonalCorrections && typeof CS.jfetch === 'function') {
     try {
       const repo = window.MaterialRevisionRepository && window.MaterialRevisionCore ? window.MaterialRevisionRepository.createRepository(localDbRaw, window.MaterialRevisionCore) : null;
       const ai = window.WordGlossAI && typeof window.WordGlossAI.readData === 'function' ? window.WordGlossAI : null;

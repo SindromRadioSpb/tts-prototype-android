@@ -78,10 +78,19 @@ test('the classic status refresh keeps "Order from the assistant" on the build b
 
 test('delivery: the Studio and the Room pull a READY order and the Studio library asks on open', () => {
   assert.match(html, /AssistantStudio\.watch\(\{ onDelivered:/);
-  assert.match(html, /async function assistantDeliverySync\(list\)[\s\S]{0,900}CS\.fullSync\([\s\S]{0,600}v3LibraryRefresh\(\)/);
+  assert.match(html, /async function assistantDeliverySync\(list\)[\s\S]{0,900}CS\.fullSync\([\s\S]{0,3000}v3LibraryRefresh\(\)/);
   assert.match(html, /function v3LibraryOpen\(\) \{[\s\S]{0,300}AssistantStudio\.checkDeliveries\(\)/);
   const room = fs.readFileSync(path.join(__dirname, '..', 'public', 'library.html'), 'utf8');
   assert.ok(room.indexOf('/js/assistant-studio.js?v=') > 0 && room.indexOf('/js/assistant-studio.js?v=') < room.indexOf('/js/library-ui.js?v='));
   const ui = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'library-ui.js'), 'utf8');
   assert.match(ui, /AssistantStudio\.watch\(\{ onDelivered: async \(\) => \{ const res = await roomCloudMaybeResync\(true\)/);
+});
+
+// Assistant corrections, release A, Task 3: every person's device applies the corrections ordered from their assistant.
+test('corrections: the Room applies them for every signed-in person, the Studio after its delivery sync', () => {
+  const ui = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'library-ui.js'), 'utf8');
+  assert.match(ui, /\n  if \(res && res\.ok && window\.PersonalCorrections && typeof CS\.jfetch === 'function'\) \{/);
+  assert.doesNotMatch(ui, /isOwner && res && res\.ok && window\.PersonalCorrections/);
+  assert.match(html, /<script src="\/js\/personal-corrections\.js\?v=\d+"><\/script>/);
+  assert.match(html, /async function assistantDeliverySync\(list\)[\s\S]{0,1500}PersonalCorrections\.applyPending\(\{ ldb: db, jfetch: CS\.jfetch, repo, ai, device: "studio" \}\)/);
 });

@@ -147,3 +147,28 @@ test('a promoted Studio material changes through a new table revision', async ()
   assert.equal(after.rows.find(r => r.stable_row_id === 'm2').ru, 'перо');
   assert.equal(d.rows("SELECT ru FROM sentences WHERE id='m2'")[0].ru, 'перо', 'the projection follows the revision');
 });
+
+// Assistant corrections, release A (plan 2026-12-11-assistant-corrections, Task 3): niqqud and both transliterations.
+test('the device applies niqqud and transliteration changes, on rows and through a Studio revision', async () => {
+  const d = await device();
+  d.ldb.updateSentence = async (textId, sid, f) => {
+    for (const [k, v] of Object.entries(f)) await d.ldb.dbRun(`UPDATE sentences SET ${k}=? WHERE id=? AND text_id=?`, [v, sid, textId]);
+  };
+  await d.ldb.dbRun("UPDATE sentences SET translit='shalom', translit_ru='шалом' WHERE id='s1'");
+  const srv = fakeServer([
+    { correction_id: id(8), text_key: 'tk-1', order_index: 0, row_id: 's1', field: 'hebrew_niqqud', expected: 'שלום', replacement: 'שָׁלוֹם' },
+    { correction_id: id(9), text_key: 'tk-1', order_index: 0, row_id: 's1', field: 'translit', expected: 'shalom', replacement: 'shalóm' },
+    { correction_id: 'pcr_' + 'c'.repeat(24), text_key: 'tk-1', order_index: 0, row_id: 's1', field: 'translit_ru', expected: 'шалом!', replacement: 'шало́м' },
+  ]);
+  const out = await PC.applyPending({ ldb: d.ldb, jfetch: srv.jfetch, repo: d.repo });
+  assert.deepEqual([out.applied, out.changed], [2, 1]);
+  assert.deepEqual(d.rows("SELECT he_niqqud, translit, translit_ru, ru FROM sentences WHERE id='s1'")[0], { he_niqqud: 'שָׁלוֹם', translit: 'shalóm', translit_ru: 'шалом', ru: 'привет' });
+  // a promoted material: a new revision with the field marked as the person's
+  const material = await d.repo.promoteLegacyText('t2');
+  const srv2 = fakeServer([{ correction_id: 'pcr_' + 'd'.repeat(24), text_key: 'tk-2', order_index: 0, row_id: 'm1', field: 'hebrew_niqqud', expected: 'ספר', replacement: 'סֵפֶר' }]);
+  assert.equal((await PC.applyPending({ ldb: d.ldb, jfetch: srv2.jfetch, repo: d.repo })).applied, 1);
+  const rev = await d.repo.getCurrentRevision(material.material_id);
+  const row = rev.rows.find(r => r.stable_row_id === 'm1');
+  assert.equal(row.he_niqqud, 'סֵפֶר');
+  assert.deepEqual(row.field_meta.he_niqqud, { authority: 'user', locked: true, status: 'current' });
+});

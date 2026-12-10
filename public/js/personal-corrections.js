@@ -18,6 +18,8 @@
 })(typeof globalThis !== "undefined" ? globalThis : this, function () {
   "use strict";
   var ID = /^pcr_[a-f0-9]{24}$/;
+  // Journal field → the row's column (the AI assistant also corrects niqqud and both transliterations).
+  var COLUMN = { russian: "ru", hebrew_niqqud: "he_niqqud", translit: "translit", translit_ru: "translit_ru" };
   var FEED_KEY = "lp.personalCorrections.appliedSeq";
   function same(a, b) { return String(a == null ? "" : a) === String(b == null ? "" : b); }
   function verdict(current, c) { return same(current, c.replacement) ? "noop" : same(current, c.expected) ? "applied" : "changed"; }
@@ -73,7 +75,7 @@
 
   function accepted(c) {
     if (!c || !ID.test(String(c.correction_id))) return false;
-    if (c.field === "russian") return typeof c.replacement === "string";
+    if (COLUMN[c.field]) return typeof c.replacement === "string";
     if (c.field === "gloss") return validGloss(c.replacement) && validGloss(c.expected);
     return false;
   }
@@ -125,7 +127,7 @@
     return byId || rows.find(function (x) { return Number(indexOf(x)) === Number(c.order_index); }) || null;
   }
   function sentencesOf(ldb, textId) {
-    return ldb.dbQuery("SELECT id, order_index, he_plain, he_niqqud, ru, meta_json, edit_meta_json FROM sentences WHERE text_id = ?", [textId]);
+    return ldb.dbQuery("SELECT id, order_index, he_plain, he_niqqud, translit, translit_ru, ru, meta_json, edit_meta_json FROM sentences WHERE text_id = ?", [textId]);
   }
 
   async function applyTranslations(deps, textId, changes) {
@@ -133,22 +135,23 @@
     var material = deps.repo ? await deps.repo.getMaterialByText(textId) : null;
     if (material) {
       var base = await deps.repo.getCurrentRevision(material.material_id);
-      var rows = JSON.parse(JSON.stringify(base.rows || [])), touched = [];
+      var rows = JSON.parse(JSON.stringify(base.rows || [])), touched = [], fieldsTouched = [];
       changes.forEach(function (c) {
         var row = findRow(rows, c, function (x) { return x.stable_row_id; }, function (x) { return rows.indexOf(x); });
         if (!row) { results.push({ c: c, textId: textId, result: "missing" }); return; }
-        var v = verdict(row.ru, c);
+        var col = COLUMN[c.field], v = verdict(row[col], c);
         if (v === "applied") {
-          row.ru = c.replacement;
+          row[col] = c.replacement;
           row.field_meta = Object.assign({}, row.field_meta || {});
-          row.field_meta.ru = { authority: "user", locked: true, status: "current" };
+          row.field_meta[col] = { authority: "user", locked: true, status: "current" };
           touched.push(String(row.stable_row_id));
+          if (fieldsTouched.indexOf(col) < 0) fieldsTouched.push(col);
         }
         results.push({ c: c, textId: textId, result: v });
       });
       if (touched.length) {
         await deps.repo.commitRevision({ material_id: material.material_id, base_table_revision_id: base.table_revision_id, rows: rows,
-          impact: { kind: "dot_correction", stable_row_ids: touched, field: "ru", zero_provider_calls: true } });
+          impact: { kind: "dot_correction", stable_row_ids: touched, field: fieldsTouched.length === 1 ? fieldsTouched[0] : fieldsTouched.join(","), zero_provider_calls: true } });
       }
       return results;
     }
@@ -157,8 +160,8 @@
       var c = changes[i];
       var s = findRow(sentences, c, function (x) { return x.id; }, function (x) { return x.order_index; });
       if (!s) { results.push({ c: c, textId: textId, result: "missing" }); continue; }
-      var v2 = verdict(s.ru, c);
-      if (v2 === "applied") { await ldb.updateSentence(textId, s.id, { ru: c.replacement }); s.ru = c.replacement; }
+      var col2 = COLUMN[c.field], v2 = verdict(s[col2], c), patch = {};
+      if (v2 === "applied") { patch[col2] = c.replacement; await ldb.updateSentence(textId, s.id, patch); s[col2] = c.replacement; }
       results.push({ c: c, textId: textId, result: v2 });
     }
     return results;
@@ -171,7 +174,7 @@
     if (!deps.ai) return results.concat(gl.map(function (c) { return { c: c, textId: textId, result: "waiting" }; }));
     var sentences = await sentencesOf(deps.ldb, textId);
     for (var i = 0; i < results.length; i++) {
-      if (results[i].result !== "applied") continue;
+      if (results[i].result !== "applied" || results[i].c.field !== "russian") continue;
       var s0 = findRow(sentences, results[i].c, function (x) { return x.id; }, function (x) { return x.order_index; });
       if (s0) { try { await carryLayer(deps.ai, s0, results[i].c.expected, results[i].c.replacement); } catch (_) {} }
     }
