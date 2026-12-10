@@ -6009,7 +6009,14 @@ async function roomCloudMaybeResync(force = false) {
 // the import repaints My materials (refreshExternalLibrary).
 try {
   if (window.AssistantStudio) {
-    window.AssistantStudio.watch({ onDelivered: async () => { const res = await roomCloudMaybeResync(true); return !!(res && res.ok); } });
+    window.AssistantStudio.watch({ onDelivered: async () => { const res = await roomCloudMaybeResync(true); return !!(res && res.ok); },
+      onChanged: async () => { await roomCloudMaybeResync(true); } });
+    // Corrections: «✎ Попросить ассистента» for the person's own open text; rows of the reader table for marking.
+    window.AssistantStudio.mountCorrect($('readerAssistantSlot'), () => (readerIsOwnText && readerTextKey ? { text_key: readerTextKey, title: readerTextTitle || '',
+      rows: () => Array.from(document.querySelectorAll('#roomReaderTable tbody tr[data-row-idx]')).map(tr => {
+        const r = readerRows.find(x => x && String(x._v3_sentenceId) === String(tr.dataset.sentenceId)) || readerRows[Number(tr.dataset.rowIdx)];
+        return { el: tr, order_index: r && Number.isInteger(Number(r._v3_orderIndex)) ? Number(r._v3_orderIndex) : null };
+      }) } : null));
     window.AssistantStudio.checkDeliveries();
   }
 } catch (_) {}
@@ -9571,6 +9578,7 @@ async function openReader(textId, title, opts) {
   Promise.resolve(attachPartContext(res && res.ok ? res.text : null, openEpoch)).catch(() => {});   // F4 — part bar + next part
   renderReaderLearningNiqqud();
   roomRenderReaderCopyright({ localPrivate: readerIsOwnText });
+  try { window.AssistantStudio?.refreshCorrect(); } catch (_) {}
   if (res && res.ok) {
     let calibrationSource = null;
     if (readerIsOwnText) {
@@ -9702,6 +9710,7 @@ function jumpToFtsMatch(q, loadedProgress) {
 
 async function closeReader(options) {
   cancelReaderRenderWork();
+  readerIsOwnText = false; try { window.AssistantStudio?.refreshCorrect(); } catch (_) {}
   readerLearningNiqqud = null;
   $('readerLearningNiqqud')?.remove();
   // BRR-P2-002 — flush the last deliberate working position synchronously BEFORE hiding

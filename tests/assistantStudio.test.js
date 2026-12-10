@@ -235,3 +235,107 @@ test('no connection: the provider option keeps the plain label', async () => {
   await A.load();
   assert.equal(document.querySelector('#providerSelect option[value="assistant"]').textContent, 'assistantStudio.provider');
 });
+
+// ── corrections (plan 2026-12-11-assistant-corrections, Task 4) ──
+function table(document, n) {
+  const tb = document.createElement('tbody');
+  for (let i = 0; i < n; i++) { const tr = document.createElement('tr'); tr.appendChild(document.createElement('td')); tb.appendChild(tr); }
+  document.body.appendChild(tb);
+  return [...tb.querySelectorAll('tr')].map((el, i) => ({ el, order_index: i }));
+}
+
+test('correction dialog: wish, scope by marked rows, chosen fields go to the server', async () => {
+  let sent = null;
+  const { A, document } = boot({ 'GET /api/me/assistant': st(), 'GET /api/auth/me': me,
+    'POST /api/me/assistant/corrections': b => { sent = b; return { status: 201, json: { ok: true, order: { order_id: 'ao_1', kind: 'correction' } } }; } });
+  await A.load();
+  const rows = table(document, 3);
+  const ctx = { text_key: 'tk-1', title: 'Рассказ', rows: () => rows };
+  assert.equal(await A.askCorrection(ctx), 'ready');
+  let d = document.querySelector('dialog.lp-assistant-correct');
+  d.querySelector('.lp-assistant-note').value = 'מחסום — блокпост';
+  d.querySelector('[data-field="translit"]').checked = false;
+  // empty wish is refused before any request
+  d.querySelector('.lp-assistant-markbtn').click();
+  assert.equal(document.querySelector('dialog.lp-assistant-correct'), null, 'marking closes the dialog');
+  assert.equal(document.querySelectorAll('.lp-assistant-mark input').length, 3);
+  const boxes = document.querySelectorAll('.lp-assistant-mark input');
+  boxes[2].checked = true; boxes[2].dispatchEvent(new window_Event(document, 'change'));
+  boxes[0].checked = true; boxes[0].dispatchEvent(new window_Event(document, 'change'));
+  document.querySelector('.lp-assistant-markbar .btn-success').click();
+  assert.equal(document.querySelectorAll('.lp-assistant-mark').length, 0, 'the checkboxes leave the table');
+  d = document.querySelector('dialog.lp-assistant-correct');
+  assert.equal(d.querySelector('.lp-assistant-note').value, 'מחסום — блокпост', 'the wish survives marking');
+  assert.equal(d.querySelector('[data-field="translit"]').checked, false, 'the fields survive marking');
+  assert.equal(d.querySelector('input[value="marked"]').checked, true);
+  d.querySelector('.lp-assistant-send').click();
+  await settle(); await settle();
+  assert.deepEqual(sent, { text_key: 'tk-1', note: 'מחסום — блокпост', fields: ['russian', 'hebrew_niqqud', 'translit_ru'], rows: [0, 2] });
+  assert.match(d.querySelector('.lp-assistant-status').textContent, /assistantStudio\.correctSent/);
+});
+function window_Event(document, type) { const e = document.createEvent('Event'); e.initEvent(type, true, true); return e; }
+
+test('correction dialog: an empty wish or no field is said, nothing is sent', async () => {
+  let n = 0;
+  const { A, document } = boot({ 'GET /api/me/assistant': st(), 'GET /api/auth/me': me, 'POST /api/me/assistant/corrections': () => { n++; return { status: 201, json: { ok: true, order: {} } }; } });
+  await A.load();
+  A.openCorrection({ text_key: 'tk-1', title: 'x', rows: () => [] }, null);
+  const d = document.querySelector('dialog.lp-assistant-correct');
+  d.querySelector('.lp-assistant-send').click(); await settle();
+  assert.match(d.querySelector('.lp-assistant-msg').textContent, /NOTE_REQUIRED/);
+  d.querySelector('.lp-assistant-note').value = 'проще';
+  d.querySelectorAll('[data-field]').forEach(cb => { cb.checked = false; });
+  d.querySelector('.lp-assistant-send').click(); await settle();
+  assert.match(d.querySelector('.lp-assistant-msg').textContent, /FIELDS_REQUIRED/);
+  assert.equal(n, 0);
+});
+
+test('changes view: «было → стало», undo one place, undo all; the page re-syncs after each', async () => {
+  let changes = [{ correction_id: 'pcr_a', batch_id: 'b1', order_index: 0, field: 'russian', before: 'шлагбаум', after: 'блокпост', status: 'applied' },
+    { correction_id: 'pcr_b', batch_id: 'b1', order_index: 2, field: 'translit', before: 'yam', after: 'yám', status: 'pending' }];
+  const undone = [];
+  let synced = 0;
+  const { A, document } = boot({ 'GET /api/me/assistant': st(), 'GET /api/auth/me': me,
+    'GET /api/me/assistant/orders/ao_1/changes': () => ({ status: 200, json: { ok: true, changes } }),
+    'POST /api/me/assistant/orders/ao_1/rollback': b => { undone.push(b); changes = changes.map(c => (!b.correction_id || c.correction_id === b.correction_id ? { ...c, status: 'rolled_back' } : c)); return { status: 200, json: { ok: true, rolled_back: 1 } }; } });
+  A.watch({ onDelivered: async () => true, onChanged: async () => { synced++; }, intervalMs: 0 });
+  await A.openChanges('ao_1');
+  const d = document.querySelector('dialog.lp-assistant-changes');
+  assert.match(d.querySelector('.lp-assistant-status').textContent, /changesCount \{"n":2\}/);
+  const items = d.querySelectorAll('.lp-assistant-change');
+  assert.equal(items[0].querySelector('del').textContent, 'шлагбаум');
+  assert.equal(items[0].querySelector('ins').textContent, 'блокпост');
+  items[0].querySelector('[data-undo]').click();
+  await settle(); await settle(); await settle();
+  assert.deepEqual(undone[0], { correction_id: 'pcr_a' });
+  assert.equal(synced, 1);
+  assert.equal(d.querySelectorAll('[data-undo]').length, 1);
+  assert.equal(d.querySelector('.lp-assistant-undoall').hasAttribute('hidden'), true, 'one place left: no «undo all»');
+});
+
+test('the correct button shows only for an own open material of a signed-in person', async () => {
+  const { A, document } = boot({ 'GET /api/me/assistant': { status: 401, json: { ok: false } } });
+  const slot = document.getElementById('bar');
+  let ctx = { text_key: 'tk-1', title: 'x', rows: () => [] };
+  const b = A.mountCorrect(slot, async () => ctx);
+  await A.load(); await settle();
+  assert.equal(b.hasAttribute('hidden'), true, 'signed out');
+  const { A: A2, document: d2 } = boot({ 'GET /api/me/assistant': st() });
+  const b2 = A2.mountCorrect(d2.getElementById('bar'), async () => ctx);
+  await A2.load(); await settle();
+  assert.equal(b2.hasAttribute('hidden'), false);
+  ctx = null; A2.refreshCorrect(); await settle();
+  assert.equal(b2.hasAttribute('hidden'), true, 'no own material open');
+});
+
+test('a delivered correction opens its changes; the orders list offers them later', async () => {
+  const order = { order_id: 'ao_1', kind: 'correction', status: 'READY', title: 'Правка: x', created_at: new Date().toISOString() };
+  const { A, document } = boot({ 'GET /api/me/assistant': st({ orders: [order], open_orders: 0 }),
+    'GET /api/me/assistant/orders/ao_1/changes': { status: 200, json: { ok: true, changes: [] } } });
+  A.watch({ onDelivered: async () => true, intervalMs: 0 });
+  await A.checkDeliveries(); await settle(); await settle();
+  assert.ok(document.querySelector('dialog.lp-assistant-changes'));
+  document.querySelector('dialog.lp-assistant-changes .lp-assistant-x').click();
+  A.openOrders();
+  assert.ok(document.querySelector('[data-changes="ao_1"]'));
+});

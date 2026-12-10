@@ -11945,6 +11945,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
                                 <button id="btnAiTranslate" class="btn-success" onclick="translateTable()" data-i18n="classic.buildTable">Собрать таблицу</button>
                                 <button id="btnMainTts" class="btn-primary" onclick="playTTS()" data-i18n="classic.speak">Озвучить</button>
                                 <span id="assistantChipSlot" aria-live="polite"></span>
+                                <span id="assistantCorrectSlot"></span>
                             </div>
                             <button id="v3TableJobMini" type="button" class="v3-tbp-mini" hidden onclick="v3TableProgressReveal()">
                                 <span class="v3-tbp-mini-bar" aria-hidden="true"><span id="v3TableJobMiniFill"></span></span>
@@ -13767,9 +13768,9 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 </div>
 
 <!-- i18n: locales + core module (must load before main script) -->
-<script src="/i18n/locales/ru.js?v=975"></script>
-<script src="/i18n/locales/en.js?v=975"></script>
-<script src="/i18n/locales/he.js?v=975"></script>
+<script src="/i18n/locales/ru.js?v=976"></script>
+<script src="/i18n/locales/en.js?v=976"></script>
+<script src="/i18n/locales/he.js?v=976"></script>
 <script src="/i18n/index.js"></script>
 <script src="/js/pronunciation-entry.js"></script>
 
@@ -13911,7 +13912,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <script src="/js/material-revision-core.js"></script>
 <script src="/js/material-revision-repository.js?v=783"></script>
 <link rel="stylesheet" href="/css/study-video-source.css?v=788">
-<link rel="stylesheet" href="/css/assistant-studio.css?v=971">
+<link rel="stylesheet" href="/css/assistant-studio.css?v=976">
 <script src="/js/playback-source.js?v=624"></script>
 <script src="/js/youtube-timing.js?v=593"></script>
 <script src="/js/youtube-full-timing.js?v=557"></script>
@@ -14005,14 +14006,17 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
      cloud-sync.js — dormant UMD (нужен CS.me()/consents; ничего не вызывает сам). -->
 <script src="/js/cloud-sync.js?v=968"></script>
 <script src="/js/personal-corrections.js?v=976"></script>
-<script src="/js/assistant-studio.js?v=975"></script>
+<script src="/js/assistant-studio.js?v=976"></script>
 <script>
   // Orders chip in the utility bar; state comes from /api/me/assistant (signed-out → hidden).
   (function () {
     function go() {
       if (!window.AssistantStudio) return;
       window.AssistantStudio.mountChip(document.getElementById("assistantChipSlot"));
-      window.AssistantStudio.watch({ onDelivered: list => (window.assistantDeliverySync ? window.assistantDeliverySync(list) : false) });
+      // Corrections: «✎ Попросить ассистента» for the open own material; an undone change re-syncs this device.
+      window.AssistantStudio.mountCorrect(document.getElementById("assistantCorrectSlot"), () => (window.assistantCorrectionContext ? window.assistantCorrectionContext() : null));
+      window.AssistantStudio.watch({ onDelivered: list => (window.assistantDeliverySync ? window.assistantDeliverySync(list) : false),
+        onChanged: () => (window.assistantDeliverySync ? window.assistantDeliverySync([]) : false) });
       window.AssistantStudio.checkDeliveries();
     }
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", go); else go();
@@ -14052,7 +14056,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
     // tests/i18n.smoke.js (Suite 10) валит сборку при расхождении.
     // Потребители: stale-tab guard транскрипции (studio-import.js), штамп
     // провенанса asr.codeVersion, source_client_version синка (cloud-sync.js).
-    window.APP_VERSION = "3.11.975";
+    window.APP_VERSION = "3.11.976";
 
     // ── LOCAL MODE (OPFS storage on device) ───────────────────────────────────
     // D5 kill switch: if a previous /api/client-config response stashed
@@ -24250,6 +24254,7 @@ window.v3SetActiveTextId = function (textId) {
   }
 
   v3ActiveTextId = next;
+  try { if (window.AssistantStudio) window.AssistantStudio.refreshCorrect(); } catch (_) {}
 };
 
 window.v3SetActiveLibraryTextMeta = function (meta) {
@@ -39020,7 +39025,7 @@ try {
         }
         const first = list && list[0];
         const correction = first && first.kind === "correction";
-        try {
+        if (first) try {
             showToast(correction ? t("assistantStudio.correctionDelivered", { title: String(first.title || "").replace(/^Правка: /, ""), n: (fixed && fixed.applied) || 0 })
                 : t("assistantStudio.delivered", { title: (first && first.title) || "" }), "success");
         } catch (_) {}
@@ -39036,6 +39041,22 @@ try {
         return true;
     }
     window.assistantDeliverySync = assistantDeliverySync;
+    // The open Studio material as a correction context: own texts only (not a corpus copy), rows of #proTable.
+    async function assistantCorrectionContext() {
+        const id = v3ActiveTextId;
+        if (!id) return null;
+        const db = await ensureLocalDB();
+        if (!db) return null;
+        const hit = await db.dbQuery("SELECT text_key, title, source_meta_json FROM texts WHERE id = ?", [id]);
+        const row = hit && hit[0];
+        if (!row || !row.text_key) return null;
+        let meta = null; try { meta = row.source_meta_json ? JSON.parse(row.source_meta_json) : null; } catch (_) {}
+        if (meta && (meta.corpus || meta.group_corpus || meta.public_corpus)) return null;
+        const order = new Map((await db.dbQuery("SELECT id, order_index FROM sentences WHERE text_id = ?", [id])).map(s => [String(s.id), Number(s.order_index)]));
+        return { text_key: String(row.text_key), title: row.title || "", rows: () => Array.from(document.querySelectorAll('#proTable tbody tr[data-row-idx]'))
+            .map(tr => ({ el: tr, order_index: order.has(String(tr.dataset.sentenceId)) ? order.get(String(tr.dataset.sentenceId)) : null })) };
+    }
+    window.assistantCorrectionContext = assistantCorrectionContext;
     function initProviderSelect() {
         const el = document.getElementById("providerSelect");
         if (!el) return;

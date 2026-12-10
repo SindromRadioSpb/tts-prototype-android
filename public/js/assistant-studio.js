@@ -8,6 +8,8 @@
   var CHIP_RECENT_MS = 7 * 24 * 3600 * 1000;
   var MAX_LINES = 400;
   var OPTIONS = ['niqqud', 'translit', 'en', 'context'];
+  // Fields a correction may change (assistant/orderWork.js CORRECTION_FIELDS).
+  var FIELDS = ['russian', 'hebrew_niqqud', 'translit', 'translit_ru'];
   var csrf = '';
   var state = null;
   var inflight = null;
@@ -62,6 +64,7 @@
     else if (state && !state.offline) { opt.setAttribute('data-i18n', 'assistantStudio.provider'); opt.textContent = t('assistantStudio.provider'); }
   }
   function statusText(o, now) {
+    if (o.kind === 'correction' && (o.status === 'READY' || o.status === 'RECEIVED')) return t('assistantStudio.correctionReady');
     if (o.status === 'TAKEN') return t('assistantPage.status.TAKEN', { min: o.taken_at ? minsAgo(o.taken_at, now) : 0 });
     if (o.status === 'FAILED') return t('assistantPage.status.FAILED', { n: o.attempts || 3, reason: o.last_error || '' });
     if (o.status === 'DECLINED') return t('assistantPage.status.DECLINED', { reason: o.last_error || '' });
@@ -223,6 +226,180 @@
     return v.d;
   }
 
+  // ── corrections (plan 2026-12-11-assistant-corrections) ── The page gives a context for its open material:
+  // { text_key, title, rows(): [{ el, order_index }] } — the row elements of its table, for marking.
+  var correctSlots = [];
+  function correct(o) {
+    return req('POST', '/api/me/assistant/corrections', o).then(function (r) {
+      if (r.status === 201 && r.json && r.json.ok) { load(); return { ok: true, order: r.json.order }; }
+      return { ok: false, status: r.status, error: r.status === 401 ? 'AUTH_REQUIRED' : (r.json && r.json.error) || 'NETWORK' };
+    });
+  }
+  async function askCorrection(ctx) {
+    if (!ctx || !ctx.text_key) return 'none';
+    var step = await onProviderChosen();
+    if (step === 'ready') openCorrection(ctx, null);
+    return step;
+  }
+  function openCorrection(ctx, marked) {
+    var s = state || {};
+    var v = dialog('lp-assistant-correct', t('assistantStudio.correctTitle'));
+    var name = s.connection ? (s.connection.assistant_name || s.connection.client_name || '') : '';
+    v.body.appendChild(el('p', { class: 'lp-assistant-lines' }, ctx.title || ''));
+    var note = el('textarea', { class: 'lp-assistant-note', rows: '4', maxlength: '2000', 'aria-label': t('assistantStudio.correctNoteLabel'), placeholder: t('assistantStudio.correctNotePh') });
+    note.value = ctx._note || '';
+    v.body.appendChild(note);
+    var scope = el('fieldset', { class: 'lp-assistant-options lp-assistant-scope' });
+    scope.appendChild(el('legend', null, t('assistantStudio.correctScope')));
+    function radio(value, label, on) {
+      var lab = el('label'); var r = el('input', { type: 'radio', name: 'lp-assistant-scope', value: value });
+      r.checked = on; lab.appendChild(r); lab.appendChild(document.createTextNode(' ' + label)); scope.appendChild(lab); return r;
+    }
+    var whole = radio('all', t('assistantStudio.correctWhole'), !(marked && marked.length));
+    var some = radio('marked', marked && marked.length ? t('assistantStudio.correctMarked', { n: marked.length }) : t('assistantStudio.correctMarkRows'), !!(marked && marked.length));
+    var markBtn = el('button', { type: 'button', class: 'btn-secondary lp-assistant-markbtn' }, t(marked && marked.length ? 'assistantStudio.correctRemark' : 'assistantStudio.correctMarkRows'));
+    scope.appendChild(markBtn);
+    v.body.appendChild(scope);
+    var fields = el('fieldset', { class: 'lp-assistant-options lp-assistant-fields' });
+    fields.appendChild(el('legend', null, t('assistantStudio.correctFields')));
+    var boxes = {}, keep = ctx._fields || FIELDS;
+    FIELDS.forEach(function (k) {
+      var lab = el('label'); var cb = el('input', { type: 'checkbox', 'data-field': k });
+      cb.checked = keep.indexOf(k) >= 0; boxes[k] = cb;
+      lab.appendChild(cb); lab.appendChild(document.createTextNode(' ' + t('assistantStudio.field.' + k)));
+      fields.appendChild(lab);
+    });
+    v.body.appendChild(fields);
+    v.body.appendChild(el('p', { class: 'lp-assistant-hebrew-note' }, t('assistantStudio.correctHebrewKept', { name: name })));
+    var msg = el('p', { class: 'lp-assistant-msg', role: 'alert' });
+    v.body.appendChild(msg);
+    var send = el('button', { type: 'button', class: 'btn-success lp-assistant-send' }, t('assistantStudio.correctSend'));
+    v.body.appendChild(send);
+    if (s.cloud !== true) { msg.textContent = s.cloud === 'reconsent' ? errText('CLOUD_RECONSENT_REQUIRED') : t('assistantPage.cloudOff'); send.disabled = true; }
+    function chosen() { return FIELDS.filter(function (k) { return boxes[k].checked; }); }
+    function startMarking() { ctx._note = note.value; ctx._fields = chosen(); close(v.d); markRows(ctx, marked); }
+    markBtn.addEventListener('click', startMarking);
+    some.addEventListener('change', function () { if (some.checked && !(marked && marked.length)) startMarking(); });
+    send.addEventListener('click', async function () {
+      if (send.disabled) return;
+      var f = chosen();
+      if (!note.value.trim()) { msg.textContent = errText('NOTE_REQUIRED'); note.focus(); return; }
+      if (!f.length) { msg.textContent = errText('FIELDS_REQUIRED'); return; }
+      send.disabled = true; msg.textContent = '';
+      var r = await correct({ text_key: ctx.text_key, note: note.value.trim(), fields: f, rows: some.checked && marked && marked.length ? marked : null });
+      if (r.ok) {
+        ctx._note = ''; ctx._fields = null;
+        while (v.body.firstChild) v.body.removeChild(v.body.firstChild);
+        v.body.appendChild(el('p', { class: 'lp-assistant-status', role: 'status' }, t('assistantStudio.correctSent', { name: name })));
+        var ok = el('button', { type: 'button', class: 'btn-success lp-assistant-send' }, t('assistantStudio.close'));
+        ok.addEventListener('click', function () { close(v.d); });
+        v.body.appendChild(ok);
+        return;
+      }
+      if (r.error === 'AUTH_REQUIRED') { close(v.d); openSignin(); return; }
+      msg.textContent = errText(r.error);
+      send.disabled = false;
+    });
+    whole.focus && note.focus();
+    return v.d;
+  }
+  // Marking rows: a checkbox in every row of the page's table and a bar «Отмечено N — Продолжить».
+  function markRows(ctx, marked) {
+    var rows = (typeof ctx.rows === 'function' ? ctx.rows() : []) || [];
+    var picked = {}; (marked || []).forEach(function (i) { picked[i] = true; });
+    var added = [];
+    var bar = el('div', { class: 'lp-assistant-markbar', role: 'region', 'aria-label': t('assistantStudio.correctMarkRows') });
+    var count = el('span', { class: 'lp-assistant-markcount', 'aria-live': 'polite' });
+    var go = el('button', { type: 'button', class: 'btn-success' }, t('assistantStudio.correctContinue'));
+    var stop = el('button', { type: 'button', class: 'btn-secondary' }, t('assistantPage.cancel'));
+    bar.appendChild(count); bar.appendChild(go); bar.appendChild(stop);
+    function paint() { var n = Object.keys(picked).length; count.textContent = t('assistantStudio.correctMarkedCount', { n: n }); go.disabled = !n; }
+    rows.forEach(function (r) {
+      if (!r || !r.el || r.order_index == null) return;
+      var host = r.el.querySelector('td') || r.el;
+      var lab = el('label', { class: 'lp-assistant-mark', title: t('assistantStudio.correctMarkRow', { n: r.order_index + 1 }) });
+      var cb = el('input', { type: 'checkbox', 'aria-label': t('assistantStudio.correctMarkRow', { n: r.order_index + 1 }) });
+      cb.checked = !!picked[r.order_index];
+      cb.addEventListener('click', function (e) { e.stopPropagation(); });
+      cb.addEventListener('change', function () { if (cb.checked) picked[r.order_index] = true; else delete picked[r.order_index]; r.el.classList.toggle('lp-assistant-marked', cb.checked); paint(); });
+      lab.addEventListener('click', function (e) { e.stopPropagation(); });
+      lab.appendChild(cb);
+      host.insertBefore(lab, host.firstChild);
+      r.el.classList.toggle('lp-assistant-marked', cb.checked);
+      added.push({ lab: lab, row: r.el });
+    });
+    function finish() { added.forEach(function (a) { a.lab.remove(); a.row.classList.remove('lp-assistant-marked'); }); bar.remove(); }
+    go.addEventListener('click', function () {
+      var list = Object.keys(picked).map(Number).sort(function (a, b) { return a - b; });
+      finish(); openCorrection(ctx, list);
+    });
+    stop.addEventListener('click', function () { finish(); openCorrection(ctx, marked); });
+    document.body.appendChild(bar);
+    paint();
+    if (!added.length) { finish(); openCorrection(ctx, marked); }
+    return bar;
+  }
+  // The result: «Исправлено N мест», each place «было → стало» with «Отменить», and «Отменить всё».
+  var changedHook = null;
+  async function openChanges(orderId) {
+    var v = dialog('lp-assistant-changes', t('assistantStudio.changesTitle'));
+    var head = el('p', { class: 'lp-assistant-status', role: 'status' });
+    var all = el('button', { type: 'button', class: 'btn-secondary lp-assistant-undoall' }, t('assistantStudio.undoAll'));
+    var list = el('ul', { class: 'lp-assistant-list lp-assistant-changelist' });
+    var msg = el('p', { class: 'lp-assistant-msg', role: 'alert' });
+    v.body.appendChild(head); v.body.appendChild(all); v.body.appendChild(msg); v.body.appendChild(list);
+    async function undo(body, b) {
+      b.disabled = true; msg.textContent = '';
+      var r = await req('POST', '/api/me/assistant/orders/' + encodeURIComponent(orderId) + '/rollback', body);
+      if (r.status !== 200) { msg.textContent = failure(r); b.disabled = false; return; }
+      try { if (changedHook) await changedHook(); } catch (_) {}
+      await paint();
+    }
+    async function paint() {
+      var r = await req('GET', '/api/me/assistant/orders/' + encodeURIComponent(orderId) + '/changes');
+      while (list.firstChild) list.removeChild(list.firstChild);
+      if (r.status !== 200 || !r.json) { head.textContent = ''; msg.textContent = failure(r); show(all, false); return; }
+      var live = (r.json.changes || []).filter(function (c) { return c.status === 'pending' || c.status === 'applied'; });
+      head.textContent = live.length ? t('assistantStudio.changesCount', { n: live.length }) : t('assistantStudio.changesNone');
+      show(all, live.length > 1);
+      (r.json.changes || []).forEach(function (c) {
+        var li = el('li', { class: 'lp-assistant-change' });
+        li.appendChild(el('span', { class: 'lp-assistant-change-where' }, t('assistantStudio.changeWhere', { n: c.order_index + 1, field: t('assistantStudio.field.' + c.field) })));
+        var pair = el('span', { class: 'lp-assistant-change-pair' });
+        pair.appendChild(el('del', { dir: 'auto' }, c.before == null ? '' : String(c.before)));
+        pair.appendChild(document.createTextNode(' → '));
+        pair.appendChild(el('ins', { dir: 'auto' }, c.after == null ? '' : String(c.after)));
+        li.appendChild(pair);
+        if (c.status === 'pending' || c.status === 'applied') {
+          var b = el('button', { type: 'button', class: 'btn-secondary', 'data-undo': c.correction_id }, t('assistantStudio.undoOne'));
+          b.addEventListener('click', function () { undo({ correction_id: c.correction_id }, b); });
+          li.appendChild(b);
+        } else li.appendChild(el('span', { class: 'lp-assistant-gone' }, t('assistantStudio.changeStatus.' + c.status)));
+        list.appendChild(li);
+      });
+    }
+    all.addEventListener('click', function () { undo({}, all); });
+    await paint();
+    return v.d;
+  }
+  // The «✎ Попросить ассистента» button: shown for the page's own open material once the person is signed in.
+  function mountCorrect(container, getContext) {
+    if (!container) return null;
+    var b = el('button', { type: 'button', class: 'lp-assistant-correctbtn', hidden: '' }, t('assistantStudio.correctButton'));
+    b.addEventListener('click', async function () { var ctx = await getContext(); if (ctx) askCorrection(ctx); });
+    container.appendChild(b);
+    async function paint() {
+      var s = state || {}, ctx = null;
+      try { ctx = s.signedIn && !s.offline ? await getContext() : null; } catch (_) { ctx = null; }
+      show(b, !!(ctx && ctx.text_key));
+    }
+    correctSlots.push(paint);
+    chips.push(paint);
+    paint();
+    return b;
+  }
+  function refreshCorrect() { correctSlots.forEach(function (p) { p(); }); }
+
   function openOrders() {
     var v = dialog('lp-assistant-orders', t('assistantPage.ordersTitle'));
     var seen = el('p', { class: 'lp-assistant-status', role: 'status' });
@@ -240,6 +417,11 @@
         var li = el('li');
         li.appendChild(el('strong', null, o.title || t('assistantPage.untitled')));
         li.appendChild(el('span', null, ' · ' + statusText(o)));
+        if (o.kind === 'correction' && (o.status === 'READY' || o.status === 'RECEIVED')) {
+          var ch = el('button', { type: 'button', class: 'btn-secondary', 'data-changes': o.order_id }, t('assistantStudio.changesOpen'));
+          ch.addEventListener('click', function () { close(v.d); openChanges(o.order_id); });
+          li.appendChild(ch);
+        }
         if (o.status === 'QUEUED') {
           var c = el('button', { type: 'button', class: 'btn-secondary', 'data-cancel': o.order_id }, t('assistantPage.cancel'));
           c.addEventListener('click', async function () { c.disabled = true; var res = await cancel(o.order_id); paint(); msg.textContent = failure(res); });
@@ -315,12 +497,16 @@
       var ok = false;
       try { ok = await deliveryHook(fresh); } catch (_) { ok = false; }
       if (ok) markSynced(fresh.map(function (o) { return o.order_id; }));
+      // A finished correction: show what changed, with undo (only one dialog at a time).
+      var fix = ok && fresh.filter(function (o) { return o.kind === 'correction'; })[0];
+      if (fix && document.visibilityState !== 'hidden' && !document.querySelector('dialog.lp-assistant-dialog')) { try { openChanges(fix.order_id); } catch (_) {} }
       return ok;
     })().finally(function () { checking = null; });
     return checking;
   }
   function watch(o) {
     deliveryHook = o && o.onDelivered || null;
+    changedHook = o && o.onChanged || null;
     var every = o && o.intervalMs != null ? o.intervalMs : 120000;
     if (every > 0) setInterval(function () {
       if (document.visibilityState === 'hidden') return;
@@ -332,5 +518,6 @@
   window.AssistantStudio = { watch: watch, checkDeliveries: checkDeliveries, load: load, statusText: statusText, silentTooLong: silentTooLong, order: order, cancel: cancel,
     retry: retry, rename: rename, disconnect: disconnect, openSignin: openSignin, openConnect: openConnect,
     openOrder: openOrder, openOrders: openOrders, mountChip: mountChip, onProviderChosen: onProviderChosen,
-    orderFromStudio: orderFromStudio, linesOf: linesOf, get state() { return state; } };
+    orderFromStudio: orderFromStudio, linesOf: linesOf, askCorrection: askCorrection, openCorrection: openCorrection, markRows: markRows,
+    openChanges: openChanges, mountCorrect: mountCorrect, refreshCorrect: refreshCorrect, correct: correct, get state() { return state; } };
 })();
