@@ -41,13 +41,13 @@ test('no token → 401 with resource_metadata', async (t) => {
   assert.equal((await h.post(h.rpc('tools/list', {}), 'bad')).status, 401);
 });
 
-test('initialize and tools/list return exactly the five tools', async (t) => {
+test('initialize and tools/list return exactly the six tools', async (t) => {
   const h = await harness(); t.after(h.close);
   const init = await h.post(h.rpc('initialize', { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: { name: 't', version: '1' } }));
   assert.equal(init.status, 200);
   const list = await h.read(await h.post(h.rpc('tools/list', {})));
-  assert.deepEqual(list.result.tools.map(x => x.name).sort(), ['decline_order', 'finish_order', 'next_order', 'order_status', 'submit_part']);
-  assert.deepEqual([...TOOL_NAMES].sort(), ['decline_order', 'finish_order', 'next_order', 'order_status', 'submit_part']);
+  assert.deepEqual(list.result.tools.map(x => x.name).sort(), ['decline_order', 'finish_order', 'next_order', 'order_status', 'submit_correction', 'submit_part']);
+  assert.deepEqual([...TOOL_NAMES].sort(), ['decline_order', 'finish_order', 'next_order', 'order_status', 'submit_correction', 'submit_part']);
   for (const tool of list.result.tools) { assert.ok(tool.description.length > 30, tool.name); assert.equal(tool.inputSchema.type, 'object'); }
   assert.match(list.result.tools.find(x => x.name === 'next_order').description, /first/i);
 });

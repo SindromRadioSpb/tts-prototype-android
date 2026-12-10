@@ -25,7 +25,14 @@ const on = (options, k) => !(options && options[k] === false);
 const required = options => ['he_plain', 'ru']
   .concat(on(options, 'niqqud') ? ['he_niqqud'] : [], on(options, 'translit') ? ['translit', 'translit_ru'] : [], on(options, 'en') ? ['en'] : []);
 
-function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => new Date().toISOString(), assistantName = async () => '' }) {
+// A correction may touch these fields of a material (release A; the AI layer, Hebrew typos, title and tags come in B).
+const CORRECTION_FIELDS = ['russian', 'hebrew_niqqud', 'translit', 'translit_ru'];
+const NOTE_MAX = 2000;
+const oneLine = v => String(v == null ? '' : v).replace(/[\u0000-\u0008\u000B-\u001F\u007F]/g, '').trim();
+
+// corrections(userId) → that person's journal of personal corrections (lib/personalCorrections forUser).
+function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => new Date().toISOString(), assistantName = async () => '',
+  corrections = async () => { throw Object.assign(new Error('CORRECTIONS_UNAVAILABLE'), { code: 'CORRECTIONS_UNAVAILABLE' }); } }) {
   // The order must be this person's and held by the assistant right now.
   async function held(userId, orderId, { allowReady = false } = {}) {
     const o = await repo.get(userId, orderId);
@@ -36,8 +43,116 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
     return { o };
   }
 
+  // ── corrections ── The person asks in words; the assistant sees the whole material (its scope marked) and answers
+  // with changes, each journaled against the current cloud copy and applied by the person's device.
+  async function orderCorrection(userId, { text_key, note, fields, rows } = {}) {
+    const why = oneLine(note).slice(0, NOTE_MAX);
+    if (!why) return err('NOTE_REQUIRED');
+    const allowed = Array.isArray(fields) ? CORRECTION_FIELDS.filter(f => fields.includes(f)) : [];
+    if (!allowed.length) return err('FIELDS_REQUIRED');
+    const pc = await corrections(userId);
+    const copy = await pc.text(String(text_key || ''));
+    if (!copy) return err('PERSONAL_TEXT_NOT_FOUND');
+    let scope = null;
+    if (Array.isArray(rows) && rows.length) {
+      const have = new Set(copy.rows.map(r => r.order_index));
+      if (rows.some(i => !Number.isInteger(i) || !have.has(i))) return err('ROWS_INVALID');
+      scope = [...new Set(rows)].sort((a, b) => a - b);
+    }
+    try {
+      const o = await repo.create(userId, { kind: 'correction', title: ('Правка: ' + (copy.title || text_key)).slice(0, 300),
+        inputs: [{ type: 'correction', text_key: copy.text_key, note: why, fields: allowed, rows: scope }] });
+      return { ok: true, order: o };
+    } catch (e) { if (e && e.code) return err(e.code, e.detail ? { detail: e.detail } : {}); throw e; }
+  }
+  const correctionOf = o => (o && o.kind === 'correction' && Array.isArray(o.inputs) ? o.inputs.find(x => x && x.type === 'correction') : null);
+  async function correctionOrder(userId, o) {
+    const c = correctionOf(o);
+    const copy = c ? await (await corrections(userId)).text(c.text_key) : null;
+    if (!copy) return null;
+    const scope = c.rows ? new Set(c.rows) : null;
+    return { order_id: o.order_id, kind: 'correction', title: o.title, note: c.note, fields: c.fields, rows_scope: c.rows || 'all',
+      lease_until: o.lease_until, ...(o.retry ? { retry: true } : {}),
+      text: { text_key: copy.text_key, title: copy.title, rows: copy.rows.map(r => ({ order_index: r.order_index, in_scope: !scope || scope.has(r.order_index),
+        hebrew_plain: r.hebrew_plain, hebrew_niqqud: r.hebrew_niqqud, translit: r.translit, translit_ru: r.translit_ru, russian: r.russian })) } };
+  }
+  const batchesOf = async (userId, orderId) => [...new Set((await repo.events(userId, orderId, { limit: 500 }))
+    .filter(e => e.type === 'correction_batch' && e.detail && e.detail.batch_id).map(e => e.detail.batch_id))].reverse();
+
+  async function submitCorrection(userId, orderId, { changes } = {}) {
+    const { o, fail } = await held(userId, orderId);
+    if (fail) return fail;
+    const c = correctionOf(o);
+    if (!c) return err('ORDER_KIND', { kind: o.kind });
+    if (!Array.isArray(changes) || !changes.length || changes.length > 200) return err('CHANGES_INVALID', { detail: { max: 200 } });
+    const pc = await corrections(userId);
+    const copy = await pc.text(c.text_key);
+    if (!copy) return err('PERSONAL_TEXT_NOT_FOUND');
+    const scope = c.rows ? new Set(c.rows) : null, fields = new Set(c.fields);
+    const results = new Array(changes.length), journal = [], at = [];
+    changes.forEach((x, i) => {
+      const order_index = x && Number.isInteger(x.order_index) ? x.order_index : null, field = String(x && x.field || '');
+      const base = { order_index, field };
+      if (order_index == null || (scope && !scope.has(order_index))) { results[i] = { ...base, status: 'rejected', code: 'ROW_NOT_IN_ORDER' }; return; }
+      if (!fields.has(field)) { results[i] = { ...base, status: 'rejected', code: 'FIELD_NOT_IN_ORDER' }; return; }
+      const row = copy.rows.find(r => r.order_index === order_index);
+      journal.push({ order_index, field, expected: row ? row[field] : '', replacement: typeof x.replacement === 'string' ? x.replacement.trim() : x.replacement });
+      at.push(i);
+    });
+    if (journal.length) {
+      const out = await pc.apply({ id: 'assistant:' + o.order_id, kind: 'assistant' },
+        { batch: { label: ('Ассистент: ' + (copy.title || c.text_key)).slice(0, 300), reason: c.note }, targets: [{ text_key: c.text_key, changes: journal }] },
+        { idempotencyKey: o.order_id + ':' + require('node:crypto').createHash('sha256').update(JSON.stringify(journal)).digest('hex').slice(0, 32),
+          source: 'assistant', fields: c.fields, actorLabel: 'assistant:' + o.order_id });
+      out.results.forEach((r, k) => { results[at[k]] = { order_index: r.order_index, field: r.field, status: r.status, ...(r.code ? { code: r.code } : {}) }; });
+      await repo.event(orderId, userId, 'correction_batch', { batch_id: out.batch_id, pending: out.pending, rejected: out.rejected });
+    }
+    const accepted = results.filter(r => r.status === 'pending' || r.status === 'applied').length;
+    return { ok: true, accepted, rejected: results.length - accepted, results };
+  }
+
+  async function correctionChanges(userId, orderId) {
+    const o = await repo.get(userId, orderId);
+    if (!o || !correctionOf(o)) return err('ORDER_NOT_FOUND');
+    const pc = await corrections(userId), changes = [];
+    for (const id of await batchesOf(userId, orderId)) {
+      const b = await pc.batch(id);
+      if (b) for (const r of b.results) if (r.status !== 'rejected' && r.status !== 'noop') changes.push({ batch_id: id, ...r });
+    }
+    return { ok: true, order_id: o.order_id, status: o.status, text_key: correctionOf(o).text_key, changes };
+  }
+
+  // The person takes back one place or the whole correction: a waiting change is withdrawn, an applied one reversed
+  // through the device (a row changed again since keeps its later text).
+  async function rollbackCorrection(userId, orderId, { correction_id } = {}) {
+    const seen = await correctionChanges(userId, orderId);
+    if (!seen.ok) return seen;
+    const pc = await corrections(userId), person = { id: userId, kind: 'person' };
+    if (correction_id) {
+      const hit = seen.changes.find(c => c.correction_id === correction_id && (c.status === 'pending' || c.status === 'applied'));
+      if (!hit) return err('CORRECTION_NOT_FOUND');
+      await pc.rollback(person, { correctionId: hit.correction_id }, { source: 'owner' });
+      await repo.event(orderId, userId, 'correction_rolled_back', { correction_id: hit.correction_id });
+      return { ok: true, rolled_back: 1 };
+    }
+    let n = 0;
+    for (const id of new Set(seen.changes.filter(c => c.status === 'pending' || c.status === 'applied').map(c => c.batch_id))) {
+      try { await pc.rollback(person, { batchId: id }, { source: 'owner' }); n++; } catch (e) { if (!e || e.code !== 'CORRECTION_NOT_FOUND') throw e; }
+    }
+    await repo.event(orderId, userId, 'correction_rolled_back', { batches: n });
+    return { ok: true, rolled_back: n };
+  }
+
   async function nextOrder(userId) {
-    const o = await repo.take(userId);
+    let o = await repo.take(userId);
+    // A correction whose material left the cloud copy cannot be done: decline it and take the next order.
+    for (let k = 0; o && o.kind === 'correction' && k < 5; k++) {
+      const order = await correctionOrder(userId, o);
+      if (order) return { order, instruction: { version: INSTRUCTION_VERSION, text: INSTRUCTION_TEXT } };
+      await repo.setStatus(userId, o.order_id, OPEN, 'DECLINED', { last_error: 'PERSONAL_TEXT_NOT_FOUND' });
+      await repo.event(o.order_id, userId, 'declined', { reason: 'PERSONAL_TEXT_NOT_FOUND' });
+      o = await repo.take(userId);
+    }
     if (!o) return { order: null };
     const lines = orderLines(o.inputs);
     const resume = o.retry ? { retry: true, missing_ranges: coverage(await repo.parts(userId, o.order_id), lines.length).missing } : {};
@@ -118,6 +233,16 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
   async function finishOrder(userId, orderId) {
     const { o, fail } = await held(userId, orderId, { allowReady: true });
     if (fail) return fail;
+    if (correctionOf(o)) {
+      const seen = await correctionChanges(userId, orderId);
+      const n = seen.changes.length;
+      if (o.status === 'READY') return { ok: true, status: 'READY', changes: n };
+      if (!n) return err('NO_CHANGES');
+      const at = now();
+      if (!(await repo.setStatus(userId, orderId, ['TAKEN'], 'READY', { result_key: correctionOf(o).text_key, delivered_at: at }))) return err('ORDER_STATE');
+      await repo.event(orderId, userId, 'ready', { changes: n });
+      return { ok: true, status: 'READY', changes: n };
+    }
     if (o.status === 'READY') return { ok: true, status: 'READY', text_key: o.result_key };
     const lines = orderLines(o.inputs);
     const c = coverage(await repo.parts(userId, orderId), lines.length);
@@ -183,7 +308,7 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
     return { ok: true, order_id: o.order_id, status: o.status, lease_until: o.lease_until, attempts: o.attempts, last_error: o.last_error, missing_ranges: missing };
   }
 
-  return { nextOrder, submitPart, finishOrder, declineOrder, orderStatus };
+  return { nextOrder, submitPart, finishOrder, declineOrder, orderStatus, orderCorrection, submitCorrection, correctionChanges, rollbackCorrection };
 }
 
-module.exports = { createOrderWork, INSTRUCTION_VERSION, plainHebrew };
+module.exports = { createOrderWork, INSTRUCTION_VERSION, plainHebrew, CORRECTION_FIELDS };

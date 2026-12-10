@@ -1,6 +1,6 @@
 'use strict';
 // /mcp/assistant — the narrow connector a person's own AI assistant uses (spec 2026-12-10 §7.2).
-// Stateless Streamable HTTP (the transport of agent/access/mcpAdapter.js, none of its gates). Five tools;
+// Stateless Streamable HTTP (the transport of agent/access/mcpAdapter.js, none of its gates). Six tools;
 // each acts only on the orders of the user the bearer token belongs to. Every call is logged as an order
 // event — that log is the measurement's evidence (a server event, not the agent's word).
 const { Server, createMcpHandler } = require('@modelcontextprotocol/server');
@@ -16,6 +16,9 @@ const TOOLS = [
     inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
   { name: 'submit_part', description: 'Submit fields for a range of lines of a taken order (row_from..row_to inclusive, at most 100 rows, one object per line in order: he_plain and ru always; he_niqqud, translit, translit_ru and en unless order.options turns them off; optional field_meta, glosses, mwe). Each part is checked at once; on {ok:false} fix by the error code and send the same part again. Resending a part is safe.',
     inputSchema: { type: 'object', required: ['order_id', 'row_from', 'row_to', 'rows'], properties: { order_id: id, row_from: { type: 'integer', minimum: 0 }, row_to: { type: 'integer', minimum: 0 }, rows: { type: 'array', maxItems: 100, items: { type: 'object' } } } } },
+  { name: 'submit_correction', description: 'For an order with kind "correction": submit changes to the person\'s material — each { order_index, field, replacement } with field one of order.fields (russian, hebrew_niqqud, translit, translit_ru) and order_index one of the rows with in_scope:true. Send only rows you change; the whole new value of the field, not a diff. Each change is checked at once (status pending = accepted, rejected with a code). Resending the same changes is safe. Then call finish_order.',
+    inputSchema: { type: 'object', required: ['order_id', 'changes'], properties: { order_id: id, changes: { type: 'array', minItems: 1, maxItems: 200,
+      items: { type: 'object', required: ['order_index', 'field', 'replacement'], properties: { order_index: { type: 'integer', minimum: 0 }, field: { type: 'string', enum: ['russian', 'hebrew_niqqud', 'translit', 'translit_ru'] }, replacement: { type: 'string' } } } } }, additionalProperties: false } },
   { name: 'finish_order', description: 'Call when every line of the order is submitted. The server assembles the material and puts it in the person\'s "My materials". Calling it again never creates a second material.',
     inputSchema: { type: 'object', required: ['order_id'], properties: { order_id: id }, additionalProperties: false } },
   { name: 'decline_order', description: 'Decline an order you cannot do (not Hebrew, empty, meaningless) with a short reason the person will see.',
@@ -50,6 +53,7 @@ function installAssistantMcp(rawApp, { origin, oauth, work, event = async () => 
     switch (name) {
       case 'next_order': return work.nextOrder(u);
       case 'submit_part': return work.submitPart(u, String(a.order_id || ''), { row_from: a.row_from, row_to: a.row_to, rows: a.rows });
+      case 'submit_correction': return work.submitCorrection(u, String(a.order_id || ''), { changes: a.changes });
       case 'finish_order': return work.finishOrder(u, String(a.order_id || ''));
       case 'decline_order': return work.declineOrder(u, String(a.order_id || ''), a.reason);
       case 'order_status': return work.orderStatus(u, String(a.order_id || ''));

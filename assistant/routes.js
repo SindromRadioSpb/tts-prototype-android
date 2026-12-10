@@ -8,10 +8,12 @@ const { createAssistantOAuth, MCP_PATH } = require('./oauth');
 const { installAssistantMcp } = require('./mcp');
 const { cloudQuotaFor } = require('../auth/accountGuards');
 
-const STATUS_HTTP = { OPEN_ORDERS_LIMIT: 409, ORDER_TOO_LONG: 400, ORDER_EMPTY: 400, ORDER_INPUT_UNSUPPORTED: 400 };
+const STATUS_HTTP = { OPEN_ORDERS_LIMIT: 409, ORDER_TOO_LONG: 400, ORDER_EMPTY: 400, ORDER_INPUT_UNSUPPORTED: 400,
+  NOTE_REQUIRED: 400, FIELDS_REQUIRED: 400, ROWS_INVALID: 400, PERSONAL_TEXT_NOT_FOUND: 404, ORDER_NOT_FOUND: 404, CORRECTION_NOT_FOUND: 404 };
 const get = (db, sql, p = []) => new Promise((res, rej) => db.get(sql, p, (e, r) => e ? rej(e) : res(r)));
 
-function install(rawApp, { db, origin, requireUser, requireCsrf, artifacts, limiter = (req, res, next) => next() }) {
+// corrections(userId) → that person's journal of personal corrections (lib/personalCorrections forUser).
+function install(rawApp, { db, origin, requireUser, requireCsrf, artifacts, corrections, limiter = (req, res, next) => next() }) {
   const app = require('./safeRoutes').safeRoutes(rawApp);
   const d = () => (typeof db === 'function' ? db() : db);
   // 'on' | 'reconsent' (an old consent map: the device's sync is paused) | 'off'
@@ -21,7 +23,8 @@ function install(rawApp, { db, origin, requireUser, requireCsrf, artifacts, limi
   const roleOf = async userId => { const r = await get(d(), 'SELECT role FROM users WHERE id=?', [userId]); return r ? r.role : null; };
   const work = createOrderWork({ repo, artifacts,
     quotaFor: async userId => cloudQuotaFor({ user: { role: await roleOf(userId) } }),
-    assistantName: async userId => { const c = await oauth.connection(userId); return c ? c.assistant_name : ''; } });
+    assistantName: async userId => { const c = await oauth.connection(userId); return c ? c.assistant_name : ''; },
+    ...(corrections ? { corrections } : {}) });
 
   oauth.install(rawApp, { origin, requireUser, requireCsrf, limiter });
   installAssistantMcp(rawApp, { origin, oauth, work, event: (orderId, userId, type, detail) => repo.event(orderId, userId, type, detail) });
@@ -34,8 +37,11 @@ function install(rawApp, { db, origin, requireUser, requireCsrf, artifacts, limi
     return auth;
   };
   const connView = c => ({ client_name: c.client_name, assistant_name: c.assistant_name, created_at: c.created_at, last_seen_at: c.last_seen_at });
+  const correctionView = o => { const c = o.kind === 'correction' && Array.isArray(o.inputs) ? o.inputs[0] : null;
+    return c ? { text_key: c.text_key, note: c.note, fields: c.fields, rows: c.rows || null } : null; };
   const publicOrder = async (userId, o) => ({ order_id: o.order_id, status: o.status, title: o.title, kind: o.kind,
-    lines: o.inputs ? orderLines(o.inputs).length : null, attempts: o.attempts, last_error: o.last_error,
+    lines: o.inputs && o.kind !== 'correction' ? orderLines(o.inputs).length : null, attempts: o.attempts, last_error: o.last_error,
+    ...(o.kind === 'correction' ? { correction: correctionView(o) } : {}),
     created_at: o.created_at, taken_at: o.taken_at, lease_until: o.lease_until, delivered_at: o.delivered_at,
     events: await repo.events(userId, o.order_id, { limit: 12 }) });
 
@@ -81,6 +87,26 @@ function install(rawApp, { db, origin, requireUser, requireCsrf, artifacts, limi
     const back = await repo.retry(auth.user.id, o.order_id);
     if (!back) return res.status(409).json({ ok: false, error: 'ORDER_STATE', status: o.status });
     res.json({ ok: true, order: await publicOrder(auth.user.id, back) });
+  });
+
+  // ── corrections (plan 2026-12-11-assistant-corrections) ── one order per material: the person's request in words,
+  // the fields the assistant may change, optionally the marked rows.
+  const sendWork = (res, r, okStatus = 200) => (r && r.ok ? res.status(okStatus).json(r) : res.status(STATUS_HTTP[r && r.error] || 409).json(r));
+  app.post('/api/me/assistant/corrections', json, async (req, res) => {
+    const auth = await gate(req, res, { write: true }); if (!auth) return;
+    if (!(await oauth.connection(auth.user.id))) return res.status(409).json({ ok: false, error: 'NO_CONNECTION' });
+    const b = req.body || {};
+    const r = await work.orderCorrection(auth.user.id, { text_key: b.text_key, note: b.note, fields: b.fields, rows: b.rows });
+    if (!r.ok) return sendWork(res, r);
+    res.status(201).json({ ok: true, order: await publicOrder(auth.user.id, r.order) });
+  });
+  app.get('/api/me/assistant/orders/:id/changes', async (req, res) => {
+    const auth = await gate(req, res); if (!auth) return;
+    sendWork(res, await work.correctionChanges(auth.user.id, req.params.id));
+  });
+  app.post('/api/me/assistant/orders/:id/rollback', json, async (req, res) => {
+    const auth = await gate(req, res, { write: true }); if (!auth) return;
+    sendWork(res, await work.rollbackCorrection(auth.user.id, req.params.id, { correction_id: (req.body || {}).correction_id ? String(req.body.correction_id) : null }));
   });
 
   // The person's name for their assistant: one line, control characters as spaces, at most 40 characters.

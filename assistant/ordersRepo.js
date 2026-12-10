@@ -41,6 +41,7 @@ function createOrdersRepo({ db, now = () => new Date().toISOString(), rid = () =
   const d = () => (typeof db === 'function' ? db() : db);
 
   async function create(userId, { kind = 'material', inputs, options = {}, title = '', tags = [] } = {}) {
+    if (kind === 'correction') return createCorrection(userId, { inputs, title });
     if (!Array.isArray(inputs) || !inputs.length || inputs.some(x => !x || x.type !== 'text')) throw fail('ORDER_INPUT_UNSUPPORTED');
     const lines = orderLines(inputs);
     if (!lines.length) throw fail('ORDER_EMPTY');
@@ -52,6 +53,21 @@ function createOrdersRepo({ db, now = () => new Date().toISOString(), rid = () =
       VALUES(?,?,?,'QUEUED',?,?,?,?,?)`, [id, userId, kind, JSON.stringify(inputs.map(x => ({ type: 'text', text: String(x.text) }))),
       JSON.stringify(options || {}), String(title || '').slice(0, 300), JSON.stringify(Array.isArray(tags) ? tags.slice(0, 32) : []), at]);
     await event(id, userId, 'created', { lines: lines.length });
+    return get1(userId, id);
+  }
+
+  // A correction of one of the person's materials: one input { type:'correction', text_key, note, fields, rows }, checked by
+  // orderWork.orderCorrection. Counts toward the open-orders limit like any order.
+  async function createCorrection(userId, { inputs, title }) {
+    const x = Array.isArray(inputs) && inputs.length === 1 ? inputs[0] : null;
+    if (!x || x.type !== 'correction' || !x.text_key || !x.note || !Array.isArray(x.fields) || !x.fields.length) throw fail('ORDER_INPUT_UNSUPPORTED');
+    const open = await get(d(), `SELECT COUNT(*) n FROM assistant_orders WHERE user_id=? AND status IN ('QUEUED','TAKEN')`, [userId]);
+    if (open.n >= OPEN_MAX) throw fail('OPEN_ORDERS_LIMIT', { limit: OPEN_MAX });
+    const id = rid(), at = now();
+    const input = { type: 'correction', text_key: String(x.text_key), note: String(x.note), fields: x.fields.map(String), rows: Array.isArray(x.rows) ? x.rows : null };
+    await run(d(), `INSERT INTO assistant_orders(order_id,user_id,kind,status,inputs_json,options_json,title,tags_json,created_at)
+      VALUES(?,?,'correction','QUEUED',?,'{}',?,'[]',?)`, [id, userId, JSON.stringify([input]), String(title || '').slice(0, 300), at]);
+    await event(id, userId, 'created', { correction: true, rows: input.rows ? input.rows.length : null });
     return get1(userId, id);
   }
 

@@ -1,0 +1,167 @@
+'use strict';
+// Assistant corrections, release A, Task 2 (plan docs/superpowers/plans/2026-12-11-assistant-corrections.md): a correction
+// order on a whole material, the assistant's submit_correction, finish, the person's view of the changes and rollback.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const sqlite3 = require('sqlite3');
+const { createOrdersRepo } = require('../assistant/ordersRepo');
+const { createOrderWork, INSTRUCTION_VERSION } = require('../assistant/orderWork');
+const { createPersonalCorrections } = require('../lib/personalCorrections');
+const { TOOLS } = require('../assistant/mcp');
+
+const mig = f => fs.readFileSync(path.join(__dirname, '..', 'migrations', f), 'utf8');
+const exec = (db, s) => new Promise((res, rej) => db.exec(s, e => e ? rej(e) : res()));
+
+function copy(rows) {
+  return JSON.stringify({ texts: [{ title: 'Рассказ', rows: rows.map((r, i) => ({ row_id: 's' + i, order_index: i, hebrew_plain: r[0], hebrew_niqqud: r[0],
+    russian: r[1], translit: 'tr' + i, translit_ru: 'тр' + i })) }] });
+}
+const ROWS = [['מחסום', 'шлагбаум'], ['יש מחסום', 'есть шлагбаум'], ['ים', 'море']];
+
+async function setup() {
+  const db = new sqlite3.Database(':memory:');
+  await exec(db, 'PRAGMA foreign_keys=ON;' + mig('020_identity.sql') + mig('122_assistant_orders.sql') + mig('105_publication_corrections.sql'));
+  await exec(db, "INSERT INTO users(id, role) VALUES ('ua','learner'),('ub','learner'),('own','owner')");
+  const clouds = { ua: new Map([['tk-1', copy(ROWS)]]), ub: new Map([['tk-b', copy([['ים', 'море']])]]) };
+  const artifacts = {
+    hasConsentVersioned: async () => ({ ok: true }), put: async () => ({ ok: true }),
+    listWithMeta: async uid => [...(clouds[uid] || new Map()).keys()].map(k => ({ artifact_key: k, updated_at: 'x', title: 'Рассказ' })),
+    get: async (uid, key) => clouds[uid] && clouds[uid].has(key) ? { artifact_key: key, payload_json: clouds[uid].get(key), updated_at: 'x' } : null,
+    payloadJsonFor: async row => row.payload_json,
+  };
+  const pc = createPersonalCorrections({ db, artifacts, ownerId: async () => 'own' });
+  const repo = createOrdersRepo({ db });
+  const w = createOrderWork({ repo, artifacts, assistantName: async () => 'ChatGPT', corrections: uid => pc.forUser(uid) });
+  return { db, repo, w, pc, clouds };
+}
+const ALL = ['russian', 'hebrew_niqqud', 'translit', 'translit_ru'];
+
+test('a correction order: note and fields required, the text must be in the person\'s cloud copy', async () => {
+  const { w } = await setup();
+  assert.equal((await w.orderCorrection('ua', { text_key: 'tk-1', note: '  ', fields: ALL })).error, 'NOTE_REQUIRED');
+  assert.equal((await w.orderCorrection('ua', { text_key: 'tk-1', note: 'x', fields: [] })).error, 'FIELDS_REQUIRED');
+  assert.equal((await w.orderCorrection('ua', { text_key: 'tk-1', note: 'x', fields: ['english'] })).error, 'FIELDS_REQUIRED');
+  assert.equal((await w.orderCorrection('ua', { text_key: 'tk-b', note: 'x', fields: ALL })).error, 'PERSONAL_TEXT_NOT_FOUND', 'another person\'s text');
+  assert.equal((await w.orderCorrection('ua', { text_key: 'tk-1', note: 'x', fields: ALL, rows: [7] })).error, 'ROWS_INVALID');
+  const r = await w.orderCorrection('ua', { text_key: 'tk-1', note: 'Слово מחסום везде — «блокпост»\u0007', fields: ['russian'], rows: [1, 0, 1] });
+  assert.equal(r.ok, true);
+  assert.equal(r.order.kind, 'correction');
+  assert.equal(r.order.title, 'Правка: Рассказ');
+  assert.deepEqual(r.order.inputs, [{ type: 'correction', text_key: 'tk-1', note: 'Слово מחסום везде — «блокпост»', fields: ['russian'], rows: [0, 1] }]);
+});
+
+test('next_order hands the material with its scope; submit_correction journals the changes, out-of-order ones are refused', async () => {
+  const { w, pc } = await setup();
+  await w.orderCorrection('ua', { text_key: 'tk-1', note: 'мחסום — блокпост', fields: ['russian', 'translit'], rows: [0, 1] });
+  const n = await w.nextOrder('ua');
+  assert.equal(n.order.kind, 'correction');
+  assert.equal(n.order.note, 'мחסום — блокпост');
+  assert.deepEqual(n.order.fields, ['russian', 'translit']);
+  assert.deepEqual(n.order.text.rows.map(r => [r.order_index, r.in_scope, r.russian, r.translit]), [[0, true, 'шлагбаум', 'tr0'], [1, true, 'есть шлагбаум', 'tr1'], [2, false, 'море', 'tr2']]);
+  assert.ok(!('lines' in n.order));
+  assert.equal(n.instruction.version, INSTRUCTION_VERSION);
+  assert.match(n.instruction.text, /submit_correction/);
+  const id = n.order.order_id;
+  const r = await w.submitCorrection('ua', id, { changes: [
+    { order_index: 0, field: 'russian', replacement: 'блокпост' },
+    { order_index: 1, field: 'russian', replacement: 'есть блокпост' },
+    { order_index: 2, field: 'russian', replacement: 'морской' },
+    { order_index: 0, field: 'hebrew_niqqud', replacement: 'מַחְסוֹם' },
+    { order_index: 1, field: 'translit', replacement: 'yesh makhsom' },
+  ] });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(r.results.map(x => x.status + ':' + (x.code || '')), ['pending:', 'pending:', 'rejected:ROW_NOT_IN_ORDER', 'rejected:FIELD_NOT_IN_ORDER', 'pending:']);
+  assert.equal(r.accepted, 3);
+  const mine = await (await pc.forUser('ua')).pending();
+  assert.deepEqual(mine.map(c => [c.order_index, c.field, c.expected, c.replacement]), [[0, 'russian', 'шлагбаум', 'блокпост'], [1, 'russian', 'есть шлагбаум', 'есть блокпост'], [1, 'translit', 'tr1', 'yesh makhsom']]);
+  const again = await w.submitCorrection('ua', id, { changes: [{ order_index: 0, field: 'russian', replacement: 'блокпост' }, { order_index: 1, field: 'russian', replacement: 'есть блокпост' },
+    { order_index: 2, field: 'russian', replacement: 'морской' }, { order_index: 0, field: 'hebrew_niqqud', replacement: 'מַחְסוֹם' }, { order_index: 1, field: 'translit', replacement: 'yesh makhsom' }] });
+  assert.equal(again.accepted, 3, 'resending the same changes is safe');
+  assert.equal((await (await pc.forUser('ua')).pending()).length, 3);
+  assert.equal((await w.submitCorrection('ub', id, { changes: [{ order_index: 0, field: 'russian', replacement: 'x' }] })).error, 'ORDER_NOT_FOUND');
+  assert.equal((await w.submitCorrection('ua', id, { changes: [] })).error, 'CHANGES_INVALID');
+});
+
+test('finish: READY with the number of changes; no accepted change → NO_CHANGES; the person sees and rolls back the changes', async () => {
+  const { w, pc, repo } = await setup();
+  await w.orderCorrection('ua', { text_key: 'tk-1', note: 'переведи проще', fields: ['russian'] });
+  const id = (await w.nextOrder('ua')).order.order_id;
+  assert.equal((await w.finishOrder('ua', id)).error, 'NO_CHANGES');
+  await w.submitCorrection('ua', id, { changes: [{ order_index: 0, field: 'russian', replacement: 'блокпост' }, { order_index: 2, field: 'russian', replacement: 'морюшко' }] });
+  const f = await w.finishOrder('ua', id);
+  assert.deepEqual([f.ok, f.status, f.changes], [true, 'READY', 2]);
+  assert.equal((await repo.get('ua', id)).status, 'READY');
+  const seen = await w.correctionChanges('ua', id);
+  assert.deepEqual(seen.changes.map(c => [c.order_index, c.field, c.before, c.after, c.status]), [[0, 'russian', 'шлагбаум', 'блокпост', 'pending'], [2, 'russian', 'море', 'морюшко', 'pending']]);
+  assert.equal((await w.correctionChanges('ub', id)).error, 'ORDER_NOT_FOUND');
+  // one place back: a waiting change is withdrawn
+  const one = await w.rollbackCorrection('ua', id, { correction_id: seen.changes[1].correction_id });
+  assert.equal(one.ok, true);
+  assert.deepEqual((await (await pc.forUser('ua')).pending()).map(c => c.order_index), [0]);
+  assert.equal((await w.rollbackCorrection('ua', id, { correction_id: 'pcr_000000000000000000000000' })).error, 'CORRECTION_NOT_FOUND');
+  // everything back
+  assert.equal((await w.rollbackCorrection('ua', id, {})).ok, true);
+  assert.deepEqual(await (await pc.forUser('ua')).pending(), []);
+});
+
+test('the sixth tool: submit_correction, annotated; instruction version 4', () => {
+  const names = TOOLS.map(t => t.name);
+  assert.deepEqual(names, ['next_order', 'submit_part', 'submit_correction', 'finish_order', 'decline_order', 'order_status']);
+  const t = TOOLS.find(x => x.name === 'submit_correction');
+  assert.deepEqual(t.annotations, { readOnlyHint: false, destructiveHint: false, openWorldHint: false });
+  assert.deepEqual(t.inputSchema.required, ['order_id', 'changes']);
+  assert.equal(INSTRUCTION_VERSION, 4);
+});
+
+// ── the person's routes ──
+test('routes: order a correction, see its changes, roll back; another person gets 404', async (t) => {
+  const express = require('express');
+  const { install } = require('../assistant/routes');
+  const db = new sqlite3.Database(':memory:');
+  await exec(db, 'PRAGMA foreign_keys=ON;' + mig('020_identity.sql') + mig('122_assistant_orders.sql') + mig('123_assistant_oauth.sql') + mig('124_assistant_display_name.sql') + mig('105_publication_corrections.sql'));
+  await exec(db, "INSERT INTO users(id, role) VALUES ('ua','learner'),('ub','learner'),('own','owner')");
+  const clouds = { ua: new Map([['tk-1', copy(ROWS)]]) };
+  const artifacts = {
+    hasConsentVersioned: async () => ({ ok: true }), put: async () => ({ ok: true }),
+    listWithMeta: async uid => [...(clouds[uid] || new Map()).keys()].map(k => ({ artifact_key: k, updated_at: 'x', title: 'Рассказ' })),
+    get: async (uid, key) => clouds[uid] && clouds[uid].has(key) ? { artifact_key: key, payload_json: clouds[uid].get(key), updated_at: 'x' } : null,
+    payloadJsonFor: async row => row.payload_json,
+  };
+  const pc = createPersonalCorrections({ db, artifacts, ownerId: async () => 'own' });
+  const app = express();
+  let base = '';
+  const hooks = install(app, { db, origin: () => base, artifacts, corrections: uid => pc.forUser(uid),
+    requireUser: async (req, res) => { const id = req.get('x-test-user'); if (!id) { res.status(401).json({ ok: false }); return null; } return { user: { id, role: 'learner' }, session: { csrf: 'c-' + id } }; },
+    requireCsrf: (req, res, auth) => (req.get('X-LP-CSRF') === auth.session.csrf ? true : (res.status(403).json({ ok: false }), false)) });
+  const server = await new Promise(r => { const s = app.listen(0, () => r(s)); });
+  t.after(() => new Promise(r => server.close(r)));
+  base = 'http://127.0.0.1:' + server.address().port;
+  const as = (user, method, p, body) => fetch(base + p, { method, headers: { 'content-type': 'application/json', 'x-test-user': user, 'X-LP-CSRF': 'c-' + user }, body: body ? JSON.stringify(body) : undefined })
+    .then(async r => ({ status: r.status, body: await r.json() }));
+  assert.equal((await as('ua', 'POST', '/api/me/assistant/corrections', { text_key: 'tk-1', note: 'x', fields: ['russian'] })).body.error, 'NO_CONNECTION');
+  await exec(db, "INSERT INTO assistant_connections(connection_id,user_id,client_id,client_name,created_at) VALUES ('c1','ua','cl','ChatGPT','2026-12-11')");
+  assert.equal((await as('ua', 'POST', '/api/me/assistant/corrections', { text_key: 'tk-1', note: '', fields: ['russian'] })).status, 400);
+  assert.equal((await as('ua', 'POST', '/api/me/assistant/corrections', { text_key: 'nope', note: 'x', fields: ['russian'] })).status, 404);
+  const made = await as('ua', 'POST', '/api/me/assistant/corrections', { text_key: 'tk-1', note: 'проще', fields: ['russian'] });
+  assert.equal(made.status, 201);
+  assert.equal(made.body.order.kind, 'correction');
+  assert.deepEqual(made.body.order.correction, { text_key: 'tk-1', note: 'проще', fields: ['russian'], rows: null });
+  const id = made.body.order.order_id;
+  const list = await as('ua', 'GET', '/api/me/assistant');
+  assert.equal(list.body.orders[0].kind, 'correction');
+  assert.equal(list.body.orders[0].lines, null);
+  // the assistant works through the order work the routes use
+  await hooks.work.nextOrder('ua');
+  await hooks.work.submitCorrection('ua', id, { changes: [{ order_index: 0, field: 'russian', replacement: 'блокпост' }] });
+  await hooks.work.finishOrder('ua', id);
+  const seen = await as('ua', 'GET', `/api/me/assistant/orders/${id}/changes`);
+  assert.equal(seen.status, 200);
+  assert.deepEqual(seen.body.changes.map(c => [c.order_index, c.before, c.after]), [[0, 'шлагбаум', 'блокпост']]);
+  assert.equal((await as('ub', 'GET', `/api/me/assistant/orders/${id}/changes`)).status, 404);
+  assert.equal((await as('ub', 'POST', `/api/me/assistant/orders/${id}/rollback`, {})).status, 404);
+  const back = await as('ua', 'POST', `/api/me/assistant/orders/${id}/rollback`, { correction_id: seen.body.changes[0].correction_id });
+  assert.equal(back.status, 200);
+  assert.equal(back.body.rolled_back, 1);
+});
