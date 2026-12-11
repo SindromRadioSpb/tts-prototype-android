@@ -48,7 +48,7 @@ test('a correction order: note and fields required, the text must be in the pers
   const r = await w.orderCorrection('ua', { text_key: 'tk-1', note: 'Слово מחסום везде — «блокпост»\u0007', fields: ['russian'], rows: [1, 0, 1] });
   assert.equal(r.ok, true);
   assert.equal(r.order.kind, 'correction');
-  assert.equal(r.order.title, 'Правка: Рассказ');
+  assert.equal(r.order.title, 'Рассказ');
   assert.deepEqual(r.order.inputs, [{ type: 'correction', text_key: 'tk-1', note: 'Слово מחסום везде — «блокпост»', fields: ['russian'], rows: [0, 1] }]);
 });
 
@@ -107,13 +107,13 @@ test('finish: READY with the number of changes; no accepted change → NO_CHANGE
   assert.deepEqual(await (await pc.forUser('ua')).pending(), []);
 });
 
-test('the sixth tool: submit_correction, annotated; instruction version 5', () => {
+test('the sixth tool: submit_correction, annotated; instruction version 6', () => {
   const names = TOOLS.map(t => t.name);
   assert.deepEqual(names, ['next_order', 'submit_part', 'submit_correction', 'finish_order', 'decline_order', 'order_status']);
   const t = TOOLS.find(x => x.name === 'submit_correction');
   assert.deepEqual(t.annotations, { readOnlyHint: false, destructiveHint: false, openWorldHint: false });
   assert.deepEqual(t.inputSchema.required, ['order_id', 'changes']);
-  assert.equal(INSTRUCTION_VERSION, 5);
+  assert.equal(INSTRUCTION_VERSION, 6);
 });
 
 // ── the person's routes ──
@@ -291,7 +291,7 @@ test('layer: an order without the layer field refuses gloss changes; the tool ta
   const t = TOOLS.find(x => x.name === 'submit_correction');
   assert.ok(t.inputSchema.properties.changes.items.properties.field.enum.includes('gloss'));
   assert.equal(t.inputSchema.properties.changes.items.properties.replacement.type, undefined, 'string or object');
-  assert.equal(INSTRUCTION_VERSION, 5);
+  assert.equal(INSTRUCTION_VERSION, 6);
 });
 
 // Live 3.11.979: a material the assistant built keeps its layer on the device only (the server has no paid answer for it),
@@ -328,4 +328,76 @@ test('layer: without the layer field the device\'s layer is not kept', async () 
   await w.orderCorrection('ua', { text_key: 'tk-1', note: 'x', fields: ['russian'], layer: [{ order_index: 0, context_ai: { glosses: [{ gloss: 'a' }], mwe: [] } }] });
   const n = await w.nextOrder('ua');
   assert.equal(n.order.text.rows[0].context_ai, undefined);
+});
+
+// Item 4 (3.11.981): the order title is the material's own (the client words the kind in its language);
+// a person orders at most 30 corrections an hour.
+test('a correction order is titled by the material; the 31st correction within an hour is refused', async () => {
+  const { w, db } = await setup();
+  const first = await w.orderCorrection('ua', { text_key: 'tk-1', note: 'x', fields: ['russian'] });
+  assert.equal(first.order.title, (await w.nextOrder('ua')).order.text.title);
+  assert.doesNotMatch(first.order.title, /^Правка/);
+  // 29 more in the last hour (closed ones count too)
+  await exec(db, "UPDATE assistant_orders SET status='READY'");
+  for (let i = 0; i < 29; i++) {
+    const r = await w.orderCorrection('ua', { text_key: 'tk-1', note: 'x' + i, fields: ['russian'] });
+    assert.equal(r.ok, true, 'order ' + (i + 2));
+    await exec(db, "UPDATE assistant_orders SET status='READY'");
+  }
+  const over = await w.orderCorrection('ua', { text_key: 'tk-1', note: 'y', fields: ['russian'] });
+  assert.equal(over.error, 'CORRECTIONS_RATE_LIMIT');
+  await exec(db, "UPDATE assistant_orders SET created_at='2000-01-01T00:00:00Z'");
+  assert.equal((await w.orderCorrection('ua', { text_key: 'tk-1', note: 'z', fields: ['russian'] })).ok, true, 'an hour later');
+});
+
+test('the device is told which pending change is a reverse one', async () => {
+  const { w, pc, clouds } = await setup();
+  await w.orderCorrection('ua', { text_key: 'tk-1', note: 'x', fields: ['russian'] });
+  const id = (await w.nextOrder('ua')).order.order_id;
+  await w.submitCorrection('ua', id, { changes: [{ order_index: 0, field: 'russian', replacement: 'блокпост' }] });
+  await w.finishOrder('ua', id);
+  const mine = await pc.forUser('ua');
+  const c = (await mine.pending())[0];
+  assert.equal(c.reverse, false);
+  await mine.receipt(c.correction_id, { result: 'applied' });
+  clouds.ua.set('tk-1', copy([['מחסום', 'блокпост'], ['יש מחסום', 'есть шлагбаум'], ['ים', 'море']]));
+  await w.rollbackCorrection('ua', id, {});
+  assert.equal((await mine.pending())[0].reverse, true);
+});
+
+// Item 3 (3.11.981): the material's title and tags are fields of a correction; they belong to the text, not to a row.
+test('title and tags: the assistant sees them and changes them; checked; marked rows do not limit them; undo', async () => {
+  const { w, pc, clouds } = await setup();
+  clouds.ua.set('tk-1', JSON.stringify({ texts: [{ ...JSON.parse(copy(ROWS)).texts[0], tags: ['армия'] }] }));
+  await w.orderCorrection('ua', { text_key: 'tk-1', note: 'Название и теги', fields: ['title', 'tags'], rows: [2] });
+  const n = await w.nextOrder('ua');
+  assert.equal(n.order.text.title, 'Рассказ');
+  assert.deepEqual(n.order.text.tags, ['армия']);
+  assert.match(n.instruction.text, /"title"/);
+  const id = n.order.order_id;
+  const bad = await w.submitCorrection('ua', id, { changes: [
+    { field: 'title', replacement: 'две\nстроки' },
+    { field: 'tags', replacement: ['a', 7] },
+    { field: 'tags', replacement: Array.from({ length: 13 }, (_, i) => 't' + i) },
+  ] });
+  assert.deepEqual(bad.results.map(x => x.code), ['CORRECTION_REPLACEMENT_INVALID', 'CORRECTION_REPLACEMENT_INVALID', 'CORRECTION_ROW_DUPLICATE']);
+  const ok = await w.submitCorrection('ua', id, { changes: [{ field: 'title', replacement: '  Блокпост  ' }, { field: 'tags', replacement: ['армия', ' юмор ', 'армия'] }] });
+  assert.deepEqual(ok.results.map(x => x.status), ['pending', 'pending']);
+  const mine = await pc.forUser('ua');
+  const p = await mine.pending();
+  assert.deepEqual(p.map(c => [c.field, c.expected, c.replacement]), [['title', 'Рассказ', 'Блокпост'], ['tags', ['армия'], ['армия', 'юмор']]]);
+  for (const c of p) await mine.receipt(c.correction_id, { result: 'applied' });
+  await w.finishOrder('ua', id);
+  const seen = await w.correctionChanges('ua', id);
+  assert.deepEqual(seen.changes.map(c => [c.field, c.before, c.after]), [['title', 'Рассказ', 'Блокпост'], ['tags', ['армия'], ['армия', 'юмор']]]);
+  clouds.ua.set('tk-1', JSON.stringify({ texts: [{ ...JSON.parse(copy(ROWS)).texts[0], title: 'Блокпост', tags: ['армия', 'юмор'] }] }));
+  assert.equal((await w.rollbackCorrection('ua', id, {})).ok, true);
+  assert.deepEqual((await mine.pending()).map(c => [c.field, c.replacement, c.reverse]), [['title', 'Рассказ', true], ['tags', ['армия'], true]]);
+});
+
+test('submit_correction takes title and tags without a row number', () => {
+  const t = TOOLS.find(x => x.name === 'submit_correction');
+  const item = t.inputSchema.properties.changes.items;
+  assert.ok(item.properties.field.enum.includes('title') && item.properties.field.enum.includes('tags'));
+  assert.deepEqual(item.required, ['field', 'replacement']);
 });

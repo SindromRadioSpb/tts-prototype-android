@@ -28,7 +28,10 @@ const required = options => ['he_plain', 'ru']
   .concat(on(options, 'niqqud') ? ['he_niqqud'] : [], on(options, 'translit') ? ['translit', 'translit_ru'] : [], on(options, 'en') ? ['en'] : []);
 
 // A correction may touch these fields of a material (release A; the AI layer, Hebrew typos, title and tags come in B).
-const CORRECTION_FIELDS = ['russian', 'hebrew_niqqud', 'translit', 'translit_ru', 'gloss'];
+const CORRECTION_FIELDS = ['russian', 'hebrew_niqqud', 'translit', 'translit_ru', 'gloss', 'title', 'tags'];
+// the material's own fields: not limited by marked rows
+const META = new Set(['title', 'tags']);
+const CORRECTIONS_PER_HOUR = 30;
 const NOTE_MAX = 2000;
 const oneLine = v => String(v == null ? '' : v).replace(/[\u0000-\u0008\u000B-\u001F\u007F]/g, '').trim();
 
@@ -62,8 +65,12 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
       if (rows.some(i => !Number.isInteger(i) || !have.has(i))) return err('ROWS_INVALID');
       scope = [...new Set(rows)].sort((a, b) => a - b);
     }
+    // A person orders at most CORRECTIONS_PER_HOUR corrections an hour (each one costs the assistant a full read).
+    const since = new Date(Date.now() - 3600e3).toISOString();
+    if (await repo.countSince(userId, 'correction', since) >= CORRECTIONS_PER_HOUR) return err('CORRECTIONS_RATE_LIMIT', { detail: { limit: CORRECTIONS_PER_HOUR } });
     try {
-      const o = await repo.create(userId, { kind: 'correction', title: ('Правка: ' + (copy.title || text_key)).slice(0, 300),
+      // The material's own title: the client words «correction of …» in the person's language.
+      const o = await repo.create(userId, { kind: 'correction', title: String(copy.title || text_key).slice(0, 300),
         inputs: [{ type: 'correction', text_key: copy.text_key, note: why, fields: allowed, rows: scope, layer: allowed.includes('gloss') ? deviceLayer(copy, layer, scope) : null }] });
       return { ok: true, order: o };
     } catch (e) { if (e && e.code) return err(e.code, e.detail ? { detail: e.detail } : {}); throw e; }
@@ -90,7 +97,7 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
     const scope = c.rows ? new Set(c.rows) : null;
     return { order_id: o.order_id, kind: 'correction', title: o.title, note: c.note, fields: c.fields, rows_scope: c.rows || 'all',
       lease_until: o.lease_until, ...(o.retry ? { retry: true } : {}),
-      text: { text_key: copy.text_key, title: copy.title, rows: copy.rows.map(r => ({ order_index: r.order_index, in_scope: !scope || scope.has(r.order_index),
+      text: { text_key: copy.text_key, title: copy.title, tags: copy.tags || [], rows: copy.rows.map(r => ({ order_index: r.order_index, in_scope: !scope || scope.has(r.order_index),
         hebrew_plain: r.hebrew_plain, hebrew_niqqud: r.hebrew_niqqud, translit: r.translit, translit_ru: r.translit_ru, russian: r.russian,
         ...(layer ? { words: ((rowGlossInput(r) || { words: [] }).words).map(x => x.w), context_ai: layerOfRow(c, r) } : {}) })) } };
   }
@@ -111,10 +118,16 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
     const scope = c.rows ? new Set(c.rows) : null, fields = new Set(c.fields);
     const results = new Array(changes.length), journal = [], at = [];
     changes.forEach((x, i) => {
-      const order_index = x && Number.isInteger(x.order_index) ? x.order_index : null, field = String(x && x.field || '');
+      const field = String(x && x.field || ''), meta = META.has(field);
+      const order_index = meta ? 0 : x && Number.isInteger(x.order_index) ? x.order_index : null;
       const base = { order_index, field };
-      if (order_index == null || (scope && !scope.has(order_index))) { results[i] = { ...base, status: 'rejected', code: 'ROW_NOT_IN_ORDER' }; return; }
+      if (!meta && (order_index == null || (scope && !scope.has(order_index)))) { results[i] = { ...base, status: 'rejected', code: 'ROW_NOT_IN_ORDER' }; return; }
       if (!fields.has(field)) { results[i] = { ...base, status: 'rejected', code: 'FIELD_NOT_IN_ORDER' }; return; }
+      if (meta) {
+        journal.push({ order_index: 0, field, expected: field === 'title' ? copy.title : copy.tags || [], replacement: field === 'title' && typeof x.replacement === 'string' ? x.replacement : x.replacement });
+        at.push(i);
+        return;
+      }
       const row = copy.rows.find(r => r.order_index === order_index);
       const expected = field === 'gloss' ? (row ? layerOfRow(c, row) : null) : row ? row[field] : '';
       journal.push({ order_index, field, expected, replacement: typeof x.replacement === 'string' ? x.replacement.trim() : x.replacement });

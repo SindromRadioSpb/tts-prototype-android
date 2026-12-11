@@ -85,7 +85,31 @@
     if (!c || !ID.test(String(c.correction_id))) return false;
     if (COLUMN[c.field]) return typeof c.replacement === "string";
     if (c.field === "gloss") return validGloss(c.replacement) && validGloss(c.expected);
+    if (c.field === "title") return typeof c.replacement === "string" && typeof c.expected === "string";
+    if (c.field === "tags") return tagArray(c.replacement) && tagArray(c.expected);
     return false;
+  }
+  function tagArray(v) { return Array.isArray(v) && v.every(function (x) { return typeof x === "string"; }); }
+  function tagsOf(json) { try { var v = JSON.parse(json || "[]"); return tagArray(v) ? v : []; } catch (_) { return []; } }
+
+  // The material's own fields (title, tags) live on the text record; a value the person changed since stays theirs.
+  async function applyMeta(deps, textId, changes) {
+    var t = await deps.ldb.dbQuery("SELECT title, tags_json FROM texts WHERE id = ?", [textId]);
+    var cur = t && t[0] ? { title: String(t[0].title || ""), tags: tagsOf(t[0].tags_json) } : null, results = [];
+    for (var i = 0; i < changes.length; i++) {
+      var c = changes[i];
+      if (!cur) { results.push({ c: c, textId: textId, result: "missing" }); continue; }
+      var now = c.field === "title" ? cur.title : JSON.stringify(cur.tags);
+      var want = c.field === "title" ? String(c.replacement) : JSON.stringify(c.replacement);
+      var was = c.field === "title" ? String(c.expected) : JSON.stringify(c.expected);
+      var v = now === want ? "noop" : now === was ? "applied" : "changed";
+      if (v === "applied") {
+        if (c.field === "title") { await deps.ldb.updateText(textId, { title: want }); cur.title = want; }
+        else { await deps.ldb.updateText(textId, { tags_json: want }); cur.tags = c.replacement.slice(); }
+      }
+      results.push({ c: c, textId: textId, result: v });
+    }
+    return results;
   }
 
   // deps: { ldb (local-db module), jfetch(method, path, body) → { status, json }, repo: MaterialRevisionRepository
@@ -157,7 +181,15 @@
         if (v === "applied") {
           row[col] = c.replacement;
           row.field_meta = Object.assign({}, row.field_meta || {});
-          row.field_meta[col] = { authority: "user", locked: true, status: "current" };
+          // The first assistant change keeps the field's own state; undoing it gives that state back.
+          var prior = Object.assign({}, row.assistant_prior || {});
+          if (c.reverse) {
+            if (Object.prototype.hasOwnProperty.call(prior, col)) { if (prior[col]) row.field_meta[col] = prior[col]; else delete row.field_meta[col]; delete prior[col]; }
+          } else {
+            if (!Object.prototype.hasOwnProperty.call(prior, col)) prior[col] = row.field_meta[col] || null;
+            row.field_meta[col] = { authority: "user", locked: true, status: "current" };
+          }
+          if (Object.keys(prior).length) row.assistant_prior = prior; else delete row.assistant_prior;
           touched.push(String(row.stable_row_id));
           if (fieldsTouched.indexOf(col) < 0) fieldsTouched.push(col);
         }
@@ -181,9 +213,18 @@
         var em = null; try { em = s.edit_meta_json ? (typeof s.edit_meta_json === "string" ? JSON.parse(s.edit_meta_json) : s.edit_meta_json) : null; } catch (_) { em = null; }
         em = em && typeof em === "object" ? em : {};
         var edited = Object.assign({}, em.edited && typeof em.edited === "object" ? em.edited : {});
-        edited[col2] = true;
+        // The first assistant change keeps whether the field was the person's; undoing it gives that back.
+        var was = Object.assign({}, em.assistant_prior && typeof em.assistant_prior === "object" ? em.assistant_prior : {});
+        if (c.reverse) {
+          if (Object.prototype.hasOwnProperty.call(was, col2)) { if (was[col2]) edited[col2] = true; else delete edited[col2]; delete was[col2]; }
+        } else {
+          if (!Object.prototype.hasOwnProperty.call(was, col2)) was[col2] = !!edited[col2];
+          edited[col2] = true;
+        }
         patch[col2] = c.replacement;
-        patch.edit_meta_json = JSON.stringify(Object.assign({}, em, { edited: edited }));
+        var next = Object.assign({}, em, { edited: edited });
+        if (Object.keys(was).length) next.assistant_prior = was; else delete next.assistant_prior;
+        patch.edit_meta_json = JSON.stringify(next);
         await ldb.updateSentence(textId, s.id, patch);
         s[col2] = c.replacement; s.edit_meta_json = patch.edit_meta_json;
       }
@@ -194,8 +235,11 @@
 
   // Translations first (their layer moves with them), then the layer changes.
   async function applyToText(deps, textId, changes) {
-    var ru = changes.filter(function (c) { return c.field !== "gloss"; }), gl = changes.filter(function (c) { return c.field === "gloss"; });
-    var results = ru.length ? await applyTranslations(deps, textId, ru) : [];
+    var isMeta = function (c) { return c.field === "title" || c.field === "tags"; };
+    var meta = changes.filter(isMeta);
+    var ru = changes.filter(function (c) { return c.field !== "gloss" && !isMeta(c); }), gl = changes.filter(function (c) { return c.field === "gloss"; });
+    var results = meta.length ? await applyMeta(deps, textId, meta) : [];
+    if (ru.length) results = results.concat(await applyTranslations(deps, textId, ru));
     if (!deps.ai) return results.concat(gl.map(function (c) { return { c: c, textId: textId, result: "waiting" }; }));
     var sentences = await sentencesOf(deps.ldb, textId);
     for (var i = 0; i < results.length; i++) {

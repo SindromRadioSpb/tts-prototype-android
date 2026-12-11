@@ -10,10 +10,13 @@
   var OPTIONS = ['niqqud', 'translit', 'en', 'context'];
   // Fields a correction may change (assistant/orderWork.js CORRECTION_FIELDS).
   // 'gloss': the «В контексте (ИИ)» layer of the rows the assistant changes (on by default: a new translation brings its layer).
-  var FIELDS = ['russian', 'hebrew_niqqud', 'translit', 'translit_ru', 'gloss'];
+  // 'title', 'tags': the material's own; offered, but off unless the person asks (the assistant changes only what is allowed).
+  var FIELDS = ['russian', 'hebrew_niqqud', 'translit', 'translit_ru', 'gloss', 'title', 'tags'];
+  var DEFAULT_FIELDS = ['russian', 'hebrew_niqqud', 'translit', 'translit_ru', 'gloss'];
   // A value as the person reads it: a layer is its words' translations.
   function shown(v) {
     if (v == null) return '';
+    if (Array.isArray(v)) return v.map(String).join(', ');
     if (typeof v === 'object') return (Array.isArray(v.glosses) ? v.glosses : []).map(function (g) { return g && g.gloss ? String(g.gloss) : '—'; }).join(' · ');
     return String(v);
   }
@@ -87,6 +90,13 @@
     if (!c) return t('assistantPage.waiting');
     var name = c.assistant_name || c.client_name || '';
     return c.last_seen_at ? t('assistantPage.connected', { name: name, min: minsAgo(c.last_seen_at, now) }) : t('assistantPage.connectedNever', { name: name });
+  }
+  // An order's title as the person reads it: a correction is worded in their language (titles before 3.11.981 carry
+  // the Russian prefix «Правка: », dropped here).
+  function orderTitle(o) {
+    if (!o) return t('assistantPage.untitled');
+    if (o.kind === 'correction') return t('assistantStudio.correctionOf', { title: String(o.title || '').replace(/^Правка: /, '') });
+    return o.title || t('assistantPage.untitled');
   }
   function errText(code) { return t('assistantPage.error.' + (code || 'NETWORK')); }
   function failure(r) { return r && r.status >= 200 && r.status < 300 ? '' : errText(r && r.json && r.json.error); }
@@ -270,7 +280,7 @@
     v.body.appendChild(scope);
     var fields = el('fieldset', { class: 'lp-assistant-options lp-assistant-fields' });
     fields.appendChild(el('legend', null, t('assistantStudio.correctFields')));
-    var boxes = {}, keep = ctx._fields || FIELDS;
+    var boxes = {}, keep = ctx._fields || DEFAULT_FIELDS;
     FIELDS.forEach(function (k) {
       var lab = el('label'); var cb = el('input', { type: 'checkbox', 'data-field': k });
       cb.checked = keep.indexOf(k) >= 0; boxes[k] = cb;
@@ -446,7 +456,7 @@
       if (!(s.orders || []).length) list.appendChild(el('li', null, t('assistantPage.empty')));
       (s.orders || []).forEach(function (o) {
         var li = el('li');
-        li.appendChild(el('strong', null, o.title || t('assistantPage.untitled')));
+        li.appendChild(el('strong', null, orderTitle(o)));
         li.appendChild(el('span', null, ' · ' + statusText(o)));
         if (o.kind === 'correction' && (o.status === 'READY' || o.status === 'RECEIVED')) {
           var ch = el('button', { type: 'button', class: 'btn-secondary', 'data-changes': o.order_id }, t('assistantStudio.changesOpen'));
@@ -561,7 +571,7 @@
     }
     return out;
   }
-  window.AssistantStudio = { layerOf: layerOf, watch: watch, checkDeliveries: checkDeliveries, load: load, statusText: statusText, silentTooLong: silentTooLong, order: order, cancel: cancel,
+  window.AssistantStudio = { orderTitle: orderTitle, layerOf: layerOf, watch: watch, checkDeliveries: checkDeliveries, load: load, statusText: statusText, silentTooLong: silentTooLong, order: order, cancel: cancel,
     retry: retry, rename: rename, disconnect: disconnect, openSignin: openSignin, openConnect: openConnect,
     openOrder: openOrder, openOrders: openOrders, mountChip: mountChip, onProviderChosen: onProviderChosen,
     orderFromStudio: orderFromStudio, linesOf: linesOf, askCorrection: askCorrection, openCorrection: openCorrection, markRows: markRows,

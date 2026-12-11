@@ -50,7 +50,7 @@ test('dot reads only the owner library; a valid change waits for the device, inv
   assert.equal(same.batch_id, r.batch_id, 'idempotent');
   const missing = await pc.apply(DOT, { batch: { label: 'x' }, targets: [{ text_key: 'nope', changes: [{ order_index: 0, expected: 'a', replacement: 'b' }] }] }, { idempotencyKey: 'c' });
   assert.equal(missing.results[0].code, 'PERSONAL_TEXT_NOT_FOUND');
-  assert.deepEqual(await pc.pending(), [{ correction_id: r.results[0].correction_id, text_key: 'tk-1', order_index: 0, row_id: 's1', field: 'russian', expected: 'привет', replacement: 'здравствуй' }]);
+  assert.deepEqual(await pc.pending(), [{ correction_id: r.results[0].correction_id, text_key: 'tk-1', order_index: 0, row_id: 's1', field: 'russian', expected: 'привет', replacement: 'здравствуй', reverse: false }]);
   assert.throws(() => normalize({ batch: { label: 'x' }, targets: [{ text_key: 'bad key!', changes: [] }] }), /PUBLICATION_INPUT_INVALID/);
 });
 
@@ -188,7 +188,7 @@ test('a transliteration correction marks the field as the person\'s, so the tabl
   assert.equal((await PC.applyPending({ ldb: d.ldb, jfetch: srv.jfetch, repo: d.repo })).applied, 2);
   const row = d.rows("SELECT translit, translit_ru, edit_meta_json FROM sentences WHERE id='s1'")[0];
   assert.deepEqual([row.translit, row.translit_ru], ['SHALOM', 'ШАЛОМ']);
-  assert.deepEqual(JSON.parse(row.edit_meta_json), { edited: { ru: true, translit: true, translit_ru: true }, _studio_source: 'x' });
+  assert.deepEqual(JSON.parse(row.edit_meta_json), { edited: { ru: true, translit: true, translit_ru: true }, _studio_source: 'x', assistant_prior: { translit: false, translit_ru: false } });
   const TD = require('../public/js/translit-display.js');
   const store = TD.createStore(() => 'derived');
   assert.equal(store.displayNow({ ...row, he_niqqud: 'שָׁלוֹם' }, 'learner-latin'), 'SHALOM');
@@ -213,4 +213,45 @@ test('two tabs of one device apply the pending changes once: the second waits an
   const [a, b] = await Promise.all([PC.applyPending({ ldb: d.ldb, jfetch, repo: d.repo, locks }), PC.applyPending({ ldb: d.ldb, jfetch, repo: d.repo, locks })]);
   assert.deepEqual(receipts, ['applied'], 'one receipt, and it says applied');
   assert.equal(a.applied + b.applied, 1);
+});
+
+// Item 4 (3.11.981): undoing an assistant change gives the field back its own state — not the person's when it was
+// derived before (the table derives the transliteration again), still the person's when they had edited it.
+test('a reverse change restores the field\'s edited mark as it was before the change', async () => {
+  const sentences = [{ id: 's1', order_index: 0, he_plain: 'ים', he_niqqud: 'יָם', translit: 'yam', translit_ru: 'ям', ru: 'море', meta_json: null, edit_meta_json: JSON.stringify({ edited: { translit_ru: true } }) }];
+  const ldb = { dbQuery: async sql => /FROM texts/.test(sql) ? [{ id: 't1' }] : sentences.map(s => ({ ...s })),
+    updateSentence: async (t, sid, f) => Object.assign(sentences.find(s => s.id === sid), f) };
+  const run = async pending => PC.applyPending({ ldb, repo: null, jfetch: async (m) => m === 'GET' ? { status: 200, json: { ok: true, pending } } : { status: 200, json: { ok: true } } });
+  const edited = () => JSON.parse(sentences[0].edit_meta_json).edited || {};
+  await run([{ correction_id: id(1), text_key: 'tk-1', order_index: 0, row_id: 's1', field: 'translit', expected: 'yam', replacement: 'YAM' },
+    { correction_id: id(2), text_key: 'tk-1', order_index: 0, row_id: 's1', field: 'translit_ru', expected: 'ям', replacement: 'ЯМ' }]);
+  assert.deepEqual(edited(), { translit: true, translit_ru: true });
+  await run([{ correction_id: id(3), text_key: 'tk-1', order_index: 0, row_id: 's1', field: 'translit', expected: 'YAM', replacement: 'yam', reverse: true },
+    { correction_id: id(4), text_key: 'tk-1', order_index: 0, row_id: 's1', field: 'translit_ru', expected: 'ЯМ', replacement: 'ям', reverse: true }]);
+  assert.equal(sentences[0].translit, 'yam');
+  assert.deepEqual(edited(), { translit_ru: true }, 'translit is derived again; the hand-edited translit_ru stays the person\'s');
+});
+
+// Item 3 (3.11.981): the device changes the text record's title and tags; a title the person changed since stays.
+test('title and tags changes reach the text record; a changed title keeps the person\'s', async () => {
+  const text = { id: 't1', title: 'Рассказ', tags_json: '["армия"]' };
+  const updates = [];
+  const ldb = { dbQuery: async sql => /FROM texts WHERE text_key/.test(sql) ? [{ id: 't1' }] : /FROM texts WHERE id/.test(sql) ? [{ ...text }] : [],
+    updateText: async (id, f) => { updates.push(f); Object.assign(text, f); } };
+  const receipts = [];
+  const pending = [
+    { correction_id: id(1), text_key: 'tk-1', order_index: 0, row_id: null, field: 'title', expected: 'Рассказ', replacement: 'Блокпост' },
+    { correction_id: id(2), text_key: 'tk-1', order_index: 0, row_id: null, field: 'tags', expected: ['армия'], replacement: ['армия', 'юмор'] },
+  ];
+  const jfetch = async (m, p, b) => m === 'GET' ? { status: 200, json: { ok: true, pending } } : (receipts.push(b.result), { status: 200, json: { ok: true } });
+  const out = await PC.applyPending({ ldb, repo: null, jfetch });
+  assert.equal(out.applied, 2);
+  assert.equal(text.title, 'Блокпост');
+  assert.deepEqual(JSON.parse(text.tags_json), ['армия', 'юмор']);
+  receipts.length = 0;
+  text.title = 'Моё название';
+  pending.splice(0, 2, { correction_id: id(3), text_key: 'tk-1', order_index: 0, field: 'title', expected: 'Блокпост', replacement: 'Рассказ', reverse: true });
+  await PC.applyPending({ ldb, repo: null, jfetch });
+  assert.deepEqual(receipts, ['changed']);
+  assert.equal(text.title, 'Моё название');
 });

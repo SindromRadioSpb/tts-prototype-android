@@ -43,7 +43,7 @@
     orders.forEach(function (o) {
       var li = document.createElement('li');
       var head = document.createElement('div');
-      var title = document.createElement('strong'); title.textContent = o.title || t('assistantPage.untitled');
+      var title = document.createElement('strong'); title.textContent = window.AssistantStudio && window.AssistantStudio.orderTitle ? window.AssistantStudio.orderTitle(o) : (o.title || t('assistantPage.untitled'));
       head.appendChild(title);
       head.appendChild(document.createTextNode(' · ' + statusText(o)));
       li.appendChild(head);

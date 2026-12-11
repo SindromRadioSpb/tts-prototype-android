@@ -8,7 +8,7 @@ const { createAssistantOAuth, MCP_PATH } = require('./oauth');
 const { installAssistantMcp } = require('./mcp');
 const { cloudQuotaFor } = require('../auth/accountGuards');
 
-const STATUS_HTTP = { OPEN_ORDERS_LIMIT: 409, ORDER_TOO_LONG: 400, ORDER_EMPTY: 400, ORDER_INPUT_UNSUPPORTED: 400,
+const STATUS_HTTP = { CORRECTIONS_RATE_LIMIT: 429, OPEN_ORDERS_LIMIT: 409, ORDER_TOO_LONG: 400, ORDER_EMPTY: 400, ORDER_INPUT_UNSUPPORTED: 400,
   NOTE_REQUIRED: 400, FIELDS_REQUIRED: 400, ROWS_INVALID: 400, PERSONAL_TEXT_NOT_FOUND: 404, ORDER_NOT_FOUND: 404, CORRECTION_NOT_FOUND: 404 };
 const get = (db, sql, p = []) => new Promise((res, rej) => db.get(sql, p, (e, r) => e ? rej(e) : res(r)));
 
@@ -94,7 +94,7 @@ function install(rawApp, { db, origin, requireUser, requireCsrf, artifacts, corr
   // ── corrections (plan 2026-12-11-assistant-corrections) ── one order per material: the person's request in words,
   // the fields the assistant may change, optionally the marked rows.
   const sendWork = (res, r, okStatus = 200) => (r && r.ok ? res.status(okStatus).json(r) : res.status(STATUS_HTTP[r && r.error] || 409).json(r));
-  app.post('/api/me/assistant/corrections', jsonOrder, async (req, res) => {
+  app.post('/api/me/assistant/corrections', limiter, jsonOrder, async (req, res) => {
     const auth = await gate(req, res, { write: true }); if (!auth) return;
     if (!(await oauth.connection(auth.user.id))) return res.status(409).json({ ok: false, error: 'NO_CONNECTION' });
     const b = req.body || {};

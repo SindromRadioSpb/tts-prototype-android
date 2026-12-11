@@ -344,6 +344,8 @@ test('a delivered correction opens its changes; the orders list offers them late
   document.querySelector('dialog.lp-assistant-changes .lp-assistant-x').click();
   A.openOrders();
   assert.ok(document.querySelector('[data-changes="ao_1"]'));
+  // the kind is worded in the person's language; a title stored with the old Russian prefix loses it
+  assert.match(document.querySelector('[data-changes="ao_1"]').closest('li').querySelector('strong').textContent, /^assistantStudio\.correctionOf \{"title":"x"\}$/);
 });
 
 test('marking ends when the page changes material: no bar, no checkboxes left behind', async () => {
@@ -404,4 +406,26 @@ test('layerOf reads the device layer of the asked rows, in the order\'s shape', 
   await A.layerOf(ai, rows, [1], r => r._v3_orderIndex);
   assert.deepEqual(seen, ['s2']);
   assert.equal((await A.layerOf(null, rows, null, r => r._v3_orderIndex)).length, 0);
+});
+
+test('title and tags: offered in the order dialog, off unless asked; the changes view reads tags as a list', async () => {
+  let sent = null;
+  const { A, document } = boot({ 'GET /api/me/assistant': st(), 'GET /api/auth/me': me,
+    'POST /api/me/assistant/corrections': b => { sent = b; return { status: 201, json: { ok: true, order: { order_id: 'ao_1', kind: 'correction' } } }; },
+    'GET /api/me/assistant/orders/ao_2/changes': () => ({ status: 200, json: { ok: true, request: { note: 'x', fields: ['tags'], rows: null },
+      changes: [{ correction_id: 'pcr_t', batch_id: 'b', order_index: 0, field: 'tags', before: ['армия'], after: ['армия', 'юмор'], status: 'applied' }] } }) });
+  await A.load();
+  A.openCorrection({ text_key: 'tk-1', title: 'x', rows: () => [] }, null);
+  const d = document.querySelector('dialog.lp-assistant-correct');
+  assert.equal(d.querySelector('[data-field="title"]').checked, false);
+  assert.equal(d.querySelector('[data-field="tags"]').checked, false);
+  d.querySelector('.lp-assistant-note').value = 'теги';
+  d.querySelector('[data-field="tags"]').checked = true;
+  d.querySelector('.lp-assistant-send').click();
+  await settle(); await settle(); await settle();
+  assert.ok(sent.fields.includes('tags') && !sent.fields.includes('title'));
+  await A.openChanges('ao_2');
+  const it = document.querySelector('dialog.lp-assistant-changes .lp-assistant-change');
+  assert.equal(it.querySelector('del').textContent, 'армия');
+  assert.equal(it.querySelector('ins').textContent, 'армия, юмор');
 });

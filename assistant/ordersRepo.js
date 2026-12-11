@@ -92,6 +92,11 @@ function createOrdersRepo({ db, now = () => new Date().toISOString(), rid = () =
     return { ...(await get1(userId, r.order_id)), retry: !!r.taken_at };
   }
 
+  // How many orders of a kind the person created since an ISO time (closed ones count).
+  async function countSince(userId, kind, since) {
+    const r = await get(d(), 'SELECT COUNT(*) n FROM assistant_orders WHERE user_id=? AND kind=? AND created_at>=?', [userId, kind, since]);
+    return r ? r.n : 0;
+  }
   async function listOpen(userId) {
     return (await all(d(), `SELECT * FROM assistant_orders WHERE user_id=? AND status IN ('QUEUED','TAKEN') ORDER BY created_at`, [userId])).map(view);
   }
@@ -153,7 +158,7 @@ function createOrdersRepo({ db, now = () => new Date().toISOString(), rid = () =
       .map(r => ({ type: r.type, detail: parse(r.detail_json, {}), at: r.at }));
   }
 
-  return { create, get: get1, take, listOpen, list, putPart, parts, dropParts, setStatus, recordFailure, retry, cancel, event, events };
+  return { countSince, create, get: get1, take, listOpen, list, putPart, parts, dropParts, setStatus, recordFailure, retry, cancel, event, events };
 }
 
 module.exports = { createOrdersRepo, orderLines, unpointed, hebrewMatchKey, LEASE_MS, OPEN_MAX, LINES_MAX };
