@@ -508,3 +508,25 @@ test('changes view: a layer change of both words and phrases shows both', async 
   assert.equal(it.querySelector('del').textContent, 'не (угроза) · не смей');
   assert.equal(it.querySelector('ins').textContent, 'не · только посмей');
 });
+
+// 2026-12-11 chat orders: a material the assistant read from a photo or a document says so beside «Ask the assistant».
+test('sourceNote names a photo or a document source, nothing else', () => {
+  const { A } = boot({});
+  assert.equal(A.sourceNote({ assistant: { source: { kind: 'image', name: 'p.jpg' } } }), 'assistantStudio.source.image');
+  assert.equal(A.sourceNote(JSON.stringify({ assistant: { source: { kind: 'document' } } })), 'assistantStudio.source.document');
+  assert.equal(A.sourceNote({ assistant: { source: { kind: 'chat' } } }), '');
+  assert.equal(A.sourceNote('{bad'), '');
+  assert.equal(A.sourceNote(null), '');
+});
+
+test('the correct button carries the source note of the open material', async () => {
+  let ctx = { text_key: 'assistant:ao_1', title: 'x', source_meta: { assistant: { source: { kind: 'image' } } } };
+  const { A, document } = boot({ 'GET /api/me/assistant': st() });
+  A.mountCorrect(document.getElementById('bar'), async () => ctx);
+  await A.load(); await settle();
+  const note = document.querySelector('#bar .lp-assistant-source');
+  assert.equal(note.textContent, 'assistantStudio.source.image');
+  assert.equal(note.hasAttribute('hidden'), false);
+  ctx = { text_key: 'k', title: 'y', source_meta: null }; A.refreshCorrect(); await settle();
+  assert.equal(note.hasAttribute('hidden'), true);
+});

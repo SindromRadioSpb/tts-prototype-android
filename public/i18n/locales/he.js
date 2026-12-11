@@ -5880,3 +5880,4 @@ Object.assign(window.I18N_LOCALES.he.assistantStudio, {"correctionReady":"העו
 Object.assign(window.I18N_LOCALES.he.assistantStudio, {"fieldShort":{"gloss":"השכבה «בהקשר (AI)»"},"changeWords":"מילים {list}"});
 Object.assign(window.I18N_LOCALES.he.assistantStudio, {"changePhrases":"צירופים"});
 Object.assign(window.I18N_LOCALES.he.room, {"assistantLink":{"loading":"החומר נטען…","signIn":"התחברו כדי לפתוח את החומר","signInAction":"התחברות","missing":"החומר עוד לא הגיע למכשיר הזה","retry":"לנסות שוב"}});
+Object.assign(window.I18N_LOCALES.he.assistantStudio, {"source":{"image":"הטקסט זוהה על ידי העוזר מתמונה — כדאי לבדוק מקומות מפוקפקים","document":"הטקסט נלקח על ידי העוזר ממסמך"}});

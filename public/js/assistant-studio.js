@@ -450,15 +450,27 @@
   }
   // The «✎ Попросить ассистента» button: shown for the page's own open material once the person is signed in.
   // opts.className: the page's own button look (the Studio table toolbar).
+  // A material the assistant read from a photo or a document (source_meta.assistant.source.kind) says so.
+  function sourceNote(meta) {
+    var m = meta;
+    if (typeof m === 'string') { try { m = JSON.parse(m); } catch (_) { m = null; } }
+    var k = m && m.assistant && m.assistant.source && m.assistant.source.kind;
+    return k === 'image' || k === 'document' ? t('assistantStudio.source.' + k) : '';
+  }
   function mountCorrect(container, getContext, opts) {
     if (!container) return null;
     var b = el('button', { type: 'button', class: 'lp-assistant-correctbtn' + (opts && opts.className ? ' ' + opts.className : ''), hidden: '' }, t('assistantStudio.correctButton'));
     b.addEventListener('click', async function () { var ctx = await getContext(); if (ctx) askCorrection(ctx); });
     container.appendChild(b);
+    var note = el('span', { class: 'lp-assistant-source', hidden: '' });
+    container.appendChild(note);
     async function paint() {
       var s = state || {}, ctx = null;
       try { ctx = s.signedIn && !s.offline ? await getContext() : null; } catch (_) { ctx = null; }
       show(b, !!(ctx && ctx.text_key));
+      var said = ctx && ctx.text_key ? sourceNote(ctx.source_meta) : '';
+      note.textContent = said;
+      show(note, !!said);
     }
     correctSlots.push(paint);
     chips.push(paint);
@@ -611,7 +623,7 @@
     }
     return out;
   }
-  window.AssistantStudio = { orderTitle: orderTitle, layerOf: layerOf, watch: watch, checkDeliveries: checkDeliveries, checkPending: checkPending, load: load, statusText: statusText, silentTooLong: silentTooLong, order: order, cancel: cancel,
+  window.AssistantStudio = { orderTitle: orderTitle, layerOf: layerOf, sourceNote: sourceNote, watch: watch, checkDeliveries: checkDeliveries, checkPending: checkPending, load: load, statusText: statusText, silentTooLong: silentTooLong, order: order, cancel: cancel,
     retry: retry, rename: rename, disconnect: disconnect, openSignin: openSignin, openConnect: openConnect,
     openOrder: openOrder, openOrders: openOrders, mountChip: mountChip, onProviderChosen: onProviderChosen,
     orderFromStudio: orderFromStudio, linesOf: linesOf, askCorrection: askCorrection, openCorrection: openCorrection, markRows: markRows,

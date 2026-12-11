@@ -5886,3 +5886,4 @@ Object.assign(window.I18N_LOCALES.ru.assistantStudio, {"correctionReady":"Асс
 Object.assign(window.I18N_LOCALES.ru.assistantStudio, {"fieldShort":{"gloss":"Слой «В контексте (ИИ)»"},"changeWords":"слова {list}"});
 Object.assign(window.I18N_LOCALES.ru.assistantStudio, {"changePhrases":"сочетания"});
 Object.assign(window.I18N_LOCALES.ru.room, {"assistantLink":{"loading":"Материал загружается…","signIn":"Войдите, чтобы открыть материал","signInAction":"Войти","missing":"Материал ещё не дошёл до этого устройства","retry":"Повторить"}});
+Object.assign(window.I18N_LOCALES.ru.assistantStudio, {"source":{"image":"Текст распознан ассистентом с фото — сверьте сомнительные места","document":"Текст взят ассистентом из документа"}});

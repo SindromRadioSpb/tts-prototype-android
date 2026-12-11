@@ -43,7 +43,11 @@
   background: var(--surface, var(--theme-surface, #fff)); color: inherit; font: inherit; font-weight: 600; cursor: pointer; width: auto; }
 .lp-assistant-correctbtn[hidden], .lp-assistant-undoall[hidden] { display: none; }
 #assistantCorrectSlot { display: inline-flex; align-items: center; }
-.reader-assistant-slot { display: flex; justify-content: flex-start; margin: 4px 0; }
+.reader-assistant-slot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; justify-content: flex-start; margin: 4px 0; }
+/* a material the assistant read from a photo or a document */
+.lp-assistant-source { font-size: 0.82rem; color: var(--text-muted, var(--theme-text-muted, #64748b)); }
+.lp-assistant-source[hidden] { display: none; }
+#assistantCorrectSlot .lp-assistant-source { margin-inline-start: 8px; }
 .reader-assistant-slot:not(:has(.lp-assistant-correctbtn:not([hidden]))) { display: none; }
 .lp-assistant-note { width: 100%; box-sizing: border-box; min-height: 96px; padding: 8px 10px; resize: vertical;
   border: 1px solid var(--border-soft, var(--theme-border-soft, #cbd5e1)); border-radius: 8px; background: inherit; color: inherit; font: inherit; }

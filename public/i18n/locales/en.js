@@ -5871,3 +5871,4 @@ Object.assign(window.I18N_LOCALES.en.assistantStudio, {"correctionReady":"The as
 Object.assign(window.I18N_LOCALES.en.assistantStudio, {"fieldShort":{"gloss":"The «In context (AI)» layer"},"changeWords":"words {list}"});
 Object.assign(window.I18N_LOCALES.en.assistantStudio, {"changePhrases":"phrases"});
 Object.assign(window.I18N_LOCALES.en.room, {"assistantLink":{"loading":"Loading the material…","signIn":"Sign in to open the material","signInAction":"Sign in","missing":"The material has not reached this device yet","retry":"Retry"}});
+Object.assign(window.I18N_LOCALES.en.assistantStudio, {"source":{"image":"Text read by the assistant from a photo — check doubtful places","document":"Text taken by the assistant from a document"}});

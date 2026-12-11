@@ -144,3 +144,10 @@ test('the Studio watches for waiting corrections and reads the open material aga
   assert.match(body, /fixed\.texts/);
   assert.match(body, /SELECT title FROM texts WHERE text_key = \?/);
 });
+
+test('both pages hand the open material\'s source to the correct button', () => {
+  assert.match(html, /return \{ text_key: String\(row\.text_key\), title: row\.title \|\| "", source_meta: meta,/);
+  const room = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'library-ui.js'), 'utf8');
+  assert.match(room, /source_meta: readerSourceMeta,/);
+  assert.match(room, /readerSourceMeta = meta;/);
+});

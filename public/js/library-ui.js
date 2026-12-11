@@ -1902,6 +1902,7 @@ let readerMorph = null; // ReaderMorph attach detach handle
 let readerTextId = null; // BRR-P2-002 — local OPFS id of the open text (for progress)
 let readerTextTitle = ''; // BRR-P2-003 — title + key of the open text (denormalised into bookmarks)
 let readerTextKey = null;
+let readerSourceMeta = null; // the open text's source_meta (an assistant's photo/document source is shown)
 let readerIsOwnText = false; // CLG-P6.2 — личный explain-путь (двойной consent)
 let readerCorpusWorkId = null;      // PAS-A1 — byehuda_id открытой корпусной работы (null для личных; сброс в closeReader)
 let readerCorpusExplainOk = false;  // PAS-A1 — HEAD-probe: works-файл опубликован на сервере (26/57 canon — нет)
@@ -6035,7 +6036,7 @@ try {
     window.AssistantStudio.watch({ onDelivered: async () => { const res = await roomCloudMaybeResync(true); return !!(res && res.ok); },
       onChanged: async () => { await roomCloudMaybeResync(true); } });
     // Corrections: «✎ Попросить ассистента» for the person's own open text; rows of the reader table for marking.
-    window.AssistantStudio.mountCorrect($('readerAssistantSlot'), () => (readerIsOwnText && readerTextKey ? { text_key: readerTextKey, title: readerTextTitle || '',
+    window.AssistantStudio.mountCorrect($('readerAssistantSlot'), () => (readerIsOwnText && readerTextKey ? { text_key: readerTextKey, title: readerTextTitle || '', source_meta: readerSourceMeta,
       layer: rows => window.AssistantStudio.layerOf(window.WordGlossAI, readerRows, rows, r => r._v3_orderIndex),
       rows: () => Array.from(document.querySelectorAll('#roomReaderTable tbody tr[data-row-idx]')).map(tr => {
         const r = readerRows.find(x => x && String(x._v3_sentenceId) === String(tr.dataset.sentenceId)) || readerRows[Number(tr.dataset.rowIdx)];
@@ -9572,7 +9573,9 @@ async function openReader(textId, title, opts) {
   readerGroupCorpusId = null;
   readerPublicCorpusSlug = null; readerPublicWorkId = null;
   try {
+    readerSourceMeta = null;
     const meta = res && res.text && res.text.source_meta_json ? JSON.parse(res.text.source_meta_json) : null;
+    readerSourceMeta = meta;
     const groupMeta = meta && meta.group_corpus;
     const publicMeta = meta && meta.public_corpus;
     readerGroupCorpusId = groupMeta && groupMeta.corpus_id ? String(groupMeta.corpus_id) : null;
