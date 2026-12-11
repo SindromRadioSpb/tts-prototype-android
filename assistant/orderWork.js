@@ -21,6 +21,20 @@ const OPEN = ['QUEUED', 'TAKEN'];
 // controls, no niqqud/cantillation (the maqaf stays, as a hyphen), geresh/gershayim as ASCII quotes.
 const { hebrewMatchKey: plainHebrew, unpointed } = require('./ordersRepo');
 const err = (error, extra = {}) => ({ ok: false, error, ...extra });
+const crypto = require('node:crypto');
+const { LINES_MAX } = require('./ordersRepo');
+// Orders made from the assistant's chat: at most this many an hour; the same text within CHAT_SAME_MS is the same order.
+const CHAT_ORDERS_PER_HOUR = 20;
+const CHAT_SAME_MS = 30 * 60e3;
+const SOURCE_KINDS = ['chat', 'image', 'document'];
+const chatKey = lines => crypto.createHash('sha256').update(lines.map(plainHebrew).join('\n')).digest('hex');
+function chatSource(s) {
+  const kind = s && SOURCE_KINDS.includes(s.kind) ? s.kind : 'chat';
+  const name = kind !== 'chat' && s && typeof s.name === 'string' ? s.name.replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 200) : '';
+  return name ? { kind, name } : { kind };
+}
+// What the assistant sees of the options: the duplicate key stays on the server.
+const shownOptions = o => { const { _chat, ...rest } = o || {}; return rest; };
 let undoSeq = 0;
 // The person's choices in the order dialog; an absent key means "on".
 const on = (options, k) => !(options && options[k] === false);
@@ -209,7 +223,34 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
     if (!o) return { order: null };
     const lines = orderLines(o.inputs);
     const resume = o.retry ? { retry: true, missing_ranges: coverage(await repo.parts(userId, o.order_id), lines.length).missing } : {};
-    return { order: { order_id: o.order_id, title: o.title, lines, options: o.options, lease_until: o.lease_until, ...resume },
+    return { order: { order_id: o.order_id, title: o.title, lines, options: shownOptions(o.options), lease_until: o.lease_until, ...resume },
+      instruction: { version: INSTRUCTION_VERSION, text: INSTRUCTION_TEXT } };
+  }
+
+  // ── an order from the chat ── The person gave the assistant a text (typed, read from a photo or a document): it becomes
+  // an ordinary material order, taken at once by this conversation. The same text again within 30 minutes is the same order.
+  async function createMaterial(userId, { text, title, tags, options, source } = {}) {
+    const lines = orderLines([{ type: 'text', text: String(text == null ? '' : text) }]);
+    if (!lines.length) return err('ORDER_EMPTY');
+    if (lines.length > LINES_MAX) return err('ORDER_TOO_LONG', { detail: { limit: LINES_MAX, lines: lines.length } });
+    // The material reaches the device only through the cloud copy: no consent, no order.
+    const consent = await artifacts.hasConsentVersioned(userId);
+    if (!consent || !consent.ok) return err(consent && consent.reconsent ? 'CLOUD_RECONSENT_REQUIRED' : 'CLOUD_CONSENT_REQUIRED');
+    const key = chatKey(lines), at = Date.parse(now());
+    const same = await repo.findChat(userId, key, new Date(at - CHAT_SAME_MS).toISOString());
+    if (same && same.status === 'READY') return { ok: true, status: 'READY', order_id: same.order_id, text_key: same.result_key };
+    let o = same ? await repo.takeById(userId, same.order_id) : null;
+    if (!o) {
+      if (await repo.countChatSince(userId, new Date(at - 3600e3).toISOString()) >= CHAT_ORDERS_PER_HOUR) return err('CHAT_ORDERS_RATE_LIMIT', { detail: { limit: CHAT_ORDERS_PER_HOUR } });
+      const opts = options && typeof options === 'object' && !Array.isArray(options) ? options : {};
+      try {
+        const made = await repo.create(userId, { inputs: [{ type: 'text', text: lines.join('\n'), source: chatSource(source) }],
+          options: { ...shownOptions(opts), _chat: { key } }, title: typeof title === 'string' ? title.trim() : '', tags: Array.isArray(tags) ? tags.filter(x => typeof x === 'string') : [] });
+        o = await repo.takeById(userId, made.order_id);
+      } catch (e) { if (e && e.code) return err(e.code, e.detail ? { detail: e.detail } : {}); throw e; }
+      if (!o) return err('ORDER_STATE');
+    }
+    return { order: { order_id: o.order_id, title: o.title, lines: orderLines(o.inputs), options: shownOptions(o.options), lease_until: o.lease_until },
       instruction: { version: INSTRUCTION_VERSION, text: INSTRUCTION_TEXT } };
   }
 
@@ -314,7 +355,7 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
     const text = {
       title: o.title || lines[0].slice(0, 80), topic: '', level: '', tags: Array.isArray(o.tags) ? o.tags : [], language: 'he',
       text_key: textKey, provider: 'assistant', updated_at: at, created_at: at,
-      source_meta: { provider: 'assistant', assistant: { name, order_id: o.order_id, ordered_at: o.created_at, delivered_at: at, gloss_rows: c.gloss.length } },
+      source_meta: { provider: 'assistant', assistant: { name, order_id: o.order_id, ordered_at: o.created_at, delivered_at: at, gloss_rows: c.gloss.length, ...chatMeta(o) } },
       rows,
       ...(c.gloss.length ? { word_gloss_ai_layer: { schema: 'word-gloss-ai-layer-v1', rows: c.gloss } } : {}),
     };
@@ -329,6 +370,13 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
     await repo.dropParts(userId, orderId);
     await repo.event(orderId, userId, 'ready', { rows: lines.length, gloss_rows: c.gloss.length });
     return { ok: true, status: 'READY', text_key: textKey };
+  }
+
+  // An order from the chat says so on the material, with where the text came from.
+  function chatMeta(o) {
+    if (!o.options || !o.options._chat) return {};
+    const t = (o.inputs || []).find(x => x && x.type === 'text');
+    return { ordered_from: 'chat', source: chatSource(t && t.source) };
   }
 
   async function defect(userId, o, code, extra) {
@@ -363,7 +411,7 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
     return { ok: true, order_id: o.order_id, status: o.status, lease_until: o.lease_until, attempts: o.attempts, last_error: o.last_error, missing_ranges: missing };
   }
 
-  return { nextOrder, submitPart, finishOrder, declineOrder, orderStatus, orderCorrection, submitCorrection, correctionChanges, rollbackCorrection };
+  return { nextOrder, createMaterial, submitPart, finishOrder, declineOrder, orderStatus, orderCorrection, submitCorrection, correctionChanges, rollbackCorrection };
 }
 
 module.exports = { createOrderWork, INSTRUCTION_VERSION, plainHebrew, CORRECTION_FIELDS };

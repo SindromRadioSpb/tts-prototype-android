@@ -1,0 +1,114 @@
+'use strict';
+// Material orders straight from the assistant's chat (spec 2026-12-11-assistant-chat-orders-design.md).
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const sqlite3 = require('sqlite3');
+const { createOrdersRepo } = require('../assistant/ordersRepo');
+const { createOrderWork, INSTRUCTION_VERSION } = require('../assistant/orderWork');
+
+const mig = f => fs.readFileSync(path.join(__dirname, '..', 'migrations', f), 'utf8');
+const exec = (db, s) => new Promise((res, rej) => db.exec(s, e => e ? rej(e) : res()));
+const TEXT = 'שָׁלוֹם עוֹלָם\nמה שלומך';
+const MIN = 60e3;
+
+async function setup({ consent = { ok: true } } = {}) {
+  const db = new sqlite3.Database(':memory:');
+  await exec(db, 'PRAGMA foreign_keys=ON;' + mig('020_identity.sql') + mig('122_assistant_orders.sql'));
+  await exec(db, "INSERT INTO users(id, role) VALUES ('ua','learner')");
+  let t = Date.parse('2026-12-11T10:00:00Z');
+  const clock = { now: () => new Date(t).toISOString(), add: ms => { t += ms; } };
+  const repo = createOrdersRepo({ db, now: clock.now });
+  const puts = [];
+  const w = createOrderWork({ repo, now: clock.now, assistantName: async () => 'dot',
+    artifacts: { hasConsentVersioned: async () => consent, put: async (u, d, art) => { puts.push(art); return { ok: true }; } } });
+  return { repo, w, puts, clock };
+}
+const row = he => ({ he_plain: he, he_niqqud: he, translit: 'x', translit_ru: 'х', ru: 'п', en: 'e' });
+async function finish(w, id, lines) {
+  const r = await w.submitPart('ua', id, { row_from: 0, row_to: lines.length - 1, rows: lines.map(row) });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  return w.finishOrder('ua', id);
+}
+
+test('create_material creates an order and hands it taken to this conversation', async () => {
+  const { w, repo } = await setup();
+  const r = await w.createMaterial('ua', { text: TEXT, title: 'Привет' });
+  assert.ok(r.order && r.order.order_id, JSON.stringify(r));
+  assert.equal(JSON.stringify(r.order.lines), JSON.stringify(['שָׁלוֹם עוֹלָם', 'מה שלומך']));
+  assert.equal(r.instruction.version, INSTRUCTION_VERSION);
+  assert.equal(r.order.options._chat, undefined, 'the duplicate key stays on the server');
+  assert.equal((await repo.get('ua', r.order.order_id)).status, 'TAKEN');
+});
+
+test('a taken older order does not replace the new one', async () => {
+  const { w, repo } = await setup();
+  const old = await repo.create('ua', { inputs: [{ type: 'text', text: 'ישן' }] });
+  await repo.take('ua');
+  const r = await w.createMaterial('ua', { text: TEXT });
+  assert.notEqual(r.order.order_id, old.order_id);
+  assert.equal((await repo.get('ua', r.order.order_id)).status, 'TAKEN');
+});
+
+test('the same text within 30 minutes returns the same order', async () => {
+  const { w, clock } = await setup();
+  const a = await w.createMaterial('ua', { text: TEXT });
+  clock.add(5 * MIN);
+  const b = await w.createMaterial('ua', { text: '‏שלום   עולם\n\nמה שלומך ' });
+  assert.equal(b.order.order_id, a.order.order_id);
+  clock.add(31 * MIN);
+  const c = await w.createMaterial('ua', { text: TEXT });
+  assert.notEqual(c.order.order_id, a.order.order_id);
+});
+
+test('a ready duplicate answers with the material', async () => {
+  const { w } = await setup();
+  const a = await w.createMaterial('ua', { text: TEXT });
+  assert.equal((await finish(w, a.order.order_id, a.order.lines)).ok, true);
+  const b = await w.createMaterial('ua', { text: TEXT });
+  assert.equal(JSON.stringify(b), JSON.stringify({ ok: true, status: 'READY', order_id: a.order.order_id, text_key: 'assistant:' + a.order.order_id }));
+});
+
+test('no cloud consent: nothing is created', async () => {
+  const s1 = await setup({ consent: { ok: false } });
+  assert.equal((await s1.w.createMaterial('ua', { text: TEXT })).error, 'CLOUD_CONSENT_REQUIRED');
+  assert.equal((await s1.repo.list('ua')).length, 0);
+  const s2 = await setup({ consent: { ok: false, reconsent: true } });
+  assert.equal((await s2.w.createMaterial('ua', { text: TEXT })).error, 'CLOUD_RECONSENT_REQUIRED');
+});
+
+test('limits: empty, too long, 20 an hour', async () => {
+  const { w, clock } = await setup();
+  assert.equal((await w.createMaterial('ua', { text: ' \n ' })).error, 'ORDER_EMPTY');
+  assert.equal((await w.createMaterial('ua', { text: Array.from({ length: 401 }, (_, i) => 'שורה ' + i).join('\n') })).error, 'ORDER_TOO_LONG');
+  for (let i = 0; i < 20; i++) {
+    const r = await w.createMaterial('ua', { text: 'מספר ' + i });
+    assert.ok(r.order, JSON.stringify(r));
+    await w.declineOrder('ua', r.order.order_id, 'test');   // keep under the open-orders limit
+    clock.add(MIN);
+  }
+  const over = await w.createMaterial('ua', { text: 'עוד אחד' });
+  assert.equal(over.error, 'CHAT_ORDERS_RATE_LIMIT');
+  assert.equal(over.detail.limit, 20);
+});
+
+test('the source reaches the material', async () => {
+  const { w, puts } = await setup();
+  const a = await w.createMaterial('ua', { text: TEXT, source: { kind: 'image', name: 'page.jpg' } });
+  await finish(w, a.order.order_id, a.order.lines);
+  const meta = puts[0].payload.texts[0].source_meta.assistant;
+  assert.equal(JSON.stringify(meta.source), JSON.stringify({ kind: 'image', name: 'page.jpg' }));
+  assert.equal(meta.ordered_from, 'chat');
+  const b = await w.createMaterial('ua', { text: 'אחר', source: { kind: 'video' } });
+  await finish(w, b.order.order_id, b.order.lines);
+  assert.equal(JSON.stringify(puts[1].payload.texts[0].source_meta.assistant.source), JSON.stringify({ kind: 'chat' }));
+});
+
+test('an order from the site carries no chat source', async () => {
+  const { w, repo, puts } = await setup();
+  const o = await repo.create('ua', { inputs: [{ type: 'text', text: 'מהאתר' }] });
+  const n = await w.nextOrder('ua');
+  await finish(w, o.order_id, n.order.lines);
+  assert.equal(puts[0].payload.texts[0].source_meta.assistant.ordered_from, undefined);
+});
