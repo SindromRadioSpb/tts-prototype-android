@@ -99,6 +99,21 @@
     if (o.kind === 'correction') return t('assistantStudio.correctionOf', { title: String(o.title || '').replace(/^Правка: /, '') });
     return o.title || t('assistantPage.untitled');
   }
+  // A field named for a list of changes (the checkbox label of the layer is a sentence; here it is short).
+  function fieldShort(f) { return f === 'gloss' ? t('assistantStudio.fieldShort.gloss') : t('assistantStudio.field.' + f); }
+  // A layer change as the person reviews it: only the words whose translation changed (1-based), or else the phrases.
+  function glossDiff(before, after) {
+    var g = function (v) { return v && Array.isArray(v.glosses) ? v.glosses.map(function (x) { return x && x.gloss ? String(x.gloss) : ''; }) : null; };
+    var m = function (v) { return v && Array.isArray(v.mwe) ? v.mwe.map(function (x) { return x && x.gloss ? String(x.gloss) : ''; }) : []; };
+    var a = g(before), b = g(after);
+    if (!a || !b || a.length !== b.length) return null;
+    var idx = [];
+    for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) idx.push(i);
+    if (idx.length) return { words: idx.map(function (i) { return i + 1; }).join(', '),
+      before: idx.map(function (i) { return a[i]; }).join(' · '), after: idx.map(function (i) { return b[i]; }).join(' · ') };
+    var ma = m(before), mb = m(after);
+    return { words: '', before: ma.filter(function (x) { return mb.indexOf(x) < 0; }).join(' · '), after: mb.filter(function (x) { return ma.indexOf(x) < 0; }).join(' · ') };
+  }
   function errText(code) { return t('assistantPage.error.' + (code || 'NETWORK')); }
   function failure(r) { return r && r.status >= 200 && r.status < 300 ? '' : errText(r && r.json && r.json.error); }
 
@@ -399,11 +414,14 @@
         var li = el('li', { class: 'lp-assistant-change' });
         // the material's own fields have no row
         var whole = c.field === 'title' || c.field === 'tags';
-        li.appendChild(el('span', { class: 'lp-assistant-change-where' }, whole ? t('assistantStudio.field.' + c.field) : t('assistantStudio.changeWhere', { n: c.order_index + 1, field: t('assistantStudio.field.' + c.field) })));
+        var diff = c.field === 'gloss' ? glossDiff(c.before, c.after) : null;
+        var where = whole ? fieldShort(c.field) : t('assistantStudio.changeWhere', { n: c.order_index + 1, field: fieldShort(c.field) });
+        if (diff && diff.words) where += ' · ' + t('assistantStudio.changeWords', { list: diff.words });
+        li.appendChild(el('span', { class: 'lp-assistant-change-where' }, where));
         var pair = el('span', { class: 'lp-assistant-change-pair' });
-        pair.appendChild(el('del', { dir: 'auto' }, shown(c.before)));
+        pair.appendChild(el('del', { dir: 'auto' }, diff ? diff.before : shown(c.before)));
         pair.appendChild(document.createTextNode(' → '));
-        pair.appendChild(el('ins', { dir: 'auto' }, shown(c.after)));
+        pair.appendChild(el('ins', { dir: 'auto' }, diff ? diff.after : shown(c.after)));
         li.appendChild(pair);
         if (c.status === 'pending' || c.status === 'applied') {
           var b = el('button', { type: 'button', class: 'btn-secondary', 'data-undo': c.correction_id }, t('assistantStudio.undoOne'));
@@ -422,7 +440,7 @@
       task.appendChild(el('p', { class: 'lp-assistant-task-note', dir: 'auto' }, String(q.note)));
       var rows = Array.isArray(q.rows) && q.rows.length ? q.rows.map(function (i) { return i + 1; }).join(', ') : '';
       task.appendChild(el('p', { class: 'lp-assistant-task-meta' }, rows ? t('assistantStudio.taskRows', { rows: rows }) : t('assistantStudio.taskWhole')));
-      task.appendChild(el('p', { class: 'lp-assistant-task-meta' }, t('assistantStudio.taskFields') + ' ' + (q.fields || []).map(function (f) { return t('assistantStudio.field.' + f); }).join(', ')));
+      task.appendChild(el('p', { class: 'lp-assistant-task-meta' }, t('assistantStudio.taskFields') + ' ' + (q.fields || []).map(fieldShort).join(', ')));
     }
     all.addEventListener('click', function () { undo({}, all); });
     await paint();

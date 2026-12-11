@@ -5868,3 +5868,4 @@ Object.assign(window.I18N_LOCALES.en.assistantStudio, {"correctionOf":"Correctio
 Object.assign(window.I18N_LOCALES.en.assistantPage.error, {"CORRECTIONS_RATE_LIMIT":"Too many corrections this hour — try again later."});
 Object.assign(window.I18N_LOCALES.en.assistantStudio, {"correctHebrewTypos":"{name} fixes only typos in the Hebrew — a couple of letters in a row, with its niqqud; the rest of the Hebrew stays."});
 Object.assign(window.I18N_LOCALES.en.assistantStudio, {"correctionReady":"The assistant finished the correction of «{title}» — see what changed in «Assistant’s corrections»."});
+Object.assign(window.I18N_LOCALES.en.assistantStudio, {"fieldShort":{"gloss":"The «In context (AI)» layer"},"changeWords":"words {list}"});

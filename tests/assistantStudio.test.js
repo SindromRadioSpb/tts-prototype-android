@@ -367,8 +367,8 @@ test('changes view: a layer change reads as the words\' translations, not as an 
     'GET /api/me/assistant/orders/ao_1/changes': () => ({ status: 200, json: { ok: true, changes, request: { note: 'x', fields: ['gloss'], rows: null } } }) });
   await A.openChanges('ao_1');
   const it = document.querySelector('dialog.lp-assistant-changes .lp-assistant-change');
-  assert.equal(it.querySelector('del').textContent, 'есть · шлагбаум');
-  assert.equal(it.querySelector('ins').textContent, 'есть · блокпост');
+  assert.equal(it.querySelector('del').textContent, 'шлагбаум', 'only the changed word');
+  assert.equal(it.querySelector('ins').textContent, 'блокпост');
 });
 
 test('correction dialog: with the layer field the device\'s current layer of the rows goes with the order', async () => {
@@ -453,4 +453,22 @@ test('changes view: title and tags are labelled by the field alone', async () =>
   const where = [...document.querySelectorAll('dialog.lp-assistant-changes .lp-assistant-change-where')].map(x => x.textContent);
   assert.equal(where[0], 'assistantStudio.field.title');
   assert.match(where[1], /^assistantStudio\.changeWhere/);
+});
+
+// Live 3.11.983: a layer change listed every word of the row; the person looks for what changed.
+test('changes view: a layer change shows only the changed words (or the changed phrases), under a short label', async () => {
+  const W = (g, m = []) => ({ glosses: g.map(x => ({ gloss: x })), mwe: m });
+  const { A, document } = boot({ 'GET /api/me/assistant': st(), 'GET /api/auth/me': me,
+    'GET /api/me/assistant/orders/ao_4/changes': () => ({ status: 200, json: { ok: true, request: { note: 'x', fields: ['gloss'], rows: [3] },
+      changes: [
+        { correction_id: 'pcr_a', batch_id: 'b', order_index: 3, field: 'gloss', before: W(['лаял', 'пинчер (начало)', 'пинчер (конец)', 'маленький']), after: W(['лаял', 'пинчер', 'пинчер', 'маленький']), status: 'applied' },
+        { correction_id: 'pcr_b', batch_id: 'b', order_index: 6, field: 'gloss', before: W(['не', 'смей'], []), after: W(['не', 'смей'], [{ from: 0, to: 1, gloss: 'только посмей' }]), status: 'applied' }] } }) });
+  await A.openChanges('ao_4');
+  const items = document.querySelectorAll('dialog.lp-assistant-changes .lp-assistant-change');
+  assert.match(items[0].querySelector('.lp-assistant-change-where').textContent, /assistantStudio\.changeWhere \{"n":4,"field":"assistantStudio\.fieldShort\.gloss"\}.*assistantStudio\.changeWords \{"list":"2, 3"\}/);
+  assert.equal(items[0].querySelector('del').textContent, 'пинчер (начало) · пинчер (конец)');
+  assert.equal(items[0].querySelector('ins').textContent, 'пинчер · пинчер');
+  assert.equal(items[1].querySelector('del').textContent, '');
+  assert.equal(items[1].querySelector('ins').textContent, 'только посмей');
+  assert.match(document.querySelector('.lp-assistant-task').textContent, /assistantStudio\.fieldShort\.gloss/);
 });
