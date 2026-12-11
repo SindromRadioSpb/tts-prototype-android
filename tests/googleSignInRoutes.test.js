@@ -8,13 +8,14 @@ const { mountGoogleSignIn } = require('../auth/googleSignInRoutes');
 
 const CLIENT = 'cid.apps.googleusercontent.com';
 
-async function harness({ session = null, limit = 1000, subjects = {} } = {}) {
+async function harness({ session = null, limit = 1000, subjects = {}, demo = false } = {}) {
   const calls = { create: [], revoke: [], link: [], audit: [] };
   let sessions = [];
   const app = express();
   app.use(express.json());
   mountGoogleSignIn(app, {
     clientId: CLIENT,
+    demoEnabled: () => demo,
     redirectUri: () => 'http://127.0.0.1/api/auth/google/callback',
     verifier: { verify: async (tok, { nonce }) => {
       const [sub, n] = String(tok).split(':');
@@ -154,7 +155,13 @@ test('finish is rate limited', async (t) => {
 test('providers reports google', async (t) => {
   const h = await harness(); t.after(h.close);
   const r = await fetch(h.base + '/api/auth/providers').then(x => x.json());
-  assert.deepEqual(r, { ok: true, google: { enabled: true, linked: false } });
+  assert.deepEqual(r, { ok: true, google: { enabled: true, linked: false }, demo: { enabled: false } });
+});
+
+test('providers reports the review sign-in when the environment enables it', async (t) => {
+  const h = await harness({ demo: true }); t.after(h.close);
+  const r = await fetch(h.base + '/api/auth/providers').then(x => x.json());
+  assert.deepEqual(r.demo, { enabled: true });
 });
 
 test('providers tells a signed-in user whether google is linked', async (t) => {

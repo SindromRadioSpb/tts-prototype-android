@@ -1,0 +1,21 @@
+{
+  "title": "Утро в городе (пример)",
+  "tags": ["пример"],
+  "rows": [
+    { "he_plain": "בבוקר אני שותה קפה ליד החלון.", "he_niqqud": "בַּבֹּקֶר אֲנִי שׁוֹתֶה קָפֶה לְיַד הַחַלּוֹן.",
+      "translit": "ba-boker ani shote kafe le-yad ha-chalon.", "translit_ru": "ба-бокер ани шотэ кафэ ле-яд ха-халон.",
+      "ru": "Утром я пью кофе у окна.", "en": "In the morning I drink coffee by the window.",
+      "glosses": [{ "gloss": "утром" }, { "gloss": "я" }, { "gloss": "пью" }, { "gloss": "кофе" }, { "gloss": "у" }, { "gloss": "окна" }],
+      "mwe": [] },
+    { "he_plain": "השמש עולה והרחוב מתעורר.", "he_niqqud": "הַשֶּׁמֶשׁ עוֹלָה וְהָרְחוֹב מִתְעוֹרֵר.",
+      "translit": "ha-shemesh ola ve-ha-rechov mit'orer.", "translit_ru": "ха-шемеш ола ве-ха-рехов мит'орер.",
+      "ru": "Солнце встаёт, и улица просыпается.", "en": "The sun rises and the street wakes up.",
+      "glosses": [{ "gloss": "солнце" }, { "gloss": "встаёт" }, { "gloss": "и улица" }, { "gloss": "просыпается" }],
+      "mwe": [] },
+    { "he_plain": "אחר כך אני הולך לעבודה ברגל.", "he_niqqud": "אַחַר כָּךְ אֲנִי הוֹלֵךְ לָעֲבוֹדָה בָּרֶגֶל.",
+      "translit": "achar kach ani holech la-avoda ba-regel.", "translit_ru": "ахар ках ани холех ла-авода ба-регель.",
+      "ru": "Потом я иду на работу пешком.", "en": "Then I walk to work.",
+      "glosses": [{ "gloss": "потом" }, { "gloss": "потом" }, { "gloss": "я" }, { "gloss": "иду" }, { "gloss": "на работу" }, { "gloss": "пешком" }],
+      "mwe": [{ "from": 0, "to": 1, "gloss": "потом" }] }
+  ]
+}

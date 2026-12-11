@@ -2883,6 +2883,7 @@ require("./auth/googleSignInRoutes").mountGoogleSignIn(app, {
   readSession: (req) => identityRepo.validateSession(getSessionCookie(req)).catch(() => null),
   audit: (...a) => identityRepo.audit(...a),
   limiter: makeRateLimiter({ windowMs: 60_000, max: 20, name: "google-signin" }),
+  demoEnabled: () => require("./auth/demoReviewLogin").demoEnabled(process.env),
   // owner 2026-12-10: the cloud copy turns on at Google sign-in unless the person once turned it off
   cloudConsent: require("./auth/cloudConsentOnSignIn").createCloudConsentOnSignIn({
     listConsents: identityRepo.listConsents, recordConsent: identityRepo.recordConsent }),
@@ -2890,7 +2891,7 @@ require("./auth/googleSignInRoutes").mountGoogleSignIn(app, {
 
 // A person's own AI assistant (spec 2026-12-10 §7.2, stage A): OAuth for assistants, /mcp/assistant, the
 // person's orders under /api/me/assistant. Materials land in the person's cloud copy of texts.
-require("./assistant/routes").install(app, {
+const assistantApi = require("./assistant/routes").install(app, {
   db: () => require("./db/sqlite").getDb(),
   origin: (req) => (req.hostname === "localhost" ? `http://localhost:${PORT}` : "https://linguistpro.kolosei.com"),
   requireUser, requireCsrf,
@@ -2899,6 +2900,22 @@ require("./assistant/routes").install(app, {
   corrections: (userId) => personalCorrections().forUser(userId),
   limiter: makeRateLimiter({ windowMs: 60_000, max: 30, name: "assistant-oauth" }),
 });
+
+// The ChatGPT plugin review (spec 2026-12-11-openai-catalog-prep): a login + password account for the reviewer,
+// enabled only by DEMO_REVIEW_LOGIN / DEMO_REVIEW_PASSWORD in the environment, and the domain challenge token.
+require("./auth/demoReviewLogin").mountDemoReviewLogin(app, {
+  ensureUser: (id) => new Promise((resolve, reject) => require("./db/sqlite").getDb()
+    .run("INSERT OR IGNORE INTO users (id, role) VALUES (?, 'learner')", [id], (e) => (e ? reject(e) : resolve()))),
+  sessions: { create: identityRepo.createSession },
+  sessionTtlSec: Math.floor(identityRepo.SESSION_TTL_MS / 1000),
+  setSessionCookie,
+  cloudConsent: require("./auth/cloudConsentOnSignIn").createCloudConsentOnSignIn({
+    listConsents: identityRepo.listConsents, recordConsent: identityRepo.recordConsent }),
+  seed: (userId) => require("./assistant/demoSeed").seedDemoMaterial({ work: assistantApi.work, repo: assistantApi.repo, userId }),
+  audit: (...a) => identityRepo.audit(...a),
+  limiter: makeRateLimiter({ windowMs: 60_000, max: 10, name: "demo-login" }),
+});
+require("./auth/demoReviewLogin").mountAppsChallenge(app);
 
 app.post("/api/auth/bootstrap-login", async (req, res) => {
   const secret = process.env.AUTH_BOOTSTRAP_SECRET || "";

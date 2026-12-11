@@ -39,7 +39,7 @@ function sameText(a, b) {
 
 function mountGoogleSignIn(app, {
   clientId, redirectUri, verifier, identities, sessions, sessionTtlSec, setSessionCookie, readSession,
-  audit = () => {}, limiter = (req, res, next) => next(),
+  audit = () => {}, limiter = (req, res, next) => next(), demoEnabled = () => false,
   cloudConsent = { ensure: async () => 'kept' },
   returnHtmlPath = path.join(__dirname, '..', 'public', 'auth-google-return.html'),
 }) {
@@ -60,7 +60,7 @@ function mountGoogleSignIn(app, {
     res.set('Cache-Control', 'private, no-store');
     let linked = false;
     try { const s = await readSession(req); if (s) linked = !!(await identities.subjectForUser(s.user.id, 'google')); } catch (_) {}
-    return res.json({ ok: true, google: { enabled: !!clientId, linked } });
+    return res.json({ ok: true, google: { enabled: !!clientId, linked }, demo: { enabled: !!demoEnabled() } });
   });
 
   app.get('/api/auth/google/start', limiter, (req, res) => {
