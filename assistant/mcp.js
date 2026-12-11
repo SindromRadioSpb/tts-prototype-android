@@ -33,9 +33,11 @@ const TOOLS = [
   { name: 'order_status', description: 'Status of an order: status, lease, attempts, last error and the line ranges still missing.',
     inputSchema: { type: 'object', required: ['order_id'], properties: { order_id: id }, additionalProperties: false } },
 ];
-// Explicit hints for ChatGPT's directory review: no tool reaches outside LinguistPro; only order_status only reads;
-// decline_order closes the person's order for good.
-for (const t of TOOLS) t.annotations = { readOnlyHint: t.name === 'order_status', destructiveHint: t.name === 'decline_order', openWorldHint: false };
+// Explicit hints for ChatGPT's directory review: no tool reaches outside LinguistPro; only order_status only reads.
+// Destructive: decline_order closes the person's order for good; a correction (submit_correction, then finish_order)
+// overwrites the person's material — undo exists, but the guidelines count overwriting as destructive all the same.
+const DESTRUCTIVE = new Set(['decline_order', 'submit_correction', 'finish_order']);
+for (const t of TOOLS) t.annotations = { readOnlyHint: t.name === 'order_status', destructiveHint: DESTRUCTIVE.has(t.name), openWorldHint: false };
 const TOOL_NAMES = new Set(TOOLS.map(t => t.name));
 
 function readBody(req) {
@@ -74,7 +76,7 @@ function installAssistantMcp(rawApp, { origin, oauth, work, event = async () => 
   function withLink(out, base) {
     if (!out || typeof out !== 'object') return out;
     if (typeof out.text_key === 'string' && out.text_key) return { ...out, url: base + '/library.html?open=' + encodeURIComponent(out.text_key) };
-    if (out.ok === false && (out.error === 'CLOUD_CONSENT_REQUIRED' || out.error === 'CLOUD_RECONSENT_REQUIRED')) return { ...out, url: base + '/assistant.html' };
+    if (out.ok === false && (out.error === 'CLOUD_CONSENT_REQUIRED' || out.error === 'CLOUD_RECONSENT_REQUIRED')) return { ...out, url: base + '/library.html#cloud' };
     return out;
   }
 

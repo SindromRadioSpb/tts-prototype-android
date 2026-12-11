@@ -5408,7 +5408,7 @@ function _cloudEls() {
     accountData: $('roomAccountData'), serverExport: $('roomAccountServerExport'),
     localArchive: $('roomAccountLocalArchive'), accountDelete: $('roomAccountDelete'),
     accountDataStatus: $('roomAccountDataStatus'),
-    google: $('roomCloudGoogle'), googleLink: $('roomCloudGoogleLink'), googleLinked: $('roomCloudGoogleLinked'),
+    google: $('roomCloudGoogle'), review: $('roomCloudReview'), googleLink: $('roomCloudGoogleLink'), googleLinked: $('roomCloudGoogleLinked'),
     intro: $('roomCloudIntro'),
   };
 }
@@ -5515,6 +5515,11 @@ async function _cloudRender() {
   if (!session) {
     els.loginBox.hidden = false; els.panel.hidden = true;
     if (els.google) els.google.hidden = !providers.google.enabled;
+    if (els.review) {
+      els.review.hidden = !(providers.demo && providers.demo.enabled);
+      // back to the same page (an assistant link ?open=… then opens its material after sign-in)
+      els.review.setAttribute('href', '/review-login.html?return=' + encodeURIComponent(location.search ? location.pathname + location.search : '/library.html#cloud'));
+    }
     if (els.accountData) els.accountData.dataset.owner = '';
     _cloudStatus(tt('room.cloud.off', 'Не подключено. Локальный режим работает как обычно.'));
     return;

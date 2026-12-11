@@ -171,7 +171,7 @@ test('approve without a session is 401, without CSRF 403; request info tells the
   assert.equal((await h.j('/assistant-oauth/request/' + id)).status, 404);
 });
 
-async function consentPage({ me, info }) {
+async function consentPage({ me, info, demo = false }) {
   const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'assistant-consent.html'), 'utf8').replace(/<script[\s\S]*?<\/script>/g, '');
   const { window, document } = parseHTML(html);
   const calls = [];
@@ -179,6 +179,7 @@ async function consentPage({ me, info }) {
     t: (k, p) => k + (p ? ' ' + JSON.stringify(p) : ''), URLSearchParams, encodeURIComponent, setTimeout,
     fetch: async (u, opt = {}) => { calls.push([opt.method || 'GET', u]);
       if (u === '/api/auth/me') return { ok: !!me, status: me ? 200 : 401, json: async () => (me ? { ok: true, user: me, csrf: 'c1' } : { ok: false }) };
+      if (u === '/api/auth/providers') return { ok: true, status: 200, json: async () => ({ ok: true, google: { enabled: true }, demo: { enabled: demo } }) };
       if (u === '/assistant-oauth/request/req1') return { ok: true, status: 200, json: async () => info };
       return { ok: true, status: 200, json: async () => ({ ok: true, redirect: 'https://chatgpt.com/cb?code=1' }) }; } };
   ctx.window.location = ctx.location; ctx.window.t = ctx.t;
@@ -200,6 +201,18 @@ test('consent page shows sign-in to a guest and the allow text to a signed-in pe
   await signed.ctx.window.AssistantConsent.decide('approve');
   assert.ok(signed.calls.some(c => c[0] === 'POST' && c[1] === '/assistant-oauth/request/req1/approve'));
   assert.ok(signed.calls.some(c => c[0] === 'replace' && c[1] === 'https://chatgpt.com/cb?code=1'));
+});
+
+// 2026-12-11 catalog prep: the plugin reviewer signs in with a login and password, offered only while it is enabled.
+test('consent page offers the reviewer sign-in to a guest only when it is enabled', async () => {
+  const info = { ok: true, client_name: 'ChatGPT', redirect_host: 'chatgpt.com' };
+  const off = await consentPage({ me: null, info });
+  assert.equal(off.document.getElementById('acReview').hidden, true);
+  const on = await consentPage({ me: null, info, demo: true });
+  assert.equal(on.document.getElementById('acReview').hidden, false);
+  assert.equal(on.document.getElementById('acReview').getAttribute('href'), '/review-login.html?return=' + encodeURIComponent('/assistant-consent.html?i=req1'));
+  const signed = await consentPage({ me: { id: 'ua', role: 'learner' }, info, demo: true });
+  assert.equal(signed.document.getElementById('acReview').hidden, true);
 });
 
 test('review: one code used twice at the same moment gives exactly one token', async (t) => {

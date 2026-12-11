@@ -21,6 +21,12 @@
     if (!me || !me.ok) {
       $('acSignin').setAttribute('href', '/api/auth/google/start?return=' + encodeURIComponent('/assistant-consent.html?i=' + id) + '&mode=login');
       show($('acSignin'), true);
+      // The ChatGPT plugin reviewer has a login and a password instead of Google (only while the server enables it).
+      var prov = await getJson('/api/auth/providers');
+      if (prov && prov.demo && prov.demo.enabled && $('acReview')) {
+        $('acReview').setAttribute('href', '/review-login.html?return=' + encodeURIComponent('/assistant-consent.html?i=' + id));
+        show($('acReview'), true);
+      }
       return;
     }
     csrf = me.csrf || '';

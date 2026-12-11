@@ -1874,6 +1874,8 @@
     .room-cloud-push-head { font-size: 13px; color: var(--text-primary); }
     .room-cloud-push-state { color: var(--text-secondary); font-size: 12px; margin-inline-start: 6px; }
     .room-cloud-push .room-cloud-hint { margin-left: 0; }
+    .room-cloud-review { display: inline-block; margin: 10px 0 0; color: var(--text-faint); }
+    .room-cloud-review[hidden] { display: none; }
     /* CLG-P9 — «Дом наставника» (roomContent↔roomMentorView; НЕ страница/drawer).
        [hidden]-guard обязателен (author-display beats UA [hidden] — известный трап);
        #roomMentorView button { width:auto } — против глобального mobile button{width:100%}. */
@@ -3534,6 +3536,8 @@
           <button id="roomCloudLoginBtn" type="button" data-i18n="room.cloud.login">Войти</button>
         </div>
       </details>
+      <!-- 2026-12-11: the ChatGPT plugin reviewer's login + password, shown only while the server enables it -->
+      <a id="roomCloudReview" class="room-cloud-hint room-cloud-review" hidden href="/review-login.html?return=%2Flibrary.html%23cloud" data-i18n="room.cloud.reviewLogin">Вход для проверки</a>
       <p class="room-cloud-hint room-cloud-legal"><a href="/privacy.html" target="_blank" rel="noopener" data-i18n="room.cloud.privacyLink">Конфиденциальность</a> · <a href="/terms.html" target="_blank" rel="noopener" data-i18n="room.cloud.termsLink">Условия</a></p>
     </div>
     <div id="roomCloudPanel" hidden>

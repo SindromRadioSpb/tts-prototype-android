@@ -5887,3 +5887,5 @@ Object.assign(window.I18N_LOCALES.ru.assistantStudio, {"fieldShort":{"gloss":"С
 Object.assign(window.I18N_LOCALES.ru.assistantStudio, {"changePhrases":"сочетания"});
 Object.assign(window.I18N_LOCALES.ru.room, {"assistantLink":{"loading":"Материал загружается…","signIn":"Войдите, чтобы открыть материал","signInAction":"Войти","missing":"Материал ещё не дошёл до этого устройства","retry":"Повторить"}});
 Object.assign(window.I18N_LOCALES.ru.assistantStudio, {"source":{"image":"Текст распознан ассистентом с фото — сверьте сомнительные места","document":"Текст взят ассистентом из документа"}});
+Object.assign(window.I18N_LOCALES.ru.assistantConsent, {"can":"Сможет: делать учебные материалы из текста, фото или документа, которые вы дадите ему в чате; брать ваши заказы с сайта; править материал, о котором вы попросили. Готовое попадает в «Мои материалы».","cannot":"Не сможет: видеть материалы, о которых вы не просили, ваши настройки и данные других людей.","reviewLogin":"Вход для проверки"});
+Object.assign(window.I18N_LOCALES.ru.room.cloud, {"reviewLogin":"Вход для проверки"});

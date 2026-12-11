@@ -92,6 +92,6 @@ test('create_material: schema, hints, the work call, and a link to the material'
   assert.deepEqual(h.calls.at(-1), ['createMaterial', 'ua', { text: 'שלום', title: 'T', tags: undefined, options: undefined, source: { kind: 'image', name: 'p.jpg' } }]);
   assert.equal(r.body.result.structuredContent.url, h.base + '/library.html?open=assistant%3Aao_1');
   const no = await h.call('create_material', { text: 'אין' });
-  assert.equal(no.body.result.structuredContent.url, h.base + '/assistant.html');
+  assert.equal(no.body.result.structuredContent.url, h.base + '/library.html#cloud');
   assert.match(TOOLS.find(x => x.name === 'finish_order').description, /url/);
 });

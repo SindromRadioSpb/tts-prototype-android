@@ -17,6 +17,8 @@ ul{margin:0 0 14px;padding-inline-start:20px}
 .ac-btn{display:inline-flex;align-items:center;justify-content:center;min-height:46px;padding:0 20px;border-radius:10px;border:1px solid #1B4FB8;font:inherit;font-weight:600;cursor:pointer;text-decoration:none}
 .ac-primary{background:#1B4FB8;color:#fff}
 .ac-secondary{background:#fff;color:#1B4FB8}
+.ac-review-row{margin:14px 0 0}
+.ac-review{color:#5b6573;font-size:14px}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -26,11 +28,12 @@ ul{margin:0 0 14px;padding-inline-start:20px}
   <p id="acStatus" class="ac-muted" data-i18n="assistantConsent.loading">Загрузка…</p>
   <p id="acExpired" hidden data-i18n="assistantConsent.expired">Запрос устарел. Начните подключение в ассистенте заново.</p>
   <a id="acSignin" class="ac-btn ac-primary" hidden href="/api/auth/google/start?mode=login"><span aria-hidden="true">G</span>&nbsp;<span data-i18n="assistantConsent.signin">Войти через Google</span></a>
+  <p class="ac-review-row"><a id="acReview" class="ac-review" hidden href="/review-login.html" data-i18n="assistantConsent.reviewLogin">Вход для проверки</a></p>
   <div id="acAllowBox" hidden>
     <p id="acClient"></p>
     <ul>
-      <li data-i18n="assistantConsent.can">Сможет: брать ваши заказы LinguistPro и сдавать готовые материалы в «Мои материалы».</li>
-      <li data-i18n="assistantConsent.cannot">Не сможет: видеть остальные ваши материалы, ваши настройки и данные других людей.</li>
+      <li data-i18n="assistantConsent.can">Сможет: делать учебные материалы из текста, фото или документа, которые вы дадите ему в чате; брать ваши заказы с сайта; править материал, о котором вы попросили. Готовое попадает в «Мои материалы».</li>
+      <li data-i18n="assistantConsent.cannot">Не сможет: видеть материалы, о которых вы не просили, ваши настройки и данные других людей.</li>
     </ul>
     <p class="ac-muted" data-i18n="assistantConsent.revoke">Отключить можно в любой момент — на странице ассистента LinguistPro или в самом ассистенте.</p>
     <div class="ac-row">

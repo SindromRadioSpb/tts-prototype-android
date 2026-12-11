@@ -5872,3 +5872,5 @@ Object.assign(window.I18N_LOCALES.en.assistantStudio, {"fieldShort":{"gloss":"Th
 Object.assign(window.I18N_LOCALES.en.assistantStudio, {"changePhrases":"phrases"});
 Object.assign(window.I18N_LOCALES.en.room, {"assistantLink":{"loading":"Loading the material…","signIn":"Sign in to open the material","signInAction":"Sign in","missing":"The material has not reached this device yet","retry":"Retry"}});
 Object.assign(window.I18N_LOCALES.en.assistantStudio, {"source":{"image":"Text read by the assistant from a photo — check doubtful places","document":"Text taken by the assistant from a document"}});
+Object.assign(window.I18N_LOCALES.en.assistantConsent, {"can":"It will be able to: make study materials from a text, photo or document you give it in the chat; take your orders from the site; correct a material you asked about. Finished work goes to “My materials”.","cannot":"It will not be able to see materials you did not ask about, your settings or other people’s data.","reviewLogin":"Reviewer sign-in"});
+Object.assign(window.I18N_LOCALES.en.room.cloud, {"reviewLogin":"Reviewer sign-in"});

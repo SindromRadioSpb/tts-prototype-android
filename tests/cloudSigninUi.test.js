@@ -107,3 +107,13 @@ test('tutor capability is refused to learners', () => {
   const line = src.slice(src.indexOf('require("./agent/tutor/routes").installRoutes'), src.indexOf('enrollmentLimiter:makeRateLimiter'));
   assert.match(line, /learner/);
 });
+
+// 2026-12-11 catalog prep: the ChatGPT plugin reviewer signs in with a login and password, offered only while enabled.
+test('reviewer sign-in link in the cloud dialog follows providers().demo', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'library.html'), 'utf8');
+  const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'library-ui.js'), 'utf8');
+  const cs = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'cloud-sync.js'), 'utf8');
+  assert.match(html, /<a id="roomCloudReview"[^>]*hidden[^>]*href="\/review-login\.html/);
+  assert.match(cs, /demo: \{ enabled: !!\(d && d\.enabled\) \}/);
+  assert.match(js, /els\.review\.hidden = !\(providers\.demo && providers\.demo\.enabled\)/);
+});

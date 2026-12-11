@@ -111,7 +111,7 @@ test('submit_correction among the tools, annotated; instruction version 9', () =
   const names = TOOLS.map(t => t.name);
   assert.deepEqual(names, ['create_material', 'next_order', 'submit_part', 'submit_correction', 'finish_order', 'decline_order', 'order_status']);
   const t = TOOLS.find(x => x.name === 'submit_correction');
-  assert.deepEqual(t.annotations, { readOnlyHint: false, destructiveHint: false, openWorldHint: false });
+  assert.deepEqual(t.annotations, { readOnlyHint: false, destructiveHint: true, openWorldHint: false });
   assert.deepEqual(t.inputSchema.required, ['order_id', 'changes']);
   assert.equal(INSTRUCTION_VERSION, 9);
 });

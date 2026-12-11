@@ -125,13 +125,13 @@ test('assistant name is trimmed to 40 and stored as plain text', async (t) => {
 });
 
 // ChatGPT's directory review requires explicit tool annotations that match behaviour (plugin guidelines 6.3).
-test('every MCP tool carries explicit annotations; only order_status is read-only, only decline is destructive', () => {
+test('every MCP tool carries explicit annotations; only order_status is read-only; decline, submit_correction and finish_order are destructive (a correction overwrites the material)', () => {
   const { TOOLS } = require('../assistant/mcp');
   for (const t of TOOLS) {
     for (const k of ['readOnlyHint', 'destructiveHint', 'openWorldHint']) assert.equal(typeof t.annotations[k], 'boolean', t.name + '.' + k);
     assert.equal(t.annotations.openWorldHint, false);
     assert.equal(t.annotations.readOnlyHint, t.name === 'order_status', t.name);
-    assert.equal(t.annotations.destructiveHint, t.name === 'decline_order', t.name);
+    assert.equal(t.annotations.destructiveHint, ['decline_order', 'submit_correction', 'finish_order'].includes(t.name), t.name);
   }
   assert.doesNotMatch(TOOLS.find(t => t.name === 'submit_part').description, /optional en/);
 });

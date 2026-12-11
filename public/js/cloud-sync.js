@@ -97,8 +97,9 @@
     try {
       var r = await jfetch("GET", "/api/auth/providers");
       var g = r.status === 200 && r.json && r.json.google;
-      return { google: { enabled: !!(g && g.enabled), linked: !!(g && g.linked) } };
-    } catch (_) { return { google: { enabled: false, linked: false } }; }
+      var d = r.status === 200 && r.json && r.json.demo;
+      return { google: { enabled: !!(g && g.enabled), linked: !!(g && g.linked) }, demo: { enabled: !!(d && d.enabled) } };
+    } catch (_) { return { google: { enabled: false, linked: false }, demo: { enabled: false } }; }
   }
   async function logout() {
     _meShared = null;
