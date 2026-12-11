@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "linguistpro",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Turn a Hebrew text — typed, a photo or a document — into a LinguistPro study table: vowel marks, transliteration, translation and a gloss for every word, saved to your LinguistPro library with a link back.",
   "author": { "name": "LinguistPro", "url": "https://linguistpro.kolosei.com" },
   "homepage": "https://linguistpro.kolosei.com",
