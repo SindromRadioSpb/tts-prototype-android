@@ -101,3 +101,21 @@ test('the correct button lives in the table toolbar before the edit toggle', () 
   assert.equal((html.match(/id="assistantCorrectSlot"/g) || []).length, 1);
   assert.match(html, /mountCorrect\(document\.getElementById\("assistantCorrectSlot"\), [^\n]*\{ className: "tbl-edit-toggle-btn" \}\)/);
 });
+
+// Live 3.11.979: the layer of an assistant-built material lives on the device only; the order context reads it.
+test('the correction context reads the device layer of the asked rows (all rows when none are marked)', async () => {
+  const start = html.indexOf('async function assistantCorrectionContext()');
+  const src = html.slice(start, html.indexOf('window.assistantCorrectionContext = assistantCorrectionContext;'));
+  const sentences = [{ id: 's1', order_index: 0, he_plain: 'ים', he_niqqud: 'יָם', ru: 'море', meta_json: null, edit_meta_json: null },
+    { id: 's2', order_index: 1, he_plain: 'בית', he_niqqud: 'בַּיִת', ru: 'дом', meta_json: null, edit_meta_json: null }];
+  const db = { dbQuery: async (sql) => /FROM texts/.test(sql) ? [{ text_key: 'tk-1', title: 't', source_meta_json: null }] : sentences };
+  const seen = [];
+  const WordGlossAI = { readData: async row => { seen.push(row._v3_sentenceId); return row.ru === 'море' ? { glosses: [{ gloss: 'море', wrong_hint: false }], mwe: [], model: 'x' } : null; } };
+  const make = new Function('v3ActiveTextId', 'ensureLocalDB', 'document', 'window', src + '; return assistantCorrectionContext;');
+  const ctx = await make('t1', async () => db, { querySelectorAll: () => [] }, { WordGlossAI })();
+  assert.deepEqual(await ctx.layer(null), [{ order_index: 0, context_ai: { glosses: [{ gloss: 'море', wrong_hint: false }], mwe: [] } }]);
+  assert.deepEqual(seen, ['s1', 's2']);
+  seen.length = 0;
+  await ctx.layer([1]);
+  assert.deepEqual(seen, ['s2'], 'only the marked rows');
+});

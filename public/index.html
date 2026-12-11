@@ -14006,7 +14006,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
      cloud-sync.js — dormant UMD (нужен CS.me()/consents; ничего не вызывает сам). -->
 <script src="/js/cloud-sync.js?v=968"></script>
 <script src="/js/personal-corrections.js?v=978"></script>
-<script src="/js/assistant-studio.js?v=979"></script>
+<script src="/js/assistant-studio.js?v=980"></script>
 <script>
   // Orders chip in the utility bar; state comes from /api/me/assistant (signed-out → hidden).
   (function () {
@@ -14056,7 +14056,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
     // tests/i18n.smoke.js (Suite 10) валит сборку при расхождении.
     // Потребители: stale-tab guard транскрипции (studio-import.js), штамп
     // провенанса asr.codeVersion, source_client_version синка (cloud-sync.js).
-    window.APP_VERSION = "3.11.979";
+    window.APP_VERSION = "3.11.980";
 
     // ── LOCAL MODE (OPFS storage on device) ───────────────────────────────────
     // D5 kill switch: if a previous /api/client-config response stashed
@@ -39053,7 +39053,23 @@ try {
         let meta = null; try { meta = row.source_meta_json ? JSON.parse(row.source_meta_json) : null; } catch (_) {}
         if (meta && (meta.corpus || meta.group_corpus || meta.public_corpus)) return null;
         const order = new Map((await db.dbQuery("SELECT id, order_index FROM sentences WHERE text_id = ?", [id])).map(s => [String(s.id), Number(s.order_index)]));
-        return { text_key: String(row.text_key), title: row.title || "", rows: () => Array.from(document.querySelectorAll('#proTable tbody tr[data-row-idx]'))
+        // The «В контексте (ИИ)» layer lives on this device (an assistant-built layer is nowhere else): the order carries
+        // the current layer of the asked rows, so the assistant can update it with the rows it changes.
+        async function layer(rows) {
+            const ai = window.WordGlossAI;
+            if (!ai || typeof ai.readData !== "function") return [];
+            const want = Array.isArray(rows) && rows.length ? new Set(rows) : null;
+            const list = await db.dbQuery("SELECT id, order_index, he_plain, he_niqqud, ru, meta_json, edit_meta_json FROM sentences WHERE text_id = ? ORDER BY order_index", [id]);
+            const out = [];
+            for (const s of list) {
+                if (want && !want.has(Number(s.order_index))) continue;
+                let d = null;
+                try { d = await ai.readData({ _v3_sentenceId: String(s.id), he: s.he_plain, he_niqqud: s.he_niqqud || "", ru: s.ru, meta_json: s.meta_json, edit_meta_json: s.edit_meta_json }); } catch (_) {}
+                if (d && Array.isArray(d.glosses)) out.push({ order_index: Number(s.order_index), context_ai: { glosses: d.glosses, mwe: Array.isArray(d.mwe) ? d.mwe : [] } });
+            }
+            return out;
+        }
+        return { text_key: String(row.text_key), title: row.title || "", layer, rows: () => Array.from(document.querySelectorAll('#proTable tbody tr[data-row-idx]'))
             .map(tr => ({ el: tr, order_index: order.has(String(tr.dataset.sentenceId)) ? order.get(String(tr.dataset.sentenceId)) : null })) };
     }
     window.assistantCorrectionContext = assistantCorrectionContext;

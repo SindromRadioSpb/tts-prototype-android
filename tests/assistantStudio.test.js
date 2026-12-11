@@ -368,3 +368,26 @@ test('changes view: a layer change reads as the words\' translations, not as an 
   assert.equal(it.querySelector('del').textContent, 'есть · шлагбаум');
   assert.equal(it.querySelector('ins').textContent, 'есть · блокпост');
 });
+
+test('correction dialog: with the layer field the device\'s current layer of the rows goes with the order', async () => {
+  let sent = null, asked = null;
+  const { A, document } = boot({ 'GET /api/me/assistant': st(), 'GET /api/auth/me': me,
+    'POST /api/me/assistant/corrections': b => { sent = b; return { status: 201, json: { ok: true, order: { order_id: 'ao_1', kind: 'correction' } } }; } });
+  await A.load();
+  const L = { glosses: [{ gloss: 'дом' }], mwe: [] };
+  A.openCorrection({ text_key: 'tk-1', title: 'x', rows: () => [], layer: async rows => { asked = rows; return [{ order_index: 0, context_ai: L }]; } }, null);
+  let d = document.querySelector('dialog.lp-assistant-correct');
+  d.querySelector('.lp-assistant-note').value = 'проще';
+  d.querySelector('.lp-assistant-send').click();
+  await settle(); await settle(); await settle();
+  assert.equal(asked, null, 'the whole material');
+  assert.deepEqual(sent.layer, [{ order_index: 0, context_ai: L }]);
+  sent = null;
+  A.openCorrection({ text_key: 'tk-1', title: 'x', rows: () => [], layer: async () => { throw new Error('x'); } }, null);
+  d = document.querySelector('dialog.lp-assistant-correct');
+  d.querySelector('.lp-assistant-note').value = 'проще';
+  d.querySelector('[data-field="gloss"]').checked = false;
+  d.querySelector('.lp-assistant-send').click();
+  await settle(); await settle(); await settle();
+  assert.equal(sent.layer, undefined, 'no layer field: nothing read');
+});

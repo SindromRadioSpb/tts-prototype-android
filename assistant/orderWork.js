@@ -9,6 +9,7 @@ const { orderLines } = require('./ordersRepo');
 const { FIELDS } = require('../mediaqueue/dotCorpora');
 const MaterialArchive = require('../publication/materialArchive');
 const { rowGlossKey, rowGlossInput } = require('../publication/glossRowKey');
+const { layerValue } = require('../lib/personalCorrections');
 
 const INSTRUCTION_TEXT = fs.readFileSync(path.join(__dirname, 'instruction.md'), 'utf8');
 const INSTRUCTION_VERSION = Number((/^version:\s*(\d+)/.exec(INSTRUCTION_TEXT) || [])[1]);
@@ -46,7 +47,8 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
 
   // ── corrections ── The person asks in words; the assistant sees the whole material (its scope marked) and answers
   // with changes, each journaled against the current cloud copy and applied by the person's device.
-  async function orderCorrection(userId, { text_key, note, fields, rows } = {}) {
+  // layer: [{ order_index, context_ai }] — the device's current «В контексте (ИИ)» layer of the rows (kept with the layer field).
+  async function orderCorrection(userId, { text_key, note, fields, rows, layer } = {}) {
     const why = oneLine(note).slice(0, NOTE_MAX);
     if (!why) return err('NOTE_REQUIRED');
     const allowed = Array.isArray(fields) ? CORRECTION_FIELDS.filter(f => fields.includes(f)) : [];
@@ -62,10 +64,21 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
     }
     try {
       const o = await repo.create(userId, { kind: 'correction', title: ('Правка: ' + (copy.title || text_key)).slice(0, 300),
-        inputs: [{ type: 'correction', text_key: copy.text_key, note: why, fields: allowed, rows: scope }] });
+        inputs: [{ type: 'correction', text_key: copy.text_key, note: why, fields: allowed, rows: scope, layer: allowed.includes('gloss') ? deviceLayer(copy, layer, scope) : null }] });
       return { ok: true, order: o };
     } catch (e) { if (e && e.code) return err(e.code, e.detail ? { detail: e.detail } : {}); throw e; }
   }
+  function deviceLayer(copy, list, scope) {
+    if (!Array.isArray(list)) return null;
+    const out = {}, inScope = scope ? new Set(scope) : null;
+    for (const x of list.slice(0, 5000)) {
+      const row = x && Number.isInteger(x.order_index) && (!inScope || inScope.has(x.order_index)) ? copy.rows.find(r => r.order_index === x.order_index) : null;
+      const v = row ? layerValue(row, x.context_ai) : null;
+      if (v) out[x.order_index] = v;
+    }
+    return Object.keys(out).length ? out : null;
+  }
+  const layerOfRow = (c, r) => (c.layer && c.layer[r.order_index]) || r.context_ai || null;
   const correctionOf = o => (o && o.kind === 'correction' && Array.isArray(o.inputs) ? o.inputs.find(x => x && x.type === 'correction') : null);
   // With the layer field the assistant also sees each row's words (in the order the layer glosses them) and the row's
   // current «В контексте (ИИ)» layer (null when the row has none: nothing to update there).
@@ -79,7 +92,7 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
       lease_until: o.lease_until, ...(o.retry ? { retry: true } : {}),
       text: { text_key: copy.text_key, title: copy.title, rows: copy.rows.map(r => ({ order_index: r.order_index, in_scope: !scope || scope.has(r.order_index),
         hebrew_plain: r.hebrew_plain, hebrew_niqqud: r.hebrew_niqqud, translit: r.translit, translit_ru: r.translit_ru, russian: r.russian,
-        ...(layer ? { words: ((rowGlossInput(r) || { words: [] }).words).map(x => x.w), context_ai: r.context_ai || null } : {}) })) } };
+        ...(layer ? { words: ((rowGlossInput(r) || { words: [] }).words).map(x => x.w), context_ai: layerOfRow(c, r) } : {}) })) } };
   }
   const batchesOf = async (userId, orderId) => [...new Set((await repo.events(userId, orderId, { limit: 500 }))
     .filter(e => e.type === 'correction_batch' && e.detail && e.detail.batch_id).map(e => e.detail.batch_id))].reverse();
@@ -103,7 +116,7 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
       if (order_index == null || (scope && !scope.has(order_index))) { results[i] = { ...base, status: 'rejected', code: 'ROW_NOT_IN_ORDER' }; return; }
       if (!fields.has(field)) { results[i] = { ...base, status: 'rejected', code: 'FIELD_NOT_IN_ORDER' }; return; }
       const row = copy.rows.find(r => r.order_index === order_index);
-      const expected = field === 'gloss' ? (row ? row.context_ai || null : null) : row ? row[field] : '';
+      const expected = field === 'gloss' ? (row ? layerOfRow(c, row) : null) : row ? row[field] : '';
       journal.push({ order_index, field, expected, replacement: typeof x.replacement === 'string' ? x.replacement.trim() : x.replacement });
       at.push(i);
     });
@@ -111,7 +124,7 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
       const out = await pc.apply({ id: 'assistant:' + o.order_id, kind: 'assistant' },
         { batch: { label: ('Ассистент: ' + (copy.title || c.text_key)).slice(0, 300), reason: c.note }, targets: [{ text_key: c.text_key, changes: journal }] },
         { idempotencyKey: o.order_id + ':' + require('node:crypto').createHash('sha256').update(JSON.stringify(journal)).digest('hex').slice(0, 32),
-          source: 'assistant', fields: c.fields, actorLabel: 'assistant:' + o.order_id });
+          source: 'assistant', fields: c.fields, actorLabel: 'assistant:' + o.order_id, context: c.layer ? { [c.text_key]: c.layer } : null });
       out.results.forEach((r, k) => { results[at[k]] = { order_index: r.order_index, field: r.field, status: r.status, ...(r.code ? { code: r.code } : {}) }; });
       await repo.event(orderId, userId, 'correction_batch', { batch_id: out.batch_id, pending: out.pending, rejected: out.rejected });
     }

@@ -64,7 +64,8 @@ function createOrdersRepo({ db, now = () => new Date().toISOString(), rid = () =
     const open = await get(d(), `SELECT COUNT(*) n FROM assistant_orders WHERE user_id=? AND status IN ('QUEUED','TAKEN')`, [userId]);
     if (open.n >= OPEN_MAX) throw fail('OPEN_ORDERS_LIMIT', { limit: OPEN_MAX });
     const id = rid(), at = now();
-    const input = { type: 'correction', text_key: String(x.text_key), note: String(x.note), fields: x.fields.map(String), rows: Array.isArray(x.rows) ? x.rows : null };
+    const input = { type: 'correction', text_key: String(x.text_key), note: String(x.note), fields: x.fields.map(String), rows: Array.isArray(x.rows) ? x.rows : null,
+      ...(x.layer && typeof x.layer === 'object' && Object.keys(x.layer).length ? { layer: x.layer } : {}) };
     await run(d(), `INSERT INTO assistant_orders(order_id,user_id,kind,status,inputs_json,options_json,title,tags_json,created_at)
       VALUES(?,?,'correction','QUEUED',?,'{}',?,'[]',?)`, [id, userId, JSON.stringify([input]), String(title || '').slice(0, 300), at]);
     await event(id, userId, 'created', { correction: true, rows: input.rows ? input.rows.length : null });

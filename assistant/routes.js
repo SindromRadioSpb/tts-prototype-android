@@ -30,6 +30,8 @@ function install(rawApp, { db, origin, requireUser, requireCsrf, artifacts, corr
   installAssistantMcp(rawApp, { origin, oauth, work, event: (orderId, userId, type, detail) => repo.event(orderId, userId, type, detail) });
 
   const json = express.json({ limit: '256kb' });
+  // a correction order carries the device's layer of the rows (≈ 0.5 MB for a 1000-row text)
+  const jsonOrder = express.json({ limit: '2mb' });
   const gate = async (req, res, { write = false } = {}) => {
     const auth = await requireUser(req, res, 'account'); if (!auth) return null;
     if (write && !requireCsrf(req, res, auth)) return null;
@@ -92,11 +94,11 @@ function install(rawApp, { db, origin, requireUser, requireCsrf, artifacts, corr
   // ── corrections (plan 2026-12-11-assistant-corrections) ── one order per material: the person's request in words,
   // the fields the assistant may change, optionally the marked rows.
   const sendWork = (res, r, okStatus = 200) => (r && r.ok ? res.status(okStatus).json(r) : res.status(STATUS_HTTP[r && r.error] || 409).json(r));
-  app.post('/api/me/assistant/corrections', json, async (req, res) => {
+  app.post('/api/me/assistant/corrections', jsonOrder, async (req, res) => {
     const auth = await gate(req, res, { write: true }); if (!auth) return;
     if (!(await oauth.connection(auth.user.id))) return res.status(409).json({ ok: false, error: 'NO_CONNECTION' });
     const b = req.body || {};
-    const r = await work.orderCorrection(auth.user.id, { text_key: b.text_key, note: b.note, fields: b.fields, rows: b.rows });
+    const r = await work.orderCorrection(auth.user.id, { text_key: b.text_key, note: b.note, fields: b.fields, rows: b.rows, layer: b.layer });
     if (!r.ok) return sendWork(res, r);
     res.status(201).json({ ok: true, order: await publicOrder(auth.user.id, r.order) });
   });

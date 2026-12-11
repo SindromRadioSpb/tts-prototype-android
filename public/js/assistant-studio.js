@@ -294,7 +294,10 @@
       if (!note.value.trim()) { msg.textContent = errText('NOTE_REQUIRED'); note.focus(); return; }
       if (!f.length) { msg.textContent = errText('FIELDS_REQUIRED'); return; }
       send.disabled = true; msg.textContent = '';
-      var r = await correct({ text_key: ctx.text_key, note: note.value.trim(), fields: f, rows: some.checked && marked && marked.length ? marked : null });
+      var rows = some.checked && marked && marked.length ? marked : null, body = { text_key: ctx.text_key, note: note.value.trim(), fields: f, rows: rows };
+      // The layer lives on this device: the assistant sees the rows' current layer only if it goes with the order.
+      if (f.indexOf('gloss') >= 0 && typeof ctx.layer === 'function') { try { var lay = await ctx.layer(rows); if (lay && lay.length) body.layer = lay; } catch (_) {} }
+      var r = await correct(body);
       if (r.ok) {
         ctx._note = ''; ctx._fields = null;
         while (v.body.firstChild) v.body.removeChild(v.body.firstChild);

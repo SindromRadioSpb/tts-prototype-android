@@ -293,3 +293,39 @@ test('layer: an order without the layer field refuses gloss changes; the tool ta
   assert.equal(t.inputSchema.properties.changes.items.properties.replacement.type, undefined, 'string or object');
   assert.equal(INSTRUCTION_VERSION, 5);
 });
+
+// Live 3.11.979: a material the assistant built keeps its layer on the device only (the server has no paid answer for it),
+// so the order carried context_ai: null. The device sends the current layer of the rows with the order.
+test('layer: the device sends the rows\' current layer with the order; the assistant sees it and may change it', async () => {
+  const db = new sqlite3.Database(':memory:');
+  await exec(db, 'PRAGMA foreign_keys=ON;' + mig('020_identity.sql') + mig('122_assistant_orders.sql') + mig('105_publication_corrections.sql'));
+  await exec(db, "INSERT INTO users(id, role) VALUES ('ua','learner'),('own','owner')");
+  const clouds = { ua: new Map([['tk-1', copy([['יש מחסום', 'есть шлагбаум'], ['ים', 'море']])]]) };
+  const artifacts = { listWithMeta: async () => [], payloadJsonFor: async r => r.payload_json,
+    get: async (uid, key) => clouds[uid] && clouds[uid].has(key) ? { artifact_key: key, payload_json: clouds[uid].get(key), updated_at: 'x' } : null };
+  const L = (...g) => ({ glosses: g.map(x => ({ gloss: x })), mwe: [] });
+  const pc = createPersonalCorrections({ db, artifacts, ownerId: async () => 'own', aiRow: () => null });
+  const w = createOrderWork({ repo: createOrdersRepo({ db }), artifacts, assistantName: async () => 'ChatGPT', corrections: uid => pc.forUser(uid) });
+  const layer = [
+    { order_index: 0, context_ai: { glosses: [{ gloss: 'есть' }, { gloss: 'шлагбаум', wrong_hint: true }], mwe: [], model: 'ChatGPT' } },
+    { order_index: 1, context_ai: { glosses: [{ gloss: 'ים' }], mwe: [] } },          // Hebrew in a gloss: not a layer
+    { order_index: 7, context_ai: L('x') },                                             // no such row
+  ];
+  assert.equal((await w.orderCorrection('ua', { text_key: 'tk-1', note: 'блокпост', fields: ['russian', 'gloss'], layer })).ok, true);
+  const n = await w.nextOrder('ua');
+  assert.deepEqual(n.order.text.rows.map(r => r.context_ai), [{ glosses: [{ gloss: 'есть' }, { gloss: 'шлагбаум', wrong_hint: true }], mwe: [] }, null]);
+  const r = await w.submitCorrection('ua', n.order.order_id, { changes: [
+    { order_index: 0, field: 'russian', replacement: 'есть блокпост' },
+    { order_index: 0, field: 'gloss', replacement: { glosses: [{ gloss: 'есть' }, { gloss: 'блокпост', wrong_hint: true }], mwe: [] } }] });
+  assert.deepEqual(r.results.map(x => x.status), ['pending', 'pending']);
+  const g = (await (await pc.forUser('ua')).pending()).find(c => c.field === 'gloss');
+  assert.equal(g.expected.glosses[1].gloss, 'шлагбаум');
+  assert.equal(g.replacement.glosses[1].gloss, 'блокпост');
+});
+
+test('layer: without the layer field the device\'s layer is not kept', async () => {
+  const { w } = await setup();
+  await w.orderCorrection('ua', { text_key: 'tk-1', note: 'x', fields: ['russian'], layer: [{ order_index: 0, context_ai: { glosses: [{ gloss: 'a' }], mwe: [] } }] });
+  const n = await w.nextOrder('ua');
+  assert.equal(n.order.text.rows[0].context_ai, undefined);
+});
