@@ -118,7 +118,12 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
     const pc = await corrections(userId), changes = [];
     for (const id of await batchesOf(userId, orderId)) {
       const b = await pc.batch(id);
-      if (b) for (const r of b.results) if (r.status !== 'rejected' && r.status !== 'noop') changes.push({ batch_id: id, ...r });
+      if (b) for (const r of b.results) {
+        if (r.status === 'rejected') continue;
+        // a change a device found already in place is in the text (see lib/personalCorrections.js IN_TEXT)
+        if (r.status === 'noop') { if (JSON.stringify(r.before) === JSON.stringify(r.after)) continue; changes.push({ batch_id: id, ...r, status: 'applied' }); }
+        else changes.push({ batch_id: id, ...r });
+      }
     }
     const c = correctionOf(o);
     // The request itself travels with its changes: what was asked, where, which fields.

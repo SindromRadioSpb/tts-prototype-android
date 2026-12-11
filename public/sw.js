@@ -239,7 +239,7 @@ const PRECACHE_URLS = [
   "/js/retention-report.js?v=461",
   // CLG-P3 — Cloud Sync engine (dormant until explicit login+sync)
   "/js/cloud-sync.js?v=968",
-  "/js/personal-corrections.js?v=977",
+  "/js/personal-corrections.js?v=978",
   "/js/assistant-studio.js?v=978",
   "/css/assistant-studio.css?v=978",
   "/js/dot-corpora-owner.js?v=946",

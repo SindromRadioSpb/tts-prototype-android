@@ -211,3 +211,37 @@ test('next_order never hands a correction out as a material, however many lost t
   clouds.ua.delete('tk-1');
   assert.deepEqual(await w.nextOrder('ua'), { order: null });
 });
+
+test('a change the device found already in place counts as applied: shown, undoable, in the feed', async () => {
+  const { w, pc, clouds } = await setup();
+  await w.orderCorrection('ua', { text_key: 'tk-1', note: 'x', fields: ['russian'] });
+  const id = (await w.nextOrder('ua')).order.order_id;
+  await w.submitCorrection('ua', id, { changes: [{ order_index: 0, field: 'russian', replacement: 'блокпост' }] });
+  await w.finishOrder('ua', id);
+  const mine = await pc.forUser('ua');
+  const c = (await mine.pending())[0];
+  await mine.receipt(c.correction_id, { result: 'noop' });
+  const seen = await w.correctionChanges('ua', id);
+  assert.deepEqual(seen.changes.map(x => [x.order_index, x.before, x.after, x.status]), [[0, 'шлагбаум', 'блокпост', 'applied']]);
+  assert.deepEqual((await mine.applied({ after: 0 })).map(x => x.correction_id), [c.correction_id]);
+  clouds.ua.set('tk-1', copy([['מחסום', 'блокпост'], ['יש מחסום', 'есть шлагбаум'], ['ים', 'море']]));
+  assert.equal((await w.rollbackCorrection('ua', id, { correction_id: c.correction_id })).ok, true);
+  const rev = (await mine.pending())[0];
+  assert.equal(rev.replacement, 'шлагбаум');
+  await mine.receipt(rev.correction_id, { result: 'applied' });
+  assert.equal((await w.correctionChanges('ua', id)).changes[0].status, 'rolled_back', 'the reverse closes the original');
+});
+
+test('changes journaled as «noop» by the 3.11.976–977 race are shown and undoable', async () => {
+  const { w, pc, db, clouds } = await setup();
+  await w.orderCorrection('ua', { text_key: 'tk-1', note: 'x', fields: ['russian'] });
+  const id = (await w.nextOrder('ua')).order.order_id;
+  await w.submitCorrection('ua', id, { changes: [{ order_index: 0, field: 'russian', replacement: 'блокпост' }] });
+  await w.finishOrder('ua', id);
+  await exec(db, "UPDATE publication_corrections SET status='noop' WHERE status='pending'");
+  const seen = await w.correctionChanges('ua', id);
+  assert.deepEqual(seen.changes.map(x => x.status), ['applied']);
+  clouds.ua.set('tk-1', copy([['מחסום', 'блокпост'], ['יש מחסום', 'есть шлагбаум'], ['ים', 'море']]));
+  assert.equal((await w.rollbackCorrection('ua', id, {})).ok, true);
+  assert.equal((await (await pc.forUser('ua')).pending())[0].replacement, 'шлагбаум');
+});

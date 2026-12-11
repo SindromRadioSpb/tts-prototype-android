@@ -196,3 +196,13 @@ test('another device moves the layer with a niqqud change it received through th
   assert.equal(out.carried, 1);
   assert.deepEqual(await ai.readData({ _v3_sentenceId: 's1', he_niqqud: 'בַּיִת גָּדוֹל', ru: 'большой дом' }), AIROW);
 });
+
+test('a change already in place (it came with the sync) still moves this device\'s layer', async () => {
+  const ldb = device([['s1', 'בית גדול', 'огромный дом']]);
+  const ai = fakeLayer();
+  ai.seed('s1', 'בית גדול', 'большой дом', AIROW);
+  const srv = fakeServer({ pending: [{ correction_id: id(7), text_key: 'tk-1', order_index: 0, row_id: 's1', field: 'russian', expected: 'большой дом', replacement: 'огромный дом' }] });
+  const out = await PC.applyPending({ ldb, jfetch: srv.jfetch, repo: null, ai, device: 'test' });
+  assert.equal(out.noop, 1);
+  assert.deepEqual(await ai.readData({ _v3_sentenceId: 's1', he_niqqud: 'בית גדול', ru: 'огромный дом' }), AIROW);
+});

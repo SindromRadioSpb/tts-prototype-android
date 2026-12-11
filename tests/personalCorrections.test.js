@@ -194,3 +194,23 @@ test('a transliteration correction marks the field as the person\'s, so the tabl
   assert.equal(store.displayNow({ ...row, he_niqqud: 'שָׁלוֹם' }, 'learner-latin'), 'SHALOM');
   assert.equal(store.displayNow({ ...row, he_niqqud: 'שָׁלוֹם' }, 'ru-phonetic'), 'ШАЛОМ');
 });
+
+// Live 3.11.977: the Studio and the Room tabs share one device database and both applied the same pending changes;
+// the second found them in place and reported «noop» first, so the journal never saw them applied (no undo, no layer).
+test('two tabs of one device apply the pending changes once: the second waits and finds nothing left', async () => {
+  const d = await device();
+  const left = new Map([[id(1), { correction_id: id(1), text_key: 'tk-1', order_index: 0, row_id: 's1', field: 'russian', expected: 'привет', replacement: 'ПРИВЕТ' }]]);
+  const receipts = [];
+  const jfetch = async (method, path, body) => {
+    if (method === 'GET') { await new Promise(r => setTimeout(r, 5)); return { status: 200, json: { ok: true, pending: [...left.values()] } }; }
+    const m = /(pcr_[a-f0-9]{24})\/receipt$/.exec(path);
+    await new Promise(r => setTimeout(r, 20));   // the network: the other tab reads meanwhile
+    receipts.push(body.result); left.delete(m[1]);
+    return { status: 200, json: { ok: true, status: body.result } };
+  };
+  let chain = Promise.resolve();
+  const locks = { request: (name, fn) => { const run = chain.then(() => fn()); chain = run.catch(() => {}); return run; } };
+  const [a, b] = await Promise.all([PC.applyPending({ ldb: d.ldb, jfetch, repo: d.repo, locks }), PC.applyPending({ ldb: d.ldb, jfetch, repo: d.repo, locks })]);
+  assert.deepEqual(receipts, ['applied'], 'one receipt, and it says applied');
+  assert.equal(a.applied + b.applied, 1);
+});

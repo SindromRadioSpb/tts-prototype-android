@@ -91,7 +91,13 @@
   // deps: { ldb (local-db module), jfetch(method, path, body) → { status, json }, repo: MaterialRevisionRepository
   //   instance or null, ai: { readData(row), writeData(row, entry) } or null, device: short label }
   // → { ok, applied, noop, changed, missing, waiting, withdrawn, failed }
-  async function applyPending(deps) {
+  // The Studio and the Room tabs share one device database: they apply pending changes one at a time (Web Locks), so
+  // the second reads the list after the first's receipts and never reports a change it found in place as «noop».
+  function applyPending(deps) {
+    var locks = deps.locks || (typeof navigator !== "undefined" && navigator.locks && typeof navigator.locks.request === "function" ? navigator.locks : null);
+    return locks ? locks.request("lp-personal-corrections-apply", function () { return applyPendingNow(deps); }) : applyPendingNow(deps);
+  }
+  async function applyPendingNow(deps) {
     var out = { ok: true, applied: 0, noop: 0, changed: 0, missing: 0, waiting: 0, withdrawn: 0, failed: 0, layer: 0 };
     var res = await deps.jfetch("GET", "/api/personal-corrections/pending");
     if (!res || res.status !== 200 || !res.json || !Array.isArray(res.json.pending)) return { ok: false, skipped: res ? res.status : 0 };
@@ -194,7 +200,7 @@
     var sentences = await sentencesOf(deps.ldb, textId);
     for (var i = 0; i < results.length; i++) {
       var rc = results[i].c;
-      if (results[i].result !== "applied" || (rc.field !== "russian" && rc.field !== "hebrew_niqqud")) continue;
+      if ((results[i].result !== "applied" && results[i].result !== "noop") || (rc.field !== "russian" && rc.field !== "hebrew_niqqud")) continue;
       var s0 = findRow(sentences, rc, function (x) { return x.id; }, function (x) { return x.order_index; });
       if (!s0) continue;
       try {
