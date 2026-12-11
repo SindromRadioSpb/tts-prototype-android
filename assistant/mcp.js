@@ -40,14 +40,14 @@ const DESTRUCTIVE = new Set(['decline_order', 'submit_correction', 'finish_order
 for (const t of TOOLS) t.annotations = { readOnlyHint: t.name === 'order_status', destructiveHint: DESTRUCTIVE.has(t.name), openWorldHint: false };
 const TOOL_NAMES = new Set(TOOLS.map(t => t.name));
 
-function readBody(req) {
+function readBody(req, max = MAX_BODY_BYTES) {
   return new Promise((resolve, reject) => {
     let size = 0; const chunks = [];
     // Past the limit the rest is drained, not kept, so the client still gets the 413 answer.
     // Past 8 MB the connection is cut; 'close' then settles the promise instead of leaving it pending.
     const tooLarge = () => reject(Object.assign(new Error('too large'), { code: 'TOO_LARGE' }));
-    req.on('data', c => { size += c.length; if (size <= MAX_BODY_BYTES) chunks.push(c); else if (size > 16 * MAX_BODY_BYTES) { tooLarge(); req.destroy(); } });
-    req.on('end', () => (size > MAX_BODY_BYTES ? tooLarge() : resolve(Buffer.concat(chunks))));
+    req.on('data', c => { size += c.length; if (size <= max) chunks.push(c); else if (size > 16 * max) { tooLarge(); req.destroy(); } });
+    req.on('end', () => (size > max ? tooLarge() : resolve(Buffer.concat(chunks))));
     req.on('error', reject);
     req.on('close', () => { if (!req.complete) reject(Object.assign(new Error('aborted'), { code: 'ABORTED' })); });
   });
@@ -115,4 +115,4 @@ function installAssistantMcp(rawApp, { origin, oauth, work, event = async () => 
   });
 }
 
-module.exports = { installAssistantMcp, TOOLS, TOOL_NAMES, MAX_BODY_BYTES };
+module.exports = { installAssistantMcp, TOOLS, TOOL_NAMES, MAX_BODY_BYTES, readBody, PROTOCOLS };

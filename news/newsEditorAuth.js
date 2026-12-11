@@ -64,6 +64,22 @@ function createNewsEditorAuth({ db, now = () => Date.now() } = {}) {
       WHERE s.session_sha256=? AND s.expires_at>? AND e.status='ACTIVE'`, [sha(c), iso()]);
     return row ? { id: 'editor:' + row.editor_id, editor_id: row.editor_id, label: row.label, kind: 'editor', via: 'cookie', csrf: row.csrf } : null;
   }
-  return { createEditor, listEditors, revokeEditor, login, logout, resolve, COOKIE };
+  // An assistant's editor connection (plan 2026-12-11-editor-connector) acts as its own news editor: the id follows
+  // from the connection, the key is random and never handed out, so the editor exists only behind /mcp/editor.
+  // A revoked one (connection retired, or the owner revoked it on the editor page) does not come back.
+  const connectionEditorId = connectionId => 'ned_' + sha('conn:' + String(connectionId)).slice(0, 16);
+  async function ensureConnectionEditor({ connection_id, client_name, owner_id }) {
+    const editorId = connectionEditorId(connection_id), label = String(client_name || '').trim().slice(0, 80) || 'assistant';
+    await dbRun(db, "INSERT OR IGNORE INTO news_editors(editor_id,label,key_sha256,status,created_by,created_at) VALUES(?,?,?,'ACTIVE',?,?)",
+      [editorId, label, sha(token()), String(owner_id || ''), iso()]);
+    const row = await dbGet(db, 'SELECT editor_id,label,status FROM news_editors WHERE editor_id=?', [editorId]);
+    return row && row.status === 'ACTIVE' ? { editor_id: row.editor_id, label: row.label } : null;
+  }
+  async function revokeConnectionEditor(connectionId) {
+    const editorId = connectionEditorId(connectionId);
+    await dbRun(db, "UPDATE news_editors SET status='REVOKED', revoked_at=? WHERE editor_id=? AND status='ACTIVE'", [iso(), editorId]);
+    await dbRun(db, 'DELETE FROM news_editor_sessions WHERE editor_id=?', [editorId]);
+  }
+  return { createEditor, listEditors, revokeEditor, login, logout, resolve, ensureConnectionEditor, revokeConnectionEditor, COOKIE };
 }
 module.exports = { createNewsEditorAuth, readCookie, COOKIE };

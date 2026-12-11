@@ -18,8 +18,8 @@ const REDIRECT = 'https://chatgpt.com/connector_platform_oauth_redirect';
 
 async function harness() {
   const db = new sqlite3.Database(':memory:');
-  await exec(db, 'PRAGMA foreign_keys=ON;' + mig('020_identity.sql') + mig('123_assistant_oauth.sql') + mig('124_assistant_display_name.sql'));
-  await exec(db, "INSERT INTO users(id, role) VALUES ('ua','learner'),('ub','learner')");
+  await exec(db, 'PRAGMA foreign_keys=ON;' + mig('020_identity.sql') + mig('123_assistant_oauth.sql') + mig('124_assistant_display_name.sql') + mig('125_assistant_connection_scope.sql'));
+  await exec(db, "INSERT INTO users(id, role) VALUES ('ua','learner'),('ub','learner'),('uo','owner')");
   let t = Date.UTC(2026, 11, 10, 12, 0, 0);
   const clock = { now: () => new Date(t).toISOString(), add: ms => { t += ms; } };
   const oauth = createAssistantOAuth({ db, now: clock.now });
@@ -30,11 +30,11 @@ async function harness() {
     requireUser: async (req, res) => {
       const id = req.get('x-test-user');
       if (!id) { res.status(401).json({ ok: false, error: 'AUTH_REQUIRED' }); return null; }
-      return { user: { id, role: 'learner' }, session: { csrf: 'csrf-' + id } };
+      return { user: { id, role: id === 'uo' ? 'owner' : 'learner' }, session: { csrf: 'csrf-' + id } };
     },
     requireCsrf: (req, res, auth) => (req.get('X-LP-CSRF') === auth.session.csrf ? true : (res.status(403).json({ ok: false, error: 'BAD_CSRF' }), false)),
   });
-  app.get('/probe', async (req, res) => res.json({ who: await oauth.verifyBearer(req) }));
+  app.get('/probe', async (req, res) => res.json({ who: await oauth.verifyBearer(req, req.query.scope ? { scope: req.query.scope } : undefined) }));
   const server = await new Promise(r => { const s = app.listen(0, () => r(s)); });
   base = 'http://127.0.0.1:' + server.address().port;
   const RESOURCE = base + '/mcp/assistant';
@@ -42,19 +42,21 @@ async function harness() {
   const post = (p, body, headers = {}) => j(p, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
   const form = (p, body) => j(p, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(body).toString() });
   async function register(name = 'ChatGPT', uris = [REDIRECT]) { return (await post('/assistant-oauth/register', { client_name: name, redirect_uris: uris })).body; }
-  async function authorize(client, { resource = RESOURCE, user = 'ua', verifier = b64u(crypto.randomBytes(32)), state = 'st' } = {}) {
+  async function authorize(client, { resource = RESOURCE, user = 'ua', verifier = b64u(crypto.randomBytes(32)), state = 'st', scope = 'orders' } = {}) {
     const challenge = b64u(crypto.createHash('sha256').update(verifier).digest());
-    const qs = new URLSearchParams({ response_type: 'code', client_id: client.client_id, redirect_uri: client.redirect_uris[0], state, code_challenge: challenge, code_challenge_method: 'S256', resource, scope: 'orders' });
+    const qs = new URLSearchParams({ response_type: 'code', client_id: client.client_id, redirect_uri: client.redirect_uris[0], state, code_challenge: challenge, code_challenge_method: 'S256' });
+    if (resource) qs.set('resource', resource);
+    if (scope) qs.set('scope', scope);
     const a = await j('/assistant-oauth/authorize?' + qs);
-    if (a.status !== 302) return { a };
+    if (a.status !== 302 || !String(a.headers.get('location')).startsWith('/assistant-consent.html')) return { a };
     const id = new URL(a.headers.get('location'), base).searchParams.get('i');
     const ok = await post('/assistant-oauth/request/' + id + '/approve', {}, { 'x-test-user': user, 'X-LP-CSRF': 'csrf-' + user });
     const code = new URL(ok.body.redirect).searchParams.get('code');
     return { a, id, code, verifier, ok };
   }
   const token = (client, code, verifier) => form('/assistant-oauth/token', { grant_type: 'authorization_code', code, code_verifier: verifier, client_id: client.client_id, redirect_uri: client.redirect_uris[0] });
-  const who = tok => j('/probe', { headers: { authorization: 'Bearer ' + tok } }).then(r => r.body.who);
-  return { base, RESOURCE, clock, oauth, j, post, form, register, authorize, token, who, close: () => new Promise(r => server.close(r)) };
+  const who = (tok, scope) => j('/probe' + (scope ? '?scope=' + scope : ''), { headers: { authorization: 'Bearer ' + tok } }).then(r => r.body.who);
+  return { db, base, RESOURCE, EDITOR: base + '/mcp/editor', clock, oauth, j, post, form, register, authorize, token, who, close: () => new Promise(r => server.close(r)) };
 }
 
 test('discovery documents name the resource and S256', async (t) => {
@@ -215,7 +217,7 @@ test('approve without a session is 401, without CSRF 403; request info tells the
   assert.equal((await h.post('/assistant-oauth/request/' + id + '/approve', {})).status, 401);
   assert.equal((await h.post('/assistant-oauth/request/' + id + '/approve', {}, { 'x-test-user': 'ua' })).status, 403);
   const info = await h.j('/assistant-oauth/request/' + id);
-  assert.deepEqual(info.body, { ok: true, client_name: 'ChatGPT', redirect_host: 'chatgpt.com' });
+  assert.deepEqual(info.body, { ok: true, client_name: 'ChatGPT', redirect_host: 'chatgpt.com', scope: 'orders' });
   const deny = await h.post('/assistant-oauth/request/' + id + '/deny', {}, { 'x-test-user': 'ua', 'X-LP-CSRF': 'csrf-ua' });
   assert.equal(new URL(deny.body.redirect).searchParams.get('error'), 'access_denied');
   h.clock.add(11 * 60 * 1000);
@@ -295,4 +297,137 @@ test('the assistant name is the person\'s: a new client inherits it, a rename re
   await h.oauth.rename('ua', 'Дот');
   await h.oauth.revokeForUser('ua');
   assert.equal(await h.oauth.connection('ua'), null, 'disconnect still ends every connection');
+});
+
+// Editor connector (plan 2026-12-11-editor-connector, Task 1): a second resource, scope "editor", owner only.
+async function connect(h, { user = 'uo', name = 'Claude', scope = 'editor', resource } = {}) {
+  const c = await h.register(name);
+  const r = await h.authorize(c, { user, scope, resource: resource === undefined ? (scope === 'editor' ? h.EDITOR : h.RESOURCE) : resource });
+  if (!r.code) return { c, r };
+  const tok = (await h.token(c, r.code, r.verifier)).body;
+  return { c, r, tok };
+}
+
+test('editor resource metadata names /mcp/editor and scope editor; AS lists both scopes', async (t) => {
+  const h = await harness(); t.after(h.close);
+  const pr = await h.j('/.well-known/oauth-protected-resource/mcp/editor');
+  assert.equal(pr.body.resource, h.EDITOR);
+  assert.deepEqual(pr.body.scopes_supported, ['editor']);
+  assert.deepEqual((await h.j('/.well-known/oauth-protected-resource/mcp/assistant')).body.scopes_supported, ['orders']);
+  assert.deepEqual((await h.j('/.well-known/oauth-authorization-server')).body.scopes_supported, ['orders', 'editor']);
+});
+
+test('authorize: resource /mcp/editor or scope editor makes an editor request; mixing scopes is refused', async (t) => {
+  const h = await harness(); t.after(h.close);
+  const byResource = await connect(h, { scope: null, resource: h.EDITOR });
+  assert.equal((await h.j('/assistant-oauth/request/' + byResource.r.id)).status, 404); // consumed by approve
+  assert.equal((await h.who(byResource.tok.access_token, 'editor')).scope, 'editor');
+  const byScope = await connect(h, { scope: 'editor', resource: null });
+  assert.equal((await h.who(byScope.tok.access_token, 'editor')).scope, 'editor');
+  const c = await h.register('Mixed');
+  const mixed = await h.authorize(c, { user: 'uo', scope: 'orders editor', resource: null });
+  assert.equal(mixed.a.status, 302);
+  assert.equal(new URL(mixed.a.headers.get('location')).searchParams.get('error'), 'invalid_scope');
+  const wrong = await h.authorize(c, { user: 'uo', scope: 'orders', resource: h.EDITOR });
+  assert.equal(new URL(wrong.a.headers.get('location')).searchParams.get('error'), 'invalid_scope');
+});
+
+test('request info tells the consent page the scope', async (t) => {
+  const h = await harness(); t.after(h.close);
+  const c = await h.register('Claude');
+  const qs = new URLSearchParams({ response_type: 'code', client_id: c.client_id, redirect_uri: REDIRECT, code_challenge: 'x'.repeat(43), code_challenge_method: 'S256', resource: h.EDITOR });
+  const a = await h.j('/assistant-oauth/authorize?' + qs);
+  const id = new URL(a.headers.get('location'), h.base).searchParams.get('i');
+  assert.equal((await h.j('/assistant-oauth/request/' + id)).body.scope, 'editor');
+});
+
+test('a learner approving an editor request gets access_denied and no connection', async (t) => {
+  const h = await harness(); t.after(h.close);
+  const { r } = await connect(h, { user: 'ua' });
+  assert.equal(r.ok.status, 200);
+  assert.equal(new URL(r.ok.body.redirect).searchParams.get('error'), 'access_denied');
+  assert.equal(await h.oauth.connection('ua'), null);
+});
+
+test('an editor token verifies only for scope editor; an orders token never for editor', async (t) => {
+  const h = await harness(); t.after(h.close);
+  const ed = await connect(h);
+  const who = await h.who(ed.tok.access_token, 'editor');
+  assert.equal(who.user_id, 'uo'); assert.equal(who.scope, 'editor'); assert.equal(who.client_name, 'Claude');
+  assert.equal(await h.who(ed.tok.access_token), null);
+  const ord = await connect(h, { scope: 'orders', name: 'ChatGPT' });
+  assert.equal((await h.who(ord.tok.access_token)).scope, 'orders');
+  assert.equal(await h.who(ord.tok.access_token, 'editor'), null);
+});
+
+test('an owner demoted to learner loses the editor token at once', async (t) => {
+  const h = await harness(); t.after(h.close);
+  const ed = await connect(h);
+  await new Promise((res, rej) => h.db.run("UPDATE users SET role='learner' WHERE id='uo'", e => e ? rej(e) : res()));
+  assert.equal(await h.who(ed.tok.access_token, 'editor'), null);
+});
+
+test('the limit of 5 counts per scope: 5 orders + editors live side by side; a sixth editor retires the oldest editor', async (t) => {
+  const h = await harness(); t.after(h.close);
+  const orders = []; for (let i = 0; i < 5; i++) orders.push(await connect(h, { scope: 'orders', name: 'O' + i }));
+  const eds = []; for (let i = 0; i < 6; i++) { eds.push(await connect(h, { name: 'E' + i })); h.clock.add(1000); }
+  for (const o of orders) assert.ok(await h.who(o.tok.access_token), 'orders connection kept');
+  assert.equal(await h.who(eds[0].tok.access_token, 'editor'), null);
+  for (const e of eds.slice(1)) assert.ok(await h.who(e.tok.access_token, 'editor'));
+});
+
+test('retiring an editor connection calls onRetire with its id', async (t) => {
+  const h = await harness(); t.after(h.close);
+  const seen = []; h.oauth.onRetire(ids => seen.push(...ids));
+  const a = await connect(h, { name: 'Claude' });
+  const again = await h.authorize(a.c, { user: 'uo', scope: 'editor', resource: h.EDITOR }); // same registration replaces its own
+  assert.ok(again.code);
+  assert.equal(seen.length, 1);
+  await h.oauth.revokeForUser('uo');
+  assert.equal(seen.length, 2);
+});
+
+test('consent page for the editor scope: the owner sees the editor rights, anyone else only the owner-only note', async () => {
+  const info = { ok: true, client_name: 'Claude', redirect_host: 'claude.ai', scope: 'editor' };
+  const owner = await consentPage({ me: { id: 'uo', role: 'owner' }, info });
+  assert.equal(owner.document.getElementById('acAllowBox').hidden, false);
+  assert.match(owner.document.getElementById('acClient').textContent, /^assistantConsent\.editorClient .*Claude/);
+  assert.equal(owner.document.getElementById('acCan').textContent, 'assistantConsent.editorCan');
+  assert.equal(owner.document.getElementById('acCannot').textContent, 'assistantConsent.editorCannot');
+  const learner = await consentPage({ me: { id: 'ua', role: 'learner' }, info });
+  assert.equal(learner.document.getElementById('acAllowBox').hidden, true);
+  assert.equal(learner.document.getElementById('acOwnerOnly').hidden, false);
+  const orders = await consentPage({ me: { id: 'uo', role: 'owner' }, info: { ...info, scope: 'orders' } });
+  assert.match(orders.document.getElementById('acClient').textContent, /^assistantConsent\.client /);
+  assert.equal(orders.document.getElementById('acOwnerOnly').hidden, true);
+});
+
+test('every consent locale has the editor strings', () => {
+  for (const lang of ['ru', 'en', 'he']) {
+    const window = { I18N_LOCALES: {} };
+    window.I18N_LOCALES[lang] = {};
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'public', 'i18n', 'locales', lang + '.js'), 'utf8'), { window });
+    const c = window.I18N_LOCALES[lang].assistantConsent;
+    for (const k of ['editorClient', 'editorCan', 'editorCannot', 'ownerOnly']) assert.ok(c && typeof c[k] === 'string' && c[k].length > 10, lang + '.' + k);
+  }
+});
+
+// Review I1 (2026-12-11): editor rights reach public content, so only known assistant hosts may receive an editor code.
+test('editor scope only for known assistant redirect hosts; orders stays open to any https client', async (t) => {
+  const h = await harness(); t.after(h.close);
+  const ask = async (uri, resource) => {
+    const c = await h.register('Claude', [uri]);
+    const qs = new URLSearchParams({ response_type: 'code', client_id: c.client_id, redirect_uri: uri, code_challenge: 'x'.repeat(43), code_challenge_method: 'S256', resource });
+    return h.j('/assistant-oauth/authorize?' + qs);
+  };
+  const evil = await ask('https://evil.example/cb', h.EDITOR);
+  assert.equal(evil.status, 400);
+  assert.match(evil.body, /invalid_redirect_uri/);
+  for (const ok of ['https://claude.ai/api/mcp/auth_callback', 'https://claude.com/api/mcp/auth_callback', 'https://chatgpt.com/connector_platform_oauth_redirect', 'http://localhost:6274/oauth/callback']) {
+    const r = await ask(ok, h.EDITOR);
+    assert.equal(r.status, 302, ok);
+    assert.match(r.headers.get('location'), /^\/assistant-consent\.html/, ok);
+  }
+  assert.equal((await ask('https://evil.example/cb', h.RESOURCE)).status, 302);
+  assert.equal((await ask('https://claude.ai.evil.example/cb', h.EDITOR)).status, 400);
 });

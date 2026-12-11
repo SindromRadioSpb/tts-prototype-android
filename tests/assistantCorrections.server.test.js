@@ -121,7 +121,7 @@ test('routes: order a correction, see its changes, roll back; another person get
   const express = require('express');
   const { install } = require('../assistant/routes');
   const db = new sqlite3.Database(':memory:');
-  await exec(db, 'PRAGMA foreign_keys=ON;' + mig('020_identity.sql') + mig('122_assistant_orders.sql') + mig('123_assistant_oauth.sql') + mig('124_assistant_display_name.sql') + mig('105_publication_corrections.sql'));
+  await exec(db, 'PRAGMA foreign_keys=ON;' + mig('020_identity.sql') + mig('122_assistant_orders.sql') + mig('123_assistant_oauth.sql') + mig('124_assistant_display_name.sql') + mig('125_assistant_connection_scope.sql') + mig('105_publication_corrections.sql'));
   await exec(db, "INSERT INTO users(id, role) VALUES ('ua','learner'),('ub','learner'),('own','owner')");
   const clouds = { ua: new Map([['tk-1', copy(ROWS)]]) };
   const artifacts = {

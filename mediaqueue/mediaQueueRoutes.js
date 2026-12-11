@@ -199,6 +199,7 @@ function mountMediaQueueRoutes(app, { queue, relayAuth, resolveUser, audit = () 
       } catch (e) { send(res, e); }
     });
     if (channels) {
+      const candidateRound = require('./candidateRound').createCandidateRound({ channels, queue, audit });
       // dot's candidate round: read, translate the new titles, pick up to the day's quota (spec §5.2).
       app.get('/api/media-queue/editor/candidates', read, noStore, async (req, res) => {
         const actor = await editorFor(req, res, { ownerMay: true }); if (!actor) return;
@@ -206,29 +207,7 @@ function mountMediaQueueRoutes(app, { queue, relayAuth, resolveUser, audit = () 
       });
       app.post('/api/media-queue/editor/candidates', ed, json, noStore, async (req, res) => {
         const actor = await editorFor(req, res, { mutating: true }); if (!actor) return;
-        try {
-          const body = req.body || {}, picks = body.picks == null ? [] : body.picks;
-          if (!Array.isArray(picks) || picks.length > 5) throw new MediaQueueError('MEDIA_INPUT_INVALID', 400, 'picks');
-          if (body.previews != null && (!Array.isArray(body.previews) || body.previews.length > 100))
-            throw new MediaQueueError('MEDIA_INPUT_INVALID', 400, 'previews');
-          const { translated } = await channels.translate(body.translations == null ? [] : body.translations, actor.editor_id);
-          const results = [];
-          // Each pick on its own: one refused video does not stop the others (per-item best-effort).
-          for (const id of picks) {
-            try {
-              const cand = await channels.get(id);
-              if (!cand) throw new MediaQueueError('MEDIA_CANDIDATE_NOT_FOUND', 404);
-              const r = await queue.enqueue({ url: 'https://www.youtube.com/watch?v=' + cand.video_id, source: 'dot', actorId: actor.editor_id });
-              if (!r.existing) audit('media_dot_picked', actor.id, { job_id: r.job.job_id, video_id: r.job.video_id, editor: actor.id }, req.ip);
-              results.push({ video_id: cand.video_id, ok: true, existing: r.existing, job: r.job });
-            } catch (e) {
-              if (!(e instanceof MediaQueueError)) throw e;
-              results.push({ video_id: String(id).slice(0, 20), ok: false, error: e.code });
-            }
-          }
-          const previews = body.previews == null ? undefined : await channels.preview(body.previews);
-          res.json({ ok: true, translated, ...(previews ? { previews } : {}), picks: results, quota: await queue.dotQuota() });
-        } catch (e) { send(res, e); }
+        try { res.json({ ok: true, ...(await candidateRound(actor, req.body || {}, req.ip)) }); } catch (e) { send(res, e); }
       });
     }
     if (dotCorpora) {

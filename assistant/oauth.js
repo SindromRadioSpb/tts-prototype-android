@@ -12,10 +12,14 @@ const CODE_TTL_MS = 2 * 60 * 1000;
 const ACCESS_TTL_S = 3600;
 const REFRESH_TTL_MS = 30 * 24 * 3600 * 1000;
 const SCOPE = 'orders';
+// The owner's editorial connector (plan 2026-12-11-editor-connector): its own resource and scope, owner only.
+const EDITOR_SCOPE = 'editor';
 const STATE_MAX = 4096;
 const CONNECTIONS_MAX = 5;
 const MCP_PATH = '/mcp/assistant';
 const PR_PATH = '/.well-known/oauth-protected-resource' + MCP_PATH;
+const EDITOR_MCP_PATH = '/mcp/editor';
+const EDITOR_PR_PATH = '/.well-known/oauth-protected-resource' + EDITOR_MCP_PATH;
 const AS_PATH = '/.well-known/oauth-authorization-server';
 
 const run = (db, sql, p = []) => new Promise((res, rej) => db.run(sql, p, function (e) { e ? rej(e) : res(this); }));
@@ -31,6 +35,14 @@ function redirectAllowed(u) {
   if (url.protocol === 'https:') return true;
   return url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
 }
+// Editor rights reach every reader (review I1, 2026-12-11): an editor code goes only to a known assistant's callback,
+// so a lookalike client registered by anyone cannot phish the owner into handing them out. Hosts match exactly.
+const EDITOR_REDIRECT_HOSTS = new Set(['claude.ai', 'claude.com', 'chatgpt.com']);
+function editorRedirectAllowed(u) {
+  let url; try { url = new URL(String(u)); } catch (_) { return false; }
+  if (url.protocol === 'https:') return EDITOR_REDIRECT_HOSTS.has(url.hostname);
+  return url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+}
 function withParams(uri, params) {
   const u = new URL(uri);
   for (const [k, v] of Object.entries(params)) if (v != null && v !== '') u.searchParams.set(k, v);
@@ -40,20 +52,26 @@ const tokenError = (res, error, status = 400) => res.status(status).set('Cache-C
 
 function createAssistantOAuth({ db, now = () => new Date().toISOString() }) {
   const d = () => (typeof db === 'function' ? db() : db);
+  // Listeners told the ids of connections that stop living (the editor connector revokes its news editor).
+  const retireHooks = [];
+  const onRetire = fn => { retireHooks.push(fn); };
+  const told = async ids => { for (const fn of retireHooks) { try { await fn(ids); } catch (_) {} } };
 
-  async function issueTokens(conn) {
+  async function issueTokens(conn, scope = SCOPE) {
     const access = rnd(), refresh = rnd(), at = now();
     await run(d(), 'INSERT INTO assistant_tokens(token_sha256,connection_id,user_id,kind,expires_at) VALUES(?,?,?,?,?)',
       [sha(access), conn.connection_id, conn.user_id, 'access', later(at, ACCESS_TTL_S * 1000)]);
     await run(d(), 'INSERT INTO assistant_tokens(token_sha256,connection_id,user_id,kind,expires_at) VALUES(?,?,?,?,?)',
       [sha(refresh), conn.connection_id, conn.user_id, 'refresh', later(at, REFRESH_TTL_MS)]);
-    return { access_token: access, token_type: 'Bearer', expires_in: ACCESS_TTL_S, refresh_token: refresh, scope: SCOPE };
+    return { access_token: access, token_type: 'Bearer', expires_in: ACCESS_TTL_S, refresh_token: refresh, scope };
   }
 
   async function revokeForUser(userId) {
     const at = now();
+    const ids = (await all(d(), 'SELECT connection_id FROM assistant_connections WHERE user_id=? AND revoked_at IS NULL', [userId])).map(r => r.connection_id);
     await run(d(), 'UPDATE assistant_connections SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL', [at, userId]);
     await run(d(), 'DELETE FROM assistant_tokens WHERE user_id=?', [userId]);
+    if (ids.length) await told(ids);
   }
 
   // 2026-12-11 owner: several connections side by side (ChatGPT, the OpenAI plugin dashboard, …). Only the same
@@ -64,15 +82,18 @@ function createAssistantOAuth({ db, now = () => new Date().toISOString() }) {
     const at = now(), q = ids.map(() => '?').join(',');
     await run(d(), `UPDATE assistant_connections SET revoked_at=? WHERE connection_id IN (${q}) AND revoked_at IS NULL`, [at, ...ids]);
     await run(d(), `DELETE FROM assistant_tokens WHERE connection_id IN (${q})`, ids);
+    await told(ids);
   }
-  async function liveConnections(userId) {
+  // The limit of live connections counts within one scope: editor connections never push out the person's own.
+  async function liveConnections(userId, scope = SCOPE) {
     return all(d(), `SELECT connection_id, client_id, client_name, display_name, created_at FROM assistant_connections
-      WHERE user_id=? AND revoked_at IS NULL ORDER BY created_at DESC, rowid DESC`, [userId]);
+      WHERE user_id=? AND scope=? AND revoked_at IS NULL ORDER BY created_at DESC, rowid DESC`, [userId, scope]);
   }
   const sameClient = (c, r) => c.client_id === r.client_id;
 
+  // The person's assistant (scope orders): editor connections are not "the assistant" of the page and the materials.
   async function connection(userId) {
-    const c = await get(d(), 'SELECT connection_id, client_id, client_name, display_name, created_at, last_seen_at FROM assistant_connections WHERE user_id=? AND revoked_at IS NULL ORDER BY created_at DESC, rowid DESC LIMIT 1', [userId]);
+    const c = await get(d(), "SELECT connection_id, client_id, client_name, display_name, created_at, last_seen_at FROM assistant_connections WHERE user_id=? AND scope='orders' AND revoked_at IS NULL ORDER BY created_at DESC, rowid DESC LIMIT 1", [userId]);
     return c ? { ...c, assistant_name: c.display_name || c.client_name } : null;
   }
   // The person's own name for their assistant: one line, at most 40 characters. null when there is no connection.
@@ -80,20 +101,23 @@ function createAssistantOAuth({ db, now = () => new Date().toISOString() }) {
     const c = await connection(userId);
     if (!c) return null;
     // the name is the person's, not one client's: every live connection carries it
-    await run(d(), 'UPDATE assistant_connections SET display_name=? WHERE user_id=? AND revoked_at IS NULL', [name, userId]);
+    await run(d(), "UPDATE assistant_connections SET display_name=? WHERE user_id=? AND scope='orders' AND revoked_at IS NULL", [name, userId]);
     return connection(userId);
   }
 
-  // Bearer → { user_id, connection_id, client_name } for a live access token of a live connection; else null.
-  async function verifyBearer(req) {
+  // Bearer → { user_id, connection_id, client_name, scope } for a live access token of a live connection of `scope`;
+  // else null. An editor connection works only while its user is the owner (checked on every call).
+  async function verifyBearer(req, { scope = SCOPE } = {}) {
     const m = /^Bearer\s+([A-Za-z0-9_\-.~+/]+=*)$/.exec(String(req.get('authorization') || ''));
     if (!m) return null;
     const at = now();
-    const r = await get(d(), `SELECT t.user_id, t.connection_id, c.client_name FROM assistant_tokens t JOIN assistant_connections c ON c.connection_id=t.connection_id
+    const r = await get(d(), `SELECT t.user_id, t.connection_id, c.client_name, c.scope, u.role FROM assistant_tokens t
+      JOIN assistant_connections c ON c.connection_id=t.connection_id LEFT JOIN users u ON u.id=t.user_id
       WHERE t.token_sha256=? AND t.kind='access' AND t.expires_at > ? AND c.revoked_at IS NULL`, [sha(m[1]), at]);
-    if (!r) return null;
+    if (!r || r.scope !== scope) return null;
+    if (scope === EDITOR_SCOPE && String(r.role || '').toLowerCase() !== 'owner') return null;
     await run(d(), 'UPDATE assistant_connections SET last_seen_at=? WHERE connection_id=?', [at, r.connection_id]);
-    return { user_id: r.user_id, connection_id: r.connection_id, client_name: r.client_name };
+    return { user_id: r.user_id, connection_id: r.connection_id, client_name: r.client_name, scope: r.scope };
   }
 
   function install(rawApp, { origin, requireUser, requireCsrf, limiter = (req, res, next) => next() }) {
@@ -106,11 +130,13 @@ function createAssistantOAuth({ db, now = () => new Date().toISOString() }) {
         issuer: o, authorization_endpoint: o + '/assistant-oauth/authorize', token_endpoint: o + '/assistant-oauth/token',
         registration_endpoint: o + '/assistant-oauth/register', revocation_endpoint: o + '/assistant-oauth/revoke',
         response_types_supported: ['code'], grant_types_supported: ['authorization_code', 'refresh_token'],
-        code_challenge_methods_supported: ['S256'], token_endpoint_auth_methods_supported: ['none'], scopes_supported: [SCOPE],
+        code_challenge_methods_supported: ['S256'], token_endpoint_auth_methods_supported: ['none'], scopes_supported: [SCOPE, EDITOR_SCOPE],
       };
     };
     app.get(PR_PATH, (req, res) => res.set('Cache-Control', 'no-store').json({
       resource: origin(req) + MCP_PATH, authorization_servers: [origin(req)], scopes_supported: [SCOPE], bearer_methods_supported: ['header'] }));
+    app.get(EDITOR_PR_PATH, (req, res) => res.set('Cache-Control', 'no-store').json({
+      resource: origin(req) + EDITOR_MCP_PATH, authorization_servers: [origin(req)], scopes_supported: [EDITOR_SCOPE], bearer_methods_supported: ['header'] }));
     app.get(AS_PATH, (req, res) => res.set('Cache-Control', 'no-store').json(meta(req)));
 
     app.post('/assistant-oauth/register', limiter, json, async (req, res) => {
@@ -134,18 +160,24 @@ function createAssistantOAuth({ db, now = () => new Date().toISOString() }) {
       const uris = JSON.parse(c.redirect_uris_json);
       if (!uris.includes(String(q.redirect_uri || ''))) return res.status(400).type('text').send('invalid_redirect_uri');
       const resource = q.resource ? String(q.resource) : null;
-      if (resource && resource !== origin(req) + MCP_PATH) return res.status(400).type('text').send('invalid_target');
+      const byResource = { [origin(req) + MCP_PATH]: SCOPE, [origin(req) + EDITOR_MCP_PATH]: EDITOR_SCOPE };
+      if (resource && !byResource[resource]) return res.status(400).type('text').send('invalid_target');
       const back = e => res.redirect(302, withParams(q.redirect_uri, { error: e, state: q.state }));
       if (q.response_type !== 'code') return back('unsupported_response_type');
       if (q.code_challenge_method !== 'S256' || !/^[A-Za-z0-9_-]{43,128}$/.test(String(q.code_challenge || ''))) {
         return res.status(400).type('text').send('invalid_request: PKCE S256 required');
       }
-      if (q.scope && !String(q.scope).split(/\s+/).every(s => s === SCOPE)) return back('invalid_scope');
+      // One scope per request: from the resource, or from scope when no resource is named; never both kinds at once.
+      const asked = q.scope ? [...new Set(String(q.scope).split(/\s+/).filter(Boolean))] : [];
+      if (asked.length > 1 || (asked.length && ![SCOPE, EDITOR_SCOPE].includes(asked[0]))) return back('invalid_scope');
+      const scope = resource ? byResource[resource] : (asked[0] || SCOPE);
+      if (asked.length && asked[0] !== scope) return back('invalid_scope');
+      if (scope === EDITOR_SCOPE && !editorRedirectAllowed(q.redirect_uri)) return res.status(400).type('text').send('invalid_redirect_uri: not allowed for the editor connector');
       // state goes back byte for byte (the OpenAI dashboard sends a long base64 JSON); too long is refused, never cut.
       if (q.state != null && String(q.state).length > STATE_MAX) return res.status(400).type('text').send('invalid_request: state too long');
       const id = rnd(16);
-      await run(d(), 'INSERT INTO assistant_oauth_requests(id,client_id,redirect_uri,state,code_challenge,resource,expires_at) VALUES(?,?,?,?,?,?,?)',
-        [id, c.client_id, String(q.redirect_uri), q.state == null ? null : String(q.state), String(q.code_challenge), resource, later(now(), REQUEST_TTL_MS)]);
+      await run(d(), 'INSERT INTO assistant_oauth_requests(id,client_id,redirect_uri,state,code_challenge,resource,scope,expires_at) VALUES(?,?,?,?,?,?,?,?)',
+        [id, c.client_id, String(q.redirect_uri), q.state == null ? null : String(q.state), String(q.code_challenge), resource, scope, later(now(), REQUEST_TTL_MS)]);
       res.redirect(302, '/assistant-consent.html?i=' + encodeURIComponent(id));
     });
 
@@ -158,7 +190,7 @@ function createAssistantOAuth({ db, now = () => new Date().toISOString() }) {
       const r = await pending(req.params.id);
       res.set('Cache-Control', 'no-store');
       if (!r) return res.status(404).json({ ok: false, error: 'REQUEST_EXPIRED' });
-      res.json({ ok: true, client_name: r.client_name, redirect_host: new URL(r.redirect_uri).host });
+      res.json({ ok: true, client_name: r.client_name, redirect_host: new URL(r.redirect_uri).host, scope: r.scope || SCOPE });
     });
     app.post('/assistant-oauth/request/:id/:decision(approve|deny)', json, async (req, res) => {
       const auth = await requireUser(req, res, 'account'); if (!auth) return;
@@ -166,15 +198,17 @@ function createAssistantOAuth({ db, now = () => new Date().toISOString() }) {
       const r = await pending(req.params.id);
       if (!r) return res.status(404).json({ ok: false, error: 'REQUEST_EXPIRED' });
       await run(d(), 'DELETE FROM assistant_oauth_requests WHERE id=?', [r.id]);
-      if (req.params.decision === 'deny') return res.json({ ok: true, redirect: withParams(r.redirect_uri, { error: 'access_denied', state: r.state }) });
-      const live = await liveConnections(auth.user.id);
+      const scope = r.scope || SCOPE;
+      const denied = req.params.decision === 'deny' || (scope === EDITOR_SCOPE && String(auth.user.role || '').toLowerCase() !== 'owner');
+      if (denied) return res.json({ ok: true, redirect: withParams(r.redirect_uri, { error: 'access_denied', state: r.state }) });
+      const live = await liveConnections(auth.user.id, scope);
       const same = live.filter(c => sameClient(c, r));
       const others = live.filter(c => !sameClient(c, r));
       await retire([...same, ...others.slice(CONNECTIONS_MAX - 1)].map(c => c.connection_id));
       const conn = { connection_id: 'acn_' + rnd(12), user_id: auth.user.id };
       const keptName = (live.find(c => c.display_name) || {}).display_name || null;
-      await run(d(), 'INSERT INTO assistant_connections(connection_id,user_id,client_id,client_name,display_name,created_at) VALUES(?,?,?,?,?,?)',
-        [conn.connection_id, conn.user_id, r.client_id, r.client_name, keptName, now()]);
+      await run(d(), 'INSERT INTO assistant_connections(connection_id,user_id,client_id,client_name,display_name,scope,created_at) VALUES(?,?,?,?,?,?,?)',
+        [conn.connection_id, conn.user_id, r.client_id, r.client_name, scope === SCOPE ? keptName : null, scope, now()]);
       const code = rnd();
       await run(d(), `INSERT INTO assistant_oauth_codes(code_sha256,request_id,client_id,redirect_uri,code_challenge,user_id,connection_id,expires_at) VALUES(?,?,?,?,?,?,?,?)`,
         [sha(code), r.id, r.client_id, r.redirect_uri, r.code_challenge, conn.user_id, conn.connection_id, later(now(), CODE_TTL_MS)]);
@@ -191,17 +225,17 @@ function createAssistantOAuth({ db, now = () => new Date().toISOString() }) {
         if (row.client_id !== String(b.client_id || '') || row.redirect_uri !== String(b.redirect_uri || '')) return tokenError(res, 'invalid_grant');
         const challenge = crypto.createHash('sha256').update(String(b.code_verifier || '')).digest('base64url');
         if (challenge !== row.code_challenge) return tokenError(res, 'invalid_grant');
-        const live = await get(d(), 'SELECT connection_id FROM assistant_connections WHERE connection_id=? AND revoked_at IS NULL', [row.connection_id]);
+        const live = await get(d(), 'SELECT connection_id, scope FROM assistant_connections WHERE connection_id=? AND revoked_at IS NULL', [row.connection_id]);
         if (!live) return tokenError(res, 'invalid_grant');
-        return res.set('Cache-Control', 'no-store').json(await issueTokens({ connection_id: row.connection_id, user_id: row.user_id }));
+        return res.set('Cache-Control', 'no-store').json(await issueTokens({ connection_id: row.connection_id, user_id: row.user_id }, live.scope));
       }
       if (b.grant_type === 'refresh_token') {
-        const row = await get(d(), `SELECT t.*, c.client_id FROM assistant_tokens t JOIN assistant_connections c ON c.connection_id=t.connection_id
+        const row = await get(d(), `SELECT t.*, c.client_id, c.scope FROM assistant_tokens t JOIN assistant_connections c ON c.connection_id=t.connection_id
           WHERE t.token_sha256=? AND t.kind='refresh' AND t.expires_at > ? AND c.revoked_at IS NULL`, [sha(b.refresh_token || ''), now()]);
         if (!row || (b.client_id && String(b.client_id) !== row.client_id)) return tokenError(res, 'invalid_grant');
         const spent = await run(d(), 'DELETE FROM assistant_tokens WHERE token_sha256=?', [row.token_sha256]);
         if (!spent.changes) return tokenError(res, 'invalid_grant');
-        return res.set('Cache-Control', 'no-store').json(await issueTokens({ connection_id: row.connection_id, user_id: row.user_id }));
+        return res.set('Cache-Control', 'no-store').json(await issueTokens({ connection_id: row.connection_id, user_id: row.user_id }, row.scope));
       }
       return tokenError(res, 'unsupported_grant_type');
     });
@@ -213,7 +247,7 @@ function createAssistantOAuth({ db, now = () => new Date().toISOString() }) {
     });
   }
 
-  return { install, verifyBearer, revokeForUser, connection, rename };
+  return { install, verifyBearer, revokeForUser, connection, rename, onRetire };
 }
 
-module.exports = { createAssistantOAuth, MCP_PATH, PR_PATH, AS_PATH, SCOPE, redirectAllowed };
+module.exports = { createAssistantOAuth, MCP_PATH, PR_PATH, AS_PATH, SCOPE, EDITOR_SCOPE, EDITOR_MCP_PATH, EDITOR_PR_PATH, redirectAllowed };

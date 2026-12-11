@@ -30,7 +30,16 @@
       return;
     }
     csrf = me.csrf || '';
-    $('acClient').textContent = t('assistantConsent.client', { client: info.client_name || info.redirect_host, host: info.redirect_host });
+    var who = { client: info.client_name || info.redirect_host, host: info.redirect_host };
+    // The editor connector (scope "editor") is the owner's only: anyone else sees why and can only deny in the assistant.
+    if (info.scope === 'editor') {
+      if (!me.user || String(me.user.role || '').toLowerCase() !== 'owner') { show($('acOwnerOnly'), true); return; }
+      $('acClient').textContent = t('assistantConsent.editorClient', who);
+      $('acCan').textContent = t('assistantConsent.editorCan');
+      $('acCannot').textContent = t('assistantConsent.editorCannot');
+    } else {
+      $('acClient').textContent = t('assistantConsent.client', who);
+    }
     show($('acAllowBox'), true);
   }
 

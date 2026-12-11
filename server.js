@@ -229,7 +229,9 @@ app.use("/api/tutor", _tutorJson, (err, _req, res, next) => {
 const _globalJson = bodyParser.json({ limit: "10mb" });
 // The assistant connector reads its own body after the bearer check (assistant/mcp.js, 512 KB cap).
 const ASSISTANT_MCP_PATH = "/mcp/assistant";
-app.use((req, res, next) => ([TELEGRAM_WEBHOOK_PATH, ASSISTANT_MCP_PATH, AGENT_ACCESS_MCP_PATH, AGENT_ACCESS_TUTOR_MCP_PATH, AGENT_ACCESS_READ_TOGETHER_MCP_PATH, LEARNER_ARTIFACTS_PUT_PATH].includes(req.path) || GROUP_CORPUS_IMPORT_RE.test(req.path) || /^\/api\/yael(?:\/|$)/i.test(req.path) ? next() : _globalJson(req, res, next)));
+// The owner's editor connector reads its own body with its own limit (docs/superpowers/plans/2026-12-11-editor-connector.md).
+const { EDITOR_MCP_PATH } = require("./assistant/oauth");
+app.use((req, res, next) => ([TELEGRAM_WEBHOOK_PATH, ASSISTANT_MCP_PATH, EDITOR_MCP_PATH, AGENT_ACCESS_MCP_PATH, AGENT_ACCESS_TUTOR_MCP_PATH, AGENT_ACCESS_READ_TOGETHER_MCP_PATH, LEARNER_ARTIFACTS_PUT_PATH].includes(req.path) || GROUP_CORPUS_IMPORT_RE.test(req.path) || /^\/api\/yael(?:\/|$)/i.test(req.path) ? next() : _globalJson(req, res, next)));
 
 // ── Content-Security-Policy: REPORT-ONLY rollout ───────────────────────────
 // index.html is inline-script/style heavy, so we can't enforce a strict CSP
@@ -1554,9 +1556,9 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/lesson-artifact.js",
   "/js/table-niqqud-normalizer.js?v=735",
   "/js/product-telemetry.js?v=669",
-  "/i18n/locales/ru.js?v=987",
-  "/i18n/locales/en.js?v=987",
-  "/i18n/locales/he.js?v=987",
+  "/i18n/locales/ru.js?v=991",
+  "/i18n/locales/en.js?v=991",
+  "/i18n/locales/he.js?v=991",
 ];
 let shellIntegrityCache = null;
 function shellIntegrity() {
@@ -4870,6 +4872,20 @@ let _mediaTranslationReview;
 const mediaTranslationReview = () => _mediaTranslationReview ||= require('./mediaqueue/translationReview').createTranslationReview({
   db: require('./db/sqlite').getDb(), queue: lazyQueue, repo: getPublicationRepo(),
 });
+// dot-editor corrections of published lessons (docs/superpowers/specs/2026-12-01-dot-corrections-design.md); also the
+// editor connector's media_corrections_* tools.
+const mediaCorrectionsApi = (() => {
+  let c = null;
+  // A News correction (wave 2) rolled back from the owner's journal tab is handed to News.
+  const news = { owns: ref => newsStore().repo.ownsCorrection(ref), rollback: (...a) => newsStore().repo.rollbackCorrections(...a) };
+  const get = () => c || (c = require("./mediaqueue/mediaCorrections").createMediaCorrections({ repo: getPublicationRepo(), ownerActor: mediaOwnerActor, news, delegates: [atlasCorrectionsApi, byCorrectionsApi, personalCorrectionsApi] }));
+  return { apply: (...a) => get().apply(...a), rollback: (...a) => get().rollback(...a), list: (...a) => get().list(...a) };
+})();
+// audit_log.user_id references users(id): an editor's id rides in the detail (news, media queue, editor connector).
+const editorAwareAudit = (type, actorId, detail, ip) => {
+  const editor = typeof actorId === "string" && actorId.startsWith("editor:");
+  Promise.resolve(identityRepo.audit(type, editor ? null : actorId, editor ? { ...detail, editor: actorId } : detail, ip)).catch(() => {});
+};
 require("./mediaqueue/mediaQueueRoutes").mountMediaQueueRoutes(app, {
   queue: lazyQueue,
   translationReview: Object.fromEntries(['get','draft','inspectPublished','submit','observe'].map(k => [k, (...a) => mediaTranslationReview()[k](...a)])),
@@ -4888,13 +4904,7 @@ require("./mediaqueue/mediaQueueRoutes").mountMediaQueueRoutes(app, {
   editorLimiter: makeRateLimiter({ windowMs: 60_000, max: 30, name: "media-queue-editor" }),
   channels: lazyChannels,
   // dot-editor corrections of published lessons (docs/superpowers/specs/2026-12-01-dot-corrections-design.md).
-  corrections: (() => {
-    let c = null;
-    // A News correction (wave 2) rolled back from the owner's journal tab is handed to News.
-    const news = { owns: ref => newsStore().repo.ownsCorrection(ref), rollback: (...a) => newsStore().repo.rollbackCorrections(...a) };
-    const get = () => c || (c = require("./mediaqueue/mediaCorrections").createMediaCorrections({ repo: getPublicationRepo(), ownerActor: mediaOwnerActor, news, delegates: [atlasCorrectionsApi, byCorrectionsApi, personalCorrectionsApi] }));
-    return { apply: (...a) => get().apply(...a), rollback: (...a) => get().rollback(...a), list: (...a) => get().list(...a) };
-  })(),
+  corrections: mediaCorrectionsApi,
   atlasCorrections: atlasCorrectionsApi,
   benyehudaCorrections: byCorrectionsApi,
   personalCorrections: personalCorrectionsApi,
@@ -4903,6 +4913,20 @@ require("./mediaqueue/mediaQueueRoutes").mountMediaQueueRoutes(app, {
   // YAEL trainer v2: dot authors exams (null while the course is off).
   yaelCatalog: () => require("./yael-staging/routes.cjs").getCatalog(),
   yaelLessons: () => require("./yael-staging/routes.cjs").getLessons(),
+});
+// The owner's editorial connector /mcp/editor (docs/superpowers/plans/2026-12-11-editor-connector.md): the assistant's
+// OAuth with scope editor (owner only); each connection works as its own news editor, the same services dot's key uses.
+let _mediaCandidateRound = null;
+require("./editor/routes").installEditorConnector(app, {
+  origin: (req) => (req.hostname === "localhost" ? `http://localhost:${PORT}` : "https://linguistpro.kolosei.com"),
+  oauth: assistantApi.oauth,
+  editorAuth: () => newsStore().auth,
+  services: () => ({
+    harvester: newsStore().harvester, orders: newsStore().orders, cardTranslations: newsStore().cardTranslations, newsRepo: newsStore().repo,
+    queue: mediaQueue(), channels: mediaChannels(), mediaCorrections: mediaCorrectionsApi,
+    candidateRound: _mediaCandidateRound || (_mediaCandidateRound = require("./mediaqueue/candidateRound").createCandidateRound({ channels: mediaChannels(), queue: mediaQueue(), audit: editorAwareAudit })),
+  }),
+  audit: (type, actorId, detail) => editorAwareAudit(type, actorId, detail, null),
 });
 // Stage M3 (spec §5.2): each channel's RSS is read about once an hour (poll() skips channels read in the last 55 minutes),
 // first a few minutes after boot so frequent deploys do not leave candidates stale.

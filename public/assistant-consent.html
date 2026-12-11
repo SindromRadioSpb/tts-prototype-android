@@ -29,11 +29,12 @@ ul{margin:0 0 14px;padding-inline-start:20px}
   <p id="acExpired" hidden data-i18n="assistantConsent.expired">Запрос устарел. Начните подключение в ассистенте заново.</p>
   <a id="acSignin" class="ac-btn ac-primary" hidden href="/api/auth/google/start?mode=login"><span aria-hidden="true">G</span>&nbsp;<span data-i18n="assistantConsent.signin">Войти через Google</span></a>
   <p class="ac-review-row"><a id="acReview" class="ac-review" hidden href="/review-login.html" data-i18n="assistantConsent.reviewLogin">Вход для проверки</a></p>
+  <p id="acOwnerOnly" hidden data-i18n="assistantConsent.ownerOnly">Права редактора выдаёт только владелец LinguistPro. Войдите под учётной записью владельца или откажите.</p>
   <div id="acAllowBox" hidden>
     <p id="acClient"></p>
     <ul>
-      <li data-i18n="assistantConsent.can">Сможет: делать учебные материалы из текста, фото или документа, которые вы дадите ему в чате; брать ваши заказы с сайта; править материал, о котором вы попросили. Готовое попадает в «Мои материалы».</li>
-      <li data-i18n="assistantConsent.cannot">Не сможет: видеть материалы, о которых вы не просили, ваши настройки и данные других людей.</li>
+      <li id="acCan" data-i18n="assistantConsent.can">Сможет: делать учебные материалы из текста, фото или документа, которые вы дадите ему в чате; брать ваши заказы с сайта; править материал, о котором вы попросили. Готовое попадает в «Мои материалы».</li>
+      <li id="acCannot" data-i18n="assistantConsent.cannot">Не сможет: видеть материалы, о которых вы не просили, ваши настройки и данные других людей.</li>
     </ul>
     <p class="ac-muted" data-i18n="assistantConsent.revoke">Отключить можно в любой момент — на странице ассистента LinguistPro или в самом ассистенте.</p>
     <div class="ac-row">
@@ -42,10 +43,10 @@ ul{margin:0 0 14px;padding-inline-start:20px}
     </div>
   </div>
 </main>
-<script src="/i18n/locales/ru.js?v=987"></script>
-<script src="/i18n/locales/en.js?v=987"></script>
-<script src="/i18n/locales/he.js?v=987"></script>
+<script src="/i18n/locales/ru.js?v=991"></script>
+<script src="/i18n/locales/en.js?v=991"></script>
+<script src="/i18n/locales/he.js?v=991"></script>
 <script src="/i18n/index.js"></script>
-<script src="/js/assistant-consent.js?v=987"></script>
+<script src="/js/assistant-consent.js?v=991"></script>
 </body>
 </html>
