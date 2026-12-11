@@ -107,13 +107,13 @@ test('finish: READY with the number of changes; no accepted change → NO_CHANGE
   assert.deepEqual(await (await pc.forUser('ua')).pending(), []);
 });
 
-test('the sixth tool: submit_correction, annotated; instruction version 6', () => {
+test('the sixth tool: submit_correction, annotated; instruction version 7', () => {
   const names = TOOLS.map(t => t.name);
   assert.deepEqual(names, ['next_order', 'submit_part', 'submit_correction', 'finish_order', 'decline_order', 'order_status']);
   const t = TOOLS.find(x => x.name === 'submit_correction');
   assert.deepEqual(t.annotations, { readOnlyHint: false, destructiveHint: false, openWorldHint: false });
   assert.deepEqual(t.inputSchema.required, ['order_id', 'changes']);
-  assert.equal(INSTRUCTION_VERSION, 6);
+  assert.equal(INSTRUCTION_VERSION, 7);
 });
 
 // ── the person's routes ──
@@ -291,7 +291,7 @@ test('layer: an order without the layer field refuses gloss changes; the tool ta
   const t = TOOLS.find(x => x.name === 'submit_correction');
   assert.ok(t.inputSchema.properties.changes.items.properties.field.enum.includes('gloss'));
   assert.equal(t.inputSchema.properties.changes.items.properties.replacement.type, undefined, 'string or object');
-  assert.equal(INSTRUCTION_VERSION, 6);
+  assert.equal(INSTRUCTION_VERSION, 7);
 });
 
 // Live 3.11.979: a material the assistant built keeps its layer on the device only (the server has no paid answer for it),
@@ -414,7 +414,7 @@ test('hebrew typos: a small fix with its niqqud is taken; a different text or a 
   const r = await w.submitCorrection('ua', id, { changes: [
     { order_index: 0, field: 'hebrew_plain', replacement: 'מחסומים' },                 // no niqqud with it
     { order_index: 1, field: 'hebrew_plain', replacement: 'שלום עולם' },               // another text
-    { order_index: 2, field: 'hebrew_plain', replacement: 'י ם' },                     // words split
+    { order_index: 2, field: 'hebrew_plain', replacement: 'יום ולילה' },               // other words
   ] });
   assert.deepEqual(r.results.map(x => x.code), ['CORRECTION_HEBREW_NEEDS_NIQQUD', 'CORRECTION_HEBREW_TOO_DIFFERENT', 'CORRECTION_HEBREW_TOO_DIFFERENT']);
   const bad = await w.submitCorrection('ua', id, { changes: [
@@ -428,4 +428,22 @@ test('hebrew typos: a small fix with its niqqud is taken; a different text or a 
   ] });
   assert.deepEqual(ok.results.map(x => x.status), ['pending', 'pending']);
   assert.deepEqual((await (await pc.forUser('ua')).pending()).map(c => [c.field, c.replacement]), [['hebrew_niqqud', 'יֵשׁ מַחְסוֹמִים'], ['hebrew_plain', 'יש מחסומים']]);
+});
+
+// Live 3.11.981: the commonest typo in a built material is a word split or joined by a space ("ה רגיז" for "הרגיז").
+test('hebrew typos: a split or joined word is a typo; many space changes or a different word are not', async () => {
+  const { w, clouds } = await setup();
+  clouds.ua.set('tk-1', JSON.stringify({ texts: [{ title: 'Рассказ', rows: [
+    { row_id: 's0', order_index: 0, hebrew_plain: 'וזה כל כך ה רגיז', hebrew_niqqud: 'וְזֶה כָּל כָּךְ הִרְגִּיז', russian: 'и это так злило', translit: '', translit_ru: '' },
+    { row_id: 's1', order_index: 1, hebrew_plain: 'הוא היה קטן', hebrew_niqqud: 'הוּא הָיָה קָטָן', russian: 'он был маленьким', translit: '', translit_ru: '' }] }] }));
+  await w.orderCorrection('ua', { text_key: 'tk-1', note: 'опечатки', fields: ['hebrew_plain'] });
+  const id = (await w.nextOrder('ua')).order.order_id;
+  const r = await w.submitCorrection('ua', id, { changes: [
+    { order_index: 0, field: 'hebrew_plain', replacement: 'וזה כל כך הרגיז' },
+    { order_index: 0, field: 'hebrew_niqqud', replacement: 'וְזֶה כָּל כָּךְ הִרְגִּיז' },
+    { order_index: 1, field: 'hebrew_plain', replacement: 'ה ו א היה קטן' },
+    { order_index: 1, field: 'hebrew_niqqud', replacement: 'הוּא הָיָה קָטָן' },
+  ] });
+  assert.deepEqual(r.results.map(x => x.status + ':' + (x.code || '')),
+    ['pending:', 'noop:', 'rejected:CORRECTION_HEBREW_TOO_DIFFERENT', 'noop:']);
 });
