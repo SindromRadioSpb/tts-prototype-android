@@ -5045,6 +5045,29 @@ function noticeWordGlossOutcome(outcome) {
     .replace('{rejected}', String(outcome.rejected)).replace('{stored}', String(outcome.stored || 0)));
 }
 
+// The link an assistant gives after a chat order (/library.html?open=assistant:…): the material may not be on this device yet.
+function roomAssistantLinkPlan(key, state) {
+  if (state && state.local) return 'open';
+  if (!/^assistant:/.test(String(key || ''))) return 'none';
+  return state && state.signedIn ? 'sync' : 'signin';
+}
+// Not on the device: sync (signed in, this profile's account), look again; signed out: invite to sign in (the ☁ dialog).
+async function roomAssistantLinkOpen(key) {
+  let signedIn = false;
+  try { const CS = window.CloudSync; const s = CS ? await CS.me() : null; signedIn = !!(s && s.user && roomCloudAccountBinding(s.user.id).ok); } catch (_) {}
+  const step = roomAssistantLinkPlan(key, { local: false, signedIn });
+  if (step === 'signin') {
+    roomToast(tt('room.assistantLink.signIn', 'Войдите, чтобы открыть материал'), tt('room.assistantLink.signInAction', 'Войти'), () => { location.hash = '#cloud'; }, 15000);
+    return null;
+  }
+  if (step !== 'sync') return null;
+  roomToast(tt('room.assistantLink.loading', 'Материал загружается…'), null, null, 20000);
+  try { await roomCloudMaybeResync(true); } catch (_) {}
+  let row = null;
+  try { row = (await localDb.dbQuery('SELECT id, title FROM texts WHERE text_key = ? LIMIT 1', [key]))[0] || null; } catch (_) {}
+  if (!row) roomToast(tt('room.assistantLink.missing', 'Материал ещё не дошёл'), tt('room.assistantLink.retry', 'Повторить'), () => { location.reload(); }, 15000);
+  return row;
+}
 function roomToast(msg, actionLabel, actionFn, ttlMs) {
   try {
     if (!_roomToastEl) { _roomToastEl = el('div', { class: 'room-toast' }); document.body.appendChild(_roomToastEl); }
@@ -17608,9 +17631,11 @@ async function boot() {
     // shipped canon are unrelated to its first readable table.
     if ((initialQuery.has('my_text') || initialQuery.has('open')) &&
         !['corpus_work', 'public_corpus', 'group_corpus'].some(key => initialQuery.has(key))) {
-      const row = initialQuery.has('my_text')
+      let row = initialQuery.has('my_text')
         ? await localDb.getTextByIdLite(initialQuery.get('my_text'))
         : (await localDb.dbQuery('SELECT id, title FROM texts WHERE text_key = ? LIMIT 1', [initialQuery.get('open')]))[0];
+      // an assistant's link to a material that has not reached this device yet
+      if (!row && !initialQuery.has('my_text')) row = await roomAssistantLinkOpen(initialQuery.get('open'));
       if (row) {
         activeTrack = 'corpus';
         _roomPresentationReady = true;

@@ -5879,3 +5879,4 @@ Object.assign(window.I18N_LOCALES.he.assistantStudio, {"correctHebrewTypos":"{na
 Object.assign(window.I18N_LOCALES.he.assistantStudio, {"correctionReady":"העוזר סיים את התיקון של «{title}» — מה השתנה מופיע ב«תיקוני העוזר»."});
 Object.assign(window.I18N_LOCALES.he.assistantStudio, {"fieldShort":{"gloss":"השכבה «בהקשר (AI)»"},"changeWords":"מילים {list}"});
 Object.assign(window.I18N_LOCALES.he.assistantStudio, {"changePhrases":"צירופים"});
+Object.assign(window.I18N_LOCALES.he.room, {"assistantLink":{"loading":"החומר נטען…","signIn":"התחברו כדי לפתוח את החומר","signInAction":"התחברות","missing":"החומר עוד לא הגיע למכשיר הזה","retry":"לנסות שוב"}});

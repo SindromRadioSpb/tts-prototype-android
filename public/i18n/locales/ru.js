@@ -5885,3 +5885,4 @@ Object.assign(window.I18N_LOCALES.ru.assistantStudio, {"correctHebrewTypos":"{na
 Object.assign(window.I18N_LOCALES.ru.assistantStudio, {"correctionReady":"Ассистент выполнил правку «{title}» — что изменилось, видно в «Правках ассистента»."});
 Object.assign(window.I18N_LOCALES.ru.assistantStudio, {"fieldShort":{"gloss":"Слой «В контексте (ИИ)»"},"changeWords":"слова {list}"});
 Object.assign(window.I18N_LOCALES.ru.assistantStudio, {"changePhrases":"сочетания"});
+Object.assign(window.I18N_LOCALES.ru.room, {"assistantLink":{"loading":"Материал загружается…","signIn":"Войдите, чтобы открыть материал","signInAction":"Войти","missing":"Материал ещё не дошёл до этого устройства","retry":"Повторить"}});

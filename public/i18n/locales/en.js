@@ -5870,3 +5870,4 @@ Object.assign(window.I18N_LOCALES.en.assistantStudio, {"correctHebrewTypos":"{na
 Object.assign(window.I18N_LOCALES.en.assistantStudio, {"correctionReady":"The assistant finished the correction of «{title}» — see what changed in «Assistant’s corrections»."});
 Object.assign(window.I18N_LOCALES.en.assistantStudio, {"fieldShort":{"gloss":"The «In context (AI)» layer"},"changeWords":"words {list}"});
 Object.assign(window.I18N_LOCALES.en.assistantStudio, {"changePhrases":"phrases"});
+Object.assign(window.I18N_LOCALES.en.room, {"assistantLink":{"loading":"Loading the material…","signIn":"Sign in to open the material","signInAction":"Sign in","missing":"The material has not reached this device yet","retry":"Retry"}});
