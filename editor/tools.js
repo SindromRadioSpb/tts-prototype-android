@@ -5,7 +5,13 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const AdmZip = require('adm-zip');
 const NewsDraft = require('./newsDraft');
+const MediaJob = require('./mediaJob');
+const { buildMediaArchive } = require('./mediaArchive');
+// Codes of the archive itself (mediaqueue/dailyPublisher.js ARCHIVE_CODE): the archive is rebuilt after a fix; any
+// other refusal (MEDIA_PUBLISH_RETRY, MEDIA_DAILY_DRAFT_BUSY) wants the very same archive again.
+const MEDIA_ARCHIVE_CODE = /^(MATERIAL_|PACKAGE_|ZIP_|MANIFEST_|CANONICAL_|GRAPH_|PLAYBACK_SOURCE_INVALID|SOURCE_SNAPSHOT_INVALID)/;
 const { buildPack } = require('../scripts/news/build-pack');
 const CLOSE_AFTER_MS = 3600 * 1000;
 // news_candidates answers stay near 200 KB in all: a page of candidates plus capped interests and reading.
@@ -88,8 +94,25 @@ TOOLS.push(
   { name: 'news_publish', description: 'Publish your work: the server builds the pack from the folder exactly like dot\'s build-pack and takes it in. Articles that fail the check are left out (reported in the receipt) and the rest are published. Answer: the receipt and links to the published articles. Publishing the same work again returns the same receipt. Tell the owner the result.',
     inputSchema: obj({ work_id: workId }, ['work_id']) },
 );
-const READ_ONLY = new Set(['news_check', 'news_read_article', 'news_read_overview', 'news_candidates', 'editor_status', 'editor_instructions', 'news_orders_list', 'news_card_translations_next', 'news_corrections_journal', 'media_corrections_journal', 'media_candidates']);
-const DESTRUCTIVE = new Set(['news_drop_article', 'news_fail_order', 'news_corrections_submit', 'news_corrections_rollback', 'media_corrections_submit', 'media_corrections_rollback']);
+// Phase C (Tasks 8–9): a Mediatheque video — the ASR segments of the home PC, one table row per segment.
+TOOLS.push(
+  { name: 'media_take_job', description: 'Take a Mediatheque video into your work (without job_id: the next one, owner\'s orders first). It is held for you for 4 hours (dot will not get it). Returns work_id, the job (YouTube url, title, channel, length), how many ASR segments there are, the VAD gaps (stretches the ASR skipped — never fill them with invented text) and the technical QC flags. Read segments with media_read_segments.',
+    inputSchema: obj({ job_id: { type: 'string', maxLength: 80 } }) },
+  { name: 'media_read_segments', description: 'Read ASR segments from..to (at most 100 at a time): i, start_ms, end_ms, the ASR text, and your row if you already wrote one.',
+    inputSchema: obj({ work_id: workId, from: { type: 'integer', minimum: 0 }, to: { type: 'integer', minimum: 0 } }, ['work_id']) },
+  { name: 'media_submit_rows', description: 'Write table rows for segments from..to — exactly one item per segment, in order (at most 100): he_plain (the segment\'s Hebrew, recognition errors corrected by sense, not retold), he_niqqud (the same words), translit, translit_ru, ru (the exact translation of the line), optional en, and the «в контексте (ИИ)» words of the row as glosses [{ gloss }] — exactly one per Hebrew word of he_niqqud — with optional mwe [{ from, to, gloss }]. { drop: true } for a segment without speech (music, noise). Timing is never yours: it stays the ASR\'s. Each refused row comes back in problems with a code; the rest is saved.',
+    inputSchema: obj({ work_id: workId, from: { type: 'integer', minimum: 0 }, to: { type: 'integer', minimum: 0 }, rows: { type: 'array', maxItems: 100, items: { type: 'object' } } }, ['work_id', 'from', 'to', 'rows']) },
+  { name: 'media_set_quality', description: 'The honest limitations of the lesson for its quality report: quiet speech, mixed Hebrew/Arabic, places where the ASR is doubtful (up to 30 lines, each up to 300 characters). Replaces the previous list.',
+    inputSchema: obj({ work_id: workId, limitations: { type: 'array', maxItems: 30, items: { type: 'string', maxLength: 300 } } }, ['work_id', 'limitations']) },
+  { name: 'media_fail_job', description: 'Refuse a video you took when no lesson can be made of it (speech not in Hebrew, the ASR is unusable, music without speech) — with a short reason the owner will see.',
+    inputSchema: obj({ job_id: { type: 'string', maxLength: 80 }, reason: str(300) }, ['job_id', 'reason']) },
+);
+TOOLS.push(
+  { name: 'media_publish', description: 'Publish the lesson: the server builds the learning archive from your rows (timing from the ASR, the YouTube link of the job, your «в контексте (ИИ)» words, the quality report) and publishes it into «Видео дня». Every segment needs a row or drop first. title_ru — the lesson\'s Russian title (else the video\'s). Answer: the material and its link. Publishing again returns the same material. Tell the owner the result.',
+    inputSchema: obj({ work_id: workId, title_ru: { type: 'string', maxLength: 300 } }, ['work_id']) },
+);
+const READ_ONLY = new Set(['media_read_segments', 'news_check', 'news_read_article', 'news_read_overview', 'news_candidates', 'editor_status', 'editor_instructions', 'news_orders_list', 'news_card_translations_next', 'news_corrections_journal', 'media_corrections_journal', 'media_candidates']);
+const DESTRUCTIVE = new Set(['media_fail_job', 'news_drop_article', 'news_fail_order', 'news_corrections_submit', 'news_corrections_rollback', 'media_corrections_submit', 'media_corrections_rollback']);
 for (const t of TOOLS) t.annotations = { readOnlyHint: READ_ONLY.has(t.name), destructiveHint: DESTRUCTIVE.has(t.name), openWorldHint: false };
 const PHASE_A_TOOLS = TOOLS.map(t => t.name);
 
@@ -137,6 +160,22 @@ function createEditorTools(deps) {
     return fs.existsSync(receiptFile(dir)) ? { fail: err('WORK_PUBLISHED') } : { dir };
   };
   const clock = () => (d.now ? d.now() : Date.now());
+  // A media work folder: job.json, segments.json (ASR), rows.json (the assistant's rows by segment index), quality.json.
+  function mediaAt(actor, a, { write = false } = {}) {
+    const o = write ? openDir(actor, a) : { dir: workDir(actor, a) };
+    if (o.fail) return o;
+    const dir = o.dir;
+    const meta = dir && d.ws.meta(dir);
+    if (!meta || meta.kind !== 'media') return { fail: err('WORK_NOT_FOUND') };
+    const seg = loadJson(path.join(dir, 'segments.json')) || {};
+    return { dir, job: loadJson(path.join(dir, 'job.json')) || {}, segments: seg.segments || [], gaps: seg.gaps || [], audio: seg.audio || null,
+      rows: loadJson(path.join(dir, 'rows.json')) || {}, quality: loadJson(path.join(dir, 'quality.json')) || { limitations: [] } };
+  }
+  function mediaLeft(dir) {
+    const seg = loadJson(path.join(dir, 'segments.json')) || {}, rows = loadJson(path.join(dir, 'rows.json')) || {};
+    const done = Object.keys(rows).length;
+    return { rows_done: done, rows_total: (seg.segments || []).length, dropped: Object.values(rows).filter(r => r && r.drop).length };
+  }
   const later = d.later || (fn => { const t = setTimeout(fn, CLOSE_AFTER_MS); if (t.unref) t.unref(); });
   function articleAt(actor, a, { write = false } = {}) {
     const o = write ? openDir(actor, a) : { dir: workDir(actor, a) };
@@ -276,6 +315,80 @@ function createEditorTools(deps) {
       writeJson(file, r.ov);
       return { ok: true, problems: r.problems, left: NewsDraft.readOverview(r.ov).length };
     },
+    // mediaqueue/mediaQueueRoutes.js GET …/jobs/next + …/jobs/:id/asr-zip (taking = downloading the ASR ZIP).
+    async media_take_job(actor, a) {
+      let id = a.job_id ? String(a.job_id) : null;
+      if (!id) { const next = await d.queue.nextForDot(); if (!next) return { ok: true, job: null, your_work: d.ws.list(actor.editor_id) }; id = next.job_id; }
+      let bytes;
+      try { bytes = fs.readFileSync(await d.queue.asrZipPath(id)); }
+      catch (e) { if (e && e.code === 'ENOENT') return { ok: false, error: 'MEDIA_ASR_UNAVAILABLE', job_id: id }; throw e; }
+      let asr;
+      try { asr = MediaJob.segmentsFromAsrZip(bytes); }
+      catch (e) {
+        if (!(e && /^MEDIA_ASR_/.test(e.code))) throw e;
+        // The video is taken so the assistant can refuse it with media_fail_job and a reason the owner will see.
+        await d.queue.takeForDot(id, actor.editor_id);
+        return { ok: false, error: e.code, job_id: id, next: 'media_fail_job' };
+      }
+      const job = await d.queue.takeForDot(id, actor.editor_id);
+      const info = { job_id: job.job_id, url: job.url, title: job.title || null, channel_title: job.channel_title || null, duration_sec: job.duration_sec || null };
+      const z = new AdmZip();
+      z.addFile('job.json', Buffer.from(JSON.stringify({ ...info, video_id: job.video_id || null })));
+      z.addFile('segments.json', Buffer.from(JSON.stringify({ segments: asr.segments, gaps: asr.gaps, audio: asr.audio })));
+      z.addFile('qc.json', Buffer.from(JSON.stringify(asr.qc || null)));
+      const { work_id, reopened } = d.ws.open(actor.editor_id, 'media', job.job_id, z.toBuffer());
+      audit('media_job_dot_taken', actor, { job_id: job.job_id });
+      const qc = asr.qc && Buffer.byteLength(JSON.stringify(asr.qc)) <= 20 * 1024 ? asr.qc : null;
+      return { ok: true, work_id, reopened, job: info, segment_count: asr.segments.length, gaps: asr.gaps.slice(0, 200), qc, left: mediaLeft(d.ws.dir(actor.editor_id, work_id)) };
+    },
+    async media_read_segments(actor, a) {
+      const m = mediaAt(actor, a); if (m.fail) return m.fail;
+      const from = Math.max(0, Number.isInteger(a.from) ? a.from : 0);
+      const to = Math.min(m.segments.length - 1, Number.isInteger(a.to) ? a.to : from + 99, from + 99);
+      return { ok: true, segment_count: m.segments.length,
+        segments: m.segments.slice(from, to + 1).map(s => ({ ...s, ...(m.rows[s.i] ? { row: m.rows[s.i] } : {}) })) };
+    },
+    async media_submit_rows(actor, a) {
+      const m = mediaAt(actor, a, { write: true }); if (m.fail) return m.fail;
+      if (fs.existsSync(path.join(m.dir, '.sent'))) return err('MEDIA_PUBLISH_PENDING');
+      // Saving rows keeps the video held (4 hours from now), so a long video is not handed back to dot mid-work.
+      await d.queue.takeForDot(m.job.job_id, actor.editor_id);
+      const { from, to, rows } = a;
+      if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to < from || to >= m.segments.length || !Array.isArray(rows) || rows.length !== to - from + 1 || rows.length > 100)
+        return { ok: true, problems: [{ code: 'ROWS_RANGE_MISMATCH', segment_count: m.segments.length }], left: mediaLeft(m.dir) };
+      const problems = [];
+      rows.forEach((item, k) => { const c = MediaJob.checkRow(item, from + k); problems.push(...c.problems); if (c.row) m.rows[from + k] = c.row; });
+      writeJson(path.join(m.dir, 'rows.json'), m.rows);
+      fs.rmSync(path.join(m.dir, '.archive.zip'), { force: true });
+      d.ws.keep(actor.editor_id, a.work_id);
+      return { ok: true, problems, left: mediaLeft(m.dir) };
+    },
+    async media_set_quality(actor, a) {
+      const m = mediaAt(actor, a, { write: true }); if (m.fail) return m.fail;
+      if (fs.existsSync(path.join(m.dir, '.sent'))) return err('MEDIA_PUBLISH_PENDING');
+      await d.queue.takeForDot(m.job.job_id, actor.editor_id);
+      const list = a.limitations;
+      if (!Array.isArray(list) || list.length > 30 || !list.every(x => typeof x === 'string' && x.trim() && x.length <= 300)) return err('QUALITY_INVALID');
+      writeJson(path.join(m.dir, 'quality.json'), { limitations: list.map(x => x.trim()) });
+      fs.rmSync(path.join(m.dir, '.archive.zip'), { force: true });
+      d.ws.keep(actor.editor_id, a.work_id);
+      return { ok: true };
+    },
+    // mediaqueue/mediaQueueRoutes.js POST …/jobs/:id/fail
+    // mediaqueue/mediaQueueRoutes.js POST …/jobs/:id/archive — one publish per folder at a time, like news_publish.
+    async media_publish(actor, a) {
+      const key = actor.editor_id + '/' + String(a.work_id || '');
+      if (publishing.has(key)) return publishing.get(key);
+      const p = mediaPublishNow(actor, a).finally(() => publishing.delete(key));
+      publishing.set(key, p);
+      return p;
+    },
+    async media_fail_job(actor, a) {
+      const job = await d.queue.dotFail(String(a.job_id || ''), actor.editor_id, { reason: a.reason });
+      audit('media_job_dot_refused', actor, { job_id: job.job_id });
+      d.ws.close(actor.editor_id, 'm_' + job.job_id);
+      return { ok: true, job: { job_id: job.job_id, status: job.status } };
+    },
     async news_check(actor, a) {
       const dir = workDir(actor, a); if (!dir) return err('WORK_NOT_FOUND');
       const b = await buildCoded(dir, { checkOnly: true, producer: actor.label, now: clock() });
@@ -322,6 +435,42 @@ function createEditorTools(deps) {
     try { return { built: await buildPack(dir, opt) }; }
     catch (e) { const m = String(e && e.message || ''); if (/^ARCHIVE_ORDER_[A-Z_]+$/.test(m)) return { fail: err(m) }; throw e; }
   };
+  async function mediaPublishNow(actor, a) {
+    const m = mediaAt(actor, a); if (m.fail) return m.fail;
+    const saved = fs.existsSync(receiptFile(m.dir)) ? loadJson(receiptFile(m.dir)) : null;
+    if (saved) return { ok: true, already: true, ...saved };
+    // The same archive for every retry (the queue knows a repeat by its bytes): built once, kept until the rows change.
+    const zipFile = path.join(m.dir, '.archive.zip');
+    let bytes = fs.existsSync(zipFile) ? fs.readFileSync(zipFile) : null;
+    if (!bytes) {
+      const stamp = path.join(m.dir, '.exported_at');
+      if (!fs.existsSync(stamp)) fs.writeFileSync(stamp, new Date(clock()).toISOString());
+      try {
+        ({ bytes } = await buildMediaArchive({ job: m.job, segments: m.segments, audio: m.audio, rows: m.rows, limitations: m.quality.limitations || [], label: actor.label,
+          title: a.title_ru || null, exportedAt: fs.readFileSync(stamp, 'utf8') }));
+      } catch (e) {
+        if (e && e.code === 'MEDIA_ROWS_INCOMPLETE') return { ok: false, error: e.code, missing: e.missing };
+        if (e && /^MEDIA_ROWS_/.test(e.code)) return err(e.code);
+        throw e;
+      }
+      fs.writeFileSync(zipFile, bytes);
+    }
+    // Sent: from now on the rows stay as sent until the server refuses the archive itself; a changed archive after
+    // MEDIA_PUBLISH_RETRY could become a second public material when the first one already reached the corpus.
+    fs.writeFileSync(path.join(m.dir, '.sent'), new Date(clock()).toISOString());
+    let r;
+    try { r = await d.dailyPublisher.publish(m.job.job_id, actor.editor_id, bytes); }
+    catch (e) {
+      if (e && MEDIA_ARCHIVE_CODE.test(String(e.code || ''))) { fs.rmSync(zipFile, { force: true }); fs.rmSync(path.join(m.dir, '.sent'), { force: true }); }
+      throw e;
+    }
+    const result = { material: r.material, url: '/library.html?public_corpus=' + encodeURIComponent(r.material.slug) + '&public_work=' + encodeURIComponent(r.material.workId) };
+    fs.writeFileSync(receiptFile(m.dir), JSON.stringify(result));
+    audit('media_job_published', actor, { job_id: m.job.job_id, slug: r.material.slug, work_id: r.material.workId, repeat: !!r.repeat });
+    if (d.translationReview && d.translationReview.observe && !r.repeat) Promise.resolve().then(() => d.translationReview.observe(m.job.job_id)).catch(() => {});
+    later(() => d.ws.close(actor.editor_id, a.work_id));
+    return { ok: true, ...result };
+  }
   async function publishNow(actor, a) {
       const dir = workDir(actor, a); if (!dir) return err('WORK_NOT_FOUND');
       const saved = fs.existsSync(receiptFile(dir)) ? loadJson(receiptFile(dir)) : null;

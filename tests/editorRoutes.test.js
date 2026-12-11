@@ -35,7 +35,7 @@ async function harness({ globalJson = false } = {}) {
       harvester: { nextEdition: async () => null }, orders: { list: async () => [], fail: async (...a) => { calls.push(a); return {}; } },
       cardTranslations: { next: async () => [], submit: async () => [] },
       newsRepo: {}, queue: { nextForDot: async () => null, dotQuota: async () => ({}) }, channels: { candidates: async () => [] },
-      candidateRound: async () => ({}), mediaCorrections: {}, ws: { list: () => [] }, packRate: { over: () => false },
+      candidateRound: async () => ({}), mediaCorrections: {}, ws: { list: () => [] }, packRate: { over: () => false }, dailyPublisher: {}, translationReview: {},
     }) });
   const server = await new Promise(r => { const s = app.listen(0, () => r(s)); });
   base = 'http://127.0.0.1:' + server.address().port;

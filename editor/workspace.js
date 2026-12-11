@@ -9,7 +9,7 @@ const AdmZip = require('adm-zip');
 
 const TTL_MS = 24 * 3600 * 1000;
 const EDITOR = /^ned_[A-Za-z0-9]{1,32}$/;
-const WORK = /^[eo]_[A-Za-z0-9_-]{1,80}$/;
+const WORK = /^[eom]_[A-Za-z0-9_-]{1,80}$/;
 const TOUCHED = '.touched';
 const fail = (code, status = 400) => { throw Object.assign(new Error(code), { code, status }); };
 
@@ -31,7 +31,7 @@ function createWorkspace({ root, now = () => Date.now() }) {
   const editorDir = editorId => (EDITOR.test(String(editorId)) ? path.join(root, editorId) : null);
   const touch = dir => fs.writeFileSync(path.join(dir, TOUCHED), String(now()));
   const workId = (kind, refId) => {
-    const id = (kind === 'edition' ? 'e_' : kind === 'order' ? 'o_' : fail('WORK_KIND_INVALID')) + String(refId);
+    const id = (kind === 'edition' ? 'e_' : kind === 'order' ? 'o_' : kind === 'media' ? 'm_' : fail('WORK_KIND_INVALID')) + String(refId);
     return WORK.test(id) ? id : fail('WORK_ID_INVALID');
   };
 

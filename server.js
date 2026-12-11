@@ -4934,6 +4934,8 @@ require("./editor/routes").installEditorConnector(app, {
     // Taken News editions and orders unpack here (one folder per editor, swept after 24 hours untouched).
     ws: editorWorkspace(),
     packRate: newsPackRate,
+    // The same publication into «Видео дня» and shadow translation review that dot's archive upload uses.
+    dailyPublisher: dailyPublisher(), translationReview: mediaTranslationReview(),
   }),
   audit: (type, actorId, detail) => editorAwareAudit(type, actorId, detail, null),
 });

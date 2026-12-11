@@ -9,7 +9,7 @@ const { createDotTask } = require('../news/newsDotTask');
 const { createMediaDotTask } = require('../mediaqueue/mediaDotTask');
 
 // editorAuth: () => the news editor auth. services: () => { harvester, orders, cardTranslations, newsRepo, queue,
-// channels, candidateRound, mediaCorrections, ws, packRate }.
+// channels, candidateRound, mediaCorrections, ws, packRate, dailyPublisher, translationReview }.
 function installEditorConnector(app, { origin, oauth, editorAuth, services, audit = () => {} }) {
   oauth.onRetire(async ids => { for (const id of ids) await editorAuth().revokeConnectionEditor(id); });
   const newsTask = createDotTask(), mediaTask = createMediaDotTask();
@@ -19,6 +19,7 @@ function installEditorConnector(app, { origin, oauth, editorAuth, services, audi
     queue: lazy('queue'), channels: lazy('channels'), mediaCorrections: lazy('mediaCorrections'),
     candidateRound: (...a) => services().candidateRound(...a),
     ws: lazy('ws'), packRate: lazy('packRate'),
+    dailyPublisher: lazy('dailyPublisher'), translationReview: lazy('translationReview'),
     newsTask: { meta: () => newsTask.meta(), text: () => newsTask.get().text },
     mediaTask: { meta: () => mediaTask.meta(), text: () => mediaTask.get().text },
     audit: (type, actorId, detail) => audit(type, actorId, detail),
