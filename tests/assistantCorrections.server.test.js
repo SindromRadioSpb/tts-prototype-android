@@ -20,7 +20,7 @@ function copy(rows) {
 }
 const ROWS = [['מחסום', 'шлагбаум'], ['יש מחסום', 'есть шлагбаум'], ['ים', 'море']];
 
-async function setup() {
+async function setup({ wrap = j => j } = {}) {
   const db = new sqlite3.Database(':memory:');
   await exec(db, 'PRAGMA foreign_keys=ON;' + mig('020_identity.sql') + mig('122_assistant_orders.sql') + mig('105_publication_corrections.sql'));
   await exec(db, "INSERT INTO users(id, role) VALUES ('ua','learner'),('ub','learner'),('own','owner')");
@@ -33,7 +33,7 @@ async function setup() {
   };
   const pc = createPersonalCorrections({ db, artifacts, ownerId: async () => 'own' });
   const repo = createOrdersRepo({ db });
-  const w = createOrderWork({ repo, artifacts, assistantName: async () => 'ChatGPT', corrections: uid => pc.forUser(uid) });
+  const w = createOrderWork({ repo, artifacts, assistantName: async () => 'ChatGPT', corrections: async uid => wrap(await pc.forUser(uid)) });
   return { db, repo, w, pc, clouds };
 }
 const ALL = ['russian', 'hebrew_niqqud', 'translit', 'translit_ru'];
@@ -164,4 +164,49 @@ test('routes: order a correction, see its changes, roll back; another person get
   const back = await as('ua', 'POST', `/api/me/assistant/orders/${id}/rollback`, { correction_id: seen.body.changes[0].correction_id });
   assert.equal(back.status, 200);
   assert.equal(back.body.rolled_back, 1);
+});
+
+test('undo of an applied change the cloud copy does not show yet says so, and can be retried later', async () => {
+  const { w, pc, clouds } = await setup();
+  await w.orderCorrection('ua', { text_key: 'tk-1', note: 'x', fields: ['russian'] });
+  const id = (await w.nextOrder('ua')).order.order_id;
+  await w.submitCorrection('ua', id, { changes: [{ order_index: 0, field: 'russian', replacement: 'блокпост' }] });
+  await w.finishOrder('ua', id);
+  const mine = await pc.forUser('ua');
+  const c = (await mine.pending())[0];
+  await mine.receipt(c.correction_id, { result: 'applied' });
+  // the device applied it but its upload did not reach the cloud copy yet
+  const r = await w.rollbackCorrection('ua', id, { correction_id: c.correction_id });
+  assert.equal(r.error, 'ROLLBACK_REJECTED');
+  assert.equal(r.detail.code, 'CORRECTION_EXPECTED_MISMATCH');
+  clouds.ua.set('tk-1', copy([['מחסום', 'блокпост'], ['יש מחסום', 'есть шлагбаум'], ['ים', 'море']]));
+  const again = await w.rollbackCorrection('ua', id, { correction_id: c.correction_id });
+  assert.equal(again.ok, true, JSON.stringify(again));
+  assert.deepEqual((await mine.pending()).map(x => [x.field, x.replacement]), [['russian', 'шлагбаум']]);
+});
+
+test('a declined correction takes back the changes it had already submitted', async () => {
+  const { w, pc } = await setup();
+  await w.orderCorrection('ua', { text_key: 'tk-1', note: 'x', fields: ['russian'] });
+  const id = (await w.nextOrder('ua')).order.order_id;
+  await w.submitCorrection('ua', id, { changes: [{ order_index: 0, field: 'russian', replacement: 'блокпост' }] });
+  assert.equal((await (await pc.forUser('ua')).pending()).length, 1);
+  const d = await w.declineOrder('ua', id, 'пожелание не о материале');
+  assert.equal(d.ok, true);
+  assert.deepEqual(await (await pc.forUser('ua')).pending(), [], 'nothing half-done reaches the device');
+});
+
+
+test('correction work reads the plain cloud copy, never the per-row AI layer', async () => {
+  const { w } = await setup({ wrap: j => Object.assign(Object.create(j), { text: async () => { throw new Error('layer read'); } }) });
+  assert.equal((await w.orderCorrection('ua', { text_key: 'tk-1', note: 'x', fields: ['russian'] })).ok, true);
+  const id = (await w.nextOrder('ua')).order.order_id;
+  assert.equal((await w.submitCorrection('ua', id, { changes: [{ order_index: 0, field: 'russian', replacement: 'блокпост' }] })).accepted, 1);
+});
+
+test('next_order never hands a correction out as a material, however many lost their text', async () => {
+  const { w, clouds } = await setup();
+  for (let i = 0; i < 7; i++) assert.equal((await w.orderCorrection('ua', { text_key: 'tk-1', note: 'x' + i, fields: ['russian'] })).ok, true);
+  clouds.ua.delete('tk-1');
+  assert.deepEqual(await w.nextOrder('ua'), { order: null });
 });

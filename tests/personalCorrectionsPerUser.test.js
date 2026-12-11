@@ -78,7 +78,8 @@ test('device routes serve every signed-in person from their own journal', async 
   const routes = {};
   const app = { get: (path, ...h) => { routes['GET ' + path] = h[h.length - 1]; }, post: (path, ...h) => { routes['POST ' + path] = h[h.length - 1]; } };
   let who = null;
-  installDeviceRoutes(app, { api: () => pc, requireUser: async (req, res) => (who ? { user: who } : (res.status(401).json({ ok: false }), null)), requireCsrf: () => true });
+  installDeviceRoutes(app, { api: () => pc, requireUser: async (req, res, policy = 'trusted') => (!who ? (res.status(401).json({ ok: false }), null)
+    : policy !== 'account' && !['owner', 'member'].includes(who.role) ? (res.status(403).json({ ok: false, error: 'ROLE_FORBIDDEN' }), null) : { user: who }), requireCsrf: () => true });
   const call = async (key, req = {}) => {
     const out = {}; const res = { set() {}, status(c) { out.status = c; return res; }, json(j) { out.json = j; out.status = out.status || 200; } };
     await routes[key]({ query: {}, params: {}, body: {}, ...req }, res); return out;
@@ -108,4 +109,17 @@ test('rolling back an applied niqqud or transliteration change journals the reve
   payload = copy('Мой', [{ he: 'בית', ru: 'дом', nq: 'בַּיִת', tr: 'báyit' }]);   // the device synced the corrected row
   const back = await a.rollback({ id: 'ua', kind: 'person' }, { batchId: r.batch_id }, { source: 'owner' });
   assert.deepEqual(back.results.map(x => [x.field, x.status, x.after]), [['hebrew_niqqud', 'pending', 'בית'], ['translit', 'pending', 'bayt']]);
+});
+
+test('niqqud points the same letters: a vowel letter may drop out, never appear or change', async () => {
+  const { sameLetters } = require('../lib/personalCorrections');
+  assert.equal(sameLetters('בית גדול', 'בַּיִת גָּדֹל'), true, 'ktiv haser: ו dropped');
+  assert.equal(sameLetters('סיפור', 'סִפּוּר'), true);
+  assert.equal(sameLetters('בית-ספר', 'בֵּית־סֵפֶר'), true, 'maqaf and hyphen');
+  assert.equal(sameLetters('‏שלום', 'שָׁלוֹם‎'), true, 'bidi marks');
+  assert.equal(sameLetters('שבת', 'שַׁבָּת'), true, 'presentation forms');
+  assert.equal(sameLetters('ספר', 'סִפּוּר'), false, 'sefer → sipur: a new ו');
+  assert.equal(sameLetters('שיר', 'שׁוֹר'), false, 'shir → shor: a vowel letter changed');
+  assert.equal(sameLetters('שר', 'שִׁיר'), false, 'sar → shir: a new י');
+  assert.equal(sameLetters('ים', 'יָם הַגָּדוֹל'), false, 'a word added');
 });

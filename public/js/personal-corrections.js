@@ -66,11 +66,19 @@
   // The row's layer follows its corrected translation (nothing to do when the new one already has a layer).
   async function carryLayer(ai, s, fromRu, toRu) {
     if (!ai || same(fromRu, toRu)) return false;
-    if (await ai.readData(layerRow(s, toRu))) return false;
-    var src = await ai.readData(layerRow(s, fromRu));
+    return carryRows(ai, layerRow(s, fromRu), layerRow(s, toRu));
+  }
+  // The layer is keyed by the row's pointed words and translation: a niqqud change moves the entry to the new key.
+  async function carryRows(ai, from, to) {
+    if (await ai.readData(to)) return false;
+    var src = await ai.readData(from);
     if (!src) return false;
-    await ai.writeData(layerRow(s, toRu), src);
+    await ai.writeData(to, src);
     return true;
+  }
+  function carryNiqqud(ai, s, fromNiqqud, toNiqqud) {
+    if (!ai || same(fromNiqqud, toNiqqud)) return Promise.resolve(false);
+    return carryRows(ai, layerRow(Object.assign({}, s, { he_niqqud: fromNiqqud })), layerRow(Object.assign({}, s, { he_niqqud: toNiqqud })));
   }
 
   function accepted(c) {
@@ -174,9 +182,14 @@
     if (!deps.ai) return results.concat(gl.map(function (c) { return { c: c, textId: textId, result: "waiting" }; }));
     var sentences = await sentencesOf(deps.ldb, textId);
     for (var i = 0; i < results.length; i++) {
-      if (results[i].result !== "applied" || results[i].c.field !== "russian") continue;
-      var s0 = findRow(sentences, results[i].c, function (x) { return x.id; }, function (x) { return x.order_index; });
-      if (s0) { try { await carryLayer(deps.ai, s0, results[i].c.expected, results[i].c.replacement); } catch (_) {} }
+      var rc = results[i].c;
+      if (results[i].result !== "applied" || (rc.field !== "russian" && rc.field !== "hebrew_niqqud")) continue;
+      var s0 = findRow(sentences, rc, function (x) { return x.id; }, function (x) { return x.order_index; });
+      if (!s0) continue;
+      try {
+        if (rc.field === "russian") await carryLayer(deps.ai, s0, rc.expected, rc.replacement);
+        else await carryNiqqud(deps.ai, s0, rc.expected, rc.replacement);
+      } catch (_) {}
     }
     for (var j = 0; j < gl.length; j++) {
       var c = gl[j], s = findRow(sentences, c, function (x) { return x.id; }, function (x) { return x.order_index; });
@@ -207,6 +220,7 @@
               var s = findRow(sentences, c, function (x) { return x.id; }, function (x) { return x.order_index; });
               if (s && c.field === "gloss" && (await applyGloss(deps.ai, layerRow(s), c)) === "applied") out.layer++;
               if (s && c.field === "russian" && (await carryLayer(deps.ai, s, c.expected, c.replacement))) out.carried++;
+              if (s && c.field === "hebrew_niqqud" && (await carryNiqqud(deps.ai, s, c.expected, c.replacement))) out.carried++;
             }
           }
         } catch (e) {

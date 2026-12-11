@@ -20,6 +20,7 @@ const OPEN = ['QUEUED', 'TAKEN'];
 // controls, no niqqud/cantillation (the maqaf stays, as a hyphen), geresh/gershayim as ASCII quotes.
 const { hebrewMatchKey: plainHebrew, unpointed } = require('./ordersRepo');
 const err = (error, extra = {}) => ({ ok: false, error, ...extra });
+let undoSeq = 0;
 // The person's choices in the order dialog; an absent key means "on".
 const on = (options, k) => !(options && options[k] === false);
 const required = options => ['he_plain', 'ru']
@@ -51,7 +52,7 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
     const allowed = Array.isArray(fields) ? CORRECTION_FIELDS.filter(f => fields.includes(f)) : [];
     if (!allowed.length) return err('FIELDS_REQUIRED');
     const pc = await corrections(userId);
-    const copy = await pc.text(String(text_key || ''));
+    const copy = await pc.copy(String(text_key || ''));
     if (!copy) return err('PERSONAL_TEXT_NOT_FOUND');
     let scope = null;
     if (Array.isArray(rows) && rows.length) {
@@ -68,7 +69,7 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
   const correctionOf = o => (o && o.kind === 'correction' && Array.isArray(o.inputs) ? o.inputs.find(x => x && x.type === 'correction') : null);
   async function correctionOrder(userId, o) {
     const c = correctionOf(o);
-    const copy = c ? await (await corrections(userId)).text(c.text_key) : null;
+    const copy = c ? await (await corrections(userId)).copy(c.text_key) : null;
     if (!copy) return null;
     const scope = c.rows ? new Set(c.rows) : null;
     return { order_id: o.order_id, kind: 'correction', title: o.title, note: c.note, fields: c.fields, rows_scope: c.rows || 'all',
@@ -86,7 +87,7 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
     if (!c) return err('ORDER_KIND', { kind: o.kind });
     if (!Array.isArray(changes) || !changes.length || changes.length > 200) return err('CHANGES_INVALID', { detail: { max: 200 } });
     const pc = await corrections(userId);
-    const copy = await pc.text(c.text_key);
+    const copy = await pc.copy(c.text_key);
     if (!copy) return err('PERSONAL_TEXT_NOT_FOUND');
     const scope = c.rows ? new Set(c.rows) : null, fields = new Set(c.fields);
     const results = new Array(changes.length), journal = [], at = [];
@@ -128,25 +129,35 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
     const seen = await correctionChanges(userId, orderId);
     if (!seen.ok) return seen;
     const pc = await corrections(userId), person = { id: userId, kind: 'person' };
+    // Each press is a fresh attempt: a reverse the cloud copy refused (the device's upload had not arrived, the row was
+    // edited since) must not be replayed forever. A second press after success finds nothing left to undo.
+    const undo = async ref => {
+      const out = await pc.rollback(person, ref, { source: 'owner', idempotencyKey: 'undo:' + (ref.correctionId || ref.batchId) + ':' + now() + ':' + (++undoSeq) });
+      const refused = (out.results || []).filter(r => r.status === 'rejected');
+      return { out, refused: refused.length && !out.pending && !out.withdrawn ? refused[0].code : null };
+    };
     if (correction_id) {
       const hit = seen.changes.find(c => c.correction_id === correction_id && (c.status === 'pending' || c.status === 'applied'));
       if (!hit) return err('CORRECTION_NOT_FOUND');
-      await pc.rollback(person, { correctionId: hit.correction_id }, { source: 'owner' });
+      const { refused } = await undo({ correctionId: hit.correction_id });
+      if (refused) return err('ROLLBACK_REJECTED', { detail: { code: refused } });
       await repo.event(orderId, userId, 'correction_rolled_back', { correction_id: hit.correction_id });
       return { ok: true, rolled_back: 1 };
     }
-    let n = 0;
+    let n = 0, refusedCode = null;
     for (const id of new Set(seen.changes.filter(c => c.status === 'pending' || c.status === 'applied').map(c => c.batch_id))) {
-      try { await pc.rollback(person, { batchId: id }, { source: 'owner' }); n++; } catch (e) { if (!e || e.code !== 'CORRECTION_NOT_FOUND') throw e; }
+      try { const r = await undo({ batchId: id }); if (r.refused) refusedCode = r.refused; else n++; }
+      catch (e) { if (!e || e.code !== 'CORRECTION_NOT_FOUND') throw e; }
     }
     await repo.event(orderId, userId, 'correction_rolled_back', { batches: n });
+    if (!n && refusedCode) return err('ROLLBACK_REJECTED', { detail: { code: refusedCode } });
     return { ok: true, rolled_back: n };
   }
 
   async function nextOrder(userId) {
     let o = await repo.take(userId);
     // A correction whose material left the cloud copy cannot be done: decline it and take the next order.
-    for (let k = 0; o && o.kind === 'correction' && k < 5; k++) {
+    while (o && o.kind === 'correction') {
       const order = await correctionOrder(userId, o);
       if (order) return { order, instruction: { version: INSTRUCTION_VERSION, text: INSTRUCTION_TEXT } };
       await repo.setStatus(userId, o.order_id, OPEN, 'DECLINED', { last_error: 'PERSONAL_TEXT_NOT_FOUND' });
@@ -297,6 +308,8 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
     if (!(await repo.setStatus(userId, orderId, OPEN, 'DECLINED', { last_error: why }))) return err('ORDER_STATE', { status: o.status });
     await repo.dropParts(userId, orderId);
     await repo.event(orderId, userId, 'declined', { reason: why });
+    // A declined correction leaves nothing half-done: changes it had submitted are taken back.
+    if (correctionOf(o)) await rollbackCorrection(userId, orderId, {});
     return { ok: true, status: 'DECLINED' };
   }
 

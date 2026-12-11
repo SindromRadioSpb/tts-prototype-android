@@ -174,3 +174,25 @@ test('another device replays the applied feed: the layer follows the synced tran
   const again = await PC.applyFeed({ ldb, jfetch: srv.jfetch, ai, store: store_ });
   assert.equal(again.seen, 0, 'nothing twice');
 });
+
+// Assistant corrections review I3: a niqqud change re-keys the row's «В контексте (ИИ)» entry; the paid layer moves with it.
+test('the layer moves with a niqqud change', async () => {
+  const ldb = device([['s1', 'בית גדול', 'большой дом']]);
+  ldb.updateSentence = async (textId, sid, f) => Object.assign(ldb.sentences.find(s => s.id === sid), f);
+  const ai = fakeLayer();
+  ai.seed('s1', 'בית גדול', 'большой дом', AIROW);
+  const srv = fakeServer({ pending: [{ correction_id: id(5), text_key: 'tk-1', order_index: 0, row_id: 's1', field: 'hebrew_niqqud', expected: 'בית גדול', replacement: 'בַּיִת גָּדוֹל' }] });
+  assert.equal((await PC.applyPending({ ldb, jfetch: srv.jfetch, repo: null, ai, device: 'test' })).applied, 1);
+  assert.deepEqual(await ai.readData({ _v3_sentenceId: 's1', he_niqqud: 'בַּיִת גָּדוֹל', ru: 'большой дом' }), AIROW);
+});
+
+test('another device moves the layer with a niqqud change it received through the sync', async () => {
+  const ldb = device([['s1', 'בַּיִת גָּדוֹל', 'большой дом']]);
+  const ai = fakeLayer();
+  ai.seed('s1', 'בית גדול', 'большой дом', AIROW);
+  const srv = fakeServer({ applied: [{ seq: 1, correction_id: id(6), text_key: 'tk-1', order_index: 0, row_id: 's1', field: 'hebrew_niqqud', expected: 'בית גדול', replacement: 'בַּיִת גָּדוֹל' }] });
+  const store = new Map();
+  const out = await PC.applyFeed({ ldb, jfetch: srv.jfetch, ai, store: { get: k => store.get(k), set: (k, v) => store.set(k, v) } });
+  assert.equal(out.carried, 1);
+  assert.deepEqual(await ai.readData({ _v3_sentenceId: 's1', he_niqqud: 'בַּיִת גָּדוֹל', ru: 'большой дом' }), AIROW);
+});

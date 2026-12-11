@@ -341,3 +341,15 @@ test('a delivered correction opens its changes; the orders list offers them late
   A.openOrders();
   assert.ok(document.querySelector('[data-changes="ao_1"]'));
 });
+
+test('marking ends when the page changes material: no bar, no checkboxes left behind', async () => {
+  const { A, document } = boot({ 'GET /api/me/assistant': st() });
+  await A.load();
+  const rows = table(document, 2);
+  A.markRows({ text_key: 'tk-1', title: 'x', rows: () => rows }, null);
+  assert.ok(document.querySelector('.lp-assistant-markbar'));
+  A.refreshCorrect();
+  assert.equal(document.querySelector('.lp-assistant-markbar'), null);
+  assert.equal(document.querySelectorAll('.lp-assistant-mark').length, 0);
+  assert.equal(document.querySelector('dialog.lp-assistant-correct'), null, 'no dialog reopens for a material that is gone');
+});

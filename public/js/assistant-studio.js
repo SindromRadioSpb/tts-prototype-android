@@ -228,7 +228,7 @@
 
   // ── corrections (plan 2026-12-11-assistant-corrections) ── The page gives a context for its open material:
   // { text_key, title, rows(): [{ el, order_index }] } — the row elements of its table, for marking.
-  var correctSlots = [];
+  var correctSlots = [], endMarking = null;
   function correct(o) {
     return req('POST', '/api/me/assistant/corrections', o).then(function (r) {
       if (r.status === 201 && r.json && r.json.ok) { load(); return { ok: true, order: r.json.order }; }
@@ -317,7 +317,9 @@
     function paint() { var n = Object.keys(picked).length; count.textContent = t('assistantStudio.correctMarkedCount', { n: n }); go.disabled = !n; }
     rows.forEach(function (r) {
       if (!r || !r.el || r.order_index == null) return;
-      var host = r.el.querySelector('td') || r.el;
+      // the first cell the person sees (a column may be hidden by the table settings)
+      var cells = Array.prototype.slice.call(r.el.querySelectorAll('td'));
+      var host = cells.filter(function (td) { return typeof td.getClientRects !== 'function' || td.getClientRects().length > 0; })[0] || cells[0] || r.el;
       var lab = el('label', { class: 'lp-assistant-mark', title: t('assistantStudio.correctMarkRow', { n: r.order_index + 1 }) });
       var cb = el('input', { type: 'checkbox', 'aria-label': t('assistantStudio.correctMarkRow', { n: r.order_index + 1 }) });
       cb.checked = !!picked[r.order_index];
@@ -329,7 +331,9 @@
       r.el.classList.toggle('lp-assistant-marked', cb.checked);
       added.push({ lab: lab, row: r.el });
     });
-    function finish() { added.forEach(function (a) { a.lab.remove(); a.row.classList.remove('lp-assistant-marked'); }); bar.remove(); }
+    function finish() { added.forEach(function (a) { a.lab.remove(); a.row.classList.remove('lp-assistant-marked'); }); bar.remove(); if (endMarking === finish) endMarking = null; }
+    if (endMarking) endMarking();
+    endMarking = finish;
     go.addEventListener('click', function () {
       var list = Object.keys(picked).map(Number).sort(function (a, b) { return a - b; });
       finish(); openCorrection(ctx, list);
@@ -399,7 +403,8 @@
     paint();
     return b;
   }
-  function refreshCorrect() { correctSlots.forEach(function (p) { p(); }); }
+  // The page changed material: a marking in progress belongs to the old one and ends without a dialog.
+  function refreshCorrect() { if (endMarking) endMarking(); correctSlots.forEach(function (p) { p(); }); }
 
   function openOrders() {
     var v = dialog('lp-assistant-orders', t('assistantPage.ordersTitle'));
