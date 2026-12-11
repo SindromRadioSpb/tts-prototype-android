@@ -12,6 +12,7 @@ const CODE_TTL_MS = 2 * 60 * 1000;
 const ACCESS_TTL_S = 3600;
 const REFRESH_TTL_MS = 30 * 24 * 3600 * 1000;
 const SCOPE = 'orders';
+const STATE_MAX = 4096;
 const MCP_PATH = '/mcp/assistant';
 const PR_PATH = '/.well-known/oauth-protected-resource' + MCP_PATH;
 const AS_PATH = '/.well-known/oauth-authorization-server';
@@ -122,9 +123,11 @@ function createAssistantOAuth({ db, now = () => new Date().toISOString() }) {
         return res.status(400).type('text').send('invalid_request: PKCE S256 required');
       }
       if (q.scope && !String(q.scope).split(/\s+/).every(s => s === SCOPE)) return back('invalid_scope');
+      // state goes back byte for byte (the OpenAI dashboard sends a long base64 JSON); too long is refused, never cut.
+      if (q.state != null && String(q.state).length > STATE_MAX) return res.status(400).type('text').send('invalid_request: state too long');
       const id = rnd(16);
       await run(d(), 'INSERT INTO assistant_oauth_requests(id,client_id,redirect_uri,state,code_challenge,resource,expires_at) VALUES(?,?,?,?,?,?,?)',
-        [id, c.client_id, String(q.redirect_uri), q.state == null ? null : String(q.state).slice(0, 500), String(q.code_challenge), resource, later(now(), REQUEST_TTL_MS)]);
+        [id, c.client_id, String(q.redirect_uri), q.state == null ? null : String(q.state), String(q.code_challenge), resource, later(now(), REQUEST_TTL_MS)]);
       res.redirect(302, '/assistant-consent.html?i=' + encodeURIComponent(id));
     });
 

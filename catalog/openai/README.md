@@ -52,6 +52,6 @@ node scripts/build-openai-plugin-zip.js --video https://…
 
 ## Заметки
 
-- Категория `Education` указана по смыслу. Полного списка в документации нет, сверить в кабинете.
+- Категория `Education & Research` — из списка кабинета (Productivity, Creativity, Developer Tools, Business & Operations, Data & Analytics, Communication, Education & Research, Security, Finance, Healthcare, Travel, Entertainment, Other). Слов о цене («free», подписки, скидки) в описании быть не должно — кабинет их помечает.
 - `developerName` должен совпадать с подтверждённой личностью (Developer identity) организации. Если кабинет покажет другое имя, исправить в `plugin.json`.
 - Пометки инструментов: только чтение — у `order_status`; удаляющие — `decline_order`, `submit_correction`, `finish_order` (правка перезаписывает материал); `openWorldHint: false` у всех.

@@ -42,9 +42,9 @@ async function harness() {
   const post = (p, body, headers = {}) => j(p, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
   const form = (p, body) => j(p, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(body).toString() });
   async function register(name = 'ChatGPT') { return (await post('/assistant-oauth/register', { client_name: name, redirect_uris: [REDIRECT] })).body; }
-  async function authorize(client, { resource = RESOURCE, user = 'ua', verifier = b64u(crypto.randomBytes(32)) } = {}) {
+  async function authorize(client, { resource = RESOURCE, user = 'ua', verifier = b64u(crypto.randomBytes(32)), state = 'st' } = {}) {
     const challenge = b64u(crypto.createHash('sha256').update(verifier).digest());
-    const qs = new URLSearchParams({ response_type: 'code', client_id: client.client_id, redirect_uri: REDIRECT, state: 'st', code_challenge: challenge, code_challenge_method: 'S256', resource, scope: 'orders' });
+    const qs = new URLSearchParams({ response_type: 'code', client_id: client.client_id, redirect_uri: REDIRECT, state, code_challenge: challenge, code_challenge_method: 'S256', resource, scope: 'orders' });
     const a = await j('/assistant-oauth/authorize?' + qs);
     if (a.status !== 302) return { a };
     const id = new URL(a.headers.get('location'), base).searchParams.get('i');
@@ -76,6 +76,22 @@ test('register accepts an https redirect and refuses http non-localhost', async 
   assert.equal((await h.post('/assistant-oauth/register', { redirect_uris: ['http://evil.example/cb'] })).status, 400);
   assert.equal((await h.post('/assistant-oauth/register', { redirect_uris: ['http://localhost:6274/cb'] })).status, 201);
   assert.equal((await h.post('/assistant-oauth/register', { redirect_uris: [] })).status, 400);
+});
+
+// 2026-12-11 live: the OpenAI plugin dashboard sends a long state (base64 of a JSON). Cut at 500 characters it came back
+// broken and the dashboard failed with "Unterminated string in JSON". The state must come back exactly as sent.
+test('a long state comes back unchanged; one past the limit is refused, never cut', async (t) => {
+  const h = await harness(); t.after(h.close);
+  const c = await h.register();
+  const long = b64u(Buffer.from(JSON.stringify({ app: 'x'.repeat(900), nonce: 'n' })));
+  assert.ok(long.length > 1000);
+  const { ok } = await h.authorize(c, { state: long });
+  assert.equal(new URL(ok.body.redirect).searchParams.get('state'), long);
+  const qs = new URLSearchParams({ response_type: 'code', client_id: c.client_id, redirect_uri: REDIRECT, state: 's'.repeat(4097),
+    code_challenge: 'x'.repeat(43), code_challenge_method: 'S256' });
+  const r = await h.j('/assistant-oauth/authorize?' + qs);
+  assert.equal(r.status, 400);
+  assert.match(String(r.body), /state too long/);
 });
 
 test('authorize refuses a foreign resource, an unknown redirect and plain PKCE', async (t) => {

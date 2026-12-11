@@ -71,3 +71,21 @@ test('the build refuses the placeholder and fills the video URL into the ZIP', a
   const p = JSON.parse(await zip.file('plugin.json').async('string'));
   assert.equal(p.extensions['com.openai'].review.demo_recording_url, 'https://example.org/demo.mp4');
 });
+
+test('a draft build leaves the video out instead of shipping the placeholder', async () => {
+  const out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'lp-zip-')), 'd.zip');
+  await build('', out, { draft: true });
+  const zip = await JSZip.loadAsync(fs.readFileSync(out));
+  const p = JSON.parse(await zip.file('plugin.json').async('string'));
+  assert.equal('demo_recording_url' in p.extensions['com.openai'].review, false);
+  assert.equal(p.extensions['com.openai'].review.test_cases.positive.length, 5);
+});
+
+// Dashboard findings 2026-12-11: category from the dashboard list; no pricing words in the listing.
+test('category is one the dashboard accepts and the listing carries no pricing words', () => {
+  const OK = ['Productivity', 'Creativity', 'Developer Tools', 'Business & Operations', 'Data & Analytics', 'Communication',
+    'Education & Research', 'Security', 'Finance', 'Healthcare', 'Travel', 'Entertainment', 'Other'];
+  assert.ok(OK.includes(oa.interface.category), oa.interface.category);
+  const listing = [plugin.description, oa.interface.shortDescription, oa.interface.longDescription, ...oa.interface.defaultPrompt].join(' ');
+  assert.doesNotMatch(listing, /\b(free|price|pricing|subscription|discount|trial|\$\d)/i);
+});
