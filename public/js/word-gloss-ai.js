@@ -637,8 +637,16 @@
     await idbPut([[p.storageKey, own], [p.key, common]]);
   }
 
+  // An undo of a layer that a correction added: the row's entry goes (own and shared content key).
+  async function removeData(row) {
+    var p = rowPayloadFromData(row);
+    if (!p) return;
+    mem.delete(p.storageKey); mem.delete(p.key);
+    await idbDelete([p.storageKey, p.key]);
+  }
+
   window.WordGlossAI = {
-    readData: readData, writeData: writeData,
+    readData: readData, writeData: writeData, removeData: removeData,
     forgetImported: forgetImported,
     bindRows: bindRows,
     hydrateDataRows: rows => hydratePayloads((rows || []).map(rowPayloadFromData).filter(Boolean)),

@@ -210,7 +210,7 @@ _Обновлено: 2026-12-02._
 
 На одну строку — одна ждущая правка перевода и одна правка слоя (`PERSONAL_ROW_PENDING`); дождись итога, потом правь снова.
 
-Коды отказа: `PERSONAL_TEXT_NOT_FOUND` (нет такого текста в облаке владельца), `PERSONAL_ROW_NOT_FOUND`, `PERSONAL_ROW_PENDING`, `CORRECTION_EXPECTED_MISMATCH`, `CORRECTION_REPLACEMENT_INVALID` (пусто, перевод строки внутри или длиннее 4000), `PERSONAL_CONTEXT_NOT_FOUND` (у строки нет слоя ИИ), `CORRECTION_GLOSS_INVALID`, `CORRECTION_FIELD_UNSUPPORTED` (не `russian` и не `gloss`), `CORRECTION_ROW_DUPLICATE`, `CORRECTION_INTERNAL`.
+Коды отказа: `PERSONAL_TEXT_NOT_FOUND` (нет такого текста в облаке владельца), `PERSONAL_ROW_NOT_FOUND`, `PERSONAL_ROW_PENDING`, `CORRECTION_EXPECTED_MISMATCH`, `CORRECTION_REPLACEMENT_INVALID` (пусто, перевод строки внутри или длиннее 4000), `PERSONAL_CONTEXT_NOT_FOUND` (слой ожидался, а у строки его нет; `expected: null` добавляет слой строке без слоя), `CORRECTION_GLOSS_INVALID`, `CORRECTION_FIELD_UNSUPPORTED` (не `russian` и не `gloss`), `CORRECTION_ROW_DUPLICATE`, `CORRECTION_INTERNAL`.
 
 ## Корпуса dot: создать свой общедоступный корпус
 

@@ -124,17 +124,19 @@ function createOrdersRepo({ db, now = () => new Date().toISOString(), rid = () =
     return (await all(d(), 'SELECT * FROM assistant_orders WHERE user_id=? ORDER BY created_at DESC, order_id DESC LIMIT ?', [userId, Math.min(100, limit)])).map(view);
   }
 
+  // A part sent again (the same or new rows) becomes the latest: it is stored anew, so the parts read back in the
+  // order they were sent and the last one wins for each row (live 2026-12-11: a row fixed in a smaller part was
+  // laid over by the earlier wider part when the parts were read in row order).
   async function putPart(userId, orderId, { from, to, body }) {
     const json = JSON.stringify(body), h = sha(json);
     const prev = await get(d(), 'SELECT body_sha256 FROM assistant_order_parts WHERE order_id=? AND user_id=? AND row_from=? AND row_to=?', [orderId, userId, from, to]);
-    if (prev && prev.body_sha256 === h) return { ok: true, stored: 'same' };
-    await run(d(), `INSERT INTO assistant_order_parts(order_id,user_id,row_from,row_to,body_json,body_sha256,stored_at) VALUES(?,?,?,?,?,?,?)
-      ON CONFLICT(order_id,row_from,row_to) DO UPDATE SET body_json=excluded.body_json, body_sha256=excluded.body_sha256, stored_at=excluded.stored_at`,
+    await run(d(), 'DELETE FROM assistant_order_parts WHERE order_id=? AND user_id=? AND row_from=? AND row_to=?', [orderId, userId, from, to]);
+    await run(d(), 'INSERT INTO assistant_order_parts(order_id,user_id,row_from,row_to,body_json,body_sha256,stored_at) VALUES(?,?,?,?,?,?,?)',
       [orderId, userId, from, to, json, h, now()]);
-    return { ok: true, stored: 'new' };
+    return { ok: true, stored: prev && prev.body_sha256 === h ? 'same' : 'new' };
   }
   async function parts(userId, orderId) {
-    return (await all(d(), 'SELECT row_from,row_to,body_json FROM assistant_order_parts WHERE order_id=? AND user_id=? ORDER BY row_from, row_to', [orderId, userId]))
+    return (await all(d(), 'SELECT row_from,row_to,body_json FROM assistant_order_parts WHERE order_id=? AND user_id=? ORDER BY rowid', [orderId, userId]))
       .map(r => ({ from: r.row_from, to: r.row_to, body: parse(r.body_json, null) }));
   }
   async function dropParts(userId, orderId) {

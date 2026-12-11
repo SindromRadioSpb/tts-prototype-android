@@ -56,8 +56,17 @@
   async function applyGloss(ai, row, c) {
     var cur = await ai.readData(row);
     var now = glossText(cur);
+    // No replacement: an undo of a layer the change added takes the layer away (when the row still holds it).
+    if (!validGloss(c.replacement)) {
+      if (now == null) return "noop";
+      if (now !== glossText(c.expected) || typeof ai.removeData !== "function") return "changed";
+      await ai.removeData(row);
+      return "applied";
+    }
     if (now != null && now === glossText(c.replacement)) return "noop";
     if (now != null && now !== glossText(c.expected)) return "changed";
+    // A row without a layer gets the new one as the assistant's own (owner 2026-12-11), not as the person's edit.
+    if (!cur && !validGloss(c.expected)) { await ai.writeData(row, Object.assign(glossValue(c.replacement), { model: "assistant" })); return "applied"; }
     var base = cur || { glosses: glossValue(c.expected).glosses, mwe: glossValue(c.expected).mwe, model: "" };
     if (base.glosses.length !== c.replacement.glosses.length) return "changed";
     await ai.writeData(row, mergeLayer(base, c.replacement));
@@ -84,7 +93,8 @@
   function accepted(c) {
     if (!c || !ID.test(String(c.correction_id))) return false;
     if (COLUMN[c.field]) return typeof c.replacement === "string";
-    if (c.field === "gloss") return validGloss(c.replacement) && validGloss(c.expected);
+    // expected null: the row had no layer (the change adds one); replacement null: an undo that removes an added layer.
+    if (c.field === "gloss") return validGloss(c.replacement) ? (c.expected == null || validGloss(c.expected)) : (c.reverse === true && c.replacement == null && validGloss(c.expected));
     if (c.field === "title") return typeof c.replacement === "string" && typeof c.expected === "string";
     if (c.field === "tags") return tagArray(c.replacement) && tagArray(c.expected);
     return false;
@@ -300,5 +310,5 @@
     return out;
   }
 
-  return { applyPending: applyPending, applyToText: applyToText, applyFeed: applyFeed, glossText: glossText, mergeLayer: mergeLayer, FEED_KEY: FEED_KEY };
+  return { applyPending: applyPending, applyToText: applyToText, applyFeed: applyFeed, glossText: glossText, mergeLayer: mergeLayer, accepted: accepted, FEED_KEY: FEED_KEY };
 });

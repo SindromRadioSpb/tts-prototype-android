@@ -190,3 +190,38 @@ test('review: an old-version cloud grant is refused honestly, not delivered into
   assert.equal(puts.length, 0);
   assert.equal((await repo.get('ub', o.order_id)).attempts, 0);
 });
+
+// Live 2026-12-11 («Тест Claude Duet»): row 1's layer was refused (a hyphenated word counts as two), the assistant sent
+// that row again alone with the right layer and got ok, yet the material came without it — the parts were assembled in
+// row order, so the first, wider part laid over the later fix. The part sent last wins.
+test('a row sent again in a smaller part wins over the earlier wider part: its text and its layer', async () => {
+  const { work, puts, o } = await fresh(); await work.nextOrder('ua');
+  const r1 = await work.submitPart('ua', o.order_id, { row_from: 0, row_to: 2, rows: [row(LINES[0], { ru: 'старый', glosses: [{ gloss: 'один' }] }), row(LINES[1]), row(LINES[2])] });
+  assert.equal(r1.gloss_rows_rejected.length, 1);
+  const r2 = await work.submitPart('ua', o.order_id, { row_from: 0, row_to: 0, rows: [row(LINES[0], { ru: 'новый', glosses: [{ gloss: 'мир' }, { gloss: 'мир' }] })] });
+  assert.equal(r2.ok, true); assert.equal(r2.gloss_rows_rejected, undefined);
+  const done = await work.finishOrder('ua', o.order_id);
+  assert.equal(done.ok, true);
+  const text = puts[0].art.payload.texts[0];
+  assert.equal(text.rows[0].russian, 'новый');
+  assert.deepEqual(text.word_gloss_ai_layer.rows.map(g => g.order_index), [0]);
+});
+
+test('the same part sent again after a narrower one is the latest again', async () => {
+  const { work, puts, o } = await fresh(); await work.nextOrder('ua');
+  const wide = [row(LINES[0], { ru: 'A' }), row(LINES[1]), row(LINES[2])];
+  await work.submitPart('ua', o.order_id, { row_from: 0, row_to: 2, rows: wide });
+  await work.submitPart('ua', o.order_id, { row_from: 0, row_to: 0, rows: [row(LINES[0], { ru: 'B' })] });
+  await work.submitPart('ua', o.order_id, { row_from: 0, row_to: 2, rows: wide });
+  await work.finishOrder('ua', o.order_id);
+  assert.equal(puts[0].art.payload.texts[0].rows[0].russian, 'A');
+});
+
+// The assistant learns at the finish which rows went without the layer, so it can add them by a correction.
+test('finish names the rows delivered without the layer when the order asked for it', async () => {
+  const { work, o } = await fresh(); await work.nextOrder('ua');
+  await work.submitPart('ua', o.order_id, { row_from: 0, row_to: 2, rows: [row(LINES[0], { glosses: [{ gloss: 'мир' }, { gloss: 'мир' }] }), row(LINES[1]), row(LINES[2], { glosses: [{ gloss: 'x' }] })] });
+  const done = await work.finishOrder('ua', o.order_id);
+  assert.equal(done.ok, true);
+  assert.deepEqual(done.rows_without_context, [1, 2]);
+});

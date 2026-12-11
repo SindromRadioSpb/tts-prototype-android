@@ -113,7 +113,7 @@ test('submit_correction among the tools, annotated; instruction version 9', () =
   const t = TOOLS.find(x => x.name === 'submit_correction');
   assert.deepEqual(t.annotations, { readOnlyHint: false, destructiveHint: true, openWorldHint: false });
   assert.deepEqual(t.inputSchema.required, ['order_id', 'changes']);
-  assert.equal(INSTRUCTION_VERSION, 9);
+  assert.equal(INSTRUCTION_VERSION, 10);
 });
 
 // ── the person's routes ──
@@ -273,7 +273,7 @@ test('layer: the assistant sees each row\'s words and layer, and sends the new l
     { order_index: 1, field: 'gloss', replacement: L('море') },
     { order_index: 0, field: 'gloss', replacement: L('только одно') },
   ] });
-  assert.deepEqual(r.results.map(x => x.status + ':' + (x.code || '')), ['pending:', 'pending:', 'rejected:PERSONAL_CONTEXT_NOT_FOUND', 'rejected:CORRECTION_ROW_DUPLICATE']);
+  assert.deepEqual(r.results.map(x => x.status + ':' + (x.code || '')), ['pending:', 'pending:', 'pending:', 'rejected:CORRECTION_ROW_DUPLICATE'], 'a row without a layer gets one');
   const mine = await (await pc.forUser('ua')).pending();
   assert.deepEqual(mine.find(c => c.field === 'gloss').replacement, L('есть', 'блокпост'));
   assert.deepEqual(mine.find(c => c.field === 'gloss').expected, L('есть', 'шлагбаум'));
@@ -291,7 +291,7 @@ test('layer: an order without the layer field refuses gloss changes; the tool ta
   const t = TOOLS.find(x => x.name === 'submit_correction');
   assert.ok(t.inputSchema.properties.changes.items.properties.field.enum.includes('gloss'));
   assert.equal(t.inputSchema.properties.changes.items.properties.replacement.type, undefined, 'string or object');
-  assert.equal(INSTRUCTION_VERSION, 9);
+  assert.equal(INSTRUCTION_VERSION, 10);
 });
 
 // Live 3.11.979: a material the assistant built keeps its layer on the device only (the server has no paid answer for it),
@@ -451,7 +451,7 @@ test('hebrew typos: a split or joined word is a typo; many space changes or a di
 // Live 3.11.982: a word gloss came back as «не (в составе угрозы: только)», tags as «Средний уровень» in capitals.
 test('instruction v8+: a gloss is the word\'s short translation without remarks; tags are short, lowercase, in the library\'s style', () => {
   const text = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'assistant', 'instruction.md'), 'utf8');
-  assert.equal(INSTRUCTION_VERSION, 9);
+  assert.equal(INSTRUCTION_VERSION, 10);
   assert.match(text, /без пояснений в скобках/);
   assert.match(text, /строчными/);
 });

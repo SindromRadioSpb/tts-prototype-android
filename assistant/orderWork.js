@@ -369,7 +369,10 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
     if (!moved) return err('ORDER_STATE');
     await repo.dropParts(userId, orderId);
     await repo.event(orderId, userId, 'ready', { rows: lines.length, gloss_rows: c.gloss.length });
-    return { ok: true, status: 'READY', text_key: textKey };
+    // Rows delivered without the «В контексте (ИИ)» layer: the assistant may add it by a correction order.
+    const glossed = new Set(c.gloss.map(g => g.order_index));
+    const without = on(o.options, 'context') ? c.rows.map(r => r.order_index).filter(i => !glossed.has(i)) : [];
+    return { ok: true, status: 'READY', text_key: textKey, ...(without.length ? { rows_without_context: without.slice(0, 200) } : {}) };
   }
 
   // An order from the chat says so on the material, with where the text came from.

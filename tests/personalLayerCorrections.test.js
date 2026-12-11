@@ -43,7 +43,7 @@ test('dot reads the layer, a valid gloss change waits for the device, the journa
   assert.deepEqual(text.rows.map(r => r.context_ai), [L('дом', 'большой'), null]);
   const r = await pc.apply(DOT, batch([
     { order_index: 0, field: 'gloss', expected: L('дом', 'большой'), replacement: L('дом', 'огромный') },
-    { order_index: 1, field: 'gloss', expected: null, replacement: L('море') },
+    { order_index: 1, field: 'gloss', expected: L('волна'), replacement: L('море') },
     { order_index: 0, field: 'russian', expected: 'большой дом', replacement: 'огромный дом' },
   ]), { idempotencyKey: 'a' });
   assert.deepEqual(r.results.map(x => x.status + ':' + (x.code || '')), ['pending:', 'rejected:PERSONAL_CONTEXT_NOT_FOUND', 'pending:']);
@@ -90,6 +90,7 @@ function fakeLayer() {
   return { own, common,
     readData: async row => own.get(row._v3_sentenceId + '|' + ck(row)) || common.get(ck(row)) || null,
     writeData: async (row, v) => { own.set(row._v3_sentenceId + '|' + ck(row), v); common.set(ck(row), v); },
+    removeData: async row => { own.delete(row._v3_sentenceId + '|' + ck(row)); common.delete(ck(row)); },
     seed: (id, he, ru, v) => { own.set(id + '|' + he + '|' + ru, v); common.set(he + '|' + ru, v); } };
 }
 function device(rows) {
@@ -235,3 +236,59 @@ for (const order of [['russian', 'gloss'], ['gloss', 'russian']]) {
     assert.deepEqual(there.glosses.map(g => g.gloss), ['здание', 'огромное']);
   });
 }
+
+// Owner 2026-12-11: a row without the layer may get one by a correction (the assistant's material had a row whose
+// layer was refused at the build). The server takes expected null as "no layer here", the device writes the new
+// layer as the assistant's own (not the person's), and undoing it removes the layer again.
+test('server: a layer is added where the row has none; a layer expected where there is none is still refused', async t => {
+  const cache = new Map([['בית גדול|большой дом', L('дом', 'большой')]]);
+  const { pc } = await server(t, cache);
+  const r = await pc.apply(DOT, batch([
+    { order_index: 1, field: 'gloss', expected: null, replacement: L('море') },
+    { order_index: 0, field: 'gloss', expected: null, replacement: L('дом', 'огромный') },
+  ]), { idempotencyKey: 'add' });
+  assert.deepEqual(r.results.map(x => x.status + ':' + (x.code || '')), ['pending:', 'rejected:CORRECTION_EXPECTED_MISMATCH']);
+  const bad = await pc.apply({ id: 'e2', kind: 'editor' }, batch([{ order_index: 1, field: 'gloss', expected: L('волна'), replacement: L('море', 'x') }]), { idempotencyKey: 'bad' });
+  assert.equal(bad.results[0].code, 'PERSONAL_ROW_PENDING');
+  const [p] = await pc.pending();
+  assert.equal(p.expected, null); assert.deepEqual(p.replacement, L('море'));
+  await pc.receipt(p.correction_id, { result: 'applied' });
+  assert.deepEqual((await pc.text('tk-1')).rows[1].context_ai, L('море'));
+  // undoing the addition asks the device to remove the layer
+  const back = await pc.rollback(DOT, { batchId: r.batch_id });
+  assert.deepEqual(back.results.map(x => [x.status, x.after]), [['pending', null]]);
+  const [rev] = await pc.pending();
+  assert.equal(rev.reverse, true); assert.equal(rev.replacement, null); assert.deepEqual(rev.expected, L('море'));
+  await pc.receipt(rev.correction_id, { result: 'applied' });
+  assert.equal((await pc.text('tk-1')).rows[1].context_ai, null);
+  // the other devices replay the removal too: the feed says it is an undo
+  const feed = await pc.applied({ after: 0 });
+  assert.deepEqual(feed.map(f => [f.replacement === null, f.reverse]), [[true, true]], 'the undone addition leaves only its undo in the feed');
+  assert.equal(PC.accepted(feed[0]), true);
+});
+
+test('device: an added layer is written as the assistant\'s, a row that has a layer by now keeps it, undo removes it', async () => {
+  const ldb = device([['s1', 'בית גדול', 'большой дом'], ['s2', 'ים', 'море']]);
+  const ai = fakeLayer();
+  ai.seed('s1', 'בית גדול', 'большой дом', L('дом', 'свой'));
+  const srv = fakeServer({ pending: [
+    { correction_id: id(1), text_key: 'tk-1', order_index: 1, row_id: 's2', field: 'gloss', expected: null, replacement: L('море') },
+    { correction_id: id(2), text_key: 'tk-1', order_index: 0, row_id: 's1', field: 'gloss', expected: null, replacement: L('дом', 'огромный') },
+  ] });
+  const out = await PC.applyPending({ ldb, jfetch: srv.jfetch, repo: null, ai, device: 'test' });
+  assert.deepEqual(srv.receipts.map(r => r[1]), ['applied', 'changed']);
+  assert.equal(out.layer, 1);
+  const added = await ai.readData({ _v3_sentenceId: 's2', he_niqqud: 'ים', ru: 'море' });
+  assert.deepEqual(added.glosses, [{ gloss: 'море' }]);
+  assert.equal(added.model, 'assistant');
+  assert.equal((await ai.readData({ _v3_sentenceId: 's1', he_niqqud: 'בית גדול', ru: 'большой дом' })).glosses[1].gloss, 'свой');
+  const undo = fakeServer({ pending: [{ correction_id: id(3), text_key: 'tk-1', order_index: 1, row_id: 's2', field: 'gloss', expected: L('море'), replacement: null, reverse: true }] });
+  await PC.applyPending({ ldb, jfetch: undo.jfetch, repo: null, ai, device: 'test' });
+  assert.deepEqual(undo.receipts.map(r => r[1]), ['applied']);
+  assert.equal(await ai.readData({ _v3_sentenceId: 's2', he_niqqud: 'ים', ru: 'море' }), null);
+  // undo on a row whose layer the person changed meanwhile keeps theirs
+  ai.seed('s2', 'ים', 'море', L('морюшко'));
+  const late = fakeServer({ pending: [{ correction_id: id(4), text_key: 'tk-1', order_index: 1, row_id: 's2', field: 'gloss', expected: L('море'), replacement: null, reverse: true }] });
+  await PC.applyPending({ ldb, jfetch: late.jfetch, repo: null, ai, device: 'test' });
+  assert.deepEqual(late.receipts.map(r => r[1]), ['changed']);
+});
