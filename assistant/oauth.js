@@ -56,9 +56,9 @@ function createAssistantOAuth({ db, now = () => new Date().toISOString() }) {
     await run(d(), 'DELETE FROM assistant_tokens WHERE user_id=?', [userId]);
   }
 
-  // 2026-12-11 owner: one live connection per client, several clients side by side (ChatGPT, the OpenAI plugin
-  // dashboard, …). A client is the same when it is the same registration, or registers anew (ChatGPT does on every
-  // reconnect) with the same redirect URI and name. At most CONNECTIONS_MAX live; a new one retires the oldest.
+  // 2026-12-11 owner: several connections side by side (ChatGPT, the OpenAI plugin dashboard, …). Only the same
+  // registration approving again replaces its own: the dashboard registers with ChatGPT's very name and redirect
+  // (seen live), so nothing else tells two clients apart. At most CONNECTIONS_MAX live; a new one retires the oldest.
   async function retire(ids) {
     if (!ids.length) return;
     const at = now(), q = ids.map(() => '?').join(',');
@@ -66,15 +66,10 @@ function createAssistantOAuth({ db, now = () => new Date().toISOString() }) {
     await run(d(), `DELETE FROM assistant_tokens WHERE connection_id IN (${q})`, ids);
   }
   async function liveConnections(userId) {
-    return all(d(), `SELECT c.connection_id, c.client_id, c.client_name, c.display_name, c.created_at, k.redirect_uris_json
-      FROM assistant_connections c LEFT JOIN assistant_oauth_clients k ON k.client_id=c.client_id
-      WHERE c.user_id=? AND c.revoked_at IS NULL ORDER BY c.created_at DESC, c.rowid DESC`, [userId]);
+    return all(d(), `SELECT connection_id, client_id, client_name, display_name, created_at FROM assistant_connections
+      WHERE user_id=? AND revoked_at IS NULL ORDER BY created_at DESC, rowid DESC`, [userId]);
   }
-  function sameClient(c, r) {
-    if (c.client_id === r.client_id) return true;
-    let uris = []; try { uris = JSON.parse(c.redirect_uris_json || '[]'); } catch (_) {}
-    return c.client_name === r.client_name && uris.includes(r.redirect_uri);
-  }
+  const sameClient = (c, r) => c.client_id === r.client_id;
 
   async function connection(userId) {
     const c = await get(d(), 'SELECT connection_id, client_id, client_name, display_name, created_at, last_seen_at FROM assistant_connections WHERE user_id=? AND revoked_at IS NULL ORDER BY created_at DESC, rowid DESC LIMIT 1', [userId]);

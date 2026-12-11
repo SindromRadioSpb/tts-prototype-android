@@ -139,16 +139,25 @@ test('access token expires after an hour', async (t) => {
   assert.equal(await h.who(tk.access_token), null);
 });
 
-// 2026-12-11 owner: one connection per client — reconnecting the same client (same redirect) replaces its old
-// connection, another client (ChatGPT, the OpenAI plugin dashboard, …) keeps its own alongside.
-test('reconnecting the same client replaces its connection and kills the old tokens', async (t) => {
+// 2026-12-11 owner: several connections side by side. Live 2026-12-11: the OpenAI plugin dashboard registers with the
+// same name and redirect as ChatGPT, so a registration — not name+redirect — is the only honest "same client".
+test('a new registration with the same name and redirect lives alongside (ChatGPT and the plugin dashboard)', async (t) => {
+  const h = await harness(); t.after(h.close);
+  const chat = await h.register();
+  const a = await h.authorize(chat); const ta = (await h.token(chat, a.code, a.verifier)).body;
+  const dash = await h.register();   // same client_name and redirect, as observed live
+  const b = await h.authorize(dash); const tb = (await h.token(dash, b.code, b.verifier)).body;
+  assert.equal((await h.who(ta.access_token)).user_id, 'ua', 'the first one survives');
+  assert.equal((await h.who(tb.access_token)).user_id, 'ua');
+});
+
+test('the same registration approving again replaces its connection and kills the old tokens', async (t) => {
   const h = await harness(); t.after(h.close);
   const c = await h.register();
   const first = await h.authorize(c);
   const t1 = (await h.token(c, first.code, first.verifier)).body;
-  const again = await h.register();   // ChatGPT registers anew on reconnect, with the same redirect
-  const second = await h.authorize(again);
-  const t2 = (await h.token(again, second.code, second.verifier)).body;
+  const second = await h.authorize(c);
+  const t2 = (await h.token(c, second.code, second.verifier)).body;
   assert.equal(await h.who(t1.access_token), null);
   assert.equal((await h.who(t2.access_token)).user_id, 'ua');
 });
