@@ -172,3 +172,25 @@ test('the device applies niqqud and transliteration changes, on rows and through
   assert.equal(row.he_niqqud, 'סֵפֶר');
   assert.deepEqual(row.field_meta.he_niqqud, { authority: 'user', locked: true, status: 'current' });
 });
+
+// Live check 3.11.976: the table derives transliteration from niqqud unless the cell is marked as the person's own
+// (edit_meta_json.edited, public/js/translit-display.js) — a correction must mark the field it changed.
+test('a transliteration correction marks the field as the person\'s, so the table shows it instead of deriving', async () => {
+  const d = await device();
+  d.ldb.updateSentence = async (textId, sid, f) => {
+    for (const [k, v] of Object.entries(f)) await d.ldb.dbRun(`UPDATE sentences SET ${k}=? WHERE id=? AND text_id=?`, [v, sid, textId]);
+  };
+  await d.ldb.dbRun("UPDATE sentences SET translit='shalom', translit_ru='шалом', edit_meta_json=? WHERE id='s1'", [JSON.stringify({ edited: { ru: true }, _studio_source: 'x' })]);
+  const srv = fakeServer([
+    { correction_id: 'pcr_' + 'e'.repeat(24), text_key: 'tk-1', order_index: 0, row_id: 's1', field: 'translit', expected: 'shalom', replacement: 'SHALOM' },
+    { correction_id: 'pcr_' + 'f'.repeat(24), text_key: 'tk-1', order_index: 0, row_id: 's1', field: 'translit_ru', expected: 'шалом', replacement: 'ШАЛОМ' },
+  ]);
+  assert.equal((await PC.applyPending({ ldb: d.ldb, jfetch: srv.jfetch, repo: d.repo })).applied, 2);
+  const row = d.rows("SELECT translit, translit_ru, edit_meta_json FROM sentences WHERE id='s1'")[0];
+  assert.deepEqual([row.translit, row.translit_ru], ['SHALOM', 'ШАЛОМ']);
+  assert.deepEqual(JSON.parse(row.edit_meta_json), { edited: { ru: true, translit: true, translit_ru: true }, _studio_source: 'x' });
+  const TD = require('../public/js/translit-display.js');
+  const store = TD.createStore(() => 'derived');
+  assert.equal(store.displayNow({ ...row, he_niqqud: 'שָׁלוֹם' }, 'learner-latin'), 'SHALOM');
+  assert.equal(store.displayNow({ ...row, he_niqqud: 'שָׁלוֹם' }, 'ru-phonetic'), 'ШАЛОМ');
+});

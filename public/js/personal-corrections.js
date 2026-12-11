@@ -169,7 +169,18 @@
       var s = findRow(sentences, c, function (x) { return x.id; }, function (x) { return x.order_index; });
       if (!s) { results.push({ c: c, textId: textId, result: "missing" }); continue; }
       var col2 = COLUMN[c.field], v2 = verdict(s[col2], c), patch = {};
-      if (v2 === "applied") { patch[col2] = c.replacement; await ldb.updateSentence(textId, s.id, patch); s[col2] = c.replacement; }
+      if (v2 === "applied") {
+        // The field is the person's now, like a hand edit in the Studio: the table shows it as stored instead of
+        // deriving the transliteration from the niqqud (translit-display.js, edit_meta_json.edited).
+        var em = null; try { em = s.edit_meta_json ? (typeof s.edit_meta_json === "string" ? JSON.parse(s.edit_meta_json) : s.edit_meta_json) : null; } catch (_) { em = null; }
+        em = em && typeof em === "object" ? em : {};
+        var edited = Object.assign({}, em.edited && typeof em.edited === "object" ? em.edited : {});
+        edited[col2] = true;
+        patch[col2] = c.replacement;
+        patch.edit_meta_json = JSON.stringify(Object.assign({}, em, { edited: edited }));
+        await ldb.updateSentence(textId, s.id, patch);
+        s[col2] = c.replacement; s.edit_meta_json = patch.edit_meta_json;
+      }
       results.push({ c: c, textId: textId, result: v2 });
     }
     return results;
