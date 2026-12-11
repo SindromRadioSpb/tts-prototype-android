@@ -112,3 +112,18 @@ test('an order from the site carries no chat source', async () => {
   await finish(w, o.order_id, n.order.lines);
   assert.equal(puts[0].payload.texts[0].source_meta.assistant.ordered_from, undefined);
 });
+
+test('instruction v9: the chat order', () => {
+  assert.equal(INSTRUCTION_VERSION, 9);
+  const text = fs.readFileSync(path.join(__dirname, '..', 'assistant', 'instruction.md'), 'utf8');
+  assert.match(text, /create_material/);
+  assert.match(text, /\[\?\]/);
+  assert.match(text, /400/);
+});
+
+test('order_status of a ready order names the material', async () => {
+  const { w } = await setup();
+  const a = await w.createMaterial('ua', { text: TEXT });
+  await finish(w, a.order.order_id, a.order.lines);
+  assert.equal((await w.orderStatus('ua', a.order.order_id)).text_key, 'assistant:' + a.order.order_id);
+});

@@ -7,8 +7,8 @@ const { installAssistantMcp, TOOL_NAMES } = require('../assistant/mcp');
 
 const PROTOCOL = '2025-11-25';
 function fakeWork(calls) {
-  const answer = name => async (userId, ...a) => { calls.push([name, userId, ...a]); return name === 'nextOrder' ? { order: { order_id: 'o1', lines: ['שלום'] } } : { ok: true, tool: name }; };
-  return { nextOrder: answer('nextOrder'), submitPart: answer('submitPart'), finishOrder: answer('finishOrder'), declineOrder: answer('declineOrder'), orderStatus: answer('orderStatus') };
+  const answer = name => async (userId, ...a) => { calls.push([name, userId, ...a]); return name === 'nextOrder' ? { order: { order_id: 'o1', lines: ['שלום'] } } : name === 'createMaterial' ? (a[0].text === 'אין' ? { ok: false, error: 'CLOUD_CONSENT_REQUIRED' } : { ok: true, status: 'READY', order_id: 'ao_1', text_key: 'assistant:ao_1' }) : { ok: true, tool: name }; };
+  return { nextOrder: answer('nextOrder'), submitPart: answer('submitPart'), finishOrder: answer('finishOrder'), declineOrder: answer('declineOrder'), orderStatus: answer('orderStatus'), createMaterial: answer('createMaterial') };
 }
 async function harness() {
   const calls = [], events = [];
@@ -41,13 +41,13 @@ test('no token → 401 with resource_metadata', async (t) => {
   assert.equal((await h.post(h.rpc('tools/list', {}), 'bad')).status, 401);
 });
 
-test('initialize and tools/list return exactly the six tools', async (t) => {
+test('initialize and tools/list return exactly the seven tools', async (t) => {
   const h = await harness(); t.after(h.close);
   const init = await h.post(h.rpc('initialize', { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: { name: 't', version: '1' } }));
   assert.equal(init.status, 200);
   const list = await h.read(await h.post(h.rpc('tools/list', {})));
-  assert.deepEqual(list.result.tools.map(x => x.name).sort(), ['decline_order', 'finish_order', 'next_order', 'order_status', 'submit_correction', 'submit_part']);
-  assert.deepEqual([...TOOL_NAMES].sort(), ['decline_order', 'finish_order', 'next_order', 'order_status', 'submit_correction', 'submit_part']);
+  assert.deepEqual(list.result.tools.map(x => x.name).sort(), ['create_material', 'decline_order', 'finish_order', 'next_order', 'order_status', 'submit_correction', 'submit_part']);
+  assert.deepEqual([...TOOL_NAMES].sort(), ['create_material', 'decline_order', 'finish_order', 'next_order', 'order_status', 'submit_correction', 'submit_part']);
   for (const tool of list.result.tools) { assert.ok(tool.description.length > 30, tool.name); assert.equal(tool.inputSchema.type, 'object'); }
   assert.match(list.result.tools.find(x => x.name === 'next_order').description, /first/i);
 });
@@ -78,4 +78,20 @@ test('body over 512 KB → 413', async (t) => {
   const h = await harness(); t.after(h.close);
   const big = JSON.stringify(h.rpc('tools/call', { name: 'submit_part', arguments: { pad: 'x'.repeat(530 * 1024) } }));
   assert.equal((await h.post(big)).status, 413);
+});
+
+// 2026-12-11 chat orders: the assistant makes an order from what the person gave it in the chat, and gets a link back.
+test('create_material: schema, hints, the work call, and a link to the material', async (t) => {
+  const { TOOLS } = require('../assistant/mcp');
+  const tool = TOOLS.find(x => x.name === 'create_material');
+  assert.deepEqual(tool.inputSchema.required, ['text']);
+  assert.deepEqual(tool.inputSchema.properties.source.properties.kind.enum, ['chat', 'image', 'document']);
+  assert.deepEqual(tool.annotations, { readOnlyHint: false, destructiveHint: false, openWorldHint: false });
+  const h = await harness(); t.after(h.close);
+  const r = await h.call('create_material', { text: 'שלום', title: 'T', source: { kind: 'image', name: 'p.jpg' } });
+  assert.deepEqual(h.calls.at(-1), ['createMaterial', 'ua', { text: 'שלום', title: 'T', tags: undefined, options: undefined, source: { kind: 'image', name: 'p.jpg' } }]);
+  assert.equal(r.body.result.structuredContent.url, h.base + '/library.html?open=assistant%3Aao_1');
+  const no = await h.call('create_material', { text: 'אין' });
+  assert.equal(no.body.result.structuredContent.url, h.base + '/assistant.html');
+  assert.match(TOOLS.find(x => x.name === 'finish_order').description, /url/);
 });

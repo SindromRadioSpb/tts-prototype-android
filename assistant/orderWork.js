@@ -408,7 +408,8 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
     if (!o) return err('ORDER_NOT_FOUND');
     const lines = o.inputs ? orderLines(o.inputs).length : null;
     const missing = o.status === 'TAKEN' && lines ? coverage(await repo.parts(userId, orderId), lines).missing : [];
-    return { ok: true, order_id: o.order_id, status: o.status, lease_until: o.lease_until, attempts: o.attempts, last_error: o.last_error, missing_ranges: missing };
+    return { ok: true, order_id: o.order_id, status: o.status, lease_until: o.lease_until, attempts: o.attempts, last_error: o.last_error, missing_ranges: missing,
+      ...(o.status === 'READY' && o.kind !== 'correction' && o.result_key ? { text_key: o.result_key } : {}) };
   }
 
   return { nextOrder, createMaterial, submitPart, finishOrder, declineOrder, orderStatus, orderCorrection, submitCorrection, correctionChanges, rollbackCorrection };

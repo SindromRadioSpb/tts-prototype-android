@@ -1,6 +1,6 @@
 'use strict';
 // /mcp/assistant — the narrow connector a person's own AI assistant uses (spec 2026-12-10 §7.2).
-// Stateless Streamable HTTP (the transport of agent/access/mcpAdapter.js, none of its gates). Six tools;
+// Stateless Streamable HTTP (the transport of agent/access/mcpAdapter.js, none of its gates). Seven tools;
 // each acts only on the orders of the user the bearer token belongs to. Every call is logged as an order
 // event — that log is the measurement's evidence (a server event, not the agent's word).
 const { Server, createMcpHandler } = require('@modelcontextprotocol/server');
@@ -12,14 +12,21 @@ const PROTOCOLS = ['2025-11-25', '2026-07-28', '2025-06-18', '2025-03-26'];
 
 const id = { type: 'string', description: 'order_id from next_order' };
 const TOOLS = [
-  { name: 'next_order', description: 'Call this first. Takes the next LinguistPro order of the person you work for (a Hebrew text to turn into a study material) and returns its lines, options and the full instruction (with its version). Returns {order:null} when there is nothing to do. Taking an order holds it for you for 4 hours.',
+  { name: 'create_material', description: 'When the person gives you, in this chat, a Hebrew text (typed, or read by you from a photo or a document) and asks for a LinguistPro study material: creates the order and hands it to you taken, with its lines, options and the full instruction — then do it with submit_part and finish_order, and give the person the url finish_order returns. The same text again within 30 minutes returns the same order (when already done: status READY and its url). Up to 400 lines; up to 20 such orders an hour.',
+    inputSchema: { type: 'object', required: ['text'], properties: {
+      text: { type: 'string', maxLength: 200000, description: 'The Hebrew text, one table line per line, exactly as given (from a photo: as written there).' },
+      title: { type: 'string', maxLength: 300 }, tags: { type: 'array', maxItems: 32, items: { type: 'string', maxLength: 40 } },
+      options: { type: 'object', description: 'As order.options: niqqud, translit, en, context (true/false).' },
+      source: { type: 'object', properties: { kind: { type: 'string', enum: ['chat', 'image', 'document'] }, name: { type: 'string', maxLength: 200 } }, additionalProperties: false } },
+      additionalProperties: false } },
+  { name: 'next_order', description: 'Call this first when the person asks you to do their LinguistPro orders (made on the site). Takes the next LinguistPro order of the person you work for (a Hebrew text to turn into a study material) and returns its lines, options and the full instruction (with its version). Returns {order:null} when there is nothing to do. Taking an order holds it for you for 4 hours.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
   { name: 'submit_part', description: 'Submit fields for a range of lines of a taken order (row_from..row_to inclusive, at most 100 rows, one object per line in order: he_plain and ru always; he_niqqud, translit, translit_ru and en unless order.options turns them off; optional field_meta, glosses, mwe). Each part is checked at once; on {ok:false} fix by the error code and send the same part again. Resending a part is safe.',
     inputSchema: { type: 'object', required: ['order_id', 'row_from', 'row_to', 'rows'], properties: { order_id: id, row_from: { type: 'integer', minimum: 0 }, row_to: { type: 'integer', minimum: 0 }, rows: { type: 'array', maxItems: 100, items: { type: 'object' } } } } },
   { name: 'submit_correction', description: 'For an order with kind "correction": submit changes to the person\'s material — each { order_index, field, replacement } with field one of order.fields (russian, hebrew_niqqud, hebrew_plain, translit, translit_ru, gloss, title, tags) and order_index one of the rows with in_scope:true. Send only rows you change; the whole new value of the field, not a diff. Each change is checked at once (status pending = accepted, rejected with a code). Resending the same changes is safe. Then call finish_order.',
     inputSchema: { type: 'object', required: ['order_id', 'changes'], properties: { order_id: id, changes: { type: 'array', minItems: 1, maxItems: 200,
       items: { type: 'object', required: ['field', 'replacement'], properties: { order_index: { type: 'integer', minimum: 0 }, field: { type: 'string', enum: ['russian', 'hebrew_niqqud', 'hebrew_plain', 'translit', 'translit_ru', 'gloss', 'title', 'tags'] }, replacement: { description: 'A string; for "gloss" an object { glosses: [{ gloss }] one per word of row.words, mwe: [] }; for "tags" the whole new list of strings. order_index is not needed for title and tags.' } } } } }, additionalProperties: false } },
-  { name: 'finish_order', description: 'Call when every line of the order is submitted. The server assembles the material and puts it in the person\'s "My materials". Calling it again never creates a second material.',
+  { name: 'finish_order', description: 'Call when every line of the order is submitted. The server assembles the material and puts it in the person\'s "My materials"; the answer carries the url that opens it — give it to the person. Calling it again never creates a second material.',
     inputSchema: { type: 'object', required: ['order_id'], properties: { order_id: id }, additionalProperties: false } },
   { name: 'decline_order', description: 'Decline an order you cannot do (not Hebrew, empty, meaningless) with a short reason the person will see.',
     inputSchema: { type: 'object', required: ['order_id', 'reason'], properties: { order_id: id, reason: { type: 'string', maxLength: 500 } }, additionalProperties: false } },
@@ -51,6 +58,7 @@ function installAssistantMcp(rawApp, { origin, oauth, work, event = async () => 
   async function callTool(principal, name, a) {
     const u = principal.user_id;
     switch (name) {
+      case 'create_material': return work.createMaterial(u, { text: a.text, title: a.title, tags: a.tags, options: a.options, source: a.source });
       case 'next_order': return work.nextOrder(u);
       case 'submit_part': return work.submitPart(u, String(a.order_id || ''), { row_from: a.row_from, row_to: a.row_to, rows: a.rows });
       case 'submit_correction': return work.submitCorrection(u, String(a.order_id || ''), { changes: a.changes });
@@ -61,7 +69,16 @@ function installAssistantMcp(rawApp, { origin, oauth, work, event = async () => 
     }
   }
 
-  function protocolServer(principal, bytes) {
+  // A finished material is opened by a link (the Room syncs first when it is not on the device yet); without the cloud
+  // consent the person turns it on from the assistant page.
+  function withLink(out, base) {
+    if (!out || typeof out !== 'object') return out;
+    if (typeof out.text_key === 'string' && out.text_key) return { ...out, url: base + '/library.html?open=' + encodeURIComponent(out.text_key) };
+    if (out.ok === false && (out.error === 'CLOUD_CONSENT_REQUIRED' || out.error === 'CLOUD_RECONSENT_REQUIRED')) return { ...out, url: base + '/assistant.html' };
+    return out;
+  }
+
+  function protocolServer(principal, bytes, base) {
     const server = new Server({ name: 'linguistpro-assistant', version: '1.0.0' },
       { capabilities: { tools: { listChanged: false } }, supportedProtocolVersions: PROTOCOLS });
     server.setRequestHandler('tools/list', async () => ({ tools: TOOLS }));
@@ -69,7 +86,7 @@ function installAssistantMcp(rawApp, { origin, oauth, work, event = async () => 
       const name = String(request.params && request.params.name || '');
       const args = request.params && request.params.arguments && typeof request.params.arguments === 'object' ? request.params.arguments : {};
       let out;
-      try { out = TOOL_NAMES.has(name) ? await callTool(principal, name, args) : { ok: false, error: 'UNKNOWN_TOOL' }; }
+      try { out = TOOL_NAMES.has(name) ? withLink(await callTool(principal, name, args), base) : { ok: false, error: 'UNKNOWN_TOOL' }; }
       catch (_) { out = { ok: false, error: 'SERVER_ERROR' }; }
       try { await event(args.order_id ? String(args.order_id) : (out && out.order && out.order.order_id) || null, principal.user_id, 'tool',
         { tool: name, bytes, ok: out && out.ok !== false, error: out && out.ok === false ? out.error : undefined, client: principal.client_name }); } catch (_) {}
@@ -89,7 +106,7 @@ function installAssistantMcp(rawApp, { origin, oauth, work, event = async () => 
     catch (e) { return res.status(e.code === 'TOO_LARGE' ? 413 : 400).json({ jsonrpc: '2.0', error: { code: -32700, message: 'Request too large or unreadable.' }, id: null }); }
     try { body = JSON.parse(raw.toString('utf8')); }
     catch (_) { return res.status(400).json({ jsonrpc: '2.0', error: { code: -32700, message: 'Invalid JSON.' }, id: null }); }
-    const handler = createMcpHandler(() => protocolServer(principal, raw.length), { legacy: 'stateless', responseMode: 'auto' });
+    const handler = createMcpHandler(() => protocolServer(principal, raw.length, origin(req)), { legacy: 'stateless', responseMode: 'auto' });
     try { await toNodeHandler(handler)(req, res, body); }
     catch (_) { if (!res.headersSent) res.status(500).json({ jsonrpc: '2.0', error: { code: -32603, message: 'Internal error.' }, id: body && body.id || null }); }
     finally { try { await handler.close(); } catch (_) {} }
