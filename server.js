@@ -1327,7 +1327,7 @@ app.use("/mockups", express.static(path.join(__dirname, "mockups")));
 const SHELL_INTEGRITY_PATHS = [
   "/tutor-connect.html",
   "/js/cloud-sync.js?v=968",
-  "/js/personal-corrections.js?v=976",
+  "/js/personal-corrections.js?v=977",
   "/js/dot-corpora-owner.js?v=946",
   "/css/tutor-connect.css?v=1",
   "/js/tutor-connect.js?v=1",
