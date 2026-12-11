@@ -546,7 +546,22 @@
     try { document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') checkDeliveries(); }); } catch (_) {}
   }
 
-  window.AssistantStudio = { watch: watch, checkDeliveries: checkDeliveries, load: load, statusText: statusText, silentTooLong: silentTooLong, order: order, cancel: cancel,
+  // The device's «В контексте (ИИ)» layer of the asked rows (all when none are marked), as a correction order carries it:
+  // a layer the assistant built lives on the device only. ai: WordGlossAI; orderOf(row) → the row's order_index.
+  async function layerOf(ai, rows, want, orderOf) {
+    if (!ai || typeof ai.readData !== 'function' || !Array.isArray(rows)) return [];
+    var only = Array.isArray(want) && want.length ? want : null, out = [];
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i]; if (!r) continue;
+      var idx = Number(orderOf(r));
+      if (!Number.isInteger(idx) || (only && only.indexOf(idx) < 0)) continue;
+      var d = null;
+      try { d = await ai.readData(r); } catch (_) { d = null; }
+      if (d && Array.isArray(d.glosses)) out.push({ order_index: idx, context_ai: { glosses: d.glosses, mwe: Array.isArray(d.mwe) ? d.mwe : [] } });
+    }
+    return out;
+  }
+  window.AssistantStudio = { layerOf: layerOf, watch: watch, checkDeliveries: checkDeliveries, load: load, statusText: statusText, silentTooLong: silentTooLong, order: order, cancel: cancel,
     retry: retry, rename: rename, disconnect: disconnect, openSignin: openSignin, openConnect: openConnect,
     openOrder: openOrder, openOrders: openOrders, mountChip: mountChip, onProviderChosen: onProviderChosen,
     orderFromStudio: orderFromStudio, linesOf: linesOf, askCorrection: askCorrection, openCorrection: openCorrection, markRows: markRows,

@@ -391,3 +391,17 @@ test('correction dialog: with the layer field the device\'s current layer of the
   await settle(); await settle(); await settle();
   assert.equal(sent.layer, undefined, 'no layer field: nothing read');
 });
+
+// Item 1 (3.11.981): the Room's correction context sends the device layer too, through the shared reader.
+test('layerOf reads the device layer of the asked rows, in the order\'s shape', async () => {
+  const { A } = boot({});
+  const rows = [{ _v3_sentenceId: 's1', _v3_orderIndex: 0, ru: 'море' }, { _v3_sentenceId: 's2', _v3_orderIndex: 1, ru: 'дом' }, null];
+  const seen = [];
+  const ai = { readData: async r => { seen.push(r._v3_sentenceId); if (r.ru === 'дом') throw new Error('x'); return { glosses: [{ gloss: 'море' }], mwe: null, model: 'm' }; } };
+  assert.deepEqual(JSON.parse(JSON.stringify(await A.layerOf(ai, rows, null, r => r._v3_orderIndex))), [{ order_index: 0, context_ai: { glosses: [{ gloss: 'море' }], mwe: [] } }]);
+  assert.deepEqual(seen, ['s1', 's2']);
+  seen.length = 0;
+  await A.layerOf(ai, rows, [1], r => r._v3_orderIndex);
+  assert.deepEqual(seen, ['s2']);
+  assert.equal((await A.layerOf(null, rows, null, r => r._v3_orderIndex)).length, 0);
+});

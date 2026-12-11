@@ -119,3 +119,10 @@ test('the correction context reads the device layer of the asked rows (all rows 
   await ctx.layer([1]);
   assert.deepEqual(seen, ['s2'], 'only the marked rows');
 });
+
+test('the Room\'s correction context sends the device layer of its rows', () => {
+  const ui = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'library-ui.js'), 'utf8');
+  const at = ui.indexOf("window.AssistantStudio.mountCorrect($('readerAssistantSlot')");
+  assert.ok(at > 0);
+  assert.match(ui.slice(at, at + 1200), /layer: rows => window\.AssistantStudio\.layerOf\(window\.WordGlossAI, readerRows, rows,/);
+});

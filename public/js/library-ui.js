@@ -6013,6 +6013,7 @@ try {
       onChanged: async () => { await roomCloudMaybeResync(true); } });
     // Corrections: «✎ Попросить ассистента» for the person's own open text; rows of the reader table for marking.
     window.AssistantStudio.mountCorrect($('readerAssistantSlot'), () => (readerIsOwnText && readerTextKey ? { text_key: readerTextKey, title: readerTextTitle || '',
+      layer: rows => window.AssistantStudio.layerOf(window.WordGlossAI, readerRows, rows, r => r._v3_orderIndex),
       rows: () => Array.from(document.querySelectorAll('#roomReaderTable tbody tr[data-row-idx]')).map(tr => {
         const r = readerRows.find(x => x && String(x._v3_sentenceId) === String(tr.dataset.sentenceId)) || readerRows[Number(tr.dataset.rowIdx)];
         return { el: tr, order_index: r && Number.isInteger(Number(r._v3_orderIndex)) ? Number(r._v3_orderIndex) : null };
