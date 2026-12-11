@@ -5876,3 +5876,4 @@ Object.assign(window.I18N_LOCALES.he.assistantStudio, {"taskTitle":"המשימה
 Object.assign(window.I18N_LOCALES.he.assistantStudio, {"correctionOf":"תיקון: {title}"});
 Object.assign(window.I18N_LOCALES.he.assistantPage.error, {"CORRECTIONS_RATE_LIMIT":"יותר מדי תיקונים בשעה האחרונה — נסו שוב מאוחר יותר."});
 Object.assign(window.I18N_LOCALES.he.assistantStudio, {"correctHebrewTypos":"{name} יתקן רק שגיאות הקלדה בעברית — אות או שתיים בשורה, יחד עם הניקוד; שאר העברית נשארת."});
+Object.assign(window.I18N_LOCALES.he.assistantStudio, {"correctionReady":"העוזר סיים את התיקון של «{title}» — מה השתנה מופיע ב«תיקוני העוזר»."});

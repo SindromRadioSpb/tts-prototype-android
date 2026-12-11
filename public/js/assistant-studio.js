@@ -397,7 +397,9 @@
       show(all, live.length > 1);
       (r.json.changes || []).forEach(function (c) {
         var li = el('li', { class: 'lp-assistant-change' });
-        li.appendChild(el('span', { class: 'lp-assistant-change-where' }, t('assistantStudio.changeWhere', { n: c.order_index + 1, field: t('assistantStudio.field.' + c.field) })));
+        // the material's own fields have no row
+        var whole = c.field === 'title' || c.field === 'tags';
+        li.appendChild(el('span', { class: 'lp-assistant-change-where' }, whole ? t('assistantStudio.field.' + c.field) : t('assistantStudio.changeWhere', { n: c.order_index + 1, field: t('assistantStudio.field.' + c.field) })));
         var pair = el('span', { class: 'lp-assistant-change-pair' });
         pair.appendChild(el('del', { dir: 'auto' }, shown(c.before)));
         pair.appendChild(document.createTextNode(' → '));

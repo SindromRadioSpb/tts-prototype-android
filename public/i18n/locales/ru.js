@@ -5882,3 +5882,4 @@ Object.assign(window.I18N_LOCALES.ru.assistantStudio, {"taskTitle":"Задани
 Object.assign(window.I18N_LOCALES.ru.assistantStudio, {"correctionOf":"Правка: {title}"});
 Object.assign(window.I18N_LOCALES.ru.assistantPage.error, {"CORRECTIONS_RATE_LIMIT":"Слишком много правок за час — попробуйте позже."});
 Object.assign(window.I18N_LOCALES.ru.assistantStudio, {"correctHebrewTypos":"{name} исправит только опечатки в иврите — не больше пары букв в строке, вместе с огласовкой; остальной иврит не меняет."});
+Object.assign(window.I18N_LOCALES.ru.assistantStudio, {"correctionReady":"Ассистент выполнил правку «{title}» — что изменилось, видно в «Правках ассистента»."});

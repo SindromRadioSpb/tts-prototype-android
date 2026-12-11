@@ -126,3 +126,11 @@ test('the Room\'s correction context sends the device layer of its rows', () => 
   assert.ok(at > 0);
   assert.match(ui.slice(at, at + 1200), /layer: rows => window\.AssistantStudio\.layerOf\(window\.WordGlossAI, readerRows, rows,/);
 });
+
+// Live 3.11.982: the changes may have been applied by another tab or device — the toast says so instead of «0 places».
+test('the delivery toast counts places only when this run applied some', () => {
+  const at = html.indexOf('async function assistantDeliverySync(list)');
+  const body = html.slice(at, at + 4000);
+  assert.match(body, /fixed && fixed\.applied \? t\("assistantStudio\.correctionDelivered"/);
+  assert.match(body, /t\("assistantStudio\.correctionReady"/);
+});

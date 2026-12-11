@@ -442,3 +442,15 @@ test('hebrew typos: offered off by default; checked, the «Hebrew is kept» note
   box.checked = true; box.dispatchEvent(new window_Event(document, 'change'));
   assert.match(note.textContent, /correctHebrewTypos/);
 });
+
+// Live 3.11.982: a title or tags change is the material's, not «row 1»'s.
+test('changes view: title and tags are labelled by the field alone', async () => {
+  const { A, document } = boot({ 'GET /api/me/assistant': st(), 'GET /api/auth/me': me,
+    'GET /api/me/assistant/orders/ao_3/changes': () => ({ status: 200, json: { ok: true, request: { note: 'x', fields: ['title', 'russian'], rows: null },
+      changes: [{ correction_id: 'pcr_a', batch_id: 'b', order_index: 0, field: 'title', before: 'a', after: 'b', status: 'applied' },
+        { correction_id: 'pcr_b', batch_id: 'b', order_index: 0, field: 'russian', before: 'a', after: 'b', status: 'applied' }] } }) });
+  await A.openChanges('ao_3');
+  const where = [...document.querySelectorAll('dialog.lp-assistant-changes .lp-assistant-change-where')].map(x => x.textContent);
+  assert.equal(where[0], 'assistantStudio.field.title');
+  assert.match(where[1], /^assistantStudio\.changeWhere/);
+});

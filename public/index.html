@@ -13768,9 +13768,9 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 </div>
 
 <!-- i18n: locales + core module (must load before main script) -->
-<script src="/i18n/locales/ru.js?v=981"></script>
-<script src="/i18n/locales/en.js?v=981"></script>
-<script src="/i18n/locales/he.js?v=981"></script>
+<script src="/i18n/locales/ru.js?v=983"></script>
+<script src="/i18n/locales/en.js?v=983"></script>
+<script src="/i18n/locales/he.js?v=983"></script>
 <script src="/i18n/index.js"></script>
 <script src="/js/pronunciation-entry.js"></script>
 
@@ -14006,7 +14006,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
      cloud-sync.js — dormant UMD (нужен CS.me()/consents; ничего не вызывает сам). -->
 <script src="/js/cloud-sync.js?v=968"></script>
 <script src="/js/personal-corrections.js?v=981"></script>
-<script src="/js/assistant-studio.js?v=981"></script>
+<script src="/js/assistant-studio.js?v=983"></script>
 <script>
   // Orders chip in the utility bar; state comes from /api/me/assistant (signed-out → hidden).
   (function () {
@@ -14056,7 +14056,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
     // tests/i18n.smoke.js (Suite 10) валит сборку при расхождении.
     // Потребители: stale-tab guard транскрипции (studio-import.js), штамп
     // провенанса asr.codeVersion, source_client_version синка (cloud-sync.js).
-    window.APP_VERSION = "3.11.982";
+    window.APP_VERSION = "3.11.983";
 
     // ── LOCAL MODE (OPFS storage on device) ───────────────────────────────────
     // D5 kill switch: if a previous /api/client-config response stashed
@@ -39026,7 +39026,9 @@ try {
         const first = list && list[0];
         const correction = first && first.kind === "correction";
         if (first) try {
-            showToast(correction ? t("assistantStudio.correctionDelivered", { title: String(first.title || "").replace(/^Правка: /, ""), n: (fixed && fixed.applied) || 0 })
+            // another tab or device may have applied the changes already: then the count says nothing — point to the changes
+            const ttl = String(first.title || "").replace(/^Правка: /, "");
+            showToast(correction ? (fixed && fixed.applied ? t("assistantStudio.correctionDelivered", { title: ttl, n: fixed.applied }) : t("assistantStudio.correctionReady", { title: ttl }))
                 : t("assistantStudio.delivered", { title: (first && first.title) || "" }), "success");
         } catch (_) {}
         // The open material was corrected: read it again (only when the table matches its saved text).
