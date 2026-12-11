@@ -1,4 +1,5 @@
 'use strict';
+const { createPackRate } = require('./newsPackRate');
 // News section HTTP routes (plan Task 5). Public reads: outlets, feed, and each news work in the
 // public-corpus work shape so the Reading Room opens it on its existing path. Editor routes accept
 // the owner session or a news-editor key/session — and nothing else in the app accepts the latter.
@@ -14,7 +15,7 @@ const { sourceFor } = require('./harvest/newsHarvestSources');
 const WORK_PAYLOAD_VERSION = 'news-work-v2';
 const safeEqual = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 
-function mountNewsRoutes(app, { repo, editorAuth, resolveUser, audit = () => {}, readLimiter, writeLimiter, packLimitPerHour = 20, harvester = null, offload = null, list = null, marks = null, orders = null, dotTask = null, outletState = null, relayAuth = null, relayIntake = null, relayLimiter = null, prefs = null, cardTranslations = null }) {
+function mountNewsRoutes(app, { repo, editorAuth, resolveUser, audit = () => {}, readLimiter, writeLimiter, packLimitPerHour = 20, packRate = null, harvester = null, offload = null, list = null, marks = null, orders = null, dotTask = null, outletState = null, relayAuth = null, relayIntake = null, relayLimiter = null, prefs = null, cardTranslations = null }) {
   const pass = (req, res, next) => next();
   const read = readLimiter || pass, write = writeLimiter || pass;
   const json = express.json({ limit: '64kb' });
@@ -23,12 +24,9 @@ function mountNewsRoutes(app, { repo, editorAuth, resolveUser, audit = () => {},
     try { console.warn('[news]', error); } catch (_) {}
     return res.status(500).json({ ok: false, error: 'NEWS_INTERNAL' });
   };
-  const packTimes = new Map();
-  function overPackLimit(actorId) {
-    const now = Date.now(), list = (packTimes.get(actorId) || []).filter(t => now - t < 3600 * 1000);
-    if (list.length >= packLimitPerHour) { packTimes.set(actorId, list); return true; }
-    list.push(now); packTimes.set(actorId, list); return false;
-  }
+  // One budget with the editor connector's news_publish when the server passes the same counter.
+  const rate = packRate || createPackRate({ limitPerHour: packLimitPerHour });
+  const overPackLimit = actorId => rate.over(actorId);
 
   // → actor {id, kind:'owner'|'editor', ...} or null after writing 401/403.
   async function actorFor(req, res, { mutating = false, ownerOnly = false } = {}) {

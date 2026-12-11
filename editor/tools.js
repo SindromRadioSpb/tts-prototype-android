@@ -5,6 +5,11 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const NewsDraft = require('./newsDraft');
+const { buildPack } = require('../scripts/news/build-pack');
+const CLOSE_AFTER_MS = 3600 * 1000;
+// news_candidates answers stay near 200 KB in all: a page of candidates plus capped interests and reading.
+const SIDE_BYTES = { candidates: 120 * 1024, interests: 40 * 1024, reading: 40 * 1024 };
 
 const INSTRUCTION_FILE = path.join(__dirname, 'instruction.md');
 function workflowInstruction() {
@@ -51,8 +56,40 @@ const TOOLS = [
     inputSchema: obj({ translations: { type: 'array', maxItems: 100, items: { type: 'object' } }, previews: { type: 'array', maxItems: 100, items: { type: 'object' } },
       picks: { type: 'array', maxItems: 5, items: str(20) } }) },
 ];
-const READ_ONLY = new Set(['editor_status', 'editor_instructions', 'news_orders_list', 'news_card_translations_next', 'news_corrections_journal', 'media_corrections_journal', 'media_candidates']);
-const DESTRUCTIVE = new Set(['news_fail_order', 'news_corrections_submit', 'news_corrections_rollback', 'media_corrections_submit', 'media_corrections_rollback']);
+// Phase B (Tasks 5–7): News editions and owner orders, worked in a server-side folder (editor/workspace.js).
+const workId = { type: 'string', maxLength: 90, description: 'work_id from news_take_edition or news_take_order' };
+TOOLS.push(
+  { name: 'news_take_edition', description: 'Take the next News edition into your work. Until your first publish it is yours for about one hour: after that dot may be offered it again, so publish within the hour (and tell the owner if you cannot). Returns work_id and the table of contents — each article (draft) with its row count, a rework reason when it failed last time, and what is still to fill; plus how many «Обзор дня» items need a translation. Rows are read with news_read_article. Returns {edition:null} when no edition waits. Take it only when you will do it now.',
+    inputSchema: obj({}) },
+  { name: 'news_take_order', description: 'Take an owner\'s News order (from news_orders_list) into your work: the server prepares the article draft verbatim with its photos. Returns work_id and the table of contents. If it cannot be done, refuse it with news_fail_order.',
+    inputSchema: obj({ order_id: str(80) }, ['order_id']) },
+  { name: 'news_order_extras', description: 'Order drafts of up to 10 more articles of the taken edition (from news_candidates) that the owner will clearly want; each with note_ru — one line why. The drafts join the same work_id; translate them like the others. At most 50 per edition in all.',
+    inputSchema: obj({ work_id: workId, items: { type: 'array', minItems: 1, maxItems: 10, items: obj({ item_key: str(40), note_ru: str(300) }, ['item_key', 'note_ru']) } }, ['work_id', 'items']) },
+  { name: 'news_candidates', description: 'Articles of the taken edition that the automatic choice left out (candidates.json), the owner\'s interests (interests.md) and reading (reading.json) — for news_order_extras. Candidates come in pages: pass next_offset as offset for more.',
+    inputSchema: obj({ work_id: workId, offset: { type: 'integer', minimum: 0 } }, ['work_id']) },
+);
+const draftName = { type: 'string', maxLength: 120, description: 'The draft as news_take_* listed it, e.g. ynet-0001.draft.json or rework/kan-0002.draft.json' };
+TOOLS.push(
+  { name: 'news_read_article', description: 'Read an article of your work: its fields to fill (title_ru, subtitle_ru when there is a Hebrew subtitle, summary_ru, sensitive, glossary…), its photos (caption_ru, alt_ru) and rows from..to (at most 100 at a time; i, p, he_plain and what is filled).',
+    inputSchema: obj({ work_id: workId, draft: draftName, from: { type: 'integer', minimum: 0 }, to: { type: 'integer', minimum: 0 } }, ['work_id', 'draft']) },
+  { name: 'news_submit_article', description: 'Fill an article. rows: { from, to, items } — one item per row in order (at most 100): he_niqqud (the same words as he_plain), ru (the exact translation of the line), translit, translit_ru, optional en, and the «в контексте (ИИ)» layer of the row as glosses [{ gloss }] — exactly one per Hebrew word of he_niqqud — with optional mwe [{ from, to, gloss }]. fields: title_ru, subtitle_ru, summary_ru, sensitive { heavy, kinds }, glossary, abbreviations, entities, questions, story_title_ru, tags. photos: [{ index, caption_ru, alt_ru }]. Never send he_plain, p or Hebrew titles. Each refused row or field comes back in problems with a code (and the row\'s words for a gloss count mismatch); the rest is saved. Answer: what is still left.',
+    inputSchema: obj({ work_id: workId, draft: draftName, fields: { type: 'object' }, photos: { type: 'array', maxItems: 40, items: { type: 'object' } },
+      rows: obj({ from: { type: 'integer', minimum: 0 }, to: { type: 'integer', minimum: 0 }, items: { type: 'array', maxItems: 100, items: { type: 'object' } } }, ['from', 'to', 'items']) }, ['work_id', 'draft']) },
+  { name: 'news_drop_article', description: 'Drop an article of the edition that does not fit (an advert, empty, a duplicate) — with a short reason. Never for a topic you dislike.',
+    inputSchema: obj({ work_id: workId, draft: draftName, reason: str(300) }, ['work_id', 'draft', 'reason']) },
+  { name: 'news_read_overview', description: 'The «Обзор дня» items of the edition still to translate (title_ru, and subtitle_ru, lead_ru where the Hebrew exists); context_title_ru is the published title of the story — keep its terms.',
+    inputSchema: obj({ work_id: workId }, ['work_id']) },
+  { name: 'news_submit_overview', description: 'Translate «Обзор дня» items: items [{ item_key, title_ru, subtitle_ru?, lead_ru? }] — the exact translation, nothing else changes. excluded_items [{ item_key, reason: SOURCE_MISMATCH|SOURCE_DAMAGED, note }] only for a card whose source is proven broken (see the news instruction).',
+    inputSchema: obj({ work_id: workId, items: { type: 'array', maxItems: 400, items: { type: 'object' } }, excluded_items: { type: 'array', maxItems: 50, items: { type: 'object' } } }, ['work_id', 'items']) },
+);
+TOOLS.push(
+  { name: 'news_check', description: 'Check your work without publishing: each article (draft) with ok and its problems (from the same check the server runs at upload), what is still empty, and whether «Обзор дня» passes. Run it before news_publish.',
+    inputSchema: obj({ work_id: workId }, ['work_id']) },
+  { name: 'news_publish', description: 'Publish your work: the server builds the pack from the folder exactly like dot\'s build-pack and takes it in. Articles that fail the check are left out (reported in the receipt) and the rest are published. Answer: the receipt and links to the published articles. Publishing the same work again returns the same receipt. Tell the owner the result.',
+    inputSchema: obj({ work_id: workId }, ['work_id']) },
+);
+const READ_ONLY = new Set(['news_check', 'news_read_article', 'news_read_overview', 'news_candidates', 'editor_status', 'editor_instructions', 'news_orders_list', 'news_card_translations_next', 'news_corrections_journal', 'media_corrections_journal', 'media_candidates']);
+const DESTRUCTIVE = new Set(['news_drop_article', 'news_fail_order', 'news_corrections_submit', 'news_corrections_rollback', 'media_corrections_submit', 'media_corrections_rollback']);
 for (const t of TOOLS) t.annotations = { readOnlyHint: READ_ONLY.has(t.name), destructiveHint: DESTRUCTIVE.has(t.name), openWorldHint: false };
 const PHASE_A_TOOLS = TOOLS.map(t => t.name);
 
@@ -60,19 +97,62 @@ const err = (error, extra = {}) => ({ ok: false, error, ...extra });
 const refOf = a => (a.batchId ? { batchId: String(a.batchId) } : a.correctionId ? { correctionId: String(a.correctionId) } : null);
 
 // deps: harvester, orders, cardTranslations, newsRepo, queue, channels, candidateRound(actor, body),
-// mediaCorrections, newsTask { meta(), text() }, mediaTask { meta(), text() }, audit(type, actorId, detail)?.
+// mediaCorrections, newsTask { meta(), text() }, mediaTask { meta(), text() }, audit(type, actorId, detail)?,
+// ws (editor/workspace.js).
 function createEditorTools(deps) {
   const d = deps;
   // The REST routes' audit events for writes to public content (review I2), with the batch they made.
   const audit = (type, actor, detail) => { try { (d.audit || (() => {}))(type, actor.id, { ...detail, editor: actor.id }); } catch (_) {} };
   const batchAudit = (type, actor, r) => { audit(type, actor, { batch_id: r && r.batch_id, applied: r && r.applied, rejected: r && r.rejected }); return r; };
+  const readJsonIn = (dir, name, max = 200 * 1024) => {
+    const f = path.join(dir, name);
+    if (!fs.existsSync(f)) return null;
+    const text = fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, '');
+    if (/\.json$/.test(name)) { try { const v = JSON.parse(text); return Buffer.byteLength(text) > max ? { truncated: true } : v; } catch (_) { return null; } }
+    return text.slice(0, max);
+  };
+  // The table of contents of a work folder: drafts with what is left, and the «Обзор дня» items still to translate.
+  function toc(editorId, work_id) {
+    const dir = d.ws.dir(editorId, work_id);
+    const ov = readJsonIn(dir, 'overview.json');
+    const items = ov && Array.isArray(ov.stories) ? ov.stories.flatMap(st => (st && st.items) || []) : [];
+    return { work_id, articles: d.ws.drafts(dir), overview_to_translate: items.filter(it => it && (!it.title_ru || it.changed === true)).length,
+      candidates: (readJsonIn(dir, 'candidates.json') || []).length || 0 };
+  }
+  const workDir = (actor, a) => d.ws.dir(actor.editor_id, String(a.work_id || ''));
+  // A draft of the folder exactly as listed (no other path ever reaches the disk); its own folder holds its files.
+  function draftAt(dir, name) {
+    const listed = d.ws.drafts(dir).find(x => x.draft === String(name || ''));
+    if (!listed) return null;
+    const file = path.join(dir, ...listed.draft.split('/'));
+    return { name: listed.draft, file, own: file.slice(0, -'.draft.json'.length) };
+  }
+  const writeJson = (file, value) => { fs.mkdirSync(path.dirname(file), { recursive: true }); const tmp = file + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(value)); fs.renameSync(tmp, file); };
+  const loadJson = file => { try { return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')); } catch (_) { return null; } };
+  const receiptFile = dir => path.join(dir, '.receipt.json');
+  // A published folder keeps its receipt for an hour and takes no more changes.
+  const openDir = (actor, a) => {
+    const dir = workDir(actor, a);
+    if (!dir) return { fail: err('WORK_NOT_FOUND') };
+    return fs.existsSync(receiptFile(dir)) ? { fail: err('WORK_PUBLISHED') } : { dir };
+  };
+  const clock = () => (d.now ? d.now() : Date.now());
+  const later = d.later || (fn => { const t = setTimeout(fn, CLOSE_AFTER_MS); if (t.unref) t.unref(); });
+  function articleAt(actor, a, { write = false } = {}) {
+    const o = write ? openDir(actor, a) : { dir: workDir(actor, a) };
+    if (o.fail) return o;
+    const dir = o.dir; if (!dir) return { fail: err('WORK_NOT_FOUND') };
+    const at = draftAt(dir, a.draft); if (!at) return { fail: err('DRAFT_NOT_FOUND') };
+    const draft = loadJson(at.file); if (!draft) return { fail: err('DRAFT_UNREADABLE') };
+    return { dir, at, draft, gloss: loadJson(path.join(at.own, NewsDraft.GLOSS_FILE)) };
+  }
   const handlers = {
-    async editor_status() {
+    async editor_status(actor) {
       const [edition, open, cards, job, cands] = await Promise.all([d.harvester.nextEdition(), d.orders.list({ status: 'open' }),
         d.cardTranslations.next(50), d.queue.nextForDot(), d.channels.candidates()]);
       return { ok: true,
         news: { edition: edition ? { edition_id: edition.edition_id, slot: edition.slot, retry: !!edition.retry } : null,
-          orders_open: (open || []).length, card_translations_waiting: (cards || []).length },
+          orders_open: (open || []).length, card_translations_waiting: (cards || []).length, your_work: d.ws ? d.ws.list(actor.editor_id) : [] },
         media: { job: job ? { job_id: job.job_id, title: job.title, duration_sec: job.duration_sec, retry: !!job.retry } : null,
           candidates_untranslated: (cands || []).filter(c => !c.title_ru).length },
         instruction: { version: workflowInstruction().version, news: d.newsTask.meta().version, media: d.mediaTask.meta().version } };
@@ -124,7 +204,148 @@ function createEditorTools(deps) {
     // mediaqueue/mediaQueueRoutes.js /api/media-queue/editor/candidates
     async media_candidates() { return { ok: true, candidates: await d.channels.candidates(), quota: await d.queue.dotQuota() }; },
     async media_candidates_submit(actor, a) { return { ok: true, ...(await d.candidateRound(actor, a)) }; },
+
+    // news/newsRoutes.js GET …/editions/next + …/editions/:id/download (an editor's download leases the edition).
+    async news_take_edition(actor) {
+      const e = await d.harvester.nextEdition();
+      if (!e) return { ok: true, edition: null, your_work: d.ws.list(actor.editor_id) };
+      const file = await d.harvester.downloadEdition(e.edition_id, { lease: true });
+      if (!file) return err('NEWS_NOT_FOUND');
+      const { work_id, reopened } = d.ws.open(actor.editor_id, 'edition', e.edition_id, fs.readFileSync(file.path));
+      audit('news_edition_taken', actor, { edition_id: e.edition_id });
+      const orders = d.orders ? await d.orders.list({ status: 'open' }) : [];
+      return { ok: true, edition: { edition_id: e.edition_id, slot: e.slot, retry: !!e.retry }, reopened, ...toc(actor.editor_id, work_id), orders_open: (orders || []).length };
+    },
+    // news/newsRoutes.js POST …/orders/:id/take
+    async news_take_order(actor, a) {
+      let o = null;
+      try {
+        o = await d.orders.take(actor, String(a.order_id || ''));
+        const r = await d.harvester.orderForOwner(o, actor);
+        await d.orders.setArchiveOrder(o.order_id, r.order_id);
+        const { work_id, reopened } = d.ws.open(actor.editor_id, 'order', o.order_id, r.buffer);
+        audit('news_owner_order_take', actor, { order_id: o.order_id, archive_order_id: r.order_id });
+        return { ok: true, order_id: o.order_id, reopened, ...toc(actor.editor_id, work_id) };
+      } catch (e) {
+        if (o && e && e.code) await d.orders.noteError(o.order_id, e.code).catch(() => {});
+        throw e;
+      }
+    },
+    // news/newsRoutes.js POST …/editions/:id/extras
+    async news_order_extras(actor, a) {
+      if (!Array.isArray(a.items) || !a.items.length) return err('NOTE_REQUIRED');
+      if (a.items.length > 10) return err('ORDER_TOO_LARGE');
+      const o = openDir(actor, a);
+      const m = o.dir && d.ws.meta(o.dir);
+      if (!m || m.kind !== 'edition') return o.fail || err('WORK_NOT_FOUND');
+      const r = await d.harvester.orderExtras(m.ref_id, a.items);
+      d.ws.merge(actor.editor_id, a.work_id, r.buffer);
+      audit('news_extras', actor, { edition_id: m.ref_id, items: (r.items || []).map(i => i.item_key) });
+      return { ok: true, ...toc(actor.editor_id, a.work_id) };
+    },
+    async news_read_article(actor, a) {
+      const x = articleAt(actor, a); if (x.fail) return x.fail;
+      return { ok: true, draft: x.at.name, ...NewsDraft.readArticle(x.draft, x.gloss, { from: a.from, to: a.to }) };
+    },
+    async news_submit_article(actor, a) {
+      const x = articleAt(actor, a, { write: true }); if (x.fail) return x.fail;
+      const r = NewsDraft.applyArticle(x.draft, x.gloss, { fields: a.fields, photos: a.photos, rows: a.rows }, { label: actor.label });
+      if (r.glossLayer) writeJson(path.join(x.at.own, NewsDraft.GLOSS_FILE), r.glossLayer);
+      writeJson(x.at.file, r.draft);
+      d.ws.keep(actor.editor_id, a.work_id);
+      const left = d.ws.drafts(x.dir).find(y => y.draft === x.at.name);
+      return { ok: true, problems: r.problems, left: left ? left.filled : null, row_count: left ? left.rows : null };
+    },
+    async news_drop_article(actor, a) {
+      const x = articleAt(actor, a, { write: true }); if (x.fail) return x.fail;
+      fs.rmSync(x.at.file, { force: true }); fs.rmSync(x.at.own, { recursive: true, force: true });
+      audit('news_article_dropped', actor, { draft: x.at.name, reason: String(a.reason || '').slice(0, 300) });
+      return { ok: true, articles: d.ws.drafts(x.dir) };
+    },
+    async news_read_overview(actor, a) {
+      const dir = workDir(actor, a); if (!dir) return err('WORK_NOT_FOUND');
+      const ov = loadJson(path.join(dir, 'overview.json'));
+      return ov ? { ok: true, items: NewsDraft.readOverview(ov) } : err('OVERVIEW_NOT_FOUND');
+    },
+    async news_submit_overview(actor, a) {
+      const o = openDir(actor, a); if (o.fail) return o.fail;
+      const dir = o.dir;
+      const file = path.join(dir, 'overview.json'), ov = loadJson(file);
+      if (!ov) return err('OVERVIEW_NOT_FOUND');
+      const r = NewsDraft.applyOverview(ov, { items: a.items, excluded_items: a.excluded_items });
+      writeJson(file, r.ov);
+      return { ok: true, problems: r.problems, left: NewsDraft.readOverview(r.ov).length };
+    },
+    async news_check(actor, a) {
+      const dir = workDir(actor, a); if (!dir) return err('WORK_NOT_FOUND');
+      const b = await buildCoded(dir, { checkOnly: true, producer: actor.label, now: clock() });
+      if (b.fail) return b.fail;
+      const r = b.built;
+      return { ok: true, articles: r.articles.map(x => ({ draft: x.file, ok: !!x.ok, problems: x.ok ? (x.warnings || []) : [x.code + (x.message ? ': ' + x.message : '')], ...(x.flagged ? { flagged: true } : {}) })),
+        overview: r.overview || null,
+        missing: d.ws.drafts(dir).filter(x => x.filled.fields_missing.length).map(x => ({ draft: x.draft, fields_missing: x.filled.fields_missing })) };
+    },
+    // One publish per folder at a time: a phone retry while the first is still running waits for it and gets its answer.
+    async news_publish(actor, a) {
+      const key = actor.editor_id + '/' + String(a.work_id || '');
+      if (publishing.has(key)) return publishing.get(key);
+      const p = publishNow(actor, a).finally(() => publishing.delete(key));
+      publishing.set(key, p);
+      return p;
+    },
+    async news_candidates(actor, a) {
+      const dir = workDir(actor, a); if (!dir) return err('WORK_NOT_FOUND');
+      const all = readJsonIn(dir, 'candidates.json', Infinity);
+      const list = Array.isArray(all) ? all : [];
+      const from = Math.max(0, Number.isInteger(a.offset) ? a.offset : 0), page = [];
+      let bytes = 0;
+      for (let i = from; i < list.length && page.length < 200; i++) {
+        const n = Buffer.byteLength(JSON.stringify(list[i]));
+        if (page.length && bytes + n > SIDE_BYTES.candidates) break;
+        page.push(list[i]); bytes += n;
+      }
+      const capped = (name, max) => {
+        const f = path.join(dir, name);
+        if (!fs.existsSync(f)) return null;
+        const text = fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, '');
+        if (Buffer.byteLength(text) > max) return { too_large: true, bytes: Buffer.byteLength(text), start: text.slice(0, Math.floor(max / 4)) };
+        if (!name.endsWith('.json')) return text;
+        try { return JSON.parse(text); } catch (_) { return null; }
+      };
+      return { ok: true, candidates: page, candidates_total: list.length, ...(from + page.length < list.length ? { next_offset: from + page.length } : {}),
+        interests: capped('interests.md', SIDE_BYTES.interests), reading: capped('reading.json', SIDE_BYTES.reading) };
+    },
   };
+  const publishing = new Map();
+  // build-pack refuses an archive order by throwing a plain Error named by its code.
+  const buildCoded = async (dir, opt) => {
+    try { return { built: await buildPack(dir, opt) }; }
+    catch (e) { const m = String(e && e.message || ''); if (/^ARCHIVE_ORDER_[A-Z_]+$/.test(m)) return { fail: err(m) }; throw e; }
+  };
+  async function publishNow(actor, a) {
+      const dir = workDir(actor, a); if (!dir) return err('WORK_NOT_FOUND');
+      const saved = fs.existsSync(receiptFile(dir)) ? loadJson(receiptFile(dir)) : null;
+      if (saved) return { ok: true, already: true, ...saved };
+      if (d.packRate && d.packRate.over(actor.id)) return err('NEWS_PACK_RATE_LIMIT');
+      const out = path.join(dir, '.pack-' + crypto.randomUUID() + '.zip');
+      const b = await buildCoded(dir, { out, producer: actor.label, now: clock() });
+      if (b.fail) return b.fail;
+      const built = b.built;
+      if (!built.ok || !built.written) return { ok: false, error: 'NOTHING_TO_PUBLISH', articles: built.articles.map(x => ({ draft: x.file, code: x.code || null })) };
+      const receipt = await d.newsRepo.ingestPack(actor, fs.readFileSync(built.written));
+      fs.rmSync(built.written, { force: true });
+      const ids = (receipt.items || []).filter(i => i.status === 'published' || i.status === 'updated').map(i => i.article_id).filter(Boolean);
+      const links = [];
+      for (const id of ids) {
+        const w = await new Promise(res => d.newsRepo._db.get('SELECT work_id FROM news_works WHERE article_id=? ORDER BY position_no LIMIT 1', [id], (e, r) => res(e ? null : r)));
+        if (w) links.push('/library.html?news=' + encodeURIComponent(w.work_id) + '&from=news');
+      }
+      const result = { receipt, links };
+      fs.writeFileSync(receiptFile(dir), JSON.stringify(result));
+      audit('news_pack_ingested', actor, { pack_id: receipt.pack_id, totals: receipt.totals, work_id: a.work_id });
+      later(() => d.ws.close(actor.editor_id, a.work_id));
+      return { ok: true, ...result };
+  }
 
   async function call(actor, name, args) {
     const h = Object.prototype.hasOwnProperty.call(handlers, name) ? handlers[name] : null;

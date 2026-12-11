@@ -4727,7 +4727,10 @@ function newsStore() {
   return _newsStore;
 }
 const lazyMember = pick => new Proxy({}, { get: (_, key) => { const target = pick(newsStore()); const v = target[key]; return typeof v === "function" ? v.bind(target) : v; } });
+// One hourly pack budget per uploader for the HTTP upload and the editor connector's news_publish.
+const newsPackRate = require("./news/newsPackRate").createPackRate({ limitPerHour: 20 });
 require("./news/newsRoutes").mountNewsRoutes(app, {
+  packRate: newsPackRate,
   cardTranslations: lazyMember(s => s.cardTranslations),
   repo: lazyMember(s => s.repo), editorAuth: lazyMember(s => s.auth), harvester: lazyMember(s => s.harvester), offload: lazyMember(s => s.offload), list: lazyMember(s => s.list), marks: lazyMember(s => s.marks), orders: lazyMember(s => s.orders), outletState: lazyMember(s => s.outletState), prefs: lazyMember(s => s.prefs), relayAuth: lazyMember(s => s.relayAuth), relayIntake: lazyMember(s => s.relayIntake),
   resolveUser: req => identityRepo.validateSession(getSessionCookie(req)),
@@ -4916,7 +4919,10 @@ require("./mediaqueue/mediaQueueRoutes").mountMediaQueueRoutes(app, {
 });
 // The owner's editorial connector /mcp/editor (docs/superpowers/plans/2026-12-11-editor-connector.md): the assistant's
 // OAuth with scope editor (owner only); each connection works as its own news editor, the same services dot's key uses.
-let _mediaCandidateRound = null;
+let _mediaCandidateRound = null, _editorWorkspace = null;
+const editorWorkspace = () => _editorWorkspace || (_editorWorkspace = require("./editor/workspace").createWorkspace({ root: path.join(DATA_DIR, "editor-work") }));
+// Folders untouched for 24 hours go even when nobody takes new work (and after a restart lost the 1-hour close).
+setInterval(() => { try { editorWorkspace().sweep(); } catch (e) { console.warn("[editor-work] sweep failed:", e && e.message); } }, 3600 * 1000).unref();
 require("./editor/routes").installEditorConnector(app, {
   origin: (req) => (req.hostname === "localhost" ? `http://localhost:${PORT}` : "https://linguistpro.kolosei.com"),
   oauth: assistantApi.oauth,
@@ -4925,6 +4931,9 @@ require("./editor/routes").installEditorConnector(app, {
     harvester: newsStore().harvester, orders: newsStore().orders, cardTranslations: newsStore().cardTranslations, newsRepo: newsStore().repo,
     queue: mediaQueue(), channels: mediaChannels(), mediaCorrections: mediaCorrectionsApi,
     candidateRound: _mediaCandidateRound || (_mediaCandidateRound = require("./mediaqueue/candidateRound").createCandidateRound({ channels: mediaChannels(), queue: mediaQueue(), audit: editorAwareAudit })),
+    // Taken News editions and orders unpack here (one folder per editor, swept after 24 hours untouched).
+    ws: editorWorkspace(),
+    packRate: newsPackRate,
   }),
   audit: (type, actorId, detail) => editorAwareAudit(type, actorId, detail, null),
 });
