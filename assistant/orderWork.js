@@ -120,7 +120,9 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
       const b = await pc.batch(id);
       if (b) for (const r of b.results) if (r.status !== 'rejected' && r.status !== 'noop') changes.push({ batch_id: id, ...r });
     }
-    return { ok: true, order_id: o.order_id, status: o.status, text_key: correctionOf(o).text_key, changes };
+    const c = correctionOf(o);
+    // The request itself travels with its changes: what was asked, where, which fields.
+    return { ok: true, order_id: o.order_id, status: o.status, text_key: c.text_key, request: { note: c.note, fields: c.fields, rows: c.rows || null }, changes };
   }
 
   // The person takes back one place or the whole correction: a waiting change is withdrawn, an applied one reversed

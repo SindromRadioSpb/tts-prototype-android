@@ -298,12 +298,16 @@ test('changes view: «было → стало», undo one place, undo all; the p
   const undone = [];
   let synced = 0;
   const { A, document } = boot({ 'GET /api/me/assistant': st(), 'GET /api/auth/me': me,
-    'GET /api/me/assistant/orders/ao_1/changes': () => ({ status: 200, json: { ok: true, changes } }),
+    'GET /api/me/assistant/orders/ao_1/changes': () => ({ status: 200, json: { ok: true, changes, request: { note: 'מחסום — блокпост', fields: ['russian', 'translit'], rows: [0, 2] } } }),
     'POST /api/me/assistant/orders/ao_1/rollback': b => { undone.push(b); changes = changes.map(c => (!b.correction_id || c.correction_id === b.correction_id ? { ...c, status: 'rolled_back' } : c)); return { status: 200, json: { ok: true, rolled_back: 1 } }; } });
   A.watch({ onDelivered: async () => true, onChanged: async () => { synced++; }, intervalMs: 0 });
   await A.openChanges('ao_1');
   const d = document.querySelector('dialog.lp-assistant-changes');
   assert.match(d.querySelector('.lp-assistant-status').textContent, /changesCount \{"n":2\}/);
+  const task = d.querySelector('.lp-assistant-task');
+  assert.equal(task.querySelector('.lp-assistant-task-note').textContent, 'מחסום — блокпост');
+  assert.match(task.textContent, /assistantStudio\.taskRows \{"rows":"1, 3"\}/);
+  assert.match(task.textContent, /assistantStudio\.field\.russian, assistantStudio\.field\.translit/);
   const items = d.querySelectorAll('.lp-assistant-change');
   assert.equal(items[0].querySelector('del').textContent, 'шлагбаум');
   assert.equal(items[0].querySelector('ins').textContent, 'блокпост');

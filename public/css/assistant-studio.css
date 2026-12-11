@@ -67,3 +67,13 @@ tr.lp-assistant-marked > td { background: rgba(37, 99, 235, .08); }
 .lp-assistant-undoall { justify-self: start; width: auto; }
 .lp-assistant-markbtn[hidden] { display: none; }
 @media (max-width: 600px) { .lp-assistant-markcount { flex: 1 1 100%; } .lp-assistant-markbar button { flex: 1 1 0; } }
+/* The request shown above its changes («Задание»). */
+.lp-assistant-task { display: grid; gap: 4px; padding: 10px 12px; border-radius: 10px; border-inline-start: 3px solid var(--lp-sky, #8fb1cf);
+  background: var(--surface-2, var(--theme-surface-2, #f1f5f9)); }
+.lp-assistant-task[hidden] { display: none; }
+.lp-assistant-task h3 { margin: 0; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; opacity: .7; }
+.lp-assistant-task-note { font-weight: 600; white-space: pre-wrap; overflow-wrap: anywhere; }
+.lp-assistant-task-meta { font-size: 14px; opacity: .8; }
+/* In the Studio table toolbar the button takes the toolbar's own look (.tbl-edit-toggle-btn). */
+#tableEditToolbar .lp-assistant-correctbtn { border-radius: 7px; min-height: 0; padding: 5px 14px; font-size: 0.83rem; border-color: #ced4da; }
+#assistantCorrectSlot:empty, #tableEditToolbar #assistantCorrectSlot:not(:has(.lp-assistant-correctbtn:not([hidden]))) { display: none; }

@@ -94,3 +94,10 @@ test('corrections: the Room applies them for every signed-in person, the Studio 
   assert.match(html, /<script src="\/js\/personal-corrections\.js\?v=\d+"><\/script>/);
   assert.match(html, /async function assistantDeliverySync\(list\)[\s\S]{0,1500}PersonalCorrections\.applyPending\(\{ ldb: db, jfetch: CS\.jfetch, repo, ai, device: "studio" \}\)/);
 });
+
+// Owner 2026-12-11: «Попросить ассистента» sits above the table, before «Редактировать», styled like its neighbours.
+test('the correct button lives in the table toolbar before the edit toggle', () => {
+  assert.match(html, /<div id="tableEditToolbar"[^>]*>\s*<span id="assistantCorrectSlot"><\/span>\s*<button id="tableEditToggleBtn"/);
+  assert.equal((html.match(/id="assistantCorrectSlot"/g) || []).length, 1);
+  assert.match(html, /mountCorrect\(document\.getElementById\("assistantCorrectSlot"\), [^\n]*\{ className: "tbl-edit-toggle-btn" \}\)/);
+});

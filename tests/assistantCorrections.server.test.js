@@ -94,6 +94,7 @@ test('finish: READY with the number of changes; no accepted change → NO_CHANGE
   assert.deepEqual([f.ok, f.status, f.changes], [true, 'READY', 2]);
   assert.equal((await repo.get('ua', id)).status, 'READY');
   const seen = await w.correctionChanges('ua', id);
+  assert.deepEqual(seen.request, { note: 'переведи проще', fields: ['russian'], rows: null }, 'the request itself travels with its changes');
   assert.deepEqual(seen.changes.map(c => [c.order_index, c.field, c.before, c.after, c.status]), [[0, 'russian', 'шлагбаум', 'блокпост', 'pending'], [2, 'russian', 'море', 'морюшко', 'pending']]);
   assert.equal((await w.correctionChanges('ub', id)).error, 'ORDER_NOT_FOUND');
   // one place back: a waiting change is withdrawn

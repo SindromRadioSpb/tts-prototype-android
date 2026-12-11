@@ -348,8 +348,10 @@
   var changedHook = null;
   async function openChanges(orderId) {
     var v = dialog('lp-assistant-changes', t('assistantStudio.changesTitle'));
+    var task = el('section', { class: 'lp-assistant-task', 'aria-label': t('assistantStudio.taskTitle') });
     var head = el('p', { class: 'lp-assistant-status', role: 'status' });
     var all = el('button', { type: 'button', class: 'btn-secondary lp-assistant-undoall' }, t('assistantStudio.undoAll'));
+    v.body.appendChild(task);
     var list = el('ul', { class: 'lp-assistant-list lp-assistant-changelist' });
     var msg = el('p', { class: 'lp-assistant-msg', role: 'alert' });
     v.body.appendChild(head); v.body.appendChild(all); v.body.appendChild(msg); v.body.appendChild(list);
@@ -364,6 +366,7 @@
       var r = await req('GET', '/api/me/assistant/orders/' + encodeURIComponent(orderId) + '/changes');
       while (list.firstChild) list.removeChild(list.firstChild);
       if (r.status !== 200 || !r.json) { head.textContent = ''; msg.textContent = failure(r); show(all, false); return; }
+      paintTask(r.json.request);
       var live = (r.json.changes || []).filter(function (c) { return c.status === 'pending' || c.status === 'applied'; });
       head.textContent = live.length ? t('assistantStudio.changesCount', { n: live.length }) : t('assistantStudio.changesNone');
       show(all, live.length > 1);
@@ -383,14 +386,26 @@
         list.appendChild(li);
       });
     }
+    // «Задание»: the person's own words, the rows and the fields the assistant was allowed to change.
+    function paintTask(q) {
+      while (task.firstChild) task.removeChild(task.firstChild);
+      show(task, !!(q && q.note));
+      if (!q || !q.note) return;
+      task.appendChild(el('h3', null, t('assistantStudio.taskTitle')));
+      task.appendChild(el('p', { class: 'lp-assistant-task-note', dir: 'auto' }, String(q.note)));
+      var rows = Array.isArray(q.rows) && q.rows.length ? q.rows.map(function (i) { return i + 1; }).join(', ') : '';
+      task.appendChild(el('p', { class: 'lp-assistant-task-meta' }, rows ? t('assistantStudio.taskRows', { rows: rows }) : t('assistantStudio.taskWhole')));
+      task.appendChild(el('p', { class: 'lp-assistant-task-meta' }, t('assistantStudio.taskFields') + ' ' + (q.fields || []).map(function (f) { return t('assistantStudio.field.' + f); }).join(', ')));
+    }
     all.addEventListener('click', function () { undo({}, all); });
     await paint();
     return v.d;
   }
   // The «✎ Попросить ассистента» button: shown for the page's own open material once the person is signed in.
-  function mountCorrect(container, getContext) {
+  // opts.className: the page's own button look (the Studio table toolbar).
+  function mountCorrect(container, getContext, opts) {
     if (!container) return null;
-    var b = el('button', { type: 'button', class: 'lp-assistant-correctbtn', hidden: '' }, t('assistantStudio.correctButton'));
+    var b = el('button', { type: 'button', class: 'lp-assistant-correctbtn' + (opts && opts.className ? ' ' + opts.className : ''), hidden: '' }, t('assistantStudio.correctButton'));
     b.addEventListener('click', async function () { var ctx = await getContext(); if (ctx) askCorrection(ctx); });
     container.appendChild(b);
     async function paint() {
