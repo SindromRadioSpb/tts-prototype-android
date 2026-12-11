@@ -1,0 +1,21 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "linguistpro": {
+      "type": "streamable-http",
+      "url": "https://linguistpro.kolosei.com/mcp/assistant",
+      "extensions": {
+        "com.openai": {
+          "auth": {
+            "type": "oauth",
+            "authorizationUrl": "https://linguistpro.kolosei.com/assistant-oauth/authorize",
+            "tokenUrl": "https://linguistpro.kolosei.com/assistant-oauth/token",
+            "registrationUrl": "https://linguistpro.kolosei.com/assistant-oauth/register",
+            "client": { "mode": "dcr" },
+            "defaultScopes": ["orders"]
+          }
+        }
+      }
+    }
+  }
+}

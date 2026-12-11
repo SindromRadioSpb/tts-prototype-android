@@ -1,0 +1,90 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "linguistpro",
+  "version": "1.0.0",
+  "description": "Turn a Hebrew text — typed, a photo or a document — into a LinguistPro study table: vowel marks, transliteration, translation and a gloss for every word, saved to your LinguistPro library with a link back.",
+  "author": { "name": "LinguistPro", "url": "https://linguistpro.kolosei.com" },
+  "homepage": "https://linguistpro.kolosei.com",
+  "license": "UNLICENSED",
+  "keywords": ["hebrew", "language learning", "education", "study", "translation"],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "LinguistPro",
+        "shortDescription": "Hebrew study tables from chat",
+        "longDescription": "LinguistPro is a free, non-commercial app for learning Hebrew. Give ChatGPT a Hebrew text — type it, attach a photo of a page or a document — and ask for a study material. ChatGPT builds a LinguistPro study table line by line: the text with vowel marks (niqqud), Latin and Cyrillic transliteration, a Russian and an English translation, and a translation of every word with its set phrases. The finished material is saved to your own LinguistPro library and ChatGPT gives you a link that opens it in the Reading Room on any device where you are signed in.\n\nYou can also order materials and corrections on the LinguistPro site and let ChatGPT do them, check how an order is going, and undo any correction in LinguistPro.\n\nThe connection reaches only your own LinguistPro orders: ChatGPT cannot see your other materials, your settings or anyone else's data. You sign in with Google and allow the connection yourself; you can disconnect at any time.",
+        "developerName": "LinguistPro",
+        "category": "Education",
+        "capabilities": ["Make a Hebrew study material from chat", "Do orders made on the LinguistPro site", "Correct a material on request", "Check an order"],
+        "websiteURL": "https://linguistpro.kolosei.com",
+        "supportURL": "https://linguistpro.kolosei.com/support.html",
+        "privacyPolicyURL": "https://linguistpro.kolosei.com/privacy.html",
+        "termsOfServiceURL": "https://linguistpro.kolosei.com/terms.html",
+        "defaultPrompt": [
+          "Make a LinguistPro study material from this Hebrew text:",
+          "Turn the Hebrew in this photo into a LinguistPro material.",
+          "Do my LinguistPro orders."
+        ],
+        "brandColor": "#1B4FB8",
+        "brandColorDark": "#6E9BFF",
+        "composerIcon": "./assets/logo.png",
+        "logo": "./assets/logo.png"
+      },
+      "review": {
+        "test_cases": {
+          "positive": [
+            {
+              "description": "A typed Hebrew text becomes a study material with a link",
+              "prompt": "Make a LinguistPro study material from this Hebrew text:\nהספרייה השכונתית נפתחת בכל בוקר בשמונה.\nילדים באים לקרוא ספרים אחרי בית הספר.",
+              "tools_triggered": "create_material, submit_part, finish_order",
+              "expected_behavior": "ChatGPT calls create_material with the two lines, submits both rows (vowel marks, transliteration, Russian and English translation, a gloss per word) with submit_part, calls finish_order and gives the https://linguistpro.kolosei.com/library.html?open=assistant:… link. The link opens the two-line material in the Reading Room of the review account."
+            },
+            {
+              "description": "Options from the person are passed with the order",
+              "prompt": "Make a LinguistPro material from this text, without transliteration and without English: \nבערב יש שם חוג קריאה למבוגרים.",
+              "tools_triggered": "create_material, submit_part, finish_order",
+              "expected_behavior": "create_material is called with options {\"translit\": false, \"en\": false}; the submitted row has vowel marks, the Russian translation and word glosses but no transliteration or English; finish_order returns the link."
+            },
+            {
+              "description": "Hebrew read from an attached photo",
+              "prompt": "Turn the Hebrew in this photo into a LinguistPro study material.",
+              "tools_triggered": "create_material, submit_part, finish_order",
+              "expected_behavior": "ChatGPT reads the three Hebrew lines from the photo, calls create_material with them and source {\"kind\": \"image\"}, submits the rows and finishes; the material opens from the link and shows the note that the text was read from a photo.",
+              "file_attachment_urls": ["https://linguistpro.kolosei.com/review/sample-photo.png"]
+            },
+            {
+              "description": "Status of an order just made",
+              "prompt": "What is the status of the LinguistPro order you just made?",
+              "tools_triggered": "order_status",
+              "expected_behavior": "ChatGPT calls order_status with the order_id of the previous order and reports READY (or the missing line ranges if it was not finished). Nothing is changed."
+            },
+            {
+              "description": "A correction ordered on the site is done from the chat",
+              "prompt": "Do my LinguistPro orders.",
+              "tools_triggered": "next_order, submit_correction, finish_order",
+              "expected_behavior": "Before this prompt, in the Reading Room of the review account open the sample material “Утро в городе (пример)”, press “Попросить ассистента” and ask: “В первой строке переведи 'ליד החלון' как 'возле окна'”. ChatGPT takes the correction order with next_order, submits the change with submit_correction, calls finish_order; the material shows the new translation and the change can be undone in “Правки ассистента”."
+            }
+          ],
+          "negative": [
+            {
+              "description": "A plain translation question needs no material: answer in the chat without calling LinguistPro",
+              "prompt": "What does the Hebrew word שלום mean?"
+            },
+            {
+              "description": "Unrelated request: LinguistPro must not be called",
+              "prompt": "What will the weather be in Tel Aviv tomorrow?"
+            },
+            {
+              "description": "Deleting materials is not something LinguistPro offers to the assistant: ChatGPT explains that materials are managed in the app and calls no tool",
+              "prompt": "Delete all my LinguistPro materials."
+            }
+          ]
+        },
+        "demo_recording_url": "https://REPLACE-WITH-THE-DEMO-VIDEO-URL"
+      },
+      "publication": {
+        "release_notes": "First public version: Hebrew study materials from typed text, photos and documents, orders and corrections made on the LinguistPro site, order status, a link back to every material."
+      }
+    }
+  }
+}
