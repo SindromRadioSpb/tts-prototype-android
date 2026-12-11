@@ -109,10 +109,11 @@
     if (!a || !b || a.length !== b.length) return null;
     var idx = [];
     for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) idx.push(i);
-    if (idx.length) return { words: idx.map(function (i) { return i + 1; }).join(', '),
-      before: idx.map(function (i) { return a[i]; }).join(' · '), after: idx.map(function (i) { return b[i]; }).join(' · ') };
     var ma = m(before), mb = m(after);
-    return { words: '', before: ma.filter(function (x) { return mb.indexOf(x) < 0; }).join(' · '), after: mb.filter(function (x) { return ma.indexOf(x) < 0; }).join(' · ') };
+    var gone = ma.filter(function (x) { return mb.indexOf(x) < 0; }), came = mb.filter(function (x) { return ma.indexOf(x) < 0; });
+    var join = function (p, q) { return p.concat(q).join(' · '); };
+    return { words: idx.map(function (i) { return i + 1; }).join(', '), phrases: !!(gone.length || came.length),
+      before: join(idx.map(function (i) { return a[i]; }), gone), after: join(idx.map(function (i) { return b[i]; }), came) };
   }
   function errText(code) { return t('assistantPage.error.' + (code || 'NETWORK')); }
   function failure(r) { return r && r.status >= 200 && r.status < 300 ? '' : errText(r && r.json && r.json.error); }
@@ -417,6 +418,7 @@
         var diff = c.field === 'gloss' ? glossDiff(c.before, c.after) : null;
         var where = whole ? fieldShort(c.field) : t('assistantStudio.changeWhere', { n: c.order_index + 1, field: fieldShort(c.field) });
         if (diff && diff.words) where += ' · ' + t('assistantStudio.changeWords', { list: diff.words });
+        if (diff && diff.phrases) where += ' · ' + t('assistantStudio.changePhrases');
         li.appendChild(el('span', { class: 'lp-assistant-change-where' }, where));
         var pair = el('span', { class: 'lp-assistant-change-pair' });
         pair.appendChild(el('del', { dir: 'auto' }, diff ? diff.before : shown(c.before)));
@@ -570,15 +572,28 @@
     })().finally(function () { checking = null; });
     return checking;
   }
+  // Corrections waiting for this device (ordered on another device, undone elsewhere, or left by a closed tab):
+  // one light request, at most once a minute; when some wait, the page's sync applies them (watch({ pending: true })).
+  var pendingWatch = false, pendingAt = 0;
+  async function checkPending(force) {
+    if (!pendingWatch || !changedHook) return false;
+    if (!force && Date.now() - pendingAt < 60000) return false;
+    pendingAt = Date.now();
+    var r = await req('GET', '/api/personal-corrections/pending');
+    if (r.status !== 200 || !r.json || !Array.isArray(r.json.pending) || !r.json.pending.length) return false;
+    try { await changedHook(); } catch (_) { return false; }
+    return true;
+  }
   function watch(o) {
     deliveryHook = o && o.onDelivered || null;
     changedHook = o && o.onChanged || null;
+    pendingWatch = !!(o && o.pending);
     var every = o && o.intervalMs != null ? o.intervalMs : 120000;
     if (every > 0) setInterval(function () {
       if (document.visibilityState === 'hidden') return;
       if (state && state.openOrders > 0) checkDeliveries();
     }, every);
-    try { document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') checkDeliveries(); }); } catch (_) {}
+    try { document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') checkDeliveries().then(function () { return checkPending(); }); }); } catch (_) {}
   }
 
   // The device's «В контексте (ИИ)» layer of the asked rows (all when none are marked), as a correction order carries it:
@@ -596,7 +611,7 @@
     }
     return out;
   }
-  window.AssistantStudio = { orderTitle: orderTitle, layerOf: layerOf, watch: watch, checkDeliveries: checkDeliveries, load: load, statusText: statusText, silentTooLong: silentTooLong, order: order, cancel: cancel,
+  window.AssistantStudio = { orderTitle: orderTitle, layerOf: layerOf, watch: watch, checkDeliveries: checkDeliveries, checkPending: checkPending, load: load, statusText: statusText, silentTooLong: silentTooLong, order: order, cancel: cancel,
     retry: retry, rename: rename, disconnect: disconnect, openSignin: openSignin, openConnect: openConnect,
     openOrder: openOrder, openOrders: openOrders, mountChip: mountChip, onProviderChosen: onProviderChosen,
     orderFromStudio: orderFromStudio, linesOf: linesOf, askCorrection: askCorrection, openCorrection: openCorrection, markRows: markRows,

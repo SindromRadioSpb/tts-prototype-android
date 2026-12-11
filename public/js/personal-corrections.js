@@ -122,7 +122,8 @@
     return locks ? locks.request("lp-personal-corrections-apply", function () { return applyPendingNow(deps); }) : applyPendingNow(deps);
   }
   async function applyPendingNow(deps) {
-    var out = { ok: true, applied: 0, noop: 0, changed: 0, missing: 0, waiting: 0, withdrawn: 0, failed: 0, layer: 0 };
+    var out = { ok: true, applied: 0, noop: 0, changed: 0, missing: 0, waiting: 0, withdrawn: 0, failed: 0, layer: 0, texts: [] };
+    var touch = function (k) { if (out.texts.indexOf(k) < 0) out.texts.push(k); };
     var res = await deps.jfetch("GET", "/api/personal-corrections/pending");
     if (!res || res.status !== 200 || !res.json || !Array.isArray(res.json.pending)) return { ok: false, skipped: res ? res.status : 0 };
     var byText = new Map();
@@ -151,9 +152,11 @@
         if (sent.json && sent.json.withdrawn && r.result === "applied") {
           try { await applyToText(deps, r.textId, [{ correction_id: r.c.correction_id, order_index: r.c.order_index, row_id: r.c.row_id, field: r.c.field, expected: r.c.replacement, replacement: r.c.expected }]); } catch (_) {}
           out.withdrawn++;
+          touch(key);
           continue;
         }
         if (r.c.field === "gloss" && r.result === "applied") out.layer++;
+        if (r.result === "applied") touch(key);
         out[r.result]++;
       }
     }

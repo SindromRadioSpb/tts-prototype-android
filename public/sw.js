@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.984";
+const CACHE_VERSION = "v3.11.985";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -239,8 +239,8 @@ const PRECACHE_URLS = [
   "/js/retention-report.js?v=461",
   // CLG-P3 — Cloud Sync engine (dormant until explicit login+sync)
   "/js/cloud-sync.js?v=968",
-  "/js/personal-corrections.js?v=981",
-  "/js/assistant-studio.js?v=984",
+  "/js/personal-corrections.js?v=985",
+  "/js/assistant-studio.js?v=985",
   "/css/assistant-studio.css?v=978",
   "/js/dot-corpora-owner.js?v=946",
   "/js/publication-center.js?v=520",
@@ -403,9 +403,9 @@ const PRECACHE_URLS = [
   "/data/benyehuda/corpus-catalog-v13.json",
   // i18n
   "/i18n/index.js",
-  "/i18n/locales/ru.js?v=984",
-  "/i18n/locales/en.js?v=984",
-  "/i18n/locales/he.js?v=984",
+  "/i18n/locales/ru.js?v=985",
+  "/i18n/locales/en.js?v=985",
+  "/i18n/locales/he.js?v=985",
   // Local DB layer (OPFS + wa-sqlite WASM glue)
   "/db/wa-sqlite.mjs",
   "/db/wa-sqlite.wasm",

@@ -134,3 +134,13 @@ test('the delivery toast counts places only when this run applied some', () => {
   assert.match(body, /fixed && fixed\.applied \? t\("assistantStudio\.correctionDelivered"/);
   assert.match(body, /t\("assistantStudio\.correctionReady"/);
 });
+
+// 3.11.985: the Studio applies waiting corrections by itself; the open material is read again whenever a change
+// landed in it (an undo too); the toast names the material by its current title.
+test('the Studio watches for waiting corrections and reads the open material again after any change in it', () => {
+  assert.match(html, /pending: true/);
+  const at = html.indexOf('async function assistantDeliverySync(list)');
+  const body = html.slice(at, at + 5000);
+  assert.match(body, /fixed\.texts/);
+  assert.match(body, /SELECT title FROM texts WHERE text_key = \?/);
+});

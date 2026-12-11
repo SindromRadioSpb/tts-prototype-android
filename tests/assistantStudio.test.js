@@ -472,3 +472,39 @@ test('changes view: a layer change shows only the changed words (or the changed 
   assert.equal(items[1].querySelector('ins').textContent, 'только посмей');
   assert.match(document.querySelector('.lp-assistant-task').textContent, /assistantStudio\.fieldShort\.gloss/);
 });
+
+// Owner 2026-12-11: no manual sync in a premium app — the Studio applies waiting corrections by itself
+// (opened, or back on the tab), asking the server one light question first.
+test('watch({ pending: true }) syncs when corrections wait, and stays quiet otherwise', async () => {
+  let waiting = [{ correction_id: 'pcr_1' }];
+  const { A, calls } = boot({ 'GET /api/me/assistant': st(), 'GET /api/personal-corrections/pending': () => ({ status: 200, json: { ok: true, pending: waiting } }) });
+  let synced = 0;
+  A.watch({ onDelivered: async () => true, onChanged: async () => { synced++; }, intervalMs: 0, pending: true });
+  assert.equal(await A.checkPending(true), true);
+  assert.equal(synced, 1);
+  assert.equal(await A.checkPending(), false, 'asked again within a minute: no second request');
+  waiting = [];
+  assert.equal(await A.checkPending(true), false);
+  assert.equal(synced, 1);
+  assert.equal(calls.filter(c => c.key === 'GET /api/personal-corrections/pending').length, 2);
+});
+
+test('watch without pending never asks for waiting corrections (the Room syncs by itself)', async () => {
+  const { A, calls } = boot({ 'GET /api/me/assistant': st() });
+  A.watch({ onDelivered: async () => true, onChanged: async () => {}, intervalMs: 0 });
+  assert.equal(await A.checkPending(true), false);
+  assert.equal(calls.filter(c => c.key === 'GET /api/personal-corrections/pending').length, 0);
+});
+
+test('changes view: a layer change of both words and phrases shows both', async () => {
+  const W = (g, m = []) => ({ glosses: g.map(x => ({ gloss: x })), mwe: m });
+  const { A, document } = boot({ 'GET /api/me/assistant': st(), 'GET /api/auth/me': me,
+    'GET /api/me/assistant/orders/ao_5/changes': () => ({ status: 200, json: { ok: true, request: { note: 'x', fields: ['gloss'], rows: [6] },
+      changes: [{ correction_id: 'pcr_a', batch_id: 'b', order_index: 6, field: 'gloss', before: W(['не (угроза)', 'смей'], [{ from: 0, to: 1, gloss: 'не смей' }]),
+        after: W(['не', 'смей'], [{ from: 0, to: 1, gloss: 'только посмей' }]), status: 'applied' }] } }) });
+  await A.openChanges('ao_5');
+  const it = document.querySelector('dialog.lp-assistant-changes .lp-assistant-change');
+  assert.match(it.querySelector('.lp-assistant-change-where').textContent, /changeWords \{"list":"1"\} · assistantStudio\.changePhrases/);
+  assert.equal(it.querySelector('del').textContent, 'не (угроза) · не смей');
+  assert.equal(it.querySelector('ins').textContent, 'не · только посмей');
+});

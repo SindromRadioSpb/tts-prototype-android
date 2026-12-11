@@ -1327,7 +1327,7 @@ app.use("/mockups", express.static(path.join(__dirname, "mockups")));
 const SHELL_INTEGRITY_PATHS = [
   "/tutor-connect.html",
   "/js/cloud-sync.js?v=968",
-  "/js/personal-corrections.js?v=981",
+  "/js/personal-corrections.js?v=985",
   "/js/dot-corpora-owner.js?v=946",
   "/css/tutor-connect.css?v=1",
   "/js/tutor-connect.js?v=1",
@@ -1554,9 +1554,9 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/lesson-artifact.js",
   "/js/table-niqqud-normalizer.js?v=735",
   "/js/product-telemetry.js?v=669",
-  "/i18n/locales/ru.js?v=984",
-  "/i18n/locales/en.js?v=984",
-  "/i18n/locales/he.js?v=984",
+  "/i18n/locales/ru.js?v=985",
+  "/i18n/locales/en.js?v=985",
+  "/i18n/locales/he.js?v=985",
 ];
 let shellIntegrityCache = null;
 function shellIntegrity() {

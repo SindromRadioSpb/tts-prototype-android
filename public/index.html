@@ -13768,9 +13768,9 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 </div>
 
 <!-- i18n: locales + core module (must load before main script) -->
-<script src="/i18n/locales/ru.js?v=984"></script>
-<script src="/i18n/locales/en.js?v=984"></script>
-<script src="/i18n/locales/he.js?v=984"></script>
+<script src="/i18n/locales/ru.js?v=985"></script>
+<script src="/i18n/locales/en.js?v=985"></script>
+<script src="/i18n/locales/he.js?v=985"></script>
 <script src="/i18n/index.js"></script>
 <script src="/js/pronunciation-entry.js"></script>
 
@@ -14005,8 +14005,8 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
      паттерн studio-karaoke; room-mode = читальный вид, инъекция скипается).
      cloud-sync.js — dormant UMD (нужен CS.me()/consents; ничего не вызывает сам). -->
 <script src="/js/cloud-sync.js?v=968"></script>
-<script src="/js/personal-corrections.js?v=981"></script>
-<script src="/js/assistant-studio.js?v=984"></script>
+<script src="/js/personal-corrections.js?v=985"></script>
+<script src="/js/assistant-studio.js?v=985"></script>
 <script>
   // Orders chip in the utility bar; state comes from /api/me/assistant (signed-out → hidden).
   (function () {
@@ -14016,8 +14016,9 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
       // Corrections: «✎ Попросить ассистента» for the open own material; an undone change re-syncs this device.
       window.AssistantStudio.mountCorrect(document.getElementById("assistantCorrectSlot"), () => (window.assistantCorrectionContext ? window.assistantCorrectionContext() : null), { className: "tbl-edit-toggle-btn" });
       window.AssistantStudio.watch({ onDelivered: list => (window.assistantDeliverySync ? window.assistantDeliverySync(list) : false),
-        onChanged: () => (window.assistantDeliverySync ? window.assistantDeliverySync([]) : false) });
-      window.AssistantStudio.checkDeliveries();
+        onChanged: () => (window.assistantDeliverySync ? window.assistantDeliverySync([]) : false), pending: true });
+      // opened: a delivery first, then corrections still waiting for this device
+      window.AssistantStudio.checkDeliveries().then(() => window.AssistantStudio.checkPending(true));
     }
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", go); else go();
   })();
@@ -14056,7 +14057,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
     // tests/i18n.smoke.js (Suite 10) валит сборку при расхождении.
     // Потребители: stale-tab guard транскрипции (studio-import.js), штамп
     // провенанса asr.codeVersion, source_client_version синка (cloud-sync.js).
-    window.APP_VERSION = "3.11.984";
+    window.APP_VERSION = "3.11.985";
 
     // ── LOCAL MODE (OPFS storage on device) ───────────────────────────────────
     // D5 kill switch: if a previous /api/client-config response stashed
@@ -39027,16 +39028,19 @@ try {
         const correction = first && first.kind === "correction";
         if (first) try {
             // another tab or device may have applied the changes already: then the count says nothing — point to the changes
-            const ttl = String(first.title || "").replace(/^Правка: /, "");
+            let ttl = String(first.title || "").replace(/^Правка: /, "");
+            // a title correction renamed the material: name it as it is now
+            try { const k = correction && first.correction && first.correction.text_key; const now = k ? await db.dbQuery("SELECT title FROM texts WHERE text_key = ?", [k]) : null; if (now && now[0] && now[0].title) ttl = String(now[0].title); } catch (_) {}
             showToast(correction ? (fixed && fixed.applied ? t("assistantStudio.correctionDelivered", { title: ttl, n: fixed.applied }) : t("assistantStudio.correctionReady", { title: ttl }))
                 : t("assistantStudio.delivered", { title: (first && first.title) || "" }), "success");
         } catch (_) {}
         // The open material was corrected: read it again (only when the table matches its saved text).
         try {
-            const key = correction && first.correction && first.correction.text_key;
-            if (key && fixed && fixed.applied && v3ActiveTextId && !tableIsStale) {
-                const hit = await db.dbQuery("SELECT id FROM texts WHERE text_key = ?", [key]);
-                if (hit && hit[0] && String(hit[0].id) === String(v3ActiveTextId)) await v3LibraryOpenText(String(v3ActiveTextId), { resume: true, origin: "assistant-correction" });
+            // any change landed in the open material — a delivery, an undo, one waiting from another device
+            const keys = fixed && Array.isArray(fixed.texts) ? fixed.texts : [];
+            if (keys.length && v3ActiveTextId && !tableIsStale) {
+                const open = await db.dbQuery("SELECT text_key FROM texts WHERE id = ?", [String(v3ActiveTextId)]);
+                if (open && open[0] && keys.indexOf(open[0].text_key) >= 0) await v3LibraryOpenText(String(v3ActiveTextId), { resume: true, origin: "assistant-correction" });
             }
         } catch (_) {}
         try { const m = document.getElementById("v3LibraryModal"); if (m && !m.classList.contains("hidden")) await v3LibraryRefresh(); } catch (_) {}

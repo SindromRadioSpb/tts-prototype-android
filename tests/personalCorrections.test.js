@@ -273,3 +273,13 @@ test('a typo fix changes the row\'s letters and niqqud on the device; the revers
   assert.deepEqual([sentences[0].he_plain, sentences[0].he_niqqud], ['יש מחסום', 'יֵשׁ מַחְסוֹם']);
   assert.deepEqual(JSON.parse(sentences[0].edit_meta_json).edited || {}, {});
 });
+
+// 3.11.985: the page reads again the open material a change landed in — the result names the texts it touched.
+test('applyPending names the texts it changed', async () => {
+  const d = await device();
+  const srv = fakeServer([{ correction_id: id(7), text_key: 'tk-1', order_index: 0, row_id: 's1', field: 'russian', expected: 'привет', replacement: 'салют' }]);
+  const out = await PC.applyPending({ ldb: d.ldb, jfetch: srv.jfetch, repo: d.repo });
+  assert.equal(JSON.stringify(out.texts), JSON.stringify(['tk-1']));
+  const none = await PC.applyPending({ ldb: d.ldb, jfetch: fakeServer([]).jfetch, repo: d.repo });
+  assert.equal(JSON.stringify(none.texts), '[]');
+});
