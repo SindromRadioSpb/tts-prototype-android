@@ -247,7 +247,9 @@ function createAssistantOAuth({ db, now = () => new Date().toISOString() }) {
     });
   }
 
-  return { install, verifyBearer, revokeForUser, connection, rename, onRetire };
+  // Live connections of a scope across users (the editor connector finds the one behind a revoked news editor).
+  const liveOfScope = scope => all(d(), 'SELECT connection_id, user_id FROM assistant_connections WHERE scope=? AND revoked_at IS NULL', [scope]);
+  return { install, verifyBearer, revokeForUser, connection, rename, onRetire, retire, liveOfScope };
 }
 
 module.exports = { createAssistantOAuth, MCP_PATH, PR_PATH, AS_PATH, SCOPE, EDITOR_SCOPE, EDITOR_MCP_PATH, EDITOR_PR_PATH, redirectAllowed };

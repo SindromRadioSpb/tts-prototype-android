@@ -26,7 +26,7 @@ function asrZip() {
   z.addFile('raw/segments.json', Buffer.from(JSON.stringify({ segments: SEGS })));
   return z.toBuffer();
 }
-async function setup(t, { url = 'https://youtu.be/' + VIDEO } = {}) {
+async function setup(t, { url = 'https://youtu.be/' + VIDEO, build = null } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lp-editor-mpub-'));
   const db = await new Promise((resolve, reject) => { const d = new sqlite3.Database(':memory:', e => e ? reject(e) : resolve(d)); });
   await exec(db, 'PRAGMA foreign_keys=ON');
@@ -46,7 +46,7 @@ async function setup(t, { url = 'https://youtu.be/' + VIDEO } = {}) {
   const ws = createWorkspace({ root: path.join(dir, 'work'), now: () => clock.now });
   const later = [];
   let pub = dailyPublisher;
-  const tools = createEditorTools({ ws, queue: q, dailyPublisher: { publish: (...x) => pub.publish(...x) }, now: () => clock.now, later: fn => later.push(fn) });
+  const tools = createEditorTools({ ws, queue: q, dailyPublisher: { publish: (...x) => pub.publish(...x) }, ...(build ? { buildMediaArchive: build } : {}), now: () => clock.now, later: fn => later.push(fn) });
   const call = (name, args = {}) => tools.call(ACTOR, name, args);
   const { work_id } = await call('media_take_job', { job_id: job.job_id });
   return { repo, queue, job, ws, work_id, later, call, dailyPublisher, setPublisher: p => { pub = p; } };
@@ -135,4 +135,27 @@ test('after a send that must be repeated, rows are frozen and the same bytes go 
   assert.equal(frozen.ok, false); assert.equal(frozen.error, 'MEDIA_PUBLISH_PENDING');
   assert.equal((await h.call('media_publish', { work_id: h.work_id })).ok, true);
   assert.equal(sent[0], sent[1]);
+});
+
+// Polish 3.11.994: a failure inside the archive build is named, not a SERVER_ERROR to be retried forever.
+test('a failing archive build answers MEDIA_ARCHIVE_BUILD_FAILED with the cause', async t => {
+  const h = await setup(t, { build: async () => { throw Object.assign(new Error('x'), { code: 'SEGMENT_TIMING_INVALID' }); } });
+  await fill(h);
+  const r = await h.call('media_publish', { work_id: h.work_id });
+  assert.equal(r.ok, false); assert.equal(r.error, 'MEDIA_ARCHIVE_BUILD_FAILED'); assert.equal(r.cause, 'SEGMENT_TIMING_INVALID');
+});
+
+// Polish 3.11.994: after a send the archive cannot change, so a new title then is refused, not silently dropped.
+test('a different title while the sent archive waits for a retry is refused', async t => {
+  const h = await setup(t);
+  await fill(h);
+  const real = h.dailyPublisher;
+  let failOnce = true;
+  h.setPublisher({ publish: async (...x) => { if (failOnce) { failOnce = false; throw Object.assign(new Error('MEDIA_PUBLISH_RETRY'), { code: 'MEDIA_PUBLISH_RETRY', status: 409 }); } return real.publish(...x); } });
+  assert.equal((await h.call('media_publish', { work_id: h.work_id, title_ru: 'Первое' })).error, 'MEDIA_PUBLISH_RETRY');
+  const other = await h.call('media_publish', { work_id: h.work_id, title_ru: 'Второе' });
+  assert.equal(other.ok, false); assert.equal(other.error, 'MEDIA_PUBLISH_PENDING'); assert.equal(other.title_ru, 'Первое');
+  const same = await h.call('media_publish', { work_id: h.work_id, title_ru: 'Первое' });
+  assert.equal(same.ok, true, JSON.stringify(same));
+  assert.equal((await textOf(h, same.material)).title, 'Первое');
 });

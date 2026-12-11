@@ -80,7 +80,8 @@ test('rows are one per segment; timing in a row is not taken, the ASR timing sta
   assert.equal(s.segments[0].start_ms, 480);
   assert.equal(s.segments[0].row.ru, 'Строка 0'); assert.equal(s.segments[0].row.start_ms, undefined);
   assert.equal(s.segments[1].row.drop, true);
-  assert.equal((await h.call('media_submit_rows', { work_id, from: 0, to: 1, rows: [row(0)] })).problems[0].code, 'ROWS_RANGE_MISMATCH');
+  const bad = await h.call('media_submit_rows', { work_id, from: 0, to: 1, rows: [row(0)] });
+  assert.equal(bad.ok, false); assert.equal(bad.error, 'ROWS_RANGE_MISMATCH'); assert.equal(bad.segment_count, 3);
   const g = await h.call('media_submit_rows', { work_id, from: 0, to: 0, rows: [{ ...row(0), glosses: [{ gloss: 'a' }, { gloss: 'b' }] }] });
   assert.deepEqual(g.problems, [{ row: 0, code: 'GLOSS_COUNT_MISMATCH', words: ['שׁוּרָה'] }]);
 });

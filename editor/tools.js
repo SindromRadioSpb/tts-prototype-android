@@ -83,7 +83,7 @@ TOOLS.push(
       rows: obj({ from: { type: 'integer', minimum: 0 }, to: { type: 'integer', minimum: 0 }, items: { type: 'array', maxItems: 100, items: { type: 'object' } } }, ['from', 'to', 'items']) }, ['work_id', 'draft']) },
   { name: 'news_drop_article', description: 'Drop an article of the edition that does not fit (an advert, empty, a duplicate) — with a short reason. Never for a topic you dislike.',
     inputSchema: obj({ work_id: workId, draft: draftName, reason: str(300) }, ['work_id', 'draft', 'reason']) },
-  { name: 'news_read_overview', description: 'The «Обзор дня» items of the edition still to translate (title_ru, and subtitle_ru, lead_ru where the Hebrew exists); context_title_ru is the published title of the story — keep its terms.',
+  { name: 'news_read_overview', description: 'The «Обзор дня» items of the edition still to translate (title_ru, and subtitle_ru, lead_ru where the Hebrew exists); context_title_ru is the published title of the story — keep its terms. Up to 100 at a time: pass next_offset as offset for more.',
     inputSchema: obj({ work_id: workId }, ['work_id']) },
   { name: 'news_submit_overview', description: 'Translate «Обзор дня» items: items [{ item_key, title_ru, subtitle_ru?, lead_ru? }] — the exact translation, nothing else changes. excluded_items [{ item_key, reason: SOURCE_MISMATCH|SOURCE_DAMAGED, note }] only for a card whose source is proven broken (see the news instruction).',
     inputSchema: obj({ work_id: workId, items: { type: 'array', maxItems: 400, items: { type: 'object' } }, excluded_items: { type: 'array', maxItems: 50, items: { type: 'object' } } }, ['work_id', 'items']) },
@@ -117,6 +117,8 @@ for (const t of TOOLS) t.annotations = { readOnlyHint: READ_ONLY.has(t.name), de
 const PHASE_A_TOOLS = TOOLS.map(t => t.name);
 
 const err = (error, extra = {}) => ({ ok: false, error, ...extra });
+// Journals answer the last 10 batches unless asked for more: a phone chat reads them whole.
+const JOURNAL_LIMIT = 10;
 const refOf = a => (a.batchId ? { batchId: String(a.batchId) } : a.correctionId ? { correctionId: String(a.correctionId) } : null);
 
 // deps: harvester, orders, cardTranslations, newsRepo, queue, channels, candidateRound(actor, body),
@@ -204,7 +206,15 @@ function createEditorTools(deps) {
     },
     // news/newsRoutes.js GET /api/news/editor/orders, POST …/orders/:id/fail
     async news_orders_list(actor, a) { return { ok: true, orders: await d.orders.list({ status: a.status || 'open' }) }; },
-    async news_fail_order(actor, a) { return { ok: true, order: await d.orders.fail(actor, String(a.order_id || ''), a.reason) }; },
+    async news_fail_order(actor, a) {
+      const id = String(a.order_id || '');
+      try { return { ok: true, order: await d.orders.fail(actor, id, a.reason) }; }
+      catch (e) {
+        // The same refusal sent again (the phone lost the first answer) finds the order already refused.
+        if (e && e.code === 'ORDER_CLOSED') { const o = await d.orders.get(id); if (o && o.status === 'failed') return { ok: true, already: true, order: o }; }
+        throw e;
+      }
+    },
     // news/newsRoutes.js /api/news/editor/card-translations
     async news_card_translations_next(actor, a) {
       const items = await d.cardTranslations.next(a.limit == null ? 25 : a.limit);
@@ -223,7 +233,7 @@ function createEditorTools(deps) {
       const { idempotency_key, ...body } = a;
       return { ok: true, ...batchAudit('news_corrections_applied', actor, await d.newsRepo.applyCorrections(actor, body, { idempotencyKey: String(idempotency_key || '').slice(0, 120), actorLabel: 'editor:' + actor.editor_id, source: 'dot' })) };
     },
-    async news_corrections_journal(actor, a) { return { ok: true, batches: await d.newsRepo.listCorrections({ limit: a.limit }) }; },
+    async news_corrections_journal(actor, a) { return { ok: true, batches: await d.newsRepo.listCorrections({ limit: a.limit || JOURNAL_LIMIT }) }; },
     async news_corrections_rollback(actor, a) {
       const ref = refOf(a); if (!ref) return err('PUBLICATION_INPUT_INVALID');
       return { ok: true, ...batchAudit('news_corrections_rolled_back', actor, await d.newsRepo.rollbackCorrections(actor, ref, { idempotencyKey: '', actorLabel: 'editor:' + actor.editor_id, source: 'dot' })) };
@@ -235,7 +245,7 @@ function createEditorTools(deps) {
       const key = idempotency_key ? actor.editor_id + ':' + String(idempotency_key).slice(0, 120) : null;
       return { ok: true, ...batchAudit('media_corrections_applied', actor, await d.mediaCorrections.apply(body, { editorId: actor.editor_id, idempotencyKey: key })) };
     },
-    async media_corrections_journal(actor, a) { return { ok: true, batches: await d.mediaCorrections.list({ limit: a.limit, batchId: a.batch || null }) }; },
+    async media_corrections_journal(actor, a) { return { ok: true, batches: await d.mediaCorrections.list({ limit: a.limit || JOURNAL_LIMIT, batchId: a.batch || null }) }; },
     async media_corrections_rollback(actor, a) {
       const ref = refOf(a); if (!ref) return err('PUBLICATION_INPUT_INVALID');
       return { ok: true, ...batchAudit('media_corrections_rolled_back', actor, await d.mediaCorrections.rollback(ref, { editorId: actor.editor_id, idempotencyKey: null })) };
@@ -304,11 +314,12 @@ function createEditorTools(deps) {
     async news_read_overview(actor, a) {
       const dir = workDir(actor, a); if (!dir) return err('WORK_NOT_FOUND');
       const ov = loadJson(path.join(dir, 'overview.json'));
-      return ov ? { ok: true, items: NewsDraft.readOverview(ov) } : err('OVERVIEW_NOT_FOUND');
+      return ov ? { ok: true, ...NewsDraft.readOverviewPage(ov, { offset: a.offset }) } : err('OVERVIEW_NOT_FOUND');
     },
     async news_submit_overview(actor, a) {
       const o = openDir(actor, a); if (o.fail) return o.fail;
       const dir = o.dir;
+      d.ws.keep(actor.editor_id, a.work_id);
       const file = path.join(dir, 'overview.json'), ov = loadJson(file);
       if (!ov) return err('OVERVIEW_NOT_FOUND');
       const r = NewsDraft.applyOverview(ov, { items: a.items, excluded_items: a.excluded_items });
@@ -355,7 +366,7 @@ function createEditorTools(deps) {
       await d.queue.takeForDot(m.job.job_id, actor.editor_id);
       const { from, to, rows } = a;
       if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to < from || to >= m.segments.length || !Array.isArray(rows) || rows.length !== to - from + 1 || rows.length > 100)
-        return { ok: true, problems: [{ code: 'ROWS_RANGE_MISMATCH', segment_count: m.segments.length }], left: mediaLeft(m.dir) };
+        return err('ROWS_RANGE_MISMATCH', { segment_count: m.segments.length, left: mediaLeft(m.dir) });
       const problems = [];
       rows.forEach((item, k) => { const c = MediaJob.checkRow(item, from + k); problems.push(...c.problems); if (c.row) m.rows[from + k] = c.row; });
       writeJson(path.join(m.dir, 'rows.json'), m.rows);
@@ -430,6 +441,7 @@ function createEditorTools(deps) {
     },
   };
   const publishing = new Map();
+  const build = d.buildMediaArchive || buildMediaArchive;
   // build-pack refuses an archive order by throwing a plain Error named by its code.
   const buildCoded = async (dir, opt) => {
     try { return { built: await buildPack(dir, opt) }; }
@@ -442,18 +454,25 @@ function createEditorTools(deps) {
     // The same archive for every retry (the queue knows a repeat by its bytes): built once, kept until the rows change.
     const zipFile = path.join(m.dir, '.archive.zip');
     let bytes = fs.existsSync(zipFile) ? fs.readFileSync(zipFile) : null;
+    // A sent archive cannot change: a new title now would be lost, so it is refused with the title that went.
+    const titleFile = path.join(m.dir, '.title');
+    const sentTitle = fs.existsSync(titleFile) ? fs.readFileSync(titleFile, 'utf8') : '';
+    if (bytes && a.title_ru && a.title_ru !== sentTitle) return err('MEDIA_PUBLISH_PENDING', { title_ru: sentTitle || null });
     if (!bytes) {
       const stamp = path.join(m.dir, '.exported_at');
       if (!fs.existsSync(stamp)) fs.writeFileSync(stamp, new Date(clock()).toISOString());
       try {
-        ({ bytes } = await buildMediaArchive({ job: m.job, segments: m.segments, audio: m.audio, rows: m.rows, limitations: m.quality.limitations || [], label: actor.label,
+        ({ bytes } = await build({ job: m.job, segments: m.segments, audio: m.audio, rows: m.rows, limitations: m.quality.limitations || [], label: actor.label,
           title: a.title_ru || null, exportedAt: fs.readFileSync(stamp, 'utf8') }));
       } catch (e) {
         if (e && e.code === 'MEDIA_ROWS_INCOMPLETE') return { ok: false, error: e.code, missing: e.missing };
         if (e && /^MEDIA_ROWS_/.test(e.code)) return err(e.code);
+        // A core refusing the archive (a segment, a hash, the package) is named, not retried as a server failure.
+        if (e && typeof e.code === 'string' && /^[A-Z][A-Z0-9_]+$/.test(e.code) && !/^SQLITE_/.test(e.code)) return err('MEDIA_ARCHIVE_BUILD_FAILED', { cause: e.code });
         throw e;
       }
       fs.writeFileSync(zipFile, bytes);
+      fs.writeFileSync(titleFile, a.title_ru || '');
     }
     // Sent: from now on the rows stay as sent until the server refuses the archive itself; a changed archive after
     // MEDIA_PUBLISH_RETRY could become a second public material when the first one already reached the corpus.

@@ -12,7 +12,7 @@ const NOW = Date.parse('2026-11-12T08:00:00+02:00');
 const exec = (db, sql) => new Promise((res, rej) => db.exec(sql, e => e ? rej(e) : res()));
 const OWNER_COOKIE = 'lp_session=owner-session', OWNER_CSRF = 'owner-csrf';
 
-async function setup(t, { packLimit } = {}) {
+async function setup(t, { packLimit, onEditorRevoked } = {}) {
   const db = await new Promise((res, rej) => { const d = new sqlite3.Database(':memory:', e => e ? rej(e) : res(d)); });
   await exec(db, 'PRAGMA foreign_keys=ON');
   await exec(db, fs.readFileSync(path.join(__dirname, '..', 'migrations', '078_news.sql'), 'utf8'));
@@ -25,7 +25,7 @@ async function setup(t, { packLimit } = {}) {
     userLookups.push(String(req.headers.cookie || ''));
     return String(req.headers.cookie || '').includes(OWNER_COOKIE) ? { user: { id: 'owner', role: 'owner' }, session: { csrf: OWNER_CSRF } } : null;
   };
-  mountNewsRoutes(app, { repo, editorAuth: auth, resolveUser, audit: (...a) => audits.push(a), packLimitPerHour: packLimit });
+  mountNewsRoutes(app, { repo, editorAuth: auth, resolveUser, audit: (...a) => audits.push(a), packLimitPerHour: packLimit, onEditorRevoked });
   const server = await new Promise(r => { const s = app.listen(0, () => r(s)); });
   t.after(() => new Promise(r => server.close(() => db.close(r))));
   const base = 'http://127.0.0.1:' + server.address().port;
@@ -57,6 +57,15 @@ test('revoked key and its sessions stop working', async t => {
   assert.equal((await call('GET', '/api/news/editor/me', { headers: { cookie } })).status, 401);
   assert.equal((await call('POST', '/api/news/editor/packs', { body: fixturePack([]), headers: zipHeaders({ authorization: 'Bearer ' + key }) })).status, 401);
   assert.equal((await call('POST', '/api/news/editor/login', { json: { key } })).status, 401);
+});
+// Polish 3.11.994: the revoke reaches the editor connector, which retires a connection's editor with its connection.
+test('revoking an editor tells the editor connector once', async t => {
+  const told = [];
+  const { auth, call } = await setup(t, { onEditorRevoked: id => { told.push(id); } });
+  const { editor_id } = await auth.createEditor('owner', 'dot');
+  await call('POST', '/api/news/editor/editors/' + editor_id + '/revoke', { json: {}, headers: ownerHeaders });
+  await call('POST', '/api/news/editor/editors/' + editor_id + '/revoke', { json: {}, headers: ownerHeaders });
+  assert.deepEqual(told, [editor_id]);
 });
 test('only owner manages editors', async t => {
   const { auth, call } = await setup(t);

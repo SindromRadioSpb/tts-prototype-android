@@ -129,3 +129,18 @@ test('news_candidates stays under about 200 KB in all', async t => {
   const page2 = await h.call('news_candidates', { work_id, offset: r.candidates.length });
   assert.ok(page2.candidates.length > 0);
 });
+
+// Polish 3.11.994: a refusal repeated after a dropped phone answer is not an error; journals come short by default.
+test('news_fail_order repeated on an order already refused answers the order; journals default to 10', async t => {
+  const seen = [];
+  const tools = createEditorTools({
+    orders: { fail: async () => { throw Object.assign(new Error('ORDER_CLOSED'), { code: 'ORDER_CLOSED', status: 409 }); }, get: async id => ({ order_id: id, status: 'failed', reason: 'нет текста' }) },
+    newsRepo: { listCorrections: async o => { seen.push(['news', o]); return []; } }, mediaCorrections: { list: async o => { seen.push(['media', o]); return []; } } });
+  const r = await tools.call(ACTOR, 'news_fail_order', { order_id: 'no_1', reason: 'нет текста' });
+  assert.equal(r.ok, true); assert.equal(r.already, true); assert.equal(r.order.status, 'failed');
+  await tools.call(ACTOR, 'news_corrections_journal', {});
+  await tools.call(ACTOR, 'media_corrections_journal', {});
+  assert.deepEqual(seen.map(s => s[1].limit), [10, 10]);
+  const tools2 = createEditorTools({ orders: { fail: async () => { throw Object.assign(new Error('ORDER_CLOSED'), { code: 'ORDER_CLOSED', status: 409 }); }, get: async id => ({ order_id: id, status: 'published' }) } });
+  assert.equal((await tools2.call(ACTOR, 'news_fail_order', { order_id: 'no_2', reason: 'x' })).error, 'ORDER_CLOSED');
+});

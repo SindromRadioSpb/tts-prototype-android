@@ -70,9 +70,10 @@ function applyArticle(draft0, glossLayer0, { fields, photos, rows } = {}, { labe
         const i = from + k, row = list[i];
         const bad = Object.keys(item || {}).find(f => !ROW_FIELDS.has(f) && f !== 'glosses' && f !== 'mwe');
         if (!item || typeof item !== 'object' || bad) { problems.push({ row: i, code: 'FIELD_FORBIDDEN', field: bad || null }); return; }
+        // Who wrote a field is the server's to say: the connection's assistant, whatever field_meta the item carries.
         const meta = { ...(row.field_meta || {}) };
-        for (const f of ROW_TEXT) if (item[f] != null) { row[f] = String(item[f]); if (!item.field_meta || !item.field_meta[f]) meta[f] = { authority: 'provider', provider: label }; }
-        row.field_meta = { ...meta, ...(item.field_meta && typeof item.field_meta === 'object' ? item.field_meta : {}) };
+        for (const f of ROW_TEXT) if (item[f] != null) { row[f] = String(item[f]); meta[f] = { authority: 'provider', provider: label }; }
+        row.field_meta = meta;
         if (Array.isArray(item.glosses)) {
           const g = { order_index: i, key: rowGlossKey(row), model: String(label).slice(0, 80), glosses: item.glosses.map(x => ({ gloss: String(x && x.gloss || ''), ...(x && x.wrong_hint ? { wrong_hint: true } : {}) })), mwe: Array.isArray(item.mwe) ? item.mwe : [] };
           const rep = MaterialArchive.wordGlossLayerReport({ schema: 'word-gloss-ai-layer-v1', rows: [g] }, list.length);
@@ -101,6 +102,13 @@ function readOverview(ov) {
       ...(it.changed ? { changed: true } : {}), ...(st.context_title_ru ? { context_title_ru: st.context_title_ru } : {}) }));
 }
 
+// One page of the items still to translate: at most 100, with the total and the next offset.
+function readOverviewPage(ov, { offset = 0, limit = 100 } = {}) {
+  const all = readOverview(ov), from = Math.max(0, Number.isInteger(offset) ? offset : 0), n = Math.max(1, Math.min(100, Number.isInteger(limit) ? limit : 100));
+  const items = all.slice(from, from + n);
+  return { items, total: all.length, ...(from + items.length < all.length ? { next_offset: from + items.length } : {}) };
+}
+
 function applyOverview(ov0, { items, excluded_items } = {}) {
   const ov = clone(ov0), problems = [];
   const byKey = new Map(overviewItems(ov).map(({ it }) => [it.item_key, it]));
@@ -123,4 +131,4 @@ function applyOverview(ov0, { items, excluded_items } = {}) {
   return { ov, problems };
 }
 
-module.exports = { readArticle, applyArticle, readOverview, applyOverview, GLOSS_FILE, ROWS_MAX };
+module.exports = { readArticle, applyArticle, readOverview, readOverviewPage, applyOverview, GLOSS_FILE, ROWS_MAX };

@@ -4727,10 +4727,14 @@ function newsStore() {
   return _newsStore;
 }
 const lazyMember = pick => new Proxy({}, { get: (_, key) => { const target = pick(newsStore()); const v = target[key]; return typeof v === "function" ? v.bind(target) : v; } });
+// The editor connector (installed below); the News page's editor revoke reaches it through onEditorRevoked.
+let editorConnector = null;
 // One hourly pack budget per uploader for the HTTP upload and the editor connector's news_publish.
 const newsPackRate = require("./news/newsPackRate").createPackRate({ limitPerHour: 20 });
 require("./news/newsRoutes").mountNewsRoutes(app, {
   packRate: newsPackRate,
+  // A news editor revoked on the News page that belongs to an editor connection retires that connection too.
+  onEditorRevoked: editorId => editorConnector && editorConnector.editorRevoked(editorId),
   cardTranslations: lazyMember(s => s.cardTranslations),
   repo: lazyMember(s => s.repo), editorAuth: lazyMember(s => s.auth), harvester: lazyMember(s => s.harvester), offload: lazyMember(s => s.offload), list: lazyMember(s => s.list), marks: lazyMember(s => s.marks), orders: lazyMember(s => s.orders), outletState: lazyMember(s => s.outletState), prefs: lazyMember(s => s.prefs), relayAuth: lazyMember(s => s.relayAuth), relayIntake: lazyMember(s => s.relayIntake),
   resolveUser: req => identityRepo.validateSession(getSessionCookie(req)),
@@ -4923,7 +4927,7 @@ let _mediaCandidateRound = null, _editorWorkspace = null;
 const editorWorkspace = () => _editorWorkspace || (_editorWorkspace = require("./editor/workspace").createWorkspace({ root: path.join(DATA_DIR, "editor-work") }));
 // Folders untouched for 24 hours go even when nobody takes new work (and after a restart lost the 1-hour close).
 setInterval(() => { try { editorWorkspace().sweep(); } catch (e) { console.warn("[editor-work] sweep failed:", e && e.message); } }, 3600 * 1000).unref();
-require("./editor/routes").installEditorConnector(app, {
+editorConnector = require("./editor/routes").installEditorConnector(app, {
   origin: (req) => (req.hostname === "localhost" ? `http://localhost:${PORT}` : "https://linguistpro.kolosei.com"),
   oauth: assistantApi.oauth,
   editorAuth: () => newsStore().auth,

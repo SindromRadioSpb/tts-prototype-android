@@ -15,7 +15,7 @@ const { sourceFor } = require('./harvest/newsHarvestSources');
 const WORK_PAYLOAD_VERSION = 'news-work-v2';
 const safeEqual = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 
-function mountNewsRoutes(app, { repo, editorAuth, resolveUser, audit = () => {}, readLimiter, writeLimiter, packLimitPerHour = 20, packRate = null, harvester = null, offload = null, list = null, marks = null, orders = null, dotTask = null, outletState = null, relayAuth = null, relayIntake = null, relayLimiter = null, prefs = null, cardTranslations = null }) {
+function mountNewsRoutes(app, { repo, editorAuth, resolveUser, audit = () => {}, readLimiter, writeLimiter, packLimitPerHour = 20, packRate = null, onEditorRevoked = null, harvester = null, offload = null, list = null, marks = null, orders = null, dotTask = null, outletState = null, relayAuth = null, relayIntake = null, relayLimiter = null, prefs = null, cardTranslations = null }) {
   const pass = (req, res, next) => next();
   const read = readLimiter || pass, write = writeLimiter || pass;
   const json = express.json({ limit: '64kb' });
@@ -368,7 +368,7 @@ function mountNewsRoutes(app, { repo, editorAuth, resolveUser, audit = () => {},
     return send(res, e);
   };
   const corrMeta = (req, actor) => ({ idempotencyKey: String(req.get('idempotency-key') || '').trim().slice(0, 120),
-    actorLabel: actor.kind === 'editor' ? 'editor:' + actor.id : String(actor.id), source: actor.kind === 'editor' ? 'dot' : 'owner' });
+    actorLabel: actor.kind === 'editor' ? 'editor:' + actor.editor_id : String(actor.id), source: actor.kind === 'editor' ? 'dot' : 'owner' });
   app.post('/api/news/editor/corrections', write, noStore, corrJson, async (req, res) => {
     const actor = await actorFor(req, res, { mutating: true }); if (!actor) return;
     try {
@@ -656,6 +656,7 @@ function mountNewsRoutes(app, { repo, editorAuth, resolveUser, audit = () => {},
     const actor = await actorFor(req, res, { mutating: true, ownerOnly: true }); if (!actor) return;
     try {
       const r = await editorAuth.revokeEditor(actor.id, req.params.id);
+      if (r.revoked && onEditorRevoked) await Promise.resolve(onEditorRevoked(r.editor_id)).catch(e => console.warn('[news] editor revoke hook:', e && e.message));
       audit('news_editor_revoked', actor.id, { editor_id: r.editor_id }, req.ip);
       res.json({ ok: true, ...r });
     } catch (e) { send(res, e); }

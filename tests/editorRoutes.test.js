@@ -30,7 +30,7 @@ async function harness({ globalJson = false } = {}) {
   oauth.install(app, { origin: () => base,
     requireUser: async req => ({ user: { id: 'uo', role: 'owner' }, session: { csrf: 'c' } }), requireCsrf: () => true });
   const calls = [];
-  installEditorConnector(app, { origin: () => base, oauth, editorAuth: () => editorAuth,
+  const connector = installEditorConnector(app, { origin: () => base, oauth, editorAuth: () => editorAuth,
     services: () => ({
       harvester: { nextEdition: async () => null }, orders: { list: async () => [], fail: async (...a) => { calls.push(a); return {}; } },
       cardTranslations: { next: async () => [], submit: async () => [] },
@@ -58,7 +58,7 @@ async function harness({ globalJson = false } = {}) {
     const data = t.startsWith('event:') ? JSON.parse(t.split(/\r?\n/).filter(l => l.startsWith('data:')).map(l => l.slice(5)).join('')) : (t ? JSON.parse(t) : null);
     return { status: r.status, body: data };
   };
-  return { db, oauth, editorAuth, calls, connect, call, close: () => new Promise(r => server.close(r)) };
+  return { db, oauth, editorAuth, connector, calls, connect, call, close: () => new Promise(r => server.close(r)) };
 }
 
 test('an owner\'s editor connection works on /mcp/editor as its own news editor', async (t) => {
@@ -98,4 +98,18 @@ test('a body already parsed by a global JSON parser does not hang /mcp/editor', 
   assert.notEqual(r, 'timeout');
   assert.equal(r.status, 200);
   assert.equal(r.body.result.structuredContent.ok, true);
+});
+
+// Polish 3.11.994: the editor revoked on the News page takes its connection with it (the assistant page agrees).
+test('revoking the connection\'s editor on the News page retires the connection', async (t) => {
+  const h = await harness(); t.after(h.close);
+  const { tok } = await h.connect();
+  assert.equal((await h.call(tok.access_token, 'news_orders_list')).status, 200);
+  const [ed] = await all(h.db, 'SELECT editor_id FROM news_editors');
+  await h.editorAuth.revokeEditor('uo', ed.editor_id);
+  await h.connector.editorRevoked(ed.editor_id);
+  const [c] = await all(h.db, "SELECT revoked_at FROM assistant_connections WHERE scope='editor'");
+  assert.ok(c.revoked_at);
+  assert.equal((await h.call(tok.access_token, 'news_orders_list')).status, 401);
+  await h.connector.editorRevoked('ned_unknown');
 });

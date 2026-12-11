@@ -63,3 +63,15 @@ test('the overview is read and filled in the folder', async t => {
   assert.equal(s.ok, true); assert.equal(s.left, 0);
   assert.equal(JSON.parse(fs.readFileSync(path.join(h.dir, 'overview.json'), 'utf8')).stories[0].items[0].title_ru, 'А');
 });
+
+// Polish 3.11.994: working only on «Обзор дня» keeps the folder alive too; the overview is read in pages.
+test('submitting the overview renews the folder; reading it gives total and pages', async t => {
+  const h = setup(t);
+  const r = await h.call('news_read_overview');
+  assert.equal(r.total, 1); assert.equal(r.next_offset, undefined);
+  const touched = () => Number(fs.readFileSync(path.join(h.dir, '.touched'), 'utf8'));
+  const before = touched();
+  await new Promise(res => setTimeout(res, 5));
+  await h.call('news_submit_overview', { items: [{ item_key: 'na_' + 'a'.repeat(24), title_ru: 'А' }] });
+  assert.ok(touched() > before);
+});

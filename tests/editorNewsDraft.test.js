@@ -99,3 +99,20 @@ test('excluded_items switch the overview to schema 3', () => {
   assert.deepEqual(D.applyOverview(overview(), { items: [], excluded_items: [{ item_key: 'na_' + 'f'.repeat(24), reason: 'SOURCE_MISMATCH', note: 'x' }] }).problems,
     [{ item_key: 'na_' + 'f'.repeat(24), code: 'OVERVIEW_ITEM_NOT_FOUND' }]);
 });
+
+// Polish 3.11.994: authorship of a field is the server's to write — an assistant cannot mark its own text as a person's.
+test('field_meta sent by the assistant cannot change who wrote the field', () => {
+  const r = D.applyArticle(draft(), null, { rows: { from: 0, to: 0, items: [{ ...filled(0), field_meta: { ru: { authority: 'user', locked: true }, he_niqqud: { authority: 'source' } } }] } }, { label: 'Claude' });
+  const fm = r.draft.learning.versions[0].rows[0].field_meta;
+  assert.deepEqual(fm.ru, { authority: 'provider', provider: 'Claude' });
+  assert.deepEqual(fm.he_niqqud, { authority: 'provider', provider: 'Claude' });
+});
+
+test('readOverview pages: offset and a next offset', () => {
+  const o = { schema: 'linguistpro-news-overview', schema_version: 2, day: '2026-12-11', edition_id: 'ne_aaaaaaaaaaaaaaaaaa', slot: 'evening',
+    stories: [{ story_key: 's', items: Array.from({ length: 130 }, (_, i) => ({ item_key: 'na_' + String(i).padStart(24, '0'), title_he: 'א' + i, title_ru: '' })) }] };
+  const p1 = D.readOverviewPage(o, {});
+  assert.equal(p1.items.length, 100); assert.equal(p1.total, 130); assert.equal(p1.next_offset, 100);
+  const p2 = D.readOverviewPage(o, { offset: 100 });
+  assert.equal(p2.items.length, 30); assert.equal(p2.next_offset, undefined);
+});

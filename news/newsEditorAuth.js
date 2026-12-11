@@ -67,7 +67,6 @@ function createNewsEditorAuth({ db, now = () => Date.now() } = {}) {
   // An assistant's editor connection (plan 2026-12-11-editor-connector) acts as its own news editor: the id follows
   // from the connection, the key is random and never handed out, so the editor exists only behind /mcp/editor.
   // A revoked one (connection retired, or the owner revoked it on the editor page) does not come back.
-  const connectionEditorId = connectionId => 'ned_' + sha('conn:' + String(connectionId)).slice(0, 16);
   async function ensureConnectionEditor({ connection_id, client_name, owner_id }) {
     const editorId = connectionEditorId(connection_id), label = String(client_name || '').trim().slice(0, 80) || 'assistant';
     await dbRun(db, "INSERT OR IGNORE INTO news_editors(editor_id,label,key_sha256,status,created_by,created_at) VALUES(?,?,?,'ACTIVE',?,?)",
@@ -82,4 +81,6 @@ function createNewsEditorAuth({ db, now = () => Date.now() } = {}) {
   }
   return { createEditor, listEditors, revokeEditor, login, logout, resolve, ensureConnectionEditor, revokeConnectionEditor, COOKIE };
 }
-module.exports = { createNewsEditorAuth, readCookie, COOKIE };
+// The news editor of an assistant's editor connection (plan 2026-12-11-editor-connector).
+function connectionEditorId(connectionId) { return 'ned_' + sha('conn:' + String(connectionId)).slice(0, 16); }
+module.exports = { createNewsEditorAuth, readCookie, COOKIE, connectionEditorId };

@@ -7,6 +7,8 @@ const { createEditorTools } = require('./tools');
 const { editorActor } = require('./identity');
 const { createDotTask } = require('../news/newsDotTask');
 const { createMediaDotTask } = require('../mediaqueue/mediaDotTask');
+const { connectionEditorId } = require('../news/newsEditorAuth');
+const { EDITOR_SCOPE } = require('../assistant/oauth');
 
 // editorAuth: () => the news editor auth. services: () => { harvester, orders, cardTranslations, newsRepo, queue,
 // channels, candidateRound, mediaCorrections, ws, packRate, dailyPublisher, translationReview }.
@@ -25,6 +27,12 @@ function installEditorConnector(app, { origin, oauth, editorAuth, services, audi
     audit: (type, actorId, detail) => audit(type, actorId, detail),
   });
   installEditorMcp(app, { origin, oauth, tools, audit, actorFor: principal => editorActor(principal, editorAuth()) });
-  return { tools };
+  // The owner revoked a news editor on the News page: when it is a connection's editor, the connection goes too,
+  // so the assistant page and the News page tell the same story.
+  async function editorRevoked(editorId) {
+    const ids = (await oauth.liveOfScope(EDITOR_SCOPE)).map(c => c.connection_id).filter(id => connectionEditorId(id) === String(editorId));
+    if (ids.length) await oauth.retire(ids);
+  }
+  return { tools, editorRevoked };
 }
 module.exports = { installEditorConnector };
