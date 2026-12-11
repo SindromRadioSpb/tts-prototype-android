@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<title>LinguistPro — вход для проверки</title>
+<style>
+body{font:16px/1.55 system-ui,-apple-system,Segoe UI,sans-serif;margin:0;min-height:100vh;display:grid;place-items:center;background:#faf8f3;color:#1f2933}
+main{width:min(420px,calc(100% - 32px));margin:24px;padding:28px 26px;background:#fff;border-radius:14px;box-shadow:0 6px 28px rgba(20,30,50,.10);box-sizing:border-box}
+h1{font-size:21px;margin:0 0 8px}
+p{margin:0 0 14px}
+.rl-muted{color:#5b6573;font-size:14px}
+label{display:block;font-size:14px;font-weight:600;margin:12px 0 4px}
+input{box-sizing:border-box;width:100%;min-height:44px;padding:0 12px;border:1px solid #c9ced6;border-radius:10px;font:inherit}
+input:focus{outline:2px solid #1B4FB8;outline-offset:1px}
+button{margin-top:18px;width:100%;min-height:46px;border-radius:10px;border:1px solid #1B4FB8;background:#1B4FB8;color:#fff;font:inherit;font-weight:600;cursor:pointer}
+button:disabled{opacity:.6;cursor:default}
+.rl-error{color:#b42318;font-size:14px;margin:12px 0 0}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <h1 id="rlTitle">Вход для проверки</h1>
+  <p id="rlIntro" class="rl-muted">Только для проверяющих каталога плагинов ChatGPT. Обычный вход — через Google.</p>
+  <form id="rlForm" novalidate>
+    <label for="rlLogin" id="rlLoginLabel">Логин</label>
+    <input id="rlLogin" name="login" autocomplete="username" required>
+    <label for="rlPassword" id="rlPasswordLabel">Пароль</label>
+    <input id="rlPassword" name="password" type="password" autocomplete="current-password" required>
+    <p id="rlError" class="rl-error" role="alert" hidden></p>
+    <button id="rlSubmit" type="submit">Войти</button>
+  </form>
+</main>
+<script src="/js/review-login.js?v=987"></script>
+</body>
+</html>

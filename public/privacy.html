@@ -14,11 +14,11 @@
 </head>
 <body>
 <main>
-<a class="brand" href="/library.html">LinguistPro</a> · <a href="#en">English</a> · <a href="/terms.html">Условия / Terms</a>
+<a class="brand" href="/library.html">LinguistPro</a> · <a href="#en">English</a> · <a href="/terms.html">Условия / Terms</a> · <a href="/support.html">Поддержка / Support</a>
 
 <section lang="ru">
 <h1>Политика конфиденциальности</h1>
-<p class="meta">Действует с 10 декабря 2026 г.</p>
+<p class="meta">Действует с 11 декабря 2026 г.</p>
 <p>LinguistPro — некоммерческое приложение для изучения иврита. Оно работает и без аккаунта: всё, что вы делаете, хранится на вашем устройстве. Аккаунт нужен только для синхронизации между устройствами.</p>
 
 <h2 id="ru-stored">Что хранится на сервере</h2>
@@ -31,18 +31,28 @@
 <h2 id="ru-notStored">Что не хранится</h2>
 <p>Адрес почты и имя не хранятся: приложение запрашивает у Google только идентификатор (scope <code>openid</code>). Пароли от Google приложение не видит. Рекламы нет, данные не продаются. Когда вы сами пользуетесь озвучкой, переводом или ИИ-объяснением, нужный фрагмент текста отправляется на обработку сервису, который это делает (Google Cloud — озвучка и перевод, Google Gemini — объяснения), или сервису вашего собственного ключа. Файл cookie нужен только для входа (<code>lp_session</code>) и для защиты входа через Google (<code>lp_g_state</code>, живёт 10 минут).</p>
 
+<h2 id="ru-assistant">ИИ-ассистент (ChatGPT и другие)</h2>
+<p>Вы можете подключить к LinguistPro своего ИИ-ассистента — например, ChatGPT — чтобы он делал для вас учебные материалы. Подключение вы разрешаете сами на странице согласия и можете отключить в любой момент.</p>
+<ul>
+  <li><strong>Что получает ассистент:</strong> только то, что нужно для заказа, — текст на иврите, который вы дали ему в чате или заказали на сайте, ваши пожелания к заказу, а при правке — строки того материала, который вы попросили поправить. Остальные ваши материалы, настройки и данные других людей ассистенту не передаются.</li>
+  <li><strong>Что хранит сервер:</strong> сами заказы (текст, название, метки, откуда текст — из чата, с фото или из документа, но не сами фото и файлы), части, которые сдал ассистент, журнал событий заказа (время и вызванное действие), имя ассистента и подключение — токены доступа хранятся только в виде хэшей. Готовый материал попадает в облачную копию «Моих текстов».</li>
+  <li><strong>Зачем:</strong> чтобы собрать материал, показать вам ход заказа и дать отменить правку.</li>
+  <li><strong>Кто ещё обрабатывает:</strong> ассистент работает у своего поставщика (например, OpenAI для ChatGPT) и обрабатывает ваш чат по его собственной политике конфиденциальности. LinguistPro не передаёт этому поставщику ничего сверх ответов на вызовы ассистента.</li>
+  <li><strong>Сколько хранится:</strong> пока существует аккаунт. Отключение ассистента сразу отзывает его доступ; удаление аккаунта стирает заказы, части, журнал и подключение.</li>
+</ul>
+
 <h2 id="ru-deletion">Удаление и выгрузка</h2>
 <p>В окне ☁ «Синхронизация» → «Мои данные» можно скачать всё, что хранит сервер, и удалить аккаунт. Удаление стирает с сервера все ваши данные, сессии и связь с аккаунтом Google сразу. Копии на ваших устройствах остаются у вас, пока вы не удалите их там.</p>
 
 <h2 id="ru-contact">Связь</h2>
-<p>Вопросы и запросы — через страницу проекта: <a href="https://github.com/SindromRadioSpb/tts-prototype-android/issues">github.com/SindromRadioSpb/tts-prototype-android/issues</a>.</p>
+<p>Вопросы и запросы — на <a href="mailto:peter@kolosei.com">peter@kolosei.com</a>, через <a href="/support.html">страницу поддержки</a> или страницу проекта: <a href="https://github.com/SindromRadioSpb/tts-prototype-android/issues">github.com/SindromRadioSpb/tts-prototype-android/issues</a>.</p>
 </section>
 
 <hr>
 
 <section id="en" lang="en">
 <h1>Privacy policy</h1>
-<p class="meta">Effective 10 December 2026.</p>
+<p class="meta">Effective 11 December 2026.</p>
 <p>LinguistPro is a non-commercial app for learning Hebrew. It works without an account: everything you do is kept on your device. An account is needed only to sync between your devices.</p>
 
 <h2 id="en-stored">What the server stores</h2>
@@ -55,11 +65,21 @@
 <h2 id="en-notStored">What is not stored</h2>
 <p>Your email address and name are not stored: the app asks Google only for the identifier (scope <code>openid</code>). The app never sees your Google password. There is no advertising and data is not sold. When you use speech, translation or AI explanations, the piece of text involved is sent for processing to the service that does it (Google Cloud for speech and translation, Google Gemini for explanations), or to the service of your own key. Cookies are used only for sign-in (<code>lp_session</code>) and to protect the Google sign-in (<code>lp_g_state</code>, lives 10 minutes).</p>
 
+<h2 id="en-assistant">AI assistant (ChatGPT and others)</h2>
+<p>You can connect your own AI assistant, such as ChatGPT, to LinguistPro so that it makes study materials for you. You allow the connection yourself on the consent page and can disconnect it at any time.</p>
+<ul>
+  <li><strong>What the assistant receives:</strong> only what an order needs — the Hebrew text you gave it in the chat or ordered on the site, your wishes for the order, and, for a correction, the lines of the material you asked it to correct. Your other materials, your settings and other people’s data are not passed to the assistant.</li>
+  <li><strong>What the server keeps:</strong> the orders themselves (text, title, tags, and where the text came from — chat, photo or document, but not the photos or files), the parts the assistant submitted, the order’s event log (time and the action called), the assistant’s name and the connection — access tokens are stored only as hashes. A finished material goes to the cloud copy of “My texts”.</li>
+  <li><strong>Why:</strong> to assemble the material, show you how the order is going and let you undo a correction.</li>
+  <li><strong>Who else processes it:</strong> the assistant runs at its provider (for example OpenAI for ChatGPT), which processes your chat under its own privacy policy. LinguistPro sends that provider nothing beyond the answers to the assistant’s calls.</li>
+  <li><strong>How long:</strong> while the account exists. Disconnecting the assistant revokes its access at once; deleting the account erases the orders, parts, log and connection.</li>
+</ul>
+
 <h2 id="en-deletion">Deletion and export</h2>
 <p>In the ☁ “Sync” dialog → “My data” you can download everything the server keeps and delete your account. Deletion erases all your data, sessions and the link to your Google account from the server at once. Copies on your devices stay yours until you remove them there.</p>
 
 <h2 id="en-contact">Contact</h2>
-<p>Questions and requests — through the project page: <a href="https://github.com/SindromRadioSpb/tts-prototype-android/issues">github.com/SindromRadioSpb/tts-prototype-android/issues</a>.</p>
+<p>Questions and requests — to <a href="mailto:peter@kolosei.com">peter@kolosei.com</a>, through the <a href="/support.html">support page</a> or the project page: <a href="https://github.com/SindromRadioSpb/tts-prototype-android/issues">github.com/SindromRadioSpb/tts-prototype-android/issues</a>.</p>
 </section>
 </main>
 </body>
