@@ -127,6 +127,10 @@
   // One page up. keyPrefix distinguishes the normal pass ('up') from the cutover VERIFY pass
   // ('vf': fresh idempotency keys → the server reports TRUE dup counts instead of replaying
   // the stored result of the original batch).
+  // The ChatGPT plugin review account takes no uploads from devices (auth/reviewAccountGuard.js): the data stays on
+  // this device by design, so the refusal is not a sync failure.
+  function reviewReadOnly(r) { return !!(r && r.status === 403 && r.json && r.json.error === "REVIEW_ACCOUNT_READ_ONLY"); }
+
   async function _uploadFrom(ldb, fromRowid, keyPrefix, totals) {
     var LC = (typeof window !== "undefined") ? window.LemmaCanon : (typeof require === "function" ? null : null);
     var cur = fromRowid;
@@ -142,6 +146,7 @@
         source_client_version: (typeof window !== "undefined" && window.APP_VERSION) || undefined,
         review_log: payload,
       });
+      if (reviewReadOnly(r)) { totals.readOnly = true; return { ok: true, readOnly: true, at: cur }; }
       if (r.status !== 200 || !r.json || r.json.ok === false) {
         return { ok: false, status: r.status, error: (r.json && r.json.error) || "INGEST_FAILED", at: cur };
       }
@@ -167,6 +172,8 @@
     var cur = Number(await ldb.getSyncState(UP_CURSOR)) || 0;
     var up = await _uploadFrom(ldb, cur, "up", totals);
     if (!up.ok) return { ...up, totals: totals };
+    // review account: nothing went up, so the cursor stays where it was (the browser's own account still gets it all)
+    if (up.readOnly) return { ok: true, readOnly: true, totals: totals };
     await ldb.setSyncState(UP_CURSOR, String(up.cursor));
     // §4.3 cutover: trust the cursor only after a full-scan verify reports 0 new server-side.
     var cutover = await ldb.getSyncState(CUTOVER_OK);
@@ -475,6 +482,7 @@
           try { await ldb.deleteText(t.id); out.tombstoned++; } catch (_) {}
         }
         else if (put.status === 200) out.upSkipped++;   // OLDER_OR_EQUAL race — уже на сервере
+        else if (reviewReadOnly(put)) { out.upSkipped++; out.readOnly = true; }
         else {
           out.failed.push({ key: t.text_key, title: t.title, error: (put.json && put.json.error) || ("HTTP_" + put.status) });
           try { console.warn("[cloud-sync] artifact PUT failed:", t.title, put.status, put.json); } catch (_) {}
@@ -592,6 +600,8 @@
         if (putM.json.warn === "NEAR_CAP") st.nearCap = true;
         await _finish(upTs, expAfter);
         st.action = "merged";
+      } else if (reviewReadOnly(putM)) {
+        st.action = "read-only";
       } else if (putM.status === 200) {
         // OLDER_OR_EQUAL: сервер успел уйти вперёд (гонка второго устройства) — честно
         // отложить до следующего цикла (state_server_ts не обновляем → DOWN повторится).
@@ -611,6 +621,8 @@
       if (put2.json.warn === "NEAR_CAP") st.nearCap = true;
       await _finish(exp.updated_at, exp);
       st.action = "uploaded";
+    } else if (reviewReadOnly(put2)) {
+      st.action = "read-only";
     } else if (put2.status === 200) {
       // OLDER_OR_EQUAL: сервер держит равный/новее ts, о котором мы не знали (lastServerTs
       // стейл) — сбросить память серверного ts, следующий цикл сделает DOWN+merge.

@@ -13,12 +13,14 @@ const ACCESS_TTL_S = 3600;
 const REFRESH_TTL_MS = 30 * 24 * 3600 * 1000;
 const SCOPE = 'orders';
 const STATE_MAX = 4096;
+const CONNECTIONS_MAX = 5;
 const MCP_PATH = '/mcp/assistant';
 const PR_PATH = '/.well-known/oauth-protected-resource' + MCP_PATH;
 const AS_PATH = '/.well-known/oauth-authorization-server';
 
 const run = (db, sql, p = []) => new Promise((res, rej) => db.run(sql, p, function (e) { e ? rej(e) : res(this); }));
 const get = (db, sql, p = []) => new Promise((res, rej) => db.get(sql, p, (e, r) => e ? rej(e) : res(r)));
+const all = (db, sql, p = []) => new Promise((res, rej) => db.all(sql, p, (e, r) => e ? rej(e) : res(r || [])));
 const sha = s => crypto.createHash('sha256').update(String(s)).digest('hex');
 const rnd = (n = 32) => crypto.randomBytes(n).toString('base64url');
 const later = (now, ms) => new Date(Date.parse(now) + ms).toISOString();
@@ -54,15 +56,36 @@ function createAssistantOAuth({ db, now = () => new Date().toISOString() }) {
     await run(d(), 'DELETE FROM assistant_tokens WHERE user_id=?', [userId]);
   }
 
+  // 2026-12-11 owner: one live connection per client, several clients side by side (ChatGPT, the OpenAI plugin
+  // dashboard, …). A client is the same when it is the same registration, or registers anew (ChatGPT does on every
+  // reconnect) with the same redirect URI and name. At most CONNECTIONS_MAX live; a new one retires the oldest.
+  async function retire(ids) {
+    if (!ids.length) return;
+    const at = now(), q = ids.map(() => '?').join(',');
+    await run(d(), `UPDATE assistant_connections SET revoked_at=? WHERE connection_id IN (${q}) AND revoked_at IS NULL`, [at, ...ids]);
+    await run(d(), `DELETE FROM assistant_tokens WHERE connection_id IN (${q})`, ids);
+  }
+  async function liveConnections(userId) {
+    return all(d(), `SELECT c.connection_id, c.client_id, c.client_name, c.display_name, c.created_at, k.redirect_uris_json
+      FROM assistant_connections c LEFT JOIN assistant_oauth_clients k ON k.client_id=c.client_id
+      WHERE c.user_id=? AND c.revoked_at IS NULL ORDER BY c.created_at DESC, c.rowid DESC`, [userId]);
+  }
+  function sameClient(c, r) {
+    if (c.client_id === r.client_id) return true;
+    let uris = []; try { uris = JSON.parse(c.redirect_uris_json || '[]'); } catch (_) {}
+    return c.client_name === r.client_name && uris.includes(r.redirect_uri);
+  }
+
   async function connection(userId) {
-    const c = await get(d(), 'SELECT connection_id, client_id, client_name, display_name, created_at, last_seen_at FROM assistant_connections WHERE user_id=? AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1', [userId]);
+    const c = await get(d(), 'SELECT connection_id, client_id, client_name, display_name, created_at, last_seen_at FROM assistant_connections WHERE user_id=? AND revoked_at IS NULL ORDER BY created_at DESC, rowid DESC LIMIT 1', [userId]);
     return c ? { ...c, assistant_name: c.display_name || c.client_name } : null;
   }
   // The person's own name for their assistant: one line, at most 40 characters. null when there is no connection.
   async function rename(userId, name) {
     const c = await connection(userId);
     if (!c) return null;
-    await run(d(), 'UPDATE assistant_connections SET display_name=? WHERE connection_id=?', [name, c.connection_id]);
+    // the name is the person's, not one client's: every live connection carries it
+    await run(d(), 'UPDATE assistant_connections SET display_name=? WHERE user_id=? AND revoked_at IS NULL', [name, userId]);
     return connection(userId);
   }
 
@@ -149,10 +172,14 @@ function createAssistantOAuth({ db, now = () => new Date().toISOString() }) {
       if (!r) return res.status(404).json({ ok: false, error: 'REQUEST_EXPIRED' });
       await run(d(), 'DELETE FROM assistant_oauth_requests WHERE id=?', [r.id]);
       if (req.params.decision === 'deny') return res.json({ ok: true, redirect: withParams(r.redirect_uri, { error: 'access_denied', state: r.state }) });
-      await revokeForUser(auth.user.id);
+      const live = await liveConnections(auth.user.id);
+      const same = live.filter(c => sameClient(c, r));
+      const others = live.filter(c => !sameClient(c, r));
+      await retire([...same, ...others.slice(CONNECTIONS_MAX - 1)].map(c => c.connection_id));
       const conn = { connection_id: 'acn_' + rnd(12), user_id: auth.user.id };
-      await run(d(), 'INSERT INTO assistant_connections(connection_id,user_id,client_id,client_name,created_at) VALUES(?,?,?,?,?)',
-        [conn.connection_id, conn.user_id, r.client_id, r.client_name, now()]);
+      const keptName = (live.find(c => c.display_name) || {}).display_name || null;
+      await run(d(), 'INSERT INTO assistant_connections(connection_id,user_id,client_id,client_name,display_name,created_at) VALUES(?,?,?,?,?,?)',
+        [conn.connection_id, conn.user_id, r.client_id, r.client_name, keptName, now()]);
       const code = rnd();
       await run(d(), `INSERT INTO assistant_oauth_codes(code_sha256,request_id,client_id,redirect_uri,code_challenge,user_id,connection_id,expires_at) VALUES(?,?,?,?,?,?,?,?)`,
         [sha(code), r.id, r.client_id, r.redirect_uri, r.code_challenge, conn.user_id, conn.connection_id, later(now(), CODE_TTL_MS)]);

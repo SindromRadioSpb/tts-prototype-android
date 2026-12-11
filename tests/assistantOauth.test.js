@@ -41,10 +41,10 @@ async function harness() {
   const j = (p, opt = {}) => fetch(base + p, { redirect: 'manual', ...opt }).then(async r => ({ status: r.status, headers: r.headers, body: r.headers.get('content-type')?.includes('json') ? await r.json() : await r.text() }));
   const post = (p, body, headers = {}) => j(p, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
   const form = (p, body) => j(p, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(body).toString() });
-  async function register(name = 'ChatGPT') { return (await post('/assistant-oauth/register', { client_name: name, redirect_uris: [REDIRECT] })).body; }
+  async function register(name = 'ChatGPT', uris = [REDIRECT]) { return (await post('/assistant-oauth/register', { client_name: name, redirect_uris: uris })).body; }
   async function authorize(client, { resource = RESOURCE, user = 'ua', verifier = b64u(crypto.randomBytes(32)), state = 'st' } = {}) {
     const challenge = b64u(crypto.createHash('sha256').update(verifier).digest());
-    const qs = new URLSearchParams({ response_type: 'code', client_id: client.client_id, redirect_uri: REDIRECT, state, code_challenge: challenge, code_challenge_method: 'S256', resource, scope: 'orders' });
+    const qs = new URLSearchParams({ response_type: 'code', client_id: client.client_id, redirect_uri: client.redirect_uris[0], state, code_challenge: challenge, code_challenge_method: 'S256', resource, scope: 'orders' });
     const a = await j('/assistant-oauth/authorize?' + qs);
     if (a.status !== 302) return { a };
     const id = new URL(a.headers.get('location'), base).searchParams.get('i');
@@ -52,7 +52,7 @@ async function harness() {
     const code = new URL(ok.body.redirect).searchParams.get('code');
     return { a, id, code, verifier, ok };
   }
-  const token = (client, code, verifier) => form('/assistant-oauth/token', { grant_type: 'authorization_code', code, code_verifier: verifier, client_id: client.client_id, redirect_uri: REDIRECT });
+  const token = (client, code, verifier) => form('/assistant-oauth/token', { grant_type: 'authorization_code', code, code_verifier: verifier, client_id: client.client_id, redirect_uri: client.redirect_uris[0] });
   const who = tok => j('/probe', { headers: { authorization: 'Bearer ' + tok } }).then(r => r.body.who);
   return { base, RESOURCE, clock, oauth, j, post, form, register, authorize, token, who, close: () => new Promise(r => server.close(r)) };
 }
@@ -139,15 +139,41 @@ test('access token expires after an hour', async (t) => {
   assert.equal(await h.who(tk.access_token), null);
 });
 
-test('approving again replaces the connection and kills the old tokens', async (t) => {
+// 2026-12-11 owner: one connection per client — reconnecting the same client (same redirect) replaces its old
+// connection, another client (ChatGPT, the OpenAI plugin dashboard, …) keeps its own alongside.
+test('reconnecting the same client replaces its connection and kills the old tokens', async (t) => {
   const h = await harness(); t.after(h.close);
   const c = await h.register();
   const first = await h.authorize(c);
   const t1 = (await h.token(c, first.code, first.verifier)).body;
-  const second = await h.authorize(await h.register('Claude'));
-  void second;
+  const again = await h.register();   // ChatGPT registers anew on reconnect, with the same redirect
+  const second = await h.authorize(again);
+  const t2 = (await h.token(again, second.code, second.verifier)).body;
   assert.equal(await h.who(t1.access_token), null);
-  assert.equal((await h.oauth.connection('ua')).client_name, 'Claude');
+  assert.equal((await h.who(t2.access_token)).user_id, 'ua');
+});
+
+test('another client keeps its own connection alongside; the newest names the assistant', async (t) => {
+  const h = await harness(); t.after(h.close);
+  const chat = await h.register('ChatGPT');
+  const a = await h.authorize(chat); const ta = (await h.token(chat, a.code, a.verifier)).body;
+  const dash = await h.register('OpenAI dashboard', ['https://chatgpt.com/connector/oauth/QDAx1LmAnv9b']);
+  const b = await h.authorize(dash); const tb = (await h.token(dash, b.code, b.verifier)).body;
+  assert.equal((await h.who(ta.access_token)).user_id, 'ua', 'ChatGPT still works');
+  assert.equal((await h.who(tb.access_token)).user_id, 'ua');
+  assert.equal((await h.oauth.connection('ua')).client_name, 'OpenAI dashboard');
+});
+
+test('at most 5 live connections: the sixth client retires the oldest', async (t) => {
+  const h = await harness(); t.after(h.close);
+  const toks = [];
+  for (let i = 0; i < 6; i++) {
+    const c = await h.register('C' + i, ['https://client' + i + '.example/cb']);
+    const r = await h.authorize(c); toks.push((await h.token(c, r.code, r.verifier)).body.access_token);
+    h.clock.add(1000);
+  }
+  assert.equal(await h.who(toks[0]), null);
+  for (const tk of toks.slice(1)) assert.equal((await h.who(tk)).user_id, 'ua');
 });
 
 test('revokeForUser makes verifyBearer return null at once; another user is untouched', async (t) => {
@@ -247,4 +273,17 @@ test('review: one refresh token used twice at the same moment rotates once', asy
   const r = () => h.form('/assistant-oauth/token', { grant_type: 'refresh_token', refresh_token: tk.refresh_token, client_id: c.client_id });
   const [a, b] = await Promise.all([r(), r()]);
   assert.deepEqual([a.status, b.status].sort(), [200, 400]);
+});
+
+test('the assistant name is the person\'s: a new client inherits it, a rename reaches every live connection', async (t) => {
+  const h = await harness(); t.after(h.close);
+  const chat = await h.register('ChatGPT');
+  await h.authorize(chat);
+  await h.oauth.rename('ua', 'dot');
+  const dash = await h.register('OpenAI dashboard', ['https://platform.example/cb']);
+  await h.authorize(dash);
+  assert.equal((await h.oauth.connection('ua')).assistant_name, 'dot');
+  await h.oauth.rename('ua', 'Дот');
+  await h.oauth.revokeForUser('ua');
+  assert.equal(await h.oauth.connection('ua'), null, 'disconnect still ends every connection');
 });

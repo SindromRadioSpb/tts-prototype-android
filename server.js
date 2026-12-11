@@ -1326,7 +1326,7 @@ app.use("/mockups", express.static(path.join(__dirname, "mockups")));
 // activates a new shell cache, so a mixed release fails closed and retries.
 const SHELL_INTEGRITY_PATHS = [
   "/tutor-connect.html",
-  "/js/cloud-sync.js?v=987",
+  "/js/cloud-sync.js?v=989",
   "/js/personal-corrections.js?v=985",
   "/js/dot-corpora-owner.js?v=946",
   "/css/tutor-connect.css?v=1",
@@ -3243,6 +3243,8 @@ const rlLearnerRead = makeRateLimiter({ windowMs: 60_000, max: 120, name: "learn
 app.post("/api/learner/ingest", rlLearnerIngest, async (req, res) => {
   const auth = await requireUser(req, res, "account"); if (!auth) return;
   if (!requireCsrf(req, res, auth)) return;
+  const refusedIngest = require("./auth/reviewAccountGuard").reviewWriteRefusal(auth.user.id, "ingest", req.body);
+  if (refusedIngest) return res.status(403).json({ ok: false, error: refusedIngest });
   const body = req.body || {};
   // B2 — a caller-supplied user_id is NEVER authorization: mismatch → 403, zero writes.
   const claimed = [];
@@ -4512,6 +4514,9 @@ app.post(LEARNER_ARTIFACTS_PUT_PATH, rlLearnerArtifacts,
   (req, res, next) => { requireArtifactConsent(req, res, req._auth).then((ok) => { if (ok) next(); }).catch(() => { try { res.status(500).json({ ok: false, error: "CONSENT_CHECK_FAILED" }); } catch (_) {} }); },
   _artifactsJson,
   async (req, res) => {
+    // the ChatGPT plugin review account keeps only assistant materials (auth/reviewAccountGuard.js)
+    const refused = require("./auth/reviewAccountGuard").reviewWriteRefusal(req._auth.user.id, "artifact_put", req.body);
+    if (refused) return res.status(403).json({ ok: false, error: refused });
     try {
       const out = await learnerArtifactsRepo.put(req._auth.user.id, req._auth.session.deviceId, req.body || {},
         { quotaBytes: require("./auth/accountGuards").cloudQuotaFor(req._auth) });
@@ -4528,6 +4533,8 @@ app.post("/api/learner/artifacts/delete", rlLearnerArtifacts, async (req, res) =
   const auth = await requireUser(req, res, "account"); if (!auth) return;
   if (!requireCsrf(req, res, auth)) return;
   if (!(await requireArtifactConsentAnyVersion(req, res, auth))) return;
+  const refusedDelete = require("./auth/reviewAccountGuard").reviewWriteRefusal(auth.user.id, "artifact_delete", req.body);
+  if (refusedDelete) return res.status(403).json({ ok: false, error: refusedDelete });
   try {
     const body = req.body || {};
     const out = body.restore === true
