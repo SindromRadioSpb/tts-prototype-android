@@ -19,7 +19,7 @@
   "use strict";
   var ID = /^pcr_[a-f0-9]{24}$/;
   // Journal field → the row's column (the AI assistant also corrects niqqud and both transliterations).
-  var COLUMN = { russian: "ru", hebrew_niqqud: "he_niqqud", translit: "translit", translit_ru: "translit_ru" };
+  var COLUMN = { russian: "ru", hebrew_niqqud: "he_niqqud", hebrew_plain: "he_plain", translit: "translit", translit_ru: "translit_ru" };
   var FEED_KEY = "lp.personalCorrections.appliedSeq";
   function same(a, b) { return String(a == null ? "" : a) === String(b == null ? "" : b); }
   function verdict(current, c) { return same(current, c.replacement) ? "noop" : same(current, c.expected) ? "applied" : "changed"; }

@@ -429,3 +429,16 @@ test('title and tags: offered in the order dialog, off unless asked; the changes
   assert.equal(it.querySelector('del').textContent, 'армия');
   assert.equal(it.querySelector('ins').textContent, 'армия, юмор');
 });
+
+test('hebrew typos: offered off by default; checked, the «Hebrew is kept» note gives way to the typo rule', async () => {
+  const { A, document } = boot({ 'GET /api/me/assistant': st(), 'GET /api/auth/me': me });
+  await A.load();
+  A.openCorrection({ text_key: 'tk-1', title: 'x', rows: () => [] }, null);
+  const d = document.querySelector('dialog.lp-assistant-correct');
+  const box = d.querySelector('[data-field="hebrew_plain"]');
+  assert.equal(box.checked, false);
+  const note = d.querySelector('.lp-assistant-hebrew-note');
+  assert.match(note.textContent, /correctHebrewKept/);
+  box.checked = true; box.dispatchEvent(new window_Event(document, 'change'));
+  assert.match(note.textContent, /correctHebrewTypos/);
+});

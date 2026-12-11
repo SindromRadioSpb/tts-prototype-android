@@ -255,3 +255,21 @@ test('title and tags changes reach the text record; a changed title keeps the pe
   assert.deepEqual(receipts, ['changed']);
   assert.equal(text.title, 'Моё название');
 });
+
+// Item 2 (3.11.981): the device fixes the row's letters together with its niqqud; undo puts both back.
+test('a typo fix changes the row\'s letters and niqqud on the device; the reverse puts them back', async () => {
+  const sentences = [{ id: 's1', order_index: 0, he_plain: 'יש מחסום', he_niqqud: 'יֵשׁ מַחְסוֹם', translit: '', translit_ru: '', ru: 'есть шлагбаум', meta_json: null, edit_meta_json: null }];
+  const ldb = { dbQuery: async sql => /FROM texts/.test(sql) ? [{ id: 't1' }] : sentences.map(s => ({ ...s })),
+    updateSentence: async (t, sid, f) => Object.assign(sentences.find(s => s.id === sid), f) };
+  const run = async pending => PC.applyPending({ ldb, repo: null, jfetch: async m => m === 'GET' ? { status: 200, json: { ok: true, pending } } : { status: 200, json: { ok: true } } });
+  const out = await run([
+    { correction_id: id(1), text_key: 'tk-1', order_index: 0, row_id: 's1', field: 'hebrew_niqqud', expected: 'יֵשׁ מַחְסוֹם', replacement: 'יֵשׁ מַחְסוֹמִים' },
+    { correction_id: id(2), text_key: 'tk-1', order_index: 0, row_id: 's1', field: 'hebrew_plain', expected: 'יש מחסום', replacement: 'יש מחסומים' }]);
+  assert.equal(out.applied, 2);
+  assert.deepEqual([sentences[0].he_plain, sentences[0].he_niqqud], ['יש מחסומים', 'יֵשׁ מַחְסוֹמִים']);
+  await run([
+    { correction_id: id(3), text_key: 'tk-1', order_index: 0, row_id: 's1', field: 'hebrew_niqqud', expected: 'יֵשׁ מַחְסוֹמִים', replacement: 'יֵשׁ מַחְסוֹם', reverse: true },
+    { correction_id: id(4), text_key: 'tk-1', order_index: 0, row_id: 's1', field: 'hebrew_plain', expected: 'יש מחסומים', replacement: 'יש מחסום', reverse: true }]);
+  assert.deepEqual([sentences[0].he_plain, sentences[0].he_niqqud], ['יש מחסום', 'יֵשׁ מַחְסוֹם']);
+  assert.deepEqual(JSON.parse(sentences[0].edit_meta_json).edited || {}, {});
+});

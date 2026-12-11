@@ -11,7 +11,8 @@
   // Fields a correction may change (assistant/orderWork.js CORRECTION_FIELDS).
   // 'gloss': the «В контексте (ИИ)» layer of the rows the assistant changes (on by default: a new translation brings its layer).
   // 'title', 'tags': the material's own; offered, but off unless the person asks (the assistant changes only what is allowed).
-  var FIELDS = ['russian', 'hebrew_niqqud', 'translit', 'translit_ru', 'gloss', 'title', 'tags'];
+  // 'hebrew_plain': typo fixes in the row's Hebrew (off unless asked; the server checks they stay typos).
+  var FIELDS = ['russian', 'hebrew_niqqud', 'hebrew_plain', 'translit', 'translit_ru', 'gloss', 'title', 'tags'];
   var DEFAULT_FIELDS = ['russian', 'hebrew_niqqud', 'translit', 'translit_ru', 'gloss'];
   // A value as the person reads it: a layer is its words' translations.
   function shown(v) {
@@ -288,7 +289,11 @@
       fields.appendChild(lab);
     });
     v.body.appendChild(fields);
-    v.body.appendChild(el('p', { class: 'lp-assistant-hebrew-note' }, t('assistantStudio.correctHebrewKept', { name: name })));
+    var heNote = el('p', { class: 'lp-assistant-hebrew-note' });
+    function paintHeNote() { heNote.textContent = boxes.hebrew_plain && boxes.hebrew_plain.checked ? t('assistantStudio.correctHebrewTypos', { name: name }) : t('assistantStudio.correctHebrewKept', { name: name }); }
+    paintHeNote();
+    if (boxes.hebrew_plain) boxes.hebrew_plain.addEventListener('change', paintHeNote);
+    v.body.appendChild(heNote);
     var msg = el('p', { class: 'lp-assistant-msg', role: 'alert' });
     v.body.appendChild(msg);
     var send = el('button', { type: 'button', class: 'btn-success lp-assistant-send' }, t('assistantStudio.correctSend'));

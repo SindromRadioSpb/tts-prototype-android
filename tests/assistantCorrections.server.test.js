@@ -401,3 +401,31 @@ test('submit_correction takes title and tags without a row number', () => {
   assert.ok(item.properties.field.enum.includes('title') && item.properties.field.enum.includes('tags'));
   assert.deepEqual(item.required, ['field', 'replacement']);
 });
+
+// Item 2 (3.11.981): a typo in the row's Hebrew. The letters may change a little (same words, a few letters), and the
+// row's niqqud comes in the same submit, pointing the new letters.
+test('hebrew typos: a small fix with its niqqud is taken; a different text or a fix without niqqud is refused', async () => {
+  const { w, pc } = await setup();
+  const o = await w.orderCorrection('ua', { text_key: 'tk-1', note: 'опечатка', fields: ['hebrew_plain'] });
+  assert.deepEqual(o.order.inputs[0].fields, ['hebrew_niqqud', 'hebrew_plain'], 'fixing letters brings the niqqud along');
+  const n = await w.nextOrder('ua');
+  assert.match(n.instruction.text, /hebrew_plain/);
+  const id = n.order.order_id;
+  const r = await w.submitCorrection('ua', id, { changes: [
+    { order_index: 0, field: 'hebrew_plain', replacement: 'מחסומים' },                 // no niqqud with it
+    { order_index: 1, field: 'hebrew_plain', replacement: 'שלום עולם' },               // another text
+    { order_index: 2, field: 'hebrew_plain', replacement: 'י ם' },                     // words split
+  ] });
+  assert.deepEqual(r.results.map(x => x.code), ['CORRECTION_HEBREW_NEEDS_NIQQUD', 'CORRECTION_HEBREW_TOO_DIFFERENT', 'CORRECTION_HEBREW_TOO_DIFFERENT']);
+  const bad = await w.submitCorrection('ua', id, { changes: [
+    { order_index: 1, field: 'hebrew_plain', replacement: 'יש מחסומים' },
+    { order_index: 1, field: 'hebrew_niqqud', replacement: 'יֵשׁ מַחְסוֹם' },             // points the old letters
+  ] });
+  assert.deepEqual(bad.results.map(x => x.code), ['CORRECTION_HEBREW_NEEDS_NIQQUD', 'CORRECTION_NIQQUD_TEXT_MISMATCH']);
+  const ok = await w.submitCorrection('ua', id, { changes: [
+    { order_index: 1, field: 'hebrew_niqqud', replacement: 'יֵשׁ מַחְסוֹמִים' },
+    { order_index: 1, field: 'hebrew_plain', replacement: 'יש מחסומים' },
+  ] });
+  assert.deepEqual(ok.results.map(x => x.status), ['pending', 'pending']);
+  assert.deepEqual((await (await pc.forUser('ua')).pending()).map(c => [c.field, c.replacement]), [['hebrew_niqqud', 'יֵשׁ מַחְסוֹמִים'], ['hebrew_plain', 'יש מחסומים']]);
+});

@@ -28,7 +28,7 @@ const required = options => ['he_plain', 'ru']
   .concat(on(options, 'niqqud') ? ['he_niqqud'] : [], on(options, 'translit') ? ['translit', 'translit_ru'] : [], on(options, 'en') ? ['en'] : []);
 
 // A correction may touch these fields of a material (release A; the AI layer, Hebrew typos, title and tags come in B).
-const CORRECTION_FIELDS = ['russian', 'hebrew_niqqud', 'translit', 'translit_ru', 'gloss', 'title', 'tags'];
+const CORRECTION_FIELDS = ['russian', 'hebrew_niqqud', 'hebrew_plain', 'translit', 'translit_ru', 'gloss', 'title', 'tags'];
 // the material's own fields: not limited by marked rows
 const META = new Set(['title', 'tags']);
 const CORRECTIONS_PER_HOUR = 30;
@@ -54,7 +54,9 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
   async function orderCorrection(userId, { text_key, note, fields, rows, layer } = {}) {
     const why = oneLine(note).slice(0, NOTE_MAX);
     if (!why) return err('NOTE_REQUIRED');
-    const allowed = Array.isArray(fields) ? CORRECTION_FIELDS.filter(f => fields.includes(f)) : [];
+    // fixing the letters of a row brings its niqqud along (the niqqud must point the new letters)
+    const asked = Array.isArray(fields) ? fields.concat(fields.includes('hebrew_plain') ? ['hebrew_niqqud'] : []) : [];
+    const allowed = CORRECTION_FIELDS.filter(f => asked.includes(f));
     if (!allowed.length) return err('FIELDS_REQUIRED');
     const pc = await corrections(userId);
     const copy = await pc.copy(String(text_key || ''));
