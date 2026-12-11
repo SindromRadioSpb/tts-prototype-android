@@ -27,7 +27,7 @@ const required = options => ['he_plain', 'ru']
   .concat(on(options, 'niqqud') ? ['he_niqqud'] : [], on(options, 'translit') ? ['translit', 'translit_ru'] : [], on(options, 'en') ? ['en'] : []);
 
 // A correction may touch these fields of a material (release A; the AI layer, Hebrew typos, title and tags come in B).
-const CORRECTION_FIELDS = ['russian', 'hebrew_niqqud', 'translit', 'translit_ru'];
+const CORRECTION_FIELDS = ['russian', 'hebrew_niqqud', 'translit', 'translit_ru', 'gloss'];
 const NOTE_MAX = 2000;
 const oneLine = v => String(v == null ? '' : v).replace(/[\u0000-\u0008\u000B-\u001F\u007F]/g, '').trim();
 
@@ -67,15 +67,19 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
     } catch (e) { if (e && e.code) return err(e.code, e.detail ? { detail: e.detail } : {}); throw e; }
   }
   const correctionOf = o => (o && o.kind === 'correction' && Array.isArray(o.inputs) ? o.inputs.find(x => x && x.type === 'correction') : null);
+  // With the layer field the assistant also sees each row's words (in the order the layer glosses them) and the row's
+  // current «В контексте (ИИ)» layer (null when the row has none: nothing to update there).
   async function correctionOrder(userId, o) {
     const c = correctionOf(o);
-    const copy = c ? await (await corrections(userId)).copy(c.text_key) : null;
+    const layer = c && c.fields.includes('gloss');
+    const copy = c ? await (await corrections(userId))[layer ? 'text' : 'copy'](c.text_key) : null;
     if (!copy) return null;
     const scope = c.rows ? new Set(c.rows) : null;
     return { order_id: o.order_id, kind: 'correction', title: o.title, note: c.note, fields: c.fields, rows_scope: c.rows || 'all',
       lease_until: o.lease_until, ...(o.retry ? { retry: true } : {}),
       text: { text_key: copy.text_key, title: copy.title, rows: copy.rows.map(r => ({ order_index: r.order_index, in_scope: !scope || scope.has(r.order_index),
-        hebrew_plain: r.hebrew_plain, hebrew_niqqud: r.hebrew_niqqud, translit: r.translit, translit_ru: r.translit_ru, russian: r.russian })) } };
+        hebrew_plain: r.hebrew_plain, hebrew_niqqud: r.hebrew_niqqud, translit: r.translit, translit_ru: r.translit_ru, russian: r.russian,
+        ...(layer ? { words: ((rowGlossInput(r) || { words: [] }).words).map(x => x.w), context_ai: r.context_ai || null } : {}) })) } };
   }
   const batchesOf = async (userId, orderId) => [...new Set((await repo.events(userId, orderId, { limit: 500 }))
     .filter(e => e.type === 'correction_batch' && e.detail && e.detail.batch_id).map(e => e.detail.batch_id))].reverse();
@@ -87,7 +91,9 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
     if (!c) return err('ORDER_KIND', { kind: o.kind });
     if (!Array.isArray(changes) || !changes.length || changes.length > 200) return err('CHANGES_INVALID', { detail: { max: 200 } });
     const pc = await corrections(userId);
-    const copy = await pc.copy(c.text_key);
+    // the layer's current value is read (per row, from the paid answers) only when a layer change is sent
+    const wantsLayer = c.fields.includes('gloss') && changes.some(x => x && x.field === 'gloss');
+    const copy = await pc[wantsLayer ? 'text' : 'copy'](c.text_key);
     if (!copy) return err('PERSONAL_TEXT_NOT_FOUND');
     const scope = c.rows ? new Set(c.rows) : null, fields = new Set(c.fields);
     const results = new Array(changes.length), journal = [], at = [];
@@ -97,7 +103,8 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
       if (order_index == null || (scope && !scope.has(order_index))) { results[i] = { ...base, status: 'rejected', code: 'ROW_NOT_IN_ORDER' }; return; }
       if (!fields.has(field)) { results[i] = { ...base, status: 'rejected', code: 'FIELD_NOT_IN_ORDER' }; return; }
       const row = copy.rows.find(r => r.order_index === order_index);
-      journal.push({ order_index, field, expected: row ? row[field] : '', replacement: typeof x.replacement === 'string' ? x.replacement.trim() : x.replacement });
+      const expected = field === 'gloss' ? (row ? row.context_ai || null : null) : row ? row[field] : '';
+      journal.push({ order_index, field, expected, replacement: typeof x.replacement === 'string' ? x.replacement.trim() : x.replacement });
       at.push(i);
     });
     if (journal.length) {

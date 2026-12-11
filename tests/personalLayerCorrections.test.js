@@ -206,3 +206,32 @@ test('a change already in place (it came with the sync) still moves this device\
   assert.equal(out.noop, 1);
   assert.deepEqual(await ai.readData({ _v3_sentenceId: 's1', he_niqqud: 'בית גדול', ru: 'огромный дом' }), AIROW);
 });
+
+// Release B: the assistant sends the new translation and the row's new layer together; either order lands the new layer.
+for (const order of [['russian', 'gloss'], ['gloss', 'russian']]) {
+  test('the new translation and the new layer of one row, sent ' + order.join(' then '), async () => {
+    const ldb = device([['s1', 'בית גדול', 'большой дом']]);
+    ldb.updateSentence = async (textId, sid, f) => Object.assign(ldb.sentences.find(s => s.id === sid), f);
+    const ai = fakeLayer();
+    ai.seed('s1', 'בית גדול', 'большой дом', AIROW);
+    const NEW = { glosses: [{ gloss: 'здание' }, { gloss: 'огромное' }], mwe: [] };
+    const ch = {
+      russian: { correction_id: id(11), text_key: 'tk-1', order_index: 0, row_id: 's1', field: 'russian', expected: 'большой дом', replacement: 'огромное здание' },
+      gloss: { correction_id: id(12), text_key: 'tk-1', order_index: 0, row_id: 's1', field: 'gloss', expected: { glosses: [{ gloss: 'дом' }, { gloss: 'большой', wrong_hint: true }], mwe: [] }, replacement: NEW },
+    };
+    const srv = fakeServer({ pending: order.map(f => ch[f]) });
+    const out = await PC.applyPending({ ldb, jfetch: srv.jfetch, repo: null, ai, device: 'test' });
+    assert.equal(out.applied, 2);
+    const now = await ai.readData({ _v3_sentenceId: 's1', he_niqqud: 'בית גדול', ru: 'огромное здание' });
+    assert.deepEqual(now.glosses.map(g => g.gloss), ['здание', 'огромное']);
+    // the other device: the text came with the sync, the feed replays both
+    const ldb2 = device([['s1', 'בית גדול', 'огромное здание']]);
+    const ai2 = fakeLayer();
+    ai2.seed('s1', 'בית גדול', 'большой дом', AIROW);
+    const store = new Map();
+    const srv2 = fakeServer({ applied: order.map((f, k) => ({ seq: k + 1, ...ch[f] })) });
+    await PC.applyFeed({ ldb: ldb2, jfetch: srv2.jfetch, ai: ai2, store: { get: k => store.get(k), set: (k, v) => store.set(k, v) } });
+    const there = await ai2.readData({ _v3_sentenceId: 's1', he_niqqud: 'בית גדול', ru: 'огромное здание' });
+    assert.deepEqual(there.glosses.map(g => g.gloss), ['здание', 'огромное']);
+  });
+}

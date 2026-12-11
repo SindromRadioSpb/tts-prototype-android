@@ -272,7 +272,7 @@ test('correction dialog: wish, scope by marked rows, chosen fields go to the ser
   assert.equal(d.querySelector('.lp-assistant-markbtn').hasAttribute('hidden'), false, 'marked: «Изменить отметки» is offered');
   d.querySelector('.lp-assistant-send').click();
   await settle(); await settle();
-  assert.deepEqual(sent, { text_key: 'tk-1', note: 'מחסום — блокпост', fields: ['russian', 'hebrew_niqqud', 'translit_ru'], rows: [0, 2] });
+  assert.deepEqual(sent, { text_key: 'tk-1', note: 'מחסום — блокпост', fields: ['russian', 'hebrew_niqqud', 'translit_ru', 'gloss'], rows: [0, 2] }, 'the layer is updated by default');
   assert.match(d.querySelector('.lp-assistant-status').textContent, /assistantStudio\.correctSent/);
 });
 function window_Event(document, type) { const e = document.createEvent('Event'); e.initEvent(type, true, true); return e; }
@@ -356,4 +356,15 @@ test('marking ends when the page changes material: no bar, no checkboxes left be
   assert.equal(document.querySelector('.lp-assistant-markbar'), null);
   assert.equal(document.querySelectorAll('.lp-assistant-mark').length, 0);
   assert.equal(document.querySelector('dialog.lp-assistant-correct'), null, 'no dialog reopens for a material that is gone');
+});
+
+test('changes view: a layer change reads as the words\' translations, not as an object', async () => {
+  const L = (...g) => ({ glosses: g.map(x => ({ gloss: x })), mwe: [] });
+  const changes = [{ correction_id: 'pcr_g', batch_id: 'b1', order_index: 0, field: 'gloss', before: L('есть', 'шлагбаум'), after: L('есть', 'блокпост'), status: 'applied' }];
+  const { A, document } = boot({ 'GET /api/me/assistant': st(), 'GET /api/auth/me': me,
+    'GET /api/me/assistant/orders/ao_1/changes': () => ({ status: 200, json: { ok: true, changes, request: { note: 'x', fields: ['gloss'], rows: null } } }) });
+  await A.openChanges('ao_1');
+  const it = document.querySelector('dialog.lp-assistant-changes .lp-assistant-change');
+  assert.equal(it.querySelector('del').textContent, 'есть · шлагбаум');
+  assert.equal(it.querySelector('ins').textContent, 'есть · блокпост');
 });

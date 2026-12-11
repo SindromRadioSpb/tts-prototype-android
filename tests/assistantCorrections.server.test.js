@@ -107,13 +107,13 @@ test('finish: READY with the number of changes; no accepted change → NO_CHANGE
   assert.deepEqual(await (await pc.forUser('ua')).pending(), []);
 });
 
-test('the sixth tool: submit_correction, annotated; instruction version 4', () => {
+test('the sixth tool: submit_correction, annotated; instruction version 5', () => {
   const names = TOOLS.map(t => t.name);
   assert.deepEqual(names, ['next_order', 'submit_part', 'submit_correction', 'finish_order', 'decline_order', 'order_status']);
   const t = TOOLS.find(x => x.name === 'submit_correction');
   assert.deepEqual(t.annotations, { readOnlyHint: false, destructiveHint: false, openWorldHint: false });
   assert.deepEqual(t.inputSchema.required, ['order_id', 'changes']);
-  assert.equal(INSTRUCTION_VERSION, 4);
+  assert.equal(INSTRUCTION_VERSION, 5);
 });
 
 // ── the person's routes ──
@@ -244,4 +244,52 @@ test('changes journaled as «noop» by the 3.11.976–977 race are shown and und
   clouds.ua.set('tk-1', copy([['מחסום', 'блокпост'], ['יש מחסום', 'есть шлагбаум'], ['ים', 'море']]));
   assert.equal((await w.rollbackCorrection('ua', id, {})).ok, true);
   assert.equal((await (await pc.forUser('ua')).pending())[0].replacement, 'шлагбаум');
+});
+
+// ── release B: the «В контексте (ИИ)» layer of the rows the assistant changes ──
+test('layer: the assistant sees each row\'s words and layer, and sends the new layer with the new translation', async () => {
+  const { rowGlossInput } = require('../publication/glossRowKey');
+  const db = new sqlite3.Database(':memory:');
+  await exec(db, 'PRAGMA foreign_keys=ON;' + mig('020_identity.sql') + mig('122_assistant_orders.sql') + mig('105_publication_corrections.sql'));
+  await exec(db, "INSERT INTO users(id, role) VALUES ('ua','learner'),('own','owner')");
+  const clouds = { ua: new Map([['tk-1', copy([['יש מחסום', 'есть шлагбаум'], ['ים', 'море']])]]) };
+  const artifacts = { listWithMeta: async () => [], payloadJsonFor: async r => r.payload_json,
+    get: async (uid, key) => clouds[uid] && clouds[uid].has(key) ? { artifact_key: key, payload_json: clouds[uid].get(key), updated_at: 'x' } : null };
+  const L = (...g) => ({ glosses: g.map(x => ({ gloss: x })), mwe: [] });
+  const cache = new Map([['יש מחסום|есть шлагбаум', L('есть', 'шлагбаум')]]);
+  const pc = createPersonalCorrections({ db, artifacts, ownerId: async () => 'own', aiRow: row => cache.get(row.he + '|' + row.ru) || null });
+  const w = createOrderWork({ repo: createOrdersRepo({ db }), artifacts, assistantName: async () => 'ChatGPT', corrections: uid => pc.forUser(uid) });
+  assert.equal((await w.orderCorrection('ua', { text_key: 'tk-1', note: 'מחסום — блокпост', fields: ['russian', 'gloss'] })).ok, true);
+  const n = await w.nextOrder('ua');
+  assert.deepEqual(n.order.fields, ['russian', 'gloss']);
+  assert.deepEqual(n.order.text.rows[0].words, rowGlossInput({ hebrew_niqqud: 'יש מחסום', russian: 'x' }).words.map(x => x.w));
+  assert.deepEqual(n.order.text.rows[0].context_ai, L('есть', 'шлагбаум'));
+  assert.equal(n.order.text.rows[1].context_ai, null);
+  assert.match(n.instruction.text, /context_ai/);
+  const id = n.order.order_id;
+  const r = await w.submitCorrection('ua', id, { changes: [
+    { order_index: 0, field: 'russian', replacement: 'есть блокпост' },
+    { order_index: 0, field: 'gloss', replacement: L('есть', 'блокпост') },
+    { order_index: 1, field: 'gloss', replacement: L('море') },
+    { order_index: 0, field: 'gloss', replacement: L('только одно') },
+  ] });
+  assert.deepEqual(r.results.map(x => x.status + ':' + (x.code || '')), ['pending:', 'pending:', 'rejected:PERSONAL_CONTEXT_NOT_FOUND', 'rejected:CORRECTION_ROW_DUPLICATE']);
+  const mine = await (await pc.forUser('ua')).pending();
+  assert.deepEqual(mine.find(c => c.field === 'gloss').replacement, L('есть', 'блокпост'));
+  assert.deepEqual(mine.find(c => c.field === 'gloss').expected, L('есть', 'шлагбаум'));
+  // a wrong word count is refused
+  const bad = await w.submitCorrection('ua', id, { changes: [{ order_index: 0, field: 'gloss', replacement: L('одно') }] });
+  assert.equal(bad.results[0].code, 'PERSONAL_ROW_PENDING');
+});
+
+test('layer: an order without the layer field refuses gloss changes; the tool takes an object replacement', async () => {
+  const { w } = await setup();
+  await w.orderCorrection('ua', { text_key: 'tk-1', note: 'x', fields: ['russian'] });
+  const id = (await w.nextOrder('ua')).order.order_id;
+  const r = await w.submitCorrection('ua', id, { changes: [{ order_index: 0, field: 'gloss', replacement: { glosses: [{ gloss: 'x' }], mwe: [] } }] });
+  assert.equal(r.results[0].code, 'FIELD_NOT_IN_ORDER');
+  const t = TOOLS.find(x => x.name === 'submit_correction');
+  assert.ok(t.inputSchema.properties.changes.items.properties.field.enum.includes('gloss'));
+  assert.equal(t.inputSchema.properties.changes.items.properties.replacement.type, undefined, 'string or object');
+  assert.equal(INSTRUCTION_VERSION, 5);
 });

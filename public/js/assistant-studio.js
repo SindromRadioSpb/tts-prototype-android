@@ -9,7 +9,14 @@
   var MAX_LINES = 400;
   var OPTIONS = ['niqqud', 'translit', 'en', 'context'];
   // Fields a correction may change (assistant/orderWork.js CORRECTION_FIELDS).
-  var FIELDS = ['russian', 'hebrew_niqqud', 'translit', 'translit_ru'];
+  // 'gloss': the «В контексте (ИИ)» layer of the rows the assistant changes (on by default: a new translation brings its layer).
+  var FIELDS = ['russian', 'hebrew_niqqud', 'translit', 'translit_ru', 'gloss'];
+  // A value as the person reads it: a layer is its words' translations.
+  function shown(v) {
+    if (v == null) return '';
+    if (typeof v === 'object') return (Array.isArray(v.glosses) ? v.glosses : []).map(function (g) { return g && g.gloss ? String(g.gloss) : '—'; }).join(' · ');
+    return String(v);
+  }
   var csrf = '';
   var state = null;
   var inflight = null;
@@ -374,9 +381,9 @@
         var li = el('li', { class: 'lp-assistant-change' });
         li.appendChild(el('span', { class: 'lp-assistant-change-where' }, t('assistantStudio.changeWhere', { n: c.order_index + 1, field: t('assistantStudio.field.' + c.field) })));
         var pair = el('span', { class: 'lp-assistant-change-pair' });
-        pair.appendChild(el('del', { dir: 'auto' }, c.before == null ? '' : String(c.before)));
+        pair.appendChild(el('del', { dir: 'auto' }, shown(c.before)));
         pair.appendChild(document.createTextNode(' → '));
-        pair.appendChild(el('ins', { dir: 'auto' }, c.after == null ? '' : String(c.after)));
+        pair.appendChild(el('ins', { dir: 'auto' }, shown(c.after)));
         li.appendChild(pair);
         if (c.status === 'pending' || c.status === 'applied') {
           var b = el('button', { type: 'button', class: 'btn-secondary', 'data-undo': c.correction_id }, t('assistantStudio.undoOne'));
