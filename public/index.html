@@ -12444,6 +12444,18 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 </div>
 
     <div class="v3-modal-body">
+<div class="sc-shell">
+<aside class="sc-rail">
+<nav id="scViews" aria-label="Каталог">
+<button data-view="all" aria-pressed="true" data-i18n="catalog.all">Все материалы</button>
+<button data-view="issues" aria-pressed="false" data-i18n="catalog.issues">Выпуски</button>
+<button data-view="collections" aria-pressed="false" data-i18n="catalog.collections">Коллекции</button>
+<button data-view="inbox" aria-pressed="false" data-i18n="catalog.inbox">Поступления</button>
+<button data-view="queue" aria-pressed="false"><span data-i18n="catalog.queue">Читать дальше</span> <span id="scQueueCount"></span></button>
+</nav>
+<details id="scSaved" open><summary data-i18n="catalog.savedSearches">Сохранённые запросы</summary><div></div></details>
+</aside>
+<section class="sc-main">
 <div class="sc-resume" id="scResume" hidden></div>
 <div class="sc-find">  <input
     id="v3LibrarySearch"
@@ -12453,6 +12465,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
     oninput="v3LibraryOnSearchInput()"
   />
 
+<button id="scSaveSearch" type="button" data-i18n="catalog.saveQuery" disabled>Сохранить запрос</button>
 <details class="sc-filters"><summary data-i18n="catalog.filters">Фильтры и сортировка</summary>
      <div class="v3-lib-toolbar">
   <label class="v3-library-archive-toggle"><input id="v3LibraryIncludeArchived" type="checkbox" onchange="v3LibraryRefresh()" /> <span data-i18n="library.includeArchived">Включая архив</span></label>
@@ -12556,14 +12569,17 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 
       <div id="v3LibraryFamiliarityStatus" class="v3-lib-status" role="status" aria-live="polite" hidden></div>
 </details></div>
-<nav id="scViews" aria-label="Каталог">
-<button data-view="all" aria-pressed="true" data-i18n="catalog.all">Все материалы</button>
-<button data-view="issues" aria-pressed="false" data-i18n="catalog.issues">Выпуски</button>
-<button data-view="collections" aria-pressed="false" data-i18n="catalog.collections">Коллекции</button>
-<button data-view="inbox" aria-pressed="false" data-i18n="catalog.inbox">Поступления</button>
-</nav>
+
+<div id="scCompareBar" hidden></div>
 <div id="scGroup"></div>
-<div id="scRange" class="sc-range" role="status"></div>
+<div class="sc-result-tools"><div id="scRange" class="sc-range" role="status"></div>
+<select id="scFacet" aria-label="Быстрый отбор" data-i18n-aria-label="catalog.quickFilter">
+<option value="all" data-i18n="catalog.anyStatus">Без быстрого отбора</option>
+<option value="short" data-i18n="catalog.shortRead">До 10 строк до конца</option>
+<option value="started" data-i18n="catalog.inProgress">Начатые уроки</option>
+<option value="author" data-i18n="catalog.noAuthor">Без автора в описании</option>
+</select>
+<button id="scDensity" type="button" aria-pressed="false" data-i18n="catalog.compact">Компактно</button></div>
       <div id="v3LibraryStatus" class="v3-lib-status" role="status"></div>
 
 	  <div id="v3LibExportCardHost"></div>
@@ -12582,6 +12598,8 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
       <details id="scSelection" hidden><summary data-i18n="catalog.selectedCollection">В коллекцию из выбранного</summary><div></div></details>
       <div id="v3LibraryList" class="v3-lib-list"></div>
       <div id="scPager"></div>
+</section></div>
+<dialog id="scProof" aria-labelledby="scProofTitle"></dialog>
     </div>
   </div>
 </div>
@@ -25543,6 +25561,7 @@ function v3LibraryUpdateResetBtn() {
 }
 
 function v3LibraryResetFilters() {
+  v3LibEl("scFacet").value = "all";
   const input = v3LibEl("v3LibrarySearch");
   if (input) input.value = "";
   const level = v3LibEl("v3LibraryLevel");
@@ -26831,6 +26850,7 @@ try { v3SyncTagMatchModeUi(); } catch (_) {}
 }
 
 function v3LibraryClose() {
+  StudioCatalog.closeProof();
   if (window.StudioLibraryDiscovery) window.StudioLibraryDiscovery.cancel();
   try { if (window.v3FlushProgressNow) window.v3FlushProgressNow(); } catch (_) {}
 
@@ -26901,6 +26921,8 @@ async function v3LibraryRefresh() {
     if (refreshToken !== v3CatalogRefreshToken) return;
     v3LibraryTexts = raw.map(v3NormalizeTextDto);
     StudioCatalog.load(v3LibraryTexts);
+    if (LOCAL_MODE) await StudioCatalog.syncDesk();
+    if (refreshToken !== v3CatalogRefreshToken) return;
 	v3LibraryLastLoadedAt = new Date().toISOString();
 	try { v3LibraryUpdateCloudImportVisibility(); } catch (_) {}
 	// Selections refer to text ids — refresh the bulk-bar visibility (selected

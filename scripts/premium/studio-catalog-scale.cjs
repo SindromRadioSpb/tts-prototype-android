@@ -16,23 +16,76 @@ async function seedCatalog() {
         await db.dbRun(`WITH RECURSIVE n(x) AS (VALUES(?) UNION ALL SELECT x+1 FROM n WHERE x<?)
           INSERT INTO texts(id,text_key,title,source_text,source,tags_json,source_meta_json,created_at,updated_at,last_opened_at)
           SELECT printf('cat-%05d',x),printf('catalog:%d',x),
-            CASE x WHEN 1 THEN 'Окно во двор' WHEN 9001 THEN 'Тихая улица' ELSE (CASE x%7 WHEN 0 THEN 'Дорога через сад' WHEN 1 THEN 'До первой электрички' WHEN 2 THEN 'מכתב מן העיר' WHEN 3 THEN 'Письмо из Хайфы' WHEN 4 THEN 'Последний паром' WHEN 5 THEN 'ליד הים' ELSE 'Открытая дверь' END) || ' / ' || x END,
+            CASE x WHEN 1 THEN 'Окно во двор' WHEN 9001 THEN 'Тихая улица' ELSE CASE x%11
+              WHEN 0 THEN 'Дорога через сад' WHEN 1 THEN 'До первой электрички' WHEN 2 THEN 'מכתב מן העיר'
+              WHEN 3 THEN 'Письмо из Хайфы' WHEN 4 THEN 'Последний паром' WHEN 5 THEN 'ליד הים'
+              WHEN 6 THEN 'Сторож маяка' WHEN 7 THEN 'Записка на полях' WHEN 8 THEN 'Дом напротив'
+              WHEN 9 THEN 'החלון הפתוח' ELSE 'Три письма' END ||
+              CASE WHEN x%11 IN(2,5,9) THEN CASE (x/11)%5 WHEN 1 THEN ' בסתיו' WHEN 2 THEN ' לפני עלות השחר' ELSE '' END
+              ELSE CASE (x/11)%5 WHEN 1 THEN ' в ноябре' WHEN 2 THEN ' на рассвете' WHEN 3 THEN ' после дождя' ELSE '' END END END,
             'שלום עולם','Синтетический журнал','["fixture"]',
-            json_object('bibliography',json_object('author',CASE WHEN x=1 THEN 'Лея Шахар' ELSE 'דנה לב' END,
-                'publication','Нахон','issue',CASE WHEN x<=40 THEN 12 ELSE 1+(x%80) END,'position',x,'pages','4–8','genre','Рассказ'),
+            json_object('bibliography',json_object('author',CASE WHEN x=1 THEN 'Лея Шахар' ELSE CASE (x/3)%7 WHEN 0 THEN 'דנה לב' WHEN 1 THEN 'Мира Кедем' WHEN 2 THEN 'Илан Сегев' WHEN 3 THEN 'נועם גפן' WHEN 4 THEN 'Эстер Бар' WHEN 5 THEN 'Тамар Эрез' ELSE 'רות שחר' END END,
+                'publication','Нахон','issue',CASE WHEN x<=40 THEN 12 ELSE 1+(x%80) END,'position',x,'pages',printf('%d–%d',4+(x%40)*5,8+(x%40)*5),'genre','Рассказ'),
               'intake',json_object('batch',CASE WHEN x<=40 THEN 'Декабрьская поставка' ELSE printf('Поставка %03d',1+(x-41)/20) END)),
-            '2026-11-10T12:00:00Z',CASE WHEN x=1 THEN '2020-01-01' ELSE '2026-11-10T12:00:00Z' END,CASE WHEN x=9001 THEN '2026-12-12T14:00:00Z' END FROM n`,[i+1,i+500]);
+            strftime('%Y-%m-%dT%H:%M:%SZ',CASE WHEN x<=40 THEN '2026-12-10' ELSE '2026-11-10' END,printf('+%d minutes',x)),
+            CASE WHEN x=1 THEN '2020-01-01' ELSE strftime('%Y-%m-%dT%H:%M:%SZ',CASE WHEN x<=40 THEN '2026-12-10' ELSE '2026-11-10' END,printf('+%d minutes',x)) END,CASE WHEN x=9001 THEN '2026-12-12T14:00:00Z' END FROM n`,[i+1,i+500]);
       }
       await db.dbRun("UPDATE texts SET source='Нахон, выпуск 12, Лея Шахар', source_meta_json=json_object('intake',json_object('batch','Декабрьская поставка')) WHERE id='cat-00001'");
-      await db.dbRun(`WITH lines(n,he,ru) AS (VALUES
-        (0,'הרחוב היה שקט.','Улица была тихой.'),(1,'החלון היה פתוח.','Окно было открыто.'),
-        (2,'היא פתחה את הספר.','Она открыла книгу.'),(3,'הוא קרא בקול.','Он читал вслух.'))
+      await db.dbRun(`WITH lines(v,n,he,ru) AS (VALUES
+        (0,0,'הרחוב היה שקט.','Улица была тихой.'),(0,1,'החלון היה פתוח.','Окно было открыто.'),
+        (0,2,'היא פתחה את הספר.','Она открыла книгу.'),(0,3,'הוא קרא בקול.','Он читал вслух.'),
+        (1,0,'הרוח באה מן הים.','Ветер дул с моря.'),(1,1,'על הספסל חיכה מכתב.','На скамейке ждало письмо.'),
+        (1,2,'היא זיהתה את כתב היד.','Она узнала почерк.'),(1,3,'הגשם כבר פסק.','Дождь уже кончился.'),
+        (2,0,'הרכבת יצאה בחמש.','Поезд отправился в пять.'),(2,1,'בתחנה נשאר ילד אחד.','На станции остался один мальчик.'),
+        (2,2,'בידו היה מפתח קטן.','В руке он держал маленький ключ.'),(2,3,'השעון מעליו עמד.','Часы над ним остановились.'))
         INSERT INTO sentences(id,text_id,order_index,he_plain,ru,created_at)
         SELECT t.id || '-' || lines.n,t.id,lines.n,he,ru,'2026-11-10'
-        FROM texts t CROSS JOIN lines WHERE t.id LIKE 'cat-%'`);
+        FROM texts t JOIN lines ON lines.v=CASE WHEN t.id='cat-09001' THEN 0 ELSE CAST(substr(t.id,5) AS INTEGER)%3 END WHERE t.id LIKE 'cat-%'`);
       await db.dbRun("INSERT INTO text_progress(text_id,last_row_idx,updated_at) VALUES('cat-09001',2,'2026-12-12')");
       await db.execRaw('COMMIT');
     } catch (error) { await db.execRaw('ROLLBACK'); throw error; }
+}
+async function exerciseDesk(page,label) {
+  const search = page.locator('#v3LibrarySearch');
+  const proof = page.locator('#scProof');
+  const first = page.locator('.sc-record').first();
+  const state = () => page.evaluate(()=>window.__localDB.dbQuery(
+    "SELECT t.last_opened_at,tp.last_row_idx FROM texts t LEFT JOIN text_progress tp ON tp.text_id=t.id WHERE t.id='cat-00001'"));
+  const before = await state();
+  await page.locator('#scSaveSearch').click();
+  await page.locator('#scSaved .sc-saved-line').waitFor();
+  await first.locator('.sc-peek').click();
+  await proof.locator('.sc-excerpt [lang=he]').first().waitFor();
+  await proof.getByRole('button',{name:'В очередь чтения',exact:true}).click();
+  await proof.getByRole('button',{name:'Убрать из очереди'}).waitFor();
+  await proof.getByRole('button',{name:'Выбрать для сверки'}).click();
+  await search.fill('Тихая улица');
+  await page.waitForFunction(()=>document.querySelector('.sc-title')?.textContent==='Тихая улица');
+  await first.locator('.sc-peek').click();
+  assert.equal(await proof.locator('.sc-sheet').count(),2);
+  assert.ok(await proof.locator('.sc-difference').count()>0);
+  await proof.locator('.sc-sheet').nth(1).locator('.sc-excerpt [lang=he]').first().waitFor();
+  assert.ok(await proof.evaluate(e=>e.scrollWidth-e.clientWidth)<=1);
+  await page.screenshot({path:path.join(out,label+'-compare.png')});
+  await proof.getByRole('button',{name:'В очередь чтения',exact:true}).click();
+  await proof.getByRole('button',{name:'Читать первым'}).click();
+  await page.waitForFunction(()=>!Array.from(document.querySelectorAll('#scProof button')).some(b=>b.textContent==='Читать первым'));
+  await proof.getByRole('button',{name:'Отменить сверку'}).click();
+  assert.deepEqual(await state(),before);
+  await search.fill('');
+  await page.locator('#scViews [data-view=queue]').click();
+  await page.waitForFunction(()=>document.querySelectorAll('.sc-record').length===2);
+  assert.equal(await first.locator('.sc-title').innerText(),'Тихая улица');
+  await page.reload();
+  await page.evaluate(async()=>{
+    await window.__localDBInitPromise;
+    for(const id of ['v3OnboardingModal','v3Phase6Modal'])document.getElementById(id)?.remove();
+    v3LibraryOpen();
+  });
+  await page.waitForFunction(()=>document.querySelector('#scQueueCount').textContent==='2');
+  await page.locator('#scSaved summary').evaluate(n=>n.parentElement.open=true);
+  await page.locator('#scSaved .sc-saved-line button').first().click();
+  await page.waitForFunction(()=>document.querySelectorAll('.sc-record').length===1 && document.querySelector('.sc-title').textContent==='Окно во двор');
 }
 async function run(engine,base,label,options) {
   const browser=await engine.launch();
@@ -57,11 +110,22 @@ async function run(engine,base,label,options) {
     assert.equal(await row.count(),24);
     assert.match(await page.locator('#scRange').innerText(),/10\D?000/);
     const search=page.locator('#v3LibrarySearch');
+    const density=page.locator('#scDensity');
+    const card=list.locator('.v3-lib-card').first();
+    const roomy=await card.evaluate(e=>e.offsetHeight);
+    await density.click();
+    assert.ok(await card.evaluate(e=>e.offsetHeight)<roomy,'compact rows occupy less space');
+    await density.click();
+    await page.locator('#scFacet').selectOption('started');
+    await page.waitForFunction(()=>document.querySelectorAll('.sc-record').length===1 && document.querySelector('.sc-title').textContent==='Тихая улица');
+    await page.locator('#scFacet').selectOption('all');
+    await row.nth(23).waitFor();
     const t=Date.now();
     await search.fill('Шахар Нахон 12');
     await page.waitForFunction(()=>document.querySelectorAll('.sc-record').length===1);
     assert.equal(await row.locator('.sc-title').innerText(),'Окно во двор');
     const searchMs=Date.now()-t;
+    await exerciseDesk(page,label);
     await row.locator('.sc-title').click();
     await page.waitForFunction(()=>document.querySelector('#v3LibraryModal').classList.contains('hidden')&&document.querySelectorAll('#proTable tbody tr').length>=4);
     await page.evaluate(()=>v3LibraryOpen());
@@ -82,6 +146,8 @@ async function run(engine,base,label,options) {
     await page.evaluate(()=>v3LibraryOpen());
     await page.locator('#scViews [data-view=inbox]').click();
     await page.locator('.sc-groups button').filter({hasText:'Декабрьская поставка'}).click();
+    await page.locator('#scGroup').getByRole('button',{name:'В очередь (40)',exact:true}).click();
+    await page.waitForFunction(()=>document.querySelector('#scQueueCount').textContent==='41');
     await page.locator('.sc-tag input').first().fill('Читать зимой');
     await page.locator('.sc-tag summary').click();
     await page.locator('.sc-tag input').nth(1).fill('Нахон');

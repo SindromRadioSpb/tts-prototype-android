@@ -631,6 +631,7 @@ export async function listStudioCatalogPage({ after = '', archived = false } = {
     'translator_provider', 'assistant.name', 'bibliography', 'intake.batch', 'collections'];
   const jsonField = key => `json_extract(${meta}, '$.${key}')`;
   return q(`SELECT t.id,t.text_key,t.title,t.topic,t.source,t.level,t.tags_json,t.manual_smart_tag,
+    (SELECT COUNT(*) FROM sentences s WHERE s.text_id=t.id) AS catalog_rows,
     t.is_archived,t.created_at,t.updated_at,t.last_opened_at,tp.last_row_idx,tp.finished_at,
     json_object(${fields.filter(k => !k.includes('.')).map(k => `'${k}',${jsonField(k)}`).join(',')},
       'assistant',json_object('name',${jsonField('assistant.name')}),
@@ -675,6 +676,46 @@ export async function collectStudioMaterials(ids, { collection, publication, iss
         AND COALESCE(json_extract(${meta},'$.bibliography.publication'),?2)=?2
         AND CAST(COALESCE(json_extract(${meta},'$.bibliography.issue'),?3) AS TEXT)=?3))
       ELSE 0 END`, [name, publication, issue, new Date().toISOString(), JSON.stringify(ids)]);
+}
+
+export async function readStudioDesk() {
+  const [queue, searches] = await Promise.all([
+    q(`SELECT rq.text_id FROM studio_reading_queue rq JOIN texts t ON t.id=rq.text_id
+      WHERE ${_PERSONAL_TEXT_PREDICATE} ORDER BY rq.position,rq.text_id`),
+    q('SELECT query FROM studio_saved_queries ORDER BY saved_at DESC,query'),
+  ]);
+  return { queue:queue.map(row => row.text_id), searches:searches.map(row => row.query) };
+}
+
+export async function setStudioQueue(textId, action) {
+  if (action === 'remove') return r('DELETE FROM studio_reading_queue WHERE text_id=?',[textId]);
+  if (!['append','first'].includes(action)) throw new Error('Invalid queue action');
+  const rank = action === 'first' ? 'MIN(position)-1' : 'MAX(position)+1';
+  const conflict = action === 'first' ? 'DO UPDATE SET position=excluded.position' : 'DO NOTHING';
+  return r(`INSERT INTO studio_reading_queue(text_id,position)
+    SELECT t.id,(SELECT COALESCE(${rank},0) FROM studio_reading_queue) FROM texts t
+    WHERE t.id=? AND ${_PERSONAL_TEXT_PREDICATE} ON CONFLICT(text_id) ${conflict}`,[textId]);
+}
+
+export async function appendStudioQueue(ids) {
+  if (!Array.isArray(ids) || !ids.length) return 0;
+  return r(`INSERT OR IGNORE INTO studio_reading_queue(text_id,position)
+    SELECT t.id,(SELECT COALESCE(MAX(position),0) FROM studio_reading_queue)+items.key+1
+    FROM json_each(?) items JOIN texts t ON t.id=items.value WHERE ${_PERSONAL_TEXT_PREDICATE}`,
+    [JSON.stringify([...new Set(ids)])]);
+}
+
+export async function setStudioSavedQuery(query, keep) {
+  query = String(query || '').trim();
+  if (!query || query.length > 512) throw new Error('Invalid search');
+  if (!keep) return r('DELETE FROM studio_saved_queries WHERE query=?',[query]);
+  return r('INSERT OR IGNORE INTO studio_saved_queries(query,saved_at) VALUES(?,?)',[query,new Date().toISOString()]);
+}
+
+export async function previewStudioRows(textId, start = 0) {
+  return q(`SELECT order_index, SUBSTR(COALESCE(NULLIF(he_niqqud,''),he_plain),1,700) AS he,
+    SUBSTR(ru,1,700) AS ru FROM sentences WHERE text_id=? ORDER BY order_index LIMIT 3 OFFSET ?`,
+    [textId, Math.max(0,Math.trunc(Number(start) || 0))]);
 }
 
 function _b6Like(value) {

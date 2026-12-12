@@ -1251,4 +1251,13 @@ export const MIGRATIONS = [
     last_morph_rowid INTEGER NOT NULL DEFAULT 0,
     updated_at       TEXT NOT NULL
   );`,
+  // Local reading desk. Queue operations never update lesson or progress records.
+  `CREATE TABLE IF NOT EXISTS studio_reading_queue (
+    text_id TEXT PRIMARY KEY REFERENCES texts(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS studio_saved_queries (
+    query TEXT PRIMARY KEY,
+    saved_at TEXT NOT NULL
+  );`,
 ];

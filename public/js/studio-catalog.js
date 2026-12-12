@@ -18,6 +18,263 @@ window.StudioCatalog = (() => {
     b.onclick = action;
     return b;
   }
+  let queue = new Map(), searches = [], ordered = [];
+  let pinned = null, proofRow = null, proofToken = 0, deskToken = 0;
+  let initialized = false;
+
+  function searchableText(value) {
+    el('v3LibrarySearch').value = value;
+    view = 'all';
+    reset();
+    el('v3LibrarySearch').dispatchEvent(new Event('input', {bubbles:true}));
+    window.v3LibraryApplyFilter();
+  }
+
+  function paintSearches() {
+    const host = el('scSaved').lastElementChild;
+    host.replaceChildren();
+    if (!searches.length) host.append(node('p',tr('saveHint')));
+    for (const query of searches) {
+      const line = node('div',null,'sc-saved-line');
+      const open = button(query,()=>searchableText(query));
+      open.dir = 'auto';
+      const remove = button('×',()=>saveQuery(query,false));
+      remove.setAttribute('aria-label',tr('forget',{value:query}));
+      line.append(open,remove);
+      host.append(line);
+    }
+    editQuery();
+  }
+
+  function editQuery() {
+    const query = el('v3LibrarySearch').value.trim();
+    const save = el('scSaveSearch');
+    save.disabled = !query || query.length > 512 || searches.includes(query);
+    save.textContent = tr(searches.includes(query) ? 'saved' : 'saveQuery');
+  }
+
+  async function syncDesk() {
+    const token = ++deskToken;
+    const db = await ensureLocalDB();
+    const state = await db.readStudioDesk();
+    if (token !== deskToken) return;
+    queue = new Map(state.queue.map((id,i) => [String(id),i]));
+    searches = state.searches;
+    el('scQueueCount').textContent = queue.size.toLocaleString();
+    paintSearches();
+  }
+
+  async function saveQuery(query,keep) {
+    try {
+      const db = await ensureLocalDB();
+      await db.setStudioSavedQuery(query,keep);
+      await syncDesk();
+      if (keep) el('scSaved').open = true;
+    } catch (_) { showToast(tr('deskError'),'error'); }
+  }
+
+  async function updateQueue(row,action) {
+    try {
+      const db = await ensureLocalDB();
+      await db.setStudioQueue(row.id,action);
+      await syncDesk();
+      v3LibraryLastRenderKey = null;
+      window.v3LibraryApplyFilter();
+      if (proofRow?.id === row.id && el('scProof').open) openProof(row);
+      showToast(tr(action === 'remove' ? 'removed' : action === 'first' ? 'moved' : 'queued'));
+    } catch (_) { showToast(tr('deskError'),'error'); }
+  }
+
+  function paintPin() {
+    const bar = el('scCompareBar');
+    bar.hidden = !pinned;
+    bar.replaceChildren();
+    if (!pinned) return;
+    bar.append(node('span',tr('pinHint',{value:pinned.title})),button(tr('cancelCompare'),()=>{
+      pinned = null;
+      paintPin();
+    }));
+  }
+
+  function closeProof() {
+    const dialog = el('scProof');
+    const id = proofRow?.id;
+    if (dialog.open) dialog.close();
+    if (id) el('v3LibraryList').querySelector('[data-text-id="'+CSS.escape(String(id))+'"] .sc-peek')?.focus({preventScroll:true});
+    proofRow = null;
+    proofToken++;
+  }
+
+  function citation(row) {
+    const b = row._catalog.book;
+    return [b.author, row.title, row._catalog.issue || row.source,
+      b.pages && tr('pages',{value:b.pages})].filter(Boolean).join('. ');
+  }
+
+  async function copyCitation(row) {
+    try {
+      await navigator.clipboard.writeText(citation(row));
+      showToast(tr('copied'));
+    } catch (_) {
+      const field = node('textarea');
+      field.readOnly = true;
+      field.value = citation(row);
+      field.setAttribute('aria-label',tr('citation'));
+      el('scProof').append(field);
+      field.focus();
+      field.select();
+    }
+  }
+
+  function recordSheet(row, peer) {
+    const sheet = node('section',null,'sc-sheet');
+    const title = node('h3',row.title || tr('untitled'));
+    title.dir = 'auto';
+    const facts = node('dl');
+    const fields = r => [
+      r._catalog.book.author, r._catalog.book.publication, r._catalog.book.issue,
+      r._catalog.book.pages, r._catalog.book.genre, r.source
+    ];
+    const other = peer && fields(peer);
+    const keys = ['author','publication','issue','printPages','genre','source'];
+    fields(row).forEach((value,i)=>{
+      const pair = node('div');
+      if (other && String(other[i] ?? '') !== String(value ?? '')) pair.className = 'sc-difference';
+      const detail = node('dd',value || tr('unspecified'));
+      if (value && (i===0 || i===2)) {
+        const jump = button(String(value),()=>{
+          closeProof();
+          el('scFacet').value = 'all';
+          searchableText(i===0 ? String(value) : '');
+          if (i===2) { view='issues'; group=row._catalog.issue; offset=0; window.v3LibraryApplyFilter(); }
+        });
+        jump.title = tr(i===0 ? 'findAuthor' : 'openIssue');
+        detail.replaceChildren(jump);
+      }
+      detail.dir = 'auto';
+      pair.append(node('dt',tr(keys[i])),detail);
+      facts.append(pair);
+    });
+    const excerpt = node('div',tr('loadingPreview'),'sc-excerpt');
+    sheet.append(title,facts,excerpt,button(tr('citation'),()=>copyCitation(row)));
+    return {sheet,excerpt};
+  }
+
+  async function fillExcerpt(row,target,token) {
+    try {
+      const db = await ensureLocalDB();
+      const lines = await db.previewStudioRows(row.id);
+      if (token !== proofToken) return;
+      target.replaceChildren(node('h4',tr('openingLines')));
+      if (!lines.length) target.append(node('p',tr('noExcerpt')));
+      for (const line of lines) {
+        const he = node('p',line.he || '');
+        he.lang = 'he'; he.dir = 'rtl';
+        const ru = node('p',line.ru || '');
+        ru.lang = 'ru'; ru.dir = 'auto';
+        target.append(he,ru);
+      }
+    } catch (_) { if (token === proofToken) target.textContent = tr('previewError'); }
+  }
+
+  function openProof(row) {
+    const dialog = el('scProof');
+    const token = ++proofToken;
+    const peer = pinned?.id !== row.id ? pinned : null;
+    proofRow = row;
+    const step = ordered.findIndex(r => r.id === row.id);
+    const head = node('header');
+    const heading = node('h2',tr(peer ? 'compare' : 'preview'));
+    heading.id = 'scProofTitle';
+    const closing = button(tr('close'), closeProof);
+    head.append(heading,closing);
+    const sheets = node('div',null,'sc-sheets');
+    for (const material of peer ? [peer,row] : [row]) {
+      const {sheet,excerpt} = recordSheet(material,material === row ? peer : row);
+      sheets.append(sheet);
+      fillExcerpt(material,excerpt,token);
+    }
+    const actions = node('div',null,'sc-proof-actions');
+    if (!row._corpus && !row._shared && !row.is_archived) {
+      const added = queue.has(String(row.id));
+      actions.append(button(tr(added ? 'removeQueue' : 'addQueue'),()=>updateQueue(row,added ? 'remove' : 'append')));
+      if (added && queue.get(String(row.id)) > 0) actions.append(button(tr('readFirst'),()=>updateQueue(row,'first')));
+    }
+    actions.append(button(tr(peer || pinned ? 'cancelCompare' : 'pin'),()=>{
+      pinned = pinned ? null : row;
+      paintPin();
+      closeProof();
+    }));
+    if (!row._corpus && !row._shared) {
+      actions.append(button(tr('openLesson'),()=>{
+        closeProof();
+        window.v3LibraryOpenText(row.id,{resume:row.last_row_idx != null});
+      }));
+    }
+    const foot = node('footer');
+    const prev = button(tr('prev'),()=>openProof(ordered[step-1]));
+    const next = button(tr('next'),()=>openProof(ordered[step+1]));
+    prev.disabled = step <= 0;
+    next.disabled = step < 0 || step >= ordered.length-1;
+    foot.append(prev,node('span',step < 0 ? '' : (step+1)+' / '+ordered.length.toLocaleString()),next);
+    dialog.replaceChildren(head,sheets,actions,foot);
+    if (!dialog.open) dialog.showModal();
+    heading.tabIndex = -1;
+    heading.focus({preventScroll:true});
+    dialog.scrollTop = 0;
+  }
+
+  function remaining(row) {
+    if (!Number.isFinite(row.catalog_rows)) return null;
+    return row.finished_at ? 0 : Math.max(0,row.catalog_rows-Math.max(0,row.last_row_idx || 0));
+  }
+  function scopedRows(rows) {
+    switch (el('scFacet').value) {
+      case 'short': return rows.filter(row=>remaining(row)>0 && remaining(row)<=10);
+      case 'started': return rows.filter(row=>row.last_opened_at && row.last_row_idx!=null && !row.finished_at);
+      case 'author': return rows.filter(row=>!row._catalog.book.author);
+      default: return rows;
+    }
+  }
+  function density(compact) {
+    el('v3LibraryModal').classList.toggle('sc-dense',compact);
+    el('scDensity').setAttribute('aria-pressed',String(compact));
+  }
+  function wireDesk() {
+    if (initialized) return;
+    initialized = true;
+    if (matchMedia('(max-width:700px)').matches) el('scSaved').open = false;
+    try { density(localStorage.getItem('studioCatalogCompact') === '1'); } catch (_) {}
+    el('scDensity').onclick = ()=>{
+      const compact = !el('v3LibraryModal').classList.contains('sc-dense');
+      density(compact);
+      try { localStorage.setItem('studioCatalogCompact',compact ? '1' : '0'); } catch (_) {}
+    };
+    el('scFacet').onchange = ()=>{ offset=0; window.v3LibraryApplyFilter(); };
+    el('scProof').addEventListener('cancel',e=>{ e.preventDefault(); closeProof(); });
+    el('scProof').addEventListener('keydown',e=>{
+      if (e.key === 'Escape') { e.stopPropagation(); return; }
+      if (!proofRow || e.altKey || e.ctrlKey || e.metaKey || e.target.closest('textarea,input,select')) return;
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      e.preventDefault();
+      const direction = (e.key === 'ArrowRight') !== (document.documentElement.dir === 'rtl') ? 1 : -1;
+      const next = ordered[ordered.findIndex(r=>r.id===proofRow.id)+direction];
+      if (next) openProof(next);
+    });
+    el('v3LibrarySearch').addEventListener('input',editQuery);
+    el('scSaveSearch').onclick = ()=>saveQuery(el('v3LibrarySearch').value.trim(),true);
+    el('scProof').addEventListener('close',()=>{
+      if (!el('scProof').open) { proofRow = null; proofToken++; }
+    });
+    el('v3LibraryModal').addEventListener('keydown',e=>{
+      if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey && !el('scProof').open &&
+          !e.target.closest('input,textarea,select,[contenteditable=true]')) {
+        e.preventDefault();
+        el('v3LibrarySearch').focus();
+      }
+    });
+  }
+
   function reset() { offset = 0; group = null; notice = ''; }
   function describe(row) {
     let meta = {};
@@ -28,31 +285,46 @@ window.StudioCatalog = (() => {
     const byline = [b.author, issue, b.pages && tr('pages', { value: b.pages })].filter(Boolean).join(' · ');
     const date = String(row.created_at || '').slice(0,10);
     return {
-      collections, issue, byline, batch: meta.batch || '', date, position: Number(b.position) || Infinity,
+      book:b, collections, issue, byline, batch: meta.batch || '', date, position: Number(b.position) || Infinity,
       search: [byline,b.issue && ('выпуск issue גיליון №' + b.issue),b.title_he,b.title_ru,b.parent_title,b.genre,meta.batch,...collections].filter(Boolean).join(' '),
       review: b.review || ''
     };
   }
   function load(rows) {
+    wireDesk();
     let resume = null;
     for (const r of rows) {
       r._catalog = describe(r);
       if (!r._corpus && !r._shared && !r.is_archived && !r.finished_at && r.last_opened_at && r.last_row_idx != null &&
           (!resume || Date.parse(r.last_opened_at) > Date.parse(resume.last_opened_at))) resume = r;
     }
+    if (pinned) pinned = rows.find(r=>r.id === pinned.id) || null;
+    paintPin();
     const host = el('scResume');
     host.hidden = !resume;
     host.replaceChildren();
     if (resume) {
       const b = button('', () => window.v3LibraryOpenText(resume.id, { resume: true }));
       b.append(node('span',tr('continue'),'sc-kicker'),node('strong',resume.title),
-        node('span',tr('row',{value: Number(resume.last_row_idx)+1}),'sc-position'));
+        node('span',tr('row',{value: Number(resume.last_row_idx)+1}) + (resume.catalog_rows ? ' / '+resume.catalog_rows : ''),'sc-position'));
       b.querySelector('strong').dir = 'auto';
       host.append(b);
+      const sample = node('span',null,'sc-resume-sample');
+      b.append(sample);
+      ensureLocalDB().then(db=>db.previewStudioRows(resume.id,resume.last_row_idx)).then(lines=>{
+        if (!lines[0] || !sample.isConnected) return;
+        const he = node('span',lines[0].he || '');
+        he.dir='rtl'; he.lang='he';
+        const ru = node('span',lines[0].ru || '');
+        ru.dir='auto'; ru.lang='ru';
+        sample.append(he,ru);
+      }).catch(()=>{});
+
     }
     el('scViews').onclick = e => {
       const next = e.target.closest('[data-view]');
       if (!next) return;
+      v3LibraryLastRenderKey = null;
       view = next.dataset.view;
       reset();
       window.v3LibraryApplyFilter();
@@ -94,7 +366,15 @@ window.StudioCatalog = (() => {
     const next = button(tr('next'), () => setPage(offset+size));
     prev.disabled = !offset;
     next.disabled = offset+size>=count;
-    pager.append(prev,node('span', (1+Math.floor(offset/size))+' / '+Math.ceil(count/size)),next);
+    const jump = node('input');
+    jump.type = 'number'; jump.min = 1; jump.max = Math.ceil(count/size);
+    jump.value = 1+Math.floor(offset/size); jump.setAttribute('aria-label',tr('pageNumber'));
+    jump.onchange = () => {
+      const n = jump.valueAsNumber;
+      if (Number.isInteger(n) && n >= 1 && n <= Number(jump.max)) setPage((n-1)*size);
+      else jump.value = 1+Math.floor(offset/size);
+    };
+    pager.append(prev,jump,node('span',' / '+jump.max),next);
   }
   function bulkForm(host, rows) {
     const ids = rows.filter(r=>!r._corpus && !r._shared && !r.is_archived).map(r=>String(r.id));
@@ -113,7 +393,19 @@ window.StudioCatalog = (() => {
     const extra = node('details'); extra.append(node('summary',tr('setIssue')),pub,issue);
     form.append(input,apply,extra,report);
     const download = button(tr('exportGroup',{count:ids.length}),()=>v3LibraryExport(ids));
-    host.append(download);
+    const enqueue = button(tr('queueGroup',{count:ids.length}),async()=>{
+      enqueue.disabled = true;
+      try {
+        const db = await ensureLocalDB();
+        const added = await db.appendStudioQueue(ids);
+        await syncDesk();
+        v3LibraryLastRenderKey = null;
+        window.v3LibraryApplyFilter();
+        showToast(tr('batchQueued',{count:added}));
+      } catch (_) { showToast(tr('deskError'),'error'); }
+      finally { enqueue.disabled = false; }
+    });
+    host.append(download,enqueue);
     form.onsubmit = async e => {
       e.preventDefault();
       if (!input.value.trim()) return;
@@ -132,12 +424,16 @@ window.StudioCatalog = (() => {
   function page(rows,key) {
     if (key !== fingerprint) { reset(); fingerprint=key; }
     const host = el('scGroup');
-    const listing = view !== 'all' && group === null;
+    const listing = !['all','queue'].includes(view) && group === null;
     el('scViews').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.view === view)));
     host.replaceChildren();
+    rows = scopedRows(rows);
     let entries = rows;
     if (listing) entries = groups(rows);
-    else if (view !== 'all') {
+    else if (view === 'queue') {
+      entries = rows.filter(r=>queue.has(String(r.id))).sort((a,b)=>queue.get(String(a.id))-queue.get(String(b.id)));
+      if (!entries.length) host.append(node('p',tr(queue.size ? 'queueFiltered' : 'queueHint'),'sc-empty'));
+    } else if (view !== 'all') {
       entries = rows.filter(r => view === 'collections' ? r._catalog.collections.includes(group) : groupInfo(r)[0] === group);
       if (view === 'issues') entries.sort((a,b)=>a._catalog.position-b._catalog.position);
       const back = button(tr('back'),()=>{ reset(); window.v3LibraryApplyFilter(); });
@@ -145,9 +441,11 @@ window.StudioCatalog = (() => {
       bulkForm(host,entries);
     }
     offset = Math.min(offset,Math.max(0,(Math.ceil(entries.length/size)-1)*size));
+    ordered = listing ? [] : entries;
     range(entries.length);
+    editQuery();
     visible = entries.slice(offset,offset+size);
-    el('v3LibraryList').hidden = listing;
+    el('v3LibraryList').hidden = listing || (view === 'queue' && !entries.length);
     if (listing) {
       const grid=node('div',null,'sc-groups');
       for (const g of visible) {
@@ -167,14 +465,42 @@ window.StudioCatalog = (() => {
     const title=button(row.title || tr('untitled'),()=>card.querySelector('[data-act="open"]').click());
     title.className='sc-title'; title.dir='auto';
     const meta=row._catalog;
-    const source=meta.byline || [row.topic,row.source].filter(Boolean).join(' · ');
+    const source = (meta.byline
+      ? [meta.book.author, meta.issue, meta.book.pages && tr('pages',{value:meta.book.pages})]
+      : [row.topic,row.source]).filter(Boolean);
     const label=node('div',null,'sc-label');
     label.append(title);
-    if (source) { const line=node('span',source); line.dir='auto'; label.append(line); }
+    if (source.length) {
+      const line = node('span');
+      for (const part of source) {
+        if (line.firstChild) line.append(' · ');
+        line.append(node('bdi',part));
+      }
+      label.append(line);
+    }
     const stage=row.finished_at ? tr('finished') : row.last_opened_at ? tr('opened') : tr('unread');
-    top.append(select,label,node('span',stage,'sc-stage'));
+    const peek = button(tr('preview'),()=>openProof(row));
+    peek.className = 'sc-peek';
+    peek.setAttribute('aria-label',tr('preview')+' · '+row.title);
+    const controls = node('div',null,'sc-row-controls');
+    controls.append(peek);
+    if (!row._corpus && !row._shared && !row.is_archived) {
+      const added = queue.has(String(row.id));
+      const mark = button(added ? '✓' : '+',()=>updateQueue(row,added ? 'remove' : 'append'));
+      mark.className = 'sc-mark'; mark.title = tr(added ? 'removeQueue' : 'addQueue');
+      mark.setAttribute('aria-label',mark.title+' · '+row.title);
+      mark.setAttribute('aria-pressed',String(added));
+      controls.append(mark);
+    }
+    top.append(select,label,node('span',stage,'sc-stage'),controls);
+    if (view === 'queue') {
+      const rank = queue.get(String(row.id))+1;
+      label.prepend(node('small',tr('queueRank',{value:rank}),'sc-queue-rank'));
+    }
     const details=node('details',null,'sc-record-details');
-    details.append(node('summary',tr('details')));
+    const summary = node('summary',tr('more'));
+    summary.setAttribute('aria-label',tr('details')+' · '+row.title);
+    details.append(summary);
     while(card.firstChild) details.append(card.firstChild);
     card.append(top,details);
     if (meta.review) label.append(node('span',String(meta.review),'sc-review'));
@@ -183,5 +509,5 @@ window.StudioCatalog = (() => {
     host.replaceChildren();
     bulkForm(host,rows.filter(row => ids.has(String(row.id))));
   }
-  return {load,page,compact,selection};
+  return {load,page,compact,selection,syncDesk,closeProof};
 })();
