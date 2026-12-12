@@ -12448,6 +12448,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <aside class="sc-rail">
 <nav id="scViews" aria-label="Каталог">
 <button data-view="all" aria-pressed="true" data-i18n="catalog.all">Все материалы</button>
+<button data-view="topics" aria-pressed="false" data-i18n="catalog.topics">Тематический каталог</button>
 <button data-view="issues" aria-pressed="false" data-i18n="catalog.issues">Выпуски</button>
 <button data-view="collections" aria-pressed="false" data-i18n="catalog.collections">Коллекции</button>
 <button data-view="inbox" aria-pressed="false" data-i18n="catalog.inbox">Поступления</button>
@@ -12571,6 +12572,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 </details></div>
 
 <div id="scCompareBar" hidden></div>
+<div id="scTopicFeedback" role="status"></div>
 <div id="scGroup"></div>
 <div class="sc-result-tools"><div id="scRange" class="sc-range" role="status"></div>
 <select id="scFacet" aria-label="Быстрый отбор" data-i18n-aria-label="catalog.quickFilter">
@@ -12595,10 +12597,11 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 	    <button id="v3LibraryBulkDictWords" class="btn-secondary" style="background:rgba(255,255,255,0.15); color:#fff; border-color:rgba(255,255,255,0.3); min-height:36px;" onclick="v3OpenDictionaryWords(Array.from(v3LibSelected))" data-i18n="library.bulkDictWords">📖 Слова выбранных</button>
 	    <button class="btn-secondary" style="background:#dc2626; color:#fff; border-color:#dc2626; min-height:36px; font-weight:600;" onclick="v3LibraryBulkDelete()">🗑 Удалить выбранные</button>
 	  </div>
-      <details id="scSelection" hidden><summary data-i18n="catalog.selectedCollection">В коллекцию из выбранного</summary><div></div></details>
+      <details id="scSelection" hidden><summary data-i18n="catalog.selectionActions">Действия с выбранными</summary><div></div></details>
       <div id="v3LibraryList" class="v3-lib-list"></div>
       <div id="scPager"></div>
 </section></div>
+<dialog id="scTopicDialog" aria-labelledby="scTopicDialogTitle"></dialog>
 <dialog id="scProof" aria-labelledby="scProofTitle"></dialog>
     </div>
   </div>
@@ -13977,6 +13980,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <script src="/js/text-key-scan.js?v=777"></script>
 <script src="/js/local-text-familiarity.js?v=884"></script>
 <link rel="stylesheet" href="/css/studio-catalog.css">
+<script src="/js/studio-topics.js"></script>
 <script src="/js/studio-catalog.js"></script>
 <script src="/js/studio-library-discovery.js?v=780"></script>
 <script src="/js/portable-learning-package-repository.js?v=802"></script>
@@ -26920,7 +26924,9 @@ async function v3LibraryRefresh() {
     }
     if (refreshToken !== v3CatalogRefreshToken) return;
     v3LibraryTexts = raw.map(v3NormalizeTextDto);
-    StudioCatalog.load(v3LibraryTexts);
+    const sections = LOCAL_MODE ? await (await ensureLocalDB()).listStudioSections() : [];
+    if (refreshToken !== v3CatalogRefreshToken) return;
+    StudioCatalog.load(v3LibraryTexts, sections);
     if (LOCAL_MODE) await StudioCatalog.syncDesk();
     if (refreshToken !== v3CatalogRefreshToken) return;
 	v3LibraryLastLoadedAt = new Date().toISOString();
@@ -27389,7 +27395,7 @@ if (q.tagTokens && q.tagTokens.length) {
   if (tok.startsWith("topic:")) {
     const need = tok.slice(6).trim();
     if (!need) continue;
-    const top = String(t.topic || "").toLowerCase();
+    const top = [t.topic, ...(t._catalog?.path || [])].join(" ").toLowerCase();
     if (!top.includes(need)) return false;
     continue;
   }
@@ -28378,7 +28384,8 @@ if (resumeRowIdx !== null && !preferProgress) {
     if (!open.isCurrent()) return;
     open.mark("ready");
     showToast(resume ? "Resume: текст загружен" : "Open: текст загружен", "success");
-    v3LibraryClose();
+    // Restoring the background lesson must keep a catalog the user has just opened visible.
+    if (!opts?.fromRestore) v3LibraryClose();
     try { v3UiSyncSaveButtons(); } catch (_) {}
     try { v3UiUpdateActiveHeader(); } catch (_) {}
     try { classicSyncMainPanels({ force: true }); } catch (_) {}

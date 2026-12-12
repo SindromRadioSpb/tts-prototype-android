@@ -31,6 +31,22 @@ async function seedCatalog() {
             CASE WHEN x=1 THEN '2020-01-01' ELSE strftime('%Y-%m-%dT%H:%M:%SZ',CASE WHEN x<=40 THEN '2026-12-10' ELSE '2026-11-10' END,printf('+%d minutes',x)) END,CASE WHEN x=9001 THEN '2026-12-12T14:00:00Z' END FROM n`,[i+1,i+500]);
       }
       await db.dbRun("UPDATE texts SET source='Нахон, выпуск 12, Лея Шахар', source_meta_json=json_object('intake',json_object('batch','Декабрьская поставка')) WHERE id='cat-00001'");
+      // Only synthetic rows in this disposable origin. Keep an unfiled intake,
+      // a legacy single-topic record, and deep branches with repeated leaf names.
+      await db.dbRun(`WITH numbered AS (SELECT id,cast(substr(id,5) AS INTEGER) AS n FROM texts WHERE id LIKE 'cat-%')
+        UPDATE texts AS t SET source_meta_json=json_set(t.source_meta_json,'$.catalog_path',
+          json(CASE n%6 WHEN 0 THEN json_array('Промышленность и инженерия','Хайфа — карты и инженерные проекты','Порт и железная дорога')
+            WHEN 1 THEN json_array('Литература','Короткая проза',printf('Выпуск %03d',n%181))
+            WHEN 2 THEN json_array('История городов','Хайфа','Архивные карты')
+            WHEN 3 THEN json_array('Язык и общество','Периодика',printf('Выпуск %03d',n%181))
+            WHEN 4 THEN json_array('Промышленность и инженерия','Водоснабжение')
+            ELSE json_array('Литература','Эссе') END))
+          FROM numbered WHERE numbered.id=t.id AND n>40 AND n%31<>0`);
+      await db.dbRun(`UPDATE texts SET title='1994 · Учебный пример о картах Шумахера',source='Демонстрационная карточка',
+        source_meta_json=json_set(source_meta_json,'$.bibliography',json_object('year',1994,'genre','Картографический материал',
+          'title_he','גוטליב שומאכר – מפות ותכניות לפיתוח חיפה בשלהי המאה הי״ט'),'$.catalog_path',json_array('Промышленность и инженерия','Хайфа — карты и инженерные проекты'))
+        WHERE id='cat-00049'`);
+      await db.dbRun("UPDATE texts SET topic='Архив / редкие издания' WHERE id='cat-00002'");
       await db.dbRun(`WITH lines(v,n,he,ru) AS (VALUES
         (0,0,'הרחוב היה שקט.','Улица была тихой.'),(0,1,'החלון היה פתוח.','Окно было открыто.'),
         (0,2,'היא פתחה את הספר.','Она открыла книгу.'),(0,3,'הוא קרא בקול.','Он читал вслух.'),
@@ -41,6 +57,10 @@ async function seedCatalog() {
         INSERT INTO sentences(id,text_id,order_index,he_plain,ru,created_at)
         SELECT t.id || '-' || lines.n,t.id,lines.n,he,ru,'2026-11-10'
         FROM texts t JOIN lines ON lines.v=CASE WHEN t.id='cat-09001' THEN 0 ELSE CAST(substr(t.id,5) AS INTEGER)%3 END WHERE t.id LIKE 'cat-%'`);
+      await db.dbRun(`UPDATE sentences SET he_plain=CASE order_index WHEN 0 THEN 'על השולחן פרושה מפה של חיפה.'
+        WHEN 1 THEN 'הקו הכחול מסמן את החוף.' WHEN 2 THEN 'נשווה בין שתי התכניות.' ELSE 'איפה עברה הדרך הישנה?' END,
+        ru=CASE order_index WHEN 0 THEN 'На столе разложена карта Хайфы.' WHEN 1 THEN 'Синяя линия обозначает берег.'
+        WHEN 2 THEN 'Сравним два плана.' ELSE 'Где проходила старая дорога?' END WHERE text_id='cat-00049'`);
       await db.dbRun("INSERT INTO text_progress(text_id,last_row_idx,updated_at) VALUES('cat-09001',2,'2026-12-12')");
       await db.execRaw('COMMIT');
     } catch (error) { await db.execRaw('ROLLBACK'); throw error; }
@@ -87,6 +107,136 @@ async function exerciseDesk(page,label) {
   await page.locator('#scSaved .sc-saved-line button').first().click();
   await page.waitForFunction(()=>document.querySelectorAll('.sc-record').length===1 && document.querySelector('.sc-title').textContent==='Окно во двор');
 }
+async function checkPortableCatalog(page, bundle) {
+  const context=await page.context().browser().newContext({serviceWorkers:'block'});
+  try {
+    await context.route(/^https:\/\//,r=>r.abort());
+    const fresh=await context.newPage();
+    await fresh.goto(page.url());
+    const result=await fresh.evaluate(async library=>{
+      await window.__localDBInitPromise;
+      const db=window.__localDB;
+      const original=library.texts[0].source_meta.catalog_path;
+      const empty=[...original,'Пустой подраздел'];
+      const sibling=['Другой раздел',original.at(-1)];
+      const imported=await db.importBundle({...library,topic_sections:[empty,sibling]},{userRestore:true});
+      const text=library.texts[0], originalRoot=original[0];
+      const get=async()=>(await db.dbQuery('SELECT id,json_extract(source_meta_json,\'$.catalog_path\') p FROM texts WHERE text_key=?',[text.text_key]))[0];
+      const added=await get();
+      const target=['Другой раздел','Инженерия'];
+      // Archiving makes a material ineligible for bulk assignment. Moving its actual
+      // section must still preserve its place when it is restored from the archive.
+      await db.dbRun('UPDATE texts SET is_archived=1 WHERE id=?',[added.id]);
+      await db.moveStudioSection([originalRoot],target);
+      const renamed=JSON.parse((await get()).p);
+      const expected=[...target,...original.slice(1)];
+      const others=await db.listStudioSections();
+      const archivedSkipped=await db.relocateStudioMaterials([{id:added.id,expected,old:expected,to:[]}]);
+      let collision=false,cycle=false;
+      try {await db.moveStudioSection(target,sibling);}catch {collision=true;}
+      try {await db.moveStudioSection(target,[...target,'Вложенный']);}catch {cycle=true;}
+      await db.dbRun('UPDATE texts SET is_archived=0 WHERE id=?',[added.id]);
+      const moved=await db.relocateStudioMaterials([{id:added.id,expected,old:expected,to:sibling}]);
+      const stale=await db.relocateStudioMaterials([{id:added.id,expected,old:expected,to:[]}]);
+      let nonempty=false;try{await db.removeEmptyStudioSection(target);}catch{nonempty=true;}
+      const leaf=[...expected,'Пустой подраздел'];
+      await db.removeEmptyStudioSection(leaf);
+      const saved=(await db.exportBundle({libraryOnly:true})).library;
+      return { imported:imported.imported,original:JSON.parse(added.p),renamed,expected,
+        protected:archivedSkipped.length===0,collision,cycle,nonempty,
+        emptyMoved:others.some(p=>JSON.stringify(p)===JSON.stringify(leaf)),
+        siblingKept:others.some(p=>JSON.stringify(p)===JSON.stringify(sibling)),
+        removed:!saved.topic_sections.some(p=>JSON.stringify(p)===JSON.stringify(leaf)),
+        staleSkipped:stale.length===0,moved:moved.length,
+        preserved:saved.texts.find(t=>t.text_key===text.text_key)?.rows.length===text.rows.length};
+    },bundle);
+    assert.equal(result.imported,bundle.texts.length);
+    assert.deepEqual(result.original,bundle.texts[0].source_meta.catalog_path);
+    assert.deepEqual(result.renamed,result.expected);
+    for(const field of ['protected','collision','cycle','emptyMoved','siblingKept','removed','staleSkipped','nonempty','preserved'])assert.ok(result[field],field);
+    assert.equal(result.moved,1);
+    console.log('Fresh-profile import, subtree move, protected archive, stale edit, empty sections and export passed');
+  }finally{await context.close();}
+}
+
+async function exerciseTopics(page,label) {
+  const topics=page.locator('#scViews [data-view=topics]');
+  const panel=page.locator('.sc-topic-panel'), title=panel.locator('h3');
+  const dlg=page.locator('#scTopicDialog');
+  const engineering='Промышленность и инженерия', haifa='Хайфа — карты и инженерные проекты';
+  const search=page.locator('#v3LibrarySearch');
+  const child=name=>panel.locator('.sc-topic-children button').filter({has:page.getByText(name,{exact:true})});
+  const view=name=>page.locator('#scViews [data-view='+name+']').click();
+  await topics.click();
+  await child('Архив / редкие издания').waitFor();
+  await child(engineering).click();await child(haifa).click();
+  await child('Порт и железная дорога').waitFor();
+  assert.equal(await panel.getByRole('checkbox').isChecked(),false);
+  await panel.getByRole('checkbox').check();
+  assert.match(await page.locator('#scRange').innerText(),/1–24/);
+  await panel.getByRole('checkbox').uncheck();
+  await page.waitForFunction(()=>document.querySelectorAll('.sc-record').length===1);
+  assert.match(await page.locator('.sc-title').innerText(),/Шумахера/);
+  await page.locator('.sc-title').click();
+  await page.waitForFunction(()=>v3ActiveTextId==='cat-00049' && document.querySelector('#v3LibraryModal').classList.contains('hidden'));
+  await page.evaluate(()=>v3LibraryOpen());
+  await page.waitForFunction(()=>document.querySelector('.sc-title')?.textContent.includes('Шумахера'));
+  assert.equal(await title.innerText(),haifa);
+  await page.reload();await page.evaluate(async()=>{
+    await window.__localDBInitPromise;
+    for(const id of ['v3OnboardingModal','v3Phase6Modal'])document.getElementById(id)?.remove();
+    v3LibraryOpen();
+  });
+  await title.waitFor();assert.equal(await title.innerText(),haifa);
+  assert.equal(await panel.getByRole('checkbox').isChecked(),false);
+  await panel.getByRole('checkbox').check();
+  await page.screenshot({path:path.join(out,label+'-topics.png'),animations:'disabled'});
+  assert.ok(await panel.evaluate(e=>e.scrollWidth-e.clientWidth)<=1);
+  await view('all');
+  await search.fill('שומאכר 1994');await page.locator('.sc-location').first().waitFor();
+  await page.waitForFunction(()=>document.querySelectorAll('.sc-record').length===1);
+  await page.locator('.sc-peek').click();
+  await page.locator('#scProof .sc-topic-crumbs').getByRole('button',{name:haifa,exact:true}).click();
+  assert.equal(await title.innerText(),haifa);assert.equal(await search.inputValue(),'');
+  // Empty folders, same leaf names under different parents, and punctuation survive edits.
+  await panel.locator('.sc-topic-toolbar summary').click();
+  await panel.getByRole('button',{name:'Создать подраздел'}).click();
+  await dlg.getByLabel('Название раздела').fill('Планы / чертежи');
+  await dlg.getByRole('button',{name:'Сохранить раздел'}).click();
+  await page.waitForFunction(()=>document.querySelector('.sc-topic-heading h3')?.textContent==='Планы / чертежи');
+  await view('inbox');
+  await page.locator('.sc-groups button').filter({hasText:'Декабрьская поставка'}).click();
+  await page.locator('#scGroup .sc-topic-assign').click();
+  await dlg.getByLabel('Найти раздел').fill('планы');
+  await dlg.locator('.sc-topic-options button').first().click();
+  await dlg.getByRole('button',{name:'Переместить материалы'}).click();
+  await page.waitForFunction(()=>document.querySelector('#scTopicFeedback').textContent.includes('40 из 40'));
+  await topics.click();
+  await page.waitForFunction(()=>document.querySelector('#scRange').textContent.includes('40'));
+  if(label==='desktop'){
+    await panel.locator('.sc-topic-toolbar summary').click();
+    const file=page.waitForEvent('download');
+    await panel.getByRole('button',{name:/Экспорт группы/}).click();
+    const bundle=JSON.parse(fs.readFileSync(await (await file).path(),'utf8'));
+    assert.equal(bundle.texts.length,40);
+    assert.equal(bundle.topic_sections,undefined);
+    await checkPortableCatalog(page,bundle);
+    assert.ok(bundle.texts.every(t=>t.source_meta.catalog_path.join('|')===[engineering,haifa,'Планы / чертежи'].join('|')));
+  }
+  await page.locator('#scTopicFeedback').getByRole('button',{name:'Отменить перенос'}).click();
+  await page.waitForFunction(()=>document.querySelector('#scTopicFeedback').textContent.includes('Возвращено 40 из 40'));
+  assert.equal(await page.evaluate(async()=>(await window.__localDB.dbQuery("SELECT json_type(source_meta_json,'$.catalog_path') p FROM texts WHERE id='cat-00002'"))[0].p),null);
+  await panel.getByRole('button',{name:'Найти раздел'}).click();
+  await dlg.getByLabel('Найти раздел').fill('промышленность хайфа');
+  await dlg.locator('.sc-topic-options button').filter({hasText:'Планы / чертежи'}).click();
+  await panel.locator('.sc-topic-toolbar summary').click();
+  await panel.getByRole('button',{name:'Переименовать раздел'}).click();
+  await dlg.getByLabel('Название раздела').fill('Планы порта');
+  await dlg.getByRole('button',{name:'Сохранить раздел'}).click();
+  await page.waitForFunction(()=>document.querySelector('.sc-topic-heading h3')?.textContent==='Планы порта');
+  await view('all');
+}
+
 async function run(engine,base,label,options) {
   const browser=await engine.launch();
   try {
@@ -120,6 +270,7 @@ async function run(engine,base,label,options) {
     await page.waitForFunction(()=>document.querySelectorAll('.sc-record').length===1 && document.querySelector('.sc-title').textContent==='Тихая улица');
     await page.locator('#scFacet').selectOption('all');
     await row.nth(23).waitFor();
+    await exerciseTopics(page,label);
     const t=Date.now();
     await search.fill('Шахар Нахон 12');
     await page.waitForFunction(()=>document.querySelectorAll('.sc-record').length===1);
@@ -182,6 +333,7 @@ async function run(engine,base,label,options) {
       await page.locator('.sc-tools [onclick="v3LibraryExport()"]').click();
       const backup=JSON.parse(fs.readFileSync(await (await pending).path(),'utf8'));
       assert.equal(backup.texts.length,10001);
+      assert.ok(backup.topic_sections.some(path=>path.at(-1)==='Планы порта'));
       assert.ok(backup.texts.some(t=>t.text_id==='scale-extra'));
       console.log('Full JSON download: 10001 materials');
     }
@@ -208,7 +360,7 @@ async function run(engine,base,label,options) {
  if (process.argv.includes('--preview')) {
    // This route exists only on the loopback fixture server.
    app.get('/demo',(req,res)=>{
-     const script = `<script>addEventListener('load',async()=>{await (${seedCatalog.toString()})();for(const id of ['v3OnboardingModal','v3Phase6Modal'])document.getElementById(id)?.remove();v3LibraryOpen();});</script>`;
+     const script = `<script>addEventListener('load',async()=>{await (${seedCatalog.toString()})();for(const id of ['v3OnboardingModal','v3Phase6Modal'])document.getElementById(id)?.remove();if(new URLSearchParams(location.search).get('view')==='topics')StudioCatalog.showTopics();v3LibraryOpen();});</script>`;
      res.type('html').send(fs.readFileSync('public/index.html','utf8').replace('</body>',script+'</body>'));
    });
    const preview=app.listen(Number(process.env.STUDIO_CATALOG_PORT || 3397),'127.0.0.1',()=>console.log('http://127.0.0.1:'+preview.address().port+'/demo'));

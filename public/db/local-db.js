@@ -628,7 +628,7 @@ export async function listTextsLight({ limit = 500, archived = false } = {}) {
 export async function listStudioCatalogPage({ after = '', archived = false } = {}) {
   const meta = "CASE WHEN json_valid(t.source_meta_json) THEN t.source_meta_json ELSE '{}' END";
   const fields = ['corpus', 'group_corpus', 'public_corpus', 'provider', 'actual_provider',
-    'translator_provider', 'assistant.name', 'bibliography', 'intake.batch', 'collections'];
+    'translator_provider', 'assistant.name', 'bibliography', 'intake.batch', 'collections', 'catalog_path'];
   const jsonField = key => `json_extract(${meta}, '$.${key}')`;
   return q(`SELECT t.id,t.text_key,t.title,t.topic,t.source,t.level,t.tags_json,t.manual_smart_tag,
     (SELECT COUNT(*) FROM sentences s WHERE s.text_id=t.id) AS catalog_rows,
@@ -676,6 +676,63 @@ export async function collectStudioMaterials(ids, { collection, publication, iss
         AND COALESCE(json_extract(${meta},'$.bibliography.publication'),?2)=?2
         AND CAST(COALESCE(json_extract(${meta},'$.bibliography.issue'),?3) AS TEXT)=?3))
       ELSE 0 END`, [name, publication, issue, new Date().toISOString(), JSON.stringify(ids)]);
+}
+
+// Segment arrays preserve punctuation, mixed scripts and literal slashes in names.
+function checkedStudioPath(path) {
+  if (!Array.isArray(path) || path.some(s=>typeof s!=='string' || !s.trim() || s!==s.trim())) {
+    throw new Error('Invalid topic path');
+  }
+  return JSON.stringify(path);
+}
+
+export async function listStudioSections() {
+  return (await q('SELECT path FROM studio_topic_sections')).map(row=>JSON.parse(row.path));
+}
+
+export async function createStudioSection(path) {
+  if (!path.length) throw new Error('Invalid section');
+  const key = checkedStudioPath(path);
+  const added = await r(`INSERT OR IGNORE INTO studio_topic_sections(path)
+    SELECT ?1 WHERE NOT EXISTS(SELECT 1 FROM studio_topic_paths WHERE path=?1
+      OR instr(path,substr(?1,1,length(?1)-1)||',')=1)`,[key]);
+  if (!added) throw new Error('TOPIC_EXISTS');
+}
+
+export async function removeEmptyStudioSection(path) {
+  if (!path.length) throw new Error('Invalid section');
+  const removed=await r(`DELETE FROM studio_topic_sections WHERE path=?1
+    AND NOT EXISTS(SELECT 1 FROM studio_catalog_locations WHERE path=?1)
+    AND NOT EXISTS(SELECT 1 FROM studio_topic_paths WHERE instr(path,substr(?1,1,length(?1)-1)||',')=1)`,
+    [checkedStudioPath(path)]);
+  if (!removed) throw new Error('TOPIC_NOT_EMPTY');
+}
+
+export async function moveStudioSection(from,to) {
+  const source=checkedStudioPath(from), target=checkedStudioPath(to);
+  if (!from.length || !to.length || (to.length>=from.length && from.every((s,i)=>s===to[i]))) {
+    throw new Error('TOPIC_CYCLE');
+  }
+  await r('INSERT INTO studio_topic_edit(old_path,new_path) VALUES(?,?)',[source,target]);
+}
+
+// Each change carries the location the user saw. Stale or archived records are skipped.
+// A null destination removes the explicit override, restoring the legacy topic on undo.
+export async function relocateStudioMaterials(changes) {
+  if (!changes.length) return [];
+  const data = changes.map(({id,expected,to,old})=>({
+    id:String(id), expected:checkedStudioPath(expected), to:to===null ? null : checkedStudioPath(to),
+    old:old===null ? null : checkedStudioPath(old)
+  }));
+  const rows = await q(`UPDATE texts AS t SET source_meta_json=CASE WHEN json_extract(j.value,'$.to') IS NULL
+      THEN json_remove(coalesce(nullif(t.source_meta_json,''),'{}'),'$.catalog_path')
+      ELSE json_set(coalesce(nullif(t.source_meta_json,''),'{}'),'$.catalog_path',json(json_extract(j.value,'$.to'))) END,
+      updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+    FROM json_each(?1) AS j JOIN studio_catalog_locations AS loc ON loc.id=json_extract(j.value,'$.id')
+    WHERE t.id=loc.id AND loc.is_archived=0 AND loc.path=json_extract(j.value,'$.expected')
+      AND json_extract(nullif(t.source_meta_json,''),'$.catalog_path') IS json_extract(j.value,'$.old')
+    RETURNING id`,[JSON.stringify(data)]);
+  return rows.map(row=>String(row.id));
 }
 
 export async function readStudioDesk() {
@@ -6533,6 +6590,8 @@ export async function exportBundle({ includeArchived = false, textIds = null, sl
   // P0 slim: полки — text-независимое состояние, едут в state_bundle, не в каждом артефакте.
   const shelves = slim || (libraryOnly && Array.isArray(textIds)) ? [] : await _exportShelves();
   const library = { schema_version: 1, corpus_meta_version: 1, shelves, texts, audio_assets: audioAssets };
+  // Scoped exports carry only the paths already attached to their materials.
+  if (!slim && !Array.isArray(textIds)) library.topic_sections = await listStudioSections();
   // JSON downloads contain library.json only. ZIP and sync callers also need
   // the separate advanced-note payload and manifest.
   if (libraryOnly) return { library };
@@ -6855,6 +6914,11 @@ export async function importBundle(bundleObj, { mode = 'skip', canonVersion = nu
   try {
   await x('BEGIN;'); _txOpen = true;
 
+  if (Array.isArray(lib?.topic_sections)) {
+    const paths = lib.topic_sections.filter(path => Array.isArray(path) && path.length &&
+      path.every(name => typeof name === 'string' && name && name.trim() === name));
+    await r('INSERT OR IGNORE INTO studio_topic_sections(path) SELECT value FROM json_each(?)',[JSON.stringify(paths)]);
+  }
   // BRR-P0-008 — versioned canon reconcile. When the bundle declares a
   // `canon_version` (or the caller passes one), the new manifest is AUTHORITATIVE
   // for producer-published canon: any canon row absent from it is an orphan from a

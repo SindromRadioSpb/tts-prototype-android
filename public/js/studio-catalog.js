@@ -22,9 +22,21 @@ window.StudioCatalog = (() => {
   let pinned = null, proofRow = null, proofToken = 0, deskToken = 0;
   let initialized = false;
 
+  const topics = window.createStudioTopics({node,button,tr,refresh:()=>v3LibraryRefresh(),
+    globalSearch:()=>searchableText(el('v3LibrarySearch').value),
+    enter(clearSearch) {
+      view='topics'; offset=0; group=null;
+      if(clearSearch) v3LibraryResetFilters();
+      v3LibraryLastRenderKey=null;
+      window.v3LibraryApplyFilter();
+    }
+  });
+  if(topics.activeOnStart)view='topics';
+
   function searchableText(value) {
     el('v3LibrarySearch').value = value;
     view = 'all';
+    topics.remember(false);
     reset();
     el('v3LibrarySearch').dispatchEvent(new Event('input', {bubbles:true}));
     window.v3LibraryApplyFilter();
@@ -133,10 +145,10 @@ window.StudioCatalog = (() => {
     const facts = node('dl');
     const fields = r => [
       r._catalog.book.author, r._catalog.book.publication, r._catalog.book.issue,
-      r._catalog.book.pages, r._catalog.book.genre, r.source
+      r._catalog.book.year, r._catalog.book.pages, r._catalog.book.genre, r.source
     ];
     const other = peer && fields(peer);
-    const keys = ['author','publication','issue','printPages','genre','source'];
+    const keys = ['author','publication','issue','year','printPages','genre','source'];
     fields(row).forEach((value,i)=>{
       const pair = node('div');
       if (other && String(other[i] ?? '') !== String(value ?? '')) pair.className = 'sc-difference';
@@ -156,7 +168,15 @@ window.StudioCatalog = (() => {
       facts.append(pair);
     });
     const excerpt = node('div',tr('loadingPreview'),'sc-excerpt');
-    sheet.append(title,facts,excerpt,button(tr('citation'),()=>copyCitation(row)));
+    const top=node('div');top.append(title);
+    for(const [lang,value] of [['he',row._catalog.book.title_he],['ru',row._catalog.book.title_ru]]) {
+      if(value && value!==row.title) {
+        const alt=node('p',value,'sc-original-title');alt.lang=lang;alt.dir='auto';top.append(alt);
+      }
+    }
+    const path = topics.sheetPath(row);
+    if(path) top.append(path);
+    sheet.append(top,facts,excerpt,button(tr('citation'),()=>copyCitation(row)));
     return {sheet,excerpt};
   }
 
@@ -197,6 +217,8 @@ window.StudioCatalog = (() => {
     const actions = node('div',null,'sc-proof-actions');
     if (!row._corpus && !row._shared && !row.is_archived) {
       const added = queue.has(String(row.id));
+      const move=button(tr('placeMaterial'),()=>{ closeProof(); topics.assign([row]); });
+      actions.append(move);
       actions.append(button(tr(added ? 'removeQueue' : 'addQueue'),()=>updateQueue(row,added ? 'remove' : 'append')));
       if (added && queue.get(String(row.id)) > 0) actions.append(button(tr('readFirst'),()=>updateQueue(row,'first')));
     }
@@ -281,16 +303,18 @@ window.StudioCatalog = (() => {
     try { meta = JSON.parse(row.source_meta_json || '{}') || {}; } catch (_) {}
     const b = meta.bibliography || {};
     const collections = Array.isArray(meta.collections) ? meta.collections.filter(c => typeof c === 'string') : [];
-    const issue = [b.publication, b.issue && '№ ' + b.issue, b.year].filter(Boolean).join(' · ');
-    const byline = [b.author, issue, b.pages && tr('pages', { value: b.pages })].filter(Boolean).join(' · ');
+    const issue = b.publication || b.issue ? [b.publication, b.issue && '№ ' + b.issue, b.year].filter(Boolean).join(' · ') : '';
+    const byline = [b.author, issue || b.year, b.genre && !issue && b.genre, b.pages && tr('pages', { value: b.pages })].filter(Boolean).join(' · ');
+    const rawPath=Array.isArray(meta.catalog_path) ? meta.catalog_path : null;
+    const path=topics.pathOf(rawPath,row.topic);
     const date = String(row.created_at || '').slice(0,10);
     return {
-      book:b, collections, issue, byline, batch: meta.batch || '', date, position: Number(b.position) || Infinity,
-      search: [byline,b.issue && ('выпуск issue גיליון №' + b.issue),b.title_he,b.title_ru,b.parent_title,b.genre,meta.batch,...collections].filter(Boolean).join(' '),
+      book:b, collections, path, rawPath, issue, byline, batch: meta.batch || '', date, position: Number(b.position) || Infinity,
+      search: [...path,byline,b.year,b.issue && ('выпуск issue גיליון №' + b.issue),b.title_he,b.title_ru,b.parent_title,b.genre,meta.batch,...collections].filter(Boolean).join(' '),
       review: b.review || ''
     };
   }
-  function load(rows) {
+  function load(rows,sections) {
     wireDesk();
     let resume = null;
     for (const r of rows) {
@@ -298,6 +322,8 @@ window.StudioCatalog = (() => {
       if (!r._corpus && !r._shared && !r.is_archived && !r.finished_at && r.last_opened_at && r.last_row_idx != null &&
           (!resume || Date.parse(r.last_opened_at) > Date.parse(resume.last_opened_at))) resume = r;
     }
+    if(sections) topics.index(rows,sections);
+    else {topics.reindex(rows);paintSearches();}
     if (pinned) pinned = rows.find(r=>r.id === pinned.id) || null;
     paintPin();
     const host = el('scResume');
@@ -326,6 +352,7 @@ window.StudioCatalog = (() => {
       if (!next) return;
       v3LibraryLastRenderKey = null;
       view = next.dataset.view;
+      topics.remember(view==='topics');
       reset();
       window.v3LibraryApplyFilter();
     };
@@ -406,6 +433,8 @@ window.StudioCatalog = (() => {
       finally { enqueue.disabled = false; }
     });
     host.append(download,enqueue);
+    const move=topics.offerMove(rows);
+    if(move)host.append(move);
     form.onsubmit = async e => {
       e.preventDefault();
       if (!input.value.trim()) return;
@@ -422,14 +451,18 @@ window.StudioCatalog = (() => {
     host.append(form);
   }
   function page(rows,key) {
-    if (key !== fingerprint) { reset(); fingerprint=key; }
+    if (key !== fingerprint) { offset=0; notice=''; fingerprint=key; }
     const host = el('scGroup');
-    const listing = !['all','queue'].includes(view) && group === null;
+    const listing = !['all','queue','topics'].includes(view) && group === null;
     el('scViews').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.view === view)));
     host.replaceChildren();
+    topics.feedback(el('scTopicFeedback'));
+    el('scResume').classList.toggle('sc-topic-view',view==='topics');
+    el('v3LibrarySearch').placeholder=tr(view==='topics' && topics.inBranch() ? 'branchSearch' : 'search');
     rows = scopedRows(rows);
     let entries = rows;
-    if (listing) entries = groups(rows);
+    if (view==='topics') entries=topics.render(host,rows);
+    else if (listing) entries = groups(rows);
     else if (view === 'queue') {
       entries = rows.filter(r=>queue.has(String(r.id))).sort((a,b)=>queue.get(String(a.id))-queue.get(String(b.id)));
       if (!entries.length) host.append(node('p',tr(queue.size ? 'queueFiltered' : 'queueHint'),'sc-empty'));
@@ -440,12 +473,15 @@ window.StudioCatalog = (() => {
       host.append(back,node('h3',view === 'collections' ? group : entries.length ? groupInfo(entries[0])[1] : tr('empty')));
       bulkForm(host,entries);
     }
+    const pageKey=key+'|'+el('scFacet').value;
+    if(view==='topics')offset=topics.resumeOffset(pageKey,offset);
     offset = Math.min(offset,Math.max(0,(Math.ceil(entries.length/size)-1)*size));
+    if(view==='topics')topics.storeOffset(pageKey,offset);
     ordered = listing ? [] : entries;
     range(entries.length);
     editQuery();
     visible = entries.slice(offset,offset+size);
-    el('v3LibraryList').hidden = listing || (view === 'queue' && !entries.length);
+    el('v3LibraryList').hidden = listing || (['queue','topics'].includes(view) && !entries.length);
     if (listing) {
       const grid=node('div',null,'sc-groups');
       for (const g of visible) {
@@ -466,7 +502,7 @@ window.StudioCatalog = (() => {
     title.className='sc-title'; title.dir='auto';
     const meta=row._catalog;
     const source = (meta.byline
-      ? [meta.book.author, meta.issue, meta.book.pages && tr('pages',{value:meta.book.pages})]
+      ? [meta.book.author, meta.issue || meta.book.year, !meta.issue && meta.book.genre, meta.book.pages && tr('pages',{value:meta.book.pages})]
       : [row.topic,row.source]).filter(Boolean);
     const label=node('div',null,'sc-label');
     label.append(title);
@@ -477,6 +513,12 @@ window.StudioCatalog = (() => {
         line.append(node('bdi',part));
       }
       label.append(line);
+    }
+    const locationLabel=view==='topics' ? topics.relativePath(meta.path) : topics.caption(meta.path);
+    if(locationLabel && !row._shared && !row._corpus) {
+      const loc=button(locationLabel,()=>topics.go(meta.path,true));
+      loc.dir='auto'; loc.className='sc-location'; loc.title=tr('openBranch');
+      label.append(loc);
     }
     const stage=row.finished_at ? tr('finished') : row.last_opened_at ? tr('opened') : tr('unread');
     const peek = button(tr('preview'),()=>openProof(row));
@@ -509,5 +551,5 @@ window.StudioCatalog = (() => {
     host.replaceChildren();
     bulkForm(host,rows.filter(row => ids.has(String(row.id))));
   }
-  return {load,page,compact,selection,syncDesk,closeProof};
+  return {load,page,compact,selection,syncDesk,closeProof,showTopics(){view='topics';topics.remember(true);}};
 })();
