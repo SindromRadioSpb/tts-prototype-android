@@ -181,6 +181,7 @@ const published={ok:true,corpus:{corpus_id:'pc_context',slug:'test-context',titl
    assert.equal(await page.locator('.rm-acc-conj').count(),1,'chosen noun keeps its own form table after reopening');
    assert.equal(await page.locator('[data-rm-status="l2"].rm-status-active').count(),0,'knowledge must not move from adverb to noun');
    await page.evaluate(()=>window.appSetLocale('he'));
+   await page.waitForFunction(()=>appGetLocale()==='he' && document.documentElement.dir==='rtl');
    if(await page.locator('.rm-sheet-x').isVisible())await page.locator('.rm-sheet-x').click();await page.locator(target).click();
    await page.locator('.rm-analysis-choices > summary').click();
    await page.waitForSelector('[data-rm-candidate="5857"]');
