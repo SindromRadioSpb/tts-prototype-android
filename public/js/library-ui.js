@@ -11153,7 +11153,7 @@ async function openPublicCorpusWork(slug, card, openOpts = {}) {
   try {
     return await corpusOpenQueue.run(async () => {
     const got = await window.CorpusMaterialize.ensurePublicWork(slug, card,
-      { db: localDb, fetch: (u, o) => fetch(u, o), Adapter: window.PublicCorpusAdapter }, { restoreEvidence: true, isCurrent });
+      { db: localDb, fetch: openOpts.fetchWork || ((url, options) => fetch(url, options)), Adapter: window.PublicCorpusAdapter }, { restoreEvidence: true, isCurrent });
     if (!got || !isCurrent()) return;
     noticeWordGlossOutcome(got.wordGlossAi);
     const localId = got.localId;
@@ -11298,7 +11298,25 @@ async function openInitialNewsMaterial(query) {
 // A direct public work needs its live publication pointer and verified edition,
 // not the Ben-Yehuda index, canon import, full local list or group memberships.
 // Claim the route before awaiting anything; a later navigation owns the screen.
-async function openInitialPublicMaterial(query, initialPresentation) {
+function startPublicMaterialReads(query) {
+  const slug = query.get('public_corpus'), id = query.get('public_work');
+  if (!slug || !id || ['my_text', 'open', 'group_corpus', 'corpus_work', 'handoff'].some(key => query.has(key))) return null;
+  const publications = loadPublicCorpora();
+  const catalog = publications.then(listing => listing.ok && publicCorpora.some(item => item.slug === slug)
+    ? ensurePublicCatalog(slug) : null).catch(() => null);
+  const snapshot = query.get('public_snapshot');
+  // A pinned link will need this response on first import and on evidence restore.
+  // Start only after both publication checks pass. Consume only the identical GET.
+  const workUrl = /^[a-f0-9]{64}$/.test(snapshot || '')
+    ? window.CorpusMaterialize.publicWorkUrl(slug, id, snapshot) + '&evidence=1' : null;
+  const work = workUrl && catalog.then(edition => {
+    if (!edition?.items.some(item => item.public_work_id === id && item.snapshot_sha256 === snapshot)) return null;
+    return fetch(workUrl, { cache: 'no-cache' });
+  }).catch(() => null);
+  return { publications, catalog, fetchWork: async (url, options) =>
+    (url === workUrl && await work) || fetch(url, options) };
+}
+async function openInitialPublicMaterial(query, initialPresentation, earlyCatalogs) {
   const slug = query.get('public_corpus'), workId = query.get('public_work');
   if (!slug || !workId || ['my_text', 'open', 'group_corpus', 'corpus_work', 'handoff'].some(key => query.has(key))) return false;
   const epoch = ++readerOpenEpoch, token = ++corpusRenderToken;
@@ -11315,15 +11333,16 @@ async function openInitialPublicMaterial(query, initialPresentation) {
   const pendingOpen = { isCurrent };
   initialPublicMaterialOpen = pendingOpen;
   try {
-    const loaded = await loadPublicCorpora();
+    const loaded = earlyCatalogs ? await earlyCatalogs.publications : await loadPublicCorpora();
     if (!isCurrent()) return true;
     if (!loaded.ok || !publicCorpora.some(item => String(item.slug) === String(slug))) throw new Error('PUBLIC_WORK_UNAVAILABLE');
-    const catalog = await ensurePublicCatalog(slug);
+    const catalog = earlyCatalogs ? await earlyCatalogs.catalog : await ensurePublicCatalog(slug);
     if (!isCurrent()) return true;
+    if (!catalog) throw new Error('PUBLIC_WORK_UNAVAILABLE');
     const card = catalog.items.find(item => String(item.public_work_id) === String(workId));
     if (!card || (query.get('public_snapshot') && query.get('public_snapshot') !== card.snapshot_sha256)) throw new Error('PUBLIC_WORK_UNAVAILABLE');
     const opened = await openPublicCorpusWork(slug, card, { resume: true, replaceInitialHistory: true,
-      returnToMediatheque: !!mediathequeReturnHref(), _readerOpenEpoch: epoch, isCurrent });
+      returnToMediatheque: !!mediathequeReturnHref(), fetchWork: earlyCatalogs?.fetchWork, _readerOpenEpoch: epoch, isCurrent });
     if (!isCurrent()) return true;
     if (!opened) throw new Error('PUBLIC_WORK_OPEN_FAILED');
     if (query.get('materials_reader') === '1' && slug === 'materials-science-year1-problem-book-2') {
@@ -17482,10 +17501,6 @@ function wireChrome() {
     try { lang.value = (window.appGetLocale && window.appGetLocale()) || 'ru'; } catch (_) {}
     lang.addEventListener('change', (e) => {
       try { window.appSetLocale && window.appSetLocale(e.target.value); } catch (_) {}
-      requestAnimationFrame(() => {
-        repaintRoomDisclosureLocale();
-        try { _paintDueCTA(); } catch (_) {}
-      });
     });
   }
   TRACKS.forEach((t) => {
@@ -17564,6 +17579,9 @@ function wireChrome() {
   // Re-apply translations to dynamically-built nodes when the language changes; the
   // reader table is built in JS (no data-i18n), so re-render it from cached rows if open.
   document.addEventListener('i18n:changed', () => {
+    if (lang) lang.value = window.appGetLocale();
+    repaintRoomDisclosureLocale();
+    try { _paintDueCTA(); } catch (_) {}
     try { window.applyI18n && window.applyI18n(); } catch (_) {}
     try { applyTheme(getTheme()); } catch (_) {}   // re-localize the theme toggle title
     try {
@@ -17603,6 +17621,8 @@ function consumeDueReviewHandoff() {
 
 async function boot() {
   const initialQuery = new URLSearchParams(location.search);
+  // Overlap public reads with SQLite startup. Only the route owner may import or render.
+  const earlyCatalogs = startPublicMaterialReads(initialQuery);
   const incomingMaterialLink = ['corpus_work', 'public_corpus', 'my_text', 'group_corpus', 'open', 'news'].some((key) => initialQuery.has(key));
   const initialPresentation = roomDecodeInitialPresentation();
   let localLinkOpened = false;
@@ -17659,7 +17679,7 @@ async function boot() {
       }
     }
     const newsLinkHandled = await openInitialNewsMaterial(initialQuery);
-    const publicLinkHandled = newsLinkHandled || await openInitialPublicMaterial(initialQuery, initialPresentation);
+    const publicLinkHandled = newsLinkHandled || await openInitialPublicMaterial(initialQuery, initialPresentation, earlyCatalogs);
     // News: device copies of read articles without learner data go away (at most once a day, off the boot path).
     setTimeout(() => {
       if (window.NewsLocalSweep) window.NewsLocalSweep.maybeRun(localDb, { keepIds: readerTextId ? [String(readerTextId)] : [] }).catch(() => {});

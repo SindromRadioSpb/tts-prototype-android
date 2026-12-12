@@ -40,10 +40,31 @@
     return _locale;
   }
 
+  var requestedLanguage;
+  var loadingLanguages = {};
   function appSetLocale(code) {
     if (SUPPORTED.indexOf(code) === -1) {
       console.warn('[i18n] unsupported locale:', code, '— falling back to', DEFAULT);
       code = DEFAULT;
+    }
+    requestedLanguage = code;
+    var sources = document.getElementById('lpOptionalLocales');
+    if (sources && sources.dataset[code] && !(window.I18N_LOCALES && window.I18N_LOCALES[code])) {
+      if (!loadingLanguages[code]) {
+        var script = document.createElement('script');
+        script.src = sources.dataset[code];
+        script.onload = function () {
+          delete loadingLanguages[code];
+          if (requestedLanguage === code && window.I18N_LOCALES && window.I18N_LOCALES[code]) appSetLocale(code);
+        };
+        script.onerror = function () {
+          delete loadingLanguages[code];
+          if (requestedLanguage === code) appSetLocale(_locale);
+        };
+        loadingLanguages[code] = script;
+        document.head.appendChild(script);
+      }
+      return;
     }
     _locale = code;
     try { localStorage.setItem(STORAGE_KEY, code); } catch (e) {}
@@ -107,6 +128,7 @@
 
   // Initialize
   _locale = _loadSaved();
+  if (document.getElementById('lpOptionalLocales') && !(window.I18N_LOCALES && window.I18N_LOCALES[_locale])) _locale = DEFAULT;
   document.documentElement.lang = _locale;
   document.documentElement.dir = _locale === 'he' ? 'rtl' : 'ltr';
 

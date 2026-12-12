@@ -3507,7 +3507,7 @@
       <a href="/db-diagnostics.html" target="_blank" rel="noopener" data-i18n="dashboard.secDiag">Диагностика системы</a>
       <a href="/privacy.html" target="_blank" rel="noopener" data-i18n="room.cloud.privacyLink">Конфиденциальность</a>
       <a href="/terms.html" target="_blank" rel="noopener" data-i18n="room.cloud.termsLink">Условия</a>
-      <button class="room-footer-version" id="roomFooterVersion" type="button" data-i18n-title="room.footer.about" title="О Зале">v3.11.998</button>
+      <button class="room-footer-version" id="roomFooterVersion" type="button" data-i18n-title="room.footer.about" title="О Зале">v3.11.999</button>
     </p>
   </div>
 </div>
@@ -3698,9 +3698,17 @@
 
 <!-- i18n: locales BEFORE core (sets <html dir> for Hebrew) -->
     <script src="/i18n/locales/ru.js?v=997"></script>
-    <script src="/i18n/locales/en.js?v=997"></script>
-    <script src="/i18n/locales/he.js?v=997"></script>
-<script src="/i18n/index.js"></script>
+    <script id="lpOptionalLocales" data-en="/i18n/locales/en.js?v=997" data-he="/i18n/locales/he.js?v=997">
+  // Existing callers translate synchronously during boot. Insert the saved language
+  // at this parser position so it is ready before those callers execute.
+  try {
+    var savedLanguage = localStorage.getItem('app.locale');
+    if (savedLanguage === 'en' || savedLanguage === 'he') {
+      document.write('<script src="' + document.currentScript.dataset[savedLanguage] + '"><\/script>');
+    }
+  } catch (_) {}
+</script>
+<script src="/i18n/index.js?v=999"></script>
 
 <!-- JSZip (precached) — used by library-ui.js to unzip the shipped canon bundle on first visit. -->
 <script src="/db/jszip.min.js"></script>
@@ -3874,7 +3882,7 @@
 <script src="/js/news-reader.js?v=912"></script>
 <script src="/js/news-local-sweep.js?v=885"></script>
 <script src="/js/yael-room-entry.js?v=1" defer></script>
-<script type="module" src="/js/library-ui.js?v=987"></script>
+<script type="module" src="/js/library-ui.js?v=999"></script>
 <script src="/js/tutor-client.js?v=2"></script>
 <script src="/js/tutor-practice.js?v=2"></script>
 <script src="/js/tutor-notebook.js?v=718"></script>

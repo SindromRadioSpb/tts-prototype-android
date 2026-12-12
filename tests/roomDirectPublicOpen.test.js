@@ -158,3 +158,32 @@ test('background canon waits for prior imports before gating writes and releases
   canon.resolve(); await later;
   assert.deepEqual(events, ['prior', 'canon', 'data', 'later']);
 });
+
+test('pinned direct opening starts one matching work read only after checking both publications', async () => {
+  const snapshot = 'a'.repeat(64), workUrl = '/api/public-corpora/demo/works/one?snapshot=' + snapshot;
+  const listing = gate(), edition = gate(), calls = [];
+  const ctx = vm.createContext({
+    publicCorpora: [{slug:'demo'}],
+    loadPublicCorpora: () => listing.promise,
+    ensurePublicCatalog: () => edition.promise,
+    window: {CorpusMaterialize: {publicWorkUrl: () => workUrl}},
+    fetch: async url => { calls.push(url); return {url}; },
+  });
+  vm.runInContext(section('function startPublicMaterialReads(', 'async function openInitialPublicMaterial('), ctx);
+  const query = new URLSearchParams({public_corpus:'demo', public_work:'one', public_snapshot:snapshot});
+  const early = ctx.startPublicMaterialReads(query);
+  assert.deepEqual(calls, []);
+  listing.resolve({ok:true});
+  edition.resolve({items:[{public_work_id:'one',snapshot_sha256:snapshot}]});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls, [workUrl + '&evidence=1']);
+  const response = await early.fetchWork(calls[0], {cache:'no-cache'});
+  assert.equal(response.url, calls[0]);
+  assert.equal(calls.length, 1);
+  ctx.publicCorpora = [];
+  ctx.startPublicMaterialReads(query);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls.length, 1);
+  query.set('group_corpus','private');
+  assert.equal(ctx.startPublicMaterialReads(query), null);
+});

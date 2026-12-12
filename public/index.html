@@ -13769,9 +13769,17 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 
 <!-- i18n: locales + core module (must load before main script) -->
 <script src="/i18n/locales/ru.js?v=997"></script>
-<script src="/i18n/locales/en.js?v=997"></script>
-<script src="/i18n/locales/he.js?v=997"></script>
-<script src="/i18n/index.js"></script>
+<script id="lpOptionalLocales" data-en="/i18n/locales/en.js?v=997" data-he="/i18n/locales/he.js?v=997">
+  // Existing callers translate synchronously during boot. Insert the saved language
+  // at this parser position so it is ready before those callers execute.
+  try {
+    var savedLanguage = localStorage.getItem('app.locale');
+    if (savedLanguage === 'en' || savedLanguage === 'he') {
+      document.write('<script src="' + document.currentScript.dataset[savedLanguage] + '"><\/script>');
+    }
+  } catch (_) {}
+</script>
+<script src="/i18n/index.js?v=999"></script>
 <script src="/js/pronunciation-entry.js"></script>
 
 <!-- Phase 9.4.D — Hebrew morphology layer (Tier 1 local dict + Tier 2 seed) -->
@@ -14040,8 +14048,14 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <script src="/db/anki-apkg-core.js"></script>
 <script src="/db/anki-identity.js"></script>
 <script src="/db/anki-models.js"></script>
-<script src="/db/anki-apkg.js"></script>
-<script src="/db/anki-srs-export.js?v=681"></script>
+<script>
+async function v3EnsureApkgExport() {
+  try {
+    await Promise.all([import('/db/anki-apkg.js'), import('/db/anki-srs-export.js?v=681')]);
+    return !!(window.AnkiApkg && window.AnkiSrsExport);
+  } catch (_) { return false; }
+}
+</script>
 
 <script>
     // i18n safety shim: if i18n module failed to load, t() returns the key unchanged
@@ -14057,7 +14071,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
     // tests/i18n.smoke.js (Suite 10) валит сборку при расхождении.
     // Потребители: stale-tab guard транскрипции (studio-import.js), штамп
     // провенанса asr.codeVersion, source_client_version синка (cloud-sync.js).
-    window.APP_VERSION = "3.11.998";
+    window.APP_VERSION = "3.11.999";
 
     // ── LOCAL MODE (OPFS storage on device) ───────────────────────────────────
     // D5 kill switch: if a previous /api/client-config response stashed
@@ -33491,7 +33505,7 @@ async function v3SrsDownloadApkg(ev) {
   const origLabel = btn ? btn.textContent : "";
   const setBtn = (txt, dis) => { if (btn) { if (txt != null) btn.textContent = txt; btn.disabled = !!dis; } };
   try {
-    if (!window.AnkiSrsExport || !window.AnkiApkg) { showToast("Экспорт .apkg недоступен (модуль не загружен).", "error"); return; }
+    if (!await v3EnsureApkgExport()) { showToast("Экспорт .apkg недоступен (модуль не загружен).", "error"); return; }
     const ldb = await ensureLocalDB();
     if (!ldb || typeof ldb.getCanonicalWordNotesAll !== "function") { showToast("Локальная база недоступна.", "error"); return; }
     setBtn("⏳ Собираю…", true);
@@ -42794,7 +42808,7 @@ async function v3AnkiDownloadApkg() {
   const isUuid = typeof exportId === "string" &&
     /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(exportId);
   if (!isUuid) { if (typeof showToast === "function") showToast(t("toast.saveToLibraryFirst"), "warning"); return; }
-  if (!window.AnkiSrsExport || !window.AnkiApkg) { showToast("Экспорт .apkg недоступен (модуль не загружен).", "error"); return; }
+  if (!await v3EnsureApkgExport()) { showToast("Экспорт .apkg недоступен (модуль не загружен).", "error"); return; }
   const kindEl = document.getElementById("v3AnkiCardKind");
   const hintEl = document.getElementById("v3AnkiIncludeHint");
   const deckEl = document.getElementById("v3AnkiDeck");
@@ -42864,7 +42878,7 @@ async function v3AnkiDownloadDictionarySet() {
     showToast(t("anki.dictSetExpired") !== "anki.dictSetExpired" ? t("anki.dictSetExpired") : "Набор из словаря не найден или устарел — нажмите «Скачать .apkg» в словаре ещё раз.", "warning");
     return;
   }
-  if (!window.AnkiSrsExport || !window.AnkiApkg) { showToast("Экспорт .apkg недоступен (модуль не загружен).", "error"); return; }
+  if (!await v3EnsureApkgExport()) { showToast("Экспорт .apkg недоступен (модуль не загружен).", "error"); return; }
   try {
     const ldb = await ensureLocalDB();
     const notes = [];

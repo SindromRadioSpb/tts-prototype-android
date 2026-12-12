@@ -1,9 +1,17 @@
-import * as localDb from '/db/local-db.js?v=975';
+let localDb, localDbLoading, leavingForReader = false;
+function loadDatabaseModule() {
+  if (!localDbLoading) {
+    localDbLoading = import('/db/local-db.js?v=975').then(module => {
+      localDb = module;
+      return module;
+    }).catch(error => { localDbLoading = null; throw error; });
+  }
+  return localDbLoading;
+}
 import './mediatheque-core.js';
 import './mediatheque-editorial-core.js';
 import './mediatheque-video-queue.js?v=955';
 import './mediatheque-placement.js?v=928';
-import { openPublisher, publisherStep } from './mediatheque-publisher.js';
 import { readPublicationResponse } from './mediatheque-api.js?v=802';
 const C = globalThis.MediathequeCore;
 const P = globalThis.MediathequePlacement;
@@ -235,6 +243,8 @@ let localLoadEpoch = 0, publicLoadEpoch = 0;
 async function loadLocal(isCurrent = () => true) {
   const epoch = ++localLoadEpoch;
   try {
+    await loadDatabaseModule();
+    if (leavingForReader || !isCurrent()) return;
     await localDb.initLocalDB();
     if (localDb.vfsBackendChanged()) throw new Error('STORAGE_CHANGED');
     const personal = await localDb.getMediathequeStructure(), rows = []; let after = '';
@@ -270,7 +280,11 @@ async function loadAll() {
     publicDone = true; paint();
     if (isCurrent() && state.publicReady) performance.measure('mediatheque.public-ready', { start: started, end: performance.now() });
   });
-  const localTask = loadLocal(isCurrent).finally(() => { localDone = true; paint(); });
+  // Public browsing can paint its first cards before opening the personal library.
+  const localStart = state.space === 'personal' ? loadLocal(isCurrent)
+    : Promise.race([publicTask, new Promise(resolve => setTimeout(resolve, 150))])
+      .then(() => isCurrent() && loadLocal(isCurrent));
+  const localTask = localStart.finally(() => { localDone = true; paint(); });
   const tutorTask = api('/api/tutor/capabilities').then(cap => {
     if (isCurrent()) { tutorEnabled = !!cap.enabled; paint(); }
   }).catch(() => { if (isCurrent()) tutorEnabled = false; });
@@ -1102,6 +1116,7 @@ async function onAction(action, node) {
   }
   if (action === 'publish-material' && state.owner && state.space === 'public') {
     state.draft = await api('/api/publication/mediatheque'); state.editing = true; render();
+    const { openPublisher, publisherStep } = await import('./mediatheque-publisher.js');
     return openPublisher({api,t,esc,showDialog,formActions,C,structure,save,
       reloadPublic:async()=>{await loadPublic();rebuild();},publicItems:()=>state.publicItems,
       reloadDraft:async()=>{state.draft=await api('/api/publication/mediatheque');},
@@ -1153,7 +1168,7 @@ async function onAction(action, node) {
   if (action === 'clear-selection') { state.selected.clear(); render(); return; }
   if (action === 'previous-page' || action === 'next-page') { rememberLocation(); state.page += action === 'next-page' ? 1 : -1; persist('push'); render(); const list = $('ml-results') || $('ml-content'); list.focus({preventScroll:true}); list.scrollIntoView({ block:'start' }); return; }
   if (action === 'retry') return loadAll();
-  if (action === 'retry-local') { await localDb.recoverLocalDB(); await loadLocal(); render(); return; }
+  if (action === 'retry-local') { await loadDatabaseModule(); await localDb.recoverLocalDB(); await loadLocal(); render(); return; }
   if (action === 'add-item') return addToCollection(node.dataset.key);
   if (action === 'place-item') return openPlaceDialog(node.dataset.key);
   if (action === 'place-new') return addPlaceRow(node.dataset.type, node.dataset.topic);
@@ -1299,7 +1314,11 @@ document.addEventListener('click', event => {
     const url = new URL(outbound.href, location.href);
     if (url.origin === location.origin && ['/', '/index.html', '/library.html'].includes(url.pathname)) {
       event.preventDefault();
-      (async () => { await localDb.closeLocalDB(); location.href = url.href; })().catch(e => announce(errorText(e), true));
+      leavingForReader = true;
+      (async () => {
+        if (localDb) await localDb.closeLocalDB();
+        location.href = url.href;
+      })().catch(e => { leavingForReader = false; announce(errorText(e), true); });
     }
   }
 });
@@ -1375,7 +1394,7 @@ $('ml-language').value = window.appGetLocale();
 $('ml-language').addEventListener('change', event => window.appSetLocale(event.target.value));
 document.addEventListener('i18n:changed', () => { $('ml-language').value = window.appGetLocale(); document.title = t('title') + ' · LinguistPro'; render(); });
 window.addEventListener('pagehide', () => rememberLocation());
-window.addEventListener('pageshow', event => { if (event.persisted) refreshVisibleLibrary(); });
+window.addEventListener('pageshow', event => { if (event.persisted) { leavingForReader = false; refreshVisibleLibrary(); } });
 window.addEventListener('online', () => loadAll());
 let localRefresh = null, externalRefreshDirty = false, externalChanges = null;
 async function refreshLocalChanges(scope) {
@@ -1412,6 +1431,7 @@ function refreshVisibleLibrary(event) {
 }
 window.addEventListener('focus', refreshVisibleLibrary);
 window.addEventListener('localdb:changed', event => {
+  if (!localDb) return; // The first full local read will include this revision.
   if (!['mediathequeItems', 'mediathequeStructure', 'progress'].some(domain => localDb.changesAffect(event.detail, domain))) return;
   externalChanges = externalRefreshDirty ? localDb.mergeChanges(externalChanges, event.detail) : event.detail;
   externalRefreshDirty = true; refreshVisibleLibrary();
