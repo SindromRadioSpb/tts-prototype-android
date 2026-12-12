@@ -226,7 +226,7 @@ test("Studio wiring: slots, picker entry, engine, renderer and skin precached un
   const sw = read("public/sw.js");
   const engine = read("public/js/world-engine.js");
   assert.match(studio, /<div class="classic-shell-head studio-vf3-shell">[\s\S]{0,400}<div class="lp-world-stage" data-world-slot="studio-stage" data-world-bottom="\.classic-shell-copy" hidden><\/div>/);
-  assert.match(studio, /<body>\r?\n<script src="\/js\/app-nav\.js\?v=\d+"><\/script>\r?\n<div class="lp-world-backdrop" data-world-slot="page-backdrop" aria-hidden="true" hidden><\/div>/);
+  assert.match(studio, /<body>\r?\n<script src="\/js\/app-nav\.js\?v=\d+"><\/script>\r?\n<a class="lp-assistant-shortcut" href="\/assistant\.html">[^\n]*<\/a>\r?\n<div class="lp-world-backdrop" data-world-slot="page-backdrop" aria-hidden="true" hidden><\/div>/);
   assert.match(studio, /id="btnWorld"[^>]*onclick="window\.LPWorld&&window\.LPWorld\.openPicker\(\)"[^>]*data-i18n-aria-label="world\.btnTitle"/);
   const bootUrl = studio.match(/\/js\/world-boot\.js\?v=\d+/)[0];
   assert.ok(sw.includes(JSON.stringify(bootUrl)), `${bootUrl} precached exactly`);
