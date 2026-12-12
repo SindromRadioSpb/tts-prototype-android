@@ -25,6 +25,7 @@ textarea{min-height:150px;direction:rtl}
 #apOrders li:first-child{border-top:0}
 .ap-ev{font-size:13px;color:#5b6573}
 .ap-warn{background:#fff5e0;border-radius:9px;padding:9px 12px}
+summary,select{cursor:pointer} summary{padding:8px 0} select{min-height:44px;font:inherit;max-width:100%} label[for="apProvider"]{display:block;margin:12px 0 4px}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -36,10 +37,24 @@ textarea{min-height:150px;direction:rtl}
   <div id="apBody" hidden>
     <section>
       <h2 data-i18n="assistantPage.connectTitle">Подключение</h2>
-      <p class="ap-muted" data-i18n="assistantPage.connectHow">В ассистенте добавьте приложение (коннектор) по этому адресу, войдите через Google и нажмите «Разрешить».</p>
-      <div class="ap-url"><code id="apMcpUrl"></code><button id="apCopy" type="button" class="ap-btn" data-i18n="assistantPage.copy">Скопировать</button></div>
-      <p id="apConn"></p>
-      <p class="ap-muted" data-i18n="assistantPage.schedule">Скажите ассистенту: «Каждые 15 минут проверяй мои заказы LinguistPro».</p>
+      <p id="apConn" role="status"></p>
+      <details id="apSetup">
+        <summary data-i18n="assistantPage.choose">Выбрать помощника</summary>
+        <label for="apProvider" data-i18n="assistantPage.provider">Где вы общаетесь с помощником?</label>
+        <select id="apProvider">
+          <option value="chatgpt">ChatGPT / Dot</option>
+          <option value="claude">Claude</option>
+          <option value="other" data-i18n="assistantPage.other">Другой помощник</option>
+        </select>
+        <p id="apProviderHelp" class="ap-muted"></p>
+        <a id="apSettings" target="_blank" rel="noopener noreferrer" data-i18n="assistantPage.openProvider">Открыть помощника</a>
+        <details><summary data-i18n="assistantPage.manual">Адрес для ручного подключения</summary>
+        <div class="ap-url"><code id="apMcpUrl"></code><button id="apCopy" type="button" class="ap-btn" data-i18n="assistantPage.copy">Скопировать</button></div></details>
+      </details>
+      <div id="apFirst" hidden>
+        <p data-i18n="assistantPage.first">Отправьте помощнику фото или текст и попросите: «Сделай из этого личный урок в LinguistPro с переводом».</p>
+        <a id="apChat" hidden target="_blank" rel="noopener noreferrer" data-i18n="assistantPage.openChat">Открыть чат</a>
+      </div>
       <p id="apHint" class="ap-warn" hidden data-i18n="assistantPage.hint">Ассистент давно не заходил. Напишите ему в чат: «проверь заказы».</p>
       <button id="apDisconnect" type="button" class="ap-btn" hidden data-i18n="assistantPage.disconnect">Отключить</button>
     </section>
@@ -60,10 +75,10 @@ textarea{min-height:150px;direction:rtl}
     </section>
   </div>
 </main>
-<script src="/i18n/locales/ru.js?v=997"></script>
-<script src="/i18n/locales/en.js?v=997"></script>
-<script src="/i18n/locales/he.js?v=997"></script>
+<script src="/i18n/locales/ru.js?v=1000"></script>
+<script src="/i18n/locales/en.js?v=1000"></script>
+<script src="/i18n/locales/he.js?v=1000"></script>
 <script src="/i18n/index.js"></script>
-<script src="/js/assistant-page.js?v=981"></script>
+<script src="/js/assistant-page.js?v=1000"></script>
 </body>
 </html>

@@ -12,6 +12,14 @@ const PROTOCOLS = ['2025-11-25', '2026-07-28', '2025-06-18', '2025-03-26'];
 
 const id = { type: 'string', description: 'order_id from next_order' };
 const TOOLS = [
+  { name: 'open_line_correction', description: 'When the person asks to change a line in their lesson, use the LinguistPro material URL from the conversation (or ask for it). Row numbers start at 1; use "last" for the final line. Returns the selected row and a correction order. Use submit_correction for that row, finish_order, then line_correction_status before reporting the result. Keep the order_id for undo.',
+    inputSchema: { type: 'object', required: ['url', 'row', 'field', 'note'], additionalProperties: false,
+      properties: { url: { type: 'string' }, row: { anyOf: [{ type: 'integer', minimum: 1 }, { const: 'last', type: 'string' }] },
+        field: { type: 'string', enum: ['russian', 'translit', 'translit_ru', 'hebrew_niqqud', 'gloss'] }, note: { type: 'string', maxLength: 2000 } } } },
+  { name: 'line_correction_status', description: 'Read the device receipts for a chat line correction. Pending means waiting for sync; only applied or noop confirms the value on a device. Report rejected conflicts and preserve manual edits. An undo receipt describes the reverse change.',
+    inputSchema: { type: 'object', required: ['order_id'], properties: { order_id: id }, additionalProperties: false } },
+  { name: 'undo_line_correction', description: 'When the person asks to undo the completed line correction from this conversation, withdraw or reverse that exact correction. Report whether the reverse is pending or applied from its receipts.',
+    inputSchema: { type: 'object', required: ['order_id'], properties: { order_id: id }, additionalProperties: false } },
   { name: 'create_material', description: 'When the person gives you, in this chat, a Hebrew text (typed, or read by you from a photo or a document) and asks for a LinguistPro study material: creates the order and hands it to you taken, with its lines, options and the full instruction — then do it with submit_part and finish_order, and give the person the url finish_order returns. The same text again within 30 minutes returns the same order (when already done: status READY and its url). Up to 400 lines; up to 20 such orders an hour.',
     inputSchema: { type: 'object', required: ['text'], properties: {
       text: { type: 'string', maxLength: 200000, description: 'The Hebrew text, one table line per line, exactly as given (from a photo: as written there).' },
@@ -36,8 +44,8 @@ const TOOLS = [
 // Explicit hints for ChatGPT's directory review: no tool reaches outside LinguistPro; only order_status only reads.
 // Destructive: decline_order closes the person's order for good; a correction (submit_correction, then finish_order)
 // overwrites the person's material — undo exists, but the guidelines count overwriting as destructive all the same.
-const DESTRUCTIVE = new Set(['decline_order', 'submit_correction', 'finish_order']);
-for (const t of TOOLS) t.annotations = { readOnlyHint: t.name === 'order_status', destructiveHint: DESTRUCTIVE.has(t.name), openWorldHint: false };
+const DESTRUCTIVE = new Set(['undo_line_correction', 'decline_order', 'submit_correction', 'finish_order']);
+for (const t of TOOLS) t.annotations = { readOnlyHint: ['order_status', 'line_correction_status'].includes(t.name), destructiveHint: DESTRUCTIVE.has(t.name), openWorldHint: false };
 const TOOL_NAMES = new Set(TOOLS.map(t => t.name));
 
 function readBody(req, max = MAX_BODY_BYTES) {
@@ -57,9 +65,17 @@ function installAssistantMcp(rawApp, { origin, oauth, work, event = async () => 
   const app = require('./safeRoutes').safeRoutes(rawApp, () => ({ jsonrpc: '2.0', error: { code: -32603, message: 'Internal error.' }, id: null }));
   const challenge = req => `Bearer resource_metadata="${origin(req)}${PR_PATH}"`;
 
-  async function callTool(principal, name, a) {
+  async function callTool(principal, name, a, base) {
     const u = principal.user_id;
     switch (name) {
+      case 'open_line_correction': {
+        let url;
+        try { url = new URL(a.url); } catch { return { ok: false, error: 'INVALID_MATERIAL_LINK' }; }
+        if (url.origin !== new URL(base).origin || url.pathname !== '/library.html' || url.searchParams.getAll('open').length !== 1) return { ok: false, error: 'INVALID_MATERIAL_LINK' };
+        return work.linkedCorrection(u, url.searchParams.get('open'), a);
+      }
+      case 'line_correction_status': return work.linkedReceipt(u, String(a.order_id || ''), false);
+      case 'undo_line_correction': return work.linkedReceipt(u, String(a.order_id || ''), true);
       case 'create_material': return work.createMaterial(u, { text: a.text, title: a.title, tags: a.tags, options: a.options, source: a.source });
       case 'next_order': return work.nextOrder(u);
       case 'submit_part': return work.submitPart(u, String(a.order_id || ''), { row_from: a.row_from, row_to: a.row_to, rows: a.rows });
@@ -88,7 +104,7 @@ function installAssistantMcp(rawApp, { origin, oauth, work, event = async () => 
       const name = String(request.params && request.params.name || '');
       const args = request.params && request.params.arguments && typeof request.params.arguments === 'object' ? request.params.arguments : {};
       let out;
-      try { out = TOOL_NAMES.has(name) ? withLink(await callTool(principal, name, args), base) : { ok: false, error: 'UNKNOWN_TOOL' }; }
+      try { out = TOOL_NAMES.has(name) ? withLink(await callTool(principal, name, args, base), base) : { ok: false, error: 'UNKNOWN_TOOL' }; }
       catch (_) { out = { ok: false, error: 'SERVER_ERROR' }; }
       try { await event(args.order_id ? String(args.order_id) : (out && out.order && out.order.order_id) || null, principal.user_id, 'tool',
         { tool: name, bytes, ok: out && out.ok !== false, error: out && out.ok === false ? out.error : undefined, client: principal.client_name }); } catch (_) {}

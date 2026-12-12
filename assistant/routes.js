@@ -43,7 +43,7 @@ function install(rawApp, { db, origin, requireUser, requireCsrf, artifacts, corr
     return c ? { text_key: c.text_key, note: c.note, fields: c.fields, rows: c.rows || null } : null; };
   const publicOrder = async (userId, o) => ({ order_id: o.order_id, status: o.status, title: o.title, kind: o.kind,
     lines: o.inputs && o.kind !== 'correction' ? orderLines(o.inputs).length : null, attempts: o.attempts, last_error: o.last_error,
-    ...(o.kind === 'correction' ? { correction: correctionView(o) } : {}),
+    ...(o.kind === 'correction' ? { correction: correctionView(o) } : o.result_key ? { text_key: o.result_key } : {}),
     created_at: o.created_at, taken_at: o.taken_at, lease_until: o.lease_until, delivered_at: o.delivered_at,
     events: await repo.events(userId, o.order_id, { limit: 12 }) });
 

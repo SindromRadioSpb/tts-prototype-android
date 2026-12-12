@@ -91,6 +91,57 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
       return { ok: true, order: o };
     } catch (e) { if (e && e.code) return err(e.code, e.detail ? { detail: e.detail } : {}); throw e; }
   }
+  async function linkedCorrection(userId, textKey, { row, field, note }) {
+    const consent = await artifacts.hasConsentVersioned(userId);
+    if (!consent || !consent.ok) return err(consent && consent.reconsent ? 'CLOUD_RECONSENT_REQUIRED' : 'CLOUD_CONSENT_REQUIRED');
+    if (!/^assistant:ao_[a-f0-9]{24}$/.test(textKey)) return err('PERSONAL_TEXT_NOT_FOUND');
+    const original = await repo.get(userId, textKey.slice('assistant:'.length));
+    if (!original || original.kind !== 'material' || original.result_key !== textKey) return err('PERSONAL_TEXT_NOT_FOUND');
+    if (!['russian', 'translit', 'translit_ru', 'gloss', 'hebrew_niqqud'].includes(field)) return err('FIELD_NOT_IN_ORDER');
+    if (typeof note !== 'string' || !note.trim()) return err('NOTE_REQUIRED');
+    const pc = await corrections(userId);
+    const copy = await pc[field === 'gloss' ? 'text' : 'copy'](textKey);
+    if (!copy) return err('PERSONAL_TEXT_NOT_FOUND');
+    const rows = copy.rows.slice().sort((a, b) => a.order_index - b.order_index);
+    const target = row === 'last' ? rows.at(-1) : Number.isInteger(row) && row > 0 ? rows[row - 1] : null;
+    if (!target) return err('ROWS_INVALID');
+    const since = new Date(Date.now() - 3600e3).toISOString();
+    if (await repo.countSince(userId, 'correction', since) >= CORRECTIONS_PER_HOUR) return err('CORRECTIONS_RATE_LIMIT');
+    const expected = field === 'gloss' ? target.context_ai || null : target[field];
+    const linkedRow = { expected, row_id: target.row_id, hebrew_plain: target.hebrew_plain };
+    const input = { type: 'correction', text_key: textKey, note: oneLine(note).slice(0, NOTE_MAX), fields: [field], rows: [target.order_index], linkedRow };
+    try {
+      const o = await repo.create(userId, { kind: 'correction', inputs: [input], title: copy.title });
+      return { ok: true, order_id: o.order_id, order_index: target.order_index, field, current: expected,
+        hebrew: target.hebrew_plain, translation: target.russian,
+        ...(field === 'gloss' ? { words: ((rowGlossInput(target) || { words: [] }).words).map(x => x.w) } : {}) };
+    } catch (e) { if (e.code === 'OPEN_ORDERS_LIMIT') return err(e.code); throw e; }
+  }
+
+  async function linkedReceipt(userId, orderId, undo) {
+    const o = await repo.get(userId, orderId);
+    if (!correctionOf(o)?.linkedRow) return err('ORDER_NOT_FOUND');
+    const pc = await corrections(userId);
+    if (undo) {
+      const prior = await repo.correctionEvents(userId, orderId);
+      for (const e of prior.filter(e => e.type === 'correction_reverse')) {
+        const reverse = await pc.batch(e.detail.batch_id);
+        if (reverse?.results.some(r => ['pending', 'applied', 'noop'].includes(r.status))) return linkedReceipt(userId, orderId, false);
+      }
+      if (o.status !== 'READY') return err('ORDER_STATE', { status: o.status });
+      const result = await rollbackCorrection(userId, orderId, {}, { id: 'assistant:' + orderId, kind: 'assistant' });
+      if (!result.ok) return result;
+    }
+    const events = await repo.correctionEvents(userId, orderId);
+    const ids = [...new Set(events.filter(e => ['correction_batch', 'correction_reverse'].includes(e.type)).map(e => e.detail?.batch_id).filter(Boolean))];
+    const receipts = [];
+    for (const id of ids) {
+      const batch = await pc.batch(id);
+      if (batch) receipts.push({ undo: !!batch.rolled_back_of, results: batch.results.map(r => ({ status: r.status, code: r.code })) });
+    }
+    return { ok: true, order_id: orderId, receipts };
+  }
+
   function deviceLayer(copy, list, scope) {
     if (!Array.isArray(list)) return null;
     const out = {}, inScope = scope ? new Set(scope) : null;
@@ -113,11 +164,11 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
     const scope = c.rows ? new Set(c.rows) : null;
     return { order_id: o.order_id, kind: 'correction', title: o.title, note: c.note, fields: c.fields, rows_scope: c.rows || 'all',
       lease_until: o.lease_until, ...(o.retry ? { retry: true } : {}),
-      text: { text_key: copy.text_key, title: copy.title, tags: copy.tags || [], rows: copy.rows.map(r => ({ order_index: r.order_index, in_scope: !scope || scope.has(r.order_index),
+      text: { text_key: copy.text_key, title: copy.title, tags: copy.tags || [], rows: copy.rows.filter(r => !c.linkedRow || scope.has(r.order_index)).map(r => ({ order_index: r.order_index, in_scope: !scope || scope.has(r.order_index),
         hebrew_plain: r.hebrew_plain, hebrew_niqqud: r.hebrew_niqqud, translit: r.translit, translit_ru: r.translit_ru, russian: r.russian,
         ...(layer ? { words: ((rowGlossInput(r) || { words: [] }).words).map(x => x.w), context_ai: layerOfRow(c, r) } : {}) })) } };
   }
-  const batchesOf = async (userId, orderId) => [...new Set((await repo.events(userId, orderId, { limit: 500 }))
+  const batchesOf = async (userId, orderId) => [...new Set((await repo.correctionEvents(userId, orderId))
     .filter(e => e.type === 'correction_batch' && e.detail && e.detail.batch_id).map(e => e.detail.batch_id))].reverse();
 
   async function submitCorrection(userId, orderId, { changes } = {}) {
@@ -145,7 +196,10 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
         return;
       }
       const row = copy.rows.find(r => r.order_index === order_index);
-      const expected = field === 'gloss' ? (row ? layerOfRow(c, row) : null) : row ? row[field] : '';
+      if (c.linkedRow && (!row || row.row_id !== c.linkedRow.row_id || row.hebrew_plain !== c.linkedRow.hebrew_plain)) {
+        results[i] = { ...base, status: 'rejected', code: 'PERSONAL_ROW_CHANGED' }; return;
+      }
+      const expected = c.linkedRow ? c.linkedRow.expected : field === 'gloss' ? (row ? layerOfRow(c, row) : null) : row ? row[field] : '';
       journal.push({ order_index, field, expected, replacement: typeof x.replacement === 'string' ? x.replacement.trim() : x.replacement });
       at.push(i);
     });
@@ -181,14 +235,15 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
 
   // The person takes back one place or the whole correction: a waiting change is withdrawn, an applied one reversed
   // through the device (a row changed again since keeps its later text).
-  async function rollbackCorrection(userId, orderId, { correction_id } = {}) {
+  async function rollbackCorrection(userId, orderId, { correction_id } = {}, actor = { id: userId, kind: 'person' }) {
     const seen = await correctionChanges(userId, orderId);
     if (!seen.ok) return seen;
-    const pc = await corrections(userId), person = { id: userId, kind: 'person' };
+    const pc = await corrections(userId);
     // Each press is a fresh attempt: a reverse the cloud copy refused (the device's upload had not arrived, the row was
     // edited since) must not be replayed forever. A second press after success finds nothing left to undo.
     const undo = async ref => {
-      const out = await pc.rollback(person, ref, { source: 'owner', idempotencyKey: 'undo:' + (ref.correctionId || ref.batchId) + ':' + now() + ':' + (++undoSeq) });
+      const out = await pc.rollback(actor, ref, { source: actor.kind === 'assistant' ? 'assistant' : 'owner', idempotencyKey: 'undo:' + (ref.correctionId || ref.batchId) + ':' + now() + ':' + (++undoSeq) });
+      if (out.batch_id && out.results?.length) await repo.event(orderId, userId, 'correction_reverse', { batch_id: out.batch_id });
       const refused = (out.results || []).filter(r => r.status === 'rejected');
       return { out, refused: refused.length && !out.pending && !out.withdrawn ? refused[0].code : null };
     };
@@ -415,7 +470,7 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
       ...(o.status === 'READY' && o.kind !== 'correction' && o.result_key ? { text_key: o.result_key } : {}) };
   }
 
-  return { nextOrder, createMaterial, submitPart, finishOrder, declineOrder, orderStatus, orderCorrection, submitCorrection, correctionChanges, rollbackCorrection };
+  return { linkedCorrection, linkedReceipt, nextOrder, createMaterial, submitPart, finishOrder, declineOrder, orderStatus, orderCorrection, submitCorrection, correctionChanges, rollbackCorrection };
 }
 
 module.exports = { createOrderWork, INSTRUCTION_VERSION, plainHebrew, CORRECTION_FIELDS };

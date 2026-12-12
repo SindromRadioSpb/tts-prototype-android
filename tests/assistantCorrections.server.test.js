@@ -109,11 +109,11 @@ test('finish: READY with the number of changes; no accepted change → NO_CHANGE
 
 test('submit_correction among the tools, annotated; instruction version 9', () => {
   const names = TOOLS.map(t => t.name);
-  assert.deepEqual(names, ['create_material', 'next_order', 'submit_part', 'submit_correction', 'finish_order', 'decline_order', 'order_status']);
+  assert.deepEqual(names, ['open_line_correction', 'line_correction_status', 'undo_line_correction', 'create_material', 'next_order', 'submit_part', 'submit_correction', 'finish_order', 'decline_order', 'order_status']);
   const t = TOOLS.find(x => x.name === 'submit_correction');
   assert.deepEqual(t.annotations, { readOnlyHint: false, destructiveHint: true, openWorldHint: false });
   assert.deepEqual(t.inputSchema.required, ['order_id', 'changes']);
-  assert.equal(INSTRUCTION_VERSION, 10);
+  assert.equal(INSTRUCTION_VERSION, 11);
 });
 
 // ── the person's routes ──
@@ -291,7 +291,7 @@ test('layer: an order without the layer field refuses gloss changes; the tool ta
   const t = TOOLS.find(x => x.name === 'submit_correction');
   assert.ok(t.inputSchema.properties.changes.items.properties.field.enum.includes('gloss'));
   assert.equal(t.inputSchema.properties.changes.items.properties.replacement.type, undefined, 'string or object');
-  assert.equal(INSTRUCTION_VERSION, 10);
+  assert.equal(INSTRUCTION_VERSION, 11);
 });
 
 // Live 3.11.979: a material the assistant built keeps its layer on the device only (the server has no paid answer for it),
@@ -451,7 +451,43 @@ test('hebrew typos: a split or joined word is a typo; many space changes or a di
 // Live 3.11.982: a word gloss came back as «не (в составе угрозы: только)», tags as «Средний уровень» in capitals.
 test('instruction v8+: a gloss is the word\'s short translation without remarks; tags are short, lowercase, in the library\'s style', () => {
   const text = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'assistant', 'instruction.md'), 'utf8');
-  assert.equal(INSTRUCTION_VERSION, 10);
+  assert.equal(INSTRUCTION_VERSION, 11);
   assert.match(text, /без пояснений в скобках/);
   assert.match(text, /строчными/);
+});
+
+test('linked photo lesson: learner ownership, stale row, pending, device receipt and undo', async () => {
+  const { w, clouds, pc } = await setup();
+  const uid = 'ua';
+  const material = await w.createMaterial(uid, { text: 'ים', source: { kind: 'image' }, options: { niqqud: false, translit: false, en: false } });
+  const sourceId = material.order.order_id;
+  await w.submitPart(uid, sourceId, { row_from: 0, row_to: 0, rows: [{ he_plain: 'ים', ru: 'море' }] });
+  const lesson = await w.finishOrder(uid, sourceId);
+  assert.ok(lesson.text_key);
+  const save = translation => clouds.ua.set(lesson.text_key, copy([['ים', translation]]));
+  save('море');
+  const args = { row: 'last', field: 'russian', note: 'Уточни перевод' };
+  assert.equal((await w.linkedCorrection('ub', lesson.text_key, args)).error, 'PERSONAL_TEXT_NOT_FOUND');
+  const open = () => w.linkedCorrection(uid, lesson.text_key, args);
+  const submit = id => w.submitCorrection(uid, id, { changes: [{ order_index: 0, field: 'russian', replacement: 'синее море' }] });
+  const stale = await open();
+  save('моя ручная правка');
+  assert.equal((await submit(stale.order_id)).results[0].status, 'rejected');
+  const mine = await pc.forUser(uid);
+  assert.equal((await mine.pending()).length, 0);
+  const { order_id: id, current } = await open();
+  assert.equal(current, 'моя ручная правка');
+  assert.equal((await submit(id)).accepted, 1);
+  assert.equal((await w.finishOrder(uid, id)).ok, true);
+  const receipt = undo => w.linkedReceipt(uid, id, undo);
+  assert.equal((await receipt(false)).receipts[0].results[0].status, 'pending');
+  assert.equal((await w.linkedReceipt('ub', id, true)).error, 'ORDER_NOT_FOUND');
+  await mine.receipt((await mine.pending())[0].correction_id, { result: 'applied' });
+  save('синее море');
+  assert.equal((await receipt(false)).receipts[0].results[0].status, 'applied');
+  assert.equal((await receipt(true)).receipts.find(r => r.undo).results[0].status, 'pending');
+  const reverse = (await mine.pending())[0];
+  assert.equal(reverse.replacement, current);
+  await mine.receipt(reverse.correction_id, { result: 'applied' });
+  assert.equal((await receipt(false)).receipts.find(r => r.undo).results[0].status, 'applied');
 });

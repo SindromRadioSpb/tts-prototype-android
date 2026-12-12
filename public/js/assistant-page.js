@@ -20,11 +20,22 @@
   }
 
   function statusText(o) {
+    if (o.kind === 'correction' && o.status === 'READY') return t('assistantPage.correctionSent');
     if (o.status === 'TAKEN') return t('assistantPage.status.TAKEN', { min: o.taken_at ? minsAgo(o.taken_at) : 0 });
     if (o.status === 'FAILED') return t('assistantPage.status.FAILED', { n: o.attempts || 3, reason: o.last_error || '' });
     if (o.status === 'DECLINED') return t('assistantPage.status.DECLINED', { reason: o.last_error || '' });
     return t('assistantPage.status.' + o.status);
   }
+
+  function providerHelp() {
+    var choice = $('apProvider').value || 'chatgpt';
+    var url = choice === 'claude' ? 'https://claude.ai/settings/connectors' : choice === 'chatgpt' ? 'https://chatgpt.com/' : '';
+    if (url) $('apSettings').href = url;
+    show($('apSettings'), !!url);
+    $('apProviderHelp').textContent = t('assistantPage.setup' + choice);
+  }
+  $('apProvider').addEventListener('change', providerHelp);
+  var previousConnection;
 
   function render(state) {
     $('apMcpUrl').textContent = state.mcp_url || '';
@@ -32,6 +43,16 @@
     $('apConn').textContent = !c ? t('assistantPage.waiting')
       : c.last_seen_at ? t('assistantPage.connected', { name: c.client_name || '', min: minsAgo(c.last_seen_at) })
       : t('assistantPage.connectedNever', { name: c.client_name || '' });
+    var name = c && c.client_name || '';
+    if (previousConnection !== (c ? name : null)) {
+      $('apSetup').open = !c;
+      previousConnection = c ? name : null;
+    }
+    providerHelp();
+    show($('apFirst'), !!c);
+    var chat = /claude/i.test(name) ? 'https://claude.ai/new' : /chatgpt|openai/i.test(name) ? 'https://chatgpt.com/' : '';
+    if (chat) $('apChat').href = chat;
+    show($('apChat'), !!chat);
     show($('apDisconnect'), !!c);
     var stale = !!c && state.open_orders > 0 && (!c.last_seen_at || Date.now() - Date.parse(c.last_seen_at) > HINT_AFTER_MS);
     show($('apHint'), stale);
@@ -47,18 +68,29 @@
       head.appendChild(title);
       head.appendChild(document.createTextNode(' · ' + statusText(o)));
       li.appendChild(head);
+      if (o.text_key) {
+        var link = document.createElement('a');
+        link.href = '/library.html?open=' + encodeURIComponent(o.text_key);
+        link.textContent = t('assistantPage.openMaterial');
+        li.appendChild(link);
+      }
       if (o.status === 'QUEUED' || o.status === 'TAKEN') {
         var b = document.createElement('button'); b.type = 'button'; b.className = 'ap-btn'; b.setAttribute('data-cancel', o.order_id);
         b.textContent = t('assistantPage.cancel');
         b.addEventListener('click', async function () { b.disabled = true; await req('POST', '/api/me/assistant/orders/' + encodeURIComponent(o.order_id) + '/cancel'); refresh(); });
         li.appendChild(b);
       }
+      var log = document.createElement('details');
+      var summary = document.createElement('summary');
+      summary.textContent = t('assistantPage.history');
+      log.appendChild(summary);
+      if ((o.events || []).length) li.appendChild(log);
       (o.events || []).slice(0, 6).forEach(function (e) {
         var ev = document.createElement('div'); ev.className = 'ap-ev';
         var d = e.detail || {};
         ev.textContent = String(e.at || '').replace('T', ' ').slice(0, 19) + ' · ' + e.type + (d.tool ? ' ' + d.tool : '') + (d.code || d.error ? ' · ' + (d.code || d.error) : '')
           + (d.row_from != null ? ' · ' + d.row_from + '–' + d.row_to : '') + (d.bytes ? ' · ' + d.bytes + ' B' : '');
-        li.appendChild(ev);
+        log.appendChild(ev);
       });
       list.appendChild(li);
     });

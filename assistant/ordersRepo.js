@@ -65,9 +65,10 @@ function createOrdersRepo({ db, now = () => new Date().toISOString(), rid = () =
     if (open.n >= OPEN_MAX) throw fail('OPEN_ORDERS_LIMIT', { limit: OPEN_MAX });
     const id = rid(), at = now();
     const input = { type: 'correction', text_key: String(x.text_key), note: String(x.note), fields: x.fields.map(String), rows: Array.isArray(x.rows) ? x.rows : null,
+      ...(x.linkedRow ? { linkedRow: x.linkedRow } : {}),
       ...(x.layer && typeof x.layer === 'object' && Object.keys(x.layer).length ? { layer: x.layer } : {}) };
-    await run(d(), `INSERT INTO assistant_orders(order_id,user_id,kind,status,inputs_json,options_json,title,tags_json,created_at)
-      VALUES(?,?,'correction','QUEUED',?,'{}',?,'[]',?)`, [id, userId, JSON.stringify([input]), String(title || '').slice(0, 300), at]);
+    await run(d(), `INSERT INTO assistant_orders(order_id,user_id,kind,status,inputs_json,options_json,title,tags_json,created_at,taken_at,lease_until)
+      VALUES(?,?,'correction',?,?,'{}',?,'[]',?,?,?)`, [id, userId, x.linkedRow ? 'TAKEN' : 'QUEUED', JSON.stringify([input]), String(title || '').slice(0, 300), at, x.linkedRow ? at : null, x.linkedRow ? new Date(Date.parse(at) + LEASE_MS).toISOString() : null]);
     await event(id, userId, 'created', { correction: true, rows: input.rows ? input.rows.length : null });
     return get1(userId, id);
   }
@@ -180,7 +181,12 @@ function createOrdersRepo({ db, now = () => new Date().toISOString(), rid = () =
       .map(r => ({ type: r.type, detail: parse(r.detail_json, {}), at: r.at }));
   }
 
-  return { countSince, countChatSince, takeById, findChat, create, get: get1, take, listOpen, list, putPart, parts, dropParts, setStatus, recordFailure, retry, cancel, event, events };
+  async function correctionEvents(userId, orderId) {
+    const rows = await all(d(), "SELECT type,detail_json FROM assistant_order_events WHERE user_id=? AND order_id=? AND type IN ('correction_batch','correction_reverse') ORDER BY id DESC", [userId, orderId]);
+    return rows.map(r => ({ type: r.type, detail: parse(r.detail_json, {}) }));
+  }
+
+  return { correctionEvents, countSince, countChatSince, takeById, findChat, create, get: get1, take, listOpen, list, putPart, parts, dropParts, setStatus, recordFailure, retry, cancel, event, events };
 }
 
 module.exports = { createOrdersRepo, orderLines, unpointed, hebrewMatchKey, LEASE_MS, OPEN_MAX, LINES_MAX };
