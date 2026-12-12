@@ -5894,3 +5894,5 @@ Object.assign(window.I18N_LOCALES.ru.assistantConsent, {"can":"Сможет: д�
 Object.assign(window.I18N_LOCALES.ru.room.cloud, {"reviewLogin":"Вход для проверки"});
 // Editor connector (plan 2026-12-11-editor-connector): consent for the owner's editorial assistant.
 Object.assign(window.I18N_LOCALES.ru.assistantConsent, {"editorClient": "Ассистент «{client}» ({host}) просит права редактора LinguistPro.", "editorCan": "Сможет: брать и публиковать выпуски Новостей, заказы и «Обзор дня», переводить карточки, править опубликованное и делать уроки из очереди Медиатеки. Опубликованное увидят все.", "editorCannot": "Не сможет: менять ваши настройки, личные материалы и данные учеников.", "ownerOnly": "Права редактора выдаёт только владелец LinguistPro. Войдите под учётной записью владельца или откажите."});
+
+Object.assign(window.I18N_LOCALES.ru.assistantPage, {"lead": "Личные уроки из ваших фото и текстов", "ask": "Попросите в чате", "connectTitle": "Подключение", "orderTitle": "Заказ по тексту", "ordersTitle": "Мои заказы", "manage": "Управление подключением", "retry": "Повторить", "loadError": "Не удалось загрузить подключение."});

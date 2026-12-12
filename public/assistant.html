@@ -6,79 +6,67 @@
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex, nofollow">
 <title>LinguistPro — мой ассистент</title>
-<style>
-body{font:16px/1.55 system-ui,-apple-system,Segoe UI,sans-serif;margin:0;background:#faf8f3;color:#1f2933}
-main{max-width:720px;margin:0 auto;padding:22px 18px 60px}
-h1{font-size:23px;margin:6px 0 14px}
-h2{font-size:17px;margin:22px 0 8px}
-section{background:#fff;border-radius:12px;padding:16px 18px;box-shadow:0 3px 16px rgba(20,30,50,.07);margin-bottom:14px}
-.ap-muted{color:#5b6573;font-size:14px}
-.ap-url{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-code{background:#f1efe8;border-radius:6px;padding:4px 8px;font-size:14px;word-break:break-all}
-.ap-btn{min-height:42px;padding:0 16px;border-radius:9px;border:1px solid #1B4FB8;background:#fff;color:#1B4FB8;font:inherit;font-weight:600;cursor:pointer}
-.ap-primary{background:#1B4FB8;color:#fff}
-textarea,input{width:100%;box-sizing:border-box;font:inherit;border:1px solid #c9ccd3;border-radius:9px;padding:9px 11px}
-textarea{min-height:150px;direction:rtl}
-.ap-form{display:grid;gap:10px}
-#apOrders{list-style:none;padding:0;margin:0}
-#apOrders li{border-top:1px solid #eceae4;padding:10px 0}
-#apOrders li:first-child{border-top:0}
-.ap-ev{font-size:13px;color:#5b6573}
-.ap-warn{background:#fff5e0;border-radius:9px;padding:9px 12px}
-summary,select{cursor:pointer} summary{padding:8px 0} select{min-height:44px;font:inherit;max-width:100%} label[for="apProvider"]{display:block;margin:12px 0 4px}
-[hidden]{display:none!important}
-</style>
+<meta name="theme-color" content="#163d44">
+<link rel="stylesheet" href="/css/app-nav.css?v=1004">
+<link rel="stylesheet" href="/css/assistant-page.css?v=1004">
 </head>
 <body>
-<main>
-  <a href="/" data-i18n="assistantPage.back">← В Студию</a>
+<script src="/js/app-nav.js?v=1004"></script>
+<header class="ap-hero"><div class="ap-hero-inner">
+
   <h1 data-i18n="assistantPage.title">Мой ИИ-ассистент</h1>
+  <p data-i18n="assistantPage.lead">Личные уроки из ваших фото и текстов</p>
+</div></header>
+<main>
+<div id="apError" hidden role="status"><span data-i18n="assistantPage.loadError"></span> <button id="apRetry" class="ap-btn" data-i18n="assistantPage.retry">Повторить</button></div>
   <p id="apSignin" hidden><a href="/api/auth/google/start?return=%2Fassistant.html&amp;mode=login" data-i18n="assistantPage.signin">Войдите через Google, чтобы подключить ассистента</a></p>
   <div id="apBody" hidden>
-    <section>
+    <section class="ap-connect">
       <h2 data-i18n="assistantPage.connectTitle">Подключение</h2>
       <p id="apConn" role="status"></p>
       <details id="apSetup">
         <summary data-i18n="assistantPage.choose">Выбрать помощника</summary>
-        <label for="apProvider" data-i18n="assistantPage.provider">Где вы общаетесь с помощником?</label>
-        <select id="apProvider">
-          <option value="chatgpt">ChatGPT / Dot</option>
-          <option value="claude">Claude</option>
-          <option value="other" data-i18n="assistantPage.other">Другой помощник</option>
-        </select>
+        <fieldset id="apProvider">
+          <legend data-i18n="assistantPage.provider">Где вы общаетесь с помощником?</legend>
+          <label><input type="radio" name="provider" value="chatgpt" checked><span>ChatGPT / Dot</span></label>
+          <label><input type="radio" name="provider" value="claude"><span>Claude</span></label>
+          <label><input type="radio" name="provider" value="other"><span data-i18n="assistantPage.other">Другой помощник</span></label>
+        </fieldset>
         <p id="apProviderHelp" class="ap-muted"></p>
-        <a id="apSettings" target="_blank" rel="noopener noreferrer" data-i18n="assistantPage.openProvider">Открыть помощника</a>
+        <a class="ap-btn ap-primary" id="apSettings" target="_blank" rel="noopener noreferrer" data-i18n="assistantPage.openProvider">Открыть помощника</a>
         <details><summary data-i18n="assistantPage.manual">Адрес для ручного подключения</summary>
         <div class="ap-url"><code id="apMcpUrl"></code><button id="apCopy" type="button" class="ap-btn" data-i18n="assistantPage.copy">Скопировать</button></div></details>
       </details>
       <div id="apFirst" hidden>
+        <h3 data-i18n="assistantPage.ask">Попросите в чате</h3>
         <p data-i18n="assistantPage.first">Отправьте помощнику фото или текст и попросите: «Сделай из этого личный урок в LinguistPro с переводом».</p>
-        <a id="apChat" hidden target="_blank" rel="noopener noreferrer" data-i18n="assistantPage.openChat">Открыть чат</a>
+        <a class="ap-btn ap-primary" id="apChat" hidden target="_blank" rel="noopener noreferrer" data-i18n="assistantPage.openChat">Открыть чат</a>
       </div>
       <p id="apHint" class="ap-warn" hidden data-i18n="assistantPage.hint">Ассистент давно не заходил. Напишите ему в чат: «проверь заказы».</p>
-      <button id="apDisconnect" type="button" class="ap-btn" hidden data-i18n="assistantPage.disconnect">Отключить</button>
+      <details id="apManage" hidden><summary data-i18n="assistantPage.manage">Управление подключением</summary>
+      <button id="apDisconnect" type="button" class="ap-btn" hidden data-i18n="assistantPage.disconnect">Отключить</button></details>
     </section>
-    <section>
-      <h2 data-i18n="assistantPage.orderTitle">Заказать материал</h2>
+    <details class="ap-drawer">
+      <summary data-i18n="assistantPage.orderTitle">Заказ по тексту</summary>
       <p class="ap-muted" data-i18n="assistantPage.privacy">Текст уйдёт вашему ассистенту (например, в ваш ChatGPT — OpenAI). Готовый материал появится в «Моих материалах».</p>
       <p id="apCloudOff" class="ap-warn" hidden data-i18n="assistantPage.cloudOff">Облачная копия текстов выключена или ждёт подтверждения — материалу некуда прийти. Откройте окно ☁.</p>
       <form id="apForm" class="ap-form">
-        <input id="apTitle" maxlength="300" data-i18n-placeholder="assistantPage.titlePh" placeholder="Название (необязательно)">
-        <textarea id="apText" lang="he" data-i18n-placeholder="assistantPage.textPh" placeholder="Текст на иврите, по строке на предложение"></textarea>
+        <input aria-label="Название" data-i18n-aria-label="assistantPage.titlePh" id="apTitle" maxlength="300" data-i18n-placeholder="assistantPage.titlePh" placeholder="Название (необязательно)">
+        <textarea aria-label="Текст на иврите" data-i18n-aria-label="assistantPage.textPh" id="apText" lang="he" data-i18n-placeholder="assistantPage.textPh" placeholder="Текст на иврите, по строке на предложение"></textarea>
         <div><button type="submit" class="ap-btn ap-primary" data-i18n="assistantPage.order">Заказать у ассистента</button> <span id="apFormMsg" class="ap-muted"></span></div>
       </form>
-    </section>
-    <section>
-      <h2 data-i18n="assistantPage.ordersTitle">Заказы</h2>
+    </details>
+    <details class="ap-drawer">
+      <summary data-i18n="assistantPage.ordersTitle">Мои заказы</summary>
       <p id="apEmpty" class="ap-muted" hidden data-i18n="assistantPage.empty">Заказов пока нет.</p>
       <ul id="apOrders"></ul>
-    </section>
+    </details>
   </div>
 </main>
-<script src="/i18n/locales/ru.js?v=1000"></script>
-<script src="/i18n/locales/en.js?v=1000"></script>
-<script src="/i18n/locales/he.js?v=1000"></script>
+<script src="/i18n/locales/ru.js?v=1004"></script>
+<script src="/i18n/locales/en.js?v=1004"></script>
+<script src="/i18n/locales/he.js?v=1004"></script>
 <script src="/i18n/index.js"></script>
-<script src="/js/assistant-page.js?v=1000"></script>
+<script src="/js/assistant-page.js?v=1004"></script>
 </body>
 </html>

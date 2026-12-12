@@ -29,7 +29,7 @@
   <!-- ROOM-UX-VF/VF0: primitives first; Reader and Room remain complete
        fallbacks until their later serialized adoption slices. -->
   <link rel="stylesheet" href="/css/visual-foundations.css">
-  <link rel="stylesheet" href="/css/app-nav.css?v=969">
+  <link rel="stylesheet" href="/css/app-nav.css?v=1004">
   <link rel="stylesheet" href="/css/reader-core.css?v=661">
   <!-- Общие стили морф-карточки + палитра статусов (одна реализация со Студией). Подключён ДО
        инлайн-<style>, чтобы Room-специфичные правила при равной специфичности выигрывали каскадом. -->
@@ -3343,7 +3343,8 @@
   <link rel="stylesheet" href="/css/assistant-studio.css?v=986">
 </head>
 <body>
-<script src="/js/app-nav.js?v=969"></script>
+<script src="/js/app-nav.js?v=1004"></script>
+<a class="lp-assistant-shortcut" href="/assistant.html"><svg aria-hidden="true" class="lp-app-nav-icon"><use href="/icons/linguistpro-ui.svg#lp-icon-sparkle"></use></svg><span data-i18n="assistantPage.title">Мой ИИ-ассистент</span></a>
 <!-- No-flash theme: apply the shared Studio theme choice (appTheme_v1) before paint. -->
 <script>(function(){try{var t=localStorage.getItem("appTheme_v1");if(t==="light")document.body.classList.add("theme-light");else if(t==="dark")document.body.classList.add("theme-dark");}catch(_){}})();</script>
 
@@ -3507,7 +3508,7 @@
       <a href="/db-diagnostics.html" target="_blank" rel="noopener" data-i18n="dashboard.secDiag">Диагностика системы</a>
       <a href="/privacy.html" target="_blank" rel="noopener" data-i18n="room.cloud.privacyLink">Конфиденциальность</a>
       <a href="/terms.html" target="_blank" rel="noopener" data-i18n="room.cloud.termsLink">Условия</a>
-      <button class="room-footer-version" id="roomFooterVersion" type="button" data-i18n-title="room.footer.about" title="О Зале">v3.11.1003</button>
+      <button class="room-footer-version" id="roomFooterVersion" type="button" data-i18n-title="room.footer.about" title="О Зале">v3.11.1004</button>
     </p>
   </div>
 </div>
@@ -3697,8 +3698,8 @@
      до TTL 30 мин), завершение — только явной кнопкой с подтверждением. -->
 
 <!-- i18n: locales BEFORE core (sets <html dir> for Hebrew) -->
-    <script src="/i18n/locales/ru.js?v=997"></script>
-    <script id="lpOptionalLocales" data-en="/i18n/locales/en.js?v=997" data-he="/i18n/locales/he.js?v=997">
+    <script src="/i18n/locales/ru.js?v=1004"></script>
+    <script id="lpOptionalLocales" data-en="/i18n/locales/en.js?v=1004" data-he="/i18n/locales/he.js?v=1004">
   // Existing callers translate synchronously during boot. Insert the saved language
   // at this parser position so it is ready before those callers execute.
   try {

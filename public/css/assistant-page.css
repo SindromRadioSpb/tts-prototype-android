@@ -1,0 +1,60 @@
+:root {
+  color-scheme: light dark;
+  --paper:#f6f3eb; --sheet:#fffcf5; --ink:#203635; --muted:#546463; --rule:#c5cec5;
+  --action:#184c4c; --action-text:#fff; --wash:#e8efea;
+}
+@media(prefers-color-scheme:dark) {
+  :root { --paper:#131e21; --sheet:#1b292b; --ink:#f4f1df; --muted:#beccc6; --rule:#425452; --action:#b9dfcf; --action-text:#122c2a; --wash:#253736; }
+}
+* { box-sizing:border-box }
+body { margin:0; background:var(--paper); color:var(--ink); font:16px/1.5 system-ui,sans-serif }
+.ap-hero { display:grid; align-items:end; min-height:clamp(190px,21vw,310px); color:white; background:#15373b linear-gradient(transparent,transparent) center/cover; background-image:linear-gradient(0deg,rgba(6,29,33,.93),rgba(6,29,33,.1) 95%),url('/art/gouache/studio-day.webp'); background-position:center 53% }
+.ap-hero-inner,main { width:min(100% - 40px,860px); margin-inline:auto }
+.ap-hero-inner { padding:28px 0 36px }
+.ap-hero h1 { margin:0; font:500 clamp(36px,5vw,68px)/1.07 Georgia,'Times New Roman',serif; letter-spacing:-.035em; text-shadow:0 2px 12px #173331 }
+.ap-hero p { margin:10px 0 0; font-size:clamp(16px,2vw,21px); text-shadow:0 1px 4px #0a2728 }
+main { padding:26px 0 72px }
+h2,h3,.ap-drawer>summary { font-family:Georgia,'Times New Roman',serif; font-weight:500 }
+h2 { font-size:32px; margin:0 } h3 { font-size:24px; margin:0 }
+.ap-connect { background:var(--sheet); border-block-start:3px solid #549083; padding:clamp(16px,3vw,32px); margin-block-end:18px }
+#apConn { margin:4px 0 16px; font-size:14px; color:var(--muted) }
+summary { cursor:pointer; font-weight:600; min-height:44px; padding:10px 0 }
+.ap-drawer { border-block-start:1px solid var(--rule); padding:4px 0 }
+.ap-drawer:last-child { border-block-end:1px solid var(--rule) }
+.ap-drawer>summary { font-size:23px }
+.ap-muted,.ap-ev { color:var(--muted) }
+.ap-ev { font-size:13px; overflow-wrap:anywhere }
+.ap-form { display:grid; gap:12px; padding-bottom:16px }
+input,textarea,select { font:inherit; color:var(--ink); background:var(--sheet); border:1px solid var(--rule); border-radius:6px; padding:10px; min-height:44px; max-width:100% }
+input,textarea { width:100% } textarea { min-height:128px; direction:rtl }
+label[for=apProvider] { display:block; margin:0 0 5px; color:var(--muted) }
+#apProvider { min-width:min(240px,100%) }
+#apProviderHelp { max-width:62ch; margin:12px 0 }
+#apFirst { padding:16px 20px; background:var(--wash); border-inline-start:3px solid #549083 }
+#apFirst p { margin:6px 0 14px; max-width:62ch }
+.ap-btn,#apSignin a { min-height:44px; display:inline-flex; align-items:center; padding:8px 17px; border-radius:7px; border:1px solid var(--action); font:600 15px/1.4 system-ui; cursor:pointer; background:var(--sheet); color:var(--action); text-decoration:none }
+.ap-primary,#apSignin a { background:var(--action); color:var(--action-text) }
+a { color:var(--action) }
+.ap-url { display:flex; flex-wrap:wrap; align-items:center; gap:12px }
+code { overflow-wrap:anywhere }
+#apOrders { padding:0; list-style:none }
+#apOrders li { border-top:1px solid var(--rule); padding:14px 0; overflow-wrap:anywhere }
+#apOrders li>a { display:inline-flex; align-items:center; min-height:44px; margin-inline-end:12px }
+#apManage { margin-top:10px; color:var(--muted) }
+.ap-warn { padding:10px; border-inline-start:3px solid #bc8838 }
+:focus-visible { outline:3px solid #318989; outline-offset:3px }
+[hidden] { display:none!important }
+@media (max-width:599px) {
+  main,.ap-hero-inner { width:calc(100% - 32px) }
+  .ap-hero { min-height:158px; background-image:linear-gradient(0deg,rgba(6,29,33,.94),rgba(6,29,33,.04)),url('/art/gouache/studio-day-m.webp') }
+  .ap-hero-inner { padding:24px 0 } main { padding-top:16px }
+}
+@media(prefers-color-scheme:dark) { .ap-hero { background-image:linear-gradient(0deg,#10242bf2,transparent),url('/art/gouache/studio-night.webp') } }
+@media(prefers-color-scheme:dark) and (max-width:599px) { .ap-hero { background-image:linear-gradient(0deg,#10242bf2,transparent),url('/art/gouache/studio-night-m.webp') } }
+#apProvider { margin:0; padding:0; border:0; display:flex; flex-wrap:wrap; gap:6px }
+#apProvider legend { font-size:14px; color:var(--muted); margin-bottom:8px }
+#apProvider label { position:relative; cursor:pointer }
+#apProvider input { position:absolute; opacity:0; width:1px; height:1px; min-height:0 }
+#apProvider span { display:inline-flex; align-items:center; min-height:44px; padding:6px 14px; border:1px solid var(--rule); border-radius:8px }
+#apProvider input:checked+span { background:var(--wash); border-color:var(--action); box-shadow:inset 0 0 0 1px var(--action); font-weight:600 }
+#apProvider input:focus-visible+span { outline:3px solid #318989; outline-offset:2px }

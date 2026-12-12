@@ -142,3 +142,20 @@ body.theme-dark .lp-footer-chip, body.ml-dark .lp-footer-chip { background: #052
 .lp-app-about .lp-about-links a { display: inline-flex; align-items: center; min-height: 44px; color: #1B4FB8; }
 .lp-app-about form { display: flex; justify-content: flex-end; }
 .lp-app-about .lp-about-close { min-height: 44px; padding: 0 18px; border-radius: 8px; border: 1px solid currentColor; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+
+.lp-assistant-shortcut { display: none; }
+html .lp-app-nav [data-nav-id="assistant"]::before { display: none; }
+html .lp-app-nav [data-nav-id="assistant"] svg { display: block; }
+@media (min-width:600px) and (max-width:1100px) {
+  html body nav.lp-app-nav { justify-content: safe center; overflow-x: auto; }
+  html body nav.lp-app-nav .lp-app-nav-item { padding-inline: 8px; flex-shrink: 0; }
+}
+@media (max-width:599px) {
+  html body .lp-app-nav [data-nav-id="assistant"] { display: none; }
+  body:not(.room-reading):not(.room-study) > .lp-assistant-shortcut {
+    display: flex; align-items: center; gap: 8px; width: fit-content; position: relative;
+    margin: 6px 12px 4px auto; padding: 0 15px; min-height: 44px; border-radius: 24px;
+    background: #163d44; color: white; text-decoration: none; font: 600 14px/1.2 system-ui;
+  }
+  [dir="rtl"] body > .lp-assistant-shortcut { margin-inline: auto 12px; }
+}

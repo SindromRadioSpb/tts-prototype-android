@@ -1,6 +1,3 @@
-// /assistant.html — the probe page of the assistant connector (plan 2026-12-10, Task 5). Stage B moves this
-// into the Studio; until then it shows the connector address, whether the assistant has called, orders and
-// their server events (the measurement's evidence).
 (function () {
   'use strict';
   var t = function (k, p) { return typeof window.t === 'function' ? window.t(k, p) : k; };
@@ -28,7 +25,7 @@
   }
 
   function providerHelp() {
-    var choice = $('apProvider').value || 'chatgpt';
+    var choice = $('apProvider').querySelector('input:checked')?.value || 'chatgpt';
     var url = choice === 'claude' ? 'https://claude.ai/settings/connectors' : choice === 'chatgpt' ? 'https://chatgpt.com/' : '';
     if (url) $('apSettings').href = url;
     show($('apSettings'), !!url);
@@ -50,9 +47,10 @@
     }
     providerHelp();
     show($('apFirst'), !!c);
-    var chat = /claude/i.test(name) ? 'https://claude.ai/new' : /chatgpt|openai/i.test(name) ? 'https://chatgpt.com/' : '';
+    var chat = /claude/i.test(name) ? 'https://claude.ai/new' : /chatgpt|openai|^dot$/i.test(name) ? 'https://chatgpt.com/' : '';
     if (chat) $('apChat').href = chat;
     show($('apChat'), !!chat);
+    show($('apManage'), !!c);
     show($('apDisconnect'), !!c);
     var stale = !!c && state.open_orders > 0 && (!c.last_seen_at || Date.now() - Date.parse(c.last_seen_at) > HINT_AFTER_MS);
     show($('apHint'), stale);
@@ -98,15 +96,18 @@
 
   async function refresh() {
     var r = await req('GET', '/api/me/assistant');
-    if (r.json && r.json.ok) render(r.json);
+    show($('apError'), !r.json?.ok);
+    if (r.json && r.json.ok) { render(r.json); show($('apBody'), true); }
     return r;
   }
 
   async function load() {
     var me = await req('GET', '/api/auth/me');
-    if (!me.json || !me.json.ok) { show($('apSignin'), true); return; }
+    var guest = me.status === 401 || (me.status === 200 && !me.json?.user);
+    show($('apSignin'), guest);
+    show($('apError'), !guest && !me.json?.ok);
+    if (guest || !me.json?.ok) return;
     csrf = me.json.csrf || '';
-    show($('apBody'), true);
     await refresh();
   }
 
@@ -123,7 +124,8 @@
   var off = $('apDisconnect');
   if (off) off.addEventListener('click', async function () { off.disabled = true; await req('DELETE', '/api/me/assistant/connection'); off.disabled = false; refresh(); });
 
+  $('apRetry').addEventListener('click', load);
   var ready = load();
-  setInterval(function () { if (document.visibilityState !== 'hidden') refresh(); }, 30000);
+  setInterval(function () { if (csrf && document.visibilityState !== 'hidden') refresh(); }, 30000);
   window.AssistantPage = { ready: ready, refresh: refresh, render: render };
 })();

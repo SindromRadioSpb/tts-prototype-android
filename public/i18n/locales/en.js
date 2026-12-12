@@ -5879,3 +5879,5 @@ Object.assign(window.I18N_LOCALES.en.assistantConsent, {"can":"It will be able t
 Object.assign(window.I18N_LOCALES.en.room.cloud, {"reviewLogin":"Reviewer sign-in"});
 // Editor connector (plan 2026-12-11-editor-connector): consent for the owner's editorial assistant.
 Object.assign(window.I18N_LOCALES.en.assistantConsent, {"editorClient": "The assistant “{client}” ({host}) asks for LinguistPro editor rights.", "editorCan": "It will be able to: take and publish News editions, orders and the Day overview, translate cards, correct published material and make lessons from the Mediatheque queue. What it publishes is public.", "editorCannot": "It will not be able to: change your settings, personal materials or learners' data.", "ownerOnly": "Only the LinguistPro owner grants editor rights. Sign in as the owner or deny."});
+
+Object.assign(window.I18N_LOCALES.en.assistantPage, {"lead": "Personal lessons from your photos and texts", "ask": "Ask in chat", "connectTitle": "Connection", "orderTitle": "Order from text", "ordersTitle": "My orders", "manage": "Manage connection", "retry": "Try again", "loadError": "Could not load your connection."});
