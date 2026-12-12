@@ -5892,3 +5892,40 @@ Object.assign(window.I18N_LOCALES.he.assistantConsent, {"editorClient": "העו�
 Object.assign(window.I18N_LOCALES.he.assistantPage, {"lead": "שיעורים אישיים מהתמונות ומהטקסטים שלך", "ask": "בקשה בצ׳אט", "connectTitle": "חיבור", "orderTitle": "הזמנה מטקסט", "ordersTitle": "ההזמנות שלי", "manage": "ניהול החיבור", "retry": "ניסיון נוסף", "loadError": "טעינת החיבור נכשלה."});
 
 Object.assign(window.I18N_LOCALES.he.assistantConsent, {"can": "יצירת שיעורים אישיים מתמונה או מטקסט, חיפוש לפי שם של שיעורים שנוצרו בעזרת העוזר ותיקון שורה לפי בקשתך.", "cannot": "שאר הספרייה, ההגדרות והשיעורים של לומדים אחרים נשארים פרטיים."});
+window.I18N_LOCALES.he.catalog = {
+  "tools": "כלים",
+  "export": "ייצוא JSON",
+  "search": "כותרת, מחבר, גיליון או #תגית",
+  "filters": "סינון ומיון",
+  "all": "כל החומרים",
+  "issues": "גיליונות",
+  "inbox": "חומרים שנוספו",
+  "collections": "אוספים",
+  "pages": "עמ׳ {value}",
+  "continue": "המשך קריאה",
+  "row": "שורה {value}",
+  "unknownIssue": "גיליון לא צוין",
+  "added": "נוסף בתאריך {value}",
+  "unknownDate": "ללא תאריך הוספה",
+  "range": "{first}–{last} מתוך {total}",
+  "empty": "לא נמצאו תוצאות",
+  "prev": "הקודם",
+  "next": "הבא",
+  "collection": "שם האוסף",
+  "apply": "הוספה לאוסף ({count})",
+  "changed": "באוסף {count} מתוך {total}.",
+  "tagError": "יש לבדוק את שם האוסף ואת פרטי הגיליון.",
+  "back": "חזרה לקבוצות",
+  "items": "חומרים: {count}",
+  "select": "בחירה של {value}",
+  "untitled": "ללא כותרת",
+  "finished": "נקרא",
+  "opened": "נפתח",
+  "unread": "טרם נפתח",
+  "details": "פרטים ופעולות",
+  "publication": "שם הפרסום",
+  "issue": "מספר גיליון",
+  "setIssue": "שיוך גיליון מאומת לקבוצה"
+};
+Object.assign(window.I18N_LOCALES.he.catalog, { selectedCollection:"אוסף מהחומרים שנבחרו", exportGroup:"ייצוא הקבוצה ({count})" });
+window.I18N_LOCALES.he.catalog.indexing = "טוען קטלוג… {count}";

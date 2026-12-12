@@ -5898,3 +5898,40 @@ Object.assign(window.I18N_LOCALES.ru.assistantConsent, {"editorClient": "Асс�
 Object.assign(window.I18N_LOCALES.ru.assistantPage, {"lead": "Личные уроки из ваших фото и текстов", "ask": "Попросите в чате", "connectTitle": "Подключение", "orderTitle": "Заказ по тексту", "ordersTitle": "Мои заказы", "manage": "Управление подключением", "retry": "Повторить", "loadError": "Не удалось загрузить подключение."});
 
 Object.assign(window.I18N_LOCALES.ru.assistantConsent, {"can": "Создавать личные уроки из фото и текста, находить по названию уроки, созданные через помощника, и исправлять выбранную строку по вашей просьбе.", "cannot": "Остальные личные материалы, настройки и уроки других учеников остаются закрытыми."});
+window.I18N_LOCALES.ru.catalog = {
+  "tools": "Инструменты",
+  "export": "Экспорт JSON",
+  "search": "Название, автор, выпуск или #тег",
+  "filters": "Фильтры и сортировка",
+  "all": "Все материалы",
+  "issues": "Выпуски",
+  "inbox": "Поступления",
+  "collections": "Коллекции",
+  "pages": "с. {value}",
+  "continue": "Продолжить чтение",
+  "row": "Строка {value}",
+  "unknownIssue": "Выпуск не указан",
+  "added": "Добавлено {value}",
+  "unknownDate": "Без даты поступления",
+  "range": "{first}–{last} из {total}",
+  "empty": "Ничего не найдено",
+  "prev": "Назад",
+  "next": "Дальше",
+  "collection": "Название коллекции",
+  "apply": "Добавить в коллекцию ({count})",
+  "changed": "В коллекции {count} из {total}.",
+  "tagError": "Проверьте название коллекции и заполнение обоих полей выпуска.",
+  "back": "К списку групп",
+  "items": "Материалов: {count}",
+  "select": "Выбрать «{value}»",
+  "untitled": "Без названия",
+  "finished": "Прочитано",
+  "opened": "Открывали",
+  "unread": "Не открывали",
+  "details": "Карточка и действия",
+  "publication": "Название издания",
+  "issue": "Номер выпуска",
+  "setIssue": "Указать проверенный выпуск для группы"
+};
+Object.assign(window.I18N_LOCALES.ru.catalog, { selectedCollection:"В коллекцию из выбранного", exportGroup:"Экспорт группы ({count})" });
+window.I18N_LOCALES.ru.catalog.indexing = "Загрузка каталога… {count}";

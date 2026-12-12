@@ -5883,3 +5883,40 @@ Object.assign(window.I18N_LOCALES.en.assistantConsent, {"editorClient": "The ass
 Object.assign(window.I18N_LOCALES.en.assistantPage, {"lead": "Personal lessons from your photos and texts", "ask": "Ask in chat", "connectTitle": "Connection", "orderTitle": "Order from text", "ordersTitle": "My orders", "manage": "Manage connection", "retry": "Try again", "loadError": "Could not load your connection."});
 
 Object.assign(window.I18N_LOCALES.en.assistantConsent, {"can": "Create personal lessons from photos or text, find assistant-made lessons by title and correct a selected line at your request.", "cannot": "Your other materials, settings and other learners’ lessons stay private."});
+window.I18N_LOCALES.en.catalog = {
+  "tools": "Tools",
+  "export": "Export JSON",
+  "search": "Title, author, issue or #tag",
+  "filters": "Filters and sorting",
+  "all": "All materials",
+  "issues": "Issues",
+  "inbox": "Arrivals",
+  "collections": "Collections",
+  "pages": "pp. {value}",
+  "continue": "Continue reading",
+  "row": "Row {value}",
+  "unknownIssue": "Issue unspecified",
+  "added": "Added {value}",
+  "unknownDate": "No arrival date",
+  "range": "{first}–{last} of {total}",
+  "empty": "No matches",
+  "prev": "Previous",
+  "next": "Next",
+  "collection": "Collection name",
+  "apply": "Add to collection ({count})",
+  "changed": "In collection: {count} of {total}.",
+  "tagError": "Check the collection name and both issue fields.",
+  "back": "Back to groups",
+  "items": "Materials: {count}",
+  "select": "Select “{value}”",
+  "untitled": "Untitled",
+  "finished": "Finished",
+  "opened": "Opened",
+  "unread": "Unopened",
+  "details": "Details and actions",
+  "publication": "Publication name",
+  "issue": "Issue number",
+  "setIssue": "Assign a verified issue to the group"
+};
+Object.assign(window.I18N_LOCALES.en.catalog, { selectedCollection:"Collect selected materials", exportGroup:"Export group ({count})" });
+window.I18N_LOCALES.en.catalog.indexing = "Loading catalog… {count}";
