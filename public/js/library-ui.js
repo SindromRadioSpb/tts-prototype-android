@@ -8840,6 +8840,15 @@ function attachReaderMorph(mount, overrides) {
   return readerMorph;
 }
 
+window.addEventListener('lp:assistant-layer-restored', event => {
+  if (!readerTextId || readerTextId !== String(event.detail?.textId)) return;
+  const gloss = window.WordGloss;
+  const mount = activeReaderMorphMount();
+  if (!mount || !gloss) return;
+  if (gloss.enabled('room', 'Gloss')) window.WordGlossAI?.paintMount(mount);
+  if (gloss.enabled('room', 'Ribbon')) gloss.refreshRibbon(mount);
+});
+
 function activeReaderMorphMount() {
   return materialsInlineState && materialsInlineState.expanded ? $('roomReader') : $('roomReaderTable');
 }

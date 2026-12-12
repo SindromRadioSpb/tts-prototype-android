@@ -384,9 +384,10 @@
     var rows = await ldb.getSentences(item.id);
     var remote = text.word_gloss_ai_layer;
     var restored = remote?.rows?.length ? await ai.remember(remote, rows) : null;
+    if (restored?.stored) window.dispatchEvent(new CustomEvent('lp:assistant-layer-restored', { detail: { textId: item.id } }));
     var layer = await ai.portable(rows);
-    var known = new Set((remote?.rows || []).map(function (r) { return r.key; }));
-    var missing = (layer?.rows || []).filter(function (r) { return !known.has(r.key); });
+    var known = new Set((remote?.rows || []).map(function (r) { return JSON.stringify([r.order_index, r.key]); }));
+    var missing = (layer?.rows || []).filter(function (r) { return !known.has(JSON.stringify([r.order_index, r.key])); });
     if (missing.length) {
       var saved = await jfetch("POST", "/api/learner/artifacts/put", { artifact_key: item.text_key, updated_at: item.updated_at,
         restore_assistant_layer: true, payload: { word_gloss_ai_layer: { schema: layer.schema, rows: missing } } });
