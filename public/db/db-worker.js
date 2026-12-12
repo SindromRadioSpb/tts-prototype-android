@@ -23,7 +23,7 @@
 //           | { id, ok: false, error: string }
 
 import { Factory, SQLITE_OPEN_READWRITE, SQLITE_OPEN_CREATE } from './sqlite-api.js';
-import { MIGRATIONS } from './migrations.js';
+import { MIGRATIONS } from './migrations.js?v=1009';
 import { computeVfsOrder } from './vfs-order.js';
 
 let sqlite3 = null;

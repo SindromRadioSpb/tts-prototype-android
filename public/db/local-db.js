@@ -1,5 +1,5 @@
 import { normalizeChanges, createChangeBatcher } from './change-scope.js?v=727';
-import { MATERIAL_SENTENCES_SQL, EXPORT_SENTENCES_SQL } from './material-read.js?v=815';
+import { MATERIAL_SENTENCES_SQL, EXPORT_SENTENCES_SQL } from './material-read.js?v=1009';
 export { changesAffect, mergeChanges, normalizeChanges } from './change-scope.js?v=727';
 // local-db.js — API shim поверх db-worker.js.
 // Интерфейс максимально близок к серверным REST endpoints,
@@ -50,7 +50,7 @@ import '../js/catalog-discovery-core.js?v=975';
 import '../js/mediatheque-core.js';
 import '../js/mediatheque-local-repository.js';
 import '../js/mediatheque-metadata.js';
-import { LEXICAL_RESOLUTION_SCHEMA_SQL } from './migrations.js';
+import { LEXICAL_RESOLUTION_SCHEMA_SQL } from './migrations.js?v=1009';
 import { encodeBrowseCursor, decodeBrowseCursor, fingerprintBrowseFilters, normalizeBrowseFilters, ROOM_B6_LIMITS } from '../js/room-b6-core.js?v=971';
 
 const _nakdanDerived = globalThis.NakdanDerivedCore;
@@ -458,7 +458,7 @@ async function _initializeLocalDB() {
 
 function _spawnWorker() {
   if (typeof _dbJournal !== 'undefined') _dbJournal.record({ phase: 'worker-module-loading', event: 'worker-created' });
-  _worker = new Worker('/db/db-worker-runtime.js?v=869', { type: 'module' });
+  _worker = new Worker('/db/db-worker-runtime.js?v=1009', { type: 'module' });
   _worker.onmessage = ({ data }) => {
     if (data.kind === 'diagnostic-phase') { _dbJournal.record(data.snapshot); return; }
     if (data.kind === 'committed') {
