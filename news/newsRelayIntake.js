@@ -9,6 +9,7 @@ const Outlets = require('../public/js/news-outlets');
 const C = require('./newsPackCore');
 const { NewsError, dbGet, dbRun } = require('../db/newsRepo');
 const { canFetchArchiveImage } = require('./harvest/newsHarvestSources');
+const { RECOVERED, RECOVERY_WINDOW } = require('./harvest/newsRelayRecovery');
 const { bodyOf } = require('./harvest/newsBody');
 
 const MAX_ITEMS = 300, MAX_PHOTO = 600 * 1024, FUTURE_SLACK_MS = 5 * 60e3, MAX_TEXT = 200 * 1024, MAX_IMAGES = 12, PHOTO_DAYS = 3;
@@ -87,11 +88,17 @@ function createRelayIntake({ db, outletState, index = { refresh: async () => {} 
       if (!cur) {
         // A page whose canonical address is already in the slice under another key is the same article.
         if (canonical && canonical !== key && await dbGet(db, 'SELECT 1 FROM news_harvest_items WHERE url_key=? OR canonical_key=?', [canonical, canonical])) { result.kept++; continue; }
+        // Only a newly accepted PC recovery can change the display day. Never re-date a
+        // retry or an existing URL. first_seen_at still drives expiry and edition selection.
+        const age = Date.parse(f.firstSeen) - Date.parse(f.feedPub);
+        const recovered = it.recovered === true && firstSeen && firstSeen === it.first_seen_at && firstSeen <= nowIso
+          && f.feedPub === it.feed_pub_at && age >= 0 && age <= RECOVERY_WINDOW;
+        const origin = recovered ? RECOVERED : 'relay';
         await dbRun(db, `INSERT INTO news_harvest_items(url_key, outlet_id, url, feed_title, feed_section, feed_image, feed_pub_at, first_seen_at, status, reason,
           published_at, section, content_type, title_he, subtitle_he, lead_he, paywalled, full_ok, chars, images, data_json, canonical_key, run_id)
           VALUES (?,?,?,?,?,?,?,?,'ready',?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         [key, b.outlet_id, url, f.feedTitle, f.feedSection, f.feedImage, f.feedPub, f.firstSeen, f.reason, f.published, f.section, f.contentType, f.title, f.subtitle, f.lead,
-          f.paywalled, f.fullOk, f.chars, f.images, body, canonical, 'relay:' + b.batch_id.slice(0, 12)]);
+          f.paywalled, f.fullOk, f.chars, f.images, body, canonical, origin + ':' + b.batch_id.slice(0, 12)]);
         result.accepted++; touched.push(key);
       } else if (body && !cur.data_json && !cur.data_gz) {
         // The text only grows: a card that came without it gets it; the first-seen time stays.
