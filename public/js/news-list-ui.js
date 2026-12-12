@@ -295,7 +295,13 @@
       sliceSec.hidden = !c.slice || s.kind === "learn";
       counts.textContent = fill(t("news.overview.counts", "Учебных {learn} · в срезе {slice}"), c);
       var none = s.translatedOnly ? !(s.kind === "slice" ? c.slice : s.kind === "learn" ? c.learn : c.learn + c.slice) : !c.learn && !c.slice;
-      empty.hidden = !none; counts.hidden = none;
+      var tr = lastData && lastData.translation;
+      var showCoverage = tr && tr.pending && s.kind !== "learn";
+      if (showCoverage) {
+        counts.textContent += " · " + fill(t("news.list.coverage", "Переведено {complete} из {total}"), tr)
+          + " · " + fill(s.translatedOnly ? t("news.list.hidden", "Скрыто фильтром: {pending}") : t("news.list.pending", "Ждут перевода: {pending}"), tr);
+      }
+      empty.hidden = !none; counts.hidden = none && !showCoverage;
       if (none) {
         var when = rangeText() || (lastData && lastData.day ? dayLabel(lastData.day, loc) : "");
         empty.textContent = lastData && lastData.building ? t("news.list.building", "Список новостей собирается после обновления сервера — откройте страницу через пару минут.") : s.q ? fill(t("news.list.emptyQuery", "Ничего не найдено за {when} по запросу «{q}»"), { when: when, q: s.q })

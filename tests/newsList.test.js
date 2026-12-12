@@ -150,6 +150,7 @@ test('translated-only counts and pages include ready slice cards and never exclu
   const p = { day: '2026-11-21', translatedOnly: true };
   const first = await L.list(p);
   assert.deepEqual(first.counts, { learn: 1, slice: 61 });
+  assert.deepEqual(first.translation, { total: 64, complete: 61, pending: 3 });
   assert.equal(first.items[0].kind, 'learn');
   assert.equal(first.items.length, 60);
   assert.ok(first.items.filter(r => r.kind === 'slice').every(r => !r.translation_pending));

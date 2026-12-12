@@ -110,15 +110,28 @@ function createNewsList({ db, now = () => Date.now(), bodyOf = slicePara(db), ca
     if (p.edition) { where.push('i.edition_slot = ?'); params.push(p.edition); }
     if (p.story) { where.push('i.story_key = ?'); params.push(p.story); }
     if (Array.isArray(p.keys)) { where.push(`i.item_key IN (${p.keys.map(() => '?').join(',') || "''"})`); params.push(...p.keys); }
-    if (p.translatedOnly) where.push(`(i.kind = 'learn' OR (${completeSliceTranslation}))`);
     const match = p.q ? ftsQuery(p.q) : null;
     let from = 'news_index i';
     if (p.q && !match) where.push('0');
     if (match) { from = 'news_index i JOIN news_search s ON s.rowid = i.rid'; where.push('news_search MATCH ?'); params.push(match); }
-    const W = where.length ? 'WHERE ' + where.join(' AND ') : '';
-
+    // Coverage is for the same day/outlets/edition/search, before hiding untranslated cards.
+    // A lesson is a distinct indexed item, never a missing translation.
+    const predicate = () => where.length ? 'WHERE ' + where.join(' AND ') : '';
     const counts = { learn: 0, slice: 0 };
-    for (const r of await dbAll(db, `SELECT i.kind k, COUNT(*) n FROM ${from} ${W} GROUP BY i.kind`, params)) counts[r.k] = r.n;
+    const translation = { total: 0, complete: 0, pending: 0 };
+    for (const r of await dbAll(db, `SELECT i.kind k, COUNT(*) n,
+      SUM(CASE WHEN i.kind='slice' AND (${completeSliceTranslation}) THEN 1 ELSE 0 END) complete
+      FROM ${from} ${predicate()} GROUP BY i.kind`, params)) {
+      counts[r.k] = r.n;
+      if (r.k === 'slice') {
+        translation.total = r.n;
+        translation.complete = r.complete;
+        translation.pending = r.n - r.complete;
+        if (p.translatedOnly) counts.slice = r.complete;
+      }
+    }
+    if (p.translatedOnly) where.push(`(i.kind = 'learn' OR (${completeSliceTranslation}))`);
+    const W = predicate();
 
     const kindWhere = p.kind === 'learn' || p.kind === 'slice' ? (W ? W + ' AND' : 'WHERE') + ' i.kind = ?' : W;
     const kindParams = p.kind === 'learn' || p.kind === 'slice' ? [...params, p.kind] : params;
@@ -133,9 +146,9 @@ function createNewsList({ db, now = () => Date.now(), bodyOf = slicePara(db), ca
       for (const r of page) if (r.kind === 'learn' && cards.get(r.item_key)) r.card = cards.get(r.item_key);
     }
     if (p.q) for (const r of page) { const s = snippetOf(r, p.q, bodyOf ? await bodyOf(r) : []); if (s) r.snippet = s; }
-    return { building: !(await isBuilt()), day, prev, next, range, counts, items: page, next_cursor: rows.length > PAGE ? encodeCursor(offset + PAGE) : null, body_search_from: await horizon() };
+    return { building: !(await isBuilt()), day, prev, next, range, counts, translation, items: page, next_cursor: rows.length > PAGE ? encodeCursor(offset + PAGE) : null, body_search_from: await horizon() };
   }
   return { list };
 }
 
-module.exports = { createNewsList, snippetOf, PAGE };
+module.exports = { createNewsList, snippetOf, PAGE, completeSliceTranslation };

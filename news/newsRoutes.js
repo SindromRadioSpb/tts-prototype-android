@@ -572,11 +572,12 @@ function mountNewsRoutes(app, { repo, editorAuth, resolveUser, audit = () => {},
       const actor = await actorFor(req, res); if (!actor) return;
       try {
         const states = new Map((await outletState.list()).map(s => [s.outlet_id, s])), day = await outletState.dayCounts();
+        const coverage = await outletState.dayCoverage();
         res.json({ ok: true, can_switch: actor.kind === 'owner', outlets: Outlets.OUTLETS.map(o => {
           const st = states.get(o.id);
           return { outlet_id: o.id, name_he: o.name_he, name_latin: o.name_latin, color: o.color, group: o.group, region: o.region || null, priority: o.priority,
             enabled: st.enabled, route: st.route, has_adapter: !!sourceFor(o.id), probe: st.probe, probe_at: st.probe_at, probing: !!(harvester && harvester.isProbing && harvester.isProbing() === o.id), last_ok_at: st.last_ok_at, last_error: st.last_error, last_error_at: st.last_error_at,
-            day_count: day.get(o.id) || 0 };
+            day_count: day.get(o.id) || 0, coverage: coverage(o.id) };
         }) });
       } catch (e) { send(res, e); }
     });

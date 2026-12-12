@@ -29,7 +29,11 @@
   var OUTLET_CODES = ["DISABLED", "HOME_PC", "NO_ADAPTER", "BOT_CHALLENGE", "FEED_FAILED", "NEVER"];
   var RELAY_STALE_MS = 3 * 3600 * 1000; // the home PC is silent: spec 2026-11-26 §6.4
   function ilDateTime(iso) { try { return new Date(iso).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Jerusalem" }); } catch (_) { return iso; } }
-  function outletCodeText(err, t) { var code = String(err || "").split(":")[0]; return t("newsEditor.outlets.code." + code, t("newsEditor.outlets.code.FEED_FAILED", "ошибка ленты")); }
+  function outletCodeText(err, t) {
+    var code = String(err || "").replace(/^PC:/, "").split(":")[0];
+    if (code === "BACKFILL_INCOMPLETE") return t("newsEditor.outlets.incomplete", "Есть пропуск: восстановлено не всё");
+    return t("newsEditor.outlets.code." + code, t("newsEditor.outlets.code.FEED_FAILED", "ошибка ленты"));
+  }
   // The probe's score under the state (spec 2026-11-26 §5.2), and «Проверить» for the owner.
   function probeText(p, t) {
     var parts = [t("newsEditor.outlets.probe.full", "{n}/{of} полных текстов").replace("{n}", p.full).replace("{of}", p.sampled),
@@ -81,10 +85,18 @@
             ? (o.last_ok_at ? t("newsEditor.outlets.pcSilent", "ПК не присылал сбор с {time}").replace("{time}", ilDateTime(o.last_ok_at)) : t("newsEditor.outlets.pcNever", "ПК ещё не присылал сбор"))
           : o.last_ok_at ? t("newsEditor.outlets.lastOk", "последний сбор {time}").replace("{time}", ilDateTime(o.last_ok_at))
           : t("newsEditor.outlets.code.NEVER", "ещё не собиралось");
+        if (o.enabled && o.last_error && o.last_ok_at) {
+          state += " · " + t("newsEditor.outlets.lastOk", "последний сбор {time}").replace("{time}", ilDateTime(o.last_ok_at));
+        } else if (o.enabled && o.route === "server" && o.last_ok_at && (opts.now || Date.now()) - Date.parse(o.last_ok_at) > RELAY_STALE_MS) {
+          state += " · " + t("newsEditor.outlets.stale", "Нет свежего сбора более 3 ч");
+        }
+        var coverage = o.coverage && o.enabled ? h(doc, "div", { class: "ne-coverage",
+          text: t("newsEditor.outlets.today", "Сегодня: {total} · уроки: {learn} · в срезе переведено {complete} из {slice} · осталось {pending}")
+            .replace(/\{(\w+)\}/g, function (_, k) { return o.coverage[k]; }) }) : null;
         var route = o.route === "home_pc" ? t("newsEditor.outlets.code.HOME_PC", "с ПК") : t("newsEditor.outlets.routeServer", "сервер");
         body.appendChild(h(doc, "tr", { "data-outlet": o.outlet_id, "data-route": o.route, class: connectable ? (o.enabled ? "" : "ne-outlet-disabled") : "ne-outlet-off" }, [
           h(doc, "td", {}, [box]), h(doc, "th", { scope: "row" }, [h(doc, "span", { text: o.name_latin }), o.name_he !== o.name_latin ? h(doc, "div", { class: "ne-outlet-he" }, [h(doc, "bdi", { dir: "rtl", lang: "he", text: o.name_he })]) : null]),
-          h(doc, "td", { text: route }), h(doc, "td", { text: String(o.day_count || 0) }), h(doc, "td", {}, [h(doc, "span", { class: o.last_error ? "ne-outlet-error" : "", text: state }), probeCell(doc, o, opts, t)])]));
+          h(doc, "td", { text: route }), h(doc, "td", { text: String(o.day_count || 0) }), h(doc, "td", {}, [h(doc, "span", { class: o.last_error ? "ne-outlet-error" : "", text: state }), coverage, probeCell(doc, o, opts, t)])]));
       });
     });
     table.appendChild(body);

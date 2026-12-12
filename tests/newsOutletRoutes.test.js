@@ -33,12 +33,18 @@ async function setup(t, { freshMako = 0, harvester = null, legacy } = {}) {
 test('editor reads outlets with state', async t => {
   const { db, auth, call, outletState } = await setup(t);
   await outletState.recordPoll('ynet', { okAt: '2026-11-26T07:55:00.000Z' });
+  await dbRun(db, `INSERT INTO news_index(item_key,day,outlet_id,fresh_at,kind,title_he,title_ru,lead_he,lead_ru,updated_at) VALUES
+    ('p','2026-11-25','ynet','p','slice','א','а','ב',NULL,'p'),
+    ('x','2026-11-26','ynet','x','slice','א','а','ב',NULL,'x'),
+    ('y','2026-11-26','ynet','y','slice','א','а','ב','б','y'),
+    ('z','2026-11-26','ynet','z','learn','א',NULL,NULL,NULL,'z')`);
   for (const [k, at] of [['a', '2026-11-26T07:00:00.000Z'], ['b', '2026-11-25T09:00:00.000Z'], ['c', '2026-11-24T07:00:00.000Z']])
     await dbRun(db, `INSERT INTO news_harvest_items(url_key, outlet_id, url, first_seen_at, status) VALUES (?, 'ynet', ?, ?, 'ready')`, ['na_' + k.repeat(24), 'https://www.ynet.co.il/news/article/' + k, at]);
   const { key } = await auth.createEditor('owner', 'dot');
   const r = await call('GET', '/api/news/editor/outlets', { headers: { authorization: 'Bearer ' + key } });
   assert.equal(r.status, 200);
   const y = r.body.outlets.find(o => o.outlet_id === 'ynet'), m = r.body.outlets.find(o => o.outlet_id === 'mako'), c = r.body.outlets.find(o => o.outlet_id === 'c14');
+  assert.deepEqual(y.coverage, { day: "2026-11-26", total: 3, learn: 1, slice: 2, complete: 1, pending: 1 });
   assert.deepEqual([y.enabled, y.route, y.group, y.has_adapter, y.day_count, y.last_ok_at], [true, 'server', 'national', true, 2, '2026-11-26T07:55:00.000Z']);
   assert.deepEqual([m.enabled, m.has_adapter], [false, false]);
   assert.equal(c.route, 'home_pc');

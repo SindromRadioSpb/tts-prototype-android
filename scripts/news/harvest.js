@@ -29,7 +29,7 @@ async function main() {
   const cols = await new Promise((res, rej) => db.all('PRAGMA table_info(news_harvest_items)', (e, r) => e ? rej(e) : res(r || [])));
   if (!cols.some(c => c.name === 'data_gz')) await run(fs.readFileSync(path.join(__dirname, '..', '..', 'migrations', '092_news_body_gz.sql'), 'utf8'));
   // The archive goes to <out>/news-harvest/ (the server layout); move it up next to the user.
-  const harvester = createNewsHarvester({ db, dataDir: out, sources: only.length ? SOURCES.filter(s => only.includes(s.outlet_id)) : SOURCES,
+  const harvester = createNewsHarvester({ db, dataDir: out, homeRecovery: !!opt('--push'), sources: only.length ? SOURCES.filter(s => only.includes(s.outlet_id)) : SOURCES,
     limits: { pagesPerPoll: pages, ...(main ? { mainStories: main } : {}) }, log: m => console.log(m) });
   const push = opt('--push');
   if (push) {
@@ -47,10 +47,11 @@ async function main() {
       // Every feed of the outlet failed on the PC too: the server records an error, not a harvest (spec §6.4).
       const src = SOURCES.find(x => x.outlet_id === outletId);
       const feedErrors = (o.errors || []).filter(e => /^(FEED_FAILED|BOT_CHALLENGE):/.test(e));
-      const pollOk = !(src && feedErrors.length >= src.feeds.length);
+      const gap = (o.errors || []).find(e => /^(BACKFILL_INCOMPLETE:|BOT_CHALLENGE)/.test(e));
+      const pollOk = !gap && !!src && feedErrors.length < src.feeds.length;
       try {
         const sent = await pushPending({ db, origin, key, outletId, harvestedAt, photoOf: src2 => harvester.photoFor(src2), log: m => console.log(m),
-          pollOk, pollError: pollOk ? null : feedErrors[0] });
+          pollOk, pollError: pollOk ? null : gap || feedErrors[0] });
         console.log(`${outletId} → сервер: новых ${sent.accepted}, дополнено текстом ${sent.updated}, уже были ${sent.kept}, отклонено ${sent.rejected}; фото ${sent.photos_sent}, не удалось ${sent.photos_failed}`);
       } catch (e) { failed++; console.log(`${outletId} → сервер: не принято (${e && e.message})`); }
     }

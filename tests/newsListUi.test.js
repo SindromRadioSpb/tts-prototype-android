@@ -43,6 +43,16 @@ function ctxFor(document, responses, extra = {}) {
 }
 const page = (items, over = {}) => ({ ok: true, day: '2026-11-21', prev: '2026-11-20', next: null, counts: { learn: items.filter(i => i.kind === 'learn').length, slice: items.filter(i => i.kind === 'slice').length }, items, next_cursor: null, ...over });
 
+test('a translation filter hiding all cards explains the gap without another button', async () => {
+  const { document } = parseHTML('<html><body><main id="r"></main></body></html>');
+  const root = document.getElementById('r');
+  const { ctx } = ctxFor(document, [page([], { translation: { total: 22, complete: 0, pending: 22 } })]);
+  await LU.render(root, { view: 'overview', kind: 'all', translatedOnly: true }, ctx).ready;
+  const text = root.querySelector('.nw-ov-counts');
+  assert.equal(text.hidden, false);
+  assert.match(text.textContent, /Переведено 0 из 22 · Скрыто фильтром: 22/);
+});
+
 test('render: learn and slice sections with counts; Read link only on learn rows', async () => {
   const { document } = parseHTML('<html><body><main id="r"></main></body></html>');
   const root = document.getElementById('r');

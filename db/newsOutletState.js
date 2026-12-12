@@ -2,6 +2,8 @@
 // The owner's switch and the harvest state of each outlet (docs/superpowers/specs/2026-11-26-news-sources-expansion-design.md
 // §4, §8). The catalog itself (names, groups, domains) lives in public/js/news-outlets.js; this keeps what changes:
 // in the slice or not, harvested by the server or by the home PC, the last good harvest, the last error.
+const { israelDay } = require('./newsIndex');
+const { completeSliceTranslation } = require('./newsList');
 const Outlets = require('../public/js/news-outlets');
 const { NewsError } = require('./newsRepo');
 const { sourceFor } = require('../news/harvest/newsHarvestSources');
@@ -70,6 +72,18 @@ function createOutletState({ db, now = () => Date.now(), legacy = LEGACY }) {
     const rows = await dbAll(db, 'SELECT outlet_id, COUNT(*) n FROM news_harvest_items WHERE first_seen_at >= ? GROUP BY outlet_id', [new Date(now() - 24 * 3600e3).toISOString()]);
     return new Map(rows.map(r => [r.outlet_id, r.n]));
   }
-  return { list, get, harvestable, setEnabled, recordPoll, dayCounts, setProbe };
+  // Calendar day in Israel, visible unique cards only. dayCounts remains the raw rolling 24h metric.
+  async function dayCoverage() {
+    const day = israelDay(iso());
+    const rows = await dbAll(db, `SELECT i.outlet_id, COUNT(*) total, SUM(i.kind='learn') learn,
+      SUM(CASE WHEN i.kind='slice' AND (${completeSliceTranslation}) THEN 1 ELSE 0 END) complete
+      FROM news_index i WHERE i.day=? GROUP BY i.outlet_id`, [day]);
+    const byOutlet = new Map(rows.map(r => [r.outlet_id, r]));
+    return id => {
+      const { total = 0, learn = 0, complete = 0 } = byOutlet.get(id) || {};
+      return { day, total, learn, slice: total - learn, complete, pending: total - learn - complete };
+    };
+  }
+  return { list, get, harvestable, setEnabled, recordPoll, dayCounts, dayCoverage, setProbe };
 }
 module.exports = { createOutletState, LEGACY };
