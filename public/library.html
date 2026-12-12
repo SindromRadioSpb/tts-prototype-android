@@ -3341,10 +3341,17 @@
 <style>.subtitle-speech-badge::after { content: attr(aria-label); }</style>
   <link rel="stylesheet" href="/css/lp-gouache.css?v=969">
   <link rel="stylesheet" href="/css/assistant-studio.css?v=986">
+<style>
+@media (max-width:599px) {
+  body:not(.room-reading):not(.room-study) .room-head-controls .lp-assistant-shortcut {
+    display:inline-flex; align-items:center; min-height:44px; gap:4px; padding:0 8px;
+    border-radius:8px; background:#163d44; color:white; text-decoration:none; font:600 13px/1.2 system-ui;
+  }
+}
+</style>
 </head>
 <body>
 <script src="/js/app-nav.js?v=1004"></script>
-<a class="lp-assistant-shortcut" href="/assistant.html"><svg aria-hidden="true" class="lp-app-nav-icon"><use href="/icons/linguistpro-ui.svg#lp-icon-sparkle"></use></svg><span data-i18n="assistantPage.title">Мой ИИ-ассистент</span></a>
 <!-- No-flash theme: apply the shared Studio theme choice (appTheme_v1) before paint. -->
 <script>(function(){try{var t=localStorage.getItem("appTheme_v1");if(t==="light")document.body.classList.add("theme-light");else if(t==="dark")document.body.classList.add("theme-dark");}catch(_){}})();</script>
 
@@ -3361,6 +3368,7 @@
       <p class="room-subtitle" data-i18n="room.header.subtitle">Двуязычная библиотека</p>
     </div>
     <div class="room-head-controls">
+      <a class="lp-assistant-shortcut" href="/assistant.html"><svg aria-hidden="true" class="lp-app-nav-icon"><use href="/icons/linguistpro-ui.svg#lp-icon-sparkle"></use></svg><span data-i18n="assistantStudio.provider">Мой ИИ-ассистент</span></a>
       <!-- Кросс-навигация: Зал ↔ Студия (нет тупиков и в PWA-режиме); компактная иконка —
            текстовая ссылка «📝 Студия» живёт в футере (заголовок @380px не должен ломаться) -->
       <a id="roomStudioLink" class="room-theme-btn room-studio-link room-vf1-focus" href="/" aria-label="Студия" data-room-icon="lp-mark-studio" data-i18n-title="room.header.studio" data-i18n-aria-label="room.header.studio" title="Студия"><span class="room-icon-fallback" aria-hidden="true">📝</span></a>
@@ -3508,7 +3516,7 @@
       <a href="/db-diagnostics.html" target="_blank" rel="noopener" data-i18n="dashboard.secDiag">Диагностика системы</a>
       <a href="/privacy.html" target="_blank" rel="noopener" data-i18n="room.cloud.privacyLink">Конфиденциальность</a>
       <a href="/terms.html" target="_blank" rel="noopener" data-i18n="room.cloud.termsLink">Условия</a>
-      <button class="room-footer-version" id="roomFooterVersion" type="button" data-i18n-title="room.footer.about" title="О Зале">v3.11.1004</button>
+      <button class="room-footer-version" id="roomFooterVersion" type="button" data-i18n-title="room.footer.about" title="О Зале">v3.11.1005</button>
     </p>
   </div>
 </div>
