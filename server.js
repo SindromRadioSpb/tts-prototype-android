@@ -1329,7 +1329,7 @@ app.use("/mockups", express.static(path.join(__dirname, "mockups")));
 const SHELL_INTEGRITY_PATHS = [
   "/tutor-connect.html",
   "/js/cloud-sync.js?v=989",
-  "/js/personal-corrections.js?v=985",
+  "/js/personal-corrections.js?v=995",
   "/js/dot-corpora-owner.js?v=946",
   "/css/tutor-connect.css?v=1",
   "/js/tutor-connect.js?v=1",
@@ -1508,7 +1508,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/pealim-function-links.js?v=802",
   "/js/ru-forms.js?v=739",
   "/js/word-gloss.js?v=908",
-  "/js/word-gloss-ai.js?v=944",
+  "/js/word-gloss-ai.js?v=995",
   "/js/atlas-context-contract.js?v=879",
   "/js/atlas-context-addressed.js?v=879",
   "/js/atlas-context-rc32-loader.js?v=879",

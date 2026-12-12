@@ -206,7 +206,22 @@ const T = (s) => s;   // canonical UTC-Z literals below
     const logA2 = await api("GET", "/api/learner/log?limit=100", { cookie: cookieA });
     eq(logA2.json.rows.length === 4, "user A's rows must be untouched by user2's ingest");
 
-    // delete user A = forget-the-stream over the NEW 021 tables via the dynamic sweep
+    // Bootstrap signs in as the owner, which production correctly protects from deletion.
+    const ownerDelete = await api("POST", "/api/account/delete", { cookie: cookieA, csrf: csrfA, body: { confirm: "DELETE" } });
+    eq(ownerDelete.status === 403 && ownerDelete.json?.error === "OWNER_DELETE_FORBIDDEN",
+      "bootstrap owner must be protected from account deletion");
+
+    // Reuse tenant A and its recorded events as a member only in the disposable fixture.
+    // Session validation reads the current DB role; production auth and deletion are unchanged.
+    const fixtureDb = new sqlite3.Database(path.join(scratch, "app.db"));
+    try {
+      await new Promise((resolve, reject) => fixtureDb.run(
+        "UPDATE users SET role = 'member' WHERE id = ? AND role = 'owner'", [userA],
+        function (e) { if (e) reject(e); else if (this.changes !== 1) reject(new Error("expected one scratch owner")); else resolve(); },
+      ));
+    } finally { await new Promise((resolve, reject) => fixtureDb.close(e => e ? reject(e) : resolve())); }
+
+    // delete member A = forget-the-stream over the NEW 021 tables via the dynamic sweep
     const del = await api("POST", "/api/account/delete", { cookie: cookieA, csrf: csrfA, body: { confirm: "DELETE" } });
     eq(del.status === 200 && del.json.tablesPurged.includes("review_log") && del.json.tablesPurged.includes("learner_events") && del.json.tablesPurged.includes("ingest_batches"),
       "dynamic sweep must cover the 021 tables without touching identityRepo");
@@ -227,7 +242,7 @@ const T = (s) => s;   // canonical UTC-Z literals below
     await stop(srv.c).catch(() => {});
     try { fs.rmSync(scratch, { recursive: true, force: true }); } catch (_) {}
   }
-  const total = 24;
+  const total = 25;
   if (failures.length) {
     console.error(`smoke:learner-ingest FAIL (${total - failures.length}/${total})`);
     for (const f of failures) console.error("  ✗ " + f);
