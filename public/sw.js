@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.1001";
+const CACHE_VERSION = "v3.11.1002";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -238,7 +238,7 @@ const PRECACHE_URLS = [
   "/js/train-queue.js?v=461",
   "/js/retention-report.js?v=461",
   // CLG-P3 — Cloud Sync engine (dormant until explicit login+sync)
-  "/js/cloud-sync.js?v=989",
+  "/js/cloud-sync.js?v=1002",
   "/js/personal-corrections.js?v=995",
   "/js/assistant-studio.js?v=986",
   "/css/assistant-studio.css?v=986",

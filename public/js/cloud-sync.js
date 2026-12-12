@@ -362,6 +362,39 @@
     var raw = await _pipe(_bytesFromB64(String(payload.data || "")), new DecompressionStream("gzip"));
     return JSON.parse(new TextDecoder().decode(raw));
   }
+  // Older slim uploads omitted the assistant's word hints. Reconcile the one lesson being
+  // read, even if the text timestamps already match. The repair upload can only fill
+  // missing hints of the same cloud revision. It never uploads the local text or state.
+  var repairedLesson = '', lastLayerCheck = '', lastLayerCheckAt = 0;
+  async function repairOpenAssistantLayer(ldb, local, server, userId) {
+    if (typeof location === 'undefined' || !globalThis.WordGlossAI || typeof ldb.getSentences !== 'function') return;
+    var query = new URLSearchParams(location.search);
+    var key = query.get('open'), id = query.get('my_text');
+    if ((!key || !key.startsWith('assistant:ao_')) && !id) return;
+    var item = local.find(function (x) { return (key ? x.text_key === key : String(x.id) === id) && /^assistant:ao_[0-9a-f]{24}$/.test(x.text_key); });
+    if (!item || item.updated_at !== server.get(item.text_key)) return;
+    var version = JSON.stringify([userId, item.text_key, item.updated_at]);
+    if (repairedLesson === version || (lastLayerCheck === version && Date.now() - lastLayerCheckAt < 30000)) return;
+    lastLayerCheck = version; lastLayerCheckAt = Date.now();
+    var got = await jfetch("GET", "/api/learner/artifacts/get?key=" + encodeURIComponent(item.text_key));
+    if (got.status !== 200 || !got.json.ok || got.json.updated_at !== item.updated_at) return;
+    var text = got.json.payload?.texts?.[0];
+    if (!text || text.text_key !== item.text_key) return;
+    var ai = globalThis.WordGlossAI;
+    var rows = await ldb.getSentences(item.id);
+    var remote = text.word_gloss_ai_layer;
+    var restored = remote?.rows?.length ? await ai.remember(remote, rows) : null;
+    var layer = await ai.portable(rows);
+    var known = new Set((remote?.rows || []).map(function (r) { return r.key; }));
+    var missing = (layer?.rows || []).filter(function (r) { return !known.has(r.key); });
+    if (missing.length) {
+      var saved = await jfetch("POST", "/api/learner/artifacts/put", { artifact_key: item.text_key, updated_at: item.updated_at,
+        restore_assistant_layer: true, payload: { word_gloss_ai_layer: { schema: layer.schema, rows: missing } } });
+      if (!saved.json?.ok || saved.json.reason === 'VERSION_CHANGED') return;
+    }
+    // A second device may backfill the missing layer after this one opened the lesson.
+    if (!restored?.rejected && (remote?.rows?.length || 0) + missing.length >= rows.length) repairedLesson = version;
+  }
   async function syncArtifacts(ldb, session, opts) {
     opts = opts || {};
     var consents = (session && session.consents) || {};
@@ -468,6 +501,10 @@
         // один объект, сериализуется дважды). В slim полки пусты; приёмник (importBundle) и серверные
         // читатели берут верхний texts — дубль удваивал вес длинного медиатекста (11,4 → 6,7 МБ).
         if (slim && bundle && bundle.library && Array.isArray(bundle.texts)) delete bundle.library;
+        if (slim && /^assistant:ao_[0-9a-f]{24}$/.test(t.text_key) && globalThis.WordGlossAI && bundle?.texts?.length === 1) {
+          var lesson = bundle.texts[0];
+          lesson.word_gloss_ai_layer = await globalThis.WordGlossAI.portable(lesson.rows);
+        }
         var put = await jfetch("POST", "/api/learner/artifacts/put", {
           artifact_key: t.text_key, updated_at: t.updated_at, payload: bundle,
           replace_equal: needMigrate ? true : undefined,
@@ -526,6 +563,8 @@
         try { console.warn("[cloud-sync] artifact DOWN import failed:", key, e3 && e3.message); } catch (_) {}
       }
     }
+    try { await repairOpenAssistantLayer(ldb, local, server, session.user?.id); }
+    catch (e) { out.failed.push({ error: 'ASSISTANT_LAYER_SYNC', detail: String(e && e.message || e) }); }
     if (reconciledDirty) {
       try {
         var keep = {};

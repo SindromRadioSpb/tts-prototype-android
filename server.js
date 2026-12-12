@@ -1328,7 +1328,7 @@ app.use("/mockups", express.static(path.join(__dirname, "mockups")));
 // activates a new shell cache, so a mixed release fails closed and retries.
 const SHELL_INTEGRITY_PATHS = [
   "/tutor-connect.html",
-  "/js/cloud-sync.js?v=989",
+  "/js/cloud-sync.js?v=1002",
   "/js/personal-corrections.js?v=995",
   "/js/dot-corpora-owner.js?v=946",
   "/css/tutor-connect.css?v=1",
