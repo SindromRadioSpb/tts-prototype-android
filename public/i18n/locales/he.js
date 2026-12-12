@@ -5817,6 +5817,8 @@ window.I18N_LOCALES.he.news.region = {"north":"צפון","jerusalem":"ירושל
 // News sources expansion W2 (spec 2026-11-26 §6): C14 from the home PC — honest status and the PC's keys.
 window.I18N_LOCALES.he.news.relay = {"line":"נאסף מהמחשב הביתי · איסוף אחרון {time}","stale":"נאסף מהמחשב הביתי · המחשב לא שלח איסוף מאז {time}","never":"נאסף מהמחשב הביתי · המחשב עדיין לא שלח איסוף"};
 Object.assign(window.I18N_LOCALES.he.newsEditor.outlets, {"pcSilent":"המחשב לא שלח איסוף מאז {time}","pcNever":"המחשב עדיין לא שלח איסוף"});
+Object.assign(window.I18N_LOCALES.he.news.list, {"coverage":"תורגמו {complete} מתוך {total}","hidden":"הוסתרו בסינון: {pending}","pending":"ממתינות לתרגום: {pending}"});
+Object.assign(window.I18N_LOCALES.he.newsEditor.outlets, {"incomplete":"לא כל הפער הושלם","stale":"אין איסוף חדש כבר יותר משלוש שעות","today":"היום: {total} · שיעורים: {learn} · תורגמו בעדכון: {complete} מתוך {slice} · נותרו: {pending}"});
 window.I18N_LOCALES.he.newsEditor.relay = {"title":"איסוף מהמחשב","hint":"המפתח של המחשב הביתי רק מעביר כתבות שנאספו מכלי תקשורת החסומים לשרת (C14). הוא מוצג פעם אחת; שמרו אותו בקובץ עבור מתזמן המשימות של Windows.","create":"הנפקת מפתח למחשב","label":"מחשב ביתי","used":"שימוש אחרון {time}"};
 // News sources W3 (spec 2026-11-26 §5.2): the outlet probe in the owner's list.
 Object.assign(window.I18N_LOCALES.he.newsEditor.outlets, {"probe":{"full":"{n}/{of} טקסטים מלאים","date":"תאריך {n}","author":"כותב {n}","photo":"תמונה {n}","paywalled":"בתשלום {n}","promoted":"פרסומות {n}","challenged":"האתר חסום לאיסוף","running":"נבדק…","run":"בדיקה","started":"הבדיקה התחילה — כדקה","busy":"בדיקה אחרת כבר רצה"},"force":"הבדיקה לא עברה — להפעיל בכל זאת"});

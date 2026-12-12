@@ -26,7 +26,7 @@ function itemOf(row) {
 
 // → { batch_id, accepted, updated, kept, rejected, photos_sent, photos_failed }
 async function pushPending({ db, origin, key, outletId, harvestedAt, fetchImpl = globalThis.fetch, photoOf, sleep = ms => new Promise(r => setTimeout(r, ms)), log = () => {},
-  maxBatchBytes = BATCH_BYTES, pollOk = true, pollError = null }) {
+  now = () => Date.now(), maxBatchBytes = BATCH_BYTES, pollOk = true, pollError = null }) {
   await ensureTables(db);
   const auth = { authorization: 'Bearer ' + key };
   const out = { batch_id: null, accepted: 0, updated: 0, kept: 0, rejected: 0, photos_sent: 0, photos_failed: 0 };
@@ -66,7 +66,7 @@ async function pushPending({ db, origin, key, outletId, harvestedAt, fetchImpl =
       [it.url_key, bodyOf(it) ? 1 : 0, at]);
   }
   // Photos of the cards the server has with their text (recent ones), not sent yet.
-  const since = new Date(Date.now() - PHOTO_DAYS * 86400e3).toISOString();
+  const since = new Date(now() - PHOTO_DAYS * 86400e3).toISOString();
   const withBody = await all(db, `SELECT i.* FROM news_harvest_items i JOIN relay_sent s ON s.url_key=i.url_key WHERE i.outlet_id=? AND s.body_sent=1 AND i.first_seen_at>=?`, [outletId, since]);
   const tried = new Map((await all(db, 'SELECT src, status, tries FROM relay_photos')).map(r => [r.src, r]));
   for (const row of withBody) {

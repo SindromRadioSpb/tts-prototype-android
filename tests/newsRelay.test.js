@@ -248,7 +248,7 @@ const jpegBytes = () => sharp({ create: { width: 800, height: 500, channels: 3, 
 
 test('all ready rows go, with and without body', async t => {
   const s = await relayServer(t), pc = await pcDbWithPilot(), jpeg = await jpegBytes();
-  const r = await pushPending({ db: pc, origin: s.base, key: s.key, outletId: 'c14', harvestedAt: '2026-11-26T03:34:19.000Z', fetchImpl: s.fetchImpl, photoOf: async () => jpeg, sleep: async () => {} });
+  const r = await pushPending({ db: pc, now: () => Date.parse('2026-11-26T06:00:00Z'), origin: s.base, key: s.key, outletId: 'c14', harvestedAt: '2026-11-26T03:34:19.000Z', fetchImpl: s.fetchImpl, photoOf: async () => jpeg, sleep: async () => {} });
   assert.deepEqual([r.accepted, r.updated, r.rejected, r.photos_sent, r.photos_failed], [10, 0, 0, 9, 0]);
   const rows = await c14Rows(s.db);
   assert.equal(rows.length, 10, 'the queued page stays on the PC');
@@ -257,14 +257,14 @@ test('all ready rows go, with and without body', async t => {
 });
 test('lost response → same batch_id, no duplicates', async t => {
   const s = await relayServer(t, { dropFirstReply: true }), pc = await pcDbWithPilot();
-  const r = await pushPending({ db: pc, origin: s.base, key: s.key, outletId: 'c14', harvestedAt: '2026-11-26T03:34:19.000Z', fetchImpl: s.fetchImpl, photoOf: async () => { throw new Error('skip'); }, sleep: async () => {} });
+  const r = await pushPending({ db: pc, now: () => Date.parse('2026-11-26T06:00:00Z'), origin: s.base, key: s.key, outletId: 'c14', harvestedAt: '2026-11-26T03:34:19.000Z', fetchImpl: s.fetchImpl, photoOf: async () => { throw new Error('skip'); }, sleep: async () => {} });
   assert.equal(r.accepted, 10, 'the retry got the stored answer of the first delivery');
   assert.equal((await c14Rows(s.db)).length, 10);
   assert.equal((await all(s.db, 'SELECT COUNT(*) n FROM news_relay_batches'))[0].n, 1);
 });
 test('second run sends only the rest', async t => {
   const s = await relayServer(t), pc = await pcDbWithPilot(), jpeg = await jpegBytes();
-  const opts = { db: pc, origin: s.base, key: s.key, outletId: 'c14', harvestedAt: '2026-11-26T03:34:19.000Z', fetchImpl: s.fetchImpl, photoOf: async () => jpeg, sleep: async () => {} };
+  const opts = { db: pc, now: () => Date.parse('2026-11-26T06:00:00Z'), origin: s.base, key: s.key, outletId: 'c14', harvestedAt: '2026-11-26T03:34:19.000Z', fetchImpl: s.fetchImpl, photoOf: async () => jpeg, sleep: async () => {} };
   await pushPending(opts);
   const again = await pushPending({ ...opts, harvestedAt: '2026-11-26T04:34:19.000Z' });
   assert.deepEqual([again.accepted, again.updated, again.photos_sent], [0, 0, 0]);
@@ -277,13 +277,13 @@ test('second run sends only the rest', async t => {
 });
 test('a big backlog goes in several batches under the byte cap', async t => {
   const s = await relayServer(t), pc = await pcDbWithPilot();
-  const r = await pushPending({ db: pc, origin: s.base, key: s.key, outletId: 'c14', harvestedAt: '2026-11-26T03:34:19.000Z', fetchImpl: s.fetchImpl, photoOf: async () => { throw new Error('skip'); }, sleep: async () => {}, maxBatchBytes: 2500 });
+  const r = await pushPending({ db: pc, now: () => Date.parse('2026-11-26T06:00:00Z'), origin: s.base, key: s.key, outletId: 'c14', harvestedAt: '2026-11-26T03:34:19.000Z', fetchImpl: s.fetchImpl, photoOf: async () => { throw new Error('skip'); }, sleep: async () => {}, maxBatchBytes: 2500 });
   assert.equal(r.accepted, 10);
   assert.ok((await all(s.db, 'SELECT COUNT(*) n FROM news_relay_batches'))[0].n >= 3, 'split by size, not by count');
 });
 test('a poll that failed on the PC is sent as an error, not as a harvest', async t => {
   const s = await relayServer(t), pc = await pcDbWithPilot();
-  await pushPending({ db: pc, origin: s.base, key: s.key, outletId: 'c14', harvestedAt: '2026-11-26T03:34:19.000Z', fetchImpl: s.fetchImpl, photoOf: async () => { throw new Error('skip'); }, sleep: async () => {},
+  await pushPending({ db: pc, now: () => Date.parse('2026-11-26T06:00:00Z'), origin: s.base, key: s.key, outletId: 'c14', harvestedAt: '2026-11-26T03:34:19.000Z', fetchImpl: s.fetchImpl, photoOf: async () => { throw new Error('skip'); }, sleep: async () => {},
     pollOk: false, pollError: 'BOT_CHALLENGE:HTTP_403' });
   const st = await s.outletState.get('c14');
   assert.equal(st.last_ok_at, null); assert.match(st.last_error, /PC:BOT_CHALLENGE/);
@@ -291,7 +291,7 @@ test('a poll that failed on the PC is sent as an error, not as a harvest', async
 test('photo failure counted, cards still sent', async t => {
   const s = await relayServer(t), pc = await pcDbWithPilot(), jpeg = await jpegBytes();
   let n = 0;
-  const r = await pushPending({ db: pc, origin: s.base, key: s.key, outletId: 'c14', harvestedAt: '2026-11-26T03:34:19.000Z', fetchImpl: s.fetchImpl, photoOf: async () => { if (n++ % 2) throw new Error('HTTP_404'); return jpeg; }, sleep: async () => {} });
+  const r = await pushPending({ db: pc, now: () => Date.parse('2026-11-26T06:00:00Z'), origin: s.base, key: s.key, outletId: 'c14', harvestedAt: '2026-11-26T03:34:19.000Z', fetchImpl: s.fetchImpl, photoOf: async () => { if (n++ % 2) throw new Error('HTTP_404'); return jpeg; }, sleep: async () => {} });
   assert.equal(r.accepted, 10); assert.equal(r.photos_sent + r.photos_failed, 9); assert.ok(r.photos_failed > 0);
 });
 test('a stored relay photo is what the edition build reads from the cache', async t => {

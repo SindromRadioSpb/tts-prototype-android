@@ -18,6 +18,7 @@ const { SOURCES, canFetchArchiveImage } = require('./newsHarvestSources');
 const { extractArticle, israelIso } = require('./newsExtract');
 const { splitSentences } = require('./newsText');
 const { refineSection } = require('./newsStories');
+const { resumeFeed } = require('./newsRelayRecovery');
 const Probe = require('./newsProbe');
 const REPROBE_MS = 7 * 86400e3, HOSTS = 4;
 const { createStoryStore } = require('./newsStoryStore');
@@ -145,7 +146,7 @@ function leadOf(paragraphs, max = LIMITS.leadChars) {
 
 // ---- the harvester -----------------------------------------------------------------------------------
 function createNewsHarvester({ db, dataDir, fetchImpl = globalThis.fetch, loadSharp = () => require('sharp'), sources = SOURCES,
-  limits = {}, delayMs = 1200, now = () => Date.now(), log = () => {}, blocked = [], index = { refresh: async () => ({}), prune: async () => 0 }, diskGuard = null, tagsForDot = null, outletState = null } = {}) {
+  homeRecovery = false, limits = {}, delayMs = 1200, now = () => Date.now(), log = () => {}, blocked = [], index = { refresh: async () => ({}), prune: async () => 0 }, diskGuard = null, tagsForDot = null, outletState = null } = {}) {
   // The news index follows every change of the slice (findability spec §7.1); a failure never stops the harvest.
   const reindex = keys => keys && keys.length ? index.refresh(keys).catch(e => log('[news-index] refresh failed: ' + (e && e.message))) : Promise.resolve();
   const L = { ...LIMITS, ...limits };
@@ -183,10 +184,13 @@ function createNewsHarvester({ db, dataDir, fetchImpl = globalThis.fetch, loadSh
     if (!cached || now() - cached.at > 6 * 3600e3) {
       let rule = () => true;
       try { rule = parseRobots((await get(u.origin + '/robots.txt', { max: 512 * 1024, accept: 'text/plain' })).buf.toString('utf8')); }
-      catch (e) { if (e.challenge) rule = () => false; }
+      catch (e) {
+        if (homeRecovery && e.status !== 404 && e.status !== 410) throw e;
+        if (e.challenge) rule = () => false;
+      }
       robotsCache.set(u.host, { rule, at: now() });
     }
-    return robotsCache.get(u.host).rule(u.pathname);
+    return robotsCache.get(u.host).rule(homeRecovery ? u.pathname + u.search : u.pathname);
   }
 
   // A photo once fetched and resized is kept 3 days on disk: a carried draft does not ask the outlet again.
@@ -236,9 +240,20 @@ function createNewsHarvester({ db, dataDir, fetchImpl = globalThis.fetch, loadSh
   const keyOf = (outletId, url) => { try { return C.articleKey(outletId, C.canonicalizeUrl(url)); } catch (_) { return null; } };
   const iso = ms => new Date(ms).toISOString();
 
+  async function readRelayWindow(feed, started, previous) {
+    return resumeFeed({ feed, started, previous, maxAgeMs: L.maxAgeMs, parseFeed, parseNewsSitemap,
+      pause: () => sleep(delayMs),
+      load: async url => {
+        if (!(await allowed(url))) throw new Error('ROBOTS');
+        const accept = feed.kind === 'posts' ? 'application/json' : 'application/rss+xml,application/xml,text/xml';
+        return gunzipped((await get(url, { max: L.feed, accept, redirect: 'error', streamBounded: true })).buf).toString('utf8');
+      } });
+  }
+
   // A feed: RSS, or a news sitemap (an index is followed to its newest 3 sitemaps; .gz is unpacked).
   async function readFeed(feed) {
     const accept = 'application/rss+xml,application/xml,text/xml';
+    if (feed.kind === 'posts') return (await readRelayWindow(feed, now(), now())).items;
     const text = async url => gunzipped((await get(url, { max: L.feed, accept })).buf).toString('utf8');
     if (feed.kind !== 'sitemap') return parseFeed(await text(feed.url));
     const top = parseNewsSitemap(await text(feed.url));
@@ -282,6 +297,7 @@ function createNewsHarvester({ db, dataDir, fetchImpl = globalThis.fetch, loadSh
 
   // ---- hourly: feeds → queue → pages ----------------------------------------------------------------
   async function pollNow() {
+    if (homeRecovery) await dbRun(db, 'CREATE TABLE IF NOT EXISTS relay_window (feed TEXT PRIMARY KEY, through_ms INTEGER NOT NULL)');
     const started = now(), report = { at: iso(started), outlets: {}, pages: 0 }, touched = new Set();
     for (const src of sources) {
       const rep = report.outlets[src.outlet_id] = { feed_items: 0, new: 0, errors: [] };
@@ -292,8 +308,16 @@ function createNewsHarvester({ db, dataDir, fetchImpl = globalThis.fetch, loadSh
       if (state && state.route === 'home_pc') { rep.errors.push('HOME_PC'); continue; }
       let feedsOk = 0, lastFeedError = null;
       for (const feed of src.feeds) {
-        let items = [];
-        try { items = await readFeed(feed); feedsOk++; }
+        let items = [], window;
+        try {
+          if (homeRecovery && feed.resume) {
+            const last = await dbGet(db, 'SELECT through_ms FROM relay_window WHERE feed=?', [feed.url]);
+            window = await readRelayWindow(feed, started, last && last.through_ms);
+            items = window.items;
+            if (window.reason) rep.errors.push('BACKFILL_INCOMPLETE:' + window.reason);
+          } else items = await readFeed(feed);
+          feedsOk++;
+        }
         catch (e) { lastFeedError = (e.challenge ? 'BOT_CHALLENGE' : 'FEED_FAILED') + ':' + e.message; rep.errors.push(lastFeedError); }
         rep.feed_items += items.length;
         for (const it of items) {
@@ -308,6 +332,9 @@ function createNewsHarvester({ db, dataDir, fetchImpl = globalThis.fetch, loadSh
             [key, src.outlet_id, it.link, it.title || null, feed.section_he || null, it.image || null, isFinite(t) ? iso(t) : null, iso(now()), key]);
           if (r.changes) { rep.new++; touched.add(key); }
         }
+        // Save only after all URLs landed in the queue. A failed push retries from the outbox.
+        if (window && window.covered) await dbRun(db, `INSERT INTO relay_window(feed,through_ms) VALUES (?,?)
+          ON CONFLICT(feed) DO UPDATE SET through_ms=MAX(through_ms, excluded.through_ms)`, [feed.url, started]);
         await sleep(delayMs);
       }
       if (outletState) await outletState.recordPoll(src.outlet_id, feedsOk ? { okAt: iso(started) } : { error: lastFeedError || 'FEED_FAILED' }).catch(e => log('[news-harvest] outlet state: ' + (e && e.message)));
@@ -319,7 +346,7 @@ function createNewsHarvester({ db, dataDir, fetchImpl = globalThis.fetch, loadSh
     const pageLimit = Math.max(L.pagesPerPoll, (L.pagesPerOutlet || 0) * polledCount);
     const stopped = new Set(Object.entries(report.outlets).filter(([, o]) => o.errors.includes('DISABLED') || o.errors.includes('HOME_PC')).map(([id]) => id));
     const queue = await dbAll(db, `SELECT * FROM news_harvest_items WHERE status='queued' AND outlet_id NOT IN (${[...stopped].map(() => '?').join(',') || "''"}) ORDER BY first_seen_at LIMIT ?`, [...stopped, pageLimit]);
-    const challenged = new Set();
+    const challenged = new Set(Object.entries(report.outlets).filter(([, o]) => o.errors.some(e => e.startsWith('BOT_CHALLENGE:') || e === 'BACKFILL_INCOMPLETE:BOT_CHALLENGE')).map(([id]) => id));
     // One worker per site, up to HOSTS at once; inside a site one page at a time with the pause (spec 2026-11-26 §5.5).
     const byHost = new Map();
     for (const row of queue) { let host = ''; try { host = new URL(row.url).host; } catch (_) {} if (!byHost.has(host)) byHost.set(host, []); byHost.get(host).push(row); }
@@ -362,6 +389,15 @@ function createNewsHarvester({ db, dataDir, fetchImpl = globalThis.fetch, loadSh
     await Promise.all(Array.from({ length: Math.min(HOSTS, groups.length) }, async () => {
       for (let g = groups.shift(); g; g = groups.shift()) for (const row of g) await readOne(row);
     }));
+    if (homeRecovery) {
+      const gaps = await dbAll(db, `SELECT outlet_id, COUNT(*) n FROM news_harvest_items
+        WHERE status='queued' OR (status='failed' AND reason GLOB 'PAGE_FAILED:*' AND first_seen_at>=?) GROUP BY outlet_id`,
+        [iso(started - L.maxAgeMs)]);
+      for (const gap of gaps) {
+        const rep = report.outlets[gap.outlet_id];
+        if (rep && !rep.errors.length) rep.errors.push('BACKFILL_INCOMPLETE:PAGES_' + gap.n);
+      }
+    }
     await reindex([...touched]);
     lastPollAt = started; lastPollReport = report;
     log(`[news-harvest] poll: ${Object.entries(report.outlets).map(([k, o]) => k + '+' + o.new).join(' ')} · pages ${report.pages}`);

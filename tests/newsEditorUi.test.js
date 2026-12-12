@@ -154,6 +154,11 @@ test('outlets grouped, local by region', () => {
   assert.match(el.querySelector('tr[data-outlet=c14]').textContent, /ПК ещё не присылал сбор/, 'a home-PC outlet never harvested says so');
   const late = UI.renderOutletsTable(document, [{ ...OUTLETS_FIXTURE[1], last_ok_at: '2026-11-26T03:00:00.000Z' }], { t: tFor(locales().ru), now: Date.parse('2026-11-26T08:00:00Z') });
   assert.match(late.textContent, /ПК не присылал сбор с/);
+  const gap = UI.renderOutletsTable(document, [{ ...OUTLETS_FIXTURE[1], last_ok_at: '2026-11-26T03:00:00.000Z',
+    last_error: 'PC:BACKFILL_INCOMPLETE:REPEATED_PAGE', coverage: { total: 10, learn: 3, complete: 5, slice: 7, pending: 2 } }], { t: tFor(locales().ru) });
+  assert.match(gap.textContent, /восстановлено не всё.*последний сбор/i);
+  assert.match(gap.textContent, /Сегодня: 10 · уроки: 3 · в срезе переведено 5 из 7 · осталось 2/);
+  assert.doesNotMatch(gap.textContent, /REPEATED_PAGE/);
   assert.match(el.querySelector('tr[data-outlet=ynet]').textContent, /120/);
   assert.equal(el.querySelector('tr[data-outlet=c14] bdi[lang=he]').textContent, 'עכשיו 14', 'the Hebrew name is isolated, not glued to the Latin one');
   assert.equal(el.querySelector('tr[data-outlet=ynet] bdi'), null);

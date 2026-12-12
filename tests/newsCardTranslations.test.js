@@ -50,6 +50,23 @@ async function scenario(t) {
   return { db, index, next, submit, live, request, path, H };
 }
 
+test('all editions follows live translations while an edition stays frozen', async t => {
+  const s = await scenario(t);
+  const overview = async filters => (await s.request('/api/news/list?day=2026-12-04' + filters)).data;
+  assert.deepEqual((await overview('')).translation, { total: 1, complete: 0, pending: 1 });
+  await s.submit({ title: pair(HEADLINE, ru.title), subtitle: pair(SUB, ru.subtitle) });
+  const hidden = await overview('&translated=1');
+  assert.equal(hidden.items.length, 0);
+  assert.equal(hidden.translation.pending, 1);
+  assert.equal((await overview('&edition=midday')).translation.total, 0);
+  await s.submit({ lead: pair(LEAD, ru.lead) });
+  const ready = await overview('&translated=1');
+  assert.equal(ready.items.length, 1);
+  assert.deepEqual(ready.translation, { total: 1, complete: 1, pending: 0 });
+  assert.equal((await overview('&edition=midday')).translation.total, 0);
+  assert.equal(await count(s.db, 'news_editions'), 0);
+});
+
 test('post-cutoff paid card gains bilingual metadata and searchable Russian without a release or lesson', async t => {
   const s = await scenario(t);
   const [before] = await s.live();
