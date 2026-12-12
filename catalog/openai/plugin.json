@@ -53,16 +53,10 @@
               "file_attachment_urls": ["https://linguistpro.kolosei.com/review/sample-photo.png"]
             },
             {
-              "description": "Find a previous assistant lesson",
-              "prompt": "Find my lesson about the library.",
-              "tools_triggered": "search_personal_lessons",
-              "expected_behavior": "Search the connected learner's assistant lessons by title. Show the matching links and clarify any ambiguity before editing."
-            },
-            {
               "description": "Check a lesson, correct one line and undo from chat",
-              "prompt": "Is the lesson ready? Make the translation in its last line simpler. Then, in a follow-up message: Undo that change.",
-              "tools_triggered": "order_status, open_line_correction, submit_correction, finish_order, line_correction_status, undo_line_correction",
-              "expected_behavior": "Check order_status. Once ready, open the linked final row, submit its correction and finish. Report the device receipt. On the follow-up undo that correction and report the reverse receipt or withdrawal."
+              "prompt": "Find my previous lesson about the library. Is it ready? Make the translation in its last line simpler. Then, in a follow-up message: Undo that change.",
+              "tools_triggered": "search_personal_lessons, order_status, open_line_correction, submit_correction, finish_order, line_correction_status, undo_line_correction",
+              "expected_behavior": "Search by title and clarify ambiguous matches. Check order_status. Once ready, open the linked final row, submit its correction and finish. Report the device receipt. On the follow-up undo that correction and report the reverse receipt or withdrawal."
             },
             {
               "description": "A correction ordered on the site is done from the chat",
