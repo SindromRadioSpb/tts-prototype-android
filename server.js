@@ -1558,8 +1558,8 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/product-telemetry.js?v=669",
   "/i18n/index.js?v=999",
   "/i18n/locales/ru.js?v=1007",
-  "/i18n/locales/en.js?v=1006",
-  "/i18n/locales/he.js?v=1006",
+  "/i18n/locales/en.js?v=1007",
+  "/i18n/locales/he.js?v=1007",
 ];
 let shellIntegrityCache = null;
 function shellIntegrity() {
