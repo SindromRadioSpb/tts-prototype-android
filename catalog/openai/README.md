@@ -54,4 +54,4 @@ node scripts/build-openai-plugin-zip.js --video https://…
 
 - Категория `Education & Research` — из списка кабинета (Productivity, Creativity, Developer Tools, Business & Operations, Data & Analytics, Communication, Education & Research, Security, Finance, Healthcare, Travel, Entertainment, Other). Слов о цене («free», подписки, скидки) в описании быть не должно — кабинет их помечает.
 - `developerName` должен совпадать с подтверждённой личностью (Developer identity) организации. Если кабинет покажет другое имя, исправить в `plugin.json`.
-- Пометки инструментов: только чтение — у `order_status`; удаляющие — `decline_order`, `submit_correction`, `finish_order` (правка перезаписывает материал); `openWorldHint: false` у всех.
+- Пометки инструментов: только чтение — у `order_status` и `line_correction_status`; изменяющие с пометкой destructive — `undo_line_correction`, `decline_order`, `submit_correction`, `finish_order` (правка перезаписывает материал); `openWorldHint: false` у всех.

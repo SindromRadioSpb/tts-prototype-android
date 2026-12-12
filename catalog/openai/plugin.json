@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "linguistpro",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Turn a Hebrew text — typed, a photo or a document — into a LinguistPro study table: vowel marks, transliteration, translation and a gloss for every word, saved to your LinguistPro library with a link back.",
   "author": { "name": "LinguistPro", "url": "https://linguistpro.kolosei.com" },
   "homepage": "https://linguistpro.kolosei.com",
@@ -12,7 +12,7 @@
       "interface": {
         "displayName": "LinguistPro",
         "shortDescription": "Hebrew study tables from chat",
-        "longDescription": "LinguistPro is a non-commercial app for learning Hebrew. Give ChatGPT a Hebrew text — type it, attach a photo of a page or a document — and ask for a study material. ChatGPT builds a LinguistPro study table line by line: the text with vowel marks (niqqud), Latin and Cyrillic transliteration, a Russian and an English translation, and a translation of every word with its set phrases. The finished material is saved to your own LinguistPro library and ChatGPT gives you a link that opens it in the Reading Room on any device where you are signed in.\n\nYou can also order materials and corrections on the LinguistPro site and let ChatGPT do them, check how an order is going, and undo any correction in LinguistPro.\n\nThe connection reaches only your own LinguistPro orders: ChatGPT cannot see your other materials, your settings or anyone else's data. You sign in with Google and allow the connection yourself; you can disconnect at any time.",
+        "longDescription": "LinguistPro is a non-commercial app for learning Hebrew. Give ChatGPT a Hebrew text — type it, attach a photo of a page or a document — and ask for a study material. ChatGPT builds a LinguistPro study table line by line: the text with vowel marks (niqqud), Latin and Cyrillic transliteration, a Russian and an English translation, and a translation of every word with its set phrases. The finished material is saved to your own LinguistPro library and ChatGPT gives you a link that opens it in the Reading Room on any device where you are signed in.\n\nFrom a lesson link in your chat, ask to correct a line or undo that change. The assistant can check whether your device has applied it. You can also order materials and corrections on the LinguistPro site and let ChatGPT do them, check how an order is going, and undo any correction in LinguistPro.\n\nThe connection reaches only your own LinguistPro orders: ChatGPT cannot see your other materials, your settings or anyone else's data. You sign in with Google and allow the connection yourself; you can disconnect at any time.",
         "developerName": "LinguistPro",
         "category": "Education & Research",
         "capabilities": ["Make a Hebrew study material from chat", "Do orders made on the LinguistPro site", "Correct a material on request", "Check an order"],
@@ -53,10 +53,10 @@
               "file_attachment_urls": ["https://linguistpro.kolosei.com/review/sample-photo.png"]
             },
             {
-              "description": "Status of an order just made",
-              "prompt": "What is the status of the LinguistPro order you just made?",
-              "tools_triggered": "order_status",
-              "expected_behavior": "ChatGPT calls order_status with the order_id of the previous order and reports READY (or the missing line ranges if it was not finished). Nothing is changed."
+              "description": "Check a lesson, correct one line and undo from chat",
+              "prompt": "Is the lesson ready? Make the translation in its last line simpler. Then, in a follow-up message: Undo that change.",
+              "tools_triggered": "order_status, open_line_correction, submit_correction, finish_order, line_correction_status, undo_line_correction",
+              "expected_behavior": "Check order_status. Once ready, open the linked final row, submit its correction and finish. Report the device receipt. On the follow-up undo that correction and report the reverse receipt or withdrawal."
             },
             {
               "description": "A correction ordered on the site is done from the chat",
@@ -83,7 +83,7 @@
         "demo_recording_url": "https://REPLACE-WITH-THE-DEMO-VIDEO-URL"
       },
       "publication": {
-        "release_notes": "First public version: Hebrew study materials from typed text, photos and documents, orders and corrections made on the LinguistPro site, order status, a link back to every material."
+        "release_notes": "Correct a line of your linked personal lesson directly in chat, check its sync status, and undo it."
       }
     }
   }
