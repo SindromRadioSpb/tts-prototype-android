@@ -101,3 +101,30 @@ test('deleting the user removes orders, parts and events', async () => {
   for (const t of ['assistant_orders', 'assistant_order_parts', 'assistant_order_events'])
     assert.equal((await get(db, `SELECT COUNT(*) n FROM ${t}`)).n, 0, t);
 });
+test('title search returns only the learner’s live assistant lessons, including after a rename', async t => {
+  const { db, repo } = await fresh();
+  t.after(() => db.close());
+  await exec(db, mig('023_learner_artifacts.sql') + mig('050_learner_artifact_meta.sql'));
+  async function lesson(user, title) {
+    const o = await repo.create(user, order());
+    const key = 'assistant:' + o.order_id;
+    await repo.setStatus(user, o.order_id, ['QUEUED'], 'READY', { result_key: key });
+    await get(db, "INSERT INTO learner_artifacts(user_id,artifact_key,updated_at,payload_json) VALUES(?,?,'now','{}')", [user,key]);
+    await get(db, 'INSERT INTO learner_artifact_meta(user_id,artifact_key,title,rows_count) VALUES(?,?,?,3)', [user,key,title]);
+    return key;
+  }
+  const first = await lesson('ua','Библиотека');
+  const second = await lesson('ua','Школьная библиотека');
+  const foreign = await lesson('ub','Библиотека');
+  const result = await repo.searchMaterials('ua','БИБЛИОТЕК');
+  assert.deepEqual(new Set(result.matches.map(x => x.text_key)), new Set([first,second]));
+  assert.deepEqual((await repo.searchMaterials('ub','библиотека')).matches.map(x => x.text_key), [foreign]);
+  assert.equal(result.matches[0].rows_count,3);
+  await get(db,"DELETE FROM learner_artifacts WHERE user_id=? AND artifact_key=?",['ua',first]);
+  assert.deepEqual((await repo.searchMaterials('ua','библиотека')).matches.map(x => x.text_key), [second]);
+  for (let i=0;i<5;i++) await lesson('ua','Библиотека');
+  const many = await repo.searchMaterials('ua','библиотека');
+  assert.equal(many.more,true);
+  assert.equal(many.matches.length,5);
+  assert.equal((await repo.searchMaterials('ua','%')).ok,false);
+});

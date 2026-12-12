@@ -5890,3 +5890,5 @@ Object.assign(window.I18N_LOCALES.he.room.cloud, {"reviewLogin":"כניסה לב
 Object.assign(window.I18N_LOCALES.he.assistantConsent, {"editorClient": "העוזר „{client}” ({host}) מבקש הרשאות עורך ב־LinguistPro.", "editorCan": "יוכל: לקחת ולפרסם מהדורות חדשות, הזמנות ו„סקירת היום”, לתרגם כרטיסים, לתקן חומר שפורסם ולהכין שיעורים מתור המדיה. מה שיפורסם יהיה גלוי לכולם.", "editorCannot": "לא יוכל: לשנות את ההגדרות שלך, חומרים אישיים או נתוני תלמידים.", "ownerOnly": "רק הבעלים של LinguistPro מעניק הרשאות עורך. התחבר כבעלים או סרב."});
 
 Object.assign(window.I18N_LOCALES.he.assistantPage, {"lead": "שיעורים אישיים מהתמונות ומהטקסטים שלך", "ask": "בקשה בצ׳אט", "connectTitle": "חיבור", "orderTitle": "הזמנה מטקסט", "ordersTitle": "ההזמנות שלי", "manage": "ניהול החיבור", "retry": "ניסיון נוסף", "loadError": "טעינת החיבור נכשלה."});
+
+Object.assign(window.I18N_LOCALES.he.assistantConsent, {"can": "יצירת שיעורים אישיים מתמונה או מטקסט, חיפוש לפי שם של שיעורים שנוצרו בעזרת העוזר ותיקון שורה לפי בקשתך.", "cannot": "שאר הספרייה, ההגדרות והשיעורים של לומדים אחרים נשארים פרטיים."});

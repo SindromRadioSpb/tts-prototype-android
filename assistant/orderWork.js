@@ -91,6 +91,13 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
       return { ok: true, order: o };
     } catch (e) { if (e && e.code) return err(e.code, e.detail ? { detail: e.detail } : {}); throw e; }
   }
+  async function searchMaterials(userId, query) {
+    if (typeof query !== 'string' || query.length > 160 || !query.trim()) return err('TITLE_QUERY_REQUIRED');
+    const consent = await artifacts.hasConsentVersioned(userId);
+    if (!consent?.ok) return err(consent?.reconsent ? 'CLOUD_RECONSENT_REQUIRED' : 'CLOUD_CONSENT_REQUIRED');
+    return repo.searchMaterials(userId, query);
+  }
+
   async function linkedCorrection(userId, textKey, { row, field, note }) {
     const consent = await artifacts.hasConsentVersioned(userId);
     if (!consent || !consent.ok) return err(consent && consent.reconsent ? 'CLOUD_RECONSENT_REQUIRED' : 'CLOUD_CONSENT_REQUIRED');
@@ -484,7 +491,7 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
       ...(o.status === 'READY' && o.kind !== 'correction' && o.result_key ? { text_key: o.result_key } : {}) };
   }
 
-  return { linkedCorrection, linkedReceipt, nextOrder, createMaterial, submitPart, finishOrder, declineOrder, orderStatus, orderCorrection, submitCorrection, correctionChanges, rollbackCorrection };
+  return { searchMaterials, linkedCorrection, linkedReceipt, nextOrder, createMaterial, submitPart, finishOrder, declineOrder, orderStatus, orderCorrection, submitCorrection, correctionChanges, rollbackCorrection };
 }
 
 module.exports = { createOrderWork, INSTRUCTION_VERSION, plainHebrew, CORRECTION_FIELDS };

@@ -181,12 +181,43 @@ function createOrdersRepo({ db, now = () => new Date().toISOString(), rid = () =
       .map(r => ({ type: r.type, detail: parse(r.detail_json, {}), at: r.at }));
   }
 
+  // Search only the current titles of delivered assistant orders. No lesson bodies are read.
+  async function searchMaterials(userId, query) {
+    const fold = value => hebrewMatchKey(value).toLowerCase().replace(/ё/g, 'е');
+    const words = fold(query).match(/[\p{L}\p{N}]+/gu) || [];
+    if (!words.length) return { ok: false, error: 'TITLE_QUERY_REQUIRED' };
+    const matches = [];
+    let before = null;
+    for (;;) {
+      const page = await all(d(), `SELECT o.order_id, o.created_at, a.updated_at, a.artifact_key AS text_key,
+          COALESCE(NULLIF(m.title,''),o.title) AS title, m.rows_count
+        FROM assistant_orders o JOIN learner_artifacts a
+          ON a.user_id=o.user_id AND a.kind='text_bundle' AND a.artifact_key=o.result_key
+        LEFT JOIN learner_artifact_meta m ON m.user_id=a.user_id AND m.kind=a.kind AND m.artifact_key=a.artifact_key
+        WHERE o.user_id=? AND o.kind='material' AND o.status IN ('READY','RECEIVED')
+          AND o.result_key='assistant:' || o.order_id
+          ${before ? 'AND (o.created_at,o.order_id)<(?,?)' : ''}
+        ORDER BY o.created_at DESC,o.order_id DESC LIMIT 128`,
+        before ? [userId, before.created_at, before.order_id] : [userId]);
+      for (const row of page) {
+        const title = fold(row.title);
+        if (words.every(word => title.includes(word))) {
+          if (matches.length === 5) return { ok: true, matches, more: true };
+          const { title: name, text_key, updated_at, rows_count } = row;
+          matches.push({ title: name, text_key, updated_at, rows_count });
+        }
+      }
+      if (page.length < 128) return { ok: true, matches, more: false };
+      before = page[page.length - 1];
+    }
+  }
+
   async function correctionEvents(userId, orderId) {
     const rows = await all(d(), "SELECT type,detail_json FROM assistant_order_events WHERE user_id=? AND order_id=? AND type IN ('correction_batch','correction_reverse') ORDER BY id DESC", [userId, orderId]);
     return rows.map(r => ({ type: r.type, detail: parse(r.detail_json, {}) }));
   }
 
-  return { correctionEvents, countSince, countChatSince, takeById, findChat, create, get: get1, take, listOpen, list, putPart, parts, dropParts, setStatus, recordFailure, retry, cancel, event, events };
+  return { searchMaterials, correctionEvents, countSince, countChatSince, takeById, findChat, create, get: get1, take, listOpen, list, putPart, parts, dropParts, setStatus, recordFailure, retry, cancel, event, events };
 }
 
 module.exports = { createOrdersRepo, orderLines, unpointed, hebrewMatchKey, LEASE_MS, OPEN_MAX, LINES_MAX };

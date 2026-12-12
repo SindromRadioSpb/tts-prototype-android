@@ -12,7 +12,9 @@ const PROTOCOLS = ['2025-11-25', '2026-07-28', '2025-06-18', '2025-03-26'];
 
 const id = { type: 'string', description: 'order_id from next_order' };
 const TOOLS = [
-  { name: 'open_line_correction', description: 'When the person asks to change a line in their lesson, use the LinguistPro material URL from the conversation (or ask for it). Row numbers start at 1; use "last" for the final line. Returns the selected row and a correction order. Use submit_correction for that row, finish_order, then line_correction_status before reporting the result. Keep the order_id for undo.',
+  { name: 'search_personal_lessons', description: 'Find the signed-in learner’s previously created assistant lessons by title or a distinctive title fragment, in a fresh chat. Send title words without filler; shorter word stems can help. Returns up to five titles, dates, row counts and links. With several matches show the choices and ask which lesson before editing. When there are no matches ask for another title fragment or a link.',
+    inputSchema: { type: 'object', required: ['query'], additionalProperties: false, properties: { query: { type: 'string', minLength: 1, maxLength: 160 } } } },
+  { name: 'open_line_correction', description: 'When the person asks to change a line in their lesson, use the LinguistPro material URL from the conversation or search_personal_lessons. Row numbers start at 1; use "last" for the final line. Returns the selected row and a correction order. Use submit_correction for that row, finish_order, then line_correction_status before reporting the result. Keep the order_id for undo.',
     inputSchema: { type: 'object', required: ['url', 'row', 'field', 'note'], additionalProperties: false,
       properties: { url: { type: 'string' }, row: { anyOf: [{ type: 'integer', minimum: 1 }, { const: 'last', type: 'string' }] },
         field: { type: 'string', enum: ['russian', 'translit', 'translit_ru', 'hebrew_niqqud', 'gloss'] }, note: { type: 'string', maxLength: 2000 } } } },
@@ -45,7 +47,7 @@ const TOOLS = [
 // Destructive: decline_order closes the person's order for good; a correction (submit_correction, then finish_order)
 // overwrites the person's material — undo exists, but the guidelines count overwriting as destructive all the same.
 const DESTRUCTIVE = new Set(['undo_line_correction', 'decline_order', 'submit_correction', 'finish_order']);
-for (const t of TOOLS) t.annotations = { readOnlyHint: ['order_status', 'line_correction_status'].includes(t.name), destructiveHint: DESTRUCTIVE.has(t.name), openWorldHint: false };
+for (const t of TOOLS) t.annotations = { readOnlyHint: ['search_personal_lessons', 'order_status', 'line_correction_status'].includes(t.name), destructiveHint: DESTRUCTIVE.has(t.name), openWorldHint: false };
 const TOOL_NAMES = new Set(TOOLS.map(t => t.name));
 
 function readBody(req, max = MAX_BODY_BYTES) {
@@ -68,6 +70,10 @@ function installAssistantMcp(rawApp, { origin, oauth, work, event = async () => 
   async function callTool(principal, name, a, base) {
     const u = principal.user_id;
     switch (name) {
+      case 'search_personal_lessons': {
+        const result = await work.searchMaterials(u, a.query);
+        return result.ok ? { ...result, matches: result.matches.map(row => withLink(row, base)) } : result;
+      }
       case 'open_line_correction': {
         let url;
         try { url = new URL(a.url); } catch { return { ok: false, error: 'INVALID_MATERIAL_LINK' }; }

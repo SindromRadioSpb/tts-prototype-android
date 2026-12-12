@@ -8,7 +8,7 @@ const { installAssistantMcp, TOOL_NAMES } = require('../assistant/mcp');
 const PROTOCOL = '2025-11-25';
 function fakeWork(calls) {
   const answer = name => async (userId, ...a) => { calls.push([name, userId, ...a]); return name === 'nextOrder' ? { order: { order_id: 'o1', lines: ['שלום'] } } : name === 'createMaterial' ? (a[0].text === 'אין' ? { ok: false, error: 'CLOUD_CONSENT_REQUIRED' } : { ok: true, status: 'READY', order_id: 'ao_1', text_key: 'assistant:ao_1' }) : { ok: true, tool: name }; };
-  return { nextOrder: answer('nextOrder'), submitPart: answer('submitPart'), finishOrder: answer('finishOrder'), declineOrder: answer('declineOrder'), orderStatus: answer('orderStatus'), createMaterial: answer('createMaterial') };
+  return { searchMaterials: async (uid, query) => { calls.push(['search', uid, query]); return { ok: true, matches: [{ title: 'Test', text_key: 'assistant:ao_test' }], more: false }; }, nextOrder: answer('nextOrder'), submitPart: answer('submitPart'), finishOrder: answer('finishOrder'), declineOrder: answer('declineOrder'), orderStatus: answer('orderStatus'), createMaterial: answer('createMaterial') };
 }
 async function harness() {
   const calls = [], events = [];
@@ -46,8 +46,8 @@ test('initialize and tools/list return the personal material tools', async (t) =
   const init = await h.post(h.rpc('initialize', { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: { name: 't', version: '1' } }));
   assert.equal(init.status, 200);
   const list = await h.read(await h.post(h.rpc('tools/list', {})));
-  assert.deepEqual(list.result.tools.map(x => x.name).sort(), ['create_material', 'decline_order', 'finish_order', 'line_correction_status', 'next_order', 'open_line_correction', 'order_status', 'submit_correction', 'submit_part', 'undo_line_correction']);
-  assert.deepEqual([...TOOL_NAMES].sort(), ['create_material', 'decline_order', 'finish_order', 'line_correction_status', 'next_order', 'open_line_correction', 'order_status', 'submit_correction', 'submit_part', 'undo_line_correction']);
+  assert.deepEqual(list.result.tools.map(x => x.name).sort(), ['create_material', 'decline_order', 'finish_order', 'line_correction_status', 'next_order', 'open_line_correction', 'order_status', 'search_personal_lessons', 'submit_correction', 'submit_part', 'undo_line_correction']);
+  assert.deepEqual([...TOOL_NAMES].sort(), ['create_material', 'decline_order', 'finish_order', 'line_correction_status', 'next_order', 'open_line_correction', 'order_status', 'search_personal_lessons', 'submit_correction', 'submit_part', 'undo_line_correction']);
   for (const tool of list.result.tools) { assert.ok(tool.description.length > 30, tool.name); assert.equal(tool.inputSchema.type, 'object'); }
   assert.match(list.result.tools.find(x => x.name === 'next_order').description, /first/i);
 });
@@ -94,4 +94,10 @@ test('create_material: schema, hints, the work call, and a link to the material'
   const no = await h.call('create_material', { text: 'אין' });
   assert.equal(no.body.result.structuredContent.url, h.base + '/library.html#cloud');
   assert.match(TOOLS.find(x => x.name === 'finish_order').description, /url/);
+});
+test('a fresh-chat search uses the bearer identity and returns a usable Room link', async t => {
+  const h = await harness(); t.after(h.close);
+  const result = await h.call('search_personal_lessons', { query: 'Test', user_id: 'ua' }, 'tok-b');
+  assert.deepEqual(h.calls, [['search', 'ub', 'Test']]);
+  assert.equal(result.body.result.structuredContent.matches[0].url, h.base + '/library.html?open=assistant%3Aao_test');
 });
