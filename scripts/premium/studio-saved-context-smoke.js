@@ -83,6 +83,7 @@ const root=path.resolve(__dirname,'../..'),out=path.resolve(arg('out')||path.joi
   await first('B');
   assert.equal(await page.locator('#proTable td[data-col="ru"]').count(),0);
   await page.setViewportSize({width:380,height:780});await page.evaluate(()=>appSetLocale('he'));
+  await page.waitForFunction(()=>appGetLocale()==='he' && document.documentElement.dir==='rtl');
   await page.evaluate(()=>{if(document.body.classList.contains('v3-ide-mode')){if(v3IdeState.leftOpen)v3IdeToggleLeft();if(v3IdeState.rightOpen)v3IdeToggleRight();}});
   await first('B');assert.equal(await page.getAttribute('html','dir'),'rtl');
   const word=page.locator('#proTable tr[data-row-idx="0"] td[data-col="niqqud"] .rm-w').first();await word.scrollIntoViewIfNeeded();await word.click();
