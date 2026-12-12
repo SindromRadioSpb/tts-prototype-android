@@ -1251,4 +1251,59 @@ export const MIGRATIONS = [
     last_morph_rowid INTEGER NOT NULL DEFAULT 0,
     updated_at       TEXT NOT NULL
   );`,
+  // Local reading desk. Queue operations never update lesson or progress records.
+  `CREATE TABLE IF NOT EXISTS studio_reading_queue (
+    text_id TEXT PRIMARY KEY REFERENCES texts(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS studio_saved_queries (
+    query TEXT PRIMARY KEY,
+    saved_at TEXT NOT NULL
+  );`,
+  // Portable material paths and independent empty sections. The edit trigger changes
+  // every descendant and registered section in one SQLite statement, across tabs.
+  `CREATE TABLE studio_topic_sections (path TEXT PRIMARY KEY);
+  CREATE VIEW studio_catalog_locations AS
+    SELECT t.id,t.is_archived,
+      CASE WHEN json_type(nullif(t.source_meta_json,''),'$.catalog_path')='array'
+           THEN json_extract(t.source_meta_json,'$.catalog_path')
+           WHEN trim(coalesce(t.topic,''))<>'' THEN json_array(trim(t.topic)) ELSE '[]' END AS path
+    FROM texts t
+    WHERE CASE WHEN coalesce(t.source_meta_json,'')='' THEN 1
+               WHEN json_valid(t.source_meta_json) THEN
+                 json_type(t.source_meta_json)='object' AND json_type(t.source_meta_json,'$.corpus') IS NULL
+                 AND json_type(t.source_meta_json,'$.group_corpus') IS NULL AND json_type(t.source_meta_json,'$.public_corpus') IS NULL
+                 AND coalesce(json_type(t.source_meta_json,'$.catalog_path'),'array')='array'
+               ELSE 0 END;
+  CREATE VIEW studio_topic_paths AS
+    SELECT path FROM studio_topic_sections UNION ALL SELECT path FROM studio_catalog_locations;
+  CREATE TRIGGER studio_keep_empty_topics AFTER UPDATE OF source_meta_json ON texts
+    WHEN CASE WHEN json_valid(NEW.source_meta_json) AND (OLD.source_meta_json IS NULL OR OLD.source_meta_json='' OR json_valid(OLD.source_meta_json))
+      THEN json_extract(NEW.source_meta_json,'$.catalog_path') IS NOT json_extract(nullif(OLD.source_meta_json,''),'$.catalog_path')
+      ELSE 0 END AND EXISTS (SELECT 1 FROM studio_catalog_locations WHERE id=NEW.id)
+  BEGIN
+    INSERT OR IGNORE INTO studio_topic_sections SELECT path FROM studio_catalog_locations WHERE id=NEW.id AND path<>'[]';
+    INSERT OR IGNORE INTO studio_topic_sections SELECT previous FROM (
+      SELECT CASE WHEN json_type(nullif(OLD.source_meta_json,''),'$.catalog_path')='array'
+        THEN json_extract(OLD.source_meta_json,'$.catalog_path')
+        WHEN trim(coalesce(OLD.topic,''))<>'' THEN json_array(trim(OLD.topic)) ELSE '[]' END AS previous
+    ) WHERE previous<>'[]';
+  END;
+  CREATE VIEW studio_topic_edit AS SELECT NULL AS old_path,NULL AS new_path WHERE 0;
+  CREATE TRIGGER studio_topic_rebase INSTEAD OF INSERT ON studio_topic_edit BEGIN
+    SELECT CASE WHEN EXISTS (SELECT 1 FROM studio_topic_paths WHERE path=NEW.new_path
+      OR instr(path,substr(NEW.new_path,1,length(NEW.new_path)-1)||',')=1)
+      THEN RAISE(ABORT,'TOPIC_EXISTS') END;
+    SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM studio_topic_paths WHERE path=NEW.old_path
+      OR instr(path,substr(NEW.old_path,1,length(NEW.old_path)-1)||',')=1)
+      THEN RAISE(ABORT,'TOPIC_CHANGED') END;
+    UPDATE texts SET source_meta_json=json_set(coalesce(nullif(source_meta_json,''),'{}'),'$.catalog_path',
+      json(substr(NEW.new_path,1,length(NEW.new_path)-1)||substr(loc.path,length(NEW.old_path)))),
+      updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+      FROM studio_catalog_locations AS loc WHERE texts.id=loc.id AND (loc.path=NEW.old_path
+      OR instr(loc.path,substr(NEW.old_path,1,length(NEW.old_path)-1)||',')=1);
+    UPDATE OR REPLACE studio_topic_sections SET path=substr(NEW.new_path,1,length(NEW.new_path)-1)||substr(path,length(NEW.old_path))
+      WHERE path=NEW.old_path OR instr(path,substr(NEW.old_path,1,length(NEW.old_path)-1)||',')=1;
+    INSERT OR IGNORE INTO studio_topic_sections VALUES(NEW.new_path);
+  END;`,
 ];

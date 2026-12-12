@@ -1,5 +1,5 @@
 import { normalizeChanges, createChangeBatcher } from './change-scope.js?v=727';
-import { MATERIAL_SENTENCES_SQL } from './material-read.js?v=815';
+import { MATERIAL_SENTENCES_SQL, EXPORT_SENTENCES_SQL } from './material-read.js?v=815';
 export { changesAffect, mergeChanges, normalizeChanges } from './change-scope.js?v=727';
 // local-db.js — API shim поверх db-worker.js.
 // Интерфейс максимально близок к серверным REST endpoints,
@@ -623,6 +623,26 @@ export async function listTextsLight({ limit = 500, archived = false } = {}) {
   );
 }
 
+// Studio keeps a searchable index of short catalog records. Page by the immutable
+// primary key so an old material is reachable regardless of its last visit.
+export async function listStudioCatalogPage({ after = '', archived = false } = {}) {
+  const meta = "CASE WHEN json_valid(t.source_meta_json) THEN t.source_meta_json ELSE '{}' END";
+  const fields = ['corpus', 'group_corpus', 'public_corpus', 'provider', 'actual_provider',
+    'translator_provider', 'assistant.name', 'bibliography', 'intake.batch', 'collections', 'catalog_path'];
+  const jsonField = key => `json_extract(${meta}, '$.${key}')`;
+  return q(`SELECT t.id,t.text_key,t.title,t.topic,t.source,t.level,t.tags_json,t.manual_smart_tag,
+    (SELECT COUNT(*) FROM sentences s WHERE s.text_id=t.id) AS catalog_rows,
+    t.is_archived,t.created_at,t.updated_at,t.last_opened_at,tp.last_row_idx,tp.finished_at,
+    json_object(${fields.filter(k => !k.includes('.')).map(k => `'${k}',${jsonField(k)}`).join(',')},
+      'assistant',json_object('name',${jsonField('assistant.name')}),
+      'batch',${jsonField('intake.batch')}) AS source_meta_json,
+    (SELECT GROUP_CONCAT(DISTINCT NULLIF(LOWER(TRIM(s.translation_provider)), ''))
+      FROM sentences s WHERE s.text_id=t.id) AS translation_providers
+    FROM texts t LEFT JOIN text_progress tp ON tp.text_id=t.id
+    WHERE t.id>? AND (t.is_archived=0 OR ?=1) ORDER BY t.id LIMIT 400`,
+    [after, archived ? 1 : 0]);
+}
+
 // B6.1 — dedicated personal-card browse contract. This is intentionally separate
 // from listTexts/listTextsLight: those legacy helpers have broad export/Studio
 // consumers, while the Room needs a bounded allowlist, an exact matched total and
@@ -632,6 +652,128 @@ const _PERSONAL_TEXT_PREDICATE = `t.is_archived = 0
        OR (json_type(t.source_meta_json, '$.corpus') IS NULL
            AND json_type(t.source_meta_json, '$.group_corpus') IS NULL
            AND json_type(t.source_meta_json, '$.public_corpus') IS NULL))`;
+
+// Personal collection membership is independent of the bibliographic issue.
+// A single SQLite statement is atomic and rechecks current metadata. Conflicting
+// source assertions stay intact, including malformed legacy passports.
+export async function collectStudioMaterials(ids, { collection, publication, issue }) {
+  const name = String(collection || '').trim();
+  publication = String(publication || '').trim();
+  issue = String(issue || '').trim();
+  if (!name || name.length > 120 || publication.length > 160 || issue.length > 48 ||
+      !!publication !== !!issue || !Array.isArray(ids)) throw new Error('Invalid collection');
+  const meta = "COALESCE(NULLIF(t.source_meta_json,''),'{}')";
+  const list = `COALESCE(json_extract(${meta},'$.collections'),'[]')`;
+  const member = `EXISTS(SELECT 1 FROM json_each(${list}) WHERE value=?1)`;
+  const next = `json_set(${meta},'$.collections',json(CASE WHEN ${member} THEN ${list}
+    ELSE json_insert(${list},'$[#]',?1) END))`;
+  return r(`UPDATE texts AS t SET updated_at=?4,source_meta_json=CASE WHEN ?2=''
+    THEN ${next} ELSE json_set(${next},'$.bibliography.publication',?2,'$.bibliography.issue',?3) END
+    WHERE id IN (SELECT value FROM json_each(?5)) AND ${_PERSONAL_TEXT_PREDICATE}
+    AND CASE WHEN json_valid(${meta}) THEN json_type(${meta})='object'
+      AND COALESCE(json_type(${meta},'$.collections'),'array')='array'
+      AND (?2='' OR (COALESCE(json_type(${meta},'$.bibliography'),'object')='object'
+        AND COALESCE(json_extract(${meta},'$.bibliography.publication'),?2)=?2
+        AND CAST(COALESCE(json_extract(${meta},'$.bibliography.issue'),?3) AS TEXT)=?3))
+      ELSE 0 END`, [name, publication, issue, new Date().toISOString(), JSON.stringify(ids)]);
+}
+
+// Segment arrays preserve punctuation, mixed scripts and literal slashes in names.
+function checkedStudioPath(path) {
+  if (!Array.isArray(path) || path.some(s=>typeof s!=='string' || !s.trim() || s!==s.trim())) {
+    throw new Error('Invalid topic path');
+  }
+  return JSON.stringify(path);
+}
+
+export async function listStudioSections() {
+  return (await q('SELECT path FROM studio_topic_sections')).map(row=>JSON.parse(row.path));
+}
+
+export async function createStudioSection(path) {
+  if (!path.length) throw new Error('Invalid section');
+  const key = checkedStudioPath(path);
+  const added = await r(`INSERT OR IGNORE INTO studio_topic_sections(path)
+    SELECT ?1 WHERE NOT EXISTS(SELECT 1 FROM studio_topic_paths WHERE path=?1
+      OR instr(path,substr(?1,1,length(?1)-1)||',')=1)`,[key]);
+  if (!added) throw new Error('TOPIC_EXISTS');
+}
+
+export async function removeEmptyStudioSection(path) {
+  if (!path.length) throw new Error('Invalid section');
+  const removed=await r(`DELETE FROM studio_topic_sections WHERE path=?1
+    AND NOT EXISTS(SELECT 1 FROM studio_catalog_locations WHERE path=?1)
+    AND NOT EXISTS(SELECT 1 FROM studio_topic_paths WHERE instr(path,substr(?1,1,length(?1)-1)||',')=1)`,
+    [checkedStudioPath(path)]);
+  if (!removed) throw new Error('TOPIC_NOT_EMPTY');
+}
+
+export async function moveStudioSection(from,to) {
+  const source=checkedStudioPath(from), target=checkedStudioPath(to);
+  if (!from.length || !to.length || (to.length>=from.length && from.every((s,i)=>s===to[i]))) {
+    throw new Error('TOPIC_CYCLE');
+  }
+  await r('INSERT INTO studio_topic_edit(old_path,new_path) VALUES(?,?)',[source,target]);
+}
+
+// Each change carries the location the user saw. Stale or archived records are skipped.
+// A null destination removes the explicit override, restoring the legacy topic on undo.
+export async function relocateStudioMaterials(changes) {
+  if (!changes.length) return [];
+  const data = changes.map(({id,expected,to,old})=>({
+    id:String(id), expected:checkedStudioPath(expected), to:to===null ? null : checkedStudioPath(to),
+    old:old===null ? null : checkedStudioPath(old)
+  }));
+  const rows = await q(`UPDATE texts AS t SET source_meta_json=CASE WHEN json_extract(j.value,'$.to') IS NULL
+      THEN json_remove(coalesce(nullif(t.source_meta_json,''),'{}'),'$.catalog_path')
+      ELSE json_set(coalesce(nullif(t.source_meta_json,''),'{}'),'$.catalog_path',json(json_extract(j.value,'$.to'))) END,
+      updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+    FROM json_each(?1) AS j JOIN studio_catalog_locations AS loc ON loc.id=json_extract(j.value,'$.id')
+    WHERE t.id=loc.id AND loc.is_archived=0 AND loc.path=json_extract(j.value,'$.expected')
+      AND json_extract(nullif(t.source_meta_json,''),'$.catalog_path') IS json_extract(j.value,'$.old')
+    RETURNING id`,[JSON.stringify(data)]);
+  return rows.map(row=>String(row.id));
+}
+
+export async function readStudioDesk() {
+  const [queue, searches] = await Promise.all([
+    q(`SELECT rq.text_id FROM studio_reading_queue rq JOIN texts t ON t.id=rq.text_id
+      WHERE ${_PERSONAL_TEXT_PREDICATE} ORDER BY rq.position,rq.text_id`),
+    q('SELECT query FROM studio_saved_queries ORDER BY saved_at DESC,query'),
+  ]);
+  return { queue:queue.map(row => row.text_id), searches:searches.map(row => row.query) };
+}
+
+export async function setStudioQueue(textId, action) {
+  if (action === 'remove') return r('DELETE FROM studio_reading_queue WHERE text_id=?',[textId]);
+  if (!['append','first'].includes(action)) throw new Error('Invalid queue action');
+  const rank = action === 'first' ? 'MIN(position)-1' : 'MAX(position)+1';
+  const conflict = action === 'first' ? 'DO UPDATE SET position=excluded.position' : 'DO NOTHING';
+  return r(`INSERT INTO studio_reading_queue(text_id,position)
+    SELECT t.id,(SELECT COALESCE(${rank},0) FROM studio_reading_queue) FROM texts t
+    WHERE t.id=? AND ${_PERSONAL_TEXT_PREDICATE} ON CONFLICT(text_id) ${conflict}`,[textId]);
+}
+
+export async function appendStudioQueue(ids) {
+  if (!Array.isArray(ids) || !ids.length) return 0;
+  return r(`INSERT OR IGNORE INTO studio_reading_queue(text_id,position)
+    SELECT t.id,(SELECT COALESCE(MAX(position),0) FROM studio_reading_queue)+items.key+1
+    FROM json_each(?) items JOIN texts t ON t.id=items.value WHERE ${_PERSONAL_TEXT_PREDICATE}`,
+    [JSON.stringify([...new Set(ids)])]);
+}
+
+export async function setStudioSavedQuery(query, keep) {
+  query = String(query || '').trim();
+  if (!query || query.length > 512) throw new Error('Invalid search');
+  if (!keep) return r('DELETE FROM studio_saved_queries WHERE query=?',[query]);
+  return r('INSERT OR IGNORE INTO studio_saved_queries(query,saved_at) VALUES(?,?)',[query,new Date().toISOString()]);
+}
+
+export async function previewStudioRows(textId, start = 0) {
+  return q(`SELECT order_index, SUBSTR(COALESCE(NULLIF(he_niqqud,''),he_plain),1,700) AS he,
+    SUBSTR(ru,1,700) AS ru FROM sentences WHERE text_id=? ORDER BY order_index LIMIT 3 OFFSET ?`,
+    [textId, Math.max(0,Math.trunc(Number(start) || 0))]);
+}
 
 function _b6Like(value) {
   return '%' + String(value || '').replace(/([\\%_])/g, '\\$1') + '%';
@@ -1350,7 +1492,10 @@ async function _niqqudBodyState(rows) {
 }
 
 export async function getSentences(textId) {
-  const rows = await _rawSentences(textId);
+  return projectSentenceRows(await _rawSentences(textId));
+}
+
+async function projectSentenceRows(rows) {
   const state = await _niqqudBodyState(rows);
   return _nakdanDerived.applyProjection(rows, state.source_hash);
 }
@@ -1544,13 +1689,16 @@ export async function deleteSentenceMorphForText(textId) {
 
 // Coverage for ALL texts in ONE round-trip (library badge). Returns
 // { textId: { total, enriched } }. enriched counts rows for the given model.
-export async function getSentenceMorphCoverageBatch(modelVersion) {
+export async function getSentenceMorphCoverageBatch(modelVersion, textIds) {
+  const limited = Array.isArray(textIds);
+  const args = limited ? [JSON.stringify(textIds)] : [];
+  const predicate = 'text_id IN (SELECT value FROM json_each(?))';
   const out = {};
-  const totals = await q(`SELECT text_id, COUNT(*) AS n FROM sentences GROUP BY text_id`);
+  const totals = await q(`SELECT text_id, COUNT(*) AS n FROM sentences ${limited ? 'WHERE ' + predicate : ''} GROUP BY text_id`, args);
   for (const row of (totals || [])) out[String(row.text_id)] = { total: Number(row.n) || 0, enriched: 0 };
   const enc = modelVersion
     ? await q(`SELECT text_id, COUNT(*) AS n FROM sentence_morph WHERE model_version = ? GROUP BY text_id`, [String(modelVersion)])
-    : await q(`SELECT text_id, COUNT(*) AS n FROM sentence_morph GROUP BY text_id`);
+    : await q(`SELECT text_id, COUNT(*) AS n FROM sentence_morph ${limited ? 'WHERE ' + predicate : ''} GROUP BY text_id`, args);
   for (const row of (enc || [])) { const k = String(row.text_id); if (!out[k]) out[k] = { total: 0, enriched: 0 }; out[k].enriched = Number(row.n) || 0; }
   return out;
 }
@@ -6251,22 +6399,34 @@ export function filterMediaPackageMetaForSlim(meta) {
   };
   return out;
 }
-export async function exportBundle({ includeArchived = false, textIds = null, slim = false } = {}) {
-  let exportList;
-  if (Array.isArray(textIds) && textIds.length) {
-    // Targeted export — used by B3 undo-delete to snapshot a specific text
-    // before destructive ops. Pulls each by id directly so we don't rely
-    // on listTexts ordering.
-    const collected = [];
-    for (const id of textIds) {
-      const t = await getTextById(id);
-      if (t) collected.push(t);
+export async function exportBundle({ includeArchived = false, textIds = null, slim = false, libraryOnly = false } = {}) {
+  // Snapshot only the ordered IDs. Fetch bodies a few at a time, including
+  // every material beyond the former 10,000-row active/archive limits.
+  const exportIds = Array.isArray(textIds) && textIds.length ? textIds :
+    (await q(`SELECT id FROM texts WHERE is_archived=0 OR ?=1 ORDER BY is_archived,
+      is_pinned DESC,pin_order,last_opened_at DESC NULLS LAST,updated_at DESC,id`,
+    [includeArchived ? 1 : 0])).map(row => row.id);
+  async function* records() {
+    for (let start = 0; start < exportIds.length; start += 32) {
+      const params = [JSON.stringify(exportIds.slice(start,start+32))];
+      const rows = await q(`SELECT t.* FROM json_each(?) ids JOIN texts t ON t.id=ids.value
+        ORDER BY ids.key`, params);
+      const byText = new Map(rows.map(text => [text.id, {text, raw:[], notes:[], bookmarks:[], progress:null}]));
+      for (const row of await q(EXPORT_SENTENCES_SQL, params)) byText.get(row.text_id)?.raw.push(row);
+      const notes = await q(`SELECT text_id,target_id AS sentence_id,COALESCE(json_extract(body_json,'$.markdown'),'') AS note
+        FROM notes_v2 WHERE text_id IN (SELECT value FROM json_each(?)) AND target_kind='sentence'
+        AND note_type='free' ORDER BY updated_at DESC`, params);
+      for (const note of notes) byText.get(note.text_id)?.notes.push(note);
+      for (const pr of await q('SELECT * FROM text_progress WHERE text_id IN (SELECT value FROM json_each(?))',params)) {
+        const record = byText.get(pr.text_id);
+        if (record) record.progress = pr;
+      }
+      const bookmarks = await q(`SELECT b.text_id,COALESCE(b.order_index,s.order_index) AS oi,b.title,b.snippet,b.note,b.created_at
+        FROM bookmarks b LEFT JOIN sentences s ON s.id=b.sentence_id
+        WHERE b.text_id IN (SELECT value FROM json_each(?))`,params);
+      for (const mark of bookmarks) byText.get(mark.text_id)?.bookmarks.push(mark);
+      for (const text of rows) yield byText.get(text.id);
     }
-    exportList = collected;
-  } else {
-    const active   = await listTexts({ archived: false, limit: 10000 });
-    const archived = includeArchived ? await listTexts({ archived: true, limit: 10000 }) : [];
-    exportList = [...active, ...archived];
   }
   const texts = [];
   const audioAssetsMap = new Map();
@@ -6284,9 +6444,8 @@ export async function exportBundle({ includeArchived = false, textIds = null, sl
   // library.json with errorCount=1).
   const _exportTs = new Date().toISOString();
 
-  for (const text of exportList) {
-    const sentences = await getSentences(text.id);  // already JOIN'ed audio_asset_key + audio_tts_profile_json
-    const notes     = await listNotes(text.id);
+  for await (const {text, raw, notes, bookmarks, progress: pr} of records()) {
+    const sentences = await projectSentenceRows(raw);
     const noteMap   = {};
     for (const n of notes) noteMap[n.sentence_id] = n.note;
 
@@ -6364,11 +6523,8 @@ export async function exportBundle({ includeArchived = false, textIds = null, sl
       : [];
 
     // R-3.7 — reading position (text_progress) so restore keeps the user's place.
-    let progress = null;
-    try {
-      const pr = await getProgress(text.id);
-      if (pr) progress = { last_row_idx: pr.last_row_idx ?? null, last_step_id: pr.last_step_id ?? null, finished_at: pr.finished_at ?? null, updated_at: pr.updated_at || null };
-    } catch (_) {}
+    const progress = pr ? { last_row_idx: pr.last_row_idx ?? null, last_step_id: pr.last_step_id ?? null,
+      finished_at: pr.finished_at ?? null, updated_at: pr.updated_at || null } : null;
 
     // BRR-P0-001 — surface the corpus-metadata object (if any) as a first-class
     // top-level bundle field for Reading-Room discovery / the Android validator.
@@ -6382,16 +6538,9 @@ export async function exportBundle({ includeArchived = false, textIds = null, sl
     // Sync-hardening P0 §6.6 — закладки едут с текстом (additive-поле; раньше гибли молча при
     // LWW-replace: FK ON DELETE CASCADE, а бандл их не нёс). Якорь = order_index предложения
     // (id регенерируются на импорте); закладка без резолвимого якоря честно дропается счётно.
-    let bookmarksOut = [];
-    try {
-      const bms = await q(
-        `SELECT COALESCE(b.order_index, s.order_index) AS oi, b.title, b.snippet, b.note, b.created_at
-           FROM bookmarks b LEFT JOIN sentences s ON s.id = b.sentence_id
-          WHERE b.text_id = ?`, [text.id]);
-      bookmarksOut = (bms || [])
-        .filter((b) => b.oi != null)
-        .map((b) => ({ order_index: Number(b.oi), title: b.title ?? null, snippet: b.snippet ?? null, note: b.note ?? null, created_at: b.created_at || null }));
-    } catch (_) {}
+    const bookmarksOut = bookmarks.filter(b => b.oi != null)
+      .map(b => ({ order_index:Number(b.oi), title:b.title ?? null, snippet:b.snippet ?? null,
+        note:b.note ?? null, created_at:b.created_at || null }));
 
     texts.push({
       text_id: text.id,
@@ -6430,6 +6579,23 @@ export async function exportBundle({ includeArchived = false, textIds = null, sl
 
   const audioAssets = Array.from(audioAssetsMap.values());
 
+  // BRR-P0-001 — bundle v2.1 marker: a purely ADDITIVE SIBLING field on
+  // library.json (whose `schema_version` stays 1). Existing importers ignore
+  // unknown fields, so this needs no version bump or compat shim. Canonical
+  // value: db/premium/corpusMeta.js#CORPUS_META_VERSION (mirrored here as a
+  // single integer for the browser).
+  // BRR-P0-003 — shelves ride the bundle as an additive sibling array (like
+  // texts/corpus). Exported in full (the bundle is the user's complete backup);
+  // members reference texts by text_key, so they survive id-remap on import.
+  // P0 slim: полки — text-независимое состояние, едут в state_bundle, не в каждом артефакте.
+  const shelves = slim || (libraryOnly && Array.isArray(textIds)) ? [] : await _exportShelves();
+  const library = { schema_version: 1, corpus_meta_version: 1, shelves, texts, audio_assets: audioAssets };
+  // Scoped exports carry only the paths already attached to their materials.
+  if (!slim && !Array.isArray(textIds)) library.topic_sections = await listStudioSections();
+  // JSON downloads contain library.json only. ZIP and sync callers also need
+  // the separate advanced-note payload and manifest.
+  if (libraryOnly) return { library };
+
   // ── Phase 9.1.D: advanced notes payload (web-only) ─────────────────────
   // notes_v2 + note_versions + note_links + roots — everything that can't
   // live inline on `row.note` (which is the Android-v2-compatible
@@ -6439,7 +6605,7 @@ export async function exportBundle({ includeArchived = false, textIds = null, sl
   // needed). Web → web roundtrip preserves everything; web → Android
   // → web degrades to only sentence-bound free notes (those that ride
   // inline on row.note). Documented in PREMIUM_NOTES_PLAN_v3_2.md § 5.
-  const notesAdvanced = await _buildAdvancedNotesPayload(exportList.map((t) => t.id), { slim });
+  const notesAdvanced = await _buildAdvancedNotesPayload(texts.map((t) => t.text_id), { slim });
 
   const manifest = {
     export_schema_version: 1,
@@ -6471,17 +6637,6 @@ export async function exportBundle({ includeArchived = false, textIds = null, sl
        (notesAdvanced.anki_word_exports || []).length ||
        (notesAdvanced.translation_overrides || []).length)),
   };
-  // BRR-P0-001 — bundle v2.1 marker: a purely ADDITIVE SIBLING field on
-  // library.json (whose `schema_version` stays 1). Existing importers ignore
-  // unknown fields, so this needs no version bump or compat shim. Canonical
-  // value: db/premium/corpusMeta.js#CORPUS_META_VERSION (mirrored here as a
-  // single integer for the browser).
-  // BRR-P0-003 — shelves ride the bundle as an additive sibling array (like
-  // texts/corpus). Exported in full (the bundle is the user's complete backup);
-  // members reference texts by text_key, so they survive id-remap on import.
-  // P0 slim: полки — text-независимое состояние, едут в state_bundle, не в каждом артефакте.
-  const shelves = slim ? [] : await _exportShelves();
-  const library = { schema_version: 1, corpus_meta_version: 1, shelves, texts, audio_assets: audioAssets };
   // Backwards-compat: also expose `texts` at the top of the returned object so
   // callers that iterate `bundle.texts` directly (importBundle round-trip,
   // older tests) keep working without changes. Phase 9.1.D adds
@@ -6759,6 +6914,11 @@ export async function importBundle(bundleObj, { mode = 'skip', canonVersion = nu
   try {
   await x('BEGIN;'); _txOpen = true;
 
+  if (Array.isArray(lib?.topic_sections)) {
+    const paths = lib.topic_sections.filter(path => Array.isArray(path) && path.length &&
+      path.every(name => typeof name === 'string' && name && name.trim() === name));
+    await r('INSERT OR IGNORE INTO studio_topic_sections(path) SELECT value FROM json_each(?)',[JSON.stringify(paths)]);
+  }
   // BRR-P0-008 — versioned canon reconcile. When the bundle declares a
   // `canon_version` (or the caller passes one), the new manifest is AUTHORITATIVE
   // for producer-published canon: any canon row absent from it is an orphan from a
