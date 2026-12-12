@@ -112,11 +112,15 @@ async function localeEnv(edit) {
  vm.runInContext(block('destroyAtlasReader','function detachAtlasWords'),ctx);
  vm.runInContext(block('renderCorpus','// The open section'),ctx);
  ctx.activeTrack='corpus';
+ ctx.lang = e.document.createElement('input');
+ ctx.window.appGetLocale = () => e.document.documentElement.lang;
+ vm.runInContext(block('repaintRoomDisclosureLocale','// Repeated material collections'),ctx);
  const listenerStart=source.indexOf("  document.addEventListener('i18n:changed', () => {");
  const listenerEnd=source.indexOf('\n  });',listenerStart)+6;
  vm.runInContext(source.slice(listenerStart,listenerEnd),ctx);
  const locale=async lang=>{e.document.documentElement.lang=lang;const n=e.requests.length;
    e.document.dispatchEvent(new e.document.defaultView.Event('i18n:changed'));
+   assert.equal(ctx.lang.value,lang);
    e.requests[n](null);await new Promise(resolve=>setImmediate(resolve));};
  const render=async()=>{const n=e.requests.length,p=ctx.renderCorpus();e.requests[n](null);await p;};
  const travel=async delta=>{index+=delta;const state=history[index];ctx.corpusNav={corpus:state.corpus};

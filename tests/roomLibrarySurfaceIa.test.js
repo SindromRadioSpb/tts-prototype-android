@@ -88,7 +88,12 @@ test("D5 shares typed disclosure semantics and repaints them after locale change
   assert.match(disclosure, /toggle\.__roomDisclosureRepaint/);
   assert.match(ui, /function repaintRoomDisclosureLocale\(/);
   const localeHandler = ui.slice(ui.indexOf("lang.addEventListener('change'"), ui.indexOf("TRACKS.forEach", ui.indexOf("lang.addEventListener('change'")));
-  assert.match(localeHandler, /requestAnimationFrame\([\s\S]*repaintRoomDisclosureLocale\(\)/);
+  assert.match(localeHandler, /window\.appSetLocale\(e\.target\.value\)/);
+  const onReady = ui.indexOf("document.addEventListener('i18n:changed', () => {");
+  assert.ok(onReady >= 0);
+  const readyHandler = ui.slice(onReady, ui.indexOf("\n  });", onReady));
+  assert.match(readyHandler, /repaintRoomDisclosureLocale\(\)/);
+  assert.match(readyHandler, /_paintDueCTA\(\)/);
   assert.match(html, /\.room-long-list-head > \.room-section-toggle/);
   assert.match(html, /html\[dir="rtl"\][\s\S]*room-material-row/);
 
