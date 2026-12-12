@@ -5,6 +5,7 @@
 // A lost reply is retried with the same batch_id (the server answers it once). Photos follow, one PUT each; a photo
 // that fails is counted and tried again on the next run (three tries), it never holds back the cards.
 const crypto = require('node:crypto');
+const { RECOVERED } = require('./newsRelayRecovery');
 const { bodyOf } = require('./newsBody');
 
 const BATCH = 250, BATCH_BYTES = 1.5 * 1024 * 1024, PHOTOS_PER_ARTICLE = 8, PHOTO_DAYS = 3, PHOTO_TRIES = 3, PHOTO_PAUSE_MS = 700; // the server takes ≤ 4 MB a batch, ≤ 120 requests a minute
@@ -19,7 +20,7 @@ async function ensureTables(db) {
 
 function itemOf(row) {
   const body = bodyOf(row);
-  return { url: row.url, feed_title: row.feed_title, feed_section: row.feed_section, feed_image: row.feed_image, feed_pub_at: row.feed_pub_at, first_seen_at: row.first_seen_at,
+  return { ...(row.run_id === RECOVERED ? { recovered: true } : {}), url: row.url, feed_title: row.feed_title, feed_section: row.feed_section, feed_image: row.feed_image, feed_pub_at: row.feed_pub_at, first_seen_at: row.first_seen_at,
     published_at: row.published_at, section: row.section, content_type: row.content_type, title_he: row.title_he, subtitle_he: row.subtitle_he, lead_he: row.lead_he,
     paywalled: row.paywalled, full_ok: row.full_ok, chars: row.chars, images: row.images, reason: row.reason, body };
 }

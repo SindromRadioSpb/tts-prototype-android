@@ -3,6 +3,9 @@
 // A PC poll resumes each feed independently; the existing local URL queue is its durable outbox.
 const PAGE_LIMIT = 32;
 const OVERLAP = 15 * 60 * 1000;
+const LATE_POLL = 90 * 60 * 1000; // hourly relay with 30 minutes of scheduling slack
+const RECOVERY_WINDOW = 36 * 3600 * 1000;
+const RECOVERED = 'relay:recovered';
 
 function parsePosts(text) {
   const rows = JSON.parse(text);
@@ -52,6 +55,10 @@ async function resumeFeed({ feed, started, maxAgeMs, previous, load, parseFeed, 
       if (Number.isFinite(at)) oldest = Math.min(at, oldest);
       if (seen.has(row.link)) continue;
       seen.add(row.link); added++;
+      // Only a continuation, or the actual missed interval after an interrupted hourly
+      // schedule. Never mark an ordinary first page or an overlapping earlier record.
+      const missed = previous != null && started - previous > LATE_POLL && at >= previous;
+      if (Number.isFinite(at) && at >= floor && at <= started && (page > 1 || missed)) row.recovered = true;
       if (!Number.isFinite(at) || at >= floor) items.push(row);
     }
     if (rows.length && !added) return result(false, 'REPEATED_PAGE');
@@ -62,4 +69,4 @@ async function resumeFeed({ feed, started, maxAgeMs, previous, load, parseFeed, 
   return result(false, 'PAGE_LIMIT');
 }
 
-module.exports = { resumeFeed };
+module.exports = { resumeFeed, RECOVERY_WINDOW, RECOVERED };

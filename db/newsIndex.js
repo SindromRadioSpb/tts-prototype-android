@@ -2,10 +2,12 @@
 // The news index (docs/superpowers/specs/2026-11-21-news-findability-design.md §7.1): one row per article —
 // a slice article of the hourly harvest or a study article — and its search row. Derived data: every
 // row is rebuilt from news_harvest_items, news_overview_items and news_articles/news_works.
-// Slice day is when the story first entered the slice. For a study article, its first successful
+// Slice day is when the story first entered the slice, except a verified PC catch-up
+// whose original feed timestamp restores the missed day. For a study article, its first successful
 // full import schedules it in the existing Overview list, independently of the publisher's date.
 const { normHe, stemsHe, normRu } = require('../news/newsSearchNorm');
 const { withTxnLock } = require('./txnLock');
+const { RECOVERED } = require('../news/harvest/newsRelayRecovery');
 const { bodyOf } = require('../news/harvest/newsBody');
 
 const dbGet = (db, sql, p = []) => new Promise((res, rej) => db.get(sql, p, (e, r) => e ? rej(e) : res(r || null)));
@@ -66,7 +68,8 @@ function createNewsIndex({ db, now = () => Date.now(), bodyText = defaultBodyTex
       return live.find(x => x.field === f && x.source_text === source)?.translation || null;
     };
     const published = (h && (h.published_at || h.feed_pub_at)) || (a && a.published_at) || (o && o.published_at) || null;
-    const day = israelDay(lessonAt) || (h ? israelDay(h.first_seen_at) : israelDay(published));
+    const recovered = !a && h && String(h.run_id || '').startsWith(RECOVERED + ':');
+    const day = israelDay(lessonAt) || (recovered && israelDay(h.feed_pub_at)) || (h ? israelDay(h.first_seen_at) : israelDay(published));
     if (!day) return null;
     const fresh = ms(lessonAt) || Math.max(ms(o && o.changed_at), ms(o && o.edition_published_at), ms(published), h ? 0 : ms(a && a.published_at));
     return {
@@ -144,7 +147,13 @@ function createNewsIndex({ db, now = () => Date.now(), bodyText = defaultBodyTex
   async function prune(nowMs = now()) {
     const cut = israelDay(new Date(nowMs - KEEP_DAYS * 86400000).toISOString());
     const pins = await dbGet(db, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='news_pins'").catch(() => null);
-    const old = await dbAll(db, `SELECT item_key FROM news_index WHERE kind='slice' AND day < ?${pins ? ' AND item_key NOT IN (SELECT item_key FROM news_pins)' : ''}`, [cut]);
+    // Restoring a previous display day must not shorten the 45-day retention period.
+    const old = await dbAll(db, `SELECT item_key FROM news_index WHERE kind='slice' AND day < ?
+      AND NOT EXISTS (SELECT 1 FROM news_harvest_items h
+        WHERE (h.url_key=news_index.item_key OR h.canonical_key=news_index.item_key)
+          AND h.run_id GLOB ? AND h.first_seen_at>=?)
+      ${pins ? 'AND item_key NOT IN (SELECT item_key FROM news_pins)' : ''}`,
+      [cut, RECOVERED + ':*', new Date(nowMs - KEEP_DAYS * 86400000).toISOString()]);
     let n = 0;
     for (const r of old) n += await dropKey(r.item_key);
     // Keep translations for any retained cards (including pins); prune only orphaned provisional rows.

@@ -18,7 +18,7 @@ const { SOURCES, canFetchArchiveImage } = require('./newsHarvestSources');
 const { extractArticle, israelIso } = require('./newsExtract');
 const { splitSentences } = require('./newsText');
 const { refineSection } = require('./newsStories');
-const { resumeFeed } = require('./newsRelayRecovery');
+const { resumeFeed, RECOVERY_WINDOW, RECOVERED } = require('./newsRelayRecovery');
 const Probe = require('./newsProbe');
 const REPROBE_MS = 7 * 86400e3, HOSTS = 4;
 const { createStoryStore } = require('./newsStoryStore');
@@ -32,7 +32,7 @@ const { withTxnLock } = require('../../db/txnLock');
 
 const USER_AGENT = 'LinguistProNewsReader/1.0 (+https://linguistpro.kolosei.com)';
 const LIMITS = { mainStories: 22, imagesPerArticle: 8, rows: 400, page: 4 * 1024 * 1024, feed: 2 * 1024 * 1024, image: 15 * 1024 * 1024,
-  imageOut: 600 * 1024, minChars: 400, minParagraphs: 2, maxAgeMs: 36 * 3600 * 1000, pagesPerPoll: 120, pagesPerOutlet: 30, pollEveryMs: 55 * 60 * 1000,
+  imageOut: 600 * 1024, minChars: 400, minParagraphs: 2, maxAgeMs: RECOVERY_WINDOW, pagesPerPoll: 120, pagesPerOutlet: 30, pollEveryMs: 55 * 60 * 1000,
   keepRunsDays: 7, keepItemsDays: 45, keepBodyDays: 45, plainBodyDays: 3, staleRunMs: 3600 * 1000, leadChars: 450 };
 const DIGEST = /^חדשות היום|כותרות השבת|כותרות הבוקר|סיכום חדשות|סיכום השבוע|עדכונים שוטפים|מתעדכן|LIVE|לייב|^מבזק/;
 
@@ -327,9 +327,9 @@ function createNewsHarvester({ db, dataDir, fetchImpl = globalThis.fetch, loadSh
           const key = keyOf(src.outlet_id, it.link);
           if (!key) continue;
           // An article the v1 harvester already took (news_harvest_seen, before 3.11.891) is not taken again.
-          const r = await dbRun(db, `INSERT OR IGNORE INTO news_harvest_items(url_key, outlet_id, url, feed_title, feed_section, feed_image, feed_pub_at, first_seen_at, status)
-            SELECT ?,?,?,?,?,?,?,?,'queued' WHERE NOT EXISTS (SELECT 1 FROM news_harvest_seen WHERE url_key=?)`,
-            [key, src.outlet_id, it.link, it.title || null, feed.section_he || null, it.image || null, isFinite(t) ? iso(t) : null, iso(now()), key]);
+          const r = await dbRun(db, `INSERT OR IGNORE INTO news_harvest_items(url_key, outlet_id, url, feed_title, feed_section, feed_image, feed_pub_at, first_seen_at, run_id, status)
+            SELECT ?,?,?,?,?,?,?,?,?,'queued' WHERE NOT EXISTS (SELECT 1 FROM news_harvest_seen WHERE url_key=?)`,
+            [key, src.outlet_id, it.link, it.title || null, feed.section_he || null, it.image || null, isFinite(t) ? iso(t) : null, iso(now()), window && it.recovered ? RECOVERED : null, key]);
           if (r.changes) { rep.new++; touched.add(key); }
         }
         // Save only after all URLs landed in the queue. A failed push retries from the outbox.

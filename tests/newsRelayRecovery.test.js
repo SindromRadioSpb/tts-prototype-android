@@ -90,6 +90,79 @@ test('approved catalogs: REST UTC, dedicated news sitemap, no arbitrary child UR
   assert.equal(r.items.length, 1);
 });
 
+test('midnight recovery: hourly PC → durable outbox → relay HTTP → live day, no edition rewrite', async t => {
+  const express = require('express');
+  const { createRelayIntake } = require('../news/newsRelayIntake');
+  const { createRelayAuth } = require('../news/newsRelayAuth');
+  const { createNewsIndex } = require('../db/newsIndex');
+  const { createNewsList } = require('../db/newsList');
+  const { pushPending } = require('../news/harvest/newsRelayClient');
+  const { mountNewsRoutes } = require('../news/newsRoutes');
+  const pc = await openDb(), db = await openDb();
+  const exec = (d, sql) => new Promise((ok, no) => d.exec(sql, e => e ? no(e) : ok()));
+  const time = Date.parse('2026-12-13T00:10:00+02:00'), now = () => time;
+  const published = '2026-12-12T21:55:00.000Z';
+  await exec(pc, `CREATE TABLE relay_window (feed TEXT PRIMARY KEY, through_ms INTEGER NOT NULL);
+    INSERT INTO relay_window VALUES ('https://www.c14.co.il/feed/', ${time - 4 * H})`);
+  const source = sourceFor('c14');
+  const h = createNewsHarvester({ db: pc, dataDir: __dirname, homeRecovery: true, sources: [source], now, delayMs: 0,
+    fetchImpl: async url => {
+      if (url.endsWith('/robots.txt')) return new Response('');
+      if (url === source.feeds[0].url) return new Response(rss([[73, 0], [50, 50]]).replace(new Date(NOW).toUTCString(), new Date(published).toUTCString()));
+      return new Response('<html></html>');
+    } });
+  assert.equal((await h.poll()).outlets.c14.new, 1);
+  const index = createNewsIndex({ db, now }), outletState = createOutletState({ db, now }), relayAuth = createRelayAuth({ db, now });
+  const app = express();
+  mountNewsRoutes(app, { repo: {}, list: createNewsList({ db, now }), outletState, relayAuth, resolveUser: async () => null,
+    relayIntake: createRelayIntake({ db, outletState, index, now }) });
+  const server = await new Promise(ok => { const s = app.listen(0, '127.0.0.1', () => ok(s)); });
+  t.after(() => { server.close(); db.close(); pc.close(); });
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  const day = async d => (await (await fetch(origin + '/api/news/list?day=' + d)).json()).items;
+  const { key } = await relayAuth.issue('test PC', 'owner');
+  await exec(db, `INSERT INTO news_editions(edition_id,day,slot,trigger,status,closed_at) VALUES
+    ('closed','2026-12-12','late','schedule','published','2026-12-12T20:00:00Z')`);
+  const before = await read(db, 'SELECT * FROM news_editions');
+  const send = () => pushPending({ db: pc, now, origin, key, outletId: 'c14', harvestedAt: new Date(time).toISOString(), sleep: async () => {} });
+  assert.equal((await send()).accepted, 1);
+  const prev = await day('2026-12-12');
+  assert.equal(prev.length, 1);
+  assert.equal(prev[0].published_at, published);
+  assert.equal(prev[0].edition_slot, null);
+  assert.equal((await day('2026-12-13')).length, 0);
+  assert.equal((await day('2026-12-12&edition=late')).length, 0);
+  assert.equal((await h.poll()).outlets.c14.new, 0);
+  assert.equal((await send()).accepted, 0);
+  assert.deepEqual(await read(db, 'SELECT * FROM news_editions'), before);
+  assert.deepEqual(await read(db, 'SELECT first_seen_at FROM news_harvest_items'), [{ first_seen_at: new Date(time).toISOString() }]);
+  assert.equal(await index.prune(time + 45 * 24 * H - 1), 0);
+  assert.equal(await index.prune(time + 46 * 24 * H), 1);
+});
+
+test('ordinary, future, malformed, and out-of-window relay timestamps cannot backdate a card', async t => {
+  const { createRelayIntake } = require('../news/newsRelayIntake');
+  const { createNewsIndex } = require('../db/newsIndex');
+  const { pilotBatch } = require('./helpers/newsRelayFixture.cjs');
+  const db = await openDb();
+  t.after(() => db.close());
+  const time = Date.parse('2026-07-15T00:10:00+03:00'), now = () => time, at = new Date(time).toISOString();
+  const index = createNewsIndex({ db, now });
+  const intake = createRelayIntake({ db, outletState: createOutletState({ db, now }), index, now });
+  const batch = pilotBatch({ harvestedAt: at });
+  const pub = new Date(time - H).toISOString();
+  const stamps = [pub, pub, new Date(time - 37 * H).toISOString(), new Date(time + 25 * H).toISOString(), 'bad', '2026-06-31T20:55:00.000Z'];
+  batch.items = stamps.map((feed_pub_at, i) => ({ ...batch.items[i], feed_pub_at, first_seen_at: at, recovered: i !== 1 }));
+  await intake.accept('test', batch);
+  const rows = await read(db, 'SELECT day, body_until FROM news_index ORDER BY url');
+  assert.deepEqual(rows.map(r => r.day), ['2026-07-14', ...Array(5).fill('2026-07-15')]);
+  assert.equal(rows[0].body_until, new Date(time + 45 * 24 * H).toISOString());
+  const again = { ...batch, batch_id: 'c'.repeat(64), items: [{ ...batch.items[1], recovered: true }] };
+  assert.equal((await intake.accept('test', again)).kept, 1);
+  await index.backfill();
+  assert.deepEqual(await read(db, 'SELECT day, body_until FROM news_index ORDER BY url'), rows);
+});
+
 test('server still polls its own outlets without relay traffic', async t => {
   const db = await openDb();
   t.after(() => db.close());
