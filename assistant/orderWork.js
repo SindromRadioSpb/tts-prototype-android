@@ -100,16 +100,30 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
     if (!['russian', 'translit', 'translit_ru', 'gloss', 'hebrew_niqqud'].includes(field)) return err('FIELD_NOT_IN_ORDER');
     if (typeof note !== 'string' || !note.trim()) return err('NOTE_REQUIRED');
     const pc = await corrections(userId);
-    const copy = await pc[field === 'gloss' ? 'text' : 'copy'](textKey);
+    const copy = await pc.copy(textKey);
     if (!copy) return err('PERSONAL_TEXT_NOT_FOUND');
     const rows = copy.rows.slice().sort((a, b) => a.order_index - b.order_index);
     const target = row === 'last' ? rows.at(-1) : Number.isInteger(row) && row > 0 ? rows[row - 1] : null;
     if (!target) return err('ROWS_INVALID');
     const since = new Date(Date.now() - 3600e3).toISOString();
     if (await repo.countSince(userId, 'correction', since) >= CORRECTIONS_PER_HOUR) return err('CORRECTIONS_RATE_LIMIT');
-    const expected = field === 'gloss' ? target.context_ai || null : target[field];
+    let expected = target[field];
+    if (field === 'gloss') {
+      const scoped = await pc.text(textKey, [target.order_index]);
+      const current = scoped?.rows[0];
+      if (!current || current.hebrew_plain !== target.hebrew_plain) return err('PERSONAL_ROW_CHANGED');
+      expected = current.context_ai || null;
+      if (!expected) {
+        const artifact = await artifacts.get(userId, textKey);
+        const payload = artifact && JSON.parse(await artifacts.payloadJsonFor(artifact, false));
+        const layer = payload?.texts?.[0]?.word_gloss_ai_layer?.rows;
+        const entry = Array.isArray(layer) && layer.find(r => r.order_index === target.order_index && r.key === rowGlossKey(target));
+        expected = layerValue(target, entry);
+      }
+    }
     const linkedRow = { expected, row_id: target.row_id, hebrew_plain: target.hebrew_plain };
-    const input = { type: 'correction', text_key: textKey, note: oneLine(note).slice(0, NOTE_MAX), fields: [field], rows: [target.order_index], linkedRow };
+    const input = { type: 'correction', text_key: textKey, note: oneLine(note).slice(0, NOTE_MAX), fields: [field], rows: [target.order_index], linkedRow,
+      ...(field === 'gloss' && expected ? { layer: { [target.order_index]: expected } } : {}) };
     try {
       const o = await repo.create(userId, { kind: 'correction', inputs: [input], title: copy.title });
       return { ok: true, order_id: o.order_id, order_index: target.order_index, field, current: expected,
@@ -180,7 +194,7 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
     const pc = await corrections(userId);
     // the layer's current value is read (per row, from the paid answers) only when a layer change is sent
     const wantsLayer = c.fields.includes('gloss') && changes.some(x => x && x.field === 'gloss');
-    const copy = await pc[wantsLayer ? 'text' : 'copy'](c.text_key);
+    const copy = await pc[wantsLayer ? 'text' : 'copy'](c.text_key, c.linkedRow ? c.rows : undefined);
     if (!copy) return err('PERSONAL_TEXT_NOT_FOUND');
     const scope = c.rows ? new Set(c.rows) : null, fields = new Set(c.fields);
     const results = new Array(changes.length), journal = [], at = [];
@@ -196,7 +210,7 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
         return;
       }
       const row = copy.rows.find(r => r.order_index === order_index);
-      if (c.linkedRow && (!row || row.row_id !== c.linkedRow.row_id || row.hebrew_plain !== c.linkedRow.hebrew_plain)) {
+      if (c.linkedRow && (!row || (c.linkedRow.row_id != null && row.row_id !== c.linkedRow.row_id) || row.hebrew_plain !== c.linkedRow.hebrew_plain)) {
         results[i] = { ...base, status: 'rejected', code: 'PERSONAL_ROW_CHANGED' }; return;
       }
       const expected = c.linkedRow ? c.linkedRow.expected : field === 'gloss' ? (row ? layerOfRow(c, row) : null) : row ? row[field] : '';

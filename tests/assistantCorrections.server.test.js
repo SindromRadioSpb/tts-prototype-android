@@ -26,7 +26,10 @@ async function setup({ wrap = j => j } = {}) {
   await exec(db, "INSERT INTO users(id, role) VALUES ('ua','learner'),('ub','learner'),('own','owner')");
   const clouds = { ua: new Map([['tk-1', copy(ROWS)]]), ub: new Map([['tk-b', copy([['ים', 'море']])]]) };
   const artifacts = {
-    hasConsentVersioned: async () => ({ ok: true }), put: async () => ({ ok: true }),
+    hasConsentVersioned: async () => ({ ok: true }), put: async (uid, device, artifact) => {
+      clouds[uid].set(artifact.artifact_key, JSON.stringify(artifact.payload));
+      return { ok: true };
+    },
     listWithMeta: async uid => [...(clouds[uid] || new Map()).keys()].map(k => ({ artifact_key: k, updated_at: 'x', title: 'Рассказ' })),
     get: async (uid, key) => clouds[uid] && clouds[uid].has(key) ? { artifact_key: key, payload_json: clouds[uid].get(key), updated_at: 'x' } : null,
     payloadJsonFor: async row => row.payload_json,
@@ -125,7 +128,10 @@ test('routes: order a correction, see its changes, roll back; another person get
   await exec(db, "INSERT INTO users(id, role) VALUES ('ua','learner'),('ub','learner'),('own','owner')");
   const clouds = { ua: new Map([['tk-1', copy(ROWS)]]) };
   const artifacts = {
-    hasConsentVersioned: async () => ({ ok: true }), put: async () => ({ ok: true }),
+    hasConsentVersioned: async () => ({ ok: true }), put: async (uid, device, artifact) => {
+      clouds[uid].set(artifact.artifact_key, JSON.stringify(artifact.payload));
+      return { ok: true };
+    },
     listWithMeta: async uid => [...(clouds[uid] || new Map()).keys()].map(k => ({ artifact_key: k, updated_at: 'x', title: 'Рассказ' })),
     get: async (uid, key) => clouds[uid] && clouds[uid].has(key) ? { artifact_key: key, payload_json: clouds[uid].get(key), updated_at: 'x' } : null,
     payloadJsonFor: async row => row.payload_json,
@@ -461,9 +467,16 @@ test('linked photo lesson: learner ownership, stale row, pending, device receipt
   const uid = 'ua';
   const material = await w.createMaterial(uid, { text: 'ים', source: { kind: 'image' }, options: { niqqud: false, translit: false, en: false } });
   const sourceId = material.order.order_id;
-  await w.submitPart(uid, sourceId, { row_from: 0, row_to: 0, rows: [{ he_plain: 'ים', ru: 'море' }] });
+  await w.submitPart(uid, sourceId, { row_from: 0, row_to: 0, rows: [{ he_plain: 'ים', ru: 'море', glosses: [{ gloss: 'море' }], mwe: [] }] });
   const lesson = await w.finishOrder(uid, sourceId);
   assert.ok(lesson.text_key);
+  const gloss = await w.linkedCorrection(uid, lesson.text_key, { row: 1, field: 'gloss', note: 'Уточни подсказку' });
+  assert.deepEqual(gloss.current.glosses, [{ gloss: 'море' }]);
+  const fix = await w.submitCorrection(uid, gloss.order_id, { changes: [{ field: 'gloss', order_index: 0, replacement: { glosses: [{ gloss: 'водоём' }], mwe: [] } }] });
+  assert.equal(fix.accepted, 1);
+  await w.finishOrder(uid, gloss.order_id);
+  const withdrawn = await w.linkedReceipt(uid, gloss.order_id, true);
+  assert.equal(withdrawn.receipts[0].results[0].status, 'rolled_back');
   const save = translation => clouds.ua.set(lesson.text_key, copy([['ים', translation]]));
   save('море');
   const args = { row: 'last', field: 'russian', note: 'Уточни перевод' };
