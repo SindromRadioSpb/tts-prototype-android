@@ -5980,6 +5980,12 @@ Object.assign(window.I18N_LOCALES.he.catalog, {
 
 Object.assign(window.I18N_LOCALES.he.catalog, {
   "year": "שנה",
+  "allPublications": "כל כתבי העת",
+  "publications": "כתבי עת",
+  "noPublication": "שם כתב העת חסר",
+  "noIssueNumber": "מספר הגיליון חסר",
+  "openPublication": "פתיחת כתב העת",
+  "emptyIssues": "לא נמצאו חומרים עם פרטי גיליון התואמים לסינון. אפשר לחפש בכל החומרים.",
   "topics": "קטלוג נושאים",
   "location": "נתיב בקטלוג",
   "unfiled": "ללא מדור",

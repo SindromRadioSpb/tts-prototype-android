@@ -5986,6 +5986,12 @@ Object.assign(window.I18N_LOCALES.ru.catalog, {
 
 Object.assign(window.I18N_LOCALES.ru.catalog, {
   "year": "Год",
+  "allPublications": "Все издания",
+  "publications": "Издания",
+  "noPublication": "Издание не указано",
+  "noIssueNumber": "Номер не указан",
+  "openPublication": "Открыть издание",
+  "emptyIssues": "По текущему отбору нет материалов с данными о выпуске. Карточки можно найти во «Всех материалах».",
   "topics": "Тематический каталог",
   "location": "Путь в каталоге",
   "unfiled": "Без раздела",

@@ -6,6 +6,8 @@ window.StudioCatalog = (() => {
   const tr = (key, values = {}) => window.t('catalog.' + key, values);
   let view = 'all', group = null, offset = 0, fingerprint = '', visible = [];
   let notice = '';
+  let publication = null;
+  const serialNames = new Map();
   const node = (tag, text, cls) => {
     const n = document.createElement(tag);
     if (text != null) n.textContent = text;
@@ -152,15 +154,20 @@ window.StudioCatalog = (() => {
     fields(row).forEach((value,i)=>{
       const pair = node('div');
       if (other && String(other[i] ?? '') !== String(value ?? '')) pair.className = 'sc-difference';
-      const detail = node('dd',value || tr('unspecified'));
-      if (value && (i===0 || i===2)) {
+      const detail = node('dd',bibText(value) || tr('unspecified'));
+      if (bibText(value) && (i===0 || (row._catalog.serial && (i===1 || i===2)))) {
         const jump = button(String(value),()=>{
           closeProof();
           el('scFacet').value = 'all';
-          searchableText(i===0 ? String(value) : '');
-          if (i===2) { view='issues'; group=row._catalog.issue; offset=0; window.v3LibraryApplyFilter(); }
+          if (i===0) searchableText(String(value));
+          else {
+            v3LibraryResetFilters();
+            view='issues';
+            topics.remember(false);
+            issuePlace(row._catalog.pubKey,i===2 && row._catalog.pubKey ? row._catalog.issueKey : null);
+          }
         });
-        jump.title = tr(i===0 ? 'findAuthor' : 'openIssue');
+        jump.title = tr(i===0 ? 'findAuthor' : i===1 ? 'openPublication' : 'openIssue');
         detail.replaceChildren(jump);
       }
       detail.dir = 'auto';
@@ -297,19 +304,33 @@ window.StudioCatalog = (() => {
     });
   }
 
-  function reset() { offset = 0; group = null; notice = ''; }
+  function reset() { offset = 0; group = null; publication = null; notice = ''; }
+  function issuePlace(pubKey,issueKey=null) {
+    publication=pubKey;
+    group=issueKey;
+    offset=0;
+    notice='';
+    window.v3LibraryApplyFilter();
+    el('scGroup').querySelector('h3')?.focus({preventScroll:true});
+  }
+  function bibText(value) {
+    return typeof value==='string' || typeof value==='number'
+      ? String(value).normalize('NFC').trim().replace(/\s+/gu,' ') : '';
+  }
   function describe(row) {
     let meta = {};
     try { meta = JSON.parse(row.source_meta_json || '{}') || {}; } catch (_) {}
     const b = meta.bibliography || {};
     const collections = Array.isArray(meta.collections) ? meta.collections.filter(c => typeof c === 'string') : [];
-    const issue = b.publication || b.issue ? [b.publication, b.issue && '№ ' + b.issue, b.year].filter(Boolean).join(' · ') : '';
+    const pub=bibText(b.publication), number=bibText(b.issue), year=bibText(b.year);
+    const pubKey=pub.toLowerCase(), issueKey=JSON.stringify([year,number]);
+    const issue = pub || number ? [pub, number && '№ ' + number, year].filter(Boolean).join(' · ') : '';
     const byline = [b.author, issue || b.year, b.genre && !issue && b.genre, b.pages && tr('pages', { value: b.pages })].filter(Boolean).join(' · ');
     const rawPath=Array.isArray(meta.catalog_path) ? meta.catalog_path : null;
     const path=topics.pathOf(rawPath,row.topic);
     const date = String(row.created_at || '').slice(0,10);
     return {
-      book:b, collections, path, rawPath, issue, byline, batch: meta.batch || '', date, position: Number(b.position) || Infinity,
+      book:b, pub, pubKey, number, year, issueKey, collections, path, rawPath, issue, byline, batch: meta.batch || '', date, position: Number(b.position) || Infinity,
       search: [...path,byline,b.year,b.issue && ('выпуск issue גיליון №' + b.issue),b.title_he,b.title_ru,b.parent_title,b.genre,meta.batch,...collections].filter(Boolean).join(' '),
       review: b.review || ''
     };
@@ -317,10 +338,17 @@ window.StudioCatalog = (() => {
   function load(rows,sections) {
     wireDesk();
     let resume = null;
+    serialNames.clear();
     for (const r of rows) {
       r._catalog = describe(r);
+      const c=r._catalog;
+      if(c.pub && c.number && !serialNames.has(c.pubKey)) serialNames.set(c.pubKey,c.pub);
       if (!r._corpus && !r._shared && !r.is_archived && !r.finished_at && r.last_opened_at && r.last_row_idx != null &&
           (!resume || Date.parse(r.last_opened_at) > Date.parse(resume.last_opened_at))) resume = r;
+    }
+    for(const row of rows) {
+      const c=row._catalog;
+      c.serial=Boolean(c.number || serialNames.has(c.pubKey));
     }
     if(sections) topics.index(rows,sections);
     else {topics.reindex(rows);paintSearches();}
@@ -357,9 +385,47 @@ window.StudioCatalog = (() => {
       window.v3LibraryApplyFilter();
     };
   }
+  function issueLabel(number,year) {
+    return [number ? '№ '+number : tr('noIssueNumber'),year].filter(Boolean).join(' · ');
+  }
+  function issueIndex(rows) {
+    const byKey=new Map();
+    const root=publication===null;
+    for(const row of rows) {
+      const c=row._catalog;
+      if(!c.serial || (!root && c.pubKey!==publication))continue;
+      const key=root ? c.pubKey : c.issueKey;
+      if(!byKey.has(key)) {
+        const label=root ? (serialNames.get(key) || tr('noPublication')) : issueLabel(c.number,c.year);
+        byKey.set(key,{key,label,number:c.number,year:c.year,count:0});
+      }
+      byKey.get(key).count++;
+    }
+    const collator=new Intl.Collator(document.documentElement.lang || 'ru',{numeric:true,sensitivity:'base'});
+    return [...byKey.values()].sort((a,b)=>{
+      if(root)return Number(!a.key)-Number(!b.key) || collator.compare(a.label,b.label);
+      return Number(!a.number)-Number(!b.number) || collator.compare(b.year,a.year) || collator.compare(b.number,a.number);
+    });
+  }
+  function issueHeading(host) {
+    const name=serialNames.get(publication) || tr('noPublication');
+    const nav=node('nav',null,'sc-topic-crumbs');
+    nav.setAttribute('aria-label',tr('issues'));
+    if(publication!==null)nav.append(button(tr('allPublications'),()=>issuePlace(null)));
+    if(group!==null)nav.append(node('span','›'),button(name,()=>issuePlace(publication)));
+    if(nav.childNodes.length)host.append(nav);
+    let title=publication===null ? tr('publications') : name;
+    if(group!==null) {
+      const [year,number]=JSON.parse(group);
+      title=issueLabel(number,year);
+    }
+    const heading=node('h3',title);
+    heading.tabIndex=-1;
+    heading.dir='auto';
+    host.append(heading);
+  }
   function groupInfo(r) {
     const c = r._catalog;
-    if (view === 'issues') return [c.issue, c.issue || tr('unknownIssue')];
     if (c.batch) return ['batch:' + c.batch, c.batch];
     return ['date:' + c.date, c.date ? tr('added',{value:c.date}) : tr('unknownDate')];
   }
@@ -453,7 +519,7 @@ window.StudioCatalog = (() => {
   function page(rows,key) {
     if (key !== fingerprint) { offset=0; notice=''; fingerprint=key; }
     const host = el('scGroup');
-    const listing = !['all','queue','topics'].includes(view) && group === null;
+    const listing = !['all','queue','topics'].includes(view) && group === null && !(view==='issues' && publication==='');
     el('scViews').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.view === view)));
     host.replaceChildren();
     topics.feedback(el('scTopicFeedback'));
@@ -461,14 +527,24 @@ window.StudioCatalog = (() => {
     el('v3LibrarySearch').placeholder=tr(view==='topics' && topics.inBranch() ? 'branchSearch' : 'search');
     rows = scopedRows(rows);
     let entries = rows;
-    if (view==='topics') entries=topics.render(host,rows);
+    if (view==='issues') {
+      issueHeading(host);
+      if(listing) {
+        entries=issueIndex(rows);
+        if(!entries.length)host.append(node('p',tr('emptyIssues'),'sc-empty'));
+      } else {
+        entries=rows.filter(r=>r._catalog.serial && r._catalog.pubKey===publication &&
+          (publication==='' || r._catalog.issueKey===group));
+        if(publication) entries.sort((a,b)=>a._catalog.position-b._catalog.position);
+        bulkForm(host,entries);
+      }
+    } else if (view==='topics') entries=topics.render(host,rows);
     else if (listing) entries = groups(rows);
     else if (view === 'queue') {
       entries = rows.filter(r=>queue.has(String(r.id))).sort((a,b)=>queue.get(String(a.id))-queue.get(String(b.id)));
       if (!entries.length) host.append(node('p',tr(queue.size ? 'queueFiltered' : 'queueHint'),'sc-empty'));
     } else if (view !== 'all') {
       entries = rows.filter(r => view === 'collections' ? r._catalog.collections.includes(group) : groupInfo(r)[0] === group);
-      if (view === 'issues') entries.sort((a,b)=>a._catalog.position-b._catalog.position);
       const back = button(tr('back'),()=>{ reset(); window.v3LibraryApplyFilter(); });
       host.append(back,node('h3',view === 'collections' ? group : entries.length ? groupInfo(entries[0])[1] : tr('empty')));
       bulkForm(host,entries);
@@ -485,7 +561,12 @@ window.StudioCatalog = (() => {
     if (listing) {
       const grid=node('div',null,'sc-groups');
       for (const g of visible) {
-        const b=button('',()=>{ group=g.key; offset=0; window.v3LibraryApplyFilter(); });
+        const b=button('',()=>{
+          if(view==='issues') {
+            if(publication===null) issuePlace(g.key);
+            else issuePlace(publication,g.key);
+          } else { group=g.key; offset=0; window.v3LibraryApplyFilter(); }
+        });
         b.append(node('strong',g.label),node('span',tr('items',{count:g.count})));
         grid.append(b);
       }
@@ -539,12 +620,20 @@ window.StudioCatalog = (() => {
       const rank = queue.get(String(row.id))+1;
       label.prepend(node('small',tr('queueRank',{value:rank}),'sc-queue-rank'));
     }
-    const details=node('details',null,'sc-record-details');
-    const summary = node('summary',tr('more'));
-    summary.setAttribute('aria-label',tr('details')+' · '+row.title);
-    details.append(summary);
+    const details=node('div',null,'sc-record-details');
+    details.id='sc-actions-'+encodeURIComponent(String(row.id));
+    details.hidden=true;
+    const more=button(tr('more'),()=>{
+      details.hidden=!details.hidden;
+      more.setAttribute('aria-expanded',String(!details.hidden));
+    });
+    more.className='sc-more';
+    more.title=tr('details');
+    more.setAttribute('aria-label',tr('more')+' · '+row.title);
+    more.setAttribute('aria-expanded','false');
+    more.setAttribute('aria-controls',details.id);
     while(card.firstChild) details.append(card.firstChild);
-    card.append(top,details);
+    card.append(top,more,details);
     if (meta.review) label.append(node('span',String(meta.review),'sc-review'));
   }
   function selection(host, rows, ids) {

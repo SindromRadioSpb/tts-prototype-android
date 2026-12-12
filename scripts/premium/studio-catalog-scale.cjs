@@ -159,6 +159,31 @@ async function checkPortableCatalog(page, bundle) {
   }finally{await context.close();}
 }
 
+async function checkRowDisclosure(page,label) {
+  const card=page.locator('#v3LibraryList [data-text-id]').first();
+  const trigger=card.locator('.sc-more');
+  const panel=card.locator('.sc-record-details');
+  await trigger.scrollIntoViewIfNeeded();
+  const cardBox=await card.boundingBox();
+  const original=await trigger.boundingBox();
+  assert.ok(original.x+original.width>=cardBox.x+cardBox.width-2,'control at row end');
+  assert.equal(await trigger.getAttribute('aria-controls'),await panel.getAttribute('id'));
+  async function assertPosition() {
+    const box=await trigger.boundingBox();
+    for(const key of ['x','y','width','height']) assert.ok(Math.abs(original[key]-box[key])<=1,label+' '+key+' '+JSON.stringify({original,box}));
+  }
+  await trigger.click();
+  assert.equal(await trigger.getAttribute('aria-expanded'),'true');
+  assert.ok(await panel.locator('[data-act=open]').isVisible());
+  await assertPosition();
+  assert.ok(await page.locator('#v3LibraryModal .v3-modal-body').evaluate(e=>e.scrollWidth-e.clientWidth)<=1);
+  await page.screenshot({path:path.join(out,label+'-row-open.png'),animations:'disabled'});
+  await trigger.focus(); await page.keyboard.press('Space');
+  assert.equal(await trigger.getAttribute('aria-expanded'),'false');
+  assert.ok(await panel.isHidden());
+  await assertPosition();
+}
+
 async function exerciseTopics(page,label) {
   const topics=page.locator('#scViews [data-view=topics]');
   const panel=page.locator('.sc-topic-panel'), title=panel.locator('h3');
@@ -177,6 +202,7 @@ async function exerciseTopics(page,label) {
   await panel.getByRole('checkbox').uncheck();
   await page.waitForFunction(()=>document.querySelectorAll('.sc-record').length===1);
   assert.match(await page.locator('.sc-title').innerText(),/Шумахера/);
+  await checkRowDisclosure(page,label);
   await page.locator('.sc-title').click();
   await page.waitForFunction(()=>v3ActiveTextId==='cat-00049' && document.querySelector('#v3LibraryModal').classList.contains('hidden'));
   await page.evaluate(()=>v3LibraryOpen());

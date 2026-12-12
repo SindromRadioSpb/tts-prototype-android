@@ -24,7 +24,7 @@
   content:""; width:24px; height:28px; background:repeating-linear-gradient(90deg,#21504a 0 5px,transparent 5px 8px);
   border-block-end:3px solid #ac8549;
 }
-#v3LibraryModal .v3-modal-body {padding:0; min-height:0;overflow:auto;}
+#v3LibraryModal .v3-modal-body {padding:0; min-height:0;overflow:auto;scrollbar-gutter:stable;}
 #v3LibraryModal [hidden],#v3LibraryStatus:empty {display:none!important;}
 #v3LibraryModal button,#v3LibraryModal summary {cursor:pointer;}
 #v3LibraryModal button:disabled {cursor:default;}
@@ -80,7 +80,11 @@
 .sc-row-controls {display:flex;align-items:center;gap:4px;}
 .sc-row-controls .sc-mark {font-size:20px;width:36px;line-height:1;}
 .sc-mark[aria-pressed=true] {background:var(--sc-jade);color:white;}
-.sc-record-details[open] {grid-column:1/-1;}
+#v3LibraryModal .sc-more {justify-self:end;width:auto;background:transparent;color:var(--sc-ink);border:0;box-shadow:none;padding:7px 4px;font:inherit;font-size:13px;white-space:nowrap;}
+.sc-more::before {content:"▸";display:inline-block;margin-inline-end:4px;}
+[dir=rtl] .sc-more::before {transform:rotate(180deg);}
+#v3LibraryModal .sc-more[aria-expanded=true]::before {transform:rotate(90deg);}
+.sc-record-details {grid-column:1/-1;min-width:0;overflow-wrap:anywhere;}
 .sc-groups {display:grid;grid-template-columns:repeat(auto-fill,minmax(175px,1fr));gap:9px;}
 #scGroup .sc-groups button {display:grid;text-align:start;gap:6px;overflow-wrap:anywhere;border:1px solid var(--sc-line);border-inline-start:4px solid #75948b;border-radius:4px;padding:14px;background:var(--sc-paper);color:var(--sc-ink);}
 .sc-groups span,.sc-empty {font-size:13px;color:var(--sc-muted);}
@@ -114,7 +118,7 @@
   .sc-shell {grid-template-columns:155px minmax(0,1fr);}
   .sc-main {padding:14px;}
   #v3LibraryModal .v3-lib-list>.v3-lib-card {grid-template-columns:minmax(0,1fr);}
-  .sc-record-details {margin-inline-start:32px;}
+  #v3LibraryModal .sc-more {min-height:36px;}
 }
 @media(max-width:700px) {
   #v3LibraryModal .v3-modal-panel {width:100%;height:100dvh;max-height:100dvh;inset:0;margin:0;border-radius:0;}
@@ -138,7 +142,7 @@
   .sc-stage {grid-column:2;grid-row:2;}
   .sc-row-controls {grid-column:3;grid-row:1/span 2;flex-direction:column;align-items:stretch;}
   .sc-row-controls .sc-mark {width:auto;}
-  .sc-record-details {margin-inline-start:27px;}
+  #v3LibraryModal .sc-more {min-height:44px;}
   .sc-tool-grid {grid-template-columns:1fr;}
   .sc-find {grid-template-columns:minmax(0,1fr) auto;}
   #scSaveSearch {max-width:96px;}

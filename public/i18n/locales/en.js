@@ -5971,6 +5971,12 @@ Object.assign(window.I18N_LOCALES.en.catalog, {
 
 Object.assign(window.I18N_LOCALES.en.catalog, {
   "year": "Year",
+  "allPublications": "All publications",
+  "publications": "Publications",
+  "noPublication": "Publication unspecified",
+  "noIssueNumber": "Issue number unspecified",
+  "openPublication": "Open publication",
+  "emptyIssues": "No issue records match these filters. Look for other records in All materials.",
   "topics": "Subject catalog",
   "location": "Catalog path",
   "unfiled": "Unfiled",
