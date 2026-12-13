@@ -10,6 +10,19 @@ const Outlets = require('../../public/js/news-outlets');
 // C14 answers servers with a Cloudflare challenge: the harvester does not get around it, the outlet is
 // reported as closed and can be harvested from a home computer with scripts/news/harvest.js.
 
+// News08's Elementor content widget contains both the article and a site-injected
+// WhatsApp city directory. The legal notice is a styled sibling, not a footer.
+const NEWS08_BODY = '#main-text.elementor-widget-theme-post-content > .elementor-widget-container';
+const NEWS08_TEXT = ['p', 'h2', 'h3', 'li'].map(tag => `${NEWS08_BODY} ${tag}`).join(', ');
+function stripNews08Chrome(document) {
+  for (const body of document.querySelectorAll(NEWS08_BODY)) {
+    for (const notice of body.querySelectorAll(':scope > .whatsapp-area + blockquote.bq-style')) {
+      if (/^זכויות יוצרים\s*:/.test(notice.textContent.trim())) notice.remove();
+    }
+    for (const menu of body.querySelectorAll('.whatsapp-area, .drop_menu_area, .drop_menu_box')) menu.remove();
+  }
+}
+
 const SOURCES = [
   { outlet_id: 'ynet', feeds: [
     { url: 'https://www.ynet.co.il/Integration/StoryRss6.xml', section_he: 'כלכלה' },
@@ -76,7 +89,8 @@ const SOURCES = [
   { outlet_id: 'hkn', generic: true, article: /^https:\/\/(?:www\.)?hkn\.co\.il\/(?!tag\/|category\/|author\/|page\/|feed)[^?#]+$/, feeds: [{ url: "https://hkn.co.il/feed/", section_he: "חדשות" }] },
   { outlet_id: 'blinker', generic: true, article: /^https:\/\/(?:www\.)?blinker\.co\.il\/(?!tag\/|category\/|author\/|page\/|feed)[^?#]+$/, feeds: [{ url: "https://blinker.co.il/feed/", section_he: "חדשות" }] },
   { outlet_id: 'kolhair', generic: true, article: /^https:\/\/(?:www\.)?kolhair\.co\.il\/(?!tag\/|category\/|author\/|page\/|feed)[^?#]+$/, feeds: [{ resume: true, kind: 'posts', url: 'https://www.kolhair.co.il/wp-json/wp/v2/posts', section_he: "חדשות" }] },
-  { outlet_id: 'news08', generic: true, article: /^https:\/\/(?:www\.)?news08\.net\/(?!tag\/|category\/|author\/|page\/|feed)[^?#]+$/, feeds: [{ url: "https://www.news08.net/feed/", section_he: "חדשות" }, { kind: "sitemap", url: "https://www.news08.net/sitemap-news.xml", section_he: "חדשות" }] },
+  { outlet_id: 'news08', generic: true, text: NEWS08_TEXT, hydrate: stripNews08Chrome,
+    article: /^https:\/\/(?:www\.)?news08\.net\/(?!tag\/|category\/|author\/|page\/|feed)[^?#]+$/, feeds: [{ url: "https://www.news08.net/feed/", section_he: "חדשות" }, { kind: "sitemap", url: "https://www.news08.net/sitemap-news.xml", section_he: "חדשות" }] },
   { outlet_id: 'geektime', generic: true, article: /^https:\/\/(?:www\.)?geektime\.co\.il\/(?!tag\/|category\/|author\/|page\/|feed)[^?#]+$/, feeds: [{ resume: true, url: "https://www.geektime.co.il/feed/", section_he: "חדשות" }] },
   { outlet_id: 'techtime', generic: true, article: /^https:\/\/(?:www\.)?techtime\.co\.il\/(?!tag\/|category\/|author\/|page\/|feed)[^?#]+$/, feeds: [{ url: "https://techtime.co.il/feed/", section_he: "חדשות" }] },
   { outlet_id: 'ice', generic: true, article: /^https:\/\/(?:www\.)?ice\.co\.il\/(?!tag\/|category\/|author\/|page\/|feed)[^?#]+$/, feeds: [{ url: "https://www.ice.co.il/rss", section_he: "כלכלה" }] },
