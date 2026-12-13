@@ -6031,3 +6031,5 @@ Object.assign(window.I18N_LOCALES.he.newsEditor.editions, {"overviewPublished": 
 Object.assign(window.I18N_LOCALES.he.news.status, {"overviewRefreshed": "אין ידיעות חדשות; עודכנו ידיעות קודמות: {n}"});
 
 window.I18N_LOCALES.he.atlas.navigation = {"label": "ניווט בין פרקים", "next": "הפרק הבא", "prev": "הפרק הקודם", "noPage": "העמוד הזה אינו קיים באטלס.", "indexUnavailable": "תוכן העניינים אינו זמין. יש לנסות שוב מאוחר יותר."};
+
+window.I18N_LOCALES.he.atlas.authored = {"title": "אטלס 97002 · חריטה", "description": "מחרטה, תנאי חיתוך, כלי חיתוך ותבריגים. אטלס מקורי בעברית עם הסברים ברוסית.", "source": "עמוד מקור מהמהדורה בעברית", "pdf": "פתיחת העמוד בקובץ המקור", "solution": "הצגת הפתרון", "printScope": "בחירה להדפסה", "printSection": "פרק", "printCurrent": "העמוד הנוכחי", "printRange": "טווח עמודים", "printBadRange": "יש להזין טווח עמודים קיים, למשל 1–3.", "printImageError": "חלק מהתרשימים לא נטענו. יש לפתוח אותם או לבדוק את החיבור ולנסות שוב.", "printUnavailable": "לא ניתן לפתוח את חלון ההדפסה."};

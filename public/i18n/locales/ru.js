@@ -6037,3 +6037,5 @@ Object.assign(window.I18N_LOCALES.ru.newsEditor.editions, {"overviewPublished": 
 Object.assign(window.I18N_LOCALES.ru.news.status, {"overviewRefreshed": "Новых карточек нет; обновлено ранее опубликованных: {n}"});
 
 window.I18N_LOCALES.ru.atlas.navigation = {"label": "Переход между разделами", "next": "Следующий раздел", "prev": "Предыдущий раздел", "noPage": "Такой страницы нет в этом атласе.", "indexUnavailable": "Оглавление недоступно. Попробуйте позже."};
+
+window.I18N_LOCALES.ru.atlas.authored = {"title": "Атлас 97002 · Токарная обработка", "description": "Станок, режимы резания, инструмент и резьба. Авторский атлас на иврите с русским разбором.", "source": "Исходная страница авторского издания на иврите", "pdf": "Открыть страницу в исходном PDF", "solution": "Показать решение", "printScope": "Что печатать", "printSection": "Раздел", "printCurrent": "Текущая страница", "printRange": "Диапазон страниц", "printBadRange": "Укажите существующий диапазон, например 1–3.", "printImageError": "Часть рисунков не загрузилась. Откройте их или проверьте сеть, затем повторите печать.", "printUnavailable": "Не удалось открыть окно печати."};

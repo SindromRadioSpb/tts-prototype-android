@@ -6022,3 +6022,5 @@ Object.assign(window.I18N_LOCALES.en.newsEditor.editions, {"overviewPublished": 
 Object.assign(window.I18N_LOCALES.en.news.status, {"overviewRefreshed": "No new cards; earlier cards updated: {n}"});
 
 window.I18N_LOCALES.en.atlas.navigation = {"label": "Section navigation", "next": "Next section", "prev": "Previous section", "noPage": "This page is not in this atlas.", "indexUnavailable": "The table of contents is unavailable. Try again later."};
+
+window.I18N_LOCALES.en.atlas.authored = {"title": "Atlas 97002 · Turning", "description": "Lathe setup, cutting data, tools and threads. A Hebrew atlas with Russian explanations.", "source": "Source page from the original Hebrew edition", "pdf": "Open this page in the source PDF", "solution": "Show solution", "printScope": "Print selection", "printSection": "Section", "printCurrent": "Current page", "printRange": "Page range", "printBadRange": "Enter a valid page range, for example 1–3.", "printImageError": "Some drawings could not load. Open them or check your connection before trying again.", "printUnavailable": "The print dialog did not open."};

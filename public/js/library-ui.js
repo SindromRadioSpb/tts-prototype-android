@@ -33,7 +33,7 @@ const localDb = new Proxy(localDbRaw, {
 });
 import * as readerCore from '/js/reader-core.js?v=817';
 import { scheduleRowWork } from '/js/reader-row-work.js?v=935';
-import { CORPORA, CAPABILITY_BADGES, corpusById } from '/js/corpus-registry.js?v=876';
+import { CORPORA, CAPABILITY_BADGES, corpusById } from '/js/corpus-registry.js?v=1018';
 import { adaptBenYehudaItem, adaptMyTextItem, adaptGroupCorpusItem, adaptPublicCorpusItem, learningSignals } from '/js/corpus-item-presenter.js?v=877';
 import * as roomB6 from '/js/room-b6-core.js?v=971';
 
@@ -14647,7 +14647,7 @@ function atlasHomeQueue(atlasId, home) {
 // (train/find.json, built by scripts/atlas/build-train-bank.cjs); answers are the device's own history (owner Г4), never
 // memory: nothing is written into word_status/review_log. Opening the answer checks the fragment is still on its page.
 const ATLAS_FIND_KEY = 'room.atlas.find.v1', ATLAS_FIND_STALE_KEY = 'room.atlas.find.stale.v1';
-function atlasFindStorageKey(key, atlasId) { return atlasId === 'a97001rc32' ? key + '.a97001rc32' : key; }
+function atlasFindStorageKey(key, atlasId) { return ['a97001rc32','lathe97002'].includes(atlasId) ? key + '.' + atlasId : key; }
 // The edition revision is part of the cache keys (sections, Find bank): a live correction mid-session must not pair
 // old data with a new edition.
 function atlasRevisionOf(atlasId) { try { return String(atlasClient(atlasId).revision || ''); } catch (_) { return ''; } }

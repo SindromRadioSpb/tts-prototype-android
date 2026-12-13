@@ -676,14 +676,25 @@
 
     function renderFigure(T, fig, captionRow, page, forPrint) {
       if (isChipFigure(fig)) return renderChip(fig);
-      if (labelsInTables(fig, page) || !translatesAnything(fig)) fig = Object.assign({}, fig, { regions: [] });
-      var figureImage = h('img', { src: fig.crop, alt: cleanMeta(fig.caption_ru) || fig.id, loading: forPrint ? 'eager' : 'lazy', decoding: 'async' });
+      if ((page.page_layout !== 'semantic-v2' && labelsInTables(fig, page)) || !translatesAnything(fig)) fig = Object.assign({}, fig, { regions: [] });
+      var figureImage = h('img', { src: fig.crop, alt: cleanMeta(fig.caption_ru) || fig.id, loading: forPrint ? 'eager' : 'lazy', decoding: forPrint ? 'sync' : 'async' });
       if (!forPrint && fig.bbox) {
         figureImage.setAttribute('width', Math.max(1, Math.round((fig.bbox[2] - fig.bbox[0]) * 2)));
         figureImage.setAttribute('height', Math.max(1, Math.round((fig.bbox[3] - fig.bbox[1]) * 2)));
         figureImage.style.height = 'auto';
       }
-      var box = h('div', { cls: 'atlas-figbox' }, [forPrint ? figureImage : h('a', { cls: 'atlas-figure-open', href: fig.crop, target: '_blank', rel: 'noopener', 'aria-label': T('atlas.figureZoom', 'Открыть рисунок в полном размере') }, [figureImage])]);
+      if (forPrint && /\.svg(?:[?#]|$)/i.test(fig.crop || '')) {
+        figureImage.classList.add('atlas-print-vector');
+        if (fig.bbox && fig.bbox[2] > fig.bbox[0] && fig.bbox[3] > fig.bbox[1]) {
+          figureImage.setAttribute('width', Math.round(fig.bbox[2] - fig.bbox[0]));
+          figureImage.setAttribute('height', Math.round(fig.bbox[3] - fig.bbox[1]));
+        }
+      }
+      var box = h('div', { cls: 'atlas-figbox' + (forPrint && figureImage.classList.contains('atlas-print-vector') ? ' atlas-vector-box' : '') }, [forPrint ? figureImage : h('a', { cls: 'atlas-figure-open', href: fig.crop, target: '_blank', rel: 'noopener', 'aria-label': T('atlas.figureZoom', 'Открыть рисунок в полном размере') }, [figureImage])]);
+      if (forPrint && page.page_layout === 'semantic-v2' && figureImage.classList.contains('atlas-print-vector') && fig.bbox) {
+        var ratio = (fig.bbox[2] - fig.bbox[0]) / (fig.bbox[3] - fig.bbox[1]);
+        if (ratio > 0 && isFinite(ratio)) box.style.setProperty('--atlas-paper-figure-width', (45 * ratio).toFixed(2) + 'mm');
+      }
       var list = h('ol', { cls: 'atlas-regions' });
       var w = fig.bbox[2] - fig.bbox[0], ht = fig.bbox[3] - fig.bbox[1];
       var groups = [], byKey = {};
@@ -954,6 +965,54 @@
       return el;
     }
 
+    // Authored pages have an explicit source order, not extraction heuristics.
+    // The same object sequence drives the reader and the paginated print layout.
+    function renderSemantic(T, page, paper) {
+      var main = h('div', { cls: 'atlas-semantic-content' });
+      var items = new Map((page.items || []).map(function (it) { return [it.id, it]; }));
+      var objects = new Map();
+      (page.items || []).forEach(function (it) { objects.set(it.id, { kind: 'item', it: it }); });
+      (page.figures || []).forEach(function (it) { objects.set(it.id, { kind: 'figure', it: it }); });
+      (page.tables || []).forEach(function (it) { objects.set(it.id, { kind: 'table', it: it }); });
+      (page.examples || []).forEach(function (it) { objects.set(it.id, { kind: 'example', it: it }); });
+      function pair(it) {
+        if (!it) return null;
+        if (!paper) return renderBlock(T, it);
+        return h('div', { cls: 'atlas-paper-pair' + (it.kind === 'heading' ? ' atlas-paper-heading' : ''), 'data-ref': it.id }, [
+          h('div', { lang: 'ru', dir: 'ltr', text: cleanMeta(it.ru) }),
+          h('div', { lang: 'he', dir: 'rtl', text: it.he || it.he_raw || '' })
+        ]);
+      }
+      (page.sequence || []).forEach(function (id) {
+        var object = objects.get(id);
+        if (!object) return;
+        var it = object.it, node;
+        if (object.kind === 'item') node = it.type === 'formula' ? renderFormula(T, it) : pair(it);
+        else if (object.kind === 'figure') node = renderFigure(T, it, null, page, paper);
+        else if (object.kind === 'table') node = renderTable(it);
+        else {
+          var title = h('h4', { cls: 'atlas-semantic-check-title' }, [
+            h('span', { lang: 'ru', text: it.title_ru || T('atlas.example', 'Пример') }),
+            h('bdi', { lang: 'he', dir: 'rtl', text: it.title_he || '' })
+          ]);
+          var steps = h('ol', { cls: 'atlas-semantic-steps' }, (it.step_refs || []).map(function (ref) {
+            return h('li', {}, [pair(items.get(ref))]);
+          }));
+          var solution = paper ? h('div', { cls: 'atlas-semantic-answer' }, [steps, pair(items.get(it.answer_ref))])
+            : h('details', { cls: 'atlas-semantic-answer' }, [
+                h('summary', { text: T('atlas.authored.solution', 'Показать решение') }), steps, pair(items.get(it.answer_ref))
+              ]);
+          node = h('section', { cls: 'atlas-semantic-check', 'data-ref': it.id }, [
+            title, pair(items.get(it.question_ref)), solution
+          ]);
+        }
+        if (node) main.appendChild(node);
+      });
+      (page.errata || []).forEach(function (it) { main.appendChild(renderErratum(T, it, paper)); });
+      if (!paper) { var ed = renderEditor(T, page.editor || []); if (ed) main.appendChild(ed); }
+      return main;
+    }
+
     function renderPage(T, page, opts) {
       var sec = h('section', { cls: 'atlas-page', id: 'atlas-p' + page.page, 'data-page': page.page });
       var thumb = page.image ? h('button', { cls: 'atlas-thumb', type: 'button', 'aria-label': T('atlas.openOriginal', 'Открыть страницу оригинала'),
@@ -969,6 +1028,17 @@
       var body = h('div', { cls: 'atlas-page-body' });
       var aside = h('aside', { cls: 'atlas-aside' }, [thumb]);
       var main = h('div', { cls: 'atlas-main' });
+      if (page.page_layout === 'semantic-v2' && Array.isArray(page.sequence)) {
+        sec.classList.add('atlas-page-semantic');
+        if (page.source_kind === 'original_authored_he') aside.appendChild(h('div', { cls: 'atlas-source-tools' }, [
+          h('p', { text: T('atlas.authored.source', 'Исходная страница авторского издания на иврите') }),
+          page.original_pdf ? h('a', { href: page.original_pdf, target: '_blank', rel: 'noopener',
+            text: T('atlas.authored.pdf', 'Открыть страницу в исходном PDF') }) : null
+        ]));
+        main.appendChild(renderSemantic(T, page, false));
+        body.appendChild(aside); body.appendChild(main); sec.appendChild(body);
+        return sec;
+      }
       if (page.coverage_notice) {
         main.appendChild(h('aside', { cls: 'atlas-source-notice', role: 'note' }, [
           h('strong', { text: T('atlas.partial', 'Переведено частично') }),
@@ -1116,6 +1186,23 @@
 
     function renderPrint(T, data) {
       var rootEl = h('div', { cls: 'atlas-print-root' });
+      if (data.print_profile === 'semantic-v2' && data.pages.every(function (p) { return Array.isArray(p.sequence); })) {
+        rootEl.classList.add('atlas-semantic-paper');
+        data.pages.forEach(function (page) {
+          var dense = (page.items || []).some(function (it) { return it.type === 'formula' && (it.vars || []).length > 4; });
+          rootEl.appendChild(h('section', { cls: 'atlas-psheet' + (dense ? ' atlas-paper-dense' : ''), 'data-source-page': page.page }, [
+            h('header', { cls: 'atlas-shead' }, [
+              h('b', { text: T('atlas.page', 'стр.') + ' ' + page.page }),
+              h('span', {}, [
+                h('bdi', { lang: 'he', dir: 'rtl', text: page.print_title_he || data.title_he }),
+                ' · ' + (page.print_title_ru || data.title_ru || '')
+              ])
+            ]),
+            renderSemantic(T, page, true)
+          ]));
+        });
+        return rootEl;
+      }
       data.pages.forEach(function (page) {
         var rows = h('tbody');
         if (page.coverage_notice) rows.appendChild(h('tr', {}, [h('td', { colspan: 2 }, [
@@ -1338,10 +1425,16 @@
         if (!region) return;
         section.querySelectorAll('.atlas-hl').forEach(function (x) { x.classList.remove('atlas-hl'); });
         section.querySelectorAll('[data-region="' + region.getAttribute('data-region') + '"]').forEach(function (x) { x.classList.add('atlas-hl'); });
+        var firstTarget;
         (region.getAttribute('data-links') || '').split(' ').forEach(function (ref) {
           if (!ref) return;
-          resolveRefNodes(section, ref).forEach(function (x) { x.classList.add('atlas-hl'); });
+          resolveRefNodes(section, ref).forEach(function (x) { x.classList.add('atlas-hl'); if (!firstTarget) firstTarget = x; });
         });
+        if (region.closest('.atlas-page-semantic') && firstTarget) {
+          var answer = firstTarget.closest('details.atlas-semantic-answer');
+          if (answer) answer.open = true;
+          if (firstTarget.scrollIntoView) firstTarget.scrollIntoView({ block: 'nearest' });
+        }
       });
     }
 
@@ -1355,11 +1448,86 @@
       doc.body.appendChild(overlay);
     }
 
-    function printSection(data) {
+    var activePrint = null;
+    function printSection(data, feedback, isCurrent) {
+      feedback = feedback || function () {};
+      if (activePrint) return;
+      var semantic = data.print_profile === 'semantic-v2';
       var cleanup = preparePrint(doc, data, T);
-      var done = function () { cleanup(); root.removeEventListener('afterprint', done); };
+      var done = function () { cleanup(); root.removeEventListener('afterprint', done); activePrint = null; };
+      activePrint = done;
       root.addEventListener('afterprint', done);
-      root.print();
+      if (!semantic) { try { root.print(); } catch (err) { done(); throw err; } return; }
+      // Wait for the actual images in this print projection, not the reader's lazy stand-ins.
+      var images = Array.from(doc.querySelectorAll('.atlas-print-root img'));
+      var timer;
+      var ready = Promise.all(images.map(function (image) {
+        if (typeof image.decode === 'function') return image.decode().then(function () { return image.naturalWidth > 0; }, function () { return false; });
+        return Promise.resolve(image.complete && image.naturalWidth > 0);
+      }));
+      return Promise.race([ready, new Promise(function (resolve) { timer = setTimeout(function () { resolve(null); }, 4500); })]).then(function (decoded) {
+        clearTimeout(timer);
+        if (activePrint !== done) return;
+        if (isCurrent && !isCurrent()) { done(); return; }
+        if (!decoded || decoded.some(function (ok) { return !ok; })) {
+          done(); feedback(T('atlas.authored.printImageError', 'Часть рисунков не загрузилась. Откройте их или проверьте сеть, затем повторите печать.'));
+          return;
+        }
+        try { root.print(); } catch (_) { done(); feedback(T('atlas.authored.printUnavailable', 'Не удалось открыть окно печати.')); }
+      });
+    }
+
+    function authoredPrintControls(data, button, activeEpoch) {
+      var status = R.h('span', { cls: 'atlas-print-status', role: 'status' });
+      var mode = R.h('select', { 'aria-label': T('atlas.authored.printScope', 'Что печатать') }, [
+        R.h('option', { value: 'section', text: T('atlas.authored.printSection', 'Раздел') }),
+        R.h('option', { value: 'current', text: T('atlas.authored.printCurrent', 'Текущая страница') }),
+        R.h('option', { value: 'range', text: T('atlas.authored.printRange', 'Диапазон страниц') })
+      ]);
+      var range = R.h('input', { type: 'text', inputmode: 'text', maxlength: 12, hidden: true,
+        'aria-label': T('atlas.authored.printRange', 'Диапазон страниц'), placeholder: '1–3' });
+      mode.addEventListener('change', function () { range.hidden = mode.value !== 'range'; status.textContent = ''; });
+      range.addEventListener('input', function () { status.textContent = ''; });
+      var valid = function () { return activeEpoch === navigationEpoch && view.isConnected; };
+      var tell = function (s) { if (valid()) status.textContent = s; };
+      button.addEventListener('click', function () {
+        if (!valid() || activePrint || button.disabled) return;
+        tell('');
+        var task;
+        if (mode.value === 'current') {
+          task = Promise.resolve(Object.assign({}, data, { pages: data.pages.filter(function (p) { return p.page === track.last; }) }));
+        } else if (mode.value === 'range') {
+          var m = /^\s*(\d{1,4})(?:\s*[-–—]\s*(\d{1,4}))?\s*$/.exec(range.value);
+          var a = m ? Number(m[1]) : 0, b = m ? Number(m[2] || m[1]) : 0;
+          if (!a || b < a || b - a >= 60) {
+            tell(T('atlas.authored.printBadRange', 'Укажите существующий диапазон, например 1–3.')); return;
+          }
+          task = loadIndex().then(function (ix) {
+            if (!sectionForPage(ix, a) || !sectionForPage(ix, b)) return null;
+            return Promise.all(ix.sections.filter(function (s) { return s.first <= b && s.last >= a; }).map(function (s) {
+              return s.id === data.id ? data : fetchJson(base + 'sections/' + s.id + '.json');
+            })).then(function (sections) {
+              var pages = [];
+              sections.forEach(function (s) {
+                (s.pages || []).filter(function (p) { return p.page >= a && p.page <= b; }).forEach(function (p) {
+                  pages.push(Object.assign({}, p, { print_title_he: s.title_he, print_title_ru: s.title_ru }));
+                });
+              });
+              pages.sort(function (l, r) { return l.page - r.page; });
+              return pages.length === b-a+1 && pages.every(function (p,i) { return p.page === a+i && p.page_layout === 'semantic-v2'; }) ?
+                Object.assign({}, data, { pages: pages }) : null;
+            });
+          });
+        } else task = Promise.resolve(data);
+        button.disabled = true;
+        task.then(function (pack) {
+          if (!valid()) return;
+          if (!pack || !pack.pages.length) tell(T('atlas.authored.printBadRange', 'Укажите существующий диапазон, например 1–3.'));
+          else return printSection(pack, tell, valid);
+        }).catch(function () { tell(T('atlas.authored.printUnavailable', 'Не удалось открыть окно печати.')); })
+          .finally(function () { button.disabled = false; });
+      });
+      return R.h('div', { cls: 'atlas-authored-print' }, [mode, range, status]);
     }
 
     var onState = typeof opts.onState === 'function' ? opts.onState : function () {};
@@ -2047,13 +2215,15 @@
             'aria-label': T('atlas.jump', 'Страница книги'), 'aria-describedby': 'atlasSectionJumpStatus' }), R.h('button', { type: 'submit', text: '→', 'aria-label': T('atlas.open', 'Открыть') }), jumpStatus]),
           searchForm(id, '', 'book'),
           R.h('span', { cls: 'atlas-search-count', 'aria-live': 'polite' }),
-          R.h('button', { type: 'button', cls: 'atlas-print-btn', title: T('atlas.print', 'Печать раздела'), 'aria-label': T('atlas.print', 'Печать раздела'), on: { click: function () { printSection(data); } } },
+          R.h('button', { type: 'button', cls: 'atlas-print-btn', title: T('atlas.print', 'Печать раздела'), 'aria-label': T('atlas.print', 'Печать раздела'), on: data.print_profile === 'semantic-v2' ? {} : { click: function () { printSection(data); } } },
             [R.h('span', { cls: 'atlas-print-label', text: T('atlas.print', 'Печать раздела') }), R.h('span', { cls: 'atlas-print-short', 'aria-hidden': 'true', text: T('atlas.printShort', 'Печать') })])]);
         var section = R.renderSection(T, data, {});
         stopImages();
         stopImages = manageImages(section);
         var columns = viewPanel(section, id);
-        bar.insertBefore(columns.btn, bar.querySelector('.atlas-print-btn'));
+        var printBtn = bar.querySelector('.atlas-print-btn');
+        bar.insertBefore(columns.btn, printBtn);
+        if (data.print_profile === 'semantic-v2') bar.insertBefore(authoredPrintControls(data, printBtn, sectionEpoch), printBtn);
         bar.appendChild(columns.panel);
         view.replaceChildren(bar, section);
         if (how.fromSearch && lastSearch) {
@@ -2199,7 +2369,7 @@
     }
 
     return { home: showHome, openSection: openSection, search: showSearch, stopAudio: stopListening,
-      destroy: function () { ++navigationEpoch; stopListening(); stopTracking(); releaseSection(); view.remove(); } };
+      destroy: function () { ++navigationEpoch; if (activePrint) activePrint(); stopListening(); stopTracking(); releaseSection(); view.remove(); } };
   }
 
   // Print preparation: the print view, plus a page style appended last in the document so the atlas footer wins over
@@ -2209,8 +2379,11 @@
     var printRoot = factory(doc).renderPrint(T, data);
     var style = doc.createElement('style');
     style.setAttribute('data-atlas-print', '');
+    var displayTitle = data.print_profile === 'semantic-v2' && data.display_title_ru ?
+      String(data.display_title_ru).replace(/[^A-Za-zА-Яа-яЁё0-9 ·-]/g, '') :
+      T('atlas.bookName', 'Инженерный атлас') + ' ' + String(data.atlas_id || 'a97002').replace(/^a/, '').replace(/[^0-9]/g, '');
     style.textContent = '@page { size: A4 portrait; margin: 11mm 11mm 14mm; ' +
-      '@bottom-left { content: "LinguistPro · ' + T('atlas.bookName', 'Инженерный атлас') + ' ' + String(data.atlas_id || 'a97002').replace(/^a/, '').replace(/[^0-9]/g, '') + '"; color: #64748b; font: 8pt/1.2 system-ui, sans-serif; } ' +
+      '@bottom-left { content: "LinguistPro · ' + displayTitle + '"; color: #64748b; font: 8pt/1.2 system-ui, sans-serif; } ' +
       '@bottom-right { content: counter(page) " / " counter(pages); color: #64748b; font: 8pt/1.2 system-ui, sans-serif; } }';
     doc.body.appendChild(printRoot);
     doc.body.appendChild(style);
