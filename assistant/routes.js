@@ -29,8 +29,9 @@ function install(rawApp, { db, origin, requireUser, requireCsrf, artifacts, corr
 
   oauth.install(rawApp, { origin, requireUser, requireCsrf, limiter });
   const catalog = createCatalogWork({ db, artifacts });
+  const guides = require('./guideWork').createGuideWork({ db, artifacts, cloudState });
   const chapterSources = require('./studyChapter').sourcePages();
-  installAssistantMcp(rawApp, { origin, oauth, work, catalog, chapterSources, cloudState, event: (orderId, userId, type, detail) => repo.event(orderId, userId, type, detail) });
+  installAssistantMcp(rawApp, { origin, oauth, work, catalog, guides, chapterSources, cloudState, event: (orderId, userId, type, detail) => repo.event(orderId, userId, type, detail) });
 
   const json = express.json({ limit: '256kb' });
   // a correction order carries the device's layer of the rows (≈ 0.5 MB for a 1000-row text)
@@ -46,6 +47,16 @@ function install(rawApp, { db, origin, requireUser, requireCsrf, artifacts, corr
     if (await cloudState(auth.user.id) !== 'on') return res.status(403).json({ ok: false, error: 'CLOUD_CONSENT_REQUIRED' });
     const ref = chapterSources.put(auth.user.id, req.body?.image);
     return res.status(ref ? 201 : 400).json(ref ? { ok: true, ref } : { ok: false, error: 'SOURCE_LIMIT' });
+  });
+  app.get('/api/me/assistant/guides/:key', limiter, async (req,res) => {
+    const auth = await gate(req,res); if (!auth) return;
+    const data = await guides.read(auth.user.id,req.params.key);
+    res.status(data.ok ? 200 : 404).json(data);
+  });
+  app.post('/api/me/assistant/guides/:key/attempt', limiter, json, async (req,res) => {
+    const auth = await gate(req,res,{write:true}); if (!auth) return;
+    const data = await guides.attempt(auth.user.id,req.params.key,req.body || {});
+    res.status(data.ok ? 200 : 409).json(data);
   });
   const connView = c => ({ client_name: c.client_name, assistant_name: c.assistant_name, created_at: c.created_at, last_seen_at: c.last_seen_at });
   const correctionView = o => { const c = o.kind === 'correction' && Array.isArray(o.inputs) ? o.inputs[0] : null;

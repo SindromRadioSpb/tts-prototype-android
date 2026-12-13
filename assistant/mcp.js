@@ -24,9 +24,14 @@ const previewProperties = {
   set: {type:'object',minProperties:1,additionalProperties:false,properties:{issue,topic,add_collection:collection} }
 };
 const studyChapter = require('./studyChapter');
+const guideKey = require('./guideWork').fromUrl;
+const guideUrl = {type:'string', maxLength:1000, description:'Exact private Reading Room link from the learner or a previous delivery.'};
 const TOOLS = [
-  { name: 'read_study_page', description: 'View the single private study page the learner explicitly selected and named by its temporary reference. Use it to read the source and diagram before creating a chapter.', inputSchema: { type: 'object', required: ['source_ref'], additionalProperties: false, properties: { source_ref: { type: 'string', maxLength: 40 } } } },
-  { name: 'create_study_chapter', description: 'Create one private interactive study-guide chapter from an attached Hebrew source page. Quote the original, translate it, explain it and write a worked example plus a distinct multiple-choice practice task with evidence or a checked calculation. The learner gets a Room link. Use the actual PDF page number (starting at 1). Preserve uncertainty. Only include source_ref if provided by the learner.', inputSchema: studyChapter.inputSchema },
+  {name:'read_study_guide', description:'Read the named private study chapter, current version and table of contents. Use before editing, undoing or grouping only the chapters requested by the learner.',inputSchema:{type:'object',additionalProperties:false,required:['url'],properties:{url:guideUrl}}},
+  {name:'change_study_guide', description:'Change the existing private guide at the same link. First read_study_guide. To simplify one section use edit with field and complete value. To undo the exact latest edit pass its revision. To add a chapter first create it, then append its link (chapter_url) to the root guide URL. A version conflict requires reading again; preserve manual changes. Saved on the server; reopen the guide to view.',inputSchema:{type:'object',additionalProperties:false,required:['url','version','action'],properties:{url:guideUrl,version:{type:'string',maxLength:64},action:{type:'string',enum:['edit','undo','append']},field:{type:'string',enum:['goal','explanation','example']},value:{type:'string',maxLength:4000},revision:{type:'integer',minimum:1},chapter_url:guideUrl}}},
+
+  { name: 'read_study_page', description: 'View the single private study page the learner explicitly selected and named by its temporary reference or by an existing private chapter URL. Use it to read the source and diagram before creating a chapter.', inputSchema: { type: 'object', required: ['source_ref'], additionalProperties: false, properties: { source_ref: { type: 'string', maxLength: 1000 } } } },
+  { name: 'create_study_chapter', description: 'Create one private interactive study-guide chapter from an attached Hebrew source page. Quote the original, translate it, explain it and write a worked example plus a distinct multiple-choice practice task with evidence or a checked calculation. The learner gets a Room link. Use the actual PDF page number (starting at 1). Preserve uncertainty. For another chapter based on the same page, reuse its private chapter URL as source_ref; use catalog only for confirmed Studio catalog fields.', inputSchema: studyChapter.inputSchema },
   { name:'preview_personal_catalog', description:'When the owner asks to arrange existing personal lessons, preview their metadata changes only. Select by exact stable personal keys, verified publication + issue + year (omit year only to match unknown year), topic path, a delivery batch ID, or collection; filters are combined. Report the count and affected fields. Give the owner the confirmation URL: titles and exact before/after values are shown on the signed-in LinguistPro page, not exposed to the connector. Never claim it was applied from a preview. At most 50 lessons. Only synchronized, own personal materials; no text, translation, links, audio, or progress changes.',
     inputSchema:{type:'object',additionalProperties:false,required:['selector','set'],properties:previewProperties} },
   { name:'personal_catalog_status', description:'Check the status of a private personal catalog preview after the owner has confirmed it on LinguistPro. Committed means queued for device sync, not proof a particular device applied it. It does not change anything.',
@@ -67,8 +72,8 @@ const TOOLS = [
 // A catalog preview creates a temporary proposal but does not change the catalog.
 // Destructive: decline_order closes the person's order for good; a correction (submit_correction, then finish_order)
 // overwrites the person's material — undo exists, but the guidelines count overwriting as destructive all the same.
-const DESTRUCTIVE = new Set(['undo_line_correction', 'decline_order', 'submit_correction', 'finish_order']);
-for (const t of TOOLS) t.annotations = { readOnlyHint: ['read_study_page', 'search_personal_lessons', 'order_status', 'line_correction_status', 'personal_catalog_status'].includes(t.name), destructiveHint: DESTRUCTIVE.has(t.name), openWorldHint: false };
+const DESTRUCTIVE = new Set(['change_study_guide','undo_line_correction', 'decline_order', 'submit_correction', 'finish_order']);
+for (const t of TOOLS) t.annotations = { readOnlyHint: ['read_study_guide','read_study_page', 'search_personal_lessons', 'order_status', 'line_correction_status', 'personal_catalog_status'].includes(t.name), destructiveHint: DESTRUCTIVE.has(t.name), openWorldHint: false };
 const TOOL_NAMES = new Set(TOOLS.map(t => t.name));
 
 function readBody(req, max = MAX_BODY_BYTES) {
@@ -84,26 +89,47 @@ function readBody(req, max = MAX_BODY_BYTES) {
   });
 }
 
-function installAssistantMcp(rawApp, { origin, oauth, work, catalog, chapterSources, cloudState, event = async () => {} }) {
+function installAssistantMcp(rawApp, { origin, oauth, work, catalog, guides, chapterSources, cloudState, event = async () => {} }) {
   const app = require('./safeRoutes').safeRoutes(rawApp, () => ({ jsonrpc: '2.0', error: { code: -32603, message: 'Internal error.' }, id: null }));
   const challenge = req => `Bearer resource_metadata="${origin(req)}${PR_PATH}"`;
+
+  async function sourceImage(user, ref, base) {
+    const key = guideKey(ref,base);
+    if (!key) return chapterSources?.read(user,ref);
+    const guide = await guides.load(user,key);
+    return guide.ok ? guide.image : null;
+  }
 
   async function callTool(principal, name, a, base) {
     const u = principal.user_id;
     switch (name) {
+      case 'read_study_guide': {
+        const key=guideKey(a.url,base);
+        if (!key) return {ok:false,error:'INVALID_MATERIAL_LINK'};
+        const result=await guides.read(u,key);
+        if (!result.ok) return result;
+        const {attempt, exercise, ...data}=result;
+        return {...data,text_key:key};
+      }
+      case 'change_study_guide': {
+        const key=guideKey(a.url,base);
+        if (!key) return {ok:false,error:'INVALID_MATERIAL_LINK'};
+        const result=await guides.change(u,key,{...a,otherKey:guideKey(a.chapter_url,base)});
+        return result.ok ? {...result,text_key:key} : result;
+      }
       case 'read_study_page': {
         if (await cloudState(u) !== 'on') return { ok: false, error: 'CLOUD_CONSENT_REQUIRED' };
-        const image = chapterSources.read(u, a.source_ref);
+        const image = await sourceImage(u,a.source_ref,base);
         return image ? { ok: true, image } : { ok: false, error: 'SOURCE_PAGE_EXPIRED_OR_MISSING' };
       }
       case 'create_study_chapter': {
         const chapter = studyChapter.chapterFrom(a);
         if (!chapter) return { ok: false, error: 'CHAPTER_INVALID' };
         if (a.source_ref != null) {
-          chapter.image = chapterSources?.read(u, a.source_ref);
+          chapter.image = await sourceImage(u,a.source_ref,base);
           if (!chapter.image) return { ok: false, error: 'SOURCE_PAGE_EXPIRED_OR_MISSING' };
         }
-        return work.createStudyChapter(u, chapter);
+        return work.createStudyChapter(u, chapter, a.catalog);
       }
       case 'preview_personal_catalog':
       case 'personal_catalog_status': {

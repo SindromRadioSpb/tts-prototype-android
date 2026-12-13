@@ -367,6 +367,7 @@
     "linkedom": "^0.18.13",
     "marked": "^14.1.4",
     "oidc-provider": "9.8.2",
+    "pdfjs-dist": "4.10.38",
     "qrcode-generator": "^2.0.4",
     "sharp": "0.34.5",
     "sql.js": "^1.14.1",

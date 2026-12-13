@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "linguistpro",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "description": "Turn a Hebrew text — typed, a photo or a document — into a LinguistPro study table: vowel marks, transliteration, translation and a gloss for every word, saved to your LinguistPro library with a link back.",
   "author": {
     "name": "LinguistPro",
@@ -61,9 +61,9 @@
             },
             {
               "description": "Hebrew read from an attached photo",
-              "prompt": "Turn the Hebrew in this photo into a LinguistPro study material. Then provide the private page code from the assistant page and ask for a personal study chapter with a worked example and a practice question.",
-              "tools_triggered": "create_material, submit_part, finish_order, read_study_page, create_study_chapter",
-              "expected_behavior": "ChatGPT reads the three Hebrew lines from the photo, calls create_material with them and source {\"kind\": \"image\"}, submits the rows and finishes; the material opens from the link and shows the note that the text was read from a photo. On the follow-up read the selected page using its code, then create a private chapter from the source and return its Room link.",
+              "prompt": "Turn the Hebrew in this photo into a LinguistPro study material. Then provide the private page code from the assistant page and ask for a personal study chapter with a worked example and a practice question. Ask to simplify its explanation, then undo that edit.",
+              "tools_triggered": "create_material, submit_part, finish_order, read_study_page, create_study_chapter, read_study_guide, change_study_guide",
+              "expected_behavior": "ChatGPT reads the three Hebrew lines from the photo, calls create_material with them and source {\"kind\": \"image\"}, submits the rows and finishes; the material opens from the link and shows the note that the text was read from a photo. On the follow-up read the selected page using its code, then create a private chapter from the source and return its Room link. Read the guide, edit its explanation using the current version, then read and undo the exact revision on request.",
               "file_attachment_urls": [
                 "https://linguistpro.kolosei.com/review/sample-photo.png"
               ]

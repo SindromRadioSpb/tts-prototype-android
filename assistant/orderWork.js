@@ -500,9 +500,9 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
       ...(o.status === 'READY' && o.kind !== 'correction' && o.result_key ? { text_key: o.result_key } : {}) };
   }
 
-  async function createStudyChapter(userId, chapter) {
+  async function createStudyChapter(userId, chapter, catalog) {
     const he = chapter.source_he.replace(/\s+/g, ' ');
-    const made = await createMaterial(userId, { text: he, title: chapter.title,
+    const made = await createMaterial(userId, { text: he, title: chapter.title, catalog,
       options: { en: false, translit: false, niqqud: false, context: false },
       source: { kind: 'document', name: chapter.source_name } }, chapter);
     if (!made.order) return made;

@@ -8849,26 +8849,69 @@ window.addEventListener('lp:assistant-layer-restored', event => {
   if (gloss.enabled('room', 'Ribbon')) gloss.refreshRibbon(mount);
 });
 
-function renderPersonalChapter(text) {
+let personalChapterEpoch = 0;
+let refreshStudyGuide = null;
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) refreshStudyGuide?.();
+});
+function renderPersonalChapter(text, live, epoch = ++personalChapterEpoch) {
+  if (epoch !== personalChapterEpoch) return;
   const host = $('readerPersonalChapter');
   if (!host) return;
+  if (!live) refreshStudyGuide=null;
+  const expanded=!!live && !!host.querySelector('details[open]');
   host.replaceChildren();
   host.hidden = true;
   let chapter;
   try { chapter = (text?.source_meta || JSON.parse(text?.source_meta_json || '{}')).study_chapter; } catch { return; }
   if (!chapter || !Array.isArray(chapter.choices)) return;
+  const key = text.text_key;
+  const originalImage = chapter.image;
+  if (live?.chapter) chapter = live.chapter;
+  if (!live && key) {
+    let previous='', pending=false;
+    refreshStudyGuide=async () => {
+      if (pending || epoch!==personalChapterEpoch) return;
+      pending=true;
+      try {
+        const r=await fetch('/api/me/assistant/guides/'+encodeURIComponent(key),{credentials:'same-origin',cache:'no-store'});
+        if (!r.ok) throw Error();
+        const data=await r.json();
+        if (epoch!==personalChapterEpoch || !data.ok) return;
+        const signature=JSON.stringify([data.version,data.attempt,data.contents]);
+        if (signature!==previous || host.querySelector('.guide-offline')) {
+          previous=signature;
+          renderPersonalChapter(text,data,epoch);
+        }
+      } catch {
+        if(epoch===personalChapterEpoch && !host.querySelector('.guide-offline')) host.append(el('p',{class:'guide-offline',text:window.t('personalChapter.offline')}));
+      } finally { pending=false; }
+    };
+    refreshStudyGuide();
+  }
   host.hidden = false;
   const section = (label, body) => {
     host.append(el('h3', { text: label }), el('p', { text: body, attrs: { dir: 'auto' } }));
   };
   const tr = key => window.t('personalChapter.' + key);
+  if (live?.contents?.length) {
+    const nav = el('nav',{attrs:{'aria-label':tr('contents')}});
+    nav.append(el('h3',{text:tr('contents')}));
+    live.contents.forEach((entry,i) => {
+      const link = el('a',{text:(i+1)+'. '+(entry.title || tr('chapter')),attrs:{href:'/library.html?open='+encodeURIComponent(entry.key)}});
+      if (entry.key === key) link.setAttribute('aria-current','page');
+      nav.append(link);
+    });
+    host.append(nav);
+  }
   section(tr('goal'), chapter.goal);
   const original = el('details');
+  original.open=expanded;
   original.append(el('summary', { text: chapter.source_name + ' · ' + tr('page') + ' ' + chapter.page }));
   original.append(el('blockquote', { text: chapter.source_he, attrs: { dir: 'rtl', lang: 'he' } }));
-  original.append(el('p', { text: chapter.translation, attrs: { dir: 'auto' } }));
-  if (typeof chapter.image === 'string' && chapter.image.startsWith('data:image/jpeg;base64,')) {
-    original.append(el('img', { attrs: { src: chapter.image, alt: chapter.source_name + ' · ' + chapter.page, loading: 'lazy' } }));
+  original.append(el('p', { text: readerRows[0]?.ru ?? chapter.translation, attrs: { dir: 'auto' } }));
+  if (typeof originalImage === 'string' && originalImage.startsWith('data:image/jpeg;base64,')) {
+    original.append(el('img', { attrs: { src: originalImage, alt: chapter.source_name + ' · ' + chapter.page, loading: 'lazy' } }));
   }
   host.append(original);
   section(tr('explain'), chapter.explanation);
@@ -8876,15 +8919,32 @@ function renderPersonalChapter(text) {
   section(tr('practice'), chapter.question);
   const response = el('p', { attrs: { role: 'status', dir: 'auto' } });
   const choices = el('div', { class: 'chapter-choices' });
+  const sync = el('p',{attrs:{role:'status'}});
+  let writing = false;
   chapter.choices.forEach((answer, i) => {
     const button = el('button', { text: answer, attrs: { type: 'button', dir: 'auto' } });
-    button.addEventListener('click', () => {
+    if (live?.attempt?.choice === i+1) {
+      button.setAttribute('aria-pressed','true');
+      response.textContent = i+1 === chapter.correct ? tr('right')+' '+chapter.feedback : tr('retry');
+    }
+    button.addEventListener('click', async () => {
+      if (writing) return;
       for (const sibling of choices.children) sibling.setAttribute('aria-pressed', String(sibling === button));
       response.textContent = i + 1 === chapter.correct ? tr('right') + ' ' + chapter.feedback : tr('retry');
+      if (!live) { sync.textContent=tr('offline'); return; }
+      writing=true;
+      for (const sibling of choices.children) sibling.disabled=true;
+      try {
+        const result=await fetch('/api/me/assistant/guides/'+encodeURIComponent(key)+'/attempt',{method:'POST',credentials:'same-origin',
+          headers:{'Content-Type':'application/json','X-LP-CSRF':localStorage.getItem('cloud.csrf') || ''},
+          body:JSON.stringify({exercise:live.exercise,choice:i+1})});
+        sync.textContent=result.ok ? tr('saved') : tr('unsaved');
+      } catch { sync.textContent=tr('unsaved'); }
+      finally { writing=false; for (const sibling of choices.children) sibling.disabled=false; }
     });
     choices.append(button);
   });
-  host.append(choices, response);
+  host.append(choices, response, sync);
 }
 
 function activeReaderMorphMount() {
@@ -9789,6 +9849,7 @@ function jumpToFtsMatch(q, loadedProgress) {
 }
 
 async function closeReader(options) {
+  refreshStudyGuide=null; ++personalChapterEpoch;
   cancelReaderRenderWork();
   readerIsOwnText = false; try { window.AssistantStudio?.refreshCorrect(); } catch (_) {}
   readerLearningNiqqud = null;

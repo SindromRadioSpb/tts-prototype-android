@@ -620,6 +620,13 @@ app.get("/pulse.html", async (req, res, next) => {
 // (DATA_DIR/benyehuda/works/<id>.json), NOT git, so the ~26K corpus tail never bloats
 // the repo (only the thin catalog index ships in the repo). Mounted at the SAME public
 // URL the Reading Room already fetches (`/data/benyehuda/works/<id>.json?v=N`) and placed
+// PDF viewing is loaded only when a learner selects a PDF on the assistant page.
+for (const file of ['pdf.min.mjs','pdf.worker.min.mjs']) {
+  app.get('/vendor/study-pdf/4.10.38/'+file, (_req,res) => {
+    res.set('Cache-Control','public, max-age=31536000, immutable');
+    res.type('text/javascript').sendFile(require.resolve('pdfjs-dist/legacy/build/'+file));
+  });
+}
 // BEFORE express.static(public) so a volume copy wins; a miss falls through
 // (fallthrough:true) to the in-git canon baseline, then to an honest 404. The client URL
 // is unchanged → no library-ui.js / SW change. Versioned via ?v=<catalogVersion> → a
@@ -1464,7 +1471,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/studio-media-editor.js?v=628",
   "/js/learning-compass-core.js",
   "/library.html",
-  "/js/library-ui.js?v=1011",
+  "/js/library-ui.js?v=1012",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-prefs.js?v=920",
@@ -1560,9 +1567,9 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/table-niqqud-normalizer.js?v=735",
   "/js/product-telemetry.js?v=669",
   "/i18n/index.js?v=999",
-  "/i18n/locales/ru.js?v=1011",
-  "/i18n/locales/en.js?v=1011",
-  "/i18n/locales/he.js?v=1011",
+  "/i18n/locales/ru.js?v=1012",
+  "/i18n/locales/en.js?v=1012",
+  "/i18n/locales/he.js?v=1012",
 ];
 let shellIntegrityCache = null;
 function shellIntegrity() {

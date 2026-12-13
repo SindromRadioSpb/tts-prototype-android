@@ -187,25 +187,79 @@
   if (off) off.addEventListener('click', async function () { off.disabled = true; await req('DELETE', '/api/me/assistant/connection'); off.disabled = false; refresh(); });
 
   $('apRetry').addEventListener('click', load);
-  $('apChapterImage')?.addEventListener('change', async event => {
-    const file = event.target.files[0], out = $('apChapterRef');
-    out.textContent = '';
-    if (!file) return;
-    try {
-      if (file.size > 16 * 1024 * 1024) throw Error();
-      const bitmap = await createImageBitmap(file);
-      const scale = Math.min(1, 1550 / Math.max(bitmap.width, bitmap.height));
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-      const context = canvas.getContext('2d');
-      context.fillStyle = 'white'; context.fillRect(0, 0, canvas.width, canvas.height);
-      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height); bitmap.close();
-      const r = await req('POST', '/api/me/assistant/chapter-source', { image: canvas.toDataURL('image/jpeg', 0.76) });
-      if (!r.json?.ref) throw Error();
-      out.textContent = r.json.ref;
-    } catch { out.textContent = t('personalChapter.failed'); }
+  let sourceSelection = 0;
+  let chapterPrompt = '';
+  $('apChapterCopy')?.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(chapterPrompt); $('apChapterCopy').textContent=t('personalChapter.copied'); }
+    catch { $('apChapterRef').textContent=chapterPrompt; }
   });
+  let pdf = null;
+  let upload = 0;
+  function clearPage() {
+    ++upload;
+    chapterPrompt='';
+    show($('apChapterCopy'),false);
+    $('apChapterRef').textContent='';
+  }
+  async function uploadCanvas(canvas,file,page,selection,request) {
+    const out=$('apChapterRef');
+    if (selection !== sourceSelection || request !== upload) return;
+    let image=canvas.toDataURL('image/jpeg',0.8);
+    if (image.length>700000) image=canvas.toDataURL('image/jpeg',0.55);
+    const r=await req('POST','/api/me/assistant/chapter-source',{image});
+    if (selection !== sourceSelection || request !== upload) return;
+    if (!r.json?.ref) throw Error();
+    chapterPrompt=t('personalChapter.prompt')+' '+r.json.ref+' ('+file.name+(page?', '+t('personalChapter.page')+' '+page:'')+')';
+    out.textContent=chapterPrompt;
+    $('apChapterCopy').textContent=t('personalChapter.copy');
+    show($('apChapterCopy'),true);
+  }
+  $('apPdfPage')?.addEventListener('input',clearPage);
+  $('apPdfUse')?.addEventListener('click', async () => {
+    const number=Number($('apPdfPage').value), selection=sourceSelection;
+    if (!pdf || !Number.isInteger(number) || number<1 || number>pdf.numPages) { $('apPdfPage').reportValidity(); return; }
+    clearPage();
+    const request=upload, file=$('apChapterImage').files[0];
+    $('apChapterRef').textContent=t('personalChapter.uploading');
+    try {
+      const page=await pdf.getPage(number), original=page.getViewport({scale:1});
+      const viewport=page.getViewport({scale:1550/Math.max(original.width,original.height)});
+      const canvas=document.createElement('canvas');
+      canvas.width=Math.ceil(viewport.width); canvas.height=Math.ceil(viewport.height);
+      await page.render({canvasContext:canvas.getContext('2d'),viewport}).promise;
+      await uploadCanvas(canvas,file,number,selection,request);
+    } catch { if(selection===sourceSelection && request===upload) $('apChapterRef').textContent=t('personalChapter.failed'); }
+  });
+  $('apChapterImage')?.addEventListener('change',async event=>{
+    const selection=++sourceSelection, file=event.target.files[0], out=$('apChapterRef');
+    clearPage();
+    const request=upload;
+    show($('apPdfControls'),false);
+    if(pdf) { pdf.destroy().catch(()=>{}); pdf=null; }
+    if(!file) return;
+    out.textContent=t('personalChapter.uploading');
+    try {
+      if(file.type==='application/pdf' || /\.pdf$/i.test(file.name)) {
+        if(file.size>40*1024*1024) throw Error();
+        const module=await import('/vendor/study-pdf/4.10.38/pdf.min.mjs');
+        module.GlobalWorkerOptions.workerSrc='/vendor/study-pdf/4.10.38/pdf.worker.min.mjs';
+        const doc=await module.getDocument({data:await file.arrayBuffer(),isEvalSupported:false,enableXfa:false}).promise;
+        if(selection!==sourceSelection){await doc.destroy();return;}
+        pdf=doc; $('apPdfCount').textContent=doc.numPages;
+        $('apPdfPage').max=doc.numPages; $('apPdfPage').value=1;
+        out.textContent='';show($('apPdfControls'),true);return;
+      }
+      if(file.size>16*1024*1024) throw Error();
+      const bitmap=await createImageBitmap(file);
+      const scale=Math.min(1,1550/Math.max(bitmap.width,bitmap.height));
+      const canvas=document.createElement('canvas');
+      canvas.width=Math.max(1,Math.round(bitmap.width*scale));canvas.height=Math.max(1,Math.round(bitmap.height*scale));
+      const ctx=canvas.getContext('2d');ctx.fillStyle='white';ctx.fillRect(0,0,canvas.width,canvas.height);
+      ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);bitmap.close();
+      await uploadCanvas(canvas,file,null,selection,request);
+    } catch { if(selection===sourceSelection && request===upload) out.textContent=t('personalChapter.failed'); }
+  });
+  if (location.hash === '#guide-source' && $('guide-source')) $('guide-source').open=true;
   var ready = load();
   setInterval(function () { if (csrf && document.visibilityState !== 'hidden') refresh(); }, 30000);
   window.AssistantPage = { ready: ready, refresh: refresh, render: render };

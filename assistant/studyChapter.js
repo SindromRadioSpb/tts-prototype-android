@@ -9,7 +9,7 @@ const fields = {
   correct: { type: 'integer', minimum: 1, maximum: 5, description: '1-based correct choice' }, feedback: string(2000)
 };
 const inputSchema = { type: 'object', required: Object.keys(fields), additionalProperties: false,
-  properties: { ...fields, source_ref: { ...string(40), description: 'Optional private page reference provided by the learner in LinguistPro.' } } };
+  properties: { ...fields, catalog: require('./catalogFields').catalogSchema, source_ref: { ...string(1000), description: 'Optional private page reference provided by the learner in LinguistPro.' } } };
 
 function chapterFrom(a) {
   const c = {};
