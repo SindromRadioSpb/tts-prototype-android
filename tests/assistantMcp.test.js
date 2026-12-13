@@ -46,8 +46,10 @@ test('initialize and tools/list return the personal material tools', async (t) =
   const init = await h.post(h.rpc('initialize', { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: { name: 't', version: '1' } }));
   assert.equal(init.status, 200);
   const list = await h.read(await h.post(h.rpc('tools/list', {})));
-  assert.deepEqual(list.result.tools.map(x => x.name).sort(), ['create_material', 'decline_order', 'finish_order', 'line_correction_status', 'next_order', 'open_line_correction', 'order_status', 'search_personal_lessons', 'submit_correction', 'submit_part', 'undo_line_correction']);
-  assert.deepEqual([...TOOL_NAMES].sort(), ['create_material', 'decline_order', 'finish_order', 'line_correction_status', 'next_order', 'open_line_correction', 'order_status', 'search_personal_lessons', 'submit_correction', 'submit_part', 'undo_line_correction']);
+  const tools = ['create_material','decline_order','finish_order','line_correction_status','next_order','open_line_correction',
+    'order_status','personal_catalog_status','preview_personal_catalog','search_personal_lessons','submit_correction','submit_part','undo_line_correction'];
+  assert.deepEqual(list.result.tools.map(x => x.name).sort(),tools);
+  assert.deepEqual([...TOOL_NAMES].sort(),tools);
   for (const tool of list.result.tools) { assert.ok(tool.description.length > 30, tool.name); assert.equal(tool.inputSchema.type, 'object'); }
   assert.match(list.result.tools.find(x => x.name === 'next_order').description, /first/i);
 });
@@ -89,7 +91,7 @@ test('create_material: schema, hints, the work call, and a link to the material'
   assert.deepEqual(tool.annotations, { readOnlyHint: false, destructiveHint: false, openWorldHint: false });
   const h = await harness(); t.after(h.close);
   const r = await h.call('create_material', { text: 'שלום', title: 'T', source: { kind: 'image', name: 'p.jpg' } });
-  assert.deepEqual(h.calls.at(-1), ['createMaterial', 'ua', { text: 'שלום', title: 'T', tags: undefined, options: undefined, source: { kind: 'image', name: 'p.jpg' } }]);
+  assert.deepEqual(h.calls.at(-1), ['createMaterial', 'ua', { text: 'שלום', title: 'T', tags: undefined, options: undefined, source: { kind: 'image', name: 'p.jpg' }, catalog: undefined }]);
   assert.equal(r.body.result.structuredContent.url, h.base + '/library.html?open=assistant%3Aao_1');
   const no = await h.call('create_material', { text: 'אין' });
   assert.equal(no.body.result.structuredContent.url, h.base + '/library.html#cloud');

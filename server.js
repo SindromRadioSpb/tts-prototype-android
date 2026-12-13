@@ -1328,7 +1328,7 @@ app.use("/mockups", express.static(path.join(__dirname, "mockups")));
 // activates a new shell cache, so a mixed release fails closed and retries.
 const SHELL_INTEGRITY_PATHS = [
   "/tutor-connect.html",
-  "/js/cloud-sync.js?v=1003",
+  "/js/cloud-sync.js?v=1010",
   "/js/personal-corrections.js?v=995",
   "/js/dot-corpora-owner.js?v=946",
   "/css/tutor-connect.css?v=1",
@@ -1362,9 +1362,9 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/dictionary-progress-core.js?v=774",
   "/js/xlsx-core.js?v=753",
   "/js/dictionary-workbook.js?v=763",
-  "/js/dictionary-ui.js?v=975",
+  "/js/dictionary-ui.js?v=1010",
   "/css/mediatheque.css?v=955",
-  "/js/mediatheque-ui.js?v=999",
+  "/js/mediatheque-ui.js?v=1010",
   "/js/mediatheque-video-queue.js?v=955",
   "/js/mediatheque-placement.js?v=929",
   "/js/mediatheque-core.js",
@@ -1405,7 +1405,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/subtitle-row-language.js?v=582",
   "/js/subtitle-timing-status.js?v=587",
   "/js/room-media-attach.js?v=796",
-  "/js/study-video-source-ui.js?v=975",
+  "/js/study-video-source-ui.js?v=1010",
   "/js/youtube-asr.js?v=593",
   "/js/table-source-recovery.js?v=551",
   "/js/learning-material-task.js?v=797",
@@ -1464,7 +1464,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/studio-media-editor.js?v=628",
   "/js/learning-compass-core.js",
   "/library.html",
-  "/js/library-ui.js?v=1003",
+  "/js/library-ui.js?v=1010",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-prefs.js?v=920",
@@ -1520,7 +1520,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/css/studio-catalog.css?v=1009",
   "/js/studio-topics.js?v=1009",
   "/js/studio-catalog.js?v=1009",
-  "/db/local-db.js?v=1009",
+  "/db/local-db.js?v=1010",
   "/db/migrations.js?v=1009",
   "/db/db-worker.js",
   "/db/vfs-order.js",
@@ -1560,9 +1560,9 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/table-niqqud-normalizer.js?v=735",
   "/js/product-telemetry.js?v=669",
   "/i18n/index.js?v=999",
-  "/i18n/locales/ru.js?v=1009",
-  "/i18n/locales/en.js?v=1009",
-  "/i18n/locales/he.js?v=1009",
+  "/i18n/locales/ru.js?v=1010",
+  "/i18n/locales/en.js?v=1010",
+  "/i18n/locales/he.js?v=1010",
 ];
 let shellIntegrityCache = null;
 function shellIntegrity() {
@@ -4498,7 +4498,12 @@ app.get("/api/learner/artifacts/get", rlLearnerArtifacts, async (req, res) => {
     // Raw-passthrough (§6.3, критика F2-9): payload_json валидирован на PUT — не тратим
     // event-loop 1.5-vCPU контейнера на JSON.parse+re-stringify многомегабайтного блоба.
     // O-088: сжатый state_bundle отдаётся как есть только заявившему ?enc=gzip; старой вкладке — распакованным.
-    const payloadJson = await learnerArtifactsRepo.payloadJsonFor(row, req.query.enc === "gzip");
+    let payloadJson = await learnerArtifactsRepo.payloadJsonFor(row, req.query.enc === "gzip");
+    if (kind === learnerArtifactsRepo.KIND && req.query.catalog === '1') {
+      res.set("Cache-Control", "private, no-store");
+      const catalog = require('./assistant/catalogWork').createCatalogWork({ db: require('./db/sqlite').getDb, artifacts: learnerArtifactsRepo });
+      payloadJson = await catalog.projectDownload(auth.user.id, row.artifact_key, payloadJson);
+    }
     res.set("Content-Type", "application/json; charset=utf-8");
     res.send('{"ok":true,"artifact_key":' + JSON.stringify(row.artifact_key)
       + ',"updated_at":' + JSON.stringify(row.updated_at)

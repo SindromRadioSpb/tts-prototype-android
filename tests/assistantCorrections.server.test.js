@@ -112,11 +112,11 @@ test('finish: READY with the number of changes; no accepted change → NO_CHANGE
 
 test('submit_correction among the tools, annotated; instruction version 9', () => {
   const names = TOOLS.map(t => t.name);
-  assert.deepEqual(names, ['search_personal_lessons', 'open_line_correction', 'line_correction_status', 'undo_line_correction', 'create_material', 'next_order', 'submit_part', 'submit_correction', 'finish_order', 'decline_order', 'order_status']);
+  assert.deepEqual(names, ['preview_personal_catalog','personal_catalog_status','search_personal_lessons', 'open_line_correction', 'line_correction_status', 'undo_line_correction', 'create_material', 'next_order', 'submit_part', 'submit_correction', 'finish_order', 'decline_order', 'order_status']);
   const t = TOOLS.find(x => x.name === 'submit_correction');
   assert.deepEqual(t.annotations, { readOnlyHint: false, destructiveHint: true, openWorldHint: false });
   assert.deepEqual(t.inputSchema.required, ['order_id', 'changes']);
-  assert.equal(INSTRUCTION_VERSION, 12);
+  assert.equal(INSTRUCTION_VERSION, 13);
 });
 
 // ── the person's routes ──
@@ -297,7 +297,7 @@ test('layer: an order without the layer field refuses gloss changes; the tool ta
   const t = TOOLS.find(x => x.name === 'submit_correction');
   assert.ok(t.inputSchema.properties.changes.items.properties.field.enum.includes('gloss'));
   assert.equal(t.inputSchema.properties.changes.items.properties.replacement.type, undefined, 'string or object');
-  assert.equal(INSTRUCTION_VERSION, 12);
+  assert.equal(INSTRUCTION_VERSION, 13);
 });
 
 // Live 3.11.979: a material the assistant built keeps its layer on the device only (the server has no paid answer for it),
@@ -457,7 +457,7 @@ test('hebrew typos: a split or joined word is a typo; many space changes or a di
 // Live 3.11.982: a word gloss came back as «не (в составе угрозы: только)», tags as «Средний уровень» in capitals.
 test('instruction v8+: a gloss is the word\'s short translation without remarks; tags are short, lowercase, in the library\'s style', () => {
   const text = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'assistant', 'instruction.md'), 'utf8');
-  assert.equal(INSTRUCTION_VERSION, 12);
+  assert.equal(INSTRUCTION_VERSION, 13);
   assert.match(text, /без пояснений в скобках/);
   assert.match(text, /строчными/);
 });

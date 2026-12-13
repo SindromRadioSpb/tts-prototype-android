@@ -396,6 +396,71 @@
     // A second device may backfill the missing layer after this one opened the lesson.
     if (!restored?.rejected && (remote?.rows?.length || 0) + missing.length >= rows.length) repairedLesson = version;
   }
+  // Separate stream: a bibliographic edit never forces a content/row re-import.
+  async function syncPersonalCatalog(ldb, session, out) {
+    if (typeof ldb.applyPersonalCatalogPlan !== 'function' || !session.user?.id) return;
+    const work = () => syncPersonalCatalogLocked(ldb,session,out);
+    return globalThis.navigator?.locks?.request ? navigator.locks.request('personal-catalog:'+session.user.id,work) : work();
+  }
+  async function syncPersonalCatalogLocked(ldb, session, out) {
+    // Watermark, unresolved plans and conflict receipts are persisted together. An unavailable
+    // lesson never blocks unrelated plans; a later plan for the same keys waits for its predecessor.
+    const key = 'personal_catalog_state:' + session.user.id;
+    let state = {};
+    try { state = JSON.parse(await ldb.getSyncState(key)) || {}; } catch (_) {}
+    let cursor = Number(state.cursor) || 0;
+    const pending = Array.isArray(state.pending) ? state.pending : [];
+    const conflicts = Array.isArray(state.conflicts) ? state.conflicts : [];
+    const put = () => ldb.setSyncState(key, JSON.stringify({cursor,pending,conflicts}));
+    const revisit = 10;
+    out.catalog = { applied:0, conflicts:0, pending:pending.length>0 };
+    const unresolved = new Map(pending.map(p=>[p.id,p]));
+    const defer = p => { pending.push(p); unresolved.set(p.id,p); };
+    async function deliver(plan) {
+      let result;
+      const planKeys = plan.entries.map(e=>e.text_key);
+      const prior = [...unresolved.values()].some(p=>p.seq<plan.seq && (p.keys||[]).some(k=>planKeys.includes(k)));
+      if (prior) result = {status:'retry'};
+      else result = await ldb.applyPersonalCatalogPlan(plan.entries,plan.seq);
+      if (result.status==='missing' || result.status==='retry') {
+        defer({id:plan.plan_id,seq:plan.seq,keys:planKeys});
+        return;
+      }
+      if (result.status==='invalid' || result.status==='conflict') {
+        if (!conflicts.includes(plan.plan_id)) conflicts.push(plan.plan_id);
+        if (conflicts.length>20) conflicts.shift();
+        out.catalog.conflicts++;
+        out.failed.push({key:plan.plan_id,error:result.status==='invalid'?'CATALOG_SYNC_INVALID':'CATALOG_SYNC_CONFLICT'});
+      }
+      if (result.status==='applied') out.catalog.applied+=result.count;
+    }
+    // Revisit boundedly, but not out of order for overlapping plans.
+    const before = pending.splice(0,revisit);
+    for (const saved of before) {
+      unresolved.delete(saved.id);
+      const r = await jfetch('GET','/api/me/assistant/catalog/commits/'+encodeURIComponent(saved.id));
+      if (r.status===404) continue;  // data deleted or account consent purge
+      if (r.status===200 && Array.isArray(r.json?.entries)) await deliver(r.json);
+      else defer(saved);
+    }
+    if (before.length && !await put()) return;
+    let more=false;
+    for (let page=0; page<5; page++) {
+      const feed = await jfetch('GET','/api/me/assistant/catalog/commits?after=' + cursor);
+      if (feed.status===404) return;  // rolling deploy / old server
+      if (feed.status!==200 || !Array.isArray(feed.json?.commits)) { out.failed.push({error:'CATALOG_SYNC_HTTP_'+feed.status}); return; }
+      for (const plan of feed.json.commits) {
+        if (!Number.isSafeInteger(plan.seq) || plan.seq<=cursor || !Array.isArray(plan.entries)) return;
+        await deliver(plan);
+        cursor=plan.seq;
+        if (!await put()) return;
+      }
+      more=!!feed.json.more;
+      if (!more) break;
+    }
+    out.catalog.pending = more || pending.length>0;
+    out.catalog.conflict_batches = conflicts.slice();
+  }
   async function syncArtifacts(ldb, session, opts) {
     opts = opts || {};
     var consents = (session && session.consents) || {};
@@ -550,7 +615,8 @@
       if (loc && Date.parse(loc.updated_at) >= Date.parse(srvUpdated)) continue;
       var presentAsCorpus = !loc && !!presentKeys && presentKeys.has(key);
       if (presentAsCorpus && reconciled[key] === srvUpdated) continue;
-      var got = await jfetch("GET", "/api/learner/artifacts/get?key=" + encodeURIComponent(key));
+      var got = await jfetch("GET", "/api/learner/artifacts/get?key=" + encodeURIComponent(key)
+        + (typeof ldb.applyPersonalCatalogPlan === 'function' ? '&catalog=1' : ''));
       if (got.status !== 200 || !got.json || !got.json.ok) continue;   // per-text best-effort down
       try {
         // P2 §6.6 — server NEWER → mode:'replace': удаление старой версии АТОМАРНО с вставкой
@@ -564,6 +630,8 @@
         try { console.warn("[cloud-sync] artifact DOWN import failed:", key, e3 && e3.message); } catch (_) {}
       }
     }
+    try { await syncPersonalCatalog(ldb, session, out); }
+    catch (e) { out.failed.push({error:'CATALOG_SYNC_FAILED',detail:String(e && e.message || e)}); }
     try { await repairOpenAssistantLayer(ldb, local, server, session.user?.id); }
     catch (e) { out.failed.push({ error: 'ASSISTANT_LAYER_SYNC', detail: String(e && e.message || e) }); }
     if (reconciledDirty) {
@@ -767,6 +835,13 @@
     syncUp: syncUp, syncDown: syncDown, fullSync: fullSync, reconcile: reconcile,
     healLocalProjections: healLocalProjections,
     syncArtifacts: syncArtifacts,
+    syncCatalogOnly: async function(ldb,session) {
+      const out = {failed:[]};
+      const grant = session?.consents?.cloud_texts;
+      if (grant?.granted && String(grant.version || '')===CLOUD_TEXTS_CONSENT_VERSION)
+        await syncPersonalCatalog(ldb,session,out);
+      return out;
+    },
     stripMeta: stripMeta,
     CONTENT_META_KEYS: CONTENT_META_KEYS, INGEST_KEY_VERSION: INGEST_KEY_VERSION,
     PROJECTION_HEAL_KEY: PROJECTION_HEAL_KEY, PROJECTION_HEAL_VERSION: PROJECTION_HEAL_VERSION,

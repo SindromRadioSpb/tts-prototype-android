@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.1009";
+const CACHE_VERSION = "v3.11.1010";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -82,9 +82,9 @@ const PRECACHE_URLS = [
   "/js/dictionary-progress-core.js?v=774",
   "/js/xlsx-core.js?v=753",
   "/js/dictionary-workbook.js?v=763",
-  "/js/dictionary-ui.js?v=975",
+  "/js/dictionary-ui.js?v=1010",
   "/css/mediatheque.css?v=955",
-  "/js/mediatheque-ui.js?v=999",
+  "/js/mediatheque-ui.js?v=1010",
   "/js/mediatheque-video-queue.js?v=955",
   "/js/mediatheque-placement.js?v=929",
   "/js/mediatheque-core.js",
@@ -112,7 +112,7 @@ const PRECACHE_URLS = [
   "/js/subtitle-row-language.js?v=582",
   "/js/subtitle-timing-status.js?v=587",
   "/js/room-media-attach.js?v=796",
-  "/js/study-video-source-ui.js?v=975",
+  "/js/study-video-source-ui.js?v=1010",
   "/js/youtube-asr.js?v=593",
   "/js/table-source-recovery.js?v=551",
   "/js/learning-material-task.js?v=797",
@@ -152,7 +152,7 @@ const PRECACHE_URLS = [
   "/css/pronunciation.css",
   "/js/pronunciation-lab.js",
   "/js/pronunciation-entry.js",
-  "/js/library-ui.js?v=1003",
+  "/js/library-ui.js?v=1010",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-reader.js?v=912",
@@ -238,7 +238,7 @@ const PRECACHE_URLS = [
   "/js/train-queue.js?v=461",
   "/js/retention-report.js?v=461",
   // CLG-P3 — Cloud Sync engine (dormant until explicit login+sync)
-  "/js/cloud-sync.js?v=1003",
+  "/js/cloud-sync.js?v=1010",
   "/js/personal-corrections.js?v=995",
   "/js/assistant-studio.js?v=986",
   "/css/assistant-studio.css?v=986",
@@ -404,9 +404,9 @@ const PRECACHE_URLS = [
   // i18n
   "/i18n/index.js",
   "/i18n/index.js?v=999",
-  "/i18n/locales/ru.js?v=1009",
-  "/i18n/locales/en.js?v=1009",
-  "/i18n/locales/he.js?v=1009",
+  "/i18n/locales/ru.js?v=1010",
+  "/i18n/locales/en.js?v=1010",
+  "/i18n/locales/he.js?v=1010",
   // Local DB layer (OPFS + wa-sqlite WASM glue)
   "/db/wa-sqlite.mjs",
   "/db/wa-sqlite.wasm",
@@ -422,7 +422,7 @@ const PRECACHE_URLS = [
   "/css/studio-catalog.css?v=1009",
   "/js/studio-topics.js?v=1009",
   "/js/studio-catalog.js?v=1009",
-  "/db/local-db.js?v=1009",
+  "/db/local-db.js?v=1010",
   "/js/nakdan-derived-core.js",
   "/db/migrations.js?v=1009",
   "/db/tag.js",

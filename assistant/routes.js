@@ -4,6 +4,7 @@
 const express = require('express');
 const { createOrdersRepo, orderLines } = require('./ordersRepo');
 const { createOrderWork } = require('./orderWork');
+const { createCatalogWork } = require('./catalogWork');
 const { createAssistantOAuth, MCP_PATH } = require('./oauth');
 const { installAssistantMcp } = require('./mcp');
 const { cloudQuotaFor } = require('../auth/accountGuards');
@@ -27,7 +28,8 @@ function install(rawApp, { db, origin, requireUser, requireCsrf, artifacts, corr
     ...(corrections ? { corrections } : {}) });
 
   oauth.install(rawApp, { origin, requireUser, requireCsrf, limiter });
-  installAssistantMcp(rawApp, { origin, oauth, work, event: (orderId, userId, type, detail) => repo.event(orderId, userId, type, detail) });
+  const catalog = createCatalogWork({ db, artifacts });
+  installAssistantMcp(rawApp, { origin, oauth, work, catalog, event: (orderId, userId, type, detail) => repo.event(orderId, userId, type, detail) });
 
   const json = express.json({ limit: '256kb' });
   // a correction order carries the device's layer of the rows (≈ 0.5 MB for a 1000-row text)
@@ -46,6 +48,27 @@ function install(rawApp, { db, origin, requireUser, requireCsrf, artifacts, corr
     ...(o.kind === 'correction' ? { correction: correctionView(o) } : o.result_key ? { text_key: o.result_key } : {}),
     created_at: o.created_at, taken_at: o.taken_at, lease_until: o.lease_until, delivered_at: o.delivered_at,
     events: await repo.events(userId, o.order_id, { limit: 12 }) });
+
+  // User-session only. A connector can propose, but bearer OAuth cannot press "Apply" for the owner.
+  const catalogReply = (res, out) => res.status(out.ok ? 200 :
+    out.error === 'CATALOG_PLAN_NOT_FOUND' ? 404 : out.error === 'CATALOG_CURSOR_INVALID' ? 400 : 409).json(out);
+  app.get('/api/me/assistant/catalog/commits', limiter, async (req,res) => {
+    const auth = await gate(req,res); if (!auth) return;
+    const after = req.query.after ?? '0';
+    catalogReply(res, await catalog.changes(auth.user.id, typeof after === 'string' && /^\d{1,16}$/.test(after) ? Number(after) : NaN));
+  });
+  app.get('/api/me/assistant/catalog/commits/:id', limiter, async (req,res) => {
+    const auth = await gate(req,res); if (!auth) return;
+    catalogReply(res, await catalog.oneCommit(auth.user.id,req.params.id));
+  });
+  app.get('/api/me/assistant/catalog/:id', limiter, async (req,res) => {
+    const auth = await gate(req,res); if (!auth) return;
+    catalogReply(res, await catalog.readPlan(auth.user.id,req.params.id));
+  });
+  app.post('/api/me/assistant/catalog/:id/commit', limiter, async (req,res) => {
+    const auth = await gate(req,res,{ write:true }); if (!auth) return;
+    catalogReply(res, await catalog.commit(auth.user.id,req.params.id));
+  });
 
   app.get('/api/me/assistant', async (req, res) => {
     const auth = await gate(req, res); if (!auth) return;

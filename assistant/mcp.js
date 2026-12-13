@@ -1,17 +1,33 @@
 'use strict';
 // /mcp/assistant — the narrow connector a person's own AI assistant uses (spec 2026-12-10 §7.2).
-// Stateless Streamable HTTP (the transport of agent/access/mcpAdapter.js, none of its gates). Seven tools;
-// each acts only on the orders of the user the bearer token belongs to. Every call is logged as an order
+// Stateless Streamable HTTP (the transport of agent/access/mcpAdapter.js, none of its gates).
+// Each call acts only for the bearer’s learner; it is logged as an order
 // event — that log is the measurement's evidence (a server event, not the agent's word).
 const { Server, createMcpHandler } = require('@modelcontextprotocol/server');
 const { toNodeHandler } = require('@modelcontextprotocol/node');
 const { MCP_PATH, PR_PATH } = require('./oauth');
+const { catalogSchema } = require('./catalogFields');
 
 const MAX_BODY_BYTES = 512 * 1024;
 const PROTOCOLS = ['2025-11-25', '2026-07-28', '2025-06-18', '2025-03-26'];
 
 const id = { type: 'string', description: 'order_id from next_order' };
+const issue = { type: 'object', additionalProperties: false, required: ['publication','issue'], properties:
+  Object.fromEntries(['publication','issue','year'].map(k => [k,catalogSchema.properties[k]])) };
+const topic = { type: 'array', minItems: 1, maxItems: 8, items: { type: 'string', maxLength: 120 }, description: 'Exact topic path: one section name per item.' };
+const collection = { type:'string', minLength:1,maxLength:120 };
+const planId = { type:'string',pattern:'^cp_[a-f0-9]{32}$' };
+const previewProperties = {
+  selector: { type:'object',minProperties:1,additionalProperties:false,properties: {
+    keys: { type:'array',minItems:1,maxItems:50,uniqueItems:true,items:{type:'string',maxLength:200},description:'Stable text_key values from the user’s personal LinguistPro links (the decoded open query parameter). Never use public links.' },
+    issue, topic, collection, batch_id:catalogSchema.properties.batch_id } },
+  set: {type:'object',minProperties:1,additionalProperties:false,properties:{issue,topic,add_collection:collection} }
+};
 const TOOLS = [
+  { name:'preview_personal_catalog', description:'When the owner asks to arrange existing personal lessons, preview their metadata changes only. Select by exact stable personal keys, verified publication + issue + year (omit year only to match unknown year), topic path, a delivery batch ID, or collection; filters are combined. Report the count and affected fields. Give the owner the confirmation URL: titles and exact before/after values are shown on the signed-in LinguistPro page, not exposed to the connector. Never claim it was applied from a preview. At most 50 lessons. Only synchronized, own personal materials; no text, translation, links, audio, or progress changes.',
+    inputSchema:{type:'object',additionalProperties:false,required:['selector','set'],properties:previewProperties} },
+  { name:'personal_catalog_status', description:'Check the status of a private personal catalog preview after the owner has confirmed it on LinguistPro. Committed means queued for device sync, not proof a particular device applied it. It does not change anything.',
+    inputSchema:{type:'object',additionalProperties:false,required:['plan_id'],properties:{plan_id:planId}} },
   { name: 'search_personal_lessons', description: 'Find the signed-in learner’s previously created assistant lessons by title or a distinctive title fragment, in a fresh chat. Send title words without filler; shorter word stems can help. Returns up to five titles, dates, row counts and links. With several matches show the choices and ask which lesson before editing. When there are no matches ask for another title fragment or a link.',
     inputSchema: { type: 'object', required: ['query'], additionalProperties: false, properties: { query: { type: 'string', minLength: 1, maxLength: 160 } } } },
   { name: 'open_line_correction', description: 'When the person asks to change a line in their lesson, use the LinguistPro material URL from the conversation or search_personal_lessons. Row numbers start at 1; use "last" for the final line. Returns the selected row and a correction order. Use submit_correction for that row, finish_order, then line_correction_status before reporting the result. Keep the order_id for undo.',
@@ -22,11 +38,12 @@ const TOOLS = [
     inputSchema: { type: 'object', required: ['order_id'], properties: { order_id: id }, additionalProperties: false } },
   { name: 'undo_line_correction', description: 'When the person asks to undo the completed line correction from this conversation, withdraw or reverse that exact correction. Report whether the reverse is pending or applied from its receipts.',
     inputSchema: { type: 'object', required: ['order_id'], properties: { order_id: id }, additionalProperties: false } },
-  { name: 'create_material', description: 'When the person gives you, in this chat, a Hebrew text (typed, or read by you from a photo or a document) and asks for a LinguistPro study material: creates the order and hands it to you taken, with its lines, options and the full instruction — then do it with submit_part and finish_order, and give the person the url finish_order returns. The same text again within 30 minutes returns the same order (when already done: status READY and its url). Up to 400 lines; up to 20 such orders an hour.',
+  { name: 'create_material', description: 'When the person gives you, in this chat, a Hebrew text (typed, or read by you from a photo or a document) and asks for a LinguistPro study material: creates the order and hands it to you taken, with its lines, options and the full instruction — then do it with submit_part and finish_order, and give the person the url finish_order returns. The same text again within 30 minutes returns the same order (when already done: status READY and its url). Send catalog only for known or owner-confirmed bibliographic fields; never infer issue, printed pages, author or contents position from a filename. Up to 400 lines; up to 20 such orders an hour.',
     inputSchema: { type: 'object', required: ['text'], properties: {
       text: { type: 'string', maxLength: 200000, description: 'The Hebrew text, one table line per line, exactly as given (from a photo: as written there).' },
       title: { type: 'string', maxLength: 300 }, tags: { type: 'array', maxItems: 32, items: { type: 'string', maxLength: 40 } },
       options: { type: 'object', description: 'As order.options: niqqud, translit, en, context (true/false).' },
+      catalog: catalogSchema,
       source: { type: 'object', properties: { kind: { type: 'string', enum: ['chat', 'image', 'document'] }, name: { type: 'string', maxLength: 200 } }, additionalProperties: false } },
       additionalProperties: false } },
   { name: 'next_order', description: 'Call this first when the person asks you to do their LinguistPro orders (made on the site). Takes the next LinguistPro order of the person you work for (a Hebrew text to turn into a study material) and returns its lines, options and the full instruction (with its version). Returns {order:null} when there is nothing to do. Taking an order holds it for you for 4 hours.',
@@ -43,11 +60,12 @@ const TOOLS = [
   { name: 'order_status', description: 'Status of an order: status, lease, attempts, last error and the line ranges still missing.',
     inputSchema: { type: 'object', required: ['order_id'], properties: { order_id: id }, additionalProperties: false } },
 ];
-// Explicit hints for ChatGPT's directory review: no tool reaches outside LinguistPro; only order_status only reads.
+// Explicit hints for connector review: no tool reaches outside LinguistPro.
+// A catalog preview creates a temporary proposal but does not change the catalog.
 // Destructive: decline_order closes the person's order for good; a correction (submit_correction, then finish_order)
 // overwrites the person's material — undo exists, but the guidelines count overwriting as destructive all the same.
 const DESTRUCTIVE = new Set(['undo_line_correction', 'decline_order', 'submit_correction', 'finish_order']);
-for (const t of TOOLS) t.annotations = { readOnlyHint: ['search_personal_lessons', 'order_status', 'line_correction_status'].includes(t.name), destructiveHint: DESTRUCTIVE.has(t.name), openWorldHint: false };
+for (const t of TOOLS) t.annotations = { readOnlyHint: ['search_personal_lessons', 'order_status', 'line_correction_status', 'personal_catalog_status'].includes(t.name), destructiveHint: DESTRUCTIVE.has(t.name), openWorldHint: false };
 const TOOL_NAMES = new Set(TOOLS.map(t => t.name));
 
 function readBody(req, max = MAX_BODY_BYTES) {
@@ -63,13 +81,22 @@ function readBody(req, max = MAX_BODY_BYTES) {
   });
 }
 
-function installAssistantMcp(rawApp, { origin, oauth, work, event = async () => {} }) {
+function installAssistantMcp(rawApp, { origin, oauth, work, catalog, event = async () => {} }) {
   const app = require('./safeRoutes').safeRoutes(rawApp, () => ({ jsonrpc: '2.0', error: { code: -32603, message: 'Internal error.' }, id: null }));
   const challenge = req => `Bearer resource_metadata="${origin(req)}${PR_PATH}"`;
 
   async function callTool(principal, name, a, base) {
     const u = principal.user_id;
     switch (name) {
+      case 'preview_personal_catalog':
+      case 'personal_catalog_status': {
+        const p = await (name === 'preview_personal_catalog' ? catalog.preview(u,a) : catalog.readPlan(u,a.plan_id));
+        if (!p.ok) return p;
+        const { entries, ...summary }=p;
+        // Older tokens authorize order work, not reading unrelated personal titles or locations.
+        return { ...summary, changed_fields:[...new Set((entries||[]).flatMap(e=>e.changes.map(c=>c.field)))],
+          ...(p.plan_id ? { confirmation_url: base + '/assistant.html?catalog_plan=' + encodeURIComponent(p.plan_id) } : {}) };
+      }
       case 'search_personal_lessons': {
         const result = await work.searchMaterials(u, a.query);
         return result.ok ? { ...result, matches: result.matches.map(row => withLink(row, base)) } : result;
@@ -82,7 +109,7 @@ function installAssistantMcp(rawApp, { origin, oauth, work, event = async () => 
       }
       case 'line_correction_status': return work.linkedReceipt(u, String(a.order_id || ''), false);
       case 'undo_line_correction': return work.linkedReceipt(u, String(a.order_id || ''), true);
-      case 'create_material': return work.createMaterial(u, { text: a.text, title: a.title, tags: a.tags, options: a.options, source: a.source });
+      case 'create_material': return work.createMaterial(u, { text: a.text, title: a.title, tags: a.tags, options: a.options, source: a.source, catalog: a.catalog });
       case 'next_order': return work.nextOrder(u);
       case 'submit_part': return work.submitPart(u, String(a.order_id || ''), { row_from: a.row_from, row_to: a.row_to, rows: a.rows });
       case 'submit_correction': return work.submitCorrection(u, String(a.order_id || ''), { changes: a.changes });

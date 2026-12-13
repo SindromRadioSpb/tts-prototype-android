@@ -8,7 +8,7 @@
 <title>LinguistPro — мой ассистент</title>
 <meta name="theme-color" content="#163d44">
 <link rel="stylesheet" href="/css/app-nav.css?v=1004">
-<link rel="stylesheet" href="/css/assistant-page.css?v=1004">
+<link rel="stylesheet" href="/css/assistant-page.css?v=1010">
 </head>
 <body>
 <script src="/js/app-nav.js?v=1004"></script>
@@ -21,6 +21,18 @@
 <div id="apError" hidden role="status"><span data-i18n="assistantPage.loadError"></span> <button id="apRetry" class="ap-btn" data-i18n="assistantPage.retry">Повторить</button></div>
   <p id="apSignin" hidden><a href="/api/auth/google/start?return=%2Fassistant.html&amp;mode=login" data-i18n="assistantPage.signin">Войдите через Google, чтобы подключить ассистента</a></p>
   <div id="apBody" hidden>
+    <section id="apCatalog" class="ap-connect ap-catalog" hidden aria-labelledby="apCatalogHeading">
+      <h2 id="apCatalogHeading" data-i18n="assistantPage.catalogHeading">Проверить раскладку материалов</h2>
+      <p id="apCatalogState" role="status" aria-live="polite"></p>
+      <ol id="apCatalogList"></ol>
+      <nav id="apCatalogPages" hidden aria-label="Pages">
+        <button id="apCatalogPrev" class="ap-btn" type="button" data-i18n="assistantPage.catalogPrev">Назад</button>
+        <span id="apCatalogPage" aria-live="polite"></span>
+        <button id="apCatalogNext" class="ap-btn" type="button" data-i18n="assistantPage.catalogNext">Дальше</button>
+      </nav>
+      <button id="apCatalogApply" class="ap-btn ap-primary" type="button" hidden data-i18n="assistantPage.catalogApply">Подтвердить раскладку</button>
+      <a id="apCatalogStudio" class="ap-btn" href="/index.html?catalog_sync=1" hidden data-i18n="assistantPage.catalogStudio">Открыть Студию для синхронизации</a>
+    </section>
     <section class="ap-connect">
       <h2 data-i18n="assistantPage.connectTitle">Подключение</h2>
       <p id="apConn" role="status"></p>
@@ -63,10 +75,10 @@
     </details>
   </div>
 </main>
-<script src="/i18n/locales/ru.js?v=1009"></script>
-<script src="/i18n/locales/en.js?v=1009"></script>
-<script src="/i18n/locales/he.js?v=1009"></script>
+<script src="/i18n/locales/ru.js?v=1010"></script>
+<script src="/i18n/locales/en.js?v=1010"></script>
+<script src="/i18n/locales/he.js?v=1010"></script>
 <script src="/i18n/index.js"></script>
-<script src="/js/assistant-page.js?v=1004"></script>
+<script src="/js/assistant-page.js?v=1010"></script>
 </body>
 </html>

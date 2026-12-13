@@ -101,14 +101,76 @@
     return r;
   }
 
+  var catalogId = new URLSearchParams(location.search).get('catalog_plan');
+  if (!/^cp_[a-f0-9]{32}$/.test(catalogId || '')) catalogId = null;
+  function catalogValue(v) {
+    if (Array.isArray(v)) return v.length ? v.join(' › ') : t('assistantPage.catalogNone');
+    return v==null ? t('assistantPage.catalogNone') : String(v);
+  }
+  var catalogData=null, catalogPage=0;
+  var catalogPageSize=10;
+  function catalogRender(p) {
+    catalogData=p;
+    var panel=$('apCatalog'), status=$('apCatalogState'), list=$('apCatalogList');
+    if (!panel || !catalogId) return;
+    show(panel,true); show($('apCatalogApply'),false); show($('apCatalogStudio'),false);
+    show($('apCatalogPages'),false);
+    list.replaceChildren();
+    if (!p?.ok) {
+      status.textContent=t(p?.error==='CATALOG_PLAN_STALE' ? 'assistantPage.catalogStale' : 'assistantPage.catalogMissing');
+      return;
+    }
+    status.textContent=t('assistantPage.catalogState.'+p.status,{n:p.count});
+    show($('apCatalogApply'),p.status==='awaiting_confirmation');
+    show($('apCatalogStudio'),p.status==='committed');
+    var rows=p.entries || [], pages=Math.max(1,Math.ceil(rows.length/catalogPageSize));
+    catalogPage=Math.max(0,Math.min(catalogPage,pages-1));
+    show($('apCatalogPages'),pages>1);
+    $('apCatalogPrev').disabled=catalogPage===0;
+    $('apCatalogNext').disabled=catalogPage+1===pages;
+    $('apCatalogPage').textContent=t('assistantPage.catalogPage',{page:catalogPage+1,pages:pages});
+    list.start=catalogPage*catalogPageSize+1;
+    for (var entry of rows.slice(catalogPage*catalogPageSize,(catalogPage+1)*catalogPageSize)) {
+      var card=document.createElement('li'), link=document.createElement('a'), fields=document.createElement('ul');
+      link.href='/library.html?open='+encodeURIComponent(entry.text_key); link.textContent=entry.title || t('assistantPage.untitled'); link.dir='auto';
+      card.append(link,fields); list.append(card);
+      for (var change of entry.changes || []) {
+        var line=document.createElement('li'), from=document.createElement('bdi'), to=document.createElement('bdi');
+        from.textContent=catalogValue(change.legacy_topic || change.before); to.textContent=catalogValue(change.after);
+        line.append(t('assistantPage.catalogField.'+change.field)+': ',from,' → ',to);
+        fields.append(line);
+      }
+    }
+  }
+  $('apCatalogPrev')?.addEventListener('click',()=>{catalogPage--;catalogRender(catalogData);});
+  $('apCatalogNext')?.addEventListener('click',()=>{catalogPage++;catalogRender(catalogData);});
+  async function loadCatalog() {
+    if (!catalogId) return;
+    var res = await req('GET','/api/me/assistant/catalog/'+catalogId);
+    catalogRender(res.json);
+  }
+  $('apCatalogApply')?.addEventListener('click', async function(event) {
+    var b=event.currentTarget;
+    b.disabled=true;
+    var res=await req('POST','/api/me/assistant/catalog/'+catalogId+'/commit',{});
+    if (res.json?.ok) await loadCatalog();
+    else catalogRender(res.json);
+    b.disabled=false;
+  });
+
   async function load() {
     var me = await req('GET', '/api/auth/me');
     var guest = me.status === 401 || (me.status === 200 && !me.json?.user);
     show($('apSignin'), guest);
     show($('apError'), !guest && !me.json?.ok);
+    if (guest && catalogId) {
+      var signin=$('apSignin').querySelector('a');
+      signin.href='/api/auth/google/start?return='+encodeURIComponent('/assistant.html?catalog_plan='+catalogId)+'&mode=login';
+    }
     if (guest || !me.json?.ok) return;
     csrf = me.json.csrf || '';
     await refresh();
+    await loadCatalog();
   }
 
   var form = $('apForm');
