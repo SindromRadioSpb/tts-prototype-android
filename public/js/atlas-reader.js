@@ -691,6 +691,10 @@
         }
       }
       var box = h('div', { cls: 'atlas-figbox' + (forPrint && figureImage.classList.contains('atlas-print-vector') ? ' atlas-vector-box' : '') }, [forPrint ? figureImage : h('a', { cls: 'atlas-figure-open', href: fig.crop, target: '_blank', rel: 'noopener', 'aria-label': T('atlas.figureZoom', 'Открыть рисунок в полном размере') }, [figureImage])]);
+      if (forPrint && page.page_layout === 'semantic-v2' && figureImage.classList.contains('atlas-print-vector') && fig.bbox) {
+        var ratio = (fig.bbox[2] - fig.bbox[0]) / (fig.bbox[3] - fig.bbox[1]);
+        if (ratio > 0 && isFinite(ratio)) box.style.setProperty('--atlas-paper-figure-width', (45 * ratio).toFixed(2) + 'mm');
+      }
       var list = h('ol', { cls: 'atlas-regions' });
       var w = fig.bbox[2] - fig.bbox[0], ht = fig.bbox[3] - fig.bbox[1];
       var groups = [], byKey = {};
@@ -1185,7 +1189,8 @@
       if (data.print_profile === 'semantic-v2' && data.pages.every(function (p) { return Array.isArray(p.sequence); })) {
         rootEl.classList.add('atlas-semantic-paper');
         data.pages.forEach(function (page) {
-          rootEl.appendChild(h('section', { cls: 'atlas-psheet', 'data-source-page': page.page }, [
+          var dense = (page.items || []).some(function (it) { return it.type === 'formula' && (it.vars || []).length > 4; });
+          rootEl.appendChild(h('section', { cls: 'atlas-psheet' + (dense ? ' atlas-paper-dense' : ''), 'data-source-page': page.page }, [
             h('header', { cls: 'atlas-shead' }, [
               h('b', { text: T('atlas.page', 'стр.') + ' ' + page.page }),
               h('span', {}, [
