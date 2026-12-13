@@ -72,6 +72,8 @@ async function ready(ms = 15000) { const s = Date.now(); while (Date.now() - s <
       out.mig053IsMediatheque = /CREATE TABLE IF NOT EXISTS mediatheque_personal/.test(String(mig.MIGRATIONS[52] || ""));
       out.mig054IsProviderIndex = /CREATE INDEX IF NOT EXISTS ix_sentences_text_provider ON sentences\(text_id, translation_provider\)/.test(String(mig.MIGRATIONS[53] || ""));
       out.mig055IsDictaLexicon = /CREATE TABLE IF NOT EXISTS dicta_lexicon \(/.test(String(mig.MIGRATIONS[54] || "")) && /dicta_lexicon_state/.test(String(mig.MIGRATIONS[54] || ""));
+      out.mig056IsReadingQueue = /CREATE TABLE IF NOT EXISTS studio_reading_queue/.test(String(mig.MIGRATIONS[55] || ""));
+      out.mig057IsTopics = /CREATE TABLE studio_topic_sections/.test(String(mig.MIGRATIONS[56] || ""));
       out.migApplied = Number((await one("SELECT MAX(version) v FROM schema_migrations")).v) || 0;
       out.rlQueryable = !!(await ldb.dbQuery("SELECT COUNT(*) c FROM review_log"));
       out.compassCacheQueryable = !!(await ldb.dbQuery("SELECT COUNT(*) c FROM room_learning_compass_cache"));
@@ -466,9 +468,11 @@ async function ready(ms = 15000) { const s = Date.now(); while (Date.now() - s <
     // placement — an insert would renumber every later migration and re-run it on live profiles.
     // 051 is appended at index 50; it adds the lexical decision overlay without
     // moving review_log, FSRS, or the word-context cache.
-    eq(res.migCount === 55, `MIGRATIONS.length ${res.migCount} != 55 — verify labels and real indexes (last = 055_dicta_lexicon)`);
+    eq(res.migCount === 57, `MIGRATIONS.length ${res.migCount} != 57 — verify labels and real indexes (last = 057_studio_topic_sections)`);
     eq(res.mig053IsMediatheque, "053_mediatheque_personal is not at index 52");
     eq(res.mig054IsProviderIndex, "054_sentences_text_provider is not at index 53");
+    eq(res.mig056IsReadingQueue, "056_studio_reading_queue is not at index 55");
+    eq(res.mig057IsTopics, "057_studio_topic_sections is not at index 56");
     eq(res.mig055IsDictaLexicon, "055_dicta_lexicon is not at index 54");
     eq(res.mig051IsLexicalResolution, "051_lexical_resolution_events is not at index 50");
     eq(res.rlQueryable, "review_log not queryable");
