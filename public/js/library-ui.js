@@ -8897,8 +8897,11 @@ function renderPersonalChapter(text, live, epoch = ++personalChapterEpoch) {
   if (live?.contents?.length) {
     const nav = el('nav',{attrs:{'aria-label':tr('contents')}});
     nav.append(el('h3',{text:tr('contents')}));
+    const resume=live.contents.filter(c=>c.last_attempt && !c.solved).sort((a,b)=>b.last_attempt.localeCompare(a.last_attempt))[0] ||
+      live.contents.find(c=>!c.solved);
+    if(resume && resume.key!==key) nav.append(el('a',{text:tr('resume')+' · '+(resume.title || tr('chapter')),attrs:{href:'/library.html?open='+encodeURIComponent(resume.key)}}));
     live.contents.forEach((entry,i) => {
-      const link = el('a',{text:(i+1)+'. '+(entry.title || tr('chapter')),attrs:{href:'/library.html?open='+encodeURIComponent(entry.key)}});
+      const link = el('a',{text:(i+1)+'. '+(entry.title || tr('chapter'))+(entry.solved?' · '+tr('solved'):''),attrs:{href:'/library.html?open='+encodeURIComponent(entry.key)}});
       if (entry.key === key) link.setAttribute('aria-current','page');
       nav.append(link);
     });
@@ -8945,6 +8948,17 @@ function renderPersonalChapter(text, live, epoch = ++personalChapterEpoch) {
     choices.append(button);
   });
   host.append(choices, response, sync);
+  if(key) {
+    const url=new URL('/library.html',location.origin);
+    url.searchParams.set('open',key);
+    const ask=el('button',{text:tr('ask'),attrs:{type:'button'}});
+    ask.addEventListener('click',async()=>{
+      const prompt=tr('editPrompt')+' '+url.href;
+      try {await navigator.clipboard.writeText(prompt); sync.textContent=tr('copied');}
+      catch {sync.textContent=prompt;}
+    });
+    host.append(ask);
+  }
 }
 
 function activeReaderMorphMount() {

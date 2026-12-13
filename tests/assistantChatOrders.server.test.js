@@ -159,8 +159,12 @@ test('a complete personal chapter survives delivery, same request reopens its li
 
 test('study-page references cannot cross accounts and choices need one valid answer', () => {
   const { sourcePages, chapterFrom } = require('../assistant/studyChapter');
-  const pages = sourcePages(), image = 'data:image/jpeg;base64,/9j/2Q==';
-  const ref = pages.put('ua',image);
+  const pages = sourcePages(), image = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAACAAIDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAf/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFAEBAAAAAAAAAAAAAAAAAAAAAP/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/AL+AD//Z';
+  const ticket=pages.prepare('ua');
+  assert.equal(pages.ticketOwner(ticket),'ua');
+  assert.equal(pages.upload(ticket,Buffer.from('not an image')),null);
+  const ref = pages.upload(ticket,Buffer.from(image.split(',')[1],'base64'));
+  assert.equal(pages.ticketOwner(ticket),undefined);
   assert.ok(ref);
   assert.equal(pages.read('ub',ref), null);
   assert.equal(pages.read('ua',ref), image);

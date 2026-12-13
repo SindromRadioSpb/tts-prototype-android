@@ -27,8 +27,10 @@ const studyChapter = require('./studyChapter');
 const guideKey = require('./guideWork').fromUrl;
 const guideUrl = {type:'string', maxLength:1000, description:'Exact private Reading Room link from the learner or a previous delivery.'};
 const TOOLS = [
+  {name:'prepare_study_page_upload',description:'Use when the learner gives you an accessible local file or attachment and wants its diagram preserved. On the computer that can read that exact file, render only the requested page to JPEG (recommended 1550px longest side, <=510000 bytes). POST the raw JPEG to the returned upload_url with Content-Type image/jpeg and the returned Authorization header within 5 minutes. Use the resulting source_ref with read_study_page and create_study_chapter. No website dialog needed. Never print the upload authorization in chat. If your computer cannot access the file use its existing private chapter URL, or offer the LinguistPro source picker.',inputSchema:{type:'object',additionalProperties:false,properties:{}}},
+
   {name:'read_study_guide', description:'Read the named private study chapter, current version and table of contents. Use before editing, undoing or grouping only the chapters requested by the learner.',inputSchema:{type:'object',additionalProperties:false,required:['url'],properties:{url:guideUrl}}},
-  {name:'change_study_guide', description:'Change the existing private guide at the same link. First read_study_guide. To simplify one section use edit with field and complete value. To undo the exact latest edit pass its revision. To add a chapter first create it, then append its link (chapter_url) to the root guide URL. A version conflict requires reading again; preserve manual changes. Saved on the server; reopen the guide to view.',inputSchema:{type:'object',additionalProperties:false,required:['url','version','action'],properties:{url:guideUrl,version:{type:'string',maxLength:64},action:{type:'string',enum:['edit','undo','append']},field:{type:'string',enum:['goal','explanation','example']},value:{type:'string',maxLength:4000},revision:{type:'integer',minimum:1},chapter_url:guideUrl}}},
+  {name:'change_study_guide', description:'Change the existing private guide at the same link. First read_study_guide. To simplify one section use edit with field and complete value. To undo the exact latest edit pass its revision. To add a chapter first create it, then append its link (chapter_url) to the root guide URL. For remove_link pass both root and chapter URLs; both materials and attempts survive. A version conflict requires reading again; preserve manual changes. Saved on the server; reopen the guide to view.',inputSchema:{type:'object',additionalProperties:false,required:['url','version','action'],properties:{url:guideUrl,version:{type:'string',maxLength:64},action:{type:'string',enum:['edit','undo','append','remove_link']},field:{type:'string',enum:['goal','explanation','example']},value:{type:'string',maxLength:4000},revision:{type:'integer',minimum:1},chapter_url:guideUrl}}},
 
   { name: 'read_study_page', description: 'View the single private study page the learner explicitly selected and named by its temporary reference or by an existing private chapter URL. Use it to read the source and diagram before creating a chapter.', inputSchema: { type: 'object', required: ['source_ref'], additionalProperties: false, properties: { source_ref: { type: 'string', maxLength: 1000 } } } },
   { name: 'create_study_chapter', description: 'Create one private interactive study-guide chapter from an attached Hebrew source page. Quote the original, translate it, explain it and write a worked example plus a distinct multiple-choice practice task with evidence or a checked calculation. The learner gets a Room link. Use the actual PDF page number (starting at 1). Preserve uncertainty. For another chapter based on the same page, reuse its private chapter URL as source_ref; use catalog only for confirmed Studio catalog fields.', inputSchema: studyChapter.inputSchema },
@@ -103,13 +105,18 @@ function installAssistantMcp(rawApp, { origin, oauth, work, catalog, guides, cha
   async function callTool(principal, name, a, base) {
     const u = principal.user_id;
     switch (name) {
+      case 'prepare_study_page_upload': {
+        if (await cloudState(u)!=='on') return {ok:false,error:'CLOUD_CONSENT_REQUIRED'};
+        const token=chapterSources.prepare(u);
+        return token ? {ok:true,upload_url:base+'/api/assistant/study-page-upload',authorization:'StudyPage '+token,expires_in_seconds:300} : {ok:false,error:'SOURCE_LIMIT'};
+      }
       case 'read_study_guide': {
         const key=guideKey(a.url,base);
         if (!key) return {ok:false,error:'INVALID_MATERIAL_LINK'};
         const result=await guides.read(u,key);
         if (!result.ok) return result;
         const {attempt, exercise, ...data}=result;
-        return {...data,text_key:key};
+        return {...data,contents:data.contents.map(({key,title})=>({key,title})),text_key:key};
       }
       case 'change_study_guide': {
         const key=guideKey(a.url,base);

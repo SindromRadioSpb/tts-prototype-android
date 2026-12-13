@@ -50,7 +50,12 @@ function createGuideWork({ db, artifacts, cloudState }) {
       WHERE g.user_id=? AND g.root_key=? ORDER BY g.position`,[user,root]);
     if (!rows.length) return [];
     const card = await query('get',"SELECT title FROM learner_artifact_meta WHERE user_id=? AND kind='text_bundle' AND artifact_key=?",[user,root]);
-    return [{key:root,title:card?.title || ''}, ...rows];
+    const chapters=[{key:root,title:card?.title || ''}, ...rows];
+    const attempts=await query('all',`SELECT artifact_key,MAX(solved) solved,MAX(updated_at) last_attempt
+      FROM assistant_chapter_attempts WHERE user_id=? AND artifact_key IN (SELECT value FROM json_each(?)) GROUP BY artifact_key`,
+      [user,JSON.stringify(chapters.map(c=>c.key))]);
+    const progress=new Map(attempts.map(a=>[a.artifact_key,a]));
+    return chapters.map(c=>({...c,solved:!!progress.get(c.key)?.solved,last_attempt:progress.get(c.key)?.last_attempt || null}));
   }
   async function read(user,key) {
     const g = await load(user,key);
@@ -64,6 +69,10 @@ function createGuideWork({ db, artifacts, cloudState }) {
       const g = await load(user,key);
       if (!g.ok) return g;
       if (a.version !== g.version) return err('GUIDE_CHANGED');
+      if (a.action === 'remove_link') {
+        const count=await query('run','DELETE FROM assistant_guide_contents WHERE user_id=? AND root_key=? AND chapter_key=?',[user,key,a.otherKey]);
+        return {ok:true,status:count ? 'unlinked' : 'already_unlinked'};
+      }
       if (a.action === 'append') {
         if (key === a.otherKey) return err('GUIDE_LINK_INVALID');
         const other = await load(user,a.otherKey);
@@ -72,7 +81,8 @@ function createGuideWork({ db, artifacts, cloudState }) {
         if (rows.some(r=>r.key===a.otherKey) && rows[0]?.key===key) return {ok:true,status:'already_linked'};
         if ((rows.length && rows[0].key !== key) || (await contents(user,a.otherKey)).length) return err('GUIDE_ALREADY_GROUPED');
         if (rows.length >= 40) return err('GUIDE_FULL');
-        await query('run','INSERT INTO assistant_guide_contents(user_id,root_key,chapter_key,position) VALUES(?,?,?,?)',[user,key,a.otherKey,rows.length || 1]);
+        await query('run',`INSERT INTO assistant_guide_contents(user_id,root_key,chapter_key,position)
+          SELECT ?,?,?,COALESCE(MAX(position),0)+1 FROM assistant_guide_contents WHERE user_id=? AND root_key=?`,[user,key,a.otherKey,user,key]);
         return {ok:true,status:'linked'};
       }
       let field=a.field, value=a.value;

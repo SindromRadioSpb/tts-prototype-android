@@ -112,7 +112,7 @@ test('finish: READY with the number of changes; no accepted change → NO_CHANGE
 
 test('submit_correction among the tools, annotated; instruction version 9', () => {
   const names = TOOLS.map(t => t.name);
-  assert.deepEqual(names, ['read_study_guide','change_study_guide','read_study_page','create_study_chapter','preview_personal_catalog','personal_catalog_status','search_personal_lessons', 'open_line_correction', 'line_correction_status', 'undo_line_correction', 'create_material', 'next_order', 'submit_part', 'submit_correction', 'finish_order', 'decline_order', 'order_status']);
+  assert.deepEqual(names, ['prepare_study_page_upload','read_study_guide','change_study_guide','read_study_page','create_study_chapter','preview_personal_catalog','personal_catalog_status','search_personal_lessons', 'open_line_correction', 'line_correction_status', 'undo_line_correction', 'create_material', 'next_order', 'submit_part', 'submit_correction', 'finish_order', 'decline_order', 'order_status']);
   const t = TOOLS.find(x => x.name === 'submit_correction');
   assert.deepEqual(t.annotations, { readOnlyHint: false, destructiveHint: true, openWorldHint: false });
   assert.deepEqual(t.inputSchema.required, ['order_id', 'changes']);

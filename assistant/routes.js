@@ -58,6 +58,14 @@ function install(rawApp, { db, origin, requireUser, requireCsrf, artifacts, corr
     const data = await guides.attempt(auth.user.id,req.params.key,req.body || {});
     res.status(data.ok ? 200 : 409).json(data);
   });
+  app.post('/api/assistant/study-page-upload',limiter,express.raw({type:'image/jpeg',limit:510000}),async (req,res)=>{
+    res.set('Cache-Control','private, no-store');
+    const token=/^StudyPage ([a-zA-Z0-9_-]{43})$/.exec(req.get('authorization') || '')?.[1];
+    const owner=chapterSources.ticketOwner(token);
+    if (!owner || await cloudState(owner)!=='on') return res.status(403).json({ok:false,error:'UPLOAD_EXPIRED'});
+    const ref=chapterSources.upload(token,req.body);
+    return res.status(ref ? 201 : 400).json(ref ? {ok:true,source_ref:ref} : {ok:false,error:'JPEG_REQUIRED_OR_LIMIT'});
+  });
   const connView = c => ({ client_name: c.client_name, assistant_name: c.assistant_name, created_at: c.created_at, last_seen_at: c.last_seen_at });
   const correctionView = o => { const c = o.kind === 'correction' && Array.isArray(o.inputs) ? o.inputs[0] : null;
     return c ? { text_key: c.text_key, note: c.note, fields: c.fields, rows: c.rows || null } : null; };

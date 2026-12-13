@@ -11331,7 +11331,6 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <body>
 <script src="/js/app-nav.js?v=1004"></script>
 <a class="lp-assistant-shortcut" href="/assistant.html"><svg aria-hidden="true" class="lp-app-nav-icon"><use href="/icons/linguistpro-ui.svg#lp-icon-sparkle"></use></svg><span data-i18n="assistantPage.title">Мой ИИ-ассистент</span></a>
-<a class="lp-assistant-shortcut" href="/assistant.html#guide-source"><span data-i18n="personalChapter.fromPdf">Пособие из PDF или фото</span></a>
 <div class="lp-world-backdrop" data-world-slot="page-backdrop" aria-hidden="true" hidden></div>
 
 <!-- BRR-P0-002a — Room-mode return bar (visible only in body.room-mode; the one
@@ -11933,6 +11932,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 
                         <div id="v3ImportEntry" style="margin-top:6px; display:flex; gap:8px; flex-wrap:wrap;">
                             <button type="button" class="btn-secondary" onclick="window.StudioImport && StudioImport.open()"><span data-studio-icon="lp-icon-import" aria-hidden="true"><span class="studio-icon-fallback" aria-hidden="true">📥</span></span> <span data-i18n="studio.import.button">Добавить материал</span></button>
+                            <a class="btn-secondary" href="/assistant.html#guide-source"><span data-i18n="personalChapter.fromPdf">Пособие из PDF или фото</span></a>
                             <button type="button" id="v3RetellEntryBtn" class="btn-secondary" onclick="window.StudioRetell && StudioRetell.openFromComposer()"><span data-studio-icon="lp-icon-sparkle" aria-hidden="true"><span class="studio-icon-fallback" aria-hidden="true">✨</span></span> <span data-i18n="studio.retell.button">Упростить до моего уровня</span></button>
                         </div>
 
@@ -13807,8 +13807,8 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 </div>
 
 <!-- i18n: locales + core module (must load before main script) -->
-<script src="/i18n/locales/ru.js?v=1012"></script>
-<script id="lpOptionalLocales" data-en="/i18n/locales/en.js?v=1012" data-he="/i18n/locales/he.js?v=1012">
+<script src="/i18n/locales/ru.js?v=1013"></script>
+<script id="lpOptionalLocales" data-en="/i18n/locales/en.js?v=1013" data-he="/i18n/locales/he.js?v=1013">
   // Existing callers translate synchronously during boot. Insert the saved language
   // at this parser position so it is ready before those callers execute.
   try {
@@ -14113,7 +14113,7 @@ async function v3EnsureApkgExport() {
     // tests/i18n.smoke.js (Suite 10) валит сборку при расхождении.
     // Потребители: stale-tab guard транскрипции (studio-import.js), штамп
     // провенанса asr.codeVersion, source_client_version синка (cloud-sync.js).
-    window.APP_VERSION = "3.11.1012";
+    window.APP_VERSION = "3.11.1013";
 
     // ── LOCAL MODE (OPFS storage on device) ───────────────────────────────────
     // D5 kill switch: if a previous /api/client-config response stashed
