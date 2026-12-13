@@ -30,7 +30,7 @@
          cold start before the browser discovers the <script type="module">
          tags below. (Direction 7 Phase D.) -->
     <link rel="modulepreload" href="/db/sqlite-api.js">
-    <link rel="modulepreload" href="/db/local-db.js?v=975">
+    <link rel="modulepreload" href="/db/local-db.js?v=1009">
     <link rel="modulepreload" href="/i18n/index.js">
 
     <!-- PWA: manifest + theme color (light/dark via media). Apple iOS
@@ -11141,7 +11141,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <!-- JSZip is loaded lazily via v3LoadJSZip() on first ZIP export/import.
      See v3LoadJSZip in the main script block below (Phase B). -->
 <script type="module">
-  import * as _ldb from '/db/local-db.js?v=975';
+  import * as _ldb from '/db/local-db.js?v=1009';
   window.__localDB = _ldb;
   window.__localDBInitError = null;
   // Room↔Studio cross-nav (owner iPhone repro 2026-07-05): a bare `location.href` hard-navigation
@@ -12413,7 +12413,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
   <div class="v3-modal-panel">
     <div class="v3-modal-header">
   <div class="v3-modal-title" data-i18n="library.title">Мои материалы</div>
-  <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+  <details class="sc-tools"><summary data-i18n="catalog.tools">Инструменты</summary><div class="sc-tool-grid">
     <button class="btn-primary" onclick="v3TextCardBuilderOpen()" data-i18n="library.bulkBuilder" title="Создать text-card pack из нескольких текстов сразу (Direction 10 Mode A)">📦 Новая text-card</button>
     <button class="btn-secondary" onclick="v3FeedbackOpen('cardrequest')" data-i18n="library.cardRequest" data-i18n-title="library.cardRequestTitle" title="Заявка на text-card — Standard branch перенаправит в bulk-builder; Curated отправит запрос на ручную обработку">📥 Заявка на text-card</button>
     <button type="button" id="v3LearningTasks" class="btn-secondary" onclick="LearningMaterialTaskUI.list()">Задачи подготовки</button>
@@ -12422,8 +12422,10 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
     <button id="v3LibraryImportFromCloudBtn" class="btn-secondary" onclick="v3LibraryImportFromCloud()" style="display:none;" title="Загрузить вашу библиотеку с Railway-сервера в OPFS — одноразовая операция при переходе на localMode">⬇ Импорт из облака</button>
     <button id="v3LibraryWipeAllBtn" class="btn-secondary" onclick="v3LibraryWipeAllConfirm()" style="display:none; color:#b91c1c; border-color:#fecaca; background:#fef2f2;" title="Удалить ВСЁ из локальной библиотеки. Полный сброс OPFS. Действие необратимо.">⚠ Сбросить локальную библиотеку</button>
     <button class="btn-secondary" onclick="v3LibraryRefresh()" data-i18n="library.refresh">Обновить</button>
+    <button type="button" onclick="v3LibraryExport()" data-i18n="catalog.export">Экспорт JSON</button>
+</div></details>
     <button class="btn-secondary" onclick="v3LibraryClose()" data-i18n="library.close">Закрыть</button>
-
+  <div hidden>
     <input
       id="v3LibraryImportInput"
       type="file"
@@ -12442,16 +12444,32 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 </div>
 
     <div class="v3-modal-body">
-     <div class="v3-lib-toolbar">
-  <label class="v3-library-archive-toggle"><input id="v3LibraryIncludeArchived" type="checkbox" onchange="v3LibraryRefresh()" /> <span data-i18n="library.includeArchived">Включая архив</span></label>
-  <input
+<div class="sc-shell">
+<aside class="sc-rail">
+<nav id="scViews" aria-label="Каталог">
+<button data-view="all" aria-pressed="true" data-i18n="catalog.all">Все материалы</button>
+<button data-view="topics" aria-pressed="false" data-i18n="catalog.topics">Тематический каталог</button>
+<button data-view="issues" aria-pressed="false" data-i18n="catalog.issues">Выпуски</button>
+<button data-view="collections" aria-pressed="false" data-i18n="catalog.collections">Коллекции</button>
+<button data-view="inbox" aria-pressed="false" data-i18n="catalog.inbox">Поступления</button>
+<button data-view="queue" aria-pressed="false"><span data-i18n="catalog.queue">Читать дальше</span> <span id="scQueueCount"></span></button>
+</nav>
+<details id="scSaved" open><summary data-i18n="catalog.savedSearches">Сохранённые запросы</summary><div></div></details>
+</aside>
+<section class="sc-main">
+<div class="sc-resume" id="scResume" hidden></div>
+<div class="sc-find">  <input
     id="v3LibrarySearch"
-    type="text"
-    data-i18n-placeholder="library.searchPlaceholder"
-    placeholder="Поиск (PRO): название / тема / ссылка / уровень / теги (#tag)"
+    type="search" aria-label="Поиск материалов" data-i18n-aria-label="catalog.search"
+    data-i18n-placeholder="catalog.search"
+    placeholder="Название, автор, выпуск или #тег"
     oninput="v3LibraryOnSearchInput()"
   />
 
+<button id="scSaveSearch" type="button" data-i18n="catalog.saveQuery" disabled>Сохранить запрос</button>
+<details class="sc-filters"><summary data-i18n="catalog.filters">Фильтры и сортировка</summary>
+     <div class="v3-lib-toolbar">
+  <label class="v3-library-archive-toggle"><input id="v3LibraryIncludeArchived" type="checkbox" onchange="v3LibraryRefresh()" /> <span data-i18n="library.includeArchived">Включая архив</span></label>
   <select
     id="v3LibraryLevel"
     onchange="v3LibraryOnLevelChange()"
@@ -12550,8 +12568,22 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
   <button id="v3LibraryResetFilters" class="btn-secondary v3-filter-reset" type="button">↺ Сбросить фильтры</button>
 </div>
 
-      <div id="v3LibraryStatus" class="v3-lib-status"></div>
       <div id="v3LibraryFamiliarityStatus" class="v3-lib-status" role="status" aria-live="polite" hidden></div>
+</details></div>
+
+<div id="scCompareBar" hidden></div>
+<div id="scTopicFeedback" role="status"></div>
+<div id="scGroup"></div>
+<div class="sc-result-tools"><div id="scRange" class="sc-range" role="status"></div>
+<select id="scFacet" aria-label="Быстрый отбор" data-i18n-aria-label="catalog.quickFilter">
+<option value="all" data-i18n="catalog.anyStatus">Без быстрого отбора</option>
+<option value="short" data-i18n="catalog.shortRead">До 10 строк до конца</option>
+<option value="started" data-i18n="catalog.inProgress">Начатые уроки</option>
+<option value="author" data-i18n="catalog.noAuthor">Без автора в описании</option>
+</select>
+<button id="scDensity" type="button" aria-pressed="false" data-i18n="catalog.compact">Компактно</button></div>
+      <div id="v3LibraryStatus" class="v3-lib-status" role="status"></div>
+
 	  <div id="v3LibExportCardHost"></div>
 	  <div id="v3LibraryNotesMatches" class="v3-notes-matches" style="display:none;"></div>
 	  <div id="v3LibraryRowsMatches" class="v3-notes-matches" style="display:none;"></div>
@@ -12565,7 +12597,12 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 	    <button id="v3LibraryBulkDictWords" class="btn-secondary" style="background:rgba(255,255,255,0.15); color:#fff; border-color:rgba(255,255,255,0.3); min-height:36px;" onclick="v3OpenDictionaryWords(Array.from(v3LibSelected))" data-i18n="library.bulkDictWords">📖 Слова выбранных</button>
 	    <button class="btn-secondary" style="background:#dc2626; color:#fff; border-color:#dc2626; min-height:36px; font-weight:600;" onclick="v3LibraryBulkDelete()">🗑 Удалить выбранные</button>
 	  </div>
+      <details id="scSelection" hidden><summary data-i18n="catalog.selectionActions">Действия с выбранными</summary><div></div></details>
       <div id="v3LibraryList" class="v3-lib-list"></div>
+      <div id="scPager"></div>
+</section></div>
+<dialog id="scTopicDialog" aria-labelledby="scTopicDialogTitle"></dialog>
+<dialog id="scProof" aria-labelledby="scProofTitle"></dialog>
     </div>
   </div>
 </div>
@@ -13769,8 +13806,8 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 </div>
 
 <!-- i18n: locales + core module (must load before main script) -->
-<script src="/i18n/locales/ru.js?v=1007"></script>
-<script id="lpOptionalLocales" data-en="/i18n/locales/en.js?v=1007" data-he="/i18n/locales/he.js?v=1007">
+<script src="/i18n/locales/ru.js?v=1009"></script>
+<script id="lpOptionalLocales" data-en="/i18n/locales/en.js?v=1009" data-he="/i18n/locales/he.js?v=1009">
   // Existing callers translate synchronously during boot. Insert the saved language
   // at this parser position so it is ready before those callers execute.
   try {
@@ -13942,6 +13979,9 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <script src="/js/learning-compass-core.js"></script>
 <script src="/js/text-key-scan.js?v=777"></script>
 <script src="/js/local-text-familiarity.js?v=884"></script>
+<link rel="stylesheet" href="/css/studio-catalog.css?v=1009">
+<script src="/js/studio-topics.js?v=1009"></script>
+<script src="/js/studio-catalog.js?v=1009"></script>
 <script src="/js/studio-library-discovery.js?v=780"></script>
 <script src="/js/portable-learning-package-repository.js?v=802"></script>
 <script src="/js/material-open.js?v=815"></script>
@@ -14072,7 +14112,7 @@ async function v3EnsureApkgExport() {
     // tests/i18n.smoke.js (Suite 10) валит сборку при расхождении.
     // Потребители: stale-tab guard транскрипции (studio-import.js), штамп
     // провенанса asr.codeVersion, source_client_version синка (cloud-sync.js).
-    window.APP_VERSION = "3.11.1008";
+    window.APP_VERSION = "3.11.1009";
 
     // ── LOCAL MODE (OPFS storage on device) ───────────────────────────────────
     // D5 kill switch: if a previous /api/client-config response stashed
@@ -25437,6 +25477,7 @@ function v3LibraryAssistantNamesSync(texts) {
   const sel = v3LibEl("v3LibraryAssistantName");
   if (!sel) return;
   const on = String(v3LibEl("v3LibraryProvider")?.value || "") === "assistant";
+  if (!on) { sel.hidden = true; return; }
   const names = Array.from(new Set((texts || []).map(v3LibraryAssistantNameOf).filter(Boolean))).sort();
   const keep = sel.value;
   while (sel.options.length > 1) sel.remove(1);
@@ -25524,6 +25565,7 @@ function v3LibraryUpdateResetBtn() {
 }
 
 function v3LibraryResetFilters() {
+  v3LibEl("scFacet").value = "all";
   const input = v3LibEl("v3LibrarySearch");
   if (input) input.value = "";
   const level = v3LibEl("v3LibraryLevel");
@@ -26808,10 +26850,11 @@ try { v3SyncTagMatchModeUi(); } catch (_) {}
   v3LibraryBindFilterUiOnce();
 
   const s2 = v3LibEl("v3LibrarySearch");
-  if (s2) setTimeout(() => { try { s2.focus(); } catch (_) {} }, 0);
+  if (s2 && !matchMedia("(pointer: coarse)").matches) setTimeout(() => { try { s2.focus(); } catch (_) {} }, 0);
 }
 
 function v3LibraryClose() {
+  StudioCatalog.closeProof();
   if (window.StudioLibraryDiscovery) window.StudioLibraryDiscovery.cancel();
   try { if (window.v3FlushProgressNow) window.v3FlushProgressNow(); } catch (_) {}
 
@@ -26830,7 +26873,9 @@ function v3SkeletonListHtml(n, variant) {
   return '<div class="v3-skeleton-list" aria-busy="true" aria-label="Загрузка…">' + rows + '</div>';
 }
 
+let v3CatalogRefreshToken = 0;
 async function v3LibraryRefresh() {
+  const refreshToken = ++v3CatalogRefreshToken;
   const statusEl = v3LibEl("v3LibraryStatus");
   const listEl = v3LibEl("v3LibraryList");
   if (statusEl) statusEl.textContent = "Загрузка списка…";
@@ -26840,14 +26885,17 @@ async function v3LibraryRefresh() {
     let raw;
     if (LOCAL_MODE) {
       const ldb = await ensureLocalDB();
-      // Studio↔Room compat Ф1: materialized corpus works share this table — limit 200 let them
-      // starve the user's own texts out of the list; 2000 covers both (default pill = «Мои»).
-      // LIGHT-список (без source_text/table_model blob-ов): полный listTexts на iPhone
-      // (async-VFS) детерминированно ронял WASM OOM — карточкам blob-ы не нужны, открытие
-      // текста и так идёт отдельным getTextByIdLite+getSentences.
-      const listTexts=typeof ldb.listTextsLight === 'function' ? ldb.listTextsLight : ldb.listTexts;
-      raw = await listTexts({ limit: 2000 });
-      if(v3LibEl('v3LibraryIncludeArchived')?.checked)raw=raw.concat(await listTexts({ limit:2000, archived:true }));
+      raw = [];
+      let after = "";
+      const archived = !!v3LibEl("v3LibraryIncludeArchived")?.checked;
+      for (;;) {
+        const page = await ldb.listStudioCatalogPage({ after, archived });
+        if (refreshToken !== v3CatalogRefreshToken) return;
+        raw.push(...page);
+        if (page.length && statusEl) statusEl.textContent = t("catalog.indexing", { count:raw.length });
+        if (page.length < 400) break;
+        after = page[page.length - 1].id;
+      }
       // Mark corpus rows (source_meta.corpus — the canonical discriminator) and merge the
       // PERSONAL overlay meta (text_user_meta, keyed by stable text_key; mig 061, R9:
       // canon row untouched, личный слой поверх) so cards/filters/modal see one merged view.
@@ -26874,7 +26922,13 @@ async function v3LibraryRefresh() {
       const data = await v3GetJson("/api/library/texts?limit=200&includeArchived="+(v3LibEl('v3LibraryIncludeArchived')?.checked?'1':'0'));
       raw = (data && data.texts) ? data.texts : [];
     }
+    if (refreshToken !== v3CatalogRefreshToken) return;
     v3LibraryTexts = raw.map(v3NormalizeTextDto);
+    const sections = LOCAL_MODE ? await (await ensureLocalDB()).listStudioSections() : [];
+    if (refreshToken !== v3CatalogRefreshToken) return;
+    StudioCatalog.load(v3LibraryTexts, sections);
+    if (LOCAL_MODE) await StudioCatalog.syncDesk();
+    if (refreshToken !== v3CatalogRefreshToken) return;
 	v3LibraryLastLoadedAt = new Date().toISOString();
 	try { v3LibraryUpdateCloudImportVisibility(); } catch (_) {}
 	// Selections refer to text ids — refresh the bulk-bar visibility (selected
@@ -26888,8 +26942,8 @@ async function v3LibraryRefresh() {
 
 	v3LibraryApplyFilter();
 
-    if (statusEl) statusEl.textContent = t("library.loaded", { count: v3LibraryTexts.length, date: v3FmtDate(v3LibraryLastLoadedAt) });
-    if (LOCAL_MODE && window.StudioLibraryDiscovery) {
+    if (statusEl) statusEl.textContent = "";
+    if (LOCAL_MODE && window.StudioLibraryDiscovery && v3LibEl("v3LibrarySort")?.value === "familiar_desc") {
       const sortTokenAtPrepare = v3LibrarySortRequest;
       const restoredFamiliaritySort = v3LibEl("v3LibrarySort")?.value === "familiar_desc";
       window.StudioLibraryDiscovery.start(await ensureLocalDB(), v3LibraryTexts, restoredFamiliaritySort).then(() => {
@@ -26899,6 +26953,7 @@ async function v3LibraryRefresh() {
       }).catch(error => console.warn('Library familiarity', error));
     }
   } catch (e) {
+    if (refreshToken !== v3CatalogRefreshToken) return;
     console.warn("v3LibraryRefresh failed", e);
     const detail = (e && e.message) ? String(e.message) : String(e);
     const code = e && e.code ? String(e.code) : "";
@@ -27327,6 +27382,7 @@ if (q.tagTokens && q.tagTokens.length) {
   const hay = [
     t.title || t.name || "",
     t.source || "",
+    t._catalog?.search || "",
     t.topic || "",
     lvl,
     tagsLower.join(" ")
@@ -27339,12 +27395,12 @@ if (q.tagTokens && q.tagTokens.length) {
   if (tok.startsWith("topic:")) {
     const need = tok.slice(6).trim();
     if (!need) continue;
-    const top = String(t.topic || "").toLowerCase();
+    const top = [t.topic, ...(t._catalog?.path || [])].join(" ").toLowerCase();
     if (!top.includes(need)) return false;
     continue;
   }
 
-  if (!hay.includes(tok)) return false;
+  if (!CatalogDiscovery.normalize(hay).includes(CatalogDiscovery.normalize(tok))) return false;
 }
 
   return true;
@@ -27639,7 +27695,8 @@ function v3LibraryApplyFilter() {
   const sorted = v3SortTextsCopy(filtered, effectiveSort);
 
   // 3) Render
-  v3LibraryRenderList(sorted);
+  const page = StudioCatalog.page(sorted, [qRaw,levelFilter,providerFilter,assistantNameFilter,sortKey,v3LibraryCorpusMode,v3LibrarySmartChip].join("|"));
+  v3LibraryRenderList(page);
   v3LibraryRenderActiveChips();
   v3RenderTagFacets(v3LibEl("v3LibraryFacets"), sorted, 18);
     // Wave D (D3): schedule notes search block update
@@ -27867,12 +27924,16 @@ const textDeeplink = (typeof v3DeeplinkBuildLink === "function" && typeof v3Deep
 });
 
 
+    StudioCatalog.compact(card, txt);
     frag.appendChild(card);
   }
 
   // single DOM write
   listEl.innerHTML = "";
   listEl.appendChild(frag);
+  if (LOCAL_MODE && window.StudioLibraryDiscovery && v3LibEl("v3LibrarySort")?.value !== "familiar_desc") {
+    window.StudioLibraryDiscovery.start(window.__localDB, texts).catch(error => console.warn("Library familiarity", error));
+  }
   try { v3LibraryEnrichBadges(); } catch (_) {}   // fill enrichment badges (one batched query)
 }
 
@@ -27882,7 +27943,7 @@ async function v3LibraryEnrichBadges() {
   const badges = document.querySelectorAll("[data-enrich-badge]");
   if (!badges.length) return;
   let cov = {};
-  try { const ldb = await ensureLocalDB(); cov = await ldb.getSentenceMorphCoverageBatch(V3_DICTA_MORPH_MODEL); } catch (_) { return; }
+  try { const ldb = await ensureLocalDB(); cov = await ldb.getSentenceMorphCoverageBatch(V3_DICTA_MORPH_MODEL, Array.from(badges, el => el.dataset.enrichBadge)); } catch (_) { return; }
   badges.forEach((el) => {
     const id = el.getAttribute("data-enrich-badge");
     const c = cov[id] || { total: 0, enriched: 0 };
@@ -28323,7 +28384,8 @@ if (resumeRowIdx !== null && !preferProgress) {
     if (!open.isCurrent()) return;
     open.mark("ready");
     showToast(resume ? "Resume: текст загружен" : "Open: текст загружен", "success");
-    v3LibraryClose();
+    // Restoring the background lesson must keep a catalog the user has just opened visible.
+    if (!opts?.fromRestore) v3LibraryClose();
     try { v3UiSyncSaveButtons(); } catch (_) {}
     try { v3UiUpdateActiveHeader(); } catch (_) {}
     try { classicSyncMainPanels({ force: true }); } catch (_) {}
@@ -28828,13 +28890,14 @@ function v3LibraryMakeExportFilename(prefix) {
   );
 }
 
-async function v3LibraryExport() {
+async function v3LibraryExport(textIds) {
+  if (Array.isArray(textIds) && (!textIds.length || !LOCAL_MODE)) return;
   try {
     showToast(t("toast.libraryExportInProgress"));
     let jsonOut;
     if (LOCAL_MODE) {
       const ldb = await ensureLocalDB();
-      const bundle = await ldb.exportBundle({ includeArchived: true });
+      const bundle = await ldb.exportBundle({ includeArchived: true, textIds, libraryOnly: true });
       // Write the same shape as `library/library.json` inside the ZIP, so
       // Android v2 P029 importer can also consume the JSON if dropped in
       // place of the ZIP. Keys: schema_version, texts, audio_assets.
@@ -31394,6 +31457,12 @@ function v3LibraryUpdateBulkBar() {
   const cnt = document.getElementById("v3LibraryBulkCount");
   if (!bar) return;
   const n = v3LibSelected.size;
+  const selection = document.getElementById("scSelection");
+  selection.hidden = !n;
+  selection.ontoggle = () => {
+    if (selection.open) StudioCatalog.selection(selection.lastElementChild, v3LibraryTexts, v3LibSelected);
+  };
+  if (selection.open) selection.ontoggle();
   bar.style.display = n > 0 ? "flex" : "none";
   if (cnt) cnt.textContent = n + " выбрано";
 }
@@ -51937,7 +52006,13 @@ document.addEventListener("i18n:changed", function () {
       }
     } catch (_) {}
   }
-  try { if (typeof v3LibraryApplyFilter === "function") v3LibraryApplyFilter(); } catch (_) {}
+  try {
+    if (!v3LibEl("v3LibraryModal")?.classList.contains("hidden")) {
+      v3LibraryLastRenderKey = null;
+      StudioCatalog.load(v3LibraryTexts);
+      v3LibraryApplyFilter();
+    }
+  } catch (_) {}
   try { if (typeof v3DashboardRender === "function") v3DashboardRender(); } catch (_) {}
   try { if (typeof v3InitLevelEnumUi === "function") v3InitLevelEnumUi(); } catch (_) {}
   try { if (typeof v3DashboardRenderMetrics === "function") v3DashboardRenderMetrics(); } catch (_) {}

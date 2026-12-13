@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.1008";
+const CACHE_VERSION = "v3.11.1009";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -404,9 +404,9 @@ const PRECACHE_URLS = [
   // i18n
   "/i18n/index.js",
   "/i18n/index.js?v=999",
-  "/i18n/locales/ru.js?v=1007",
-  "/i18n/locales/en.js?v=1007",
-  "/i18n/locales/he.js?v=1007",
+  "/i18n/locales/ru.js?v=1009",
+  "/i18n/locales/en.js?v=1009",
+  "/i18n/locales/he.js?v=1009",
   // Local DB layer (OPFS + wa-sqlite WASM glue)
   "/db/wa-sqlite.mjs",
   "/db/wa-sqlite.wasm",
@@ -419,14 +419,17 @@ const PRECACHE_URLS = [
   "/db/AccessHandlePoolVFS.js",
   "/db/VFS.js",
   "/db/WebLocks.js",
-  "/db/local-db.js?v=975",
+  "/css/studio-catalog.css?v=1009",
+  "/js/studio-topics.js?v=1009",
+  "/js/studio-catalog.js?v=1009",
+  "/db/local-db.js?v=1009",
   "/js/nakdan-derived-core.js",
-  "/db/migrations.js",
+  "/db/migrations.js?v=1009",
   "/db/tag.js",
   "/db/vfs-order.js",
   "/db/db-worker.js",
-  "/db/db-worker-runtime.js?v=869",
-  "/db/material-read.js?v=815",
+  "/db/db-worker-runtime.js?v=1009",
+  "/db/material-read.js?v=1009",
   "/db/sqlite-api.js?v=531",
   "/db/operation-lease.js?v=869",
   "/db/atlas-progress-snapshot.js?v=869",
