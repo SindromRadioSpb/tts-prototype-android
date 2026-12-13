@@ -107,10 +107,14 @@
     if (Array.isArray(v)) return v.length ? v.join(' › ') : t('assistantPage.catalogNone');
     return v==null ? t('assistantPage.catalogNone') : String(v);
   }
+  var catalogData=null, catalogPage=0;
+  var catalogPageSize=10;
   function catalogRender(p) {
+    catalogData=p;
     var panel=$('apCatalog'), status=$('apCatalogState'), list=$('apCatalogList');
     if (!panel || !catalogId) return;
     show(panel,true); show($('apCatalogApply'),false); show($('apCatalogStudio'),false);
+    show($('apCatalogPages'),false);
     list.replaceChildren();
     if (!p?.ok) {
       status.textContent=t(p?.error==='CATALOG_PLAN_STALE' ? 'assistantPage.catalogStale' : 'assistantPage.catalogMissing');
@@ -119,7 +123,14 @@
     status.textContent=t('assistantPage.catalogState.'+p.status,{n:p.count});
     show($('apCatalogApply'),p.status==='awaiting_confirmation');
     show($('apCatalogStudio'),p.status==='committed');
-    for (var entry of p.entries || []) {
+    var rows=p.entries || [], pages=Math.max(1,Math.ceil(rows.length/catalogPageSize));
+    catalogPage=Math.max(0,Math.min(catalogPage,pages-1));
+    show($('apCatalogPages'),pages>1);
+    $('apCatalogPrev').disabled=catalogPage===0;
+    $('apCatalogNext').disabled=catalogPage+1===pages;
+    $('apCatalogPage').textContent=t('assistantPage.catalogPage',{page:catalogPage+1,pages:pages});
+    list.start=catalogPage*catalogPageSize+1;
+    for (var entry of rows.slice(catalogPage*catalogPageSize,(catalogPage+1)*catalogPageSize)) {
       var card=document.createElement('li'), link=document.createElement('a'), fields=document.createElement('ul');
       link.href='/library.html?open='+encodeURIComponent(entry.text_key); link.textContent=entry.title || t('assistantPage.untitled'); link.dir='auto';
       card.append(link,fields); list.append(card);
@@ -131,6 +142,8 @@
       }
     }
   }
+  $('apCatalogPrev')?.addEventListener('click',()=>{catalogPage--;catalogRender(catalogData);});
+  $('apCatalogNext')?.addEventListener('click',()=>{catalogPage++;catalogRender(catalogData);});
   async function loadCatalog() {
     if (!catalogId) return;
     var res = await req('GET','/api/me/assistant/catalog/'+catalogId);

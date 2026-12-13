@@ -68,7 +68,9 @@ const privateTexts = `
           THEN json_patch('{}',json_object(
             'publication',json_extract(t,'$.source_meta.bibliography.publication'),
             'issue',json_extract(t,'$.source_meta.bibliography.issue'),
-            'year',json_extract(t,'$.source_meta.bibliography.year')))
+            'year',json_extract(t,'$.source_meta.bibliography.year'),
+            'pages',json_extract(t,'$.source_meta.bibliography.pages'),
+            'position',json_extract(t,'$.source_meta.bibliography.position')))
           ELSE json_extract(t,'$.source_meta.bibliography') END,
         'intake',json_patch('{}',json_object('batch',json_extract(t,'$.source_meta.intake.batch'))),
         'collections',json_extract(t,'$.source_meta.collections'),
@@ -83,6 +85,7 @@ const privateTexts = `
   )`;
 const putPath = (m, field, v) => {
   if (field === 'catalog_path' || field === 'collections') m[field] = v;
+  else if (v===null) delete m.bibliography?.[field];
   else (m.bibliography ||= {})[field] = v;
 };
 const valueAt = (m, field) => (['catalog_path', 'collections'].includes(field) ? m[field] : m.bibliography?.[field]) ?? null;
@@ -152,7 +155,7 @@ function createCatalogWork({ db, artifacts, clock = Date.now }) {
       (!sel.topic || eq(pathOf(r.meta,r.topic), sel.topic)) &&
       (!sel.batch_id || sel.batch_id === r.meta?.intake?.batch) &&
       (!sel.collection || Array.isArray(r.meta?.collections) && r.meta.collections.includes(sel.collection)));
-    if (chosen.length > CAP) return err('CATALOG_SELECTION_LIMIT');
+    if (chosen.length > CAP) return { ...err('CATALOG_SELECTION_LIMIT'), matches:chosen.length, limit:CAP };
     if (sel.keys && chosen.length !== sel.keys.length) return err('CATALOG_SELECTION_NOT_FOUND');
     if (chosen.some(r => !isEligible(r))) return err('CATALOG_LEGACY_METADATA_INVALID');
     const planned = chosen.flatMap(r => {
@@ -160,6 +163,12 @@ function createCatalogWork({ db, artifacts, clock = Date.now }) {
       if (dst.issue && !has(dst.issue, 'year') && r.meta.bibliography?.year != null) {
         // A number that moved to a different issue without a supplied year must not inherit a wrong year.
         if (!eq(issueOf(r.meta).slice(0,2), issueOf({ bibliography:dst.issue }).slice(0,2))) return [{ ...r, unknownYear: true }];
+      }
+      // Pages and table-of-contents position belong to the old, verified issue; never carry them
+      // silently to a different issue. They are visible removals in the owner’s preview.
+      if (dst.issue && issueOf(r.meta).slice(0,2).every(Boolean) &&
+          !eq(issueOf(r.meta),issueOf({bibliography:{...r.meta.bibliography,...dst.issue}}))) {
+        for (const field of ['pages','position']) if (valueAt(r.meta,field)!=null) edits.push([field,null]);
       }
       if (dst.topic) edits.push(['catalog_path', dst.topic]);
       if (dst.add_collection && !r.meta.collections?.includes(dst.add_collection)) edits.push(['collections', [...(r.meta.collections || []), dst.add_collection]]);
@@ -222,11 +231,19 @@ function createCatalogWork({ db, artifacts, clock = Date.now }) {
     if (!Number.isSafeInteger(after) || after < 0) return err('CATALOG_CURSOR_INVALID');
     const commits = await all(`SELECT seq,plan_id FROM assistant_catalog_commits WHERE user_id=? AND seq>? ORDER BY seq LIMIT 21`,[user,after]);
     const page = commits.slice(0,20);
-    for (const c of page) {
-      const rows = await all('SELECT artifact_key,changes_json FROM assistant_catalog_entries WHERE user_id=? AND plan_id=? ORDER BY artifact_key', [user,c.plan_id]);
-      c.entries = rows.map(r => ({ text_key:r.artifact_key, changes:parse(r.changes_json,[]) }));
-    }
+    for (const c of page) c.entries = await commitEntries(user,c.plan_id);
     return { ok:true, commits:page, more:commits.length>20 };
+  }
+  async function commitEntries(user,id) {
+    const rows = await all('SELECT artifact_key,changes_json FROM assistant_catalog_entries WHERE user_id=? AND plan_id=? ORDER BY artifact_key', [user,id]);
+    return rows.map(r => ({ text_key:r.artifact_key, changes:parse(r.changes_json,[]) }));
+  }
+  async function oneCommit(user,id) {
+    const blocked = await check(user);
+    if (blocked) return blocked;
+    const p = await plan(user,id);
+    if (!p?.seq) return err('CATALOG_PLAN_NOT_FOUND');
+    return { ok:true, plan_id:id, seq:p.seq, entries:await commitEntries(user,id) };
   }
   async function projectDownload(user,key,payload) {
     const edits = await all(`SELECT e.changes_json FROM assistant_catalog_entries e
@@ -244,6 +261,6 @@ function createCatalogWork({ db, artifacts, clock = Date.now }) {
     if (mirror?.text_key === key) mirror.source_meta = meta;
     return JSON.stringify(bundle);
   }
-  return { preview, readPlan, commit, changes, projectDownload };
+  return { preview, readPlan, commit, changes, oneCommit, projectDownload };
 }
 module.exports = { createCatalogWork, normalizeSpec, issueOf, pathOf, CAP };

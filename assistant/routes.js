@@ -57,6 +57,10 @@ function install(rawApp, { db, origin, requireUser, requireCsrf, artifacts, corr
     const after = req.query.after ?? '0';
     catalogReply(res, await catalog.changes(auth.user.id, typeof after === 'string' && /^\d{1,16}$/.test(after) ? Number(after) : NaN));
   });
+  app.get('/api/me/assistant/catalog/commits/:id', limiter, async (req,res) => {
+    const auth = await gate(req,res); if (!auth) return;
+    catalogReply(res, await catalog.oneCommit(auth.user.id,req.params.id));
+  });
   app.get('/api/me/assistant/catalog/:id', limiter, async (req,res) => {
     const auth = await gate(req,res); if (!auth) return;
     catalogReply(res, await catalog.readPlan(auth.user.id,req.params.id));

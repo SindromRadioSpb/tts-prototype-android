@@ -1,7 +1,7 @@
 'use strict';
 // /mcp/assistant — the narrow connector a person's own AI assistant uses (spec 2026-12-10 §7.2).
-// Stateless Streamable HTTP (the transport of agent/access/mcpAdapter.js, none of its gates). Seven tools;
-// each acts only on the orders of the user the bearer token belongs to. Every call is logged as an order
+// Stateless Streamable HTTP (the transport of agent/access/mcpAdapter.js, none of its gates).
+// Each call acts only for the bearer’s learner; it is logged as an order
 // event — that log is the measurement's evidence (a server event, not the agent's word).
 const { Server, createMcpHandler } = require('@modelcontextprotocol/server');
 const { toNodeHandler } = require('@modelcontextprotocol/node');
@@ -24,7 +24,7 @@ const previewProperties = {
   set: {type:'object',minProperties:1,additionalProperties:false,properties:{issue,topic,add_collection:collection} }
 };
 const TOOLS = [
-  { name:'preview_personal_catalog', description:'When the owner asks to arrange existing personal lessons, preview their metadata changes only. Select by exact stable personal keys, verified publication + issue + year (omit year only to match unknown year), topic path, a delivery batch ID, or collection; filters are combined. List the proposed before/after changes and number. Give the owner the confirmation URL so they can review and apply it on LinguistPro. Never claim it was applied from a preview. At most 50 lessons. Only synchronized, own personal materials; no text, translation, links, audio, or progress changes.',
+  { name:'preview_personal_catalog', description:'When the owner asks to arrange existing personal lessons, preview their metadata changes only. Select by exact stable personal keys, verified publication + issue + year (omit year only to match unknown year), topic path, a delivery batch ID, or collection; filters are combined. Report the count and affected fields. Give the owner the confirmation URL: titles and exact before/after values are shown on the signed-in LinguistPro page, not exposed to the connector. Never claim it was applied from a preview. At most 50 lessons. Only synchronized, own personal materials; no text, translation, links, audio, or progress changes.',
     inputSchema:{type:'object',additionalProperties:false,required:['selector','set'],properties:previewProperties} },
   { name:'personal_catalog_status', description:'Check the status of a private personal catalog preview after the owner has confirmed it on LinguistPro. Committed means queued for device sync, not proof a particular device applied it. It does not change anything.',
     inputSchema:{type:'object',additionalProperties:false,required:['plan_id'],properties:{plan_id:planId}} },
@@ -60,7 +60,8 @@ const TOOLS = [
   { name: 'order_status', description: 'Status of an order: status, lease, attempts, last error and the line ranges still missing.',
     inputSchema: { type: 'object', required: ['order_id'], properties: { order_id: id }, additionalProperties: false } },
 ];
-// Explicit hints for ChatGPT's directory review: no tool reaches outside LinguistPro; only order_status only reads.
+// Explicit hints for connector review: no tool reaches outside LinguistPro.
+// A catalog preview creates a temporary proposal but does not change the catalog.
 // Destructive: decline_order closes the person's order for good; a correction (submit_correction, then finish_order)
 // overwrites the person's material — undo exists, but the guidelines count overwriting as destructive all the same.
 const DESTRUCTIVE = new Set(['undo_line_correction', 'decline_order', 'submit_correction', 'finish_order']);
@@ -90,7 +91,11 @@ function installAssistantMcp(rawApp, { origin, oauth, work, catalog, event = asy
       case 'preview_personal_catalog':
       case 'personal_catalog_status': {
         const p = await (name === 'preview_personal_catalog' ? catalog.preview(u,a) : catalog.readPlan(u,a.plan_id));
-        return p.ok && p.plan_id ? { ...p, confirmation_url: base + '/assistant.html?catalog_plan=' + encodeURIComponent(p.plan_id) } : p;
+        if (!p.ok) return p;
+        const { entries, ...summary }=p;
+        // Older tokens authorize order work, not reading unrelated personal titles or locations.
+        return { ...summary, changed_fields:[...new Set((entries||[]).flatMap(e=>e.changes.map(c=>c.field)))],
+          ...(p.plan_id ? { confirmation_url: base + '/assistant.html?catalog_plan=' + encodeURIComponent(p.plan_id) } : {}) };
       }
       case 'search_personal_lessons': {
         const result = await work.searchMaterials(u, a.query);

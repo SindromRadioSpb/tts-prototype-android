@@ -82,6 +82,17 @@ test('CAS rejects a racing plan or manual metadata and never applies half the ch
   assert.equal((await work.changes('a',0)).commits.length,1);
 });
 
+test('move to a different issue clears only the old printed pages and contents position, in the preview', async t=>{
+  const {put,all,work}=await fixture(t);
+  await put('a','one',{source_meta:{...fixtureMeta(),bibliography:{...fixtureMeta().bibliography,genre:'סיפור'}}});
+  const p=await work.preview('a',{selector:{keys:['one']},set:{issue:{...issue,issue:'8'}}});
+  assert.deepEqual(p.entries[0].changes,[{field:'issue',before:'7',after:'8'},{field:'pages',before:'9–13',after:null},{field:'position',before:12,after:null}]);
+  assert.equal((await work.commit('a',p.plan_id)).status,'committed');
+  const original=(await all("SELECT payload_json FROM learner_artifacts"))[0].payload_json;
+  const d=JSON.parse(await work.projectDownload('a','one',original)).texts[0].source_meta;
+  assert.deepEqual(d.bibliography,{...issue,issue:'8',author:'שירי נבון',genre:'סיפור'});
+});
+
 test('outstanding previews expire, are cancelled by source deletion, and respect consent',async t=>{
   const {put,run,work,expire,revoke}=await fixture(t);
   await put('a','one'); await put('a','two');

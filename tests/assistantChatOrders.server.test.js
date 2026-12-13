@@ -105,6 +105,23 @@ test('the source reaches the material', async () => {
   assert.equal(JSON.stringify(puts[1].payload.texts[0].source_meta.assistant.source), JSON.stringify({ kind: 'chat' }));
 });
 
+test('confirmed bibliography and batch cross delivery; changing them cannot silently duplicate or overwrite it', async () => {
+  const { w, puts } = await setup();
+  const catalog={publication:'נכון',issue:'1',year:2024,author:'תמר רז',pages:'9–13',genre:'סיפור',position:10,batch_id:'first-batch'};
+  assert.equal((await w.createMaterial('ua',{text:TEXT,catalog:{...catalog,position:1.3}})).error,'ORDER_CATALOG_INVALID');
+  const r=await w.createMaterial('ua',{text:TEXT,catalog});
+  const done=await finish(w,r.order.order_id,r.order.lines);
+  const {batch_id,...bibliography}=catalog, meta=puts[0].payload.texts[0].source_meta;
+  assert.deepEqual(meta.bibliography,bibliography);
+  assert.deepEqual(meta.intake,{batch:batch_id});
+  assert.equal(meta.assistant.order_id,r.order.order_id);
+  assert.equal((await w.createMaterial('ua',{text:TEXT,catalog})).text_key,done.text_key);
+  const conflict=await w.createMaterial('ua',{text:TEXT,catalog:{...catalog,position:12}});
+  assert.equal(conflict.error,'ORDER_CATALOG_CONFLICT');
+  assert.equal(conflict.text_key,done.text_key);
+  assert.equal(puts.length,1);
+});
+
 test('an order from the site carries no chat source', async () => {
   const { w, repo, puts } = await setup();
   const o = await repo.create('ua', { inputs: [{ type: 'text', text: 'מהאתר' }] });

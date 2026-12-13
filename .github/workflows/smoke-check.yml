@@ -117,6 +117,8 @@ jobs:
             sudo sed -Ei 's#https?://(azure|[a-z0-9-]+\.ec2)\.archive\.ubuntu\.com/ubuntu#https://archive.ubuntu.com/ubuntu#g' /etc/apt/apt-mirrors.txt
           fi
           npx playwright install --with-deps chromium
+      - name: Assistant catalog preview, approval and device sync
+        run: node scripts/premium/studio-assistant-catalog-smoke.cjs
       - name: Studio background completion and saved context
         timeout-minutes: 5
         # Disposable origin/OPFS; holds status/derivation boundaries, blocks paid APIs.

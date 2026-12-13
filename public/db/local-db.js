@@ -679,7 +679,7 @@ export async function collectStudioMaterials(ids, { collection, publication, iss
 }
 
 // Apply an owner-approved cloud plan in place; touch neither row IDs nor the content clock.
-const _CATALOG_META_FIELDS = new Set(['publication','issue','year','catalog_path','collections']);
+const _CATALOG_META_FIELDS = new Set(['publication','issue','year','pages','position','catalog_path','collections']);
 const _sameCatalogField = (a,b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
 export async function applyPersonalCatalogPlan(entries) {
@@ -703,7 +703,8 @@ export async function applyPersonalCatalogPlan(entries) {
     if (!Array.isArray(changes) || !changes.length || new Set(changes.map(c=>c?.field)).size!==changes.length) return {status:'invalid'};
     let dirty=false;
     for (const c of changes) {
-      if (!c || !_CATALOG_META_FIELDS.has(c.field) || c.after==null ||
+      if (!c || !_CATALOG_META_FIELDS.has(c.field) ||
+          (['pages','position'].includes(c.field) ? c.after!==null : c.after==null) ||
           (c.field==='year' && (!Number.isInteger(c.after) || c.after<1 || c.after>9999)) ||
           (['publication','issue'].includes(c.field) && (typeof c.after!=='string' || !c.after.trim())) ||
           (['catalog_path','collections'].includes(c.field) && (!Array.isArray(c.after) || c.after.some(v=>typeof v!=='string' || !v.trim())))) return {status:'invalid'};
@@ -712,7 +713,8 @@ export async function applyPersonalCatalogPlan(entries) {
       if (_sameCatalogField(current,c.after)) continue;
       const fallback = typeof row.topic==='string' && row.topic.trim() ? [row.topic.trim()] : [];
       if (!_sameCatalogField(current,c.before) || c.legacy_topic && !_sameCatalogField(fallback,c.legacy_topic)) return {status:'conflict'};
-      host[c.field]=c.after; dirty=true;
+      if (c.after===null) delete host[c.field]; else host[c.field]=c.after;
+      dirty=true;
     }
     updates.push({ id:row.id,key:row.text_key,topic:row.topic,before:row.source_meta_json,after:dirty ? JSON.stringify(meta) : row.source_meta_json,dirty });
   }
@@ -727,7 +729,7 @@ export async function applyPersonalCatalogPlan(entries) {
     UPDATE texts SET source_meta_json=(SELECT json_extract(j,'$.after') FROM batch WHERE json_extract(j,'$.id')=texts.id)
     WHERE id IN (SELECT json_extract(j,'$.id') FROM batch WHERE json_extract(j,'$.dirty')=1)
       AND (SELECT all_match FROM ready) RETURNING id`,[JSON.stringify(updates)]);
-  return changed.length===total ? {status:'applied',count:total} : {status:'conflict'};
+  return changed.length===total ? {status:'applied',count:total} : {status:'retry'};
 }
 
 // Segment arrays preserve punctuation, mixed scripts and literal slashes in names.

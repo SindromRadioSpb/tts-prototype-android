@@ -30,7 +30,7 @@
          cold start before the browser discovers the <script type="module">
          tags below. (Direction 7 Phase D.) -->
     <link rel="modulepreload" href="/db/sqlite-api.js">
-    <link rel="modulepreload" href="/db/local-db.js?v=1009">
+    <link rel="modulepreload" href="/db/local-db.js?v=1010">
     <link rel="modulepreload" href="/i18n/index.js">
 
     <!-- PWA: manifest + theme color (light/dark via media). Apple iOS
@@ -11141,7 +11141,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <!-- JSZip is loaded lazily via v3LoadJSZip() on first ZIP export/import.
      See v3LoadJSZip in the main script block below (Phase B). -->
 <script type="module">
-  import * as _ldb from '/db/local-db.js?v=1009';
+  import * as _ldb from '/db/local-db.js?v=1010';
   window.__localDB = _ldb;
   window.__localDBInitError = null;
   // Room↔Studio cross-nav (owner iPhone repro 2026-07-05): a bare `location.href` hard-navigation
@@ -13806,8 +13806,8 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 </div>
 
 <!-- i18n: locales + core module (must load before main script) -->
-<script src="/i18n/locales/ru.js?v=1009"></script>
-<script id="lpOptionalLocales" data-en="/i18n/locales/en.js?v=1009" data-he="/i18n/locales/he.js?v=1009">
+<script src="/i18n/locales/ru.js?v=1010"></script>
+<script id="lpOptionalLocales" data-en="/i18n/locales/en.js?v=1010" data-he="/i18n/locales/he.js?v=1010">
   // Existing callers translate synchronously during boot. Insert the saved language
   // at this parser position so it is ready before those callers execute.
   try {
@@ -13968,7 +13968,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <script src="/js/subtitle-row-language.js?v=582"></script>
 <script src="/js/subtitle-timing-status.js?v=587"></script>
 <script src="/js/room-media-attach.js?v=796"></script>
-<script src="/js/study-video-source-ui.js?v=975"></script>
+<script src="/js/study-video-source-ui.js?v=1010"></script>
 <script src="/js/youtube-asr.js?v=593"></script>
 <script src="/js/table-source-recovery.js?v=551"></script>
 <script src="/js/learning-material-task.js?v=797"></script>
@@ -14053,7 +14053,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
      POST-RENDER обёрткой renderTable (renderTable заморожен smoke:reader-parity —
      паттерн studio-karaoke; room-mode = читальный вид, инъекция скипается).
      cloud-sync.js — dormant UMD (нужен CS.me()/consents; ничего не вызывает сам). -->
-<script src="/js/cloud-sync.js?v=1003"></script>
+<script src="/js/cloud-sync.js?v=1010"></script>
 <script src="/js/personal-corrections.js?v=995"></script>
 <script src="/js/assistant-studio.js?v=986"></script>
 <script>
@@ -14112,7 +14112,7 @@ async function v3EnsureApkgExport() {
     // tests/i18n.smoke.js (Suite 10) валит сборку при расхождении.
     // Потребители: stale-tab guard транскрипции (studio-import.js), штамп
     // провенанса asr.codeVersion, source_client_version синка (cloud-sync.js).
-    window.APP_VERSION = "3.11.1009";
+    window.APP_VERSION = "3.11.1010";
 
     // ── LOCAL MODE (OPFS storage on device) ───────────────────────────────────
     // D5 kill switch: if a previous /api/client-config response stashed
@@ -39097,12 +39097,6 @@ try {
         const db = ldb || window.__localDB;
         const res = await CS.fullSync(db, { auto: true });
         if (!res || !res.ok) return false;
-        if (res.artifacts?.catalog?.conflicts) showToast(t("assistantPage.catalogConflict"),"warning");
-        else if (res.artifacts?.catalog?.pending || res.artifacts?.failed?.some(x=>String(x.error).startsWith("CATALOG_SYNC"))) showToast(t("assistantPage.catalogPending"),"warning");
-        else if (res.artifacts?.catalog?.applied || (!_catalogSyncIntentSeen && _catalogSyncIntent)) {
-            if (res.artifacts?.catalog) showToast(t("assistantPage.catalogDone"),"success");
-            else if (_catalogSyncIntent) showToast(t("assistantPage.catalogPending"),"warning");
-        }
         // Corrections ordered from the assistant wait in the person's journal: apply them now (this copy is current),
         // then a second sync carries the corrected texts to the cloud and the other devices.
         let fixed = null;
@@ -39137,15 +39131,24 @@ try {
         return true;
     }
     window.assistantDeliverySync = assistantDeliverySync;
-    const _catalogSyncIntent = new URLSearchParams(location.search).get("catalog_sync") === "1";
-    let _catalogSyncIntentSeen = false;
-    if (_catalogSyncIntent) window.addEventListener("load", () => {
+    if (new URLSearchParams(location.search).get("catalog_sync") === "1") window.addEventListener("load", async () => {
         const url = new URL(location.href); url.searchParams.delete("catalog_sync");
         history.replaceState(history.state, "", url.pathname+url.search+url.hash);
-        assistantDeliverySync([]).then(ok => {
-            _catalogSyncIntentSeen = true;
-            if (!ok) showToast(t("assistantPage.catalogPending"),"warning");
-        }).catch(() => showToast(t("assistantPage.catalogPending"),"warning"));
+        try {
+            const CS = window.CloudSync, session=await CS?.me(), uid=session?.user?.id;
+            const key="cloud.account_user_id", bound=localStorage.getItem(key);
+            if (!uid || (bound && bound!==String(uid))) throw new Error("ACCOUNT_PROFILE_MISMATCH");
+            if (!bound) localStorage.setItem(key,String(uid));
+            const db=await ensureLocalDB();
+            // This link approves catalog changes, not content restoration, and must never run a
+            // text import or change learner state. Normal cloud sync still runs independently.
+            const out=await CS.syncCatalogOnly(db,session), catalog=out.catalog;
+            if (catalog?.conflict_batches?.length) showToast(t("assistantPage.catalogConflict"),"warning");
+            else if (!catalog || catalog.pending || out.failed?.length) showToast(t("assistantPage.catalogPending"),"warning");
+            else showToast(t("assistantPage.catalogDone"),"success");
+            const modal=document.getElementById("v3LibraryModal");
+            if (catalog?.applied && modal && !modal.classList.contains("hidden")) await v3LibraryRefresh();
+        } catch (_) { showToast(t("assistantPage.catalogPending"),"warning"); }
     }, {once:true});
     // The open Studio material as a correction context: own texts only (not a corpus copy), rows of #proTable.
     async function assistantCorrectionContext() {
