@@ -678,6 +678,58 @@ export async function collectStudioMaterials(ids, { collection, publication, iss
       ELSE 0 END`, [name, publication, issue, new Date().toISOString(), JSON.stringify(ids)]);
 }
 
+// Apply an owner-approved cloud plan in place; touch neither row IDs nor the content clock.
+const _CATALOG_META_FIELDS = new Set(['publication','issue','year','catalog_path','collections']);
+const _sameCatalogField = (a,b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+export async function applyPersonalCatalogPlan(entries) {
+  if (!Array.isArray(entries) || entries.length > 50) return { status:'invalid' };
+  if (!entries.length) return { status:'noop',count:0 };
+  const keys = entries.map(e=>e?.text_key);
+  if (new Set(keys).size!==keys.length || keys.some(k=>typeof k!=='string' || !k || k.length>200)) return { status:'invalid' };
+  const texts = await q(`SELECT t.id,t.text_key,t.topic,t.is_archived,t.source_meta_json FROM texts t
+    WHERE text_key IN (SELECT value FROM json_each(?))`,[JSON.stringify(keys)]);
+  if (texts.length!==entries.length || new Set(texts.map(t=>t.text_key)).size!==texts.length) return { status:'missing' };
+  const byKey = new Map(texts.map(t=>[t.text_key,t]));
+  const updates = [];
+  for (const entry of entries) {
+    const row=byKey.get(entry.text_key);
+    let meta;
+    try { meta=JSON.parse(row.source_meta_json||'{}') ?? {}; } catch (_) { return { status:'conflict' }; }
+    if (!meta || typeof meta!=='object' || Array.isArray(meta) || row.is_archived ||
+        ['corpus','group_corpus','public_corpus'].some(k=>Object.hasOwn(meta,k)) ||
+        (Object.hasOwn(meta,'bibliography') && (!meta.bibliography || typeof meta.bibliography!=='object' || Array.isArray(meta.bibliography)))) return {status:'conflict'};
+    const changes=entry.changes;
+    if (!Array.isArray(changes) || !changes.length || new Set(changes.map(c=>c?.field)).size!==changes.length) return {status:'invalid'};
+    let dirty=false;
+    for (const c of changes) {
+      if (!c || !_CATALOG_META_FIELDS.has(c.field) || c.after==null ||
+          (c.field==='year' && (!Number.isInteger(c.after) || c.after<1 || c.after>9999)) ||
+          (['publication','issue'].includes(c.field) && (typeof c.after!=='string' || !c.after.trim())) ||
+          (['catalog_path','collections'].includes(c.field) && (!Array.isArray(c.after) || c.after.some(v=>typeof v!=='string' || !v.trim())))) return {status:'invalid'};
+      const host = ['catalog_path','collections'].includes(c.field) ? meta : (meta.bibliography ||= {});
+      const current = host[c.field];
+      if (_sameCatalogField(current,c.after)) continue;
+      const fallback = typeof row.topic==='string' && row.topic.trim() ? [row.topic.trim()] : [];
+      if (!_sameCatalogField(current,c.before) || c.legacy_topic && !_sameCatalogField(fallback,c.legacy_topic)) return {status:'conflict'};
+      host[c.field]=c.after; dirty=true;
+    }
+    updates.push({ id:row.id,key:row.text_key,topic:row.topic,before:row.source_meta_json,after:dirty ? JSON.stringify(meta) : row.source_meta_json,dirty });
+  }
+  const total = updates.filter(x=>x.dirty).length;
+  if (!total) return { status:'noop',count:0 };
+  // Materialize the validation guard before SQLite changes the first row. This also covers new external
+  // edits between SELECT above and UPDATE, without overwriting unrelated local source fields.
+  const changed = await q(`WITH batch AS MATERIALIZED (SELECT value j FROM json_each(?)),
+    ready AS MATERIALIZED (SELECT COUNT(*)=COUNT(t.id) all_match FROM batch LEFT JOIN texts t
+      ON t.id=json_extract(j,'$.id') AND t.text_key=json_extract(j,'$.key')
+      AND t.source_meta_json IS json_extract(j,'$.before') AND t.topic IS json_extract(j,'$.topic') AND t.is_archived=0)
+    UPDATE texts SET source_meta_json=(SELECT json_extract(j,'$.after') FROM batch WHERE json_extract(j,'$.id')=texts.id)
+    WHERE id IN (SELECT json_extract(j,'$.id') FROM batch WHERE json_extract(j,'$.dirty')=1)
+      AND (SELECT all_match FROM ready) RETURNING id`,[JSON.stringify(updates)]);
+  return changed.length===total ? {status:'applied',count:total} : {status:'conflict'};
+}
+
 // Segment arrays preserve punctuation, mixed scripts and literal slashes in names.
 function checkedStudioPath(path) {
   if (!Array.isArray(path) || path.some(s=>typeof s!=='string' || !s.trim() || s!==s.trim())) {

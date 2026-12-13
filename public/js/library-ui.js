@@ -5616,7 +5616,7 @@ function cloudSyncChangedLocalTruth(res) {
   const down = res.down || {}, a = res.artifacts || {}, state = a.state || {};
   if (!('lwwApplied' in down)) return true;
   if (res.healed || Number(down.pulled) > 0 || Number(down.lwwApplied) > 0) return true;
-  if (Number(a.downloaded) > 0 || Number(a.updated) > 0 || Number(a.tombstoned) > 0) return true;
+  if (Number(a.downloaded) > 0 || Number(a.updated) > 0 || Number(a.tombstoned) > 0 || Number(a.catalog?.applied) > 0) return true;
   return state.action === 'downloaded' || state.action === 'merged';
 }
 async function _cloudRunSync(auto) {

@@ -29,7 +29,7 @@ async function work({ options = {}, name = 'dot (ChatGPT)' } = {}) {
 const full = (he, extra = {}) => ({ he_plain: he, he_niqqud: he, translit: 'x', translit_ru: 'х', ru: 'п', en: 'e', ...extra });
 
 test('instruction is version 9 and explains every option', () => {
-  assert.equal(INSTRUCTION_VERSION, 12);
+  assert.equal(INSTRUCTION_VERSION, 13);
   const text = fs.readFileSync(path.join(__dirname, '..', 'assistant', 'instruction.md'), 'utf8');
   for (const k of ['niqqud', 'translit', 'en', 'context']) assert.match(text, new RegExp('options\\.' + k));
 });
@@ -130,7 +130,7 @@ test('every MCP tool carries explicit annotations; only order_status is read-onl
   for (const t of TOOLS) {
     for (const k of ['readOnlyHint', 'destructiveHint', 'openWorldHint']) assert.equal(typeof t.annotations[k], 'boolean', t.name + '.' + k);
     assert.equal(t.annotations.openWorldHint, false);
-    assert.equal(t.annotations.readOnlyHint, ['search_personal_lessons', 'order_status', 'line_correction_status'].includes(t.name), t.name);
+    assert.equal(t.annotations.readOnlyHint, ['search_personal_lessons', 'order_status', 'line_correction_status', 'personal_catalog_status'].includes(t.name), t.name);
     assert.equal(t.annotations.destructiveHint, ['decline_order', 'submit_correction', 'finish_order', 'undo_line_correction'].includes(t.name), t.name);
   }
   assert.doesNotMatch(TOOLS.find(t => t.name === 'submit_part').description, /optional en/);

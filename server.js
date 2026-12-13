@@ -4498,7 +4498,11 @@ app.get("/api/learner/artifacts/get", rlLearnerArtifacts, async (req, res) => {
     // Raw-passthrough (§6.3, критика F2-9): payload_json валидирован на PUT — не тратим
     // event-loop 1.5-vCPU контейнера на JSON.parse+re-stringify многомегабайтного блоба.
     // O-088: сжатый state_bundle отдаётся как есть только заявившему ?enc=gzip; старой вкладке — распакованным.
-    const payloadJson = await learnerArtifactsRepo.payloadJsonFor(row, req.query.enc === "gzip");
+    let payloadJson = await learnerArtifactsRepo.payloadJsonFor(row, req.query.enc === "gzip");
+    if (kind === learnerArtifactsRepo.KIND && req.query.catalog === '1') {
+      const catalog = require('./assistant/catalogWork').createCatalogWork({ db: require('./db/sqlite').getDb, artifacts: learnerArtifactsRepo });
+      payloadJson = await catalog.projectDownload(auth.user.id, row.artifact_key, payloadJson);
+    }
     res.set("Content-Type", "application/json; charset=utf-8");
     res.send('{"ok":true,"artifact_key":' + JSON.stringify(row.artifact_key)
       + ',"updated_at":' + JSON.stringify(row.updated_at)

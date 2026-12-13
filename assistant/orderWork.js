@@ -10,6 +10,7 @@ const { FIELDS } = require('../mediaqueue/dotCorpora');
 const MaterialArchive = require('../publication/materialArchive');
 const { rowGlossKey, rowGlossInput } = require('../publication/glossRowKey');
 const { layerValue } = require('../lib/personalCorrections');
+const { cleanCatalog, deliveryMeta } = require('./catalogFields');
 
 const INSTRUCTION_TEXT = fs.readFileSync(path.join(__dirname, 'instruction.md'), 'utf8');
 const INSTRUCTION_VERSION = Number((/^version:\s*(\d+)/.exec(INSTRUCTION_TEXT) || [])[1]);
@@ -305,7 +306,9 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
 
   // ── an order from the chat ── The person gave the assistant a text (typed, read from a photo or a document): it becomes
   // an ordinary material order, taken at once by this conversation. The same text again within 30 minutes is the same order.
-  async function createMaterial(userId, { text, title, tags, options, source } = {}) {
+  async function createMaterial(userId, { text, title, tags, options, source, catalog } = {}) {
+    const meta = cleanCatalog(catalog);
+    if (!meta) return err('ORDER_CATALOG_INVALID');
     const lines = orderLines([{ type: 'text', text: String(text == null ? '' : text) }]);
     if (!lines.length) return err('ORDER_EMPTY');
     if (lines.length > LINES_MAX) return err('ORDER_TOO_LONG', { detail: { limit: LINES_MAX, lines: lines.length } });
@@ -314,6 +317,10 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
     if (!consent || !consent.ok) return err(consent && consent.reconsent ? 'CLOUD_RECONSENT_REQUIRED' : 'CLOUD_CONSENT_REQUIRED');
     const key = chatKey(lines), at = Date.parse(now());
     const same = await repo.findChat(userId, key, new Date(at - CHAT_SAME_MS).toISOString());
+    if (same && Object.keys(meta).length &&
+        JSON.stringify(meta) !== JSON.stringify(same.options?._chat?.catalog || {})) {
+      return err('ORDER_CATALOG_CONFLICT', { order_id: same.order_id, ...(same.result_key ? { text_key: same.result_key } : {}) });
+    }
     if (same && same.status === 'READY') return { ok: true, status: 'READY', order_id: same.order_id, text_key: same.result_key };
     let o = same ? await repo.takeById(userId, same.order_id) : null;
     if (!o) {
@@ -321,7 +328,7 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
       const opts = options && typeof options === 'object' && !Array.isArray(options) ? options : {};
       try {
         const made = await repo.create(userId, { inputs: [{ type: 'text', text: lines.join('\n'), source: chatSource(source) }],
-          options: { ...shownOptions(opts), _chat: { key } }, title: typeof title === 'string' ? title.trim() : '', tags: Array.isArray(tags) ? tags.filter(x => typeof x === 'string') : [] });
+          options: { ...shownOptions(opts), _chat: { key, ...(Object.keys(meta).length ? { catalog: meta } : {}) } }, title: typeof title === 'string' ? title.trim() : '', tags: Array.isArray(tags) ? tags.filter(x => typeof x === 'string') : [] });
         o = await repo.takeById(userId, made.order_id);
       } catch (e) { if (e && e.code) return err(e.code, e.detail ? { detail: e.detail } : {}); throw e; }
       if (!o) return err('ORDER_STATE');
@@ -431,7 +438,8 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
     const text = {
       title: o.title || lines[0].slice(0, 80), topic: '', level: '', tags: Array.isArray(o.tags) ? o.tags : [], language: 'he',
       text_key: textKey, provider: 'assistant', updated_at: at, created_at: at,
-      source_meta: { provider: 'assistant', assistant: { name, order_id: o.order_id, ordered_at: o.created_at, delivered_at: at, gloss_rows: c.gloss.length, ...chatMeta(o) } },
+      source_meta: { provider: 'assistant', assistant: { name, order_id: o.order_id, ordered_at: o.created_at, delivered_at: at, gloss_rows: c.gloss.length, ...chatMeta(o) },
+        ...deliveryMeta(o.options?._chat?.catalog) },
       rows,
       ...(c.gloss.length ? { word_gloss_ai_layer: { schema: 'word-gloss-ai-layer-v1', rows: c.gloss } } : {}),
     };

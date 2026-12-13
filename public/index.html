@@ -39097,6 +39097,12 @@ try {
         const db = ldb || window.__localDB;
         const res = await CS.fullSync(db, { auto: true });
         if (!res || !res.ok) return false;
+        if (res.artifacts?.catalog?.conflicts) showToast(t("assistantPage.catalogConflict"),"warning");
+        else if (res.artifacts?.catalog?.pending || res.artifacts?.failed?.some(x=>String(x.error).startsWith("CATALOG_SYNC"))) showToast(t("assistantPage.catalogPending"),"warning");
+        else if (res.artifacts?.catalog?.applied || (!_catalogSyncIntentSeen && _catalogSyncIntent)) {
+            if (res.artifacts?.catalog) showToast(t("assistantPage.catalogDone"),"success");
+            else if (_catalogSyncIntent) showToast(t("assistantPage.catalogPending"),"warning");
+        }
         // Corrections ordered from the assistant wait in the person's journal: apply them now (this copy is current),
         // then a second sync carries the corrected texts to the cloud and the other devices.
         let fixed = null;
@@ -39131,6 +39137,16 @@ try {
         return true;
     }
     window.assistantDeliverySync = assistantDeliverySync;
+    const _catalogSyncIntent = new URLSearchParams(location.search).get("catalog_sync") === "1";
+    let _catalogSyncIntentSeen = false;
+    if (_catalogSyncIntent) window.addEventListener("load", () => {
+        const url = new URL(location.href); url.searchParams.delete("catalog_sync");
+        history.replaceState(history.state, "", url.pathname+url.search+url.hash);
+        assistantDeliverySync([]).then(ok => {
+            _catalogSyncIntentSeen = true;
+            if (!ok) showToast(t("assistantPage.catalogPending"),"warning");
+        }).catch(() => showToast(t("assistantPage.catalogPending"),"warning"));
+    }, {once:true});
     // The open Studio material as a correction context: own texts only (not a corpus copy), rows of #proTable.
     async function assistantCorrectionContext() {
         const id = v3ActiveTextId;
