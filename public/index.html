@@ -14113,7 +14113,7 @@ async function v3EnsureApkgExport() {
     // tests/i18n.smoke.js (Suite 10) валит сборку при расхождении.
     // Потребители: stale-tab guard транскрипции (studio-import.js), штамп
     // провенанса asr.codeVersion, source_client_version синка (cloud-sync.js).
-    window.APP_VERSION = "3.11.1014";
+    window.APP_VERSION = "3.11.1015";
 
     // ── LOCAL MODE (OPFS storage on device) ───────────────────────────────────
     // D5 kill switch: if a previous /api/client-config response stashed
@@ -26784,9 +26784,39 @@ async function v3Delete(url) {
   return json;
 }
 
+// A catalog is a Studio view, not an editor session. Keep its route in the
+// URL so manual reload, service-worker activation and Safari restarts agree.
+const v3StudioCatalogParam = "studio";
+function v3StudioCatalogRoute() {
+  try {
+    const url = new URL(location.href);
+    return ["/", "/index.html", "/study-studio.html"].includes(url.pathname)
+      && url.searchParams.get(v3StudioCatalogParam) === "materials";
+  } catch (_) { return false; }
+}
+function v3StudioSetCatalogRoute(open) {
+  try {
+    const url = new URL(location.href);
+    if (![ "/", "/index.html", "/study-studio.html" ].includes(url.pathname)) return;
+    if (open) {
+      if (url.searchParams.get(v3StudioCatalogParam) === "materials") return;
+      url.searchParams.set(v3StudioCatalogParam, "materials");
+    } else {
+      if (url.searchParams.get(v3StudioCatalogParam) !== "materials") return;
+      url.searchParams.delete(v3StudioCatalogParam);
+    }
+    history.replaceState(history.state, "", url.pathname + url.search + url.hash);
+  } catch (_) {}
+}
+function v3StudioCatalogVisible() {
+  const modal = v3LibEl("v3LibraryModal");
+  return !!modal && !modal.classList.contains("hidden");
+}
+let v3StudioCatalogDeferredText = null;
 function v3LibraryOpen() {
   const m = v3LibEl("v3LibraryModal");
   if (!m) return;
+  v3StudioSetCatalogRoute(true);
   // A material the AI assistant finished may still be only in the cloud copy: fetch it (refreshes the list).
   try { if (window.AssistantStudio) window.AssistantStudio.checkDeliveries(); } catch (_) {}
   m.classList.remove("hidden");
@@ -26860,8 +26890,17 @@ function v3LibraryClose() {
   try { if (window.v3FlushProgressNow) window.v3FlushProgressNow(); } catch (_) {}
 
   const modal = v3LibEl("v3LibraryModal");
-  if (!modal) return;
+  if (!modal || modal.classList.contains("hidden")) return;
   modal.classList.add("hidden");
+  v3StudioSetCatalogRoute(false);
+  const deferred = v3StudioCatalogDeferredText;
+  v3StudioCatalogDeferredText = null;
+  if (deferred) setTimeout(() => {
+    if (String(v3ActiveTextId || "") !== deferred || tableIsStale) return;
+    if (v3StudioCatalogVisible()) { v3StudioCatalogDeferredText = deferred; return; }
+    v3LibraryOpenText(deferred, { resume: true, origin: "assistant-correction" })
+      .catch(error => console.warn("Assistant correction editor refresh", error));
+  }, 0);
   try { orientationFabUpdate(); } catch (_) {}
 }
 
@@ -26875,20 +26914,42 @@ function v3SkeletonListHtml(n, variant) {
 }
 
 let v3CatalogRefreshToken = 0;
+let v3StudioCatalogSnapshot = null;
+function v3StudioCatalogInvalidate() { v3StudioCatalogSnapshot = null; }
+window.addEventListener("pageshow", event => { if (event.persisted) v3StudioCatalogInvalidate(); });
+async function v3StudioCatalogStamp(ldb) {
+  try {
+    const rows = await ldb.dbQuery("SELECT total_changes() AS n, data_version AS v FROM pragma_data_version", []);
+    const row = rows && rows[0];
+    if (Number.isFinite(row?.n) && Number.isFinite(row?.v)) return row.n + ":" + row.v;
+  } catch (_) {}
+  return null;
+}
 async function v3LibraryRefresh() {
   const refreshToken = ++v3CatalogRefreshToken;
   const statusEl = v3LibEl("v3LibraryStatus");
   const listEl = v3LibEl("v3LibraryList");
   if (statusEl) statusEl.textContent = "Загрузка списка…";
-  if (listEl) listEl.innerHTML = v3SkeletonListHtml(6, "card");
+  const archived = !!v3LibEl("v3LibraryIncludeArchived")?.checked;
+  const sameScope = LOCAL_MODE && v3StudioCatalogSnapshot?.archived === archived;
+  // Do not blank the visible list during a same-scope refresh; it is updated atomically below.
+  if (listEl && !sameScope) listEl.innerHTML = v3SkeletonListHtml(6, "card");
 
   try {
-    let raw;
+    let raw, ldb, before = null;
     if (LOCAL_MODE) {
-      const ldb = await ensureLocalDB();
+      ldb = await ensureLocalDB();
+      before = await v3StudioCatalogStamp(ldb);
+      if (refreshToken !== v3CatalogRefreshToken) return;
+      if (sameScope && before !== null && v3StudioCatalogSnapshot?.stamp === before &&
+          v3StudioCatalogSnapshot.db === ldb && v3StudioCatalogSnapshot.expires > Date.now()) {
+        // No catalog write since the snapshot. Reapply only the current UI filters.
+        v3LibraryApplyFilter();
+        if (statusEl) statusEl.textContent = "";
+        return;
+      }
       raw = [];
       let after = "";
-      const archived = !!v3LibEl("v3LibraryIncludeArchived")?.checked;
       for (;;) {
         const page = await ldb.listStudioCatalogPage({ after, archived });
         if (refreshToken !== v3CatalogRefreshToken) return;
@@ -26896,6 +26957,9 @@ async function v3LibraryRefresh() {
         if (page.length && statusEl) statusEl.textContent = t("catalog.indexing", { count:raw.length });
         if (page.length < 400) break;
         after = page[page.length - 1].id;
+        // Give input and painting a turn between SQLite batches on mobile.
+        if (v3StudioCatalogVisible()) await new Promise(resolve => setTimeout(resolve, 0));
+        if (refreshToken !== v3CatalogRefreshToken) return;
       }
       // Mark corpus rows (source_meta.corpus — the canonical discriminator) and merge the
       // PERSONAL overlay meta (text_user_meta, keyed by stable text_key; mig 061, R9:
@@ -26924,12 +26988,17 @@ async function v3LibraryRefresh() {
       raw = (data && data.texts) ? data.texts : [];
     }
     if (refreshToken !== v3CatalogRefreshToken) return;
-    v3LibraryTexts = raw.map(v3NormalizeTextDto);
-    const sections = LOCAL_MODE ? await (await ensureLocalDB()).listStudioSections() : [];
+    const texts = raw.map(v3NormalizeTextDto);
+    const sections = ldb ? await ldb.listStudioSections() : [];
     if (refreshToken !== v3CatalogRefreshToken) return;
-    StudioCatalog.load(v3LibraryTexts, sections);
-    if (LOCAL_MODE) await StudioCatalog.syncDesk();
+    v3LibraryTexts = texts;
+    StudioCatalog.load(texts, sections);
+    if (ldb) await StudioCatalog.syncDesk();
+    const after = ldb ? await v3StudioCatalogStamp(ldb) : null;
     if (refreshToken !== v3CatalogRefreshToken) return;
+    // Only reuse a coherent, in-memory snapshot from the same connection and scope.
+    v3StudioCatalogSnapshot = before !== null && before === after
+      ? { db: ldb, archived, stamp: after, expires: Date.now() + 60000 } : null;
 	v3LibraryLastLoadedAt = new Date().toISOString();
 	try { v3LibraryUpdateCloudImportVisibility(); } catch (_) {}
 	// Selections refer to text ids — refresh the bulk-bar visibility (selected
@@ -26955,6 +27024,7 @@ async function v3LibraryRefresh() {
     }
   } catch (e) {
     if (refreshToken !== v3CatalogRefreshToken) return;
+    v3StudioCatalogInvalidate();
     console.warn("v3LibraryRefresh failed", e);
     const detail = (e && e.message) ? String(e.message) : String(e);
     const code = e && e.code ? String(e.code) : "";
@@ -29502,6 +29572,7 @@ window.v3ShowFollowerOverlay = v3ShowFollowerOverlay;
 
 // Recovery entry point for Retry affordances (P0-2 / P1-6).
 window.v3RecoverLocalDB = async function v3RecoverLocalDB() {
+  v3StudioCatalogInvalidate();
   try {
     if (window.__localDB && typeof window.__localDB.recoverLocalDB === "function") {
       await window.__localDB.recoverLocalDB();
@@ -39085,7 +39156,27 @@ try {
     window.assistantProviderSync = assistantProviderSync;
     // A READY order is in the person's cloud copy: pull it into this device's "My materials" (same cloud sync
     // and account binding as the Room's automatic sync), then refresh the open library list.
-    async function assistantDeliverySync(list) {
+    let assistantSyncFlight = null;
+    function assistantDeliverySync(list) {
+        const incoming = Array.isArray(list) ? list : [];
+        const current = assistantSyncFlight;
+        if (current) {
+            // A pending-corrections signal is already covered until this run reaches
+            // applyPending. A newer delivery must get another pass; don't mark it
+            // received merely because an earlier pass succeeded.
+            const covered = incoming.length
+              ? incoming.every(item => item && item.order_id && current.ids.has(item.order_id))
+              : current.acceptsPending;
+            if (covered) return current.promise;
+            return current.promise.catch(() => false).then(() => assistantDeliverySync(incoming));
+        }
+        const flight = { ids: new Set(incoming.map(item => item?.order_id).filter(Boolean)), acceptsPending: true, promise: null };
+        assistantSyncFlight = flight;
+        flight.promise = Promise.resolve().then(() => assistantDeliverySyncOnce(incoming, flight))
+            .finally(() => { if (assistantSyncFlight === flight) assistantSyncFlight = null; });
+        return flight.promise;
+    }
+    async function assistantDeliverySyncOnce(list, flight) {
         const CS = window.CloudSync;
         if (!CS || typeof CS.fullSync !== "function") return false;
         const session = await CS.me();
@@ -39101,6 +39192,7 @@ try {
         // Corrections ordered from the assistant wait in the person's journal: apply them now (this copy is current),
         // then a second sync carries the corrected texts to the cloud and the other devices.
         let fixed = null;
+        flight.acceptsPending = false;
         if (window.PersonalCorrections && typeof CS.jfetch === "function") {
             try {
                 const repo = window.MaterialRevisionRepository && window.MaterialRevisionCore ? window.MaterialRevisionRepository.createRepository(db, window.MaterialRevisionCore) : null;
@@ -39124,8 +39216,12 @@ try {
             // any change landed in the open material — a delivery, an undo, one waiting from another device
             const keys = fixed && Array.isArray(fixed.texts) ? fixed.texts : [];
             if (keys.length && v3ActiveTextId && !tableIsStale) {
-                const open = await db.dbQuery("SELECT text_key FROM texts WHERE id = ?", [String(v3ActiveTextId)]);
-                if (open && open[0] && keys.indexOf(open[0].text_key) >= 0) await v3LibraryOpenText(String(v3ActiveTextId), { resume: true, origin: "assistant-correction" });
+                const id = String(v3ActiveTextId);
+                const open = await db.dbQuery("SELECT text_key FROM texts WHERE id = ?", [id]);
+                if (String(v3ActiveTextId) === id && !tableIsStale && open?.[0] && keys.includes(open[0].text_key)) {
+                    if (v3StudioCatalogVisible()) v3StudioCatalogDeferredText = id;
+                    else await v3LibraryOpenText(id, { resume: true, origin: "assistant-correction" });
+                }
             }
         } catch (_) {}
         try { const m = document.getElementById("v3LibraryModal"); if (m && !m.classList.contains("hidden")) await v3LibraryRefresh(); } catch (_) {}
@@ -51948,6 +52044,12 @@ try {
     }
   } catch (e) {
     console.warn("[NAV-DEEPLINK] Boot error (non-fatal, continue with session restore):", e);
+  }
+
+  if (v3StudioCatalogRoute()) {
+    window.__v3_restoreOnLoadRan = true;
+    v3LibraryOpen();
+    return;
   }
 
   try {

@@ -78,8 +78,8 @@ test('the classic status refresh keeps "Order from the assistant" on the build b
 
 test('delivery: the Studio and the Room pull a READY order and the Studio library asks on open', () => {
   assert.match(html, /AssistantStudio\.watch\(\{ onDelivered:/);
-  assert.match(html, /async function assistantDeliverySync\(list\)[\s\S]{0,900}CS\.fullSync\([\s\S]{0,3000}v3LibraryRefresh\(\)/);
-  assert.match(html, /function v3LibraryOpen\(\) \{[\s\S]{0,300}AssistantStudio\.checkDeliveries\(\)/);
+  assert.match(html, /async function assistantDeliverySyncOnce\(list, flight\)[\s\S]{0,900}CS\.fullSync\([\s\S]{0,3800}v3LibraryRefresh\(\)/);
+  assert.match(html, /function v3LibraryOpen\(\) \{[\s\S]{0,390}AssistantStudio\.checkDeliveries\(\)/);
   const room = fs.readFileSync(path.join(__dirname, '..', 'public', 'library.html'), 'utf8');
   assert.ok(room.indexOf('/js/assistant-studio.js?v=') > 0 && room.indexOf('/js/assistant-studio.js?v=') < room.indexOf('/js/library-ui.js?v='));
   const ui = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'library-ui.js'), 'utf8');
@@ -92,7 +92,7 @@ test('corrections: the Room applies them for every signed-in person, the Studio 
   assert.match(ui, /\n  if \(res && res\.ok && window\.PersonalCorrections && typeof CS\.jfetch === 'function'\) \{/);
   assert.doesNotMatch(ui, /isOwner && res && res\.ok && window\.PersonalCorrections/);
   assert.match(html, /<script src="\/js\/personal-corrections\.js\?v=\d+"><\/script>/);
-  assert.match(html, /async function assistantDeliverySync\(list\)[\s\S]{0,1500}PersonalCorrections\.applyPending\(\{ ldb: db, jfetch: CS\.jfetch, repo, ai, device: "studio" \}\)/);
+  assert.match(html, /async function assistantDeliverySyncOnce\(list, flight\)[\s\S]{0,1500}PersonalCorrections\.applyPending\(\{ ldb: db, jfetch: CS\.jfetch, repo, ai, device: "studio" \}\)/);
 });
 
 // Owner 2026-12-11: «Попросить ассистента» sits above the table, before «Редактировать», styled like its neighbours.
@@ -129,7 +129,7 @@ test('the Room\'s correction context sends the device layer of its rows', () => 
 
 // Live 3.11.982: the changes may have been applied by another tab or device — the toast says so instead of «0 places».
 test('the delivery toast counts places only when this run applied some', () => {
-  const at = html.indexOf('async function assistantDeliverySync(list)');
+  const at = html.indexOf('async function assistantDeliverySyncOnce(list, flight)');
   const body = html.slice(at, at + 4000);
   assert.match(body, /fixed && fixed\.applied \? t\("assistantStudio\.correctionDelivered"/);
   assert.match(body, /t\("assistantStudio\.correctionReady"/);
@@ -137,9 +137,9 @@ test('the delivery toast counts places only when this run applied some', () => {
 
 // 3.11.985: the Studio applies waiting corrections by itself; the open material is read again whenever a change
 // landed in it (an undo too); the toast names the material by its current title.
-test('the Studio watches for waiting corrections and reads the open material again after any change in it', () => {
+test('the Studio watches for waiting corrections and refreshes the affected editor without dismissing the catalog', () => {
   assert.match(html, /pending: true/);
-  const at = html.indexOf('async function assistantDeliverySync(list)');
+  const at = html.indexOf('async function assistantDeliverySyncOnce(list, flight)');
   const body = html.slice(at, at + 5000);
   assert.match(body, /fixed\.texts/);
   assert.match(body, /SELECT title FROM texts WHERE text_key = \?/);
