@@ -1937,7 +1937,8 @@
       function queue() {
         return Array.from(section.querySelectorAll('.atlas-row[data-ref], .atlas-formula[data-ref]')).filter(function (n) {
           var r = rec[n.getAttribute('data-ref')];
-          return r && (prefs.formulas || r.kind !== 'formula');
+          return r && (prefs.formulas || r.kind !== 'formula') &&
+            (atlasId !== 'lathe97002' || !n.closest('details:not([open])'));
         });
       }
       function nextSection() {

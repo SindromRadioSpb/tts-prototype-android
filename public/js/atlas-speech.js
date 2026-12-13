@@ -26,6 +26,8 @@
   function sourceOf(item) {
     if (!item) return '';
     if (item.type === 'formula') {
+      // Structured MathML atlas: speech must go stale even when there is no LaTeX field.
+      if (item.mathml && item.source_text) return JSON.stringify([CONTRACT, 'mathml', str(item.source_text), str(item.mathml), item.vars || []]);
       return JSON.stringify([CONTRACT, 'formula', str(item.latex), (item.vars || []).map(function (v) {
         return [str(v.latex), str(v.he), str(v.unit)];
       })]);
