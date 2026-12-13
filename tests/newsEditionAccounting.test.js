@@ -127,7 +127,7 @@ test('status: preparing before the ready time, late after it, last_ready from pu
   const { db, h, clock } = await setup(t, { now: Date.parse('2026-11-16T11:00:00+02:00') });
   const base = await server(t, h);
   await edition(db, ED, { slot: 'morning', status: 'published', cutoff: '2026-11-16T04:00:00Z', ready: '2026-11-16T06:00:00Z' });
-  await run(db, `UPDATE news_editions SET published_at='2026-11-16T05:40:00.000Z' WHERE edition_id=?`, [ED]);
+  await run(db, `UPDATE news_editions SET overview_published_at='2026-11-16T05:40:00.000Z' WHERE edition_id=?`, [ED]);
   await edition(db, ED2, { slot: 'midday', status: 'downloaded' });
   let s = await (await fetch(base + '/api/news/status')).json();
   assert.deepEqual(s.last_ready, { slot: 'morning', day: '2026-11-16', published_at: '2026-11-16T05:40:00.000Z' });
@@ -192,7 +192,7 @@ test('review: a pack where every article was refused does not move «Обнов�
 test('review: a slot whose build failed twice is not shown as late; the next slot is', async t => {
   const { db, h } = await setup(t, { now: Date.parse('2026-11-16T17:00:00+02:00') });
   await edition(db, 'ne_' + 'f'.repeat(18), { slot: 'morning', status: 'published', cutoff: '2026-11-16T04:00:00Z', ready: '2026-11-16T06:00:00Z' });
-  await run(db, `UPDATE news_editions SET published_at='2026-11-16T05:40:00.000Z' WHERE slot='morning'`);
+  await run(db, `UPDATE news_editions SET overview_published_at='2026-11-16T05:40:00.000Z' WHERE slot='morning'`);
   await edition(db, 'ne_' + 'd'.repeat(18), { slot: 'midday', status: 'failed', lease: null });
   await edition(db, 'ne_' + 'e'.repeat(18), { slot: 'midday', status: 'failed', lease: null });
   await edition(db, ED, { slot: 'evening', status: 'downloaded', cutoff: '2026-11-16T14:30:00Z', ready: '2026-11-16T16:00:00Z' });
@@ -314,7 +314,7 @@ test('debt A: status on a DST night names the next calendar day', async t => {
   const { israelAt } = require('../news/harvest/newsEditions');
   const { db, h } = await setup(t, { now: israelAt('2027-03-25', '05:30') });
   await edition(db, ED, { day: '2027-03-24', slot: 'late', status: 'published', cutoff: '2027-03-24T18:30:00Z', ready: '2027-03-24T20:00:00Z' });
-  await run(db, `UPDATE news_editions SET published_at='2027-03-24T19:50:00.000Z' WHERE edition_id=?`, [ED]);
+  await run(db, `UPDATE news_editions SET overview_published_at='2027-03-24T19:50:00.000Z' WHERE edition_id=?`, [ED]);
   const s = await h.status();
   assert.deepEqual([s.next.slot, s.next.day, s.next.state], ['morning', '2027-03-25', 'waiting']);
 });
@@ -399,4 +399,63 @@ test('897 review: migration 088 leaves broken JSON alone', async () => {
   await run(db, `INSERT INTO news_settings(key, value_json, updated_at) VALUES ('schedule', '{broken', 't')`);
   await new Promise((res, rej) => db.exec(fs2.readFileSync(path2.join(__dirname, '..', 'migrations', '088_news_extras_50.sql'), 'utf8'), e => e ? rej(e) : res()));
   db.close();
+});
+
+test('lesson-only pack cannot mark the overview ready; an update-only overview can', async t => {
+  const { createNewsRepo } = require('../db/newsRepo');
+  const { fixtureArticle, fixturePack, sha256 } = require('./helpers/newsFixture.cjs');
+  const { db, h, clock } = await setup(t, { now: Date.parse('2026-11-16T11:00:00+02:00') });
+  await edition(db, ED2, { slot: 'morning', status: 'published', cutoff: '2026-11-16T04:00:00Z' });
+  await run(db, "UPDATE news_editions SET overview_published_at='2026-11-16T05:40:00.000Z' WHERE edition_id=?", [ED2]);
+  await edition(db, ED, { file: 'valid.zip' });
+  await run(db, "UPDATE news_editions SET downloaded_at='2026-11-16T08:20:00.000Z',overview_count=1 WHERE edition_id=?", [ED]);
+  const article = fixtureArticle(), k = C.articleKey(article.source.outlet_id, C.canonicalizeUrl(article.source.canonical_url));
+  const repo = createNewsRepo({ db, now: () => clock.now }); repo.setEditionListener(h.accountPack);
+  const actor = { id:'owner', kind:'owner' };
+  const pack = await repo.ingestPack(actor, fixturePack([article], { manifestOver:{ edition_id:ED } }));
+  assert.ok(pack.items[0].work_id);
+  const lessonAt = new Date(clock.now).toISOString();
+  const base = await server(t, h), editor = { cookie:'lp=editor' };
+  let s = await (await fetch(base+'/api/news/status')).json();
+  assert.equal(s.last_ready.slot,'morning'); assert.equal(s.next.slot,'midday'); assert.equal(s.next.state,'preparing');
+  let e = (await h.listEditions()).find(x => x.edition_id===ED);
+  assert.equal(e.lesson_published_at,lessonAt); assert.equal(e.published_at,null);
+  clock.now = Date.parse('2026-11-16T12:31:00+02:00');
+  const retry = await (await fetch(base+'/api/news/editor/editions/next',{headers:editor})).json();
+  assert.equal(retry.edition.edition_id,ED); assert.equal(retry.edition.retry,true);
+  s = await (await fetch(base+'/api/news/status')).json(); assert.equal(s.next.state,'late');
+  const body = { schema:'linguistpro-news-overview', schema_version:2,edition_id:ED2,day:'2026-11-16',slot:'morning', stories:[{
+    story_key:'one',items:[{ item_key:k,outlet_id:article.source.outlet_id,url:article.source.canonical_url,title_he:'כותרת מקור',title_ru:'Ранее опубликовано' }]}
+  ]};
+  await require('../db/newsOverviewItems').createOverviewItems({db,now:()=>clock.now}).upsert(body);
+  body.edition_id=ED; body.slot='midday'; body.stories[0].items[0].title_ru='Теперь уточнено';
+  const jar=Buffer.from(JSON.stringify(body)); const payload=fixturePack([], {manifestOver:{edition_id:ED,overview:{path:'overview.json',sha256:sha256(jar)}},entries:[{name:'overview.json',data:jar}]});
+  const out=await repo.ingestPack(actor,payload); assert.equal(out.overview.status,'published');
+  assert.deepEqual([out.overview.inserted,out.overview.updated],[0,1]);
+  const overviewAt=new Date(clock.now).toISOString();
+  s=await (await fetch(base+'/api/news/status')).json();
+  assert.deepEqual(s.last_ready,{slot:'midday',day:'2026-11-16',published_at:overviewAt,overview_result:{inserted:0,updated:1,items:1}});
+  assert.equal(await h.nextEdition(),null);
+  assert.deepEqual(await get(db,'SELECT edition_id,title_ru FROM news_overview_items WHERE item_key=?',[k]),{edition_id:ED2,title_ru:'Теперь уточнено'});
+  clock.now+=60000; await repo.ingestPack(actor,payload);
+  e=(await h.listEditions()).find(x=>x.edition_id===ED);
+  assert.equal(e.overview_published_at,overviewAt); assert.equal(e.lesson_published_at,lessonAt);
+  assert.deepEqual(e.overview_result,{inserted:0,updated:1,items:1});
+});
+
+test('overview clock migration ignores an old lesson-only published flag', async t => {
+  const { MIGRATIONS } = require('./helpers/newsDb.cjs');
+  const db = new (require('sqlite3').Database)(':memory:');
+  t.after(()=>db.close());
+  const exec = sql => new Promise((resolve,reject)=>db.exec(sql, e=>e ? reject(e) : resolve()));
+  const dir = path.join(__dirname,'..','migrations'), m='128_news_overview_publication.sql';
+  for(const n of MIGRATIONS.filter(n=>n!==m)) await exec(fs.readFileSync(path.join(dir,n),'utf8'));
+  await edition(db,ED2,{slot:'morning'}); await edition(db,ED);
+  await run(db,"UPDATE news_editions SET published_at='2026-11-16T08:50:00Z'");
+  await run(db,`INSERT INTO news_overview_items(item_key,day,story_key,edition_id,outlet_id,url,title_he,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)`,
+    [key(1),'2026-11-16','a',ED2,'ynet',url(1),'כותרת','2026-11-16T05:20:00Z','2026-11-16T08:55:00Z']);
+  await exec(fs.readFileSync(path.join(dir,m),'utf8'));
+  assert.equal((await get(db,'SELECT overview_published_at FROM news_editions WHERE edition_id=?',[ED2])).overview_published_at,'2026-11-16T05:20:00Z');
+  assert.equal((await get(db,'SELECT overview_published_at FROM news_editions WHERE edition_id=?',[ED])).overview_published_at,null);
+  assert.equal((await get(db,'SELECT title_he FROM news_overview_items WHERE item_key=?',[key(1)])).title_he,'כותרת');
 });

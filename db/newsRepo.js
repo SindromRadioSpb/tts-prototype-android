@@ -407,8 +407,8 @@ function createNewsRepo({ db, now = () => Date.now(), index = { refresh: async (
       // Editions (docs/superpowers/specs/2026-11-15-news-editions-design.md §5.3): the harvester counts what was published.
       if (manifest.edition_id && editionListener) {
         try {
-          await editionListener({ edition_id: String(manifest.edition_id), items: items.map(i => ({ status: i.status, code: i.code, article_id: i.article_id || i.article_key })),
-            rejected: Array.isArray(manifest.rejected) ? manifest.rejected.slice(0, 1000) : [], overview: !!(receipt.overview && receipt.overview.status === 'published') });
+          await editionListener({ edition_id: String(manifest.edition_id), items: items.map(i => ({ status: i.status, code: i.code, article_id: i.article_id || i.article_key, work_id: i.work_id })),
+            rejected: Array.isArray(manifest.rejected) ? manifest.rejected.slice(0, 1000) : [], overview: receipt.overview && receipt.overview.status === 'published' ? receipt.overview : null });
         } catch (e) { warnings.push('EDITION_ACCOUNTING:' + String(e && e.message || e).slice(0, 200)); }
       }
       await dbRun(db, `INSERT INTO news_packs(pack_id,uploaded_by,uploaded_at,producer_json,receipt_json) VALUES(?,?,?,?,?)

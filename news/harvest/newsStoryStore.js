@@ -7,6 +7,14 @@ const crypto = require('node:crypto');
 const { clusterStories } = require('./newsStories');
 
 const ACTIVE_MS = 36 * 3600e3;
+// Reserved non-token key in the existing JSON object. Keep it out of similarity scoring.
+const TRAFFIC_LOCATION = ':traffic-location';
+function storySeed(row) {
+  const words = JSON.parse(row.words_json || '{}');
+  const traffic = words[TRAFFIC_LOCATION];
+  delete words[TRAFFIC_LOCATION];
+  return { id: row.story_key, words: new Map(Object.entries(words)), mass: row.mass, traffic };
+}
 const dbGet = (db, sql, p = []) => new Promise((res, rej) => db.get(sql, p, (e, r) => e ? rej(e) : res(r || null)));
 const dbAll = (db, sql, p = []) => new Promise((res, rej) => db.all(sql, p, (e, r) => e ? rej(e) : res(r || [])));
 const dbRun = (db, sql, p = []) => new Promise((res, rej) => db.run(sql, p, function (e) { e ? rej(e) : res(this); }));
@@ -19,7 +27,7 @@ function createStoryStore({ db, now = () => Date.now() }) {
   // items: [{ id, outlet_id, title, text, at }] → Map id → story_key.
   async function assign(items, { day }) {
     const rows = await activeSince(now() - ACTIVE_MS);
-    const seeds = rows.map(r => ({ id: r.story_key, words: new Map(Object.entries(JSON.parse(r.words_json || '{}'))), mass: r.mass }));
+    const seeds = rows.map(storySeed);
     const byId = new Map(rows.map(r => [r.story_key, r]));
     const of = clusterStories(items, { seeds });
     const keyOf = new Map(), out = new Map();
@@ -32,7 +40,9 @@ function createStoryStore({ db, now = () => Date.now() }) {
       for (const m of s.members) outlets.add(m.outlet_id);
       const lastAt = Math.max(prev ? Date.parse(prev.last_at) : 0, ...s.members.map(m => m.at || 0)) || now();
       // The 200 heaviest words describe a story; a long-running one does not grow without end.
-      const words = JSON.stringify(Object.fromEntries([...s.words.entries()].sort((a, b) => b[1] - a[1]).slice(0, 200)));
+      const profile = Object.fromEntries([...s.words.entries()].sort((a, b) => b[1] - a[1]).slice(0, s.traffic ? 199 : 200));
+      if (s.traffic) profile[TRAFFIC_LOCATION] = s.traffic;
+      const words = JSON.stringify(profile);
       if (prev) await dbRun(db, 'UPDATE news_stories SET last_at=?, words_json=?, mass=?, outlets_json=? WHERE story_key=?', [iso(lastAt), words, s.mass, JSON.stringify([...outlets]), key]);
       else await dbRun(db, 'INSERT INTO news_stories(story_key, first_day, created_at, last_at, words_json, mass, outlets_json) VALUES (?,?,?,?,?,?,?)',
         [key, day, iso(now()), iso(lastAt), words, s.mass, JSON.stringify([...outlets])]);

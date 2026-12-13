@@ -161,3 +161,22 @@ test('translated-only counts and pages include ready slice cards and never exclu
   assert.equal((await L.list({ ...p, kind: 'slice' })).items[0].kind, 'slice');
   assert.deepEqual((await L.list({ day: p.day })).counts, { learn: 1, slice: 64 });
 });
+test('overview projection groups aliases across page boundaries without touching raw or marked rows', async t => {
+  const { db, L } = await setup(); t.after(() => db.close());
+  const day='2026-11-21', id='000001a2-6ac7-dc69-a7ff-7eef27930000', base='https://www.haaretz.co.il/gallery/television/guide/2026-11-21/ty-article/';
+  const shared={outlet_id:'haaretz',title_he:'ביקורת על סדרת טלוויזיה',title_ru:'Рецензия на сериал',edition_slot:'evening'};
+  const original=await row(db,{...shared,url:base+id,fresh_at:day+'T11:00:00Z',story_key:'a'});
+  for(let i=0;i<65;i++) await row(db,{edition_slot:'evening'});
+  const alias=await row(db,{...shared,url:base+'.premium/'+id,fresh_at:day+'T06:00:00Z',story_key:'b'});
+  const direct = await L.list({day,edition:'evening',groupUpdates:true});
+  assert.equal(direct.items[0].item_key,original.item_key);
+  assert.equal(direct.items[0].overview_updates[0].item_key,alias.item_key);
+  assert.equal(direct.items[0].overview_updates[0].url,alias.url);
+  assert.equal(direct.items[0].overview_updates[0].overview_link_only,true);
+  const rest = await L.list({day,edition:'evening',groupUpdates:true,cursor:direct.next_cursor});
+  assert.equal([...direct.items,...rest.items].length,66);
+  assert.ok(!rest.items.some(i=>i.item_key===alias.item_key));
+  const raw = await L.list({day,keys:[original.item_key,alias.item_key],groupUpdates:true});
+  assert.equal(raw.items.length,2); assert.ok(raw.items.every(i=>!i.overview_updates));
+  assert.equal(direct.counts.slice,67);
+});

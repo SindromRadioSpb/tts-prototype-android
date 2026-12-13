@@ -137,10 +137,18 @@ function createNewsList({ db, now = () => Date.now(), bodyOf = slicePara(db), ca
     const kindParams = p.kind === 'learn' || p.kind === 'slice' ? [...params, p.kind] : params;
     const order = p.sort === 'time' ? 'i.published_at IS NULL, i.published_at DESC' : p.sort === 'match' && match ? 'bm25(news_search)' : 'i.fresh_at DESC';
     const offset = p.cursor ? decodeCursor(p.cursor) : 0;
-    const rows = await dbAll(db, `SELECT ${OUT.map(c => 'i.' + c).join(', ')} FROM ${from} ${kindWhere} ORDER BY (i.kind = 'learn') DESC, ${order}, i.rid DESC LIMIT ? OFFSET ?`,
-      [...kindParams, PAGE + 1, offset]);
+    // A daily overview groups before pagination; search, explicit story, marked rows and
+    // archive queries must still return their original flat identities. Keep a hard read cap.
+    const grouped = p.groupUpdates === true && day && !range && !p.q && !p.story && !p.outlet && !Array.isArray(p.keys);
+    const groupedCap = 1500;
+    const selectRows = (limit, start) => dbAll(db, `SELECT ${OUT.map(c => 'i.' + c).join(', ')} FROM ${from} ${kindWhere} ORDER BY (i.kind = 'learn') DESC, ${order}, i.rid DESC LIMIT ? OFFSET ?`,
+      [...kindParams, limit, start]);
+    const pool = grouped ? await selectRows(groupedCap + 1, 0) : null;
+    const rows = pool && pool.length <= groupedCap
+      ? require('../news/newsArticleIdentity').projectOverviewUpdates(pool, { exactStoryKey: r => r.story_key }).slice(offset, offset + PAGE + 1)
+      : await selectRows(PAGE + 1, offset);
     const page = rows.slice(0, PAGE);
-    for (const r of page) if (r.kind === 'slice') r.translation_pending = pendingTranslation(r);
+    for (const r of page.flatMap(x => [x, ...(x.overview_updates || [])])) if (r.kind === 'slice') r.translation_pending = pendingTranslation(r);
     if (cardsFor) {
       const cards = await cardsFor(page.filter(r => r.kind === 'learn').map(r => r.item_key));
       for (const r of page) if (r.kind === 'learn' && cards.get(r.item_key)) r.card = cards.get(r.item_key);

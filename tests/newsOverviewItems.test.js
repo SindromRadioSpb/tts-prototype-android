@@ -15,7 +15,7 @@ const v2 = (slot, stories) => ({ schema: 'linguistpro-news-overview', schema_ver
 
 async function setup() {
   const db = await openDb();
-  for (const [slot, id] of Object.entries(ED)) await run(db, `INSERT INTO news_editions(edition_id, day, slot, trigger, status, published_at) VALUES (?,?,?,'schedule','published',?)`,
+  for (const [slot, id] of Object.entries(ED)) await run(db, `INSERT INTO news_editions(edition_id, day, slot, trigger, status, overview_published_at) VALUES (?,?,?,'schedule','published',?)`,
     [id, '2026-11-16', slot, slot === 'morning' ? '2026-11-16T05:50:00.000Z' : '2026-11-16T16:04:00.000Z']);
   return { db, ov: createOverviewItems({ db, now: () => NOW }) };
 }

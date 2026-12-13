@@ -148,12 +148,40 @@ function ldParagraphs(body) {
   return out.filter(Boolean);
 }
 
+// Ynet (including syndicated ONE) can put a navigation <h1> before the article's
+// mainTitle. Read editorial evidence, never the breadcrumb or a site masthead.
+const YNET_NAV_TITLE = 'nav, [role="navigation"], [class*="breadcrumb" i], aside, footer, [role="banner"]';
+const YNET_RUBRIC = /^(?:ynet|one|ספורט|כלכלה(?: וצרכנות(?: משפט)?)?|חדשות|דעות|דיגיטל|תרבות ובידור)$/iu;
+const isYnetRubric = value => YNET_RUBRIC.test(clean(String(value || '')).replace(/\s*[|–—-]\s*ynet$/i, ''));
+function ynetHeadline(document, ld, meta, feed) {
+  const rubrics = new Set([feed.section_he, meta('article:section'), ...[].concat(ld.articleSection || [])].map(clean).filter(Boolean));
+  for (const heading of document.querySelectorAll('h1')) {
+    if (heading.closest(YNET_NAV_TITLE)) rubrics.add(clean(heading.textContent));
+  }
+  const usable = text => HEBREW.test(text) && !isYnetRubric(text) && !rubrics.has(text);
+  const editorial = (selector, allowArticleHeader = false) => [...document.querySelectorAll(selector)]
+    .filter(e => !e.closest(YNET_NAV_TITLE) && (!e.closest('header') || (allowArticleHeader && e.closest('article'))))
+    .map(e => clean(e.textContent)).filter(usable);
+  const explicit = editorial('h1.mainTitle, h1[itemprop="headline"]', true)[0] || editorial('article h1', true)[0];
+  if (explicit) return explicit;
+  const headline = clean(ld.headline);
+  if (usable(headline)) return headline;
+  // Without an Article marker, OG may be homepage/category metadata. Strip only
+  // a trailing site signature, not the final clause of a real hyphenated headline.
+  const og = clean(String(meta('og:title') || '').replace(/\s+[|–-]\s+(?:ynet|one)\s*$/i, ''));
+  if (/^article$/i.test(String(meta('og:type') || '')) && usable(og)) return og;
+  const heads = [...new Set(editorial('h1'))];
+  return heads.length === 1 ? heads[0] : '';
+}
+
+
 // → { ok:true, article:{…} } | { ok:false, reason }
 function extractArticle(html, { url, source, feed = {} }) {
   const { document } = parseHTML(String(html || ''));
   const ld = readLd(document);
   const meta = n => { const e = document.querySelector(`meta[property="${n}"], meta[name="${n}"]`); return e ? e.getAttribute('content') : null; };
-  const title = clean((document.querySelector('h1') || {}).textContent) || clean(ld.headline) || clean(String(meta('og:title') || '').replace(/\s*[|–-]\s*[^|–-]+$/, ''));
+  const title = source.outlet_id === 'ynet' ? ynetHeadline(document, ld, meta, feed)
+    : clean((document.querySelector('h1') || {}).textContent) || clean(ld.headline) || clean(String(meta('og:title') || '').replace(/\s*[|–-]\s*[^|–-]+$/, ''));
   // Advertising is not an article of the slice (spec 2026-11-26 §3: no «תוכן מקודם»).
   if (isPromoted(document, meta)) return { ok: false, reason: 'PROMOTED' };
   const promoted = false;
@@ -249,4 +277,4 @@ function finish({ document, ld, meta, url, source, feed, title, promoted, paragr
   } };
 }
 
-module.exports = { extractArticle, israelIso, sectionFor };
+module.exports = { extractArticle, israelIso, sectionFor, isYnetRubric };

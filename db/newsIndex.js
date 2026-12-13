@@ -37,7 +37,7 @@ function createNewsIndex({ db, now = () => Date.now(), bodyText = defaultBodyTex
     const q = keys.map(() => '?').join(',');
     const a = await dbGet(db, `SELECT article_id, outlet_id, canonical_url, section, published_at, title_he, title_ru, story_key, tier, deleted_at, created_at FROM news_articles
       WHERE article_id IN (${q}) AND tier<>'withdrawn' AND deleted_at IS NULL`, keys).catch(() => null);
-    const o = await dbGet(db, `SELECT i.*, e.slot edition_slot, e.published_at edition_published_at FROM news_overview_items i LEFT JOIN news_editions e ON e.edition_id=i.edition_id
+    const o = await dbGet(db, `SELECT i.*, e.slot edition_slot, COALESCE(e.overview_published_at, i.created_at) edition_published_at FROM news_overview_items i LEFT JOIN news_editions e ON e.edition_id=i.edition_id
       WHERE i.item_key IN (${q}) ORDER BY i.updated_at DESC LIMIT 1`, keys).catch(() => null);
     let work = null, lessonAt = null;
     if (a && (a.tier === 'fresh' || a.tier === 'archive')) {
