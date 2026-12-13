@@ -1444,7 +1444,7 @@
     }
 
     var activePrint = null;
-    function printSection(data, feedback) {
+    function printSection(data, feedback, isCurrent) {
       feedback = feedback || function () {};
       if (activePrint) return;
       var semantic = data.print_profile === 'semantic-v2';
@@ -1463,6 +1463,7 @@
       return Promise.race([ready, new Promise(function (resolve) { timer = setTimeout(function () { resolve(null); }, 4500); })]).then(function (decoded) {
         clearTimeout(timer);
         if (activePrint !== done) return;
+        if (isCurrent && !isCurrent()) { done(); return; }
         if (!decoded || decoded.some(function (ok) { return !ok; })) {
           done(); feedback(T('atlas.authored.printImageError', 'Часть рисунков не загрузилась. Откройте их или проверьте сеть, затем повторите печать.'));
           return;
@@ -1517,7 +1518,7 @@
         task.then(function (pack) {
           if (!valid()) return;
           if (!pack || !pack.pages.length) tell(T('atlas.authored.printBadRange', 'Укажите существующий диапазон, например 1–3.'));
-          else return printSection(pack, tell);
+          else return printSection(pack, tell, valid);
         }).catch(function () { tell(T('atlas.authored.printUnavailable', 'Не удалось открыть окно печати.')); })
           .finally(function () { button.disabled = false; });
       });
