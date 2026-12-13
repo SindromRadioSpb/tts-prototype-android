@@ -96,16 +96,24 @@ async function exerciseDesk(page,label) {
   await page.locator('#scViews [data-view=queue]').click();
   await page.waitForFunction(()=>document.querySelectorAll('.sc-record').length===2);
   assert.equal(await first.locator('.sc-title').innerText(),'Тихая улица');
+  assert.equal(new URL(page.url()).searchParams.get('studio'),'materials');
   await page.reload();
-  await page.evaluate(async()=>{
-    await window.__localDBInitPromise;
+  await page.locator('#v3LibraryModal').waitFor({state:'visible'});
+  await page.evaluate(()=>{
     for(const id of ['v3OnboardingModal','v3Phase6Modal'])document.getElementById(id)?.remove();
-    v3LibraryOpen();
   });
   await page.waitForFunction(()=>document.querySelector('#scQueueCount').textContent==='2');
   await page.locator('#scSaved summary').evaluate(n=>n.parentElement.open=true);
   await page.locator('#scSaved .sc-saved-line button').first().click();
   await page.waitForFunction(()=>document.querySelectorAll('.sc-record').length===1 && document.querySelector('.sc-title').textContent==='Окно во двор');
+  const afterRefresh = await page.evaluate(async()=>{
+    const before = v3StudioCatalogSnapshot;
+    const start=performance.now();
+    await v3LibraryRefresh();
+    return { reused:before !== null && before === v3StudioCatalogSnapshot, ms:Math.round(performance.now()-start) };
+  });
+  assert.equal(afterRefresh.reused,true,'unchanged catalog reuses its existing index');
+  console.log(JSON.stringify({label,warmRefreshMs:afterRefresh.ms}));
 }
 async function checkPortableCatalog(page, bundle) {
   const context=await page.context().browser().newContext({serviceWorkers:'block'});
@@ -317,6 +325,7 @@ async function run(engine,base,label,options) {
     await page.locator('#scResume button').click();
     await page.waitForFunction(()=>document.querySelector('#v3LibraryModal').classList.contains('hidden') &&
       document.querySelector('#proTable tbody tr.row-selected')?.dataset.rowIdx==='2');
+    assert.equal(new URL(page.url()).searchParams.has('studio'),false,'opening a lesson clears the catalog route');
     const state=await page.evaluate(()=>({row:document.querySelector('#proTable tbody tr.row-selected').dataset.rowIdx,
       id:v3ActiveTextId}));
     assert.equal(state.id,'cat-09001');
@@ -396,8 +405,10 @@ async function run(engine,base,label,options) {
  await new Promise(resolve=>server.once('listening',resolve));
  try{
  const base='http://127.0.0.1:'+server.address().port;
- await run(chromium,base,'desktop',{viewport:{width:1440,height:900}});
- await run(chromium,base,'android',{viewport:{width:380,height:820},isMobile:true,hasTouch:true});
+ if(!process.argv.includes('--webkit-only')){
+   await run(chromium,base,'desktop',{viewport:{width:1440,height:900}});
+   await run(chromium,base,'android',{viewport:{width:380,height:820},isMobile:true,hasTouch:true});
+ }
  await run(webkit,base,'iphone',{viewport:{width:390,height:844},isMobile:true,hasTouch:true});
  }finally{server.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
