@@ -9919,7 +9919,6 @@ function jumpToFtsMatch(q, loadedProgress) {
 
 async function closeReader(options) {
   refreshStudyGuide=null; ++personalChapterEpoch;
-  clearRoomMediaResumeViewport();
   cancelReaderRenderWork();
   readerIsOwnText = false; try { window.AssistantStudio?.refreshCorrect(); } catch (_) {}
   readerLearningNiqqud = null;
@@ -9931,6 +9930,7 @@ async function closeReader(options) {
   // A word card belongs to the text: leaving the text closes it (it would otherwise linger
   // over the shelves — after R10 as a bottom sheet in place of the docked panel).
   try { if (window.ReaderMorph && typeof window.ReaderMorph.isSheetOpen === 'function' && window.ReaderMorph.isSheetOpen()) window.ReaderMorph.closeSheet(); } catch (_) {}
+  clearRoomMediaResumeViewport();
   const presentationRestore = !!(options && options.presentationRestore);
   const returnStartedAt = performance.now();
   readerOpenEpoch++;
