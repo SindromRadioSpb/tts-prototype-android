@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.1016";
+const CACHE_VERSION = "v3.11.1017";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -213,7 +213,7 @@ const PRECACHE_URLS = [
   // ②-note autogen resolver core (pure; shared with Node audit/parity smoke)
   "/js/notes-autogen.js",
   "/js/atlas-speech.js?v=880",
-  "/js/atlas-reader.js?v=881",
+  "/js/atlas-reader.js?v=1017",
   "/js/atlas-search.js?v=879",
   "/js/atlas-words.js?v=940",
   "/js/atlas-context-contract.js?v=879",
@@ -221,7 +221,7 @@ const PRECACHE_URLS = [
   "/js/atlas-context-rc32-loader.js?v=879",
   "/js/atlas-train.js?v=883",
   "/js/atlas-train-ui.js?v=876",
-  "/css/atlas-reader.css?v=880",
+  "/css/atlas-reader.css?v=1017",
   "/js/obsidian-lexical-preview.js?v=10",
   "/js/lexical-resolution-core.js",
   "/js/lexical-resolution-repository.js",
@@ -404,9 +404,9 @@ const PRECACHE_URLS = [
   // i18n
   "/i18n/index.js",
   "/i18n/index.js?v=999",
-  "/i18n/locales/ru.js?v=1016",
-  "/i18n/locales/en.js?v=1016",
-  "/i18n/locales/he.js?v=1016",
+  "/i18n/locales/ru.js?v=1017",
+  "/i18n/locales/en.js?v=1017",
+  "/i18n/locales/he.js?v=1017",
   // Local DB layer (OPFS + wa-sqlite WASM glue)
   "/db/wa-sqlite.mjs",
   "/db/wa-sqlite.wasm",

@@ -40,6 +40,28 @@
   }
 
   var Editions = typeof module === 'object' && module.exports ? require('./atlas-edition.js') : root.AtlasEdition;
+  function sectionForPage(index, page) {
+    return Number.isInteger(page) && (index.sections || []).find(function (s) {
+      return s.first <= page && page <= s.last;
+    });
+  }
+
+  function setJumpBounds(input, index) {
+    var sections = (index.sections || []).filter(function (s) {
+      return Number.isInteger(s.first) && Number.isInteger(s.last) && s.first <= s.last;
+    });
+    if (!sections.length) return;
+    input.setAttribute('min', Math.min.apply(null, sections.map(function (s) { return s.first; })));
+    input.setAttribute('max', Math.max.apply(null, sections.map(function (s) { return s.last; })));
+  }
+
+  function jumpError(form, status, message) {
+    var input = form.querySelector('input');
+    status.textContent = message;
+    if (message) input.setAttribute('aria-invalid', 'true');
+    else input.removeAttribute('aria-invalid');
+  }
+
   function factory(doc) {
     // Circled numbers ①–⑳ and the combining vector arrow U+20D7 have no glyph in many system fonts (audit 97001:
     // squares on p43/55/62). The characters stay in the text; CSS draws what they mean (atlas-reader.css).
@@ -1061,15 +1083,19 @@
       var done = index.sections.filter(function (s) { return s.translated; }).length;
       wrap.appendChild(h('p', { cls: 'atlas-sub' }, [T('atlas.progress', 'Переведено разделов') + ': ' + done + ' / ' + index.sections.length,
         h('span', { cls: 'atlas-home-review' })]));
-      var jump = h('form', { cls: 'atlas-jump' }, [
+      var jumpStatus = h('span', { cls: 'atlas-jump-status', role: 'status', id: 'atlasHomeJumpStatus' });
+      var jump = h('form', { cls: 'atlas-jump', novalidate: '' }, [
         h('label', { for: 'atlasJumpPage', text: T('atlas.jump', 'Страница книги') }),
-        h('input', { id: 'atlasJumpPage', type: 'number', min: 1, max: 564, inputmode: 'numeric' }),
-        h('button', { type: 'submit', text: T('atlas.open', 'Открыть') })]);
+        h('input', { id: 'atlasJumpPage', type: 'number', inputmode: 'numeric', 'aria-describedby': 'atlasHomeJumpStatus' }),
+        h('button', { type: 'submit', text: T('atlas.open', 'Открыть') }), jumpStatus]);
+      setJumpBounds(jump.querySelector('input'), index);
+      jump.addEventListener('input', function () { jumpError(jump, jumpStatus, ''); });
       jump.addEventListener('submit', function (ev) {
         ev.preventDefault();
         var n = Number(jump.querySelector('input').value);
-        var s = index.sections.filter(function (x) { return x.first <= n && n <= x.last; })[0];
+        var s = sectionForPage(index, n);
         if (s) onOpen(s.id, n);
+        else jumpError(jump, jumpStatus, T('atlas.navigation.noPage', 'Такой страницы нет в этом атласе.'));
       });
       wrap.appendChild(jump);
       (index.parts || []).forEach(function (part) {
@@ -1980,6 +2006,33 @@
       return api;
     }
 
+    function focusNavigationTarget(target) {
+      if (!target) return;
+      target.setAttribute('tabindex', '-1');
+      if (target.focus) target.focus({ preventScroll: true });
+    }
+
+    function sectionFooter(ix, id) {
+      var at = (ix.sections || []).findIndex(function (s) { return s.id === id; });
+      if (at < 0) return null;
+      var before = ix.sections[at - 1], after = ix.sections[at + 1];
+      function step(neighbor, kind, label) {
+        return R.h('button', { type: 'button', cls: 'atlas-nav-' + kind,
+          on: { click: function () { openSection(neighbor.id, neighbor.first, { focusHeading: true }); } } }, [
+          R.h('span', { cls: 'atlas-nav-label', text: label }),
+          R.h('bdi', { text: neighbor.ru || neighbor.he || String(neighbor.first) }),
+          R.h('span', { cls: 'atlas-nav-page', text: T('atlas.page', 'стр.') + ' ' + neighbor.first })
+        ]);
+      }
+      return R.h('nav', { cls: 'atlas-footer-nav' + (after ? ' has-next' : ''),
+        'aria-label': T('atlas.navigation.label', 'Переход между разделами') }, [
+        after ? step(after, 'next', T('atlas.navigation.next', 'Следующий раздел')) : null,
+        before ? step(before, 'prev', T('atlas.navigation.prev', 'Предыдущий раздел')) : null,
+        R.h('button', { type: 'button', cls: 'atlas-nav-home', text: T('atlas.contents', 'Оглавление атласа'),
+          on: { click: function () { showHome({ focusHeading: true }); } } })
+      ]);
+    }
+
     function openSection(id, page, how) {
       how = how || {};
       stopListening();
@@ -1987,10 +2040,11 @@
       state(T('atlas.loading', 'Загрузка…'));
       return fetchJson(base + 'sections/' + id + '.json').then(function (data) {
         if (sectionEpoch !== navigationEpoch || !view.isConnected) return;
+        var jumpStatus = R.h('span', { cls: 'atlas-jump-status', role: 'status', id: 'atlasSectionJumpStatus' });
         var bar = R.h('div', { cls: 'atlas-toolbar' }, [
           R.h('button', { type: 'button', cls: 'atlas-back', text: '← ' + T('atlas.contents', 'Оглавление атласа'), on: { click: function () { showHome(); } } }),
-          R.h('form', { cls: 'atlas-pagejump' }, [R.h('input', { type: 'number', min: 1, max: 564, inputmode: 'numeric', placeholder: T('atlas.page', 'стр.'),
-            'aria-label': T('atlas.jump', 'Страница книги') }), R.h('button', { type: 'submit', text: '→', 'aria-label': T('atlas.open', 'Открыть') })]),
+          R.h('form', { cls: 'atlas-pagejump', novalidate: '' }, [R.h('input', { type: 'number', inputmode: 'numeric', placeholder: T('atlas.page', 'стр.'),
+            'aria-label': T('atlas.jump', 'Страница книги'), 'aria-describedby': 'atlasSectionJumpStatus' }), R.h('button', { type: 'submit', text: '→', 'aria-label': T('atlas.open', 'Открыть') }), jumpStatus]),
           searchForm(id, '', 'book'),
           R.h('span', { cls: 'atlas-search-count', 'aria-live': 'polite' }),
           R.h('button', { type: 'button', cls: 'atlas-print-btn', title: T('atlas.print', 'Печать раздела'), 'aria-label': T('atlas.print', 'Печать раздела'), on: { click: function () { printSection(data); } } },
@@ -2012,19 +2066,43 @@
         if (opts.words && typeof opts.words.attach === 'function') {
           try { opts.words.attach(section, data, { layers: function () { return layers; }, panel: columns.panel, bar: bar, refreshLayers: columns.refresh }); } catch (_) {}
         }
-        track.input = bar.querySelector('.atlas-pagejump input');
-        // any page of the book without going back to the contents
-        bar.querySelector('.atlas-pagejump').addEventListener('submit', function (ev) {
+        var jump = bar.querySelector('.atlas-pagejump');
+        var jumpInput = track.input = jump.querySelector('input');
+        var sectionIndex = null;
+        function navigationIndex() {
+          if (!sectionIndex) sectionIndex = loadIndex().then(function (ix) {
+            if (sectionEpoch === navigationEpoch && view.isConnected) {
+              setJumpBounds(jumpInput, ix);
+              var footer = sectionFooter(ix, id);
+              if (footer) view.appendChild(footer);
+            }
+            return ix;
+          }).catch(function (error) { sectionIndex = null; throw error; });
+          return sectionIndex;
+        }
+        navigationIndex().catch(function () { /* A cached chapter remains readable without its index. */ });
+        jump.addEventListener('input', function () { jumpError(jump, jumpStatus, ''); });
+        jump.addEventListener('submit', function (ev) {
           ev.preventDefault();
-          var n = Number(bar.querySelector('.atlas-pagejump input').value);
-          if (!n) return;
-          if (data.first <= n && n <= data.last) {
-            if (goToPage(n)) onState(id, n, 'replace');
+          var n = Number(jumpInput.value);
+          var noPage = T('atlas.navigation.noPage', 'Такой страницы нет в этом атласе.');
+          if (!Number.isInteger(n) || n < 1) {
+            jumpError(jump, jumpStatus, noPage);
             return;
           }
-          loadIndex().then(function (ix) {
-            var s = ix && ix.sections.filter(function (x) { return x.first <= n && n <= x.last; })[0];
-            if (s) openSection(s.id, n);
+          if (data.first <= n && n <= data.last) {
+            if (goToPage(n)) { jumpError(jump, jumpStatus, ''); onState(id, n, 'replace'); }
+            else jumpError(jump, jumpStatus, noPage);
+            return;
+          }
+          navigationIndex().then(function (ix) {
+            if (sectionEpoch !== navigationEpoch || !view.isConnected) return;
+            var target = sectionForPage(ix, n);
+            if (target && target.id !== id) openSection(target.id, n);
+            else jumpError(jump, jumpStatus, noPage);
+          }).catch(function () {
+            if (sectionEpoch === navigationEpoch && view.isConnected)
+              jumpError(jump, jumpStatus, T('atlas.navigation.indexUnavailable', 'Оглавление недоступно. Попробуйте позже.'));
           });
         });
         var search = bar.querySelector('.atlas-search'), count = bar.querySelector('.atlas-search-count');
@@ -2055,6 +2133,7 @@
         track.last = page || data.first;
         if (track.input) track.input.value = String(track.last);
         if (page) goToPage(page, how.ref, how.cell);
+        if (how.focusHeading) focusNavigationTarget(section.querySelector('.atlas-page-head') || section);
         if(how.ref){var targets=resolveRefNodes(section,how.ref),target=targets[0];if(target){if(how.cell){var cell=target.querySelector('[data-cell="'+how.cell.row+':'+how.cell.col+'"]');if(cell){target=cell;targets=[cell];}}targets.forEach(function(node){node.classList.add('atlas-hit');});if(target.scrollIntoView)target.scrollIntoView({block:'center'});}else if(how.query){section.querySelectorAll('.atlas-row').forEach(function(n){if(n.textContent.toLowerCase().includes(how.query.toLowerCase()))n.classList.add('atlas-hit');});}}
         if (!how.restore) onState(id, page || data.first, 'push');
         trackPages(id, section);
@@ -2101,7 +2180,15 @@
       stopListening();
       releaseSection(); stopTracking(); var homeEpoch=++navigationEpoch; lastSearch=null;
       if (!how.restore) onState('', 0, 'push');
-      if (index) { view.replaceChildren(homeView()); return Promise.resolve(index); }
+      if (index) {
+        view.replaceChildren(homeView());
+        if (how.focusHeading) {
+          var title = view.querySelector('.atlas-title');
+          focusNavigationTarget(title);
+          if (title && title.scrollIntoView) title.scrollIntoView({ block: 'start' });
+        }
+        return Promise.resolve(index);
+      }
       state(T('atlas.loading', 'Загрузка…'));
       return fetchJson(base + 'index.json').then(function (data) {
         if(homeEpoch!==navigationEpoch || !view.isConnected)return;

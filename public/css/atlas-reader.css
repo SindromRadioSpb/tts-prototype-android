@@ -591,3 +591,26 @@ body.theme-dark .rm-sheet .rm-surface-top { --rm-surface-rule: #E0A458; }
 /* Rejected root crossed out in the book (p81, p85). */
 .atlas-root .atlas-crossed { text-decoration: line-through; text-decoration-thickness: 2px; color: var(--atlas-muted); }
 .atlas-root .atlas-crossed-note { margin-top: .35rem; font-size: .85rem; color: var(--atlas-muted); }
+
+/* End-of-section navigation is in the reading flow, not an extra sticky bar. */
+.atlas-root .atlas-footer-nav {
+  display: flex; flex-wrap: wrap; gap: 8px; align-items: stretch;
+  margin: 20px 0 24px; padding-top: 12px; border-top: 1px solid var(--atlas-line);
+}
+.atlas-root .atlas-footer-nav button {
+  flex: 1 1 12rem; min-width: 0; min-height: 44px; height: auto; padding: 8px 12px;
+  text-align: start; overflow-wrap: anywhere; white-space: normal;
+}
+.atlas-root .atlas-footer-nav .atlas-nav-next {
+  background: var(--atlas-teal); color: var(--atlas-on-teal); font-weight: 700;
+}
+.atlas-root .atlas-nav-label, .atlas-root .atlas-nav-page { display: block; font-size: .85em; }
+.atlas-root .atlas-nav-page { margin-top: 3px; }
+.atlas-root .atlas-pagejump { flex-wrap: wrap; }
+.atlas-root .atlas-jump-status { flex-basis: 100%; font-size: .85rem; color: var(--atlas-ink); }
+.atlas-root .atlas-jump-status:empty { display: none; }
+@media (max-width: 600px) {
+  .atlas-root .atlas-footer-nav button { flex-basis: 8rem; }
+  .atlas-root .atlas-footer-nav .atlas-nav-next { flex-basis: 100%; }
+}
+@media print { .atlas-root .atlas-footer-nav { display: none !important; } }

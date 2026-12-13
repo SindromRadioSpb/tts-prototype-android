@@ -983,3 +983,79 @@ test('numerical source errata remain beside formulas rather than hidden as proce
   assert.match(R.noteParts('Ошибка исходника: B = 109333,333 Н.').reader, /109333/);
   assert.equal(R.noteParts('Ошибка extraction: bbox 120 восстановлен.').reader, '');
 });
+
+test('atlas footer follows the current index, and chapter jumps preserve browser history semantics', async () => {
+  const { document, window, T } = env();
+  const api = require('../public/js/atlas-reader.js');
+  const index = { title_ru: 'Synthetic atlas', sections: [
+    { id: 'part-a', first: 2, last: 3, ru: 'First' },
+    { id: 'part-b', first: 9, last: 10, ru: 'Second' },
+    { id: 'part-c', first: 14, last: 14, ru: 'Last' },
+  ] };
+  const history = [];
+  const mount = document.querySelector('#m');
+  const reader = api.mount(mount, {
+    t: T, onState: (...args) => history.push(args),
+    fetchJson: async url => {
+      if (url.endsWith('index.json')) return index;
+      const sec = index.sections.find(s => url.endsWith('/' + s.id + '.json'));
+      return { ...sec, pages: sec.first === sec.last
+        ? [page({ page: sec.first })] : [page({ page: sec.first }), page({ page: sec.last })] };
+    },
+  });
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  const jump = n => {
+    const form = mount.querySelector('form.atlas-pagejump, form.atlas-jump');
+    form.querySelector('input').value = String(n);
+    form.dispatchEvent(new window.Event('submit', { cancelable: true }));
+  };
+  await reader.openSection('part-a', 3);
+  await settle();
+  let nav = mount.querySelector('.atlas-footer-nav');
+  assert.ok(nav);
+  assert.ok(!nav.querySelector('.atlas-nav-prev'));
+  assert.match(nav.querySelector('.atlas-nav-next').textContent, /Second.*9/);
+  assert.equal(mount.querySelector('.atlas-pagejump input').getAttribute('min'), '2');
+  assert.equal(mount.querySelector('.atlas-pagejump input').getAttribute('max'), '14');
+  nav.querySelector('.atlas-nav-next').click();
+  await settle();
+  assert.deepEqual(history.at(-1), ['part-b', 9, 'push']);
+  assert.ok(mount.querySelector('#atlas-p9'));
+  jump(8);
+  await settle();
+  assert.equal(mount.querySelector('.atlas-pagejump input').getAttribute('aria-invalid'), 'true');
+  assert.ok(mount.querySelector('.atlas-jump-status').textContent);
+  assert.deepEqual(history.at(-1), ['part-b', 9, 'push']);
+  jump(14);
+  await settle();
+  nav = mount.querySelector('.atlas-footer-nav');
+  assert.ok(!nav.querySelector('.atlas-nav-next'));
+  assert.match(nav.querySelector('.atlas-nav-prev').textContent, /Second.*9/);
+  assert.deepEqual(history.at(-1), ['part-c', 14, 'push']);
+  nav.querySelector('.atlas-nav-home').click();
+  await settle();
+  assert.equal(mount.querySelector('.atlas-jump input').getAttribute('max'), '14');
+  jump(100);
+  assert.equal(mount.querySelector('.atlas-jump input').getAttribute('aria-invalid'), 'true');
+  jump(2);
+  await settle();
+  assert.deepEqual(history.at(-1), ['part-a', 2, 'push']);
+  reader.destroy();
+});
+
+test('cached atlas chapter remains readable when loading its index fails', async () => {
+  const { document, T } = env();
+  const api = require('../public/js/atlas-reader.js');
+  const mount = document.querySelector('#m');
+  const reader = api.mount(mount, {
+    t: T, fetchJson: async url => {
+      if (url.endsWith('index.json')) throw new Error('Offline');
+      return { id: 'a', first: 1, last: 1, pages: [page({ page: 1 })] };
+    },
+  });
+  await reader.openSection('a', 1);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(mount.querySelector('#atlas-p1'));
+  assert.ok(!mount.querySelector('.atlas-footer-nav'));
+  reader.destroy();
+});
