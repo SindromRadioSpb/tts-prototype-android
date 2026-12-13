@@ -63,7 +63,7 @@ test('private exact issue+batch preview is inert; commit is idempotent and keeps
   assert.deepEqual(await all('SELECT * FROM learner_artifacts ORDER BY artifact_key'),before);
   const original=before.find(r=>r.user_id==='a'&&r.artifact_key==='one').payload_json;
   const data=JSON.parse(await work.projectDownload('a','one',original)).texts[0];
-  assert.deepEqual(data,{...JSON.parse(original).texts[0],source_meta:{...fixtureMeta(),catalog_path:['סיפורת','עתיד'],collections:['Читаю','Выборка']}});
+  assert.deepEqual(data,{...JSON.parse(original).texts[0],source_meta:{...fixtureMeta(),catalog_path:['סיפורת','עתיד'],collections:['Читаю','Выборка'],_assistant_catalog_seq:c.seq}});
   assert.equal((await work.preview('a',spec)).status,'no_changes');
 });
 
@@ -91,6 +91,31 @@ test('move to a different issue clears only the old printed pages and contents p
   const original=(await all("SELECT payload_json FROM learner_artifacts"))[0].payload_json;
   const d=JSON.parse(await work.projectDownload('a','one',original)).texts[0].source_meta;
   assert.deepEqual(d.bibliography,{...issue,issue:'8',author:'שירי נבון',genre:'סיפור'});
+});
+
+test('manual return to the exact old catalog values is not overwritten after syncing an applied plan', async t=>{
+  const {put,all,run,work}=await fixture(t);
+  await put('a','one');
+  const p=await work.preview('a',{selector:{keys:['one']},set:{topic:['Новая'],add_collection:'Пачка'}});
+  assert.equal((await work.commit('a',p.plan_id)).status,'committed');
+  const original=(await all('SELECT payload_json FROM learner_artifacts'))[0].payload_json;
+  const edited=JSON.parse(await work.projectDownload('a','one',original));
+  const meta=edited.texts[0].source_meta;
+  assert.ok(meta._assistant_catalog_seq>0);
+  assert.deepEqual(meta.catalog_path,['Новая']);
+  assert.deepEqual(meta.collections,['Читаю','Пачка']);
+  // Return exactly to the old values, not a value that the old CAS already rejected.
+  delete meta.catalog_path;
+  meta.collections=['Читаю'];
+  const fresh=JSON.stringify(edited);
+  await run("UPDATE learner_artifacts SET payload_json=? WHERE user_id='a' AND artifact_key='one'",[fresh]);
+  assert.deepEqual(JSON.parse(await work.projectDownload('a','one',fresh)),edited);
+  const newPlan=await work.preview('a',{selector:{keys:['one']},set:{topic:['Новая'],add_collection:'Пачка'}});
+  assert.equal(newPlan.status,'awaiting_confirmation');
+  assert.equal((await work.commit('a',newPlan.plan_id)).status,'committed');
+  const latest=JSON.parse(await work.projectDownload('a','one',fresh)).texts[0].source_meta;
+  assert.deepEqual(latest.catalog_path,['Новая']);
+  assert.ok(latest._assistant_catalog_seq>meta._assistant_catalog_seq);
 });
 
 test('outstanding previews expire, are cancelled by source deletion, and respect consent',async t=>{

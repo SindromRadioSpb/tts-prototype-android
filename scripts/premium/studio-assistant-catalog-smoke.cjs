@@ -154,7 +154,7 @@ async function main() {
   const expected=structuredClone(before);
   for(const row of expected.texts.filter(t=>[a,b].includes(t.text_key))) {
     const source=JSON.parse(row.source_meta_json);
-    source.catalog_path=['Литература','Утопия']; source.collections=['Тестовая пачка'];
+    source.catalog_path=['Литература','Утопия']; source.collections=['Тестовая пачка']; source._assistant_catalog_seq=1;
     row.source_meta_json=JSON.stringify(source);
   }
   assert.deepEqual(after,expected);
@@ -178,6 +178,28 @@ async function main() {
   const secondary=second.texts.find(t=>t.text_key===a);
   assert.deepEqual(JSON.parse(secondary.source_meta_json),JSON.parse(after.texts.find(t=>t.text_key===a).source_meta_json));
   assert.equal(second.texts.filter(t=>[a,b,'old:legacy'].includes(t.text_key)).length,3);
-  console.log('PASS: migrations, real MCP, CSRF, owner preview and commit, Studio issue/TOC, OPFS immutability, idempotency, second device');
+  const restored=await studio.evaluate(async key=>{
+    const ldb=await ensureLocalDB();
+    const r=(await ldb.dbQuery('SELECT id,source_meta_json FROM texts WHERE text_key=?',[key]))[0];
+    // Use Studio's established metadata edit rather than replacing the text/rows.
+    const changed=await ldb.relocateStudioMaterials([{id:r.id,expected:['Литература','Утопия'],old:['Литература','Утопия'],to:null}]);
+    if (changed.length!==1) throw new Error('manual return did not apply');
+    const source=JSON.parse((await ldb.dbQuery('SELECT source_meta_json FROM texts WHERE id=?',[r.id]))[0].source_meta_json);
+    // Clear the collection to its original state too; leave the applied-plan receipt.
+    delete source.collections;
+    await ldb.updateText(r.id,{source_meta_json:JSON.stringify(source)});
+    return source;
+  },a);
+  assert.equal(restored._assistant_catalog_seq,1);
+  assert.equal(restored.catalog_path,undefined);
+  assert.equal(restored.collections,undefined);
+  const uploaded=await studio.evaluate(sync);
+  assert.ok(uploaded.uploaded>0,JSON.stringify(uploaded));
+  await phone.evaluate(sync);
+  const final=await phone.evaluate(snapshot);
+  assert.deepEqual(JSON.parse(final.texts.find(t=>t.text_key===a).source_meta_json),restored);
+  const finalReplay=await phone.evaluate(async()=>CloudSync.syncCatalogOnly(await ensureLocalDB(),await CloudSync.me()));
+  assert.equal(finalReplay.catalog.applied,0);
+  console.log('PASS: migrations, real MCP, CSRF, private preview/commit, Studio TOC, OPFS immutability and idempotency; second device keeps manual return to original topic and collection');
 }
 main().catch(e=>{console.error(e.message,e.stack,serverLog);process.exitCode=1;}).finally(async()=>{if(browser)await browser.close();if(db)await new Promise(ok=>db.close(ok));child.kill();});

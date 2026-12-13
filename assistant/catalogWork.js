@@ -74,7 +74,8 @@ const privateTexts = `
           ELSE json_extract(t,'$.source_meta.bibliography') END,
         'intake',json_patch('{}',json_object('batch',json_extract(t,'$.source_meta.intake.batch'))),
         'collections',json_extract(t,'$.source_meta.collections'),
-        'catalog_path',json_extract(t,'$.source_meta.catalog_path')
+        'catalog_path',json_extract(t,'$.source_meta.catalog_path'),
+        '_assistant_catalog_seq',json_extract(t,'$.source_meta._assistant_catalog_seq')
       )) raw
     FROM cards
     WHERE json_type(t)='object' AND json_extract(t,'$.text_key')=artifact_key
@@ -89,10 +90,15 @@ const putPath = (m, field, v) => {
   else (m.bibliography ||= {})[field] = v;
 };
 const valueAt = (m, field) => (['catalog_path', 'collections'].includes(field) ? m[field] : m.bibliography?.[field]) ?? null;
-const projected = (meta, changes, topic) => {
+const CATALOG_MARK = '_assistant_catalog_seq';
+const projected = (meta, changes, topic, seq) => {
+  // A later device export may deliberately restore an OLD value. Its receipt distinguishes
+  // the owner's edit from a copy that has simply not yet seen this catalog operation.
+  if (Number.isSafeInteger(meta[CATALOG_MARK]) && meta[CATALOG_MARK]>=seq) return;
   if (!changes.every(c => eq(valueAt(meta, c.field), c.after) ||
       eq(valueAt(meta, c.field), c.before) && sameLegacyTopic(c,topic))) return;
   for (const c of changes) putPath(meta, c.field, c.after);
+  meta[CATALOG_MARK]=seq;
 };
 const isEligible = r => isRecord(r.meta) && (!has(r.meta, 'bibliography') || isRecord(r.meta.bibliography)) &&
   (!has(r.meta, 'collections') || Array.isArray(r.meta.collections) && r.meta.collections.every(s => typeof s === 'string')) &&
@@ -147,7 +153,7 @@ function createCatalogWork({ db, artifacts, clock = Date.now }) {
       const row = map.get(e.artifact_key);
       if (!row) continue;
       const changes = parse(e.changes_json, []);
-      if (isEligible(row)) projected(row.meta, changes,row.topic);
+      if (isEligible(row)) projected(row.meta, changes,row.topic,e.seq);
       row.seq = e.seq;
     }
     const chosen = [...map.values()].filter(r =>
@@ -246,7 +252,7 @@ function createCatalogWork({ db, artifacts, clock = Date.now }) {
     return { ok:true, plan_id:id, seq:p.seq, entries:await commitEntries(user,id) };
   }
   async function projectDownload(user,key,payload) {
-    const edits = await all(`SELECT e.changes_json FROM assistant_catalog_entries e
+    const edits = await all(`SELECT e.changes_json,c.seq FROM assistant_catalog_entries e
       JOIN assistant_catalog_commits c ON c.user_id=e.user_id AND c.plan_id=e.plan_id
       WHERE e.user_id=? AND e.artifact_key=? ORDER BY c.seq`,[user,key]);
     if (!edits.length) return payload;
@@ -254,7 +260,7 @@ function createCatalogWork({ db, artifacts, clock = Date.now }) {
     if (!text || text.text_key !== key || text.is_archived) return payload;
     const meta = text.source_meta ?? {};
     if (!isEligible({ meta }) || ['corpus','group_corpus','public_corpus'].some(f => has(meta,f))) return payload;
-    for (const e of edits) projected(meta,parse(e.changes_json,[]),text.topic);
+    for (const e of edits) projected(meta,parse(e.changes_json,[]),text.topic,e.seq);
     text.source_meta=meta;
     // A legacy full bundle stored two mirrors of the lesson. No content field is touched.
     const mirror = bundle.texts && bundle.library?.texts?.[0];

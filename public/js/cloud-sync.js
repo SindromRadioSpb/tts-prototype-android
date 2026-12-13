@@ -421,7 +421,7 @@
       const planKeys = plan.entries.map(e=>e.text_key);
       const prior = [...unresolved.values()].some(p=>p.seq<plan.seq && (p.keys||[]).some(k=>planKeys.includes(k)));
       if (prior) result = {status:'retry'};
-      else result = await ldb.applyPersonalCatalogPlan(plan.entries);
+      else result = await ldb.applyPersonalCatalogPlan(plan.entries,plan.seq);
       if (result.status==='missing' || result.status==='retry') {
         defer({id:plan.plan_id,seq:plan.seq,keys:planKeys});
         return;
