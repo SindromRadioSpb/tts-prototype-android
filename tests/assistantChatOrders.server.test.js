@@ -144,3 +144,25 @@ test('order_status of a ready order names the material', async () => {
   await finish(w, a.order.order_id, a.order.lines);
   assert.equal((await w.orderStatus('ua', a.order.order_id)).text_key, 'assistant:' + a.order.order_id);
 });
+
+test('a complete personal chapter survives delivery, same request reopens its link', async () => {
+  const { w, repo, puts } = await setup();
+  const chapter = { title: 'Practice', source_name: 'sheet', page: 3, source_he: 'שאלה', translation: 'Вопрос',
+    goal: 'Цель', explanation: 'Разбор', example: 'Пример', question: 'Сколько?', choices: ['4','6'], correct: 2, feedback: 'Расчёт' };
+  const result = await w.createStudyChapter('ua', chapter);
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.deepEqual(puts[0].payload.texts[0].source_meta.study_chapter, chapter);
+  assert.equal((await w.createStudyChapter('ua', chapter)).text_key, result.text_key);
+  assert.equal((await repo.list('ua')).length, 1);
+  assert.equal((await repo.get('ua',result.text_key.slice('assistant:'.length))).inputs, null);
+});
+
+test('study-page references cannot cross accounts and choices need one valid answer', () => {
+  const { sourcePages, chapterFrom } = require('../assistant/studyChapter');
+  const pages = sourcePages(), image = 'data:image/jpeg;base64,/9j/2Q==';
+  const ref = pages.put('ua',image);
+  assert.ok(ref);
+  assert.equal(pages.read('ub',ref), null);
+  assert.equal(pages.read('ua',ref), image);
+  assert.equal(chapterFrom({choices:['a','a'], correct:1}), null);
+});

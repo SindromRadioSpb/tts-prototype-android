@@ -59,6 +59,12 @@
       <button id="apDisconnect" type="button" class="ap-btn" hidden data-i18n="assistantPage.disconnect">Отключить</button></details>
     </section>
     <details class="ap-drawer">
+      <summary data-i18n="personalChapter.attach">Страница для пособия</summary>
+      <p data-i18n="personalChapter.how">Выберите изображение страницы и отправьте код помощнику. Код действует 30 минут.</p>
+      <input id="apChapterImage" type="file" accept="image/png,image/jpeg,image/webp" aria-label="Source page">
+      <output id="apChapterRef" role="status"></output>
+    </details>
+    <details class="ap-drawer">
       <summary data-i18n="assistantPage.orderTitle">Заказ по тексту</summary>
       <p class="ap-muted" data-i18n="assistantPage.privacy">Текст уйдёт вашему ассистенту (например, в ваш ChatGPT — OpenAI). Готовый материал появится в «Моих материалах».</p>
       <p id="apCloudOff" class="ap-warn" hidden data-i18n="assistantPage.cloudOff">Облачная копия текстов выключена или ждёт подтверждения — материалу некуда прийти. Откройте окно ☁.</p>
@@ -75,10 +81,10 @@
     </details>
   </div>
 </main>
-<script src="/i18n/locales/ru.js?v=1010"></script>
-<script src="/i18n/locales/en.js?v=1010"></script>
-<script src="/i18n/locales/he.js?v=1010"></script>
+<script src="/i18n/locales/ru.js?v=1011"></script>
+<script src="/i18n/locales/en.js?v=1011"></script>
+<script src="/i18n/locales/he.js?v=1011"></script>
 <script src="/i18n/index.js"></script>
-<script src="/js/assistant-page.js?v=1010"></script>
+<script src="/js/assistant-page.js?v=1011"></script>
 </body>
 </html>

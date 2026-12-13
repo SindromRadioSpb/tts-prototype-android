@@ -3349,6 +3349,15 @@
   }
 }
 </style>
+<style>
+#readerPersonalChapter { margin: 12px auto; max-width: 74ch; padding: 12px clamp(12px,3vw,28px); border-inline-start: 3px solid #649188; }
+#readerPersonalChapter p, #readerPersonalChapter blockquote { white-space: pre-line; overflow-wrap: anywhere; line-height: 1.65; }
+#readerPersonalChapter img { width: 100%; height: auto; }
+#readerPersonalChapter summary, .chapter-choices button { min-height: 44px; cursor: pointer; }
+.chapter-choices { display: flex; flex-wrap: wrap; gap: 8px; }
+.chapter-choices button { padding: 6px 14px; font: inherit; color: inherit; background: transparent; border: 1px solid currentColor; border-radius: 8px; }
+.chapter-choices button[aria-pressed=true] { outline: 2px solid currentColor; }
+</style>
 </head>
 <body>
 <script src="/js/app-nav.js?v=1004"></script>
@@ -3453,6 +3462,7 @@
     <div id="roomMediaYtMount" hidden></div>
   </div>
   <div id="roomWordDockHint" class="room-word-dock-hint" data-i18n="room.reader.wordDockHint" hidden>Нажмите на слово в таблице — здесь откроется его карточка.</div>
+  <article id="readerPersonalChapter" hidden></article>
   <div id="roomReaderTable" class="reader-table-wrap"></div>
   <div id="readerTaskLearningSupport" class="reader-task-learning-support" hidden></div>
   <div id="readerCopyright" class="reader-copyright"></div>
@@ -3516,7 +3526,7 @@
       <a href="/db-diagnostics.html" target="_blank" rel="noopener" data-i18n="dashboard.secDiag">Диагностика системы</a>
       <a href="/privacy.html" target="_blank" rel="noopener" data-i18n="room.cloud.privacyLink">Конфиденциальность</a>
       <a href="/terms.html" target="_blank" rel="noopener" data-i18n="room.cloud.termsLink">Условия</a>
-      <button class="room-footer-version" id="roomFooterVersion" type="button" data-i18n-title="room.footer.about" title="О Зале">v3.11.1010</button>
+      <button class="room-footer-version" id="roomFooterVersion" type="button" data-i18n-title="room.footer.about" title="О Зале">v3.11.1011</button>
     </p>
   </div>
 </div>
@@ -3706,8 +3716,8 @@
      до TTL 30 мин), завершение — только явной кнопкой с подтверждением. -->
 
 <!-- i18n: locales BEFORE core (sets <html dir> for Hebrew) -->
-    <script src="/i18n/locales/ru.js?v=1010"></script>
-    <script id="lpOptionalLocales" data-en="/i18n/locales/en.js?v=1010" data-he="/i18n/locales/he.js?v=1010">
+    <script src="/i18n/locales/ru.js?v=1011"></script>
+    <script id="lpOptionalLocales" data-en="/i18n/locales/en.js?v=1011" data-he="/i18n/locales/he.js?v=1011">
   // Existing callers translate synchronously during boot. Insert the saved language
   // at this parser position so it is ready before those callers execute.
   try {
@@ -3891,7 +3901,7 @@
 <script src="/js/news-reader.js?v=912"></script>
 <script src="/js/news-local-sweep.js?v=885"></script>
 <script src="/js/yael-room-entry.js?v=1" defer></script>
-<script type="module" src="/js/library-ui.js?v=1010"></script>
+<script type="module" src="/js/library-ui.js?v=1011"></script>
 <script src="/js/tutor-client.js?v=2"></script>
 <script src="/js/tutor-practice.js?v=2"></script>
 <script src="/js/tutor-notebook.js?v=718"></script>

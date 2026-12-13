@@ -8849,6 +8849,44 @@ window.addEventListener('lp:assistant-layer-restored', event => {
   if (gloss.enabled('room', 'Ribbon')) gloss.refreshRibbon(mount);
 });
 
+function renderPersonalChapter(text) {
+  const host = $('readerPersonalChapter');
+  if (!host) return;
+  host.replaceChildren();
+  host.hidden = true;
+  let chapter;
+  try { chapter = (text?.source_meta || JSON.parse(text?.source_meta_json || '{}')).study_chapter; } catch { return; }
+  if (!chapter || !Array.isArray(chapter.choices)) return;
+  host.hidden = false;
+  const section = (label, body) => {
+    host.append(el('h3', { text: label }), el('p', { text: body, attrs: { dir: 'auto' } }));
+  };
+  const tr = key => window.t('personalChapter.' + key);
+  section(tr('goal'), chapter.goal);
+  const original = el('details');
+  original.append(el('summary', { text: chapter.source_name + ' · ' + tr('page') + ' ' + chapter.page }));
+  original.append(el('blockquote', { text: chapter.source_he, attrs: { dir: 'rtl', lang: 'he' } }));
+  original.append(el('p', { text: chapter.translation, attrs: { dir: 'auto' } }));
+  if (typeof chapter.image === 'string' && chapter.image.startsWith('data:image/jpeg;base64,')) {
+    original.append(el('img', { attrs: { src: chapter.image, alt: chapter.source_name + ' · ' + chapter.page, loading: 'lazy' } }));
+  }
+  host.append(original);
+  section(tr('explain'), chapter.explanation);
+  section(tr('example'), chapter.example);
+  section(tr('practice'), chapter.question);
+  const response = el('p', { attrs: { role: 'status', dir: 'auto' } });
+  const choices = el('div', { class: 'chapter-choices' });
+  chapter.choices.forEach((answer, i) => {
+    const button = el('button', { text: answer, attrs: { type: 'button', dir: 'auto' } });
+    button.addEventListener('click', () => {
+      for (const sibling of choices.children) sibling.setAttribute('aria-pressed', String(sibling === button));
+      response.textContent = i + 1 === chapter.correct ? tr('right') + ' ' + chapter.feedback : tr('retry');
+    });
+    choices.append(button);
+  });
+  host.append(choices, response);
+}
+
 function activeReaderMorphMount() {
   return materialsInlineState && materialsInlineState.expanded ? $('roomReader') : $('roomReaderTable');
 }
@@ -9606,6 +9644,7 @@ async function openReader(textId, title, opts) {
       if (readerCorpusWorkId) probeCorpusExplain(readerCorpusWorkId);
     }
   } catch (_) { readerIsOwnText = !!readerTextKey; }
+  renderPersonalChapter(res?.ok ? res.text : null);
   const readerNewsMeta = renderReaderNewsSource(res && res.ok ? res.text : null, openEpoch);
   if (readerNewsMeta && readerPublicWorkId) roomReaderLinkIdentity = { news: readerPublicWorkId };
   else if (readerGroupCorpusId && roomReaderLinkIdentity?.group_work) roomReaderLinkIdentity = { group_corpus: readerGroupCorpusId, group_work: roomReaderLinkIdentity.group_work };

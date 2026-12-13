@@ -1464,7 +1464,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/studio-media-editor.js?v=628",
   "/js/learning-compass-core.js",
   "/library.html",
-  "/js/library-ui.js?v=1010",
+  "/js/library-ui.js?v=1011",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-prefs.js?v=920",
@@ -1560,9 +1560,9 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/table-niqqud-normalizer.js?v=735",
   "/js/product-telemetry.js?v=669",
   "/i18n/index.js?v=999",
-  "/i18n/locales/ru.js?v=1010",
-  "/i18n/locales/en.js?v=1010",
-  "/i18n/locales/he.js?v=1010",
+  "/i18n/locales/ru.js?v=1011",
+  "/i18n/locales/en.js?v=1011",
+  "/i18n/locales/he.js?v=1011",
 ];
 let shellIntegrityCache = null;
 function shellIntegrity() {

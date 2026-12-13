@@ -6015,3 +6015,5 @@ Object.assign(window.I18N_LOCALES.en.catalog, {
   "removeEmpty": "Delete empty section",
   "cannotRemove": "This section now contains materials or subsections. Refresh the catalog."
 });
+
+window.I18N_LOCALES.en.personalChapter = {"goal": "Goal", "page": "p.", "explain": "Explanation", "example": "Worked example", "practice": "Try it", "right": "Correct.", "retry": "Check the explanation and try again.", "attach": "Source page for a study guide", "how": "Choose a page image and send the code to your assistant. It can read that page for 30 minutes.", "failed": "Could not save the page. Check cloud sync and try a smaller image."};

@@ -23,7 +23,10 @@ const previewProperties = {
     issue, topic, collection, batch_id:catalogSchema.properties.batch_id } },
   set: {type:'object',minProperties:1,additionalProperties:false,properties:{issue,topic,add_collection:collection} }
 };
+const studyChapter = require('./studyChapter');
 const TOOLS = [
+  { name: 'read_study_page', description: 'View the single private study page the learner explicitly selected and named by its temporary reference. Use it to read the source and diagram before creating a chapter.', inputSchema: { type: 'object', required: ['source_ref'], additionalProperties: false, properties: { source_ref: { type: 'string', maxLength: 40 } } } },
+  { name: 'create_study_chapter', description: 'Create one private interactive study-guide chapter from an attached Hebrew source page. Quote the original, translate it, explain it and write a worked example plus a distinct multiple-choice practice task with evidence or a checked calculation. The learner gets a Room link. Use the actual PDF page number (starting at 1). Preserve uncertainty. Only include source_ref if provided by the learner.', inputSchema: studyChapter.inputSchema },
   { name:'preview_personal_catalog', description:'When the owner asks to arrange existing personal lessons, preview their metadata changes only. Select by exact stable personal keys, verified publication + issue + year (omit year only to match unknown year), topic path, a delivery batch ID, or collection; filters are combined. Report the count and affected fields. Give the owner the confirmation URL: titles and exact before/after values are shown on the signed-in LinguistPro page, not exposed to the connector. Never claim it was applied from a preview. At most 50 lessons. Only synchronized, own personal materials; no text, translation, links, audio, or progress changes.',
     inputSchema:{type:'object',additionalProperties:false,required:['selector','set'],properties:previewProperties} },
   { name:'personal_catalog_status', description:'Check the status of a private personal catalog preview after the owner has confirmed it on LinguistPro. Committed means queued for device sync, not proof a particular device applied it. It does not change anything.',
@@ -65,7 +68,7 @@ const TOOLS = [
 // Destructive: decline_order closes the person's order for good; a correction (submit_correction, then finish_order)
 // overwrites the person's material — undo exists, but the guidelines count overwriting as destructive all the same.
 const DESTRUCTIVE = new Set(['undo_line_correction', 'decline_order', 'submit_correction', 'finish_order']);
-for (const t of TOOLS) t.annotations = { readOnlyHint: ['search_personal_lessons', 'order_status', 'line_correction_status', 'personal_catalog_status'].includes(t.name), destructiveHint: DESTRUCTIVE.has(t.name), openWorldHint: false };
+for (const t of TOOLS) t.annotations = { readOnlyHint: ['read_study_page', 'search_personal_lessons', 'order_status', 'line_correction_status', 'personal_catalog_status'].includes(t.name), destructiveHint: DESTRUCTIVE.has(t.name), openWorldHint: false };
 const TOOL_NAMES = new Set(TOOLS.map(t => t.name));
 
 function readBody(req, max = MAX_BODY_BYTES) {
@@ -81,13 +84,27 @@ function readBody(req, max = MAX_BODY_BYTES) {
   });
 }
 
-function installAssistantMcp(rawApp, { origin, oauth, work, catalog, event = async () => {} }) {
+function installAssistantMcp(rawApp, { origin, oauth, work, catalog, chapterSources, cloudState, event = async () => {} }) {
   const app = require('./safeRoutes').safeRoutes(rawApp, () => ({ jsonrpc: '2.0', error: { code: -32603, message: 'Internal error.' }, id: null }));
   const challenge = req => `Bearer resource_metadata="${origin(req)}${PR_PATH}"`;
 
   async function callTool(principal, name, a, base) {
     const u = principal.user_id;
     switch (name) {
+      case 'read_study_page': {
+        if (await cloudState(u) !== 'on') return { ok: false, error: 'CLOUD_CONSENT_REQUIRED' };
+        const image = chapterSources.read(u, a.source_ref);
+        return image ? { ok: true, image } : { ok: false, error: 'SOURCE_PAGE_EXPIRED_OR_MISSING' };
+      }
+      case 'create_study_chapter': {
+        const chapter = studyChapter.chapterFrom(a);
+        if (!chapter) return { ok: false, error: 'CHAPTER_INVALID' };
+        if (a.source_ref != null) {
+          chapter.image = chapterSources?.read(u, a.source_ref);
+          if (!chapter.image) return { ok: false, error: 'SOURCE_PAGE_EXPIRED_OR_MISSING' };
+        }
+        return work.createStudyChapter(u, chapter);
+      }
       case 'preview_personal_catalog':
       case 'personal_catalog_status': {
         const p = await (name === 'preview_personal_catalog' ? catalog.preview(u,a) : catalog.readPlan(u,a.plan_id));
@@ -141,6 +158,9 @@ function installAssistantMcp(rawApp, { origin, oauth, work, catalog, event = asy
       catch (_) { out = { ok: false, error: 'SERVER_ERROR' }; }
       try { await event(args.order_id ? String(args.order_id) : (out && out.order && out.order.order_id) || null, principal.user_id, 'tool',
         { tool: name, bytes, ok: out && out.ok !== false, error: out && out.ok === false ? out.error : undefined, client: principal.client_name }); } catch (_) {}
+      if (name === 'read_study_page' && out?.image) {
+        return { content: [{ type: 'image', mimeType: 'image/jpeg', data: out.image.slice('data:image/jpeg;base64,'.length) }] };
+      }
       const text = JSON.stringify(out);
       return out && out.ok === false ? { isError: true, content: [{ type: 'text', text }], structuredContent: out } : { content: [{ type: 'text', text }], structuredContent: out };
     });

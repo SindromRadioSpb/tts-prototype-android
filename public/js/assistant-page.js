@@ -187,6 +187,25 @@
   if (off) off.addEventListener('click', async function () { off.disabled = true; await req('DELETE', '/api/me/assistant/connection'); off.disabled = false; refresh(); });
 
   $('apRetry').addEventListener('click', load);
+  $('apChapterImage')?.addEventListener('change', async event => {
+    const file = event.target.files[0], out = $('apChapterRef');
+    out.textContent = '';
+    if (!file) return;
+    try {
+      if (file.size > 16 * 1024 * 1024) throw Error();
+      const bitmap = await createImageBitmap(file);
+      const scale = Math.min(1, 1550 / Math.max(bitmap.width, bitmap.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      const context = canvas.getContext('2d');
+      context.fillStyle = 'white'; context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height); bitmap.close();
+      const r = await req('POST', '/api/me/assistant/chapter-source', { image: canvas.toDataURL('image/jpeg', 0.76) });
+      if (!r.json?.ref) throw Error();
+      out.textContent = r.json.ref;
+    } catch { out.textContent = t('personalChapter.failed'); }
+  });
   var ready = load();
   setInterval(function () { if (csrf && document.visibilityState !== 'hidden') refresh(); }, 30000);
   window.AssistantPage = { ready: ready, refresh: refresh, render: render };
