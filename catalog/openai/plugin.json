@@ -34,10 +34,10 @@
         "test_cases": {
           "positive": [
             {
-              "description": "A typed Hebrew text becomes a study material with a link",
-              "prompt": "Make a LinguistPro study material from this Hebrew text:\nהספרייה השכונתית נפתחת בכל בוקר בשמונה.\nילדים באים לקרוא ספרים אחרי בית הספר.",
-              "tools_triggered": "create_material, submit_part, finish_order",
-              "expected_behavior": "ChatGPT calls create_material with the two lines, submits both rows (vowel marks, transliteration, Russian and English translation, a gloss per word) with submit_part, calls finish_order and gives the https://linguistpro.kolosei.com/library.html?open=assistant:… link. The link opens the two-line material in the Reading Room of the review account."
+              "description": "Create a private study material and review a catalog change",
+              "prompt": "Make a LinguistPro study material from this Hebrew text:\nהספרייה השכונתית נפתחת בכל בוקר בשמונה.\nילדים באים לקרוא ספרים אחרי בית הספר.\nUse the confirmed publication Study Notes, issue 7, year 2025, printed pages 9–10, contents position 3 and batch review-7. Then preview adding this lesson to my Reading Practice collection. After I confirm on the site, check whether the catalog change was accepted.",
+              "tools_triggered": "create_material, submit_part, finish_order, preview_personal_catalog, personal_catalog_status",
+              "expected_behavior": "Create and finish the two-line lesson with the confirmed catalog fields and return its private Reading Room link. Use its exact personal key for preview_personal_catalog. The tool reports one material and affected fields, not private titles or existing field values. Give the confirmation link and say that nothing has been applied. The signed-in reviewer sees the exact change on the website and can confirm there; approval cannot be sent by the MCP tool. Once the reviewer confirms, personal_catalog_status reports committed, awaiting device synchronization, not proof of local application."
             },
             {
               "description": "Options from the person are passed with the order",
@@ -83,7 +83,7 @@
         "demo_recording_url": "https://REPLACE-WITH-THE-DEMO-VIDEO-URL"
       },
       "publication": {
-        "release_notes": "Find your previous assistant lessons by title. Correct a line of your linked personal lesson directly in chat, check its sync status, and undo it."
+        "release_notes": "Add verified bibliographic fields to a personal lesson. Preview catalog changes in chat and confirm them on LinguistPro. Find past assistant lessons, correct a line, check its sync status and undo it."
       }
     }
   }

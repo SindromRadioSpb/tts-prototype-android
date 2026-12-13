@@ -32,7 +32,9 @@ node scripts/build-openai-plugin-zip.js --video https://…
 6. **Review details** (форма кабинета, не ZIP):
    - Логин и пароль: те, что в шаге 1.
    - Как войти: «On the LinguistPro consent page press “Reviewer sign-in” (under the Google button) and enter the login and password. To open a material link signed out, use ☁ → “Reviewer sign-in” in the Reading Room.»
-   - Пример данных: материал «Утро в городе (пример)» в аккаунте. Он нужен для сценария 5.
+   - Пример данных: материал «Утро в городе (пример)» в аккаунте. Он нужен для сценария 5. Сценарий 1
+     использует свой двухстрочный личный урок с вымышленной библиографией: после предпросмотра подтвердите
+     раскладку на сайте, затем попросите проверить статус. Уроки других пользователей не нужны.
 7. **Видео.** Записать по сценарию ниже и выложить так, чтобы проверяющий мог открыть (YouTube «по ссылке» или Google Drive «всем, у кого есть ссылка»). Собрать ZIP с `--video` и загрузить заново.
 8. **Отправка.** Пройти проверки кабинета, отправить на проверку и принять условия OpenAI. Это делает только владелец.
 
@@ -54,4 +56,4 @@ node scripts/build-openai-plugin-zip.js --video https://…
 
 - Категория `Education & Research` — из списка кабинета (Productivity, Creativity, Developer Tools, Business & Operations, Data & Analytics, Communication, Education & Research, Security, Finance, Healthcare, Travel, Entertainment, Other). Слов о цене («free», подписки, скидки) в описании быть не должно — кабинет их помечает.
 - `developerName` должен совпадать с подтверждённой личностью (Developer identity) организации. Если кабинет покажет другое имя, исправить в `plugin.json`.
-- Пометки инструментов: только чтение — у `order_status` и `line_correction_status`; изменяющие с пометкой destructive — `undo_line_correction`, `decline_order`, `submit_correction`, `finish_order` (правка перезаписывает материал); `openWorldHint: false` у всех.
+- Пометки инструментов: только чтение — у поиска уроков, `order_status`, `line_correction_status`, `personal_catalog_status`; изменяющие с пометкой destructive — `undo_line_correction`, `decline_order`, `submit_correction`, `finish_order` (правка перезаписывает материал); `openWorldHint: false` у всех.
