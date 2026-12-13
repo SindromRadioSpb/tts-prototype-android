@@ -1489,7 +1489,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/atlas-train-ui.js?v=876",
   "/js/atlas-train.js?v=883",
   "/js/atlas-search.js?v=879",
-  "/js/atlas-reader.js?v=881",
+  "/js/atlas-reader.js?v=1017",
   "/js/corpus-registry.js?v=876",
   "/js/course-hebrew.js?v=854",
   "/js/course-checker.js?v=861",
@@ -1573,9 +1573,9 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/table-niqqud-normalizer.js?v=735",
   "/js/product-telemetry.js?v=669",
   "/i18n/index.js?v=999",
-  "/i18n/locales/ru.js?v=1016",
-  "/i18n/locales/en.js?v=1016",
-  "/i18n/locales/he.js?v=1016",
+  "/i18n/locales/ru.js?v=1017",
+  "/i18n/locales/en.js?v=1017",
+  "/i18n/locales/he.js?v=1017",
 ];
 let shellIntegrityCache = null;
 function shellIntegrity() {
