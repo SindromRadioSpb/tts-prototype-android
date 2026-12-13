@@ -56,6 +56,12 @@ export const CORPORA = [
     capabilities: [],
   },
   {
+    id: 'atlas:lathe97002', icon: '⌬', kind: 'atlas',
+    title: { key: 'atlas.authored.title', fb: 'Атлас 97002 · Токарная обработка' },
+    desc: { key: 'atlas.authored.description', fb: 'Станок, режимы резания, инструмент и резьба. Авторский атлас на иврите с русским разбором.' },
+    capabilities: [],
+  },
+  {
     id: 'atlas:a97001', icon: '📐', kind: 'atlas',
     title: { key: 'room.hub.atlas97001.title', fb: 'Инженерный атлас 97001' },
     desc: { key: 'room.hub.atlas97001.desc', fb: 'Основы механики: статика, движение, черчение и материаловедение — иврит и русский, по страницам книги' },

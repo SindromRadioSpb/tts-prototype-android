@@ -614,3 +614,37 @@ body.theme-dark .rm-sheet .rm-surface-top { --rm-surface-rule: #E0A458; }
   .atlas-root .atlas-footer-nav .atlas-nav-next { flex-basis: 100%; }
 }
 @media print { .atlas-root .atlas-footer-nav { display: none !important; } }
+
+/* Authored pages: source scan, semantic objects and one-column controls on phones. */
+.atlas-root .atlas-source-tools { font-size: .83rem; line-height: 1.35; margin-top: 6px; }
+.atlas-root .atlas-source-tools p { margin: 0 0 4px; }
+.atlas-root .atlas-semantic-content { min-width: 0; }
+.atlas-root .atlas-page-semantic .atlas-figbox { max-width: 100%; }
+.atlas-root .atlas-semantic-check { border: 1px solid var(--atlas-line); border-radius: 12px; padding: 8px 12px; margin-top: 12px; }
+.atlas-root .atlas-semantic-check-title { display: flex; gap: 10px; justify-content: space-between; margin: 4px 0; }
+.atlas-root .atlas-semantic-answer > summary { padding: 8px 0; min-height: 44px; display: list-item; cursor: pointer; color: var(--atlas-ink); font-weight: 600; }
+.atlas-root .atlas-authored-print { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
+.atlas-root .atlas-authored-print input { width: 6em; }
+.atlas-root .atlas-authored-print select { min-height: 36px; }
+.atlas-root .atlas-print-status { width: 100%; font-size: .82rem; }
+.atlas-root .atlas-print-status:empty { display: none; }
+@media print {
+  /* ViewBox-only SVG can resolve to 0x0 inside a print table. Avoid intrinsic shrink-to-fit. */
+  .atlas-print-root .atlas-vector-box { display: block; width: 100%; }
+  .atlas-print-root img.atlas-print-vector { display: block; width: min(100%,145mm); height: auto; max-height: 67mm; object-fit: contain; }
+  .atlas-semantic-paper .atlas-shead, .atlas-semantic-paper .atlas-fig, .atlas-semantic-paper .atlas-paper-heading { break-inside: avoid; }
+  .atlas-semantic-paper .atlas-shead, .atlas-semantic-paper .atlas-semantic-check-title { break-after: avoid; }
+  .atlas-semantic-paper .atlas-fig { max-width: 100%; margin: 2.5mm 0; }
+  .atlas-semantic-paper .atlas-semantic-content > .atlas-tablewrap { margin: 2mm 0; }
+  .atlas-semantic-paper .atlas-paper-pair { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 4mm; padding: 1.2mm 0; border-bottom: .25mm solid #ddd; break-inside: avoid; }
+  .atlas-semantic-paper .atlas-paper-heading { font-size: 13pt; font-weight: 700; }
+  .atlas-semantic-paper .atlas-formula { border: .2mm solid #bbb; padding: 1.5mm; margin: 2mm 0; break-inside: avoid; }
+  .atlas-semantic-paper .atlas-math { text-align: center; direction: ltr; margin: 0 0 1mm; }
+  .atlas-semantic-paper .atlas-vars { width: 100%; border-collapse: collapse; }
+  .atlas-semantic-paper .atlas-vars td { border: .2mm solid #bbb; padding: .6mm; }
+  .atlas-semantic-paper .atlas-table .atlas-l-he { display: block; font-weight: 600; }
+  .atlas-semantic-paper .atlas-semantic-check { border: .2mm solid #bbb; margin-top: 2mm; padding: 1.5mm; }
+  .atlas-semantic-paper .atlas-semantic-check-title { display: flex; justify-content: space-between; margin: 0 0 1mm; }
+  .atlas-semantic-paper .atlas-semantic-steps { margin: 1mm 0; padding-inline-start: 5mm; }
+  .atlas-semantic-paper .atlas-semantic-steps > li { break-inside: avoid; }
+}

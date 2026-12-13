@@ -313,7 +313,7 @@
   // the bank must match every current section file before a session starts.
   function findBankStatus(bank, index, atlasId) {
     if (!bank || !Array.isArray(bank.items)) return 'missing';
-    if (!['a97001','a97001rc32'].includes(atlasId)) return 'ready'; // preserve the other atlas contract
+    if (!['a97001','a97001rc32','lathe97002'].includes(atlasId)) return 'ready'; // preserve the other atlas contract
     if (!index || index.atlas_id !== atlasId || bank.atlas_id !== atlasId || !Array.isArray(index.sections)) return 'unverified';
     var expected = index.sections_sha256, built = bank.built_from && bank.built_from.sections;
     var ids = (index.sections || []).map(function (s) { return s && s.id; });

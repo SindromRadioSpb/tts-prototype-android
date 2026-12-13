@@ -2808,7 +2808,15 @@
     var el = ensureSheet();
     syncSheetModality(el);
     if (el.hidden) { try { _cardReturnFocus = document.activeElement; } catch (_) { _cardReturnFocus = null; } }   // fresh open → remember trigger
-    el.querySelector(".rm-sheet-body").innerHTML = '<div class="rm-loading">' + escapeHtml(tt("room.morph.loading", "Анализ…")) + "</div>";
+    var authored = _activeSpan && _activeSpan.closest && _activeSpan.closest('.atlas-page-semantic');
+    var ready = authored && aiOccurrence(), preview = ready && ready.x;
+    // The field was already verified against this exact row. Don't hold it
+    // behind the separate dictionary/model initialization on a fresh device.
+    var context = preview ? '<div class="rm-ai-line" dir="ltr" data-rm-ai-line>' +
+      '<span class="rm-alts-k">' + escapeHtml(preview.manual ? tt('room.morph.aiInContextFixed','В контексте (исправлено)') : tt('room.morph.aiInContext','В контексте (ИИ)')) + ':</span> ' +
+      '<span class="rm-ai-gloss">' + escapeHtml(preview.gloss) + '</span></div>' +
+      (preview.mwe ? '<div class="rm-alts" dir="ltr">' + escapeHtml(tt('room.morph.aiMwe','Выражение')) + ': ' + escapeHtml(preview.mwe) + '</div>' : '') : '';
+    el.querySelector(".rm-sheet-body").innerHTML = context + '<div class="rm-loading">' + escapeHtml(tt("room.morph.loading", "Анализ…")) + "</div>";
     el.hidden = false; el.classList.add("rm-open");
     try { var x = el.querySelector(".rm-sheet-x"); if (x) x.focus(); } catch (_) {}   // WCAG 2.4.3 — focus into the dialog
   }
@@ -3112,6 +3120,7 @@
       var surface = span.getAttribute("data-surface") || span.textContent || "";
       var niqqud = span.getAttribute("data-niqqud") || "";
       var occ = computeOcc(span);
+      _cardStack = [];
       openCardLoading();
       try {
         // The sentence (for any Tier-3 reach) + the word's resolve inputs, stashed so the
