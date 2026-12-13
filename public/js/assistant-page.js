@@ -68,7 +68,7 @@
       li.appendChild(head);
       if (o.text_key) {
         var link = document.createElement('a');
-        link.href = '/library.html?open=' + encodeURIComponent(o.text_key);
+        link.href = (o.study_guide ? '/api/study-guide/room?open=' : '/library.html?open=') + encodeURIComponent(o.text_key);
         link.textContent = t('assistantPage.openMaterial');
         li.appendChild(link);
       }

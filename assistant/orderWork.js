@@ -328,7 +328,7 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
       const opts = options && typeof options === 'object' && !Array.isArray(options) ? options : {};
       try {
         const made = await repo.create(userId, { inputs: [{ type: 'text', text: lines.join('\n'), source: { ...chatSource(source), ...(chapter ? { chapter } : {}) } }],
-          options: { ...shownOptions(opts), _chat: { key, ...(Object.keys(meta).length ? { catalog: meta } : {}) } }, title: typeof title === 'string' ? title.trim() : '', tags: Array.isArray(tags) ? tags.filter(x => typeof x === 'string') : [] });
+          options: { ...shownOptions(opts), _chat: { key, ...(chapter ? {study_guide:true} : {}), ...(Object.keys(meta).length ? { catalog: meta } : {}) } }, title: typeof title === 'string' ? title.trim() : '', tags: Array.isArray(tags) ? tags.filter(x => typeof x === 'string') : [] });
         o = await repo.takeById(userId, made.order_id);
       } catch (e) { if (e && e.code) return err(e.code, e.detail ? { detail: e.detail } : {}); throw e; }
       if (!o) return err('ORDER_STATE');

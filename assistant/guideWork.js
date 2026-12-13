@@ -10,7 +10,7 @@ function fromUrl(url, base) {
   try {
     const u = new URL(url);
     const key = u.searchParams.get('open');
-    return u.origin === new URL(base).origin && u.pathname === '/library.html' &&
+    return u.origin === new URL(base).origin && ['/library.html', '/api/study-guide/room'].includes(u.pathname) &&
       u.searchParams.getAll('open').length === 1 && keyPattern.test(key) ? key : null;
   } catch { return null; }
 }

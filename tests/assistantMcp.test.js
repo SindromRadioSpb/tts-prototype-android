@@ -8,7 +8,7 @@ const { installAssistantMcp, TOOL_NAMES } = require('../assistant/mcp');
 const PROTOCOL = '2025-11-25';
 function fakeWork(calls) {
   const answer = name => async (userId, ...a) => { calls.push([name, userId, ...a]); return name === 'nextOrder' ? { order: { order_id: 'o1', lines: ['שלום'] } } : name === 'createMaterial' ? (a[0].text === 'אין' ? { ok: false, error: 'CLOUD_CONSENT_REQUIRED' } : { ok: true, status: 'READY', order_id: 'ao_1', text_key: 'assistant:ao_1' }) : { ok: true, tool: name }; };
-  return { searchMaterials: async (uid, query) => { calls.push(['search', uid, query]); return { ok: true, matches: [{ title: 'Test', text_key: 'assistant:ao_test' }], more: false }; }, nextOrder: answer('nextOrder'), submitPart: answer('submitPart'), finishOrder: answer('finishOrder'), declineOrder: answer('declineOrder'), orderStatus: answer('orderStatus'), createMaterial: answer('createMaterial') };
+  return { createStudyChapter: async () => ({ok:true,text_key:'assistant:ao_guide'}), searchMaterials: async (uid, query) => { calls.push(['search', uid, query]); return { ok: true, matches: [{ title: 'Test', text_key: 'assistant:ao_test' }], more: false }; }, nextOrder: answer('nextOrder'), submitPart: answer('submitPart'), finishOrder: answer('finishOrder'), declineOrder: answer('declineOrder'), orderStatus: answer('orderStatus'), createMaterial: answer('createMaterial') };
 }
 async function harness() {
   const calls = [], events = [];
@@ -102,4 +102,14 @@ test('a fresh-chat search uses the bearer identity and returns a usable Room lin
   const result = await h.call('search_personal_lessons', { query: 'Test', user_id: 'ua' }, 'tok-b');
   assert.deepEqual(h.calls, [['search', 'ub', 'Test']]);
   assert.equal(result.body.result.structuredContent.matches[0].url, h.base + '/library.html?open=assistant%3Aao_test');
+});
+
+test('guide delivery opens an up-to-date Room shell even when an older worker owns the device', async t => {
+  const h=await harness(); t.after(h.close);
+  const chapter={title:'Demo',source_name:'PDF',page:1,source_he:'ספר',translation:'книга',goal:'цель',
+    explanation:'разбор',example:'пример',question:'?',choices:['А','Б'],correct:1,feedback:'пояснение'};
+  const r=await h.call('create_study_chapter',chapter);
+  const url=new URL(r.body.result.structuredContent.url);
+  assert.equal(url.searchParams.get('open'),'assistant:ao_guide');
+  assert.equal(url.pathname,'/api/study-guide/room');
 });

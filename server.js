@@ -754,6 +754,12 @@ app.use('/data/course', express.static(path.join(DATA_DIR, 'course'), {
 }));
 
 app.get('/study-studio.html',(req,res)=>res.sendFile(path.join(__dirname,'public','index.html')));
+// Older installed workers always pass /api/ through to the network. Serve the
+// current Room shell here when a learner follows a freshly delivered guide.
+app.get('/api/study-guide/room', (_req, res) => {
+  res.set({'Cache-Control': 'private, no-store', 'X-Robots-Tag': 'noindex, nofollow'});
+  res.sendFile(path.join(__dirname, 'public', 'library.html'));
+});
 app.get('/study-library.html',(req,res)=>res.sendFile(path.join(__dirname,'public','library.html')));
 // AI assistants that fetch a shared link without running scripts get the same
 // text as a lean page instead of 280 KB of app styles in front of it.
@@ -1471,7 +1477,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/studio-media-editor.js?v=628",
   "/js/learning-compass-core.js",
   "/library.html",
-  "/js/library-ui.js?v=1013",
+  "/js/library-ui.js?v=1014",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-prefs.js?v=920",

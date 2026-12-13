@@ -154,7 +154,7 @@ function installAssistantMcp(rawApp, { origin, oauth, work, catalog, guides, cha
       case 'open_line_correction': {
         let url;
         try { url = new URL(a.url); } catch { return { ok: false, error: 'INVALID_MATERIAL_LINK' }; }
-        if (url.origin !== new URL(base).origin || url.pathname !== '/library.html' || url.searchParams.getAll('open').length !== 1) return { ok: false, error: 'INVALID_MATERIAL_LINK' };
+        if (url.origin !== new URL(base).origin || !['/library.html', '/api/study-guide/room'].includes(url.pathname) || url.searchParams.getAll('open').length !== 1) return { ok: false, error: 'INVALID_MATERIAL_LINK' };
         return work.linkedCorrection(u, url.searchParams.get('open'), a);
       }
       case 'line_correction_status': return work.linkedReceipt(u, String(a.order_id || ''), false);
@@ -172,9 +172,9 @@ function installAssistantMcp(rawApp, { origin, oauth, work, catalog, guides, cha
 
   // A finished material is opened by a link (the Room syncs first when it is not on the device yet); without the cloud
   // consent the person turns it on from the assistant page.
-  function withLink(out, base) {
+  function withLink(out, base, studyGuide = false) {
     if (!out || typeof out !== 'object') return out;
-    if (typeof out.text_key === 'string' && out.text_key) return { ...out, url: base + '/library.html?open=' + encodeURIComponent(out.text_key) };
+    if (typeof out.text_key === 'string' && out.text_key) return { ...out, url: base + (studyGuide ? '/api/study-guide/room?open=' : '/library.html?open=') + encodeURIComponent(out.text_key) };
     if (out.ok === false && (out.error === 'CLOUD_CONSENT_REQUIRED' || out.error === 'CLOUD_RECONSENT_REQUIRED')) return { ...out, url: base + '/library.html#cloud' };
     return out;
   }
@@ -187,7 +187,7 @@ function installAssistantMcp(rawApp, { origin, oauth, work, catalog, guides, cha
       const name = String(request.params && request.params.name || '');
       const args = request.params && request.params.arguments && typeof request.params.arguments === 'object' ? request.params.arguments : {};
       let out;
-      try { out = TOOL_NAMES.has(name) ? withLink(await callTool(principal, name, args, base), base) : { ok: false, error: 'UNKNOWN_TOOL' }; }
+      try { out = TOOL_NAMES.has(name) ? withLink(await callTool(principal, name, args, base), base, ['create_study_chapter','read_study_guide','change_study_guide'].includes(name)) : { ok: false, error: 'UNKNOWN_TOOL' }; }
       catch (_) { out = { ok: false, error: 'SERVER_ERROR' }; }
       try { await event(args.order_id ? String(args.order_id) : (out && out.order && out.order.order_id) || null, principal.user_id, 'tool',
         { tool: name, bytes, ok: out && out.ok !== false, error: out && out.ok === false ? out.error : undefined, client: principal.client_name }); } catch (_) {}

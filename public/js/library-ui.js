@@ -8899,9 +8899,9 @@ function renderPersonalChapter(text, live, epoch = ++personalChapterEpoch) {
     nav.append(el('h3',{text:tr('contents')}));
     const resume=live.contents.filter(c=>c.last_attempt && !c.solved).sort((a,b)=>b.last_attempt.localeCompare(a.last_attempt))[0] ||
       live.contents.find(c=>!c.solved);
-    if(resume && resume.key!==key) nav.append(el('a',{text:tr('resume')+' · '+(resume.title || tr('chapter')),attrs:{href:'/library.html?open='+encodeURIComponent(resume.key)}}));
+    if(resume && resume.key!==key) nav.append(el('a',{text:tr('resume')+' · '+(resume.title || tr('chapter')),attrs:{href:'/api/study-guide/room?open='+encodeURIComponent(resume.key)}}));
     live.contents.forEach((entry,i) => {
-      const link = el('a',{text:(i+1)+'. '+(entry.title || tr('chapter'))+(entry.solved?' · '+tr('solved'):''),attrs:{href:'/library.html?open='+encodeURIComponent(entry.key)}});
+      const link = el('a',{text:(i+1)+'. '+(entry.title || tr('chapter'))+(entry.solved?' · '+tr('solved'):''),attrs:{href:'/api/study-guide/room?open='+encodeURIComponent(entry.key)}});
       if (entry.key === key) link.setAttribute('aria-current','page');
       nav.append(link);
     });
@@ -8949,7 +8949,7 @@ function renderPersonalChapter(text, live, epoch = ++personalChapterEpoch) {
   });
   host.append(choices, response, sync);
   if(key) {
-    const url=new URL('/library.html',location.origin);
+    const url=new URL('/api/study-guide/room',location.origin);
     url.searchParams.set('open',key);
     const ask=el('button',{text:tr('ask'),attrs:{type:'button'}});
     ask.addEventListener('click',async()=>{
