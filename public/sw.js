@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.1016";
+const CACHE_VERSION = "v3.11.1017";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -152,7 +152,7 @@ const PRECACHE_URLS = [
   "/css/pronunciation.css",
   "/js/pronunciation-lab.js",
   "/js/pronunciation-entry.js",
-  "/js/library-ui.js?v=1014",
+  "/js/library-ui.js?v=1017",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-reader.js?v=912",
@@ -404,9 +404,9 @@ const PRECACHE_URLS = [
   // i18n
   "/i18n/index.js",
   "/i18n/index.js?v=999",
-  "/i18n/locales/ru.js?v=1016",
-  "/i18n/locales/en.js?v=1016",
-  "/i18n/locales/he.js?v=1016",
+  "/i18n/locales/ru.js?v=1017",
+  "/i18n/locales/en.js?v=1017",
+  "/i18n/locales/he.js?v=1017",
   // Local DB layer (OPFS + wa-sqlite WASM glue)
   "/db/wa-sqlite.mjs",
   "/db/wa-sqlite.wasm",
@@ -419,9 +419,9 @@ const PRECACHE_URLS = [
   "/db/AccessHandlePoolVFS.js",
   "/db/VFS.js",
   "/db/WebLocks.js",
-  "/css/studio-catalog.css?v=1009",
+  "/css/studio-catalog.css?v=1017",
   "/js/studio-topics.js?v=1009",
-  "/js/studio-catalog.js?v=1009",
+  "/js/studio-catalog.js?v=1017",
   "/db/local-db.js?v=1010",
   "/js/nakdan-derived-core.js",
   "/db/migrations.js?v=1009",

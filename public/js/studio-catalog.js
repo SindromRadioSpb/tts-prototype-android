@@ -234,11 +234,18 @@ window.StudioCatalog = (() => {
       paintPin();
       closeProof();
     }));
+    const destinations = node('div',null,'sc-proof-destinations');
     if (!row._corpus && !row._shared) {
-      actions.append(button(tr('openLesson'),()=>{
+      const studio = button(tr('openInStudio'),()=>{
         closeProof();
         window.v3LibraryOpenText(row.id,{resume:row.last_row_idx != null});
-      }));
+      });
+      const room = node('a',tr('openInRoom'),'sc-proof-room');
+      const query = new URLSearchParams(row.text_key ? { open: row.text_key } : { my_text: row.id });
+      room.href = '/library.html?' + query;
+      room.target = '_blank';
+      room.rel = 'noopener';
+      destinations.append(studio,room);
     }
     const foot = node('footer');
     const prev = button(tr('prev'),()=>openProof(ordered[step-1]));
@@ -246,7 +253,9 @@ window.StudioCatalog = (() => {
     prev.disabled = step <= 0;
     next.disabled = step < 0 || step >= ordered.length-1;
     foot.append(prev,node('span',step < 0 ? '' : (step+1)+' / '+ordered.length.toLocaleString()),next);
-    dialog.replaceChildren(head,sheets,actions,foot);
+    dialog.replaceChildren(head);
+    if (destinations.childElementCount) dialog.append(destinations);
+    dialog.append(sheets,actions,foot);
     if (!dialog.open) dialog.showModal();
     heading.tabIndex = -1;
     heading.focus({preventScroll:true});

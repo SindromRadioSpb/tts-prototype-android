@@ -6714,6 +6714,31 @@ function roomWordDockSync(mediaVisible) {
   if (sheet) sheet.setAttribute('aria-modal', docked ? 'false' : 'true');
 }
 
+// Compact Mediatheque Continue restores its row before the async video exists.
+// The document scroll is provisional; a later inner table scroll alone cannot
+// bring an offscreen player back. The first manual interaction owns the viewport.
+const roomMediaResumeInputs = ['pointerdown', 'touchstart', 'wheel', 'keydown'];
+let roomMediaResumeViewport = null;
+function clearRoomMediaResumeViewport() {
+  const intent = roomMediaResumeViewport;
+  if (!intent) return;
+  roomMediaResumeViewport = null;
+  for (const type of roomMediaResumeInputs) window.removeEventListener(type, intent.release, true);
+}
+function armRoomMediaResumeViewport(row, opts) {
+  if (!opts?.returnToMediatheque || opts.presentationRestore ||
+      !matchMedia('(max-width: 599px)').matches ||
+      document.body.classList.contains('room-study')) return;
+  clearRoomMediaResumeViewport();
+  const intent = { epoch: readerOpenEpoch, row, userMoved: false };
+  intent.release = () => {
+    intent.userMoved = true;
+    for (const type of roomMediaResumeInputs) window.removeEventListener(type, intent.release, true);
+  };
+  roomMediaResumeViewport = intent;
+  for (const type of roomMediaResumeInputs) window.addEventListener(type, intent.release, { capture: true, passive: true });
+}
+
 function roomMediaApplyLayout() {
   const wrap = $('roomReaderTable'); if (!wrap) return;
   const stage = $('roomMediaLocalStage'), yt = $('roomMediaYtMount');
@@ -6721,8 +6746,8 @@ function roomMediaApplyLayout() {
     (document.body.classList.contains('room-tv') && !$('roomTvControls').hidden);
   roomWordDockSync(mediaVisible);
   const wasMediaScroll = wrap.classList.contains('room-media-scroll');
-  const preserveWorkingRow = () => {
-    if (wasMediaScroll || !wrap.classList.contains('room-media-scroll') || _sessionLastRow < 0) return;
+  const preserveWorkingRow = (reposition = false) => {
+    if ((!reposition && wasMediaScroll) || !wrap.classList.contains('room-media-scroll') || _sessionLastRow < 0) return;
     const textId = readerTextId, rowIdx = _sessionLastRow;
     _programmaticProgressUntil = Date.now() + 1500;
     const restore = () => {
@@ -6730,7 +6755,8 @@ function roomMediaApplyLayout() {
       positionReaderRow(rowIdx, 'auto');
       roomHoldRowInView(rowIdx);
     };
-    try { requestAnimationFrame(restore); } catch (_) { setTimeout(restore, 0); }
+    if (reposition) restore();
+    else try { requestAnimationFrame(restore); } catch (_) { setTimeout(restore, 0); }
   };
   // Учебный режим: окно таблицы — flex-остаток, считать нечего. Но КЛАСС обязан
   // остаться: по нему roomMediaFollowRange решает, какой скроллер двигать, и без него
@@ -6742,14 +6768,35 @@ function roomMediaApplyLayout() {
     return;
   }
   if (mediaVisible) {
+    const intent = roomMediaResumeViewport;
+    const localVideo = intent && stage && !stage.hidden && stage.querySelector('video');
+    const youtubeMount = intent && yt && !yt.hidden && roomMediaAudio?.video?.videoId;
+    const videoVisible = localVideo || (youtubeMount && yt.querySelector('iframe'));
+    const handoff = intent && intent.epoch === readerOpenEpoch && videoVisible;
+    // If the learner has already inspected other rows, carry that visual position
+    // across the change of scroll container without changing the saved working row.
+    const manualRow = intent?.userMoved && !wasMediaScroll && (localVideo || youtubeMount)
+      ? currentTopRowIdx() : null;
     wrap.classList.add('room-media-scroll');
+    const resumeViewport = handoff && intent.row === _sessionLastRow && !intent.userMoved &&
+      matchMedia('(max-width: 599px)').matches;
+    const handoffToAudio = intent && !localVideo && stage && !stage.hidden && !roomMediaAudio?.video?.videoId;
+    if (handoff || handoffToAudio) clearRoomMediaResumeViewport();
+    // Instant also aborts an opening scrollIntoView that is still animating.
+    if (resumeViewport) window.scrollTo({ top: 0, behavior: 'instant' });
     // высота окна таблицы = остаток вьюпорта под плеером (rect.top меряется при странице
     // вверху — openReader всегда стартует с scrollTo(0,0); отрицательный top клампится)
     const h = Math.max(220, window.innerHeight - Math.max(0, wrap.getBoundingClientRect().top) - 10);
     wrap.style.maxHeight = h + 'px';
-    // Media resolution is asynchronous. Resume may already have positioned the page-level
-    // scroller; when this inner scroller appears, carry the same logical row into it.
-    preserveWorkingRow();
+    // Transfer the same working row to the inner scroller. If YouTube's mount
+    // changed layout before the iframe appeared, re-anchor once at its final height.
+    if (manualRow != null) {
+      const row = wrap.querySelector('tr[data-row-idx="' + manualRow + '"]');
+      if (row) {
+        const visibleTop = Math.max(readerBarOffset(), wrap.getBoundingClientRect().top);
+        wrap.scrollTop += row.getBoundingClientRect().top - visibleTop;
+      }
+    } else if (handoffToAudio || !intent?.userMoved) preserveWorkingRow(resumeViewport);
   } else {
     wrap.classList.remove('room-media-scroll');
     wrap.style.maxHeight = '';
@@ -7387,11 +7434,18 @@ function restoreReaderPosition(textId, opts, loaded) {
     // Repaint it after normal open/reload without creating a write or completion claim.
     _sessionLastRow = workingTarget;
     setCurrentWorkingRow(workingTarget);
-    if (opts && opts.resume) { positionReaderRow(workingTarget, 'auto'); roomHoldRowInView(workingTarget); }
+    if (opts && opts.resume) {
+      armRoomMediaResumeViewport(workingTarget, opts);
+      positionReaderRow(workingTarget, 'auto');
+      roomHoldRowInView(workingTarget);
+    }
     return;
   }
-  if (opts && opts.resume) { scrollToReaderRow(target); roomHoldRowInView(target); }   // explicit continue-card tap → jump
-  else {
+  if (opts && opts.resume) {   // explicit continue-card tap → jump
+    armRoomMediaResumeViewport(target, opts);
+    scrollToReaderRow(target);
+    roomHoldRowInView(target);
+  } else {
     // Normal open keeps R4's non-jumping resume banner, but the saved row is still the
     // semantic working location. Seed only the session mirror so rerenders retain it;
     // no progress write and no completion/furthest claim are created here.
@@ -9604,6 +9658,7 @@ async function openReader(textId, title, opts) {
   const requestedEpoch = opts && Number(opts._readerOpenEpoch);
   const openEpoch = Number.isInteger(requestedEpoch) && requestedEpoch > 0 ? requestedEpoch : ++readerOpenEpoch;
   if (openEpoch !== readerOpenEpoch) return;
+  clearRoomMediaResumeViewport();
   cancelReaderRenderWork();
   readerLearningNiqqud = null;
   $('readerLearningNiqqud')?.remove();
@@ -9875,6 +9930,7 @@ async function closeReader(options) {
   // A word card belongs to the text: leaving the text closes it (it would otherwise linger
   // over the shelves — after R10 as a bottom sheet in place of the docked panel).
   try { if (window.ReaderMorph && typeof window.ReaderMorph.isSheetOpen === 'function' && window.ReaderMorph.isSheetOpen()) window.ReaderMorph.closeSheet(); } catch (_) {}
+  clearRoomMediaResumeViewport();
   const presentationRestore = !!(options && options.presentationRestore);
   const returnStartedAt = performance.now();
   readerOpenEpoch++;

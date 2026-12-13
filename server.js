@@ -1477,7 +1477,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/studio-media-editor.js?v=628",
   "/js/learning-compass-core.js",
   "/library.html",
-  "/js/library-ui.js?v=1014",
+  "/js/library-ui.js?v=1017",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-prefs.js?v=920",
@@ -1530,9 +1530,9 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/corpus-place-parse.js?v=785",
   "/js/morph-host.js?v=807",
   "/js/room-b6-core.js?v=971",
-  "/css/studio-catalog.css?v=1009",
+  "/css/studio-catalog.css?v=1017",
   "/js/studio-topics.js?v=1009",
-  "/js/studio-catalog.js?v=1009",
+  "/js/studio-catalog.js?v=1017",
   "/db/local-db.js?v=1010",
   "/db/migrations.js?v=1009",
   "/db/db-worker.js",
@@ -1573,9 +1573,9 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/table-niqqud-normalizer.js?v=735",
   "/js/product-telemetry.js?v=669",
   "/i18n/index.js?v=999",
-  "/i18n/locales/ru.js?v=1016",
-  "/i18n/locales/en.js?v=1016",
-  "/i18n/locales/he.js?v=1016",
+  "/i18n/locales/ru.js?v=1017",
+  "/i18n/locales/en.js?v=1017",
+  "/i18n/locales/he.js?v=1017",
 ];
 let shellIntegrityCache = null;
 function shellIntegrity() {
