@@ -102,7 +102,7 @@ function createOverviewItems({ db, now = () => Date.now(), index = null }) {
       d = latest && latest.day;
       if (!d) return null;
     }
-    const rows = await dbAll(db, `SELECT i.*, e.slot edition_slot, e.published_at edition_published_at FROM news_overview_items i
+    const rows = await dbAll(db, `SELECT i.*, e.slot edition_slot, COALESCE(e.overview_published_at, i.created_at) edition_published_at FROM news_overview_items i
       LEFT JOIN news_editions e ON e.edition_id = i.edition_id WHERE i.day=?`, [d]);
     if (!rows.length) {
       const old = await dbGet(db, 'SELECT * FROM news_overviews WHERE day=?', [d]);
@@ -125,7 +125,7 @@ function createOverviewItems({ db, now = () => Date.now(), index = null }) {
           paywalled: it.paywalled ? 1 : 0, edition_slot: null, edition_published_at: null, changed_at: null, updated_at: '' });
       }
     }
-    const editions = await dbAll(db, `SELECT edition_id, slot, published_at, target_ready_at FROM news_editions WHERE day=? AND published_at IS NOT NULL ORDER BY published_at`, [d]);
+    const editions = await dbAll(db, `SELECT edition_id, slot, overview_published_at AS published_at, target_ready_at FROM news_editions WHERE day=? AND overview_published_at IS NOT NULL ORDER BY overview_published_at`, [d]);
     const stories = new Map(), byKey = new Map();
     for (const r of rows) {
       const it = { item_key: r.item_key, outlet_id: r.outlet_id, url: r.url, published_at: r.published_at, section: r.section, title_he: r.title_he, title_ru: r.title_ru || '',

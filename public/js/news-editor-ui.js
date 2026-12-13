@@ -126,13 +126,23 @@
     if (!editions.length) { box.appendChild(h(doc, "p", { class: "ne-muted", text: t("newsEditor.editions.empty", "Выпусков ещё не было") })); return box; }
     var STATUS = { archived: "ждёт dot", downloaded: "у dot", published: "опубликован", partial: "опубликован частично", superseded: "заменён следующим", skipped: "пропущен", failed: "ошибка", building: "собирается" };
     editions.forEach(function (e) {
-      var done = e.status === "published" || e.status === "partial";
+      var done = !!e.published_at;
+      var o = e.overview_result;
+      var overview = done
+        ? t("newsEditor.editions.overviewPublished", "Обзор опубликован") + " " + ilTime(e.published_at)
+        : t("newsEditor.editions.overviewPending", "Обзор ещё не опубликован");
+      if (o && Number.isInteger(o.inserted) && Number.isInteger(o.updated)) {
+        overview += " · " + t("newsEditor.editions.overviewCounts", "новых {new}, обновлено {updated}")
+          .replace("{new}", String(o.inserted)).replace("{updated}", String(o.updated));
+      }
+      var lessons = t("newsEditor.editions.lessonCount", "Учебных материалов: {n}").replace("{n}", String(e.published_count || 0))
+        + (e.lesson_published_at ? " · " + ilTime(e.lesson_published_at) : "");
       var verdict = ["skipped", "superseded", "failed", "building"].indexOf(e.status) >= 0 ? "" : e.late ? t("newsEditor.editions.late", "опоздал") : done ? t("newsEditor.editions.onTime", "вовремя") : "";
       var line = h(doc, "div", { class: "ne-pack ne-edition", "data-edition": e.edition_id, "data-status": e.status, "data-late": e.late ? "true" : "false" }, [
         h(doc, "strong", { text: e.day + " · " + t("news.slotShort." + e.slot, SLOT_SHORT[e.slot] || e.slot) }),
-        h(doc, "span", { text: t("newsEditor.editions.status." + e.status, STATUS[e.status] || e.status) + (verdict ? " · " + verdict : "") }),
-        h(doc, "span", { class: "ne-muted", text: [t("newsEditor.editions.cut", "срез") + " " + ilTime(e.cut_at || e.cutoff_at), t("newsEditor.editions.downloaded", "скачан") + " " + ilTime(e.downloaded_at),
-          t("newsEditor.editions.published", "опубликован") + " " + ilTime(e.published_at)].join(" · ") }),
+        h(doc, "span", { text: (["published", "partial"].indexOf(e.status) >= 0 && !done ? lessons : t("newsEditor.editions.status." + e.status, STATUS[e.status] || e.status)) + (verdict ? " · " + verdict : "") }),
+        h(doc, "span", { class: "ne-muted", text: [t("newsEditor.editions.cut", "срез") + " " + ilTime(e.cut_at || e.cutoff_at), t("newsEditor.editions.downloaded", "скачан") + " " + ilTime(e.downloaded_at), overview].join(" · ") }),
+        h(doc, "span", { class: "ne-muted", text: lessons }),
         h(doc, "span", { class: "ne-muted", text: t("newsEditor.editions.counts", "статей {m} · в обзоре {o} · на переделке {r}").replace("{m}", String(e.main_count || 0))
           .replace("{o}", String(e.overview_count || 0)).replace("{r}", String(e.rework_count || 0)) + (e.refused_count ? " · " + t("newsEditor.editions.refused", "отказано или пропущено: {n}").replace("{n}", String(e.refused_count)) : "") })]);
       // The owner's «Посмотреть» reserves nothing; «Скачать для dot» reserves the articles for dot, as dot's own download does.

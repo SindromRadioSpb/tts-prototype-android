@@ -1,0 +1,8 @@
+# News overview identity and release clocks
+2026-12-13 · baseline ea9a1452
+
+- Ynet: use article headline markup/metadata, not a navigation <h1>. Reject rubric-only RSS fallback; retain an ordinary valid RSS headline if there is no extractable article.
+- Editorial archive and public links keep their original item keys. For supported Haaretz article routes, publisher UUID across ordinary and .premium is a separate, presentation-only identity. Count aliases once for story ranking. In the day overview group before pagination; keep nested source links/updates, learning links, search, tags and the flat API intact. Same outlet plus fuzzy story bucket is not enough: a strict common lead and title evidence must also match.
+- Road-incident clusters refuse a match when both articles unambiguously name different places. Unknown locations are not positive evidence. The historical store is not rewritten.
+- Separate overview and actual first lesson release clocks. An accepted lesson does not advance the public overview clock or block retry. A successfully accepted overview may update earlier cards and insert none; retain previous edition assignments and show honest counts. Backfill historic overview clocks only from raw stored edition rows; do not infer them from a legacy mixed publish flag. Keep first_upload_at independent for existing lease/close/review accounting.
+- Acceptance: replay both Haaretz URL forms, a real Ynet navigation collision and unrelated News08 accidents; include legitimate same-event development and across-page alias display. Replay lesson-first and update-only overview through the official pack importer and public status endpoint. Confirm historical read-only IDs/links and cache-asset parity.

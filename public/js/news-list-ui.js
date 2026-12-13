@@ -39,6 +39,9 @@
     if (s.story) q.set("story", s.story);
     if (s.q) q.set("q", s.q);
     if (s.sort && s.sort !== "fresh") q.set("sort", s.sort);
+    // Only the daily overview opts in, including its already-filtered editions. Search, tag,
+    // favourite, outlet and explicit story results keep their original individual rows.
+    if (s.view === "overview" && !s.outlet && !s.from && !s.to && !s.story && !s.q && !s.star && !s.tag && !keys) q.set("group_updates", "1");
     if (keys) q.set("keys", keys.slice(0, 150).join(","));
     else { if (s.star) q.set("star", "1"); if (s.tag) q.set("tag", s.tag); }
     if (cursor) q.set("cursor", cursor);
@@ -268,8 +271,9 @@
       paint(M.marksOf(r));
       return bar;
     }
-    function rowEl(r) {
-      var el = r.card && !(ctx.noHeavy && ctx.noHeavy() && r.card.heavy) ? ctx.renderCard(r.card) : r.card ? null : ctx.renderItem(r);
+    function rowEl(r, inUpdates) {
+      var el = r.card && !(ctx.noHeavy && ctx.noHeavy() && r.card.heavy) ? ctx.renderCard(r.card) : r.card ? null
+        : inUpdates && ctx.renderUpdate ? ctx.renderUpdate(r) : ctx.renderItem(r);
       if (!el) return null;
       var extra = [];
       if (ctx.orders && r.kind === "slice") { var ob = orderBox(r); if (ob) extra.push(ob); }
@@ -278,10 +282,15 @@
         el.addEventListener("click", function (e) { var a = e.target && e.target.closest && e.target.closest('a[href*="/library.html?news="]'); if (a) { r.read = true; Promise.resolve(M.read(r)).catch(function () {}); } });
       }
       if (r.snippet) extra.push(h(doc, "p", { class: "nw-snippet", dir: "auto", text: r.snippet }));
-      if (r.story_key && !s.story) {
+      if (!inUpdates && r.story_key && !s.story) {
         var st = h(doc, "button", { type: "button", class: "nw-link-btn nw-story-link", text: t("news.list.story", "весь сюжет") });
         st.addEventListener("click", function () { ctx.go(Object.assign({}, s, { story: r.story_key })); });
         extra.push(st);
+      }
+      if (!inUpdates && s.view === "overview" && Array.isArray(r.overview_updates)) {
+        var updates = r.overview_updates.filter(function (u) { return u && u.kind === "slice" && u.item_key !== r.item_key; })
+          .map(function (u) { return rowEl(u, true); }).filter(Boolean);
+        if (updates.length) extra.push(renderPublisherUpdates(doc, updates, t));
       }
       if (!extra.length) return el;
       var box = h(doc, "div", { class: "nw-list-row" }, [el]);
@@ -354,5 +363,9 @@
     return api;
   }
 
+  function renderPublisherUpdates(doc, updates, t) {
+    var summary = h(doc, "summary", { text: fill(t("news.overview.publisherUpdates", "Обновления и ссылки · {n}"), { n: updates.length }) });
+    return h(doc, "details", { class: "nw-ov-more nw-publisher-updates" }, [summary].concat(updates));
+  }
   return { render: render, listUrl: listUrl, activeFilters: activeFilters };
 });

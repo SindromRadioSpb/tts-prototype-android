@@ -247,6 +247,7 @@ function mountNewsRoutes(app, { repo, editorAuth, resolveUser, audit = () => {},
     // An empty keys= is a filter too: a visitor with no matching marks sees nothing, not everything (review W4 I1).
     if (q.keys !== undefined) { const raw = String(q.keys).split(',').filter(Boolean); if (raw.length > 150) bad('keys'); p.keys = raw.filter(k => /^na_[0-9a-f]{24}$/.test(k)); }
     if (q.translated === '1') p.translatedOnly = true;
+    if (q.group_updates === '1') p.groupUpdates = true;
     if (q.star === '1') p.star = true;
     if (q.tag) { const tag = validTag(String(q.tag)); if (!tag) bad('tag'); p.tag = tag; }
     return p;
@@ -265,9 +266,10 @@ function mountNewsRoutes(app, { repo, editorAuth, resolveUser, audit = () => {},
       delete p.tag; delete p.star;
       const out = await list.list(p);
       if (user) {
-        const keys = out.items.map(i => i.item_key), m = await marks.marksFor(user.id, keys), r = await marks.readSet(user.id, keys);
+        const visible = out.items.flatMap(i => [i, ...(i.overview_updates || [])]);
+        const keys = visible.map(i => i.item_key), m = await marks.marksFor(user.id, keys), r = await marks.readSet(user.id, keys);
         const ord = orders && user.kind === 'owner' ? await orders.forItems(keys) : null;
-        for (const i of out.items) { i.marks = m.get(i.item_key) || []; if (r.has(i.item_key)) i.read = true; if (ord && ord.get(i.item_key)) i.order = ord.get(i.item_key); }
+        for (const i of visible) { i.marks = m.get(i.item_key) || []; if (r.has(i.item_key)) i.read = true; if (ord && ord.get(i.item_key)) i.order = ord.get(i.item_key); }
       }
       res.set('Cache-Control', out.building || user ? 'private, no-store' : 'public, max-age=30');
       res.json({ ok: true, ...out });

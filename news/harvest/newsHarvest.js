@@ -15,7 +15,7 @@ const AdmZip = require('adm-zip');
 const C = require('../newsPackCore');
 const Outlets = require('../../public/js/news-outlets');
 const { SOURCES, canFetchArchiveImage } = require('./newsHarvestSources');
-const { extractArticle, israelIso } = require('./newsExtract');
+const { extractArticle, israelIso, isYnetRubric } = require('./newsExtract');
 const { splitSentences } = require('./newsText');
 const { refineSection } = require('./newsStories');
 const { resumeFeed, RECOVERY_WINDOW, RECOVERED } = require('./newsRelayRecovery');
@@ -363,6 +363,10 @@ function createNewsHarvester({ db, dataDir, fetchImpl = globalThis.fetch, loadSh
       await sleep(delayMs);
       const r = extractArticle(page.buf.toString('utf8'), { url: row.url, source: src, feed: { pubDate: row.feed_pub_at, section_he: row.feed_section, image: row.feed_image } });
       if (!r.ok && r.reason === 'PROMOTED') { await dbRun(db, `UPDATE news_harvest_items SET status='failed', reason='PROMOTED' WHERE url_key=?`, [row.url_key]); return; }
+      if (!r.ok && row.outlet_id === 'ynet' && isYnetRubric(row.feed_title)) {
+        await fail('NO_TITLE', row.attempts >= 2);
+        return;
+      }
       if (!r.ok) {
         // Not an article page we can read (a video, a gallery): still a headline of the day.
         await dbRun(db, `UPDATE news_harvest_items SET status='ready', reason=?, title_he=?, published_at=?, section=?, content_type='news', full_ok=0 WHERE url_key=?`,
@@ -1108,9 +1112,20 @@ function createNewsHarvester({ db, dataDir, fetchImpl = globalThis.fetch, loadSh
       seen.add(row.url_key);
       await attempt(row, r.code, schedule);
     }
-    const any = published || overview; // «Обновлено в …» moves only when readers got something
-    await dbRun(db, `UPDATE news_editions SET first_upload_at=COALESCE(first_upload_at, ?), published_at=CASE WHEN ? THEN COALESCE(published_at, ?) ELSE published_at END, report_json=? WHERE edition_id=?`,
-      [t, any ? 1 : 0, t, JSON.stringify({ ...rep, accounted: [...seen], packs: (rep.packs || 0) + 1 }), e.edition_id]);
+    const overviewAccepted = overview === true || (overview && overview.status === 'published');
+    const overviewResult = overviewAccepted && typeof overview === 'object'
+      ? { inserted: overview.inserted ?? null, updated: overview.updated ?? null, items: overview.items ?? null }
+      : null;
+    const lessonAccepted = items.some(it => it?.article_id && ['published', 'revised', 'archived'].includes(it.status) && it.work_id);
+    const any = published || overviewAccepted; // «Обновлено в …» moves only when readers got something
+    await dbRun(db, `UPDATE news_editions SET first_upload_at=COALESCE(first_upload_at, ?),
+      published_at=CASE WHEN ? THEN COALESCE(published_at, ?) ELSE published_at END,
+      overview_published_at=CASE WHEN ? THEN COALESCE(overview_published_at, ?) ELSE overview_published_at END,
+      lesson_published_at=CASE WHEN ? THEN COALESCE(lesson_published_at, ?) ELSE lesson_published_at END,
+      report_json=? WHERE edition_id=?`,
+      [t, any ? 1 : 0, t, overviewAccepted ? 1 : 0, t, lessonAccepted ? 1 : 0, t,
+        JSON.stringify({ ...rep, ...(!e.overview_published_at && overviewResult ? { first_overview: overviewResult } : {}),
+          accounted: [...seen], packs: (rep.packs || 0) + 1 }), e.edition_id]);
     await refreshEdition(e.edition_id);
     return { edition_id: e.edition_id, published };
   }
@@ -1142,10 +1157,12 @@ function createNewsHarvester({ db, dataDir, fetchImpl = globalThis.fetch, loadSh
   };
 
   // ---- the editions API -----------------------------------------------------------------------------
-  const lateOf = e => !!e.target_ready_at && (e.published_at ? e.published_at > e.target_ready_at : (!['skipped', 'superseded', 'failed'].includes(e.status) && iso(now()) > e.target_ready_at));
+  const lateOf = e => !!e.target_ready_at && (e.overview_published_at ? e.overview_published_at > e.target_ready_at : (!['skipped', 'superseded', 'failed'].includes(e.status) && iso(now()) > e.target_ready_at));
   const shape = e => ({ edition_id: e.edition_id, day: e.day, slot: e.slot, trigger: e.trigger, status: e.status, cutoff_at: e.cutoff_at, target_ready_at: e.target_ready_at,
     build_started_at: e.build_started_at, failure_code: e.status === 'failed' ? (parse(e.report_json)?.error === 'STALE' ? 'STALE' : 'ARCHIVE_BUILD_FAILED') : null,
-    cut_at: e.cut_at, archive_ready_at: e.archive_ready_at, downloaded_at: e.downloaded_at, published_at: e.published_at, late: lateOf(e), main_count: e.main_count,
+    cut_at: e.cut_at, archive_ready_at: e.archive_ready_at, downloaded_at: e.downloaded_at, published_at: e.overview_published_at,
+    overview_published_at: e.overview_published_at, lesson_published_at: e.lesson_published_at,
+    overview_result: parse(e.report_json)?.first_overview || null, late: lateOf(e), main_count: e.main_count,
     overview_count: e.overview_count, published_count: e.published_count, rework_count: e.rework_count, refused_count: e.refused_count || 0, extras_count: e.extras_count,
     has_file: !!(e.file_name && fs.existsSync(path.join(dir, path.basename(e.file_name)))) });
   async function listEditions(limit = 28) {
@@ -1157,13 +1174,15 @@ function createNewsHarvester({ db, dataDir, fetchImpl = globalThis.fetch, loadSh
     // A downloaded one only after a grace period (dot may still be translating it), marked retry.
     const schedule = await loadSchedule(), grace = iso(now() - Math.min(3600e3, schedule.leaseHours * 1800e3));
     const e = await dbGet(db, `SELECT * FROM news_editions WHERE file_name IS NOT NULL AND closed_at IS NULL
-      AND (status='archived' OR (status='downloaded' AND first_upload_at IS NULL AND downloaded_at < ?)) ORDER BY COALESCE(cut_at, cutoff_at) ASC LIMIT 1`, [grace]);
-    return e ? { ...shape(e), ...(e.status === 'downloaded' ? { retry: true } : {}), download: '/api/news/editor/editions/' + e.edition_id + '/download' } : null;
+      AND (status='archived' OR (downloaded_at < ? AND (
+        (status='downloaded' AND first_upload_at IS NULL) OR
+        (status IN ('downloaded','partial','published') AND overview_count>0 AND overview_published_at IS NULL)))) ORDER BY COALESCE(cut_at, cutoff_at) ASC LIMIT 1`, [grace]);
+    return e ? { ...shape(e), ...(e.status !== 'archived' ? { retry: true } : {}), download: '/api/news/editor/editions/' + e.edition_id + '/download' } : null;
   }
   // For the site: the last ready edition and what comes next — never «now».
   async function status() {
     const schedule = await loadSchedule(), t = now();
-    const last = await dbGet(db, `SELECT day, slot, published_at FROM news_editions WHERE published_at IS NOT NULL ORDER BY published_at DESC LIMIT 1`);
+    const last = await dbGet(db, `SELECT day, slot, overview_published_at AS published_at, report_json FROM news_editions WHERE overview_published_at IS NOT NULL ORDER BY overview_published_at DESC LIMIT 1`);
     let next = null;
     const today = dayOf(t, schedule), tomorrow = new Date(Date.parse(today + 'T12:00:00Z') + 86400e3).toISOString().slice(0, 10); // calendar, not +24 h (DST)
     for (const day of [today, tomorrow]) {
@@ -1171,7 +1190,7 @@ function createNewsHarvester({ db, dataDir, fetchImpl = globalThis.fetch, loadSh
         CASE WHEN build_started_at IS NULL AND report_json = '{"error":"STALE"}' THEN 1 ELSE 0 END AS legacy_stale
         FROM news_editions WHERE day=?`, [day]);
       const slots = slotTimes(day, schedule);
-      const lastDone = Math.max(-1, ...slots.map((s, i) => eds.some(e => e.slot === s.slot && e.published_at) ? i : -1));
+      const lastDone = Math.max(-1, ...slots.map((s, i) => eds.some(e => e.slot === s.slot && e.overview_published_at) ? i : -1));
       const passedOver = x => { const mine = eds.filter(e => e.slot === x.slot); return mine.some(e => ['skipped', 'superseded'].includes(e.status)) || failedBuildCount(mine) >= 2; };
       const s = slots.slice(lastDone + 1).find(x => !passedOver(x) || x.cutoffMs > t);
       if (!s) continue;
@@ -1181,7 +1200,7 @@ function createNewsHarvester({ db, dataDir, fetchImpl = globalThis.fetch, loadSh
       next = { slot: s.slot, day, target_ready_at: readyAt, state };
       break;
     }
-    return { last_ready: last ? { slot: last.slot, day: last.day, published_at: last.published_at } : null, next };
+    return { last_ready: last ? { slot: last.slot, day: last.day, published_at: last.published_at, ...(parse(last.report_json)?.first_overview ? { overview_result: parse(last.report_json).first_overview } : {}) } : null, next };
   }
   // The owner's «Проверить»: never beside a poll or an edition (one request per site at a time).
   const probeNow = outletId => exclusive(() => probeOutlet(outletId));

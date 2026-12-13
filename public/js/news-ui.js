@@ -289,6 +289,9 @@
       var at = st.last_ready.published_at, same = israelDate(Date.parse(at)) === israelDate(now);
       parts.push((same ? fill(t("news.status.ready", "Обновлено в {time}"), { time: israelTime(at, loc) })
         : fill(t("news.status.readyOn", "Обновлено {date} в {time}"), { date: israelDayLabel(at, loc), time: israelTime(at, loc) })) + " · " + slotName(st.last_ready.slot, t));
+      var result = st.last_ready.overview_result;
+      if (result && result.inserted === 0 && Number.isInteger(result.updated) && result.updated > 0)
+        parts.push(fill(t("news.status.overviewRefreshed", "Новых карточек нет; обновлено ранее опубликованных: {n}"), { n: result.updated }));
     }
     if (st.next) {
       var n = st.next;
@@ -374,9 +377,26 @@
     var box = ovItem(doc, it, t, true, opts);
     if (it.work_id) box.appendChild(h(doc, "a", { class: "nw-button nw-ov-read", href: readerHref({ work_id: it.work_id }, opts.returnTo), text: t("news.overview.read", "Читать с переводом и огласовкой") }));
     // «Читать оригинал» (findability W3): the outlet's text as is, while its body is kept on the server.
-    else if (opts.rawLink && it.full_ok && !it.paywalled && it.body_until && Date.parse(it.body_until) > (opts.now || Date.now()))
-      box.appendChild(h(doc, "a", { class: "nw-button nw-button-quiet nw-ov-raw", href: readerHref({ work_id: it.item_key + ".rw" }, opts.returnTo), text: t("news.list.readRaw", "Открыть оригинал") }));
+    else {
+      var raw = overviewRawLink(doc, it, t, opts);
+      if (raw) box.appendChild(raw);
+    }
     return box;
+  }
+  function overviewRawLink(doc, it, t, opts) {
+    return opts.rawLink && it.full_ok && !it.paywalled && it.body_until && Date.parse(it.body_until) > (opts.now || Date.now())
+      ? h(doc, "a", { class: "nw-button nw-button-quiet nw-ov-raw", href: readerHref({ work_id: it.item_key + ".rw" }, opts.returnTo), text: t("news.list.readRaw", "Открыть оригинал") }) : null;
+  }
+  // Alias links do not repeat the headline and lead. Meaningful updates use the full card,
+  // including source, publication time, every available translation and raw reader link.
+  function renderOverviewUpdateItem(doc, it, opts) {
+    opts = opts || {};
+    var t = opts.t || function (k, f) { return f; };
+    var link = it.overview_link_only === true ? originalLink(doc, it, t) : null;
+    if (!link) return renderOverviewItem(doc, it, opts);
+    return h(doc, "div", { class: "nw-ov-item nw-ov-url-alias" }, [
+      h(doc, "p", { class: "nw-ov-meta" }, [t("news.overview.publisherAlias", "Другая ссылка на ту же статью"),
+        it.paywalled ? " · " + t("news.overview.paywalled", "платная") : "", " · ", link]), overviewRawLink(doc, it, t, opts)]);
   }
   // One story: its main article big (the one with a full study article first), the other outlets folded.
   function renderStory(doc, story, opts) {
@@ -702,6 +722,7 @@
         replaceUrl: function (next) { try { win.history.replaceState({}, "", stateHref(next)); } catch (_) {} },
         isCurrent: function () { return my === token; },
         renderItem: function (row) { return renderOverviewItem(doc, row, { t: t, returnTo: returnTo, lastVisit: lastVisit, locale: locale(), showTime: true, day: row.day, rawLink: true, liveCard: state.view === "overview" && row.kind === "slice" }); },
+        renderUpdate: function (row) { return renderOverviewUpdateItem(doc, row, { t: t, returnTo: returnTo, lastVisit: lastVisit, locale: locale(), showTime: true, day: row.day, rawLink: true, liveCard: true }); },
         renderCard: function (card) { return renderCard(doc, card, { t: t, returnTo: returnTo, locale: locale(), manage: manageOpts() }); },
         noHeavy: noHeavy, setNoHeavy: function (v) { store.set(HEAVY_KEY, v ? "1" : "0"); },
       });
@@ -734,5 +755,5 @@
     probeManage().then(render, render);
     syncPrefs();
   }
-  return { splitLearn: splitLearn, renderOverviewItem: renderOverviewItem, renderStorageBanner: renderStorageBanner, renderStatusLine: renderStatusLine, filterByEdition: filterByEdition, installUpdateGate: installUpdateGate, renderStory: renderStory, storyGroup: storyGroup, renderCard: renderCard, renderOutletTile: renderOutletTile, renderHomeGroups: renderHomeGroups, renderPrefsPanel: renderPrefsPanel, parseState: parseState, stateHref: stateHref, timeAgo: timeAgo, readerHref: readerHref, SECTIONS: SECTIONS, boot: boot };
+  return { splitLearn: splitLearn, renderOverviewItem: renderOverviewItem, renderOverviewUpdateItem: renderOverviewUpdateItem, renderStorageBanner: renderStorageBanner, renderStatusLine: renderStatusLine, filterByEdition: filterByEdition, installUpdateGate: installUpdateGate, renderStory: renderStory, storyGroup: storyGroup, renderCard: renderCard, renderOutletTile: renderOutletTile, renderHomeGroups: renderHomeGroups, renderPrefsPanel: renderPrefsPanel, parseState: parseState, stateHref: stateHref, timeAgo: timeAgo, readerHref: readerHref, SECTIONS: SECTIONS, boot: boot };
 });

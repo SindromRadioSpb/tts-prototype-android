@@ -159,7 +159,7 @@ test('index row keeps the edition time (the «новое в» and since-last-vis
   const db = await openDb(), ix = createNewsIndex({ db, now: () => NOW });
   const { createOverviewItems } = require('../db/newsOverviewItems');
   const ed = 'ne_' + 'e'.repeat(18);
-  await run(db, `INSERT INTO news_editions(edition_id, day, slot, trigger, status, published_at) VALUES (?,?,?,'schedule','published',?)`, [ed, '2026-11-21', 'evening', '2026-11-21T16:04:00.000Z']);
+  await run(db, `INSERT INTO news_editions(edition_id, day, slot, trigger, status, overview_published_at) VALUES (?,?,?,'schedule','published',?)`, [ed, '2026-11-21', 'evening', '2026-11-21T16:04:00.000Z']);
   const h = await harvestRow(db);
   await createOverviewItems({ db, now: () => NOW, index: ix }).upsert({ schema: 'linguistpro-news-overview', schema_version: 2, edition_id: ed, day: '2026-11-21', slot: 'evening',
     stories: [{ story_key: 'S', items: [{ item_key: h.url_key, outlet_id: 'ynet', url: URL1, title_he: h.title_he, title_ru: 'Т' }] }] });
