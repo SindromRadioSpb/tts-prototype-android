@@ -82,7 +82,7 @@
       if (last < s.length) frag.appendChild(doc.createTextNode(s.slice(last)));
       return frag;
     }
-    function glyphText(node, s) { if (GLYPH.test(s)) node.appendChild(glyphSpans(s)); else node.textContent = s; }
+    function glyphText(node, s) { if (GLYPH.test(s)) node.appendChild(glyphSpans(s)); else if (globalThis.LearningBidi) node.appendChild(globalThis.LearningBidi.fragment(doc, s)); else node.textContent = s; }
     // The word layer re-wraps Hebrew cells after rendering and leaves the glyphs bare. Idempotent: a wrapped glyph
     // sits inside .atlas-circled/.atlas-vec and is skipped, so the observer below settles after one pass.
     function wrapGlyphs(rootEl) {
@@ -742,7 +742,7 @@
     function looksTex(s) { return /\\[A-Za-z]+|[_^]\{|[A-Za-zα-ωΑ-Ω\]][_^][A-Za-z0-9]/.test(s); }
     function texNodes(src) {
       src = String(src == null ? '' : src);
-      if (!looksTex(src)) return [src];
+      if (!looksTex(src)) return [globalThis.LearningBidi?.fragment(doc, src) ?? src];
       var i = 0, out = [], buf = '';
       function flat(text) { return texNodes(text).map(function (n) { return typeof n === 'string' ? n : n.textContent; }).join(''); }
       function group() {                       // {…} or one token, as plain text
