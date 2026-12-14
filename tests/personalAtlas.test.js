@@ -146,7 +146,7 @@ test('personal atlas HTTP routes enforce session and serve only authorized priva
   install(app,{db,origin:()=> 'http://127.0.0.1',requireUser:(req,res)=>{
     if(!['a','b'].includes(req.get('Test-Owner'))){res.status(401).json({error:'AUTH_REQUIRED'});return null;}
     return {user:{id:req.get('Test-Owner')}};
-  },requireCsrf:()=>false,artifacts:{CONSENT_KEY:'cloud_texts',REQUIRED_CONSENT_VERSION:'test-v',hasConsentVersioned:async()=>({ok:true})}});
+  },requireCsrf:(req,res)=>{if(req.get('Test-CSRF')==='ok')return true;res.status(403).json({error:'CSRF_REQUIRED'});return false;},artifacts:{CONSENT_KEY:'cloud_texts',REQUIRED_CONSENT_VERSION:'test-v',hasConsentVersioned:async()=>({ok:true})}});
   const server=await new Promise((resolve,reject)=>{const s=app.listen(0,'127.0.0.1',()=>resolve(s));s.on('error',reject);});
   t.after(()=>{server.close();sql.close();});
   const b='http://127.0.0.1:'+server.address().port+'/api/me/assistant/atlases';
@@ -157,6 +157,15 @@ test('personal atlas HTTP routes enforce session and serve only authorized priva
   assert.equal((await get('/'+ready.id+'/images/'+uploaded.sha256,'b')).status,404);
   assert.equal((await get('/'+ready.id+'/search.json','b')).status,404);
   assert.equal((await get('', 'b').then(r=>r.json())).atlases.length,0);
+  const localPackage={package:p,images:{[uploaded.image_ref]:jpeg.toString('base64')}};
+  const send=(csrf,body=localPackage,user='a')=>fetch(b+'/import',{method:'POST',headers:{
+    'Content-Type':'application/json',...(user?{'Test-Owner':user}:{}),...(csrf?{'Test-CSRF':csrf}:{})},body:JSON.stringify(body)});
+  assert.equal((await send(null)).status,403);
+  assert.equal((await send('ok',localPackage,null)).status,401);
+  assert.equal((await send('ok',{...localPackage,images:{}})).status,400);
+  const imported=await send('ok');
+  assert.equal(imported.status,201);
+  assert.equal((await imported.json()).id,ready.id);
   const section=await get('/'+ready.id+'/sections/intro.json','a');
   assert.equal(section.status,200);
   assert.equal((await section.json()).pages[0].page,3);

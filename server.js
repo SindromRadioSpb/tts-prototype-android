@@ -229,9 +229,10 @@ app.use("/api/tutor", _tutorJson, (err, _req, res, next) => {
 const _globalJson = bodyParser.json({ limit: "10mb" });
 // The assistant connector reads its own body after the bearer check (assistant/mcp.js, 512 KB cap).
 const ASSISTANT_MCP_PATH = "/mcp/assistant";
+const PRIVATE_ATLAS_IMPORT_RE = /^\/api\/me\/assistant\/atlases\/import\/?$/i;
 // The owner's editor connector reads its own body with its own limit (docs/superpowers/plans/2026-12-11-editor-connector.md).
 const { EDITOR_MCP_PATH } = require("./assistant/oauth");
-app.use((req, res, next) => ([TELEGRAM_WEBHOOK_PATH, ASSISTANT_MCP_PATH, EDITOR_MCP_PATH, AGENT_ACCESS_MCP_PATH, AGENT_ACCESS_TUTOR_MCP_PATH, AGENT_ACCESS_READ_TOGETHER_MCP_PATH, LEARNER_ARTIFACTS_PUT_PATH].includes(req.path) || GROUP_CORPUS_IMPORT_RE.test(req.path) || /^\/api\/yael(?:\/|$)/i.test(req.path) ? next() : _globalJson(req, res, next)));
+app.use((req, res, next) => ([TELEGRAM_WEBHOOK_PATH, ASSISTANT_MCP_PATH, EDITOR_MCP_PATH, AGENT_ACCESS_MCP_PATH, AGENT_ACCESS_TUTOR_MCP_PATH, AGENT_ACCESS_READ_TOGETHER_MCP_PATH, LEARNER_ARTIFACTS_PUT_PATH].includes(req.path) || PRIVATE_ATLAS_IMPORT_RE.test(req.path) || GROUP_CORPUS_IMPORT_RE.test(req.path) || /^\/api\/yael(?:\/|$)/i.test(req.path) ? next() : _globalJson(req, res, next)));
 
 // ── Content-Security-Policy: REPORT-ONLY rollout ───────────────────────────
 // index.html is inline-script/style heavy, so we can't enforce a strict CSP

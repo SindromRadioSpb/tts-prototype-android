@@ -12608,6 +12608,16 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 	  </div>
       <details id="scSelection" hidden><summary data-i18n="catalog.selectionActions">Действия с выбранными</summary><div></div></details>
       <section id="v3PersonalAtlases" class="sc-personal-atlas" hidden></section>
+      <section id="v3PersonalAtlasImport" class="sc-personal-atlas-import" hidden>
+        <button id="v3PersonalAtlasChoose" class="btn-secondary" type="button"></button>
+        <input id="v3PersonalAtlasFile" type="file" accept=".atlas.json,application/json" tabindex="-1" hidden />
+        <div id="v3PersonalAtlasPreview" class="sc-personal-atlas-preview" hidden></div>
+        <div class="sc-personal-atlas-actions">
+          <button id="v3PersonalAtlasSave" class="btn-primary" type="button" hidden></button>
+          <button id="v3PersonalAtlasCancel" class="btn-secondary" type="button" hidden></button>
+        </div>
+        <p id="v3PersonalAtlasImportStatus" role="status" aria-live="polite"></p>
+      </section>
       <div id="v3LibraryList" class="v3-lib-list"></div>
       <div id="scPager"></div>
 </section></div>
@@ -26829,11 +26839,143 @@ function v3StudioCatalogVisible() {
 let v3PersonalAtlasRequest = null;
 let v3PersonalAtlasEpoch = 0;
 let v3PersonalAtlases = [];
+
+let v3PersonalAtlasImport = null;
+let v3PersonalAtlasPreviewSeq = 0;
+let v3PersonalAtlasCanImport = false;
+const v3AtlasImportLimit = 20 * 1024 * 1024;
+function v3AtlasWording(ru,he,en) {
+  const locale=window.appGetLocale?.();
+  return locale==="he"?he:locale==="en"?en:ru;
+}
+function v3AtlasImportUi() {
+  return {box:v3LibEl("v3PersonalAtlasImport"),choose:v3LibEl("v3PersonalAtlasChoose"),
+    file:v3LibEl("v3PersonalAtlasFile"), preview:v3LibEl("v3PersonalAtlasPreview"),
+    save:v3LibEl("v3PersonalAtlasSave"), cancel:v3LibEl("v3PersonalAtlasCancel"), status:v3LibEl("v3PersonalAtlasImportStatus")};
+}
+function v3ClearPersonalAtlasPreview() {
+  ++v3PersonalAtlasPreviewSeq;
+  v3PersonalAtlasImport=null;
+  const ui=v3AtlasImportUi();
+  if(ui.file) ui.file.value="";
+  if(ui.preview) {ui.preview.hidden=true;ui.preview.textContent="";}
+  if(ui.save) {ui.save.hidden=true;ui.save.disabled=false;}
+  if(ui.cancel) {ui.cancel.hidden=true;ui.cancel.disabled=false;}
+  if(ui.choose) ui.choose.disabled=false;
+  if(ui.status) {ui.status.textContent="";ui.status.removeAttribute("data-kind");}
+}
+function v3AtlasImportStatus(text,error=false) {
+  const target=v3AtlasImportUi().status;
+  if(target){target.textContent=text;target.dataset.kind=error?"error":"notice";}
+}
+function v3PaintAtlasImportUi() {
+  const ui=v3AtlasImportUi();
+  if(!ui.box) return;
+  const w=v3AtlasWording;
+  ui.box.hidden=!v3PersonalAtlasCanImport;
+  ui.choose.textContent=w("Выбрать пакет атласа","בחירת חבילת אטלס","Choose atlas package");
+  ui.save.textContent=w("Добавить личный атлас","הוספת אטלס אישי","Add personal atlas");
+  ui.cancel.textContent=w("Отменить выбор","ביטול הבחירה","Cancel selection");
+}
+async function v3AtlasImportSession() {
+  const rs=await fetch("/api/auth/me",{credentials:"same-origin",cache:"no-store",redirect:"error"});
+  if(!rs.ok)return null;
+  const session=await rs.json();
+  return session?.ok===true && typeof session.csrf==="string" && session.user?.id!=null && session.session?.id!=null ? session : null;
+}
+function v3AtlasImportBadFile() {
+  return v3AtlasWording("Нужен подготовленный пакет .atlas.json с описанием и изображениями.","נדרשת חבילת ‎.atlas.json מוכנה הכוללת תיאור ותמונות.","Choose a prepared .atlas.json package with its description and images.");
+}
+async function v3PreviewPersonalAtlas(file) {
+  v3ClearPersonalAtlasPreview();
+  const seq=v3PersonalAtlasPreviewSeq, ui=v3AtlasImportUi(), w=v3AtlasWording;
+  if(!v3PersonalAtlasCanImport || !file) return;
+  if(!file.name.toLowerCase().endsWith(".atlas.json") || !file.size || file.size>v3AtlasImportLimit){
+    v3AtlasImportStatus(v3AtlasImportBadFile(),true);return;
+  }
+  ui.choose.disabled=true;
+  v3AtlasImportStatus(w("Проверяем структуру пакета…","בודקים את מבנה החבילה…","Checking package structure…"));
+  try {
+    const [source, session]=await Promise.all([file.text(),v3AtlasImportSession()]);
+    if(seq!==v3PersonalAtlasPreviewSeq||!v3StudioCatalogVisible())return;
+    if(!session){v3AtlasImportStatus(w("Войдите в аккаунт снова, затем выберите пакет.","יש להתחבר מחדש, ואז לבחור בחבילה.","Sign in again, then choose the package."),true);return;}
+    let body;
+    try { body=JSON.parse(source); } catch (_) { body=null; }
+    const pack=body?.package;
+    const sections=pack?.sections;
+    const count=Array.isArray(sections)&&sections.every(s=>Array.isArray(s?.pages)) ? sections.reduce((n,s)=>n+s.pages.length,0) : 0;
+    const title=typeof pack?.title?.ru==="string" ? pack.title.ru.trim() : "";
+    const hebrew=typeof pack?.title?.he==="string" ? pack.title.he.trim() : "";
+    if(!pack || pack.schema!=="linguistpro.personal-atlas.v1" || !body.images || Array.isArray(body.images) ||
+      typeof body.images!=="object" || !title || !hebrew || title.length>200 || hebrew.length>200 || !count) {
+      v3AtlasImportStatus(v3AtlasImportBadFile(),true);return;
+    }
+    v3PersonalAtlasImport={body,title,hebrew,count,sections:sections.length,user:String(session.user.id),session:String(session.session.id)};
+    const name=document.createElement("strong");name.textContent=(window.appGetLocale?.()==="he"?hebrew:title);name.dir="auto";
+    const meta=document.createElement("small");meta.textContent=w("Страниц: "+count+" · Разделов: "+sections.length,
+      "עמודים: "+count+" · פרקים: "+sections.length,"Pages: "+count+" · Sections: "+sections.length);
+    ui.preview.replaceChildren(name,meta);
+    ui.preview.hidden=ui.save.hidden=ui.cancel.hidden=false;
+    v3AtlasImportStatus(w("Доступ только у вас. Отправка начнётся после подтверждения.","גישה רק לך. השליחה תחל לאחר אישור.","Only you will have access. Upload starts after you confirm."));
+  } catch (_) {
+    if(seq===v3PersonalAtlasPreviewSeq) v3AtlasImportStatus(v3AtlasImportBadFile(),true);
+  } finally { if(seq===v3PersonalAtlasPreviewSeq) ui.choose.disabled=false; }
+}
+async function v3SubmitPersonalAtlas() {
+  const staged=v3PersonalAtlasImport, seq=v3PersonalAtlasPreviewSeq, ui=v3AtlasImportUi(), w=v3AtlasWording;
+  if(!staged || !v3PersonalAtlasCanImport || ui.save.disabled) return;
+  ui.save.disabled=ui.cancel.disabled=ui.choose.disabled=true;
+  v3AtlasImportStatus(w("Добавляем личный атлас…","מוסיפים אטלס אישי…","Adding the personal atlas…"));
+  try {
+    const session=await v3AtlasImportSession();
+    if(seq!==v3PersonalAtlasPreviewSeq || !v3StudioCatalogVisible())return;
+    if(!session||String(session.user.id)!==staged.user||String(session.session.id)!==staged.session){
+      v3ClearPersonalAtlasPreview();
+      v3AtlasImportStatus(w("Сеанс изменился. Проверьте аккаунт и выберите пакет заново.","החיבור השתנה. בדקו את החשבון ובחרו שוב את החבילה.","The session changed. Check the account and choose the package again."),true);
+      return;
+    }
+    const response=await fetch("/api/me/assistant/atlases/import",{method:"POST",credentials:"same-origin",cache:"no-store",redirect:"error",
+      headers:{"Content-Type":"application/json","X-LP-CSRF":session.csrf},body:JSON.stringify(staged.body)});
+    const result=await response.json().catch(()=>null);
+    if(seq!==v3PersonalAtlasPreviewSeq || !v3StudioCatalogVisible())return;
+    if(!response.ok || result?.ok!==true || result.status!=="READY" || !/^pa-[a-f0-9]{24}$/.test(result.id)){
+      const consent=result?.error==="CLOUD_CONSENT_REQUIRED";
+      v3AtlasImportStatus(consent ? w("Включите облачное хранение личных материалов и повторите.","יש להפעיל אחסון ענן לחומרים אישיים ולנסות שוב.","Enable cloud storage for personal materials and retry.")
+        : response.status===413 ? w("Пакет слишком большой для загрузки.","החבילה גדולה מדי להעלאה.","The package is too large to upload.")
+        : w("Пакет не принят. Проверьте описание и изображения и повторите.","החבילה לא התקבלה. בדקו את התיאור ואת התמונות ונסו שוב.","The package was not accepted. Check the description and images, then retry."),true);
+      return;
+    }
+    v3ClearPersonalAtlasPreview();
+    const card={id:result.id,title_ru:staged.title,title_he:staged.hebrew,counts:{pages:staged.count,sections:staged.sections}};
+    v3PersonalAtlases=[card,...v3PersonalAtlases.filter(a=>a.id!==card.id)];
+    v3RenderPersonalAtlases();
+    const link=document.createElement("a");link.href="/library.html?personal_atlas="+encodeURIComponent(card.id);
+    link.textContent=w("Открыть личный атлас","פתיחת האטלס האישי","Open personal atlas");
+    v3AtlasImportStatus(w("Атлас готов. ","האטלס מוכן. ","Atlas ready. "));
+    ui.status.append(link);
+  } catch (_) {
+    if(seq===v3PersonalAtlasPreviewSeq) v3AtlasImportStatus(w("Не удалось подтвердить загрузку. Проверьте список атласов или повторите.","לא ניתן לאשר את ההעלאה. בדקו את רשימת האטלסים או נסו שוב.","Upload could not be confirmed. Check the atlas list or retry."),true);
+  } finally { if(seq===v3PersonalAtlasPreviewSeq) ui.save.disabled=ui.cancel.disabled=ui.choose.disabled=false; }
+}
+function v3WirePersonalAtlasImport() {
+  const ui=v3AtlasImportUi();
+  if(!ui.box || ui.box.dataset.wired)return;
+  ui.box.dataset.wired="1";
+  ui.choose.addEventListener("click",()=>ui.file.click());
+  ui.file.addEventListener("change",()=>v3PreviewPersonalAtlas(ui.file.files?.[0]));
+  ui.save.addEventListener("click",v3SubmitPersonalAtlas);
+  ui.cancel.addEventListener("click",v3ClearPersonalAtlasPreview);
+}
+
+
 function v3ClearPersonalAtlases() {
   ++v3PersonalAtlasEpoch;
   v3PersonalAtlasRequest?.abort();
   v3PersonalAtlasRequest = null;
   v3PersonalAtlases = [];
+  v3PersonalAtlasCanImport=false;
+  v3ClearPersonalAtlasPreview();
+  v3PaintAtlasImportUi();
   const region=v3LibEl("v3PersonalAtlases");
   if (region) { region.hidden = true; region.replaceChildren(); }
 }
@@ -26881,6 +27023,9 @@ async function v3LoadPersonalAtlases() {
     if(!response.ok || current!==v3PersonalAtlasEpoch || !v3StudioCatalogVisible())return;
     const data=await response.json();
     if(current!==v3PersonalAtlasEpoch || !v3StudioCatalogVisible() || data?.ok!==true || !Array.isArray(data.atlases))return;
+    v3PersonalAtlasCanImport=true;
+    v3WirePersonalAtlasImport();
+    v3PaintAtlasImportUi();
     v3PersonalAtlases=data.atlases.filter(a=>/^pa-[a-f0-9]{24}$/.test(a?.id) && (typeof a.title_ru==="string" || typeof a.title_he==="string"));
     v3RenderPersonalAtlases();
   } catch (_) { /* the ordinary local catalog stays usable */ }
@@ -26891,7 +27036,7 @@ document.addEventListener("visibilitychange",()=>{
 });
 window.addEventListener("pagehide",v3ClearPersonalAtlases);
 window.addEventListener("pageshow",event=>{if(event.persisted&&v3StudioCatalogVisible())v3LoadPersonalAtlases();});
-document.addEventListener("i18n:changed",v3RenderPersonalAtlases);
+document.addEventListener("i18n:changed",()=>{v3RenderPersonalAtlases();v3PaintAtlasImportUi();});
 
 
 let v3StudioCatalogDeferredText = null;

@@ -59,6 +59,19 @@ function install(rawApp, { db, origin, requireUser, requireCsrf, artifacts, corr
     return a.user.id;
   };
   const atlasBase='/api/me/assistant/atlases';
+  const intakeJSON = express.json({limit:'20mb'});
+  // First-party portability path. Owner's authenticated session and CSRF
+  // are checked before reading the upload; an MCP bearer cannot call it.
+  app.post(atlasBase+'/import', atlasWriteLimiter, atlasHeaders, async(req,res)=>{
+    const auth=await gate(req,res,{write:true});if(!auth)return;
+    const u=auth.user.id, grant=await atlas.currentGrant(u);
+    if(!grant)return res.status(403).json({ok:false,error:'CLOUD_CONSENT_REQUIRED'});
+    if(!req.is('application/json'))return res.status(415).json({ok:false,error:'ATLAS_JSON_REQUIRED'});
+    const parsed=await new Promise(resolve=>intakeJSON(req,res,error=>resolve(error||null)));
+    if(parsed)return res.status(parsed.status===413?413:400).json({ok:false,error:'ATLAS_UPLOAD_INVALID'});
+    const r=await require('./personalAtlasImport').importOwnerPackage(req.body,{u,grant,commit:atlas.commit});
+    res.status(r.ok?201:400).json(r);
+  });
   app.get(atlasBase, atlasReadLimiter, atlasHeaders, async(req,res)=>{
     const u=await atlasUser(req,res);if(u==null)return;
     res.json(await atlas.list(u));

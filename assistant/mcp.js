@@ -80,7 +80,7 @@ const TOOLS = [
 // A catalog preview creates a temporary proposal but does not change the catalog.
 // Destructive: decline_order closes the person's order for good; a correction (submit_correction, then finish_order)
 // overwrites the person's material — undo exists, but the guidelines count overwriting as destructive all the same.
-const DESTRUCTIVE = new Set(['finish_personal_atlas','change_study_guide','undo_line_correction', 'decline_order', 'submit_correction', 'finish_order']);
+const DESTRUCTIVE = new Set(['change_study_guide','undo_line_correction', 'decline_order', 'submit_correction', 'finish_order']);
 for (const t of TOOLS) t.annotations = { readOnlyHint: ['read_study_guide','read_study_page', 'search_personal_lessons', 'order_status', 'line_correction_status', 'personal_catalog_status'].includes(t.name), destructiveHint: DESTRUCTIVE.has(t.name), openWorldHint: false };
 const TOOL_NAMES = new Set(TOOLS.map(t => t.name));
 

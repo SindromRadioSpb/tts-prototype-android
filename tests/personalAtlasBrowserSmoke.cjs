@@ -47,10 +47,23 @@ projection.index.source={title:'Synthetic source',kind:'authored'};
 
 const root=path.resolve(__dirname,'../public');
 const types={'.js':'text/javascript','.html':'text/html','.css':'text/css','.json':'application/json','.wasm':'application/wasm','.png':'image/png','.svg':'image/svg+xml','.webp':'image/webp'};
-let denied=false, calls=[];
+let denied=false, calls=[], imports=0, importCsrf=null, studioSession='original';
 const server=createServer(async(req,res)=>{
   const url = new URL(req.url,'http://localhost');
   const name=url.pathname, owns=req.headers.cookie?.includes('fixture_owner=one');
+  if(name==='/api/auth/me'){
+    res.writeHead(owns?200:401,{'Content-Type':'application/json','Cache-Control':'no-store'});
+    res.end(JSON.stringify(owns?{ok:true,user:{id:11,role:'member'},session:{id:studioSession},csrf:'synthetic-token'}:{ok:false}));return;
+  }
+  if(name===api+'/import' && req.method==='POST'){
+    imports++; importCsrf=req.headers['x-lp-csrf'];
+    const chunks=[];for await(const chunk of req)chunks.push(chunk);
+    let body; try {body=JSON.parse(Buffer.concat(chunks));} catch (_) {}
+    const valid=owns&&importCsrf==='synthetic-token'&&body?.package?.schema==='linguistpro.personal-atlas.v1'&&body?.images?.[ref]===jpeg.toString('base64');
+    res.writeHead(valid?201:400,{'Content-Type':'application/json','Cache-Control':'no-store, private'});
+    res.end(JSON.stringify(valid?{ok:true,status:'READY',id,url:'/library.html?personal_atlas='+id}:{ok:false,error:'ATLAS_IMAGES_MISSING'}));return;
+  }
+
   if (name==='/'||name==='/library.html'||name==='/index.html') res.setHeader('Cache-Control','no-store');
   if(name===api||name.startsWith(base)){
     calls.push({name,owns:!!owns,cache:req.headers['cache-control']});
@@ -132,8 +145,8 @@ const server=createServer(async(req,res)=>{
       await p.getByText('Мир в доме',{exact:true}).waitFor();
       assert.deepEqual(errors,[]);
       denied=true;
-      await p.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
-      await p.getByText('Атлас недоступен для этого аккаунта.',{exact:false}).waitFor();
+      await p.evaluate(()=>{Object.defineProperty(document,'visibilityState',{value:'visible',configurable:true});document.dispatchEvent(new Event('visibilitychange'));});
+      await p.getByText('Атлас недоступен для этого аккаунта.',{exact:false}).waitFor({timeout:6000}).catch(async e=>{console.error({calls,errors,url:p.url(), live:await p.evaluate(()=>document.querySelector('#roomContent')?.innerText.slice(0,360))});throw e;});
       assert.equal(await p.getByText('Приветствие',{exact:true}).count(),0);
       assert.equal(await p.locator('.atlas-overlay,.atlas-print-root').count(),0);
       denied=false;
@@ -150,10 +163,32 @@ const server=createServer(async(req,res)=>{
     await ctx.addCookies([{name:'fixture_owner',value:'one',url:origin}]);
     await ctx.route('**/*',route=>route.request().url().startsWith(origin)?route.continue():route.abort());
     const st=await ctx.newPage();
+    await st.addInitScript(() => localStorage.setItem('v3OnboardingSeenV1','1'));
     await st.goto(origin+'/index.html?studio=materials',{waitUntil:'domcontentloaded'});
     const link=st.locator('#v3PersonalAtlases a');
     await link.waitFor({timeout:35000});
     assert.equal(await link.getAttribute('href'),'/library.html?personal_atlas='+id);
+
+    const input=st.locator('#v3PersonalAtlasFile'), confirm=st.locator('#v3PersonalAtlasSave');
+    await input.setInputFiles({name:'broken.atlas.json',mimeType:'application/json',buffer:Buffer.from('{')});
+    await st.getByText('Нужен подготовленный пакет',{exact:false}).waitFor();
+    assert.equal(imports,0); assert.equal(await confirm.isVisible(),false);
+    const prepared=images=>({name:'synthetic.atlas.json',mimeType:'application/json',
+      buffer:Buffer.from(JSON.stringify({package:Fixture,images}))});
+    await input.setInputFiles(prepared({}));
+    await confirm.waitFor(); assert.equal(imports,0);
+    await confirm.click(); await st.getByText('Пакет не принят.',{exact:false}).waitFor();
+    assert.equal(imports,1); assert.equal(importCsrf,'synthetic-token');
+    await input.setInputFiles(prepared({[ref]:jpeg.toString('base64')}));
+    await confirm.waitFor(); assert.equal(imports,1);
+    studioSession='changed'; await confirm.click();
+    await st.getByText('Сеанс изменился.',{exact:false}).waitFor(); assert.equal(imports,1);
+    await input.setInputFiles(prepared({[ref]:jpeg.toString('base64')}));
+    await confirm.waitFor(); await confirm.click();
+    const ready=st.locator('#v3PersonalAtlasImportStatus a');
+    await ready.waitFor(); assert.equal(await ready.getAttribute('href'),'/library.html?personal_atlas='+id);
+    assert.equal(imports,2);
+    console.log('Studio owner preview, invalid files, server denial, changed session, CSRF and explicit commit OK');
     await link.click();
     await st.getByText(Fixture.title.ru,{exact:false}).first().waitFor();
     await ctx.close();

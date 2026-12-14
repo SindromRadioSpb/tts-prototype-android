@@ -1443,6 +1443,7 @@ function roomSkeletonNode(i18nKey) {
 }
 
 function showState(i18nKey, icon) {
+  if (roomIsPrivateAtlasRoute()) return;
   const main = $('roomContent');
   if (!main) return;
   main.innerHTML = '';
@@ -1616,6 +1617,7 @@ function renderCorpusCard(card) {
 }
 
 function renderTrack() {
+  if (roomIsPrivateAtlasRoute()) return;
   const main = $('roomContent');
   if (!main) return;
   // A3 — the Корпус track is a Период→Автор→Работа drill, not a shelf stack.
@@ -13731,6 +13733,7 @@ function corpusCrumb(parts) {
 // navigation with a render token. Multi-corpus: 'hub' = the L0 corpora showcase; 'mytexts' =
 // the user's own-texts corpus (LocalDb-backed); default drill = Ben-Yehuda (baked catalog).
 async function renderCorpus() {
+  if (roomIsPrivateAtlasRoute()) return;
   const main = $('roomContent');
   if (!main) return;
   document.body.classList.toggle('room-discovery-home', corpusNav.corpus === 'benyehuda' && corpusNav.level === 'home');
@@ -17797,6 +17800,7 @@ function consumeDueReviewHandoff() {
 // Personal atlases are session-only. No local DB, shared atlas caches, or AI calls
 // are involved in loading this reader. A logout/back-forward restore rechecks access.
 const PERSONAL_ATLAS_ID = /^pa-[a-f0-9]{24}$/;
+function roomIsPrivateAtlasRoute() { return new URLSearchParams(location.search).has('personal_atlas'); }
 function privateAtlasLabel(key, ru, he, en) {
   const locale = window.appGetLocale?.();
   return tt('atlas.private.' + key, locale === 'he' ? he : locale === 'en' ? en : ru);
@@ -18372,6 +18376,7 @@ function showExternalLibraryChanges() {
   home.querySelector('.learning-home-intro')?.appendChild(notice);
 }
 function refreshExternalLibrary(event) {
+  if (roomIsPrivateAtlasRoute()) return;
   const returning = event?.type === 'visibilitychange';
   if (returning && !externalLibraryDirty) return;
   if (!returning) {
