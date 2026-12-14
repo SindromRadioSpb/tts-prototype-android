@@ -17847,51 +17847,38 @@ function mountPersonalAtlasWords(section, data, panel, glossOn, saveGloss) {
   const ctx = AW.sectionContext(data.atlas_id, data, RM);
   const layer = new Map((data.private_context || []).map(r => [r.row_id, r]));
   const reading = AW.readingInterlinear(section, ctx);
-  const dialog = el('dialog', { class:'private-atlas-word', attrs:{'aria-label':privateAtlasLabel('word','Слово в контексте','מילה בהקשר','Word in context')} });
-  let trigger = null;
-  dialog.addEventListener('close', () => { if (trigger?.isConnected) trigger.focus({preventScroll:true}); trigger = null; });
-  dialog.addEventListener('click', e => { if (e.target === dialog) dialog.close(); });
-  section.appendChild(dialog);
   section.querySelectorAll('.atlas-row[data-ref]').forEach(row => {
     const id = row.getAttribute('data-ref'), item = ctx.items.get(id), answer = layer.get(id);
-    if (!item || !answer || !Array.isArray(answer.glosses)) return;
-    const safeColumns = new Set();
-    ['he','niqqud'].forEach(column => {
-      const cell = row.querySelector('[data-col="' + column + '"]');
-      const value = item[column === 'he' ? 'he' : 'he_niqqud'];
-      if (!cell || !value) return;
-      const current = RM.words(value), pointed = RM.words(item.he_niqqud || '');
-      if (!AW.interlinearSameTokens(current, pointed) || answer.glosses.length !== current.length) return;
-      safeColumns.add(column);
-      cell.innerHTML = RM.wrapCellHtml(value, null, {rovingFocus:true});
-      Array.from(cell.querySelectorAll('.rm-w')).forEach((word, index, words) => {
-        word.setAttribute('aria-label', word.textContent);
-        word.addEventListener('keydown', event => {
-          if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); word.click(); }
-          if (!['ArrowLeft','ArrowRight'].includes(event.key)) return;
-          const at = index + (event.key === 'ArrowLeft' ? 1 : -1), next = words[at];
-          if (!next) return;
-          event.preventDefault(); word.tabIndex = -1; next.tabIndex = 0; next.focus();
-        });
-        word.addEventListener('click', () => {
-          const meaning = row.__lpPreparedContextLookup(index, column);
-          if (!meaning?.gloss) return;
-          const close = el('button',{text:tt('room.cloud.close','Закрыть'),attrs:{type:'button'}});
-          close.addEventListener('click', () => dialog.close());
-          dialog.replaceChildren(el('strong',{text:word.textContent,attrs:{lang:'he',dir:'rtl'}}),
-            el('p',{text:meaning.gloss}),
-            ...(meaning.mwe && meaning.mwe !== meaning.gloss ? [el('p',{text:privateAtlasLabel('expression','Выражение','ביטוי','Expression') + ': ' + meaning.mwe})] : []), close);
-          trigger = word; dialog.showModal();
-        });
-      });
-    });
+    if (!item) return;
+    AW.bindGlossRow(row, ctx);
+    const pointed = RM.words(item.he_niqqud || '');
+    const safePlain = AW.interlinearSameTokens(RM.words(item.he || ''), pointed);
+    // Always bind a local lookup, even for uncovered rows: a private row must
+    // never inherit a gloss from the global cache just because its text matches.
     row.__lpPreparedContextLookup = (index, column) => {
-      if (!safeColumns.has(column)) return null;
+      if (!Array.isArray(answer?.glosses) || answer.glosses.length !== pointed.length ||
+          (column !== 'niqqud' && (column !== 'he' || !safePlain))) return null;
       const g = answer.glosses[index];
       if (!g?.gloss) return null;
       const m = (answer.mwe || []).find(r => r.from <= index && r.to >= index);
-      return {gloss:g.gloss,mwe:m?.gloss || '',mweFrom:m?.from};
+      return {gloss:g.gloss,mwe:m?.gloss || '',mweFrom:m?.from,reading_only:true};
     };
+  });
+  // Reuse the Room/Studio morphology card and its offline lexicon, keyboard,
+  // focus and sheet lifecycle. Never pass private sentences to cloud providers
+  // or private occurrence data to shared word-memory stores from this route.
+  const handle = RM.attach(section, {
+    cellSelector: '.atlas-row[data-ref] > [data-col="he"], .atlas-row[data-ref] > [data-col="niqqud"]',
+    rowSelector: '.atlas-row[data-ref]', rowIndexAttribute: 'data-ref', rovingFocus: true,
+    getRowForCell: (_cell, row) => row && ctx.items.get(row.getAttribute('data-ref')),
+    shouldWrap: (_item, _cell, _column, value) => /[א-ת]/.test(value),
+    buildOccurrence: span => {
+      const row = span.closest('.atlas-row[data-ref]'), cell = span.closest('[data-col]');
+      return row ? AW.occurrence(ctx, row.getAttribute('data-ref'), Number(span.getAttribute('data-w-offset')),
+        span.getAttribute('data-surface'), cell?.getAttribute('data-col')) : null;
+    },
+    cardTop: occ => AW.cardTop(occ, ctx, {kicker:tt('atlas.word.term','Термин атласа'),
+      other:tt('atlas.word.otherSenses','Другие значения')}),
   });
   const toggle = el('input',{attrs:{type:'checkbox','data-private-gloss':'1'}});
   toggle.checked = !!glossOn();
@@ -17900,7 +17887,7 @@ function mountPersonalAtlasWords(section, data, panel, glossOn, saveGloss) {
   panel.append(label);
   toggle.addEventListener('change', () => { saveGloss(toggle.checked); reading.refresh(toggle.checked, true); });
   reading.refresh(toggle.checked, true);
-  return () => { reading.stop(); if (dialog.open) dialog.close(); };
+  return () => { reading.stop(); handle?.detach(); };
 }
 function bootPersonalAtlas(id) {
   const main = $('roomContent');
