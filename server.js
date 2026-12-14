@@ -1478,7 +1478,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/studio-media-editor.js?v=628",
   "/js/learning-compass-core.js",
   "/library.html",
-  "/js/library-ui.js?v=1021",
+  "/js/library-ui.js?v=1022",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-prefs.js?v=920",
@@ -1491,7 +1491,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/atlas-train.js?v=1018",
   "/js/atlas-search.js?v=879",
   "/js/atlas-reader.js?v=1021",
-  "/css/atlas-reader.css?v=1021",
+  "/css/atlas-reader.css?v=1022",
   "/js/corpus-registry.js?v=1018",
   "/js/course-hebrew.js?v=854",
   "/js/course-checker.js?v=861",

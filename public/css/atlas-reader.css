@@ -683,10 +683,6 @@ body.theme-dark .rm-sheet .rm-surface-top { --rm-surface-rule: #E0A458; }
 .private-atlas-message { margin:1rem clamp(12px,3vw,28px); overflow-wrap:anywhere; }
 .private-atlas-message button { display:inline-block; margin:.5rem .25rem 0; min-height:44px; padding:.35em .85em; }
 .private-atlas-kicker { font-size:.86rem; color:var(--text-muted,#64748b); margin:.35rem 0 .7rem; }
-.private-atlas-word { color:var(--text,#202535); background:var(--bg,#fff); border:1px solid var(--line,#cbd5e1); border-radius:14px; padding:1rem 1.25rem; max-inline-size:min(92vw,32rem); }
-.private-atlas-word::backdrop { background:#15203a66; }
-.private-atlas-word strong { display:block; font-size:1.45rem; }
-.private-atlas-word button { min-height:44px; padding:.35em .85em; }
 [hidden].private-atlas-message,[hidden].private-atlas { display:none; }
 .private-atlas-page-note { display:block; margin-inline-start:auto; font-size:.8rem; color:var(--atlas-muted,#64748b); }
 .private-atlas-term-link { margin-inline-start:.6em; min-height:32px; }

@@ -90,7 +90,11 @@ const server=createServer(async(req,res)=>{
       const ctx=await browser.newContext({viewport:{width,height:820},locale:'ru-RU',serviceWorkers:'block'});
       await ctx.addCookies([{name:'fixture_owner',value:'one',url:origin}]);
       await ctx.route('**/*',route=>route.request().url().startsWith(origin)?route.continue():route.abort());
-      const p=await ctx.newPage(); const errors=[];
+      const p=await ctx.newPage(); const errors=[], sent=[], outbound=[];
+      p.on('request',r=>{
+        if(r.method()!=='GET') sent.push(r.method()+' '+new URL(r.url()).pathname);
+        if(!r.url().startsWith(origin+'/')) outbound.push(r.url());
+      });
       p.on('pageerror',e=>errors.push(e.message)); calls=[];
       await p.addInitScript(() => { window.print=() => {
         const print = document.querySelector('.atlas-print-root');
@@ -116,8 +120,21 @@ const server=createServer(async(req,res)=>{
       assert.equal(await p.locator('.atlas-semantic-answer').first().evaluate(x=>x.open),false);
       await p.locator('.atlas-semantic-answer summary').first().click();
       await p.getByText('Ответ: семь',{exact:true}).waitFor();
-      await p.locator('.atlas-row[data-ref="text-one"] [data-col="he"] .rm-w').first().click();
-      await p.locator('dialog[open].private-atlas-word').getByText('Выражение: семейный мир',{exact:true}).waitFor();
+      const heWord = p.locator('.atlas-row[data-ref="text-one"] [data-col="he"] .rm-w').first();
+      await heWord.click();
+      const card = p.locator('.rm-sheet.rm-open');
+      await card.locator('.rm-ai-gloss').getByText('мир',{exact:true}).waitFor();
+      await card.getByText(/семейный мир/).last().waitFor();
+      assert.equal(await card.locator('[data-rm-ai-edit]').count(),0);
+      assert.equal(await card.locator('[data-rm-refine]').count(),0);
+      assert.equal(await p.locator('dialog.private-atlas-word').count(),0);
+      await p.keyboard.press('Escape');
+      assert.equal(await card.count(),0);
+      assert.equal(await heWord.evaluate(w=>w===document.activeElement),true);
+      const pointedWord = p.locator('.atlas-row[data-ref="text-one"] [data-col="niqqud"] .rm-w').last();
+      await pointedWord.focus();
+      await p.keyboard.press('Enter');
+      await card.locator('.rm-ai-gloss').getByText('дом',{exact:true}).waitFor();
       await p.keyboard.press('Escape');
       await p.locator('.atlas-thumb').first().click();
       await p.locator('.atlas-overlay img').waitFor();
@@ -134,6 +151,10 @@ const server=createServer(async(req,res)=>{
       assert.ok(horizontal<4,'horizontal overflow: '+horizontal+' @ '+width);
       await p.locator('.atlas-nav-next').click();
       await p.getByText('Приветствие',{exact:true}).waitFor();
+      await p.locator('.atlas-row[data-ref="text-two"] [data-col="he"] .rm-w').first().click();
+      await card.locator('.rm-ai-gloss').getByText('приветствие',{exact:true}).waitFor();
+      assert.equal(await card.getByText('семейный мир',{exact:true}).count(),0);
+      await p.keyboard.press('Escape');
       await p.getByText('Справочная страница: доступен оригинал, без перевода.',{exact:true}).waitFor();
       assert.equal(await p.locator('[data-page="5"] .atlas-reference-source img').count(),1);
       await p.locator('.atlas-print-btn').click();
@@ -144,6 +165,8 @@ const server=createServer(async(req,res)=>{
       await p.locator('[data-search-result="text-one"]').click();
       await p.getByText('Мир в доме',{exact:true}).waitFor();
       assert.deepEqual(errors,[]);
+      assert.deepEqual(sent,[]);
+      assert.deepEqual(outbound,[]);
       denied=true;
       await p.evaluate(()=>{Object.defineProperty(document,'visibilityState',{value:'visible',configurable:true});document.dispatchEvent(new Event('visibilitychange'));});
       await p.getByText('Атлас недоступен для этого аккаунта.',{exact:false}).waitFor({timeout:6000}).catch(async e=>{console.error({calls,errors,url:p.url(), live:await p.evaluate(()=>document.querySelector('#roomContent')?.innerText.slice(0,360))});throw e;});
