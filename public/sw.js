@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.1022";
+const CACHE_VERSION = "v3.11.1023";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -122,7 +122,7 @@ const PRECACHE_URLS = [
   "/js/catalog-discovery-core.js?v=975",
   "/js/catalog-discovery-ui.js?v=971",
   "/js/benyehuda-learning-edition.js?v=731",
-  "/js/corpus-materialize.js?v=942",
+  "/js/corpus-materialize.js?v=1023",
   "/js/work-parts.js?v=820",
   "/js/work-zip.js?v=810",
   "/js/benyehuda-learning-niqqud.js?v=734",
