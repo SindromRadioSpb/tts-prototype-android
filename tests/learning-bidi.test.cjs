@@ -34,11 +34,18 @@ test('Hebrew word-card offsets and the letters they address are unchanged', () =
 test('both reading surfaces load the same helper; offline assets and integrity agree', () => {
   const root = path.resolve(__dirname, '..');
   const read = f => fs.readFileSync(path.join(root, f), 'utf8');
+  const names = ['learning-bidi','reader-core','reader-morph','atlas-reader','library-ui'];
+  const room = read('public/library.html') + read('public/js/library-ui.js');
+  const paths = new Map(names.map(name => {
+    const match = room.match(new RegExp('/js/' + name + '\\.js\\?v=\\d+'));
+    assert.ok(match, 'versioned Room asset: ' + name);
+    return [name, match[0]];
+  }));
   for (const f of ['public/index.html','public/library.html']) {
-    const s = read(f);
-    assert.ok(s.indexOf('/js/learning-bidi.js?v=1024') > 0);
-    assert.ok(s.indexOf('/js/learning-bidi.js?v=1024') < s.indexOf('/js/reader-morph.js?v=1024'));
+    const html = read(f), bidi = html.indexOf(paths.get('learning-bidi')), morph = html.indexOf(paths.get('reader-morph'));
+    assert.ok(bidi >= 0 && morph >= 0 && bidi < morph, f + ' Bidi must precede morphology');
   }
-  for (const f of ['public/sw.js','server.js']) for (const name of ['learning-bidi','reader-core','reader-morph','atlas-reader','library-ui'])
-    assert.ok(read(f).includes('/js/'+name+'.js?v=1024'), f+' '+name);
+  for (const f of ['public/sw.js','server.js']) for (const [name, url] of paths)
+    assert.ok(read(f).includes(url), f + ' ' + name + ' must match the Room version');
 });
+

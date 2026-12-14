@@ -62,6 +62,12 @@ export const CORPORA = [
     capabilities: [],
   },
   {
+    id: 'atlas:lathe97002-source', icon: '⌬', kind: 'atlas',
+    title: { key: 'atlas.latheSource.title', fb: 'Токарная обработка · оригинальная методичка' },
+    desc: { key: 'atlas.latheSource.description', fb: 'Оригинал «חריטה»: 71 страница с русским переводом, рисунками, формулами и контекстными подсказками.' },
+    capabilities: [],
+  },
+  {
     id: 'atlas:a97001', icon: '📐', kind: 'atlas',
     title: { key: 'room.hub.atlas97001.title', fb: 'Инженерный атлас 97001' },
     desc: { key: 'room.hub.atlas97001.desc', fb: 'Основы механики: статика, движение, черчение и материаловедение — иврит и русский, по страницам книги' },
