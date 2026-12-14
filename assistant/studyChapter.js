@@ -87,4 +87,4 @@ function sourcePages() {
     read(owner, ref) { expire(); const p = pages.get(ref); return p?.owner === owner ? p.image : null; }
   };
 }
-module.exports = { chapterFrom, inputSchema, sourcePages };
+module.exports = { chapterFrom, inputSchema, sourcePages, validJPEG };

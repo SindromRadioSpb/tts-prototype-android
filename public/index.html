@@ -12430,7 +12430,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
     <button id="publicationCenterEntry" class="btn-secondary" type="button" hidden data-i18n="publication.open">Публикация</button>
     <button id="v3LibraryImportFromCloudBtn" class="btn-secondary" onclick="v3LibraryImportFromCloud()" style="display:none;" title="Загрузить вашу библиотеку с Railway-сервера в OPFS — одноразовая операция при переходе на localMode">⬇ Импорт из облака</button>
     <button id="v3LibraryWipeAllBtn" class="btn-secondary" onclick="v3LibraryWipeAllConfirm()" style="display:none; color:#b91c1c; border-color:#fecaca; background:#fef2f2;" title="Удалить ВСЁ из локальной библиотеки. Полный сброс OPFS. Действие необратимо.">⚠ Сбросить локальную библиотеку</button>
-    <button class="btn-secondary" onclick="v3LibraryRefresh()" data-i18n="library.refresh">Обновить</button>
+    <button class="btn-secondary" onclick="v3LibraryRefresh();v3LoadPersonalAtlases()" data-i18n="library.refresh">Обновить</button>
     <button type="button" onclick="v3LibraryExport()" data-i18n="catalog.export">Экспорт JSON</button>
 </div></details>
     <button class="btn-secondary" onclick="v3LibraryClose()" data-i18n="library.close">Закрыть</button>
@@ -12472,7 +12472,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
     type="search" aria-label="Поиск материалов" data-i18n-aria-label="catalog.search"
     data-i18n-placeholder="catalog.search"
     placeholder="Название, автор, выпуск или #тег"
-    oninput="v3LibraryOnSearchInput()"
+    oninput="v3LibraryOnSearchInput();v3RenderPersonalAtlases()"
   />
 
 <button id="scSaveSearch" type="button" data-i18n="catalog.saveQuery" disabled>Сохранить запрос</button>
@@ -12607,6 +12607,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 	    <button class="btn-secondary" style="background:#dc2626; color:#fff; border-color:#dc2626; min-height:36px; font-weight:600;" onclick="v3LibraryBulkDelete()">🗑 Удалить выбранные</button>
 	  </div>
       <details id="scSelection" hidden><summary data-i18n="catalog.selectionActions">Действия с выбранными</summary><div></div></details>
+      <section id="v3PersonalAtlases" class="sc-personal-atlas" hidden></section>
       <div id="v3LibraryList" class="v3-lib-list"></div>
       <div id="scPager"></div>
 </section></div>
@@ -13988,9 +13989,9 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <script src="/js/learning-compass-core.js"></script>
 <script src="/js/text-key-scan.js?v=777"></script>
 <script src="/js/local-text-familiarity.js?v=884"></script>
-<link rel="stylesheet" href="/css/studio-catalog.css?v=1009">
+<link rel="stylesheet" href="/css/studio-catalog.css?v=1021">
 <script src="/js/studio-topics.js?v=1009"></script>
-<script src="/js/studio-catalog.js?v=1009"></script>
+<script src="/js/studio-catalog.js?v=1021"></script>
 <script src="/js/studio-library-discovery.js?v=780"></script>
 <script src="/js/portable-learning-package-repository.js?v=802"></script>
 <script src="/js/material-open.js?v=815"></script>
@@ -14121,7 +14122,7 @@ async function v3EnsureApkgExport() {
     // tests/i18n.smoke.js (Suite 10) валит сборку при расхождении.
     // Потребители: stale-tab guard транскрипции (studio-import.js), штамп
     // провенанса asr.codeVersion, source_client_version синка (cloud-sync.js).
-    window.APP_VERSION = "3.11.1020";
+    window.APP_VERSION = "3.11.1021";
 
     // ── LOCAL MODE (OPFS storage on device) ───────────────────────────────────
     // D5 kill switch: if a previous /api/client-config response stashed
@@ -26824,6 +26825,75 @@ function v3StudioCatalogVisible() {
   const modal = v3LibEl("v3LibraryModal");
   return !!modal && !modal.classList.contains("hidden");
 }
+
+let v3PersonalAtlasRequest = null;
+let v3PersonalAtlasEpoch = 0;
+let v3PersonalAtlases = [];
+function v3ClearPersonalAtlases() {
+  ++v3PersonalAtlasEpoch;
+  v3PersonalAtlasRequest?.abort();
+  v3PersonalAtlasRequest = null;
+  v3PersonalAtlases = [];
+  const region=v3LibEl("v3PersonalAtlases");
+  if (region) { region.hidden = true; region.replaceChildren(); }
+}
+function v3RenderPersonalAtlases() {
+  const region = v3LibEl("v3PersonalAtlases");
+  if (!region || !v3StudioCatalogVisible()) return;
+  const locale=window.appGetLocale?.();
+  const tpa=(ru,he,en)=>locale==="he"?he:locale==="en"?en:ru;
+  const query=(v3LibEl("v3LibrarySearch")?.value || "").trim().normalize('NFKC').toLocaleLowerCase();
+  const items=v3PersonalAtlases.filter(a => !query || [a.title_ru,a.title_he].some(title=>String(title||"").normalize('NFKC').toLocaleLowerCase().includes(query)));
+  region.hidden = !items.length;
+  if (!items.length) { region.replaceChildren(); return; }
+  const h=document.createElement("h2");
+  h.textContent=tpa("Личные атласы","אטלסים אישיים","Personal atlases");
+  const list=document.createElement("ul");
+  list.className="sc-personal-atlas-list";
+  for(const item of items) {
+    const li=document.createElement("li"), link=document.createElement("a"), count=document.createElement("small");
+    const primary=locale==="he" ? item.title_he || item.title_ru : item.title_ru || item.title_he;
+    const secondary=locale==="he" ? item.title_ru : item.title_he;
+    link.href="/library.html?personal_atlas="+encodeURIComponent(item.id);
+    link.textContent=primary;
+    link.dir="auto";
+    li.append(link);
+    if(secondary && secondary !== primary) {
+      const alt=document.createElement("span"); alt.dir="auto"; alt.textContent=secondary; li.append(alt);
+    }
+    const pages=Number(item.counts?.pages), sections=Number(item.counts?.sections);
+    if(Number.isSafeInteger(pages)&&pages>=0&&Number.isSafeInteger(sections)&&sections>=0) {
+      count.textContent=tpa("Страниц: "+pages+" · Разделов: "+sections,"עמודים: "+pages+" · פרקים: "+sections,"Pages: "+pages+" · Sections: "+sections);
+      li.append(count);
+    }
+    list.append(li);
+  }
+  region.replaceChildren(h,list);
+}
+async function v3LoadPersonalAtlases() {
+  const region=v3LibEl("v3PersonalAtlases");
+  if(!region || !v3StudioCatalogVisible())return;
+  v3ClearPersonalAtlases();
+  const current=v3PersonalAtlasEpoch, controller=new AbortController();
+  v3PersonalAtlasRequest=controller;
+  try {
+    const response=await fetch("/api/me/assistant/atlases",{credentials:"same-origin",cache:"no-store",redirect:"error",signal:controller.signal});
+    if(!response.ok || current!==v3PersonalAtlasEpoch || !v3StudioCatalogVisible())return;
+    const data=await response.json();
+    if(current!==v3PersonalAtlasEpoch || !v3StudioCatalogVisible() || data?.ok!==true || !Array.isArray(data.atlases))return;
+    v3PersonalAtlases=data.atlases.filter(a=>/^pa-[a-f0-9]{24}$/.test(a?.id) && (typeof a.title_ru==="string" || typeof a.title_he==="string"));
+    v3RenderPersonalAtlases();
+  } catch (_) { /* the ordinary local catalog stays usable */ }
+  finally { if(v3PersonalAtlasRequest===controller)v3PersonalAtlasRequest=null; }
+}
+document.addEventListener("visibilitychange",()=>{
+  if(document.visibilityState==="visible"&&v3StudioCatalogVisible())v3LoadPersonalAtlases();
+});
+window.addEventListener("pagehide",v3ClearPersonalAtlases);
+window.addEventListener("pageshow",event=>{if(event.persisted&&v3StudioCatalogVisible())v3LoadPersonalAtlases();});
+document.addEventListener("i18n:changed",v3RenderPersonalAtlases);
+
+
 let v3StudioCatalogDeferredText = null;
 function v3LibraryOpen() {
   const m = v3LibEl("v3LibraryModal");
@@ -26832,6 +26902,7 @@ function v3LibraryOpen() {
   // A material the AI assistant finished may still be only in the cloud copy: fetch it (refreshes the list).
   try { if (window.AssistantStudio) window.AssistantStudio.checkDeliveries(); } catch (_) {}
   m.classList.remove("hidden");
+  v3LoadPersonalAtlases();
   try { orientationFabUpdate(); } catch (_) {}
 
   // Restore last search (PRO hygiene)
@@ -26897,6 +26968,7 @@ try { v3SyncTagMatchModeUi(); } catch (_) {}
 }
 
 function v3LibraryClose() {
+  v3ClearPersonalAtlases();
   StudioCatalog.closeProof();
   if (window.StudioLibraryDiscovery) window.StudioLibraryDiscovery.cancel();
   try { if (window.v3FlushProgressNow) window.v3FlushProgressNow(); } catch (_) {}

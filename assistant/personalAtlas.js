@@ -6,7 +6,7 @@ const { createHash } = require('node:crypto');
 const { words, stripNiqqud } = require('../public/js/reader-morph');
 const SCHEMA = 'linguistpro.personal-atlas.v1';
 const MAX_BYTES = 450000;
-const LIMITS = Object.freeze({sections:24,pages:60,blocks:48,cells:150});
+const LIMITS = Object.freeze({sections:24,pages:90,blocks:48,cells:150});
 const id = /^[a-z][a-z0-9-]{0,63}$/;
 const assetId = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const hash = /^[a-f0-9]{64}$/;
@@ -51,9 +51,10 @@ function atlasPreflight(input) {
     if(sectionIds.has(sec.id))err(p+'.id','DUPLICATE');sectionIds.add(sec.id);
     sec.pages.forEach((pg,j)=>{
       const q=p+'.pages.'+j;
-      if(!shape(pg,['number','image_ref','blocks'],['printed'])||!integer(pg.number,1,10000)||
+      if(!shape(pg,['number','image_ref','blocks'],['printed','reference','title'])||!integer(pg.number,1,10000)||
           !validAsset(pg.image_ref)||(pg.printed!==undefined&&!plain(pg.printed,20))||
-          !list(pg.blocks,LIMITS.blocks)||!pg.blocks.length){err(q,'PAGE_INVALID');return;}
+          (pg.reference!==undefined&&typeof pg.reference!=='boolean')||(pg.title!==undefined&&!bi(pg.title,200))||
+          !list(pg.blocks,LIMITS.blocks)||(!pg.reference&&!pg.blocks.length)){err(q,'PAGE_INVALID');return;}
       assets.add(pg.image_ref);pages++;
       if(pageIds.has(pg.number)||pg.number<=previous)err(q+'.number','PAGE_ORDER');
       previous=pg.number;pageIds.add(pg.number);

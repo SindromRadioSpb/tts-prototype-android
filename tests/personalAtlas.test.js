@@ -71,3 +71,96 @@ test('projects the same source, paired blocks and closed exercise into the atlas
   assert.throws(()=>projectPersonalAtlas(p,atlas,()=>'/data/atlas/a.jpg'),/PRIVATE_IMAGE/);
   assert.throws(()=>projectPersonalAtlas(p,atlas,()=>base+'../other'),/PRIVATE_IMAGE/);
 });
+const {DatabaseSync}=require('node:sqlite');
+const {readFileSync}=require('node:fs');
+const {join}=require('node:path');
+const {createAtlasDrafts}=require('../assistant/personalAtlasDrafts');
+const {atlasStore}=require('../assistant/personalAtlasStore');
+const jpeg=Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAACAAIDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAf/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFAEBAAAAAAAAAAAAAAAAAAAAAP/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/AL+AD//Z','base64');
+test('owner scoped drafts, one-time JPEG tickets, sqlite atomic persistence and revoke',async()=>{
+  const sql=new DatabaseSync(':memory:');sql.exec(`
+    PRAGMA foreign_keys=ON;
+    CREATE TABLE users(id TEXT PRIMARY KEY);
+    INSERT INTO users VALUES ('a'),('b');
+    CREATE TABLE consent_records(id INTEGER PRIMARY KEY, user_id TEXT, consent_key TEXT, consent_version TEXT, granted INTEGER, created_at TEXT);
+    INSERT INTO consent_records VALUES (1,'a','cloud_texts','test-v',1,'2026-12-10'),(2,'b','cloud_texts','test-v',1,'2026-12-10');`);
+  sql.exec(readFileSync(join(__dirname,'../migrations/129_assistant_personal_atlases.sql'),'utf8'));
+  const db={};
+  for(const k of ['all','get','run'])db[k]=(q,args,cb)=>{
+    let x;try{x=sql.prepare(q)[k](...args);}catch(e){cb(e);return;}
+    if(k==='run')cb.call(x,null);else cb(null,x);
+  };
+  const store=atlasStore({db,consentKey:'cloud_texts',consentVersion:'test-v'});
+  const ds=createAtlasDrafts({consent:store.currentGrant,commit:store.commit});
+  const {draft}=await ds.start('a');
+  assert.equal((await ds.start('guest')).ok,false);
+  assert.equal((await ds.prepareImage('b',draft)).error,'ATLAS_DRAFT_NOT_FOUND');
+  assert.equal((await ds.putImage('a',draft,Buffer.from('not a jpeg'))).error,'ATLAS_JPEG_REQUIRED');
+  const grant=await ds.prepareImage('a',draft),token=grant.authorization.split(' ')[1];
+  const uploaded=await ds.uploadImage(token,jpeg);
+  assert.equal(uploaded.ok,true,JSON.stringify(uploaded));
+  assert.equal((await ds.uploadImage(token,jpeg)).error,'ATLAS_UPLOAD_EXPIRED');
+  const p=make(),page=p.sections[0].pages[0];
+  page.image_ref=uploaded.image_ref;page.blocks[1].image_ref=uploaded.image_ref;
+  const v=await ds.validate('a',draft,p);
+  assert.equal(v.ok,true);
+  assert.deepEqual((await store.list('a')).atlases,[]);
+  assert.equal((await ds.finish('b',draft,v.fingerprint)).ok,false);
+  assert.equal((await ds.finish('a',draft,'different')).error,'ATLAS_VALIDATION_CHANGED');
+  const ready=await ds.finish('a',draft,v.fingerprint);
+  assert.equal(ready.status,'READY');
+  assert.equal((await ds.finish('a',draft,v.fingerprint)).idempotent,true);
+  assert.equal((await store.list('a')).atlases.length,1);
+  assert.deepEqual((await store.list('b')).atlases,[]);
+  assert.equal(await store.file('b',ready.id,'index'),null);
+  assert.equal(await store.file('b',ready.id,'image',uploaded.sha256),null);
+  assert.deepEqual(await store.file('a',ready.id,'image',uploaded.sha256),jpeg);
+  assert.equal((await store.file('a',ready.id,'section','intro')).private_context[0].glosses.length,2);
+  assert.equal((await store.file('a',ready.id,'search')).schema,'linguistpro.atlas-search.1');
+  const again=await ds.start('a'),img2=await ds.putImage('a',again.draft,jpeg);
+  page.image_ref=img2.image_ref;page.blocks[1].image_ref=img2.image_ref;
+  const rv=await ds.validate('a',again.draft,p);
+  assert.equal((await ds.finish('a',again.draft,rv.fingerprint)).id,ready.id);
+  const orphan=(await ds.start('a')).draft;
+  sql.exec("INSERT INTO consent_records VALUES (3,'a','cloud_texts','test-v',0,'2026-12-11')");
+  assert.equal((await store.list('a')).atlases.length,0);
+  assert.equal(await store.file('a',ready.id,'image',uploaded.sha256),null);
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM assistant_personal_atlases').get().n,0);
+  sql.close();
+});
+
+
+test('personal atlas HTTP routes enforce session and serve only authorized private resources',async t=>{
+  const express=require('express');
+  const {install}=require('../assistant/routes');
+  const sql=new DatabaseSync(':memory:');
+  sql.exec("CREATE TABLE users(id TEXT PRIMARY KEY); INSERT INTO users VALUES('a'),('b'); CREATE TABLE consent_records(id INTEGER PRIMARY KEY, user_id TEXT, consent_key TEXT, consent_version TEXT, granted INTEGER, created_at TEXT); INSERT INTO consent_records VALUES (1,'a','cloud_texts','test-v',1,'2026-12-10'),(2,'b','cloud_texts','test-v',1,'2026-12-10');");
+  sql.exec(readFileSync(join(__dirname,'../migrations/129_assistant_personal_atlases.sql'),'utf8'));
+  const db={};for(const k of ['all','get','run'])db[k]=(q,args,cb)=>{try{const v=sql.prepare(q)[k](...args);if(k==='run')cb.call(v,null);else cb(null,v);}catch(e){cb(e);}};
+  const privateStore=atlasStore({db,consentKey:'cloud_texts',consentVersion:'test-v'});
+  const ds=createAtlasDrafts({consent:privateStore.currentGrant,commit:privateStore.commit});
+  const {draft}=await ds.start('a'), uploaded=await ds.putImage('a',draft,jpeg), p=make();
+  const pg=p.sections[0].pages[0];pg.image_ref=uploaded.image_ref;pg.blocks[1].image_ref=uploaded.image_ref;
+  const ready=await ds.finish('a',draft,(await ds.validate('a',draft,p)).fingerprint);
+  const app=express();
+  install(app,{db,origin:()=> 'http://127.0.0.1',requireUser:(req,res)=>{
+    if(!['a','b'].includes(req.get('Test-Owner'))){res.status(401).json({error:'AUTH_REQUIRED'});return null;}
+    return {user:{id:req.get('Test-Owner')}};
+  },requireCsrf:()=>false,artifacts:{CONSENT_KEY:'cloud_texts',REQUIRED_CONSENT_VERSION:'test-v',hasConsentVersioned:async()=>({ok:true})}});
+  const server=await new Promise((resolve,reject)=>{const s=app.listen(0,'127.0.0.1',()=>resolve(s));s.on('error',reject);});
+  t.after(()=>{server.close();sql.close();});
+  const b='http://127.0.0.1:'+server.address().port+'/api/me/assistant/atlases';
+  const get=(suffix='',user)=>fetch(b+suffix,{headers:user?{'Test-Owner':user}:{}});
+  const guest=await get('/'+ready.id+'/index.json');
+  assert.equal(guest.status,401);
+  assert.equal(guest.headers.get('Cache-Control'),'private, no-store');
+  assert.equal((await get('/'+ready.id+'/images/'+uploaded.sha256,'b')).status,404);
+  assert.equal((await get('/'+ready.id+'/search.json','b')).status,404);
+  assert.equal((await get('', 'b').then(r=>r.json())).atlases.length,0);
+  const section=await get('/'+ready.id+'/sections/intro.json','a');
+  assert.equal(section.status,200);
+  assert.equal((await section.json()).pages[0].page,3);
+  const image=await get('/'+ready.id+'/images/'+uploaded.sha256,'a');
+  assert.equal(image.headers.get('Content-Type'),'image/jpeg');
+  assert.deepEqual(Buffer.from(await image.arrayBuffer()),jpeg);
+});

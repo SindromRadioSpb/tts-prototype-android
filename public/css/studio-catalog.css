@@ -226,3 +226,11 @@
 }
 
 .sc-original-title {margin:0 0 10px;color:var(--sc-muted);font-size:16px;line-height:1.4;}
+
+/* Private atlas delivery cards are not mixed with public corpus or book publication tools. */
+.sc-personal-atlas { border:1px solid var(--line,#d5dbe5); border-radius:12px; margin:.75rem 0 1rem; padding:.75rem 1rem; }
+.sc-personal-atlas h2 { font-size:1rem; margin:0 0 .5rem; }
+.sc-personal-atlas-list { display:grid; gap:.65rem; margin:0; padding:0; list-style:none; }
+.sc-personal-atlas-list li { display:flex; flex-direction:column; border-block-start:1px solid var(--line,#d5dbe5); padding:.25rem 0; }
+.sc-personal-atlas-list a { display:flex; align-items:center; min-height:44px; font-weight:650; overflow-wrap:anywhere; text-decoration:underline; }
+.sc-personal-atlas-list span,.sc-personal-atlas-list small { opacity:.82; overflow-wrap:anywhere; }

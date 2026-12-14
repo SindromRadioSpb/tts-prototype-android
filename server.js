@@ -1477,7 +1477,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/studio-media-editor.js?v=628",
   "/js/learning-compass-core.js",
   "/library.html",
-  "/js/library-ui.js?v=1020",
+  "/js/library-ui.js?v=1021",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-prefs.js?v=920",
@@ -1489,8 +1489,8 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/atlas-train-ui.js?v=876",
   "/js/atlas-train.js?v=1018",
   "/js/atlas-search.js?v=879",
-  "/js/atlas-reader.js?v=1019",
-  "/css/atlas-reader.css?v=1020",
+  "/js/atlas-reader.js?v=1021",
+  "/css/atlas-reader.css?v=1021",
   "/js/corpus-registry.js?v=1018",
   "/js/course-hebrew.js?v=854",
   "/js/course-checker.js?v=861",
@@ -1531,9 +1531,9 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/corpus-place-parse.js?v=785",
   "/js/morph-host.js?v=807",
   "/js/room-b6-core.js?v=971",
-  "/css/studio-catalog.css?v=1009",
+  "/css/studio-catalog.css?v=1021",
   "/js/studio-topics.js?v=1009",
-  "/js/studio-catalog.js?v=1009",
+  "/js/studio-catalog.js?v=1021",
   "/db/local-db.js?v=1010",
   "/db/migrations.js?v=1009",
   "/db/db-worker.js",
@@ -2919,6 +2919,8 @@ const assistantApi = require("./assistant/routes").install(app, {
   // Corrections ordered from the assistant go through the person's journal of personal corrections (applied on the device).
   corrections: (userId) => personalCorrections().forUser(userId),
   limiter: makeRateLimiter({ windowMs: 60_000, max: 30, name: "assistant-oauth" }),
+  atlasReadLimiter: makeRateLimiter({ windowMs: 60_000, max: 160, name: "personal-atlas-read" }),
+  atlasWriteLimiter: makeRateLimiter({ windowMs: 60_000, max: 120, name: "personal-atlas-upload" }),
 });
 
 // The ChatGPT plugin review (spec 2026-12-11-openai-catalog-prep): a login + password account for the reviewer,

@@ -14,18 +14,20 @@ function projectPersonalAtlas(input, atlasId, imageURL) {
         !/^[a-f0-9]{64}$/.test(target.slice(allowed.length)))throw Error('ATLAS_PRIVATE_IMAGE_ROUTE_REQUIRED');
     return [ref,target];
   }));
-  const head={schema:'linguistpro.atlas-reader-index.1.0.0',atlas_id:atlasId,title_he:input.title.he,title_ru:input.title.ru,
+  const head={schema:'linguistpro.atlas-reader-index.1.0.0',atlas_id:atlasId,title_he:input.title.he,title_ru:input.title.ru,source:input.source,
     parts:[{id:'private',he:input.title.he,ru:input.title.ru}],sections:[],print_profile:'semantic-v2'};
   const sections=new Map();
   for(const sec of input.sections){
     const first=sec.pages[0].number,last=sec.pages.at(-1).number;
-    const basis={id:sec.id,part:'private',he:sec.title.he,ru:sec.title.ru,first,last,translated:true};
+    const reference=sec.pages.every(p=>p.reference===true);
+    const basis={id:sec.id,part:'private',he:sec.title.he,ru:sec.title.ru,first,last,translated:!reference,...(reference?{reference:true}:{})};
     head.sections.push(basis);
     const out={schema:'linguistpro.atlas-reader-section.1.0.0',atlas_id:atlasId,id:sec.id,part:'private',title_he:sec.title.he,title_ru:sec.title.ru,
-      first,last,translated:true,page_layout:'semantic-v2',print_profile:'semantic-v2',pages:[],terms:[],private_context:[]};
+      first,last,translated:!reference,...(reference?{reference:true}:{}),page_layout:'semantic-v2',print_profile:'semantic-v2',pages:[],terms:[],private_context:[]};
     const blockPages=new Map();
     for(const page of sec.pages) {
-      const pg={page:page.number,printed_page:page.printed,image:media.get(page.image_ref),state:'translated',translated:true,
+      const pg={page:page.number,printed_page:page.printed,reference:!!page.reference,title_he:page.title?.he,title_ru:page.title?.ru,
+        image:media.get(page.image_ref),state:page.reference?'partial':'translated',translated:!page.reference,
         page_layout:'semantic-v2',items:[],figures:[],tables:[],examples:[],sequence:[]};
       for(const b of page.blocks){
         pg.sequence.push(b.id);blockPages.set(b.id,page.number);
