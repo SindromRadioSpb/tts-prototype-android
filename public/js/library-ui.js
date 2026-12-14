@@ -31,7 +31,7 @@ const localDb = new Proxy(localDbRaw, {
     };
   },
 });
-import * as readerCore from '/js/reader-core.js?v=817';
+import * as readerCore from '/js/reader-core.js?v=1024';
 import { scheduleRowWork } from '/js/reader-row-work.js?v=935';
 import { CORPORA, CAPABILITY_BADGES, corpusById } from '/js/corpus-registry.js?v=1018';
 import { adaptBenYehudaItem, adaptMyTextItem, adaptGroupCorpusItem, adaptPublicCorpusItem, learningSignals } from '/js/corpus-item-presenter.js?v=877';
@@ -10608,9 +10608,23 @@ async function ensureMaterialsLearningSupport(slug, item) {
   try { return await loading; } finally { physicsLearningSupportLoading.delete(key); }
 }
 
-function physicsRichText(value, className) {
+function physicsRichText(value, className, withinAtom) {
   const node = el('span', { class: className || 'physics-rich-text' });
   const source = String(value == null ? '' : value);
+  if (!withinAtom) {
+    const ranges = globalThis.LearningBidi?.spans(source) || [];
+    if (ranges.length) {
+      let offset = 0;
+      for (const range of ranges) {
+        if (range.start > offset) node.append(...physicsRichText(source.slice(offset, range.start), '', true).childNodes);
+        const atom = el('bdi', { class: 'lp-bidi-atom', attrs: { dir: 'ltr', style: 'white-space:nowrap' } });
+        atom.append(...physicsRichText(range.text, '', true).childNodes);
+        node.appendChild(atom); offset = range.end;
+      }
+      if (offset < source.length) node.append(...physicsRichText(source.slice(offset), '', true).childNodes);
+      return node;
+    }
+  }
   const pattern = /([A-Za-zΔΣμ])_(?:\{([^}]+)\}|([A-Za-zА-Яа-я0-9]+))|\^([0-9]+)|\*/g;
   let cursor = 0; let match;
   while ((match = pattern.exec(source))) {
@@ -10644,7 +10658,12 @@ function physicsConditionDisclosure(titleKey, fallback, values, language) {
   const body = isHebrew
     ? el('div', { class: 'physics-learning-condition-body', attrs: { lang: 'he', dir: 'rtl' } })
     : el('div', { class: 'physics-learning-condition-body', attrs: { lang: 'ru', dir: 'ltr' } });
-  for (const value of (values || [])) body.appendChild(el('p', { text: value }));
+  for (const value of (values || [])) {
+    const line = el('p');
+    if (globalThis.LearningBidi) line.appendChild(globalThis.LearningBidi.fragment(document, value));
+    else line.textContent = value;
+    body.appendChild(line);
+  }
   details.appendChild(body);
   return details;
 }

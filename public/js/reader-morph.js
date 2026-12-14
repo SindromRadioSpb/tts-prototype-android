@@ -1675,7 +1675,7 @@
     var wIdx = 0, html = "";
     for (var i = 0; i < toks.length; i++) {
       var tk = toks[i];
-      if (!tk.isWord) { html += escapeHtml(tk.text); continue; }
+      if (!tk.isWord) { html += globalThis.LearningBidi?.html(tk.text, escapeHtml) ?? escapeHtml(tk.text); continue; }
       var surface, niqqud;
       if (niqqudForCell) { var pair = niqqudForCell[wIdx] || {}; surface = pair.surface || tk.text; niqqud = pair.niqqud || ""; }
       else { surface = stripNiqqud(tk.text); niqqud = tk.text; }

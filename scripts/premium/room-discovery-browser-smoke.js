@@ -119,7 +119,15 @@ async function main() {
     assert.ok((await page.locator('.corpus-material-dialog').innerText()).includes('Период по источнику неизвестен'));
     const source = page.locator('.corpus-material-dialog a').first(); assert.equal(await source.getAttribute('rel'), 'noopener noreferrer');
     await page.keyboard.press('Escape');
-    await page.locator('#roomCorpusSearch').fill(''); await page.locator('[data-corpus-mode="read"]').click();
+    // Wait for dialog focus restore, then use the real reset control.
+    // A debounced query clear and a mode switch must not race in this fixture.
+    await page.locator('.corpus-material-dialog').waitFor({ state: 'hidden' });
+    const filters = page.locator('#roomBenYehudaFilters');
+    if ((await filters.getAttribute('open')) === null) await filters.locator('summary').first().click();
+    await page.locator('.discovery-reset').click();
+    assert.equal(await page.locator('#roomCorpusSearch').inputValue(), '');
+    await page.waitForFunction(() => !history.state?.filters?.q);
+    await page.locator('[data-corpus-mode="read"]').click();
     // Wait for the ready shelf, not a row left from the asynchronous search render
     // or another recommendation rail. Fault scenarios need distinct uncached works.
     const readyRows = page.locator('.corpus-ready .corpus-work-row');

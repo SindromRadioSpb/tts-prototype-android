@@ -577,7 +577,7 @@ export function buildBilingualTableHtml(rows, config) {
       const derivedBadge = uncertainNiqqud ? '<span class="niqqud-derived-badge" title="' + escapeHtml(niqqudReviewHint) + '">⁕</span>'
         : machineNiqqud && !studyNiqqud ? '<span class="niqqud-derived-badge" aria-label="' + escapeHtml(t("room.nakdan.derivedCell")) + '">⁕</span>' : "";
       const speechBadge = k === 'he' && typeof window !== 'undefined' ? (window.SubtitleRowLanguage?.markup(row,document.documentElement.lang)||'') : '';
-      html += '<td data-col="' + k + '"' + tdClass + derivedAttrs + ">" + escapeHtml(value) + derivedBadge + speechBadge + "</td>";
+      html += '<td data-col="' + k + '"' + tdClass + derivedAttrs + ">" + (globalThis.LearningBidi?.html(value, escapeHtml) ?? escapeHtml(value)) + derivedBadge + speechBadge + "</td>";
     });
     html += "</tr>";
   });

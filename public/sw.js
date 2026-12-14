@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.1023";
+const CACHE_VERSION = "v3.11.1024";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -152,7 +152,7 @@ const PRECACHE_URLS = [
   "/css/pronunciation.css",
   "/js/pronunciation-lab.js",
   "/js/pronunciation-entry.js",
-  "/js/library-ui.js?v=1022",
+  "/js/library-ui.js?v=1024",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-reader.js?v=912",
@@ -189,7 +189,7 @@ const PRECACHE_URLS = [
   "/js/corpus-item-presenter.js?v=877",
   // BRR-P0-002b Stage 1 — embedded warm reader (same-page reader inside library.html).
   // reader-core.css carries the table fidelity + Hebrew @font-face; both offline-precached.
-  "/js/reader-core.js?v=817",
+  "/js/reader-core.js?v=1024",
   "/js/reader-row-work.js?v=935",
   "/css/reader-core.css?v=661",
   "/css/reader-morph.css?v=908",
@@ -213,7 +213,7 @@ const PRECACHE_URLS = [
   // ②-note autogen resolver core (pure; shared with Node audit/parity smoke)
   "/js/notes-autogen.js",
   "/js/atlas-speech.js?v=1019",
-  "/js/atlas-reader.js?v=1021",
+  "/js/atlas-reader.js?v=1024",
   "/js/atlas-search.js?v=879",
   "/js/atlas-words.js?v=1020",
   "/js/atlas-context-contract.js?v=879",
@@ -255,7 +255,8 @@ const PRECACHE_URLS = [
   "/js/dicta-enrich.js?v=781",
   "/js/dicta-autoparse-offer.js?v=781",
   "/js/learning-field-provenance.js?v=802",
-  "/js/reader-morph.js?v=1020",
+  "/js/learning-bidi.js?v=1024",
+  "/js/reader-morph.js?v=1024",
   "/js/ru-forms.js?v=739",
   "/js/word-gloss.js?v=908",
   "/js/word-gloss-ai.js?v=1020",
