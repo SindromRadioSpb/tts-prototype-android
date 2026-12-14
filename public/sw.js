@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.1024";
+const CACHE_VERSION = "v3.11.1025";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -152,7 +152,7 @@ const PRECACHE_URLS = [
   "/css/pronunciation.css",
   "/js/pronunciation-lab.js",
   "/js/pronunciation-entry.js",
-  "/js/library-ui.js?v=1024",
+  "/js/library-ui.js?v=1025",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-reader.js?v=912",
@@ -166,7 +166,7 @@ const PRECACHE_URLS = [
   "/css/news.css?v=952",
   "/js/atlas-progress-export.js?v=876",
   "/js/atlas-edition.js?v=941",
-  "/js/corpus-registry.js?v=1018",
+  "/js/corpus-registry.js?v=1025",
   "/js/course-hebrew.js?v=854",
   "/js/course-checker.js?v=861",
   "/js/course-format.js?v=861",
