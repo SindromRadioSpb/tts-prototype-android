@@ -83,9 +83,9 @@
             },
             {
               "description": "Create a two-section private atlas with a preserved source page",
-              "prompt": "Use this attached sample photo as the original page for a private atlas. Put two lines in the first section, a bilingual table and one practice question in the second. Retain the photo and keep the atlas private.",
-              "tools_triggered": "start_personal_atlas, prepare_personal_atlas_image_upload, validate_personal_atlas, finish_personal_atlas",
-              "expected_behavior": "Open a private draft and send the image only to its authorized upload URL. Validate, fix any rejects, and finish once with that exact fingerprint. One item appears in My Materials and opens in the Reading Room. A guest cannot see any contents.",
+              "prompt": "Create a private atlas from the attached sample photo. Keep the photo as the one original page, transcribe and translate two lines, then add a bilingual vocabulary table and a practice question in the second section as clearly labeled study content. Use a numbered draft and check that every part arrived before saving.",
+              "tools_triggered": "start_personal_atlas, prepare_personal_atlas_image_upload, submit_personal_atlas_part, personal_atlas_draft_status, validate_personal_atlas, finish_personal_atlas",
+              "expected_behavior": "Open a private draft and send the image only to its authorized upload URL. Stage the source ledger, then both sections with original and study content clearly distinct. Confirm that no parts are missing, validate, fix any rejects, and finish with the exact validation fingerprint. One item appears in My Materials and opens in the Reading Room. A guest cannot see any contents.",
               "file_attachment_urls": [
                 "https://linguistpro.kolosei.com/review/sample-photo.png"
               ]
