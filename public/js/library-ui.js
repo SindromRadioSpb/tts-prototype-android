@@ -35,7 +35,7 @@ import * as readerCore from '/js/reader-core.js?v=1024';
 import { scheduleRowWork } from '/js/reader-row-work.js?v=935';
 import { CORPORA, CAPABILITY_BADGES, corpusById } from '/js/corpus-registry.js?v=1025';
 import { adaptBenYehudaItem, adaptMyTextItem, adaptGroupCorpusItem, adaptPublicCorpusItem, learningSignals } from '/js/corpus-item-presenter.js?v=877';
-import * as roomB6 from '/js/room-b6-core.js?v=971';
+import * as roomB6 from '/js/room-b6-core.js?v=1026';
 
 // Studio exposes the same adapter for repository-backed media bindings. Room
 // reuses it read-only so exact timing survives a cold open without duplicating

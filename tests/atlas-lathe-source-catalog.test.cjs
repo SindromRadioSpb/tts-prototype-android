@@ -15,13 +15,18 @@ test('registers source-based lathe atlas without replacing authored atlas',async
  assert.match(mod.corpusById('atlas:lathe97002-source').desc.fb,/71 страница/);
 });
 test('same cached asset versions in routes and service worker',()=>{
- for(const n of ['public/sw.js','server.js']){
-  const s=read(n);
-  assert.match(s,/\/js\/corpus-registry\.js\?v=1025/);
-  assert.match(s,/\/js\/library-ui\.js\?v=1025/);
+ const html=read('public/library.html');
+ const host=read('public/js/library-ui.js');
+ const assets=[
+  html.match(/\/js\/library-ui\.js\?v=\d+/)?.[0],
+  html.match(/\/js\/atlas-train\.js\?v=\d+/)?.[0],
+  host.match(/\/js\/corpus-registry\.js\?v=\d+/)?.[0],
+  host.match(/\/js\/room-b6-core\.js\?v=\d+/)?.[0],
+ ];
+ for(const asset of assets){
+  assert.ok(asset);
+  for(const n of ['public/sw.js','server.js']) assert.ok(read(n).includes('"'+asset+'"'), n+' '+asset);
  }
- assert.match(read('public/library.html'),/\/js\/library-ui\.js\?v=1025/);
- assert.match(read('public/js/library-ui.js'),/\/js\/corpus-registry\.js\?v=1025/);
  assert.match(read('public/js/library-ui.js'),/\['a97001rc32','lathe97002','lathe97002-source'\]\.includes\(atlasId\)/);
 });
 

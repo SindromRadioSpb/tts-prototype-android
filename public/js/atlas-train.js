@@ -159,7 +159,7 @@
       if (!line.trim()) return;
       var x;
       try { x = JSON.parse(line); } catch (_) { out.rejected.push({ line: i + 1, reason: "json" }); return; }
-      var m = /^([a-z0-9]+):term:u-[0-9a-f]{8}$/.exec(String(x && x.id || ""));
+      var m = /^([a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?):term:u-[0-9a-f]{8}$/.exec(String(x && x.id || ""));
       if (!m || personalTermId(m[1], x.lemma_he) !== x.id) { out.rejected.push({ line: i + 1, reason: "id" }); return; }
       if (x.niqqud && looseOf(x.niqqud) !== looseOf(x.lemma_he)) { out.rejected.push({ line: i + 1, reason: "niqqud" }); return; }
       var sense = Array.isArray(x.senses) && x.senses[0];
@@ -173,10 +173,10 @@
   }
 
   // ---- G3: section terms in SRS — the atlas's own target kind (3 of 4 terms are phrases: no lemma key exists) ----
-  var TERM_KEY = /^at1:([a-z0-9]+):([a-z0-9-]+)#([A-Za-z0-9_-]+)$/;
+  var TERM_KEY = /^at1:([a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?):([a-z0-9-]+)#([A-Za-z0-9_-]+)$/;
   var STRONG_DAYS = 7;
   function termKey(atlasId, termId, sense) {
-    var m = /^([a-z0-9]+):term:([a-z0-9-]+)$/.exec(String(termId || ""));
+    var m = /^([a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?):term:([a-z0-9-]+)$/.exec(String(termId || ""));
     if (!m || m[1] !== String(atlasId) || !/^[A-Za-z0-9_-]+$/.test(String(sense || ""))) return null;
     return "at1:" + m[1] + ":" + m[2] + "#" + sense;
   }
@@ -240,7 +240,7 @@
       var sn = t && (t.senses || []).filter(function (s) { return s && s.sense === k.sense; })[0];
       if (!t || !sn || !sn.ru) { missing++; return; }
       if (t.training_eligible === false) return;
-      var m = /^atlas-block-v1:[a-z0-9]+:([a-z0-9-]+):/.exec(String(st.textKey || ""));
+      var m = /^atlas-block-v1:[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?:([a-z0-9-]+):/.exec(String(st.textKey || ""));
       // A held saved source is not a retired example: do not move its grade to
       // another place or turn it into a due row. The stored learner state stays intact.
       var heldSources = Array.isArray(t.held_sources) ? t.held_sources : [];

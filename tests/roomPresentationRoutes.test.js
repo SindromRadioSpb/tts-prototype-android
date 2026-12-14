@@ -541,3 +541,17 @@ test("switcher retains public courses and removes owner-only fixture on logout w
   context.roomSetSessionRole({ user: { id: 1, role: "owner" } });
   assert.equal(document.activeElement.attrs["data-corpus"], focusId);
 });
+
+test("public atlas with a hyphen keeps its page after sharing and reload", async () => {
+  const core = await load();
+  const hash = "#room=atlas%3Alathe97002-source&sec=front&pg=189";
+  const restored = core.presentationStateFromHash(hash);
+  assert.equal(restored.corpus, "atlas:lathe97002-source");
+  assert.equal(restored.anchor.itemId, "front");
+  assert.equal(restored.anchor.rowIndex, 189);
+  assert.equal(core.presentationHash(restored), hash);
+  assert.equal(core.presentationStateFromHash("#room=atlas%3Aa97002").corpus, "atlas:a97002");
+  for (const id of ["-bad", "bad-", "a/b", "a..b", "a".repeat(41)]) {
+    assert.equal(core.presentationStateFromHash("#room=" + encodeURIComponent("atlas:" + id)), null);
+  }
+});
