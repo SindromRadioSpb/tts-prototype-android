@@ -12008,6 +12008,8 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
                                         <option value="">Авто (по умолчанию)</option>
                                         <option value="he-IL-Standard-A">he-IL-Standard-A (ж, иврит)</option>
                                         <option value="he-IL-Standard-B">he-IL-Standard-B (м, иврит)</option>
+                                        <option value="he-IL-Chirp3-HD-Sulafat">Chirp 3 HD — Sulafat (HE)</option>
+                                        <option value="he-IL-Chirp3-HD-Umbriel">Chirp 3 HD — Umbriel (HE)</option>
                                         <option value="ru-RU-Standard-A">ru-RU-Standard-A (ж, русский)</option>
                                         <option value="ru-RU-Standard-B">ru-RU-Standard-B (м, русский)</option>
                                         <option value="en-US-Standard-C">en-US-Standard-C (ж, англ.)</option>
@@ -12050,6 +12052,12 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
                                     <button class="btn-secondary" onclick="gcpTtsKeyClear()" style="padding:5px 10px; color:#c62828; border-color:#ffcdd2;" title="Remove saved key from browser">🗑️</button>
                                 </div>
                                 <div id="gcpTtsKeyStatus" style="margin-top:6px; font-size:12px; color:#6c757d;"></div>
+                                <div style="margin-top:8px;">
+                                    <button type="button" class="btn-secondary" id="gcpTtsPreview" onclick="gcpTtsPreviewVoice()" data-i18n="classic.gcpTtsPreview">Проверить голос Google</button>
+                                    <small data-i18n="classic.gcpTtsPreviewHint">Пробная фраза использует квоту вашего проекта.</small>
+                                    <p id="gcpTtsPreviewStatus" role="status"></p>
+                                    <audio id="gcpTtsPreviewAudio" controls preload="none" hidden></audio>
+                                </div>
                                 <div style="margin-top:6px; font-size:11px; color:#6c757d; line-height:1.4;">
                                     <span data-i18n="classic.gcpTtsKeyStorageNote">Ключ хранится только в этом браузере и передаётся серверу при каждой озвучке по HTTPS. Без ключа онлайн-TTS заменяется на встроенный браузерный (более низкое качество). Введите ключ на каждом устройстве отдельно. Получить ключ:</span>
                                     <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener" style="color:#1B4FB8;">console.cloud.google.com/apis/credentials</a>
@@ -13807,8 +13815,8 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 </div>
 
 <!-- i18n: locales + core module (must load before main script) -->
-<script src="/i18n/locales/ru.js?v=1018"></script>
-<script id="lpOptionalLocales" data-en="/i18n/locales/en.js?v=1018" data-he="/i18n/locales/he.js?v=1018">
+<script src="/i18n/locales/ru.js?v=1019"></script>
+<script id="lpOptionalLocales" data-en="/i18n/locales/en.js?v=1019" data-he="/i18n/locales/he.js?v=1019">
   // Existing callers translate synchronously during boot. Insert the saved language
   // at this parser position so it is ready before those callers execute.
   try {
@@ -14113,7 +14121,7 @@ async function v3EnsureApkgExport() {
     // tests/i18n.smoke.js (Suite 10) валит сборку при расхождении.
     // Потребители: stale-tab guard транскрипции (studio-import.js), штамп
     // провенанса asr.codeVersion, source_client_version синка (cloud-sync.js).
-    window.APP_VERSION = "3.11.1018";
+    window.APP_VERSION = "3.11.1019";
 
     // ── LOCAL MODE (OPFS storage on device) ───────────────────────────────────
     // D5 kill switch: if a previous /api/client-config response stashed
@@ -17898,6 +17906,8 @@ function v3IdeRenderAudioInspector(row, rowIdx) {
           <option value="">Auto (default)</option>
           <option value="he-IL-Standard-A">Hebrew Female</option>
           <option value="he-IL-Standard-B">Hebrew Male</option>
+          <option value="he-IL-Chirp3-HD-Sulafat">Chirp 3 HD — Sulafat (HE)</option>
+          <option value="he-IL-Chirp3-HD-Umbriel">Chirp 3 HD — Umbriel (HE)</option>
         </select>
       </div>
     </div>
@@ -20365,7 +20375,9 @@ const TTS_PROVIDER_VOICE_OPTIONS = {
         "he-IL": [
             { value: "", label: "Авто (по умолчанию)" },
             { value: "he-IL-Standard-A", label: "he-IL-Standard-A (ж, иврит)" },
-            { value: "he-IL-Standard-B", label: "he-IL-Standard-B (м, иврит)" }
+            { value: "he-IL-Standard-B", label: "he-IL-Standard-B (м, иврит)" },
+            { value: "he-IL-Chirp3-HD-Sulafat", label: "Chirp 3 HD — Sulafat (HE)" },
+            { value: "he-IL-Chirp3-HD-Umbriel", label: "Chirp 3 HD — Umbriel (HE)" }
         ],
         "ru-RU": [
             { value: "", label: "Авто (по умолчанию)" },
@@ -22456,7 +22468,7 @@ updatePlaylistButtonUI();
     }
 
     function isPitchSupportedForProvider(providerId) {
-        return providerId !== "hebrew_phonikud_piper";
+        return providerId !== "hebrew_phonikud_piper" && !(providerId === "online_tts" && /^he-IL-Chirp3-HD-/.test(voiceSelectEl?.value || ""));
     }
 
     function renderTtsVoiceOptions(providerId, lang, selectedVoiceId) {
@@ -22492,7 +22504,7 @@ updatePlaylistButtonUI();
         if (ttsPitchSupportNoteEl) {
             ttsPitchSupportNoteEl.textContent = pitchSupported
                 ? ""
-                : "Pitch не поддерживается Hebrew Local Piper";
+                : (providerId === "online_tts" ? t("classic.gcpChirpPitch") : "Pitch не поддерживается Hebrew Local Piper");
         }
         ttsKeyApplyVisibility();
     }
@@ -22543,7 +22555,7 @@ updatePlaylistButtonUI();
         const providerId = getSelectedTtsProvider();
         const voiceId = voiceSelectEl ? voiceSelectEl.value : "";
         const rate = rateRangeEl ? Number(rateRangeEl.value) : 1.0;
-        const pitch = pitchRangeEl ? Number(pitchRangeEl.value) : 0.0;
+        const pitch = pitchRangeEl && isPitchSupportedForProvider(providerId) ? Number(pitchRangeEl.value) : 0.0;
         return {
             providerId,
             voiceId,
@@ -23046,7 +23058,7 @@ updatePlaylistButtonUI();
     }
     // Initial sync after page setup runs.
     try { gcpTtsKeyGroupSync(); } catch (_) {}
-    if (voiceSelectEl) voiceSelectEl.addEventListener("change", saveTtsVoiceConfig);
+    if (voiceSelectEl) voiceSelectEl.addEventListener("change", function () { updateTtsControlsUI(); saveTtsVoiceConfig(); });
     if (rateRangeEl) rateRangeEl.addEventListener("input", function () { updateTtsControlsUI(); saveTtsVoiceConfig(); });
     if (pitchRangeEl) pitchRangeEl.addEventListener("input", function () { updateTtsControlsUI(); saveTtsVoiceConfig(); });
     setTimeout(function () {
@@ -38733,6 +38745,40 @@ try {
         } else {
             el.style.color = "#b71c1c";
             el.textContent = t("classic.gcpTtsKeyEmptyStatus");
+        }
+    }
+
+    async function gcpTtsPreviewVoice() {
+        const b = document.getElementById("gcpTtsPreview");
+        const status = document.getElementById("gcpTtsPreviewStatus");
+        const player = document.getElementById("gcpTtsPreviewAudio");
+        if (!b || !status || !player || b.disabled) return;
+        if (!gcpTtsKeyIsConfigured()) { status.textContent = t("classic.gcpTtsPreviewNoKey"); return; }
+        const cfg = getTtsVoiceConfig();
+        if (cfg.providerId !== "online_tts") return;
+        const language = getLang();
+        const sample = language === "ru-RU" ? "Послушайте, как звучит этот голос."
+            : language === "en-US" ? "Listen to how this voice sounds."
+            : "בַּחֲרִיטָה מוֹדְדִים אֶת קוֹטֶר הַחֵלֶק וּמְחַשְּׁבִים אֶת מְהִירוּת הַחִיתּוּךְ.";
+        b.disabled = true;
+        player.pause();
+        player.removeAttribute("src");
+        player.hidden = true;
+        status.textContent = t("classic.gcpTtsPreviewPending");
+        try {
+            const res = await apiCall("/api/tts", {
+                text: sample, language, voiceId: cfg.voiceId, speakingRate: cfg.rate,
+                pitch: cfg.pitch, gcpTtsApiKey: gcpTtsKeyGet(),
+            });
+            if (!res || typeof res.audioContent !== "string" || !res.audioContent) throw new Error("TTS preview unavailable");
+            player.src = "data:audio/mpeg;base64," + res.audioContent;
+            player.hidden = false;
+            status.textContent = t(res.fromCache ? "classic.gcpTtsPreviewCached" : "classic.gcpTtsPreviewOk");
+            try { await player.play(); } catch (_) { /* Native player remains available. */ }
+        } catch (_) {
+            status.textContent = t("classic.gcpTtsPreviewError");
+        } finally {
+            b.disabled = false;
         }
     }
 

@@ -1489,7 +1489,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/atlas-train-ui.js?v=876",
   "/js/atlas-train.js?v=1018",
   "/js/atlas-search.js?v=879",
-  "/js/atlas-reader.js?v=1018",
+  "/js/atlas-reader.js?v=1019",
   "/css/atlas-reader.css?v=1018",
   "/js/corpus-registry.js?v=1018",
   "/js/course-hebrew.js?v=854",
@@ -1574,9 +1574,9 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/table-niqqud-normalizer.js?v=735",
   "/js/product-telemetry.js?v=669",
   "/i18n/index.js?v=999",
-  "/i18n/locales/ru.js?v=1018",
-  "/i18n/locales/en.js?v=1018",
-  "/i18n/locales/he.js?v=1018",
+  "/i18n/locales/ru.js?v=1019",
+  "/i18n/locales/en.js?v=1019",
+  "/i18n/locales/he.js?v=1019",
 ];
 let shellIntegrityCache = null;
 function shellIntegrity() {
@@ -6170,12 +6170,23 @@ function markGeminiDailyLimitHit() {
 // service-account/OAuth), so we call texttospeech.googleapis.com directly with
 // the user's AIza… key from their browser. The shape of `request` mirrors the
 // SDK's synthesizeSpeech payload ({ input, voice, audioConfig }).
+function isHebrewChirp3Hd(voiceName) {
+  return typeof voiceName === "string" && /^he-IL-Chirp3-HD-[A-Za-z]+$/.test(voiceName);
+}
+
+function compatibleGoogleTtsRequest(request) {
+  if (!isHebrewChirp3Hd(request?.voice?.name) || !request.audioConfig) return request;
+  // Keep pitch out of Chirp 3 requests; the pace setting is supported.
+  const { pitch, ...audioConfig } = request.audioConfig;
+  return { ...request, audioConfig };
+}
+
 async function gcpTtsRestSynthesize(apiKey, request) {
   const url = `https://texttospeech.googleapis.com/v1/text:synthesize?key=${encodeURIComponent(apiKey)}`;
   const resp = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(request),
+    body: JSON.stringify(compatibleGoogleTtsRequest(request)),
   });
   if (!resp.ok) {
     let bodyText = "";
@@ -7050,7 +7061,9 @@ let audioContent, fromCache, cacheId, assetKeyOut, relativePathOut;
 if (hasV3Context) {
   // BRR-P1-008c — Reading Room sends withTimepoints to also produce+cache a word-timing sidecar
   // (v1beta1 SSML marks) for word-level karaoke on ANY text. Absent flag → unchanged behavior.
-  const withTiming = !!(req.body && req.body.withTimepoints === true);
+  // SSML marks are not in the Chirp 3 HD supported-element list. Preserve line playback.
+  const withTiming = !!(req.body && req.body.withTimepoints === true)
+    && !isHebrewChirp3Hd(v3TtsProfile?.voiceName || voiceName);
   const ensured = await (withTiming ? ensureAudioAssetWithTiming : ensureAudioAsset)({
     apiKey: byokKey,
     text: cleanText,
