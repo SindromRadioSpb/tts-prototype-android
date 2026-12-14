@@ -122,7 +122,7 @@ const server=createServer(async(req,res)=>{
       if(v2){
         await p.locator('.atlas-source-coverage summary').click();
         await p.locator('.atlas-source-coverage').getByText(/1: Не включено.*Рукописный/).waitFor();
-        await p.locator('#atlasJumpPage').fill('1');
+        await p.getByLabel('Лист исходника',{exact:true}).fill('1');
         await p.locator('.atlas-jump button').click();
         await p.locator('#atlasHomeJumpStatus').getByText(/Такой страницы/).waitFor();
       }

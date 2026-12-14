@@ -1189,9 +1189,12 @@
         ]);
         wrap.appendChild(details);
       }
+      var jumpLang=doc.documentElement.lang;
+      var jumpName=index.source_coverage ? T('atlas.private.sourceLeaf',jumpLang==='he'?'דף במקור':jumpLang==='en'?'Source leaf':'Лист исходника')
+        : T('atlas.jump', 'Страница книги');
       var jumpStatus = h('span', { cls: 'atlas-jump-status', role: 'status', id: 'atlasHomeJumpStatus' });
       var jump = h('form', { cls: 'atlas-jump', novalidate: '' }, [
-        h('label', { for: 'atlasJumpPage', text: T('atlas.jump', 'Страница книги') }),
+        h('label', { for: 'atlasJumpPage', text: jumpName }),
         h('input', { id: 'atlasJumpPage', type: 'number', inputmode: 'numeric', 'aria-describedby': 'atlasHomeJumpStatus' }),
         h('button', { type: 'submit', text: T('atlas.open', 'Открыть') }), jumpStatus]);
       setJumpBounds(jump.querySelector('input'), index);
