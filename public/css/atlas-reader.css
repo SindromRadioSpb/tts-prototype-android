@@ -676,3 +676,28 @@ body.theme-dark .rm-sheet .rm-surface-top { --rm-surface-rule: #E0A458; }
   }
   .atlas-root .atlas-reading-interlinear .rm-w[data-atlas-reading-source="missing"]::before { opacity: .8; }
 }
+
+/* Owner-only atlas: use the native atlas layout, with clearer wayfinding and a scoped context sheet. */
+.private-atlas-navigation { display:flex; flex-wrap:wrap; gap:.65rem 1.2rem; padding:.75rem clamp(12px,3vw,28px); }
+.private-atlas-navigation a { display:inline-flex; align-items:center; min-height:44px; }
+.private-atlas-message { margin:1rem clamp(12px,3vw,28px); overflow-wrap:anywhere; }
+.private-atlas-message button { display:inline-block; margin:.5rem .25rem 0; min-height:44px; padding:.35em .85em; }
+.private-atlas-kicker { font-size:.86rem; color:var(--text-muted,#64748b); margin:.35rem 0 .7rem; }
+.private-atlas-word { color:var(--text,#202535); background:var(--bg,#fff); border:1px solid var(--line,#cbd5e1); border-radius:14px; padding:1rem 1.25rem; max-inline-size:min(92vw,32rem); }
+.private-atlas-word::backdrop { background:#15203a66; }
+.private-atlas-word strong { display:block; font-size:1.45rem; }
+.private-atlas-word button { min-height:44px; padding:.35em .85em; }
+[hidden].private-atlas-message,[hidden].private-atlas { display:none; }
+.private-atlas-page-note { display:block; margin-inline-start:auto; font-size:.8rem; color:var(--atlas-muted,#64748b); }
+.private-atlas-term-link { margin-inline-start:.6em; min-height:32px; }
+.room-tabs[hidden], .room-theme-btn[hidden] {display:none;}
+.atlas-root .atlas-page-reference .atlas-reference-source { max-width:min(100%,56rem); margin:1rem auto; }
+.atlas-root .atlas-page-reference .atlas-thumb { position:static; display:block; max-width:none; }
+.atlas-reference-note { margin:.6rem 0; }
+.atlas-reference-title { display:flex; flex-wrap:wrap; gap:.4em 1em; margin:.3em 0; }
+.atlas-reference-note p,.private-atlas-provenance { color:var(--atlas-muted,#64748b); overflow-wrap:anywhere; }
+@media print {
+  .atlas-semantic-paper .atlas-paper-reference img { display:block; margin:1mm auto; object-fit:contain; width:auto; height:auto; max-width:100%; max-height:218mm; }
+}
+.atlas-overlay .atlas-overlay-original { position:absolute; inset-block-end:1rem; inset-inline:1rem; width:fit-content; margin:auto; padding:.6rem .9rem; border-radius:10px; background:#17335a; color:white; }
+.atlas-overlay .atlas-overlay-original:focus-visible { outline:2px solid white; outline-offset:3px; }

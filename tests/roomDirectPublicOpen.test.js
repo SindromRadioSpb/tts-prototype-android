@@ -69,6 +69,8 @@ test('DB projection changes wait for the initial route, retain dirty flags and r
     invalidatePersonalSets() {}, invalidateReadableSet() {}, invalidateFinishedSet() {}, invalidateCorpusPresentationProgress() {},
     morphHost: { invalidateWordStates() {} }, _asdCache: null,
     loadData: async () => f.events.push(['load']), renderTrack: () => { f.ctx.corpusRenderToken++; f.events.push(['render']); } });
+  f.ctx.location.search=''; f.ctx.URLSearchParams=URLSearchParams;
+  vm.runInContext(section('function roomIsPrivateAtlasRoute(', 'function privateAtlasLabel('), f.ctx);
   vm.runInContext(section('function refreshExternalLibrary(', "window.addEventListener('localdb:changed'"), f.ctx);
   const opening = f.ctx.openInitialPublicMaterial(f.query, null), token = f.ctx.corpusRenderToken;
   f.ctx.refreshExternalLibrary({ type: 'localdb:changed' });

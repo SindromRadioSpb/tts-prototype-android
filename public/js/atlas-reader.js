@@ -1018,13 +1018,25 @@
       var thumb = page.image ? h('button', { cls: 'atlas-thumb', type: 'button', 'aria-label': T('atlas.openOriginal', 'Открыть страницу оригинала'),
         'data-image': page.image }, [h('img', { src: page.image, alt: T('atlas.page', 'стр.') + ' ' + page.page, loading: 'lazy', decoding: 'async', width: 1240, height: 1754, style: 'height:auto' })]) : null;
       var state = page.state || (page.translated ? 'translated' : 'none');
-      var stateText = state === 'none' ? T('atlas.noTranslationShort', 'без перевода') : state === 'partial' ? T('atlas.partial', 'переведено частично')
+      var stateText = page.reference === true ? T('atlas.private.reference','Оригинал') : state === 'none' ? T('atlas.noTranslationShort', 'без перевода') : state === 'partial' ? T('atlas.partial', 'переведено частично')
         : state === 'empty' ? T('atlas.emptyPage', 'на странице нет текста') : null;
       var head = h('header', { cls: 'atlas-page-head' }, [h('span', { cls: 'atlas-pageno', text: T('atlas.page', 'стр.') + ' ' + page.page }),
         stateText ? h('span', { cls: 'atlas-badge', 'data-state': state, text: stateText }) : null]);
       // every page of a translated section is proofread, text-less ones too (figure labels), so the contents can reach «✓»
-      if (state !== 'none') head.appendChild(paintReview(T, h('span', { cls: 'atlas-review', 'data-page': page.page }), pageReviewedInData(page), false));
+      if (state !== 'none' && page.reference !== true) head.appendChild(paintReview(T, h('span', { cls: 'atlas-review', 'data-page': page.page }), pageReviewedInData(page), false));
       sec.appendChild(head);
+      if (page.reference === true) {
+        sec.classList.add('atlas-page-reference');
+        var label = h('div', {cls:'atlas-reference-note',role:'note'}, [
+          (page.title_he || page.title_ru) ? h('h3', {cls:'atlas-reference-title'}, [
+            page.title_ru || '', page.title_he ? h('bdi',{lang:'he',dir:'rtl',text:page.title_he}) : null
+          ]) : null,
+          h('p',{text:T('atlas.private.referenceNote','Справочная страница: доступен оригинал, без перевода.')})
+        ]);
+        sec.appendChild(label);
+        if (thumb) sec.appendChild(h('div',{cls:'atlas-reference-source'},[thumb]));
+        return sec;
+      }
       var body = h('div', { cls: 'atlas-page-body' });
       var aside = h('aside', { cls: 'atlas-aside' }, [thumb]);
       var main = h('div', { cls: 'atlas-main' });
@@ -1176,7 +1188,7 @@
           list.appendChild(h('li', {}, [h('button', { cls: 'atlas-section-btn', type: 'button', 'data-section': s.id, on: { click: function () { onOpen(s.id); } } }, [
             h('span', { cls: 'atlas-sec-ru', text: s.ru }), h('bdi', { cls: 'atlas-sec-he', lang: 'he', dir: 'rtl', text: s.he }),
             h('span', { cls: 'atlas-sec-pages', text: s.first === s.last ? String(s.first) : s.first + '–' + s.last }),
-            h('span', { cls: 'atlas-badge' + (s.translated ? ' ok' : ''), text: s.translated ? T('atlas.translated', 'переведено') : T('atlas.noTranslationShort', 'без перевода') }),
+            h('span', { cls: 'atlas-badge' + (s.translated ? ' ok' : ''), text: s.reference === true ? T('atlas.private.reference','Оригинал') : s.translated ? T('atlas.translated', 'переведено') : T('atlas.noTranslationShort', 'без перевода') }),
             s.translated ? h('span', { cls: 'atlas-sec-review', 'data-first': s.first, 'data-last': s.last }) : null])]));
         });
         wrap.appendChild(h('section', { cls: 'atlas-part' }, [h('h3', {}, [part.ru + ' · ', h('bdi', { lang: 'he', dir: 'rtl', text: part.he })]), list]));
@@ -1192,13 +1204,16 @@
           var dense = (page.items || []).some(function (it) { return it.type === 'formula' && (it.vars || []).length > 4; });
           rootEl.appendChild(h('section', { cls: 'atlas-psheet' + (dense ? ' atlas-paper-dense' : ''), 'data-source-page': page.page }, [
             h('header', { cls: 'atlas-shead' }, [
-              h('b', { text: T('atlas.page', 'стр.') + ' ' + page.page }),
+              h('b', { text: T('atlas.page', 'стр.') + ' ' + page.page + (page.printed_page && String(page.printed_page) !== String(page.page) ? ' · ' + T('atlas.private.printed','Печатная страница') + ' ' + page.printed_page : '') }),
               h('span', {}, [
-                h('bdi', { lang: 'he', dir: 'rtl', text: page.print_title_he || data.title_he }),
-                ' · ' + (page.print_title_ru || data.title_ru || '')
+                h('bdi', { lang: 'he', dir: 'rtl', text: page.title_he || page.print_title_he || data.title_he }),
+                ' · ' + (page.title_ru || page.print_title_ru || data.title_ru || '')
               ])
             ]),
-            renderSemantic(T, page, true)
+            page.reference === true ? h('div',{cls:'atlas-paper-reference'},[
+              h('p',{text:T('atlas.private.referenceNote','Справочная страница: доступен оригинал, без перевода.')}),
+              page.image ? h('img',{src:page.image,loading:'eager',decoding:'sync',alt:T('atlas.private.reference','Оригинал')}) : null
+            ]) : renderSemantic(T, page, true)
           ]));
         });
         return rootEl;
@@ -1438,14 +1453,34 @@
       });
     }
 
+    var closeImage = null;
     function openImage(src) {
-      var overlay = R.h('div', { cls: 'atlas-overlay', role: 'dialog', 'aria-modal': 'true' }, [
-        R.h('button', { cls: 'atlas-close', type: 'button', 'aria-label': T('atlas.close', 'Закрыть'), text: '×' }), R.h('img', { src: src, alt: '' })]);
-      function close() { overlay.remove(); doc.removeEventListener('keydown', onKey); }
-      function onKey(ev) { if (ev.key === 'Escape') close(); }
-      overlay.addEventListener('click', close);
+      if (closeImage) closeImage();
+      var previous = doc.activeElement;
+      var closeButton = R.h('button', { cls: 'atlas-close', type: 'button', 'aria-label': T('atlas.close', 'Закрыть'), text: '×' });
+      var original = opts.privateMedia === true ? R.h('a', {cls:'atlas-overlay-original',href:src,target:'_blank',rel:'noopener noreferrer',
+        text:T('atlas.private.openImageTab','Увеличить в отдельной вкладке')}) : null;
+      var overlay = R.h('div', { cls: 'atlas-overlay', role: 'dialog', 'aria-modal': 'true',
+        'aria-label':T('atlas.openOriginal','Исходное изображение') }, [
+        closeButton, R.h('img', { src: src, alt: '' }), original]);
+      function close() {
+        overlay.remove();
+        doc.removeEventListener('keydown', onKey);
+        closeImage = null;
+        if (previous?.isConnected) previous.focus({preventScroll:true});
+      }
+      closeImage = close;
+      function onKey(ev) {
+        if (ev.key === 'Escape') { ev.preventDefault(); close(); }
+        else if (ev.key === 'Tab') {
+          ev.preventDefault();
+          (original && doc.activeElement === closeButton ? original : closeButton).focus();
+        }
+      }
+      overlay.addEventListener('click', function(ev){ if (ev.target !== original) close(); });
       doc.addEventListener('keydown', onKey);
       doc.body.appendChild(overlay);
+      closeButton.focus({preventScroll:true});
     }
 
     var activePrint = null;
@@ -1832,7 +1867,7 @@
     // key, no browser voice. A recording plays only when the fingerprint of the text on screen (AtlasSpeech.sourceOf)
     // matches the section manifest, so a text corrected after the bake stays silent instead of reading old words.
     // A section without recordings has no buttons and makes no request (index.json lists the sections that have them).
-    var Speech = opts.speech || root.AtlasSpeech;
+    var Speech = opts.audio === false ? null : opts.speech || root.AtlasSpeech;
     var audioOpts = opts.audio || {};
     var LISTEN_KEY = 'room.atlas.listen';
     var listen = null;
@@ -2336,7 +2371,7 @@
       var open = function (id, page) { return openSection(id, page); };
       var home = R.renderHome(T, index, open);
       home.insertBefore(searchForm('', '', 'book'),home.querySelector('.atlas-jump'));
-      var win=doc.defaultView;if(win&&win.requestIdleCallback)win.requestIdleCallback(function(){if(home.isConnected)loadSearch().catch(function(){});},{timeout:1500});
+      var win=doc.defaultView;if(opts.prefetchSearch!==false&&win&&win.requestIdleCallback)win.requestIdleCallback(function(){if(home.isConnected)loadSearch().catch(function(){});},{timeout:1500});
       paintHomeReview(home);
       // P5 follow-up: the host's own block on the home (the atlas-wide term queue)
       if (typeof opts.homeExtra === 'function') { try { opts.homeExtra(home, index); } catch (_) {} }
@@ -2370,7 +2405,8 @@
     }
 
     return { home: showHome, openSection: openSection, search: showSearch, stopAudio: stopListening,
-      destroy: function () { ++navigationEpoch; if (activePrint) activePrint(); stopListening(); stopTracking(); releaseSection(); view.remove(); } };
+      closeImage: function () { if (closeImage) closeImage(); },
+      destroy: function () { ++navigationEpoch; if (closeImage) closeImage(); if (activePrint) activePrint(); stopListening(); stopTracking(); releaseSection(); view.remove(); } };
   }
 
   // Print preparation: the print view, plus a page style appended last in the document so the atlas footer wins over

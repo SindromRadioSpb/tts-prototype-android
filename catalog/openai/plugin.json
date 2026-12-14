@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "linguistpro",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "description": "Turn a Hebrew text — typed, a photo or a document — into a LinguistPro study table: vowel marks, transliteration, translation and a gloss for every word, saved to your LinguistPro library with a link back.",
   "author": {
     "name": "LinguistPro",
@@ -28,7 +28,8 @@
           "Make a Hebrew study material from chat",
           "Do orders made on the LinguistPro site",
           "Correct a material on request",
-          "Check an order"
+          "Check an order",
+          "Create a multi-page private learning atlas"
         ],
         "websiteURL": "https://linguistpro.kolosei.com",
         "supportURL": "https://linguistpro.kolosei.com/support.html",
@@ -79,6 +80,15 @@
               "prompt": "Do my LinguistPro orders.",
               "tools_triggered": "next_order, submit_correction, finish_order",
               "expected_behavior": "Before this prompt, in the Reading Room of the review account open the sample material “Утро в городе (пример)”, press “Попросить ассистента” and ask: “В первой строке переведи 'ליד החלון' как 'возле окна'”. ChatGPT takes the correction order with next_order, submits the change with submit_correction, calls finish_order; the material shows the new translation and the change can be undone in “Правки ассистента”."
+            },
+            {
+              "description": "Create a two-section private atlas with a preserved source page",
+              "prompt": "Use this attached sample photo as the original page for a private atlas. Put two lines in the first section, a bilingual table and one practice question in the second. Retain the photo and keep the atlas private.",
+              "tools_triggered": "start_personal_atlas, prepare_personal_atlas_image_upload, validate_personal_atlas, finish_personal_atlas",
+              "expected_behavior": "Open a private draft and send the image only to its authorized upload URL. Validate, fix any rejects, and finish once with that exact fingerprint. One item appears in My Materials and opens in the Reading Room. A guest cannot see any contents.",
+              "file_attachment_urls": [
+                "https://linguistpro.kolosei.com/review/sample-photo.png"
+              ]
             }
           ],
           "negative": [

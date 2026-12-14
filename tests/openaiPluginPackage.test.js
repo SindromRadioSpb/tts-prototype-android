@@ -27,9 +27,9 @@ test('listing fields within the limits, no MCP/Plugin in the name', () => {
   for (const k of ['logo', 'composerIcon']) assert.ok(fs.existsSync(path.join(dir, i[k])), k);
 });
 
-test('exactly 5 positive and 3 negative cases with the required fields; tools named exist', () => {
+test('exactly 6 positive and 3 negative cases with the required fields; tools named exist', () => {
   const { positive, negative } = oa.review.test_cases;
-  assert.equal(positive.length, 5);
+  assert.equal(positive.length, 6);
   assert.equal(negative.length, 3);
   const names = new Set(TOOLS.map(t => t.name));
   for (const c of positive) {
@@ -78,7 +78,7 @@ test('a draft build leaves the video out instead of shipping the placeholder', a
   const zip = await JSZip.loadAsync(fs.readFileSync(out));
   const p = JSON.parse(await zip.file('plugin.json').async('string'));
   assert.equal('demo_recording_url' in p.extensions['com.openai'].review, false);
-  assert.equal(p.extensions['com.openai'].review.test_cases.positive.length, 5);
+  assert.equal(p.extensions['com.openai'].review.test_cases.positive.length, 6);
 });
 
 // Dashboard findings 2026-12-11: category from the dashboard list; no pricing words in the listing.

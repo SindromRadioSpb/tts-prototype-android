@@ -14,7 +14,7 @@ const STATUS_HTTP = { CORRECTIONS_RATE_LIMIT: 429, OPEN_ORDERS_LIMIT: 409, ORDER
 const get = (db, sql, p = []) => new Promise((res, rej) => db.get(sql, p, (e, r) => e ? rej(e) : res(r)));
 
 // corrections(userId) → that person's journal of personal corrections (lib/personalCorrections forUser).
-function install(rawApp, { db, origin, requireUser, requireCsrf, artifacts, corrections, limiter = (req, res, next) => next() }) {
+function install(rawApp, { db, origin, requireUser, requireCsrf, artifacts, corrections, limiter = (req, res, next) => next(), atlasReadLimiter = limiter, atlasWriteLimiter = limiter }) {
   const app = require('./safeRoutes').safeRoutes(rawApp);
   const d = () => (typeof db === 'function' ? db() : db);
   // 'on' | 'reconsent' (an old consent map: the device's sync is paused) | 'off'
@@ -31,7 +31,14 @@ function install(rawApp, { db, origin, requireUser, requireCsrf, artifacts, corr
   const catalog = createCatalogWork({ db, artifacts });
   const guides = require('./guideWork').createGuideWork({ db, artifacts, cloudState });
   const chapterSources = require('./studyChapter').sourcePages();
-  installAssistantMcp(rawApp, { origin, oauth, work, catalog, guides, chapterSources, cloudState, event: (orderId, userId, type, detail) => repo.event(orderId, userId, type, detail) });
+  const atlas = require('./personalAtlasStore').atlasStore({db,
+    consentKey:artifacts.CONSENT_KEY || 'cloud_texts',
+    consentVersion:artifacts.REQUIRED_CONSENT_VERSION || require('../public/js/cloud-sync').CLOUD_TEXTS_CONSENT_VERSION});
+  const {createAtlasDrafts, MAX_FILE} = require('./personalAtlasDrafts');
+  const atlasDrafts = createAtlasDrafts({consent:atlas.currentGrant,commit:atlas.commit,
+    connectionActive:async (u,id)=>!!(await get(d(), "SELECT 1 AS active FROM assistant_connections WHERE user_id=? AND connection_id=? AND scope='orders' AND revoked_at IS NULL",[u,id]))});
+  oauth.onRetire(ids=>atlasDrafts.retireConnections(ids));
+  installAssistantMcp(rawApp, { origin, oauth, work, catalog, guides, chapterSources, atlasDrafts, cloudState, event: (orderId, userId, type, detail) => repo.event(orderId, userId, type, detail) });
 
   const json = express.json({ limit: '256kb' });
   // a correction order carries the device's layer of the rows (≈ 0.5 MB for a 1000-row text)
@@ -42,6 +49,51 @@ function install(rawApp, { db, origin, requireUser, requireCsrf, artifacts, corr
     res.set('Cache-Control', 'private, no-store');
     return auth;
   };
+  const atlasHeaders = (_req,res,next)=>{
+    res.set({'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin','X-Robots-Tag':'noindex, nofollow'});
+    next();
+  };
+  const atlasUser = async (req,res)=>{
+    const a=await gate(req,res);if(!a)return null;
+    if(await cloudState(a.user.id)!=='on'){res.status(403).json({ok:false,error:'CLOUD_CONSENT_REQUIRED'});return null;}
+    return a.user.id;
+  };
+  const atlasBase='/api/me/assistant/atlases';
+  const intakeJSON = express.json({limit:'20mb'});
+  // First-party portability path. Owner's authenticated session and CSRF
+  // are checked before reading the upload; an MCP bearer cannot call it.
+  app.post(atlasBase+'/import', atlasWriteLimiter, atlasHeaders, async(req,res)=>{
+    const auth=await gate(req,res,{write:true});if(!auth)return;
+    const u=auth.user.id, grant=await atlas.currentGrant(u);
+    if(!grant)return res.status(403).json({ok:false,error:'CLOUD_CONSENT_REQUIRED'});
+    if(!req.is('application/json'))return res.status(415).json({ok:false,error:'ATLAS_JSON_REQUIRED'});
+    const parsed=await new Promise(resolve=>intakeJSON(req,res,error=>resolve(error||null)));
+    if(parsed)return res.status(parsed.status===413?413:400).json({ok:false,error:'ATLAS_UPLOAD_INVALID'});
+    const r=await require('./personalAtlasImport').importOwnerPackage(req.body,{u,grant,commit:atlas.commit});
+    res.status(r.ok?201:400).json(r);
+  });
+  app.get(atlasBase, atlasReadLimiter, atlasHeaders, async(req,res)=>{
+    const u=await atlasUser(req,res);if(u==null)return;
+    res.json(await atlas.list(u));
+  });
+  function atlasRead(kind){
+    return async(req,res)=>{
+      const u=await atlasUser(req,res);if(u==null)return;
+      const file=await atlas.file(u,req.params.id,kind,req.params.part);
+      if(file==null)return res.status(404).json({ok:false,error:'ATLAS_NOT_FOUND'});
+      if(kind==='image')return res.type('image/jpeg').send(file);
+      res.json(file);
+    };
+  }
+  app.get(atlasBase+'/:id/index.json', atlasReadLimiter, atlasHeaders, atlasRead('index'));
+  app.get(atlasBase+'/:id/search.json', atlasReadLimiter, atlasHeaders, atlasRead('search'));
+  app.get(atlasBase+'/:id/sections/:part.json', atlasReadLimiter, atlasHeaders, atlasRead('section'));
+  app.get(atlasBase+'/:id/images/:part', atlasReadLimiter, atlasHeaders, atlasRead('image'));
+  app.post('/api/assistant/personal-atlas-image',atlasWriteLimiter,atlasHeaders,express.raw({type:'image/jpeg',limit:MAX_FILE}),async(req,res)=>{
+    const token=/^AtlasImage ([A-Za-z0-9_-]{43})$/.exec(req.get('authorization')||'')?.[1];
+    const r=await atlasDrafts.uploadImage(token,req.body);
+    res.status(r.ok?201:r.error==='ATLAS_UPLOAD_EXPIRED'?403:400).json(r);
+  });
   app.post('/api/me/assistant/chapter-source', limiter, jsonOrder, async (req, res) => {
     const auth = await gate(req, res, { write: true }); if (!auth) return;
     if (await cloudState(auth.user.id) !== 'on') return res.status(403).json({ ok: false, error: 'CLOUD_CONSENT_REQUIRED' });

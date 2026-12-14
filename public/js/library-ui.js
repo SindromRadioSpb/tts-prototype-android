@@ -1443,6 +1443,7 @@ function roomSkeletonNode(i18nKey) {
 }
 
 function showState(i18nKey, icon) {
+  if (roomIsPrivateAtlasRoute()) return;
   const main = $('roomContent');
   if (!main) return;
   main.innerHTML = '';
@@ -1616,6 +1617,7 @@ function renderCorpusCard(card) {
 }
 
 function renderTrack() {
+  if (roomIsPrivateAtlasRoute()) return;
   const main = $('roomContent');
   if (!main) return;
   // A3 — the Корпус track is a Период→Автор→Работа drill, not a shelf stack.
@@ -13731,6 +13733,7 @@ function corpusCrumb(parts) {
 // navigation with a render token. Multi-corpus: 'hub' = the L0 corpora showcase; 'mytexts' =
 // the user's own-texts corpus (LocalDb-backed); default drill = Ben-Yehuda (baked catalog).
 async function renderCorpus() {
+  if (roomIsPrivateAtlasRoute()) return;
   const main = $('roomContent');
   if (!main) return;
   document.body.classList.toggle('room-discovery-home', corpusNav.corpus === 'benyehuda' && corpusNav.level === 'home');
@@ -17793,8 +17796,241 @@ function consumeDueReviewHandoff() {
   } catch (_) { return false; }
 }
 
+
+// Personal atlases are session-only. No local DB, shared atlas caches, or AI calls
+// are involved in loading this reader. A logout/back-forward restore rechecks access.
+const PERSONAL_ATLAS_ID = /^pa-[a-f0-9]{24}$/;
+function roomIsPrivateAtlasRoute() { return new URLSearchParams(location.search).has('personal_atlas'); }
+function privateAtlasLabel(key, ru, he, en) {
+  const locale = window.appGetLocale?.();
+  return tt('atlas.private.' + key, locale === 'he' ? he : locale === 'en' ? en : ru);
+}
+function paintPersonalAtlasPageNotes(section, data) {
+  const labels = new Map((data.pages || []).map(p => [String(p.page), p.printed_page]));
+  section.querySelectorAll('.atlas-page[data-page]').forEach(page => {
+    const num = page.dataset.page, printed = labels.get(num);
+    if (printed && printed !== num) {
+      const cap = el('small',{class:'private-atlas-page-note',text:privateAtlasLabel('printed','Печатная страница','עמוד מודפס','Printed page') + ' ' + printed});
+      page.querySelector('.atlas-page-head')?.append(cap);
+    }
+  });
+  if (!Array.isArray(data.terms) || !data.terms.length) return;
+  const supplied = section.querySelector('.atlas-terms-wrap');
+  if (!supplied) return;
+  const description = el('details',{class:'atlas-terms-wrap'});
+  description.append(el('summary',{text:privateAtlasLabel('terms','Термины раздела','מונחי הפרק','Section terms')+' ('+data.terms.length+')'}));
+  const list = el('dl',{class:'atlas-terms'});
+  const targets = new Map(Array.from(section.querySelectorAll('[data-ref]'),node=>[node.getAttribute('data-ref'),node]));
+  data.terms.forEach(term => {
+    const head=el('dt'); head.append(el('bdi',{text:term.he,attrs:{lang:'he',dir:'rtl'}}));
+    const desc=el('dd',{class:'atlas-l-ru',text:term.ru});
+    (term.hits || []).forEach(hit => {
+      const target=targets.get(hit.id);
+      if(!target) return;
+      const button=el('button',{class:'private-atlas-term-link',text:privateAtlasLabel('jumpPage','Стр.','עמ׳','P.')+' '+hit.page,attrs:{type:'button'}});
+      button.addEventListener('click',() => {
+        target.scrollIntoView({block:'center'});
+        target.tabIndex=-1;
+        target.focus({preventScroll:true});
+      });
+      desc.append(button);
+    });
+    list.append(head,desc);
+  });
+  description.append(list); supplied.replaceWith(description);
+}
+
+function mountPersonalAtlasWords(section, data, panel, glossOn, saveGloss) {
+  const RM = window.ReaderMorph, AW = window.AtlasWords;
+  paintPersonalAtlasPageNotes(section, data);
+  if (!RM || !AW) return () => {};
+  const ctx = AW.sectionContext(data.atlas_id, data, RM);
+  const layer = new Map((data.private_context || []).map(r => [r.row_id, r]));
+  const reading = AW.readingInterlinear(section, ctx);
+  const dialog = el('dialog', { class:'private-atlas-word', attrs:{'aria-label':privateAtlasLabel('word','Слово в контексте','מילה בהקשר','Word in context')} });
+  let trigger = null;
+  dialog.addEventListener('close', () => { if (trigger?.isConnected) trigger.focus({preventScroll:true}); trigger = null; });
+  dialog.addEventListener('click', e => { if (e.target === dialog) dialog.close(); });
+  section.appendChild(dialog);
+  section.querySelectorAll('.atlas-row[data-ref]').forEach(row => {
+    const id = row.getAttribute('data-ref'), item = ctx.items.get(id), answer = layer.get(id);
+    if (!item || !answer || !Array.isArray(answer.glosses)) return;
+    const safeColumns = new Set();
+    ['he','niqqud'].forEach(column => {
+      const cell = row.querySelector('[data-col="' + column + '"]');
+      const value = item[column === 'he' ? 'he' : 'he_niqqud'];
+      if (!cell || !value) return;
+      const current = RM.words(value), pointed = RM.words(item.he_niqqud || '');
+      if (!AW.interlinearSameTokens(current, pointed) || answer.glosses.length !== current.length) return;
+      safeColumns.add(column);
+      cell.innerHTML = RM.wrapCellHtml(value, null, {rovingFocus:true});
+      Array.from(cell.querySelectorAll('.rm-w')).forEach((word, index, words) => {
+        word.setAttribute('aria-label', word.textContent);
+        word.addEventListener('keydown', event => {
+          if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); word.click(); }
+          if (!['ArrowLeft','ArrowRight'].includes(event.key)) return;
+          const at = index + (event.key === 'ArrowLeft' ? 1 : -1), next = words[at];
+          if (!next) return;
+          event.preventDefault(); word.tabIndex = -1; next.tabIndex = 0; next.focus();
+        });
+        word.addEventListener('click', () => {
+          const meaning = row.__lpPreparedContextLookup(index, column);
+          if (!meaning?.gloss) return;
+          const close = el('button',{text:tt('room.cloud.close','Закрыть'),attrs:{type:'button'}});
+          close.addEventListener('click', () => dialog.close());
+          dialog.replaceChildren(el('strong',{text:word.textContent,attrs:{lang:'he',dir:'rtl'}}),
+            el('p',{text:meaning.gloss}),
+            ...(meaning.mwe && meaning.mwe !== meaning.gloss ? [el('p',{text:privateAtlasLabel('expression','Выражение','ביטוי','Expression') + ': ' + meaning.mwe})] : []), close);
+          trigger = word; dialog.showModal();
+        });
+      });
+    });
+    row.__lpPreparedContextLookup = (index, column) => {
+      if (!safeColumns.has(column)) return null;
+      const g = answer.glosses[index];
+      if (!g?.gloss) return null;
+      const m = (answer.mwe || []).find(r => r.from <= index && r.to >= index);
+      return {gloss:g.gloss,mwe:m?.gloss || '',mweFrom:m?.from};
+    };
+  });
+  const toggle = el('input',{attrs:{type:'checkbox','data-private-gloss':'1'}});
+  toggle.checked = !!glossOn();
+  const label = el('label', {class:'atlas-col-row'});
+  label.append(toggle, document.createTextNode(' ' + privateAtlasLabel('gloss','Подстрочник · в контексте','פירוש בהקשר','Gloss in context')));
+  panel.append(label);
+  toggle.addEventListener('change', () => { saveGloss(toggle.checked); reading.refresh(toggle.checked, true); });
+  reading.refresh(toggle.checked, true);
+  return () => { reading.stop(); if (dialog.open) dialog.close(); };
+}
+function bootPersonalAtlas(id) {
+  const main = $('roomContent');
+  if (!main) return;
+  // Do not warm the public catalog and do not write private titles/locations to a shared device.
+  roomCloudInit();
+  hydrateRoomIcons(document);
+  applyTheme(getTheme());
+  $('roomTheme')?.addEventListener('click',cycleTheme);
+  if ($('roomTabs')) $('roomTabs').hidden = true;
+  if ($('roomMentor')) $('roomMentor').hidden = true;
+  if ($('roomStudioLink')) $('roomStudioLink').href = '/index.html?studio=materials';
+  const lang=$('roomLang');
+  if (lang) {
+    lang.value=window.appGetLocale?.() || 'ru';
+    lang.addEventListener('change',() => { window.appSetLocale?.(lang.value); location.reload(); });
+  }
+  const tr = privateAtlasLabel;
+  const nav = el('nav',{class:'private-atlas-navigation',attrs:{'aria-label':tr('navigation','Личный атлас','אטלס אישי','Personal atlas')}});
+  nav.append(el('a',{text:tr('studio','Мои материалы','החומרים שלי','My materials'),attrs:{href:'/index.html?studio=materials'}}),
+    el('a',{text:tr('hall','Читальный зал','חדר הקריאה','Reading Room'),attrs:{href:'/library.html'}}));
+  const wrap = el('div',{class:'corpus-view atlas-corpus private-atlas'});
+  const live = el('div',{class:'private-atlas-message',attrs:{role:'status'}});
+  main.replaceChildren(nav, live, wrap);
+  let epoch = 0, mounted = false, gloss = false, checkPending = false;
+  let wordsCleanup = () => {};
+  let onPage = null;
+  const base = '/api/me/assistant/atlases/' + encodeURIComponent(id) + '/';
+  function makeError(status) { return Object.assign(new Error('PERSONAL_ATLAS_UNAVAILABLE'), {status}); }
+  async function read(url) {
+    if (!url.startsWith(base) || !/^(?:index\.json|search\.json|sections\/[a-z][a-z0-9-]{0,63}\.json)$/.test(url.slice(base.length))) throw makeError(400);
+    const response = await fetch(url, {credentials:'same-origin',cache:'no-store',redirect:'error'});
+    if (!response.ok) throw makeError(response.status);
+    return response.json();
+  }
+  function closeReaderNow() {
+    destroyAtlasReader();
+    wrap.replaceChildren();
+    mounted = false;
+  }
+  function showGate(status) {
+    epoch++;
+    closeReaderNow();
+    onPage = null;
+    const signin = status === 401;
+    const privateDenied = status === 403 || status === 404 || status === 400;
+    live.hidden = false;
+    live.textContent = signin ? tr('signin','Войдите в аккаунт, чтобы открыть личный атлас.','יש להתחבר כדי לפתוח את האטלס האישי.','Sign in to open your personal atlas.')
+      : privateDenied ? tr('notFound','Атлас недоступен для этого аккаунта.','האטלס אינו זמין בחשבון זה.','This atlas is unavailable to this account.')
+      : tr('error','Не удалось загрузить атлас. Проверьте подключение и попробуйте ещё раз.','לא הצלחנו לטעון את האטלס. בדקו את החיבור ונסו שוב.','Could not load the atlas. Check your connection and try again.');
+    if (signin && $('roomCloud')) {
+      const btn = el('button',{text:tr('login','Войти','התחברות','Sign in'),attrs:{type:'button'}});
+      btn.addEventListener('click', () => $('roomCloud').click());
+      live.append(btn);
+    }
+    if (status !== 400) {
+      const retry = el('button',{text:tr('retry','Проверить снова','בדיקה חוזרת','Try again'),attrs:{type:'button'}});
+      retry.addEventListener('click', initialize);
+      live.append(retry);
+    }
+  }
+  function focusGuard() {
+    if (document.visibilityState !== 'visible' || !mounted || checkPending) return;
+    const current = epoch;
+    checkPending = true;
+    roomAtlasReader?.closeImage?.();
+    wrap.hidden = true;
+    read(base + 'index.json').then(() => {
+      if (current === epoch) wrap.hidden = false;
+    }).catch(error => { if (current === epoch) showGate(error.status); })
+      .finally(() => { checkPending = false; });
+  }
+  async function initialize() {
+    const current = ++epoch;
+    closeReaderNow();
+    live.hidden = false;
+    live.textContent = tr('loading','Загрузка личного атласа…','טוען אטלס אישי…','Loading your personal atlas…');
+    if (!PERSONAL_ATLAS_ID.test(id)) return showGate(400);
+    try {
+      const index = await read(base + 'index.json');
+      if (current !== epoch) return;
+      if (!index || index.atlas_id !== id || !Array.isArray(index.sections) || !window.AtlasReader) throw makeError(500);
+      live.hidden = true;
+      wrap.hidden = false;
+      wrap.append(el('p',{class:'private-atlas-kicker',text:tr('kicker','Личный атлас · доступен только вам','אטלס אישי · זמין רק לך','Personal atlas · only you can access it')}));
+      const reader = roomAtlasReader = window.AtlasReader.mount(wrap,{
+        atlasId:id,base,t:(key,fallback) => {
+          if (key === 'atlas.private.reference') return tr('reference','Оригинал','מקור','Original');
+          if (key === 'atlas.private.referenceNote') return tr('referenceNote','Справочная страница: доступен оригинал, без перевода.','עמוד לעיון: המקור זמין, ללא תרגום.','Reference page: original only, no translation.');
+          if (key === 'atlas.private.printed') return tr('printed','Печатная страница','עמוד מודפס','Printed page');
+          if (key === 'atlas.private.openImageTab') return tr('openImageTab','Увеличить в отдельной вкладке','להגדלה בכרטיסייה נפרדת','Zoom in a separate tab');
+          return tt(key,fallback);
+        },audio:false,prefetchSearch:false,privateMedia:true,
+        homeExtra:(home, overview) => {
+          if (typeof overview.source?.title !== 'string' || !overview.source.title) return;
+          const label=el('p',{class:'private-atlas-provenance'});
+          label.append(document.createTextNode(tr('source','Источник: ','מקור: ','Source: ')),el('bdi',{text:overview.source.title}));
+          home.querySelector('.atlas-title')?.after(label);
+        },
+        layers:{he:true,niqqud:true,translit:false,ru:true},
+        fetchJson:url => (url === base + 'index.json' ? Promise.resolve(index) : read(url)).catch(error => {
+          if (current === epoch && [401,403,404].includes(error.status)) showGate(error.status);
+          throw error;
+        }),
+        words:{
+          attach:(section,data,how) => { wordsCleanup(); wordsCleanup = mountPersonalAtlasWords(section,data,how.panel,() => gloss,v => {gloss=v;}); },
+          detach:() => { wordsCleanup(); wordsCleanup=() => {}; }
+        },
+        onState:(section,page,_mode,search) => {
+          // Internal state survives print/visibility checks, but is not persisted in a shared device or sent to the server.
+          onPage={section,page,search};
+        }
+      });
+      mounted = true;
+      if (onPage?.section) reader.openSection(onPage.section,onPage.page || 0,{restore:true});
+      else reader.home({restore:true});
+    } catch(error) { if (current === epoch) showGate(error.status); }
+  }
+  document.addEventListener('visibilitychange', focusGuard);
+  window.addEventListener('pageshow', event => { if (event.persisted) initialize(); });
+  window.addEventListener('pagehide', () => { ++epoch; closeReaderNow(); wrap.hidden = true; });
+  $('roomCloudLogoutBtn')?.addEventListener('click', () => showGate(401));
+  $('roomCloudTexts')?.addEventListener('change', event => { if (!event.target.checked && mounted) showGate(403); });
+  initialize();
+}
+
+
 async function boot() {
   const initialQuery = new URLSearchParams(location.search);
+  if (initialQuery.has('personal_atlas')) return bootPersonalAtlas(initialQuery.get('personal_atlas'));
   // Overlap public reads with SQLite startup. Only the route owner may import or render.
   const earlyCatalogs = startPublicMaterialReads(initialQuery);
   const incomingMaterialLink = ['corpus_work', 'public_corpus', 'my_text', 'group_corpus', 'open', 'news'].some((key) => initialQuery.has(key));
@@ -18140,6 +18376,7 @@ function showExternalLibraryChanges() {
   home.querySelector('.learning-home-intro')?.appendChild(notice);
 }
 function refreshExternalLibrary(event) {
+  if (roomIsPrivateAtlasRoute()) return;
   const returning = event?.type === 'visibilitychange';
   if (returning && !externalLibraryDirty) return;
   if (!returning) {
