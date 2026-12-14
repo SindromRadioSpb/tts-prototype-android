@@ -1,5 +1,5 @@
 'use strict';
-// Assistant connector stage A, Task 1: the order store (spec §7.2: lease 4 h, ≤20 open, ≤400 lines).
+// Assistant connector stage A, Task 1: the order store (spec §7.2: lease 4 h, ≤20 open, ≤1000 lines).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -31,10 +31,10 @@ test('create rejects the 21st open order', async () => {
   await repo.create('ub', order());
 });
 
-test('create rejects more than 400 lines and an empty text', async () => {
+test('create rejects more than 1000 lines and an empty text', async () => {
   const { repo } = await fresh();
-  await repo.create('ua', order(400));
-  await assert.rejects(repo.create('ua', order(401)), { code: 'ORDER_TOO_LONG' });
+  await repo.create('ua', order(1000));
+  await assert.rejects(repo.create('ua', order(1001)), { code: 'ORDER_TOO_LONG' });
   await assert.rejects(repo.create('ua', { ...order(), inputs: [{ type: 'text', text: ' \n \n' }] }), { code: 'ORDER_EMPTY' });
   await assert.rejects(repo.create('ua', { ...order(), inputs: [{ type: 'image', url: 'x' }] }), { code: 'ORDER_INPUT_UNSUPPORTED' });
 });

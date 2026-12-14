@@ -1577,9 +1577,9 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/table-niqqud-normalizer.js?v=735",
   "/js/product-telemetry.js?v=669",
   "/i18n/index.js?v=999",
-  "/i18n/locales/ru.js?v=1019",
-  "/i18n/locales/en.js?v=1019",
-  "/i18n/locales/he.js?v=1019",
+  "/i18n/locales/ru.js?v=1028",
+  "/i18n/locales/en.js?v=1028",
+  "/i18n/locales/he.js?v=1028",
 ];
 let shellIntegrityCache = null;
 function shellIntegrity() {
