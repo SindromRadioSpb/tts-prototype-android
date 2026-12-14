@@ -110,6 +110,9 @@ async function localeEnv(edit) {
  };
  vm.runInContext(block('destroyCourseReader','async function renderCourseCorpus'),ctx);
  vm.runInContext(block('destroyAtlasReader','function detachAtlasWords'),ctx);
+ ctx.location={search:''};
+ ctx.URLSearchParams=URLSearchParams;
+ vm.runInContext(block('roomIsPrivateAtlasRoute','function privateAtlasLabel'),ctx);
  vm.runInContext(block('renderCorpus','// The open section'),ctx);
  ctx.activeTrack='corpus';
  ctx.lang = e.document.createElement('input');
@@ -212,4 +215,12 @@ test('review route sanitizer preserves legacy hashes and rejects unsafe or confl
  const url=b6.presentationHash(input);assert.match(url,/rev=R00&run=run-1/);assert.equal(b6.presentationStateFromHash(url).anchor.reviewRunId,'run-1');
  assert.equal(b6.presentationHash({...input,anchor:{lessonId:'L001',step:2,reviewSessionId:'R00'}}),'#room=course%3Amini&les=L001&st=2');
  assert.equal(b6.presentationStateFromHash('#room=course%3Amini&rev=%3Cscript%3E&run=x').anchor.reviewSessionId,undefined);
+});
+test('a private atlas link cannot be replaced by a background public course mount',async()=>{
+ const e=await localeEnv();
+ e.ctx.location.search='?personal_atlas=pa-0123456789abcdef01234567';
+ const before=e.requests.length;
+ await e.ctx.renderCorpus();
+ assert.equal(e.requests.length,before);
+ assert.equal(e.mounted.length,0);
 });
