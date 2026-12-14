@@ -24,9 +24,12 @@ function atlasStore({db, consentKey, consentVersion, now=()=>new Date().toISOStr
     const row=await dbGet(d(),'SELECT id,granted,consent_version FROM consent_records WHERE user_id=? AND consent_key=? ORDER BY created_at DESC,id DESC LIMIT 1',[u,consentKey]);
     return row && Number(row.granted)===1 && row.consent_version===consentVersion ? String(row.id) : null;
   }
-  async function commit(u,{payload,assets,grant}) {
+  const connected=async(u,connection)=>!connection||!!(await dbGet(d(),
+    "SELECT 1 AS active FROM assistant_connections WHERE user_id=? AND connection_id=? AND scope='orders' AND revoked_at IS NULL",[u,connection]));
+  async function commit(u,{payload,assets,grant,connection}) {
     const current=await currentGrant(u);
     if(!current || grant!==current)return {ok:false,error:'CLOUD_CONSENT_REQUIRED'};
+    if(!await connected(u,connection))return {ok:false,error:'ATLAS_CONNECTION_RETIRED'};
     const result=atlasPreflight(payload);
     if(!result.ok)return result;
     if(!(assets instanceof Map)||result.asset_refs.some(a=>!assets.has(a)))return {ok:false,error:'ATLAS_IMAGES_MISSING'};
@@ -43,11 +46,14 @@ function atlasStore({db, consentKey, consentVersion, now=()=>new Date().toISOStr
     for(const section of canonical.sections)for(const pg of section.pages){
       const replace=x=>refs.get(x);
       pg.image_ref=replace(pg.image_ref);
-      for(const b of pg.blocks)if(b.type==='figure')b.image_ref=replace(b.image_ref);
+      for(const b of pg.blocks){
+        if(b.type==='figure')b.image_ref=replace(b.image_ref);
+        if(b.type==='table')for(const p of b.profiles||[])p.image_ref=replace(p.image_ref);
+      }
     }
     const fingerprint=hash(JSON.stringify(stable(canonical)));
     const old=await present(u,fingerprint);
-    if(old)return outcome(old.id,JSON.parse(old.counts_json),true);
+    if(old)return await connected(u,connection)?outcome(old.id,JSON.parse(old.counts_json),true):{ok:false,error:'ATLAS_CONNECTION_RETIRED'};
     const id='pa-'+randomBytes(12).toString('hex');
     const view=projectPersonalAtlas(payload,id,ref=>dir(id)+'images/'+refs.get(ref));
     const ss=Object.fromEntries(view.sections);
@@ -59,15 +65,17 @@ function atlasStore({db, consentKey, consentVersion, now=()=>new Date().toISOStr
     const asset=JSON.stringify(imgs);
     const bytes=Buffer.byteLength(doc)+Buffer.byteLength(asset);
     if(bytes>24*1024*1024)return {ok:false,error:'ATLAS_STORAGE_LIMIT'};
+    const connectionGuard=connection?" AND EXISTS (SELECT 1 FROM assistant_connections WHERE user_id=? AND connection_id=? AND scope='orders' AND revoked_at IS NULL)":"";
+    const connectionArgs=connection?[u,connection]:[];
     const inserted=await dbRun(d(), "INSERT INTO assistant_personal_atlases (user_id,id,content_digest,title_ru,title_he,counts_json,document_json,asset_json,stored_bytes,created_at) SELECT ?,?,?,?,?,?,?,?,?,? WHERE "+active+
       " AND CAST((SELECT id FROM consent_records WHERE user_id=? AND consent_key=? ORDER BY created_at DESC,id DESC LIMIT 1) AS TEXT)=?" +
       " AND (SELECT coalesce(sum(stored_bytes),0) FROM assistant_personal_atlases WHERE user_id=?) + ? <= ?"+
       " AND (SELECT count(*) FROM assistant_personal_atlases WHERE user_id=?) < ?"+
-      " ON CONFLICT(user_id,content_digest) DO NOTHING",
-      [u,id,fingerprint,payload.title.ru,payload.title.he,JSON.stringify(result.counts),doc,asset,bytes,now(),...cargs(u),u,consentKey,current,u,bytes,USER_BYTES,u,MAX_PER_OWNER]);
+      connectionGuard+" ON CONFLICT(user_id,content_digest) DO NOTHING",
+      [u,id,fingerprint,payload.title.ru,payload.title.he,JSON.stringify(result.counts),doc,asset,bytes,now(),...cargs(u),u,consentKey,current,u,bytes,USER_BYTES,u,MAX_PER_OWNER,...connectionArgs]);
     if(inserted)return outcome(id,result.counts);
     const repeat=await present(u,fingerprint);
-    if(repeat)return outcome(repeat.id,JSON.parse(repeat.counts_json),true);
+    if(repeat&&await connected(u,connection))return outcome(repeat.id,JSON.parse(repeat.counts_json),true);
     return {ok:false,error:'ATLAS_QUOTA_OR_CONSENT'};
   }
   async function list(u) {

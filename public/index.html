@@ -14133,7 +14133,7 @@ async function v3EnsureApkgExport() {
     // tests/i18n.smoke.js (Suite 10) валит сборку при расхождении.
     // Потребители: stale-tab guard транскрипции (studio-import.js), штамп
     // провенанса asr.codeVersion, source_client_version синка (cloud-sync.js).
-    window.APP_VERSION = "3.11.1026";
+    window.APP_VERSION = "3.11.1027";
 
     // ── LOCAL MODE (OPFS storage on device) ───────────────────────────────────
     // D5 kill switch: if a previous /api/client-config response stashed
@@ -26908,7 +26908,7 @@ async function v3PreviewPersonalAtlas(file) {
     const count=Array.isArray(sections)&&sections.every(s=>Array.isArray(s?.pages)) ? sections.reduce((n,s)=>n+s.pages.length,0) : 0;
     const title=typeof pack?.title?.ru==="string" ? pack.title.ru.trim() : "";
     const hebrew=typeof pack?.title?.he==="string" ? pack.title.he.trim() : "";
-    if(!pack || pack.schema!=="linguistpro.personal-atlas.v1" || !body.images || Array.isArray(body.images) ||
+    if(!pack || !["linguistpro.personal-atlas.v1","linguistpro.personal-atlas.v2"].includes(pack.schema) || !body.images || Array.isArray(body.images) ||
       typeof body.images!=="object" || !title || !hebrew || title.length>200 || hebrew.length>200 || !count) {
       v3AtlasImportStatus(v3AtlasImportBadFile(),true);return;
     }
@@ -27008,6 +27008,13 @@ function v3RenderPersonalAtlases() {
     const pages=Number(item.counts?.pages), sections=Number(item.counts?.sections);
     if(Number.isSafeInteger(pages)&&pages>=0&&Number.isSafeInteger(sections)&&sections>=0) {
       count.textContent=tpa("Страниц: "+pages+" · Разделов: "+sections,"עמודים: "+pages+" · פרקים: "+sections,"Pages: "+pages+" · Sections: "+sections);
+      const sourceLeaves=Number(item.counts?.source_leaves), reference=Number(item.counts?.reference_pages), omitted=Number(item.counts?.omitted_pages), translated=Number(item.counts?.translated_pages);
+      if([sourceLeaves,reference,omitted,translated].every(Number.isSafeInteger) && sourceLeaves>0){
+        count.textContent=tpa(
+          "Исходник: "+sourceLeaves+" · Переведено: "+translated+" · Только оригинал: "+reference+" · Пропущено: "+omitted,
+          "מקור: "+sourceLeaves+" · תורגמו: "+translated+" · מקור בלבד: "+reference+" · לא נכללו: "+omitted,
+          "Source: "+sourceLeaves+" · Translated: "+translated+" · Reference: "+reference+" · Omitted: "+omitted);
+      }
       li.append(count);
     }
     list.append(li);

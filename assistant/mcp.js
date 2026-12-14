@@ -27,6 +27,9 @@ const studyChapter = require('./studyChapter');
 const guideKey = require('./guideWork').fromUrl;
 const atlasDraft = {type:'string',pattern:'^[a-f0-9-]{36}$'};
 const allowAtlas = {type:'string',pattern:'^[a-f0-9]{64}$'};
+const atlasGuideText=require('node:fs').readFileSync(require('node:path').join(__dirname,'instruction.md'),'utf8');
+const atlasGuide=Object.freeze({version:Number(/^version:\s*(\d+)/.exec(atlasGuideText)?.[1]),
+  text:(atlasGuideText.split('## Личный корпус или атлас из документа')[1]||'').split('## Найти свой урок')[0].trim()});
 const guideUrl = {type:'string', maxLength:1000, description:'Exact private Reading Room link from the learner or a previous delivery.'};
 const TOOLS = [
   {name:'prepare_study_page_upload',description:'Use when the learner gives you an accessible local file or attachment and wants its diagram preserved. On the computer that can read that exact file, render only the requested page to JPEG (recommended 1550px longest side, <=510000 bytes). POST the raw JPEG to the returned upload_url with Content-Type image/jpeg and the returned Authorization header within 5 minutes. Use the resulting source_ref with read_study_page and create_study_chapter. No website dialog needed. Never print the upload authorization in chat. If your computer cannot access the file use its existing private chapter URL, or offer the LinguistPro source picker.',inputSchema:{type:'object',additionalProperties:false,properties:{}}},
@@ -38,7 +41,9 @@ const TOOLS = [
   { name: 'create_study_chapter', description: 'Create one private interactive study-guide chapter from an attached Hebrew source page. Quote the original, translate it, explain it and write a worked example plus a distinct multiple-choice practice task with evidence or a checked calculation. The learner gets a Room link. Use the actual PDF page number (starting at 1). Preserve uncertainty. For another chapter based on the same page, reuse its private chapter URL as source_ref; use catalog only for confirmed Studio catalog fields.', inputSchema: studyChapter.inputSchema },
   { name:'start_personal_atlas', description:'Open one private atlas draft for a document the learner explicitly asked to turn into a multi-page atlas. It is not public and is not visible in the library yet.',inputSchema:{type:'object',additionalProperties:false,properties:{}} },
   { name:'prepare_personal_atlas_image_upload', description:'Prepare a one-use upload for a JPEG of an original source page or figure. HTTP POST the JPEG bytes to upload_url using the provided Authorization header, Content-Type image/jpeg. It is tied to the private account and draft. Never paste the authorization into chat. Use image_ref returned by upload in the atlas package.', inputSchema:{type:'object',additionalProperties:false,required:['draft'],properties:{draft:atlasDraft}} },
-  { name:'validate_personal_atlas', description:'Validate a private atlas package without sending it to the library. Use format linguistpro.personal-atlas.v1: title {he,ru}; source {title,sha256,kind:user_document|authored,author?,year?}; sections [{id,title:{he,ru},pages:[{number,printed?,reference?,title?,image_ref,blocks}]}]; terms? [{id,label:{he,ru},hits:[block_id]}]. Blocks have id, origin source|study, and type. text fields: kind heading|paragraph|definition|example_step, he, he_niqqud, ru, translit, translit_ru, glosses (one short context gloss per word), mwe [{from,to,gloss}]. figure fields: image_ref and caption {he,ru}; table fields: caption, head and rows of {he,ru} cells; formula fields: expression and note {he,ru}, optional variables [{symbol,label:{he,ru},unit}]; exercise fields: prompt and solution array of {he,ru}. IDs are lowercase slugs, unique for blocks across the atlas. Apply all reported validation fixes before finalizing. No remote URLs, executable markup or public release options.', inputSchema:{type:'object',additionalProperties:false,required:['draft','package'],properties:{draft:atlasDraft,package:{type:'object'}}} },
+  { name:'personal_atlas_draft_status', description:'Read only a known private atlas draft. Returns the same connection’s received and missing part numbers, current state, counts or completed link; does not reveal contents or grant another connection access.', inputSchema:{type:'object',additionalProperties:false,required:['draft'],properties:{draft:atlasDraft}} },
+  { name:'submit_personal_atlas_part', description:'Stage a numbered piece of a large private atlas, never publish it. Format linguistpro.personal-atlas.v2. Part 0 patch is {schema,title,source,coverage,terms?}; source.pages_total counts the original PDF leaves, coverage lists every leaf as translated, reference or omitted. A translated leaf includes an inventory objects [{id,type,bbox}], bbox normalized 0–10000 on that page in left,top,right,bottom order; its actual native source blocks must match. Omitted leaves need a reason. Parts 1 onward patch {section:{id,title,pages}}; for a long section repeat its ID and exact title in contiguous parts. Fix a part by resending the same number. Parts max 400000 UTF-8 bytes, assembled data max 2000000 bytes. Validate with draft alone, then finish with exact fingerprint.', inputSchema:{type:'object',additionalProperties:false,required:['draft','part','total','patch'],properties:{draft:atlasDraft,part:{type:'integer',minimum:0,maximum:99},total:{type:'integer',minimum:2,maximum:100},patch:{type:'object'}}} },
+  { name:'validate_personal_atlas', description:'Validate a private atlas package without sending it to the library. For a staged v2 atlas pass only draft; for a small direct package pass draft and package. Prefer v2 according to the instructions. Legacy small packages are supported in format linguistpro.personal-atlas.v1: title {he,ru}; source {title,sha256,kind:user_document|authored,author?,year?}; sections [{id,title:{he,ru},pages:[{number,printed?,reference?,title?,image_ref,blocks}]}]; terms? [{id,label:{he,ru},hits:[block_id]}]. Blocks have id, origin source|study, and type. text fields: kind heading|paragraph|definition|example_step, he, he_niqqud, ru, translit, translit_ru, glosses (one short context gloss per word), mwe [{from,to,gloss}]. figure fields: image_ref and caption {he,ru}; table fields: caption, head and rows of {he,ru} cells; formula fields: expression and note {he,ru}, optional variables [{symbol,label:{he,ru},unit}]; exercise fields: prompt and solution array of {he,ru}. IDs are lowercase slugs, unique for blocks across the atlas. Apply all reported validation fixes before finalizing. No remote URLs, executable markup or public release options.', inputSchema:{type:'object',additionalProperties:false,required:['draft'],properties:{draft:atlasDraft,package:{type:'object'}}} },
   { name:'finish_personal_atlas', description:'Only for the explicitly requested private atlas: commit the validated package to the learner private library. Pass draft and the exact validation fingerprint. Return the Reading Room link. Do not use the public publishing workflow.', inputSchema:{type:'object',additionalProperties:false,required:['draft','fingerprint'],properties:{draft:atlasDraft,fingerprint:allowAtlas}} },
   { name:'preview_personal_catalog', description:'When the owner asks to arrange existing personal lessons, preview their metadata changes only. Select by exact stable personal keys, verified publication + issue + year (omit year only to match unknown year), topic path, a delivery batch ID, or collection; filters are combined. Report the count and affected fields. Give the owner the confirmation URL: titles and exact before/after values are shown on the signed-in LinguistPro page, not exposed to the connector. Never claim it was applied from a preview. At most 50 lessons. Only synchronized, own personal materials; no text, translation, links, audio, or progress changes.',
     inputSchema:{type:'object',additionalProperties:false,required:['selector','set'],properties:previewProperties} },
@@ -111,16 +116,26 @@ function installAssistantMcp(rawApp, { origin, oauth, work, catalog, guides, cha
   async function callTool(principal, name, a, base) {
     const u = principal.user_id;
     switch (name) {
-      case 'start_personal_atlas': return atlasDrafts ? atlasDrafts.start(u) : {ok:false,error:'ATLAS_UNAVAILABLE'};
+      case 'start_personal_atlas': {
+        if(!atlasDrafts)return {ok:false,error:'ATLAS_UNAVAILABLE'};
+        const r=await atlasDrafts.start(u,principal.connection_id);
+        return r.ok?{...r,instruction:atlasGuide}:r;
+      }
+      case 'personal_atlas_draft_status': {
+        if(!atlasDrafts)return {ok:false,error:'ATLAS_UNAVAILABLE'};
+        const r=await atlasDrafts.status(u,a.draft,principal.connection_id);
+        return r.ok&&r.url?{...r,url:base+r.url}:r;
+      }
       case 'prepare_personal_atlas_image_upload': {
         if(!atlasDrafts)return {ok:false,error:'ATLAS_UNAVAILABLE'};
         const r=await atlasDrafts.prepareImage(u,a.draft,principal.connection_id);
         return r.ok ? {...r,upload_url:base+'/api/assistant/personal-atlas-image'} : r;
       }
-      case 'validate_personal_atlas': return atlasDrafts ? atlasDrafts.validate(u,a.draft,a.package) : {ok:false,error:'ATLAS_UNAVAILABLE'};
+      case 'submit_personal_atlas_part': return atlasDrafts ? atlasDrafts.stagePart(u,a.draft,a,principal.connection_id) : {ok:false,error:'ATLAS_UNAVAILABLE'};
+      case 'validate_personal_atlas': return atlasDrafts ? atlasDrafts.validate(u,a.draft,a.package,principal.connection_id) : {ok:false,error:'ATLAS_UNAVAILABLE'};
       case 'finish_personal_atlas': {
         if(!atlasDrafts)return {ok:false,error:'ATLAS_UNAVAILABLE'};
-        const r=await atlasDrafts.finish(u,a.draft,a.fingerprint);
+        const r=await atlasDrafts.finish(u,a.draft,a.fingerprint,principal.connection_id);
         return r.ok?{...r,url:base+r.url}:r;
       }
       case 'prepare_study_page_upload': {

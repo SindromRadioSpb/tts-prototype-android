@@ -41,6 +41,7 @@
 
   var Editions = typeof module === 'object' && module.exports ? require('./atlas-edition.js') : root.AtlasEdition;
   function sectionForPage(index, page) {
+    if(index?.source_coverage?.entries?.find(e=>e.number===page)?.status==='omitted')return null;
     return Number.isInteger(page) && (index.sections || []).find(function (s) {
       return s.first <= page && page <= s.last;
     });
@@ -846,7 +847,7 @@
                 var visible = learningEligible(table) && learningEligible(c) ? part : Object.assign({}, part, {training_eligible:false});
                 cellNode.appendChild(renderBlock(function(k,fb){return fb;}, visible));
               });
-              (c.figure_images || []).forEach(function(image) { cellNode.appendChild(h('img', {src:image.crop, alt:image.alt || '', loading:'lazy', decoding:'async', style:'max-width:100%;height:auto', 'data-ref':image.id || null})); });
+              (c.figure_images || []).forEach(function(image) { cellNode.appendChild(h('img', {src:image.crop, alt:image.alt || '', loading:'lazy', decoding:'async', style:'max-width:'+(Number.isInteger(image.maxWidth)&&image.maxWidth>=24&&image.maxWidth<=160 ? 'min(100%, '+image.maxWidth+'px)' : '100%')+';height:auto', 'data-ref':image.id || null})); });
               var facts=tableSourceFacts(c);if(facts)cellNode.appendChild(facts);
               tr.appendChild(cellNode);
               continue;
@@ -1165,6 +1166,29 @@
       var done = index.sections.filter(function (s) { return s.translated; }).length;
       wrap.appendChild(h('p', { cls: 'atlas-sub' }, [T('atlas.progress', 'Переведено разделов') + ': ' + done + ' / ' + index.sections.length,
         h('span', { cls: 'atlas-home-review' })]));
+      if(index.source_coverage && Array.isArray(index.source_coverage.entries)){
+        var ledger=index.source_coverage, lang=doc.documentElement.lang;
+        var w=function(k,ru,he,en){return T(k,lang==='he'?he:lang==='en'?en:ru);};
+        var terms={
+          translated:w('atlas.private.coverageTranslated','Переведено','תורגמו','Translated'),
+          reference:w('atlas.private.coverageReference','Только оригинал','מקור בלבד','Reference only'),
+          omitted:w('atlas.private.coverageOmitted','Не включено','לא נכללו','Omitted')};
+        var reasons={
+          handwritten:w('atlas.private.omissionHandwritten','Рукописный текст','כתב יד','Handwritten'),
+          unreadable:w('atlas.private.omissionUnreadable','Неразборчивый источник','מקור לא קריא','Unreadable source'),
+          outside_scope:w('atlas.private.omissionScope','Вне выбранного диапазона','מחוץ לטווח','Outside selected scope'),
+          intentionally_omitted:w('atlas.private.omissionIntentional','Исключено по заданию','הושמט לפי הבקשה','Omitted by request')};
+        var details=h('details',{cls:'atlas-source-coverage'},[
+          h('summary',{text:w('atlas.private.coverage','Как обработан исходник','אופן הטיפול במקור','Source coverage')+' · '+ledger.source_leaves}),
+          h('p',{text:[terms.translated+': '+ledger.translated_pages,terms.reference+': '+ledger.reference_pages,
+            terms.omitted+': '+ledger.omitted_pages].join(' · ')}),
+          h('ul',{},ledger.entries.filter(function(x){return x.status!=='translated';}).map(function(x){
+            return h('li',{dir:'auto',text:String(x.number)+': '+(terms[x.status]||'')+
+              (reasons[x.reason]?' — '+reasons[x.reason]:'')+(x.note?' · '+x.note:'')});
+          }))
+        ]);
+        wrap.appendChild(details);
+      }
       var jumpStatus = h('span', { cls: 'atlas-jump-status', role: 'status', id: 'atlasHomeJumpStatus' });
       var jump = h('form', { cls: 'atlas-jump', novalidate: '' }, [
         h('label', { for: 'atlasJumpPage', text: T('atlas.jump', 'Страница книги') }),
@@ -1497,6 +1521,7 @@
       var images = Array.from(doc.querySelectorAll('.atlas-print-root img'));
       var timer;
       var ready = Promise.all(images.map(function (image) {
+        image.loading = 'eager';
         if (typeof image.decode === 'function') return image.decode().then(function () { return image.naturalWidth > 0; }, function () { return false; });
         return Promise.resolve(image.complete && image.naturalWidth > 0);
       }));
