@@ -5,6 +5,7 @@
 const { createHash } = require('node:crypto');
 const { words, stripNiqqud } = require('../public/js/reader-morph');
 const SCHEMA = 'linguistpro.personal-atlas.v1';
+const {SCHEMA_V2,PACKAGE_MAX,checkCoverage}=require('./personalAtlasCoverage');
 const MAX_BYTES = 450000;
 const LIMITS = Object.freeze({sections:24,pages:90,blocks:48,cells:150});
 const id = /^[a-z][a-z0-9-]{0,63}$/;
@@ -34,12 +35,13 @@ function atlasPreflight(input) {
   const err=(path,code)=>{if(errors.length<100)errors.push({path,code});};
   const bytes=Buffer.byteLength(JSON.stringify(input) ?? '');
   const fail = (path,code)=>({ok:false,error:'ATLAS_INVALID',errors:[{path,code}]});
-  if(bytes>MAX_BYTES)return fail('$','TOO_LARGE');
-  if (!shape(input,['schema','title','source','sections'],['terms'])||input.schema!==SCHEMA)
+  const v2=input?.schema===SCHEMA_V2;
+  if(bytes>(v2?PACKAGE_MAX:MAX_BYTES))return fail('$','TOO_LARGE');
+  if (!shape(input,['schema','title','source','sections',...(v2?['coverage']:[])],['terms'])||(!v2&&input.schema!==SCHEMA))
     return fail('$','UNSUPPORTED_SCHEMA');
   if(!bi(input.title,200))err('title','BILINGUAL_REQUIRED');
   const s=input.source;
-  if(!shape(s,['title','sha256','kind'],['author','year'])||!plain(s.title,220)||!validHash(s.sha256)||
+  if(!shape(s,['title','sha256','kind'],['author','year',...(v2?['pages_total']:[])])||!plain(s.title,220)||!validHash(s.sha256)||
     !['user_document','authored'].includes(s.kind)||(s.author!==undefined&&!plain(s.author,200))||
     (s.year!==undefined&&!integer(s.year,1000,2100)))err('source','SOURCE_PROVENANCE_REQUIRED');
   if(!list(input.sections,LIMITS.sections)||!input.sections.length)return fail('sections','SECTIONS_REQUIRED');
@@ -73,12 +75,12 @@ function atlasPreflight(input) {
           if(!list(b.mwe,100)||!b.mwe.every(m=>shape(m,['from','to','gloss'])&&integer(m.from,0,n-1)&&integer(m.to,m.from+1,n-1)&&plain(m.gloss,120)&&!/[א-ת]/u.test(m.gloss)))err(x+'.mwe','EXPRESSION_INVALID');
           rows++;tokens+=n;
         } else if(b.type==='figure'){
-          if(!shape(b,['type','id','origin','image_ref','caption'])||!validAsset(b.image_ref)||!bi(b.caption))err(x,'FIGURE_INVALID');
+          if(!shape(b,['type','id','origin','image_ref','caption'],v2?['placement','following_ref','regions']:[])||!validAsset(b.image_ref)||!bi(b.caption))err(x,'FIGURE_INVALID');
           else assets.add(b.image_ref);
         } else if(b.type==='table'){
           const h=b.head;
-          if(!shape(b,['type','id','origin','caption','head','rows'])||!bi(b.caption)||!list(h,12)||
-             !h.length||!h.every(v=>bi(v,300))||!list(b.rows,40)||!b.rows.length||b.rows.length*h.length>LIMITS.cells||
+          if(!shape(b,['type','id','origin','caption','head','rows'],v2?['summary','profiles']:[])||!bi(b.caption)||!list(h,12)||
+             !h.length||!h.every(v=>bi(v,300))||!list(b.rows,40)||!b.rows.length||b.rows.length*h.length>(v2?480:LIMITS.cells)||
              !b.rows.every(r=>Array.isArray(r)&&r.length===h.length&&r.every(c=>bi(c,300))))err(x,'TABLE_INVALID');
         } else if(b.type==='formula'){
           // Text math is deliberate; renderer must escape it; authored HTML/MathML is not an upload contract.
@@ -103,9 +105,11 @@ function atlasPreflight(input) {
     if(termIds.has(t.id))err(p+'.id','DUPLICATE');
     termIds.add(t.id);
   });
+  const coverage=v2?checkCoverage(input,{err,plain,bi,validId,validAsset,assets}):null;
+  if(assets.size>(v2?240:100))err('sections','ATLAS_IMAGE_COUNT');
   if(errors.length)return {ok:false,error:'ATLAS_INVALID',errors};
   return {ok:true,sha256:createHash('sha256').update(canonical(input)).digest('hex'),
-    counts:{sections:sectionIds.size,pages,blocks:blocks.size,learning_rows:rows,tokens,terms:termIds.size},
+    counts:{sections:sectionIds.size,pages,blocks:blocks.size,learning_rows:rows,tokens,terms:termIds.size,...(coverage||{})},
     asset_refs:[...assets]};
 }
-module.exports={SCHEMA,MAX_BYTES,LIMITS,atlasPreflight};
+module.exports={SCHEMA,SCHEMA_V2,MAX_BYTES,LIMITS,atlasPreflight};

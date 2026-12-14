@@ -13,6 +13,7 @@ const api='/api/me/assistant/atlases';
 const base=api+'/'+id+'/';
 const image='a'.repeat(64);
 const jpeg=Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCACgAHgDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD3CiiitCAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA/9k=','base64');
+const v2=process.env.LP_ATLAS_V2==='1';
 const Fixture = {
  schema:'linguistpro.personal-atlas.v1',
  source:{title:'Synthetic source',sha256:'0'.repeat(64),kind:'authored'},
@@ -34,6 +35,19 @@ const Fixture = {
    ]}]
  }]
 };
+if(v2){
+  Fixture.schema='linguistpro.personal-atlas.v2';Fixture.source.pages_total=4;
+  Fixture.coverage=[
+    {number:1,status:'omitted',reason:'handwritten',objects:[]},
+    {number:2,status:'omitted',reason:'outside_scope',objects:[]},
+    ...Fixture.sections.map(s=>s.pages[0]).map(page=>({number:page.number,status:'translated',
+      objects:page.blocks.filter(b=>b.origin==='source').map(b=>({id:b.id,type:b.type,bbox:[40,40,9000,9000]}))}))
+  ];
+  const blocks=Fixture.sections[0].pages[0].blocks,table=blocks[1],fig=blocks[3];
+  table.summary={head:[{he:'ערך',ru:'Величина'}],rows:[[{he:'שבע',ru:'Семь'}]]};
+  table.profiles=[{row:0,image_ref:ref,alt:{he:'חתך',ru:'Профиль'}}];
+  fig.placement='reference';fig.following_ref=table.id;fig.regions=[{id:'profile',bbox:[10,20,4000,4000],label:{he:'חתך',ru:'Профиль'},targets:['units']}];
+}
 const projection=projectPersonalAtlas(Fixture,id,()=>base+'images/'+image);
 assert.equal(projection.ok,true,JSON.stringify(projection));
 const fixtureSearch=require('../public/js/atlas-search').buildIndex([...projection.sections.values()],{});
@@ -59,7 +73,7 @@ const server=createServer(async(req,res)=>{
     imports++; importCsrf=req.headers['x-lp-csrf'];
     const chunks=[];for await(const chunk of req)chunks.push(chunk);
     let body; try {body=JSON.parse(Buffer.concat(chunks));} catch (_) {}
-    const valid=owns&&importCsrf==='synthetic-token'&&body?.package?.schema==='linguistpro.personal-atlas.v1'&&body?.images?.[ref]===jpeg.toString('base64');
+    const valid=owns&&importCsrf==='synthetic-token'&&body?.package?.schema===Fixture.schema&&body?.images?.[ref]===jpeg.toString('base64');
     res.writeHead(valid?201:400,{'Content-Type':'application/json','Cache-Control':'no-store, private'});
     res.end(JSON.stringify(valid?{ok:true,status:'READY',id,url:'/library.html?personal_atlas='+id}:{ok:false,error:'ATLAS_IMAGES_MISSING'}));return;
   }
@@ -105,6 +119,13 @@ const server=createServer(async(req,res)=>{
       await p.goto(origin+'/library.html?personal_atlas='+id,{waitUntil:'domcontentloaded'});
       await p.getByText(Fixture.title.ru,{exact:false}).first().waitFor({timeout:25000});
       assert.equal(calls.filter(c=>c.name.includes('/sections/')).length,0);
+      if(v2){
+        await p.locator('.atlas-source-coverage summary').click();
+        await p.locator('.atlas-source-coverage').getByText(/1: Не включено.*Рукописный/).waitFor();
+        await p.getByLabel('Лист исходника',{exact:true}).fill('1');
+        await p.locator('.atlas-jump button').click();
+        await p.locator('#atlasHomeJumpStatus').getByText(/Такой страницы/).waitFor();
+      }
       await p.getByText('Вводный раздел',{exact:false}).first().click();
       await p.locator('.atlas-page[data-page="3"]').waitFor();
       await p.locator('.private-atlas-page-note').filter({hasText:'Печатная страница 1'}).waitFor();
@@ -115,7 +136,15 @@ const server=createServer(async(req,res)=>{
       await p.locator('[data-private-gloss]').check();
       await p.locator('[data-atlas-reading-gloss="семейный мир"]').first().waitFor();
       await p.locator('.atlas-view-btn').click();
-      await p.locator('.atlas-semantic-content table').waitFor();
+      await p.locator('.atlas-semantic-content table').first().waitFor();
+      if(v2){
+        const tab=p.locator('[data-ref="units"]');
+        assert.match(await p.locator('[data-ref="units:summary"]').innerText(),/кратко/);
+        assert.equal(await tab.locator('img').count(),1);
+        const fig=p.locator('details[data-ref="figure"]');
+        assert.equal(await fig.evaluate(x=>x.open),false);
+        assert.equal(await tab.evaluate(el=>!!(el.compareDocumentPosition(document.querySelector('details[data-ref="figure"]'))&4)),true);
+      }
       await p.getByText('A = 7',{exact:true}).waitFor();
       assert.equal(await p.locator('.atlas-semantic-answer').first().evaluate(x=>x.open),false);
       await p.locator('.atlas-semantic-answer summary').first().click();

@@ -16,6 +16,9 @@ function projectPersonalAtlas(input, atlasId, imageURL) {
   }));
   const head={schema:'linguistpro.atlas-reader-index.1.0.0',atlas_id:atlasId,title_he:input.title.he,title_ru:input.title.ru,source:input.source,
     parts:[{id:'private',he:input.title.he,ru:input.title.ru}],sections:[],print_profile:'semantic-v2'};
+  if(input.coverage){
+    head.source_coverage={...checked.counts,entries:input.coverage.map(({number,status,reason,note})=>({number,status,...(reason?{reason}:{}),...(note?{note}:{})}))};
+  }
   const sections=new Map();
   for(const sec of input.sections){
     const first=sec.pages[0].number,last=sec.pages.at(-1).number;
@@ -29,6 +32,8 @@ function projectPersonalAtlas(input, atlasId, imageURL) {
       const pg={page:page.number,printed_page:page.printed,reference:!!page.reference,title_he:page.title?.he,title_ru:page.title?.ru,
         image:media.get(page.image_ref),state:page.reference?'partial':'translated',translated:!page.reference,
         page_layout:'semantic-v2',items:[],figures:[],tables:[],examples:[],sequence:[]};
+      const coverage=input.coverage?.[page.number-1];
+      if(coverage)pg.source_objects=coverage.objects;
       for(const b of page.blocks){
         pg.sequence.push(b.id);blockPages.set(b.id,page.number);
         if(b.type==='text') {
@@ -36,10 +41,31 @@ function projectPersonalAtlas(input, atlasId, imageURL) {
           pg.items.push({...fields,type:'block'});
           out.private_context.push({row_id:b.id,glosses:glosses.map(gloss=>({gloss})),mwe});
         } else if(b.type==='figure') {
-          pg.figures.push({id:b.id,crop:media.get(b.image_ref),caption_he:b.caption.he,caption_ru:b.caption.ru,bbox:[0,0,1240,1754],regions:[]});
+          const frame=[0,0,1240,1754];
+          pg.figures.push({id:b.id,crop:media.get(b.image_ref),caption_he:b.caption.he,caption_ru:b.caption.ru,bbox:frame,
+            ...(b.placement==='reference'?{is_table:true}:{}),
+            regions:(b.regions||[]).map(g=>({id:b.id+':region:'+g.id,bbox:g.bbox.map((n,i)=>n*frame[i%2+2]/10000),
+              label_he:g.label.he,label_ru:g.label.ru,links:g.targets||[]}))});
         } else if(b.type==='table') {
-          pg.tables.push({id:b.id,caption_he:b.caption.he,caption_ru:b.caption.ru,
-            cells:[b.head,...b.rows].flatMap((r,row)=>r.map((v,col)=>({...v,row,col,rowspan:1,colspan:1,role:row===0?'header':'data'})))});
+          const cells=(head,rows)=>[head,...rows].flatMap((r,row)=>r.map((v,col)=>({...v,row,col,rowspan:1,colspan:1,role:row===0?'header':'data'})));
+          const table={id:b.id,title_he:b.caption.he,title_ru:b.caption.ru,
+            caption_he:b.caption.he,caption_ru:b.caption.ru,cells:cells(b.head,b.rows)};
+          if(b.summary){
+            const id=b.id+':summary';
+            pg.sequence.splice(pg.sequence.length-1,0,id);
+            pg.tables.push({id,title_he:b.caption.he+' — תקציר',title_ru:b.caption.ru+' — кратко',
+              cells:cells(b.summary.head,b.summary.rows)});
+          }
+          if(b.profiles?.length){
+            const col=b.head.length, role='header';
+            table.cells.push({row:0,col,rowspan:1,colspan:1,role,he:'חתך',ru:'Профиль'});
+            for(const x of b.profiles){
+              table.cells.push({row:x.row+1,col,rowspan:1,colspan:1,role:'data',figure_images:[
+                {id:b.id+':profile:'+x.row,crop:media.get(x.image_ref),maxWidth:90,alt:x.alt.ru+' · '+x.alt.he}
+              ]});
+            }
+          }
+          pg.tables.push(table);
         } else if(b.type==='formula') {
           pg.items.push({id:b.id,type:'formula',kind:'formula',source_text:b.expression,note:b.note.ru,
             vars:(b.variables||[]).map(v=>({latex:v.symbol,he:v.label.he,ru:v.label.ru,unit:v.unit}))});
