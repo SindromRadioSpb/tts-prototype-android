@@ -144,7 +144,7 @@ function cleanCorpus(value) {
 
 // Engineering atlas: its section and page travel in the address (?#room=atlas:a97002&sec=…&pg=…) so a
 // reload or a shared link reopens the same page. They ride on anchor {itemId: section, rowIndex: page}.
-function isAtlas(value) { return /^atlas:[a-z0-9]{1,40}$/.test(String(value || '')); }
+function isAtlas(value) { return /^atlas:[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/.test(String(value || '')); }
 
 function isCourse(value) { return /^course:[a-z0-9-]{1,40}$/.test(String(value || '')); }
 function cleanLessonId(value) { return typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value) ? value : ''; }

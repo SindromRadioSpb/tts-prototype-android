@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.1025";
+const CACHE_VERSION = "v3.11.1026";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -152,7 +152,7 @@ const PRECACHE_URLS = [
   "/css/pronunciation.css",
   "/js/pronunciation-lab.js",
   "/js/pronunciation-entry.js",
-  "/js/library-ui.js?v=1025",
+  "/js/library-ui.js?v=1026",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-reader.js?v=912",
@@ -183,6 +183,7 @@ const PRECACHE_URLS = [
   "/js/course-reader.js?v=861",
   "/css/course-reader.css?v=859",
   "/js/room-b6-core.js?v=971",
+  "/js/room-b6-core.js?v=1026",
   "/js/learning-compass-core.js",
   "/js/learning-compass-ingredients.js",
   "/js/learning-compass-worker.js",
@@ -219,7 +220,7 @@ const PRECACHE_URLS = [
   "/js/atlas-context-contract.js?v=879",
   "/js/atlas-context-addressed.js?v=879",
   "/js/atlas-context-rc32-loader.js?v=879",
-  "/js/atlas-train.js?v=1018",
+  "/js/atlas-train.js?v=1026",
   "/js/atlas-train-ui.js?v=876",
   "/css/atlas-reader.css?v=1022",
   "/js/obsidian-lexical-preview.js?v=10",
