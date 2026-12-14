@@ -81,7 +81,7 @@ test('no cloud consent: nothing is created', async () => {
 test('limits: empty, too long, 20 an hour', async () => {
   const { w, clock } = await setup();
   assert.equal((await w.createMaterial('ua', { text: ' \n ' })).error, 'ORDER_EMPTY');
-  assert.equal((await w.createMaterial('ua', { text: Array.from({ length: 401 }, (_, i) => 'שורה ' + i).join('\n') })).error, 'ORDER_TOO_LONG');
+  assert.equal((await w.createMaterial('ua', { text: Array.from({ length: 1001 }, (_, i) => 'שורה ' + i).join('\n') })).error, 'ORDER_TOO_LONG');
   for (let i = 0; i < 20; i++) {
     const r = await w.createMaterial('ua', { text: 'מספר ' + i });
     assert.ok(r.order, JSON.stringify(r));
@@ -91,6 +91,34 @@ test('limits: empty, too long, 20 an hour', async () => {
   const over = await w.createMaterial('ua', { text: 'עוד אחד' });
   assert.equal(over.error, 'CHAT_ORDERS_RATE_LIMIT');
   assert.equal(over.detail.limit, 20);
+});
+
+test('1000 rows in one personal lesson survive multipart delivery with all contextual glosses', async () => {
+  const { w, puts, repo } = await setup();
+  const lines = Array.from({ length: 1000 }, (_, i) => 'שלום עולם ' + (i + 1));
+  const overflow = await w.createMaterial('ua', { text: lines.concat('עוד').join('\n') });
+  assert.equal(overflow.error, 'ORDER_TOO_LONG');
+  assert.deepEqual(overflow.detail, { limit: 1000, lines: 1001 });
+  const { order } = await w.createMaterial('ua', { text: lines.join('\n'), title: 'Long private lesson' });
+  assert.deepEqual(order.lines, lines);
+  for (let from = 0; from < lines.length; from += 20) {
+    const rows = lines.slice(from, from + 20).map(he => ({
+      ...row(he), glosses: [{ gloss: 'привет' }, { gloss: 'мир' }],
+    }));
+    const part = await w.submitPart('ua', order.order_id, { row_from: from, row_to: from + rows.length - 1, rows });
+    assert.equal(part.ok, true);
+    assert.equal(part.accepted_rows, rows.length);
+    assert.equal(part.gloss_rows_rejected, undefined);
+    assert.deepEqual(part.missing_ranges, from + rows.length === 1000 ? [] : [[from + rows.length, 999]]);
+  }
+  const done = await w.finishOrder('ua', order.order_id);
+  assert.equal(done.status, 'READY');
+  assert.equal(puts.length, 1);
+  const saved = puts[0].payload.texts[0];
+  assert.equal(saved.rows.length, 1000);
+  assert.equal(saved.word_gloss_ai_layer.rows.length, 1000);
+  assert.deepEqual(saved.rows.map(r => r.hebrew_plain), lines);
+  assert.equal((await repo.get('ua', order.order_id)).status, 'READY');
 });
 
 test('the source reaches the material', async () => {
@@ -130,12 +158,12 @@ test('an order from the site carries no chat source', async () => {
   assert.equal(puts[0].payload.texts[0].source_meta.assistant.ordered_from, undefined);
 });
 
-test('instruction v9: the chat order', () => {
-  assert.equal(INSTRUCTION_VERSION, 14);
+test('instruction advertises the current personal order limit', () => {
+  assert.equal(INSTRUCTION_VERSION, 15);
   const text = fs.readFileSync(path.join(__dirname, '..', 'assistant', 'instruction.md'), 'utf8');
   assert.match(text, /create_material/);
   assert.match(text, /\[\?\]/);
-  assert.match(text, /400/);
+  assert.match(text, /1000/);
 });
 
 test('order_status of a ready order names the material', async () => {

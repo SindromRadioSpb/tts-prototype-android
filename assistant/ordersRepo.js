@@ -5,7 +5,7 @@ const crypto = require('node:crypto');
 
 const LEASE_MS = 4 * 3600 * 1000;
 const OPEN_MAX = 20;
-const LINES_MAX = 400;
+const LINES_MAX = 1000;
 const OPEN = ['QUEUED', 'TAKEN'];
 
 const run = (db, sql, p = []) => new Promise((res, rej) => db.run(sql, p, function (e) { e ? rej(e) : res(this); }));

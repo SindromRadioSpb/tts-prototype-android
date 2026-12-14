@@ -59,13 +59,15 @@ test('load on 401 → signed out', async () => {
   assert.equal((await A.load()).signedIn, false);
 });
 
-test('order dialog refuses empty and over-400 texts', async () => {
+test('order dialog refuses empty and over-1000 texts', async () => {
   const { A, document } = boot({ 'GET /api/me/assistant': st() });
   await A.load();
   A.openOrder({ text: '  \n \n' });
   assert.equal(document.querySelector('.lp-assistant-send').disabled, true);
   assert.match(document.querySelector('.lp-assistant-msg').textContent, /assistantStudio\.emptyText/);
-  A.openOrder({ text: Array.from({ length: 401 }, (_, i) => 'שורה ' + i).join('\n') });
+  A.openOrder({ text: Array.from({ length: 1000 }, (_, i) => 'שורה ' + i).join('\n') });
+  assert.equal(document.querySelector('.lp-assistant-send').disabled, false);
+  A.openOrder({ text: Array.from({ length: 1001 }, (_, i) => 'שורה ' + i).join('\n') });
   assert.equal(document.querySelectorAll('dialog.lp-assistant-order').length, 1);
   assert.equal(document.querySelector('.lp-assistant-send').disabled, true);
   assert.match(document.querySelector('.lp-assistant-msg').textContent, /assistantStudio\.tooLong/);

@@ -6,7 +6,7 @@
   var t = function (k, p) { return typeof window.t === 'function' ? window.t(k, p) : k; };
   var HINT_AFTER_MS = 2 * 3600 * 1000;
   var CHIP_RECENT_MS = 7 * 24 * 3600 * 1000;
-  var MAX_LINES = 400;
+  var MAX_LINES = 1000;
   var OPTIONS = ['niqqud', 'translit', 'en', 'context'];
   // Fields a correction may change (assistant/orderWork.js CORRECTION_FIELDS).
   // 'gloss': the «В контексте (ИИ)» layer of the rows the assistant changes (on by default: a new translation brings its layer).
