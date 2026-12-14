@@ -234,7 +234,56 @@
   }
   // A work of a public corpus (any corpus listed by /api/public-corpora). → { localId, imported }
   var evidenceRestored = new WeakMap();
+  // An editorial layer is a resource of its own, not a different work snapshot.
+  // Exact work and snapshot identity protects progress, PDF anchors, and solution attachments.
+  var physicsConditionContextUrl = "/data/physics-year1-condition-context-v1.json";
+  var physicsConditionContextRequest = null;
+  function getPhysicsConditionContext(fetcher) {
+    if (physicsConditionContextRequest) return physicsConditionContextRequest;
+    var ctl = new AbortController(), timer;
+    var fetchContext = Promise.resolve().then(async function () {
+      var response = await fetcher(physicsConditionContextUrl, {cache:"force-cache", signal:ctl.signal});
+      if (!response.ok) return null;
+      var document = await response.json();
+      if (!document || document.schema !== "physics-year1-condition-context-v1" ||
+          document.slug !== "physics-year1-problems" || !document.works ||
+          typeof document.works !== "object" || Array.isArray(document.works)) return null;
+      return document;
+    });
+    var deadline = new Promise(function (done) {
+      timer = setTimeout(function () { ctl.abort(); done(null); }, 2500);
+    });
+    physicsConditionContextRequest = Promise.race([fetchContext, deadline]).catch(function () { return null; })
+      .then(function (document) {
+        clearTimeout(timer);
+        if (!document) physicsConditionContextRequest = null;
+        return document;
+      });
+    return physicsConditionContextRequest;
+  }
   async function ensurePublicWork(slug, card, deps, opts) {
+    var result = await materializePublicSnapshot(slug, card, deps, opts);
+    if (!result || slug !== "physics-year1-problems" || !/^[a-f0-9]{64}$/.test(String(card.snapshot_sha256 || ""))) return result;
+    var Gloss = deps.WordGlossAI || globalThis.WordGlossAI;
+    if (!Gloss || typeof Gloss.remember !== "function" || typeof deps.db.getSentences !== "function") return result;
+    if (opts && opts.isCurrent && !opts.isCurrent()) return null;
+    try {
+      var overlay = await getPhysicsConditionContext(deps.fetch);
+      if (opts && opts.isCurrent && !opts.isCurrent()) return null;
+      var work = overlay && Object.prototype.hasOwnProperty.call(overlay.works, card.public_work_id)
+        ? overlay.works[card.public_work_id] : null;
+      if (!work || work.snapshot_sha256 !== card.snapshot_sha256 || !work.layer ||
+          work.layer.schema !== "word-gloss-ai-layer-v1" || !Array.isArray(work.layer.rows)) return result;
+      var rows = await deps.db.getSentences(result.localId);
+      if (opts && opts.isCurrent && !opts.isCurrent()) return null;
+      var applied = await Gloss.remember(work.layer, rows);
+      return Object.assign({}, result, {wordGlossAi:applied});
+    } catch (_) {
+      // Supplement offline/unavailable: leave the original reader and saved layer intact.
+      return result;
+    }
+  }
+  async function materializePublicSnapshot(slug, card, deps, opts) {
     deps = deps || {}; opts = opts || {};
     var db = deps.db, Adapter = deps.Adapter;
     if (!card || !card.public_work_id) throw new Error("PUBLIC_CARD_INCOMPLETE");
