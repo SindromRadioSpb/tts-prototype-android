@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.1019";
+const CACHE_VERSION = "v3.11.1020";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -152,7 +152,7 @@ const PRECACHE_URLS = [
   "/css/pronunciation.css",
   "/js/pronunciation-lab.js",
   "/js/pronunciation-entry.js",
-  "/js/library-ui.js?v=1018",
+  "/js/library-ui.js?v=1020",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-reader.js?v=912",
@@ -215,13 +215,13 @@ const PRECACHE_URLS = [
   "/js/atlas-speech.js?v=1019",
   "/js/atlas-reader.js?v=1019",
   "/js/atlas-search.js?v=879",
-  "/js/atlas-words.js?v=940",
+  "/js/atlas-words.js?v=1020",
   "/js/atlas-context-contract.js?v=879",
   "/js/atlas-context-addressed.js?v=879",
   "/js/atlas-context-rc32-loader.js?v=879",
   "/js/atlas-train.js?v=1018",
   "/js/atlas-train-ui.js?v=876",
-  "/css/atlas-reader.css?v=1018",
+  "/css/atlas-reader.css?v=1020",
   "/js/obsidian-lexical-preview.js?v=10",
   "/js/lexical-resolution-core.js",
   "/js/lexical-resolution-repository.js",
@@ -255,10 +255,10 @@ const PRECACHE_URLS = [
   "/js/dicta-enrich.js?v=781",
   "/js/dicta-autoparse-offer.js?v=781",
   "/js/learning-field-provenance.js?v=802",
-  "/js/reader-morph.js?v=1018",
+  "/js/reader-morph.js?v=1020",
   "/js/ru-forms.js?v=739",
   "/js/word-gloss.js?v=908",
-  "/js/word-gloss-ai.js?v=995",
+  "/js/word-gloss-ai.js?v=1020",
   "/js/public-word-audio.js?v=453",
   "/js/corpus-place-parse.js?v=785",
   "/js/morph-host.js?v=807",
