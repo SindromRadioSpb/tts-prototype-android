@@ -659,3 +659,20 @@ body.theme-dark .rm-sheet .rm-surface-top { --rm-surface-rule: #E0A458; }
   .atlas-semantic-paper .atlas-paper-dense .atlas-vars tr { display: grid; grid-template-columns: 2.5em minmax(0,1fr) minmax(0,1fr) 4em; }
   .atlas-semantic-paper .atlas-paper-dense .atlas-vars td { overflow-wrap: anywhere; }
 }
+
+/* Reading columns only: a training stage owns its own hints, and diagrams, tables and print never change. */
+@media screen {
+  .atlas-root .atlas-reading-interlinear:not([class*="atlas-stage-"]) [data-col="niqqud"] .rm-w[data-atlas-reading-gloss],
+  .atlas-root .atlas-reading-interlinear.atlas-hide-niqqud:not([class*="atlas-stage-"]) [data-col="he"] .rm-w[data-atlas-reading-gloss] {
+    display: inline-flex; flex-direction: column; align-items: center; vertical-align: top; line-height: 1.3;
+  }
+  .atlas-root .atlas-reading-interlinear:not([class*="atlas-stage-"]) [data-col="niqqud"] .rm-w[data-atlas-reading-gloss]::before,
+  .atlas-root .atlas-reading-interlinear.atlas-hide-niqqud:not([class*="atlas-stage-"]) [data-col="he"] .rm-w[data-atlas-reading-gloss]::before {
+    content: attr(data-atlas-reading-gloss); order: 2; display: block;
+    max-inline-size: min(14em, 44vw); margin-block-start: 1px;
+    white-space: normal; overflow-wrap: anywhere; text-align: center;
+    font: 500 .68rem/1.22 var(--lp-font-ui, system-ui, sans-serif);
+    color: var(--atlas-muted); direction: ltr; unicode-bidi: isolate;
+  }
+  .atlas-root .atlas-reading-interlinear .rm-w[data-atlas-reading-source="missing"]::before { opacity: .8; }
+}

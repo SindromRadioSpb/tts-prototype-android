@@ -445,7 +445,7 @@
       const merged = Object.assign({}, answer, {glosses:answer.glosses.map((g,i)=>own?.glosses[i]?.manual === true ? own.glosses[i] : g)});
       const g = prepared.adapter.lookup(row.__lpLearningRow, merged, column, index);
       const m = column === 'niqqud' && (answer.mwe || []).find(m=>index>=m.from&&index<=m.to);
-      return Object.assign({}, g, {model:answer.model, imported:true, wrongHint:!!g.wrong_hint && !g.manual, mwe:m?.gloss || g.mwe || '',
+      return Object.assign({}, g, {model:answer.model, imported:true, wrongHint:!!g.wrong_hint && !g.manual, mwe:m?.gloss || g.mwe || '', mweFrom:m?.from,
         ...(m?.uncertain ? {uncertain:true,reason:[g.reason,m.reason].filter(Boolean).join('\n')} : {})});
     };
     if (['a97001','a97001rc32'].includes(ctx.atlasId)) row.__lpAllowPreparedGloss = function () {
@@ -455,7 +455,119 @@
     row.removeAttribute("data-wg-ai-key"); row.removeAttribute("data-wg-occurrence-key");
   }
 
-  var api = { glossRows: glossRows, bindGlossRow: bindGlossRow, locateTerms: locateTerms, locateBlock: locateBlock, termAt: termAt, skeleton: skeleton, SOURCE_KIND: SOURCE_KIND,
+  // Reading-mode interlinear, separate from the training stages and the regular reader.
+  // Context is exact to this text; the optional fallback is clearly marked and is never sent to an AI.
+  function readingGlossLabel(answer, previous, offset) {
+    if (!answer || answer.wrongHint || answer.shared && !answer.manual) return null;
+    if (answer.manual && answer.gloss) return { text: String(answer.gloss), source: 'personal' };
+    if (answer.mwe) {
+      if (Number.isInteger(answer.mweFrom) ? offset !== answer.mweFrom : previous && !previous.manual && previous.mwe === answer.mwe) {
+        return { text: '', source: 'expression' };
+      }
+      return { text: (answer.uncertain ? '≈ ' : '') + String(answer.mwe), source: 'expression' };
+    }
+    return answer.gloss ? { text: (answer.uncertain ? '≈ ' : '') + String(answer.gloss), source: 'context' } : null;
+  }
+  function interlinearSameTokens(a, b) {
+    if (a.length !== b.length || !a.length) return false;
+    const plain = s => String(s || '').normalize('NFC').replace(/[^א-ת]/g, '');
+    return a.every((x, k) => {
+      const left = plain(x), right = plain(b[k]);
+      if (!left || !right) return String(x) === String(b[k]);
+      return left === right;
+    });
+  }
+
+  function readingInterlinear(section, ctx) {
+    var observer = null, epoch = 0, running = false, pending = [], painted = new Set();
+    var rows = Array.from(section.querySelectorAll('.atlas-row[data-ref]')).filter(function (row) {
+      var it = ctx.items.get(row.getAttribute('data-ref'));
+      return it && it.type === 'block' && it.kind !== 'editor_note' &&
+        it.kind !== 'shared_source_context' && !row.closest('table,figure');
+    });
+    var rowSelector = '.atlas-row[data-ref]';
+    function anchor() {
+      var RM = root.ReaderMorph;
+      return RM && RM.captureReadingPosition ? RM.captureReadingPosition(section, rowSelector) : function () {};
+    }
+    function stop() {
+      epoch++; pending = []; running = false;
+      if (observer) observer.disconnect();
+      observer = null;
+    }
+    function resetDisplay() {
+      section.classList.remove('atlas-reading-interlinear');
+      painted.forEach(function (w) { w.removeAttribute('data-atlas-reading-gloss'); w.removeAttribute('data-atlas-reading-source'); });
+      painted.clear();
+    }
+    function spans(row, column) {
+      return Array.from(row.querySelectorAll('[data-col="'+column+'"] .rm-w[data-w-offset]'));
+    }
+    function surface(w) { return w.getAttribute('data-surface') || w.textContent; }
+    async function paint(row, strict, pass) {
+      var AI = root.WordGlossAI, WG = root.WordGloss, results = [];
+      var he = spans(row, 'he'), niqqud = spans(row, 'niqqud');
+      var same = interlinearSameTokens(he.map(surface), niqqud.map(surface));
+      // If the pointed/plain spellings differ, use only the existing reviewed alignment contract.
+      if (!same && AI && root.AtlasContextContract && he.length === niqqud.length && he.length) {
+        try { same = root.AtlasContextContract.describe([row.__lpLearningRow], AI).length === 1; } catch (_) {}
+      }
+      for (const [column, words] of [['niqqud', niqqud], ['he', he]]) {
+        var last = null;
+        for (const w of words) {
+          if (pass !== epoch || !section.isConnected) return;
+          var k = Number(w.getAttribute('data-w-offset'));
+          var valid = column === 'niqqud' || same || !niqqud.length && !row.__lpLearningRow?.he_niqqud || typeof row.__lpPreparedContextLookup === 'function';
+          var g = AI && valid && AI.wordAt ? AI.wordAt(row, k, column) : null;
+          var r = readingGlossLabel(g, last, k); last = g && !g.wrongHint ? g : null;
+          if (!r && !strict && WG && WG.glossFor) {
+            var fallback = await WG.glossFor(surface(w), w.getAttribute('data-niqqud') || '');
+            if (fallback && fallback.meaning) r = { text: '◇ ' + (fallback.prefix ? fallback.prefix + fallback.joiner : '') + fallback.meaning, source: 'dictionary' };
+          }
+          results.push([w, r || (strict ? { text: '—', source: 'missing' } : null)]);
+        }
+      }
+      if (pass !== epoch || !section.isConnected) return;
+      var restore = anchor();
+      results.forEach(function (value) {
+        var w = value[0], r = value[1]; if (!r || !r.text) return;
+        w.setAttribute('data-atlas-reading-gloss', r.text);
+        w.setAttribute('data-atlas-reading-source', r.source);
+        painted.add(w);
+      });
+      restore();
+    }
+    function refresh(on, strict) {
+      stop();
+      if (!section.isConnected) return;
+      var restore = anchor();
+      resetDisplay();
+      if (!on) { restore(); return; }
+      section.classList.add('atlas-reading-interlinear');
+      restore();
+      var pass = epoch;
+      async function drain() {
+        if (running || pass !== epoch) return;
+        running = true;
+        while (pass === epoch && section.isConnected && pending.length) {
+          try { await paint(pending.shift(), strict, pass); } catch (_) {}
+          if (pending.length) await new Promise(function (r) { setTimeout(r, 0); });
+        }
+        if (pass === epoch) running = false;
+      }
+      if (typeof root.IntersectionObserver === 'function') {
+        observer = new root.IntersectionObserver(function (entries) {
+          if (pass !== epoch || !section.isConnected) return;
+          entries.forEach(function (e) { if (e.isIntersecting) { observer.unobserve(e.target); pending.push(e.target); } });
+          drain();
+        }, { rootMargin: '240px 0px' });
+        rows.forEach(function (r) { observer.observe(r); });
+      } else { pending = rows.slice(); drain(); }
+    }
+    return { refresh: refresh, stop: stop };
+  }
+
+  var api = { glossRows: glossRows, bindGlossRow: bindGlossRow, readingInterlinear: readingInterlinear, readingGlossLabel: readingGlossLabel, interlinearSameTokens: interlinearSameTokens, locateTerms: locateTerms, locateBlock: locateBlock, termAt: termAt, skeleton: skeleton, SOURCE_KIND: SOURCE_KIND,
     sectionContext: sectionContext, sectionItems: sectionItems, occurrence: occurrence, verifyOccurrence: verifyOccurrence, historicalOccurrence: historicalOccurrence,
     resolveReference: resolveReference, learningItem: learningItem, cardTop: cardTop, cardSourceDetails:cardSourceDetails, decorateRow: decorateRow };
   api.editionContract = 'atlas-97001-structure-4';

@@ -3363,7 +3363,7 @@
 
   // Capture immediately before a synchronous layout batch, not before a yield.
   // The user (or scrollIntoView) can pick a new reading line between batches.
-  function captureReadingPosition(mount) {
+  function captureReadingPosition(mount, rowSelector) {
     if (!mount || !mount.isConnected) return function () {};
     var doc = mount.ownerDocument, win = doc.defaultView, page = doc.scrollingElement;
     if (!win || !win.getComputedStyle || !doc.elementsFromPoint) return function () {};
@@ -3384,15 +3384,16 @@
       var y = top + (bottom - top) * fy;
       return [0.5, 0.25, 0.75].some(function (fx) {
         return doc.elementsFromPoint(left + (right - left) * fx, y).some(function (el) {
-          var candidate = el.closest('tbody tr');
+          var candidate = el.closest(rowSelector || 'tbody tr');
           if (!candidate || !mount.contains(candidate)) return false;
           row = candidate; readingY = y; return true;
         });
       });
     });
     if (!row) return function () {};
-    var words = row.querySelectorAll('td[data-col="niqqud"] .rm-w');
-    if (!words.length || !words[0].getClientRects().length) words = row.querySelectorAll('td[data-col="he"] .rm-w');
+    var prefix = rowSelector ? '' : 'td';
+    var words = row.querySelectorAll(prefix + '[data-col="niqqud"] .rm-w');
+    if (!words.length || !words[0].getClientRects().length) words = row.querySelectorAll(prefix + '[data-col="he"] .rm-w');
     if (!words.length) words = row.querySelectorAll('.rm-w');
     var lo = 0, hi = words.length;
     while (lo < hi) {

@@ -14238,6 +14238,7 @@ function destroyAtlasReader() {
 }
 function detachAtlasWords() {
   const attached = atlasWordsSection;
+  if (atlasReadingGloss) { atlasReadingGloss.stop(); atlasReadingGloss = null; }
   atlasWordsCtx = null; atlasWordsSection = null; ++atlasPaintPass;
   if (attached && readerMorph) { try { readerMorph.detach(); } catch (_) {} readerMorph = null; }
 }
@@ -14342,7 +14343,7 @@ function renderAtlasCorpus(atlasId, token, liveResolved) {
 var atlasWordsCtx = null;   // var: verifyOccurrence above may run before this line
 // W3 — colours by the word's status (E4: off by default). The atlas keeps its own switch, so turning the Room's
 // «Статус слов» on for ordinary texts does not colour the atlas. Painting only READS word_status.
-var atlasWordsSection = null, atlasPaintPass = 0;
+var atlasWordsSection = null, atlasPaintPass = 0, atlasReadingGloss = null;
 function atlasColoursOn() { try { return localStorage.getItem('room.atlasWordStatus') === '1'; } catch (_) { return false; } }
 // P5 G1 — translation stages per section: a view preference of this device (never memory)
 const ATLAS_STAGE_KEY = 'room.atlas.stage.v1';
@@ -14382,6 +14383,45 @@ function paintAtlasWords() {
       if (row.querySelector('.rm-w')) await RM.decorateWords(row, states, { color: true, fadeMode: 'full', isCurrent });
     }
   })().catch(() => {});
+}
+const ATLAS_READING_GLOSS_KEY = 'room.atlas.readingGloss.v1';
+function atlasReadingGlossPrefs() {
+  try {
+    const p = JSON.parse(localStorage.getItem(ATLAS_READING_GLOSS_KEY) || '{}') || {};
+    return { on: p.on === true, strict: p.strict !== false };
+  } catch (_) { return { on: false, strict: true }; }
+}
+function atlasReadingGlossControls(panel, refresh, stageOf) {
+  const box = panel && panel.querySelector('.atlas-word-colours');
+  if (!box) return () => {};
+  const cols = [
+    ['on', 'room.wordGloss.toggle', 'Подстрочник', 'room.wordGloss.hint', 'Короткий перевод под словом.'],
+    ['strict', 'contextLayer.strict', 'Только контекстный перевод', 'contextLayer.strictHint', 'Пропуски показаны знаком —'],
+  ];
+  const nodes = {};
+  const sync = () => {
+    const p = atlasReadingGlossPrefs(), locked = stageOf() > 0;
+    nodes.on.checked = p.on;
+    nodes.strict.checked = p.strict;
+    nodes.on.disabled = locked;
+    nodes.strict.disabled = locked || !p.on;
+  };
+  for (const [id, key, fb, hintKey, hintFb] of cols) {
+    const lab = el('label', { class: 'atlas-col atlas-reading-option', attrs: { title: tt(hintKey, hintFb) } });
+    const cb = el('input', { attrs: { type: 'checkbox', 'data-atlas-reading-toggle': id } });
+    nodes[id] = cb;
+    cb.addEventListener('change', () => {
+      const p = atlasReadingGlossPrefs();
+      p[id] = cb.checked;
+      try { localStorage.setItem(ATLAS_READING_GLOSS_KEY, JSON.stringify(p)); } catch (_) {}
+      sync(); refresh();
+    });
+    lab.appendChild(cb);
+    lab.appendChild(el('span', { text: tt(key, fb) }));
+    box.appendChild(lab);
+  }
+  sync();
+  return sync;
 }
 function atlasColoursControl(panel) {
   if (!panel || panel.querySelector('.atlas-word-colours')) return;
@@ -14481,8 +14521,18 @@ function attachAtlasWords(atlasId, section, data, how) {
   }
   atlasWordsSection = section;
   if (how && how.panel) atlasColoursControl(how.panel);
-  train = attachAtlasTrain(section, data, how, ctx, redecorate);
+  const reading = atlasReadingGloss = how && how.panel && AW.readingInterlinear ? AW.readingInterlinear(section, ctx) : null;
+  const currentStage = () => atlasStageOf(sid, atlasId);
+  const refreshReading = () => {
+    if (!reading || ctx !== atlasWordsCtx || !section.isConnected) return;
+    const p = atlasReadingGlossPrefs();
+    reading.refresh(p.on && currentStage() === 0, p.strict);
+  };
+  const syncReadingControls = reading ? atlasReadingGlossControls(how.panel, refreshReading, currentStage) : () => {};
+  const refreshStage = () => { syncReadingControls(); refreshReading(); };
+  train = attachAtlasTrain(section, data, how, ctx, redecorate, refreshStage);
   paintAtlasWords();
+  refreshReading();
   // «В контексте (ИИ)» (E5): a section's layer, prepared off-site and put next to the section on the volume
   // (word-gloss-ai-layer-v1). Every row is re-proved by its key; no layer — the card shows what it showed before.
   const AI = window.WordGlossAI;
@@ -14498,7 +14548,7 @@ function attachAtlasWords(atlasId, section, data, how) {
             source_revision:layer.source_revision,covered:new Set(ctx.preparedContext.answers.keys()),uncertain:new Map()};
         }).catch(error => {
           if (ctx === atlasWordsCtx) section.dataset.contextError = error.message;
-        }).then(() => {if (train) train.glossLoaded();});
+        }).then(() => {if (train) train.glossLoaded(); refreshReading();});
       return handle;
     }
     atlasJson(atlasId, 'context-ai/' + encodeURIComponent(String(data && data.id || '')) + '.json')
@@ -14521,13 +14571,13 @@ function attachAtlasWords(atlasId, section, data, how) {
         return AI.remember(layer, rows);
       })
       .catch(() => {})
-      .then(() => { if (train) train.glossLoaded(); });
+      .then(() => { if (train) train.glossLoaded(); refreshReading(); });
   } else if (train) train.glossLoaded();
   return handle;
 }
 // P5 G1 — «Тренировать» in the section bar: the translation stage (plan ENGINEERING_ATLAS_P5_TRAINER_PLAN_2026_11_03.md).
 // Choosing a stage stores a view preference and repaints; nothing is written to word_status/review_log.
-function attachAtlasTrain(section, data, how, ctx, onTermsChanged) {
+function attachAtlasTrain(section, data, how, ctx, onTermsChanged, onStageChanged) {
   const AT = window.AtlasTrain, UI = window.AtlasTrainUI, AI = window.WordGlossAI;
   if (!AT || !UI || !how || !how.bar) return null;
   const sid = String((data && data.id) || '');
@@ -14537,6 +14587,7 @@ function attachAtlasTrain(section, data, how, ctx, onTermsChanged) {
     atlasStageSet(sid, n, atlasId);
     try { if (typeof how.refreshLayers === 'function') how.refreshLayers(); } catch (_) {}
     repaint(); paintAtlasWords();
+    if (onStageChanged) onStageChanged();
   } });
   function repaint() {
     if (!section.isConnected || ctx !== atlasWordsCtx) return;
