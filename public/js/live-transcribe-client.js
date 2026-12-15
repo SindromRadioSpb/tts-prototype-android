@@ -1,0 +1,210 @@
+// Gemini Transcribe Live 1 — речь ученика в реальном времени (BYOK, браузер→Google).
+// Спека: docs/superpowers/specs/2026-12-15-gemini-transcribe-design.md (§6.1).
+// Браузер сам выписывает одноразовый токен своим ключом (CORS подтверждён 2026-12-15);
+// в URL WebSocket уходит только токен, ключ — только заголовком при выписке.
+(function (root, factory) {
+  var api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  if (root) root.LiveTranscribeClient = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  'use strict';
+
+  var MODEL = 'models/gemini-transcribe-live-1';
+  var GL = 'https://generativelanguage.googleapis.com';
+  var WSS_CONSTRAINED = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained';
+  var VOCAB_MAX = 1000;
+  var TARGET_RATE = 16000;
+
+  function buildSetup(opts) {
+    var o = opts || {};
+    var iat = { languageCodes: o.languageCodes || ['he-IL'] };
+    var vocab = (o.customVocabulary || []).filter(Boolean).slice(0, VOCAB_MAX);
+    if (vocab.length) iat.customVocabulary = vocab;
+    var setup = { model: MODEL, generationConfig: { responseModalities: ['TEXT'] }, inputAudioTranscription: iat };
+    if (o.pushToTalk) setup.realtimeInputConfig = { automaticActivityDetection: { disabled: true } };
+    return setup;
+  }
+
+  function buildTokenRequest(setup, opts) {
+    var now = (opts && opts.now) || Date.now();
+    var minutes = (opts && opts.expireMinutes) || 30;
+    return { uses: 1, expireTime: new Date(now + minutes * 60000).toISOString(), bidiGenerateContentSetup: setup };
+  }
+
+  function toPcm16k(float32, inputRate) {
+    var ratio = inputRate / TARGET_RATE;
+    var n = Math.floor(float32.length / ratio);
+    var out = new Int16Array(n);
+    for (var i = 0; i < n; i++) {
+      var pos = i * ratio, i0 = Math.floor(pos), frac = pos - i0;
+      var a = float32[i0], b = i0 + 1 < float32.length ? float32[i0 + 1] : a;
+      var v = Math.max(-1, Math.min(1, a + (b - a) * frac));
+      out[i] = v < 0 ? Math.round(v * 32768) : Math.round(v * 32767);
+    }
+    return out;
+  }
+
+  // Потоковый ресемплер: AudioWorklet отдаёт кадры по 128 сэмплов; без переноса дробной позиции
+  // и хвоста 48 кГц давали 42 вместо 42,67 сэмпла на кадр — речь сжималась на ≈1,6 % (ревью Ф0).
+  function createResampler(inputRate) {
+    var ratio = inputRate / TARGET_RATE;
+    var pos = 0;
+    var tail = 0;
+    return function (chunk) {
+      var out = [];
+      while (Math.floor(pos) + 1 < chunk.length) {
+        var i0 = Math.floor(pos), frac = pos - i0;
+        var a = i0 < 0 ? tail : chunk[i0], b = chunk[i0 + 1];
+        var v = Math.max(-1, Math.min(1, a + (b - a) * frac));
+        out.push(v < 0 ? Math.round(v * 32768) : Math.round(v * 32767));
+        pos += ratio;
+      }
+      pos -= chunk.length;
+      if (chunk.length) tail = chunk[chunk.length - 1];
+      return Int16Array.from(out);
+    };
+  }
+
+  function classifyClose(code, reason) {
+    var r = String(reason || '');
+    if (code === 1000) return 'normal';
+    if (/time limit|duration/i.test(r)) return 'time_limit';
+    if (code === 1008) return 'key';
+    if (code === 1011 || /high demand|overload/i.test(r)) return 'overloaded';
+    return 'network';
+  }
+
+  function createTranscriptReducer() {
+    var finals = [];
+    var lastInterim = '';
+    var endReason = null;
+    return {
+      apply: function (msg) {
+        var sc = (msg && msg.serverContent) || {};
+        if (sc.inputTranscription && typeof sc.inputTranscription.text === 'string') {
+          finals.push(sc.inputTranscription.text.trim());
+          lastInterim = '';
+        } else if (sc.interimInputTranscription && typeof sc.interimInputTranscription.text === 'string') {
+          lastInterim = sc.interimInputTranscription.text.trim();
+        }
+      },
+      close: function (code, reason) { if (!endReason) endReason = classifyClose(code, reason); },
+      // Ученик нажал «Стоп» до окончательного текста: последний промежуточный сохраняется как неподтверждённый.
+      closeAs: function (reason) { if (!endReason) endReason = reason; },
+      result: function () {
+        var text = finals.filter(Boolean).join(' ');
+        var unconfirmed = false;
+        if (endReason !== 'normal' && lastInterim) {
+          text = text ? text + ' ' + lastInterim : lastInterim;
+          unconfirmed = true;
+        }
+        return { text: text, finals: finals.slice(), lastInterim: lastInterim, unconfirmed: unconfirmed, endReason: endReason };
+      },
+    };
+  }
+
+  function base64OfInt16(int16) {
+    var bytes = new Uint8Array(int16.buffer, int16.byteOffset, int16.byteLength);
+    if (typeof Buffer !== 'undefined') return Buffer.from(bytes).toString('base64');
+    var s = '';
+    for (var i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    return btoa(s);
+  }
+
+  async function startSession(deps, opts) {
+    var o = opts || {};
+    var resp = await deps.fetch(GL + '/v1beta/auth_tokens', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-goog-api-key': deps.apiKey },
+      body: JSON.stringify(buildTokenRequest(o.setup)),
+    });
+    if (!resp.ok) {
+      var e = new Error('TOKEN_HTTP_' + resp.status);
+      e.code = resp.status === 429 ? 'QUOTA' : (resp.status === 401 || resp.status === 403 || resp.status === 400) ? 'KEY' : 'OVERLOADED';
+      throw e;
+    }
+    var token = await resp.json();
+    var ws = new deps.WebSocket(WSS_CONSTRAINED + '?access_token=' + encodeURIComponent(token.name));
+    // Синхронная расшифровка кадров: при Blob и async-обработчике окончательный текст, пришедший
+    // прямо перед закрытием, расшифровывался уже после onEnd и терялся (ревью Ф0).
+    ws.binaryType = 'arraybuffer';
+    var stoppedByUser = false;
+    var reducer = createTranscriptReducer();
+    var send = function (obj) { ws.send(JSON.stringify(obj)); };
+    return new Promise(function (resolve, reject) {
+      var ready = false;
+      ws.onopen = function () { send({ setup: o.setup }); };
+      ws.onmessage = function (ev) {
+        var raw = ev.data;
+        if (typeof raw !== 'string') raw = new TextDecoder().decode(raw instanceof ArrayBuffer ? new Uint8Array(raw) : raw);
+        var msg;
+        try { msg = JSON.parse(raw); } catch (_) { return; }
+        if (msg.setupComplete && !ready) {
+          ready = true;
+          resolve({
+            sendPcm: function (int16) { send({ realtimeInput: { audio: { data: base64OfInt16(int16), mimeType: 'audio/pcm;rate=16000' } } }); },
+            activityStart: function () { send({ realtimeInput: { activityStart: {} } }); },
+            activityEnd: function () { send({ realtimeInput: { activityEnd: {} } }); },
+            end: function () { send({ realtimeInput: { audioStreamEnd: true } }); },
+            close: function () { stoppedByUser = true; try { ws.close(1000); } catch (_) {} },
+            result: reducer.result,
+          });
+          return;
+        }
+        reducer.apply(msg);
+        var sc = msg.serverContent || {};
+        if (sc.interimInputTranscription && o.onInterim) o.onInterim(sc.interimInputTranscription.text);
+        if (sc.inputTranscription && o.onFinal) o.onFinal(sc.inputTranscription.text);
+      };
+      ws.onclose = function (ev) {
+        if (stoppedByUser && ev && ev.code === 1000) reducer.closeAs('stopped');
+        else reducer.close(ev && ev.code, ev && ev.reason);
+        if (!ready) { var err = new Error('LIVE_CLOSED_BEFORE_SETUP'); err.code = reducer.result().endReason; reject(err); return; }
+        if (o.onEnd) o.onEnd(reducer.result());
+      };
+      ws.onerror = function () {};
+    });
+  }
+
+  async function startMicrophone(session, opts) {
+    var ctx = (opts && opts.audioContext) || new AudioContext();
+    var stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+    await ctx.audioWorklet.addModule((opts && opts.workletUrl) || '/js/live-pcm-worklet.js');
+    var source = ctx.createMediaStreamSource(stream);
+    var node = new AudioWorkletNode(ctx, 'lp-pcm-capture');
+    var pending = [];
+    var pendingLen = 0;
+    var resample = createResampler(ctx.sampleRate);
+    node.port.onmessage = function (ev) {
+      var pcm = resample(ev.data);
+      pending.push(pcm); pendingLen += pcm.length;
+      if (pendingLen >= 1600) {
+        var joined = new Int16Array(pendingLen), off = 0;
+        pending.forEach(function (p) { joined.set(p, off); off += p.length; });
+        pending = []; pendingLen = 0;
+        session.sendPcm(joined);
+      }
+    };
+    source.connect(node);
+    return {
+      stop: function () {
+        try { source.disconnect(); node.disconnect(); } catch (_) {}
+        stream.getTracks().forEach(function (t) { t.stop(); });
+        if (!(opts && opts.audioContext)) ctx.close();
+      },
+    };
+  }
+
+  return {
+    MODEL: MODEL,
+    WSS_CONSTRAINED: WSS_CONSTRAINED,
+    buildSetup: buildSetup,
+    buildTokenRequest: buildTokenRequest,
+    toPcm16k: toPcm16k,
+    createResampler: createResampler,
+    classifyClose: classifyClose,
+    createTranscriptReducer: createTranscriptReducer,
+    startSession: startSession,
+    startMicrophone: startMicrophone,
+  };
+});

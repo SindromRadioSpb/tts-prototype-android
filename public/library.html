@@ -1780,6 +1780,11 @@
     @media (prefers-reduced-motion: no-preference) {
       #roomReaderTable .rm-w.rm-w-speaking { transition: background-color .1s ease, box-shadow .1s ease; }
     }
+    /* Mediatheque word sync — the video's spoken word: the same warm spotlight, without bold so the line never
+       reflows word by word (one class toggle per word, Chrome/WebKit on iPhone). */
+    #roomReaderTable .rm-w.smk-word-active {
+      background: #f7b733; color: #1a1205; border-radius: 4px; box-shadow: 0 0 0 2px rgba(247,183,51,.45);
+    }
     /* transient toast */
     .room-toast {
       position: fixed; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom, 0px));
@@ -3726,8 +3731,8 @@ body.room-study #roomReader:has(#readerPersonalChapter:not([hidden])) #roomReade
      до TTL 30 мин), завершение — только явной кнопкой с подтверждением. -->
 
 <!-- i18n: locales BEFORE core (sets <html dir> for Hebrew) -->
-    <script src="/i18n/locales/ru.js?v=1028"></script>
-    <script id="lpOptionalLocales" data-en="/i18n/locales/en.js?v=1028" data-he="/i18n/locales/he.js?v=1028">
+    <script src="/i18n/locales/ru.js?v=1029"></script>
+    <script id="lpOptionalLocales" data-en="/i18n/locales/en.js?v=1029" data-he="/i18n/locales/he.js?v=1029">
   // Existing callers translate synchronously during boot. Insert the saved language
   // at this parser position so it is ready before those callers execute.
   try {
@@ -3850,7 +3855,12 @@ body.room-study #roomReader:has(#readerPersonalChapter:not([hidden])) #roomReade
      YT-адаптер. Те же файлы, что грузит Студия — форк запрещён (кросс-поверхностный дрейф). -->
 <script src="/js/media-store.js?v=671"></script>
 <script src="/js/asr-transcript.js"></script>
-<script src="/js/studio-media-karaoke.js?v=729"></script>
+<script src="/js/transcribe-client.js?v=1010"></script>
+<script src="/js/word-timing-layer.js?v=1010"></script>
+<script src="/js/row-word-timing.js?v=1029"></script>
+<script src="/js/live-transcribe-client.js?v=1010"></script>
+<script src="/js/transcribe-notice.js?v=1010"></script>
+<script src="/js/studio-media-karaoke.js?v=1029"></script>
 <script src="/js/studio-yt-player.js?v=931"></script>
 <script src="/js/table-presets.js?v=782"></script>
 <script src="/js/media-host.js?v=783"></script>
@@ -3878,7 +3888,7 @@ body.room-study #roomReader:has(#readerPersonalChapter:not([hidden])) #roomReade
 <script src="/js/subtitle-material-import.js?v=584"></script>
 <script src="/js/subtitle-media-attach.js?v=796"></script>
 <script src="/js/room-media-attach.js?v=796"></script>
-<script src="/js/study-video-source-ui.js?v=1010"></script>
+<script src="/js/study-video-source-ui.js?v=1029"></script>
 <script src="/js/portable-learning-package-core.js?v=742"></script>
 <script src="/js/import-center-core.js?v=527"></script>
 <script src="/js/portable-learning-package-repository.js?v=802"></script>
@@ -3912,7 +3922,7 @@ body.room-study #roomReader:has(#readerPersonalChapter:not([hidden])) #roomReade
 <script src="/js/news-reader.js?v=912"></script>
 <script src="/js/news-local-sweep.js?v=885"></script>
 <script src="/js/yael-room-entry.js?v=1" defer></script>
-<script type="module" src="/js/library-ui.js?v=1026"></script>
+<script type="module" src="/js/library-ui.js?v=1029"></script>
 <script src="/js/tutor-client.js?v=2"></script>
 <script src="/js/tutor-practice.js?v=2"></script>
 <script src="/js/tutor-notebook.js?v=718"></script>

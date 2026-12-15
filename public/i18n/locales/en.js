@@ -2863,6 +2863,29 @@ window.I18N_LOCALES.en = {
       },
     },
   },
+  transcribe: {
+    notice: {
+      title: "Google speech recognition",
+      body: "Audio is sent to Google with your Gemini key. On the free tier Google may use recordings to improve its products; on the paid tier it does not. You can turn on the paid tier in Google AI Studio → Billing.",
+      ok: "Got it",
+    },
+    error: {
+      AUDIO_NOT_INGESTED: "Google did not accept the audio: the response is empty. No material was created.",
+      NO_SPEECH: "Google accepted the audio but found no speech in it. No material was created.",
+      KEY: "Your Gemini key was rejected. Check the key in Studio settings.",
+      QUOTA: "Your Gemini key has run out of requests. Try later or switch to the paid tier.",
+      OVERLOADED: "Google is overloaded right now. Try again in a few minutes.",
+      FORMAT: "Google could not read this file. Try another format (mp3, m4a, wav).",
+      TRUNCATED: "Google's response was cut off. Try again.",
+      OTHER: "Recognition failed. Try again.",
+    },
+    live: {
+      overloaded: "Google is overloaded and cut the recording. The last recognized text is kept — it is not confirmed.",
+      time_limit: "Recording stopped: a recognition session lasts at most 10 minutes.",
+      network: "The connection to Google dropped. The last recognized text is kept — it is not confirmed.",
+      key: "Google did not accept the key for voice recording. Check your Gemini key in Studio settings.",
+    },
+  },
   wordGlossAi: {
     resultAll: "Lines translated in context: {d}.",
     mwe: "expression",

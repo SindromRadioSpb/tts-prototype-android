@@ -1,0 +1,247 @@
+// Gemini Transcribe 1 — готовые записи → текст + метки слов (BYOK, браузер→Google).
+// Спека: docs/superpowers/specs/2026-12-15-gemini-transcribe-design.md (§6.1).
+// Наш сервер не участвует: ключ ученика уходит только в Google заголовком x-goog-api-key.
+(function (root, factory) {
+  var api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  if (root) root.TranscribeClient = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  'use strict';
+
+  var MODEL = 'gemini-transcribe-1';
+
+  function fail(code, message, extra) {
+    var e = new Error(message || code);
+    e.code = code;
+    if (extra) Object.keys(extra).forEach(function (k) { e[k] = extra[k]; });
+    return e;
+  }
+
+  function parseOffsetMs(s) {
+    var m = typeof s === 'string' ? /^(\d+(?:\.\d+)?)s$/.exec(s.trim()) : null;
+    return m ? Math.round(Number(m[1]) * 1000) : null;
+  }
+
+  // Карта «байтовый офсет UTF-8 → индекс UTF-16», чтобы срезать text по start_index/end_index.
+  function byteToCharMap(text) {
+    var map = new Map();
+    var bytes = 0;
+    map.set(0, 0);
+    for (var i = 0; i < text.length;) {
+      var cp = text.codePointAt(i);
+      var units = cp > 0xffff ? 2 : 1;
+      bytes += cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+      i += units;
+      map.set(bytes, i);
+    }
+    return map;
+  }
+
+  function normalizeInteraction(json) {
+    var contents = [];
+    ((json && json.steps) || []).forEach(function (s) { (s.content || []).forEach(function (c) { contents.push(c); }); });
+    var content = contents.find(function (c) { return typeof c.text === 'string' && c.text.trim(); }) || contents[0] || {};
+    var text = typeof content.text === 'string' ? content.text : '';
+    var map = byteToCharMap(text);
+    var words = (content.annotations || []).filter(function (a) { return a && a.type === 'word_info'; }).map(function (a) {
+      var cs = map.has(a.start_index) ? map.get(a.start_index) : null;
+      var ce = map.has(a.end_index) ? map.get(a.end_index) : null;
+      return {
+        text: String(a.text || ''),
+        start_ms: parseOffsetMs(a.start_offset),
+        end_ms: parseOffsetMs(a.end_offset),
+        speaker: a.speaker != null ? String(a.speaker) : null,
+        char_start: cs,
+        char_end: ce,
+      };
+    });
+    var usage = (json && json.usage) || {};
+    var audio = (usage.input_tokens_by_modality || []).filter(function (m) { return m && String(m.modality).toLowerCase() === 'audio'; });
+    return {
+      text: text,
+      words: words,
+      usage: {
+        audioTokens: audio.reduce(function (a, m) { return a + (Number(m.tokens) || 0); }, 0),
+        outputTokens: Number(usage.total_output_tokens) || 0,
+      },
+    };
+  }
+
+  function assertAudioIngested(norm, opts) {
+    var durationSec = Number(opts && opts.durationSec) || 0;
+    // Звук принят (есть аудиотокены), но речи нет — это тишина/музыка, а не отказ: решает вызывающий
+    // (transcribeFile даёт NO_SPEECH, только если пусто ВСЁ). Ревью Ф0: тихий хвост ронял всю запись.
+    if (!norm || norm.usage.audioTokens === 0) throw fail('AUDIO_NOT_INGESTED', 'Provider did not ingest audio' + (durationSec ? ' (' + durationSec + ' s)' : ''));
+  }
+
+  function classifyTranscribeError(status, bodyText) {
+    var body = String(bodyText || '');
+    if (status === 401 || status === 403 || (status === 400 && /api key/i.test(body))) return { code: 'KEY', retryable: false };
+    if (status === 429) return { code: 'QUOTA', retryable: !/per day/i.test(body) };
+    if (status === 500 || status === 503) return { code: 'OVERLOADED', retryable: true };
+    if (status === 400 && /mime_type|unsupported/i.test(body)) return { code: 'FORMAT', retryable: false };
+    return { code: 'OTHER', retryable: false };
+  }
+
+  var GL = 'https://generativelanguage.googleapis.com';
+  var VOCAB_MAX = 1000;
+  var WINDOW_SEC = 900;
+
+  function buildTranscribeRequest(opts) {
+    var o = opts || {};
+    var mode = { type: 'verbatim' };
+    if (o.words !== false) mode.timestamp_granularities = ['word'];
+    if (o.speakers) mode.diarization_mode = 'speaker';
+    var tc = { language_codes: o.languageCodes || ['he-IL'] };
+    var vocab = (o.customVocabulary || []).filter(Boolean).slice(0, VOCAB_MAX);
+    if (vocab.length) tc.custom_vocabulary = vocab;
+    tc.mode = mode;
+    return { model: MODEL, input: [{ type: 'audio', uri: o.fileUri, mime_type: o.mimeType }], generation_config: { transcription_config: tc } };
+  }
+
+  async function throwHttp(resp) {
+    var body = '';
+    try { body = await resp.text(); } catch (_) {}
+    var c = classifyTranscribeError(resp.status, body);
+    throw fail(c.code, 'HTTP ' + resp.status, { retryable: c.retryable, status: resp.status });
+  }
+
+  function sleepOf(deps) { return deps.sleep || function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); }; }
+
+  async function uploadAudio(deps, blob, mimeType) {
+    var start = await deps.fetch(GL + '/upload/v1beta/files', {
+      method: 'POST',
+      headers: {
+        'x-goog-api-key': deps.apiKey, 'content-type': 'application/json',
+        'X-Goog-Upload-Protocol': 'resumable', 'X-Goog-Upload-Command': 'start',
+        'X-Goog-Upload-Header-Content-Length': String(blob.size), 'X-Goog-Upload-Header-Content-Type': mimeType,
+      },
+      body: JSON.stringify({ file: { display_name: 'linguistpro-transcribe' } }),
+    });
+    if (!start.ok) await throwHttp(start);
+    var upUrl = start.headers.get('x-goog-upload-url');
+    if (!upUrl) throw fail('OTHER', 'No upload URL');
+    var fin = await deps.fetch(upUrl, { method: 'POST', headers: { 'X-Goog-Upload-Command': 'upload, finalize', 'X-Goog-Upload-Offset': '0' }, body: blob });
+    if (!fin.ok) await throwHttp(fin);
+    var file = (await fin.json()).file || {};
+    var state = file.state;
+    var sleep = sleepOf(deps);
+    for (var i = 0; state !== 'ACTIVE' && i < 60; i++) {
+      if (state === 'FAILED') throw fail('FORMAT', 'File processing failed');
+      await sleep(1000);
+      var g = await deps.fetch(GL + '/v1beta/' + file.name, { headers: { 'x-goog-api-key': deps.apiKey } });
+      if (!g.ok) await throwHttp(g);
+      state = (await g.json()).state;
+    }
+    if (state !== 'ACTIVE') throw fail('OVERLOADED', 'File not ACTIVE in time', { retryable: true });
+    return { uri: file.uri, mimeType: mimeType };
+  }
+
+  async function transcribeOnce(deps, opts) {
+    var resp = await deps.fetch(GL + '/v1beta/interactions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-goog-api-key': deps.apiKey },
+      body: JSON.stringify(buildTranscribeRequest(opts)),
+    });
+    if (!resp.ok) await throwHttp(resp);
+    var norm = normalizeInteraction(await resp.json());
+    assertAudioIngested(norm, { durationSec: opts.durationSec });
+    return norm;
+  }
+
+  // Шов по середине перекрытия с допуском: окна могут дать одному слову время по разные стороны
+  // шва (±десятки мс). Берём слова обоих окон в зоне [шов−допуск, шов+допуск) и выкидываем копию
+  // соседнего окна с тем же текстом и близким временем — слово не теряется и не задваивается.
+  var SEAM_TOL_MS = 300;
+  function seamKey(text) { return String(text || '').normalize('NFC').replace(/[\u0591-\u05C7]/g, '').replace(/[^\p{L}\p{N}]/gu, ''); }
+
+  function stitchWindowWords(perWindow) {
+    var out = [];
+    for (var k = 0; k < perWindow.length; k++) {
+      var w = perWindow[k];
+      var lo = k === 0 ? -Infinity : (w.startSec + perWindow[k - 1].endSec) / 2 * 1000;
+      var hi = k === perWindow.length - 1 ? Infinity : (perWindow[k + 1].startSec + w.endSec) / 2 * 1000;
+      var prevZone = out.filter(function (x) { return x.start_ms >= lo - SEAM_TOL_MS; });
+      (w.words || []).forEach(function (x) {
+        if (x.start_ms == null || x.start_ms < lo - SEAM_TOL_MS || x.start_ms >= hi + SEAM_TOL_MS) return;
+        if (x.start_ms < lo + SEAM_TOL_MS) {
+          var dup = prevZone.some(function (y) { return seamKey(y.text) === seamKey(x.text) && Math.abs(y.start_ms - x.start_ms) <= SEAM_TOL_MS; });
+          if (dup) return;
+        }
+        out.push(x);
+      });
+    }
+    return out.sort(function (a, b) { return a.start_ms - b.start_ms; });
+  }
+
+  function shiftWords(words, ms) {
+    return words.map(function (w) {
+      return Object.assign({}, w, { start_ms: w.start_ms == null ? null : w.start_ms + ms, end_ms: w.end_ms == null ? null : w.end_ms + ms });
+    });
+  }
+
+  // Пилот 2026-12-15: на свежей модели 503 «перегрузка» шли сериями дольше 10 с — повтор через
+  // 5 с дважды не спасал. Паузы растут: 10 с, 30 с, 60 с.
+  var RETRY_DELAYS_MS = [10000, 30000, 60000];
+
+  async function withRetry(deps, fn) {
+    var sleep = sleepOf(deps);
+    var delays = deps.retryDelaysMs || RETRY_DELAYS_MS;
+    for (var attempt = 0; ; attempt++) {
+      try { return await fn(); } catch (e) {
+        if (!e.retryable || attempt >= delays.length) throw e;
+        await sleep(delays[attempt]);
+      }
+    }
+  }
+
+  async function transcribeFile(deps, opts) {
+    var o = opts || {};
+    var durationSec = Number(o.durationSec) || 0;
+    var progress = o.onProgress || function () {};
+    var slicer = deps.Mp3Slice || (typeof globalThis !== 'undefined' && globalThis.Mp3Slice);
+    var windowsOf = deps.asrWindows || (typeof globalThis !== 'undefined' && globalThis.AsrTranscript && globalThis.AsrTranscript.asrWindows);
+    var chunks = null;
+    if (durationSec > WINDOW_SEC && /mpeg|mp3/i.test(o.mimeType || '') && slicer && windowsOf) {
+      var u8 = new Uint8Array(await o.blob.arrayBuffer());
+      var map = slicer.buildFrameMap(u8);
+      if (slicer.isSliceable(map, durationSec)) chunks = slicer.sliceChunks(u8, windowsOf(durationSec), map);
+    }
+    var call = async function (blob, dur) {
+      var up = await withRetry(deps, function () { return uploadAudio(deps, blob, o.mimeType); });
+      return withRetry(deps, function () { return transcribeOnce(deps, Object.assign({}, o, { fileUri: up.uri, mimeType: up.mimeType, durationSec: dur })); });
+    };
+    if (!chunks || chunks.length < 2) {
+      progress({ window: 0, windows: 1 });
+      var one = await call(o.blob, durationSec);
+      if (!one.words.length && !one.text.trim()) throw fail('NO_SPEECH', 'No speech recognized');
+      return { text: one.text, words: one.words, windows: 1 };
+    }
+    var per = [];
+    for (var k = 0; k < chunks.length; k++) {
+      progress({ window: k, windows: chunks.length });
+      var c = chunks[k];
+      var n = await call(new Blob([c.bytes], { type: o.mimeType }), c.endSec - c.startSec);
+      // char_start/char_end относятся к тексту окна; после шва текст собирается из слов заново.
+      per.push({ startSec: c.startSec, endSec: c.endSec, words: shiftWords(n.words, Math.round(c.startSec * 1000)).map(function (w) { return Object.assign(w, { char_start: null, char_end: null }); }) });
+    }
+    var words = stitchWindowWords(per);
+    if (!words.length) throw fail('NO_SPEECH', 'No speech in any window');
+    return { text: words.map(function (w) { return w.text; }).join(' '), words: words, windows: chunks.length };
+  }
+
+  return {
+    MODEL: MODEL,
+    buildTranscribeRequest: buildTranscribeRequest,
+    uploadAudio: uploadAudio,
+    transcribeOnce: transcribeOnce,
+    transcribeFile: transcribeFile,
+    stitchWindowWords: stitchWindowWords,
+    shiftWords: shiftWords,
+    parseOffsetMs: parseOffsetMs,
+    normalizeInteraction: normalizeInteraction,
+    assertAudioIngested: assertAudioIngested,
+    classifyTranscribeError: classifyTranscribeError,
+    _fail: fail,
+  };
+});

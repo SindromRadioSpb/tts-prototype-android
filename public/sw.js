@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.1028";
+const CACHE_VERSION = "v3.11.1029";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -82,9 +82,9 @@ const PRECACHE_URLS = [
   "/js/dictionary-progress-core.js?v=774",
   "/js/xlsx-core.js?v=753",
   "/js/dictionary-workbook.js?v=763",
-  "/js/dictionary-ui.js?v=1010",
+  "/js/dictionary-ui.js?v=1029",
   "/css/mediatheque.css?v=955",
-  "/js/mediatheque-ui.js?v=1010",
+  "/js/mediatheque-ui.js?v=1029",
   "/js/mediatheque-video-queue.js?v=955",
   "/js/mediatheque-placement.js?v=929",
   "/js/mediatheque-core.js",
@@ -112,7 +112,7 @@ const PRECACHE_URLS = [
   "/js/subtitle-row-language.js?v=582",
   "/js/subtitle-timing-status.js?v=587",
   "/js/room-media-attach.js?v=796",
-  "/js/study-video-source-ui.js?v=1010",
+  "/js/study-video-source-ui.js?v=1029",
   "/js/youtube-asr.js?v=593",
   "/js/table-source-recovery.js?v=551",
   "/js/learning-material-task.js?v=797",
@@ -152,7 +152,7 @@ const PRECACHE_URLS = [
   "/css/pronunciation.css",
   "/js/pronunciation-lab.js",
   "/js/pronunciation-entry.js",
-  "/js/library-ui.js?v=1026",
+  "/js/library-ui.js?v=1029",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-reader.js?v=912",
@@ -344,6 +344,13 @@ const PRECACHE_URLS = [
   // consumer studio-import.js: a stale-SW page without window.Mp3Slice silently falls back
   // to the ranged-file transport — the very transport S12.5 exists to retire (T2 review).
   "/js/mp3-slice.js",
+  // Gemini Transcribe Ф0 (docs/superpowers/specs/2026-12-15-gemini-transcribe-design.md).
+  "/js/transcribe-client.js?v=1010",
+  "/js/word-timing-layer.js?v=1010",
+  "/js/row-word-timing.js?v=1029",
+  "/js/live-transcribe-client.js?v=1010",
+  "/js/transcribe-notice.js?v=1010",
+  "/js/live-pcm-worklet.js",
   // E1 — формат «карточки текста» v1/v2 (share/import). Без него inline-код шаринга
   // молча деградировал бы до v1 (потеря паспорта), а импорт — до generic-бандла.
   "/js/text-card-format.js?v=742",
@@ -351,7 +358,7 @@ const PRECACHE_URLS = [
   // Package bytes, file hand-off and browser save remain separate outcomes.
   "/js/share-service.js",
   "/js/material-actions.js?v=1",
-  "/js/studio-media-karaoke.js?v=729",
+  "/js/studio-media-karaoke.js?v=1029",
   // Room media player (spec 2026-08-04) — общий паспорт-пайплайн/DOM-хелперы (window.MediaHost).
   // Без precache офлайн-сессия после бампа молча теряет медиа-бар на ОБЕИХ поверхностях.
   "/js/table-presets.js?v=782",
@@ -406,9 +413,9 @@ const PRECACHE_URLS = [
   // i18n
   "/i18n/index.js",
   "/i18n/index.js?v=999",
-  "/i18n/locales/ru.js?v=1028",
-  "/i18n/locales/en.js?v=1028",
-  "/i18n/locales/he.js?v=1028",
+  "/i18n/locales/ru.js?v=1029",
+  "/i18n/locales/en.js?v=1029",
+  "/i18n/locales/he.js?v=1029",
   // Local DB layer (OPFS + wa-sqlite WASM glue)
   "/db/wa-sqlite.mjs",
   "/db/wa-sqlite.wasm",
@@ -424,7 +431,7 @@ const PRECACHE_URLS = [
   "/css/studio-catalog.css?v=1021",
   "/js/studio-topics.js?v=1009",
   "/js/studio-catalog.js?v=1021",
-  "/db/local-db.js?v=1010",
+  "/db/local-db.js?v=1029",
   "/js/nakdan-derived-core.js",
   "/db/migrations.js?v=1009",
   "/db/tag.js",

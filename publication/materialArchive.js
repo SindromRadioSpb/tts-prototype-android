@@ -5,6 +5,8 @@ const Portable=require('../public/js/studio-portable-learning-package');
 const Bundle=require('../public/js/media-bundle-io');
 const Playback=require('../public/js/playback-source');
 const Projection=require('../public/js/studio-media-package');
+const RowWordTiming=require('../public/js/row-word-timing');
+const {rowGlossInput}=require('./glossRowKey');
 const sha=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 function fail(code){throw Object.assign(new Error(code),{code,status:400});}
 async function inspectArchive(bytes, options={}) {
@@ -71,9 +73,17 @@ async function inspectArchive(bytes, options={}) {
   // Bounded shape only here; every reader re-proves each row's content key before showing it.
   const glossReport=wordGlossLayerReport(p.word_gloss_ai_layer,text.rows.length),wordGloss=glossReport.layer;
   if(wordGloss)text.word_gloss_ai_layer=wordGloss;
+  // Mediatheque word sync (spec 2026-12-15): whisper's word timing of the job, aligned to each row's words (the same
+  // words the gloss layer and the Reading Room's word spans count). Optional: no words → no layer, same snapshot.
+  const wordTiming=Array.isArray(options.asrWords)&&options.asrWords.length?wordTimingLayer(text.rows,passport,options.asrWords):null;
+  if(wordTiming)sourceMeta.word_timing=wordTiming;
   return {snapshot:{library:{texts:[text]}},packageBytes,media:options.mode==='youtube'?null:media,contentRoot:m.content_root_sha256,
     expectedMedia:{sha256:m.media.sha256,mime:m.media.mime,sizeBytes:m.media.size_bytes},
-    title:text.title||p.material.text.title||'Untitled',rowCount:text.rows.length,wordGlossRows:wordGloss?wordGloss.rows.length:0,wordGlossRejected:glossReport.rejected.length,wordGlossRejectedReasons:rejectedReasons(glossReport.rejected),videoId:passport.video?.videoId||null};
+    title:text.title||p.material.text.title||'Untitled',rowCount:text.rows.length,wordGlossRows:wordGloss?wordGloss.rows.length:0,wordGlossRejected:glossReport.rejected.length,wordGlossRejectedReasons:rejectedReasons(glossReport.rejected),videoId:passport.video?.videoId||null,wordTimingRows:wordTiming?wordTiming.rows.length:0};
+}
+const rowTimingWords=row=>{const input=rowGlossInput(row);return input?input.words.map(w=>w.w):[];};
+function wordTimingLayer(rows,passport,asrWords){
+  return RowWordTiming.buildLayer(rows.map((r,i)=>({order_index:i,words:rowTimingWords(r)})),RowWordTiming.spansFromEntries(passport&&passport.timing&&passport.timing.entries,rows.length),asrWords);
 }
 const str=(v,max)=>typeof v==='string'&&v.length<=max;
 function boundedFieldMeta(input) {
@@ -136,4 +146,4 @@ function rejectedReasons(rejected){
 function wordGlossLayer(layer,rowCount){
   return wordGlossLayerReport(layer,rowCount).layer;
 }
-module.exports={inspectArchive,sha,wordGlossLayer,wordGlossLayerReport,layerRowProblem,fieldEvidence,boundedFieldMeta};
+module.exports={inspectArchive,wordTimingLayer,rowTimingWords,sha,wordGlossLayer,wordGlossLayerReport,layerRowProblem,fieldEvidence,boundedFieldMeta};

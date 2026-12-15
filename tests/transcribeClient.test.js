@@ -1,0 +1,173 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const T = require('../public/js/transcribe-client');
+const HE = require('./fixtures/transcribe/he-sample-interaction.json');
+const YT_EMPTY = require('./fixtures/transcribe/youtube-empty-interaction.json');
+
+test('parseOffsetMs reads provider second strings as integer ms', () => {
+  assert.equal(T.parseOffsetMs('0.560s'), 560);
+  assert.equal(T.parseOffsetMs('12.08s'), 12080);
+  assert.equal(T.parseOffsetMs('x'), null);
+  assert.equal(T.parseOffsetMs(undefined), null);
+});
+
+test('normalizeInteraction maps real Hebrew word_info with char boundaries', () => {
+  const n = T.normalizeInteraction(HE);
+  assert.equal(n.words.length, 37);
+  assert.equal(n.words[0].text, 'וזה');
+  assert.equal(n.words[0].start_ms, 80);
+  assert.equal(n.words[0].end_ms, 560);
+  for (const w of n.words) assert.equal(n.text.slice(w.char_start, w.char_end), w.text);
+  assert.equal(n.usage.audioTokens, 458);
+  assert.equal(n.usage.outputTokens, 82);
+});
+
+test('byte offsets survive niqqud and 4-byte emoji', () => {
+  const text = 'שָׁלוֹם 😀 עוֹלָם';
+  const parts = text.split(' ');
+  let pos = 0;
+  const annotations = parts.map((p, i) => {
+    const charStart = text.indexOf(p, pos); pos = charStart + p.length;
+    const b0 = Buffer.byteLength(text.slice(0, charStart)), b1 = b0 + Buffer.byteLength(p);
+    return { type: 'word_info', text: p, start_index: b0, end_index: b1, start_offset: `${i}.000s`, end_offset: `${i}.500s` };
+  });
+  const n = T.normalizeInteraction({ steps: [{ content: [{ text, annotations }] }], usage: { input_tokens_by_modality: [{ modality: 'audio', tokens: 50 }], total_output_tokens: 5 } });
+  assert.deepEqual(n.words.map(w => text.slice(w.char_start, w.char_end)), parts);
+});
+
+test('assertAudioIngested rejects the silent YouTube "success"', () => {
+  assert.throws(() => T.assertAudioIngested(T.normalizeInteraction(YT_EMPTY), { durationSec: 60 }), e => e.code === 'AUDIO_NOT_INGESTED');
+  assert.doesNotThrow(() => T.assertAudioIngested(T.normalizeInteraction(HE), { durationSec: 18 }));
+});
+
+test('classifyTranscribeError names the reason', () => {
+  assert.deepEqual(T.classifyTranscribeError(401, '{}'), { code: 'KEY', retryable: false });
+  assert.deepEqual(T.classifyTranscribeError(400, '{"error":{"message":"API key not valid"}}'), { code: 'KEY', retryable: false });
+  assert.deepEqual(T.classifyTranscribeError(429, 'Quota exceeded for requests per day'), { code: 'QUOTA', retryable: false });
+  assert.deepEqual(T.classifyTranscribeError(429, 'Resource exhausted per minute'), { code: 'QUOTA', retryable: true });
+  assert.deepEqual(T.classifyTranscribeError(503, 'overloaded'), { code: 'OVERLOADED', retryable: true });
+  assert.deepEqual(T.classifyTranscribeError(400, "Unsupported mime_type '' in audio content."), { code: 'FORMAT', retryable: false });
+  assert.deepEqual(T.classifyTranscribeError(418, 'teapot'), { code: 'OTHER', retryable: false });
+});
+
+// ---- Task 2: network, request shape, windows ----
+function fakeFetch(routes, log) {
+  return async (url, init = {}) => {
+    log && log.push({ url, init });
+    for (const [re, fn] of routes) if (re.test(url)) return fn(url, init);
+    throw new Error('unrouted ' + url);
+  };
+}
+const jsonResp = (status, obj, headers = {}) => ({ ok: status < 300, status, headers: { get: k => headers[k.toLowerCase()] ?? null }, json: async () => obj, text: async () => (typeof obj === 'string' ? obj : JSON.stringify(obj)) });
+
+test('buildTranscribeRequest: verbatim + word timestamps, vocabulary capped at 1000', () => {
+  assert.deepEqual(T.buildTranscribeRequest({ fileUri: 'u', mimeType: 'audio/mpeg' }), {
+    model: 'gemini-transcribe-1',
+    input: [{ type: 'audio', uri: 'u', mime_type: 'audio/mpeg' }],
+    generation_config: { transcription_config: { language_codes: ['he-IL'], mode: { type: 'verbatim', timestamp_granularities: ['word'] } } },
+  });
+  const many = Array.from({ length: 1200 }, (_, i) => 'w' + i);
+  const r = T.buildTranscribeRequest({ fileUri: 'u', mimeType: 'audio/mpeg', customVocabulary: many });
+  assert.equal(r.generation_config.transcription_config.custom_vocabulary.length, 1000);
+});
+
+test('transcribeOnce: key only in header, real Hebrew response, YouTube-style empty rejected', async () => {
+  const log = [];
+  const deps = { apiKey: 'SECRET', fetch: fakeFetch([[/interactions/, () => jsonResp(200, HE)]], log) };
+  const n = await T.transcribeOnce(deps, { fileUri: 'u', mimeType: 'audio/mpeg', durationSec: 18 });
+  assert.equal(n.words.length, 37);
+  assert.equal(log[0].init.headers['x-goog-api-key'], 'SECRET');
+  assert.ok(!log[0].url.includes('SECRET'));
+  const empty = { apiKey: 'k', fetch: fakeFetch([[/interactions/, () => jsonResp(200, YT_EMPTY)]]) };
+  await assert.rejects(T.transcribeOnce(empty, { fileUri: 'u', mimeType: 'audio/mpeg', durationSec: 60 }), e => e.code === 'AUDIO_NOT_INGESTED');
+  const quota = { apiKey: 'k', fetch: fakeFetch([[/interactions/, () => jsonResp(429, 'Quota exceeded for requests per day')]]) };
+  await assert.rejects(T.transcribeOnce(quota, { fileUri: 'u', mimeType: 'audio/mpeg', durationSec: 60 }), e => e.code === 'QUOTA' && e.retryable === false);
+});
+
+test('uploadAudio: resumable upload then waits for ACTIVE', async () => {
+  let polls = 0;
+  const deps = { apiKey: 'k', sleep: async () => {}, fetch: fakeFetch([
+    [/upload\/v1beta\/files$/, () => jsonResp(200, {}, { 'x-goog-upload-url': 'https://up/1' })],
+    [/^https:\/\/up\/1/, () => jsonResp(200, { file: { uri: 'https://f/abc', name: 'files/abc', state: 'PROCESSING' } })],
+    [/v1beta\/files\/abc/, () => jsonResp(200, { state: ++polls < 2 ? 'PROCESSING' : 'ACTIVE' })],
+  ]) };
+  const r = await T.uploadAudio(deps, new Blob([new Uint8Array(10)]), 'audio/mpeg');
+  assert.deepEqual(r, { uri: 'https://f/abc', mimeType: 'audio/mpeg' });
+  assert.equal(polls, 2);
+});
+
+test('stitchWindowWords: overlap word kept once, order strictly increasing', () => {
+  const w = (t, s) => ({ text: t, start_ms: s, end_ms: s + 300 });
+  const out = T.stitchWindowWords([
+    { startSec: 0, endSec: 900, words: [w('a', 100000), w('א', 880000), w('b', 899000)] },
+    { startSec: 870, endSec: 1800, words: [w('c', 871000), w('א', 880000), w('b', 899000), w('d', 1000000)] },
+  ]);
+  // seam = (870 + 900) / 2 = 885 s: window 0 owns < 885 000 ms, window 1 owns >= 885 000 ms.
+  assert.deepEqual(out.map(x => x.text), ['a', 'א', 'b', 'd']);
+  assert.equal(out.filter(x => x.text === 'א').length, 1);
+  for (let i = 1; i < out.length; i++) assert.ok(out[i].start_ms > out[i - 1].start_ms);
+});
+
+test('transcribeFile: long mp3 is windowed, words shifted by real chunk start', async () => {
+  const slicer = {
+    buildFrameMap: () => ({}), isSliceable: () => true,
+    sliceChunks: () => [{ startSec: 0, endSec: 900, bytes: new Uint8Array(4) }, { startSec: 870.5, endSec: 1200, bytes: new Uint8Array(4) }],
+  };
+  let call = 0;
+  const win = [
+    { steps: [{ content: [{ text: 'א', annotations: [{ type: 'word_info', text: 'א', start_index: 0, end_index: 2, start_offset: '1.000s', end_offset: '1.500s' }] }] }], usage: { input_tokens_by_modality: [{ modality: 'audio', tokens: 9 }], total_output_tokens: 1 } },
+    { steps: [{ content: [{ text: 'ב', annotations: [{ type: 'word_info', text: 'ב', start_index: 0, end_index: 2, start_offset: '100.000s', end_offset: '100.400s' }] }] }], usage: { input_tokens_by_modality: [{ modality: 'audio', tokens: 9 }], total_output_tokens: 1 } },
+  ];
+  const deps = { apiKey: 'k', sleep: async () => {}, Mp3Slice: slicer, asrWindows: () => [], fetch: fakeFetch([
+    [/upload\/v1beta\/files$/, () => jsonResp(200, {}, { 'x-goog-upload-url': 'https://up/1' })],
+    [/^https:\/\/up\/1/, () => jsonResp(200, { file: { uri: 'https://f/x', name: 'files/x', state: 'ACTIVE' } })],
+    [/interactions/, () => jsonResp(200, win[call++])],
+  ]) };
+  const r = await T.transcribeFile(deps, { blob: new Blob([new Uint8Array(8)]), mimeType: 'audio/mpeg', durationSec: 1200 });
+  assert.equal(r.windows, 2);
+  assert.deepEqual(r.words.map(w => [w.text, w.start_ms]), [['א', 1000], ['ב', 970500]]);
+  assert.equal(r.text, 'א ב');
+});
+
+test('transcribeOnce failures marked retryable are retried with growing pauses (503 overload)', async () => {
+  const pauses = [];
+  let n = 0;
+  const deps = { apiKey: 'k', sleep: async ms => { pauses.push(ms); }, fetch: fakeFetch([
+    [/upload\/v1beta\/files$/, () => jsonResp(200, {}, { 'x-goog-upload-url': 'https://up/1' })],
+    [/^https:\/\/up\/1/, () => jsonResp(200, { file: { uri: 'https://f/x', name: 'files/x', state: 'ACTIVE' } })],
+    [/interactions/, () => (++n <= 3 ? jsonResp(503, 'overloaded') : jsonResp(200, HE))],
+  ]) };
+  const r = await T.transcribeFile(deps, { blob: new Blob([new Uint8Array(8)]), mimeType: 'audio/mpeg', durationSec: 18 });
+  assert.equal(r.words.length, 37);
+  assert.deepEqual(pauses, [10000, 30000, 60000]);
+});
+
+test('review #4: seam word timed ±20 ms around the cut is kept exactly once', () => {
+  const w = (t, s) => ({ text: t, start_ms: s, end_ms: s + 300 });
+  const wins = (a, b) => T.stitchWindowWords([
+    { startSec: 0, endSec: 900, words: [w('a', 100000), w('גשר', a)] },
+    { startSec: 870, endSec: 1800, words: [w('גשר', b), w('d', 1000000)] },
+  ]).map(x => x.text);
+  assert.deepEqual(wins(884980, 885020), ['a', 'גשר', 'd'], 'was duplicated');
+  assert.deepEqual(wins(885020, 884980), ['a', 'גשר', 'd'], 'was lost');
+});
+
+test('review #5: a silent window (audio ingested, no speech) does not fail a long job', async () => {
+  const slicer = { buildFrameMap: () => ({}), isSliceable: () => true,
+    sliceChunks: () => [{ startSec: 0, endSec: 900, bytes: new Uint8Array(4) }, { startSec: 870, endSec: 901, bytes: new Uint8Array(4) }] };
+  const silent = { steps: [{ content: [{ text: '' }] }], usage: { input_tokens_by_modality: [{ modality: 'audio', tokens: 775 }], total_output_tokens: 0 } };
+  let call = 0;
+  const deps = { apiKey: 'k', sleep: async () => {}, Mp3Slice: slicer, asrWindows: () => [], fetch: fakeFetch([
+    [/upload\/v1beta\/files$/, () => jsonResp(200, {}, { 'x-goog-upload-url': 'https://up/1' })],
+    [/^https:\/\/up\/1/, () => jsonResp(200, { file: { uri: 'https://f/x', name: 'files/x', state: 'ACTIVE' } })],
+    [/interactions/, () => jsonResp(200, call++ === 0 ? HE : silent)],
+  ]) };
+  const r = await T.transcribeFile(deps, { blob: new Blob([new Uint8Array(8)]), mimeType: 'audio/mpeg', durationSec: 901 });
+  assert.equal(r.words.length, 37);
+  const allSilent = { apiKey: 'k', sleep: async () => {}, fetch: fakeFetch([
+    [/upload\/v1beta\/files$/, () => jsonResp(200, {}, { 'x-goog-upload-url': 'https://up/1' })],
+    [/^https:\/\/up\/1/, () => jsonResp(200, { file: { uri: 'https://f/x', name: 'files/x', state: 'ACTIVE' } })],
+    [/interactions/, () => jsonResp(200, silent)],
+  ]) };
+  await assert.rejects(T.transcribeFile(allSilent, { blob: new Blob([new Uint8Array(8)]), mimeType: 'audio/mpeg', durationSec: 30 }), e => e.code === 'NO_SPEECH');
+});

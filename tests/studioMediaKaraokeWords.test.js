@@ -1,0 +1,111 @@
+'use strict';
+// Mediatheque word sync, Task 4: the Room paints the spoken word inside the playing row (span.rm-w[data-w-offset]).
+const test = require('node:test'), assert = require('node:assert/strict');
+const MODULE_PATH = require.resolve('../public/js/studio-media-karaoke.js');
+const RowWordTiming = require('../public/js/row-word-timing.js');
+
+function fakeAdapter() {
+  const el = { currentTime: 0, _paused: true, isYouTube: true, listeners: {},
+    play() { this._paused = false; (this.listeners.play || []).forEach(f => f()); return Promise.resolve(); },
+    pause() { this._paused = true; (this.listeners.pause || []).forEach(f => f()); },
+    addEventListener(ev, fn) { (this.listeners[ev] = this.listeners[ev] || []).push(fn); },
+    removeEventListener(ev, fn) { const a = this.listeners[ev] || []; const i = a.indexOf(fn); if (i >= 0) a.splice(i, 1); } };
+  Object.defineProperty(el, 'paused', { get() { return this._paused; } });
+  return el;
+}
+function span() { const set = new Set(); return { isConnected: true, classList: { add: c => set.add(c), remove: c => set.delete(c), contains: c => set.has(c) } }; }
+// Two Hebrew cells per row (plain and vocalized) carry the same word offsets.
+function install(rows) {
+  const spans = new Map();
+  for (const [r, n] of rows) for (let k = 0; k < n; k++) spans.set(r + ':' + k, [span(), span()]);
+  const table = {
+    querySelectorAll(sel) { const m = sel.match(/data-row-idx="(\d+)"\][^\]]*data-w-offset="(\d+)"/); return m ? (spans.get(m[1] + ':' + m[2]) || []) : []; },
+    querySelector() { return null; },
+  };
+  global.window = { requestAnimationFrame: () => 0, cancelAnimationFrame() {}, RowWordTiming };
+  global.document = { getElementById: id => id === 'proTable' ? table : null };
+  global.Blob = function Blob() {};
+  delete require.cache[MODULE_PATH];
+  const mod = require(MODULE_PATH);
+  const active = () => [...spans].filter(([, s]) => s[0].classList.contains('smk-word-active')).map(([k, s]) => k + (s[1].classList.contains('smk-word-active') ? '' : '!'));
+  const rerender = (r, k) => { for (const old of spans.get(r + ':' + k)) old.isConnected = false; spans.set(r + ':' + k, [span(), span()]); };
+  return { mod, active, rerender };
+}
+function uninstall() { delete global.window; delete global.document; delete global.Blob; delete require.cache[MODULE_PATH]; }
+
+const ENTRIES = [{ o: 0, t: 0, end: 2 }, { o: 1, t: 2, end: 5, end_o: 3 }];
+const WORDS = { 0: [[0, 500], [600, 1500]] };
+const wordsForRow = r => WORDS[r] || null;
+
+test('tick paints the active word span in a single-row range', async () => {
+  const { mod, active } = install([[0, 2], [1, 1], [2, 1]]);
+  try {
+    const ad = fakeAdapter();
+    await mod.start({ media: ad, entries: ENTRIES, rowCount: 3, wordsForRow });
+    ad.currentTime = 0.2; mod.syncCurrent(true);
+    assert.deepEqual(active(), ['0:0']);
+    ad.currentTime = 0.9; mod.syncCurrent(true);
+    assert.deepEqual(active(), ['0:1']);
+  } finally { uninstall(); }
+});
+
+test('no word paint when the range spans two rows', async () => {
+  const { mod, active } = install([[0, 2], [1, 1], [2, 1]]);
+  try {
+    const ad = fakeAdapter();
+    await mod.start({ media: ad, entries: ENTRIES, rowCount: 3, wordsForRow: () => [[2000, 3000]] });
+    ad.currentTime = 2.5; mod.syncCurrent(true);
+    assert.deepEqual(active(), []);
+  } finally { uninstall(); }
+});
+
+test('pause and stop clear the word', async () => {
+  const { mod, active } = install([[0, 2]]);
+  try {
+    const ad = fakeAdapter();
+    await mod.start({ media: ad, entries: ENTRIES, rowCount: 1, wordsForRow });
+    ad.currentTime = 0.2; mod.syncCurrent(true);
+    assert.deepEqual(active(), ['0:0']);
+    mod.pause();
+    assert.deepEqual(active(), []);
+    await mod.start({ media: ad, entries: ENTRIES, rowCount: 1, wordsForRow });
+    mod.syncCurrent(true);
+    assert.deepEqual(active(), ['0:0']);
+    mod.stop();
+    assert.deepEqual(active(), []);
+  } finally { uninstall(); }
+});
+
+test('bind without wordsForRow paints rows only', async () => {
+  const { mod, active } = install([[0, 2]]);
+  try {
+    const ad = fakeAdapter();
+    await mod.start({ media: ad, entries: ENTRIES, rowCount: 1 });
+    ad.currentTime = 0.2; mod.syncCurrent(true);
+    assert.deepEqual(active(), []);
+  } finally { uninstall(); }
+});
+
+test('seekToMs sets currentTime in seconds and repaints the word', async () => {
+  const { mod, active } = install([[0, 2]]);
+  try {
+    const ad = fakeAdapter();
+    await mod.start({ media: ad, entries: ENTRIES, rowCount: 1, wordsForRow });
+    mod.seekToMs(600);
+    assert.equal(ad.currentTime, 0.6);
+    assert.deepEqual(active(), ['0:1']);
+  } finally { uninstall(); }
+});
+
+test('a re-rendered row lights the new spans of the same word', async () => {
+  const { mod, active, rerender } = install([[0, 2]]);
+  try {
+    const ad = fakeAdapter();
+    await mod.start({ media: ad, entries: ENTRIES, rowCount: 1, wordsForRow });
+    ad.currentTime = 0.2; mod.syncCurrent(true);
+    rerender(0, 0);
+    assert.deepEqual(active(), []);
+    ad.currentTime = 0.3; mod.syncCurrent(true);
+    assert.deepEqual(active(), ['0:0']);
+  } finally { uninstall(); }
+});

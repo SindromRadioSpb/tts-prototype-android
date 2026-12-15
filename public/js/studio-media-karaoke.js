@@ -49,6 +49,29 @@
     }
   }
 
+  // Mediatheque word sync (spec 2026-12-15): inside a playing single row the spoken word's span.rm-w gets
+  // WORD_CLS. Only class toggles on the word's own spans — no row re-render per frame (Chrome/WebKit on iPhone).
+  var WORD_CLS = "smk-word-active";
+  var wordEls = [], wordKey = "";
+  function paintWord(row, k) {
+    var key = k >= 0 ? row + ":" + k : "";
+    if (key === wordKey && (!key || (wordEls[0] && wordEls[0].isConnected))) return;   // a re-render replaces spans
+    for (var i = 0; i < wordEls.length; i++) wordEls[i].classList.remove(WORD_CLS);
+    wordEls = []; wordKey = key;
+    if (!key) return;
+    var table = document.getElementById("proTable");
+    if (!table) return;
+    var els = table.querySelectorAll('tbody tr[data-row-idx="' + String(row) + '"] .rm-w[data-w-offset="' + String(k) + '"]');
+    for (var j = 0; j < els.length; j++) { els[j].classList.add(WORD_CLS); wordEls.push(els[j]); }
+  }
+  function updateWord(run, range, t) {
+    var RT = window.RowWordTiming, w = null;
+    if (run && run.wordsForRow && range && range.rowEnd - range.rowStart === 1 && run.audioEl && !run.audioEl.paused && RT) {
+      try { w = run.wordsForRow(range.rowStart); } catch (_) { w = null; }
+    }
+    paintWord(w ? range.rowStart : -1, w ? RT.activeWord(w, t * 1000) : -1);
+  }
+
   function cancelLoop(run) {
     if (!run) return;
     if (run.rafId) { try { window.cancelAnimationFrame(run.rafId); } catch (_) {} }
@@ -100,6 +123,7 @@
       paintRange(range); run.lastIdx = idx;
       if (typeof run.onRangeChange === "function") { try { run.onRangeChange(range); } catch (_) {} }
     }
+    updateWord(run, range, t);
     if (cur === run) scheduleLoop(run);
   }
 
@@ -108,13 +132,16 @@
     if (!cur || cur.restoreTarget != null) return null;
     if (engage === true) cur.engaged = true;
     if (!cur.engaged) return null;   // пассивная синхронизация не выдумывает позицию
-    var range = cur.seeking ? null : activeSegmentRange(cur.entries, cur.rowCount, cur.audioEl ? cur.audioEl.currentTime : 0);
+    var now = cur.audioEl ? cur.audioEl.currentTime : 0;
+    var range = cur.seeking ? null : activeSegmentRange(cur.entries, cur.rowCount, now);
     paintRange(range); cur.lastIdx = range ? range.idx : -1;
+    updateWord(cur, range, now);
     if (typeof cur.onRangeChange === "function") { try { cur.onRangeChange(range); } catch (_) {} }
     return range;
   }
 
   function stop() {
+    paintWord(-1, -1);
     if (!cur) { paintRange(null); return; }
     cancelLoop(cur);
     if (cur.audioEl) {
@@ -201,9 +228,11 @@
     if (cur && cur.source === source && cur.entries === (opts.entries || null)) {
       cur.rowCount = opts.rowCount || 0; cur.onRangeChange = opts.onRangeChange || null; cur.persistent = true;
       cur.stopOtherAudio = opts.stopOtherAudio || null;
+      cur.wordsForRow = opts.wordsForRow || null;
       return cur;
     }
     var run = ensureRun(source, opts.entries || null, opts.rowCount || 0, opts.onRangeChange || null, true, opts.stopOtherAudio);
+    run.wordsForRow = opts.wordsForRow || null;
     if (opts.initialRow != null) restoreRow(opts.initialRow);
     return run;
   }
@@ -227,6 +256,7 @@
       var source = opts.media || opts.blob;
       var run = (cur && cur.source === source && cur.entries === (opts.entries || null)) ? cur : ensureRun(source, opts.entries || null, opts.rowCount || 0, opts.onRangeChange || null, false, opts.stopOtherAudio);
       if (opts.onRangeChange) run.onRangeChange = opts.onRangeChange;
+      if (opts.wordsForRow !== undefined) run.wordsForRow = opts.wordsForRow || null;
       run.seekSerial = (run.seekSerial || 0) + 1; run.seeking = false; run.engaged = true;
       if (run.audioEl._cancelSeek) run.audioEl._cancelSeek();
       run.stopAtT = null;
@@ -241,6 +271,15 @@
     cur.seekSerial = (cur.seekSerial || 0) + 1; cur.seeking = false; cur.restoreTarget = null; cur.stopAtT = null;
     if (cur.audioEl._cancelSeek) cur.audioEl._cancelSeek();
     try { cur.audioEl.currentTime = Number(cur.entries[k].t) || 0; syncCurrent(true); } catch (_) {}
+  }
+
+  // Tap on a word while playing (spec 2026-12-15): jump to the word, keep playing, the row target stays as it is.
+  function seekToMs(ms) {
+    var t = Number(ms);
+    if (!cur || !Number.isFinite(t) || t < 0) return;
+    cur.seekSerial = (cur.seekSerial || 0) + 1; cur.seeking = false; cur.restoreTarget = null; cur.stopAtT = null;
+    if (cur.audioEl._cancelSeek) cur.audioEl._cancelSeek();
+    try { cur.audioEl.currentTime = t / 1000; syncCurrent(true); } catch (_) {}
   }
 
   // YouTube seeks are asynchronous. Arm the segment end only after the adapter confirms
@@ -285,8 +324,23 @@
   function isActive() { return !!(cur && cur.audioEl && !cur.audioEl.paused); }
   function getAudioEl() { return cur ? cur.audioEl : null; }
 
+  // Word tap while the video plays (owner 2026-12-15): jump to the word and let the tap go on to the word card. The
+  // Reading Room's word card listens in the capture phase on its mount and stops the event there, so this listens in
+  // the capture phase on the document — before it — and never stops or prevents anything. On pause: no seek.
+  function onWordTap(e) {
+    try {
+      if (!cur || !cur.wordsForRow || !isActive()) return;
+      var span = e.target && e.target.closest ? e.target.closest(".rm-w[data-w-offset]") : null;
+      var tr = span ? span.closest("#proTable tr[data-row-idx]") : null;
+      if (!tr) return;
+      var w = cur.wordsForRow(Number(tr.getAttribute("data-row-idx"))), k = Number(span.getAttribute("data-w-offset"));
+      if (w && Number.isInteger(k) && w[k]) seekToMs(w[k][0]);
+    } catch (_) {}
+  }
+  if (typeof document.addEventListener === "function") document.addEventListener("click", onWordTap, true);
+
   var API = { activeSegmentRange: activeSegmentRange, bind: bind, start: start, stop: stop, pause: pause, isActive: isActive,
-              restoreRow: restoreRow, seekToRow: seekToRow, playSegment: playSegment, syncCurrent: syncCurrent, getAudioEl: getAudioEl,
+              restoreRow: restoreRow, seekToRow: seekToRow, seekToMs: seekToMs, playSegment: playSegment, syncCurrent: syncCurrent, getAudioEl: getAudioEl,
               _ensureRun: ensureRun };
   window.StudioMediaKaraoke = API;
   if (typeof module !== "undefined" && module.exports) module.exports = API;

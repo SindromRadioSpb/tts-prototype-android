@@ -38,6 +38,15 @@ test("list rows carry source_meta without ASR segments and timing, everything el
   assert.equal(rows[2][1], null);
 });
 
+test("list rows leave out a Mediatheque video's word timing (spec 2026-12-15, ~80 KB a video)", async () => {
+  const SQL = await initSqlJs();
+  const db = new SQL.Database();
+  db.run("CREATE TABLE texts(id TEXT, source_meta_json TEXT)");
+  db.run("INSERT INTO texts VALUES ('a', ?)", [JSON.stringify({ provider: "x", word_timing: { schema: "row-word-timing-v1", rows: [{ o: 0 }] } })]);
+  const light = JSON.parse(db.exec(`SELECT ${listMetaSql} FROM texts`)[0].values[0][0]);
+  assert.deepEqual(light, { provider: "x" });
+});
+
 test("listTextsLight uses the trimmed metadata column", () => {
   const fn = localDb.slice(localDb.indexOf("export async function listTextsLight"), localDb.indexOf("// B6.1 — dedicated personal-card browse contract"));
   assert.match(fn, /\.replace\('texts\."source_meta_json"', _LIST_SOURCE_META_SQL\)/);

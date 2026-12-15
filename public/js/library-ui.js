@@ -9,7 +9,7 @@ import '/js/material-open.js?v=815';
 //
 // i18n globals (window.t / applyI18n / appSetLocale) come from i18n/index.js,
 // loaded before this module; <html dir> flips to rtl for Hebrew automatically.
-import * as localDbRaw from '/db/local-db.js?v=1010';
+import * as localDbRaw from '/db/local-db.js?v=1029';
 // O-020: while the canon imports in the background, its long transaction owns the DB worker, and
 // any other BEGIN fails («cannot start a transaction within a transaction» — measured: opening a
 // text then failed for good). Room writes wait for the import; reads and the import itself go
@@ -6633,6 +6633,25 @@ function stopKaraoke() {
 // Всё — post-render chrome над parity-locked таблицей; данные и DOM-хелперы — общий MediaHost
 // (media-host.js, тот же, что в Студии). Honesty-состояния (noTiming/fileMissing) обязательны.
 let roomMediaAudio = null;   // активный паспорт; timing.entries — ОДНА ссылка (контракт karaoke)
+// Mediatheque word sync (spec 2026-12-15): the published card's source_meta.word_timing, checked against each row's
+// own words (ReaderMorph.words of the vocalized text, as the word spans and the gloss layer count them).
+let roomMediaWordsForRow = null;
+function roomWordTimingFor(textRow) {
+  if (!window.RowWordTiming || !window.ReaderMorph || !textRow) return null;
+  let meta = null;
+  try { meta = JSON.parse(String(textRow.source_meta_json || textRow.sourceMetaJson || 'null')); } catch (_) { meta = null; }
+  const layer = meta && meta.word_timing ? RowWordTiming.validateLayer(meta.word_timing, readerRows.length) : null;
+  if (!layer) return null;
+  const rows = readerRows, cache = new Map();
+  return i => {
+    if (rows !== readerRows) return null;   // another card opened since
+    if (cache.has(i)) return cache.get(i);
+    const r = readerRows[i];
+    const words = r ? RowWordTiming.rowWords(ReaderMorph.words(String(r.he || '')), ReaderMorph.words(String(r.he_niqqud || ''))) : null;
+    const w = words ? RowWordTiming.wordsFor(layer, i, words) : null;
+    cache.set(i, w); return w;
+  };
+}
 let roomMediaStage = null, roomMediaResolver = null;
 let roomMediaYtAdapter = null;
 let roomMediaLifecycleInst = null;
@@ -6830,6 +6849,7 @@ function roomMediaTeardown() {
   roomMediaSetupSerial++;
   roomMediaLifecycle().reset();
   roomMediaAudio = null;
+  roomMediaWordsForRow = null;
   if (roomTvRequested) roomTvSync();
   for (const id of ['roomMediaBar', 'roomMediaYtMount', 'roomMediaStudioLink']) { const n = $(id); if (n) n.hidden = true; }
   roomPlaybackSettings.replaceChildren(); roomAidsRefreshIfOpen();
@@ -6876,6 +6896,7 @@ async function roomMediaSetup(textRow, textId) {
   }
   if (serial !== roomMediaSetupSerial) return;
   try { window.MediaHost.restoreForRows(audio, readerRows); } catch (_) {}
+  try { roomMediaWordsForRow = roomWordTimingFor(textRow); } catch (_) { roomMediaWordsForRow = null; }
   roomMediaBaseAudio=audio;
   if(window.PlaybackSource)audio=await PlaybackSource.playbackAudio(audio,readerRows,textRow,StudyVideoSourceUI.preferredSource(textId));
   if(!audio || serial!==roomMediaSetupSerial)return;
@@ -6977,7 +6998,8 @@ async function roomMediaEnsureYoutubeStage(audio) {
       onReady: adapter => StudyVideoSourceUI.watchPlayer(adapter, note, audio) });
     if (!adapter || !isCurrent()) return null;
     StudioMediaKaraoke.bind({ media: adapter, entries: audio.timing ? audio.timing.entries : null,
-      initialRow: _sessionLastRow, rowCount: readerRows.length, onRangeChange: roomMediaFollowRange, stopOtherAudio: roomMediaStopOthers });
+      initialRow: _sessionLastRow, rowCount: readerRows.length, onRangeChange: roomMediaFollowRange, stopOtherAudio: roomMediaStopOthers,
+      wordsForRow: roomMediaWordsForRow });
     roomMediaApplyLayout();
     return adapter;
   } catch (error) {
@@ -6989,7 +7011,7 @@ async function roomMediaPlayOriginal() {
   const audio = roomMediaAudio; if (!audio || !window.StudioMediaKaraoke) return;
   const entries = audio.timing ? audio.timing.entries : null;   // ссылка, не копия (контракт resume)
   const start = media => StudioMediaKaraoke.start({ media, entries, rowCount: readerRows.length,
-    onRangeChange: roomMediaFollowRange, stopOtherAudio: roomMediaStopOthers });
+    onRangeChange: roomMediaFollowRange, stopOtherAudio: roomMediaStopOthers, wordsForRow: roomMediaWordsForRow });
   if (roomMediaYtAdapter) return start(roomMediaYtAdapter);
   const res = roomMediaResolverInst();
   const blob = res ? await res.resolve(audio) : null;

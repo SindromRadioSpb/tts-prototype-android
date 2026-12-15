@@ -5,6 +5,8 @@
 // «Видео дня», applied to the published edition and to the owner's draft (publicationRepo.publishMediathequeDailyAddition).
 // The writes run as the owner (the canonical writers need that role); the queue and the audit name dot's editor.
 const crypto = require('node:crypto');
+const fs = require('node:fs');
+const { asrWordsFromZip } = require('../editor/mediaJob');
 const Mediatheque = require('../public/js/mediatheque-core.js');
 const { DAILY_VIDEO } = require('../db/publicationRepo');
 const { MediaQueueError } = require('./mediaQueueRepo');
@@ -39,6 +41,9 @@ function createDailyPublisher({ repo, queue, ownerActor, now = () => Date.now(),
   const exclusive = typeof repo.mediathequeExclusive === 'function' ? fn => repo.mediathequeExclusive(fn)
     : fn => { const run = chain.then(fn, fn); chain = run.catch(() => {}); return run; };
 
+  async function jobAsrWords(jobId) {
+    try { return asrWordsFromZip(await fs.promises.readFile(await queue.asrZipPath(jobId))); } catch (_) { return []; }
+  }
   async function publishNow(jobId, editorId, archiveBytes) {
     if (!Buffer.isBuffer(archiveBytes) || !archiveBytes.length) throw new MediaQueueError('MATERIAL_ARCHIVE_INVALID', 400, 'empty');
     const begun = await queue.beginPublish(jobId, editorId, sha(archiveBytes));
@@ -53,7 +58,9 @@ function createDailyPublisher({ repo, queue, ownerActor, now = () => Date.now(),
       owner = await ownerActor();
       stage = 'prepare';
       // An unreadable ZIP throws without a code: it is an invalid archive, as on the owner's route.
-      const prepared = await repo.prepareMediathequeArchive(owner, archiveBytes, { mode: 'youtube', youtubeUrl: job.url })
+      // Whisper's word timing of this job's ASR (spec 2026-12-15-mediatheque-word-sync): optional, never fails a publish.
+      const asrWords = await jobAsrWords(job.job_id);
+      const prepared = await repo.prepareMediathequeArchive(owner, archiveBytes, { mode: 'youtube', youtubeUrl: job.url, asrWords })
         .catch(e => { throw e && e.code ? e : coded('MATERIAL_ARCHIVE_INVALID', 400); });
       stage = 'corpus';
       let corpus = (await repo.listPublisherCorpora(owner)).find(c => c.slug === DAILY_SLUG);

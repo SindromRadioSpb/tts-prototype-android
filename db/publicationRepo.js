@@ -18,6 +18,7 @@ const Mediatheque = require('../public/js/mediatheque-core.js');
 const Placement = require('../public/js/mediatheque-placement.js');
 const { createMediathequeCatalogReader } = require('./mediathequeCatalogReader');
 const MaterialArchive = require('../publication/materialArchive');
+const RowWordTiming = require('../public/js/row-word-timing.js');
 const RowCorrections = require('../publication/rowCorrections');
 const Continuity = require('../publication/continuity');
 
@@ -919,7 +920,7 @@ function createPublicationRepo(options = {}) {
     }
     const prepared={actorId:actorId(actor),createdAt:now(),snapshot:parsed.snapshot,contentRoot:parsed.contentRoot,packageSha,expectedMedia:parsed.expectedMedia};
     await fs.promises.writeFile(path.join(dir,token+'.json'),JSON.stringify(prepared),{flag:'wx'});
-    return {token,title:parsed.title,rowCount:parsed.rowCount,wordGlossRows:parsed.wordGlossRows||0,wordGlossRejected:parsed.wordGlossRejected||0,wordGlossRejectedReasons:parsed.wordGlossRejectedReasons||{},videoId:parsed.videoId,hasMedia:!!parsed.media,expectedMedia:parsed.expectedMedia,contentRoot:parsed.contentRoot};
+    return {token,title:parsed.title,rowCount:parsed.rowCount,wordGlossRows:parsed.wordGlossRows||0,wordGlossRejected:parsed.wordGlossRejected||0,wordGlossRejectedReasons:parsed.wordGlossRejectedReasons||{},wordTimingRows:parsed.wordTimingRows||0,videoId:parsed.videoId,hasMedia:!!parsed.media,expectedMedia:parsed.expectedMedia,contentRoot:parsed.contentRoot};
   }
   async function preparedMediathequeArchive(actor, token) {
     mediathequeOwner(actor); if(!/^import_[a-f0-9]{24}$/.test(token||''))fail('PUBLICATION_INPUT_INVALID',400);
@@ -1385,6 +1386,10 @@ function createPublicationRepo(options = {}) {
       if (has("tags")) { text.tags = f.tags; delete text.tags_json; }
       const video = text.source_meta && text.source_meta.source && text.source_meta.source.audio && text.source_meta.source.audio.video;
       if (has("creator") && video) video.author = f.creator;
+      if (has("word_timing")) {
+        text.source_meta = text.source_meta && typeof text.source_meta === "object" ? text.source_meta : {};
+        if (f.word_timing) text.source_meta.word_timing = f.word_timing; else delete text.source_meta.word_timing;
+      }
       const title = has("title") ? f.title : target.title, creator = has("creator") ? (f.creator || null) : target.creator;
       const snapshotJson = canonicalJson(snapshot), snapshotSha = sha256(Buffer.from(snapshotJson, "utf8"));
       await dbRun(database, "UPDATE publication_draft_items SET snapshot_json=?,snapshot_sha256=?,source_hash=?,title=?,creator=? WHERE item_id=?",
@@ -1414,9 +1419,20 @@ function createPublicationRepo(options = {}) {
       fields.tags = tags;
     }
     if (has("download")) { if (typeof raw.download !== "boolean") fail("PUBLICATION_INPUT_INVALID", 400); fields.download = raw.download; }
-    if (!Object.keys(fields).length) fail("PUBLICATION_INPUT_INVALID", 400);
+    if (!Object.keys(fields).length && !has("word_timing")) fail("PUBLICATION_INPUT_INVALID", 400);
     const { corpus, item, workId } = await managedWork(input);
     if (!item) fail("MATERIAL_NOT_FOUND", 404);
+    // Mediatheque word sync (spec 2026-12-15): whisper word timing of the card's rows; null takes it away. Checked against
+    // the live card's rows; a layer that loses any row in the check is refused, never stored partly.
+    if (has("word_timing")) {
+      if (raw.word_timing === null) fields.word_timing = null;
+      else {
+        const rowCount = ((((parseJson(item.snapshot_json) || {}).library || {}).texts || [])[0] || {}).rows?.length || 0;
+        const checked = RowWordTiming.validateLayer(raw.word_timing, rowCount);
+        if (!checked || checked.rows.length !== (raw.word_timing.rows || []).length) fail("PUBLICATION_INPUT_INVALID", 400);
+        fields.word_timing = checked;
+      }
+    }
     if (item.snapshot_sha256 !== String(input.expectedSnapshotHash || "")) fail("MATERIAL_CHANGED", 409);
     const k = step => (base + ":" + workId + ":" + step).slice(0, 200);
     const state = await draftState(corpus, workId);

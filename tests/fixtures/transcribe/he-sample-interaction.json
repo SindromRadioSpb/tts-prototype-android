@@ -1,0 +1,337 @@
+{
+ "id": "v1_ChdoamNoYTVUa0ZJbTlrZFVQMU1TNnNROBIXaGpjaGE1VGtGSW05a2RVUDFNUzZzUTg",
+ "status": "completed",
+ "usage": {
+  "total_tokens": 541,
+  "total_input_tokens": 459,
+  "input_tokens_by_modality": [
+   {
+    "modality": "audio",
+    "tokens": 458
+   },
+   {
+    "modality": "text",
+    "tokens": 1
+   }
+  ],
+  "total_cached_tokens": 0,
+  "total_output_tokens": 82,
+  "total_tool_use_tokens": 0,
+  "total_thought_tokens": 0,
+  "initial_input_tokens": 459
+ },
+ "created": "2026-12-15T12:50:15Z",
+ "updated": "2026-12-15T12:50:15Z",
+ "service_tier": "standard",
+ "steps": [
+  {
+   "content": [
+    {
+     "text": "וזה שורף אותי ואז שורף אותך ולא נשאר פה כלום, הכל פתאום הלך. הייתי חלש, כאב לי ממש. מחר יום חדש, מחר יום חדש. וכנראה גם פה כבר לא תהיה חתונה, אבל עדיין יש בלב שלי אמונה.",
+     "annotations": [
+      {
+       "start_index": 0,
+       "end_index": 6,
+       "text": "וזה",
+       "start_offset": "0.080s",
+       "end_offset": "0.560s",
+       "type": "word_info"
+      },
+      {
+       "start_index": 7,
+       "end_index": 15,
+       "text": "שורף",
+       "start_offset": "0.560s",
+       "end_offset": "0.960s",
+       "type": "word_info"
+      },
+      {
+       "start_index": 16,
+       "end_index": 24,
+       "text": "אותי",
+       "start_offset": "0.960s",
+       "end_offset": "1.240s",
+       "type": "word_info"
+      },
+      {
+       "start_index": 25,
+       "end_index": 31,
+       "text": "ואז",
+       "start_offset": "1.240s",
+       "end_offset": "1.680s",
+       "type": "word_info"
+      },
+      {
+       "start_index": 32,
+       "end_index": 40,
+       "text": "שורף",
+       "start_offset": "1.680s",
+       "end_offset": "2.040s",
+       "type": "word_info"
+      },
+      {
+       "start_index": 41,
+       "end_index": 49,
+       "text": "אותך",
+       "start_offset": "2.040s",
+       "end_offset": "2.560s",
+       "type": "word_info"
+      },
+      {
+       "start_index": 50,
+       "end_index": 56,
+       "text": "ולא",
+       "start_offset": "2.560s",
+       "end_offset": "2.920s",
+       "type": "word_info"
+      },
+      {
+       "start_index": 57,
+       "end_index": 65,
+       "text": "נשאר",
+       "start_offset": "2.920s",
+       "end_offset": "3.360s",
+       "type": "word_info"
+      },
+      {
+       "start_index": 66,
+       "end_index": 70,
+       "text": "פה",
+       "start_offset": "3.360s",
+       "end_offset": "3.640s",
+       "type": "word_info"
+      },
+      {
+       "start_index": 71,
+       "end_index": 80,
+       "text": "כלום,",
+       "start_offset": "3.640s",
+       "end_offset": "4.240s",
+       "type": "word_info"
+      },
+      {
+       "start_index": 81,
+       "end_index": 87,
+       "text": "הכל",
+       "start_offset": "4.240s",
+       "end_offset": "4.600s",
+       "type": "word_info"
+      },
+      {
+       "start_index": 88,
+       "end_index": 98,
+       "text": "פתאום",
+       "start_offset": "4.600s",
+       "end_offset": "5.040s",
+       "type": "word_info"
+      },
+      {
+       "start_index": 99,
+       "end_index": 106,
+       "text": "הלך.",
+       "start_offset": "5.040s",
+       "end_offset": "6.360s",
+       "type": "word_info"
+      },
+      {
+       "start_index": 107,
+       "end_index": 117,
+       "text": "הייתי",
+       "start_offset": "6.360s",
+       "end_offset": "6.840s",
+       "type": "word_info"
+      },
+      {
+       "start_index": 118,
+       "end_index": 125,
+       "text": "חלש,",
+       "start_offset": "6.840s",
+       "end_offset": "7.520s",
+       "type": "word_info"
+      },
+      {
+       "start_index": 126,
+       "end_index": 132,
+       "text": "כאב",
+       "start_offset": "7.520s",
+       "end_offset": "7.920s",
+       "type": "word_info"
+      },
+      {
+       "start_index": 133,
+       "end_index": 137,
+       "text": "לי",
+       "start_offset": "7.920s",
+       "end_offset": "8.120s",
+       "type": "word_info"
+      },
+      {
+       "start_index": 138,
+       "end_index": 145,
+       "text": "ממש.",
+       "start_offset": "8.120s",
+       "end_offset": "8.880s",
+       "type": "word_info"
+      },
+      {
+       "start_index": 146,
+       "end_index": 152,
+       "text": "מחר",
+       "start_offset": "8.880s",
+       "end_offset": "9.240s",
+       "type": "word_info"
+      },
+      {
+       "start_index": 153,
+       "end_index": 159,
+       "text": "יום",
+       "start_offset": "9.240s",
+       "end_offset": "9.520s",
+       "type": "word_info"
+      },
+      {
+       "start_index": 160,
+       "end_index": 167,
+       "text": "חדש,",
+       "start_offset": "9.520s",
+       "end_offset": "10.360s",
+       "type": "word_info"
+      },
+      {
+       "start_index": 168,
+       "end_index": 174,
+       "text": "מחר",
+       "start_offset": "10.360s",
+       "end_offset": "10.720s",
+       "type": "word_info"
+      },
+      {
+       "start_index": 175,
+       "end_index": 181,
+       "text": "יום",
+       "start_offset": "10.720s",
+       "end_offset": "11.040s",
+       "type": "word_info"
+      },
+      {
+       "start_index": 182,
+       "end_index": 189,
+       "text": "חדש.",
+       "start_offset": "11.040s",
+       "end_offset": "12.320s",
+       "type": "word_info"
+      },
+      {
+       "start_index": 190,
+       "end_index": 202,
+       "text": "וכנראה",
+       "start_offset": "12.320s",
+       "end_offset": "13.200s",
+       "type": "word_info"
+      },
+      {
+       "start_index": 203,
+       "end_index": 207,
+       "text": "גם",
+       "start_offset": "13.200s",
+       "end_offset": "13.440s",
+       "type": "word_info"
+      },
+      {
+       "start_index": 208,
+       "end_index": 212,
+       "text": "פה",
+       "start_offset": "13.440s",
+       "end_offset": "13.720s",
+       "type": "word_info"
+      },
+      {
+       "start_index": 213,
+       "end_index": 219,
+       "text": "כבר",
+       "start_offset": "13.720s",
+       "end_offset": "14s",
+       "type": "word_info"
+      },
+      {
+       "start_index": 220,
+       "end_index": 224,
+       "text": "לא",
+       "start_offset": "14s",
+       "end_offset": "14.200s",
+       "type": "word_info"
+      },
+      {
+       "start_index": 225,
+       "end_index": 233,
+       "text": "תהיה",
+       "start_offset": "14.200s",
+       "end_offset": "14.560s",
+       "type": "word_info"
+      },
+      {
+       "start_index": 234,
+       "end_index": 245,
+       "text": "חתונה,",
+       "start_offset": "14.560s",
+       "end_offset": "15.440s",
+       "type": "word_info"
+      },
+      {
+       "start_index": 246,
+       "end_index": 252,
+       "text": "אבל",
+       "start_offset": "15.440s",
+       "end_offset": "15.760s",
+       "type": "word_info"
+      },
+      {
+       "start_index": 253,
+       "end_index": 263,
+       "text": "עדיין",
+       "start_offset": "15.760s",
+       "end_offset": "16.200s",
+       "type": "word_info"
+      },
+      {
+       "start_index": 264,
+       "end_index": 268,
+       "text": "יש",
+       "start_offset": "16.200s",
+       "end_offset": "16.480s",
+       "type": "word_info"
+      },
+      {
+       "start_index": 269,
+       "end_index": 275,
+       "text": "בלב",
+       "start_offset": "16.480s",
+       "end_offset": "16.840s",
+       "type": "word_info"
+      },
+      {
+       "start_index": 276,
+       "end_index": 282,
+       "text": "שלי",
+       "start_offset": "16.840s",
+       "end_offset": "17.120s",
+       "type": "word_info"
+      },
+      {
+       "start_index": 283,
+       "end_index": 294,
+       "text": "אמונה.",
+       "start_offset": "17.120s",
+       "end_offset": "17.600s",
+       "type": "word_info"
+      }
+     ],
+     "type": "text"
+    }
+   ],
+   "type": "model_output"
+  }
+ ],
+ "object": "interaction",
+ "model": "gemini-transcribe-1"
+}

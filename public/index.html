@@ -30,7 +30,7 @@
          cold start before the browser discovers the <script type="module">
          tags below. (Direction 7 Phase D.) -->
     <link rel="modulepreload" href="/db/sqlite-api.js">
-    <link rel="modulepreload" href="/db/local-db.js?v=1010">
+    <link rel="modulepreload" href="/db/local-db.js?v=1029">
     <link rel="modulepreload" href="/i18n/index.js">
 
     <!-- PWA: manifest + theme color (light/dark via media). Apple iOS
@@ -11141,7 +11141,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <!-- JSZip is loaded lazily via v3LoadJSZip() on first ZIP export/import.
      See v3LoadJSZip in the main script block below (Phase B). -->
 <script type="module">
-  import * as _ldb from '/db/local-db.js?v=1010';
+  import * as _ldb from '/db/local-db.js?v=1029';
   window.__localDB = _ldb;
   window.__localDBInitError = null;
   // Room↔Studio cross-nav (owner iPhone repro 2026-07-05): a bare `location.href` hard-navigation
@@ -13826,8 +13826,8 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 </div>
 
 <!-- i18n: locales + core module (must load before main script) -->
-<script src="/i18n/locales/ru.js?v=1028"></script>
-<script id="lpOptionalLocales" data-en="/i18n/locales/en.js?v=1028" data-he="/i18n/locales/he.js?v=1028">
+<script src="/i18n/locales/ru.js?v=1029"></script>
+<script id="lpOptionalLocales" data-en="/i18n/locales/en.js?v=1029" data-he="/i18n/locales/he.js?v=1029">
   // Existing callers translate synchronously during boot. Insert the saved language
   // at this parser position so it is ready before those callers execute.
   try {
@@ -13989,7 +13989,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <script src="/js/subtitle-row-language.js?v=582"></script>
 <script src="/js/subtitle-timing-status.js?v=587"></script>
 <script src="/js/room-media-attach.js?v=796"></script>
-<script src="/js/study-video-source-ui.js?v=1010"></script>
+<script src="/js/study-video-source-ui.js?v=1029"></script>
 <script src="/js/youtube-asr.js?v=593"></script>
 <script src="/js/table-source-recovery.js?v=551"></script>
 <script src="/js/learning-material-task.js?v=797"></script>
@@ -14026,11 +14026,16 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <!-- S12.5 sliced-mp3 transport — pure mp3 frame-map slicer (window.Mp3Slice), no cross-deps
      of its own, but must load before studio-import.js which consumes it in transcribeAudio(). -->
 <script src="/js/mp3-slice.js"></script>
+<script src="/js/transcribe-client.js?v=1010"></script>
+<script src="/js/word-timing-layer.js?v=1010"></script>
+<script src="/js/row-word-timing.js?v=1029"></script>
+<script src="/js/live-transcribe-client.js?v=1010"></script>
+<script src="/js/transcribe-notice.js?v=1010"></script>
 <!-- E1 — ядро формата «карточка текста» v1/v2 (build/detect/adapt). Чистые функции,
      потребляются inline-кодом шаринга/импорта ниже (window.TextCardFormat). -->
 <script src="/js/text-card-format.js?v=742"></script>
 <script src="/js/share-service.js"></script>
-<script src="/js/studio-media-karaoke.js?v=729"></script>
+<script src="/js/studio-media-karaoke.js?v=1029"></script>
 <!-- Room media player (spec 2026-08-04): общий паспорт-пайплайн + DOM-хелперы плеера
      (window.MediaHost). Обе поверхности (эта и library.html) обязаны звать его, не форкать. -->
 <script src="/js/table-presets.js?v=782"></script>
@@ -14133,7 +14138,7 @@ async function v3EnsureApkgExport() {
     // tests/i18n.smoke.js (Suite 10) валит сборку при расхождении.
     // Потребители: stale-tab guard транскрипции (studio-import.js), штамп
     // провенанса asr.codeVersion, source_client_version синка (cloud-sync.js).
-    window.APP_VERSION = "3.11.1028";
+    window.APP_VERSION = "3.11.1029";
 
     // ── LOCAL MODE (OPFS storage on device) ───────────────────────────────────
     // D5 kill switch: if a previous /api/client-config response stashed

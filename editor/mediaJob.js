@@ -19,15 +19,34 @@ function readJson(zip, name) {
 }
 
 // → { segments: [{ i, start_ms, end_ms, text }], gaps: [{ start_ms, end_ms, verified_silence }], qc, audio }
-function segmentsFromAsrZip(buffer) {
-  let zip; try { zip = new AdmZip(buffer); } catch (_) { fail('MEDIA_ASR_UNREADABLE'); }
+function rawSegments(zip) {
   let raw = readJson(zip, 'raw/segments.json');
   raw = raw && (Array.isArray(raw) ? raw : raw.segments);
   if (!Array.isArray(raw)) {
     const e = zip.getEntry('raw/segments.jsonl');
     if (e) raw = zip.readAsText(e).split(/\r?\n/).filter(l => l.trim()).map(l => { try { return JSON.parse(l); } catch (_) { return null; } });
   }
-  if (!Array.isArray(raw)) fail('MEDIA_ASR_UNREADABLE');
+  return Array.isArray(raw) ? raw : null;
+}
+
+// Whisper's per-word timing (spec 2026-12-15-mediatheque-word-sync): every segment's words, in ms, by start.
+// → [{ w, s, e }]; [] when the ASR has no words or the ZIP cannot be read (word sync is optional).
+function asrWordsFromZip(buffer) {
+  let zip; try { zip = new AdmZip(buffer); } catch (_) { return []; }
+  const out = [];
+  for (const seg of rawSegments(zip) || []) {
+    for (const x of (seg && Array.isArray(seg.words) ? seg.words : [])) {
+      const w = String(x && (x.word != null ? x.word : x.text) || '').trim(), s = ms(x && x.start), e = ms(x && x.end);
+      if (w && s != null && e != null && e >= s) out.push({ w, s, e });
+    }
+  }
+  return out.sort((a, b) => a.s - b.s || a.e - b.e);
+}
+
+function segmentsFromAsrZip(buffer) {
+  let zip; try { zip = new AdmZip(buffer); } catch (_) { fail('MEDIA_ASR_UNREADABLE'); }
+  const raw = rawSegments(zip);
+  if (!raw) fail('MEDIA_ASR_UNREADABLE');
   const segments = raw.filter(s => s && typeof s === 'object')
     .map(s => ({ start_ms: ms(s.start), end_ms: ms(s.end), text: String(s.text == null ? '' : s.text).replace(/\s+/g, ' ').trim() }))
     .filter(s => s.text && s.start_ms != null && s.end_ms != null && s.end_ms > s.start_ms)
@@ -71,4 +90,4 @@ function checkRow(item, i) {
   return { row, problems };
 }
 
-module.exports = { segmentsFromAsrZip, checkRow };
+module.exports = { segmentsFromAsrZip, asrWordsFromZip, checkRow };

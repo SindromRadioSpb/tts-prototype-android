@@ -606,7 +606,7 @@ async function _textColsList() {
 // The list never needs a media text's ASR segments/timing (~570 KB each, 25 MB of the owner's
 // 519-row list, perf 2026-09-27); opening a text reads the full row via getTextById.
 const _LIST_SOURCE_META_SQL = `CASE WHEN json_valid(texts."source_meta_json")
-  THEN json_remove(texts."source_meta_json", '$.source.audio.segments', '$.source.audio.timing', '$.source.audio.timingMap')
+  THEN json_remove(texts."source_meta_json", '$.source.audio.segments', '$.source.audio.timing', '$.source.audio.timingMap', '$.word_timing')
   ELSE texts."source_meta_json" END AS source_meta_json`;
 export async function listTextsLight({ limit = 500, archived = false } = {}) {
   const arch = archived ? 1 : 0;
