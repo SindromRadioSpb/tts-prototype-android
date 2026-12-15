@@ -62,6 +62,28 @@ function canonicalize(value) {
   return out;
 }
 function canonicalJson(value) { return JSON.stringify(canonicalize(value)); }
+// Publication packages (owner 2026-12-15): only the current edition's package stays on disk, any other is rebuilt from the
+// database and the edition's audio when asked for. Its bytes therefore depend on its content only — fixed entry order and
+// time — so a rebuild gives back exactly the bytes whose hash the immutable edition row recorded.
+const PACKAGE_ENTRY_TIME = new Date(Date.UTC(2000, 0, 1));
+function missingAudioJson(packageComplete, assetMissing, items) {
+  return canonicalJson({
+    schema_version: "published_corpus_missing_audio.1.0.0",
+    package_complete: packageComplete,
+    asset_missing: assetMissing,
+    items: items.filter(item => item.asset_missing > 0).map(item => ({ public_work_id: item.public_work_id, missing: item.asset_missing })),
+  });
+}
+// works: [{ public_work_id, snapshot_json }] in manifest order; audio: [{ file_name, bytes }] in first-use order.
+function buildPackageZip({ manifestJson, works, audio, missingJson }) {
+  const archive = new AdmZip();
+  archive.addFile("manifest.json", Buffer.from(manifestJson, "utf8"));
+  for (const work of works) archive.addFile(`works/${work.public_work_id}.json`, Buffer.from(work.snapshot_json, "utf8"));
+  for (const file of audio) archive.addFile("audio/" + file.file_name, file.bytes);
+  archive.addFile("metadata/missing_audio.json", Buffer.from(missingJson, "utf8"));
+  for (const entry of archive.getEntries()) entry.header.time = PACKAGE_ENTRY_TIME;
+  return archive.toBuffer();
+}
 function cleanId(value, code = "CORPUS_NOT_FOUND", max = 160) {
   const text = String(value || "").trim();
   if (!text || text.length > max || !/^[A-Za-z0-9_.:-]+$/.test(text)) fail(code);
@@ -544,21 +566,13 @@ function createPublicationRepo(options = {}) {
         const manifestSha256 = sha256(Buffer.from(manifestJson, "utf8"));
         const packageRelativeWithinEdition = "packages/corpus.zip";
         const stagedPackage = path.join(stageAbs, packageRelativeWithinEdition);
-        const archive = new AdmZip();
-        archive.addFile("manifest.json", Buffer.from(manifestJson, "utf8"));
-        for (const item of manifestItems) archive.addFile(`works/${item.public_work_id}.json`, Buffer.from(item.snapshot_json, "utf8"));
-        for (const asset of stagedAssets) {
-          if (!asset.package_download_allowed) continue;
-          archive.addLocalFile(path.join(stageAbs, "audio", assetFileName(asset)), "audio", assetFileName(asset));
-        }
-        archive.addFile("metadata/missing_audio.json", Buffer.from(canonicalJson({
-          schema_version: "published_corpus_missing_audio.1.0.0",
-          package_complete: checked.package_complete,
-          asset_missing: checked.asset_missing,
-          items: manifestItems.filter(item => item.asset_missing > 0).map(item => ({ public_work_id: item.public_work_id, missing: item.asset_missing })),
-        }), "utf8"));
+        const audio = [];
+        for (const asset of stagedAssets) if (asset.package_download_allowed)
+          audio.push({ file_name: assetFileName(asset), bytes: await fs.promises.readFile(path.join(stageAbs, "audio", assetFileName(asset))) });
+        const zipBytes = buildPackageZip({ manifestJson, works: manifestItems, audio,
+          missingJson: missingAudioJson(checked.package_complete, checked.asset_missing, manifestItems) });
         await fs.promises.mkdir(path.dirname(stagedPackage), { recursive: true });
-        archive.writeZip(stagedPackage);
+        await fs.promises.writeFile(stagedPackage, zipBytes);
         const packageBytes = (await fs.promises.stat(stagedPackage)).size;
         const packageSha256 = await fileHash(stagedPackage);
         const packagePath = path.posix.join(finalRel, packageRelativeWithinEdition);
@@ -588,6 +602,7 @@ function createPublicationRepo(options = {}) {
           await saveIdempotency(actor, "PUBLISH", key, hash, out);
           return out;
         });
+        await prunePackages({ apply: true, corpusId: checked.corpus.corpus_id }).catch(() => {});
         return receipt;
       } catch (error) {
         try {
@@ -827,18 +842,100 @@ function createPublicationRepo(options = {}) {
     } catch (error) { if (error && error.code === "CORPUS_NOT_FOUND") throw error; fail("CORPUS_NOT_FOUND", 404); }
     return { asset, absolute_path: absolutePath };
   }
+  // Edition packages on disk: the edition's own file (recorded hash) or, for a package written before builds were
+  // deterministic, a rebuild kept beside it under package-cache/ with its hash in a sidecar.
+  const packageCacheRel = (corpusId, editionId) => path.posix.join("published-corpora", corpusId, "package-cache", editionId + ".zip");
+  async function fileMatches(file, bytes, sha) {
+    try { const stat = await fs.promises.stat(file); return stat.isFile() && stat.size === Number(bytes) && await fileHash(file) === sha; }
+    catch (_) { return false; }
+  }
+  async function rebuildPackageBytes(edition) {
+    const manifest = parseJson(edition.manifest_json);
+    const items = Array.isArray(manifest && manifest.items) ? manifest.items : [];
+    const bodies = new Map((await dbAll(database, "SELECT public_work_id,snapshot_json FROM published_corpus_edition_items WHERE edition_id=?", [edition.edition_id]))
+      .map(row => [row.public_work_id, row.snapshot_json]));
+    const assets = new Map((await dbAll(database, "SELECT asset_key,storage_path,bytes,sha256,mime,package_download_allowed FROM published_corpus_assets WHERE edition_id=?", [edition.edition_id]))
+      .map(row => [row.asset_key, row]));
+    const works = items.map(item => {
+      if (!bodies.has(item.public_work_id)) fail("CORPUS_NOT_FOUND", 404);
+      return { public_work_id: item.public_work_id, snapshot_json: bodies.get(item.public_work_id) };
+    });
+    const audio = [], seen = new Set();
+    for (const item of items) for (const ref of Array.isArray(item.assets) ? item.assets : []) {
+      if (seen.has(ref.asset_key)) continue;
+      seen.add(ref.asset_key);
+      const asset = assets.get(ref.asset_key);
+      if (!asset) fail("CORPUS_NOT_FOUND", 404);
+      if (!Number(asset.package_download_allowed)) continue;
+      const bytes = await fs.promises.readFile(publicationPath(asset.storage_path));
+      if (bytes.length !== Number(asset.bytes) || sha256(bytes) !== asset.sha256) fail("CORPUS_NOT_FOUND", 404);
+      audio.push({ file_name: assetFileName(asset), bytes });
+    }
+    return buildPackageZip({ manifestJson: edition.manifest_json, works, audio,
+      missingJson: missingAudioJson(!!Number(edition.package_complete), Number(edition.asset_missing), items) });
+  }
+  async function writeAtomic(file, bytes) {
+    await fs.promises.mkdir(path.dirname(file), { recursive: true });
+    const tmp = file + "." + crypto.randomBytes(6).toString("hex") + ".tmp";
+    await fs.promises.writeFile(tmp, bytes);
+    await fs.promises.rename(tmp, file);
+  }
+  const packageBuilds = new Map();
+  async function ensurePackage(edition) {
+    const own = publicationPath(edition.package_path);
+    if (await fileMatches(own, edition.package_bytes, edition.package_sha256)) return { edition, absolute_path: own };
+    const cacheRel = packageCacheRel(edition.corpus_id, edition.edition_id), cacheAbs = publicationPath(cacheRel);
+    const readCache = async () => {
+      let side = null;
+      try { side = JSON.parse(await fs.promises.readFile(cacheAbs + ".json", "utf8")); } catch (_) {}
+      return side && await fileMatches(cacheAbs, side.package_bytes, side.package_sha256)
+        ? { edition: { ...edition, package_bytes: side.package_bytes, package_sha256: side.package_sha256 }, absolute_path: cacheAbs } : null;
+    };
+    const cached = await readCache();
+    if (cached) return cached;
+    if (!packageBuilds.has(edition.edition_id)) packageBuilds.set(edition.edition_id, (async () => {
+      const bytes = await rebuildPackageBytes(edition), sha = sha256(bytes);
+      if (sha === edition.package_sha256 && bytes.length === Number(edition.package_bytes)) { await writeAtomic(own, bytes); return { edition, absolute_path: own }; }
+      await writeAtomic(cacheAbs, bytes);
+      await writeAtomic(cacheAbs + ".json", Buffer.from(JSON.stringify({ package_bytes: bytes.length, package_sha256: sha }), "utf8"));
+      return readCache();
+    })().finally(() => packageBuilds.delete(edition.edition_id)));
+    const built = await packageBuilds.get(edition.edition_id);
+    if (!built) fail("CORPUS_NOT_FOUND", 404);
+    return built;
+  }
   async function getPublicPackage(slug) {
     const clean = cleanSlug(slug);
-    const edition = await dbGet(database, `SELECT e.edition_id,e.package_path,e.package_bytes,e.package_sha256,e.package_complete,e.asset_missing
+    const edition = await dbGet(database, `SELECT e.edition_id,e.corpus_id,e.manifest_json,e.package_path,e.package_bytes,e.package_sha256,e.package_complete,e.asset_missing
       FROM published_corpora c JOIN published_corpus_editions e ON e.edition_id=c.current_edition_id
      WHERE c.slug=? AND c.status='PUBLISHED'`, [clean]);
     if (!edition) fail("CORPUS_NOT_FOUND", 404);
-    const absolutePath = publicationPath(edition.package_path);
-    try {
-      const stat = await fs.promises.stat(absolutePath);
-      if (!stat.isFile() || stat.size !== Number(edition.package_bytes) || (await fileHash(absolutePath)) !== edition.package_sha256) fail("CORPUS_NOT_FOUND", 404);
-    } catch (error) { if (error && error.code === "CORPUS_NOT_FOUND") throw error; fail("CORPUS_NOT_FOUND", 404); }
-    return { edition, absolute_path: absolutePath };
+    let found;
+    try { found = await ensurePackage(edition); }
+    catch (error) { if (error && error.code === "PUBLICATION_ASSET_INVALID") throw error; fail("CORPUS_NOT_FOUND", 404); }
+    const { manifest_json, corpus_id, ...out } = found.edition;
+    return { edition: out, absolute_path: found.absolute_path };
+  }
+  // Removes the packages of every edition that is not its corpus's current one (rebuilt on demand if ever needed again).
+  // Edition audio stays: it is streamed and a rebuild reads it. → { removed: [{ corpus_id, edition_id, bytes }], bytes }
+  async function prunePackages({ apply = false, corpusId = null } = {}) {
+    const rows = await dbAll(database, `SELECT e.corpus_id,e.edition_id,e.package_path FROM published_corpus_editions e JOIN published_corpora c ON c.corpus_id=e.corpus_id
+      WHERE (c.current_edition_id IS NULL OR c.current_edition_id<>e.edition_id)${corpusId ? " AND e.corpus_id=?" : ""} ORDER BY e.corpus_id,e.edition_number`, corpusId ? [corpusId] : []);
+    const removed = [];
+    let total = 0;
+    for (const row of rows) {
+      const files = [publicationPath(row.package_path), publicationPath(packageCacheRel(row.corpus_id, row.edition_id))];
+      files.push(files[1] + ".json");
+      let bytes = 0, any = false;
+      for (const file of files) {
+        const stat = await fs.promises.stat(file).catch(() => null);
+        if (!stat || !stat.isFile()) continue;
+        any = true; bytes += stat.size;
+        if (apply) await fs.promises.rm(file, { force: true });
+      }
+      if (any) { removed.push({ corpus_id: row.corpus_id, edition_id: row.edition_id, bytes }); total += bytes; }
+    }
+    return { removed, bytes: total };
   }
 
   async function pointerMutation(actor, corpusId, operation, eventType, input, opts) {
@@ -856,7 +953,7 @@ function createPublicationRepo(options = {}) {
       await dbRun(database, `UPDATE published_corpora SET current_edition_id=?,status=?,updated_by=?,updated_at=? WHERE corpus_id=?`, [target, target ? "PUBLISHED" : "WITHDRAWN", actorId(actor), now(), corpus.corpus_id]);
       await appendEvent(actor, corpus.corpus_id, eventType, { editionId: target || corpus.current_edition_id, idempotencyKey: key, reasonCode });
       return target ? { corpus_id: corpus.corpus_id, edition_id: target, restored: eventType === "RESTORED", rolled_back: eventType === "POINTER_ROLLED_BACK" } : { corpus_id: corpus.corpus_id, withdrawn: true };
-    });
+    }).then(async out => { await prunePackages({ apply: true, corpusId }).catch(() => {}); return out; });
   }
   const withdraw = (actor, corpusId, input, opts) => pointerMutation(actor, corpusId, "WITHDRAW", "WITHDRAWN", input, opts);
   const restore = (actor, corpusId, input, opts) => pointerMutation(actor, corpusId, "RESTORE", "RESTORED", input, opts);
@@ -1747,7 +1844,7 @@ function createPublicationRepo(options = {}) {
   return {
     grantPublisher, createCorpus, copyGroupCorpusItems, copyMyTextItems, reorderDraftItems, applyRightsPreset,
     validateDraft, publish, createRevisionDraft, getPublisherCorpus, listPublisherCorpora,
-    listPublicCorpora, getPublicCorpus, getPublicLearningIndex, prewarmPublicLearningIndexes, getPublicWork, getPublicAsset, getPublicPackage,
+    listPublicCorpora, getPublicCorpus, getPublicLearningIndex, prewarmPublicLearningIndexes, getPublicWork, getPublicAsset, getPublicPackage, prunePackages,
     withdraw, restore, rollback,
     getMediathequeDraft, getPublicMediatheque, saveMediathequeDraft, undoMediathequeDraft, repairMediathequeDraft, publishMediatheque, rollbackMediatheque,
     prepareMediathequeArchive, attachMediathequeMedia, copyMediathequeArchive, abandonActiveDraft,
