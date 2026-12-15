@@ -6083,3 +6083,5 @@ window.I18N_LOCALES.ru.atlas.authored = {"title": "Атлас 97002 · Тока�
 // Ф1.2a (2026-12-16): the assistant that receives orders.
 window.I18N_LOCALES.ru.assistantPage.receiver = {"title": "Подключённые помощники", "receives": "получает заказы", "makeMain": "Сделать основным", "disconnectOne": "Отключить", "switched": "Теперь заказы получает {name}."};
 window.I18N_LOCALES.ru.assistantPage.error.UNKNOWN_ASSISTANT = "Этот помощник не подключён. Обновите страницу.";
+// Ф1.2b (2026-12-16): a YouTube link next to a recording.
+Object.assign(window.I18N_LOCALES.ru.studio.import, {"audioYtLabel": "Ссылка на YouTube — если запись оттуда", "audioYtNone": "Запись сохранится на этом устройстве.", "audioYtStream": "Звук будет играть с YouTube — копию записи хранить не нужно.", "audioYtKeep": "Звук будет играть с YouTube, файл тоже останется на этом устройстве.", "audioKeepCopy": "Оставить и файл на этом устройстве — для просмотра без интернета"});

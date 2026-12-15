@@ -36,3 +36,23 @@ test('Ф1.1 rows not timed yet at save: the words stay for the Room to time at o
   assert.equal(out.source.audio.asr.words.length, 4);
   assert.equal(out.word_timing, undefined);
 });
+
+// Ф1.2b: before saving, the Studio rebuilds the passport from the media package; facts only this import knows
+// (the recognized words, the person's YouTube link) must ride over, or a re-imported file loses them.
+const ref = (p, r) => ({ package_id: p, revision_id: r });
+test('Ф1.2b the import\'s words and YouTube link ride over to the package passport of the same media', () => {
+  const prior = { media_package_ref: ref('mpkg:a', 'rev:1'), audio: { asr: { words: [{ w: 'שלום', s: 0, e: 400 }] },
+    video: { platform: 'youtube', videoId: 'D_AshyGgtzY', url: 'https://www.youtube.com/watch?v=D_AshyGgtzY', binding: 'owner-asserted' } } };
+  const passport = { asr: { method: 'gemini-transcribe' }, media: { opfsPath: 'media/x.mp3' } };
+  const out = MS.carryImportFacts(prior, 'mpkg:a', passport);
+  assert.deepEqual(out.asr.words, [{ w: 'שלום', s: 0, e: 400 }]);
+  assert.equal(out.video.videoId, 'D_AshyGgtzY');
+  assert.equal(out.asr.method, 'gemini-transcribe');
+});
+test('Ф1.2b another media package carries nothing; the package\'s own link wins', () => {
+  const prior = { media_package_ref: ref('mpkg:a', 'rev:1'), audio: { asr: { words: [{ w: 'x', s: 0, e: 1 }] }, video: { platform: 'youtube', videoId: 'AAAAAAAAAAA' } } };
+  assert.deepEqual(MS.carryImportFacts(prior, 'mpkg:b', { asr: {} }), { asr: {} });
+  const own = { asr: {}, video: { platform: 'youtube', videoId: 'BBBBBBBBBBB' } };
+  assert.equal(MS.carryImportFacts(prior, 'mpkg:a', own).video.videoId, 'BBBBBBBBBBB');
+  assert.equal(MS.carryImportFacts(null, 'mpkg:a', { asr: {} }).asr.words, undefined);
+});

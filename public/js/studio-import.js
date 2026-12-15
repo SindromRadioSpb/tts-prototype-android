@@ -873,9 +873,21 @@
     return { time: Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0"), attempt: wait.attempt, of: wait.of };
   }
 
+  // Ф1.2b (spec 2026-12-16 Д2–Д3): the person's YouTube link for a recording. With a link the material plays from
+  // YouTube and no copy of the file has to stay on the device (unless asked); without one the recording stays.
+  // A non-video link is refused, never dropped in silence.
+  function audioYoutubeChoice(raw, keepCopy, parseVideoId) {
+    var text = String(raw || "").trim();
+    if (!text) return { state: "none", video: null, keepCopy: true, noteKey: "studio.import.audioYtNone" };
+    var id = typeof parseVideoId === "function" ? parseVideoId(text) : null;
+    if (!id || !VIDEO_ID_RE.test(id)) return { state: "invalid", video: null, keepCopy: true, noteKey: "studio.import.errNotVideoUrl" };
+    return { state: "youtube", keepCopy: !!keepCopy, noteKey: keepCopy ? "studio.import.audioYtKeep" : "studio.import.audioYtStream",
+      video: { platform: "youtube", videoId: id, url: "https://www.youtube.com/watch?v=" + id, binding: "owner-asserted" } };
+  }
+
   if (typeof window === "undefined") {
     if (typeof module !== "undefined" && module.exports) {
-      module.exports = { wordsToSegments: wordsToSegments, retryWaitParams: retryWaitParams, chooseTrackHint: chooseTrackHint, pluralCategory: pluralCategory, uniqueLangCount: uniqueLangCount,
+      module.exports = { wordsToSegments: wordsToSegments, retryWaitParams: retryWaitParams, audioYoutubeChoice: audioYoutubeChoice, chooseTrackHint: chooseTrackHint, pluralCategory: pluralCategory, uniqueLangCount: uniqueLangCount,
                           runWindowedAsr: runWindowedAsr, clipSegmentsToRange: clipSegmentsToRange,
                           ASR_CLIP_TOLERANCE_SEC: ASR_CLIP_TOLERANCE_SEC, isStaleTab: isStaleTab,
                           mediaSourceSha: mediaSourceSha, rowEditMetaForSave: rowEditMetaForSave,
@@ -2702,6 +2714,9 @@
     showAudioRejection(null, null);
     // The actual selected File is now the authority; the external-service return hint has done
     // its job. Picker cancellation and rejected files return earlier and keep the hint.
+    // Ф1.2b: the remembered video becomes the recording's link (before, it was dropped here).
+    var downrIntent = readDownrIntent(window.localStorage, Date.now());
+    setAudioYtField(downrIntent ? "https://www.youtube.com/watch?v=" + downrIntent.video_id : "", false);
     discardDownrIntent(window.localStorage);
     downrHandoffStarted = false;
     if (isVideo) {
@@ -3887,17 +3902,25 @@
       var segs = mediaSegmentsForPromotion(pendingAudio.parsed.segments, v.segments);
       var dropReason = editedAway ? "PREVIEW_EDITED" : (v.timingOk ? null : v.dropReason);
       var transcriptOnly = pendingAudio.mediaReadiness && pendingAudio.mediaReadiness.outcome === "TRANSCRIPT_ONLY";
+      // Ф1.2b: with a YouTube link the material plays from YouTube; the file stays only if the person asked for it.
+      // A copy the app already downloaded for this video (acquiredOpfsPath) is kept as it is.
+      var ytChoice = audioYtChoiceNow();
+      if (ytChoice.state === "invalid") { setStatus("studio.import.errNotVideoUrl"); return false; }
+      var streamOnly = !transcriptOnly && ytChoice.state === "youtube" && !ytChoice.keepCopy && !pendingAudio.acquiredOpfsPath;
       var fileName = transcriptOnly ? null : (pendingAudio.acquiredOpfsPath || window.MediaStore.mediaFileName(pendingAudio.sha256, pendingAudio.mime, pendingAudio.name));
       // OPFS-запись; недоступна (старый Safari) → session-only blob + честный warning
       window.v3SessionMediaBlob = null;
       var acquiredAlreadyStored = !transcriptOnly && pendingAudio.acquiredOpfsPath && await window.MediaStore.mediaExists(pendingAudio.acquiredOpfsPath);
       var saved = acquiredAlreadyStored ? { ok: true, alreadyStored: true }
+        : streamOnly ? { ok: false, reason: "YOUTUBE_PLAYBACK" }
         : (!transcriptOnly && window.MediaStore.canWrite()
           ? await window.MediaStore.saveMedia(pendingAudio.buf || pendingAudio.file, fileName)
           : { ok: false, reason: transcriptOnly ? "TRANSCRIPT_ONLY" : "NO_CREATE_WRITABLE" });
       audioMetaForImport = {
         v: 1,
-        media: { opfsPath: saved.ok ? fileName : null, sessionOnly: !saved.ok && !transcriptOnly, sha256: transcriptOnly ? null : pendingAudio.sha256,
+        video: ytChoice.video || undefined,
+        media: { opfsPath: saved.ok ? fileName : null, sessionOnly: !saved.ok && !transcriptOnly && !streamOnly,
+                 playback: streamOnly ? "youtube" : undefined, sha256: transcriptOnly ? null : pendingAudio.sha256,
                  mime: transcriptOnly ? null : pendingAudio.mime, sizeBytes: transcriptOnly ? null : pendingAudio.file.size,
                  durationSec: pendingAudio.durationSec, originalName: pendingAudio.name,
                  acquisition: pendingAudio.remoteAcquisition || undefined,
@@ -4081,6 +4104,30 @@
     if (record) resumeStore.save(record).catch(function () {});
   }
 
+  // Ф1.2b: the link field under the chosen recording; its value rides on pendingAudio so a resumed recognition keeps it.
+  function audioYtChoiceNow() {
+    var field = $("v3ImportAudioYtUrl"), keep = $("v3ImportAudioKeepCopy");
+    return audioYoutubeChoice(field ? field.value : "", !!(keep && keep.checked),
+      window.StudioYtPlayer && window.StudioYtPlayer.parseVideoId);
+  }
+  function onAudioYtChanged() {
+    var field = $("v3ImportAudioYtUrl"), keep = $("v3ImportAudioKeepCopy");
+    var c = audioYtChoiceNow(), note = $("v3ImportAudioYtNote"), row = $("v3ImportAudioKeepRow");
+    if (note) { note.textContent = tr(c.noteKey); note.dataset.state = c.state; }
+    if (row) row.hidden = c.state !== "youtube";
+    if (pendingAudio) {
+      pendingAudio.ytLink = field ? String(field.value || "").trim() : "";
+      pendingAudio.ytKeepCopy = !!(keep && keep.checked);
+      if (pending && pending.kind === "audio") persistRecognitionSoon();
+    }
+  }
+  function setAudioYtField(url, keepCopy) {
+    var field = $("v3ImportAudioYtUrl"), keep = $("v3ImportAudioKeepCopy");
+    if (field) field.value = url || "";
+    if (keep) keep.checked = !!keepCopy;
+    onAudioYtChanged();
+  }
+
   function persistRecognitionSoon() {
     clearTimeout(persistTimer);
     persistTimer = setTimeout(persistRecognition, 800);
@@ -4146,6 +4193,7 @@
 
   function finishResume(record, file, handle, buf) {
     pendingAudio = window.StudioImportResume.restoreAudio(record, file, handle, buf);
+    setAudioYtField(pendingAudio.ytLink || "", pendingAudio.ytKeepCopy);
     pending = record.pending;
     pending.landed = false;
     var host = $("v3ImportResumeHost");
@@ -5003,6 +5051,7 @@
       mediaReadiness: readiness, mediaJobId: null, windowResults: null, windowMetaResults: null,
       asrTransport: null, sliceLog: null, acquiredOpfsPath: path,
       remoteAcquisition: remoteAcquisitionPassport(acquired) };
+    setAudioYtField(acquired.source && acquired.source.video_id ? "https://www.youtube.com/watch?v=" + acquired.source.video_id : "", false);
     renderAudioMeta(); updateAudioActionLabel();
     var info = $("v3ImportAudioInfo"); if (info) info.hidden = false;
     refreshLocalAsrControls(); renderMediaReadiness();
@@ -5050,7 +5099,7 @@
                            openDownrFromField: openDownrFromField, chooseDownloadedMedia: chooseDownloadedMedia,
                            discardDownrHandoff: discardDownrHandoff,
                            onFileChosen: onFileChosen, chooseAudioFile: chooseAudioFile, onAudioChosen: onAudioChosen, transcribeAudio: transcribeAudio,
-                           stopRecognition: stopRecognition,
+                           stopRecognition: stopRecognition, onAudioYtChanged: onAudioYtChanged,
                            discardResume: discardResume, pairLocalAsrAuto: pairLocalAsrAuto, onBuildProviderChanged: onBuildProviderChanged, saveBuildKey: saveBuildKey,
                            onAudioProviderChanged: onAudioProviderChanged, pairLocalAsr: pairLocalAsr,
                            onLocalAsrTokenChanged: onLocalAsrTokenChanged,

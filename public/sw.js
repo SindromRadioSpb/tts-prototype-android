@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.1032";
+const CACHE_VERSION = "v3.11.1033";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -270,7 +270,7 @@ const PRECACHE_URLS = [
   "/js/studio-karaoke.js",
   // Studio Ingest W1 — import panel (URL/file → text, client-side extraction UI).
   "/js/studio-import-resume.js?v=789",
-  "/js/studio-import.js?v=1031",
+  "/js/studio-import.js?v=1033",
   "/js/iphone-downloader-core.js?v=1",
   "/js/iphone-downloader-entry.js?v=1",
   "/download-media.html",
@@ -328,7 +328,7 @@ const PRECACHE_URLS = [
   "/js/portable-learning-package-repository.js?v=802",
   "/js/studio-media-package.js?v=796",
   "/js/material-open.js?v=815",
-  "/js/material-save.js?v=1031",
+  "/js/material-save.js?v=1033",
   "/js/studio-session.js?v=723",
   "/js/studio-media-editor.js?v=628",
   "/js/studio-material-revision.js",
@@ -414,9 +414,9 @@ const PRECACHE_URLS = [
   // i18n
   "/i18n/index.js",
   "/i18n/index.js?v=999",
-  "/i18n/locales/ru.js?v=1032",
-  "/i18n/locales/en.js?v=1032",
-  "/i18n/locales/he.js?v=1032",
+  "/i18n/locales/ru.js?v=1033",
+  "/i18n/locales/en.js?v=1033",
+  "/i18n/locales/he.js?v=1033",
   // Local DB layer (OPFS + wa-sqlite WASM glue)
   "/db/wa-sqlite.mjs",
   "/db/wa-sqlite.wasm",

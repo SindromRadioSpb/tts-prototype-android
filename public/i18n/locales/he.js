@@ -6077,3 +6077,5 @@ window.I18N_LOCALES.he.atlas.authored = {"title": "אטלס 97002 · חריטה"
 // Ф1.2a (2026-12-16): the assistant that receives orders.
 window.I18N_LOCALES.he.assistantPage.receiver = {"title": "עוזרים מחוברים", "receives": "מקבל הזמנות", "makeMain": "להפוך לראשי", "disconnectOne": "ניתוק", "switched": "ההזמנות עוברות עכשיו אל {name}."};
 window.I18N_LOCALES.he.assistantPage.error.UNKNOWN_ASSISTANT = "העוזר הזה לא מחובר. רעננו את הדף.";
+// Ф1.2b (2026-12-16): a YouTube link next to a recording.
+Object.assign(window.I18N_LOCALES.he.studio.import, {"audioYtLabel": "קישור ל-YouTube — אם ההקלטה משם", "audioYtNone": "ההקלטה תישמר במכשיר הזה.", "audioYtStream": "הצליל יתנגן מ-YouTube — אין צורך לשמור עותק של ההקלטה.", "audioYtKeep": "הצליל יתנגן מ-YouTube, והקובץ יישאר גם במכשיר הזה.", "audioKeepCopy": "להשאיר גם את הקובץ במכשיר — לצפייה בלי אינטרנט"});

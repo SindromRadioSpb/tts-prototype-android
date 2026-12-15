@@ -4085,6 +4085,12 @@ body.lp-has-app-nav #classicOrientationHint { bottom: calc(144px + env(safe-area
 .v3-import-how-title { font-weight: 600; margin-bottom: 6px; color: var(--theme-text, #1e293b); }
 .v3-import-how-steps { margin: 0 0 8px; padding-inline-start: 18px; display: flex; flex-direction: column; gap: 4px; }
 .v3-import-hint { font-size: 12px; color: var(--theme-text-secondary, #64748b); margin: 4px 0 8px; }
+/* Ф1.2b: YouTube link next to a recording */
+.v3-import-yt { display: grid; gap: 4px; margin: 10px 0; }
+.v3-import-yt input[type="url"] { width: 100%; box-sizing: border-box; direction: ltr; }
+.v3-import-yt .v3-import-hint { margin: 0; }
+.v3-import-yt .v3-import-hint[data-state="invalid"] { color: var(--theme-danger, #b91c1c); }
+.v3-import-yt #v3ImportAudioKeepRow[hidden] { display: none; }
 .v3-import-reject { font-size: 13px; color: var(--theme-danger, #b42318); background: var(--theme-danger-soft, rgba(180,35,24,.08)); border-inline-start: 3px solid currentColor; border-radius: 4px; padding: 6px 10px; margin: 6px 0 8px; }
 .v3-import-reject[hidden] { display: none; }
 .v3-import-resume { display:flex; flex-wrap:wrap; align-items:center; gap:8px; font-size:13px; padding:6px 10px; margin-bottom:8px; border-radius:4px; background: var(--theme-accent-soft); border-inline-start: 3px solid var(--theme-accent); }
@@ -13826,8 +13832,8 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 </div>
 
 <!-- i18n: locales + core module (must load before main script) -->
-<script src="/i18n/locales/ru.js?v=1032"></script>
-<script id="lpOptionalLocales" data-en="/i18n/locales/en.js?v=1032" data-he="/i18n/locales/he.js?v=1032">
+<script src="/i18n/locales/ru.js?v=1033"></script>
+<script id="lpOptionalLocales" data-en="/i18n/locales/en.js?v=1033" data-he="/i18n/locales/he.js?v=1033">
   // Existing callers translate synchronously during boot. Insert the saved language
   // at this parser position so it is ready before those callers execute.
   try {
@@ -14008,7 +14014,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <script src="/js/material-open.js?v=815"></script>
 <script src="/js/benyehuda-learning-niqqud.js?v=734"></script>
 <script src="/js/benyehuda-learning-niqqud-manifest.js?v=734"></script>
-<script src="/js/material-save.js?v=1031"></script>
+<script src="/js/material-save.js?v=1033"></script>
 <script src="/js/studio-session.js?v=723"></script>
 <script src="/js/studio-media-package.js?v=796"></script>
 <script src="/js/studio-media-editor.js?v=628"></script>
@@ -14071,7 +14077,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 
 <!-- W1 Studio Ingest client — Import modal (URL/file/photo → #inputText). -->
 <script src="/js/studio-import-resume.js?v=789" defer></script>
-<script src="/js/studio-import.js?v=1031" defer></script>
+<script src="/js/studio-import.js?v=1033" defer></script>
 <script src="/js/iphone-downloader-core.js?v=1" defer></script>
 <script src="/js/iphone-downloader-entry.js?v=1" defer></script>
 
@@ -14139,7 +14145,7 @@ async function v3EnsureApkgExport() {
     // tests/i18n.smoke.js (Suite 10) валит сборку при расхождении.
     // Потребители: stale-tab guard транскрипции (studio-import.js), штамп
     // провенанса asr.codeVersion, source_client_version синка (cloud-sync.js).
-    window.APP_VERSION = "3.11.1032";
+    window.APP_VERSION = "3.11.1033";
 
     // ── LOCAL MODE (OPFS storage on device) ───────────────────────────────────
     // D5 kill switch: if a previous /api/client-config response stashed
@@ -37184,6 +37190,8 @@ try { v3DashCloseViewMenu(); } catch (_) {}
             const repo = SMP.browserRepository();
             const candidates = [];
             const seenRefs = new Set();
+            // Ф1.2b: the import's own facts (recognized words, YouTube link) — the rebuilt passport below lacks them.
+            const priorImportMeta = window.v3LastImportMeta;
             async function addRef(ref) {
                 if (!ref || !ref.package_id || !ref.revision_id) return;
                 const key = String(ref.package_id) + "|" + String(ref.revision_id);
@@ -37276,6 +37284,8 @@ try { v3DashCloseViewMenu(); } catch (_) {}
             };
             restored[kind] = projection[kind];
             const passport = projection[kind];
+            if (window.MaterialSave && typeof window.MaterialSave.carryImportFacts === "function")
+                window.MaterialSave.carryImportFacts(priorImportMeta, media.package_id, passport);
             // Row timing is derived, never canonical. Reuse it for this live save only when it
             // names the exact revision the resolver just proved; otherwise the fresh projection
             // intentionally stays timing-free.
@@ -52839,6 +52849,15 @@ document.addEventListener("i18n:changed", function () {
               </section>
               <div id="v3ImportMediaDeviceResult" class="v3-media-device-result" hidden></div>
             </section>
+            <!-- Ф1.2b (spec 2026-12-16 Д2–Д3): where the recording plays from and whether a copy stays here. -->
+            <div id="v3ImportAudioYt" class="v3-import-yt">
+              <label for="v3ImportAudioYtUrl" data-i18n="studio.import.audioYtLabel">Ссылка на YouTube — если запись оттуда</label>
+              <input type="url" id="v3ImportAudioYtUrl" inputmode="url" autocomplete="off" spellcheck="false"
+                     placeholder="https://www.youtube.com/watch?v=…" oninput="StudioImport.onAudioYtChanged()">
+              <p id="v3ImportAudioYtNote" class="v3-import-hint" aria-live="polite"></p>
+              <label id="v3ImportAudioKeepRow" hidden><input type="checkbox" id="v3ImportAudioKeepCopy"
+                     onchange="StudioImport.onAudioYtChanged()"> <span data-i18n="studio.import.audioKeepCopy">Оставить и файл на этом устройстве — для просмотра без интернета</span></label>
+            </div>
             <button type="button" id="v3ImportAudioGo" class="btn-secondary"
                     onclick="StudioImport.transcribeAudio()"></button>
             <button type="button" id="v3ImportAsrStop" class="btn-secondary" hidden

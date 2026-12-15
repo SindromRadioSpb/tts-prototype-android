@@ -6068,3 +6068,5 @@ window.I18N_LOCALES.en.atlas.authored = {"title": "Atlas 97002 · Turning", "des
 // Ф1.2a (2026-12-16): the assistant that receives orders.
 window.I18N_LOCALES.en.assistantPage.receiver = {"title": "Connected assistants", "receives": "receives orders", "makeMain": "Make main", "disconnectOne": "Disconnect", "switched": "Orders now go to {name}."};
 window.I18N_LOCALES.en.assistantPage.error.UNKNOWN_ASSISTANT = "This assistant is not connected. Reload the page.";
+// Ф1.2b (2026-12-16): a YouTube link next to a recording.
+Object.assign(window.I18N_LOCALES.en.studio.import, {"audioYtLabel": "YouTube link — if the recording is from there", "audioYtNone": "The recording will be kept on this device.", "audioYtStream": "Sound will play from YouTube — no copy of the recording needs to stay here.", "audioYtKeep": "Sound will play from YouTube; the file will also stay on this device.", "audioKeepCopy": "Keep the file on this device too — to watch without internet"});

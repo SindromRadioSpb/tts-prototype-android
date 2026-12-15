@@ -280,5 +280,19 @@
 
     return { text };
   }
-  return { capture, prepare, commitCreate, commitUpdate, withWordTiming };
+  // Ф1.2b (2026-12-16): before saving, the Studio rebuilds the passport from the media package. Facts only the
+  // import knows — the recognized words (Ф1.1) and the person's YouTube link — are not in the package, so a file
+  // imported before lost them. They ride over when the import and the rebuilt passport name the same media package;
+  // a link the package already has wins.
+  function carryImportFacts(prior, packageId, passport) {
+    const ref = prior && prior.media_package_ref;
+    const from = prior && (prior.audio || prior.captions);
+    if (!passport || !from || !ref || String(ref.package_id) !== String(packageId)) return passport;
+    if (from.asr && Array.isArray(from.asr.words) && from.asr.words.length && !(passport.asr && Array.isArray(passport.asr.words)))
+      passport.asr = Object.assign({}, passport.asr, { words: clone(from.asr.words) });
+    if (from.video && from.video.videoId && !(passport.video && passport.video.videoId)) passport.video = clone(from.video);
+    return passport;
+  }
+
+  return { capture, prepare, commitCreate, commitUpdate, withWordTiming, carryImportFacts };
 });
