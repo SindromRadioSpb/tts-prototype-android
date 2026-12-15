@@ -19,7 +19,7 @@ const REDIRECT = 'https://claude.ai/api/mcp/auth_callback';
 
 async function harness({ globalJson = false } = {}) {
   const db = new sqlite3.Database(':memory:');
-  await exec(db, 'PRAGMA foreign_keys=ON;' + mig('020_identity.sql') + mig('123_assistant_oauth.sql') + mig('124_assistant_display_name.sql') + mig('125_assistant_connection_scope.sql') + mig('078_news.sql'));
+  await exec(db, 'PRAGMA foreign_keys=ON;' + mig('020_identity.sql') + mig('123_assistant_oauth.sql') + mig('124_assistant_display_name.sql') + mig('125_assistant_connection_scope.sql') + mig('130_assistant_receiver.sql') + mig('078_news.sql'));
   await exec(db, "INSERT INTO users(id, role) VALUES ('uo','owner')");
   const oauth = createAssistantOAuth({ db });
   const editorAuth = createNewsEditorAuth({ db });

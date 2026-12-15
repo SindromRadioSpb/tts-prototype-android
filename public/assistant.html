@@ -36,8 +36,13 @@
     <section class="ap-connect">
       <h2 data-i18n="assistantPage.connectTitle">Подключение</h2>
       <p id="apConn" role="status"></p>
+      <div id="apAssistantsBox" hidden>
+        <h3 data-i18n="assistantPage.receiver.title">Подключённые помощники</h3>
+        <ul id="apAssistants"></ul>
+        <p id="apAssistantsMsg" role="status" class="ap-muted"></p>
+      </div>
       <details id="apSetup">
-        <summary data-i18n="assistantPage.choose">Выбрать помощника</summary>
+        <summary data-i18n="assistantPage.choose">Подключить помощника</summary>
         <fieldset id="apProvider">
           <legend data-i18n="assistantPage.provider">Где вы общаетесь с помощником?</legend>
           <label><input type="radio" name="provider" value="chatgpt" checked><span>ChatGPT / Dot</span></label>
@@ -84,10 +89,10 @@
     </details>
   </div>
 </main>
-<script src="/i18n/locales/ru.js?v=1031"></script>
-<script src="/i18n/locales/en.js?v=1031"></script>
-<script src="/i18n/locales/he.js?v=1031"></script>
+<script src="/i18n/locales/ru.js?v=1032"></script>
+<script src="/i18n/locales/en.js?v=1032"></script>
+<script src="/i18n/locales/he.js?v=1032"></script>
 <script src="/i18n/index.js"></script>
-<script src="/js/assistant-page.js?v=1014"></script>
+<script src="/js/assistant-page.js?v=1032"></script>
 </body>
 </html>

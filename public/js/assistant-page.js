@@ -34,6 +34,50 @@
   $('apProvider').addEventListener('change', providerHelp);
   var previousConnection;
 
+  // Ф1.2a (spec 2026-12-16 Д1): which connected assistant receives orders; the person can switch or disconnect one.
+  function renderAssistants(list) {
+    var box = $('apAssistantsBox'), ul = $('apAssistants');
+    if (!box || !ul) return;
+    while (ul.firstChild) ul.removeChild(ul.firstChild);
+    show(box, list.length > 1);
+    if (list.length < 2) return;
+    list.forEach(function (c) {
+      var li = document.createElement('li'), name = document.createElement('strong');
+      name.textContent = c.assistant_name || c.client_name;
+      li.appendChild(name);
+      if (c.receiver) {
+        var mark = document.createElement('span');
+        mark.className = 'ap-muted';
+        mark.textContent = ' — ' + t('assistantPage.receiver.receives');
+        li.appendChild(mark);
+      } else {
+        var main = document.createElement('button');
+        main.type = 'button'; main.className = 'ap-btn'; main.setAttribute('data-main', c.client_name);
+        main.textContent = t('assistantPage.receiver.makeMain');
+        main.addEventListener('click', async function () {
+          main.disabled = true;
+          var r = await req('POST', '/api/me/assistant/receiver', { client_name: c.client_name });
+          $('apAssistantsMsg').textContent = r.status === 200 ? t('assistantPage.receiver.switched', { name: c.assistant_name || c.client_name })
+            : t('assistantPage.error.' + ((r.json && r.json.error) || 'NETWORK'));
+          refresh();
+        });
+        li.appendChild(document.createTextNode(' '));
+        li.appendChild(main);
+      }
+      var off = document.createElement('button');
+      off.type = 'button'; off.className = 'ap-btn'; off.setAttribute('data-off', c.client_name);
+      off.textContent = t('assistantPage.receiver.disconnectOne');
+      off.addEventListener('click', async function () {
+        off.disabled = true;
+        await req('DELETE', '/api/me/assistant/connection', { client_name: c.client_name });
+        refresh();
+      });
+      li.appendChild(document.createTextNode(' '));
+      li.appendChild(off);
+      ul.appendChild(li);
+    });
+  }
+
   function render(state) {
     $('apMcpUrl').textContent = state.mcp_url || '';
     var c = state.connection;
@@ -46,6 +90,7 @@
       previousConnection = c ? name : null;
     }
     providerHelp();
+    renderAssistants(state.connections || []);
     show($('apFirst'), !!c);
     var chat = /claude/i.test(name) ? 'https://claude.ai/new' : /chatgpt|openai|^dot$/i.test(name) ? 'https://chatgpt.com/' : '';
     if (chat) $('apChat').href = chat;

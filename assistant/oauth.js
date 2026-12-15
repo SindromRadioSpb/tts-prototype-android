@@ -66,7 +66,13 @@ function createAssistantOAuth({ db, now = () => new Date().toISOString() }) {
     return { access_token: access, token_type: 'Bearer', expires_in: ACCESS_TTL_S, refresh_token: refresh, scope };
   }
 
-  async function revokeForUser(userId) {
+  // With a name (Ф1.2a): only that assistant's connections of scope orders; without one — every connection, as before.
+  async function revokeForUser(userId, clientName) {
+    if (clientName != null) {
+      const ids = (await all(d(), "SELECT connection_id FROM assistant_connections WHERE user_id=? AND scope='orders' AND client_name=? AND revoked_at IS NULL",
+        [userId, String(clientName)])).map(r => r.connection_id);
+      return retire(ids);
+    }
     const at = now();
     const ids = (await all(d(), 'SELECT connection_id FROM assistant_connections WHERE user_id=? AND revoked_at IS NULL', [userId])).map(r => r.connection_id);
     await run(d(), 'UPDATE assistant_connections SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL', [at, userId]);
@@ -91,17 +97,52 @@ function createAssistantOAuth({ db, now = () => new Date().toISOString() }) {
   }
   const sameClient = (c, r) => c.client_id === r.client_id;
 
-  // The person's assistant (scope orders): editor connections are not "the assistant" of the page and the materials.
+  // The person's assistants (scope orders), one per name — reconnecting makes a new row under the same name; the freshest
+  // row speaks for the name. Editor connections are not "the assistant" of the page and the materials.
+  async function assistants(userId) {
+    const rows = await all(d(), `SELECT connection_id, client_id, client_name, display_name, created_at, last_seen_at FROM assistant_connections
+      WHERE user_id=? AND scope='orders' AND revoked_at IS NULL ORDER BY created_at DESC, rowid DESC`, [userId]);
+    const byName = new Map();
+    for (const r of rows) {
+      const b = byName.get(r.client_name);
+      if (!b) byName.set(r.client_name, { ...r });
+      else if (r.last_seen_at && (!b.last_seen_at || r.last_seen_at > b.last_seen_at)) b.last_seen_at = r.last_seen_at;
+    }
+    return [...byName.values()];
+  }
+  // Ф1.2a (spec 2026-12-16 Д1): orders go to the assistant the person chose; until they choose (or when the chosen one
+  // is no longer connected) — to the one active most recently, so nobody's queue stops waiting for a choice.
+  async function receiverOf(userId, list) {
+    if (!list.length) return null;
+    const pick = await get(d(), 'SELECT client_name FROM assistant_receiver WHERE user_id=?', [userId]);
+    const chosen = pick && list.find(c => c.client_name === pick.client_name);
+    if (chosen) return chosen;
+    return list.slice().sort((a, b) => String(b.last_seen_at || '').localeCompare(String(a.last_seen_at || '')))[0];
+  }
+  const view = c => ({ ...c, assistant_name: c.display_name || c.client_name });
   async function connection(userId) {
-    const c = await get(d(), "SELECT connection_id, client_id, client_name, display_name, created_at, last_seen_at FROM assistant_connections WHERE user_id=? AND scope='orders' AND revoked_at IS NULL ORDER BY created_at DESC, rowid DESC LIMIT 1", [userId]);
-    return c ? { ...c, assistant_name: c.display_name || c.client_name } : null;
+    const r = await receiverOf(userId, await assistants(userId));
+    return r ? view(r) : null;
+  }
+  async function connections(userId) {
+    const list = await assistants(userId), r = await receiverOf(userId, list);
+    return list.map(c => ({ client_name: c.client_name, assistant_name: c.display_name || c.client_name, created_at: c.created_at,
+      last_seen_at: c.last_seen_at, receiver: !!r && c.client_name === r.client_name }))
+      .sort((a, b) => Number(b.receiver) - Number(a.receiver));
+  }
+  async function setReceiver(userId, clientName) {
+    const name = String(clientName || '');
+    if (!(await assistants(userId)).some(c => c.client_name === name)) return { ok: false, error: 'UNKNOWN_ASSISTANT' };
+    await run(d(), `INSERT INTO assistant_receiver(user_id, client_name, chosen_at) VALUES(?,?,?)
+      ON CONFLICT(user_id) DO UPDATE SET client_name=excluded.client_name, chosen_at=excluded.chosen_at`, [userId, name, now()]);
+    return { ok: true };
   }
   // The person's own name for their assistant: one line, at most 40 characters. null when there is no connection.
+  // It names the receiver (every live connection of that assistant), not the others.
   async function rename(userId, name) {
     const c = await connection(userId);
     if (!c) return null;
-    // the name is the person's, not one client's: every live connection carries it
-    await run(d(), "UPDATE assistant_connections SET display_name=? WHERE user_id=? AND scope='orders' AND revoked_at IS NULL", [name, userId]);
+    await run(d(), "UPDATE assistant_connections SET display_name=? WHERE user_id=? AND scope='orders' AND client_name=? AND revoked_at IS NULL", [name, userId, c.client_name]);
     return connection(userId);
   }
 
@@ -249,7 +290,7 @@ function createAssistantOAuth({ db, now = () => new Date().toISOString() }) {
 
   // Live connections of a scope across users (the editor connector finds the one behind a revoked news editor).
   const liveOfScope = scope => all(d(), 'SELECT connection_id, user_id FROM assistant_connections WHERE scope=? AND revoked_at IS NULL', [scope]);
-  return { install, verifyBearer, revokeForUser, connection, rename, onRetire, retire, liveOfScope };
+  return { install, verifyBearer, revokeForUser, connection, connections, setReceiver, rename, onRetire, retire, liveOfScope };
 }
 
 module.exports = { createAssistantOAuth, MCP_PATH, PR_PATH, AS_PATH, SCOPE, EDITOR_SCOPE, EDITOR_MCP_PATH, EDITOR_PR_PATH, redirectAllowed };

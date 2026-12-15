@@ -10,13 +10,13 @@ function fakeWork(calls) {
   const answer = name => async (userId, ...a) => { calls.push([name, userId, ...a]); return name === 'nextOrder' ? { order: { order_id: 'o1', lines: ['שלום'] } } : name === 'createMaterial' ? (a[0].text === 'אין' ? { ok: false, error: 'CLOUD_CONSENT_REQUIRED' } : { ok: true, status: 'READY', order_id: 'ao_1', text_key: 'assistant:ao_1' }) : { ok: true, tool: name }; };
   return { createStudyChapter: async () => ({ok:true,text_key:'assistant:ao_guide'}), searchMaterials: async (uid, query) => { calls.push(['search', uid, query]); return { ok: true, matches: [{ title: 'Test', text_key: 'assistant:ao_test' }], more: false }; }, nextOrder: answer('nextOrder'), submitPart: answer('submitPart'), finishOrder: answer('finishOrder'), declineOrder: answer('declineOrder'), orderStatus: answer('orderStatus'), createMaterial: answer('createMaterial') };
 }
-async function harness() {
+async function harness({ receiver } = {}) {
   const calls = [], events = [];
   const app = express();
   let base = '';
   installAssistantMcp(app, {
     origin: () => base,
-    oauth: { verifyBearer: async req => ({ 'Bearer tok-a': { user_id: 'ua', connection_id: 'c1', client_name: 'dot' }, 'Bearer tok-b': { user_id: 'ub', connection_id: 'c2', client_name: 'x' } })[req.get('authorization')] || null },
+    oauth: { ...(receiver !== undefined ? { connection: async () => (receiver ? { client_name: receiver, assistant_name: receiver } : null) } : {}), verifyBearer: async req => ({ 'Bearer tok-a': { user_id: 'ua', connection_id: 'c1', client_name: 'dot' }, 'Bearer tok-b': { user_id: 'ub', connection_id: 'c2', client_name: 'x' } })[req.get('authorization')] || null },
     work: fakeWork(calls),
     event: async (...a) => { events.push(a); },
   });
@@ -112,4 +112,31 @@ test('guide delivery opens an up-to-date Room shell even when an older worker ow
   const url=new URL(r.body.result.structuredContent.url);
   assert.equal(url.searchParams.get('open'),'assistant:ao_guide');
   assert.equal(url.pathname,'/api/study-guide/room');
+});
+
+// ── Ф1.2a: orders go to the assistant the person chose (spec 2026-12-16 Д1) ──
+test('next_order: only the receiver takes orders; another assistant is told who does', async (t) => {
+  const h = await harness({ receiver: 'ChatGPT' }); t.after(h.close);
+  const r = await h.call('next_order', {});
+  const out = r.body.result.structuredContent;
+  assert.equal(out.order, null);
+  assert.equal(out.not_receiver, true);
+  assert.equal(out.receiver, 'ChatGPT');
+  assert.match(out.message, /ChatGPT/);
+  assert.match(out.message, /\/assistant\.html/);
+  assert.deepEqual(h.calls.filter(c => c[0] === 'nextOrder'), [], 'the queue is not touched');
+});
+
+test('next_order: the receiver takes orders as before', async (t) => {
+  const h = await harness({ receiver: 'dot' }); t.after(h.close);
+  const r = await h.call('next_order', {});
+  assert.deepEqual(r.body.result.structuredContent, { order: { order_id: 'o1', lines: ['שלום'] } });
+});
+
+test('a non-receiver still finishes the order it took, and chat orders work', async (t) => {
+  const h = await harness({ receiver: 'ChatGPT' }); t.after(h.close);
+  await h.call('submit_part', { order_id: 'o1', row_from: 0, row_to: 0, rows: [{ he_plain: 'שלום' }] });
+  await h.call('finish_order', { order_id: 'o1' });
+  await h.call('create_material', { text: 'שלום', title: 't' });
+  assert.deepEqual(h.calls.map(c => c[0]).filter(n => ['submitPart', 'finishOrder', 'createMaterial'].includes(n)), ['submitPart', 'finishOrder', 'createMaterial']);
 });

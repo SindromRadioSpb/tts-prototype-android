@@ -18,7 +18,7 @@ const REDIRECT = 'https://chatgpt.com/connector_platform_oauth_redirect';
 
 async function harness() {
   const db = new sqlite3.Database(':memory:');
-  await exec(db, 'PRAGMA foreign_keys=ON;' + mig('020_identity.sql') + mig('123_assistant_oauth.sql') + mig('124_assistant_display_name.sql') + mig('125_assistant_connection_scope.sql'));
+  await exec(db, 'PRAGMA foreign_keys=ON;' + mig('020_identity.sql') + mig('123_assistant_oauth.sql') + mig('124_assistant_display_name.sql') + mig('125_assistant_connection_scope.sql') + mig('130_assistant_receiver.sql'));
   await exec(db, "INSERT INTO users(id, role) VALUES ('ua','learner'),('ub','learner'),('uo','owner')");
   let t = Date.UTC(2026, 11, 10, 12, 0, 0);
   const clock = { now: () => new Date(t).toISOString(), add: ms => { t += ms; } };
@@ -430,4 +430,79 @@ test('editor scope only for known assistant redirect hosts; orders stays open to
   }
   assert.equal((await ask('https://evil.example/cb', h.RESOURCE)).status, 302);
   assert.equal((await ask('https://claude.ai.evil.example/cb', h.EDITOR)).status, 400);
+});
+
+// ── Ф1.2a: the chosen assistant receives orders (spec 2026-12-16 Д1) ──
+async function connectAs(h, name, uri, scope) {
+  const c = await h.register(name, [uri || 'https://' + name.toLowerCase() + '.example/cb']);
+  const a = await h.authorize(c, scope ? { scope } : {});
+  return { client: c, token: (await h.token(c, a.code, a.verifier)).body.access_token };
+}
+
+test('receiver: without a choice the most recently seen assistant receives', async (t) => {
+  const h = await harness(); t.after(h.close);
+  const chat = await connectAs(h, 'ChatGPT'); h.clock.add(1000);
+  const claude = await connectAs(h, 'Claude'); h.clock.add(1000);
+  await h.who(claude.token); h.clock.add(1000);
+  await h.who(chat.token);
+  assert.equal((await h.oauth.connection('ua')).client_name, 'ChatGPT');
+});
+
+test('receiver: a choice wins and survives reconnecting', async (t) => {
+  const h = await harness(); t.after(h.close);
+  const chat = await connectAs(h, 'ChatGPT'); h.clock.add(1000);
+  await connectAs(h, 'Claude'); h.clock.add(1000);
+  assert.deepEqual(await h.oauth.setReceiver('ua', 'Claude'), { ok: true });
+  await h.who(chat.token);
+  assert.equal((await h.oauth.connection('ua')).client_name, 'Claude');
+  h.clock.add(1000); await connectAs(h, 'Claude', 'https://claude2.example/cb');
+  assert.equal((await h.oauth.connection('ua')).client_name, 'Claude');
+});
+
+test('receiver: a revoked choice falls back to the most active live one', async (t) => {
+  const h = await harness(); t.after(h.close);
+  await connectAs(h, 'ChatGPT'); h.clock.add(1000);
+  await connectAs(h, 'Claude');
+  await h.oauth.setReceiver('ua', 'Claude');
+  await h.oauth.revokeForUser('ua', 'Claude');
+  assert.equal((await h.oauth.connection('ua')).client_name, 'ChatGPT');
+});
+
+test('receiver: an unknown name is refused', async (t) => {
+  const h = await harness(); t.after(h.close);
+  await connectAs(h, 'ChatGPT');
+  assert.deepEqual(await h.oauth.setReceiver('ua', 'Gemini'), { ok: false, error: 'UNKNOWN_ASSISTANT' });
+  const n = await new Promise((res, rej) => h.db.get('SELECT COUNT(*) n FROM assistant_receiver', (e, r) => e ? rej(e) : res(r.n)));
+  assert.equal(n, 0);
+});
+
+test('connections: one entry per assistant name, the receiver first, editor scope excluded', async (t) => {
+  const h = await harness(); t.after(h.close);
+  await connectAs(h, 'ChatGPT'); h.clock.add(1000);
+  await connectAs(h, 'ChatGPT', 'https://chatgpt2.example/cb'); h.clock.add(1000);
+  await connectAs(h, 'Claude'); h.clock.add(1000);
+  await h.oauth.setReceiver('ua', 'ChatGPT');
+  const list = await h.oauth.connections('ua');
+  assert.deepEqual(list.map(c => [c.client_name, c.receiver]), [['ChatGPT', true], ['Claude', false]]);
+});
+
+test('rename touches only the receiver\'s connections', async (t) => {
+  const h = await harness(); t.after(h.close);
+  await connectAs(h, 'ChatGPT'); h.clock.add(1000);
+  await connectAs(h, 'Claude');
+  await h.oauth.setReceiver('ua', 'ChatGPT');
+  await h.oauth.rename('ua', 'dot');
+  const list = await h.oauth.connections('ua');
+  assert.deepEqual(list.map(c => [c.client_name, c.assistant_name]), [['ChatGPT', 'dot'], ['Claude', 'Claude']]);
+});
+
+test('revokeForUser with a name leaves the other assistant connected', async (t) => {
+  const h = await harness(); t.after(h.close);
+  const chat = await connectAs(h, 'ChatGPT'); h.clock.add(1000);
+  const claude = await connectAs(h, 'Claude');
+  await h.oauth.revokeForUser('ua', 'ChatGPT');
+  assert.equal(await h.who(chat.token), null);
+  assert.equal((await h.who(claude.token)).client_name, 'Claude');
+  await h.oauth.revokeForUser('ua');
+  assert.equal(await h.who(claude.token), null);
 });

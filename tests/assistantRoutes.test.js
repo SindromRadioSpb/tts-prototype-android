@@ -15,7 +15,7 @@ const exec = (db, s) => new Promise((res, rej) => db.exec(s, e => e ? rej(e) : r
 
 async function harness({ consent = true } = {}) {
   const db = new sqlite3.Database(':memory:');
-  await exec(db, 'PRAGMA foreign_keys=ON;' + mig('020_identity.sql') + mig('122_assistant_orders.sql') + mig('123_assistant_oauth.sql') + mig('124_assistant_display_name.sql') + mig('125_assistant_connection_scope.sql'));
+  await exec(db, 'PRAGMA foreign_keys=ON;' + mig('020_identity.sql') + mig('122_assistant_orders.sql') + mig('123_assistant_oauth.sql') + mig('124_assistant_display_name.sql') + mig('125_assistant_connection_scope.sql') + mig('130_assistant_receiver.sql'));
   await exec(db, "INSERT INTO users(id, role) VALUES ('ua','learner'),('ub','learner')");
   const app = express();
   let base = '';
@@ -153,4 +153,58 @@ test('review: a database failure answers 500 on every surface and the process ke
   ];
   for (const r of await Promise.all(hits)) assert.equal(r.status, 500, r.url);
   assert.equal((await fetch(base + '/alive')).status, 200);
+});
+
+// ── Ф1.2a: the person chooses which assistant receives orders (spec 2026-12-16 Д1) ──
+const twoAssistants = h => exec(h.db, `INSERT INTO assistant_connections(connection_id,user_id,client_id,client_name,created_at,last_seen_at) VALUES
+  ('cg','ua','acg','ChatGPT','2026-12-11T00:00:00Z','2026-12-15T21:55:00Z'),
+  ('cl','ua','acl','Claude','2026-12-13T00:00:00Z','2026-12-15T19:00:00Z')`);
+
+test('GET lists both assistants and marks the receiver', async (t) => {
+  const h = await harness(); t.after(h.close); await twoAssistants(h);
+  const me = (await h.as('ua', 'GET', '/api/me/assistant')).body;
+  assert.equal(me.connection.client_name, 'ChatGPT', 'the most recently active one, until the person chooses');
+  assert.deepEqual(me.connections.map(c => [c.client_name, c.receiver]), [['ChatGPT', true], ['Claude', false]]);
+});
+
+test('POST receiver switches the assistant the Studio names', async (t) => {
+  const h = await harness(); t.after(h.close); await twoAssistants(h);
+  const r = await h.as('ua', 'POST', '/api/me/assistant/receiver', { client_name: 'Claude' });
+  assert.equal(r.status, 200); assert.equal(r.body.connection.client_name, 'Claude');
+  assert.equal((await h.as('ua', 'GET', '/api/me/assistant')).body.connection.client_name, 'Claude');
+});
+
+test('POST receiver refuses an unknown name with 409 and needs CSRF', async (t) => {
+  const h = await harness(); t.after(h.close); await twoAssistants(h);
+  const r = await h.as('ua', 'POST', '/api/me/assistant/receiver', { client_name: 'Gemini' });
+  assert.equal(r.status, 409); assert.equal(r.body.error, 'UNKNOWN_ASSISTANT');
+  const noCsrf = await fetch(h.base + '/api/me/assistant/receiver', { method: 'POST', headers: { 'content-type': 'application/json', 'x-test-user': 'ua' }, body: '{"client_name":"Claude"}' });
+  assert.equal(noCsrf.status, 403);
+});
+
+test('DELETE with a name disconnects only that assistant', async (t) => {
+  const h = await harness(); t.after(h.close); await twoAssistants(h);
+  assert.equal((await h.as('ua', 'DELETE', '/api/me/assistant/connection', { client_name: 'ChatGPT' })).status, 200);
+  const me = (await h.as('ua', 'GET', '/api/me/assistant')).body;
+  assert.deepEqual(me.connections.map(c => c.client_name), ['Claude']);
+  assert.equal(me.connection.client_name, 'Claude');
+});
+
+test('page lists the connected assistants: the receiver is marked, another can be made main', async () => {
+  const doc = await page({ ok: true, mcp_url: 'u', open_orders: 0, orders: [],
+    connection: { client_name: 'ChatGPT', assistant_name: 'ChatGPT', last_seen_at: new Date().toISOString() },
+    connections: [{ client_name: 'ChatGPT', assistant_name: 'ChatGPT', receiver: true }, { client_name: 'Claude', assistant_name: 'Claude', receiver: false }] });
+  const rows = [...doc.querySelectorAll('#apAssistants li')];
+  assert.equal(rows.length, 2);
+  assert.match(rows[0].textContent, /assistantPage\.receiver\.receives/);
+  assert.equal(rows[0].querySelector('button[data-main]'), null);
+  assert.equal(rows[1].querySelector('button[data-main]').getAttribute('data-main'), 'Claude');
+  assert.equal(rows[1].querySelector('button[data-off]').getAttribute('data-off'), 'Claude');
+  assert.equal(doc.getElementById('apAssistantsBox').hidden, false);
+});
+
+test('page with one assistant shows no choice', async () => {
+  const doc = await page({ ok: true, mcp_url: 'u', open_orders: 0, orders: [],
+    connection: { client_name: 'Claude', assistant_name: 'Claude' }, connections: [{ client_name: 'Claude', assistant_name: 'Claude', receiver: true }] });
+  assert.equal(doc.getElementById('apAssistantsBox').hidden, true);
 });

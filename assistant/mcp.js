@@ -67,7 +67,7 @@ const TOOLS = [
       catalog: catalogSchema,
       source: { type: 'object', properties: { kind: { type: 'string', enum: ['chat', 'image', 'document'] }, name: { type: 'string', maxLength: 200 } }, additionalProperties: false } },
       additionalProperties: false } },
-  { name: 'next_order', description: 'Call this first when the person asks you to do their LinguistPro orders (made on the site). Takes the next LinguistPro order of the person you work for (a Hebrew text to turn into a study material) and returns its lines, options and the full instruction (with its version). Returns {order:null} when there is nothing to do. Taking an order holds it for you for 4 hours.',
+  { name: 'next_order', description: 'Call this first when the person asks you to do their LinguistPro orders (made on the site). Takes the next LinguistPro order of the person you work for (a Hebrew text to turn into a study material) and returns its lines, options and the full instruction (with its version). Returns {order:null} when there is nothing to do. Taking an order holds it for you for 4 hours. If the person chose another assistant to receive their orders, returns {order:null, not_receiver:true, message} — relay the message to the person.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
   { name: 'submit_part', description: 'Submit fields for a range of lines of a taken order (row_from..row_to inclusive, at most 100 rows, one object per line in order: he_plain and ru always; he_niqqud, translit, translit_ru and en unless order.options turns them off; optional field_meta, glosses, mwe). Each part is checked at once; on {ok:false} fix by the error code and send the same part again. Resending a part is safe.',
     inputSchema: { type: 'object', required: ['order_id', 'row_from', 'row_to', 'rows'], properties: { order_id: id, row_from: { type: 'integer', minimum: 0 }, row_to: { type: 'integer', minimum: 0 }, rows: { type: 'array', maxItems: 100, items: { type: 'object' } } } } },
@@ -193,7 +193,16 @@ function installAssistantMcp(rawApp, { origin, oauth, work, catalog, guides, cha
       case 'line_correction_status': return work.linkedReceipt(u, String(a.order_id || ''), false);
       case 'undo_line_correction': return work.linkedReceipt(u, String(a.order_id || ''), true);
       case 'create_material': return work.createMaterial(u, { text: a.text, title: a.title, tags: a.tags, options: a.options, source: a.source, catalog: a.catalog });
-      case 'next_order': return work.nextOrder(u);
+      case 'next_order': {
+        // Ф1.2a (spec 2026-12-16 Д1): the queue belongs to the assistant the person chose; another one is told who.
+        const receiver = typeof oauth.connection === 'function' ? await oauth.connection(u) : null;
+        if (receiver && receiver.client_name !== principal.client_name) {
+          const name = receiver.assistant_name || receiver.client_name;
+          return { order: null, not_receiver: true, receiver: name,
+            message: `Заказы сейчас получает ${name}. Сменить помощника можно на странице «Мой ИИ-ассистент»: ${base}/assistant.html` };
+        }
+        return work.nextOrder(u);
+      }
       case 'submit_part': return work.submitPart(u, String(a.order_id || ''), { row_from: a.row_from, row_to: a.row_to, rows: a.rows });
       case 'submit_correction': return work.submitCorrection(u, String(a.order_id || ''), { changes: a.changes });
       case 'finish_order': return work.finishOrder(u, String(a.order_id || ''));

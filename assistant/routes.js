@@ -155,6 +155,7 @@ function install(rawApp, { db, origin, requireUser, requireCsrf, artifacts, corr
     const orders = await repo.list(u, { limit: 20 });
     res.json({ ok: true, mcp_url: origin(req) + MCP_PATH,
       connection: c ? connView(c) : null,
+      connections: await oauth.connections(u),
       cloud: await cloudState(u).then(s => (s === 'on' ? true : s === 'reconsent' ? 'reconsent' : false)),
       open_orders: orders.filter(o => o.status === 'QUEUED' || o.status === 'TAKEN').length,
       orders: await Promise.all(orders.map(o => publicOrder(u, o))) });
@@ -222,9 +223,20 @@ function install(rawApp, { db, origin, requireUser, requireCsrf, artifacts, corr
     res.json({ ok: true, connection: connView(await oauth.rename(auth.user.id, name)) });
   });
 
-  app.delete('/api/me/assistant/connection', async (req, res) => {
+  // Ф1.2a (spec 2026-12-16 Д1): the assistant that receives the person's orders; the name must be connected.
+  app.post('/api/me/assistant/receiver', json, async (req, res) => {
     const auth = await gate(req, res, { write: true }); if (!auth) return;
-    await oauth.revokeForUser(auth.user.id);
+    const r = await oauth.setReceiver(auth.user.id, String((req.body || {}).client_name || ''));
+    if (!r.ok) return res.status(409).json(r);
+    const c = await oauth.connection(auth.user.id);
+    res.json({ ok: true, connection: c ? connView(c) : null });
+  });
+
+  // With {client_name}: that assistant only; without — every connection, as before.
+  app.delete('/api/me/assistant/connection', json, async (req, res) => {
+    const auth = await gate(req, res, { write: true }); if (!auth) return;
+    const name = req.body && typeof req.body.client_name === 'string' ? req.body.client_name : null;
+    await oauth.revokeForUser(auth.user.id, name);
     res.json({ ok: true });
   });
 
