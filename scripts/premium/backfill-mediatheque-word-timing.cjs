@@ -28,6 +28,9 @@ const all = (db, sql, p = []) => new Promise((res, rej) => db.all(sql, p, (e, r)
 async function main() {
   const o = args(process.argv.slice(2));
   const db = await new Promise((res, rej) => { const d = new sqlite3.Database(path.resolve(o.dbPath), e => e ? rej(e) : res(d)); });
+  // The live server writes the same database: wait for its locks instead of failing with SQLITE_BUSY (2026-12-15 prod run:
+  // a publish that failed this way left an active draft that blocked every other card edit until a retry finished it).
+  db.configure('busyTimeout', 30000);
   try {
     const owners = o.ownerUserId ? await all(db, "SELECT id,role FROM users WHERE id=? AND lower(role)='owner'", [o.ownerUserId])
       : await all(db, "SELECT id,role FROM users WHERE lower(role)='owner' ORDER BY id");
