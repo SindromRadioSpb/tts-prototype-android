@@ -6636,11 +6636,20 @@ let roomMediaAudio = null;   // активный паспорт; timing.entries 
 // Mediatheque word sync (spec 2026-12-15): the published card's source_meta.word_timing, checked against each row's
 // own words (ReaderMorph.words of the vocalized text, as the word spans and the gloss layer count them).
 let roomMediaWordsForRow = null;
-function roomWordTimingFor(textRow) {
+// Ф1.1: a personal recording recognized word by word carries its words on the passport; its layer is built here,
+// from the row times MediaHost has just derived for these rows.
+function roomWordTimingFor(textRow, audio) {
   if (!window.RowWordTiming || !window.ReaderMorph || !textRow) return null;
   let meta = null;
   try { meta = JSON.parse(String(textRow.source_meta_json || textRow.sourceMetaJson || 'null')); } catch (_) { meta = null; }
-  const layer = meta && meta.word_timing ? RowWordTiming.validateLayer(meta.word_timing, readerRows.length) : null;
+  const rowWordsOf = r => r ? RowWordTiming.rowWords(ReaderMorph.words(String(r.he || '')), ReaderMorph.words(String(r.he_niqqud || ''))) : null;
+  let layer = meta && meta.word_timing ? RowWordTiming.validateLayer(meta.word_timing, readerRows.length) : null;
+  // The words live on the card's own saved passport; the row times on the passport in use (a media package binding
+  // replaces it with the package's, which has no recognized words).
+  const saved = meta && meta.source && meta.source.audio;
+  const words = (audio && audio.asr && Array.isArray(audio.asr.words) && audio.asr.words) || (saved && saved.asr && Array.isArray(saved.asr.words) && saved.asr.words) || null;
+  if (!layer && words && audio && audio.timing && RowWordTiming.layerFromPassport)
+    layer = RowWordTiming.validateLayer(RowWordTiming.layerFromPassport({ timing: audio.timing, asr: { words } }, readerRows.map(r => rowWordsOf(r) || [])), readerRows.length);
   if (!layer) return null;
   const rows = readerRows, cache = new Map();
   return i => {
@@ -6684,6 +6693,7 @@ function roomMediaStageInst() {
     getRowCount: () => readerRows.length,
     onRangeChange: roomMediaFollowRange,
     stopOtherAudio: roomMediaStopOthers,
+    getWordsForRow: () => roomMediaWordsForRow,
   });
   return roomMediaStage;
 }
@@ -6896,7 +6906,7 @@ async function roomMediaSetup(textRow, textId) {
   }
   if (serial !== roomMediaSetupSerial) return;
   try { window.MediaHost.restoreForRows(audio, readerRows); } catch (_) {}
-  try { roomMediaWordsForRow = roomWordTimingFor(textRow); } catch (_) { roomMediaWordsForRow = null; }
+  try { roomMediaWordsForRow = roomWordTimingFor(textRow, audio); } catch (_) { roomMediaWordsForRow = null; }
   roomMediaBaseAudio=audio;
   if(window.PlaybackSource)audio=await PlaybackSource.playbackAudio(audio,readerRows,textRow,StudyVideoSourceUI.preferredSource(textId));
   if(!audio || serial!==roomMediaSetupSerial)return;

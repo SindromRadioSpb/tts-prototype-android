@@ -862,9 +862,20 @@
              windowSegments: windowSegments };
   }
 
+  // Ф1.1 (spec 2026-12-15-transcribe-f1-studio-words-design.md): строки превью из слов Gemini Transcribe —
+  // та же разбивка, что у слоя меток слов (§8а.1: знак конца фразы, пауза ≥0,6 с, строка ≤15 с).
+  function wordsToSegments(words) {
+    var WTL = (typeof window !== "undefined" ? window : globalThis).WordTimingLayer;
+    return WTL.linesFromWords(words).map(function (l) { return { start: l.start_ms / 1000, end: l.end_ms / 1000, text: l.text }; });
+  }
+  function retryWaitParams(wait, startedAt, now) {
+    var left = Math.max(0, Math.ceil((startedAt + wait.delayMs - now) / 1000));
+    return { time: Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0"), attempt: wait.attempt, of: wait.of };
+  }
+
   if (typeof window === "undefined") {
     if (typeof module !== "undefined" && module.exports) {
-      module.exports = { chooseTrackHint: chooseTrackHint, pluralCategory: pluralCategory, uniqueLangCount: uniqueLangCount,
+      module.exports = { wordsToSegments: wordsToSegments, retryWaitParams: retryWaitParams, chooseTrackHint: chooseTrackHint, pluralCategory: pluralCategory, uniqueLangCount: uniqueLangCount,
                           runWindowedAsr: runWindowedAsr, clipSegmentsToRange: clipSegmentsToRange,
                           ASR_CLIP_TOLERANCE_SEC: ASR_CLIP_TOLERANCE_SEC, isStaleTab: isStaleTab,
                           mediaSourceSha: mediaSourceSha, rowEditMetaForSave: rowEditMetaForSave,
@@ -978,7 +989,9 @@
   function selectedAudioProvider() {
     var select = $("v3ImportAudioProvider");
     var policy = window.MediaReadiness.deviceAsrPolicy(navigator.userAgent, localAsrExperimental());
-    return policy.allow_local && select && select.value === "local" ? "local" : "gemini";
+    if (policy.allow_local && select && select.value === "local") return "local";
+    // Ф1.1: облачный движок по умолчанию — Gemini Transcribe по словам; прежний остаётся в выборе.
+    return select && select.value === "gemini" ? "gemini" : "gemini-words";
   }
 
   function refreshLocalAsrControls() {
@@ -991,7 +1004,7 @@
     if (offer) offer.hidden = !(window.LocalAsrClient && window.LocalAsrClient.isAvailable() && !enabled && !policy.mobile);
     var select = $("v3ImportAudioProvider"), localOption = select && select.querySelector('option[value="local"]');
     if (localOption) { localOption.disabled = !policy.allow_local; localOption.hidden = !policy.allow_local; }
-    if (select && !policy.allow_local) select.value = "gemini";
+    if (select && !policy.allow_local && select.value === "local") select.value = "gemini-words";
     var local = policy.allow_local && selectedAudioProvider() === "local";
     var setup = $("v3ImportLocalAsrSetup");
     if (setup) setup.hidden = !(local || needsCompanionMedia);
@@ -1004,6 +1017,8 @@
     if (truth) {
       if (local) {
         truth.textContent = tr("studio.import.providerTruthLocal");
+      } else if (selectedAudioProvider() === "gemini-words") {
+        truth.textContent = tr("studio.import.providerTruthWords");
       } else if (pendingAudio) {
         var estimate = window.AsrTranscript.estimateLongJob(pendingAudio.durationSec, {
           video: cloudAsrSendsVideo(), chunkSize: window.TableChunks.CHUNK_SIZE });
@@ -1048,7 +1063,7 @@
   function onAudioProviderChanged() {
     var select = $("v3ImportAudioProvider");
     if (select && select.value === "local" && pendingAudio) delete pendingAudio.cloudFallbackConsent;
-    if (select && select.value === "gemini" && pendingAudio && pendingAudio.localAttempted) {
+    if (select && /^gemini/.test(select.value) && pendingAudio && pendingAudio.localAttempted) {
       var est = window.AsrTranscript.estimateLongJob(pendingAudio.durationSec, {
         video: cloudAsrSendsVideo(), chunkSize: window.TableChunks.CHUNK_SIZE });
       var consent = window.confirm(tr("studio.import.localAsrCloudConsent", {
@@ -1075,6 +1090,12 @@
     button.disabled = !!pendingAudio.isVideo && (!window.MediaReadiness.canStartAsr(pendingAudio.mediaReadiness) || copyPending);
     if (selectedAudioProvider() === "local") {
       button.textContent = tr("studio.import.localAsrGo");
+      return;
+    }
+    if (selectedAudioProvider() === "gemini-words") {
+      button.textContent = wordsResume && wordsResume.done
+        ? tr("studio.import.wordsGoResume", { k: wordsResume.done, n: wordsResume.windowCount })
+        : tr("studio.import.wordsGo");
       return;
     }
     var est = window.AsrTranscript.estimateLongJob(pendingAudio.durationSec, {
@@ -2654,7 +2675,7 @@
     }
     $("v3ImportAudioInfo").hidden = true;
     pendingAudio = null;
-    if (!isVideo && selectedAudioProvider() === "gemini") {
+    if (!isVideo && selectedAudioProvider() !== "local") {
       var key = typeof window.geminiKeyGet === "function" ? window.geminiKeyGet() : "";
       if (!key) { showAudioRejection(file.name, "studio.import.errNoKey"); return; }
     } else if (!isVideo && !window.LocalAsrClient.getPairingToken()) {
@@ -2674,7 +2695,9 @@
     renderAudioMeta();
     updateAudioActionLabel();
     $("v3ImportAudioInfo").hidden = false;
+    wordsResume = null;
     refreshLocalAsrControls();
+    refreshWordsResume().catch(function () {});
     renderMediaReadiness();
     showAudioRejection(null, null);
     // The actual selected File is now the authority; the external-service return hint has done
@@ -2981,6 +3004,7 @@
     if (!pendingAudio) return;
     if (preparedCopyPending()) { setStatus("studio.import.mediaSaveRequired"); return; }
     if (pendingAudio.isVideo && !window.MediaReadiness.canStartAsr(pendingAudio.mediaReadiness)) { setStatus("studio.import.mediaBlocksAsr"); return; }
+    pendingAudio.asrWords = null; // слова — только от прогона «по словам», не от прежнего
     if (selectedAudioProvider() === "local") return transcribeAudioLocal();
     // Paid recognition sends this very file; above the provider's per-file limit the upload would
     // fail after the wait, and a bigger file is exactly the one the local paths exist for.
@@ -2988,6 +3012,7 @@
       setStatus("studio.import.errCloudAsrTooLarge", { limit: window.MediaReadiness.humanBytes(window.MediaReadiness.CLOUD_ASR_MAX_BYTES) });
       return;
     }
+    if (selectedAudioProvider() === "gemini-words") return transcribeAudioWords();
     pendingAudio.asrMethod = "gemini-asr";
     pendingAudio.asrModel = window.AsrTranscript.ASR_MODEL;
     var key = typeof window.geminiKeyGet === "function" ? window.geminiKeyGet() : "";
@@ -3160,6 +3185,141 @@
   // LTR-числа по направлению абзаца, тире между ними нейтрально). Проверено скриншотом he-локали
   // на 380px. Сводка, которая врёт о том, ГДЕ дыра, — тот же класс дефекта, что она чинит.
   // U+2066/U+2069 (LRI/PDI) держат диапазон LTR в любом контексте и невидимы в ru/en.
+  // ── Ф1.1: Gemini Transcribe по словам — окна с докачкой и длинные повторы ───────────────────
+  var wordsRecognition = null;   // AbortController текущего прогона («Остановить»)
+  var wordsResume = null;        // незавершённая запись этого файла (по имени и длине) — для кнопки
+  var wordsCountdown = null;
+  var WORDS_REASONS = { AUDIO_NOT_INGESTED: 1, NO_SPEECH: 1, KEY: 1, QUOTA: 1, QUOTA_DAY: 1, OVERLOADED: 1, FORMAT: 1, TRUNCATED: 1, ABORTED: 1 };
+
+  function wordsResumeStore() {
+    try { return window.TranscribeResumeStore && window.indexedDB ? window.TranscribeResumeStore.createStore(window.TranscribeResumeStore.idbBackend()) : null; }
+    catch (_) { return null; }
+  }
+  async function refreshWordsResume() {
+    wordsResume = null;
+    var store = wordsResumeStore();
+    if (store && pendingAudio) {
+      var name = pendingAudio.name, dur = pendingAudio.durationSec;
+      var list = await store.list().catch(function () { return []; });
+      wordsResume = list.filter(function (e) { return window.TranscribeResumeStore.matchesFile(e, name, dur); })
+        .sort(function (a, b) { return b.updatedAt - a.updatedAt; })[0] || null;
+    }
+    if (pendingAudio) updateAudioActionLabel();
+  }
+  function stopWordsCountdown() { if (wordsCountdown) clearInterval(wordsCountdown); wordsCountdown = null; }
+  function showWordsStop(visible) { var b = $("v3ImportAsrStop"); if (b) b.hidden = !visible; }
+  function stopRecognition() { if (wordsRecognition) wordsRecognition.abort(); }
+
+  async function transcribeAudioWords() {
+    var TC = window.TranscribeClient, RS = window.TranscribeResumeStore;
+    var key = typeof window.geminiKeyGet === "function" ? window.geminiKeyGet() : "";
+    if (!key) { setStatus("studio.import.errNoKey"); return; }
+    if (await pageIsStale()) { setStatus("studio.import.errStaleTab"); return; }
+    if (window.TranscribeNotice) window.TranscribeNotice.ensureNoticeShown({ t: tr });
+    pendingAudio.asrMethod = "gemini-transcribe";
+    pendingAudio.asrModel = TC.MODEL;
+    var ctrl = new AbortController();
+    wordsRecognition = ctrl;
+    setBusy(true);
+    showWordsStop(true);
+    try {
+      setStatus("studio.import.audioUploading");
+      if (!await lockCanonicalMediaIdentity()) return;
+      var blob, mime, bytes = null;
+      pendingAudio.asrAudioSource = pendingAudio.isVideo ? "video-file" : "audio-file";
+      if (speechFromCompanion()) {
+        setStatus("studio.import.audioExtracting");
+        var speech;
+        try { speech = await localAsrClient.mediaSpeechAudio(pendingAudio.mediaJobId); }
+        catch (speechError) {
+          var gone = speechError && (speechError.status === 409 || /media job not found/i.test(String(speechError.message || "")));
+          setStatus(gone ? "studio.import.audioSpeechSourceGone"
+            : speechError && speechError.status === 404 ? "studio.import.audioSpeechNeedsUpdate"
+            : "studio.import.audioSpeechFailed");
+          return;
+        }
+        bytes = speech.bytes; mime = "audio/mpeg"; blob = new Blob([bytes], { type: mime });
+        pendingAudio.asrAudioSource = "companion-speech-mp3";
+        pendingAudio.asrSpeechSha256 = speech.sha256;
+      } else {
+        blob = pendingAudio.file;
+        mime = pendingAudio.mime || "audio/mpeg";
+        if (/^audio\/(mpeg|mp3)$/i.test(mime) || /\.mp3$/i.test(pendingAudio.name || "")) {
+          mime = "audio/mpeg";
+          bytes = pendingAudio.buf ? new Uint8Array(pendingAudio.buf) : new Uint8Array(await blob.arrayBuffer());
+        }
+      }
+      var plan = TC.windowPlan({}, { bytes: bytes, durationSec: pendingAudio.durationSec, mimeType: mime });
+      var store = wordsResumeStore();
+      var meta = { engine: TC.MODEL, sha256: pendingAudio.asrSpeechSha256 || pendingAudio.sha256, durationSec: pendingAudio.durationSec, plan: plan, name: pendingAudio.name || "" };
+      var rkey = store && meta.sha256 ? RS.resumeKey(meta) : null;
+      var prior = rkey ? await store.get(rkey).catch(function () { return null; }) : null;
+      // Сохранения окон идут параллельно распознаванию следующего; очистка и подсказка «продолжить»
+      // ждут их — иначе запоздавшая запись последнего окна воскрешает уже завершённую докачку.
+      var savingWindows = [];
+      setStatus("studio.import.audioTranscribing");
+      var result = await TC.transcribeFile({
+        apiKey: key, fetch: window.fetch.bind(window),
+        onRetryWait: function (wait) {
+          stopWordsCountdown();
+          var started = Date.now();
+          var tick = function () { setStatus("studio.import.wordsRetryWait", retryWaitParams(wait, started, Date.now())); };
+          tick(); wordsCountdown = setInterval(tick, 1000);
+        },
+      }, {
+        blob: blob, mimeType: mime, durationSec: pendingAudio.durationSec, signal: ctrl.signal,
+        doneWindows: prior ? prior.windows : [],
+        onProgress: function (p) {
+          stopWordsCountdown();
+          if (p.windows > 1) setStatus("studio.import.wordsWindow", { k: p.window + 1, n: p.windows });
+        },
+        onWindowDone: function (win) { if (rkey) savingWindows.push(store.putWindow(rkey, meta, win.index, win).catch(function () {})); },
+      });
+      stopWordsCountdown();
+      await Promise.all(savingWindows);
+      if (rkey) await store.clear(rkey).catch(function () {});
+      wordsResume = null;
+      var A2 = window.AsrTranscript;
+      var segments = wordsToSegments(result.words);
+      var parsed = { language: "he", segments: segments, warnings: [] };
+      pendingAudio.asrWords = result.words;
+      pendingAudio.asrWindows = plan;
+      pendingAudio.asrTransport = plan.length > 1 ? "sliced-mp3" : "single-file";
+      pendingAudio.sliceLog = null;
+      pendingAudio.asrSeams = [];
+      pendingAudio.coverageGaps = A2.findCoverageGaps(segments, pendingAudio.durationSec);
+      pendingAudio.healedGaps = [];
+      pendingAudio.rejectedRanges = [];
+      pendingAudio.unreliableMarkRanges = [];
+      pendingAudio.clockCompressedRanges = [];
+      pendingAudio.asrSummary = A2.summarizeAsrRun({
+        durationSec: pendingAudio.durationSec, windows: plan, coverageGaps: pendingAudio.coverageGaps,
+        healedGaps: [], rejectedRanges: [], warnings: [], unreliableMarkRanges: [], clockCompressedRanges: [],
+      });
+      if (!segments.length) { setStatus("studio.import.errNoSpeech"); return; }
+      pendingAudio.parsed = parsed;
+      pendingAudio.validation = A2.validateSegments(segments, pendingAudio.durationSec);
+      showPreview({
+        kind: "audio", source: pendingAudio.name, method: "gemini-transcribe", model: TC.MODEL,
+        warnings: pendingAudio.validation.timingOk ? [] : ["ASR_TIMING_INVALID"],
+        summary: pendingAudio.asrSummary,
+        text: pendingAudio.validation.segments.map(function (s) { return s.text; }).join("\n"),
+      });
+    } catch (e) {
+      stopWordsCountdown();
+      var code = e && WORDS_REASONS[e.code] ? e.code : "OTHER";
+      var reason = tr("transcribe.error." + code);
+      var done = e && Array.isArray(e.doneWindows) ? e.doneWindows.filter(Boolean).length : 0;
+      if (e && e.windowCount > 1 && done > 0) setStatus("studio.import.wordsFailedPartial", { reason: reason, k: done, n: e.windowCount });
+      else setStatus("transcribe.error." + code);
+      Promise.all(savingWindows || []).then(refreshWordsResume).catch(function () {});
+    } finally {
+      wordsRecognition = null;
+      showWordsStop(false);
+      setBusy(false);
+    }
+  }
+
   function ltrRange(a, b) { return "\u2066" + a + "–" + b + "\u2069"; } // U+2066 LRI / U+2069 PDI
 
   function asrGapList(gaps) {
@@ -3557,7 +3717,7 @@
     // Owner decision 2026-10-18: a browser that opted in and holds a pairing token opens on Local.
     // Gemini stays one explicit choice away; a Local error never switches provider by itself.
     var localPreferred = localAsrExperimental() && !!window.LocalAsrClient.getPairingToken();
-    if (provider) provider.value = localPreferred ? "local" : "gemini";
+    if (provider) provider.value = localPreferred ? "local" : "gemini-words"; // Ф1.1: облако по умолчанию — по словам
     setLocalAsrConnectionState(false);
     setLocalAsrPairStatus(null);
     var deleteButton = $("v3ImportLocalAsrDelete");
@@ -3751,6 +3911,9 @@
                transport: pendingAudio.asrTransport || "ranged-file", // S12.5 R9: sliced-mp3 | ranged-file
                chunks: pendingAudio.sliceLog || [], // S12.5 R9: {a,b,byteFrom,byteTo,offsetSec,upMs,asrMs} на чанк
                windows: pendingAudio.asrWindows || null,
+               // Ф1.1: слова Gemini Transcribe едут до сохранения карточки; там они становятся слоем
+               // word_timing и отсюда убираются (MaterialSave.withWordTiming). Правка превью — слова уже не те.
+               words: pendingAudio.asrWords && !editedAway ? pendingAudio.asrWords.map(function (w) { return { w: w.text, s: w.start_ms, e: w.end_ms }; }) : undefined,
                seams: pendingAudio.asrSeams || [],
                coverageGaps: pendingAudio.coverageGaps || [],
                healedGaps: pendingAudio.healedGaps || [],
@@ -4887,6 +5050,7 @@
                            openDownrFromField: openDownrFromField, chooseDownloadedMedia: chooseDownloadedMedia,
                            discardDownrHandoff: discardDownrHandoff,
                            onFileChosen: onFileChosen, chooseAudioFile: chooseAudioFile, onAudioChosen: onAudioChosen, transcribeAudio: transcribeAudio,
+                           stopRecognition: stopRecognition,
                            discardResume: discardResume, pairLocalAsrAuto: pairLocalAsrAuto, onBuildProviderChanged: onBuildProviderChanged, saveBuildKey: saveBuildKey,
                            onAudioProviderChanged: onAudioProviderChanged, pairLocalAsr: pairLocalAsr,
                            onLocalAsrTokenChanged: onLocalAsrTokenChanged,

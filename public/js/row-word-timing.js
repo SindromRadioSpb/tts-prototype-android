@@ -95,9 +95,12 @@
       var next = i + 1 < entries.length && entries[i + 1] ? entries[i + 1].o : n;
       var endO = Number.isInteger(e.end_o) ? Math.min(e.end_o, next) : next;
       if (endO !== e.o + 1) continue;
-      var t = Number(e.t), end = Number(e.end);
-      if (!Number.isFinite(t) || !Number.isFinite(end) || end <= t) continue;
-      out[e.o] = [Math.round(t * 1000), Math.round(end * 1000)];
+      // Studio's own row timing (AsrTranscript.buildRowTiming) records only starts: a row ends where the next entry
+      // begins; the last row runs to the end of the recording.
+      var t = Number(e.t), end = e.end != null ? Number(e.end)
+        : i + 1 < entries.length ? Number(entries[i + 1] && entries[i + 1].t) : Infinity;
+      if (!Number.isFinite(t) || !(end > t) || Number.isNaN(end)) continue;
+      out[e.o] = [Math.round(t * 1000), end === Infinity ? Infinity : Math.round(end * 1000)];
     }
     return out;
   }
@@ -165,6 +168,17 @@
 
   // The Room paints word k in both Hebrew cells: plain words are numbered by the plain text, vocalized by the
   // vocalized text. Only when both count the same words is k the same word in each; otherwise the row has no words.
+  // Ф1.1: a personal recording recognized word by word keeps its words on the passport (asr.words: [{w,s,e}] ms);
+  // its rows are timed only when the card opens, so the layer is built then, from those row times.
+  // rowsWords[i] — the words of row i exactly as wordsFor will be asked about them (rowWords below).
+  function layerFromPassport(audio, rowsWords) {
+    var words = audio && audio.asr && Array.isArray(audio.asr.words) ? audio.asr.words : null;
+    var entries = audio && audio.timing && audio.timing.entries;
+    if (!words || !words.length || !Array.isArray(entries) || !entries.length || !Array.isArray(rowsWords)) return null;
+    var rows = rowsWords.map(function (w, i) { return { order_index: i, words: w || [] }; });
+    return buildLayer(rows, spansFromEntries(entries, rowsWords.length), words);
+  }
+
   function rowWords(plainWords, niqqudWords) {
     var p = Array.isArray(plainWords) ? plainWords : [], v = Array.isArray(niqqudWords) ? niqqudWords : [];
     if (!v.length) return p.length ? p : null;
@@ -181,5 +195,5 @@
   }
 
   return { SCHEMA: SCHEMA, skeleton: skeleton, keyOfWords: keyOfWords, alignRow: alignRow, spansFromEntries: spansFromEntries,
-    buildLayer: buildLayer, validateLayer: validateLayer, wordsFor: wordsFor, rowWords: rowWords, activeWord: activeWord };
+    buildLayer: buildLayer, validateLayer: validateLayer, wordsFor: wordsFor, rowWords: rowWords, layerFromPassport: layerFromPassport, activeWord: activeWord };
 });

@@ -13826,8 +13826,8 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 </div>
 
 <!-- i18n: locales + core module (must load before main script) -->
-<script src="/i18n/locales/ru.js?v=1029"></script>
-<script id="lpOptionalLocales" data-en="/i18n/locales/en.js?v=1029" data-he="/i18n/locales/he.js?v=1029">
+<script src="/i18n/locales/ru.js?v=1031"></script>
+<script id="lpOptionalLocales" data-en="/i18n/locales/en.js?v=1031" data-he="/i18n/locales/he.js?v=1031">
   // Existing callers translate synchronously during boot. Insert the saved language
   // at this parser position so it is ready before those callers execute.
   try {
@@ -13993,7 +13993,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <script src="/js/youtube-asr.js?v=593"></script>
 <script src="/js/table-source-recovery.js?v=551"></script>
 <script src="/js/learning-material-task.js?v=797"></script>
-<script src="/js/learning-material-task-ui.js?v=971"></script>
+<script src="/js/learning-material-task-ui.js?v=1031"></script>
 <script src="/js/portable-learning-package-core.js?v=742"></script>
 <script src="/js/import-center-core.js?v=527"></script>
 <script src="/js/catalog-discovery-core.js?v=975"></script>
@@ -14008,7 +14008,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <script src="/js/material-open.js?v=815"></script>
 <script src="/js/benyehuda-learning-niqqud.js?v=734"></script>
 <script src="/js/benyehuda-learning-niqqud-manifest.js?v=734"></script>
-<script src="/js/material-save.js?v=734"></script>
+<script src="/js/material-save.js?v=1031"></script>
 <script src="/js/studio-session.js?v=723"></script>
 <script src="/js/studio-media-package.js?v=796"></script>
 <script src="/js/studio-media-editor.js?v=628"></script>
@@ -14026,9 +14026,10 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <!-- S12.5 sliced-mp3 transport — pure mp3 frame-map slicer (window.Mp3Slice), no cross-deps
      of its own, but must load before studio-import.js which consumes it in transcribeAudio(). -->
 <script src="/js/mp3-slice.js"></script>
-<script src="/js/transcribe-client.js?v=1010"></script>
+<script src="/js/transcribe-client.js?v=1031"></script>
+<script src="/js/transcribe-resume-store.js?v=1031"></script>
 <script src="/js/word-timing-layer.js?v=1010"></script>
-<script src="/js/row-word-timing.js?v=1029"></script>
+<script src="/js/row-word-timing.js?v=1031"></script>
 <script src="/js/live-transcribe-client.js?v=1010"></script>
 <script src="/js/transcribe-notice.js?v=1010"></script>
 <!-- E1 — ядро формата «карточка текста» v1/v2 (build/detect/adapt). Чистые функции,
@@ -14041,7 +14042,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <script src="/js/table-presets.js?v=782"></script>
 <script src="/js/world-activity.js?v=799"></script>
 <script src="/js/world-boot.js?v=908"></script>
-<script src="/js/media-host.js?v=783"></script>
+<script src="/js/media-host.js?v=1031"></script>
 <!-- «Статус слов» + морф-карточка на тапе (спека 2026-08-05): общий хост памяти слова
      (одна реализация с Залом, форк запрещён) + студийный адаптер. -->
 <script src="/js/public-word-audio.js?v=453"></script>
@@ -14070,7 +14071,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 
 <!-- W1 Studio Ingest client — Import modal (URL/file/photo → #inputText). -->
 <script src="/js/studio-import-resume.js?v=789" defer></script>
-<script src="/js/studio-import.js?v=802" defer></script>
+<script src="/js/studio-import.js?v=1031" defer></script>
 <script src="/js/iphone-downloader-core.js?v=1" defer></script>
 <script src="/js/iphone-downloader-entry.js?v=1" defer></script>
 
@@ -14138,7 +14139,7 @@ async function v3EnsureApkgExport() {
     // tests/i18n.smoke.js (Suite 10) валит сборку при расхождении.
     // Потребители: stale-tab guard транскрипции (studio-import.js), штамп
     // провенанса asr.codeVersion, source_client_version синка (cloud-sync.js).
-    window.APP_VERSION = "3.11.1030";
+    window.APP_VERSION = "3.11.1031";
 
     // ── LOCAL MODE (OPFS storage on device) ───────────────────────────────────
     // D5 kill switch: if a previous /api/client-config response stashed
@@ -52741,6 +52742,7 @@ document.addEventListener("i18n:changed", function () {
             <label for="v3ImportAudioProvider" data-i18n="studio.import.audioProviderLabel">Распознавание</label>
             <select id="v3ImportAudioProvider" class="provider-select"
                     onchange="StudioImport.onAudioProviderChanged()">
+              <option value="gemini-words" selected data-i18n="studio.import.audioProviderWords">Gemini Transcribe — по словам (облако)</option>
               <option value="gemini" data-i18n="studio.import.audioProviderGemini">Gemini (облако)</option>
               <option value="local" data-i18n="studio.import.audioProviderLocal">Local companion (эксперимент)</option>
             </select>
@@ -52839,6 +52841,8 @@ document.addEventListener("i18n:changed", function () {
             </section>
             <button type="button" id="v3ImportAudioGo" class="btn-secondary"
                     onclick="StudioImport.transcribeAudio()"></button>
+            <button type="button" id="v3ImportAsrStop" class="btn-secondary" hidden
+                    onclick="StudioImport.stopRecognition()" data-i18n="studio.import.wordsStop">Остановить</button>
             <button type="button" id="v3ImportLocalAsrCancel" class="btn-secondary" hidden
                     onclick="StudioImport.cancelLocalAsr()" data-i18n="studio.import.localAsrCancel">Отменить local job</button>
             <button type="button" id="v3ImportLocalAsrRetry" class="btn-secondary" hidden

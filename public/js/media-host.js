@@ -875,6 +875,8 @@
     var getRowCount = opts.getRowCount || function () { return 0; };
     var onRangeChange = opts.onRangeChange || null;
     var stopOtherAudio = opts.stopOtherAudio || null;
+    // Word sync for a local/streamed original (Ф1.1): the Room's per-row word times; without it only rows follow.
+    var getWordsForRow = typeof opts.getWordsForRow === "function" ? opts.getWordsForRow : null;
     var url = null, identity = null;
     function playerEl() { return document.getElementById(playerId); }
     function destroy() {
@@ -920,7 +922,8 @@
       var entries = audio.timing ? audio.timing.entries : null;
       var syncNote = stage.querySelector('[data-i18n="studio.media.sourceSync"]');
       if (syncNote) syncNote.hidden = !entries;
-      window.StudioMediaKaraoke.bind({ media: player, entries: entries, rowCount: getRowCount(), onRangeChange: onRangeChange, stopOtherAudio: stopOtherAudio });
+      window.StudioMediaKaraoke.bind({ media: player, entries: entries, rowCount: getRowCount(), onRangeChange: onRangeChange, stopOtherAudio: stopOtherAudio,
+        wordsForRow: getWordsForRow ? getWordsForRow() : undefined });
       player.onseeked = function () { try { window.StudioMediaKaraoke.syncCurrent(true); } catch (_) {} };   // перемотка ученика = позиция
       return player;
     }

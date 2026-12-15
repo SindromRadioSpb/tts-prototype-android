@@ -111,3 +111,20 @@ test('rowWords: the vocalized words, only when the plain cell counts the same wo
   assert.deepEqual(R.rowWords([], ['שָׁלוֹם']), ['שָׁלוֹם']);
   assert.equal(R.rowWords(['צה', 'ל'], ['צה״ל']), null);   // ASCII quote splits the plain word: offsets would shift
 });
+
+test('Ф1.1 layerFromPassport: a personal recording builds its layer at open from the rows timing and the recognized words', () => {
+  const R = require('../public/js/row-word-timing.js');
+  const audio = { timing: { entries: [{ o: 0, t: 0, end: 2 }, { o: 1, t: 2, end: 4 }] },
+    asr: { words: [{ w: 'שלום', s: 100, e: 500 }, { w: 'לכולם', s: 600, e: 1200 }, { w: 'היום', s: 2100, e: 2500 }, { w: 'נדבר', s: 2600, e: 3000 }] } };
+  const rowsWords = [['שלום', 'לכולם'], ['היום', 'נדבר']];
+  const layer = R.layerFromPassport(audio, rowsWords);
+  assert.deepEqual(R.wordsFor(layer, 1, rowsWords[1]), [[2100, 2500], [2600, 3000]]);
+  assert.equal(R.layerFromPassport({ timing: null, asr: audio.asr }, rowsWords), null);
+  assert.equal(R.layerFromPassport({ timing: audio.timing, asr: {} }, rowsWords), null);
+});
+
+test('Ф1.1 Studio row timing has no end: a row ends where the next begins, the last runs to the end', () => {
+  const R = require('../public/js/row-word-timing.js');
+  assert.deepEqual(R.spansFromEntries([{ o: 0, t: 0.64 }, { o: 1, t: 15.4 }, { o: 2, t: 20 }], 3), [[640, 15400], [15400, 20000], [20000, Infinity]]);
+  assert.deepEqual(R.spansFromEntries([{ o: 0, t: 1, end: 2 }, { o: 1, t: 3, end: 4 }], 2), [[1000, 2000], [3000, 4000]]);
+});

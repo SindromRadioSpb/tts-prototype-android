@@ -77,7 +77,7 @@
   function classifyTranscribeError(status, bodyText) {
     var body = String(bodyText || '');
     if (status === 401 || status === 403 || (status === 400 && /api key/i.test(body))) return { code: 'KEY', retryable: false };
-    if (status === 429) return { code: 'QUOTA', retryable: !/per day/i.test(body) };
+    if (status === 429) return /per day/i.test(body) ? { code: 'QUOTA_DAY', retryable: false } : { code: 'QUOTA', retryable: true };
     if (status === 500 || status === 503) return { code: 'OVERLOADED', retryable: true };
     if (status === 400 && /mime_type|unsupported/i.test(body)) return { code: 'FORMAT', retryable: false };
     return { code: 'OTHER', retryable: false };
@@ -182,48 +182,89 @@
 
   // Пилот 2026-12-15: на свежей модели 503 «перегрузка» шли сериями дольше 10 с — повтор через
   // 5 с дважды не спасал. Паузы растут: 10 с, 30 с, 60 с.
-  var RETRY_DELAYS_MS = [10000, 30000, 60000];
+  // Ф1.1 (пилот 2026-12-15: окно ждало ~20 мин): бесплатный тариф часто перегружен — повторяем
+  // терпеливо, ≈18 мин на окно, и объявляем каждое ожидание, чтобы ученик видел, что происходит.
+  var RETRY_DELAYS_MS = [10000, 30000, 60000, 120000, 300000, 600000];
 
-  async function withRetry(deps, fn) {
-    var sleep = sleepOf(deps);
+  function aborted() { return fail('ABORTED', 'Stopped', { retryable: false }); }
+  function waitFor(deps, ms, signal) {
+    if (deps.sleep) return deps.sleep(ms);
+    return new Promise(function (resolve, reject) {
+      if (signal && signal.aborted) { reject(aborted()); return; }
+      var timer = setTimeout(function () { if (signal) signal.removeEventListener('abort', onAbort); resolve(); }, ms);
+      function onAbort() { clearTimeout(timer); reject(aborted()); }
+      if (signal) signal.addEventListener('abort', onAbort, { once: true });
+    });
+  }
+
+  async function withRetry(deps, fn, signal) {
     var delays = deps.retryDelaysMs || RETRY_DELAYS_MS;
     for (var attempt = 0; ; attempt++) {
+      if (signal && signal.aborted) throw aborted();
       try { return await fn(); } catch (e) {
+        if (signal && signal.aborted) throw aborted();
         if (!e.retryable || attempt >= delays.length) throw e;
-        await sleep(delays[attempt]);
+        if (deps.onRetryWait) deps.onRetryWait({ attempt: attempt + 1, of: delays.length, delayMs: delays[attempt], code: e.code });
+        await waitFor(deps, delays[attempt], signal);
       }
     }
   }
 
+  function chunksOf(deps, u8, o) {
+    var durationSec = Number(o.durationSec) || 0;
+    var slicer = deps.Mp3Slice || (typeof globalThis !== 'undefined' && globalThis.Mp3Slice);
+    var windowsOf = deps.asrWindows || (typeof globalThis !== 'undefined' && globalThis.AsrTranscript && globalThis.AsrTranscript.asrWindows);
+    if (!(durationSec > WINDOW_SEC && /mpeg|mp3/i.test(o.mimeType || '') && slicer && windowsOf && u8)) return null;
+    var map = slicer.buildFrameMap(u8);
+    return slicer.isSliceable(map, durationSec) ? slicer.sliceChunks(u8, windowsOf(durationSec), map) : null;
+  }
+
+  // Окна, на которые transcribeFile разрежет запись: ключ докачки (Ф1.1). opts: { bytes, durationSec, mimeType }.
+  function windowPlan(deps, opts) {
+    var chunks = chunksOf(deps || {}, opts.bytes, opts);
+    if (!chunks || chunks.length < 2) return [{ startSec: 0, endSec: Number(opts.durationSec) || 0 }];
+    return chunks.map(function (c) { return { startSec: c.startSec, endSec: c.endSec }; });
+  }
+
+  // opts.doneWindows — готовые окна прошлого захода (по индексу, слова уже в абсолютном времени): не запрашиваются.
+  // opts.onWindowDone — после каждого нового окна; opts.signal — «Остановить». Ошибка несёт doneWindows и windowCount.
   async function transcribeFile(deps, opts) {
     var o = opts || {};
     var durationSec = Number(o.durationSec) || 0;
     var progress = o.onProgress || function () {};
-    var slicer = deps.Mp3Slice || (typeof globalThis !== 'undefined' && globalThis.Mp3Slice);
-    var windowsOf = deps.asrWindows || (typeof globalThis !== 'undefined' && globalThis.AsrTranscript && globalThis.AsrTranscript.asrWindows);
-    var chunks = null;
-    if (durationSec > WINDOW_SEC && /mpeg|mp3/i.test(o.mimeType || '') && slicer && windowsOf) {
-      var u8 = new Uint8Array(await o.blob.arrayBuffer());
-      var map = slicer.buildFrameMap(u8);
-      if (slicer.isSliceable(map, durationSec)) chunks = slicer.sliceChunks(u8, windowsOf(durationSec), map);
-    }
+    var signal = o.signal || null;
+    var done = Array.isArray(o.doneWindows) ? o.doneWindows : [];
+    var net = signal ? Object.assign({}, deps, { fetch: function (url, init) { return deps.fetch(url, Object.assign({}, init, { signal: signal })); } }) : deps;
+    var needsBytes = durationSec > WINDOW_SEC && /mpeg|mp3/i.test(o.mimeType || '');
+    var chunks = needsBytes ? chunksOf(deps, new Uint8Array(await o.blob.arrayBuffer()), o) : null;
     var call = async function (blob, dur) {
-      var up = await withRetry(deps, function () { return uploadAudio(deps, blob, o.mimeType); });
-      return withRetry(deps, function () { return transcribeOnce(deps, Object.assign({}, o, { fileUri: up.uri, mimeType: up.mimeType, durationSec: dur })); });
+      var up = await withRetry(deps, function () { return uploadAudio(net, blob, o.mimeType); }, signal);
+      return withRetry(deps, function () { return transcribeOnce(net, Object.assign({}, o, { fileUri: up.uri, mimeType: up.mimeType, durationSec: dur })); }, signal);
     };
+    var ready = function (w) { return w && Array.isArray(w.words); };
     if (!chunks || chunks.length < 2) {
       progress({ window: 0, windows: 1 });
-      var one = await call(o.blob, durationSec);
+      var one;
+      if (ready(done[0])) one = { text: done[0].words.map(function (w) { return w.text; }).join(' '), words: done[0].words };
+      else {
+        try { one = await call(o.blob, durationSec); }
+        catch (e) { e.doneWindows = [null]; e.windowCount = 1; throw e; }
+        if (o.onWindowDone) o.onWindowDone({ index: 0, windows: 1, startSec: 0, endSec: durationSec, words: one.words });
+      }
       if (!one.words.length && !one.text.trim()) throw fail('NO_SPEECH', 'No speech recognized');
       return { text: one.text, words: one.words, windows: 1 };
     }
-    var per = [];
+    var per = chunks.map(function () { return null; });
     for (var k = 0; k < chunks.length; k++) {
-      progress({ window: k, windows: chunks.length });
       var c = chunks[k];
-      var n = await call(new Blob([c.bytes], { type: o.mimeType }), c.endSec - c.startSec);
+      if (ready(done[k])) { per[k] = { startSec: c.startSec, endSec: c.endSec, words: done[k].words }; continue; }
+      progress({ window: k, windows: chunks.length });
+      var n;
+      try { n = await call(new Blob([c.bytes], { type: o.mimeType }), c.endSec - c.startSec); }
+      catch (e) { e.doneWindows = per.slice(); e.windowCount = chunks.length; throw e; }
       // char_start/char_end относятся к тексту окна; после шва текст собирается из слов заново.
-      per.push({ startSec: c.startSec, endSec: c.endSec, words: shiftWords(n.words, Math.round(c.startSec * 1000)).map(function (w) { return Object.assign(w, { char_start: null, char_end: null }); }) });
+      per[k] = { startSec: c.startSec, endSec: c.endSec, words: shiftWords(n.words, Math.round(c.startSec * 1000)).map(function (w) { return Object.assign(w, { char_start: null, char_end: null }); }) };
+      if (o.onWindowDone) o.onWindowDone({ index: k, windows: chunks.length, startSec: c.startSec, endSec: c.endSec, words: per[k].words });
     }
     var words = stitchWindowWords(per);
     if (!words.length) throw fail('NO_SPEECH', 'No speech in any window');
@@ -236,6 +277,8 @@
     uploadAudio: uploadAudio,
     transcribeOnce: transcribeOnce,
     transcribeFile: transcribeFile,
+    windowPlan: windowPlan,
+    RETRY_DELAYS_MS: RETRY_DELAYS_MS,
     stitchWindowWords: stitchWindowWords,
     shiftWords: shiftWords,
     parseOffsetMs: parseOffsetMs,

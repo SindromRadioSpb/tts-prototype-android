@@ -17,7 +17,9 @@ test("Local provider UI is hidden until opt-in and opens on Local only with a pa
   const select = html.match(/<select id="v3ImportAudioProvider"[\s\S]*?<\/select>/)[0];
   assert.ok(select.indexOf('value="gemini"') < select.indexOf('value="local"'));
   assert.match(studio, /var localPreferred = localAsrExperimental\(\) && !!window\.LocalAsrClient\.getPairingToken\(\);/);
-  assert.match(studio, /provider\.value = localPreferred \? "local" : "gemini";/);
+  // Ф1.1 (2026-12-15): the cloud default is Gemini Transcribe word by word; Local still wins only with a pairing token.
+  assert.match(studio, /provider\.value = localPreferred \? "local" : "gemini-words";/);
+  assert.ok(select.indexOf('value="gemini-words"') < select.indexOf('value="gemini"'));
   assert.match(studio, /LocalAsrClient\.isExperimentalEnabled\(\)/);
 });
 

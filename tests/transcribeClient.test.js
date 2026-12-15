@@ -43,7 +43,7 @@ test('assertAudioIngested rejects the silent YouTube "success"', () => {
 test('classifyTranscribeError names the reason', () => {
   assert.deepEqual(T.classifyTranscribeError(401, '{}'), { code: 'KEY', retryable: false });
   assert.deepEqual(T.classifyTranscribeError(400, '{"error":{"message":"API key not valid"}}'), { code: 'KEY', retryable: false });
-  assert.deepEqual(T.classifyTranscribeError(429, 'Quota exceeded for requests per day'), { code: 'QUOTA', retryable: false });
+  assert.deepEqual(T.classifyTranscribeError(429, 'Quota exceeded for requests per day'), { code: 'QUOTA_DAY', retryable: false });
   assert.deepEqual(T.classifyTranscribeError(429, 'Resource exhausted per minute'), { code: 'QUOTA', retryable: true });
   assert.deepEqual(T.classifyTranscribeError(503, 'overloaded'), { code: 'OVERLOADED', retryable: true });
   assert.deepEqual(T.classifyTranscribeError(400, "Unsupported mime_type '' in audio content."), { code: 'FORMAT', retryable: false });
@@ -81,7 +81,7 @@ test('transcribeOnce: key only in header, real Hebrew response, YouTube-style em
   const empty = { apiKey: 'k', fetch: fakeFetch([[/interactions/, () => jsonResp(200, YT_EMPTY)]]) };
   await assert.rejects(T.transcribeOnce(empty, { fileUri: 'u', mimeType: 'audio/mpeg', durationSec: 60 }), e => e.code === 'AUDIO_NOT_INGESTED');
   const quota = { apiKey: 'k', fetch: fakeFetch([[/interactions/, () => jsonResp(429, 'Quota exceeded for requests per day')]]) };
-  await assert.rejects(T.transcribeOnce(quota, { fileUri: 'u', mimeType: 'audio/mpeg', durationSec: 60 }), e => e.code === 'QUOTA' && e.retryable === false);
+  await assert.rejects(T.transcribeOnce(quota, { fileUri: 'u', mimeType: 'audio/mpeg', durationSec: 60 }), e => e.code === 'QUOTA_DAY' && e.retryable === false);
 });
 
 test('uploadAudio: resumable upload then waits for ACTIVE', async () => {
@@ -170,4 +170,76 @@ test('review #5: a silent window (audio ingested, no speech) does not fail a lon
     [/interactions/, () => jsonResp(200, silent)],
   ]) };
   await assert.rejects(T.transcribeFile(allSilent, { blob: new Blob([new Uint8Array(8)]), mimeType: 'audio/mpeg', durationSec: 30 }), e => e.code === 'NO_SPEECH');
+});
+
+// ── Ф1.1: окна с докачкой и длинные повторы ──────────────────────────────────────────────
+function oneWord(text, sec) {
+  return { steps: [{ content: [{ text, annotations: [{ type: 'word_info', text, start_index: 0, end_index: Buffer.byteLength(text), start_offset: sec + '.000s', end_offset: sec + '.400s' }] }] }], usage: { input_tokens_by_modality: [{ modality: 'audio', tokens: 9 }], total_output_tokens: 1 } };
+}
+const threeChunks = {
+  buildFrameMap: () => ({}), isSliceable: () => true,
+  sliceChunks: () => [{ startSec: 0, endSec: 900, bytes: new Uint8Array(4) }, { startSec: 870, endSec: 1770, bytes: new Uint8Array(4) }, { startSec: 1740, endSec: 2000, bytes: new Uint8Array(4) }],
+};
+function windowedDeps(answers, extra = {}) {
+  let call = 0; const calls = [];
+  const deps = { apiKey: 'k', sleep: async () => {}, Mp3Slice: threeChunks, asrWindows: () => [], ...extra, fetch: fakeFetch([
+    [/upload\/v1beta\/files$/, () => jsonResp(200, {}, { 'x-goog-upload-url': 'https://up/1' })],
+    [/^https:\/\/up\/1/, () => jsonResp(200, { file: { uri: 'https://f/x', name: 'files/x', state: 'ACTIVE' } })],
+    [/interactions/, () => { calls.push(call); return answers[call++](); }],
+  ]) };
+  return { deps, calls };
+}
+const long = { blob: new Blob([new Uint8Array(8)]), mimeType: 'audio/mpeg', durationSec: 2000 };
+
+test('Ф1.1 windowPlan gives the same windows the slicer cuts', () => {
+  const plan = T.windowPlan({ Mp3Slice: threeChunks, asrWindows: () => [] }, { ...long, bytes: new Uint8Array(8) });
+  assert.deepEqual(plan, [{ startSec: 0, endSec: 900 }, { startSec: 870, endSec: 1770 }, { startSec: 1740, endSec: 2000 }]);
+});
+
+test('Ф1.1 finished windows are not requested again and every new window is reported', async () => {
+  const { deps, calls } = windowedDeps([() => jsonResp(200, oneWord('ג', 20))]);
+  const done = [];
+  const r = await T.transcribeFile(deps, { ...long,
+    doneWindows: [{ startSec: 0, endSec: 900, words: [{ text: 'א', start_ms: 1000, end_ms: 1400 }] }, { startSec: 870, endSec: 1770, words: [{ text: 'ב', start_ms: 900000, end_ms: 900400 }] }],
+    onWindowDone: w => done.push([w.index, w.windows, w.words.map(x => [x.text, x.start_ms])]) });
+  assert.equal(calls.length, 1);
+  assert.deepEqual(done, [[2, 3, [['ג', 1760000]]]]);
+  assert.deepEqual(r.words.map(w => w.text), ['א', 'ב', 'ג']);
+});
+
+test('Ф1.1 a window that fails carries the finished ones', async () => {
+  const { deps } = windowedDeps([() => jsonResp(200, oneWord('א', 1)), () => jsonResp(400, 'bad')]);
+  await assert.rejects(T.transcribeFile(deps, long), e => {
+    assert.equal(e.windowCount, 3);
+    assert.equal(e.doneWindows.filter(Boolean).length, 1);
+    assert.deepEqual(e.doneWindows[0].words.map(w => w.text), ['א']);
+    return true;
+  });
+});
+
+test('Ф1.1 long retries: six growing pauses, each announced first', async () => {
+  const pauses = [], waits = [];
+  const answers = Array.from({ length: 6 }, () => () => jsonResp(503, 'overloaded')).concat([() => jsonResp(200, HE)]);
+  const { deps } = windowedDeps(answers, { sleep: async ms => { pauses.push(ms); }, onRetryWait: w => waits.push([w.attempt, w.of, w.delayMs, w.code]) });
+  await T.transcribeFile(deps, { blob: new Blob([new Uint8Array(8)]), mimeType: 'audio/mpeg', durationSec: 18 });
+  assert.deepEqual(pauses, [10000, 30000, 60000, 120000, 300000, 600000]);
+  assert.deepEqual(waits[3], [4, 6, 120000, 'OVERLOADED']);
+});
+
+test('Ф1.1 the daily quota stops at once', async () => {
+  let n = 0;
+  const { deps } = windowedDeps([() => { n++; return jsonResp(429, 'Quota exceeded for requests per day'); }]);
+  await assert.rejects(T.transcribeFile(deps, { blob: new Blob([new Uint8Array(8)]), mimeType: 'audio/mpeg', durationSec: 18 }), e => e.code === 'QUOTA_DAY' && !e.retryable);
+  assert.equal(n, 1);
+});
+
+test('Ф1.1 Stop during a retry pause ends the wait without another request', async () => {
+  const ctrl = new AbortController();
+  let n = 0;
+  const { deps } = windowedDeps(Array.from({ length: 7 }, () => () => { n++; return jsonResp(503, 'x'); }), {
+    sleep: undefined, onRetryWait: () => setTimeout(() => ctrl.abort(), 5) });
+  const t0 = Date.now();
+  await assert.rejects(T.transcribeFile(deps, { blob: new Blob([new Uint8Array(8)]), mimeType: 'audio/mpeg', durationSec: 18, signal: ctrl.signal }), e => e.code === 'ABORTED');
+  assert.equal(n, 1);
+  assert.ok(Date.now() - t0 < 2000);
 });

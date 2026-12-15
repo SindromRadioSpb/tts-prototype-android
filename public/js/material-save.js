@@ -23,13 +23,36 @@
       tableModelMeta: clone(initial.tableModelMeta), audio: clone(initial.audio), ttsProfile: clone(initial.ttsProfile),
       isCurrent, assertCurrent() { if (!isCurrent()) throw changed(); } };
   }
+  // Ф1.1 (spec 2026-12-15-transcribe-f1-studio-words-design.md §3.6): a recording recognized word by word carries
+  // its words on the passport only until the card is saved. Here they become the card's word layer (the same
+  // source_meta.word_timing the Reading Room reads for the Mediatheque), aligned to the rows as saved: a row edited
+  // away from what was spoken gets no words. The raw list is not kept.
+  function lib(name, file) { return globalThis[name] || (typeof module === 'object' && module.exports ? require(file) : null); }
+  function withWordTiming(meta, rows) {
+    const audio = meta && meta.source && meta.source.audio;
+    const words = audio && audio.asr && Array.isArray(audio.asr.words) ? audio.asr.words : null;
+    if (!words) return meta;
+    // Studio times rows when the card opens (MediaHost), not here: without row times the words stay on the passport
+    // and the Room builds the layer at open (RowWordTiming.layerFromPassport).
+    const entries = audio.timing && audio.timing.entries;
+    if (!Array.isArray(entries) || !entries.length) return meta;
+    const RWT = lib('RowWordTiming', './row-word-timing.js'), RM = lib('ReaderMorph', './reader-morph.js');
+    if (!RWT || !RM) return meta;
+    const out = clone(meta), list = Array.isArray(rows) ? rows : [];
+    delete out.source.audio.asr.words;
+    const layer = RWT.buildLayer(list.map((r, i) => ({ order_index: i,
+      words: RWT.rowWords(RM.words(String(r && (r.he || r.he_plain) || '')), RM.words(String(r && r.he_niqqud || ''))) })),
+      RWT.spansFromEntries(audio.timing && audio.timing.entries, list.length), words);
+    if (layer) out.word_timing = layer; else delete out.word_timing;
+    return out;
+  }
   // Prepare synchronously before quota, DB or media resolution can yield to another action.
   function prepare(save, meta, normalizeTags) {
     const options = clone(meta && typeof meta === 'object' ? meta : {}) || {};
     const api = globalThis.BenYehudaLearningNiqqud;
     const rows = clone(save.rows).map(row => api ? api.restoreSource(row) : row);
     const payload = { sourceText: save.sourceText, rows, ttsProfile: clone(save.ttsProfile),
-      tableModelMeta: clone(save.tableModelMeta), tags: normalizeTags(options.tags) };
+      tableModelMeta: withWordTiming(clone(save.tableModelMeta), rows), tags: normalizeTags(options.tags) };
     for (const key of ['title', 'level', 'source', 'topic']) payload[key] = String(options[key] || '').trim() || null;
     return { save, payload, options };
   }
@@ -257,5 +280,5 @@
 
     return { text };
   }
-  return { capture, prepare, commitCreate, commitUpdate };
+  return { capture, prepare, commitCreate, commitUpdate, withWordTiming };
 });
