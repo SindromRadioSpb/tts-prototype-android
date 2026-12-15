@@ -96,7 +96,8 @@ async function main() {
     }
     return fetch(url, init);
   };
-  const deps = { apiKey: key.trim(), fetch: pacedFetch };
+  // Пилот терпеливее продукта: свежая модель часто отвечает 503 (2026-12-15) — повторы до ~40 мин на окно.
+  const deps = { apiKey: key.trim(), fetch: pacedFetch, retryDelaysMs: [60000, 120000, 300000, 600000, 900000, 900000] };
 
   const seg = JSON.parse(fs.readFileSync(whisper, 'utf8'));
   const A = (Array.isArray(seg) ? seg : seg.segments).flatMap(s => (s.words || []).map(w => ({ text: String(w.word).trim(), start_ms: Math.round(w.start * 1000), end_ms: Math.round(w.end * 1000) })));

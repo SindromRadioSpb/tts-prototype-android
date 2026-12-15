@@ -1,0 +1,59 @@
+{
+  "audio": "A6HMe1m2mfg.m4a",
+  "durationSec": 3414,
+  "date": "2026-12-15T20:38:16.858Z",
+  "words": {
+    "A_whisper": 7711,
+    "B_single": 7807,
+    "C_windowed": 7730
+  },
+  "seconds": {
+    "B_single": 149,
+    "C_windowed": 1373
+  },
+  "B_single_error": null,
+  "gaps30s": {
+    "A_whisper": {
+      "count": 0,
+      "totalSec": 0,
+      "list": []
+    },
+    "B_single": {
+      "count": 0,
+      "totalSec": 0,
+      "list": []
+    },
+    "C_windowed": {
+      "count": 0,
+      "totalSec": 0,
+      "list": []
+    }
+  },
+  "A_vs_B": {
+    "disagreement": 0.22850473349760084,
+    "substitutions": 1098,
+    "insertions": 380,
+    "deletions": 284,
+    "timing": {
+      "matched": 6329,
+      "medianAbsMs": 100,
+      "shareOver2s": 0.01027018486332754
+    }
+  },
+  "A_vs_C": {
+    "disagreement": 0.22889378809492933,
+    "timing": {
+      "matched": 6274,
+      "medianAbsMs": 140,
+      "shareOver2s": 0.0022314313037934334
+    }
+  },
+  "B_vs_C": {
+    "disagreement": 0.1289868067119252,
+    "timing": {
+      "matched": 6949,
+      "medianAbsMs": 49,
+      "shareOver2s": 0.007483091092243488
+    }
+  }
+}
