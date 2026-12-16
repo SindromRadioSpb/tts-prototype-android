@@ -167,3 +167,19 @@ rendered zero private rows and revocation blocked the verified original.
 The browser assertion was scoped to the player inside the Hall content, not
 the dormant standard Room audio element. Actual Studio UI import/saving,
 the returning service-worker profile, deployment and iPhone remain open.
+
+### Studio → independent Chrome, 16 December
+
+Use the same browser harness with FRESH_MEDIA_STUDIO_UI=1 to run the
+ordinary Studio import dialog with a new synthetic WAV and paired HE/RU
+subtitles. Only the external niqqud-model response is supplied by the test;
+the import, opt-in toggle, task save, producer verification, database,
+private link, Hall worker and audio element are real. The first Studio
+response returned HTTP 201. The Hall opened that new Studio-generated
+release with 6/6 context rows and 5/6 replay controls in a second clean
+profile. The two repeated occurrences played at 3.550–4.616 s and
+12.050–13.120 s. Both the owner and non-owner were synthetic test sessions.
+With FRESH_MEDIA_LOCAL_PREVIEW=1, the verified run leaves a two-hour,
+loopback-only synthetic replay preview that does not need file import.
+The fixture WAV is generated and served only from the loopback test host.
+No paid recognition, returning-app update, production or iPhone was tested.

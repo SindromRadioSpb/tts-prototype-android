@@ -528,6 +528,16 @@
       const url=URL.createObjectURL(blob),a=element('a');a.href=url;a.download='material-task-'+job.id+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
     });
     if(job.package){button(rare||actions,t('download'),async()=>{try{await operations.download(job);status.textContent=t('downloaded');}catch(_){status.textContent=t('error');}});}
+    if(job.saved_text_id&&job.input?.fresh_synthetic_pilot===true){
+      const pilotId=job.fresh_media_pilot_receipt?.id;
+      if(typeof pilotId==='string'&&/^fm-[a-f0-9]{32}$/.test(pilotId)){
+        const pilotLink=element('a',({ru:'Открыть тестовый урок в Зале',en:'Open the test lesson in the Hall',he:'פתיחת שיעור הבדיקה בחדר הקריאה'})[document.documentElement.lang]||'Open the test lesson in the Hall');
+        pilotLink.href='/library.html?fresh_media_v1='+pilotId;pilotLink.id='lmtFreshSyntheticHallLink';
+        actions.append(pilotLink);
+      }else{
+        actions.append(element('p',({ru:'Урок сохранён локально. Тестовая доставка не подтверждена.',en:'Lesson saved locally. Test delivery was not confirmed.',he:'השיעור נשמר מקומית. המסירה לבדיקה לא אושרה.'})[document.documentElement.lang]||'Lesson saved locally. Test delivery was not confirmed.'));
+      }
+    }
     if(job.saved_text_id&&!finale)button(actions,t('open'),async()=>{try{await operations.openMaterial(job);d.close();}catch(_){status.textContent=t('error');}});
     if(job.saved_text_id&&!finale&&job.transcript?.timing?.verdict!=='verified'&&window.StudyTimingRepair)button(actions,
       ({ru:'Восстановить синхронизацию',en:'Restore synchronization',he:'שחזור סנכרון'}[document.documentElement.lang]||'Restore synchronization'),()=>StudyTimingRepair.open(job.saved_text_id));
@@ -706,7 +716,18 @@
       const help=element('p',t('filesDictaHelp'));help.className='lmt-price-note';
       d.insertBefore(box,actions);d.insertBefore(help,actions);
     }
-    const startButton=button(actions,t('start'),async()=>{startButton.disabled=true;try{const originUrl=origin?String(origin.value||'').trim():'';const job=await LearningMaterialTask.create({...input,title:title.value,table_quote:quoted,timing_quote:timingQuoted,...glossChoice.value(),...(fromFiles?{subtitle_table:{...input.subtitle_table,dicta_consent:!!(dictaBox&&dictaBox.checked)}}:{}),...(originUrl?{youtube_origin:{url:originUrl}}:{})});await store.add(job);try{if(typeof hooks.onCreated==='function')hooks.onCreated(job);}catch(_){}liveState.expectedSec=expectedSec;await execute(job.id,d);}catch(error){const message=element('p',t(error.code||error.message)||t('error'));message.setAttribute('role','alert');d.append(message);startButton.disabled=false;}});
+    let syntheticPilotBox=null;
+    const sourceWav=input.import_meta?.captions?.media;
+    if(fromFiles&&sourceWav?.sha256==='7c2593378fa0f279307d0b5da555c998ef3405e7a2401203a3b1f96b5e1a6c20'&&sourceWav.sizeBytes===544044){
+      const box=element('label');box.className='lmt-word-gloss-option';box.hidden=true;box.style.display='none';
+      syntheticPilotBox=document.createElement('input');syntheticPilotBox.type='checkbox';
+      syntheticPilotBox.id='lmtFreshSyntheticPilot';
+      box.append(syntheticPilotBox,element('span',({ru:'Подготовить закрытую ссылку на тестовую запись для другого устройства. Локальный файл не загружается.',en:'Prepare a private link for this test recording. The local file is not uploaded.',he:'הכנת קישור פרטי להקלטת הבדיקה. הקובץ המקומי אינו מועלה.'})[document.documentElement.lang]||'Prepare a private test link.'));
+      d.insertBefore(box,actions);
+      fetch('/api/me/fresh-media/v1/studio-synthetic',{credentials:'same-origin',cache:'no-store',redirect:'error'})
+        .then(r=>{if(r.ok&&d.open){box.hidden=false;box.style.removeProperty('display');}}).catch(()=>{});
+    }
+    const startButton=button(actions,t('start'),async()=>{startButton.disabled=true;try{const originUrl=origin?String(origin.value||'').trim():'';const job=await LearningMaterialTask.create({...input,fresh_synthetic_pilot:syntheticPilotBox?.checked===true,title:title.value,table_quote:quoted,timing_quote:timingQuoted,...glossChoice.value(),...(fromFiles?{subtitle_table:{...input.subtitle_table,dicta_consent:!!(dictaBox&&dictaBox.checked)}}:{}),...(originUrl?{youtube_origin:{url:originUrl}}:{})});await store.add(job);try{if(typeof hooks.onCreated==='function')hooks.onCreated(job);}catch(_){}liveState.expectedSec=expectedSec;await execute(job.id,d);}catch(error){const message=element('p',t(error.code||error.message)||t('error'));message.setAttribute('role','alert');d.append(message);startButton.disabled=false;}});
     // ③ Проверка транскрипта — внутри процесса: редактор возвращает сюда с исправленной ревизией.
     // Rows from subtitle files are already final: editing the transcript would orphan them.
     if(!link&&!fromFiles&&isMediaJob({input})&&operations.reviewTranscript){

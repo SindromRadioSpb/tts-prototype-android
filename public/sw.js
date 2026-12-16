@@ -115,10 +115,10 @@ const PRECACHE_URLS = [
   "/js/study-video-source-ui.js?v=1029",
   "/js/youtube-asr.js?v=593",
   "/js/table-source-recovery.js?v=551",
-  "/js/learning-material-task.js?v=1034",
+  "/js/learning-material-task.js?v=1043",
   "/js/asr-draft-table.js?v=1039",
   "/js/assistant-translation.js?v=1041",
-  "/js/learning-material-task-ui.js?v=1038",
+  "/js/learning-material-task-ui.js?v=1043",
 
   "/css/catalog-discovery.css?v=643",
   "/js/catalog-discovery-core.js?v=975",

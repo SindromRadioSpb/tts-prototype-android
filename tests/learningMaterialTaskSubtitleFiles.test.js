@@ -39,3 +39,14 @@ test('without any media the subtitle-files task does not demand ▶; with media 
     else{assert.equal((await run).state,'ready');assert.equal(proofs.length,0);}
   }
 });
+
+test('synthetic delivery opt-in is signed only for the exact fixture and stays out of ordinary jobs',async()=>{
+  const opt={...input,import_meta:{captions:{media:{sha256:'7c2593378fa0f279307d0b5da555c998ef3405e7a2401203a3b1f96b5e1a6c20',sizeBytes:544044}}}};
+  const ordinary=await T.create(opt);
+  const opted=await T.create({...opt,fresh_synthetic_pilot:true});
+  assert.equal(ordinary.input.fresh_synthetic_pilot,undefined);
+  assert.equal(opted.input.fresh_synthetic_pilot,true);
+  assert.notEqual(ordinary.signature,opted.signature);
+  const wrong=await T.create({...opt,fresh_synthetic_pilot:true,import_meta:{captions:{media:{sha256:'f'.repeat(64),sizeBytes:544044}}}});
+  assert.equal(wrong.input.fresh_synthetic_pilot,undefined);
+});

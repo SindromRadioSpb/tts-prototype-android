@@ -7,7 +7,7 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
-const {createHash}=require('node:crypto');
+const {createHash,randomBytes}=require('node:crypto');
 const {DatabaseSync}=require('node:sqlite');
 const express=require('express');
 const Caption=require('../../public/js/media-package-core');
@@ -71,7 +71,14 @@ async function main(){
     run(sql,args,cb){try{cb.call(db.prepare(sql).run(binding(args)),null);}catch(e){cb(e);}},
   }),consentVersion:'v1'});
   const syntheticFixture=openSyntheticFixture(path.join(dir,'hebrew-fixture.wav'));
-  const app=express(),allow=(_req,_res,next)=>next();let origin;
+  const app=express(),allow=(_req,_res,next)=>next();let origin,previewTarget=null;
+  const previewToken=process.env.FRESH_MEDIA_LOCAL_PREVIEW==='1'?randomBytes(24).toString('hex'):null;
+  if(previewToken)app.get('/pilot-preview/'+previewToken,(_req,res)=>{
+    if(!previewTarget)return res.sendStatus(404);
+    res.set('Cache-Control','no-store').set('Referrer-Policy','no-referrer')
+      .cookie('fixture','a',{httpOnly:true,sameSite:'lax',maxAge:2*60*60*1000})
+      .redirect(303,previewTarget);
+  });
   installFreshMediaRoutes(app,{store,currentGrant:store.currentGrant,readLimit:allow,writeLimit:allow,
     canonicalOrigin:()=>origin,jsonParser:express.json({limit:'8mb',inflate:false}),
     syntheticFixture,studioProducer:createStudioPilotProducer({store,syntheticFixture}),
@@ -81,9 +88,13 @@ async function main(){
       if(cookie==='fixture=a'||cookie==='fixture=b')return {user:{id:cookie==='fixture=a'?owner.ownerId:other.ownerId}};
       res.sendStatus(401);return null;
     },requireCsrf:(req,res)=>{
-      if(req.get('x-csrf')==='fixture')return true;
+      if((req.get('x-csrf')||req.get('x-lp-csrf'))==='fixture')return true;
       res.sendStatus(403);return false;
     }});
+  app.get('/api/auth/me',(req,res)=>{
+    if(!/(?:^|;\s*)fixture=a(?:;|$)/.test(req.get('cookie')||''))return res.sendStatus(401);
+    return res.json({ok:true,user:{id:owner.ownerId,role:'user'},csrf:'fixture',consents:{cloud_texts:{granted:true,version:'v2'}}});
+  });
   app.use(express.static(path.join(__dirname,'../../public')));
   const server=app.listen(0,'127.0.0.1');let browser;
   try{
@@ -101,8 +112,8 @@ async function main(){
     assert.equal(db.prepare('SELECT count(*) n FROM assistant_fresh_media_pins').get().n,0);
     const response=await fetch(origin+STUDIO_PILOT,{method:'POST',headers,body:JSON.stringify(candidate)});
     assert.equal(response.status,201);
-    const release=await response.json(),url=origin+'/library.html?fresh_media_v1='+release.id;
-    const originalPath=BASE+'/'+release.id+'/synthetic-original';
+    let release=await response.json(),url=origin+'/library.html?fresh_media_v1='+release.id;
+    let originalPath=BASE+'/'+release.id+'/synthetic-original';
     const envA={cookie:'fixture=a','x-lp-fresh-account':owner.ownerId,'x-lp-fresh-grant':owner.grantId};
     const bytes=await fetch(origin+originalPath,{headers:envA});
     assert.equal(bytes.status,200);
@@ -122,6 +133,62 @@ async function main(){
     }
     const {chromium}=require('playwright');
     browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM||undefined});
+    let studioUiVerified=false;
+    if(process.env.FRESH_MEDIA_STUDIO_UI==='1'){
+      const studio=await browser.newContext({serviceWorkers:'block'});
+      await studio.addCookies([{name:'fixture',value:'a',url:origin}]);
+      await studio.route('**/*',r=>r.request().url().startsWith(origin+'/')?r.continue():r.abort());
+      const form=await studio.newPage();
+      form.on('response',async r=>{
+        if(r.url().endsWith(STUDIO_PILOT)&&r.request().method()==='POST')
+          console.log('Studio pilot HTTP',r.status(),await r.text().catch(()=>''));
+      });
+      form.on('pageerror',e=>{console.error('Studio page error:',e.message);});
+      await form.goto(origin+'/index.html');
+      await form.waitForFunction(()=>window.StudioImport&&window.LocalAsrClient);
+      try{
+        // Stub only the external niqqud model, not import/save/worker/media.
+        await form.evaluate(rows=>{
+          const readings=new Map(rows.map(r=>[r.hebrew_plain,r.hebrew_niqqud]));
+          LocalAsrClient.getPairingToken=()=> 'fixture-pairing-only';
+          LocalAsrClient.Client.prototype.vocalizeTexts=async texts=>({results:texts.map(he=>readings.get(he)||he)});
+          StudioImport.open();StudioImport.switchTab('file');
+        },f.rows);
+        await form.locator('#v3ImportCaptionsFile').setInputFiles(path.join(dir,'he-reference-all.srt'));
+        await form.locator('#v3ImportCaptionsMedia').waitFor({timeout:15000});
+        await form.locator('#v3ImportCaptionsMediaLite').uncheck();
+        await form.locator('#v3ImportCaptionsMediaFile').setInputFiles(path.join(dir,'hebrew-fixture.wav'));
+        await form.locator('#v3ImportCaptionsTranslationFile').setInputFiles(path.join(dir,'ru-reference-all.srt'));
+        await form.locator('#v3ImportCaptionsMediaRemove').waitFor({timeout:15000});
+        await form.locator('#v3ImportCaptionsTranslationRemove').waitFor({timeout:15000});
+        await form.locator('#v3ImportPrepareTask').click();
+        const pilot=form.locator('#lmtFreshSyntheticPilot');
+        await pilot.waitFor({timeout:15000});
+        await pilot.check();
+        const dialog=form.locator('dialog.study-source-dialog[open]');
+        const dicta=dialog.locator('input[type="checkbox"]:not(#lmtFreshSyntheticPilot)');
+        for(const label of await dicta.all())if(await label.isVisible()&&await label.isChecked())await label.uncheck();
+        await dialog.getByRole('button',{name:/Собрать учебный материал|Build the study material|בניית חומר/}).click();
+        const hall=form.locator('#lmtFreshSyntheticHallLink');
+        await hall.waitFor({timeout:20000});
+        const href=await hall.getAttribute('href');
+        assert.match(href,/^\/library\.html\?fresh_media_v1=fm-[a-f0-9]{32}$/);
+        url=origin+href;
+        const actualId=new URL(url).searchParams.get('fresh_media_v1');
+        assert.notEqual(actualId,release.id,'Studio must create its own release, not use the HTTP fixture');
+        release={id:actualId};
+        originalPath=BASE+'/'+release.id+'/synthetic-original';
+        studioUiVerified=true;
+      }catch(e){
+        console.error('Studio UI failure diagnostics',await form.evaluate(()=>({
+          importStatus:document.querySelector('#v3ImportStatus')?.textContent,
+          mediaStatus:document.querySelector('#v3ImportCaptionsMediaStatus')?.textContent,
+          translationStatus:document.querySelector('#v3ImportCaptionsTranslationStatus')?.textContent,
+          dialog:document.querySelector('dialog.study-source-dialog[open]')?.innerText?.slice(0,1800),
+        })).catch(()=>null));
+        throw e;
+      }finally{await studio.close();}
+    }
     const a=await browser.newContext({serviceWorkers:'block',viewport:{width:390,height:844},isMobile:true,hasTouch:true});
     await a.addCookies([{name:'fixture',value:'a',url:origin}]);
     const page=await a.newPage();
@@ -170,10 +237,23 @@ async function main(){
     const pageB=await b.newPage();await pageB.goto(url);
     await pageB.getByRole('button',{name:/Retry loading|Повторить загрузку|לנסות שוב/}).waitFor();
     assert.equal(await pageB.locator('tr[data-fresh-row]').count(),0);
+    if(previewToken){
+      assert.ok(studioUiVerified,'local preview requires a lesson made through the real Studio UI');
+      previewTarget='/library.html?fresh_media_v1='+release.id;
+      const previewUrl=origin+'/pilot-preview/'+previewToken;
+      const bootstrap=await fetch(previewUrl,{redirect:'manual'});
+      assert.equal(bootstrap.status,303);
+      assert.equal(bootstrap.headers.get('location'),previewTarget);
+      assert.match(bootstrap.headers.get('set-cookie'),/^fixture=a;/);
+      await browser.close();browser=null;
+      console.log(JSON.stringify({ok:true,real_studio_ui:true,visible_rows:6,context_rows:6,replay_rows:5,
+        other_account_visible_rows:0,repeat:out,local_preview:previewUrl,expires_minutes:120}));
+      await new Promise(resolve=>setTimeout(resolve,2*60*60*1000));
+    }
     db.exec(`INSERT INTO consent_records VALUES('fixture-revoked','fixture-account-a','cloud_texts',0,'v1','2',NULL)`);
     assert.equal((await fetch(origin+originalPath,{headers:envA})).status,403);
     console.log(JSON.stringify({ok:true,scope:'candidate Hall + worker, loopback only',url_preserved:true,
-      visible_rows:6,context_rows:6,replay_rows:5,other_account_visible_rows:0,repeat:out}));
+      real_studio_ui:studioUiVerified,visible_rows:6,context_rows:6,replay_rows:5,other_account_visible_rows:0,repeat:out}));
   }finally{
     await browser?.close();await new Promise(ok=>server.close(ok));db.close();
   }

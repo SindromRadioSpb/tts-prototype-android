@@ -14008,10 +14008,10 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <script src="/js/study-video-source-ui.js?v=1029"></script>
 <script src="/js/youtube-asr.js?v=593"></script>
 <script src="/js/table-source-recovery.js?v=551"></script>
-<script src="/js/learning-material-task.js?v=1034"></script>
+<script src="/js/learning-material-task.js?v=1043"></script>
 <script src="/js/asr-draft-table.js?v=1039"></script>
 <script src="/js/assistant-translation.js?v=1041"></script>
-<script src="/js/learning-material-task-ui.js?v=1038"></script>
+<script src="/js/learning-material-task-ui.js?v=1043"></script>
 <script src="/js/portable-learning-package-core.js?v=742"></script>
 <script src="/js/import-center-core.js?v=527"></script>
 <script src="/js/catalog-discovery-core.js?v=975"></script>
@@ -35904,7 +35904,7 @@ window.LearningMaterialTaskUI.configure({
     if(recoveredRows.length)v3LastGeminiMeta={...(v3LastGeminiMeta||{}),source_recovery:{task_id:job.id,rows:recoveredRows}};
     // A task is the person's explicit «make a material»: a card made earlier from the same recording stays, and this
     // one is saved beside it (before, duplicate-media came back as a silent TASK_SAVE_INCOMPLETE, 2026-12-15).
-    const saved=await v3LibrarySaveCurrentCore({title:job.input.title,allowDuplicateMedia:true,learningMaterialTask:{id:job.id,signature:job.signature}});
+    const saved=await v3LibrarySaveCurrentCore({title:job.input.title,allowDuplicateMedia:true,freshMediaPilot:job.input.fresh_synthetic_pilot===true,learningMaterialTask:{id:job.id,signature:job.signature}});
     // Ф1.2c: черновик сохранён — заказ «Перевод» ждёт облачной копии материала (assistant-translation.js).
     if(job.input.provider==='assistant'&&saved&&saved.id&&window.AssistantTranslationQueue){
       window.AssistantTranslationQueue.enqueue({text_id:String(saved.id),title:job.input.title||''});
