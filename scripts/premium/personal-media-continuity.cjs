@@ -18,16 +18,16 @@ async function main(){
   const page=await ctx.newPage();
   const errors=[];
   page.on('pageerror',e=>errors.push(e.message));
-  const words=['כן','לא','כן'];
+  const words=['כן עכשיו','לא','כן עכשיו'];
   const rows=words.map((w,i)=>({order_index:i,hebrew_plain:w,hebrew_niqqud:w,russian:'слово'}));
   const entries=[{o:0,t:1,end:1.7},{o:2,t:5,end:5.7}];
   const audio={v:2,media:{sha256:'a'.repeat(64)},projection_sha256:'b'.repeat(64),projection_of_revision_id:'r',
-    asr:{words:words.map((w,i)=>({w,s:1000+i*2000,e:1700+i*2000}))}};
+    asr:{words:words.flatMap((line,i)=>line.split(' ').map((w,k)=>({w,s:1000+i*2000+k*350,e:1350+i*2000+k*350})))}};
   const basis=await P.timingBasis({...audio,timing:{entries}},rows);
   const meta={provider:'asr-draft',source:{audio,media_package_ref:{package_id:'p'}},learning_material_task:{id:'t'},
     media_binding_outcome:{status:'bound_verified',provenance_checked:true,package_id:'p'},
     playback_source:P.append(null,{url:'https://youtu.be/W0PNddM-0vE'},{basis_sha256:basis})};
-  const layer={schema:'word-gloss-ai-layer-v1',rows:rows.map(r=>({order_index:r.order_index,key:rowGlossKey(r),glosses:[{gloss:'слово'}],mwe:[]}))};
+  const layer={schema:'word-gloss-ai-layer-v1',rows:rows.map(r=>({order_index:r.order_index,key:rowGlossKey(r),glosses:r.hebrew_plain.split(' ').map(()=>({gloss:'слово'})),mwe:[]}))};
   let stamp, reads=0;
   await ctx.route('**/*',async route=>{
     const url=new URL(route.request().url());
@@ -60,6 +60,42 @@ async function main(){
     assert.ok(reads>=1);
     assert.deepEqual(errors,[]);
     console.log('PASS mobile Hall: remote replay on 0/2, absent on 1, three contextual rows');
+    await page.setViewportSize({width:1280,height:860});
+    await page.goto(origin+'/index.html',{waitUntil:'domcontentloaded'});
+    await page.waitForFunction(()=>window.ensureLocalDB && window.StudioYtPlayer && window.v3LibraryOpenText);
+    const opened=await page.evaluate(async()=>{
+      await ensureLocalDB();
+      StudioYtPlayer.capability=()=>({supported:true});
+      StudioYtPlayer.create=async()=>{
+        const player=new EventTarget();
+        Object.assign(player,{currentTime:0,paused:true,isYouTube:true,
+          play(){this.paused=false;this.dispatchEvent(new Event('play'));return Promise.resolve();},
+          pause(){this.paused=true;this.dispatchEvent(new Event('pause'));},
+          async seekAndWait(t){this.currentTime=t;}});
+        return player;
+      };
+      await v3LibraryOpenText('testlesson');
+      const a=v3MediaCurrentAudio();
+      return {count:a?.timing?.entries?.length,reason:a?.playbackReason,rows:document.querySelectorAll('#proTable tr[data-row-idx]').length};
+    });
+    console.log('Studio loaded',opened);
+    await page.waitForFunction(()=>document.querySelectorAll('#proTable .smk-row-replay').length===2,null,{timeout:6000});
+    assert.deepEqual(await page.locator('#proTable .smk-row-replay').evaluateAll(bs=>bs.map(b=>b.closest('tr').dataset.rowIdx)),['0','2']);
+    for(const [index,start] of [[0,1],[2,5]]){
+      const row='#proTable tr[data-row-idx="'+index+'"]';
+      await page.locator(row+' .smk-row-replay').click({timeout:5000});
+      await page.waitForFunction(t=>StudioMediaKaraoke.isActive()&&StudioMediaKaraoke.getAudioEl().currentTime===t,start,{timeout:4000});
+      for(const k of [0,1]){
+        await page.evaluate(t=>{StudioMediaKaraoke.getAudioEl().currentTime=t;},start+k*.4);
+        const lit=page.locator(row+' .rm-w.smk-word-active[data-w-offset="'+k+'"]').first();
+        await lit.waitFor({state:'visible',timeout:4000});
+        assert.equal(await lit.evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(247, 183, 51)');
+      }
+      await page.evaluate(t=>{StudioMediaKaraoke.getAudioEl().currentTime=t+.71;},start);
+      await page.waitForFunction(()=>StudioMediaKaraoke.getAudioEl()?.paused,null,{timeout:3000});
+    }
+    assert.deepEqual(errors,[]);
+    console.log('PASS Studio: both repeats, word highlighting, automatic stop and a skipped row');
   }catch(e){
     console.error({reads,errors,dom:await page.evaluate(()=>[document.querySelectorAll('#proTable tr').length,document.querySelectorAll('.smk-row-replay').length,document.querySelector('#roomMediaBarNote')?.textContent,document.querySelector('#readerTitle')?.textContent])});throw e;
   }

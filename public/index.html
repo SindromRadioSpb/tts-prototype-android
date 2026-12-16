@@ -2034,6 +2034,10 @@ body:not(.room-mode) #tableContainer > #proTable:not(.tbl-edit-mode) .col-action
 #v3MediaBar[hidden] { display: none; }        /* [hidden] vs display-ловушка */
 .v3-media-note { font-size: 12px; color: #6c757d; }
 /* R2 (owner D3): the next glyph after the last word; 44px target via negative margins. */
+#proTable .rm-w.smk-word-active {
+  transition: none;
+  background: #f7b733; color: #1a1205; border-radius: 4px; box-shadow: 0 0 0 2px rgba(247,183,51,.45);
+}
 .smk-row-replay {
   display: inline-flex; align-items: center; justify-content: center; vertical-align: middle;
   width: 44px; height: 44px; margin: -12px -12px -12px -8px; padding: 0;
@@ -14161,7 +14165,7 @@ async function v3EnsureApkgExport() {
     // tests/i18n.smoke.js (Suite 10) валит сборку при расхождении.
     // Потребители: stale-tab guard транскрипции (studio-import.js), штамп
     // провенанса asr.codeVersion, source_client_version синка (cloud-sync.js).
-    window.APP_VERSION = "3.11.1046";
+    window.APP_VERSION = "3.11.1047";
 
     // ── LOCAL MODE (OPFS storage on device) ───────────────────────────────────
     // D5 kill switch: if a previous /api/client-config response stashed
@@ -26195,12 +26199,43 @@ function v3MediaFollowTableRange(range) {
   container.scrollTop = target;
 }
 
+// Keep the saved recording immutable. Build the view from its original clock
+// and shift only the displayed word intervals for a YouTube offset.
+let v3MediaWordsForRow = null;
+function v3StudioWordClock(card, original, audio, rows) {
+  const R = window.RowWordTiming, morph = window.ReaderMorph;
+  if (!R || !morph || !rows?.length || !audio?.timing?.entries?.length) return null;
+  const meta = PlaybackSource.parseMeta(card.source_meta_json || card.source_meta);
+  if (!meta.word_timing && !original?.asr?.words?.length && !meta.source?.audio?.asr?.words?.length) return null;
+  const tokens = r => R.rowWords(morph.words(String(r.he || r.he_plain || '')), morph.words(String(r.he_niqqud || ''))) || [];
+  const layer = R.validateLayer(meta.word_timing, rows.length) ||
+    R.validateLayer(R.layerFromPassport({
+      timing:original?.timing, asr:original?.asr?.words ? original.asr : meta.source?.audio?.asr
+    }, rows.map(tokens)), rows.length);
+  if (!layer) return null;
+  const offset = audio.playbackKind === 'youtube' && original?.timing?.entries?.length
+    ? Math.round(1000 * (audio.timing.entries[0].t-original.timing.entries[0].t)) : 0;
+  const cache = new Map();
+  return i => {
+    const r = rows[i];
+    if (!r) return null;
+    let entry = cache.get(i);
+    if (!entry || entry.he !== r.he || entry.plain !== r.he_plain || entry.niq !== r.he_niqqud) {
+      const pairs = R.wordsFor(layer,i,tokens(r));
+      entry = {he:r.he, plain:r.he_plain, niq:r.he_niqqud,
+        times: offset && pairs ? pairs.map(([s,e]) => [s+offset,e+offset]) : pairs};
+      cache.set(i,entry);
+    }
+    return entry.times;
+  };
+}
 function v3MediaStage() {
   if (!v3MediaStageInst && window.MediaHost) v3MediaStageInst = MediaHost.createStage({
     stageId: "v3MediaLocalStage", playerId: "v3MediaLocalPlayer",
     t: t, ariaKey: "studio.media.sourcePlayer",
     getRowCount: () => (Array.isArray(currentTableData) ? currentTableData.length : 0),
     onRangeChange: v3MediaFollowTableRange,
+    getWordsForRow: () => v3MediaWordsForRow,
   });
   return v3MediaStageInst;
 }
@@ -26217,6 +26252,7 @@ function v3MediaBarRefresh(prepared) {
   const serial=++v3PlaybackSerial, base=window.v3ActiveMediaAudio;
   const session=v3SessionGet(), id=session && ['saved','library'].includes(session.mode) ? session.textId : null;
   v3PlaybackRefreshPromise=(async()=>{
+    let wordsForRow=null;
     let audio=base, original=base, hasYoutube=!!(base && base.video && base.video.videoId);
     if(!prepared && id && currentTableData?.some(row=>row._v3_textId && String(row._v3_textId)!==String(id)))return;
     if(id && window.StudyVideoSourceUI) {
@@ -26227,9 +26263,24 @@ function v3MediaBarRefresh(prepared) {
         if(prepared?.isCurrent && !prepared.isCurrent())return;
         const playbackRows=prepared && Array.isArray(prepared.rows)?prepared.rows:currentTableData;
         original=ctx.audio || base;
+        const current=()=>serial===v3PlaybackSerial && base===window.v3ActiveMediaAudio &&
+          (!prepared?.isCurrent || prepared.isCurrent()) && String(v3SessionGet()?.textId)===String(id);
+        if (original && !original.timing?.entries?.length && window.PersonalMedia && current()) {
+          const replay=await PersonalMedia.resolve({
+            db:window.__localDB, text:{...ctx.card,id}, studio:window.StudioMediaPackage,
+            sync:window.CloudSync, ai:window.WordGlossAI, current
+          }).catch(()=>null);
+          if (!current()) return;
+          if (replay) {
+            const row_seg_idx=Array(playbackRows.length).fill(null);
+            replay.entries.forEach(e=>{row_seg_idx[e.o]=e.o;});
+            original={...original,timing:{entries:replay.entries},timingMap:{row_seg_idx},timingDropReason:null};
+          }
+        }
         const record=PlaybackSource.fromText(ctx.card,original);
         hasYoutube=!!(record && PlaybackSource.selected(record).source);
         audio=await PlaybackSource.playbackAudio(original,playbackRows,ctx.card,StudyVideoSourceUI.preferredSource(id));
+        try { wordsForRow=v3StudioWordClock(ctx.card,original,audio,playbackRows); } catch (_) { /* row replay remains usable */ }
       } catch (error) {
         // Source projection is optional. A transient DB/package resolver failure
         // must not erase an already restored local media passport.
@@ -26243,6 +26294,7 @@ function v3MediaBarRefresh(prepared) {
       v3MediaLifecycle().reset();
       const mount=document.getElementById('v3MediaYtMount'); if(mount)mount.hidden=true;
     } else audio=old;
+    v3MediaWordsForRow=wordsForRow;
     v3PlaybackBase=base; v3PlaybackAudio=audio;
     v3MediaRenderBar();
     if(window.StudyVideoSourceUI) StudyVideoSourceUI.playerActions(document.getElementById('v3MediaBar'),{
@@ -26316,7 +26368,7 @@ async function v3MediaEnsureYoutubeStage(audio) {
       onReady: adapter => StudyVideoSourceUI.watchPlayer(adapter, note, audio) });
     if (!adapter || !isCurrent()) return null;
     StudioMediaKaraoke.bind({ media: adapter, entries: audio.timing ? audio.timing.entries : null,
-      initialRow: rowSelectedRowIdx, rowCount: Array.isArray(currentTableData) ? currentTableData.length : 0, onRangeChange: v3MediaFollowTableRange });
+      initialRow: rowSelectedRowIdx, rowCount: Array.isArray(currentTableData) ? currentTableData.length : 0, onRangeChange: v3MediaFollowTableRange, wordsForRow:v3MediaWordsForRow });
     return adapter;
   } catch (error) {
     if (isCurrent() && error.code !== 'YT_CREATE_CANCELLED') StudyVideoSourceUI.playerError(note, error);
@@ -26339,7 +26391,7 @@ async function v3MediaPlayOriginal() {
   if(v3MediaCurrentAudio()!==audio)return;
   if (blob) {
     const player = v3MediaEnsureLocalStage(audio, blob);
-    await StudioMediaKaraoke.start({ media: player || blob, entries, rowCount, onRangeChange: v3MediaFollowTableRange });
+    await StudioMediaKaraoke.start({ media: player || blob, entries, rowCount, onRangeChange: v3MediaFollowTableRange, wordsForRow:v3MediaWordsForRow });
     return;
   }
   // W2-S5a: no local blob — fall back to the embedded YouTube player as the time source
@@ -26351,7 +26403,7 @@ async function v3MediaPlayOriginal() {
   if (!audio.video || !audio.video.videoId) return;
   const adapter=await v3MediaEnsureYoutubeStage(audio);
   if(!adapter)return;
-  await StudioMediaKaraoke.start({ media: window.v3YtStageAdapter, entries, rowCount, onRangeChange:v3MediaFollowTableRange });
+  await StudioMediaKaraoke.start({ media: window.v3YtStageAdapter, entries, rowCount, onRangeChange:v3MediaFollowTableRange, wordsForRow:v3MediaWordsForRow });
 }
 
 // S4-ROWPLAY: per-row "▶︎ replay this segment" button, injected POST-render (renderTable
@@ -26367,7 +26419,7 @@ function v3MediaAugmentRows() {
     onReplay: async (idx, audio, blob) => {
       // Same reference-equality contract as v3MediaPlayOriginal() above.
       const player = v3MediaEnsureLocalStage(audio, blob);
-      if (!player && !StudioMediaKaraoke.getAudioEl()) await StudioMediaKaraoke.start({ blob, entries: audio.timing.entries, rowCount: Array.isArray(currentTableData) ? currentTableData.length : 0, onRangeChange: v3MediaFollowTableRange });
+      if (!player && !StudioMediaKaraoke.getAudioEl()) await StudioMediaKaraoke.start({ blob, entries: audio.timing.entries, rowCount: Array.isArray(currentTableData) ? currentTableData.length : 0, onRangeChange: v3MediaFollowTableRange, wordsForRow:v3MediaWordsForRow });
       StudioMediaKaraoke.playSegment(idx);
     },
   });
