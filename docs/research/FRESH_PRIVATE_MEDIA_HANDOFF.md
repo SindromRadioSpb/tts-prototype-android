@@ -125,3 +125,24 @@ playback smoke and single-source fixture are test assets kept outside this
 project checkout; no owner data is required. Use an existing browser on any
 approved test computer; do not download random browser binaries to bypass a
 blocked official download.
+
+### Actual Hall shell smoke
+
+From the candidate checkout, run the following with the repo dependencies, a
+working Chromium and the generated six-row fixture directory:
+
+```sh
+FRESH_MEDIA_FIXTURE_DIR=/path/to/generated-fixture node scripts/premium/fresh-private-media-browser-smoke.js
+```
+
+This opens the real candidate Hall shell and database worker against a
+loopback SQLite/Express fixture. It asserts a cold read without visible replay
+controls, all six context entries, exact URL, then bounded playback on two
+separate repeated utterances after adding only the generated fixture WAV to
+the test receiver. Another account must see no rows. This test does not prove
+automatic media-file delivery, since the test itself adds the allowed WAV.
+It also does not replace the user's physical-device check. Latest cloud
+attempt reached browser launch after publishing the synthetic packet to the
+loopback server; the bundled Chromium executable was missing and official
+download returned 403. The managed browser could not reach loopback. No
+browser pass, production change, or device acceptance is claimed.
