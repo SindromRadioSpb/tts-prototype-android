@@ -251,7 +251,7 @@
       else {
         try { one = await call(o.blob, durationSec); }
         catch (e) { e.doneWindows = [null]; e.windowCount = 1; throw e; }
-        if (o.onWindowDone) o.onWindowDone({ index: 0, windows: 1, startSec: 0, endSec: durationSec, words: one.words });
+        if (o.onWindowDone) await o.onWindowDone({ index: 0, windows: 1, startSec: 0, endSec: durationSec, words: one.words });
       }
       if (!one.words.length && !one.text.trim()) throw fail('NO_SPEECH', 'No speech recognized');
       return { text: one.text, words: one.words, windows: 1 };
@@ -266,7 +266,7 @@
       catch (e) { e.doneWindows = per.slice(); e.windowCount = chunks.length; throw e; }
       // char_start/char_end относятся к тексту окна; после шва текст собирается из слов заново.
       per[k] = { startSec: c.startSec, endSec: c.endSec, words: shiftWords(n.words, Math.round(c.startSec * 1000)).map(function (w) { return Object.assign(w, { char_start: null, char_end: null }); }) };
-      if (o.onWindowDone) o.onWindowDone({ index: k, windows: chunks.length, startSec: c.startSec, endSec: c.endSec, words: per[k].words });
+      if (o.onWindowDone) await o.onWindowDone({ index: k, windows: chunks.length, startSec: c.startSec, endSec: c.endSec, words: per[k].words });
     }
     var words = stitchWindowWords(per);
     if (!words.length) throw fail('NO_SPEECH', 'No speech in any window');

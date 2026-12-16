@@ -250,3 +250,33 @@ test('402 prepayment depleted is BILLING, not retryable', () => {
   const r = T.classifyTranscribeError(402, '{"error":{"code":402,"message":"Your prepayment credits are depleted.","status":"RESOURCE_EXHAUSTED"}}');
   assert.deepEqual(r, { code: 'BILLING', retryable: false });
 });
+
+test('checkpoint is awaited before another provider request', async () => {
+  const { deps, calls } = windowedDeps([1, 40, 40].map(sec => () => jsonResp(200, oneWord('word', sec))));
+  let release, arrived;
+  const checkpoint = new Promise(resolve => { release = resolve; });
+  const first = new Promise(resolve => { arrived = resolve; });
+  const work = T.transcribeFile(deps, { ...long, async onWindowDone(win) {
+    if (win.index !== 0) return;
+    arrived();
+    await checkpoint;
+  } });
+  try {
+    await first;
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(calls.length, 1);
+  } finally { release(); }
+  const result = await work;
+  assert.equal(calls.length, 3);
+  assert.equal(result.windows, 3);
+});
+
+test('single-window completion waits for checkpoint; a rejection propagates', async () => {
+  const { deps, calls } = windowedDeps([() => jsonResp(200, oneWord('word', 1))]);
+  const err = new Error('checkpoint write failed');
+  await assert.rejects(T.transcribeFile(deps, { ...long, durationSec: 25, async onWindowDone() {
+    await Promise.resolve();
+    throw err;
+  } }), e => e === err);
+  assert.equal(calls.length, 1);
+});
