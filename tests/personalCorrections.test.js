@@ -202,6 +202,7 @@ test('two tabs of one device apply the pending changes once: the second waits an
   const left = new Map([[id(1), { correction_id: id(1), text_key: 'tk-1', order_index: 0, row_id: 's1', field: 'russian', expected: 'привет', replacement: 'ПРИВЕТ' }]]);
   const receipts = [];
   const jfetch = async (method, path, body) => {
+    if (path === '/api/personal-corrections/receipts') return { status: 404, json: null }; // the single-receipt route
     if (method === 'GET') { await new Promise(r => setTimeout(r, 5)); return { status: 200, json: { ok: true, pending: [...left.values()] } }; }
     const m = /(pcr_[a-f0-9]{24})\/receipt$/.exec(path);
     await new Promise(r => setTimeout(r, 20));   // the network: the other tab reads meanwhile
@@ -243,7 +244,9 @@ test('title and tags changes reach the text record; a changed title keeps the pe
     { correction_id: id(1), text_key: 'tk-1', order_index: 0, row_id: null, field: 'title', expected: 'Рассказ', replacement: 'Блокпост' },
     { correction_id: id(2), text_key: 'tk-1', order_index: 0, row_id: null, field: 'tags', expected: ['армия'], replacement: ['армия', 'юмор'] },
   ];
-  const jfetch = async (m, p, b) => m === 'GET' ? { status: 200, json: { ok: true, pending } } : (receipts.push(b.result), { status: 200, json: { ok: true } });
+  const jfetch = async (m, p, b) => m === 'GET' ? { status: 200, json: { ok: true, pending } }
+    : b.items ? (b.items.forEach(x => receipts.push(x.result)), { status: 200, json: { ok: true, results: b.items.map(x => ({ correction_id: x.correction_id, ok: true, status: x.result })) } })
+    : (receipts.push(b.result), { status: 200, json: { ok: true } });
   const out = await PC.applyPending({ ldb, repo: null, jfetch });
   assert.equal(out.applied, 2);
   assert.equal(text.title, 'Блокпост');
@@ -282,4 +285,47 @@ test('applyPending names the texts it changed', async () => {
   assert.equal(JSON.stringify(out.texts), JSON.stringify(['tk-1']));
   const none = await PC.applyPending({ ldb: d.ldb, jfetch: fakeServer([]).jfetch, repo: d.repo });
   assert.equal(JSON.stringify(none.texts), '[]');
+});
+
+// Owner's live run 2026-12-16: the assistant translated 768 rows = 3072 changes. The device sent one receipt request
+// per change against a 240-a-minute limit and read one page of 200 a sync: tens of minutes, some receipts refused.
+// Receipts now go in batches; one apply pass reads every page.
+function batchServer(pending) {
+  const calls = { get: 0, batch: 0, single: 0 }, done = new Set();
+  return { calls, jfetch: async (method, path, body) => {
+    if (method === 'GET' && path.startsWith('/api/personal-corrections/pending')) {
+      calls.get++;
+      const limit = Number((/limit=(\d+)/.exec(path) || [])[1] || 200);
+      return { status: 200, json: { ok: true, pending: pending.filter(c => !done.has(c.correction_id)).slice(0, limit) } };
+    }
+    if (method === 'POST' && path === '/api/personal-corrections/receipts') {
+      calls.batch++;
+      assert.ok(body.items.length <= 200);
+      body.items.forEach(x => done.add(x.correction_id));
+      return { status: 200, json: { ok: true, results: body.items.map(x => ({ correction_id: x.correction_id, ok: true, status: x.result })) } };
+    }
+    if (method === 'POST' && /\/receipt$/.test(path)) { calls.single++; return { status: 200, json: { ok: true, status: body.result } }; }
+    return { status: 404, json: null };
+  } };
+}
+test('a long correction is applied in one pass: batched receipts, every page read', async () => {
+  const d = await device();
+  await d.ldb.dbRun("DELETE FROM sentences WHERE text_id='t2'");
+  for (let i = 0; i < 450; i++) await d.ldb.dbRun('INSERT INTO sentences(id,text_id,order_index,he_plain,he_niqqud,ru) VALUES (?,?,?,?,?,?)', ['b' + i, 't2', i, 'שורה', '', '']);
+  const pending = Array.from({ length: 450 }, (_, i) => ({ correction_id: 'pcr_' + String(i).padStart(24, '0'), text_key: 'tk-2', order_index: i, row_id: 'b' + i, field: 'russian', expected: '', replacement: 'строка ' + i }));
+  const srv = batchServer(pending);
+  const out = await PC.applyPending({ ldb: d.ldb, jfetch: srv.jfetch, repo: null, device: 'test' });
+  assert.equal(out.applied, 450);
+  assert.equal(srv.calls.single, 0);
+  assert.ok(srv.calls.batch <= 3, 'batches of up to 200: ' + srv.calls.batch);
+  assert.ok(srv.calls.get <= 4, 'pages: ' + srv.calls.get);
+  assert.equal(d.rows("SELECT COUNT(*) n FROM sentences WHERE text_id='t2' AND ru LIKE 'строка %'")[0].n, 450);
+});
+
+test('receipts(): one call settles many changes, each answered on its own', async t => {
+  const { pc } = await setup(t);
+  const b = await pc.apply(DOT, batch([{ order_index: 0, expected: 'привет', replacement: 'здравствуй' }, { order_index: 1, expected: 'дом', replacement: 'жилище' }]), { idempotencyKey: 'rc' });
+  const ids = b.results.map(r => r.correction_id);
+  const out = await pc.receipts([{ correction_id: ids[0], result: 'applied' }, { correction_id: ids[1], result: 'changed' }, { correction_id: 'pcr_' + '0'.repeat(24), result: 'applied' }], { device: 'd' });
+  assert.deepEqual(out.map(r => r.status || r.error), ['applied', 'rejected', 'CORRECTION_NOT_FOUND']);
 });

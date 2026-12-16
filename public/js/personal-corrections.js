@@ -131,44 +131,79 @@
     var locks = deps.locks || (typeof navigator !== "undefined" && navigator.locks && typeof navigator.locks.request === "function" ? navigator.locks : null);
     return locks ? locks.request("lp-personal-corrections-apply", function () { return applyPendingNow(deps); }) : applyPendingNow(deps);
   }
+  // A long assistant order is thousands of changes (768 rows × 4 fields): receipts go in batches of up to 200 (the
+  // server limits requests a minute), and one pass reads every page of the waiting list (owner's live run 2026-12-16).
+  var PAGE = 200, MAX_PAGES = 40;
+  async function sendReceipts(deps, list) {
+    var answers = new Map();
+    for (var i = 0; i < list.length; i += PAGE) {
+      var part = list.slice(i, i + PAGE);
+      var res = await deps.jfetch("POST", "/api/personal-corrections/receipts",
+        { items: part.map(function (r) { return { correction_id: r.c.correction_id, result: r.result }; }), device: deps.device || "" });
+      if (res && res.status === 200 && res.json && Array.isArray(res.json.results)) {
+        res.json.results.forEach(function (x) { if (x && x.correction_id) answers.set(x.correction_id, x); });
+        continue;
+      }
+      // a refusal (rate limit, sign-out): these stay pending for the next pass
+      if (res && res.status !== 404 && res.status !== 200) { part.forEach(function (r) { answers.set(r.c.correction_id, { ok: false }); }); continue; }
+      // an older server (no batch route): one receipt at a time
+      for (var k = 0; k < part.length; k++) {
+        var one = await deps.jfetch("POST", "/api/personal-corrections/" + encodeURIComponent(part[k].c.correction_id) + "/receipt", { result: part[k].result, device: deps.device || "" });
+        answers.set(part[k].c.correction_id, one && one.status === 200 && one.json ? one.json : { ok: false });
+      }
+    }
+    return answers;
+  }
   async function applyPendingNow(deps) {
     var out = { ok: true, applied: 0, noop: 0, changed: 0, missing: 0, waiting: 0, withdrawn: 0, failed: 0, layer: 0, texts: [] };
     var touch = function (k) { if (out.texts.indexOf(k) < 0) out.texts.push(k); };
-    var res = await deps.jfetch("GET", "/api/personal-corrections/pending");
-    if (!res || res.status !== 200 || !res.json || !Array.isArray(res.json.pending)) return { ok: false, skipped: res ? res.status : 0 };
-    var byText = new Map();
-    res.json.pending.forEach(function (c) {
-      if (!accepted(c)) return;
-      if (!byText.has(c.text_key)) byText.set(c.text_key, []);
-      byText.get(c.text_key).push(c);
-    });
-    for (var entry of byText) {
-      var key = entry[0], changes = entry[1], results;
-      try {
-        var t = await deps.ldb.dbQuery("SELECT id FROM texts WHERE text_key = ?", [key]);
-        if (!t || !t.length) { out.waiting += changes.length; continue; }
-        results = await applyToText(deps, String(t[0].id), changes);
-      } catch (e) {
-        out.failed += changes.length;
-        try { console.warn("[personal-corrections] apply failed:", key, e && e.message); } catch (_) {}
-        continue;
+    var seenWaiting = new Set();
+    for (var page = 0; page < MAX_PAGES; page++) {
+      var res = await deps.jfetch("GET", "/api/personal-corrections/pending" + (page ? "?limit=" + PAGE : ""));
+      if (!res || res.status !== 200 || !res.json || !Array.isArray(res.json.pending)) return page ? out : { ok: false, skipped: res ? res.status : 0 };
+      var list = res.json.pending, progressed = 0;
+      var byText = new Map();
+      list.forEach(function (c) {
+        if (!accepted(c) || seenWaiting.has(c.correction_id)) return;
+        if (!byText.has(c.text_key)) byText.set(c.text_key, []);
+        byText.get(c.text_key).push(c);
+      });
+      var settled = [];
+      for (var entry of byText) {
+        var key = entry[0], changes = entry[1], results;
+        try {
+          var t = await deps.ldb.dbQuery("SELECT id FROM texts WHERE text_key = ?", [key]);
+          if (!t || !t.length) { out.waiting += changes.length; changes.forEach(function (c) { seenWaiting.add(c.correction_id); }); continue; }
+          results = await applyToText(deps, String(t[0].id), changes);
+        } catch (e) {
+          out.failed += changes.length;
+          changes.forEach(function (c) { seenWaiting.add(c.correction_id); });
+          try { console.warn("[personal-corrections] apply failed:", key, e && e.message); } catch (_) {}
+          continue;
+        }
+        results.forEach(function (r) {
+          if (r.result === "waiting") { out.waiting++; seenWaiting.add(r.c.correction_id); return; }
+          settled.push({ r: r, key: key });
+        });
       }
-      for (var i = 0; i < results.length; i++) {
-        var r = results[i];
-        if (r.result === "waiting") { out.waiting++; continue; }
-        var sent = await deps.jfetch("POST", "/api/personal-corrections/" + encodeURIComponent(r.c.correction_id) + "/receipt", { result: r.result, device: deps.device || "" });
-        if (!sent || sent.status !== 200) { out.failed++; continue; }
+      var answers = settled.length ? await sendReceipts(deps, settled.map(function (x) { return x.r; })) : new Map();
+      for (var i = 0; i < settled.length; i++) {
+        var r = settled[i].r, key2 = settled[i].key, a = answers.get(r.c.correction_id);
+        if (!a || a.ok === false) { out.failed++; seenWaiting.add(r.c.correction_id); continue; }
+        progressed++;
         // Withdrawn while this device applied it: put the row back if it still holds the replacement.
-        if (sent.json && sent.json.withdrawn && r.result === "applied") {
+        if (a.withdrawn && r.result === "applied") {
           try { await applyToText(deps, r.textId, [{ correction_id: r.c.correction_id, order_index: r.c.order_index, row_id: r.c.row_id, field: r.c.field, expected: r.c.replacement, replacement: r.c.expected }]); } catch (_) {}
           out.withdrawn++;
-          touch(key);
+          touch(key2);
           continue;
         }
         if (r.c.field === "gloss" && r.result === "applied") out.layer++;
-        if (r.result === "applied") touch(key);
+        if (r.result === "applied") touch(key2);
         out[r.result]++;
       }
+      // the last page, or nothing more this device can settle now
+      if (list.length < (page ? PAGE : 200) || !progressed) break;
     }
     return out;
   }
