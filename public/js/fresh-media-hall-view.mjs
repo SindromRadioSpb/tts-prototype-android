@@ -29,6 +29,36 @@ export async function findFreshLocalOriginal(media,store,isCurrent){
   return null;
 }
 
+const SYNTHETIC_SHA='7c2593378fa0f279307d0b5da555c998ef3405e7a2401203a3b1f96b5e1a6c20';
+export async function fetchFreshSyntheticOriginal({media,releaseId,session,signal,isCurrent,fetchPrivate,store}){
+  if(!store||media.sha256!==SYNTHETIC_SHA||media.byte_length!==544044||
+     !/^fm-[a-f0-9]{32}$/.test(releaseId)||!isCurrent()||signal.aborted)return null;
+  const response=await fetchPrivate('/api/me/fresh-media/v1/releases/'+releaseId+'/synthetic-original',{
+    cache:'no-store',redirect:'error',credentials:'same-origin',mode:'same-origin',signal,
+    headers:{'x-lp-fresh-account':session.accountId,'x-lp-fresh-grant':session.grantId},
+  });
+  if(!response.ok||!isCurrent()||signal.aborted||
+     !/^audio\/wav(?:\s*;|$)/i.test(response.headers.get('content-type')||'')||
+     Number(response.headers.get('content-length'))!==media.byte_length)return null;
+  // The server route is fixed-size; also cap the received stream rather than
+  // trusting Content-Length alone. No persistence of this synthetic blob.
+  if(!response.body?.getReader)return null;
+  const reader=response.body.getReader(),chunks=[];let length=0;
+  try{
+    while(isCurrent()&&!signal.aborted){
+      const part=await reader.read();
+      if(part.done)break;
+      length+=part.value.byteLength;
+      if(length>media.byte_length)return null;
+      chunks.push(part.value);
+    }
+    if(length!==media.byte_length||!isCurrent()||signal.aborted)return null;
+  }finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
+  const blob=new Blob(chunks,{type:'audio/wav'});
+  const digest=await store.sha256File(blob);
+  return isCurrent()&&!signal.aborted&&digest===media.sha256?blob:null;
+}
+
 export function mountFreshMediaHall({root,db,locale,authButton,logoutButton,consentToggle,
   fetchPrivate=(...a)=>fetch(...a),findOriginal=findFreshLocalOriginal}={}){
   const ColdLink=globalThis.FreshMediaColdLink;
@@ -48,7 +78,7 @@ export function mountFreshMediaHall({root,db,locale,authButton,logoutButton,cons
   root.replaceChildren(navigation,heading,live,content);
   let cleanup=()=>{},invalidation=null;
   function clearView(){cleanup();cleanup=()=>{};content.replaceChildren();}
-  function renderVerified(snapshot,{isCurrent,signal}){
+  function renderVerified(snapshot,{session,isCurrent,signal}){
     if(!isCurrent())return false;
     const {manifest,lesson_rows,context_layer}=snapshot.payload;
     const notice=make('p',L.missing,{role:'status'});
@@ -83,9 +113,11 @@ export function mountFreshMediaHall({root,db,locale,authButton,logoutButton,cons
       audio.pause();audio.removeAttribute('src');audio.load();
       if(sourceURL)URL.revokeObjectURL(sourceURL);
     };
-    // The validated packet does not claim delivery of audio bytes. Read only
-    // an independently matching local original. No automatic file upload.
+    // User files stay local. Only the single generated pilot fixture has
+    // an independently pre-verified private delivery path on the server.
     if(manifest.timing.covered_rows>0)Promise.resolve(findOriginal(manifest.media,globalThis.MediaStore,isCurrent))
+      .then(blob=>blob||fetchFreshSyntheticOriginal({media:manifest.media,releaseId:snapshot.id,
+        session,signal,isCurrent,fetchPrivate,store:globalThis.MediaStore}))
       .then(blob=>{
         if(!blob||!isCurrent()||signal.aborted||!globalThis.StudioMediaKaraoke?.bind)return;
         const ready=()=>{

@@ -13165,6 +13165,9 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
         <input id="v3SaveMetaTopic" type="text" data-i18n-placeholder="saveMeta.placeholderTopic" placeholder="песни, политика, семья" />
       </div>
 
+      <label id="v3SaveMetaPilotOption" hidden><input id="v3SaveMetaPilotConsent" type="checkbox" />
+        Сохранить тестовый урок для проверки на другом устройстве. Исходный файл не загружается.
+      </label>
       <div class="v3-help" data-i18n="saveMeta.help">
         Название обязательно. Если оставить пустым — подставим автоматически (первая непустая строка исходного текста). Теги вводите через запятую.
       </div>
@@ -13183,6 +13186,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
       </div>
 
       <section id="v3SaveMetaReceipt" role="status" aria-live="polite" aria-atomic="true" tabindex="-1" hidden>
+        <p id="v3SaveMetaPilotResult" hidden><a id="v3SaveMetaPilotLink" hidden>Открыть тестовый урок в Зале</a><span id="v3SaveMetaPilotStatus"></span></p>
         <p id="v3SaveMetaReceiptSummary" data-i18n="saveMeta.completeSummary">Повторно сохранять не нужно.</p>
         <dl>
           <dt data-i18n="saveMeta.titleLabel">Название</dt><dd id="v3SaveMetaReceiptCardTitle" dir="auto">—</dd>
@@ -28955,11 +28959,17 @@ function v3CaptureSaveContext(targetId) {
     rows: currentTableData, sourceText: v3SourceTextForSave(), tableModelMeta,
     audio: window.v3ActiveMediaAudio, ttsProfile }), targetId);
 }
-function v3MaterialSaveDependencies(save) {
+function v3MaterialSaveDependencies(save,{freshMediaPilot=false}={}) {
   return { localMode: LOCAL_MODE, getDb: ensureLocalDB,
     resolveMedia: async () => ({ context: await v3ResolveMediaContext(), resolution: window.v3LastMediaContextResolution || null }),
     mediaPassport: value => v3MediaPassport(value), mediaPackage: window.StudioMediaPackage,
     studioImport: window.StudioImport, playbackSource: window.PlaybackSource,
+    captureFreshMediaFirstSave: freshMediaPilot ? async(firstSave,isCurrent)=>{
+      const {publishFreshSyntheticSave}=await import('/js/fresh-media-studio-client.mjs?v=1');
+      const ldb=await ensureLocalDB();
+      const materialRepo=window.MaterialRevisionRepository.createRepository(ldb,window.MaterialRevisionCore);
+      return publishFreshSyntheticSave({firstSave,isCurrent,materialRepo,mediaRepo:window.StudioMediaPackage.browserRepository()});
+    } : null,
     revisionRepository: window.MaterialRevisionRepository, revisionCore: window.MaterialRevisionCore,
     parseJsonObject: value => v3ParseJsonObject(value), translationFields: v3TranslationFieldsForSave,
     postJson: (...args) => v3PostJson(...args), putJson: (...args) => v3PutJson(...args),
@@ -29002,7 +29012,7 @@ async function v3LibrarySaveCurrentCore(meta) {
     }
 
     const { title } = prepared.payload;
-    const result = await MaterialSave.commitCreate(prepared, v3MaterialSaveDependencies(save));
+    const result = await MaterialSave.commitCreate(prepared, v3MaterialSaveDependencies(save,prepared.options));
     if (result.reason === 'duplicate-media') {
       if (save.isCurrent()) {
         const existing = result.existing;
@@ -29012,10 +29022,13 @@ async function v3LibrarySaveCurrentCore(meta) {
       }
       return null;
     }
-    const text = result.text;
+    const text = result.text && prepared.options.freshMediaPilot
+      ? {...result.text,freshMediaPilotReceipt:result.freshMediaRelease||null}
+      : result.text;
     if (result.existing) return text;
     if (save.isCurrent()) for (const warning of result.warnings || []) {
-      showToast(t(warning === 'promotion-failed' ? 'toast.learningMaterialPromotionFailed' : 'toast.mediaBindRefused'), 'warning');
+      if(warning!=='fresh-media-evidence-not-pinned')
+        showToast(t(warning === 'promotion-failed' ? 'toast.learningMaterialPromotionFailed' : 'toast.mediaBindRefused'), 'warning');
     }
     if (!save.isCurrent()) return text;
     if (text?.id) { const savedOpen = v3MaterialOpens.begin(text.id); savedOpen.mark("paint"); savedOpen.mark("ready"); }
@@ -35402,6 +35415,7 @@ async function v3SaveMetaBuildReceipt(text) {
     rows: Array.isArray(currentTableData) ? currentTableData.length : 0,
     provider: v3SaveMetaProviderName(provider),
     media: mediaText,
+    freshMediaPilotReceipt:text?.freshMediaPilotReceipt,
     cache: cacheText,
     savedAt: new Date().toLocaleString(document.documentElement.lang || undefined),
     next: nextActions.join(" "),
@@ -35424,6 +35438,15 @@ function v3SaveMetaShowReceipt(receipt) {
     const el = v3SaveMetaEl(id);
     if (el) el.textContent = values[id] || "—";
   });
+  const pilot=v3SaveMetaEl('v3SaveMetaPilotResult'),pilotLink=v3SaveMetaEl('v3SaveMetaPilotLink');
+  const pilotStatus=v3SaveMetaEl('v3SaveMetaPilotStatus'),id=receipt.freshMediaPilotReceipt?.id;
+  if(pilot&&pilotLink&&pilotStatus){
+    const valid=typeof id==='string'&&/^fm-[a-f0-9]{32}$/.test(id);
+    pilot.hidden=receipt.freshMediaPilotReceipt===undefined;
+    pilotLink.hidden=!valid;
+    if(valid)pilotLink.href='/library.html?fresh_media_v1='+id;else pilotLink.removeAttribute('href');
+    pilotStatus.textContent=!valid&&!pilot.hidden?'Урок сохранён на этом устройстве. Тестовая доставка не подтверждена.':'';
+  }
   v3SaveMetaSetStatus("", false);   // R7: the receipt itself says «Повторно сохранять не нужно.»
   v3SaveMetaSetView("complete");
   try { v3SaveMetaEl("v3SaveMetaReceipt").focus(); } catch (_) {}
@@ -35471,6 +35494,9 @@ try { v3UiSyncSaveButtons(); } catch (_) {}
 
   v3SaveMetaSetView("edit");
   v3SaveMetaLastReceipt = null;
+  const pilotOption=v3SaveMetaEl('v3SaveMetaPilotOption'),pilotConsent=v3SaveMetaEl('v3SaveMetaPilotConsent');
+  if(pilotOption)pilotOption.hidden=true;
+  if(pilotConsent)pilotConsent.checked=false;
   const updateId = v3SessionGetUpdateTextId();
   await v3SaveMetaResolveMode(updateId);
   let existing = null;
@@ -35505,6 +35531,16 @@ try { v3UiSyncSaveButtons(); } catch (_) {}
   v3SaveMetaSetStatus(v3SaveMetaBoundUpdate ? t("saveMeta.boundVersionNote") : "", false);
   v3SaveMetaShow(true);
   try { v3SaveMetaSyncMode(); } catch (_) {}
+  if(!updateId&&pilotOption&&pilotConsent){
+    try{
+      const expected='7c2593378fa0f279307d0b5da555c998ef3405e7a2401203a3b1f96b5e1a6c20';
+      const media=await v3ResolveMediaContext();
+      if(media?.package?.media_sha256===expected){
+        const response=await fetch('/api/me/fresh-media/v1/studio-synthetic',{credentials:'same-origin',cache:'no-store',redirect:'error'});
+        if(response.ok&&!v3SaveMetaEl('v3SaveMetaModal')?.classList.contains('hidden'))pilotOption.hidden=false;
+      }
+    }catch(_){}
+  }
 
   try { if (titleEl) titleEl.focus(); } catch (_) {}
 }
@@ -35578,7 +35614,8 @@ async function v3SaveMetaSave() {
       level: level || null,
       tags,
       source: source || null,
-      topic: topic || null
+      topic: topic || null,
+      freshMediaPilot:v3SaveMetaEl('v3SaveMetaPilotOption')?.hidden===false&&v3SaveMetaEl('v3SaveMetaPilotConsent')?.checked===true
     };
 
     const st = v3SessionGet() || {};

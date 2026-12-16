@@ -3,8 +3,7 @@
 Status: development over main aa947a2, not deployed. The Hall browser
 route and worker RPC are present in the candidate. Express mounting is gated
 by the exact pilot account and configured origin. Tests exercise real SQLite
-and Express on loopback with test identities. Browser/phone, Studio upload
-to the trusted pin, and a complete production result are still outstanding.
+and Express on loopback with test identities. Browser/phone acceptance and a complete production result are still outstanding.
 Existing materials remain unchanged.
 
 ## Contracts already present
@@ -43,24 +42,29 @@ the refusal to make playback from finite but unverified timestamps.
 
 `FreshMediaNativeSource.selectFirstSave` reads only native first-save
 revisions and a source summary, not original bytes or local file paths. It
-does not create a release, certify playback, or authorize cloud access. The
-production shell does not yet pass the optional dependency. The next
-integration owns explicit session/consent, durable pin and approved context,
-so a failed pin never turns a saved local card into a failed save.
+does not create a release, certify playback, or authorize cloud access. The candidate Studio passes the hook only through the unchecked-by-default
+pilot option and the exact generated WAV. The separately authenticated,
+csrf-protected Studio pilot route recognizes just this fixture; it supplies
+reviewed context and original bounds itself, and refuses a client that sends
+different cue bounds, text, media hash, or the wrong account/grant. Normal
+files and ordinary saves never enter this path. A failed pin leaves the
+local save intact and the receipt says delivery was not confirmed.
 
 ## Next integration gates
 
-1. Pass the opt-in Studio first-save hook into a same-account producer path that
-   pins its native table, context and caption revisions independently of any
-   later release POST. Validate provenance at that first boundary; do not use a
-   duplicate of the final payload as trusted evidence. Bind account, grant,
-   material and revision. A later RU edit must generate a new validated revision;
-   no old artifact is enrolled. Provider credentials, native paths and original
+1. Drive the real Studio save interaction with a fresh synthetic fixture:
+   exact file and supplied reference subtitles, saved as a new material with
+   the opt-in checkbox. Confirm the link receipt and matching pin. General
+   user media and post-save Russian edits are not yet covered by the single
+   fixture route; do not mistake fixture acceptance for those wider gates. Provider credentials, native paths and original
    media bytes are not part of the lesson envelope.
 2. Validate the mounted server using a disposable signed-in pilot account.
    Migration 131 and the server parser exception are in the candidate; routes
    stay disabled without both FRESH_MEDIA_PILOT_ACCOUNT and
-   FRESH_MEDIA_PILOT_ORIGIN. No test/demo account enables other owners.
+   FRESH_MEDIA_PILOT_ORIGIN. The optional FRESH_MEDIA_PILOT_SYNTHETIC_WAV is
+   an existing, exact, preapproved generated file, never a user attachment.
+   A wrong byte length or digest disables both fixture production and media
+   delivery. No test/demo account enables other owners.
    Check account deletion and export with the real migrated schema. No MCP endpoint, public ID, or generic artifact fallback.
 3. Exercise the specific Hall worker RPC in a temporary clean receiver profile using one
    durable local transaction before showing READY. Run snapshot staging inside
@@ -136,13 +140,18 @@ FRESH_MEDIA_FIXTURE_DIR=/path/to/generated-fixture node scripts/premium/fresh-pr
 ```
 
 This opens the real candidate Hall shell and database worker against a
-loopback SQLite/Express fixture. It asserts a cold read without visible replay
-controls, all six context entries, exact URL, then bounded playback on two
-separate repeated utterances after adding only the generated fixture WAV to
-the test receiver. Another account must see no rows. This test does not prove
-automatic media-file delivery, since the test itself adds the allowed WAV.
-It also does not replace the user's physical-device check. Latest cloud
-attempt reached browser launch after publishing the synthetic packet to the
-loopback server; the bundled Chromium executable was missing and official
-download returned 403. The managed browser could not reach loopback. No
-browser pass, production change, or device acceptance is claimed.
+loopback SQLite/Express fixture. It first sends first-save-shaped evidence
+through the real Studio pilot route (not automated UI input into Studio),
+and requires a forged timestamp to be rejected. It asserts a cold read
+without replay controls when the media request fails, all six context
+entries, exact URL, then bounded playback on two separate repeated
+utterances when the private byte route succeeds. No file is preseeded
+in the receiving browser, which independently rehashes the fixture.
+Another account must see no rows or bytes. With
+`FRESH_MEDIA_HTTP_ONLY=1` the same harness runs the real pin, release, byte
+delivery/denial and revoke checks without claiming browser playback.
+
+Latest HTTP-only loopback checks passed. Cloud browser launch still needs a
+working Chromium; the bundled executable is absent, the official download
+returned 403, and the managed browser could not reach loopback. No browser
+pass, production change, or device acceptance is claimed.

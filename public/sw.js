@@ -155,6 +155,8 @@ const PRECACHE_URLS = [
   "/js/pronunciation-lab.js",
   "/js/pronunciation-entry.js",
   "/js/fresh-media-hall-view.mjs?v=1",
+  "/js/fresh-media-studio-client.mjs?v=1",
+  "/js/fresh-media-native-source.js?v=1",
   "/js/fresh-media-cold-link.js?v=1",
   "/db/fresh-media-hall-session.mjs?v=1",
   "/db/fresh-media-snapshot.mjs?v=1",

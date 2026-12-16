@@ -68,7 +68,7 @@
       captureFreshMediaFirstSave,
       newId = () => crypto.randomUUID(), onProgress = () => {} } = deps;
     const warnings = [];
-    let text;
+    let text, freshMediaRelease=null;
     if (localMode) {
       const ldb = await getDb();
       // W2: saving performs its own W1 proof. A stale ambient ref is never enough to bind,
@@ -226,7 +226,7 @@
           promoted.package_id === mediaBindingOutcome.package_id && promoted.current_table_revision_id &&
           save.isCurrent()) {
         try {
-          await captureFreshMediaFirstSave(Object.freeze({
+          freshMediaRelease = await captureFreshMediaFirstSave(Object.freeze({
             textId: newTextId, materialId: promoted.material_id, packageId: promoted.package_id,
             tableRevisionId: promoted.current_table_revision_id,
           }), save.isCurrent);
@@ -243,7 +243,7 @@
       text = created && created.text ? created.text : null;
     }
 
-    return { text, warnings };
+    return freshMediaRelease ? { text, warnings, freshMediaRelease } : { text, warnings };
   }
   async function commitUpdate(textId, prepared, deps) {
     const { save } = prepared, payload = clone(prepared.payload);

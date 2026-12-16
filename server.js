@@ -1493,6 +1493,8 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/learning-compass-core.js",
   "/library.html",
   "/js/fresh-media-hall-view.mjs?v=1",
+  "/js/fresh-media-studio-client.mjs?v=1",
+  "/js/fresh-media-native-source.js?v=1",
   "/js/fresh-media-cold-link.js?v=1",
   "/db/fresh-media-hall-session.mjs?v=1",
   "/db/fresh-media-snapshot.mjs?v=1",
@@ -4454,6 +4456,9 @@ if (freshPilotRoutes) {
   const fresh = require('./assistant/freshMediaStore').createFreshMediaStore({
     db: require('./db/sqlite').getDb, consentVersion: learnerArtifactsRepo.REQUIRED_CONSENT_VERSION,
   });
+  let syntheticFixture=null;
+  try { syntheticFixture=require('./assistant/freshMediaSyntheticFixture').openSyntheticFixture(process.env.FRESH_MEDIA_PILOT_SYNTHETIC_WAV); }
+  catch (_) { console.warn('[fresh-media] approved synthetic original unavailable'); }
   freshPilotRoutes.installFreshMediaRoutes(app,{
     store:fresh,
     requireUser:async(req,res)=>{
@@ -4465,7 +4470,9 @@ if (freshPilotRoutes) {
       }
       return auth;
     },
-    requireCsrf,currentGrant:fresh.currentGrant,canonicalOrigin:()=>freshPilotOrigin,
+    requireCsrf,currentGrant:fresh.currentGrant,canonicalOrigin:()=>freshPilotOrigin,syntheticFixture,
+    studioProducer:syntheticFixture?require('./assistant/freshMediaStudioPilot').createStudioPilotProducer({store:fresh,syntheticFixture}):null,
+    studioJsonParser:bodyParser.json({limit:'96kb',inflate:false}),
     jsonParser:bodyParser.json({limit:'8mb',inflate:false}),
     readLimit:makeRateLimiter({windowMs:60000,max:45,name:'fresh-media-read'}),
     writeLimit:makeRateLimiter({windowMs:60000,max:10,name:'fresh-media-write'}),

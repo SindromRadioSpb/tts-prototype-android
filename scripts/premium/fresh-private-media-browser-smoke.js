@@ -9,14 +9,14 @@ const fs=require('node:fs');
 const path=require('node:path');
 const {createHash}=require('node:crypto');
 const {DatabaseSync}=require('node:sqlite');
-const {chromium}=require('playwright');
 const express=require('express');
 const Caption=require('../../public/js/media-package-core');
 const Table=require('../../public/js/material-revision-core');
 const {rowGlossKey}=require('../../publication/glossRowKey');
-const {buildEnvelope}=require('../../lib/freshPersonalMediaEnvelope');
 const {createFreshMediaStore}=require('../../assistant/freshMediaStore');
-const {BASE,installFreshMediaRoutes}=require('../../assistant/freshMediaRoutes');
+const {openSyntheticFixture}=require('../../assistant/freshMediaSyntheticFixture');
+const {BASE,STUDIO_PILOT,installFreshMediaRoutes}=require('../../assistant/freshMediaRoutes');
+const {createStudioPilotProducer}=require('../../assistant/freshMediaStudioPilot');
 
 async function fixture(dir){
   const f=JSON.parse(fs.readFileSync(path.join(dir,'fixture.json'),'utf8'));
@@ -70,10 +70,12 @@ async function main(){
     get(sql,args,cb){try{cb(null,db.prepare(sql).get(binding(args)));}catch(e){cb(e);}},
     run(sql,args,cb){try{cb.call(db.prepare(sql).run(binding(args)),null);}catch(e){cb(e);}},
   }),consentVersion:'v1'});
-  assert.equal((await store.pinEvidence(owner,evidence)).state,'pinned');
+  const syntheticFixture=openSyntheticFixture(path.join(dir,'hebrew-fixture.wav'));
   const app=express(),allow=(_req,_res,next)=>next();let origin;
   installFreshMediaRoutes(app,{store,currentGrant:store.currentGrant,readLimit:allow,writeLimit:allow,
     canonicalOrigin:()=>origin,jsonParser:express.json({limit:'8mb',inflate:false}),
+    syntheticFixture,studioProducer:createStudioPilotProducer({store,syntheticFixture}),
+    studioJsonParser:express.json({limit:'96kb',inflate:false}),
     requireUser:async(req,res)=>{
       const cookie=req.get('cookie')?.split(';').map(s=>s.trim()).find(s=>s.startsWith('fixture='));
       if(cookie==='fixture=a'||cookie==='fixture=b')return {user:{id:cookie==='fixture=a'?owner.ownerId:other.ownerId}};
@@ -82,45 +84,69 @@ async function main(){
       if(req.get('x-csrf')==='fixture')return true;
       res.sendStatus(403);return false;
     }});
-  app.get('/synthetic-fixture.wav',(_req,res)=>res.type('audio/wav').send(wav));
-  app.get('/test-blank',(_req,res)=>res.type('html').send('<!doctype html><script src="/js/media-store.js"></script>'));
   app.use(express.static(path.join(__dirname,'../../public')));
   const server=app.listen(0,'127.0.0.1');let browser;
   try{
     await new Promise(ok=>server.once('listening',ok));
     origin='http://127.0.0.1:'+server.address().port;
-    const response=await fetch(origin+BASE,{method:'POST',headers:{origin,cookie:'fixture=a','x-csrf':'fixture',
-      'content-type':'application/json'},body:JSON.stringify(await buildEnvelope(evidence))});
+    const headers={origin,cookie:'fixture=a','x-csrf':'fixture','content-type':'application/json',
+      'x-lp-fresh-account':owner.ownerId,'x-lp-fresh-grant':owner.grantId};
+    const candidate={material_id:evidence.material_id,
+      source:{sha256:evidence.media.sha256,byte_length:evidence.media.byte_length,duration_ms:evidence.media.duration_ms},
+      raw:evidence.raw,corrected:evidence.corrected,table:evidence.table};
+    const invalid=structuredClone(candidate);
+    invalid.raw.segments[1].start_ms+=50;
+    const blocked=await fetch(origin+STUDIO_PILOT,{method:'POST',headers,body:JSON.stringify(invalid)});
+    assert.equal(blocked.status,422);
+    assert.equal(db.prepare('SELECT count(*) n FROM assistant_fresh_media_pins').get().n,0);
+    const response=await fetch(origin+STUDIO_PILOT,{method:'POST',headers,body:JSON.stringify(candidate)});
     assert.equal(response.status,201);
     const release=await response.json(),url=origin+'/library.html?fresh_media_v1='+release.id;
+    const originalPath=BASE+'/'+release.id+'/synthetic-original';
+    const envA={cookie:'fixture=a','x-lp-fresh-account':owner.ownerId,'x-lp-fresh-grant':owner.grantId};
+    const bytes=await fetch(origin+originalPath,{headers:envA});
+    assert.equal(bytes.status,200);
+    assert.deepEqual(Buffer.from(await bytes.arrayBuffer()),wav);
+    assert.equal((await fetch(origin+originalPath)).status,401);
+    assert.equal((await fetch(origin+originalPath,{headers:{...envA,cookie:'fixture=b'}})).status,403);
+    assert.equal((await fetch(origin+originalPath,{headers:{cookie:'fixture=b',
+      'x-lp-fresh-account':other.ownerId,'x-lp-fresh-grant':other.grantId}})).status,404);
+    if(process.env.FRESH_MEDIA_HTTP_ONLY==='1'){
+      db.exec(`INSERT INTO consent_records VALUES('fixture-revoked','fixture-account-a','cloud_texts',0,'v1','2',NULL)`);
+      assert.equal((await fetch(origin+originalPath,{headers:envA})).status,403);
+      assert.equal(db.prepare('SELECT count(*) n FROM assistant_fresh_media_pins').get().n,0);
+      console.log(JSON.stringify({ok:true,scope:'loopback HTTP only',modified_timing_rejected:true,
+        synthetic_save_accepted:true,original_bytes_verified:wav.length,
+        wrong_account_blocked:true,revocation_purged:true,browser_playback_verified:false}));
+      return;
+    }
+    const {chromium}=require('playwright');
     browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM||undefined});
     const a=await browser.newContext({serviceWorkers:'block',viewport:{width:390,height:844},isMobile:true,hasTouch:true});
     await a.addCookies([{name:'fixture',value:'a',url:origin}]);
     const page=await a.newPage();
+    let requestCount=0;
+    await page.route('**'+originalPath,route=>{requestCount++;return route.abort();});
     await page.goto(url);
     await page.locator('tr[data-fresh-row]').nth(5).waitFor();
+    await page.waitForFunction(()=>document.querySelectorAll('tr[data-fresh-row] summary').length===6);
     assert.equal(await page.locator('tr[data-fresh-row]').count(),6);
     assert.equal(await page.getByText('Книга на полке.').count(),1);
-    assert.equal(await page.locator('tr[data-fresh-row] summary').count(),6);
     assert.equal(await page.locator('tr[data-fresh-row] button').count(),0);
     assert.equal(page.url(),url);
+    assert.ok(requestCount>0,'missing-source fallback checked');
+    await page.unroute('**'+originalPath);
 
-    // Exercise exact playback separately: put ONLY the allowed synthetic
-    // bytes in this test profile, not the release or stored rows. This is
-    // test setup, not evidence of an application media-transport feature.
-    const blank=await a.newPage();await blank.goto(origin+'/test-blank');
-    let sha=evidence.media.sha256;
-    assert.equal(await blank.evaluate(sha=>MediaStore.mediaExists(MediaStore.mediaFileName(sha,'audio/wav','test.wav')),sha),false);
-    assert.equal(await blank.evaluate(async sha=>{
-      const blob=await (await fetch('/synthetic-fixture.wav')).blob();
-      if(await MediaStore.sha256File(blob)!==sha)return false;
-      return (await MediaStore.saveMedia(blob,MediaStore.mediaFileName(sha,'audio/wav','test.wav'))).ok;
-    },sha),true);
-    await blank.close();await page.reload();
+    // Still the same clean receiver: no local audio is seeded, even after
+    // playback. The candidate must fetch and rehash its own private WAV.
+    const expectedAbsent=sha=>MediaStore.mediaExists(MediaStore.mediaFileName(sha,'audio/wav','test.wav'));
+    assert.equal(await page.evaluate(expectedAbsent,evidence.media.sha256),false);
+    await page.reload();
     const buttons=page.locator('tr[data-fresh-row] button');
     await buttons.nth(4).waitFor();
     assert.equal(await buttons.count(),5);
     assert.equal(await page.locator('tr[data-row-idx="3"] button').count(),0);
+    assert.equal(await page.evaluate(expectedAbsent,evidence.media.sha256),false);
     const out=[];
     for(const i of f.expected.duplicate_order_indices){
       const [start,end]=f.expected.approved_replay_ranges_ms[i].map(x=>x/1000);
@@ -144,6 +170,8 @@ async function main(){
     const pageB=await b.newPage();await pageB.goto(url);
     await pageB.getByRole('button',{name:/Retry loading|Повторить загрузку|לנסות שוב/}).waitFor();
     assert.equal(await pageB.locator('tr[data-fresh-row]').count(),0);
+    db.exec(`INSERT INTO consent_records VALUES('fixture-revoked','fixture-account-a','cloud_texts',0,'v1','2',NULL)`);
+    assert.equal((await fetch(origin+originalPath,{headers:envA})).status,403);
     console.log(JSON.stringify({ok:true,scope:'candidate Hall + worker, loopback only',url_preserved:true,
       visible_rows:6,context_rows:6,replay_rows:5,other_account_visible_rows:0,repeat:out}));
   }finally{

@@ -6,7 +6,7 @@ const {BASE,SCOPE,WRITE_PATH,installFreshMediaRoutes}=require('../assistant/fres
 const ID='fm-'+'1'.repeat(32);
 const ORIGIN='https://example.test';
 
-async function setup(t,{preparsed=false}={}) {
+async function setup(t,{preparsed=false,fixture=false}={}) {
   const app=express();
   let parsed=0,writes=0,reads=0;
   const grant=new Map([['a','ga'],['b','gb']]);
@@ -28,6 +28,7 @@ async function setup(t,{preparsed=false}={}) {
     requireCsrf:(req,res,auth)=>{if(req.get('x-lp-csrf')===auth.session.csrf)return true;
       res.status(403).json({ok:false,error:'BAD_CSRF'});return false;},
     currentGrant:async owner=>grant.get(owner)||null,
+    syntheticFixture:fixture?{forMedia:m=>m?.sha256==='approved'?Buffer.from('test bytes'):null}:undefined,
     canonicalOrigin:()=>ORIGIN,
     jsonParser:(req,res,next)=>{parsed++;return parser(req,res,next);},
     readLimit:(_req,_res,next)=>next(),
@@ -40,10 +41,11 @@ async function setup(t,{preparsed=false}={}) {
   const get=(session,id=ID,expected=session,expectedGrant='g'+expected)=>fetch(base+BASE+'/'+id,
     {headers:session?{cookie:'fixture='+session,'x-lp-fresh-account':expected,'x-lp-fresh-grant':expectedGrant}:{}});
   const scope=session=>fetch(base+SCOPE,{headers:session?{cookie:'fixture='+session}:{}});
+  const original=(session,expected=session)=>get(session,ID+'/synthetic-original',expected);
   const post=(headers={},body='{"lesson_rows":[]}')=>fetch(base+BASE,{method:'POST',headers:{
     'content-type':'application/json',origin:ORIGIN,...headers},body});
   const auth={cookie:'fixture=a','x-lp-csrf':'synthetic'};
-  return {get,post,auth,grant,scope,counts:()=>({parsed,writes,reads})};
+  return {get,post,auth,grant,scope,original,counts:()=>({parsed,writes,reads})};
 }
 
 test('read is private, only owner can fetch and body cannot impersonate another account',async t=>{
@@ -102,4 +104,22 @@ test('scope is session-bound, private and required for cross-device reads',async
   assert.equal(counts().reads,0);
   grant.delete('a');
   assert.equal((await scope('a')).status,403);
+});
+
+test('synthetic original is protected by receiving account, release, and revocation',async t=>{
+  const {post,auth,original,grant}=await setup(t,{fixture:true});
+  const body=sha256=>JSON.stringify({manifest:{media:{sha256},timing:{covered_rows:2}}});
+  assert.equal((await post(auth,body('private-arbitrary-file'))).status,201);
+  assert.equal((await original('a')).status,404);
+  assert.equal((await post(auth,body('approved'))).status,201);
+  const r=await original('a');
+  assert.equal(r.status,200);
+  assert.match(r.headers.get('content-type'),/^audio\/wav/);
+  assert.match(r.headers.get('cache-control'),/no-store/);
+  assert.equal(await r.text(),'test bytes');
+  assert.equal((await original()).status,401);
+  assert.equal((await original('b','a')).status,403);
+  assert.equal((await original('b')).status,404);
+  grant.delete('a');
+  assert.equal((await original('a')).status,403);
 });
