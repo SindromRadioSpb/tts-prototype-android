@@ -31,7 +31,7 @@ function shape(value) {
 const live=`EXISTS (
   SELECT 1 FROM consent_records c WHERE c.user_id=?1 AND c.consent_key=?3
     AND CAST(c.id AS TEXT)=?2 AND c.granted=1 AND c.consent_version=?4
-    AND c.id=(SELECT n.id FROM consent_records n WHERE n.user_id=?1 AND n.consent_key=?3 ORDER BY n.created_at DESC,n.id DESC LIMIT 1)
+    AND c.id=(SELECT n.id FROM consent_records n WHERE n.user_id=?1 AND n.consent_key=?3 ORDER BY n.created_at DESC,n.rowid DESC LIMIT 1)
 ) AND NOT EXISTS (
   SELECT 1 FROM consent_records n WHERE n.user_id=?1 AND n.consent_key=?3 AND n.granted=0 AND n.purged_at IS NULL
 )`;
@@ -48,6 +48,18 @@ function createFreshMediaStore({db,validateRelease,consentVersion,consentKey='cl
   const get=(sql,p)=>new Promise((ok,no)=>db().get(sql,p,(e,r)=>e?no(e):ok(r)));
   const run=(sql,p)=>new Promise((ok,no)=>db().run(sql,p,function(e){e?no(e):ok(this.changes);}));
   const receipt=(r,replay=false)=>({ok:true,id:r.id,revision:'rev:'+r.digest,replay});
+
+  // Existing consent IDs are random strings. Break an equal timestamp with
+  // SQLite append order, so an immediate revoke cannot lose to an older grant.
+  async function currentGrant(ownerId) {
+    if(typeof ownerId!=='string'||!ownerId) return null;
+    const row=await get(`SELECT id,granted,consent_version FROM consent_records c
+      WHERE c.user_id=?1 AND c.consent_key=?2
+      ORDER BY c.created_at DESC,c.rowid DESC LIMIT 1`,[ownerId,consentKey]);
+    if(row?.granted!==1||row.consent_version!==consentVersion||row.id==null) return null;
+    const grantId=String(row.id);
+    return await get('SELECT 1 AS live WHERE '+live,[ownerId,grantId,consentKey,consentVersion])?grantId:null;
+  }
 
   // principal comes from the account boundary, never from request JSON.
   // The validator must bind ALL payload components to independently trusted evidence.
@@ -106,11 +118,11 @@ function createFreshMediaStore({db,validateRelease,consentVersion,consentKey='cl
           ON g.user_id=r.user_id AND g.consent_key=r.consent_key
         WHERE r.user_id=?1 AND CAST(r.id AS TEXT)=?2 AND r.consent_key=?3
           AND r.granted=0 AND g.granted=1 AND CAST(g.id AS TEXT)=assistant_fresh_media.grant_id
-          AND (g.created_at<r.created_at OR (g.created_at=r.created_at AND g.id<r.id))
+          AND (g.created_at<r.created_at OR (g.created_at=r.created_at AND g.rowid<r.rowid))
       )`,[ownerId,revokeId,consentKey]);
     return {removed};
   }
 
-  return Object.freeze({publish,read,purgeBeforeRevocation});
+  return Object.freeze({publish,read,currentGrant,purgeBeforeRevocation});
 }
 module.exports={createFreshMediaStore};

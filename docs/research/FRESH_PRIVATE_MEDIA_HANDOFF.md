@@ -12,7 +12,9 @@ production sync or deployment result is implied. Existing materials remain uncha
   independent native revisions; the incoming manifest cannot supply its own evidence.
 - `createFreshMediaStore` has a separate namespace, atomic writes, deterministic
   idempotence, bounds, and live consent recheck. The SQL is intentionally not in
-  the migration runner.
+  the migration runner. The staged trigger purges the fresh store in the same
+  write as a cloud-consent revoke. Grant lookup breaks same-timestamp ties by
+  append order because consent IDs are random.
 - `installFreshMediaRoutes` wires cookie-session GET/POST, rate limits, same
   origin, CSRF prior to the bounded POST parser, and private no-store responses.
   Tests use the real Express router, synthetic login and loopback only.
@@ -28,10 +30,10 @@ production sync or deployment result is implied. Existing materials remain uncha
    media bytes are not part of the lesson envelope.
 2. Wire the SQL into the migration and purge boundaries together. Exclude the
    exact new POST path from the global JSON parser before enabling the route;
-   use the same cookie gate and existing consent version. The immediate revoke
-   and ops reconcile must delete retired-grant data before acknowledging
-   cleanup; regrant cannot expose prior data. Account deletion and export
-   must be checked. No MCP endpoint, public ID, or generic artifact fallback.
+   use the same cookie gate and existing consent version. Wire the scoped grant
+   resolver together with the staged revoke trigger; if separate authoritative
+   evidence is introduced, include that store in the same revoke boundary.
+   Check account deletion and export with the real migrated schema. No MCP endpoint, public ID, or generic artifact fallback.
 3. Install verified data in a temporary clean receiver profile using one
    durable local transaction before showing READY. Run snapshot staging inside
    the worker’s exclusive operation lease; use the current account/consent and

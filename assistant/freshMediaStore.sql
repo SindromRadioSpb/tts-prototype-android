@@ -10,3 +10,20 @@ CREATE TABLE assistant_fresh_media (
   PRIMARY KEY (user_id,id),
   UNIQUE (user_id,grant_id,digest)
 );
+
+-- Adopt the existing private-atlas consent trigger pattern. The record that
+-- retires cloud consent and the matching fresh-payload deletion are a single
+-- SQLite write. No fresh data can survive a crash between revoke and sweep.
+-- No other personal artifacts or consent families are touched.
+CREATE TRIGGER assistant_fresh_media_cloud_revoke
+  AFTER INSERT ON consent_records
+  WHEN NEW.consent_key='cloud_texts' AND NEW.granted=0
+BEGIN
+  DELETE FROM assistant_fresh_media
+  WHERE user_id=NEW.user_id AND EXISTS (
+    SELECT 1 FROM consent_records g
+    WHERE g.user_id=NEW.user_id AND g.consent_key=NEW.consent_key
+      AND g.granted=1 AND CAST(g.id AS TEXT)=assistant_fresh_media.grant_id
+      AND (g.created_at<NEW.created_at OR (g.created_at=NEW.created_at AND g.rowid<NEW.rowid))
+  );
+END;

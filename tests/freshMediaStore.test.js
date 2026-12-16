@@ -11,7 +11,7 @@ function fixture(t,extra={}) {
   sqlite.exec(`
     CREATE TABLE users(id TEXT PRIMARY KEY);
     INSERT INTO users VALUES ('a'),('b');
-    CREATE TABLE consent_records(id INTEGER PRIMARY KEY, user_id TEXT, consent_key TEXT,
+    CREATE TABLE consent_records(id TEXT PRIMARY KEY, user_id TEXT, consent_key TEXT,
       granted INTEGER, consent_version TEXT, created_at TEXT, purged_at TEXT);
     INSERT INTO consent_records VALUES (1,'a','cloud_texts',1,'v1','1',NULL),
       (2,'b','cloud_texts',1,'v1','1',NULL);
@@ -62,7 +62,7 @@ test('new grant does not revive old data; pending cleanup stays closed',async t=
   const fresh={ownerId:'a',grantId:'4'};
   assert.equal(await store.read(a,old.id),null);
   assert.equal((await store.publish(fresh,proof('ב'))).error,'CONSENT_REQUIRED');
-  assert.deepEqual(await store.purgeBeforeRevocation('a','3'),{removed:1});
+  assert.deepEqual(await store.purgeBeforeRevocation('a','3'),{removed:0});
   assert.equal((await store.publish(fresh,proof('б'))).error,'CONSENT_REQUIRED');
   sqlite.exec("UPDATE consent_records SET purged_at='4' WHERE id=3");
   assert.equal(await store.read(fresh,old.id),null);
@@ -94,6 +94,7 @@ test('delayed revocation cleanup never deletes a newer grant, other owner or old
   const {sqlite,store,proof,a,b}=fixture(t);
   const first=await store.publish(a,proof('א'));
   const separate=await store.publish(b,proof('נ'));
+  sqlite.exec('DROP TRIGGER assistant_fresh_media_cloud_revoke'); // model retrying old orphaned rows
   sqlite.exec("INSERT INTO consent_records VALUES(3,'a','cloud_texts',0,'v1','1','done'),(4,'a','cloud_texts',1,'v1','1',NULL)");
   const fresh={ownerId:'a',grantId:'4'};
   const second=await store.publish(fresh,proof('ב'));
@@ -107,5 +108,27 @@ test('delayed revocation cleanup never deletes a newer grant, other owner or old
     [second.id,separate.id].sort());
   assert.equal(await store.read(fresh,first.id),null);
   assert.equal((await store.read(fresh,second.id)).ok,true);
+  assert.equal(sqlite.prepare('SELECT id FROM learner_artifacts').get().id,'old');
+});
+
+test('same-millisecond opaque consent IDs use append order; revoke atomically erases only this owner',async t=>{
+  const {sqlite,store,proof,b}=fixture(t);
+  sqlite.exec(`UPDATE consent_records SET id='c_zzzz' WHERE user_id='a'`);
+  const a={ownerId:'a',grantId:'c_zzzz'};
+  assert.equal(await store.currentGrant('a'),a.grantId);
+  const old=await store.publish(a,proof('ישן'));
+  const separate=await store.publish(b,proof('נפרד'));
+  // Lexically the revoke sorts before the older grant, but it was appended later.
+  sqlite.exec(`INSERT INTO consent_records VALUES ('c_0000','a','cloud_texts',0,'v1','1',NULL)`);
+  assert.equal(await store.currentGrant('a'),null);
+  assert.equal(await store.read(a,old.id),null);
+  assert.equal(sqlite.prepare("SELECT count(*) AS n FROM assistant_fresh_media WHERE user_id='a'").get().n,0);
+  assert.equal((await store.read(b,separate.id)).ok,true);
+  sqlite.exec(`UPDATE consent_records SET purged_at='1' WHERE id='c_0000';
+    INSERT INTO consent_records VALUES ('c_1111','a','cloud_texts',1,'v1','1',NULL)`);
+  const next=await store.currentGrant('a');
+  assert.equal(next,'c_1111');
+  assert.equal(await store.read({ownerId:'a',grantId:next},old.id),null);
+  assert.equal((await store.publish({ownerId:'a',grantId:next},proof('חדש'))).ok,true);
   assert.equal(sqlite.prepare('SELECT id FROM learner_artifacts').get().id,'old');
 });
