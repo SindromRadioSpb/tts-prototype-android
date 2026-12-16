@@ -7,17 +7,21 @@
   'use strict';
   const clone = value => value == null ? null : JSON.parse(JSON.stringify(value));
   const changed = () => Object.assign(new Error('MATERIAL_CONTEXT_CHANGED'), { code: 'MATERIAL_CONTEXT_CHANGED' });
+  // The word-gloss layer stamps a draft row's occurrence id when the table is painted (word-gloss-ai.js): a presentation
+  // identity, not content. A save started right after renderTable (the material task) saw that stamp land mid-save and
+  // called it «the table changed» — the silent TASK_SAVE_INCOMPLETE of 2026-12-15.
+  const contentOf = rows => JSON.stringify(rows, (k, v) => (k === '_lpGlossOccurrenceId' ? undefined : v));
   function capture(readState, targetId) {
     const initial = readState(), operation = initial.operation, originalRows = initial.rows;
     const session = clone(initial.session || {}), sourceText = String(initial.sourceText || '').trim();
     if (operation && (!operation.painted || (session.textId && String(session.textId) !== operation.id))) throw changed();
     MaterialOpen.assertSaveIdentity(targetId, session, originalRows);
-    const serializedRows = JSON.stringify(originalRows), serializedSession = JSON.stringify(session);
+    const serializedRows = JSON.stringify(originalRows), rowsContent = contentOf(originalRows), serializedSession = JSON.stringify(session);
     const isCurrent = () => {
       const state = readState();
       return state.operation === operation && state.rows === originalRows &&
         String(state.sourceText || '').trim() === sourceText &&
-        JSON.stringify(state.session || {}) === serializedSession && JSON.stringify(state.rows) === serializedRows;
+        JSON.stringify(state.session || {}) === serializedSession && contentOf(state.rows) === rowsContent;
     };
     return { session, sourceText, rows: JSON.parse(serializedRows),
       tableModelMeta: clone(initial.tableModelMeta), audio: clone(initial.audio), ttsProfile: clone(initial.ttsProfile),

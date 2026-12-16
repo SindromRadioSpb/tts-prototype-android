@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.1033";
+const CACHE_VERSION = "v3.11.1034";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -115,8 +115,10 @@ const PRECACHE_URLS = [
   "/js/study-video-source-ui.js?v=1029",
   "/js/youtube-asr.js?v=593",
   "/js/table-source-recovery.js?v=551",
-  "/js/learning-material-task.js?v=797",
-  "/js/learning-material-task-ui.js?v=1031",
+  "/js/learning-material-task.js?v=1034",
+  "/js/asr-draft-table.js?v=1034",
+  "/js/assistant-translation.js?v=1034",
+  "/js/learning-material-task-ui.js?v=1034",
 
   "/css/catalog-discovery.css?v=643",
   "/js/catalog-discovery-core.js?v=975",
@@ -152,7 +154,7 @@ const PRECACHE_URLS = [
   "/css/pronunciation.css",
   "/js/pronunciation-lab.js",
   "/js/pronunciation-entry.js",
-  "/js/library-ui.js?v=1031",
+  "/js/library-ui.js?v=1034",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-reader.js?v=912",
@@ -239,9 +241,9 @@ const PRECACHE_URLS = [
   "/js/train-queue.js?v=461",
   "/js/retention-report.js?v=461",
   // CLG-P3 — Cloud Sync engine (dormant until explicit login+sync)
-  "/js/cloud-sync.js?v=1010",
+  "/js/cloud-sync.js?v=1034",
   "/js/personal-corrections.js?v=995",
-  "/js/assistant-studio.js?v=1028",
+  "/js/assistant-studio.js?v=1034",
   "/css/assistant-studio.css?v=986",
   "/js/dot-corpora-owner.js?v=946",
   "/js/publication-center.js?v=520",
@@ -270,7 +272,7 @@ const PRECACHE_URLS = [
   "/js/studio-karaoke.js",
   // Studio Ingest W1 — import panel (URL/file → text, client-side extraction UI).
   "/js/studio-import-resume.js?v=789",
-  "/js/studio-import.js?v=1033",
+  "/js/studio-import.js?v=1034",
   "/js/iphone-downloader-core.js?v=1",
   "/js/iphone-downloader-entry.js?v=1",
   "/download-media.html",
@@ -328,7 +330,7 @@ const PRECACHE_URLS = [
   "/js/portable-learning-package-repository.js?v=802",
   "/js/studio-media-package.js?v=796",
   "/js/material-open.js?v=815",
-  "/js/material-save.js?v=1033",
+  "/js/material-save.js?v=1034",
   "/js/studio-session.js?v=723",
   "/js/studio-media-editor.js?v=628",
   "/js/studio-material-revision.js",
@@ -414,9 +416,9 @@ const PRECACHE_URLS = [
   // i18n
   "/i18n/index.js",
   "/i18n/index.js?v=999",
-  "/i18n/locales/ru.js?v=1033",
-  "/i18n/locales/en.js?v=1033",
-  "/i18n/locales/he.js?v=1033",
+  "/i18n/locales/ru.js?v=1034",
+  "/i18n/locales/en.js?v=1034",
+  "/i18n/locales/he.js?v=1034",
   // Local DB layer (OPFS + wa-sqlite WASM glue)
   "/db/wa-sqlite.mjs",
   "/db/wa-sqlite.wasm",

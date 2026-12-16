@@ -766,9 +766,12 @@ test('total build time is the sum of journal phases, shown while running and at 
   assert.equal(UI.totalLine({ state: 'running', phase: 'translating' }), '', 'no journal, no invented time');
 });
 
-test('the AI assistant cannot build a material task: the dialog points to a Studio translator instead', () => {
-  for (const link of [null, { video_id: 'x' }]) for (const key of [true, false]) {
-    const r = UI.geminiRecommendation('assistant', key, link);
+// Ф1.2c (spec 2026-12-16 Д5): a recognized recording goes to the assistant by an order; a bare link still needs
+// Gemini to recognize it, so there the dialog points to a Studio translator.
+test('the AI assistant translates a ready text; a bare link points to a Studio translator', () => {
+  for (const key of [true, false]) {
+    assert.equal(UI.geminiRecommendation('assistant', key, null), null);
+    const r = UI.geminiRecommendation('assistant', key, { video_id: 'x' });
     assert.equal(r.canContinue, false);
     assert.match(r.message, /ассистент/i);
   }

@@ -885,9 +885,21 @@
       video: { platform: "youtube", videoId: id, url: "https://www.youtube.com/watch?v=" + id, binding: "owner-asserted" } };
   }
 
+  // Ф1.2c (spec 2026-12-16 Д4): who does what, in three lines, before the one button.
+  // o: { asr: "gemini"|"gemini-words"|"local", hasKey, translator, translatorName, assistantName }
+  function whoLines(o) {
+    var x = o || {};
+    var asr = x.asr === "local" ? { key: "studio.import.whoAsrLocal" }
+      : x.hasKey ? { key: "studio.import.whoAsrGemini" } : { key: "studio.import.whoAsrNoKey" };
+    var tr = x.translator === "assistant"
+      ? (x.assistantName ? { key: "studio.import.whoTrAssistant", params: { name: x.assistantName } } : { key: "studio.import.whoTrAssistantMissing" })
+      : { key: "studio.import.whoTrProvider", params: { name: x.translatorName || String(x.translator || "") } };
+    return [asr, tr, { key: "studio.import.whoStore" }];
+  }
+
   if (typeof window === "undefined") {
     if (typeof module !== "undefined" && module.exports) {
-      module.exports = { wordsToSegments: wordsToSegments, retryWaitParams: retryWaitParams, audioYoutubeChoice: audioYoutubeChoice, chooseTrackHint: chooseTrackHint, pluralCategory: pluralCategory, uniqueLangCount: uniqueLangCount,
+      module.exports = { whoLines: whoLines, wordsToSegments: wordsToSegments, retryWaitParams: retryWaitParams, audioYoutubeChoice: audioYoutubeChoice, chooseTrackHint: chooseTrackHint, pluralCategory: pluralCategory, uniqueLangCount: uniqueLangCount,
                           runWindowedAsr: runWindowedAsr, clipSegmentsToRange: clipSegmentsToRange,
                           ASR_CLIP_TOLERANCE_SEC: ASR_CLIP_TOLERANCE_SEC, isStaleTab: isStaleTab,
                           mediaSourceSha: mediaSourceSha, rowEditMetaForSave: rowEditMetaForSave,
@@ -4115,11 +4127,37 @@
     var c = audioYtChoiceNow(), note = $("v3ImportAudioYtNote"), row = $("v3ImportAudioKeepRow");
     if (note) { note.textContent = tr(c.noteKey); note.dataset.state = c.state; }
     if (row) row.hidden = c.state !== "youtube";
+    paintWho();
     if (pendingAudio) {
       pendingAudio.ytLink = field ? String(field.value || "").trim() : "";
       pendingAudio.ytKeepCopy = !!(keep && keep.checked);
       if (pending && pending.kind === "audio") persistRecognitionSoon();
     }
+  }
+  function paintWho() {
+    var box = $("v3ImportWho");
+    if (!box) return;
+    var sel = $("providerSelect"), s = window.AssistantStudio && window.AssistantStudio.state, c = s && s.connection;
+    if (sel && !sel.dataset.whoBound) { sel.dataset.whoBound = "1"; sel.addEventListener("change", paintWho); }
+    // the assistant's name arrives with its state; paint again once it is here
+    if (!s && window.AssistantStudio && typeof window.AssistantStudio.load === "function" && !paintWho.loading) {
+      paintWho.loading = true;
+      Promise.resolve(window.AssistantStudio.load()).then(function () { paintWho.loading = false; paintWho(); }, function () { paintWho.loading = false; });
+    }
+    var opt = sel && sel.options && sel.selectedIndex >= 0 ? sel.options[sel.selectedIndex] : null;
+    var lines = whoLines({ asr: selectedAudioProvider(), hasKey: !!(typeof window.geminiKeyGet === "function" && window.geminiKeyGet()),
+      translator: sel ? sel.value : "", translatorName: opt ? String(opt.textContent || "").trim() : "",
+      assistantName: c ? String(c.assistant_name || c.client_name || "") : "" });
+    while (box.firstChild) box.removeChild(box.firstChild);
+    lines.forEach(function (l) { var p = document.createElement("p"); p.textContent = tr(l.key, l.params); box.appendChild(p); });
+  }
+  // Ф1.2c: one button — recognize, then the material task (its dialog names the title and the translator).
+  async function transcribeAndMake() {
+    var before = pending;
+    await transcribeAudio();
+    if (!pending || pending === before || pending.kind !== "audio") return false;
+    await useTextAndPrepare();
+    return true;
   }
   function setAudioYtField(url, keepCopy) {
     var field = $("v3ImportAudioYtUrl"), keep = $("v3ImportAudioKeepCopy");
@@ -5099,7 +5137,7 @@
                            openDownrFromField: openDownrFromField, chooseDownloadedMedia: chooseDownloadedMedia,
                            discardDownrHandoff: discardDownrHandoff,
                            onFileChosen: onFileChosen, chooseAudioFile: chooseAudioFile, onAudioChosen: onAudioChosen, transcribeAudio: transcribeAudio,
-                           stopRecognition: stopRecognition, onAudioYtChanged: onAudioYtChanged,
+                           stopRecognition: stopRecognition, onAudioYtChanged: onAudioYtChanged, transcribeAndMake: transcribeAndMake, paintWho: paintWho,
                            discardResume: discardResume, pairLocalAsrAuto: pairLocalAsrAuto, onBuildProviderChanged: onBuildProviderChanged, saveBuildKey: saveBuildKey,
                            onAudioProviderChanged: onAudioProviderChanged, pairLocalAsr: pairLocalAsr,
                            onLocalAsrTokenChanged: onLocalAsrTokenChanged,

@@ -159,7 +159,7 @@ test('an order from the site carries no chat source', async () => {
 });
 
 test('instruction advertises the current personal order limit', () => {
-  assert.equal(INSTRUCTION_VERSION, 15);
+  assert.equal(INSTRUCTION_VERSION, 16);
   const text = fs.readFileSync(path.join(__dirname, '..', 'assistant', 'instruction.md'), 'utf8');
   assert.match(text, /create_material/);
   assert.match(text, /\[\?\]/);
@@ -197,4 +197,16 @@ test('study-page references cannot cross accounts and choices need one valid ans
   assert.equal(pages.read('ub',ref), null);
   assert.equal(pages.read('ua',ref), image);
   assert.equal(chapterFrom({choices:['a','a'], correct:1}), null);
+});
+
+// Ф1.2c (spec 2026-12-16 Д8): the «Перевод» order of a recognized recording.
+test('instruction explains the translation order of a recognized recording', () => {
+  const text = fs.readFileSync(path.join(__dirname, '..', 'assistant', 'instruction.md'), 'utf8');
+  const AT = require('../public/js/assistant-translation.js');
+  const sec = text.slice(text.indexOf('## Перевод распознанной записи'));
+  assert.ok(sec.length > 200, 'section present');
+  assert.ok(sec.includes(AT.NOTE.slice(0, 30)), 'names the order by its fixed request');
+  assert.match(sec, /hebrew_plain/);
+  assert.match(sec, /Dicta/);
+  assert.match(sec, /Возьми мои заказы в LinguistPro/);
 });

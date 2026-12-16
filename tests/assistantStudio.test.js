@@ -28,7 +28,7 @@ function boot(routes) {
     navigator: { clipboard: { writeText: async () => {} } }, fetch };
   ctx.globalThis = ctx;
   vm.runInNewContext(SRC, ctx);
-  return { A: window.AssistantStudio, document, calls };
+  return { A: window.AssistantStudio, window, document, calls };
 }
 const me = { status: 200, json: { ok: true, user: { id: 'ua' }, csrf: 'c1' } };
 const st = (over = {}) => ({ status: 200, json: { ok: true, mcp_url: 'https://lp.test/mcp/assistant', cloud: true, open_orders: 0, orders: [],
@@ -531,4 +531,47 @@ test('the correct button carries the source note of the open material', async ()
   assert.equal(note.hasAttribute('hidden'), false);
   ctx = { text_key: 'k', title: 'y', source_meta: null }; A.refreshCorrect(); await settle();
   assert.equal(note.hasAttribute('hidden'), true);
+});
+
+// Ф1.2c (spec 2026-12-16 Д6): the plaque of a material whose translation is the assistant's order.
+function plaqueBoot(record, over) {
+  const b = boot({ 'GET /api/me': me, 'GET /api/me/assistant': st(over) });
+  b.window.AssistantTranslation = require('../public/js/assistant-translation.js');
+  b.A.__queue = { forText: () => record, forget: () => { record = null; }, list: () => (record ? [record] : []) };
+  return b;
+}
+test('the plaque: waiting for the cloud copy, then queued with the chat phrase', async () => {
+  const { A, document } = plaqueBoot({ text_id: 't1', state: 'waiting' });
+  await A.load();
+  const box = document.getElementById('bar');
+  const p = A.mountTranslationPlaque(box, () => 't1', { queue: A.__queue });
+  await settle();
+  assert.equal(p.hidden, false);
+  assert.match(p.textContent, /assistantStudio\.translation\.waiting/);
+  assert.match(p.textContent, /"name":"dot"/);
+});
+test('the plaque: a queued order offers to copy the phrase for the assistant', async () => {
+  const { A, document } = plaqueBoot({ text_id: 't1', state: 'ordered', order_id: 'ao_1' }, { orders: [{ order_id: 'ao_1', status: 'QUEUED', kind: 'correction' }] });
+  await A.load();
+  const p = A.mountTranslationPlaque(document.getElementById('bar'), () => 't1', { queue: A.__queue });
+  await settle();
+  assert.match(p.textContent, /assistantStudio\.translation\.queued/);
+  assert.ok(p.querySelector('[data-copy-phrase]'), 'copy button');
+});
+test('the plaque: done hides it and forgets the material; no record → hidden', async () => {
+  const { A, document } = plaqueBoot({ text_id: 't1', state: 'ordered', order_id: 'ao_1' }, { orders: [{ order_id: 'ao_1', status: 'RECEIVED', kind: 'correction' }] });
+  await A.load();
+  const q = A.__queue;
+  const p = A.mountTranslationPlaque(document.getElementById('bar'), () => 't1', { queue: q });
+  await settle();
+  assert.equal(p.hidden, true);
+  assert.equal(q.forText('t1'), null);
+});
+test('the plaque: a declined order says why and offers to try again', async () => {
+  const { A, document } = plaqueBoot({ text_id: 't1', state: 'ordered', order_id: 'ao_1' }, { orders: [{ order_id: 'ao_1', status: 'DECLINED', kind: 'correction', last_error: 'нет связи' }] });
+  await A.load();
+  const p = A.mountTranslationPlaque(document.getElementById('bar'), () => 't1', { queue: A.__queue });
+  await settle();
+  assert.match(p.textContent, /assistantStudio\.translation\.failed/);
+  assert.ok(p.querySelector('[data-retry-translation]'));
 });

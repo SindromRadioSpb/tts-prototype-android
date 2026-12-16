@@ -136,7 +136,9 @@
     // P5: материал начинается ЛИБО с готового текста, ЛИБО со ссылки, транскрипт за которую
     // задача добудет и заплатит сама. Ссылка проверяется тем же разбором, что и канон источника.
     const link=input&&input.youtube_source?youtubeSource(input.youtube_source):null;
-    if(!input||(input.youtube_source&&!link)||(!String(input.source_text||'').trim()&&!link)||!String(input.title||'').trim()||!['gemini','gcp','google-free','madlad','subtitle-files'].includes(input.provider))throw new Error('TASK_INPUT_INVALID');
+    if(!input||(input.youtube_source&&!link)||(!String(input.source_text||'').trim()&&!link)||!String(input.title||'').trim()||!['gemini','gcp','google-free','madlad','subtitle-files','assistant'].includes(input.provider)
+      // Ф1.2c: the assistant translates a text that is already here (a recognized recording), never a bare link.
+      ||(input.provider==='assistant'&&link))throw new Error('TASK_INPUT_INVALID');
     // O-103: «Из файлов субтитров» — строки и человеческий перевод уже собраны из двух файлов;
     // задача их огласует, сохранит и упакует. Строки живут в журнале, чтобы продолжение после
     // перезагрузки не зависело от экрана импорта, и принадлежат только этому провайдеру.
@@ -288,7 +290,8 @@
         if(!job.saved_text_id){
           await update({phase:'saving'});
           const saved=await operations.save(clone(job));
-          if(!saved||!saved.id)throw new Error('TASK_SAVE_INCOMPLETE');
+          // 2026-12-15: a save that answers without a material says why (duplicate-media, stale table…).
+          if(!saved||!saved.id)throw Object.assign(new Error('TASK_SAVE_INCOMPLETE'),{code:'TASK_SAVE_INCOMPLETE',reason:saved&&saved.reason?String(saved.reason):null});
           job=await update({saved_text_id:String(saved.id),phase:'saved'});
         }
         if(await cancelled())return await update({state:'cancelled'});

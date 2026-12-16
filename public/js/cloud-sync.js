@@ -810,6 +810,8 @@
     var artifacts = null;
     try { artifacts = await syncArtifacts(ldb, session, { auto: !!(opts && opts.auto) }); } catch (e) { artifacts = { ok: false, error: String(e && e.message || e) }; }
     try { await ldb.setSyncState(LAST_SYNC, new Date().toISOString()); } catch (_) {}
+    // Ф1.2c: a material waiting for its cloud copy (the «Перевод» order) may have it now.
+    try { if (typeof window !== "undefined" && window.dispatchEvent) window.dispatchEvent(new CustomEvent("lp:cloud-synced")); } catch (_) {}
     return { ok: true, up: up.totals, down: { pulled: down.pulled, lwwApplied: down.lwwApplied || 0 }, healed: healed,
              artifacts: artifacts, counts: { local: localN, cloud: serverN }, user: session.user };
   }

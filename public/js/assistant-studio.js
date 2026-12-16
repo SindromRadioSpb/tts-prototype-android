@@ -477,6 +477,46 @@
     paint();
     return b;
   }
+  // Ф1.2c (spec 2026-12-16 Д6): the plaque of a material whose translation is the assistant's order.
+  // The assistant never takes orders by itself, so the plaque gives the phrase to write to it in chat.
+  // opts.queue: the page's AssistantTranslationQueue (default window.AssistantTranslationQueue).
+  function mountTranslationPlaque(container, getTextId, opts) {
+    if (!container) return null;
+    var p = el('div', { class: 'lp-assistant-translation', role: 'status', hidden: '' });
+    container.appendChild(p);
+    function queue() { return (opts && opts.queue) || window.AssistantTranslationQueue || null; }
+    async function paint() {
+      var q = queue(), AT = window.AssistantTranslation, id = null;
+      try { id = await getTextId(); } catch (_) { id = null; }
+      var record = q && id ? q.forText(id) : null;
+      var s = AT && record ? AT.statusFor(record, state || {}) : null;
+      while (p.firstChild) p.removeChild(p.firstChild);
+      if (!s || s.phase === 'done') { if (s && q.forget) q.forget(id); show(p, false); return; }
+      var name = s.name || t('assistantStudio.translation.someone');
+      var reason = s.phase === 'blocked' ? errText(s.error) : s.error || '';
+      p.appendChild(el('span', null, t('assistantStudio.translation.' + s.phase, { name: name, reason: reason })));
+      if (s.phase === 'waiting' || s.phase === 'queued' || s.phase === 'taken') {
+        var copy = el('button', { type: 'button', class: 'btn-secondary', 'data-copy-phrase': '' }, t('assistantStudio.translation.copy', { name: name }));
+        copy.addEventListener('click', function () {
+          var phrase = t('assistantStudio.translation.phrase');
+          Promise.resolve(navigator.clipboard && navigator.clipboard.writeText(phrase)).then(function () { copy.textContent = t('assistantStudio.translation.copied'); }, function () { copy.textContent = phrase; });
+        });
+        p.appendChild(copy);
+      }
+      if (s.phase === 'failed' && record.order_id) {
+        var again = el('button', { type: 'button', class: 'btn-secondary', 'data-retry-translation': '' }, t('assistantStudio.retry'));
+        again.addEventListener('click', async function () { again.disabled = true; await retry(record.order_id); paint(); });
+        p.appendChild(again);
+      }
+      show(p, true);
+    }
+    chips.push(paint);
+    correctSlots.push(paint);
+    try { window.addEventListener('lp:assistant-translation', paint); } catch (_) {}
+    paint();
+    return p;
+  }
+
   // The page changed material: a marking in progress belongs to the old one and ends without a dialog.
   function refreshCorrect() { if (endMarking) endMarking(); correctSlots.forEach(function (p) { p(); }); }
 
@@ -627,5 +667,5 @@
     retry: retry, rename: rename, disconnect: disconnect, openSignin: openSignin, openConnect: openConnect,
     openOrder: openOrder, openOrders: openOrders, mountChip: mountChip, onProviderChosen: onProviderChosen,
     orderFromStudio: orderFromStudio, linesOf: linesOf, askCorrection: askCorrection, openCorrection: openCorrection, markRows: markRows,
-    openChanges: openChanges, mountCorrect: mountCorrect, refreshCorrect: refreshCorrect, correct: correct, get state() { return state; } };
+    openChanges: openChanges, mountCorrect: mountCorrect, mountTranslationPlaque: mountTranslationPlaque, refreshCorrect: refreshCorrect, correct: correct, get state() { return state; } };
 })();

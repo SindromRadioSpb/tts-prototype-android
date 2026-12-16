@@ -9,6 +9,10 @@
   Object.assign(words.ru,{assistantNotForTask:'ИИ-ассистент выполняет заказы из кнопки «Заказать у ассистента», а материал из видео собирает переводчик Студии. Выберите Gemini или другой переводчик в «Настройках перевода и таблицы».'});
   Object.assign(words.en,{assistantNotForTask:'The AI assistant takes orders from the Order from the assistant button; a material from a video is built by a Studio translator. Choose Gemini or another translator in Translation and table settings.'});
   Object.assign(words.he,{assistantNotForTask:'עוזר ה־AI מקבל הזמנות מהכפתור „להזמין מהעוזר”, וחומר מסרטון בונה מתרגם הסטודיו. בחרו Gemini או מתרגם אחר בהגדרות התרגום והטבלה.'});
+  // Ф1.2c (spec 2026-12-16 Д4–Д5): the assistant translates a recognized recording by an order.
+  Object.assign(words.ru,{assistantDraftNote:'Переводит {name} по заказу. Огласовку сразу поставит Dicta (бесплатно), транслит строится по ней. Черновик сохранится, как только строки будут готовы; заказ «Перевод» появится после сохранения в облако — затем напишите помощнику в чате: «Возьми мои заказы в LinguistPro».',assistantDraftCost:'Распознанное уже оплачено вашим ключом Gemini; этот шаг ничего не стоит.',assistantFallbackName:'ваш помощник'});
+  Object.assign(words.en,{assistantDraftNote:'{name} translates by an order. Dicta adds niqqud right away (free), and the transliteration follows it. The draft is saved as soon as the rows are ready; the «Translation» order appears after the cloud save — then write to your assistant in chat: “Take my LinguistPro orders”.',assistantDraftCost:'The recognition is already paid with your Gemini key; this step costs nothing.',assistantFallbackName:'your assistant'});
+  Object.assign(words.he,{assistantDraftNote:'{name} מתרגם לפי הזמנה. Dicta מנקדת מיד (בחינם), והתעתיק נבנה לפי הניקוד. הטיוטה נשמרת ברגע שהשורות מוכנות; הזמנת „תרגום” מופיעה אחרי השמירה בענן — ואז כתבו לעוזר בצ׳אט: „קח את ההזמנות שלי ב-LinguistPro”.',assistantDraftCost:'הזיהוי כבר שולם במפתח Gemini שלכם; שלב זה אינו עולה דבר.',assistantFallbackName:'העוזר שלכם'});
   Object.assign(words.ru,{geminiRecommended:'Для более качественной учебной таблицы рекомендуем Gemini. Ключ и провайдер настраиваются в «Настройки перевода и таблицы».',geminiRequiredForLink:'Для распознавания видео по ссылке нужен ключ Gemini. Google Translate может переводить готовый текст, но не распознаёт речь из видео.',useGemini:'Использовать Gemini',openTranslationSettings:'Вернуться и настроить Gemini',continueGoogle:'Продолжить с Google Translate',keyLabel:'Ключ Gemini API',keySave:'Сохранить ключ и продолжить с Gemini',keyBad:'Ключ не принят: нужен ключ вида AIza… или AQ.… (aistudio.google.com).',keyHere:'Ключ можно вставить прямо здесь — он сохранится в этом браузере, как в настройках.',detailChunkWait:'Таблица приходит порциями по ≈{size} строк, и счётчик стоит, пока порция не готова. Первая порция самая долгая — обычно 3–6 минут. Сборка идёт, это не зависание.',totalRunning:'Общее время: {time}',totalDone:'Общее время сборки: {time}'});
   Object.assign(words.en,{geminiRecommended:'For a higher-quality study table, we recommend Gemini. Configure the key and provider in Translation and table settings.',geminiRequiredForLink:'A Gemini key is required to transcribe a linked video. Google Translate can translate prepared text, but cannot recognise speech from the video.',useGemini:'Use Gemini',openTranslationSettings:'Go back and configure Gemini',continueGoogle:'Continue with Google Translate',keyLabel:'Gemini API key',keySave:'Save key and continue with Gemini',keyBad:'Key not accepted: it should look like AIza… or AQ.… (aistudio.google.com).',keyHere:'You can paste the key right here — it is saved in this browser, same as in settings.',detailChunkWait:'The table arrives in portions of ≈{size} rows, and the counter stands still until a portion is ready. The first portion is the longest — usually 3–6 minutes. The build is running; it has not frozen.',totalRunning:'Total time: {time}',totalDone:'Total build time: {time}'});
   Object.assign(words.he,{geminiRecommended:'לטבלת לימוד איכותית יותר מומלץ להשתמש ב-Gemini. אפשר להגדיר את המפתח והספק בהגדרות התרגום והטבלה.',geminiRequiredForLink:'נדרש מפתח Gemini כדי לתמלל סרטון מקישור. Google Translate יכול לתרגם טקסט מוכן, אך אינו מזהה דיבור מתוך הסרטון.',useGemini:'שימוש ב-Gemini',openTranslationSettings:'חזרה להגדרת Gemini',continueGoogle:'המשך עם Google Translate',keyLabel:'מפתח Gemini API',keySave:'שמירת המפתח והמשך עם Gemini',keyBad:'המפתח לא התקבל: הוא צריך להיראות כמו AIza… או AQ.… (aistudio.google.com).',keyHere:'אפשר להדביק את המפתח כאן — הוא יישמר בדפדפן הזה, כמו בהגדרות.',detailChunkWait:'הטבלה מגיעה במנות של כ־{size} שורות, והמונה עומד עד שמנה מוכנה. המנה הראשונה היא הארוכה ביותר — בדרך כלל 3–6 דקות. הבנייה ממשיכה, היא לא תקועה.',totalRunning:'זמן כולל: {time}',totalDone:'זמן הבנייה הכולל: {time}'});
@@ -592,7 +596,8 @@
   function geminiRecommendation(provider,hasKey,link){
     if(provider==='gemini'||provider==='subtitle-files')return null;
     // The AI assistant takes orders from the build button; a material task needs a Studio translator.
-    if(provider==='assistant')return {canContinue:false,message:t('assistantNotForTask')};
+    // Ф1.2c: a recording already recognized is translated by the assistant's order; a bare link still needs Gemini.
+    if(provider==='assistant')return link?{canContinue:false,message:t('assistantNotForTask')}:null;
     if(link){
       if(hasKey&&provider!=='google-free')return null;
       return {canContinue:!!hasKey,message:hasKey?t('geminiRecommended'):t('geminiRequiredForLink')};
@@ -603,7 +608,8 @@
   }
   const PROVIDER_NAMES={'google-free':'Google Translate',gcp:'Google Cloud Translation',madlad:'MADLAD',gemini:'Gemini','subtitle-files':'subtitles'};
   const DICTA_PREF='lmt.subtitleFiles.dictaConsent';
-  function providerName(p){return PROVIDER_NAMES[p]||String(p||'');}
+  function assistantName(){const s=window.AssistantStudio&&window.AssistantStudio.state,c=s&&s.connection;return (c&&(c.assistant_name||c.client_name))||t('assistantFallbackName');}
+  function providerName(p){return p==='assistant'?assistantName():PROVIDER_NAMES[p]||String(p||'');}
   // Остановленная задача без таблицы может продолжиться с Gemini, не закрывая окна.
   function canSwitchToGemini(job){
     return !!(job&&job.input&&job.input.provider!=='gemini'&&job.input.provider!=='subtitle-files'&&!job.table&&!job.saved_text_id
@@ -660,6 +666,9 @@
     if(!link&&isMediaJob({input})){
       const originLabel=element('label',t('originLabel'));originLabel.className='lmt-origin';
       origin=element('input');origin.type='url';origin.placeholder='https://youtu.be/…';origin.dir='ltr';
+      // Ф1.2b: the link given next to the recording comes along.
+      const given=input.import_meta&&input.import_meta.audio&&input.import_meta.audio.video;
+      if(given&&given.url)origin.value=String(given.url);
       originLabel.append(origin);d.append(originLabel);
     }
     // Порядок экрана: имя → ЦЕНА → действие → пояснения. Раньше решающая кнопка пряталась под
@@ -669,7 +678,8 @@
     if(fromFiles){
       const tf=input.subtitle_table&&input.subtitle_table.translation_file||{};
       notes.append(element('p',fill(t('filesNote'),{name:tf.name||'—',coverage:tf.coverage==null?'—':String(Math.floor(tf.coverage*1000)/10)})),element('p',t('filesCost')));
-    }else notes.append(element('p',t('note')+input.provider),element('p',t('cost')));
+    }else if(input.provider==='assistant'&&!link)notes.append(element('p',fill(t('assistantDraftNote'),{name:assistantName()})),element('p',t('assistantDraftCost')));
+    else notes.append(element('p',t('note')+input.provider),element('p',t('cost')));
     if(link)notes.append(element('p',t('linkNote')),element('p',t('captionsFree')));
     d.append(notes);
     const glossChoice=wordGlossChoice(d,input,link);

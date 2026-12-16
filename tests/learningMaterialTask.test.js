@@ -298,3 +298,18 @@ test('switching to Gemini can carry the newly agreed table price',async()=>{
   const changed=await T.switchTranslationProvider(store,job.id,'gemini','gemini-3.8-flash',{table_quote:quote});
   assert.deepEqual(changed.input.table_quote,quote);
 });
+// Ф1.2c (spec 2026-12-16 Д5): a recognized recording may go to the assistant; a bare link may not (it needs Gemini first).
+test('the assistant is a translator for a ready text, not for a bare link',async()=>{
+  const job=await T.create({...input,provider:'assistant'});
+  assert.equal(job.input.provider,'assistant');
+  await assert.rejects(T.create({...link,provider:'assistant'}),/TASK_INPUT_INVALID/);
+});
+// 2026-12-15 TASK_SAVE_INCOMPLETE: a save that returns no material names its reason in the journal.
+test('a save without a material keeps its reason (duplicate-media and the like)',async()=>{
+  const store=memory(),job=await T.create(input);await store.add(job);
+  const runner=T.createRunner(store,{translate:async()=>({rows:[{he:"שלום",ru:"мир"}]}),save:async()=>({reason:"duplicate-media"}),preparePackage:async()=>({sha256:"x"})});
+  await assert.rejects(runner.run(job.id),/TASK_SAVE_INCOMPLETE/);
+  const done=await store.get(job.id);
+  assert.equal(done.error,'TASK_SAVE_INCOMPLETE');
+  assert.equal(done.error_reason,'duplicate-media');
+});

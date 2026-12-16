@@ -1343,7 +1343,7 @@ app.use("/mockups", express.static(path.join(__dirname, "mockups")));
 // activates a new shell cache, so a mixed release fails closed and retries.
 const SHELL_INTEGRITY_PATHS = [
   "/tutor-connect.html",
-  "/js/cloud-sync.js?v=1010",
+  "/js/cloud-sync.js?v=1034",
   "/js/personal-corrections.js?v=995",
   "/js/dot-corpora-owner.js?v=946",
   "/css/tutor-connect.css?v=1",
@@ -1409,7 +1409,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/media-package-core.js?v=796",
   "/js/studio-media-package.js?v=796",
   "/js/material-open.js?v=815",
-  "/js/material-save.js?v=1033",
+  "/js/material-save.js?v=1034",
   "/js/studio-session.js?v=723",
   "/js/media-package-repository.js?v=796",
   "/js/media-bundle-core.js?v=575",
@@ -1429,8 +1429,10 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/live-transcribe-client.js?v=1010",
   "/js/transcribe-notice.js?v=1010",
   "/js/table-source-recovery.js?v=551",
-  "/js/learning-material-task.js?v=797",
-  "/js/learning-material-task-ui.js?v=1031",
+  "/js/learning-material-task.js?v=1034",
+  "/js/asr-draft-table.js?v=1034",
+  "/js/assistant-translation.js?v=1034",
+  "/js/learning-material-task-ui.js?v=1034",
   "/js/studio-yt-player.js?v=931",
   "/js/studio-media-karaoke.js?v=1029",
   "/js/portable-learning-package-core.js?v=742",
@@ -1438,7 +1440,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/import-center-core.js?v=527",
   "/js/text-card-format.js?v=742",
   "/js/studio-import-resume.js?v=789",
-  "/js/studio-import.js?v=1033",
+  "/js/studio-import.js?v=1034",
   "/js/local-asr-client.js?v=796",
   "/js/subtitle-material-core.js?v=684",
   "/js/subtitle-material-import.js?v=584",
@@ -1485,7 +1487,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/studio-media-editor.js?v=628",
   "/js/learning-compass-core.js",
   "/library.html",
-  "/js/library-ui.js?v=1031",
+  "/js/library-ui.js?v=1034",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-prefs.js?v=920",
@@ -1584,9 +1586,9 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/table-niqqud-normalizer.js?v=735",
   "/js/product-telemetry.js?v=669",
   "/i18n/index.js?v=999",
-  "/i18n/locales/ru.js?v=1033",
-  "/i18n/locales/en.js?v=1033",
-  "/i18n/locales/he.js?v=1033",
+  "/i18n/locales/ru.js?v=1034",
+  "/i18n/locales/en.js?v=1034",
+  "/i18n/locales/he.js?v=1034",
 ];
 let shellIntegrityCache = null;
 function shellIntegrity() {
@@ -2718,8 +2720,9 @@ app.post("/api/niqqud/on-demand", requireSameOriginJson, rlNakdanOnDemand, async
   const body = req.body || {};
   const purpose = String(body.purpose || "");
   // SUBTITLE_CHECK: only the subtitle lines whose local pointing is implausible, after the
-  // owner's consent for that build (O-033).
-  if (!["IMPORT_PREVIEW", "LIBRARY_OWNER", "SUBTITLE_CHECK"].includes(purpose)) {
+  // owner's consent for that build (O-033). ASR_DRAFT: the lines of a recognized recording whose
+  // translation goes to the person's assistant (spec 2026-12-16 Д5а; Gemini gives no niqqud).
+  if (!["IMPORT_PREVIEW", "LIBRARY_OWNER", "SUBTITLE_CHECK", "ASR_DRAFT"].includes(purpose)) {
     return res.status(400).json({ ok: false, error: "NAKDAN_INVALID_INPUT" });
   }
   try {

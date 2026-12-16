@@ -97,5 +97,5 @@ test("the Studio asks once before sending, sends only suspect lines, and the ser
   assert.match(fn, /secondOpinionLines\(rows, suspects\)/);
   assert.match(fn, /purpose: "SUBTITLE_CHECK"/);
   const server = fs.readFileSync(path.join(__dirname, "../server.js"), "utf8");
-  assert.match(server, /\["IMPORT_PREVIEW", "LIBRARY_OWNER", "SUBTITLE_CHECK"\]\.includes\(purpose\)/);
+  assert.match(server, /\["IMPORT_PREVIEW", "LIBRARY_OWNER", "SUBTITLE_CHECK", "ASR_DRAFT"\]\.includes\(purpose\)/);
 });

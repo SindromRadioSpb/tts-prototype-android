@@ -56,3 +56,16 @@ test('Ф1.2b another media package carries nothing; the package\'s own link wins
   assert.equal(MS.carryImportFacts(prior, 'mpkg:a', own).video.videoId, 'BBBBBBBBBBB');
   assert.equal(MS.carryImportFacts(null, 'mpkg:a', { asr: {} }).asr.words, undefined);
 });
+
+// 2026-12-15 TASK_SAVE_INCOMPLETE: the word-gloss layer stamps a draft row's occurrence id when the table is painted —
+// a presentation identity, not content. A save started right after renderTable must not call that «the table changed».
+test("capture: the gloss layer's occurrence stamp is not a change; a content change still is", () => {
+  const MS = require("../public/js/material-save.js");
+  const rows = [{ he: "שלום", ru: "" }];
+  const state = { session: { mode: "draft" }, operation: null, rows, sourceText: "שלום", tableModelMeta: null, audio: null, ttsProfile: null };
+  const save = MS.capture(() => state);
+  rows[0]._lpGlossOccurrenceId = "draft:s1:1";
+  assert.equal(save.isCurrent(), true);
+  rows[0].ru = "мир";
+  assert.equal(save.isCurrent(), false);
+});

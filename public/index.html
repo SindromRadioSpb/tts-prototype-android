@@ -4086,6 +4086,7 @@ body.lp-has-app-nav #classicOrientationHint { bottom: calc(144px + env(safe-area
 .v3-import-how-steps { margin: 0 0 8px; padding-inline-start: 18px; display: flex; flex-direction: column; gap: 4px; }
 .v3-import-hint { font-size: 12px; color: var(--theme-text-secondary, #64748b); margin: 4px 0 8px; }
 /* Ф1.2b: YouTube link next to a recording */
+.v3-import-who{margin:8px 0;font-size:.92em;line-height:1.4}.v3-import-who p{margin:2px 0}
 .v3-import-yt { display: grid; gap: 4px; margin: 10px 0; }
 .v3-import-yt input[type="url"] { width: 100%; box-sizing: border-box; direction: ltr; }
 .v3-import-yt .v3-import-hint { margin: 0; }
@@ -13832,8 +13833,8 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 </div>
 
 <!-- i18n: locales + core module (must load before main script) -->
-<script src="/i18n/locales/ru.js?v=1033"></script>
-<script id="lpOptionalLocales" data-en="/i18n/locales/en.js?v=1033" data-he="/i18n/locales/he.js?v=1033">
+<script src="/i18n/locales/ru.js?v=1034"></script>
+<script id="lpOptionalLocales" data-en="/i18n/locales/en.js?v=1034" data-he="/i18n/locales/he.js?v=1034">
   // Existing callers translate synchronously during boot. Insert the saved language
   // at this parser position so it is ready before those callers execute.
   try {
@@ -13998,8 +13999,10 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <script src="/js/study-video-source-ui.js?v=1029"></script>
 <script src="/js/youtube-asr.js?v=593"></script>
 <script src="/js/table-source-recovery.js?v=551"></script>
-<script src="/js/learning-material-task.js?v=797"></script>
-<script src="/js/learning-material-task-ui.js?v=1031"></script>
+<script src="/js/learning-material-task.js?v=1034"></script>
+<script src="/js/asr-draft-table.js?v=1034"></script>
+<script src="/js/assistant-translation.js?v=1034"></script>
+<script src="/js/learning-material-task-ui.js?v=1034"></script>
 <script src="/js/portable-learning-package-core.js?v=742"></script>
 <script src="/js/import-center-core.js?v=527"></script>
 <script src="/js/catalog-discovery-core.js?v=975"></script>
@@ -14014,7 +14017,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <script src="/js/material-open.js?v=815"></script>
 <script src="/js/benyehuda-learning-niqqud.js?v=734"></script>
 <script src="/js/benyehuda-learning-niqqud-manifest.js?v=734"></script>
-<script src="/js/material-save.js?v=1033"></script>
+<script src="/js/material-save.js?v=1034"></script>
 <script src="/js/studio-session.js?v=723"></script>
 <script src="/js/studio-media-package.js?v=796"></script>
 <script src="/js/studio-media-editor.js?v=628"></script>
@@ -14077,7 +14080,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 
 <!-- W1 Studio Ingest client — Import modal (URL/file/photo → #inputText). -->
 <script src="/js/studio-import-resume.js?v=789" defer></script>
-<script src="/js/studio-import.js?v=1033" defer></script>
+<script src="/js/studio-import.js?v=1034" defer></script>
 <script src="/js/iphone-downloader-core.js?v=1" defer></script>
 <script src="/js/iphone-downloader-entry.js?v=1" defer></script>
 
@@ -14086,9 +14089,9 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
      POST-RENDER обёрткой renderTable (renderTable заморожен smoke:reader-parity —
      паттерн studio-karaoke; room-mode = читальный вид, инъекция скипается).
      cloud-sync.js — dormant UMD (нужен CS.me()/consents; ничего не вызывает сам). -->
-<script src="/js/cloud-sync.js?v=1010"></script>
+<script src="/js/cloud-sync.js?v=1034"></script>
 <script src="/js/personal-corrections.js?v=995"></script>
-<script src="/js/assistant-studio.js?v=1028"></script>
+<script src="/js/assistant-studio.js?v=1034"></script>
 <script>
   // Orders chip in the utility bar; state comes from /api/me/assistant (signed-out → hidden).
   (function () {
@@ -14097,6 +14100,8 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
       window.AssistantStudio.mountChip(document.getElementById("assistantChipSlot"));
       // Corrections: «✎ Попросить ассистента» for the open own material; an undone change re-syncs this device.
       window.AssistantStudio.mountCorrect(document.getElementById("assistantCorrectSlot"), () => (window.assistantCorrectionContext ? window.assistantCorrectionContext() : null), { className: "tbl-edit-toggle-btn" });
+      // Ф1.2c: перевод этого материала — заказ помощнику; плашка говорит, где он.
+      if (window.AssistantStudio.mountTranslationPlaque) window.AssistantStudio.mountTranslationPlaque(document.getElementById("assistantCorrectSlot"), () => (window.assistantActiveTextId ? window.assistantActiveTextId() : null));
       window.AssistantStudio.watch({ onDelivered: list => (window.assistantDeliverySync ? window.assistantDeliverySync(list) : false),
         onChanged: () => (window.assistantDeliverySync ? window.assistantDeliverySync([]) : false), pending: true });
       // opened: a delivery first, then corrections still waiting for this device
@@ -14145,7 +14150,7 @@ async function v3EnsureApkgExport() {
     // tests/i18n.smoke.js (Suite 10) валит сборку при расхождении.
     // Потребители: stale-tab guard транскрипции (studio-import.js), штамп
     // провенанса asr.codeVersion, source_client_version синка (cloud-sync.js).
-    window.APP_VERSION = "3.11.1033";
+    window.APP_VERSION = "3.11.1034";
 
     // ── LOCAL MODE (OPFS storage on device) ───────────────────────────────────
     // D5 kill switch: if a previous /api/client-config response stashed
@@ -35801,6 +35806,32 @@ window.LearningMaterialTaskUI.configure({
       if(!applied||!applied.applied||tableIsStale||!currentTableData.length)throw new Error('TASK_TABLE_INCOMPLETE');
       return {rows:currentTableData,meta:v3LastGeminiMeta||null};
     }
+    // Ф1.2c (spec 2026-12-16 Д5а): перевод — у выбранного помощника. Этап таблицы — бесплатная огласовка Dicta
+    // на собственных буквах строк (тот же enrich, что у субтитров) и транслит по ней; перевод пустой, его
+    // заполнит заказ «Перевод» после сохранения. Dicta недоступна — строки честно без огласовки.
+    if(input.provider==='assistant'){
+      if(!window.AsrDraftTable||!window.SubtitleMaterialVocalization||!window.LocalTranslit)throw new Error('TASK_TABLE_INCOMPLETE');
+      document.getElementById('translitProfileSelect').value=input.translit_profile;
+      currentTableData=[];v3LastGeminiMeta=null;tableIsStale=true;
+      const draft=window.AsrDraftTable.rows(String(input.source_text||'').split('\n'));
+      const say=(done,total)=>{try{window.dispatchEvent(new CustomEvent('table-job-progress',{detail:{kind:'vocalize',step:'niqqud',readyRows:done,totalRows:total,chunk:1,chunks:1}}));}catch(_){}};
+      say(0,draft.length);
+      const client=await window.AsrDraftTable.dictaClient(draft.map(r=>r.he),async text=>{
+        const r=await fetch('/api/niqqud/on-demand',{method:'POST',credentials:'same-origin',
+          headers:{'Content-Type':'application/json','X-LP-CSRF':localStorage.getItem('cloud.csrf')||''},
+          body:JSON.stringify({text,purpose:'ASR_DRAFT'})});
+        const body=await r.json().catch(()=>({}));
+        if(!r.ok||!body.ok)throw new Error(body.error||('HTTP_'+r.status));
+        return String(body.niqqud||'').split('\n');
+      });
+      const voiced=await window.SubtitleMaterialVocalization.enrich(draft,{client,translitProfile:input.translit_profile,
+        transliterate:window.LocalTranslit.transliterateWithProfile,onProgress:say});
+      const applied=window.v3ApplySubtitleTable(window.AsrDraftTable.fromDicta(voiced.rows));
+      if(!applied||!applied.applied||tableIsStale||!currentTableData.length)throw new Error('TASK_TABLE_INCOMPLETE');
+      v3LastGeminiMeta=Object.assign({},v3LastGeminiMeta,{promptId:'asr-draft-v1',provider:'asr-draft',nikudProvider:'dicta',
+        qualityPositioning:'TRANSLATION BY THE PERSON’S ASSISTANT (ORDER)',nikudDegraded:client.failed>0});
+      return {rows:currentTableData,meta:v3LastGeminiMeta};
+    }
     document.getElementById('providerSelect').value=input.provider;
     document.getElementById('translitProfileSelect').value=input.translit_profile;
     if(getTableDirection()!==input.direction)throw new Error('TASK_DIRECTION_CHANGED');
@@ -35828,7 +35859,17 @@ window.LearningMaterialTaskUI.configure({
     renderTable(currentTableData);
     const recoveredRows=job.table.rows.flatMap((row,i)=>row.source_recovery?[{row_index:i,version:row.source_recovery.version,reviewed:!!row.source_recovery.reviewed,niqqud_status:row.niqqud_status||null}]:[]);
     if(recoveredRows.length)v3LastGeminiMeta={...(v3LastGeminiMeta||{}),source_recovery:{task_id:job.id,rows:recoveredRows}};
-    return v3LibrarySaveCurrentCore({title:job.input.title,learningMaterialTask:{id:job.id,signature:job.signature}});
+    // A task is the person's explicit «make a material»: a card made earlier from the same recording stays, and this
+    // one is saved beside it (before, duplicate-media came back as a silent TASK_SAVE_INCOMPLETE, 2026-12-15).
+    const saved=await v3LibrarySaveCurrentCore({title:job.input.title,allowDuplicateMedia:true,learningMaterialTask:{id:job.id,signature:job.signature}});
+    // Ф1.2c: черновик сохранён — заказ «Перевод» ждёт облачной копии материала (assistant-translation.js).
+    if(job.input.provider==='assistant'&&saved&&saved.id&&window.AssistantTranslationQueue){
+      window.AssistantTranslationQueue.enqueue({text_id:String(saved.id),title:job.input.title||''});
+      // облачная копия появляется синхронизацией; после неё (lp:cloud-synced) очередь создаст заказ
+      if(window.assistantDeliverySync)Promise.resolve(window.assistantDeliverySync([])).catch(()=>{});
+      window.AssistantTranslationQueue.drive();
+    }
+    return saved;
   },
   async completeSourceRecovery(table,input) {
     const targets=table.rows.flatMap((r,i)=>r.source_recovery?.translit_status==='pending'?[{id:String(i),he_niqqud:r.he_niqqud}]:[]);
@@ -39567,6 +39608,13 @@ try {
             .map(tr => ({ el: tr, order_index: order.has(String(tr.dataset.sentenceId)) ? order.get(String(tr.dataset.sentenceId)) : null })) };
     }
     window.assistantCorrectionContext = assistantCorrectionContext;
+    window.assistantActiveTextId = () => (v3ActiveTextId ? String(v3ActiveTextId) : null);
+    // Ф1.2c: очередь заказов «Перевод» — ключ облачной копии читается из локальной базы этой страницы.
+    if (window.AssistantTranslation) window.AssistantTranslation.install(async (textId) => {
+        const db = await ensureLocalDB(); if (!db) return null;
+        const hit = await db.dbQuery("SELECT text_key FROM texts WHERE id = ?", [String(textId)]);
+        return hit && hit[0] && hit[0].text_key ? String(hit[0].text_key) : null;
+    });
     function initProviderSelect() {
         const el = document.getElementById("providerSelect");
         if (!el) return;
@@ -52858,6 +52906,10 @@ document.addEventListener("i18n:changed", function () {
               <label id="v3ImportAudioKeepRow" hidden><input type="checkbox" id="v3ImportAudioKeepCopy"
                      onchange="StudioImport.onAudioYtChanged()"> <span data-i18n="studio.import.audioKeepCopy">Оставить и файл на этом устройстве — для просмотра без интернета</span></label>
             </div>
+            <!-- Ф1.2c (spec 2026-12-16 Д4): who recognizes, who translates, where it is kept — then one button. -->
+            <div id="v3ImportWho" class="v3-import-who" aria-live="polite"></div>
+            <button type="button" id="v3ImportAudioMake" class="btn-primary"
+                    onclick="StudioImport.transcribeAndMake()" data-i18n="studio.import.audioMake">Распознать и создать материал</button>
             <button type="button" id="v3ImportAudioGo" class="btn-secondary"
                     onclick="StudioImport.transcribeAudio()"></button>
             <button type="button" id="v3ImportAsrStop" class="btn-secondary" hidden

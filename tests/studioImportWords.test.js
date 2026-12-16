@@ -42,3 +42,27 @@ test("Ф1.2b the Studio wires the link field and carries the import's facts over
   assert.match(js, /setAudioYtField\(downrIntent \?/, "the remembered video becomes the link");
   assert.match(js, /streamOnly \? \{ ok: false, reason: "YOUTUBE_PLAYBACK" \}/);
 });
+
+// Ф1.2c (spec 2026-12-16 Д4): who does what, in three lines, before the one button.
+test("whoLines: recognition, translation and storage, each named", () => {
+  const SI = require("../public/js/studio-import.js");
+  const lines = SI.whoLines({ asr: "gemini", hasKey: true, translator: "assistant", assistantName: "Dot", translatorName: "" });
+  assert.deepEqual(lines.map(l => l.key), ["studio.import.whoAsrGemini", "studio.import.whoTrAssistant", "studio.import.whoStore"]);
+  assert.deepEqual(lines[1].params, { name: "Dot" });
+  assert.equal(SI.whoLines({ asr: "gemini", hasKey: false, translator: "gemini", translatorName: "Gemini" })[0].key, "studio.import.whoAsrNoKey");
+  assert.equal(SI.whoLines({ asr: "local", hasKey: false, translator: "gemini", translatorName: "Gemini" })[0].key, "studio.import.whoAsrLocal");
+  const other = SI.whoLines({ asr: "gemini", hasKey: true, translator: "google-free", translatorName: "Google Translate" })[1];
+  assert.deepEqual(other, { key: "studio.import.whoTrProvider", params: { name: "Google Translate" } });
+  assert.equal(SI.whoLines({ asr: "gemini", hasKey: true, translator: "assistant", assistantName: "" })[1].key, "studio.import.whoTrAssistantMissing");
+});
+
+test("Ф1.2c the one button chains recognition and the material task", () => {
+  const fs = require("node:fs"), path = require("node:path");
+  const html = fs.readFileSync(path.join(__dirname, "..", "public", "index.html"), "utf8");
+  assert.match(html, /id="v3ImportWho"/);
+  assert.match(html, /id="v3ImportAudioMake"[^>]*onclick="StudioImport\.transcribeAndMake\(\)"/);
+  const js = fs.readFileSync(path.join(__dirname, "..", "public", "js", "studio-import.js"), "utf8");
+  const fn = js.slice(js.indexOf("async function transcribeAndMake"), js.indexOf("async function transcribeAndMake") + 900);
+  assert.match(fn, /await transcribeAudio\(\)/);
+  assert.match(fn, /await useTextAndPrepare\(\)/);
+});

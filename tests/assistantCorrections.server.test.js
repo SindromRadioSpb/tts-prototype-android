@@ -116,7 +116,7 @@ test('submit_correction among the tools, annotated; instruction version 14', () 
   const t = TOOLS.find(x => x.name === 'submit_correction');
   assert.deepEqual(t.annotations, { readOnlyHint: false, destructiveHint: true, openWorldHint: false });
   assert.deepEqual(t.inputSchema.required, ['order_id', 'changes']);
-  assert.equal(INSTRUCTION_VERSION, 15);
+  assert.equal(INSTRUCTION_VERSION, 16);
 });
 
 // ── the person's routes ──
@@ -297,7 +297,7 @@ test('layer: an order without the layer field refuses gloss changes; the tool ta
   const t = TOOLS.find(x => x.name === 'submit_correction');
   assert.ok(t.inputSchema.properties.changes.items.properties.field.enum.includes('gloss'));
   assert.equal(t.inputSchema.properties.changes.items.properties.replacement.type, undefined, 'string or object');
-  assert.equal(INSTRUCTION_VERSION, 15);
+  assert.equal(INSTRUCTION_VERSION, 16);
 });
 
 // Live 3.11.979: a material the assistant built keeps its layer on the device only (the server has no paid answer for it),
@@ -457,7 +457,7 @@ test('hebrew typos: a split or joined word is a typo; many space changes or a di
 // Live 3.11.982: a word gloss came back as «не (в составе угрозы: только)», tags as «Средний уровень» in capitals.
 test('instruction v8+: a gloss is the word\'s short translation without remarks; tags are short, lowercase, in the library\'s style', () => {
   const text = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'assistant', 'instruction.md'), 'utf8');
-  assert.equal(INSTRUCTION_VERSION, 15);
+  assert.equal(INSTRUCTION_VERSION, 16);
   assert.match(text, /без пояснений в скобках/);
   assert.match(text, /строчными/);
 });

@@ -6049,6 +6049,12 @@ try {
         const r = readerRows.find(x => x && String(x._v3_sentenceId) === String(tr.dataset.sentenceId)) || readerRows[Number(tr.dataset.rowIdx)];
         return { el: tr, order_index: r && Number.isInteger(Number(r._v3_orderIndex)) ? Number(r._v3_orderIndex) : null };
       }) } : null));
+    // Ф1.2c: the «Перевод» order of a recognized recording waits here too (this page syncs on its own).
+    if (window.AssistantTranslation) window.AssistantTranslation.install(async (id) => {
+      const hit = await localDb.dbQuery('SELECT text_key FROM texts WHERE id = ?', [String(id)]);
+      return hit && hit[0] && hit[0].text_key ? String(hit[0].text_key) : null;
+    });
+    if (window.AssistantStudio.mountTranslationPlaque) window.AssistantStudio.mountTranslationPlaque($('readerAssistantSlot'), () => (readerIsOwnText && readerTextId != null ? String(readerTextId) : null));
     window.AssistantStudio.checkDeliveries();
   }
 } catch (_) {}
