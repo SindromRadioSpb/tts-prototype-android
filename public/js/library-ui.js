@@ -6912,10 +6912,36 @@ async function roomMediaSetup(textRow, textId) {
   }
   if (serial !== roomMediaSetupSerial) return;
   try { window.MediaHost.restoreForRows(audio, readerRows); } catch (_) {}
+  const stillHere = () => serial === roomMediaSetupSerial && String(readerTextId) === String(textId);
+  if (window.PersonalMedia && audio) {
+    try {
+      const recovery = await PersonalMedia.resolve({
+        db:localDbRaw, text:{...textRow,id:textId}, studio:window.StudioMediaPackage,
+        sync:window.CloudSync, ai:window.WordGlossAI, current:stillHere, readOnly:_roomReaderPresentationReadOnly,
+        onHints:() => window.dispatchEvent(new CustomEvent('lp:assistant-layer-restored',{detail:{textId}}))
+      });
+      if (recovery && !audio.timing?.entries?.length) {
+        const row_seg_idx = Array(readerRows.length).fill(null);
+        recovery.entries.forEach(e => { row_seg_idx[e.o] = e.o; });
+        audio = {...audio, timing:{entries:recovery.entries}, timingMap:{row_seg_idx}, timingDropReason:null};
+      }
+    } catch (_) { /* an unavailable private layer never blocks the existing player */ }
+    if (!stillHere()) return;
+  }
   try { roomMediaWordsForRow = roomWordTimingFor(textRow, audio); } catch (_) { roomMediaWordsForRow = null; }
   roomMediaBaseAudio=audio;
   if(window.PlaybackSource)audio=await PlaybackSource.playbackAudio(audio,readerRows,textRow,StudyVideoSourceUI.preferredSource(textId));
   if(!audio || serial!==roomMediaSetupSerial)return;
+  const offset = audio.playbackKind === 'youtube' && audio.timing?.entries?.length &&
+    roomMediaBaseAudio?.timing?.entries?.length ?
+    Math.round((audio.timing.entries[0].t-roomMediaBaseAudio.timing.entries[0].t)*1000) : 0;
+  if (offset && roomMediaWordsForRow) {
+    const original = roomMediaWordsForRow, shifted = new Map();
+    roomMediaWordsForRow = i => {
+      if (!shifted.has(i)) shifted.set(i, original(i)?.map(([s,e]) => [s+offset,e+offset]) || null);
+      return shifted.get(i);
+    };
+  }
   if(studyButton)studyButton.hidden=true;
   roomMediaAudio = audio;
   const bar = $('roomMediaBar'); if (!bar) return;

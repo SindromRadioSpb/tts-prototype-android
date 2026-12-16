@@ -571,6 +571,15 @@
           var lesson = bundle.texts[0];
           lesson.word_gloss_ai_layer = await globalThis.WordGlossAI.portable(lesson.rows);
         }
+        if (slim && bundle?.texts?.length === 1 && globalThis.PersonalMedia?.eligible(bundle.texts[0])) {
+          const mediaText = bundle.texts[0];
+          const replay = await globalThis.PersonalMedia.project(mediaText,mediaText.rows,globalThis.StudioMediaPackage).catch(() => null);
+          if (replay) mediaText.source_meta.personal_replay = replay;
+          if (globalThis.WordGlossAI) {
+            const hints = await globalThis.WordGlossAI.portable(mediaText.rows).catch(() => null);
+            if (hints) mediaText.word_gloss_ai_layer = hints;
+          }
+        }
         var put = await jfetch("POST", "/api/learner/artifacts/put", {
           artifact_key: t.text_key, updated_at: t.updated_at, payload: bundle,
           replace_equal: needMigrate ? true : undefined,
