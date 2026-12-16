@@ -918,13 +918,37 @@
     if (st === 400 || st === 401 || st === 403) return { ok: false, key: o && o.sameAsTts ? "studio.import.asrKeyIsTts" : "studio.import.asrKeyDenied" };
     return { ok: null, key: "studio.import.asrKeyUnchecked" };
   }
+  // An app update reloads the page: a picked file (it cannot be kept across a reload) and a running
+  // recognition would be lost without a word. o: { busy, pendingAudio, pending }
+  function importHold(o) {
+    var x = o || {};
+    if (x.busy) return "busy";
+    if (x.pendingAudio || x.pending) return "file";
+    return null;
+  }
+  // A recognition runs in this page; a reload stops it. The marker lives while a run lives — found at load,
+  // it means the run was cut by a reload, and the Studio says so with the windows already kept.
+  var ASR_RUN_LS = "lp.asrRun.v1", ASR_RUN_TTL = 24 * 3600 * 1000;
+  function clockText(sec) {
+    var x = Math.max(0, Math.round(Number(sec) || 0)), h = Math.floor(x / 3600);
+    var mm = String(Math.floor(x % 3600 / 60)), ss = String(x % 60).padStart(2, "0");
+    return h ? h + ":" + mm.padStart(2, "0") + ":" + ss : mm + ":" + ss;
+  }
+  function asrRunNotice(m, now) {
+    if (!m || !m.name || !(Number(m.n) > 0)) return null;
+    if (!(now - Number(m.at || 0) < ASR_RUN_TTL)) return null;
+    return { name: String(m.name), k: Math.max(0, Number(m.k) || 0), n: Number(m.n), duration: clockText(m.durationSec) };
+  }
+  function asrRunMark(m) { try { localStorage.setItem(ASR_RUN_LS, JSON.stringify(Object.assign({}, m, { at: Date.now() }))); } catch (_) {} }
+  function asrRunRead() { try { return JSON.parse(localStorage.getItem(ASR_RUN_LS) || "null"); } catch (_) { return null; } }
+  function asrRunClear() { try { localStorage.removeItem(ASR_RUN_LS); } catch (_) {} }
   function asrKeyOwn(w) {
     try { return !!String(w.localStorage.getItem(ASR_KEY_LS) || "").trim(); } catch (_) { return false; }
   }
 
   if (typeof window === "undefined") {
     if (typeof module !== "undefined" && module.exports) {
-      module.exports = { asrKeyVerdict: asrKeyVerdict, asrKey: asrKey, asrKeySave: asrKeySave, whoLines: whoLines, wordsToSegments: wordsToSegments, retryWaitParams: retryWaitParams, audioYoutubeChoice: audioYoutubeChoice, chooseTrackHint: chooseTrackHint, pluralCategory: pluralCategory, uniqueLangCount: uniqueLangCount,
+      module.exports = { asrRunNotice: asrRunNotice, importHold: importHold, asrKeyVerdict: asrKeyVerdict, asrKey: asrKey, asrKeySave: asrKeySave, whoLines: whoLines, wordsToSegments: wordsToSegments, retryWaitParams: retryWaitParams, audioYoutubeChoice: audioYoutubeChoice, chooseTrackHint: chooseTrackHint, pluralCategory: pluralCategory, uniqueLangCount: uniqueLangCount,
                           runWindowedAsr: runWindowedAsr, clipSegmentsToRange: clipSegmentsToRange,
                           ASR_CLIP_TOLERANCE_SEC: ASR_CLIP_TOLERANCE_SEC, isStaleTab: isStaleTab,
                           mediaSourceSha: mediaSourceSha, rowEditMetaForSave: rowEditMetaForSave,
@@ -3326,6 +3350,8 @@
       // Сохранения окон идут параллельно распознаванию следующего; очистка и подсказка «продолжить»
       // ждут их — иначе запоздавшая запись последнего окна воскрешает уже завершённую докачку.
       var savingWindows = [];
+      var runDone = prior ? prior.done || 0 : 0;
+      asrRunMark({ name: pendingAudio.name || "", durationSec: pendingAudio.durationSec, n: plan.length, k: runDone });
       setStatus("studio.import.audioTranscribing");
       var result = await TC.transcribeFile({
         apiKey: key, fetch: window.fetch.bind(window),
@@ -3342,7 +3368,11 @@
           stopWordsCountdown();
           if (p.windows > 1) setStatus("studio.import.wordsWindow", { k: p.window + 1, n: p.windows });
         },
-        onWindowDone: function (win) { if (rkey) savingWindows.push(store.putWindow(rkey, meta, win.index, win).catch(function () {})); },
+        onWindowDone: function (win) {
+          if (rkey) savingWindows.push(store.putWindow(rkey, meta, win.index, win).catch(function () {}));
+          runDone += 1;
+          asrRunMark({ name: pendingAudio.name || "", durationSec: pendingAudio.durationSec, n: plan.length, k: Math.min(runDone, plan.length) });
+        },
       });
       stopWordsCountdown();
       await Promise.all(savingWindows);
@@ -3386,6 +3416,7 @@
       if (code === "KEY" || code === "BILLING") { var box = $("v3ImportAsrKeyBox"); if (box) box.open = true; }
       Promise.all(savingWindows || []).then(refreshWordsResume).catch(function () {});
     } finally {
+      asrRunClear();
       wordsRecognition = null;
       showWordsStop(false);
       setBusy(false);
@@ -5221,7 +5252,8 @@
                            openDownrFromField: openDownrFromField, chooseDownloadedMedia: chooseDownloadedMedia,
                            discardDownrHandoff: discardDownrHandoff,
                            onFileChosen: onFileChosen, chooseAudioFile: chooseAudioFile, onAudioChosen: onAudioChosen, transcribeAudio: transcribeAudio,
-                           stopRecognition: stopRecognition, onAudioYtChanged: onAudioYtChanged, saveAsrKey: saveAsrKey, clearAsrKey: clearAsrKey, transcribeAndMake: transcribeAndMake, paintWho: paintWho,
+                           stopRecognition: stopRecognition, onAudioYtChanged: onAudioYtChanged, saveAsrKey: saveAsrKey, clearAsrKey: clearAsrKey,
+                           updateHold: function () { return importHold({ busy: dialogBusy, pendingAudio: pendingAudio, pending: pending }); }, transcribeAndMake: transcribeAndMake, paintWho: paintWho,
                            discardResume: discardResume, pairLocalAsrAuto: pairLocalAsrAuto, onBuildProviderChanged: onBuildProviderChanged, saveBuildKey: saveBuildKey,
                            onAudioProviderChanged: onAudioProviderChanged, pairLocalAsr: pairLocalAsr,
                            onLocalAsrTokenChanged: onLocalAsrTokenChanged,
@@ -5264,6 +5296,25 @@
                            // скриншот НАСТОЯЩЕГО блока, а не его копии в тестовом скрипте: копия
                            // разошлась бы с оригиналом ровно тогда, когда это перестанут замечать.
                            renderAsrSummary: renderAsrSummary };
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", function () { offerStoredRecognition().catch(function () {}); }, { once: true });
-  else setTimeout(function () { offerStoredRecognition().catch(function () {}); }, 0);
+  function showInterruptedRun() {
+    var host = $("v3ImportAsrRunHost");
+    var info = asrRunNotice(asrRunRead(), Date.now());
+    if (!host) return;
+    if (!info) { asrRunClear(); host.hidden = true; return; }
+    var text = document.createElement("span");
+    text.textContent = tr(info.k ? "studio.import.asrRunCut" : "studio.import.asrRunCutNone", info);
+    var go = document.createElement("button");
+    go.type = "button"; go.className = "btn-primary";
+    go.textContent = tr("studio.import.asrRunContinue");
+    go.onclick = function () { host.hidden = true; asrRunClear(); open(); chooseAudioFile(); };
+    var drop = document.createElement("button");
+    drop.type = "button"; drop.className = "btn-secondary";
+    drop.textContent = tr("studio.import.asrRunDismiss");
+    drop.onclick = function () { host.hidden = true; asrRunClear(); };
+    host.replaceChildren(text, go, drop);
+    host.hidden = false;
+  }
+  function onStudioReady() { showInterruptedRun(); offerStoredRecognition().catch(function () {}); }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", onStudioReady, { once: true });
+  else setTimeout(onStudioReady, 0);
 })();

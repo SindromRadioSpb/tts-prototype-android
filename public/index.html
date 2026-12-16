@@ -11906,6 +11906,8 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
             <div id="lmtResumeBanner" class="lmt-resume-banner" role="status" aria-live="polite" hidden></div>
             <!-- Распознанное, но не собранное в материал, переживает перезагрузку (владелец, 2026-10-18). -->
             <div id="v3ImportResumeHost" class="lmt-resume-banner" role="status" aria-live="polite" hidden></div>
+            <!-- 2026-12-16: распознавание, оборванное перезагрузкой, видно сразу (владелец: «не в слепой зоне»). -->
+            <div id="v3ImportAsrRunHost" class="lmt-resume-banner is-warning" role="alert" hidden></div>
             <!-- Ведущий путь 2.3: медиа было, но текст разошёлся с транскриптом — сказать об этом до сохранения. -->
             <div id="v3MediaLostBar" class="lmt-resume-banner is-warning" role="alert" hidden></div>
             <!-- Ведущий путь 2.4: открытая карточка без ▶ — предложение привязать медиа. -->
@@ -13836,8 +13838,8 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 </div>
 
 <!-- i18n: locales + core module (must load before main script) -->
-<script src="/i18n/locales/ru.js?v=1036"></script>
-<script id="lpOptionalLocales" data-en="/i18n/locales/en.js?v=1036" data-he="/i18n/locales/he.js?v=1036">
+<script src="/i18n/locales/ru.js?v=1037"></script>
+<script id="lpOptionalLocales" data-en="/i18n/locales/en.js?v=1037" data-he="/i18n/locales/he.js?v=1037">
   // Existing callers translate synchronously during boot. Insert the saved language
   // at this parser position so it is ready before those callers execute.
   try {
@@ -14083,7 +14085,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 
 <!-- W1 Studio Ingest client — Import modal (URL/file/photo → #inputText). -->
 <script src="/js/studio-import-resume.js?v=789" defer></script>
-<script src="/js/studio-import.js?v=1036" defer></script>
+<script src="/js/studio-import.js?v=1037" defer></script>
 <script src="/js/iphone-downloader-core.js?v=1" defer></script>
 <script src="/js/iphone-downloader-entry.js?v=1" defer></script>
 
@@ -14153,7 +14155,7 @@ async function v3EnsureApkgExport() {
     // tests/i18n.smoke.js (Suite 10) валит сборку при расхождении.
     // Потребители: stale-tab guard транскрипции (studio-import.js), штамп
     // провенанса asr.codeVersion, source_client_version синка (cloud-sync.js).
-    window.APP_VERSION = "3.11.1036";
+    window.APP_VERSION = "3.11.1037";
 
     // ── LOCAL MODE (OPFS storage on device) ───────────────────────────────────
     // D5 kill switch: if a previous /api/client-config response stashed
@@ -53369,6 +53371,9 @@ document.addEventListener("i18n:changed", function () {
         if ((session && session.mode === "draft") || mediaWorkspaceOpen || activeCell || pendingCells || savingCells || noteDirty || cardSaving) {
           return { ok: false, code: "UPDATE_DEFERRED_UNSAVED" };
         }
+        // 2026-12-16: an open import (a picked recording, a running recognition) is lost by the reload.
+        const importHold = window.StudioImport && typeof StudioImport.updateHold === "function" ? StudioImport.updateHold() : null;
+        if (importHold) return { ok: false, code: "UPDATE_DEFERRED_IMPORT", hold: importHold };
         return { ok: true };
       } catch (_) { return { ok: false, code: "UPDATE_SAFE_POINT_UNKNOWN" }; }
     };
@@ -53377,7 +53382,15 @@ document.addEventListener("i18n:changed", function () {
       const w = window.__v3WaitingWorker;
       if (w) {
         const safe = await window.v3PrepareForAppUpdate();
-        if (!safe.ok) {
+        // The import hold is a warning, not a wall: a second press within 15 s updates anyway.
+        if (!safe.ok && safe.code === "UPDATE_DEFERRED_IMPORT") {
+          if (!(window.__v3ImportHoldWarnedAt && Date.now() - window.__v3ImportHoldWarnedAt < 15000)) {
+            window.__v3ImportHoldWarnedAt = Date.now();
+            const msg = typeof window.t === "function" ? window.t(safe.hold === "busy" ? "app.updateHoldBusy" : "app.updateHoldFile") : "";
+            try { showToast(msg, "warning", { actionable: true }); } catch (_) { window.alert(msg); }
+            return;
+          }
+        } else if (!safe.ok) {
           try { showToast("Сначала сохраните или закройте текущие правки; обновление уже загружено и подождёт.", "warning"); }
           catch (_) { window.alert("Сначала сохраните или закройте текущие правки. Обновление подождёт."); }
           return;

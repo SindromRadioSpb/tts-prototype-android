@@ -118,3 +118,28 @@ test("recognition progress is shown under the one button, not only at the bottom
   const fn = js.slice(js.indexOf("  function setStatus("), js.indexOf("  var dialogBusy"));
   assert.match(fn, /v3ImportAudioProgress/);
 });
+
+// Owner, 2026-12-16: pressed «Обновить» with a 40-min recording picked — the page reloaded and the import was gone.
+test("importHold: an open import with a file, or a running recognition, holds the update", () => {
+  assert.equal(SI.importHold({}), null);
+  assert.equal(SI.importHold({ pendingAudio: { name: "a.mp3" } }), "file");
+  assert.equal(SI.importHold({ pending: { kind: "audio" } }), "file");
+  assert.equal(SI.importHold({ busy: true, pendingAudio: {} }), "busy");
+  const html = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "public", "index.html"), "utf8");
+  const prep = html.slice(html.indexOf("window.v3PrepareForAppUpdate = async function"), html.indexOf("window.__v3ApplyUpdate = async function"));
+  assert.match(prep, /StudioImport\.updateHold\(\)/);
+  assert.match(prep, /UPDATE_DEFERRED_IMPORT/);
+});
+
+// Owner, 2026-12-16: after a reload mid-recognition the run must be visible, never a silent blind spot.
+test("asrRunNotice: a run marker left by a reload is shown as an interrupted run", () => {
+  const now = Date.parse("2026-12-16T03:00:00Z");
+  assert.equal(SI.asrRunNotice(null, now), null);
+  const m = { name: "rec.mp3", durationSec: 2394, n: 3, k: 1, at: now - 60000 };
+  assert.deepEqual(SI.asrRunNotice(m, now), { name: "rec.mp3", k: 1, n: 3, duration: "39:54" });
+  assert.equal(SI.asrRunNotice(Object.assign({}, m, { at: now - 25 * 3600 * 1000 }), now), null);
+  const js = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "public", "js", "studio-import.js"), "utf8");
+  const run = js.slice(js.indexOf("async function transcribeAudioWords"), js.indexOf("async function transcribeAudioWords") + 9000);
+  assert.match(run, /asrRunMark\(/);
+  assert.match(run, /asrRunClear\(\)/);
+});
