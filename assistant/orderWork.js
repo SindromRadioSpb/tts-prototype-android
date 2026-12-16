@@ -13,6 +13,7 @@ const { layerValue } = require('../lib/personalCorrections');
 const { cleanCatalog, deliveryMeta } = require('./catalogFields');
 
 const INSTRUCTION_TEXT = fs.readFileSync(path.join(__dirname, 'instruction.md'), 'utf8');
+const CORRECTION_PAGE_ROWS = 200;
 const INSTRUCTION_VERSION = Number((/^version:\s*(\d+)/.exec(INSTRUCTION_TEXT) || [])[1]);
 const FIELD_MAX = 8000;
 const FAILS_MAX = 3;
@@ -178,17 +179,28 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
   const correctionOf = o => (o && o.kind === 'correction' && Array.isArray(o.inputs) ? o.inputs.find(x => x && x.type === 'correction') : null);
   // With the layer field the assistant also sees each row's words (in the order the layer glosses them) and the row's
   // current «В контексте (ИИ)» layer (null when the row has none: nothing to update there).
-  async function correctionOrder(userId, o) {
-    const c = correctionOf(o);
+  // A long material comes in pages of CORRECTION_PAGE_ROWS (owner, 2026-12-16: 768 rows were ~190 KB in one tool
+  // answer): next_order gives the first page, order_status { row_from } the next; next_row_from is null on the last.
+  async function correctionText(userId, c, from) {
     const layer = c && c.fields.includes('gloss');
     const copy = c ? await (await corrections(userId))[layer ? 'text' : 'copy'](c.text_key) : null;
     if (!copy) return null;
     const scope = c.rows ? new Set(c.rows) : null;
-    return { order_id: o.order_id, kind: 'correction', title: o.title, note: c.note, fields: c.fields, rows_scope: c.rows || 'all',
-      lease_until: o.lease_until, ...(o.retry ? { retry: true } : {}),
-      text: { text_key: copy.text_key, title: copy.title, tags: copy.tags || [], rows: copy.rows.filter(r => !c.linkedRow || scope.has(r.order_index)).map(r => ({ order_index: r.order_index, in_scope: !scope || scope.has(r.order_index),
+    const all = copy.rows.filter(r => !c.linkedRow || scope.has(r.order_index));
+    const start = Math.max(0, Math.min(Number.isInteger(from) ? from : 0, all.length));
+    const page = all.slice(start, start + CORRECTION_PAGE_ROWS);
+    return { text_key: copy.text_key, title: copy.title, tags: copy.tags || [],
+      rows_total: all.length, row_from: start, next_row_from: start + page.length < all.length ? start + page.length : null,
+      rows: page.map(r => ({ order_index: r.order_index, in_scope: !scope || scope.has(r.order_index),
         hebrew_plain: r.hebrew_plain, hebrew_niqqud: r.hebrew_niqqud, translit: r.translit, translit_ru: r.translit_ru, russian: r.russian,
-        ...(layer ? { words: ((rowGlossInput(r) || { words: [] }).words).map(x => x.w), context_ai: layerOfRow(c, r) } : {}) })) } };
+        ...(layer ? { words: ((rowGlossInput(r) || { words: [] }).words).map(x => x.w), context_ai: layerOfRow(c, r) } : {}) })) };
+  }
+  async function correctionOrder(userId, o) {
+    const c = correctionOf(o);
+    const text = c ? await correctionText(userId, c, 0) : null;
+    if (!text) return null;
+    return { order_id: o.order_id, kind: 'correction', title: o.title, note: c.note, fields: c.fields, rows_scope: c.rows || 'all',
+      lease_until: o.lease_until, ...(o.retry ? { retry: true } : {}), text };
   }
   const batchesOf = async (userId, orderId) => [...new Set((await repo.correctionEvents(userId, orderId))
     .filter(e => e.type === 'correction_batch' && e.detail && e.detail.batch_id).map(e => e.detail.batch_id))].reverse();
@@ -491,9 +503,18 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
     return { ok: true, status: 'DECLINED' };
   }
 
-  async function orderStatus(userId, orderId) {
+  async function orderStatus(userId, orderId, { row_from } = {}) {
     const o = await repo.get(userId, orderId);
     if (!o) return err('ORDER_NOT_FOUND');
+    // the next page of a taken correction order
+    if (row_from !== undefined && row_from !== null) {
+      const c = correctionOf(o);
+      if (!c) return err('ORDER_KIND', { kind: o.kind });
+      if (!Number.isInteger(row_from) || row_from < 0) return err('ROW_FROM_INVALID');
+      const text = await correctionText(userId, c, row_from);
+      if (!text) return err('PERSONAL_TEXT_NOT_FOUND');
+      return { ok: true, order_id: o.order_id, status: o.status, lease_until: o.lease_until, text };
+    }
     const lines = o.inputs ? orderLines(o.inputs).length : null;
     const missing = o.status === 'TAKEN' && lines ? coverage(await repo.parts(userId, orderId), lines).missing : [];
     return { ok: true, order_id: o.order_id, status: o.status, lease_until: o.lease_until, attempts: o.attempts, last_error: o.last_error, missing_ranges: missing,
@@ -514,4 +535,4 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
   return { createStudyChapter, searchMaterials, linkedCorrection, linkedReceipt, nextOrder, createMaterial, submitPart, finishOrder, declineOrder, orderStatus, orderCorrection, submitCorrection, correctionChanges, rollbackCorrection };
 }
 
-module.exports = { createOrderWork, INSTRUCTION_VERSION, plainHebrew, CORRECTION_FIELDS };
+module.exports = { createOrderWork, CORRECTION_PAGE_ROWS, INSTRUCTION_VERSION, plainHebrew, CORRECTION_FIELDS };

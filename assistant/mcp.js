@@ -78,8 +78,8 @@ const TOOLS = [
     inputSchema: { type: 'object', required: ['order_id'], properties: { order_id: id }, additionalProperties: false } },
   { name: 'decline_order', description: 'Decline an order you cannot do (not Hebrew, empty, meaningless) with a short reason the person will see.',
     inputSchema: { type: 'object', required: ['order_id', 'reason'], properties: { order_id: id, reason: { type: 'string', maxLength: 500 } }, additionalProperties: false } },
-  { name: 'order_status', description: 'Status of an order: status, lease, attempts, last error and the line ranges still missing.',
-    inputSchema: { type: 'object', required: ['order_id'], properties: { order_id: id }, additionalProperties: false } },
+  { name: 'order_status', description: 'Status of an order: status, lease, attempts, last error and the line ranges still missing. For a correction order of a long material, pass row_from (the text.next_row_from of the page you have) to read its next page of lines; next_row_from is null on the last page.',
+    inputSchema: { type: 'object', required: ['order_id'], properties: { order_id: id, row_from: { type: 'integer', minimum: 0 } }, additionalProperties: false } },
 ];
 // Explicit hints for connector review: no tool reaches outside LinguistPro.
 // A catalog preview creates a temporary proposal but does not change the catalog.
@@ -207,7 +207,7 @@ function installAssistantMcp(rawApp, { origin, oauth, work, catalog, guides, cha
       case 'submit_correction': return work.submitCorrection(u, String(a.order_id || ''), { changes: a.changes });
       case 'finish_order': return work.finishOrder(u, String(a.order_id || ''));
       case 'decline_order': return work.declineOrder(u, String(a.order_id || ''), a.reason);
-      case 'order_status': return work.orderStatus(u, String(a.order_id || ''));
+      case 'order_status': return work.orderStatus(u, String(a.order_id || ''), { row_from: a.row_from });
       default: return { ok: false, error: 'UNKNOWN_TOOL' };
     }
   }

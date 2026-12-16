@@ -69,3 +69,15 @@ test("dictaClient: pieces stay small, a failed piece is tried again, a rate limi
   assert.ok(out.results.every((r, i) => r === lines[i] + "!"));
   assert.deepEqual(told[told.length - 1], [lines.length, lines.length]);
 });
+
+// Owner, 2026-12-16: a draft row without niqqud got a consonant-only transliteration («H'vlm hshtnh») — worse than none.
+test("fromDicta: a row without full niqqud keeps no transliteration; the assistant builds it from the final niqqud", () => {
+  const out = D.fromDicta([
+    { niqqud_status: "local_model", translit: "ha'olam", translit_ru: "хаолам" },
+    { niqqud_status: "partial_local_model", translit: "gdolot vhfytvyym", translit_ru: "гдолот" },
+    { niqqud_status: "not_vocalized", translit: "H'vlm", translit_ru: "хвлм", translit_sbl: "x" },
+  ]);
+  assert.equal(out[0].translit, "ha'olam");
+  for (const r of out.slice(1)) { assert.equal(r.translit, ""); assert.equal(r.translit_ru, ""); }
+  assert.equal(out[2].translit_sbl, "");
+});

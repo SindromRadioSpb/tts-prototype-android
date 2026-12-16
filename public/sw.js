@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.1038";
+const CACHE_VERSION = "v3.11.1039";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -116,7 +116,7 @@ const PRECACHE_URLS = [
   "/js/youtube-asr.js?v=593",
   "/js/table-source-recovery.js?v=551",
   "/js/learning-material-task.js?v=1034",
-  "/js/asr-draft-table.js?v=1038",
+  "/js/asr-draft-table.js?v=1039",
   "/js/assistant-translation.js?v=1038",
   "/js/learning-material-task-ui.js?v=1038",
 

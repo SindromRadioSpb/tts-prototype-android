@@ -74,6 +74,9 @@
       if (o.niqqud_status === "local_model") o.niqqud_status = "dicta";
       else if (o.niqqud_status === "partial_local_model") o.niqqud_status = "partial_dicta";
       if (o.niqqud_status === "dicta" || o.niqqud_status === "partial_dicta") o.niqqud_model_version = "dicta";
+      // Transliteration follows niqqud: built from bare consonants it reads as done and is wrong (owner, 2026-12-16).
+      // Without full niqqud it stays empty — the assistant's order builds it from the final niqqud.
+      if (o.niqqud_status !== "dicta") { o.translit = ""; o.translit_ru = ""; if ("translit_sbl" in o) o.translit_sbl = ""; }
       return o;
     });
   }
