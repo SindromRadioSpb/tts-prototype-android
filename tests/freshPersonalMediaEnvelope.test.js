@@ -123,3 +123,14 @@ test('even a self-consistent packet with invented playback cannot replace missin
  assert.equal(await make(nativeWithoutProof)(candidate,principal),false);
  assert.equal(await make(nativeWithoutProof)(pending,principal),true);
 });
+
+test('real publisher envelope and server-style receipt cross the browser receiver boundary',async()=>{
+ const {createHash}=require('node:crypto');
+ const {validateFreshMediaReceipt}=await import('../public/db/fresh-media-receipt.mjs');
+ const payload=await buildEnvelope(await fixture()),id='fm-'+'a'.repeat(32);
+ const raw=JSON.stringify(payload,(_,x)=>x && typeof x==='object' && !Array.isArray(x)
+  ?Object.fromEntries(Object.keys(x).sort().map(k=>[k,x[k]])):x);
+ const revision='rev:'+createHash('sha256').update(raw,'utf8').digest('hex');
+ const installed=await validateFreshMediaReceipt(id,{ok:true,replay:false,id,revision,payload});
+ assert.equal(installed.payloadJson,raw);
+});
