@@ -68,8 +68,21 @@ test('order_status takes an optional row_from', () => {
 
 test('instruction v17 tells the assistant to read long corrections in pages and to rebuild consonant-only transliteration', () => {
   const text = fs.readFileSync(path.join(__dirname, '..', 'assistant', 'instruction.md'), 'utf8');
-  assert.match(text, /^version: 17/);
+  assert.match(text, /^version: (17|18)/);
   assert.match(text, /next_row_from/);
   assert.match(text, /order_status` с `order_id` и `row_from`/);
   assert.match(text, /по одним согласным/);
+});
+
+// Owner 2026-12-16: the recognized recording came back without the «В контексте (ИИ)» layer — the «Перевод» order
+// did not allow the field and the instruction did not ask for it.
+test('the «Перевод» order of a recognized recording asks for the «В контексте (ИИ)» layer in every row', () => {
+  const T = require('../public/js/assistant-translation.js');
+  assert.ok(T.FIELDS.includes('gloss'));
+  assert.match(T.NOTE, /В контексте \(ИИ\)/);
+  const text = require('fs').readFileSync(require('path').join(__dirname, '../assistant/instruction.md'), 'utf8');
+  assert.match(text, /^version: 18/m);
+  const section = text.slice(text.indexOf('## Перевод распознанной записи'), text.indexOf('## Опечатки'));
+  assert.match(section, /`gloss`/);
+  assert.match(section, /в каждой\*\* строке/);
 });

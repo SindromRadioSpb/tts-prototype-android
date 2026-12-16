@@ -17,7 +17,7 @@ test("an order goes out once the material has its cloud copy, with the fixed req
   q.enqueue({ text_id: "t1", title: "Серия 7" });
   await q.drive();
   assert.equal(sent.length, 1);
-  assert.deepEqual(sent[0].fields, ["russian", "hebrew_niqqud", "translit", "translit_ru"]);
+  assert.deepEqual(sent[0].fields, ["russian", "hebrew_niqqud", "translit", "translit_ru", "gloss"]);
   assert.equal(sent[0].text_key, "lt_1");
   assert.equal(sent[0].note, AT.NOTE);
   const r = q.forText("t1");

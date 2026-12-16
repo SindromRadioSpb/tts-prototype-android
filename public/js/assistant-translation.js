@@ -13,8 +13,8 @@
   // The request the assistant reads with the order (assistant/instruction.md, «Перевод распознанной записи»).
   var NOTE = "Перевод распознанной записи. Заполни «русский» во всех строках. Огласовку, поставленную Dicta, " +
     "проверь и исправь; пустую огласовку построй. Транслит — по итоговой огласовке. Иврит строк не меняй: " +
-    "на нём держится время строк и слов.";
-  var FIELDS = ["russian", "hebrew_niqqud", "translit", "translit_ru"];
+    "на нём держится время строк и слов. Построй слой «В контексте (ИИ)» во всех строках.";
+  var FIELDS = ["russian", "hebrew_niqqud", "translit", "translit_ru", "gloss"];
   var BLOCKING = ["AUTH_REQUIRED", "NO_CONNECTION", "CLOUD_CONSENT_REQUIRED", "CLOUD_RECONSENT_REQUIRED"];
 
   function create(deps) {
