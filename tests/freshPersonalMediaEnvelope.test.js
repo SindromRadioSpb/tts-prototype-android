@@ -152,6 +152,15 @@ test('loopback route → real server store → cold-link controller → clean lo
  receiver.exec(FRESH_MEDIA_LOCAL_SCHEMA);
  const run=async(sql,params)=>receiver.prepare(sql).run(...params);
  const query=async(sql,params)=>receiver.prepare(sql).all(...params);
+ const withWriteTransaction=async(work,fence)=>{
+   receiver.exec('BEGIN IMMEDIATE');
+   try {
+     const result=await work({run,query});
+     fence();
+     receiver.exec('COMMIT');
+     return result;
+   }catch(error){receiver.exec('ROLLBACK');throw error;}
+ };
  const e=await fixture(),payload=await buildEnvelope(e),id='fm-'+'a'.repeat(32);
  const owner={ownerId:'account:a',grantId:'10'},other={ownerId:'account:b',grantId:'20'};
  const binding=values=>Object.fromEntries(values.map((v,i)=>[String(i+1),v]));
@@ -186,7 +195,7 @@ test('loopback route → real server store → cold-link controller → clean lo
    subscribeInvalidation:f=>{invalidate=f;return ()=>{};},
    fetchDelivery:(path,opts)=>fetch(origin+path,{...opts,headers:{cookie}}),
    installVerified:async({delivery,releaseId,isCurrent})=>{
-     const result=await stageFreshMediaSnapshot({receipt:delivery,id:releaseId,session,isCurrent,run,query});
+     const result=await stageFreshMediaSnapshot({receipt:delivery,id:releaseId,session,isCurrent,withWriteTransaction});
      return {state:'committed',localTextId:result.id,releaseId:result.id,revision:result.revision};
    },
    openInstalled:async({releaseId,isCurrent})=>{

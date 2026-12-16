@@ -17,21 +17,28 @@ const cancelled=()=>Object.assign(new Error('Media delivery is no longer current
 const conflict=()=>Object.assign(new Error('Media release already installed with different bytes'),{code:'FRESH_MEDIA_LOCAL_CONFLICT'});
 
 // Owner/grant must be resolved by the current account layer, never the URL or
-// receipt. Invoke under a dedicated worker operation lease, and bind the
-// session fence to that worker's account and consent epoch. No per-part writes.
-export async function stageFreshMediaSnapshot({receipt,id,session,isCurrent,run,query}) {
+// receipt. The worker must hold one exclusive operation lease for this entire
+// transaction. withWriteTransaction supplies transaction-local SQL operations,
+// checks the supplied fence before commit, and rolls back on throw.
+export async function stageFreshMediaSnapshot({receipt,id,session,isCurrent,withWriteTransaction}) {
   const {accountId,grantId} = session ?? {};
   if(!identity(accountId)||!identity(grantId)||!isCurrent?.()) throw cancelled();
   const {revision,payloadJson}=await validateFreshMediaReceipt(id,receipt);
   if(!isCurrent()) throw cancelled();
-  await run(`INSERT INTO lp_fresh_media_local(account_id,grant_id,release_id,revision,payload_json)
-    VALUES (?,?,?,?,?) ON CONFLICT(account_id,grant_id,release_id) DO NOTHING`,
-    [accountId,grantId,id,revision,payloadJson]);
-  const rows=await query(`SELECT revision,payload_json FROM lp_fresh_media_local
-    WHERE account_id=? AND grant_id=? AND release_id=?`, [accountId,grantId,id]);
-  if(!isCurrent()) throw cancelled();
-  if(rows.length!==1||rows[0].revision!==revision||rows[0].payload_json!==payloadJson) throw conflict();
-  return {id,revision};
+  if(typeof withWriteTransaction!=='function') throw new TypeError('Fresh media write transaction required');
+  const assertCurrent=()=>{if(!isCurrent()) throw cancelled();};
+  return withWriteTransaction(async({run,query})=>{
+    assertCurrent();
+    await run(`INSERT INTO lp_fresh_media_local(account_id,grant_id,release_id,revision,payload_json)
+      VALUES (?,?,?,?,?) ON CONFLICT(account_id,grant_id,release_id) DO NOTHING`,
+      [accountId,grantId,id,revision,payloadJson]);
+    assertCurrent();
+    const rows=await query(`SELECT revision,payload_json FROM lp_fresh_media_local
+      WHERE account_id=? AND grant_id=? AND release_id=?`, [accountId,grantId,id]);
+    assertCurrent();
+    if(rows.length!==1||rows[0].revision!==revision||rows[0].payload_json!==payloadJson) throw conflict();
+    return {id,revision};
+  },assertCurrent);
 }
 
 // Must be called only by the owner-scoped revocation path after the account

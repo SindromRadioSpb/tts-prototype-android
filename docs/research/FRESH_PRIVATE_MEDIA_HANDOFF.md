@@ -33,7 +33,10 @@ production sync or deployment result is implied. Existing materials remain uncha
    cleanup; regrant cannot expose prior data. Account deletion and export
    must be checked. No MCP endpoint, public ID, or generic artifact fallback.
 3. Install verified data in a temporary clean receiver profile using one
-   durable local transaction before showing READY. Attach context to exact
+   durable local transaction before showing READY. Run snapshot staging inside
+   the worker’s exclusive operation lease; use the current account/consent and
+   navigation fence inside that transaction immediately before COMMIT, and
+   roll back if the fence is lost after the insert. Attach context to exact
    occurrences, retain original text and pending edits, and never let an old
    payload overwrite an unrelated lesson or apply after owner/epoch changed.
    Preserve niqqud and both transliterations when available.
@@ -73,9 +76,20 @@ Also run a delayed first response followed by a retry and ensure exactly one
 current reader opens. Neither the seeded OPFS replay test nor the manual
 artifact-sync smoke covers this path.
 
+## Returning-browser acceptance
+
+On a disposable receiver with the previous production shell cached and no test
+lesson preinstalled, open the exact private URL. If the normal update banner is
+shown, update once and confirm that the current Hall footer version matches the
+release and that the same query/hash survives. The lesson, context layer and an
+actual bounded replay must work; no clear-data or file upload may be needed.
+Run this alongside, not in place of, the clean-profile and physical iPhone
+checks. Reuse the established `npm run smoke:sw-update` test harness for the
+returning-profile preparation and updater checks.
+
 ## Reproduce staged checks
 
-Run `node --test tests/freshMediaRoutes.test.js tests/freshMediaStore.test.js tests/freshPersonalMediaRelease.test.js tests/freshPersonalMediaEnvelope.test.js tests/glossRowKey.test.js`
+Run `node --test tests/freshMedia*.test.js tests/freshPersonalMedia*.test.js tests/glossRowKey.test.js`
 with project Express installed and Node 22+ providing node:sqlite. The native
 playback smoke and single-source fixture are test assets kept outside this
 project checkout; no owner data is required. Use an existing browser on any

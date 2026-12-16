@@ -57,15 +57,38 @@ test('durable receiver writes one complete snapshot and never overwrites a diffe
  db.exec(FRESH_MEDIA_LOCAL_SCHEMA);
  const run=async(sql,args)=>db.prepare(sql).run(...args);
  const query=async(sql,args)=>db.prepare(sql).all(...args);
+ const withWriteTransaction=async(work,fence)=>{
+   db.exec('BEGIN IMMEDIATE');
+   try {
+     const result=await work({run,query});
+     fence();
+     db.exec('COMMIT');
+     return result;
+   }catch(error){db.exec('ROLLBACK');throw error;}
+ };
  const session={accountId:'a',grantId:'g1'};
  const other={accountId:'b',grantId:'g1'},newGrant={accountId:'a',grantId:'g2'};
  let current=true;
- const options={session,run,query,isCurrent:()=>current,id};
+ const options={session,run,query,withWriteTransaction,isCurrent:()=>current,id};
  const old=make(),diff=packet();diff.lesson_rows[0].ru='Конечно';
  let writes=0;
  await assert.rejects(stageFreshMediaSnapshot({...options,receipt:{...old,revision:'rev:'+'f'.repeat(64)},
-   run:async()=>{writes++;}}),{code:'INVALID_RELEASE_RECEIPT'});
+   withWriteTransaction:async()=>{writes++;}}),{code:'INVALID_RELEASE_RECEIPT'});
  assert.equal(writes,0);
+ // Lose the route after SQLite executed INSERT but before it can commit.
+ await assert.rejects(stageFreshMediaSnapshot({...options,receipt:old,withWriteTransaction:(work,fence)=>
+   withWriteTransaction(({run,query})=>work({query,run:async(...args)=>{
+     const changed=await run(...args);current=false;return changed;
+   }}),fence)
+ }),{code:'FRESH_MEDIA_CANCELLED'});
+ assert.equal(db.prepare('SELECT count(*) AS n FROM lp_fresh_media_local').get().n,0);
+ current=true;
+ // Lose the route at the final commit fence after the SQL work finished.
+ await assert.rejects(stageFreshMediaSnapshot({...options,receipt:old,withWriteTransaction:(work,fence)=>
+   withWriteTransaction(work,()=>{current=false;fence();})
+ }),{code:'FRESH_MEDIA_CANCELLED'});
+ assert.equal(db.prepare('SELECT count(*) AS n FROM lp_fresh_media_local').get().n,0);
+ current=true;
  assert.deepEqual(await stageFreshMediaSnapshot({...options,receipt:old}),{id,revision:old.revision});
  assert.deepEqual(await stageFreshMediaSnapshot({...options,receipt:old}),{id,revision:old.revision});
  await assert.rejects(stageFreshMediaSnapshot({...options,receipt:make(diff)}),{code:'FRESH_MEDIA_LOCAL_CONFLICT'});
