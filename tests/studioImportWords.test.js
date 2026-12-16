@@ -97,3 +97,24 @@ test("asrKey: own recognition key first, the translation key otherwise", () => {
     assert.match(body, /asrKey\(window\)/, fn);
   }
 });
+
+// Owner, 2026-12-16: «key pasted, Save pressed, no sign it was taken» — and it was the Cloud TTS key.
+test("asrKeyVerdict: a checked key says plainly whether Google took it", () => {
+  assert.deepEqual(SI.asrKeyVerdict({ status: 200 }), { ok: true, key: "studio.import.asrKeyChecked" });
+  assert.deepEqual(SI.asrKeyVerdict({ status: 200, sameAsTts: true }), { ok: true, key: "studio.import.asrKeyChecked" });
+  assert.deepEqual(SI.asrKeyVerdict({ status: 403, sameAsTts: true }), { ok: false, key: "studio.import.asrKeyIsTts" });
+  assert.deepEqual(SI.asrKeyVerdict({ status: 403 }), { ok: false, key: "studio.import.asrKeyDenied" });
+  assert.deepEqual(SI.asrKeyVerdict({ status: 400 }), { ok: false, key: "studio.import.asrKeyDenied" });
+  assert.deepEqual(SI.asrKeyVerdict({ status: 402 }), { ok: false, key: "transcribe.error.BILLING" });
+  assert.deepEqual(SI.asrKeyVerdict({ status: 0 }), { ok: null, key: "studio.import.asrKeyUnchecked" });
+});
+
+test("recognition progress is shown under the one button, not only at the bottom of the dialog", () => {
+  const fs = require("node:fs"), path = require("node:path");
+  const html = fs.readFileSync(path.join(__dirname, "..", "public", "index.html"), "utf8");
+  const at = html.indexOf('id="v3ImportAudioMake"');
+  assert.ok(html.indexOf('id="v3ImportAudioProgress"') > at && html.indexOf('id="v3ImportAudioProgress"') - at < 1500);
+  const js = fs.readFileSync(path.join(__dirname, "..", "public", "js", "studio-import.js"), "utf8");
+  const fn = js.slice(js.indexOf("  function setStatus("), js.indexOf("  var dialogBusy"));
+  assert.match(fn, /v3ImportAudioProgress/);
+});

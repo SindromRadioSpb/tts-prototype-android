@@ -4086,7 +4086,9 @@ body.lp-has-app-nav #classicOrientationHint { bottom: calc(144px + env(safe-area
 .v3-import-how-steps { margin: 0 0 8px; padding-inline-start: 18px; display: flex; flex-direction: column; gap: 4px; }
 .v3-import-hint { font-size: 12px; color: var(--theme-text-secondary, #64748b); margin: 4px 0 8px; }
 /* Ф1.2b: YouTube link next to a recording */
-.v3-import-asr-key{margin:4px 0 8px;font-size:.92em}.v3-import-asr-key input{width:min(100%,320px);margin:4px 6px 4px 0}
+.v3-import-asr-key-state{margin-top:4px;font-weight:600}.v3-import-asr-key-state.ok{color:#1e7e34}.v3-import-asr-key-state.bad{color:#b02a37}
+      .v3-import-audio-progress{margin:8px 0;padding:8px 10px;border-radius:8px;background:#eef6ff;border:1px solid #b6d4fe;font-weight:600}.v3-import-audio-progress[hidden]{display:none}
+      .v3-import-asr-key{margin:4px 0 8px;font-size:.92em}.v3-import-asr-key input{width:min(100%,320px);margin:4px 6px 4px 0}
       .v3-import-who{margin:8px 0;font-size:.92em;line-height:1.4}.v3-import-who p{margin:2px 0}
 .v3-import-yt { display: grid; gap: 4px; margin: 10px 0; }
 .v3-import-yt input[type="url"] { width: 100%; box-sizing: border-box; direction: ltr; }
@@ -13834,8 +13836,8 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 </div>
 
 <!-- i18n: locales + core module (must load before main script) -->
-<script src="/i18n/locales/ru.js?v=1035"></script>
-<script id="lpOptionalLocales" data-en="/i18n/locales/en.js?v=1035" data-he="/i18n/locales/he.js?v=1035">
+<script src="/i18n/locales/ru.js?v=1036"></script>
+<script id="lpOptionalLocales" data-en="/i18n/locales/en.js?v=1036" data-he="/i18n/locales/he.js?v=1036">
   // Existing callers translate synchronously during boot. Insert the saved language
   // at this parser position so it is ready before those callers execute.
   try {
@@ -14081,7 +14083,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 
 <!-- W1 Studio Ingest client — Import modal (URL/file/photo → #inputText). -->
 <script src="/js/studio-import-resume.js?v=789" defer></script>
-<script src="/js/studio-import.js?v=1035" defer></script>
+<script src="/js/studio-import.js?v=1036" defer></script>
 <script src="/js/iphone-downloader-core.js?v=1" defer></script>
 <script src="/js/iphone-downloader-entry.js?v=1" defer></script>
 
@@ -14151,7 +14153,7 @@ async function v3EnsureApkgExport() {
     // tests/i18n.smoke.js (Suite 10) валит сборку при расхождении.
     // Потребители: stale-tab guard транскрипции (studio-import.js), штамп
     // провенанса asr.codeVersion, source_client_version синка (cloud-sync.js).
-    window.APP_VERSION = "3.11.1035";
+    window.APP_VERSION = "3.11.1036";
 
     // ── LOCAL MODE (OPFS storage on device) ───────────────────────────────────
     // D5 kill switch: if a previous /api/client-config response stashed
@@ -52910,15 +52912,16 @@ document.addEventListener("i18n:changed", function () {
             <!-- Ф1.2c (spec 2026-12-16 Д4): who recognizes, who translates, where it is kept — then one button. -->
             <div id="v3ImportWho" class="v3-import-who" aria-live="polite"></div>
             <details id="v3ImportAsrKeyBox" class="v3-import-asr-key">
-              <summary data-i18n="studio.import.asrKeySummary">Отдельный ключ Gemini для распознавания</summary>
+              <summary><span data-i18n="studio.import.asrKeySummary">Отдельный ключ Gemini для распознавания</span><span id="v3ImportAsrKeySummaryState"></span></summary>
               <p class="muted" data-i18n="studio.import.asrKeyHint">Если пусто — распознаёт ключ перевода. Удобно, когда у ключа перевода кончились кредиты: сюда можно вставить бесплатный ключ другого проекта.</p>
               <input type="password" id="v3ImportAsrKey" autocomplete="off" spellcheck="false" data-i18n-placeholder="studio.import.asrKeyPlaceholder" placeholder="Ключ Gemini (AIza… или AQ.…)">
               <button type="button" class="btn-secondary" onclick="StudioImport.saveAsrKey()" data-i18n="studio.import.asrKeySave">Сохранить</button>
               <button type="button" class="btn-secondary" onclick="StudioImport.clearAsrKey()" data-i18n="studio.import.asrKeyClear">Убрать</button>
-              <span id="v3ImportAsrKeyState" class="muted"></span>
+              <div id="v3ImportAsrKeyState" class="v3-import-asr-key-state" role="status" aria-live="polite"></div>
             </details>
             <button type="button" id="v3ImportAudioMake" class="btn-primary"
                     onclick="StudioImport.transcribeAndMake()" data-i18n="studio.import.audioMake">Распознать и создать материал</button>
+            <div id="v3ImportAudioProgress" class="v3-import-audio-progress" role="status" aria-live="polite" hidden></div>
             <button type="button" id="v3ImportAudioGo" class="btn-secondary" hidden style="display:none"
                     onclick="StudioImport.transcribeAudio()"></button>
             <button type="button" id="v3ImportAsrStop" class="btn-secondary" hidden

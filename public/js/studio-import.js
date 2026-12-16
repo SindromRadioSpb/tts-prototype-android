@@ -910,13 +910,21 @@
     var v = String(value || "").trim();
     try { if (v) w.localStorage.setItem(ASR_KEY_LS, v); else w.localStorage.removeItem(ASR_KEY_LS); } catch (_) {}
   }
+  // A saved key is checked at once (models list, no cost) so the person sees it was taken — or why not.
+  function asrKeyVerdict(o) {
+    var st = Number(o && o.status) || 0;
+    if (st >= 200 && st < 300) return { ok: true, key: "studio.import.asrKeyChecked" };
+    if (st === 402) return { ok: false, key: "transcribe.error.BILLING" };
+    if (st === 400 || st === 401 || st === 403) return { ok: false, key: o && o.sameAsTts ? "studio.import.asrKeyIsTts" : "studio.import.asrKeyDenied" };
+    return { ok: null, key: "studio.import.asrKeyUnchecked" };
+  }
   function asrKeyOwn(w) {
     try { return !!String(w.localStorage.getItem(ASR_KEY_LS) || "").trim(); } catch (_) { return false; }
   }
 
   if (typeof window === "undefined") {
     if (typeof module !== "undefined" && module.exports) {
-      module.exports = { asrKey: asrKey, asrKeySave: asrKeySave, whoLines: whoLines, wordsToSegments: wordsToSegments, retryWaitParams: retryWaitParams, audioYoutubeChoice: audioYoutubeChoice, chooseTrackHint: chooseTrackHint, pluralCategory: pluralCategory, uniqueLangCount: uniqueLangCount,
+      module.exports = { asrKeyVerdict: asrKeyVerdict, asrKey: asrKey, asrKeySave: asrKeySave, whoLines: whoLines, wordsToSegments: wordsToSegments, retryWaitParams: retryWaitParams, audioYoutubeChoice: audioYoutubeChoice, chooseTrackHint: chooseTrackHint, pluralCategory: pluralCategory, uniqueLangCount: uniqueLangCount,
                           runWindowedAsr: runWindowedAsr, clipSegmentsToRange: clipSegmentsToRange,
                           ASR_CLIP_TOLERANCE_SEC: ASR_CLIP_TOLERANCE_SEC, isStaleTab: isStaleTab,
                           mediaSourceSha: mediaSourceSha, rowEditMetaForSave: rowEditMetaForSave,
@@ -1268,7 +1276,12 @@
   function setStatus(msgKey, extra) {
     var el = $("v3ImportStatus");
     var params = extra && typeof extra === "object" ? extra : null;
-    if (el) el.textContent = msgKey ? (tr(msgKey, params) + (extra && !params ? " " + extra : "")) : "";
+    var text = msgKey ? (tr(msgKey, params) + (extra && !params ? " " + extra : "")) : "";
+    if (el) el.textContent = text;
+    // Owner, 2026-12-16: the dialog's status sits far below the one button; recognition of a long recording
+    // looked like nothing happening. The audio path repeats it right under the button.
+    var near = $("v3ImportAudioProgress");
+    if (near) { near.textContent = pendingAudio ? text : ""; near.hidden = !(pendingAudio && text); }
   }
 
   // True while this dialog is holding work a stray click must not discard.
@@ -3364,10 +3377,13 @@
     } catch (e) {
       stopWordsCountdown();
       var code = e && WORDS_REASONS[e.code] ? e.code : "OTHER";
-      var reason = tr("transcribe.error." + code);
+      // the recognition key, when it is its own, is named — not «the Studio settings» where it does not live
+      var reasonKey = code === "KEY" && asrKeyOwn(window) ? "studio.import.asrKeyDenied" : "transcribe.error." + code;
+      var reason = tr(reasonKey);
       var done = e && Array.isArray(e.doneWindows) ? e.doneWindows.filter(Boolean).length : 0;
       if (e && e.windowCount > 1 && done > 0) setStatus("studio.import.wordsFailedPartial", { reason: reason, k: done, n: e.windowCount });
-      else setStatus("transcribe.error." + code);
+      else setStatus(reasonKey);
+      if (code === "KEY" || code === "BILLING") { var box = $("v3ImportAsrKeyBox"); if (box) box.open = true; }
       Promise.all(savingWindows || []).then(refreshWordsResume).catch(function () {});
     } finally {
       wordsRecognition = null;
@@ -4180,10 +4196,31 @@
     while (box.firstChild) box.removeChild(box.firstChild);
     lines.forEach(function (l) { var p = document.createElement("p"); p.textContent = tr(l.key, l.params); box.appendChild(p); });
     paintAsrKeyState();
+    if (asrKeyOwn(window) && !asrKeyCheck && !paintWho.keyChecked) { paintWho.keyChecked = true; checkAsrKey(); }
   }
+  var asrKeyCheck = null; // { verdict, tail } of the last check this visit
+  function maskKey(k) { k = String(k || ""); return k.length > 12 ? k.slice(0, 6) + "…" + k.slice(-4) : "…"; }
   function paintAsrKeyState() {
-    var st = $("v3ImportAsrKeyState");
-    if (st) st.textContent = tr(asrKeyOwn(window) ? "studio.import.asrKeyOwn" : "studio.import.asrKeyShared");
+    var st = $("v3ImportAsrKeyState"), sum = $("v3ImportAsrKeySummaryState");
+    var own = asrKeyOwn(window), text, cls = "";
+    if (!own) text = tr("studio.import.asrKeyShared");
+    else if (asrKeyCheck && asrKeyCheck.pending) text = tr("studio.import.asrKeyChecking");
+    else if (asrKeyCheck) { text = tr(asrKeyCheck.verdict.key) + " (" + asrKeyCheck.tail + ")"; cls = asrKeyCheck.verdict.ok ? "ok" : asrKeyCheck.verdict.ok === false ? "bad" : ""; }
+    else text = tr("studio.import.asrKeyOwn") + " (" + maskKey(asrKey(window)) + ")";
+    if (st) { st.textContent = text; st.className = "v3-import-asr-key-state " + cls; }
+    if (sum) { sum.textContent = own ? (cls === "bad" ? " — ✗" : cls === "ok" ? " — ✓" : " — " + tr("studio.import.asrKeySet")) : ""; }
+  }
+  async function checkAsrKey() {
+    var k = asrKey(window), tts = "";
+    try { tts = String(localStorage.getItem("v3.gcpTtsApiKey") || "").trim(); } catch (_) {}
+    asrKeyCheck = { pending: true }; paintAsrKeyState();
+    var status = 0;
+    try {
+      var r = await fetch("https://generativelanguage.googleapis.com/v1beta/models?pageSize=1", { headers: { "x-goog-api-key": k }, cache: "no-store" });
+      status = r.status;
+    } catch (_) { status = 0; }
+    asrKeyCheck = { verdict: asrKeyVerdict({ status: status, sameAsTts: !!tts && tts === k }), tail: maskKey(k) };
+    paintAsrKeyState(); paintWho();
   }
   function saveAsrKey() {
     var input = $("v3ImportAsrKey");
@@ -4191,9 +4228,11 @@
     asrKeySave(window, input.value);
     input.value = "";
     paintWho();
+    return checkAsrKey();
   }
   function clearAsrKey() {
     asrKeySave(window, "");
+    asrKeyCheck = null;
     paintWho();
   }
   // Ф1.2c: one button — recognize, then the material task (its dialog names the title and the translator).
