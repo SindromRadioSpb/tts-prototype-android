@@ -45,8 +45,33 @@ production sync or deployment result is implied. Existing materials remain uncha
    verified repeated utterances (separate intervals), and the explicit hole.
 5. Separately test durable ASR resume across two controlled windows. The
    17-second synthetic audio does not cover more than one real planner window.
-6. Only then stage the release, test production synthetic flow, and invite
+6. Design the private link as part of delivery, not as a local ID lookup. Use
+   a versioned release identifier, resolve it within the current account/grant,
+   and open the installed lesson only after the receiver commit. Do not redirect
+   through the legacy `?my_text=` early missing-ID path or use the assistant
+   catalog event as evidence of successful delivery. Do not auto-open after
+   navigation, sign-out, or account changes.
+7. Only then stage the release, test the production synthetic flow, and invite
    the owner to open one private link in Chrome on iPhone without re-upload.
+
+## Cold-link acceptance
+
+Use the exact URL sent in chat. Start in a signed-in clean receiver profile with
+no lesson, hints, audio bytes, or prior sync for that release. Delay private
+delivery after the link opens. Assert that it shows a pending state, then opens
+the right reader with all six original occurrences and the full context layer
+after a single atomic commit, without refresh or a second click. A local file
+without a verified receiver source must stay explicitly unavailable, not show
+an inert replay button. In a separate run with the official synthetic source
+available to the receiver, assert real bounded playback on both identical
+occurrences and the absent control on the one deliberate timing gap.
+
+Repeat with delivery paused, then navigate to another reader or change the
+authenticated account. Release the request after navigation and assert no
+late auto-open, no disclosure to the second account, and no partial install.
+Also run a delayed first response followed by a retry and ensure exactly one
+current reader opens. Neither the seeded OPFS replay test nor the manual
+artifact-sync smoke covers this path.
 
 ## Reproduce staged checks
 
