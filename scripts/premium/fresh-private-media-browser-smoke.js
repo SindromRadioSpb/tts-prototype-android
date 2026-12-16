@@ -340,6 +340,52 @@ async function main(){
       assert.ok(stop.time>=end-.04&&stop.time<=end+.24,JSON.stringify(stop));
       out.push({row:i,start:begin.time,stop:stop.time});
     }
+    // Reproduce the iPhone symptom: verified WAV, no metadata event. Only
+    // suppress native loading. The fallback uses the real browser audio graph.
+    const stalled=await a.newPage();
+    await stalled.addInitScript(()=>{
+      const proto=HTMLMediaElement.prototype;
+      const src=Object.getOwnPropertyDescriptor(proto,'src');
+      Object.defineProperty(proto,'src',{...src,set(url){
+        if(this.closest('#roomContent')&&url.startsWith('blob:'))return;
+        src.set.call(this,url);
+      }});
+      window.pcmProof=[];
+      const start=AudioBufferSourceNode.prototype.start;
+      AudioBufferSourceNode.prototype.start=function(when,offset,duration){
+        const result=start.apply(this,arguments);
+        const trace={offset,duration,frames:this.buffer.length,rate:this.buffer.sampleRate,
+          nonzero:this.buffer.getChannelData(0).some(x=>Math.abs(x)>.001),begin:this.context.currentTime};
+        window.pcmProof.push(trace);
+        this.addEventListener('ended',()=>{trace.elapsed=this.context.currentTime-trace.begin;},{once:true});
+        return result;
+      };
+    });
+    const corrupt=Buffer.from(wav);corrupt[100]^=1;
+    await stalled.route('**'+originalPath,r=>r.fulfill({status:200,contentType:'audio/wav',body:corrupt}));
+    await stalled.goto(url);
+    await stalled.getByRole('button',{name:/Retry loading|Повторить загрузку|לנסות שוב/}).waitFor({timeout:12000});
+    assert.equal(await stalled.locator('tr[data-fresh-row] button').count(),0);
+    await stalled.unroute('**'+originalPath);
+    await stalled.reload();
+    await stalled.locator('tr[data-fresh-row] button').nth(4).waitFor({timeout:12000});
+    assert.equal(await stalled.locator('tr[data-row-idx="3"] button').count(),0);
+    assert.equal(await stalled.locator('#roomContent audio').evaluate(a=>a.readyState),0);
+    for(const i of f.expected.duplicate_order_indices){
+      const [left,right]=f.expected.approved_replay_ranges_ms[i].map(n=>n/1000);
+      await stalled.locator('tr[data-row-idx="'+i+'"] button').click();
+      await stalled.waitForFunction(t=>window.pcmProof.some(e=>e.offset===t&&e.elapsed>0),left,{timeout:5000});
+      const proof=await stalled.evaluate(()=>window.pcmProof.at(-1));
+      assert.equal(proof.frames,272000);assert.equal(proof.rate,16000);assert.ok(proof.nonzero);
+      assert.ok(Math.abs(proof.duration-(right-left))<.001);
+      assert.ok(Math.abs(proof.elapsed-proof.duration)<.20,JSON.stringify(proof));
+    }
+    await stalled.getByRole('button',{name:/Play recording|Слушать запись|האזנה להקלטה/}).click();
+    await stalled.getByRole('button',{name:/^Stop$|^Остановить$|^עצירה$/}).click();
+    await stalled.waitForFunction(()=>window.pcmProof.length===3&&'elapsed' in window.pcmProof[2]);
+    assert.ok(await stalled.evaluate(()=>window.pcmProof[2].elapsed<2));
+    console.log('Verified PCM playback with metadata blocked',await stalled.evaluate(()=>window.pcmProof));
+    await stalled.close();
     const b=await browser.newContext({serviceWorkers:'block'});
     await b.addCookies([{name:'fixture',value:'b',url:origin}]);
     const pageB=await b.newPage();await pageB.goto(url);

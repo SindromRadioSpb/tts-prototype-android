@@ -18076,7 +18076,7 @@ async function boot() {
   const initialQuery = new URLSearchParams(location.search);
   if (initialQuery.has('fresh_media_v1') &&
       !['my_text','open','public_corpus','group_corpus','corpus_work','handoff','personal_atlas','news'].some(k=>initialQuery.has(k))) {
-    const {mountFreshMediaHall}=await import('/js/fresh-media-hall-view.mjs?v=1');
+    const {mountFreshMediaHall}=await import('/js/fresh-media-hall-view.mjs?v=2');
     if (mountFreshMediaHall({root:$('roomContent'),db:localDbRaw,locale:window.appGetLocale?.(),
       authButton:$('roomCloud'),logoutButton:$('roomCloudLogoutBtn'),consentToggle:$('roomCloudTexts')})) {
       hydrateRoomIcons(document);
