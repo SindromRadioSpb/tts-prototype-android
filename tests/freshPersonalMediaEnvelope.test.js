@@ -148,7 +148,7 @@ test('trusted native pin → loopback route → cold-link controller → clean l
    CREATE TABLE consent_records(id INTEGER PRIMARY KEY,user_id TEXT,consent_key TEXT,granted INTEGER,consent_version TEXT,created_at TEXT,purged_at TEXT);
    INSERT INTO users VALUES ('account:a'),('account:b');
    INSERT INTO consent_records VALUES (10,'account:a','cloud_texts',1,'v1','1',NULL),(20,'account:b','cloud_texts',1,'v1','1',NULL);`);
- serverDb.exec(readFileSync(require.resolve('../assistant/freshMediaStore.sql'),'utf8'));
+ serverDb.exec(readFileSync(require.resolve('../migrations/131_fresh_private_media_pilot.sql'),'utf8'));
  receiver.exec(FRESH_MEDIA_LOCAL_SCHEMA);
  const run=async(sql,params)=>receiver.prepare(sql).run(...params);
  const query=async(sql,params)=>receiver.prepare(sql).all(...params);

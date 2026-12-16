@@ -1,4 +1,4 @@
-import {stageFreshMediaSnapshot,readFreshMediaSnapshot} from './fresh-media-snapshot.mjs';
+import {stageFreshMediaSnapshot,readFreshMediaSnapshot} from './fresh-media-snapshot.mjs?v=1';
 
 export const FRESH_MEDIA_SCOPE_PATH='/api/me/fresh-media/v1/scope';
 const ids=/^[A-Za-z0-9._~:-]{1,200}$/;
@@ -8,7 +8,7 @@ const shortState=(state,retryable=false)=>Object.freeze({state,phase:null,retrya
 async function getOwner(fetchPrivate,signal){
   const r=await fetchPrivate(FRESH_MEDIA_SCOPE_PATH,{...privateGet,signal});
   if(r.status===401)return {state:'authentication-required'};
-  if(r.status===403)return {state:'access-denied'};
+  if(r.status===403||r.status===404)return {state:'access-denied'};
   if(r.status!==200)return {state:'retryable-error'};
   if(!/^application\/json(?:\s*;|$)/i.test(r.headers.get('content-type')||''))
     return {state:'invalid-delivery'};
@@ -25,8 +25,10 @@ async function getOwner(fetchPrivate,signal){
 // scope still matches. Do not route through legacy/my_text or write its tables.
 export function createFreshMediaHallSession({
   origin,fetchPrivate,ColdLink,withWriteTransaction,query,renderVerified,clearView,onState,subscribeInvalidation,
+  installSnapshot=args=>stageFreshMediaSnapshot({...args,withWriteTransaction}),
+  readSnapshot=args=>readFreshMediaSnapshot({...args,query}),
 }={}){
-  const functions=[fetchPrivate,withWriteTransaction,query,renderVerified,clearView,onState,subscribeInvalidation,
+  const functions=[fetchPrivate,installSnapshot,readSnapshot,renderVerified,clearView,onState,subscribeInvalidation,
     ColdLink?.createFreshMediaColdLink,ColdLink?.parseFreshMediaLink];
   if(functions.some(f=>typeof f!=='function'))throw new TypeError('Fresh media Hall dependencies required');
   let generation=0,active=null,url=null,state=shortState('idle'),closed=false;
@@ -39,16 +41,16 @@ export function createFreshMediaHallSession({
       if(!scope)throw new Error('FRESH_SCOPE_REQUIRED');
       return fetchPrivate(path,{...options,headers:{'x-lp-fresh-account':scope.accountId,'x-lp-fresh-grant':scope.grantId}});
     },
-    async installVerified({delivery,releaseId,isCurrent}){
+    async installVerified({delivery,releaseId,isCurrent,signal}){
       const session=active?.session;
       if(!session||!isCurrent())return {state:'denied'};
-      const result=await stageFreshMediaSnapshot({receipt:delivery,id:releaseId,session,isCurrent,withWriteTransaction});
+      const result=await installSnapshot({receipt:delivery,id:releaseId,session,isCurrent,signal});
       return {state:'committed',localTextId:result.id,releaseId:result.id,revision:result.revision};
     },
     async openInstalled({releaseId,revision,signal,isCurrent}){
       const session=active?.session;
       if(!session||!isCurrent())return false;
-      const snapshot=await readFreshMediaSnapshot({id:releaseId,session,query,isCurrent});
+      const snapshot=await readSnapshot({id:releaseId,session,isCurrent,signal});
       if(!snapshot||snapshot.revision!==revision||!isCurrent())return false;
       const live=await getOwner(fetchPrivate,signal);
       if(!isCurrent())return false;

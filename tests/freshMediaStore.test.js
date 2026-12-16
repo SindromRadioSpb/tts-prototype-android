@@ -17,7 +17,7 @@ function fixture(t,extra={}) {
       (2,'b','cloud_texts',1,'v1','1',NULL);
     CREATE TABLE learner_artifacts(id TEXT);
     INSERT INTO learner_artifacts VALUES ('old');`);
-  sqlite.exec(fs.readFileSync(require.resolve('../assistant/freshMediaStore.sql'),'utf8'));
+  sqlite.exec(fs.readFileSync(require.resolve('../migrations/131_fresh_private_media_pilot.sql'),'utf8'));
   const binding=values=>Object.fromEntries(values.map((v,i)=>[String(i+1),v]));
   const db=()=>({
     get(sql,args,cb) {try {cb(null,sqlite.prepare(sql).get(binding(args)));} catch(e){cb(e);}},

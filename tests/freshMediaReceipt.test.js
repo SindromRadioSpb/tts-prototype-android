@@ -104,3 +104,24 @@ test('durable receiver writes one complete snapshot and never overwrites a diffe
  assert.equal(await readFreshMediaSnapshot(options),null);
  assert.deepEqual((await readFreshMediaSnapshot({...options,session:newGrant})).payload,diff);
 });
+
+test('worker transaction installs only after the final navigation fence',async t=>{
+ const {DatabaseSync}=require('node:sqlite');
+ const {installFreshMediaInWorker,readFreshMediaSnapshot}=await import('../public/db/fresh-media-snapshot.mjs');
+ const db=new DatabaseSync(':memory:');t.after(()=>db.close());
+ let current=true,txn=false;
+ const args={id,session:{accountId:'a',grantId:'g'},receipt:make(),isCurrent:()=>current,
+   query:async(sql,values)=>db.prepare(sql).all(...values),
+   run:async(sql,values)=>db.prepare(sql).run(...values),inTransaction:()=>txn,
+   exec:async sql=>{db.exec(sql);if(sql.startsWith('BEGIN'))txn=true;
+     else if(/^(?:COMMIT|ROLLBACK)/.test(sql))txn=false;}};
+ await assert.rejects(installFreshMediaInWorker({...args,beforeCommit:async()=>{current=false;}}),
+   {code:'FRESH_MEDIA_CANCELLED'});
+ assert.equal(db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name='lp_fresh_media_local'").get().n,0);
+ current=true;
+ await args.exec('BEGIN;');
+ await assert.rejects(installFreshMediaInWorker(args),{code:'FRESH_MEDIA_DB_BUSY'});
+ await args.exec('ROLLBACK;');
+ assert.deepEqual(await installFreshMediaInWorker(args),{id,revision:args.receipt.revision});
+ assert.deepEqual((await readFreshMediaSnapshot(args)).payload,args.receipt.payload);
+});

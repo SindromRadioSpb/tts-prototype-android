@@ -1,8 +1,11 @@
 # Fresh private media: integration and acceptance handoff
 
-Status: isolated, unmounted development over main aa947a2. Tests exercise real
-SQLite and Express on loopback with test identities. No mobile, Studio-to-Hall,
-production sync or deployment result is implied. Existing materials remain unchanged.
+Status: development over main aa947a2, not deployed. The Hall browser
+route and worker RPC are present in the candidate. Express mounting is gated
+by the exact pilot account and configured origin. Tests exercise real SQLite
+and Express on loopback with test identities. Browser/phone, Studio upload
+to the trusted pin, and a complete production result are still outstanding.
+Existing materials remain unchanged.
 
 ## Contracts already present
 
@@ -11,8 +14,7 @@ production sync or deployment result is implied. Existing materials remain uncha
 - `makeEnvelopeVerification({loadTrustedEvidence})` reprojects owner/grant-bound
   independent native revisions; the incoming manifest cannot supply its own evidence.
 - `createFreshMediaStore` has a separate namespace, atomic writes, deterministic
-  idempotence, bounds, and live consent recheck. The SQL is intentionally not in
-  the migration runner. The staged trigger purges the fresh store in the same
+  idempotence, bounds, and live consent recheck. The SQL is in migration 131 in the candidate branch. The staged trigger purges the fresh store in the same
   write as a cloud-consent revoke. Grant lookup breaks same-timestamp ties by
   append order because consent IDs are random.
 - `installFreshMediaRoutes` wires cookie-session GET/POST, rate limits, same
@@ -26,8 +28,7 @@ production sync or deployment result is implied. Existing materials remain uncha
 - The Hall session adapter chains account/grant discovery, receipt validation,
   one fenced SQLite install, reread, and a fresh same-account check before
   rendering. Tested through real Express and SQLite on loopback with synthetic
-  login, including a cookie switch after the receipt. The regular Hall browser
-  shell has not yet mounted this adapter.
+  login, including a cookie switch after the receipt. The candidate Hall shell mounts this adapter only for an unambiguous private link.
 
 ## Studio first-save boundary
 
@@ -56,13 +57,12 @@ so a failed pin never turns a saved local card into a failed save.
    material and revision. A later RU edit must generate a new validated revision;
    no old artifact is enrolled. Provider credentials, native paths and original
    media bytes are not part of the lesson envelope.
-2. Wire the SQL into the migration and purge boundaries together. Exclude the
-   exact new POST path from the global JSON parser before enabling the route;
-   use the same cookie gate and existing consent version. Wire the scoped grant
-   resolver together with the staged revoke trigger; if separate authoritative
-   evidence is introduced, include that store in the same revoke boundary.
+2. Validate the mounted server using a disposable signed-in pilot account.
+   Migration 131 and the server parser exception are in the candidate; routes
+   stay disabled without both FRESH_MEDIA_PILOT_ACCOUNT and
+   FRESH_MEDIA_PILOT_ORIGIN. No test/demo account enables other owners.
    Check account deletion and export with the real migrated schema. No MCP endpoint, public ID, or generic artifact fallback.
-3. Install verified data in a temporary clean receiver profile using one
+3. Exercise the specific Hall worker RPC in a temporary clean receiver profile using one
    durable local transaction before showing READY. Run snapshot staging inside
    the worker’s exclusive operation lease; use the current account/consent and
    navigation fence inside that transaction immediately before COMMIT, and

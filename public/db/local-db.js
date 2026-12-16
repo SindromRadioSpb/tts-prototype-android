@@ -355,6 +355,24 @@ export async function dbAtlasProgressSnapshot() {
   if (!_initialized || !_worker || _workerCrashed) throw Object.assign(new Error('ATLAS_PROGRESS_DB_NOT_OPEN'), {code:'ATLAS_PROGRESS_DB_NOT_OPEN'});
   return _call('atlasProgressSnapshot');
 }
+// The verified media path gets one fenced worker operation, never loose
+// BEGIN/INSERT/COMMIT calls that might interleave with ordinary study writes.
+async function freshMediaWorkerCall(type, {id,session,receipt,isCurrent,signal}) {
+  const cancelled = () => Object.assign(new Error('Fresh media request cancelled'),{code:'FRESH_MEDIA_CANCELLED'});
+  if (!_initialized || !_worker || _workerCrashed)
+    throw Object.assign(new Error('Fresh media database not initialized'),{code:'FRESH_MEDIA_DB_NOT_OPEN'});
+  if (!isCurrent?.() || signal?.aborted) throw cancelled();
+  const worker = _worker, token = crypto.randomUUID();
+  const cancel = () => { try { worker.postMessage({type:'cancelFreshMedia',token}); } catch (_) {} };
+  signal?.addEventListener('abort', cancel, {once:true});
+  try {
+    const result = await _call(type,undefined,undefined,{releaseId:id,session,receipt,token});
+    if (!isCurrent() || signal?.aborted) throw cancelled();
+    return result.freshSnapshot;
+  } finally { signal?.removeEventListener('abort', cancel); }
+}
+export const installFreshMediaSnapshot = params => freshMediaWorkerCall('installFreshMedia',params);
+export const readInstalledFreshMediaSnapshot = params => freshMediaWorkerCall('readFreshMedia',params);
 export async function dbRun(sql, params) {
   return r(sql, params);
 }
@@ -458,7 +476,7 @@ async function _initializeLocalDB() {
 
 function _spawnWorker() {
   if (typeof _dbJournal !== 'undefined') _dbJournal.record({ phase: 'worker-module-loading', event: 'worker-created' });
-  _worker = new Worker('/db/db-worker-runtime.js?v=1009', { type: 'module' });
+  _worker = new Worker('/db/db-worker-runtime.js?v=1043', { type: 'module' });
   _worker.onmessage = ({ data }) => {
     if (data.kind === 'diagnostic-phase') { _dbJournal.record(data.snapshot); return; }
     if (data.kind === 'committed') {

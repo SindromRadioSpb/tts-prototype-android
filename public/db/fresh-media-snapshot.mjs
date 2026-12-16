@@ -1,4 +1,4 @@
-import {validateFreshMediaReceipt} from './fresh-media-receipt.mjs';
+import {validateFreshMediaReceipt} from './fresh-media-receipt.mjs?v=1';
 
 // Kept out of the migrations until release, local identity and revoke wiring
 // ship together. Never put these rows in the account-agnostic texts/catalog.
@@ -62,4 +62,29 @@ export async function readFreshMediaSnapshot({id,session,isCurrent,query}) {
     await validateFreshMediaReceipt(id,{ok:true,id,revision,replay:false,payload});
     return isCurrent()?{id,revision,payload}:null;
   } catch (_) { return null; }
+}
+
+
+// Run only in the worker's exclusive operation queue. Do not reuse an open
+// transaction from a normal Studio or Hall write. A cancelled request is
+// checked again after giving queued worker cancellation messages a turn.
+export async function installFreshMediaInWorker({receipt,id,session,isCurrent,run,query,exec,inTransaction,
+  beforeCommit=()=>new Promise(resolve=>setTimeout(resolve,0))}) {
+  if(inTransaction())throw Object.assign(new Error('Fresh media requires a committed database'),{code:'FRESH_MEDIA_DB_BUSY'});
+  const withWriteTransaction=async(work,fence)=>{
+    fence();
+    await exec('BEGIN IMMEDIATE;');
+    try{
+      await exec(FRESH_MEDIA_LOCAL_SCHEMA);
+      const result=await work({run,query});
+      await beforeCommit();
+      fence();
+      await exec('COMMIT;');
+      return result;
+    }catch(error){
+      await exec('ROLLBACK;');
+      throw error;
+    }
+  };
+  return stageFreshMediaSnapshot({receipt,id,session,isCurrent,withWriteTransaction});
 }

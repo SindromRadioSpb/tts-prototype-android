@@ -1,4 +1,4 @@
--- Staged schema, deliberately not in the production migration set.
+-- Owner-private pilot snapshots; route mounting remains separately gated.
 CREATE TABLE assistant_fresh_media (
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   id TEXT NOT NULL,

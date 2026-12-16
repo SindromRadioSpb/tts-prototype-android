@@ -28,6 +28,7 @@ import { computeVfsOrder } from './vfs-order.js';
 import { OperationLease } from './operation-lease.js?v=869';
 import { readCommittedAtlasProgress } from './atlas-progress-snapshot.js?v=869';
 import { readMaterial } from './material-read.js?v=1009';
+import { installFreshMediaInWorker, readFreshMediaSnapshot } from './fresh-media-snapshot.mjs?v=1';
 import { storageIdentity } from './storage-identity.js';
 import { createRuntimeDiagnostics, identityLockName, holdIdentityLock, holderSummary } from './runtime-diagnostics.js?v=544';
 
@@ -310,8 +311,25 @@ function runtimeSnapshot() { return {
 const diagnostics = createRuntimeDiagnostics({ locks: navigator.locks, snapshot: runtimeSnapshot,
   self: () => (workerId ? { workerId, documentId } : null) });
 
+const freshOps = new Map();
 self.onmessage = ({ data }) => {
   const { id, type, sql, params, preferVfs } = data;
+  if (type === 'cancelFreshMedia') {
+    const pending = freshOps.get(data.token);
+    if (pending) pending.cancelled = true;
+    return;
+  }
+  const fresh = type === 'installFreshMedia' || type === 'readFreshMedia';
+  let pending = null;
+  if (fresh) {
+    if (typeof data.token !== 'string' || !/^[0-9a-f-]{36}$/.test(data.token) || freshOps.has(data.token)) {
+      self.postMessage({ id, ok: false, code: 'FRESH_MEDIA_INVALID_REQUEST', error: 'Invalid fresh media operation' });
+      return;
+    }
+    pending = { cancelled: false };
+    freshOps.set(data.token, pending);
+  }
+
   if (type === 'init') {
     diagnosticEnabled = data.diagnosticEnabled === true;
     diagnosticUntil = Date.now() + 15 * 60 * 1000;
@@ -326,7 +344,7 @@ self.onmessage = ({ data }) => {
     }
   }
   lease.run(async () => {
-    requestId = id; operation = ['init', 'query', 'run', 'exec', 'close', 'readMaterial', 'atlasProgressSnapshot'].includes(type) ? type : 'unknown';
+    requestId = id; operation = ['init', 'query', 'run', 'exec', 'close', 'readMaterial', 'atlasProgressSnapshot', 'installFreshMedia', 'readFreshMedia'].includes(type) ? type : 'unknown';
     setPhase(lease.opened ? 'transaction' : 'waiting-lock');
     if (type === 'init') {
       if (preferVfs && selectedVfs && preferVfs !== selectedVfs) throw new Error('DB_PREFERRED_STORAGE_UNAVAILABLE: storage identity mismatch');
@@ -341,6 +359,18 @@ self.onmessage = ({ data }) => {
     if (type === 'atlasProgressSnapshot' && !migrated) throw Object.assign(new Error('ATLAS_PROGRESS_DB_NOT_OPEN'), {code:'ATLAS_PROGRESS_DB_NOT_OPEN'});
     await lease.ensureOpen();
     setPhase('executing-sql');
+    if (fresh) {
+      if (lease.inTransaction()) throw Object.assign(new Error('Fresh media database busy'), { code: 'FRESH_MEDIA_DB_BUSY' });
+      const isCurrent = () => !pending.cancelled;
+      if (type === 'installFreshMedia') return { freshSnapshot: await installFreshMediaInWorker({
+        receipt: data.receipt, id: data.releaseId, session: data.session, isCurrent,
+        query: queryRows, run: runSingle, exec: execMulti, inTransaction: () => lease.inTransaction(),
+      }) };
+      const ready = await queryRows("SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name='lp_fresh_media_local'");
+      return { freshSnapshot: ready.length ? await readFreshMediaSnapshot({
+        id: data.releaseId, session: data.session, isCurrent, query: queryRows,
+      }) : null };
+    }
     if (type === 'atlasProgressSnapshot') return { rows: await readCommittedAtlasProgress({query:queryRows,inTransaction:() => !sqlite3.get_autocommit(db)}) };
     if (type === 'readMaterial') return { material: await readMaterial(data.textId, {
       query: queryRows, exec: execMulti, inTransaction: () => lease.inTransaction(),
@@ -363,5 +393,5 @@ self.onmessage = ({ data }) => {
       self.postMessage({ id, ok: false, error: String(error.message || error) + suffix, code: error.code || null, diagnostics: detail,
         inTransaction: lease.opened && lease.inTransaction() });
     }
-  );
+  ).finally(() => { if (pending) freshOps.delete(data.token); });
 };
