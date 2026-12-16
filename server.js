@@ -226,13 +226,17 @@ app.use("/api/tutor", _tutorJson, (err, _req, res, next) => {
   if (!err) return next();
   res.set("Cache-Control", "no-store").status(err.type === "entity.too.large" ? 413 : 400).json({ok:false,error:"invalid_request"});
 });
+const freshPilotOwner = String(process.env.FRESH_MEDIA_PILOT_ACCOUNT || '').trim();
+const freshPilotOrigin = String(process.env.FRESH_MEDIA_PILOT_ORIGIN || '').trim();
+const freshPilotRoutes = freshPilotOwner && /^(?:https:\/\/[A-Za-z0-9.-]+(?::[0-9]{1,5})?|http:\/\/127\.0\.0\.1(?::[0-9]{1,5})?)$/.test(freshPilotOrigin)
+  ? require('./assistant/freshMediaRoutes') : null;
 const _globalJson = bodyParser.json({ limit: "10mb" });
 // The assistant connector reads its own body after the bearer check (assistant/mcp.js, 512 KB cap).
 const ASSISTANT_MCP_PATH = "/mcp/assistant";
 const PRIVATE_ATLAS_IMPORT_RE = /^\/api\/me\/assistant\/atlases\/import\/?$/i;
 // The owner's editor connector reads its own body with its own limit (docs/superpowers/plans/2026-12-11-editor-connector.md).
 const { EDITOR_MCP_PATH } = require("./assistant/oauth");
-app.use((req, res, next) => ([TELEGRAM_WEBHOOK_PATH, ASSISTANT_MCP_PATH, EDITOR_MCP_PATH, AGENT_ACCESS_MCP_PATH, AGENT_ACCESS_TUTOR_MCP_PATH, AGENT_ACCESS_READ_TOGETHER_MCP_PATH, LEARNER_ARTIFACTS_PUT_PATH].includes(req.path) || PRIVATE_ATLAS_IMPORT_RE.test(req.path) || GROUP_CORPUS_IMPORT_RE.test(req.path) || /^\/api\/yael(?:\/|$)/i.test(req.path) ? next() : _globalJson(req, res, next)));
+app.use((req, res, next) => ([TELEGRAM_WEBHOOK_PATH, ASSISTANT_MCP_PATH, EDITOR_MCP_PATH, AGENT_ACCESS_MCP_PATH, AGENT_ACCESS_TUTOR_MCP_PATH, AGENT_ACCESS_READ_TOGETHER_MCP_PATH, LEARNER_ARTIFACTS_PUT_PATH].includes(req.path) || freshPilotRoutes?.WRITE_PATH.test(req.path) || PRIVATE_ATLAS_IMPORT_RE.test(req.path) || GROUP_CORPUS_IMPORT_RE.test(req.path) || /^\/api\/yael(?:\/|$)/i.test(req.path) ? next() : _globalJson(req, res, next)));
 
 // ── Content-Security-Policy: REPORT-ONLY rollout ───────────────────────────
 // index.html is inline-script/style heavy, so we can't enforce a strict CSP
@@ -1352,7 +1356,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/tutor-notebook.js?v=718",
   "/js/tutor-panel.js?v=9",
   "/js/tutor-practice.js?v=2",
-  "/db/db-worker-runtime.js?v=1009",
+  "/db/db-worker-runtime.js?v=1043",
   "/db/material-read.js?v=1009",
   "/db/sqlite-api.js?v=531",
   "/db/operation-lease.js?v=869",
@@ -1409,7 +1413,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/media-package-core.js?v=796",
   "/js/studio-media-package.js?v=796",
   "/js/material-open.js?v=815",
-  "/js/material-save.js?v=1034",
+  "/js/material-save.js?v=1043",
   "/js/studio-session.js?v=723",
   "/js/media-package-repository.js?v=796",
   "/js/media-bundle-core.js?v=575",
@@ -1430,10 +1434,10 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/live-transcribe-client.js?v=1010",
   "/js/transcribe-notice.js?v=1010",
   "/js/table-source-recovery.js?v=551",
-  "/js/learning-material-task.js?v=1034",
+  "/js/learning-material-task.js?v=1043",
   "/js/asr-draft-table.js?v=1039",
   "/js/assistant-translation.js?v=1041",
-  "/js/learning-material-task-ui.js?v=1038",
+  "/js/learning-material-task-ui.js?v=1043",
   "/js/studio-yt-player.js?v=931",
   "/js/studio-media-karaoke.js?v=1029",
   "/js/portable-learning-package-core.js?v=742",
@@ -1488,7 +1492,14 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/studio-media-editor.js?v=628",
   "/js/learning-compass-core.js",
   "/library.html",
-  "/js/library-ui.js?v=1034",
+  "/js/fresh-media-hall-view.mjs?v=1",
+  "/js/fresh-media-studio-client.mjs?v=1",
+  "/js/fresh-media-native-source.js?v=1",
+  "/js/fresh-media-cold-link.js?v=1",
+  "/db/fresh-media-hall-session.mjs?v=1",
+  "/db/fresh-media-snapshot.mjs?v=1",
+  "/db/fresh-media-receipt.mjs?v=1",
+  "/js/library-ui.js?v=1043",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-prefs.js?v=920",
@@ -1547,7 +1558,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/css/studio-catalog.css?v=1021",
   "/js/studio-topics.js?v=1009",
   "/js/studio-catalog.js?v=1021",
-  "/db/local-db.js?v=1029",
+  "/db/local-db.js?v=1043",
   "/db/migrations.js?v=1009",
   "/db/db-worker.js",
   "/db/vfs-order.js",
@@ -4441,6 +4452,23 @@ if (_opsSweepInterval.unref) _opsSweepInterval.unref();
 // 403 даже для чтения; отзыв = немедленный purge (P2 §6.8), не freeze.
 // ============================================================================
 const learnerArtifactsRepo = require("./db/learnerArtifactsRepo");
+if (freshPilotRoutes) {
+  const fresh = require('./assistant/freshMediaStore').createFreshMediaStore({
+    db: require('./db/sqlite').getDb, consentVersion: learnerArtifactsRepo.REQUIRED_CONSENT_VERSION,
+  });
+  let syntheticFixture=null;
+  try { syntheticFixture=require('./assistant/freshMediaSyntheticFixture').openSyntheticFixture(process.env.FRESH_MEDIA_PILOT_SYNTHETIC_WAV); }
+  catch (_) { console.warn('[fresh-media] approved synthetic original unavailable'); }
+  freshPilotRoutes.installFreshMediaRoutes(app,{
+    store:fresh,
+    requireUser:freshPilotRoutes.onlyPilotAccount(requireUser,freshPilotOwner),
+    requireCsrf,currentGrant:fresh.currentGrant,canonicalOrigin:()=>freshPilotOrigin,syntheticFixture,
+    studioProducer:syntheticFixture?require('./assistant/freshMediaStudioPilot').createStudioPilotProducer({store:fresh,syntheticFixture}):null,
+    studioJsonParser:bodyParser.json({limit:'96kb',inflate:false}),
+    readLimit:makeRateLimiter({windowMs:60000,max:45,name:'fresh-media-read'}),
+    writeLimit:makeRateLimiter({windowMs:60000,max:10,name:'fresh-media-write'}),
+  });
+}
 // 240/мин: fresh-device restore = 80+ GET подряд (83 текста у владельца) — 120 было впритык.
 const rlLearnerArtifacts = makeRateLimiter({ windowMs: 60_000, max: 240, name: "learner-artifacts" });
 

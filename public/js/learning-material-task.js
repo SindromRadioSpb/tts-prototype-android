@@ -152,7 +152,10 @@
     if(input&&input.youtube_origin&&!origin)throw new Error('TASK_INPUT_INVALID');
     // Ф3б: перевод слов ИИ — согласие с ценой подписывается вместе со входом, как цена таблицы.
     const wordGloss=wordGlossConsent(input&&input.word_gloss_ai);
-    const source=safe({source_text:input.source_text||'',youtube_source:link,...(origin?{youtube_origin:origin}:{}),table_quote:input.table_quote||null,...(input.timing_quote?{timing_quote:input.timing_quote}:{}),...(wordGloss?{word_gloss_ai:wordGloss}:{}),...(subtitleTable?{subtitle_table:{rows:subtitleTable.rows,dicta_consent:subtitleTable.dicta_consent===true,translation_file:subtitleTable.translation_file||null}}:{}),title:input.title,import_meta:input.import_meta||null,provider:input.provider,model:input.model||null,translit_profile:input.translit_profile||'learner-latin',direction:input.direction||'he-ru'});
+    const pilotMedia=input.import_meta?.captions?.media;
+    const freshSynthetic=input.fresh_synthetic_pilot===true&&input.provider==='subtitle-files'&&
+      pilotMedia?.sha256==='7c2593378fa0f279307d0b5da555c998ef3405e7a2401203a3b1f96b5e1a6c20'&&pilotMedia.sizeBytes===544044;
+    const source=safe({...(freshSynthetic?{fresh_synthetic_pilot:true}:{}),source_text:input.source_text||'',youtube_source:link,...(origin?{youtube_origin:origin}:{}),table_quote:input.table_quote||null,...(input.timing_quote?{timing_quote:input.timing_quote}:{}),...(wordGloss?{word_gloss_ai:wordGloss}:{}),...(subtitleTable?{subtitle_table:{rows:subtitleTable.rows,dicta_consent:subtitleTable.dicta_consent===true,translation_file:subtitleTable.translation_file||null}}:{}),title:input.title,import_meta:input.import_meta||null,provider:input.provider,model:input.model||null,translit_profile:input.translit_profile||'learner-latin',direction:input.direction||'he-ru'});
     return {schema:SCHEMA,id:crypto.randomUUID(),signature:await P().digest(JSON.stringify(source)),input:source,phase:'imported',state:'paused',cancel_requested:false,created_at:new Date().toISOString(),updated_at:new Date().toISOString(),transcript:null,table:null,saved_text_id:null,playback_bound:null,package:null,stage_times:{},error:null};
   }
   function wordGlossConsent(value){
@@ -292,7 +295,10 @@
           const saved=await operations.save(clone(job));
           // 2026-12-15: a save that answers without a material says why (duplicate-media, stale table…).
           if(!saved||!saved.id)throw Object.assign(new Error('TASK_SAVE_INCOMPLETE'),{code:'TASK_SAVE_INCOMPLETE',reason:saved&&saved.reason?String(saved.reason):null});
-          job=await update({saved_text_id:String(saved.id),phase:'saved'});
+          const pilotId=saved.freshMediaPilotReceipt?.id,pilotRevision=saved.freshMediaPilotReceipt?.revision;
+          const pilotReceipt=job.input.fresh_synthetic_pilot===true&&typeof pilotId==='string'&&/^fm-[a-f0-9]{32}$/.test(pilotId)&&
+            typeof pilotRevision==='string'&&/^rev:[a-f0-9]{64}$/.test(pilotRevision)?{id:pilotId,revision:pilotRevision}:null;
+          job=await update({saved_text_id:String(saved.id),phase:'saved',...(job.input.fresh_synthetic_pilot===true?{fresh_media_pilot_receipt:pilotReceipt}:{})});
         }
         if(await cancelled())return await update({state:'cancelled'});
         if(job.input.youtube_source)await operations.verifySaved(clone(job));

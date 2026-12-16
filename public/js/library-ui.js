@@ -9,7 +9,7 @@ import '/js/material-open.js?v=815';
 //
 // i18n globals (window.t / applyI18n / appSetLocale) come from i18n/index.js,
 // loaded before this module; <html dir> flips to rtl for Hebrew automatically.
-import * as localDbRaw from '/db/local-db.js?v=1029';
+import * as localDbRaw from '/db/local-db.js?v=1043';
 // O-020: while the canon imports in the background, its long transaction owns the DB worker, and
 // any other BEGIN fails («cannot start a transaction within a transaction» — measured: opening a
 // text then failed for good). Room writes wait for the import; reads and the import itself go
@@ -18074,6 +18074,21 @@ function bootPersonalAtlas(id) {
 
 async function boot() {
   const initialQuery = new URLSearchParams(location.search);
+  if (initialQuery.has('fresh_media_v1') &&
+      !['my_text','open','public_corpus','group_corpus','corpus_work','handoff','personal_atlas','news'].some(k=>initialQuery.has(k))) {
+    const {mountFreshMediaHall}=await import('/js/fresh-media-hall-view.mjs?v=1');
+    if (mountFreshMediaHall({root:$('roomContent'),db:localDbRaw,locale:window.appGetLocale?.(),
+      authButton:$('roomCloud'),logoutButton:$('roomCloudLogoutBtn'),consentToggle:$('roomCloudTexts')})) {
+      hydrateRoomIcons(document);
+      applyTheme(getTheme());
+      roomCloudInit();
+      if ($('roomTabs')) $('roomTabs').hidden=true;
+      if ($('roomMentor')) $('roomMentor').hidden=true;
+      registerRoomServiceWorker();
+      loadRoomVersion();
+      return;
+    }
+  }
   if (initialQuery.has('personal_atlas')) return bootPersonalAtlas(initialQuery.get('personal_atlas'));
   // Overlap public reads with SQLite startup. Only the route owner may import or render.
   const earlyCatalogs = startPublicMaterialReads(initialQuery);

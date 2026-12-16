@@ -65,9 +65,10 @@
     const { sourceText, title, level, tags, source, topic } = payload;
     const { localMode, getDb, resolveMedia, mediaPassport, mediaPackage, studioImport, playbackSource,
       revisionRepository, revisionCore, parseJsonObject, translationFields, postJson,
+      captureFreshMediaFirstSave,
       newId = () => crypto.randomUUID(), onProgress = () => {} } = deps;
     const warnings = [];
-    let text;
+    let text, freshMediaRelease=null;
     if (localMode) {
       const ldb = await getDb();
       // W2: saving performs its own W1 proof. A stale ambient ref is never enough to bind,
@@ -197,10 +198,11 @@
       // §5 acceptance: a newly saved media card is immediately a first-class learning
       // material, not an Import Center `not-prepared` compatibility projection. This is
       // lazy promotion of this one card only — never a bulk rewrite or schema migration.
+      let promoted = null;
       if (saveMediaIntended && revisionRepository && revisionCore) {
         try {
           const materialRepo = revisionRepository.createRepository(ldb, revisionCore);
-          await materialRepo.promoteLegacyText(newTextId);
+          promoted = await materialRepo.promoteLegacyText(newTextId);
         } catch (promotionError) {
           const promotionOutcome = {
             schema: 'studio-learning-material-save-outcome-v1', status: 'not_promoted',
@@ -215,6 +217,21 @@
           warnings.push('promotion-failed');
         }
       }
+      // First-save-only hook. Called after native commits, never by legacy
+      // promotion, save retry, update, remote save, or provisional binding.
+      // Integration must gate this dependency behind an explicit private mode.
+      // Its failure must not hide the successfully saved local material.
+      if (typeof captureFreshMediaFirstSave === 'function' &&
+          mediaBindingOutcome?.status === 'bound_verified' && promoted?.text_id === newTextId &&
+          promoted.package_id === mediaBindingOutcome.package_id && promoted.current_table_revision_id &&
+          save.isCurrent()) {
+        try {
+          freshMediaRelease = await captureFreshMediaFirstSave(Object.freeze({
+            textId: newTextId, materialId: promoted.material_id, packageId: promoted.package_id,
+            tableRevisionId: promoted.current_table_revision_id,
+          }), save.isCurrent);
+        } catch (_) { warnings.push('fresh-media-evidence-not-pinned'); }
+      }
       text = await ldb.getTextById(newTextId);
       // Outside the optional binding branch by design: "no ref" is an outcome, not silence.
       if (mediaBindingOutcome && mediaBindingOutcome.status === "not_bound") {
@@ -226,7 +243,7 @@
       text = created && created.text ? created.text : null;
     }
 
-    return { text, warnings };
+    return freshMediaRelease ? { text, warnings, freshMediaRelease } : { text, warnings };
   }
   async function commitUpdate(textId, prepared, deps) {
     const { save } = prepared, payload = clone(prepared.payload);

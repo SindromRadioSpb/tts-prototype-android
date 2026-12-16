@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.1042";
+const CACHE_VERSION = "v3.11.1043";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -115,10 +115,10 @@ const PRECACHE_URLS = [
   "/js/study-video-source-ui.js?v=1029",
   "/js/youtube-asr.js?v=593",
   "/js/table-source-recovery.js?v=551",
-  "/js/learning-material-task.js?v=1034",
+  "/js/learning-material-task.js?v=1043",
   "/js/asr-draft-table.js?v=1039",
   "/js/assistant-translation.js?v=1041",
-  "/js/learning-material-task-ui.js?v=1038",
+  "/js/learning-material-task-ui.js?v=1043",
 
   "/css/catalog-discovery.css?v=643",
   "/js/catalog-discovery-core.js?v=975",
@@ -154,7 +154,14 @@ const PRECACHE_URLS = [
   "/css/pronunciation.css",
   "/js/pronunciation-lab.js",
   "/js/pronunciation-entry.js",
-  "/js/library-ui.js?v=1034",
+  "/js/fresh-media-hall-view.mjs?v=1",
+  "/js/fresh-media-studio-client.mjs?v=1",
+  "/js/fresh-media-native-source.js?v=1",
+  "/js/fresh-media-cold-link.js?v=1",
+  "/db/fresh-media-hall-session.mjs?v=1",
+  "/db/fresh-media-snapshot.mjs?v=1",
+  "/db/fresh-media-receipt.mjs?v=1",
+  "/js/library-ui.js?v=1043",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-reader.js?v=912",
@@ -330,7 +337,7 @@ const PRECACHE_URLS = [
   "/js/portable-learning-package-repository.js?v=802",
   "/js/studio-media-package.js?v=796",
   "/js/material-open.js?v=815",
-  "/js/material-save.js?v=1034",
+  "/js/material-save.js?v=1043",
   "/js/studio-session.js?v=723",
   "/js/studio-media-editor.js?v=628",
   "/js/studio-material-revision.js",
@@ -435,13 +442,13 @@ const PRECACHE_URLS = [
   "/css/studio-catalog.css?v=1021",
   "/js/studio-topics.js?v=1009",
   "/js/studio-catalog.js?v=1021",
-  "/db/local-db.js?v=1029",
+  "/db/local-db.js?v=1043",
   "/js/nakdan-derived-core.js",
   "/db/migrations.js?v=1009",
   "/db/tag.js",
   "/db/vfs-order.js",
   "/db/db-worker.js",
-  "/db/db-worker-runtime.js?v=1009",
+  "/db/db-worker-runtime.js?v=1043",
   "/db/material-read.js?v=1009",
   "/db/sqlite-api.js?v=531",
   "/db/operation-lease.js?v=869",
