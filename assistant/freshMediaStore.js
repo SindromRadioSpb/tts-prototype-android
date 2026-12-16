@@ -1,0 +1,97 @@
+'use strict';
+
+const {createHash,randomBytes}=require('node:crypto');
+const ID=/^fm-[a-f0-9]{32}$/;
+const SHA=/^[a-f0-9]{64}$/;
+const FIELDS=['manifest','lesson_rows','context_layer'];
+const size=value=>Buffer.byteLength(value,'utf8');
+const hash=value=>createHash('sha256').update(value,'utf8').digest('hex');
+
+// Canonical form over a parsed JSON tree; use null-prototype objects so keys
+// cannot fall out of a digest. Disallow prototype keys and excessive nesting.
+function canonical(input,depth=0) {
+  if(depth>36) throw new Error('JSON nesting limit');
+  if(Array.isArray(input)) return input.map(v=>canonical(v,depth+1));
+  if(input===null||typeof input!=='object') return input;
+  const out=Object.create(null);
+  for(const key of Object.keys(input).sort()){
+    if(['__proto__','constructor','prototype'].includes(key)) throw new Error('Reserved key');
+    out[key]=canonical(input[key],depth+1);
+  }
+  return out;
+}
+const encode=input=>JSON.stringify(canonical(input));
+function shape(value) {
+  return value && typeof value==='object' && !Array.isArray(value) &&
+    Object.keys(value).length===FIELDS.length && FIELDS.every(k=>Object.hasOwn(value,k)) &&
+    value.manifest?.schema==='personal-media-release-v1' && SHA.test(value.manifest.sha256||'') &&
+    Array.isArray(value.lesson_rows) && value.lesson_rows.length>=1 && value.lesson_rows.length<=1000 &&
+    value.context_layer?.schema==='word-gloss-ai-layer-v1';
+}
+const live=`EXISTS (
+  SELECT 1 FROM consent_records c WHERE c.user_id=?1 AND c.consent_key=?3
+    AND CAST(c.id AS TEXT)=?2 AND c.granted=1 AND c.consent_version=?4
+    AND c.id=(SELECT n.id FROM consent_records n WHERE n.user_id=?1 AND n.consent_key=?3 ORDER BY n.created_at DESC,n.id DESC LIMIT 1)
+) AND NOT EXISTS (
+  SELECT 1 FROM consent_records n WHERE n.user_id=?1 AND n.consent_key=?3 AND n.granted=0 AND n.purged_at IS NULL
+)`;
+
+function createFreshMediaStore({db,validateRelease,consentVersion,consentKey='cloud_texts',
+  maxBytes=8*1024*1024,ownerBytes=64*1024*1024,ownerCount=16,
+  now=()=>new Date().toISOString(),mint=()=>('fm-'+randomBytes(16).toString('hex'))}={}) {
+  if(typeof db!=='function'||typeof validateRelease!=='function'||typeof consentVersion!=='string'||
+     !consentVersion||![maxBytes,ownerBytes,ownerCount].every(x=>Number.isSafeInteger(x)&&x>0)) {
+    throw new TypeError('Trusted store configuration required');
+  }
+  const params=p=>typeof p?.ownerId==='string'&&p.ownerId&&typeof p.grantId==='string'&&p.grantId?
+    [p.ownerId,p.grantId,consentKey,consentVersion]:null;
+  const get=(sql,p)=>new Promise((ok,no)=>db().get(sql,p,(e,r)=>e?no(e):ok(r)));
+  const run=(sql,p)=>new Promise((ok,no)=>db().run(sql,p,function(e){e?no(e):ok(this.changes);}));
+  const receipt=(r,replay=false)=>({ok:true,id:r.id,revision:'rev:'+r.digest,replay});
+
+  // principal comes from the account boundary, never from request JSON.
+  // The validator must bind ALL payload components to independently trusted evidence.
+  async function publish(principal,input) {
+    const p=params(principal);
+    if(!p) return {ok:false,error:'UNAUTHORIZED'};
+    if(!await get('SELECT 1 AS live WHERE '+live,p)) return {ok:false,error:'CONSENT_REQUIRED'};
+    let serialized;
+    try {
+      const supplied=JSON.stringify(input);
+      if(!supplied) return {ok:false,error:'INVALID_RELEASE'};
+      if(size(supplied)>maxBytes) return {ok:false,error:'SIZE_LIMIT'};
+      const clean=JSON.parse(supplied);
+      if(!shape(clean)) return {ok:false,error:'INVALID_RELEASE'};
+      serialized=encode(clean);
+      if(await validateRelease(clean,Object.freeze({ownerId:p[0],grantId:p[1]}))!==true ||
+         encode(clean)!==serialized) return {ok:false,error:'INVALID_RELEASE'};
+    } catch(_) {return {ok:false,error:'INVALID_RELEASE'};}
+    const bytes=size(serialized),digest=hash(serialized);
+    if(bytes>maxBytes) return {ok:false,error:'SIZE_LIMIT'};
+
+    // One write owns the quota, consent recheck, and all component bytes.
+    const id=mint();
+    if(typeof id!=='string'||!ID.test(id)) throw new Error('INVALID_MINT');
+    const changed=await run(`INSERT INTO assistant_fresh_media(user_id,grant_id,id,digest,payload_json,bytes,created_at)
+      SELECT ?1,?2,?5,?6,?7,?8,?9 WHERE ${live}
+      AND (SELECT COUNT(*) FROM assistant_fresh_media WHERE user_id=?1)<?10
+      AND (SELECT COALESCE(SUM(bytes),0) FROM assistant_fresh_media WHERE user_id=?1)+?8<=?11
+      ON CONFLICT(user_id,grant_id,digest) DO NOTHING`,
+    [...p,id,digest,serialized,bytes,now(),ownerCount,ownerBytes]);
+    if(changed===1) return receipt({id,digest});
+    const existing=await get('SELECT id,digest FROM assistant_fresh_media WHERE user_id=?1 AND grant_id=?2 AND digest=?5 AND '+live,[...p,digest]);
+    return existing?receipt(existing,true):{ok:false,error:'NO_GRANT_OR_QUOTA'};
+  }
+
+  async function read(principal,id) {
+    const p=params(principal);
+    if(!p||typeof id!=='string'||!ID.test(id)) return null;
+    const row=await get('SELECT id,digest,bytes,payload_json FROM assistant_fresh_media WHERE user_id=?1 AND grant_id=?2 AND id=?5 AND '+live,[...p,id]);
+    if(!row||row.bytes>maxBytes||size(row.payload_json)!==row.bytes||hash(row.payload_json)!==row.digest) return null;
+    const payload=JSON.parse(row.payload_json);
+    if(!shape(payload)) return null;
+    return {...receipt(row),payload};
+  }
+  return Object.freeze({publish,read});
+}
+module.exports={createFreshMediaStore};

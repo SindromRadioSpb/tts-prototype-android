@@ -1,0 +1,109 @@
+'use strict';
+
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const Caption=require('../public/js/media-package-core');
+const Table=require('../public/js/material-revision-core');
+const {rowGlossKey}=require('../publication/glossRowKey');
+const {makeEnvelopeVerification,buildEnvelope}=require('../lib/freshPersonalMediaEnvelope');
+
+const principal=Object.freeze({ownerId:'account:a',grantId:'grant:10'});
+async function fixture(){
+ const media={sha256:'d'.repeat(64),byte_length:31234,duration_ms:3200,audio_stream_index:0,
+  sample_rate_hz:44100,clock:'studio-media-elapsed-ms-v1'};
+ const raw=await Caption.createRawRevision({format:'asr',provider:'fixture',media_sha256:media.sha256,
+  segments:[{text:'אני כאן',start_ms:40,end_ms:700},{text:'אני כאן',start_ms:800,end_ms:1400},
+   {text:'אני כאן',start_ms:null,end_ms:null,quality_flags:['blind']}]});
+ let i=0;
+ const c=Caption.createCorrectedDraft(raw.segments,{id_factory:()=> 'cseg:envelope:'+i++});
+ const ch=await Caption.revisionHash(Caption.ROLE_CORRECTED,c,[]);
+ const material_id='material:fixture-envelope';
+ const table={table_revision_id:'table:fixture-envelope',material_id,bound_caption_revision_id:'rev:'+ch,
+  bound_caption_revision_sha256:ch,...await Table.createTableSnapshot({rows:c.map((s,j)=>({
+   stable_row_id:'row:'+j,he_plain:s.text,he_niqqud:'אֲנִי כָּאן',translit:'ani kan',translit_ru:'ани кан',ru:'Я здесь.',
+   caption_segment_id:s.caption_segment_id,source_segment_ids:s.source_segment_ids
+  })),provider_context:{variable:'never-publish-this'}})};
+ return {material_id,media,raw:{revision_id:'rev:'+raw.canonical_sha256,segments:raw.segments,operations:[],
+  canonical_sha256:raw.canonical_sha256},corrected:{revision_id:'rev:'+ch,segments:c,operations:[],canonical_sha256:ch},table,
+  context_layer:{schema:'word-gloss-ai-layer-v1',rows:table.rows.map((r,j)=>({
+   order_index:j,key:rowGlossKey(r),glosses:[{gloss:'я'},{gloss:'здесь'}],mwe:[],model:'reviewed-fixture'
+  }))},timing_gaps:[{stable_row_id:'row:2',reason:'source-untimed'}]};
+}
+const record=evidence=>({...principal,evidence});
+const make=evidence=>makeEnvelopeVerification({loadTrustedEvidence:async()=>record(evidence)});
+
+test('store callback reconstructs exact authorized payload from independent selectors',async()=>{
+ const e=await fixture(),p=await buildEnvelope(e);let called=0;
+ const verify=makeEnvelopeVerification({loadTrustedEvidence:async selector=>{
+  called++;assert.deepEqual(selector,{...principal,materialId:e.material_id,tableRevisionId:e.table.table_revision_id});
+  assert.ok(Object.isFrozen(selector));return record(structuredClone(e));
+ }});
+ assert.equal(await verify({lesson_rows:p.lesson_rows,context_layer:p.context_layer,manifest:p.manifest},principal),true);
+ assert.equal(called,1);
+ assert.deepEqual(Object.keys(p.lesson_rows[0]),['stable_row_id','order_index','he_plain','he_niqqud','translit','translit_ru','ru']);
+ assert.deepEqual(p.manifest.timing,{basis:'original-media-only',covered_rows:2,total_rows:3});
+ assert.ok(!JSON.stringify(p).includes('never-publish-this'));
+});
+
+test('valid-looking and fully rehashed alternate text and context are not creator evidence',async()=>{
+ const e=await fixture(),verify=make(e),edited=structuredClone(e);
+ edited.table.rows[0].ru='Я тут.';
+ Object.assign(edited.table,await Table.createTableSnapshot(edited.table));
+ edited.context_layer.rows[0].key=rowGlossKey(edited.table.rows[0]);
+ const fork=await buildEnvelope(edited);
+ assert.equal(await verify(fork,principal),false);
+ const glossOnly=structuredClone(e);
+ glossOnly.context_layer.rows[1].glosses[1].gloss='тут';
+ assert.notEqual((await buildEnvelope(glossOnly)).manifest.context.layer_sha256,fork.manifest.context.layer_sha256);
+ assert.equal(await verify(await buildEnvelope(glossOnly),principal),false);
+ const candidate=await buildEnvelope(e);
+ candidate.context_layer.rows[0].model='other model'; // shape valid and same token count
+ assert.equal(await verify(candidate,principal),false);
+});
+
+test('same text repeats are exact occurrences; added, reordered and Unicode-changed values are rejected',async()=>{
+ const e=await fixture(),verify=make(e);
+ const mutations=[
+  p=>{[p.lesson_rows[0],p.lesson_rows[1]]=[p.lesson_rows[1],p.lesson_rows[0]];},
+  p=>{p.lesson_rows[0].stable_row_id=p.lesson_rows[1].stable_row_id;},
+  p=>{p.lesson_rows[0].he_plain+='\u200f';},
+  p=>{p.lesson_rows[0].ru='Я здесь. ';},
+  p=>{p.lesson_rows[0].he_niqqud='אני כאן';},
+  p=>{p.lesson_rows[0].translit_ru='другая огласовка';},
+  p=>{p.lesson_rows[0].order_index=-0;},
+  p=>{p.manifest.rows[2].range_ms=[2000,2500];},
+  p=>{p.audio='blob:example';},
+  p=>{p.context_layer.rows[0].dicta={};},
+  p=>{Object.defineProperty(p.context_layer.rows[0],'extra',{value:undefined,enumerable:true});},
+ ];
+ for(const mutate of mutations){
+  const p=await buildEnvelope(e);mutate(p);assert.equal(await verify(p,principal),false);
+ }
+});
+
+test('absent, cross-account, wrong-grant, wrong table and broken loader fail closed',async()=>{
+ const e=await fixture(),p=await buildEnvelope(e);
+ for(const load of [
+  async()=>null,async()=>({...record(e),ownerId:'account:b'}),
+  async()=>({...record(e),grantId:'grant:9'}),async()=>{throw new Error('database unavailable');},
+  async()=>record({...e,table:{...e.table,table_revision_id:'table:stale'}}),
+ ])assert.equal(await makeEnvelopeVerification({loadTrustedEvidence:load})(p,principal),false);
+ assert.equal(await make(e)(p,null),false);
+ assert.equal(await make(e)(p,{...principal,ownerId:'account:b'}),false);
+ const outdated=structuredClone(p);outdated.manifest.table.revision_id='table:previous';
+ assert.equal(await make(e)(outdated,principal),false);
+ assert.throws(()=>makeEnvelopeVerification(),/Trusted evidence/);
+});
+
+test('shape and byte limit enforced before any authoritative lookup',async()=>{
+ const e=await fixture(),p=await buildEnvelope(e);let calls=0;
+ const verify=makeEnvelopeVerification({maxBytes:16,loadTrustedEvidence:async()=>{calls++;return record(e);}});
+ assert.equal(await verify(p,principal),false);
+ assert.equal(calls,0);
+ const bad=structuredClone(p);delete bad.lesson_rows[1];
+ assert.equal(await make(e)(bad,principal),false);
+ const accessor=structuredClone(p);
+ Object.defineProperty(accessor,'lesson_rows',{enumerable:true,get(){calls++;return p.lesson_rows;}});
+ assert.equal(await make(e)(accessor,principal),false);
+ assert.equal(calls,0);
+});

@@ -1,0 +1,88 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const express=require('express');
+const {BASE,WRITE_PATH,installFreshMediaRoutes}=require('../assistant/freshMediaRoutes');
+const ID='fm-'+'1'.repeat(32);
+const ORIGIN='https://example.test';
+
+async function setup(t,{preparsed=false}={}) {
+  const app=express();
+  let parsed=0,writes=0,reads=0;
+  const grant=new Map([['a','ga'],['b','gb']]);
+  const cache=new Map();
+  const parser=express.json({limit:512,inflate:false});
+  if(preparsed) app.use(express.json());
+  installFreshMediaRoutes(app,{
+    store:{
+      publish:async({ownerId,grantId},body)=>{writes++;cache.set(ownerId,{grantId,body});return {ok:true,id:ID,revision:'rev:fixture'};},
+      read:async({ownerId,grantId},id)=>{reads++;const hit=cache.get(ownerId);
+        return id===ID&&hit?.grantId===grantId?{ok:true,id,payload:hit.body}:null;},
+    },
+    requireUser:async(req,res,scope)=>{
+      assert.equal(scope,'account');
+      const owner=req.get('cookie')?.match(/^fixture=(a|b)$/)?.[1];
+      if(!owner){res.status(401).json({ok:false,error:'LOGIN_REQUIRED'});return null;}
+      return {user:{id:owner},session:{csrf:'synthetic'}};
+    },
+    requireCsrf:(req,res,auth)=>{if(req.get('x-lp-csrf')===auth.session.csrf)return true;
+      res.status(403).json({ok:false,error:'BAD_CSRF'});return false;},
+    currentGrant:async owner=>grant.get(owner)||null,
+    canonicalOrigin:()=>ORIGIN,
+    jsonParser:(req,res,next)=>{parsed++;return parser(req,res,next);},
+    readLimit:(_req,_res,next)=>next(),
+    writeLimit:(_req,_res,next)=>next(),
+  });
+  const server=app.listen(0,'127.0.0.1');
+  await new Promise(ok=>server.once('listening',ok));
+  t.after(()=>new Promise(ok=>server.close(ok)));
+  const base='http://127.0.0.1:'+server.address().port;
+  const get=(session,id=ID)=>fetch(base+BASE+'/'+id,{headers:session?{cookie:'fixture='+session}:{}});
+  const post=(headers={},body='{"lesson_rows":[]}')=>fetch(base+BASE,{method:'POST',headers:{
+    'content-type':'application/json',origin:ORIGIN,...headers},body});
+  const auth={cookie:'fixture=a','x-lp-csrf':'synthetic'};
+  return {get,post,auth,grant,counts:()=>({parsed,writes,reads})};
+}
+
+test('read is private, only owner can fetch and body cannot impersonate another account',async t=>{
+  const {get,post,auth,grant,counts}=await setup(t);
+  assert.equal((await post(auth,'{"ownerId":"b","marker":true}')).status,201);
+  const owner=await get('a');
+  assert.equal(owner.status,200);
+  assert.match(owner.headers.get('cache-control'),/private, no-store/);
+  assert.equal(owner.headers.get('cross-origin-resource-policy'),'same-origin');
+  assert.equal((await owner.json()).payload.marker,true);
+  assert.equal((await get('b')).status,404);
+  const anonymous=await get();
+  assert.equal(anonymous.status,401);
+  assert.match(anonymous.headers.get('cache-control'),/no-store/);
+  assert.equal((await get('a','assistant:ao_other')).status,404);
+  grant.set('a','ga-replaced');
+  assert.equal((await get('a')).status,404);
+  assert.deepEqual(counts(),{parsed:1,writes:1,reads:3});
+});
+
+test('strict origin, session, consent and CSRF before any body parsing',async t=>{
+  const {post,auth,grant,counts}=await setup(t);
+  assert.equal((await post({...auth,origin:'https://other.test'})).status,403);
+  assert.equal((await post({'authorization':'Bearer test-only'})).status,401);
+  assert.equal((await post({cookie:'fixture=a'})).status,403);
+  assert.equal((await post({...auth,'content-type':'text/plain'})).status,415);
+  grant.delete('a');
+  assert.equal((await post(auth)).status,403);
+  assert.deepEqual(counts(),{parsed:0,writes:0,reads:0});
+});
+
+test('post-auth bounded parser and accidental global-parser wiring fail closed',async t=>{
+  const x=await setup(t);
+  assert.equal((await x.post(x.auth,JSON.stringify({padding:'x'.repeat(700)}))).status,413);
+  assert.equal((await x.post(x.auth,'{')).status,400);
+  assert.deepEqual(x.counts(),{parsed:2,writes:0,reads:0});
+  const y=await setup(t,{preparsed:true});
+  const wrongOrder=await y.post(y.auth);
+  assert.equal(wrongOrder.status,500);
+  assert.equal((await wrongOrder.json()).error,'FRESH_MEDIA_PARSER_ORDER');
+  assert.deepEqual(y.counts(),{parsed:0,writes:0,reads:0});
+  assert.equal(WRITE_PATH.test(BASE+'/'),true);
+  assert.equal(WRITE_PATH.test('/api/learner/artifacts/put'),false);
+});
