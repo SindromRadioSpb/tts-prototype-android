@@ -17,7 +17,17 @@ production sync or deployment result is implied. Existing materials remain uncha
   append order because consent IDs are random.
 - `installFreshMediaRoutes` wires cookie-session GET/POST, rate limits, same
   origin, CSRF prior to the bounded POST parser, and private no-store responses.
-  Tests use the real Express router, synthetic login and loopback only.
+  Its private scope route gives the receiving tab a session-bound account and
+  grant; a GET requires both to match the current cookie session. The default
+  store accepts only an exact earlier pin. The internal pin method projects
+  evidence into the releasable packet (no raw evidence is stored) and the same
+  revoke trigger removes pins and releases. Do not mount a pin HTTP endpoint
+  that accepts proposal JSON as evidence.
+- The Hall session adapter chains account/grant discovery, receipt validation,
+  one fenced SQLite install, reread, and a fresh same-account check before
+  rendering. Tested through real Express and SQLite on loopback with synthetic
+  login, including a cookie switch after the receipt. The regular Hall browser
+  shell has not yet mounted this adapter.
 
 ## Studio first-save boundary
 

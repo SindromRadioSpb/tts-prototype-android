@@ -2,7 +2,7 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const express=require('express');
-const {BASE,WRITE_PATH,installFreshMediaRoutes}=require('../assistant/freshMediaRoutes');
+const {BASE,SCOPE,WRITE_PATH,installFreshMediaRoutes}=require('../assistant/freshMediaRoutes');
 const ID='fm-'+'1'.repeat(32);
 const ORIGIN='https://example.test';
 
@@ -37,11 +37,13 @@ async function setup(t,{preparsed=false}={}) {
   await new Promise(ok=>server.once('listening',ok));
   t.after(()=>new Promise(ok=>server.close(ok)));
   const base='http://127.0.0.1:'+server.address().port;
-  const get=(session,id=ID)=>fetch(base+BASE+'/'+id,{headers:session?{cookie:'fixture='+session}:{}});
+  const get=(session,id=ID,expected=session,expectedGrant='g'+expected)=>fetch(base+BASE+'/'+id,
+    {headers:session?{cookie:'fixture='+session,'x-lp-fresh-account':expected,'x-lp-fresh-grant':expectedGrant}:{}});
+  const scope=session=>fetch(base+SCOPE,{headers:session?{cookie:'fixture='+session}:{}});
   const post=(headers={},body='{"lesson_rows":[]}')=>fetch(base+BASE,{method:'POST',headers:{
     'content-type':'application/json',origin:ORIGIN,...headers},body});
   const auth={cookie:'fixture=a','x-lp-csrf':'synthetic'};
-  return {get,post,auth,grant,counts:()=>({parsed,writes,reads})};
+  return {get,post,auth,grant,scope,counts:()=>({parsed,writes,reads})};
 }
 
 test('read is private, only owner can fetch and body cannot impersonate another account',async t=>{
@@ -58,7 +60,8 @@ test('read is private, only owner can fetch and body cannot impersonate another 
   assert.match(anonymous.headers.get('cache-control'),/no-store/);
   assert.equal((await get('a','assistant:ao_other')).status,404);
   grant.set('a','ga-replaced');
-  assert.equal((await get('a')).status,404);
+  assert.equal((await get('a')).status,403);
+  assert.equal((await get('a',ID,'a','ga-replaced')).status,404);
   assert.deepEqual(counts(),{parsed:1,writes:1,reads:3});
 });
 
@@ -85,4 +88,18 @@ test('post-auth bounded parser and accidental global-parser wiring fail closed',
   assert.deepEqual(y.counts(),{parsed:0,writes:0,reads:0});
   assert.equal(WRITE_PATH.test(BASE+'/'),true);
   assert.equal(WRITE_PATH.test('/api/learner/artifacts/put'),false);
+});
+
+test('scope is session-bound, private and required for cross-device reads',async t=>{
+  const {get,post,auth,scope,grant,counts}=await setup(t);
+  assert.equal((await scope()).status,401);
+  const current=await scope('a');
+  assert.deepEqual(await current.json(),{ok:true,account_id:'a',grant_id:'ga'});
+  assert.match(current.headers.get('cache-control'),/no-store/);
+  assert.equal((await post(auth)).status,201);
+  // Cookie changed since this tab captured its receiving scope.
+  assert.equal((await get('b',ID,'a','ga')).status,403);
+  assert.equal(counts().reads,0);
+  grant.delete('a');
+  assert.equal((await scope('a')).status,403);
 });

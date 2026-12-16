@@ -3,6 +3,8 @@
 const {createHash,randomBytes}=require('node:crypto');
 const ID=/^fm-[a-f0-9]{32}$/;
 const SHA=/^[a-f0-9]{64}$/;
+const NATIVE_ID=/^[A-Za-z0-9._~:-]{1,200}$/;
+const {buildEnvelope}=require('../lib/freshPersonalMediaEnvelope');
 const FIELDS=['manifest','lesson_rows','context_layer'];
 const size=value=>Buffer.byteLength(value,'utf8');
 const hash=value=>createHash('sha256').update(value,'utf8').digest('hex');
@@ -39,8 +41,8 @@ const live=`EXISTS (
 function createFreshMediaStore({db,validateRelease,consentVersion,consentKey='cloud_texts',
   maxBytes=8*1024*1024,ownerBytes=64*1024*1024,ownerCount=16,
   now=()=>new Date().toISOString(),mint=()=>('fm-'+randomBytes(16).toString('hex'))}={}) {
-  if(typeof db!=='function'||typeof validateRelease!=='function'||typeof consentVersion!=='string'||
-     !consentVersion||![maxBytes,ownerBytes,ownerCount].every(x=>Number.isSafeInteger(x)&&x>0)) {
+  if(typeof db!=='function'||(validateRelease!==undefined&&typeof validateRelease!=='function')||typeof consentVersion!=='string'||
+     !consentVersion||consentKey!=='cloud_texts'||![maxBytes,ownerBytes,ownerCount].every(x=>Number.isSafeInteger(x)&&x>0)) {
     throw new TypeError('Trusted store configuration required');
   }
   const params=p=>typeof p?.ownerId==='string'&&p.ownerId&&typeof p.grantId==='string'&&p.grantId?
@@ -61,6 +63,49 @@ function createFreshMediaStore({db,validateRelease,consentVersion,consentKey='cl
     return await get('SELECT 1 AS live WHERE '+live,[ownerId,grantId,consentKey,consentVersion])?grantId:null;
   }
 
+  function selectors(packet) {
+    const material=packet?.manifest?.material_id,revision=packet?.manifest?.table?.revision_id;
+    return typeof material==='string'&&typeof revision==='string'&&
+      NATIVE_ID.test(material)&&NATIVE_ID.test(revision)?[material,revision]:null;
+  }
+
+  // Internal composition point only: bind a native save accepted by the
+  // producer authority. Never call this from the release POST, never enroll
+  // a proposal, and never treat an arbitrary client JSON as native evidence.
+  // Only the derived portable packet is stored, not raw sources or metadata.
+  async function pinEvidence(principal,evidence) {
+    const p=params(principal);
+    if(!p)return {ok:false,error:'UNAUTHORIZED'};
+    if(!await get('SELECT 1 AS live WHERE '+live,p))return {ok:false,error:'CONSENT_REQUIRED'};
+    let payload,serialized;
+    try {
+      payload=await buildEnvelope(evidence);
+      serialized=encode(payload);
+    } catch (_) {return {ok:false,error:'INVALID_EVIDENCE'};}
+    const key=selectors(payload),bytes=size(serialized),digest=hash(serialized);
+    if(!key)return {ok:false,error:'INVALID_EVIDENCE'};
+    if(bytes>maxBytes)return {ok:false,error:'SIZE_LIMIT'};
+    const changed=await run(`INSERT INTO assistant_fresh_media_pins
+      (user_id,grant_id,material_id,table_revision_id,digest,payload_json,bytes,created_at)
+      SELECT ?1,?2,?5,?6,?7,?8,?9,?10 WHERE ${live}
+      AND (SELECT COUNT(*) FROM assistant_fresh_media_pins WHERE user_id=?1)<?11
+      AND (SELECT COALESCE(SUM(bytes),0) FROM assistant_fresh_media_pins WHERE user_id=?1)+?9<=?12
+      ON CONFLICT(user_id,grant_id,material_id,table_revision_id) DO NOTHING`,
+      [...p,...key,digest,serialized,bytes,now(),ownerCount,ownerBytes]);
+    if(changed===1)return {ok:true,state:'pinned',revision:'rev:'+digest};
+    const existing=await readPin(p,key);
+    if(!existing)return {ok:false,error:'NO_GRANT_OR_QUOTA'};
+    if(existing.digest!==digest||existing.payload_json!==serialized)return {ok:false,error:'PIN_CONFLICT'};
+    return {ok:true,state:'pinned',revision:'rev:'+digest};
+  }
+
+  async function readPin(p,key) {
+    const row=await get(`SELECT digest,payload_json,bytes FROM assistant_fresh_media_pins
+      WHERE user_id=?1 AND grant_id=?2 AND material_id=?5 AND table_revision_id=?6 AND ${live}`,[...p,...key]);
+    if(!row||row.bytes>maxBytes||size(row.payload_json)!==row.bytes||hash(row.payload_json)!==row.digest)return null;
+    return row;
+  }
+
   // principal comes from the account boundary, never from request JSON.
   // The validator must bind ALL payload components to independently trusted evidence.
   async function publish(principal,input) {
@@ -75,8 +120,15 @@ function createFreshMediaStore({db,validateRelease,consentVersion,consentKey='cl
       const clean=JSON.parse(supplied);
       if(!shape(clean)) return {ok:false,error:'INVALID_RELEASE'};
       serialized=encode(clean);
-      if(await validateRelease(clean,Object.freeze({ownerId:p[0],grantId:p[1]}))!==true ||
-         encode(clean)!==serialized) return {ok:false,error:'INVALID_RELEASE'};
+      if(validateRelease) {
+        // Adapter seam for the independent verification fixture.
+        if(await validateRelease(clean,Object.freeze({ownerId:p[0],grantId:p[1]}))!==true ||
+           encode(clean)!==serialized) return {ok:false,error:'INVALID_RELEASE'};
+      }else{
+        const key=selectors(clean);
+        if(!key||(await readPin(p,key))?.payload_json!==serialized)
+          return {ok:false,error:'INVALID_RELEASE'};
+      }
     } catch(_) {return {ok:false,error:'INVALID_RELEASE'};}
     const bytes=size(serialized),digest=hash(serialized);
     if(bytes>maxBytes) return {ok:false,error:'SIZE_LIMIT'};
@@ -123,6 +175,6 @@ function createFreshMediaStore({db,validateRelease,consentVersion,consentKey='cl
     return {removed};
   }
 
-  return Object.freeze({publish,read,currentGrant,purgeBeforeRevocation});
+  return Object.freeze({pinEvidence,publish,read,currentGrant,purgeBeforeRevocation});
 }
 module.exports={createFreshMediaStore};

@@ -135,13 +135,13 @@ test('real publisher envelope and server-style receipt cross the browser receive
  assert.equal(installed.payloadJson,raw);
 });
 
-test('loopback route → real server store → cold-link controller → clean local SQLite',async t=>{
+test('trusted native pin → loopback route → cold-link controller → clean local SQLite',async t=>{
  const express=require('express'),{DatabaseSync}=require('node:sqlite'),{readFileSync}=require('node:fs');
  const {installFreshMediaRoutes,BASE}=require('../assistant/freshMediaRoutes');
  const {createFreshMediaStore}=require('../assistant/freshMediaStore');
- const {createFreshMediaColdLink}=require('../public/js/fresh-media-cold-link');
- const {FRESH_MEDIA_LOCAL_SCHEMA,stageFreshMediaSnapshot,readFreshMediaSnapshot}=
-   await import('../public/db/fresh-media-snapshot.mjs');
+ const ColdLink=require('../public/js/fresh-media-cold-link');
+ const {createFreshMediaHallSession}=await import('../public/db/fresh-media-hall-session.mjs');
+ const {FRESH_MEDIA_LOCAL_SCHEMA,readFreshMediaSnapshot}=await import('../public/db/fresh-media-snapshot.mjs');
  const serverDb=new DatabaseSync(':memory:'),receiver=new DatabaseSync(':memory:');
  t.after(()=>{serverDb.close();receiver.close();});
  serverDb.exec(`CREATE TABLE users(id TEXT PRIMARY KEY);
@@ -168,8 +168,7 @@ test('loopback route → real server store → cold-link controller → clean lo
    get(sql,args,cb){try{cb(null,serverDb.prepare(sql).get(binding(args)));}catch(e){cb(e);}},
    run(sql,args,cb){try{cb.call(serverDb.prepare(sql).run(binding(args)),null);}catch(e){cb(e);}},
  });
- const store=createFreshMediaStore({db,consentVersion:'v1',mint:()=>id,
-   validateRelease:makeEnvelopeVerification({loadTrustedEvidence:async()=>({...owner,evidence:e})})});
+ const store=createFreshMediaStore({db,consentVersion:'v1',mint:()=>id});
  const app=express(),allow=(_req,_res,next)=>next();
  let origin;
  installFreshMediaRoutes(app,{store,jsonParser:express.json({limit:'8mb'}),
@@ -185,35 +184,63 @@ test('loopback route → real server store → cold-link controller → clean lo
  const server=app.listen(0,'127.0.0.1');await new Promise(resolve=>server.once('listening',resolve));
  t.after(()=>new Promise(resolve=>server.close(resolve)));
  origin='http://127.0.0.1:'+server.address().port;
- const sent=await fetch(origin+BASE,{method:'POST',headers:{origin,cookie:'fixture=a',
-   'content-type':'application/json','x-csrf':'test-only'},body:JSON.stringify(payload)});
+ const submit=(value,cookie='fixture=a')=>fetch(origin+BASE,{method:'POST',headers:{origin,cookie,
+   'content-type':'application/json','x-csrf':'test-only'},body:JSON.stringify(value)});
+ assert.equal((await submit(payload)).status,422,'a correct packet cannot pin itself');
+ const firstPin=await store.pinEvidence(owner,e);
+ assert.equal(firstPin.state,'pinned');
+ assert.deepEqual(await store.pinEvidence(owner,e),firstPin);
+ const changed=structuredClone(e);
+ changed.context_layer.rows[0].glosses[1].gloss='тут';
+ assert.deepEqual(await store.pinEvidence(owner,changed),{ok:false,error:'PIN_CONFLICT'});
+ assert.equal((await submit(await buildEnvelope(changed))).status,422);
+ assert.equal((await submit(payload,'fixture=b')).status,422);
+ const stored=serverDb.prepare('SELECT payload_json FROM assistant_fresh_media_pins').get().payload_json;
+ assert.equal(stored.includes('never-publish-this'),false);
+ assert.equal(stored.includes('observed_endpoints'),false);
+ const sent=await submit(payload);
  assert.equal(sent.status,201);
- let scope='account:a:epoch:1',cookie='fixture=a',session={accountId:owner.ownerId,grantId:owner.grantId};
- let invalidate,opens=0;
+ let cookie='fixture=a',invalidate,opens=0,visible=false,swapAfterReceipt=false;
  const link='/library.html?fresh_media_v1='+id;
- const controller=createFreshMediaColdLink({origin,currentScope:()=>scope,onState:()=>{},
-   subscribeInvalidation:f=>{invalidate=f;return ()=>{};},
-   fetchDelivery:(path,opts)=>fetch(origin+path,{...opts,headers:{cookie}}),
-   installVerified:async({delivery,releaseId,isCurrent})=>{
-     const result=await stageFreshMediaSnapshot({receipt:delivery,id:releaseId,session,isCurrent,withWriteTransaction});
-     return {state:'committed',localTextId:result.id,releaseId:result.id,revision:result.revision};
+ const hall=createFreshMediaHallSession({origin,ColdLink,query,withWriteTransaction,
+   subscribeInvalidation:f=>{invalidate=f;return ()=>{};},onState:()=>{},
+   clearView:()=>{visible=false;},
+   fetchPrivate:async(path,opts)=>{
+     const response=await fetch(origin+path,{...opts,headers:{...opts.headers,cookie}});
+     if(swapAfterReceipt&&path.startsWith(BASE+'/')&&response.status===200)cookie='fixture=b';
+     return response;
    },
-   openInstalled:async({releaseId,isCurrent})=>{
-     const r=await readFreshMediaSnapshot({id:releaseId,session,query,isCurrent});
-     if(!r||!isCurrent())return false;
-     assert.deepEqual(r.payload,payload);
-     opens++;
-     return true;
-   }
+   renderVerified:(snapshot,{session,isCurrent})=>{
+     assert.equal(session.accountId,owner.ownerId);
+     assert.equal(isCurrent(),true);
+     assert.deepEqual(snapshot.payload,payload);
+     opens++;visible=true;return true;
+   },
  });
- const opening=controller.navigate(link);
- assert.equal(controller.getState().state,'pending');
+ const opening=hall.navigate(link);
+ assert.equal(hall.getState().state,'pending');
+ assert.equal(hall.navigate(link),opening,'repeated delivery does not open twice');
  assert.equal((await opening).state,'opened');
- assert.equal((await controller.navigate(link)).state,'opened');
+ assert.equal(visible,true);
+ assert.equal((await hall.navigate(link)).state,'opened');
  assert.equal(opens,1);
- scope='account:b:epoch:2';cookie='fixture=b';session={accountId:other.ownerId,grantId:other.grantId};
+ cookie='fixture=b';
  invalidate();
- assert.equal((await controller.navigate(link)).state,'unavailable');
- assert.equal(await readFreshMediaSnapshot({id,session,query,isCurrent:()=>true}),null);
+ assert.equal(visible,false);
+ assert.equal((await hall.navigate(link)).state,'unavailable');
+ assert.equal(await readFreshMediaSnapshot({id,session:{accountId:other.ownerId,grantId:other.grantId},
+   query,isCurrent:()=>true}),null);
  assert.equal(opens,1);
+ invalidate();
+ cookie='fixture=a';
+ swapAfterReceipt=true;
+ assert.equal((await hall.navigate(link)).state,'access-denied');
+ assert.equal(visible,false,'a changed cookie after receipt may not expose old content');
+ assert.equal(opens,1);
+ hall.dispose();
+ serverDb.exec(`INSERT INTO consent_records VALUES (30,'account:a','cloud_texts',0,'v1','2',NULL)`);
+ assert.equal(serverDb.prepare('SELECT count(*) AS n FROM assistant_fresh_media_pins').get().n,0);
+ assert.equal(serverDb.prepare('SELECT count(*) AS n FROM assistant_fresh_media').get().n,0);
+ assert.equal((await submit(payload)).status,403);
+ assert.deepEqual(await store.pinEvidence(owner,e),{ok:false,error:'CONSENT_REQUIRED'});
 });
