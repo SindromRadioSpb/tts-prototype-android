@@ -19,9 +19,27 @@ production sync or deployment result is implied. Existing materials remain uncha
   origin, CSRF prior to the bounded POST parser, and private no-store responses.
   Tests use the real Express router, synthetic login and loopback only.
 
+## Studio first-save boundary
+
+`MaterialSave.commitCreate` now has an optional `captureFreshMediaFirstSave`
+dependency. It runs only after the Studio text and native material have
+committed, and only if the saved card has a verified media binding. It does
+not run for retries that return an old task card or for an update. Its input
+is a frozen native four-ID selector (new text, material, table and package).
+The test exercises this entry point against real Studio SQLite tables and
+checks exact native caption ancestry, the two separate row occurrences and
+the refusal to make playback from finite but unverified timestamps.
+
+`FreshMediaNativeSource.selectFirstSave` reads only native first-save
+revisions and a source summary, not original bytes or local file paths. It
+does not create a release, certify playback, or authorize cloud access. The
+production shell does not yet pass the optional dependency. The next
+integration owns explicit session/consent, durable pin and approved context,
+so a failed pin never turns a saved local card into a failed save.
+
 ## Next integration gates
 
-1. Connect Studio's first genuine save to a same-account producer path that
+1. Pass the opt-in Studio first-save hook into a same-account producer path that
    pins its native table, context and caption revisions independently of any
    later release POST. Validate provenance at that first boundary; do not use a
    duplicate of the final payload as trusted evidence. Bind account, grant,
