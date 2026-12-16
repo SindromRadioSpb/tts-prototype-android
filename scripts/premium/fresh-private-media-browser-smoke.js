@@ -187,7 +187,7 @@ async function main(){
       .redirect(303,previewTarget);
   });
   installFreshMediaRoutes(app,{store,currentGrant:store.currentGrant,readLimit:allow,writeLimit:allow,
-    canonicalOrigin:()=>origin,jsonParser:express.json({limit:'8mb',inflate:false}),
+    canonicalOrigin:()=>origin,
     syntheticFixture,studioProducer:createStudioPilotProducer({store,syntheticFixture}),
     studioJsonParser:express.json({limit:'96kb',inflate:false}),
     requireUser:async(req,res)=>{

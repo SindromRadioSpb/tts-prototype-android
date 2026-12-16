@@ -4473,7 +4473,6 @@ if (freshPilotRoutes) {
     requireCsrf,currentGrant:fresh.currentGrant,canonicalOrigin:()=>freshPilotOrigin,syntheticFixture,
     studioProducer:syntheticFixture?require('./assistant/freshMediaStudioPilot').createStudioPilotProducer({store:fresh,syntheticFixture}):null,
     studioJsonParser:bodyParser.json({limit:'96kb',inflate:false}),
-    jsonParser:bodyParser.json({limit:'8mb',inflate:false}),
     readLimit:makeRateLimiter({windowMs:60000,max:45,name:'fresh-media-read'}),
     writeLimit:makeRateLimiter({windowMs:60000,max:10,name:'fresh-media-write'}),
   });

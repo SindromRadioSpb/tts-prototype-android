@@ -147,4 +147,3 @@ test('malformed/oversize envelope or same-link delayed body cannot open',async()
   assert.equal((await request).state,'cancelled','body reader cancels instead of waiting for slow bytes');
   body.resolve();assert.equal(h.installed.length,0);assert.equal(h.opened.length,0);
 });
-

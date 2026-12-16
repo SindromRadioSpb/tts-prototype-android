@@ -154,4 +154,3 @@
   }
   return Object.freeze({parseFreshMediaLink,createFreshMediaColdLink});
 });
-

@@ -6,7 +6,7 @@ const {BASE,SCOPE,WRITE_PATH,installFreshMediaRoutes}=require('../assistant/fres
 const ID='fm-'+'1'.repeat(32);
 const ORIGIN='https://example.test';
 
-async function setup(t,{preparsed=false,fixture=false}={}) {
+async function setup(t,{preparsed=false,fixture=false,studioOnly=false}={}) {
   const app=express();
   let parsed=0,writes=0,reads=0;
   const grant=new Map([['a','ga'],['b','gb']]);
@@ -30,7 +30,7 @@ async function setup(t,{preparsed=false,fixture=false}={}) {
     currentGrant:async owner=>grant.get(owner)||null,
     syntheticFixture:fixture?{forMedia:m=>m?.sha256==='approved'?Buffer.from('test bytes'):null}:undefined,
     canonicalOrigin:()=>ORIGIN,
-    jsonParser:(req,res,next)=>{parsed++;return parser(req,res,next);},
+    jsonParser:studioOnly?undefined:(req,res,next)=>{parsed++;return parser(req,res,next);},
     readLimit:(_req,_res,next)=>next(),
     writeLimit:(_req,_res,next)=>next(),
   });
@@ -122,4 +122,10 @@ test('synthetic original is protected by receiving account, release, and revocat
   assert.equal((await original('b')).status,404);
   grant.delete('a');
   assert.equal((await original('a')).status,403);
+});
+
+test('closed Studio pilot has no generic envelope upload even for an authenticated owner',async t=>{
+  const {post,auth,counts}=await setup(t,{studioOnly:true,fixture:true});
+  assert.equal((await post(auth)).status,404);
+  assert.deepEqual(counts(),{parsed:0,writes:0,reads:0});
 });

@@ -22,7 +22,7 @@ const statusFor={
 // sequence includes this store. No MCP, editor bearer, or legacy IDs. The
 // optional original route exposes only the pre-verified synthetic fixture.
 function installFreshMediaRoutes(app,{store,requireUser,requireCsrf,currentGrant,canonicalOrigin,jsonParser,readLimit,writeLimit,syntheticFixture,studioProducer,studioJsonParser}) {
-  const callables=[store?.publish,store?.read,requireUser,requireCsrf,currentGrant,canonicalOrigin,jsonParser,readLimit,writeLimit];
+  const callables=[store?.publish,store?.read,requireUser,requireCsrf,currentGrant,canonicalOrigin,readLimit,writeLimit];
   if(!callables.every(f=>typeof f==='function')) throw new TypeError('Fresh media route dependencies required');
 
   function privateHeaders(_req,res,next) {res.set(HEADERS);return next();}
@@ -70,7 +70,8 @@ function installFreshMediaRoutes(app,{store,requireUser,requireCsrf,currentGrant
   });
   const currentScopeMatches=(req,owner)=>req.get('x-lp-fresh-account')===owner.ownerId&&
     req.get('x-lp-fresh-grant')===owner.grantId;
-  app.post(BASE,privateHeaders,writeLimit,write(store.publish,jsonParser));
+  // The closed Studio pilot never accepts client-supplied release envelopes.
+  if(typeof jsonParser==="function") app.post(BASE,privateHeaders,writeLimit,write(store.publish,jsonParser));
   if(typeof studioProducer==='function'&&typeof studioJsonParser==='function') {
     app.get(STUDIO_PILOT,privateHeaders,readLimit,showScope);
     app.post(STUDIO_PILOT,privateHeaders,writeLimit,write(studioProducer,studioJsonParser,true));
