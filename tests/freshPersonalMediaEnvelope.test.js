@@ -27,7 +27,12 @@ async function fixture(){
   canonical_sha256:raw.canonical_sha256},corrected:{revision_id:'rev:'+ch,segments:c,operations:[],canonical_sha256:ch},table,
   context_layer:{schema:'word-gloss-ai-layer-v1',rows:table.rows.map((r,j)=>({
    order_index:j,key:rowGlossKey(r),glosses:[{gloss:'я'},{gloss:'здесь'}],mwe:[],model:'reviewed-fixture'
-  }))},timing_gaps:[{stable_row_id:'row:2',reason:'source-untimed'}]};
+  }))},timing_gaps:[{stable_row_id:'row:2',reason:'source-untimed'}],
+  observed_endpoints:{schema:'observed-source-endpoints-v1',media_sha256:media.sha256,clock:media.clock,
+   audio_stream_index:media.audio_stream_index,sample_rate_hz:media.sample_rate_hz,
+   raw_revision_id:'rev:'+raw.canonical_sha256,corrected_revision_id:'rev:'+ch,
+   rows:raw.segments.slice(0,2).map(({source_segment_id,start_ms,end_ms})=>({source_segment_id,start_ms,end_ms}))}};
+
 }
 const record=evidence=>({...principal,evidence});
 const make=evidence=>makeEnvelopeVerification({loadTrustedEvidence:async()=>record(evidence)});
@@ -106,4 +111,15 @@ test('shape and byte limit enforced before any authoritative lookup',async()=>{
  Object.defineProperty(accessor,'lesson_rows',{enumerable:true,get(){calls++;return p.lesson_rows;}});
  assert.equal(await make(e)(accessor,principal),false);
  assert.equal(calls,0);
+});
+
+test('even a self-consistent packet with invented playback cannot replace missing authoritative endpoints',async()=>{
+ const observed=await fixture(), nativeWithoutProof=structuredClone(observed);
+ delete nativeWithoutProof.observed_endpoints;
+ const candidate=await buildEnvelope(observed), pending=await buildEnvelope(nativeWithoutProof);
+ assert.equal(candidate.manifest.timing.covered_rows,2);
+ assert.equal(pending.manifest.timing.covered_rows,0);
+ assert.equal(pending.manifest.context.covered_rows,3);
+ assert.equal(await make(nativeWithoutProof)(candidate,principal),false);
+ assert.equal(await make(nativeWithoutProof)(pending,principal),true);
 });

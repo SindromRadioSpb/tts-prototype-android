@@ -27,7 +27,11 @@ async function fixture() {
   corrected:{revision_id:'rev:'+h,segments:correctedSeg,operations:[],canonical_sha256:h},
   table:{table_revision_id:'table-revision:fixture',material_id:'material:fixture-release',
     bound_caption_revision_id:'rev:'+h,bound_caption_revision_sha256:h,...native},
-  context_layer,timing_gaps:[{stable_row_id:'row:2',reason:'source-untimed'}]};
+  context_layer,timing_gaps:[{stable_row_id:'row:2',reason:'source-untimed'}],
+  observed_endpoints:{schema:R.OBSERVED_SCHEMA,media_sha256:media.sha256,clock:media.clock,
+   audio_stream_index:media.audio_stream_index,sample_rate_hz:media.sample_rate_hz,
+   raw_revision_id:'rev:'+made.canonical_sha256,corrected_revision_id:'rev:'+h,
+   rows:made.segments.slice(0,2).map(({source_segment_id,start_ms,end_ms})=>({source_segment_id,start_ms,end_ms}))}};
 }
 async function refreshTable(a){
  const n=await Table.createTableSnapshot(a.table);
@@ -50,7 +54,7 @@ test('unproven place, skipped row, same-text swap and forged range fail rather t
  assert.equal(await R.verify(f,original),false);
  f=structuredClone(good);f.rows[2].range_ms=[1900,2400];f.rows[2].timing_gap=null;f.timing.covered_rows=3;
  const {sha256,...body}=f;f.sha256=await Table.sha256Hex(body);assert.equal(await R.verify(f,original),false);
- const a=await fixture();a.timing_gaps=[];await assert.rejects(R.build(a),/ROW_TIMING_EVIDENCE/);
+ const a=await fixture();a.timing_gaps=[];assert.equal((await R.build(a)).rows[2].timing_gap,'unverified-range');
  a.timing_gaps=[{stable_row_id:'row:0',reason:'source-untimed'},{stable_row_id:'row:2',reason:'source-untimed'}];
  await assert.rejects(R.build(a),/ROW_TIMING_EVIDENCE/);
 });
@@ -81,4 +85,54 @@ test('same SHA in artifact is not independent evidence and wrong approved gap fa
  assert.equal(await R.verify(f,null),false);
  a.timing_gaps.push({stable_row_id:'other',reason:'excluded-range'});
  await assert.rejects(R.build(a),/TIMING_GAP/);
+});
+
+test('native-looking endpoints without independent observations never create a playable range',async()=>{
+ const trusted=await fixture(), ready=await R.build(trusted);
+ const partial=structuredClone(trusted);
+ assert.equal(partial.raw.segments[0].end_ms,900); // e.g. normalizer synthesized an end
+ partial.observed_endpoints.rows.shift(); // the capture did not see a spoken end for this occurrence
+ const without=await R.build(partial);
+ assert.deepEqual(without.rows.map(r=>[r.range_ms,r.timing_gap]),
+  [[null,'unverified-range'],[[1100,1900],null],[null,'source-untimed']]);
+ assert.equal(without.timing.covered_rows,1);
+ assert.equal(without.context.covered_rows,3);
+ assert.equal(await R.verify(ready,partial),false);
+ delete partial.observed_endpoints;
+ assert.equal((await R.build(partial)).timing.covered_rows,0);
+});
+
+test('observations are fenced to both revisions, selected track/clock and exact source occurrences',async()=>{
+ for(const [field,val] of [
+  ['raw_revision_id','rev:'+'b'.repeat(64)],['corrected_revision_id','rev:'+'b'.repeat(64)],
+  ['clock','youtube-ms'],['media_sha256','b'.repeat(64)],['audio_stream_index',1],['sample_rate_hz',48000],
+ ]){
+  const a=await fixture();a.observed_endpoints[field]=val;
+  await assert.rejects(R.build(a),/OBSERVED_ENDPOINT_BASIS/);
+ }
+ let a=await fixture();a.observed_endpoints.rows[0].end_ms++;
+ await assert.rejects(R.build(a),/OBSERVED_ENDPOINT/);
+ a=await fixture();a.observed_endpoints.rows[0].source_segment_id=a.observed_endpoints.rows[1].source_segment_id;
+ await assert.rejects(R.build(a),/OBSERVED_ENDPOINT/);
+});
+
+async function rebindCorrected(a) {
+ const digest=await Media.revisionHash(Media.ROLE_CORRECTED,a.corrected.segments,a.corrected.operations);
+ a.corrected.canonical_sha256=digest;a.corrected.revision_id='rev:'+digest;
+ a.table.bound_caption_revision_sha256=digest;a.table.bound_caption_revision_id='rev:'+digest;
+ a.observed_endpoints.corrected_revision_id='rev:'+digest;
+ await refreshTable(a);
+}
+test('manually shifted boundaries and shared raw ancestors preserve text but not replay',async()=>{
+ let a=await fixture();
+ a.corrected.segments[0].end_ms-=150;await rebindCorrected(a);
+ assert.equal((await R.build(a)).rows[0].timing_gap,'unverified-range');
+ a=await fixture();
+ const s=a.corrected.segments[1],first=a.corrected.segments[0];
+ s.source_segment_ids=[...first.source_segment_ids];
+ s.start_ms=first.start_ms;s.end_ms=first.end_ms;
+ a.table.rows[1].source_segment_ids=[...s.source_segment_ids];await rebindCorrected(a);
+ const result=await R.build(a);
+ assert.equal(result.context.covered_rows,3);
+ assert.deepEqual(result.rows.map(row=>row.range_ms),[null,null,null]);
 });
