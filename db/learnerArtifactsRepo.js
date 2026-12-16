@@ -112,7 +112,7 @@ async function usageBytes(userId) {
   return Number(r && r.b) || 0;
 }
 
-async function put(userId, deviceId, { artifact_key, updated_at, payload, kind = KIND, replace_equal = false, restore_assistant_layer = false } = {}, { quotaBytes = null } = {}) {
+async function put(userId, deviceId, { artifact_key, updated_at, payload, kind = KIND, replace_equal = false, restore_assistant_layer = false, restore_media_layer = false } = {}, { quotaBytes = null } = {}) {
   const db = getDb(); if (!db) throw new Error("DB_NOT_AVAILABLE");
   const k = String(kind || KIND);
   if (!KINDS.has(k)) return { ok: false, error: "BAD_KIND" };
@@ -138,41 +138,59 @@ async function put(userId, deviceId, { artifact_key, updated_at, payload, kind =
   }
   const assistantText = k === KIND && /^assistant:ao_[0-9a-f]{24}$/.test(key);
   if (restore_assistant_layer && !assistantText) return { ok: false, error: "BAD_KEY" };
-  const existing = await dbGet(db, `SELECT updated_at${assistantText ? ', payload_json' : ''} FROM learner_artifacts WHERE user_id = ? AND kind = ? AND artifact_key = ?`, [userId, k, key]);
-  if (restore_assistant_layer && (!existing || existing.updated_at !== at)) return { ok: true, stored: false, reason: "VERSION_CHANGED" };
+  const media = require('../public/js/personal-media');
+  const { onlyText, restoreMissing } = require('../lib/assistantSyncLayer');
+  const incoming = onlyText(parsedPayload);
+  const studioText = k === KIND && /^text-/.test(key) &&
+    (restore_media_layer === true || (incoming?.text_key === key && media.eligible(incoming)));
+  if (restore_media_layer && !studioText) return { ok:false, error:'BAD_KEY' };
+  const repair = restore_assistant_layer || restore_media_layer;
+  const guarded = assistantText || studioText;
+  const existing = await dbGet(db, `SELECT updated_at${guarded ? ', payload_json' : ''} FROM learner_artifacts WHERE user_id = ? AND kind = ? AND artifact_key = ?`, [userId, k, key]);
+  if (repair && (!existing || existing.updated_at !== at)) return { ok: true, stored: false, reason: "VERSION_CHANGED" };
   if (existing) {
     const exMs = Date.parse(existing.updated_at), atMs = Date.parse(at);
     // replace_equal принимает ТОЛЬКО строгое равенство ts (миграция формата/merge-back);
     // строго-новее серверного всё так же неперетираемо — LWW без исключений.
-    if (exMs > atMs || (exMs === atMs && !replace_equal && !restore_assistant_layer)) {
+    if (exMs > atMs || (exMs === atMs && !replace_equal && !repair)) {
       return { ok: true, stored: false, reason: "OLDER_OR_EQUAL", server_updated_at: existing.updated_at };
     }
   }
-  if (assistantText && existing) {
-    const { onlyText, restoreMissing } = require("../lib/assistantSyncLayer");
+  if (guarded && existing) {
     const previous = JSON.parse(existing.payload_json);
     const oldText = onlyText(previous);
-    const text = restore_assistant_layer ? oldText : onlyText(parsedPayload);
-    const layer = restore_assistant_layer ? parsedPayload.word_gloss_ai_layer : oldText?.word_gloss_ai_layer;
+    const text = repair ? oldText : incoming;
+    if (restore_media_layer && (oldText?.text_key !== key || !media.eligible(oldText)))
+      return { ok:false, error:'BAD_KEY' };
+    const layer = repair ? parsedPayload.word_gloss_ai_layer : oldText?.word_gloss_ai_layer;
+    let added = 0;
+    if (studioText && oldText?.text_key === key && text && media.eligible(oldText)) {
+      const source = repair ? parsedPayload.personal_replay : oldText.source_meta.personal_replay;
+      if (source && !text.source_meta.personal_replay) {
+        const verified = await media.verify(text, text.rows, source).catch(() => null);
+        if (verified) { text.source_meta.personal_replay = verified; added++; }
+      }
+    }
     if (layer?.rows?.length && text && oldText) {
       const history = await dbAll(db, `SELECT order_index,field,before_text,after_text FROM publication_corrections
         WHERE public_work_id=? AND (corpus_id=? OR (corpus_id='personal' AND EXISTS (SELECT 1 FROM users WHERE id=? AND role='owner')))
         AND (status='applied' OR (status='noop' AND before_text IS NOT after_text)) ORDER BY rowid`, [key, 'personal:' + userId, userId]);
-      const added = restoreMissing(text, oldText, layer, history);
-      if (restore_assistant_layer && !added) return { ok: true, stored: false, reason: "NO_MISSING_HINTS" };
-      if (added) {
-        if (restore_assistant_layer) parsedPayload = previous;
-        payloadStr = JSON.stringify(parsedPayload);
-        bytes = Buffer.byteLength(payloadStr, "utf8");
-        if (bytes > cap) return { ok: false, error: "PAYLOAD_TOO_BIG" };
-      }
+      added += restoreMissing(text, oldText, layer, history);
     } else if (restore_assistant_layer) return { ok: false, error: "BAD_LAYER" };
+    if (repair && !added) return { ok: true, stored: false, reason: "NO_MISSING_HINTS" };
+    if (added) {
+      if (repair) parsedPayload = previous;
+      payloadStr = JSON.stringify(parsedPayload);
+      bytes = Buffer.byteLength(payloadStr, "utf8");
+      if (bytes > cap) return { ok: false, error: "PAYLOAD_TOO_BIG" };
+    }
   }
   // P2 §6.4 — tombstone-LWW: PUT новее deleted_at воскрешает (снимает tombstone — «правка
   // воскрешает», в т.ч. пере-импорт с undelete-интентом); PUT старше — DELETED_NEWER, клиент
   // применяет удаление локально (стейл-девайс не ресурректит удалённое своим UP'ом).
   const tomb = await dbGet(db, `SELECT deleted_at FROM artifact_tombstones WHERE user_id = ? AND kind = ? AND artifact_key = ?`, [userId, k, key]);
   if (tomb) {
+    if (repair) return { ok:true, stored:false, reason:'DELETED_NEWER' };
     if (Date.parse(at) > Date.parse(tomb.deleted_at)) {
       await dbRun(db, `DELETE FROM artifact_tombstones WHERE user_id = ? AND kind = ? AND artifact_key = ?`, [userId, k, key]);
     } else {
@@ -189,7 +207,7 @@ async function put(userId, deviceId, { artifact_key, updated_at, payload, kind =
     const used = Number(others && others.b) || 0;
     if (used + bytes > quotaBytes) return { ok: false, error: "CLOUD_QUOTA_EXCEEDED", used, limit: quotaBytes };
   }
-  const stored = restore_assistant_layer ? await dbRun(db,
+  const stored = repair ? await dbRun(db,
     "UPDATE learner_artifacts SET payload_json=?, ingested_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE user_id=? AND kind=? AND artifact_key=? AND updated_at=? AND payload_json=?",
     [payloadStr, userId, k, key, at, existing.payload_json]) : await dbRun(db,
     `INSERT INTO learner_artifacts (user_id, kind, artifact_key, updated_at, payload_json, device_id)
@@ -197,8 +215,8 @@ async function put(userId, deviceId, { artifact_key, updated_at, payload, kind =
      ON CONFLICT(user_id, kind, artifact_key) DO UPDATE SET
        updated_at = excluded.updated_at, payload_json = excluded.payload_json,
        device_id = excluded.device_id, ingested_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-       ${assistantText ? 'WHERE learner_artifacts.payload_json IS ? AND learner_artifacts.updated_at IS ?' : ''}`,
-    [userId, k, key, at, payloadStr, deviceId || null, ...(assistantText ? [existing?.payload_json ?? null, existing?.updated_at ?? null] : [])]);
+       ${guarded ? 'WHERE learner_artifacts.payload_json IS ? AND learner_artifacts.updated_at IS ?' : ''}`,
+    [userId, k, key, at, payloadStr, deviceId || null, ...(guarded ? [existing?.payload_json ?? null, existing?.updated_at ?? null] : [])]);
   if (!stored.changes) return { ok: true, stored: false, reason: "VERSION_CHANGED" };
   // S1 §1.1 — sidecar-мета: ТОЛЬКО после успешного store (иначе мета отвергнутого payload'а),
   // ТОЛЬКО text_bundle, best-effort (провал экстракции НЕ роняет первопартийный sync-путь;
