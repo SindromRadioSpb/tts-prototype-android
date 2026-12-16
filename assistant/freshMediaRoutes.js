@@ -104,4 +104,16 @@ function installFreshMediaRoutes(app,{store,requireUser,requireCsrf,currentGrant
     return result ? res.json(result) : response(res,404,'RELEASE_NOT_FOUND');
   }));
 }
-module.exports={BASE,SCOPE,STUDIO_PILOT,WRITE_PATH,installFreshMediaRoutes};
+
+function onlyPilotAccount(requireUser, accountId) {
+  return async (req,res) => {
+    const auth=await requireUser(req,res,'account');
+    if(!auth)return null;
+    if(!accountId || auth.user.id!==accountId) {
+      response(res,404,'RELEASE_NOT_FOUND');
+      return null;
+    }
+    return auth;
+  };
+}
+module.exports={onlyPilotAccount,BASE,SCOPE,STUDIO_PILOT,WRITE_PATH,installFreshMediaRoutes};

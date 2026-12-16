@@ -129,3 +129,13 @@ test('closed Studio pilot has no generic envelope upload even for an authenticat
   assert.equal((await post(auth)).status,404);
   assert.deepEqual(counts(),{parsed:0,writes:0,reads:0});
 });
+
+test('pilot requires the configured account even with an otherwise valid session',async()=>{
+  const {onlyPilotAccount}=require('../assistant/freshMediaRoutes');
+  const user=async(req,res,policy)=>{assert.equal(policy,'account');return {user:{id:req.id}};};
+  const res={status(code){this.code=code;return this;},json(){}};
+  assert.equal(await onlyPilotAccount(user,'')({id:'a'},res),null);
+  assert.equal(await onlyPilotAccount(user,'a')({id:'b'},res),null);
+  assert.equal(res.code,404);
+  assert.equal((await onlyPilotAccount(user,'a')({id:'a'},res)).user.id,'a');
+});

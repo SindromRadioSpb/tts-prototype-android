@@ -4461,15 +4461,7 @@ if (freshPilotRoutes) {
   catch (_) { console.warn('[fresh-media] approved synthetic original unavailable'); }
   freshPilotRoutes.installFreshMediaRoutes(app,{
     store:fresh,
-    requireUser:async(req,res)=>{
-      const auth=await requireUser(req,res,'account');
-      if(!auth)return null;
-      if(auth.user.id!==freshPilotOwner){
-        res.status(404).json({ok:false,error:'RELEASE_NOT_FOUND'});
-        return null;
-      }
-      return auth;
-    },
+    requireUser:freshPilotRoutes.onlyPilotAccount(requireUser,freshPilotOwner),
     requireCsrf,currentGrant:fresh.currentGrant,canonicalOrigin:()=>freshPilotOrigin,syntheticFixture,
     studioProducer:syntheticFixture?require('./assistant/freshMediaStudioPilot').createStudioPilotProducer({store:fresh,syntheticFixture}):null,
     studioJsonParser:bodyParser.json({limit:'96kb',inflate:false}),

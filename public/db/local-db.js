@@ -355,6 +355,9 @@ export async function dbAtlasProgressSnapshot() {
   if (!_initialized || !_worker || _workerCrashed) throw Object.assign(new Error('ATLAS_PROGRESS_DB_NOT_OPEN'), {code:'ATLAS_PROGRESS_DB_NOT_OPEN'});
   return _call('atlasProgressSnapshot');
 }
+export async function dbRun(sql, params) {
+  return r(sql, params);
+}
 // The verified media path gets one fenced worker operation, never loose
 // BEGIN/INSERT/COMMIT calls that might interleave with ordinary study writes.
 async function freshMediaWorkerCall(type, {id,session,receipt,isCurrent,signal}) {
@@ -373,9 +376,6 @@ async function freshMediaWorkerCall(type, {id,session,receipt,isCurrent,signal})
 }
 export const installFreshMediaSnapshot = params => freshMediaWorkerCall('installFreshMedia',params);
 export const readInstalledFreshMediaSnapshot = params => freshMediaWorkerCall('readFreshMedia',params);
-export async function dbRun(sql, params) {
-  return r(sql, params);
-}
 
 // D3: PRAGMA integrity_check — runs SQLite's built-in self-check across
 // the whole DB file. Returns "ok" string list when healthy, or a list of
