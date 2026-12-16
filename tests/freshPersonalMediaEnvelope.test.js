@@ -134,3 +134,77 @@ test('real publisher envelope and server-style receipt cross the browser receive
  const installed=await validateFreshMediaReceipt(id,{ok:true,replay:false,id,revision,payload});
  assert.equal(installed.payloadJson,raw);
 });
+
+test('loopback route → real server store → cold-link controller → clean local SQLite',async t=>{
+ const express=require('express'),{DatabaseSync}=require('node:sqlite'),{readFileSync}=require('node:fs');
+ const {installFreshMediaRoutes,BASE}=require('../assistant/freshMediaRoutes');
+ const {createFreshMediaStore}=require('../assistant/freshMediaStore');
+ const {createFreshMediaColdLink}=require('../public/js/fresh-media-cold-link');
+ const {FRESH_MEDIA_LOCAL_SCHEMA,stageFreshMediaSnapshot,readFreshMediaSnapshot}=
+   await import('../public/db/fresh-media-snapshot.mjs');
+ const serverDb=new DatabaseSync(':memory:'),receiver=new DatabaseSync(':memory:');
+ t.after(()=>{serverDb.close();receiver.close();});
+ serverDb.exec(`CREATE TABLE users(id TEXT PRIMARY KEY);
+   CREATE TABLE consent_records(id INTEGER PRIMARY KEY,user_id TEXT,consent_key TEXT,granted INTEGER,consent_version TEXT,created_at TEXT,purged_at TEXT);
+   INSERT INTO users VALUES ('account:a'),('account:b');
+   INSERT INTO consent_records VALUES (10,'account:a','cloud_texts',1,'v1','1',NULL),(20,'account:b','cloud_texts',1,'v1','1',NULL);`);
+ serverDb.exec(readFileSync(require.resolve('../assistant/freshMediaStore.sql'),'utf8'));
+ receiver.exec(FRESH_MEDIA_LOCAL_SCHEMA);
+ const run=async(sql,params)=>receiver.prepare(sql).run(...params);
+ const query=async(sql,params)=>receiver.prepare(sql).all(...params);
+ const e=await fixture(),payload=await buildEnvelope(e),id='fm-'+'a'.repeat(32);
+ const owner={ownerId:'account:a',grantId:'10'},other={ownerId:'account:b',grantId:'20'};
+ const binding=values=>Object.fromEntries(values.map((v,i)=>[String(i+1),v]));
+ const db=()=>({
+   get(sql,args,cb){try{cb(null,serverDb.prepare(sql).get(binding(args)));}catch(e){cb(e);}},
+   run(sql,args,cb){try{cb.call(serverDb.prepare(sql).run(binding(args)),null);}catch(e){cb(e);}},
+ });
+ const store=createFreshMediaStore({db,consentVersion:'v1',mint:()=>id,
+   validateRelease:makeEnvelopeVerification({loadTrustedEvidence:async()=>({...owner,evidence:e})})});
+ const app=express(),allow=(_req,_res,next)=>next();
+ let origin;
+ installFreshMediaRoutes(app,{store,jsonParser:express.json({limit:'8mb'}),
+   readLimit:allow,writeLimit:allow,canonicalOrigin:()=>origin,
+   currentGrant:async uid=>uid===owner.ownerId?owner.grantId:other.grantId,
+   requireUser:async(req,res)=>{
+     if(req.headers.cookie==='fixture=a')return {user:{id:owner.ownerId}};
+     if(req.headers.cookie==='fixture=b')return {user:{id:other.ownerId}};
+     res.sendStatus(401);return null;
+   },
+   requireCsrf:(req,res)=>{if(req.headers['x-csrf']==='test-only')return true;res.sendStatus(403);return false;}
+ });
+ const server=app.listen(0,'127.0.0.1');await new Promise(resolve=>server.once('listening',resolve));
+ t.after(()=>new Promise(resolve=>server.close(resolve)));
+ origin='http://127.0.0.1:'+server.address().port;
+ const sent=await fetch(origin+BASE,{method:'POST',headers:{origin,cookie:'fixture=a',
+   'content-type':'application/json','x-csrf':'test-only'},body:JSON.stringify(payload)});
+ assert.equal(sent.status,201);
+ let scope='account:a:epoch:1',cookie='fixture=a',session={accountId:owner.ownerId,grantId:owner.grantId};
+ let invalidate,opens=0;
+ const link='/library.html?fresh_media_v1='+id;
+ const controller=createFreshMediaColdLink({origin,currentScope:()=>scope,onState:()=>{},
+   subscribeInvalidation:f=>{invalidate=f;return ()=>{};},
+   fetchDelivery:(path,opts)=>fetch(origin+path,{...opts,headers:{cookie}}),
+   installVerified:async({delivery,releaseId,isCurrent})=>{
+     const result=await stageFreshMediaSnapshot({receipt:delivery,id:releaseId,session,isCurrent,run,query});
+     return {state:'committed',localTextId:result.id,releaseId:result.id,revision:result.revision};
+   },
+   openInstalled:async({releaseId,isCurrent})=>{
+     const r=await readFreshMediaSnapshot({id:releaseId,session,query,isCurrent});
+     if(!r||!isCurrent())return false;
+     assert.deepEqual(r.payload,payload);
+     opens++;
+     return true;
+   }
+ });
+ const opening=controller.navigate(link);
+ assert.equal(controller.getState().state,'pending');
+ assert.equal((await opening).state,'opened');
+ assert.equal((await controller.navigate(link)).state,'opened');
+ assert.equal(opens,1);
+ scope='account:b:epoch:2';cookie='fixture=b';session={accountId:other.ownerId,grantId:other.grantId};
+ invalidate();
+ assert.equal((await controller.navigate(link)).state,'unavailable');
+ assert.equal(await readFreshMediaSnapshot({id,session,query,isCurrent:()=>true}),null);
+ assert.equal(opens,1);
+});
