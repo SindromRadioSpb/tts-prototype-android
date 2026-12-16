@@ -51,6 +51,113 @@ async function fixture(dir){
   return {wav,evidence,f};
 }
 
+function addReturningShellFixture(app){
+  const {execFileSync}=require('node:child_process');
+  const root=path.join(__dirname,'../..'), previous='aa947a265e71b0c60456e3d39c01be0a131f9a2a';
+  const git=(args)=>execFileSync('git',['-C',root,...args],{maxBuffer:16*1024*1024});
+  const assets=new Map();
+  for(const line of git(['diff','--name-status',previous,'HEAD','--','public']).toString().trim().split(/\r?\n/)){
+    const [kind,name]=line.split('\t');
+    if(kind==='M')assets.set('/'+name.slice('public/'.length),git(['show',previous+':'+name]));
+    if(kind==='A')assets.set('/'+name.slice('public/'.length),null);
+  }
+  const alias=pathname=>({'/':'/index.html','/study-studio.html':'/index.html',
+    '/study-library.html':'/library.html'})[pathname]||pathname;
+  const state={old:false,holdOldInstall:false};
+  const file=(pathname,old)=>{
+    pathname=alias(pathname);
+    if(old&&assets.has(pathname))return assets.get(pathname);
+    const full=path.resolve(root,'public','.'+pathname);
+    const parent=path.join(root,'public')+path.sep;
+    if(!full.startsWith(parent)||!fs.existsSync(full)||!fs.statSync(full).isFile())return null;
+    return fs.readFileSync(full);
+  };
+  const configs=[false,true].map(old=>{
+    const src=(old?git(['show',previous+':server.js']):fs.readFileSync(path.join(root,'server.js'))).toString();
+    const shell=src.match(/const SHELL_INTEGRITY_PATHS = \[([\s\S]*?)\];/);
+    const sw=file('/sw.js',old).toString();
+    const version=sw.match(/const CACHE_VERSION = "v([^"]+)"/)?.[1];
+    const integrity=Object.fromEntries([...shell[1].matchAll(/"([^"]+)"/g)].map(([,key])=>{
+      const bytes=file(new URL(key,'http://127.0.0.1').pathname,old);
+      assert.ok(bytes,'fixture integrity asset exists: '+key);
+      return [key,createHash('sha256').update(bytes).digest('hex')];
+    }));
+    return {version,shellIntegrity:integrity};
+  });
+  app.get('/api/client-config',(req,res)=>res.set('Cache-Control','no-store')
+    .json(configs[(state.old||state.holdOldInstall&&Boolean(req.query.sw_install))?1:0]));
+  app.use((req,res,next)=>{
+    if(req.method!=='GET')return next();
+    const filename=alias(req.path);
+    if(req.path!==filename||(state.old&&assets.has(filename))){
+      const bytes=file(filename,state.old);
+      if(!bytes)return res.sendStatus(404);
+      return res.type(path.extname(filename)).set('Cache-Control','no-cache').send(bytes);
+    }
+    next();
+  });
+  return {...state,settings:state,next:configs[0].version,previous:configs[1].version};
+}
+async function returningProfile(browser,origin,url,fixture){
+  const ctx=await browser.newContext({serviceWorkers:'allow'});
+  try{
+    await ctx.addCookies([{name:'fixture',value:'a',url:origin}]);
+    await ctx.route('**/*',r=>r.request().url().startsWith(origin+'/')?r.continue():r.abort());
+    fixture.settings.old=true;
+    const setup=await ctx.newPage();
+    await setup.goto(origin+'/library.html');
+    await setup.waitForFunction(()=>!!navigator.serviceWorker.controller,{},{timeout:45000});
+    const version=async page=>await page.evaluate(()=>new Promise(resolve=>{
+      const worker=navigator.serviceWorker.controller;
+      if(!worker)return resolve(null);
+      const pairs=new MessageChannel();
+      const timer=setTimeout(()=>resolve(null),1200);
+      pairs.port1.onmessage=e=>{clearTimeout(timer);resolve(e.data?.version||null);};
+      worker.postMessage({type:'GET_VERSION'},[pairs.port2]);
+    }));
+    assert.equal(await version(setup),fixture.previous);
+    await setup.evaluate(()=>localStorage.setItem('lp-fixture-returning-profile','retained'));
+    await setup.close();
+    fixture.settings.old=false;
+    fixture.settings.holdOldInstall=true;
+    const reopened=await ctx.newPage();
+    const link=new URL(url);link.hash='room=hub';
+    await reopened.goto(link.href);
+    assert.equal(await version(reopened),fixture.previous);
+    assert.equal(await reopened.locator('tr[data-fresh-row]').count(),0,'old shell cannot show the new route');
+    const offered=reopened.locator('.room-update-toast .ru-upd');
+    await offered.waitFor({timeout:30000});
+    fixture.settings.holdOldInstall=false;
+    await offered.click();
+    await reopened.locator('tr[data-fresh-row]').nth(5).waitFor({timeout:45000});
+    await reopened.waitForFunction(wanted=>(document.getElementById('roomFooterVersion')?.textContent||'').includes(wanted),
+      fixture.next,{timeout:30000});
+    const t=Date.now();
+    while(await version(reopened)!==fixture.next&&Date.now()-t<12000)await new Promise(r=>setTimeout(r,200));
+    assert.equal(await version(reopened),fixture.next);
+    const finalUrl=new URL(reopened.url());
+    assert.equal(finalUrl.searchParams.get('fresh_media_v1'),link.searchParams.get('fresh_media_v1'));
+    assert.equal(finalUrl.hash,link.hash);
+    assert.equal(await reopened.evaluate(()=>localStorage.getItem('lp-fixture-returning-profile')),'retained');
+    assert.equal(await reopened.locator('tr[data-fresh-row] summary').count(),6);
+    const button=reopened.locator('tr[data-row-idx="1"] button');await button.waitFor();
+    await reopened.locator('#roomContent audio').evaluate(a=>{
+      window.returningProof=[];
+      for(const type of ['playing','pause'])a.addEventListener(type,e=>{window.returningProof.push([e.type,a.currentTime]);},{once:true});
+    });
+    await button.click();
+    await reopened.waitForFunction(()=>window.returningProof?.length===2);
+    const trace=await reopened.evaluate(()=>window.returningProof);
+    assert.equal(trace[0][0],'playing');assert.ok(Math.abs(trace[0][1]-3.55)<.18);
+    assert.equal(trace[1][0],'pause');assert.ok(Math.abs(trace[1][1]-4.60)<.24);
+    assert.equal(await reopened.locator('tr[data-row-idx="3"] button').count(),0);
+    assert.equal(await offered.count(),0);
+    return {old:fixture.previous,new:fixture.next,link_preserved:true,local_data_retained:true,trace};
+  }finally{
+    fixture.settings.old=false;fixture.settings.holdOldInstall=false;
+    await ctx.close();
+  }
+}
 async function main(){
   const dir=process.env.FRESH_MEDIA_FIXTURE_DIR;
   assert.ok(dir,'Set FRESH_MEDIA_FIXTURE_DIR to the generated six-row audio fixture directory');
@@ -95,6 +202,7 @@ async function main(){
     if(!/(?:^|;\s*)fixture=a(?:;|$)/.test(req.get('cookie')||''))return res.sendStatus(401);
     return res.json({ok:true,user:{id:owner.ownerId,role:'user'},csrf:'fixture',consents:{cloud_texts:{granted:true,version:'v2'}}});
   });
+  const returning=process.env.FRESH_MEDIA_RETURNING_UI==='1'?addReturningShellFixture(app):null;
   app.use(express.static(path.join(__dirname,'../../public')));
   const server=app.listen(0,'127.0.0.1');let browser;
   try{
@@ -250,10 +358,11 @@ async function main(){
         other_account_visible_rows:0,repeat:out,local_preview:previewUrl,expires_minutes:120}));
       await new Promise(resolve=>setTimeout(resolve,2*60*60*1000));
     }
+    const returningResult=returning?await returningProfile(browser,origin,url,returning):null;
     db.exec(`INSERT INTO consent_records VALUES('fixture-revoked','fixture-account-a','cloud_texts',0,'v1','2',NULL)`);
     assert.equal((await fetch(origin+originalPath,{headers:envA})).status,403);
     console.log(JSON.stringify({ok:true,scope:'candidate Hall + worker, loopback only',url_preserved:true,
-      real_studio_ui:studioUiVerified,visible_rows:6,context_rows:6,replay_rows:5,other_account_visible_rows:0,repeat:out}));
+      real_studio_ui:studioUiVerified,visible_rows:6,context_rows:6,replay_rows:5,other_account_visible_rows:0,repeat:out,returning: returningResult}));
   }finally{
     await browser?.close();await new Promise(ok=>server.close(ok));db.close();
   }

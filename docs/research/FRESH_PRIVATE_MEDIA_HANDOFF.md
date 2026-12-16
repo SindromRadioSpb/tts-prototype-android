@@ -183,3 +183,24 @@ With FRESH_MEDIA_LOCAL_PREVIEW=1, the verified run leaves a two-hour,
 loopback-only synthetic replay preview that does not need file import.
 The fixture WAV is generated and served only from the loopback test host.
 No paid recognition, returning-app update, production or iPhone was tested.
+
+### Returning Chrome check
+
+FRESH_MEDIA_STUDIO_UI=1 and FRESH_MEDIA_RETURNING_UI=1 exercise the actual
+previous shell 3.11.1042 from the baseline commit and the candidate
+3.11.1043 on the same disposable browser origin. In returning Chrome the
+normal update action brought the candidate and kept the release query and
+canonical Room hash, as well as the existing profile test marker. All six
+context rows rendered, the deliberate timing gap stayed without a replay
+button, and row 2 replay ran from 3.550 to 4.601 seconds. No import or
+storage reset on the receiver was used. Production and iPhone remain open.
+
+### ASR seam, mocked windows
+
+Before the fix, two repetitions at 884.920–885.005 and 885.075–885.160 s
+collapsed in both fresh and resumed paths. The candidate requires
+significant overlapping intervals and a reciprocal one-to-one match;
+separate or ambiguous observations remain. The jittered observation of
+one utterance is emitted once. Fresh and resumed output agrees, and
+the resumed mock requests only the second window. No paid recognition
+or real recording was used for the seam test.
