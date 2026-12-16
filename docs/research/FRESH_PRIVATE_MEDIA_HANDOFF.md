@@ -155,3 +155,15 @@ Latest HTTP-only loopback checks passed. Cloud browser launch still needs a
 working Chromium; the bundled executable is absent, the official download
 returned 403, and the managed browser could not reach loopback. No browser
 pass, production change, or device acceptance is claimed.
+
+### Windows Chrome acceptance, 16 December
+
+The candidate Hall/SQLite worker passed in an isolated desktop Chrome context
+against the loopback server. The same private URL rendered six rows and six
+context entries. Five rows had replay and the unverified row had none. The
+identical utterances started/stopped at 3.550/4.606 s and 12.058/13.125 s,
+against target bounds 3.550–4.600 s and 12.050–13.100 s. A second account
+rendered zero private rows and revocation blocked the verified original.
+The browser assertion was scoped to the player inside the Hall content, not
+the dormant standard Room audio element. Actual Studio UI import/saving,
+the returning service-worker profile, deployment and iPhone remain open.

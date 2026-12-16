@@ -150,7 +150,7 @@ async function main(){
     const out=[];
     for(const i of f.expected.duplicate_order_indices){
       const [start,end]=f.expected.approved_replay_ranges_ms[i].map(x=>x/1000);
-      await page.locator('audio').evaluate(el=>{
+      await page.locator('#roomContent audio').evaluate(el=>{
         window.proof=[];
         for(const event of ['playing','pause'])el.addEventListener(event,e=>{
           window.proof.push({event,time:el.currentTime,trusted:e.isTrusted});
