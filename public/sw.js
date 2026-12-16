@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.1034";
+const CACHE_VERSION = "v3.11.1035";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -272,7 +272,7 @@ const PRECACHE_URLS = [
   "/js/studio-karaoke.js",
   // Studio Ingest W1 — import panel (URL/file → text, client-side extraction UI).
   "/js/studio-import-resume.js?v=789",
-  "/js/studio-import.js?v=1034",
+  "/js/studio-import.js?v=1035",
   "/js/iphone-downloader-core.js?v=1",
   "/js/iphone-downloader-entry.js?v=1",
   "/download-media.html",
@@ -347,7 +347,7 @@ const PRECACHE_URLS = [
   // to the ranged-file transport — the very transport S12.5 exists to retire (T2 review).
   "/js/mp3-slice.js",
   // Gemini Transcribe Ф0 (docs/superpowers/specs/2026-12-15-gemini-transcribe-design.md).
-  "/js/transcribe-client.js?v=1031",
+  "/js/transcribe-client.js?v=1035",
   "/js/transcribe-resume-store.js?v=1031",
   "/js/word-timing-layer.js?v=1010",
   "/js/row-word-timing.js?v=1031",
@@ -416,9 +416,9 @@ const PRECACHE_URLS = [
   // i18n
   "/i18n/index.js",
   "/i18n/index.js?v=999",
-  "/i18n/locales/ru.js?v=1034",
-  "/i18n/locales/en.js?v=1034",
-  "/i18n/locales/he.js?v=1034",
+  "/i18n/locales/ru.js?v=1035",
+  "/i18n/locales/en.js?v=1035",
+  "/i18n/locales/he.js?v=1035",
   // Local DB layer (OPFS + wa-sqlite WASM glue)
   "/db/wa-sqlite.mjs",
   "/db/wa-sqlite.wasm",

@@ -897,9 +897,26 @@
     return [asr, tr, { key: "studio.import.whoStore" }];
   }
 
+  // Owner, 2026-12-16: recognition may use its own Gemini key (a free-tier project) — the translation key's
+  // project can run out of prepaid credits (HTTP 402). Empty: recognition uses the translation key, as before.
+  var ASR_KEY_LS = "v3.geminiAsrKey";
+  function asrKey(w) {
+    var own = "";
+    try { own = String(w.localStorage.getItem(ASR_KEY_LS) || "").trim(); } catch (_) {}
+    if (own) return own;
+    try { return typeof w.geminiKeyGet === "function" ? String(w.geminiKeyGet() || "") : ""; } catch (_) { return ""; }
+  }
+  function asrKeySave(w, value) {
+    var v = String(value || "").trim();
+    try { if (v) w.localStorage.setItem(ASR_KEY_LS, v); else w.localStorage.removeItem(ASR_KEY_LS); } catch (_) {}
+  }
+  function asrKeyOwn(w) {
+    try { return !!String(w.localStorage.getItem(ASR_KEY_LS) || "").trim(); } catch (_) { return false; }
+  }
+
   if (typeof window === "undefined") {
     if (typeof module !== "undefined" && module.exports) {
-      module.exports = { whoLines: whoLines, wordsToSegments: wordsToSegments, retryWaitParams: retryWaitParams, audioYoutubeChoice: audioYoutubeChoice, chooseTrackHint: chooseTrackHint, pluralCategory: pluralCategory, uniqueLangCount: uniqueLangCount,
+      module.exports = { asrKey: asrKey, asrKeySave: asrKeySave, whoLines: whoLines, wordsToSegments: wordsToSegments, retryWaitParams: retryWaitParams, audioYoutubeChoice: audioYoutubeChoice, chooseTrackHint: chooseTrackHint, pluralCategory: pluralCategory, uniqueLangCount: uniqueLangCount,
                           runWindowedAsr: runWindowedAsr, clipSegmentsToRange: clipSegmentsToRange,
                           ASR_CLIP_TOLERANCE_SEC: ASR_CLIP_TOLERANCE_SEC, isStaleTab: isStaleTab,
                           mediaSourceSha: mediaSourceSha, rowEditMetaForSave: rowEditMetaForSave,
@@ -1110,22 +1127,32 @@
   function updateAudioActionLabel() {
     var button = $("v3ImportAudioGo");
     if (!button || !pendingAudio) return;
+    // Owner, 2026-12-16: one button. The old «recognize» button stays in the page (off screen) for the code that
+    // reads it; «Распознать и создать материал» carries its state, its resume count and its price.
+    var make = $("v3ImportAudioMake");
     var copyPending = !!(pendingAudio.preparedCopy && pendingAudio.preparedCopy.required && !pendingAudio.preparedCopy.saved);
     button.disabled = !!pendingAudio.isVideo && (!window.MediaReadiness.canStartAsr(pendingAudio.mediaReadiness) || copyPending);
+    if (make) make.disabled = button.disabled;
     if (selectedAudioProvider() === "local") {
       button.textContent = tr("studio.import.localAsrGo");
+      if (make) make.textContent = tr("studio.import.audioMakeLocal");
       return;
     }
     if (selectedAudioProvider() === "gemini-words") {
-      button.textContent = wordsResume && wordsResume.done
+      var resuming = wordsResume && wordsResume.done;
+      button.textContent = resuming
         ? tr("studio.import.wordsGoResume", { k: wordsResume.done, n: wordsResume.windowCount })
         : tr("studio.import.wordsGo");
+      if (make) make.textContent = resuming
+        ? tr("studio.import.audioMakeResume", { k: wordsResume.done, n: wordsResume.windowCount })
+        : tr("studio.import.audioMake");
       return;
     }
     var est = window.AsrTranscript.estimateLongJob(pendingAudio.durationSec, {
       video: cloudAsrSendsVideo(), chunkSize: window.TableChunks.CHUNK_SIZE });
-    button.textContent = tr("studio.import.audioGo") +
-      " (≈$" + Math.max(0.01, est.totalUsd).toFixed(2) + " · ~" + est.minutes + " " + tr("studio.import.minShort") + ")";
+    var price = " (≈$" + Math.max(0.01, est.totalUsd).toFixed(2) + " · ~" + est.minutes + " " + tr("studio.import.minShort") + ")";
+    button.textContent = tr("studio.import.audioGo") + price;
+    if (make) make.textContent = tr("studio.import.audioMake") + price;
   }
 
   function preparedCopyPending() {
@@ -1260,6 +1287,8 @@
     if (audioInput) audioInput.disabled = b;
     var ab = $("v3ImportAudioGo");
     if (ab) ab.disabled = b;
+    var am = $("v3ImportAudioMake");
+    if (am) am.disabled = b;
     var ap = $("v3ImportAudioProvider");
     if (ap) ap.disabled = b;
     var at = $("v3ImportLocalAsrToken");
@@ -2700,7 +2729,7 @@
     $("v3ImportAudioInfo").hidden = true;
     pendingAudio = null;
     if (!isVideo && selectedAudioProvider() !== "local") {
-      var key = typeof window.geminiKeyGet === "function" ? window.geminiKeyGet() : "";
+      var key = asrKey(window);
       if (!key) { showAudioRejection(file.name, "studio.import.errNoKey"); return; }
     } else if (!isVideo && !window.LocalAsrClient.getPairingToken()) {
       showAudioRejection(file.name, "studio.import.localAsrPairingRequired"); return;
@@ -3042,7 +3071,7 @@
     if (selectedAudioProvider() === "gemini-words") return transcribeAudioWords();
     pendingAudio.asrMethod = "gemini-asr";
     pendingAudio.asrModel = window.AsrTranscript.ASR_MODEL;
-    var key = typeof window.geminiKeyGet === "function" ? window.geminiKeyGet() : "";
+    var key = asrKey(window);
     if (!key) { setStatus("studio.import.errNoKey"); return; }
     // Транскрипция длинного файла — десятки минут и реальные деньги владельца (R16); прогон
     // СТАРЫМ кодом стоит ровно столько же, а результат приходится выбрасывать. Проверка стоит
@@ -3216,7 +3245,7 @@
   var wordsRecognition = null;   // AbortController текущего прогона («Остановить»)
   var wordsResume = null;        // незавершённая запись этого файла (по имени и длине) — для кнопки
   var wordsCountdown = null;
-  var WORDS_REASONS = { AUDIO_NOT_INGESTED: 1, NO_SPEECH: 1, KEY: 1, QUOTA: 1, QUOTA_DAY: 1, OVERLOADED: 1, FORMAT: 1, TRUNCATED: 1, ABORTED: 1 };
+  var WORDS_REASONS = { AUDIO_NOT_INGESTED: 1, NO_SPEECH: 1, KEY: 1, QUOTA: 1, QUOTA_DAY: 1, BILLING: 1, OVERLOADED: 1, FORMAT: 1, TRUNCATED: 1, ABORTED: 1 };
 
   function wordsResumeStore() {
     try { return window.TranscribeResumeStore && window.indexedDB ? window.TranscribeResumeStore.createStore(window.TranscribeResumeStore.idbBackend()) : null; }
@@ -3239,7 +3268,7 @@
 
   async function transcribeAudioWords() {
     var TC = window.TranscribeClient, RS = window.TranscribeResumeStore;
-    var key = typeof window.geminiKeyGet === "function" ? window.geminiKeyGet() : "";
+    var key = asrKey(window);
     if (!key) { setStatus("studio.import.errNoKey"); return; }
     if (await pageIsStale()) { setStatus("studio.import.errStaleTab"); return; }
     if (window.TranscribeNotice) window.TranscribeNotice.ensureNoticeShown({ t: tr });
@@ -4145,11 +4174,27 @@
       Promise.resolve(window.AssistantStudio.load()).then(function () { paintWho.loading = false; paintWho(); }, function () { paintWho.loading = false; });
     }
     var opt = sel && sel.options && sel.selectedIndex >= 0 ? sel.options[sel.selectedIndex] : null;
-    var lines = whoLines({ asr: selectedAudioProvider(), hasKey: !!(typeof window.geminiKeyGet === "function" && window.geminiKeyGet()),
+    var lines = whoLines({ asr: selectedAudioProvider(), hasKey: !!asrKey(window), ownAsrKey: asrKeyOwn(window),
       translator: sel ? sel.value : "", translatorName: opt ? String(opt.textContent || "").trim() : "",
       assistantName: c ? String(c.assistant_name || c.client_name || "") : "" });
     while (box.firstChild) box.removeChild(box.firstChild);
     lines.forEach(function (l) { var p = document.createElement("p"); p.textContent = tr(l.key, l.params); box.appendChild(p); });
+    paintAsrKeyState();
+  }
+  function paintAsrKeyState() {
+    var st = $("v3ImportAsrKeyState");
+    if (st) st.textContent = tr(asrKeyOwn(window) ? "studio.import.asrKeyOwn" : "studio.import.asrKeyShared");
+  }
+  function saveAsrKey() {
+    var input = $("v3ImportAsrKey");
+    if (!input || !String(input.value || "").trim()) return;
+    asrKeySave(window, input.value);
+    input.value = "";
+    paintWho();
+  }
+  function clearAsrKey() {
+    asrKeySave(window, "");
+    paintWho();
   }
   // Ф1.2c: one button — recognize, then the material task (its dialog names the title and the translator).
   async function transcribeAndMake() {
@@ -5137,7 +5182,7 @@
                            openDownrFromField: openDownrFromField, chooseDownloadedMedia: chooseDownloadedMedia,
                            discardDownrHandoff: discardDownrHandoff,
                            onFileChosen: onFileChosen, chooseAudioFile: chooseAudioFile, onAudioChosen: onAudioChosen, transcribeAudio: transcribeAudio,
-                           stopRecognition: stopRecognition, onAudioYtChanged: onAudioYtChanged, transcribeAndMake: transcribeAndMake, paintWho: paintWho,
+                           stopRecognition: stopRecognition, onAudioYtChanged: onAudioYtChanged, saveAsrKey: saveAsrKey, clearAsrKey: clearAsrKey, transcribeAndMake: transcribeAndMake, paintWho: paintWho,
                            discardResume: discardResume, pairLocalAsrAuto: pairLocalAsrAuto, onBuildProviderChanged: onBuildProviderChanged, saveBuildKey: saveBuildKey,
                            onAudioProviderChanged: onAudioProviderChanged, pairLocalAsr: pairLocalAsr,
                            onLocalAsrTokenChanged: onLocalAsrTokenChanged,

@@ -78,6 +78,8 @@
     var body = String(bodyText || '');
     if (status === 401 || status === 403 || (status === 400 && /api key/i.test(body))) return { code: 'KEY', retryable: false };
     if (status === 429) return /per day/i.test(body) ? { code: 'QUOTA_DAY', retryable: false } : { code: 'QUOTA', retryable: true };
+    // 402: the key's AI Studio project ran out of prepaid credits — every call fails until it is topped up.
+    if (status === 402) return { code: 'BILLING', retryable: false };
     if (status === 500 || status === 503) return { code: 'OVERLOADED', retryable: true };
     if (status === 400 && /mime_type|unsupported/i.test(body)) return { code: 'FORMAT', retryable: false };
     return { code: 'OTHER', retryable: false };

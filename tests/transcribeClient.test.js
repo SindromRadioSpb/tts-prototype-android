@@ -243,3 +243,10 @@ test('Ф1.1 Stop during a retry pause ends the wait without another request', as
   assert.equal(n, 1);
   assert.ok(Date.now() - t0 < 2000);
 });
+
+// Live run 2026-12-16: a key whose AI Studio project ran out of prepaid credits answers 402 to every call.
+// Retrying cannot help; the person has to top up or use another key — it is named, not «try again».
+test('402 prepayment depleted is BILLING, not retryable', () => {
+  const r = T.classifyTranscribeError(402, '{"error":{"code":402,"message":"Your prepayment credits are depleted.","status":"RESOURCE_EXHAUSTED"}}');
+  assert.deepEqual(r, { code: 'BILLING', retryable: false });
+});

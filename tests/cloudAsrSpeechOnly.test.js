@@ -52,7 +52,7 @@ function run(overrides) {
     },
   }, overrides || {});
   vm.createContext(context);
-  vm.runInContext(source.slice(start, end), context);
+  vm.runInContext("function asrKey(w) { return w.geminiKeyGet(); }\n" + source.slice(start, end), context);
   return { context, uploads, statuses, video };
 }
 

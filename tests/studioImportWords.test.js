@@ -66,3 +66,34 @@ test("Ф1.2c the one button chains recognition and the material task", () => {
   assert.match(fn, /await transcribeAudio\(\)/);
   assert.match(fn, /await useTextAndPrepare\(\)/);
 });
+
+// Owner, live run 2026-12-16: two buttons («Распознать и создать материал» and «Распознать по словам») — one stays.
+test("one button: the old recognize button is off screen, the new one carries its resume count and state", () => {
+  const fs = require("node:fs"), path = require("node:path");
+  const html = fs.readFileSync(path.join(__dirname, "..", "public", "index.html"), "utf8");
+  assert.match(html, /<button type="button" id="v3ImportAudioGo" class="btn-secondary" hidden style="display:none"/);
+  const js = fs.readFileSync(path.join(__dirname, "..", "public", "js", "studio-import.js"), "utf8");
+  const fn = js.slice(js.indexOf("function updateAudioActionLabel"), js.indexOf("function preparedCopyPending"));
+  assert.match(fn, /\$\("v3ImportAudioMake"\)/);
+  assert.match(fn, /studio\.import\.audioMakeResume/);
+  assert.match(fn, /studio\.import\.audioMakeLocal/);
+  const busy = js.slice(js.indexOf('var ab = $("v3ImportAudioGo");'), js.indexOf('var ab = $("v3ImportAudioGo");') + 200);
+  assert.match(busy, /v3ImportAudioMake/);
+});
+
+// Owner, 2026-12-16: recognition needs its own key — the translation key's project can be out of credits (402).
+test("asrKey: own recognition key first, the translation key otherwise", () => {
+  const store = {}, w = { localStorage: { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } },
+    geminiKeyGet: () => "TRANSLATE" };
+  assert.equal(SI.asrKey(w), "TRANSLATE");
+  SI.asrKeySave(w, "  ASR1  ");
+  assert.equal(store["v3.geminiAsrKey"], "ASR1");
+  assert.equal(SI.asrKey(w), "ASR1");
+  SI.asrKeySave(w, "");
+  assert.equal(SI.asrKey(w), "TRANSLATE");
+  const js = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "public", "js", "studio-import.js"), "utf8");
+  for (const fn of ["function transcribeAudioWords", "async function transcribeAudio()"]) {
+    const body = js.slice(js.indexOf(fn), js.indexOf(fn) + 1200);
+    assert.match(body, /asrKey\(window\)/, fn);
+  }
+});
