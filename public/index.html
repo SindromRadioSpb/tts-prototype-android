@@ -14041,7 +14041,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
      of its own, but must load before studio-import.js which consumes it in transcribeAudio(). -->
 <script src="/js/mp3-slice.js"></script>
 <script src="/js/asr-m4a-slice.js?v=1042"></script>
-<script src="/js/transcribe-client.js?v=1042"></script>
+<script src="/js/transcribe-client.js?v=1044"></script>
 <script src="/js/transcribe-resume-store.js?v=1042"></script>
 <script src="/js/word-timing-layer.js?v=1010"></script>
 <script src="/js/row-word-timing.js?v=1031"></script>
@@ -14156,7 +14156,7 @@ async function v3EnsureApkgExport() {
     // tests/i18n.smoke.js (Suite 10) валит сборку при расхождении.
     // Потребители: stale-tab guard транскрипции (studio-import.js), штамп
     // провенанса asr.codeVersion, source_client_version синка (cloud-sync.js).
-    window.APP_VERSION = "3.11.1042";
+    window.APP_VERSION = "3.11.1044";
 
     // ── LOCAL MODE (OPFS storage on device) ───────────────────────────────────
     // D5 kill switch: if a previous /api/client-config response stashed
