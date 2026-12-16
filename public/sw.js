@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.1042";
+const CACHE_VERSION = "v3.11.1044";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -348,7 +348,7 @@ const PRECACHE_URLS = [
   "/js/mp3-slice.js",
   // Gemini Transcribe Ф0 (docs/superpowers/specs/2026-12-15-gemini-transcribe-design.md).
   "/js/asr-m4a-slice.js?v=1042",
-  "/js/transcribe-client.js?v=1042",
+  "/js/transcribe-client.js?v=1044",
   "/js/transcribe-resume-store.js?v=1042",
   "/js/word-timing-layer.js?v=1010",
   "/js/row-word-timing.js?v=1031",
