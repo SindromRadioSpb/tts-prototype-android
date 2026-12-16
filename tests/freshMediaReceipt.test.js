@@ -48,3 +48,36 @@ test('rejects internally inconsistent timing and row identity even with matching
    await assert.rejects(validateFreshMediaReceipt(id,make(p)),{code:'INVALID_RELEASE_RECEIPT'});
  }
 });
+
+test('durable receiver writes one complete snapshot and never overwrites a different release',async t=>{
+ const {DatabaseSync}=require('node:sqlite');
+ const {FRESH_MEDIA_LOCAL_SCHEMA,stageFreshMediaSnapshot,readFreshMediaSnapshot,removeFreshMediaGrant}=
+   await import('../public/db/fresh-media-snapshot.mjs');
+ const db=new DatabaseSync(':memory:');t.after(()=>db.close());
+ db.exec(FRESH_MEDIA_LOCAL_SCHEMA);
+ const run=async(sql,args)=>db.prepare(sql).run(...args);
+ const query=async(sql,args)=>db.prepare(sql).all(...args);
+ const session={accountId:'a',grantId:'g1'};
+ const other={accountId:'b',grantId:'g1'},newGrant={accountId:'a',grantId:'g2'};
+ let current=true;
+ const options={session,run,query,isCurrent:()=>current,id};
+ const old=make(),diff=packet();diff.lesson_rows[0].ru='Конечно';
+ let writes=0;
+ await assert.rejects(stageFreshMediaSnapshot({...options,receipt:{...old,revision:'rev:'+'f'.repeat(64)},
+   run:async()=>{writes++;}}),{code:'INVALID_RELEASE_RECEIPT'});
+ assert.equal(writes,0);
+ assert.deepEqual(await stageFreshMediaSnapshot({...options,receipt:old}),{id,revision:old.revision});
+ assert.deepEqual(await stageFreshMediaSnapshot({...options,receipt:old}),{id,revision:old.revision});
+ await assert.rejects(stageFreshMediaSnapshot({...options,receipt:make(diff)}),{code:'FRESH_MEDIA_LOCAL_CONFLICT'});
+ assert.deepEqual((await readFreshMediaSnapshot(options)).payload,old.payload);
+ assert.equal(await readFreshMediaSnapshot({...options,session:other}),null);
+ assert.equal(await readFreshMediaSnapshot({...options,session:newGrant}),null);
+ await stageFreshMediaSnapshot({...options,session:newGrant,receipt:make(diff)});
+ current=false;
+ assert.equal(await readFreshMediaSnapshot(options),null);
+ await assert.rejects(stageFreshMediaSnapshot({...options,receipt:old}),{code:'FRESH_MEDIA_CANCELLED'});
+ current=true;
+ await removeFreshMediaGrant({...session,run});
+ assert.equal(await readFreshMediaSnapshot(options),null);
+ assert.deepEqual((await readFreshMediaSnapshot({...options,session:newGrant})).payload,diff);
+});
