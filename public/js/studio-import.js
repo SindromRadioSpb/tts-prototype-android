@@ -1172,10 +1172,11 @@
     }
     if (selectedAudioProvider() === "gemini-words") {
       var resuming = wordsResume && wordsResume.done;
-      button.textContent = resuming
+      var ready = resuming && wordsResume.done === wordsResume.windowCount;
+      button.textContent = ready ? tr("studio.import.wordsGoCached") : resuming
         ? tr("studio.import.wordsGoResume", { k: wordsResume.done, n: wordsResume.windowCount })
         : tr("studio.import.wordsGo");
-      if (make) make.textContent = resuming
+      if (make) make.textContent = ready ? tr("studio.import.audioMakeCached") : resuming
         ? tr("studio.import.audioMakeResume", { k: wordsResume.done, n: wordsResume.windowCount })
         : tr("studio.import.audioMake");
       return;
@@ -2957,7 +2958,7 @@
     return true;
   }
 
-  async function lockCanonicalMediaIdentity() {
+  async function lockCanonicalMediaIdentity(preferStreaming) {
     if (!pendingAudio) return false;
     if (preparedCopyPending()) {
       setStatus("studio.import.mediaSaveRequired");
@@ -2977,11 +2978,11 @@
       pendingAudio.mediaReadiness = { outcome: "BLOCKED", reason: "acquired_opfs_identity_mismatch", next_action: "repeat-remote-acquisition" };
       renderMediaReadiness(); setStatus("studio.import.mediaShaMismatch"); return false;
     }
-    // A video may be many gigabytes: hash it in slices and keep no buffer (it is saved from the
-    // file). Audio stays in memory because the sliced-mp3 transport cuts chunks out of it.
-    var buf = pendingAudio.isVideo ? null : await pendingAudio.file.arrayBuffer();
-    var actualSha = pendingAudio.isVideo
-      ? await window.MediaStore.sha256File(pendingAudio.file)
+    // The MP3 frame slicer uses an ArrayBuffer; blob-window formats need only a streaming hash.
+    var streaming = pendingAudio.isVideo || preferStreaming;
+    var buf = streaming ? null : await pendingAudio.file.arrayBuffer();
+    var actualSha = streaming
+      ? await window.MediaStore.sha256File(pendingAudio.file, { chunkBytes: 2 * 1024 * 1024 })
       : await window.MediaStore.sha256Hex(buf);
     var expectedSha = pendingAudio.mediaReadiness && pendingAudio.mediaReadiness.canonical_sha256;
     if (pendingAudio.isVideo && expectedSha && actualSha !== expectedSha) {
@@ -3280,7 +3281,7 @@
   // U+2066/U+2069 (LRI/PDI) держат диапазон LTR в любом контексте и невидимы в ru/en.
   // ── Ф1.1: Gemini Transcribe по словам — окна с докачкой и длинные повторы ───────────────────
   var wordsRecognition = null;   // AbortController текущего прогона («Остановить»)
-  var wordsResume = null;        // незавершённая запись этого файла (по имени и длине) — для кнопки
+  var wordsResume = null;        // кеш окон этого файла (по имени и длине) — для кнопки
   var wordsCountdown = null;
   var WORDS_REASONS = { AUDIO_NOT_INGESTED: 1, NO_SPEECH: 1, KEY: 1, QUOTA: 1, QUOTA_DAY: 1, BILLING: 1, OVERLOADED: 1, FORMAT: 1, TRUNCATED: 1, ABORTED: 1 };
 
@@ -3317,7 +3318,9 @@
     showWordsStop(true);
     try {
       setStatus("studio.import.audioUploading");
-      if (!await lockCanonicalMediaIdentity()) return;
+      var pickedMp3 = /^audio\/(mpeg|mp3)$/i.test(pendingAudio.mime || "") || /\.mp3$/i.test(pendingAudio.name || "");
+      if (!await lockCanonicalMediaIdentity(!pickedMp3)) return;
+      pendingAudio.streamingMediaHash = !pickedMp3;
       var blob, mime, bytes = null;
       pendingAudio.asrAudioSource = pendingAudio.isVideo ? "video-file" : "audio-file";
       if (speechFromCompanion()) {
@@ -3342,16 +3345,38 @@
           bytes = pendingAudio.buf ? new Uint8Array(pendingAudio.buf) : new Uint8Array(await blob.arrayBuffer());
         }
       }
-      var plan = TC.windowPlan({}, { bytes: bytes, durationSec: pendingAudio.durationSec, mimeType: mime });
+      var planned = await TC.prepareWindowPlan({}, { blob: blob, bytes: bytes, durationSec: pendingAudio.durationSec, mimeType: mime, fileName: pendingAudio.name });
       var store = wordsResumeStore();
-      var meta = { engine: TC.MODEL, sha256: pendingAudio.asrSpeechSha256 || pendingAudio.sha256, durationSec: pendingAudio.durationSec, plan: plan, name: pendingAudio.name || "" };
+      function checkpointMeta(ticket) {
+        return { engine: TC.MODEL + (ticket.checkpointVersion ? "@" + ticket.checkpointVersion : ""),
+          sha256: pendingAudio.asrSpeechSha256 || pendingAudio.sha256, durationSec: pendingAudio.durationSec,
+          plan: ticket.plan, name: pendingAudio.name || "" };
+      }
+      var meta = checkpointMeta(planned);
       var rkey = store && meta.sha256 ? RS.resumeKey(meta) : null;
       var prior = rkey ? await store.get(rkey).catch(function () { return null; }) : null;
-      // Сохранения окон идут параллельно распознаванию следующего; очистка и подсказка «продолжить»
-      // ждут их — иначе запоздавшая запись последнего окна воскрешает уже завершённую докачку.
-      var savingWindows = [];
+      // A completed legacy whole-file result is still reusable; never pay to recognize it again.
+      if (rkey && !prior && planned.legacy) {
+        var legacyMeta = checkpointMeta(planned.legacy), legacyKey = RS.resumeKey(legacyMeta);
+        var old = await store.get(legacyKey).catch(function () { return null; });
+        if (old && old.done === 1 && old.windowCount === 1) {
+          planned = planned.legacy; meta = legacyMeta; rkey = legacyKey; prior = old;
+        }
+      }
+      var plan = planned.plan;
+      if (planned.fallbackReason && !(prior && prior.done === plan.length)) toast("studio.import.wordsSingleUpload", "warning");
       var runDone = prior ? prior.done || 0 : 0;
-      asrRunMark({ name: pendingAudio.name || "", durationSec: pendingAudio.durationSec, n: plan.length, k: runDone });
+      var checkpointWarned = false;
+      function warnCheckpoint() {
+        if (checkpointWarned) return;
+        checkpointWarned = true;
+        toast("studio.import.wordsCheckpointUnavailable", "warning");
+      }
+      if (!rkey) warnCheckpoint();
+      function markCheckpoint() {
+        asrRunMark({ name: pendingAudio.name || "", durationSec: pendingAudio.durationSec, n: plan.length, k: runDone });
+      }
+      markCheckpoint();
       setStatus("studio.import.audioTranscribing");
       var result = await TC.transcribeFile({
         apiKey: key, fetch: window.fetch.bind(window),
@@ -3363,27 +3388,27 @@
         },
       }, {
         blob: blob, mimeType: mime, durationSec: pendingAudio.durationSec, signal: ctrl.signal,
-        doneWindows: prior ? prior.windows : [],
+        doneWindows: prior ? prior.windows : [], preparedPlan: planned,
         onProgress: function (p) {
           stopWordsCountdown();
           if (p.windows > 1) setStatus("studio.import.wordsWindow", { k: p.window + 1, n: p.windows });
         },
-        onWindowDone: function (win) {
-          if (rkey) savingWindows.push(store.putWindow(rkey, meta, win.index, win).catch(function () {}));
-          runDone += 1;
-          asrRunMark({ name: pendingAudio.name || "", durationSec: pendingAudio.durationSec, n: plan.length, k: Math.min(runDone, plan.length) });
+        onWindowDone: async function (win) {
+          if (!rkey) return;
+          try {
+            runDone = Math.max(runDone, await store.putWindow(rkey, meta, win.index, win));
+            markCheckpoint();
+          } catch (_) { warnCheckpoint(); } // Keep running; do not advertise an unwritten checkpoint.
         },
       });
       stopWordsCountdown();
-      await Promise.all(savingWindows);
-      if (rkey) await store.clear(rkey).catch(function () {});
       wordsResume = null;
       var A2 = window.AsrTranscript;
       var segments = wordsToSegments(result.words);
       var parsed = { language: "he", segments: segments, warnings: [] };
       pendingAudio.asrWords = result.words;
       pendingAudio.asrWindows = plan;
-      pendingAudio.asrTransport = plan.length > 1 ? "sliced-mp3" : "single-file";
+      pendingAudio.asrTransport = planned.mode === "single" ? "single-file" : planned.mode;
       pendingAudio.sliceLog = null;
       pendingAudio.asrSeams = [];
       pendingAudio.coverageGaps = A2.findCoverageGaps(segments, pendingAudio.durationSec);
@@ -3398,23 +3423,26 @@
       if (!segments.length) { setStatus("studio.import.errNoSpeech"); return; }
       pendingAudio.parsed = parsed;
       pendingAudio.validation = A2.validateSegments(segments, pendingAudio.durationSec);
-      showPreview({
+      var snapshotSaved = showPreview({
         kind: "audio", source: pendingAudio.name, method: "gemini-transcribe", model: TC.MODEL,
         warnings: pendingAudio.validation.timingOk ? [] : ["ASR_TIMING_INVALID"],
         summary: pendingAudio.asrSummary,
         text: pendingAudio.validation.segments.map(function (s) { return s.text; }).join("\n"),
       });
+      // Do not clear the keyed windows cache here: another import can overwrite the
+      // singleton preview snapshot. Keep recent windows until TTL/normal cache eviction.
+      if (!await snapshotSaved && runDone < plan.length) warnCheckpoint();
     } catch (e) {
       stopWordsCountdown();
       var code = e && WORDS_REASONS[e.code] ? e.code : "OTHER";
       // the recognition key, when it is its own, is named — not «the Studio settings» where it does not live
       var reasonKey = code === "KEY" && asrKeyOwn(window) ? "studio.import.asrKeyDenied" : "transcribe.error." + code;
       var reason = tr(reasonKey);
-      var done = e && Array.isArray(e.doneWindows) ? e.doneWindows.filter(Boolean).length : 0;
+      var done = runDone || 0;
       if (e && e.windowCount > 1 && done > 0) setStatus("studio.import.wordsFailedPartial", { reason: reason, k: done, n: e.windowCount });
       else setStatus(reasonKey);
       if (code === "KEY" || code === "BILLING") { var box = $("v3ImportAsrKeyBox"); if (box) box.open = true; }
-      Promise.all(savingWindows || []).then(refreshWordsResume).catch(function () {});
+      refreshWordsResume().catch(function () {});
     } finally {
       asrRunClear();
       wordsRecognition = null;
@@ -3500,6 +3528,7 @@
   }
 
   function showPreview(p) {
+    var snapshotSaved = null;
     pending = p;
     $("v3ImportPreview").value = p.text;
     if (p.kind === "audio") {
@@ -3508,7 +3537,7 @@
         editable.dataset.resumeBound = "1";
         editable.addEventListener("input", function () { if (pending && pending.kind === "audio") persistRecognitionSoon(); });
       }
-      persistRecognition();
+      snapshotSaved = persistRecognition();
     }
     var provKey = p.kind === "audio" && p.method === "local-faster-whisper"
       ? "studio.import.provAudioLocal"
@@ -3540,6 +3569,7 @@
       refreshOcrDraftUi();
     }
     setStatus(null);
+    return snapshotSaved;
   }
 
   function refreshOcrDraftUi() {
@@ -4186,10 +4216,10 @@
   var persistTimer = null;
 
   function persistRecognition() {
-    if (!resumeStore || !pending || pending.landed || !pendingAudio) return;
+    if (!resumeStore || !pending || pending.landed || !pendingAudio) return Promise.resolve(false);
     var preview = $("v3ImportPreview");
     var record = window.StudioImportResume.snapshot(pending, pendingAudio, preview ? preview.value : null);
-    if (record) resumeStore.save(record).catch(function () {});
+    return record ? resumeStore.save(record).then(function (saved) { return saved === true; }, function () { return false; }) : Promise.resolve(false);
   }
 
   // Ф1.2b: the link field under the chosen recording; its value rides on pendingAudio so a resumed recognition keeps it.

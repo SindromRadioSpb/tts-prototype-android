@@ -1,6 +1,6 @@
 // Ф1.1 докачка распознавания (spec 2026-12-15-transcribe-f1-studio-words-design.md §3.4): готовые окна
 // длинной записи переживают отказ Google и перезагрузку страницы. Запись — по ключу
-// {движок, sha256 файла, длительность, план окон}; 7 дней, не больше 5 незавершённых записей.
+// {движок, sha256 файла, длительность, план окон}; 7 дней, не больше 5 записей, включая недавно завершённые.
 (function (root, factory) {
   var api = factory();
   if (typeof module === 'object' && module.exports) module.exports = api;
@@ -16,10 +16,16 @@
     return [meta.engine, meta.sha256, Math.round(Number(meta.durationSec) * 1000), plan].join('|');
   }
 
-  // backend: { get(key), put(entry), remove(key), all() } — Promise-based; entry.key is the key.
+  // update(key, fn) reads and replaces/removes an entry in a single transaction.
   function memoryBackend() {
     var map = new Map();
+    function copy(e) { return e == null ? null : JSON.parse(JSON.stringify(e)); }
     return {
+      update: async function (k, fn) {
+        var next = fn(copy(map.get(k)));
+        if (next == null) map.delete(k); else map.set(k, copy(next));
+        return copy(next);
+      },
       get: async function (k) { return map.has(k) ? JSON.parse(JSON.stringify(map.get(k))) : null; },
       put: async function (e) { map.set(e.key, JSON.parse(JSON.stringify(e))); },
       remove: async function (k) { map.delete(k); },
@@ -49,6 +55,22 @@
       });
     }
     return {
+      update: function (k, fn) {
+        return open().then(function (db) {
+          return new Promise(function (resolve, reject) {
+            var tx = db.transaction(STORE, 'readwrite'), store = tx.objectStore(STORE);
+            var req = store.get(k), next, error;
+            req.onsuccess = function () {
+              try {
+                next = fn(req.result || null);
+                if (next == null) store.delete(k); else store.put(next);
+              } catch (e) { error = e; tx.abort(); }
+            };
+            tx.oncomplete = function () { resolve(next); };
+            tx.onerror = tx.onabort = function () { reject(error || tx.error); };
+          });
+        });
+      },
       get: function (k) { return run('readonly', function (s) { return s.get(k); }).then(function (r) { return r || null; }); },
       put: function (e) { return run('readwrite', function (s) { return s.put(e); }); },
       remove: function (k) { return run('readwrite', function (s) { return s.delete(k); }); },
@@ -58,34 +80,47 @@
 
   function createStore(backend, opts) {
     var now = (opts && opts.now) || function () { return Date.now(); };
-    async function fresh(entry) {
-      if (!entry) return null;
-      if (now() - entry.updatedAt > TTL_MS) { await backend.remove(entry.key); return null; }
-      return entry;
+    function fresh(entry) {
+      return entry && now() - entry.updatedAt <= TTL_MS ? entry : null;
+    }
+    function count(entry) {
+      return entry.windows.filter(function (w) { return w && Array.isArray(w.words); }).length;
     }
     return {
       get: async function (key) {
-        var e = await fresh(await backend.get(key));
+        var e = fresh(await backend.get(key));
         if (!e) return null;
-        var done = e.windows.filter(function (w) { return w && Array.isArray(w.words); }).length;
+        var done = count(e);
         return { key: e.key, name: e.name, windowCount: e.windows.length, done: done, windows: e.windows, updatedAt: e.updatedAt };
       },
       putWindow: async function (key, meta, index, win) {
-        var e = await fresh(await backend.get(key));
-        if (!e) e = { key: key, name: meta.name || '', windows: (meta.plan || []).map(function () { return null; }) };
-        e.windows[index] = { words: win.words };
-        e.updatedAt = now();
-        await backend.put(e);
-        var rest = (await backend.all()).filter(function (x) { return x.key !== key; })
-          .sort(function (a, b) { return b.updatedAt - a.updatedAt; });
-        for (var i = MAX_ENTRIES - 1; i < rest.length; i++) await backend.remove(rest[i].key);
+        var e = await backend.update(key, function (prev) {
+          var entry = fresh(prev) || { key: key, name: meta.name || '', windows: (meta.plan || []).map(function () { return null; }) };
+          entry.windows[index] = { words: win.words };
+          entry.updatedAt = now();
+          return entry;
+        });
+        // Pruning is best effort: its failure cannot turn an already committed window into a false failure.
+        try {
+          var rest = (await backend.all()).filter(function (x) { return x.key !== key; })
+            .sort(function (a, b) { return b.updatedAt - a.updatedAt; });
+          for (var i = 0; i < rest.length; i++) {
+            var old = rest[i];
+            if (i >= MAX_ENTRIES - 1 || !fresh(old)) {
+              await backend.update(old.key, function (current) {
+                return current && current.updatedAt === old.updatedAt ? null : current;
+              });
+            }
+          }
+        } catch (_) {}
+        return count(e);
       },
-      // Незавершённые записи (для подсказки «можно продолжить» до хэширования файла).
+      // Кеш для подсказки о докачке или повторном использовании до хэширования файла.
       list: async function () {
         var out = [];
         var all = await backend.all();
         for (var i = 0; i < all.length; i++) {
-          var e = await fresh(all[i]);
+          var e = fresh(all[i]);
           if (e) out.push({ key: e.key, name: e.name, windowCount: e.windows.length, done: e.windows.filter(function (w) { return w && Array.isArray(w.words); }).length, updatedAt: e.updatedAt });
         }
         return out;

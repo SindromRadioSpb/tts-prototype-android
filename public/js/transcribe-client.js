@@ -228,6 +228,59 @@
     return chunks.map(function (c) { return { startSec: c.startSec, endSec: c.endSec }; });
   }
 
+  // Opt-in file planner: hashes/leases remain owned by the caller. Prepared plans cannot be
+  // reused for a different Blob. M4A v1 and the old one-request checkpoint have distinct keys.
+  var SHELL_M4A_PLAN = 'm4a-aac-lc-v1', prepared = new WeakMap();
+  function recordPlan(o, mode, reason, chunks, legacy) {
+    var duration = Number(o.durationSec) || 0;
+    var plan = chunks ? chunks.map(function (c) {
+      return Object.freeze({ startSec: c.startSec, endSec: c.endSec });
+    }) : [Object.freeze({ startSec: 0, endSec: duration })];
+    var ticket = Object.freeze({
+      plan: Object.freeze(plan), mode: mode, fallbackReason: reason || null,
+      checkpointVersion: mode === 'sliced-m4a' ? SHELL_M4A_PLAN : null,
+      legacy: legacy || null
+    });
+    prepared.set(ticket, { blob: o.blob, duration: duration, mime: o.mimeType, chunks: chunks });
+    return ticket;
+  }
+  function isM4a(o) {
+    return /^audio\/(?:mp4|m4a|x-m4a)(?:\s*;|$)/i.test(o.mimeType || '') || /\.m4a$/i.test(o.fileName || (o.blob && o.blob.name) || '');
+  }
+  async function prepareWindowPlan(deps, o) {
+    deps = deps || {}; o = o || {};
+    var duration = Number(o.durationSec) || 0;
+    if (duration <= WINDOW_SEC) return recordPlan(o, 'single', null, null);
+    if (isM4a(o)) {
+      var lib = deps.AsrM4aSlice || globalThis.AsrM4aSlice;
+      var wf = deps.asrWindows || (globalThis.AsrTranscript && globalThis.AsrTranscript.asrWindows);
+      if (!lib || !wf) return recordPlan(o, 'single', 'splitter-unavailable', null);
+      if (!o.blob) return recordPlan(o, 'single', 'source-unavailable', null);
+      try {
+        var meta = await lib.inspect(o.blob);
+        var mediaDuration = meta.count * meta.delta / meta.scale;
+        // At most one AAC frame between browser metadata and the verified timeline.
+        if (Math.abs(duration - mediaDuration) > meta.delta / meta.scale)
+          return recordPlan(o, 'single', 'duration-mismatch', null);
+        var req = wf(mediaDuration);
+        if (!Array.isArray(req) || req.length < 2 || req.length > 32)
+          return recordPlan(o, 'single', 'window-layout', null);
+        var c = req.map(function (w) { return lib.windowBlob(meta, w.startSec, w.endSec); });
+        if (c[0].startSec !== 0 || Math.abs(c[c.length - 1].endSec - mediaDuration) > meta.delta / meta.scale ||
+            c.some(function(w,i){ return i && !(w.startSec > c[i-1].startSec && w.startSec < c[i-1].endSec && w.endSec > c[i-1].endSec); }))
+          return recordPlan(o, 'single', 'window-layout', null);
+        return recordPlan(o, 'sliced-m4a', null, c, recordPlan(o, 'single', 'legacy-checkpoint', null));
+      } catch (e) {
+        return recordPlan(o, 'single', e && e.code === 'M4A_SLICE_UNSUPPORTED' ? 'unsupported-m4a-layout' : 'm4a-metadata-read-failed', null);
+      }
+    }
+    if (/mpeg|mp3/i.test(o.mimeType || '')) {
+      var mp3 = chunksOf(deps, o.bytes || (o.blob && new Uint8Array(await o.blob.arrayBuffer())), o);
+      if (mp3 && mp3.length >= 2) return recordPlan(o, 'sliced-mp3', null, mp3);
+    }
+    return recordPlan(o, 'single', 'unsupported-format', null);
+  }
+
   // opts.doneWindows — готовые окна прошлого захода (по индексу, слова уже в абсолютном времени): не запрашиваются.
   // opts.onWindowDone — после каждого нового окна; opts.signal — «Остановить». Ошибка несёт doneWindows и windowCount.
   async function transcribeFile(deps, opts) {
@@ -237,10 +290,13 @@
     var signal = o.signal || null;
     var done = Array.isArray(o.doneWindows) ? o.doneWindows : [];
     var net = signal ? Object.assign({}, deps, { fetch: function (url, init) { return deps.fetch(url, Object.assign({}, init, { signal: signal })); } }) : deps;
-    var needsBytes = durationSec > WINDOW_SEC && /mpeg|mp3/i.test(o.mimeType || '');
-    var chunks = needsBytes ? chunksOf(deps, new Uint8Array(await o.blob.arrayBuffer()), o) : null;
-    var call = async function (blob, dur) {
-      var up = await withRetry(deps, function () { return uploadAudio(net, blob, o.mimeType); }, signal);
+    var storedPlan = o.preparedPlan && prepared.get(o.preparedPlan);
+    if (o.preparedPlan && (!storedPlan || storedPlan.blob !== o.blob || storedPlan.duration !== durationSec || storedPlan.mime !== o.mimeType))
+      throw fail('WINDOW_PLAN_MISMATCH', 'Window plan does not match this source file');
+    var needsBytes = !storedPlan && durationSec > WINDOW_SEC && /mpeg|mp3/i.test(o.mimeType || '');
+    var chunks = storedPlan ? storedPlan.chunks : (needsBytes ? chunksOf(deps, new Uint8Array(await o.blob.arrayBuffer()), o) : null);
+    var call = async function (blob, dur, mimeType) {
+      var up = await withRetry(deps, function () { return uploadAudio(net, blob, mimeType || o.mimeType); }, signal);
       return withRetry(deps, function () { return transcribeOnce(net, Object.assign({}, o, { fileUri: up.uri, mimeType: up.mimeType, durationSec: dur })); }, signal);
     };
     var ready = function (w) { return w && Array.isArray(w.words); };
@@ -251,7 +307,7 @@
       else {
         try { one = await call(o.blob, durationSec); }
         catch (e) { e.doneWindows = [null]; e.windowCount = 1; throw e; }
-        if (o.onWindowDone) o.onWindowDone({ index: 0, windows: 1, startSec: 0, endSec: durationSec, words: one.words });
+        if (o.onWindowDone) await o.onWindowDone({ index: 0, windows: 1, startSec: 0, endSec: durationSec, words: one.words });
       }
       if (!one.words.length && !one.text.trim()) throw fail('NO_SPEECH', 'No speech recognized');
       return { text: one.text, words: one.words, windows: 1 };
@@ -262,11 +318,11 @@
       if (ready(done[k])) { per[k] = { startSec: c.startSec, endSec: c.endSec, words: done[k].words }; continue; }
       progress({ window: k, windows: chunks.length });
       var n;
-      try { n = await call(new Blob([c.bytes], { type: o.mimeType }), c.endSec - c.startSec); }
+      try { n = await call(c.blob || new Blob([c.bytes], { type: o.mimeType }), c.endSec - c.startSec, c.blob && c.blob.type); }
       catch (e) { e.doneWindows = per.slice(); e.windowCount = chunks.length; throw e; }
       // char_start/char_end относятся к тексту окна; после шва текст собирается из слов заново.
       per[k] = { startSec: c.startSec, endSec: c.endSec, words: shiftWords(n.words, Math.round(c.startSec * 1000)).map(function (w) { return Object.assign(w, { char_start: null, char_end: null }); }) };
-      if (o.onWindowDone) o.onWindowDone({ index: k, windows: chunks.length, startSec: c.startSec, endSec: c.endSec, words: per[k].words });
+      if (o.onWindowDone) await o.onWindowDone({ index: k, windows: chunks.length, startSec: c.startSec, endSec: c.endSec, words: per[k].words });
     }
     var words = stitchWindowWords(per);
     if (!words.length) throw fail('NO_SPEECH', 'No speech in any window');
@@ -280,6 +336,7 @@
     transcribeOnce: transcribeOnce,
     transcribeFile: transcribeFile,
     windowPlan: windowPlan,
+    prepareWindowPlan: prepareWindowPlan,
     RETRY_DELAYS_MS: RETRY_DELAYS_MS,
     stitchWindowWords: stitchWindowWords,
     shiftWords: shiftWords,
