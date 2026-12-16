@@ -157,26 +157,6 @@
   var SEAM_TOL_MS = 300;
   function seamKey(text) { return String(text || '').normalize('NFC').replace(/[\u0591-\u05C7]/g, '').replace(/[^\p{L}\p{N}]/gu, ''); }
 
-  function seamOverlap(a, b) {
-    if (!seamKey(a.text) || seamKey(a.text) !== seamKey(b.text) ||
-        Math.abs(a.start_ms - b.start_ms) > SEAM_TOL_MS ||
-        !Number.isFinite(a.end_ms) || !Number.isFinite(b.end_ms)) return 0;
-    var shortest = Math.min(a.end_ms - a.start_ms, b.end_ms - b.start_ms);
-    var intersection = Math.min(a.end_ms, b.end_ms) - Math.max(a.start_ms, b.start_ms);
-    if (shortest <= 0 || intersection < shortest / 2) return 0;
-    var union = Math.max(a.end_ms, b.end_ms) - Math.min(a.start_ms, b.start_ms);
-    var ratio = intersection / union;
-    return ratio >= 0.35 ? ratio : 0;
-  }
-  function bestSeamMatch(word, options) {
-    var best = null, high = 0, other = 0;
-    options.forEach(function (candidate) {
-      var score = seamOverlap(word, candidate);
-      if (score > high) { other = high; high = score; best = candidate; }
-      else if (score > other) other = score;
-    });
-    return best && (other === 0 || high - other >= 0.15) ? best : null;
-  }
   function stitchWindowWords(perWindow) {
     var out = [];
     for (var k = 0; k < perWindow.length; k++) {
@@ -184,18 +164,14 @@
       var lo = k === 0 ? -Infinity : (w.startSec + perWindow[k - 1].endSec) / 2 * 1000;
       var hi = k === perWindow.length - 1 ? Infinity : (perWindow[k + 1].startSec + w.endSec) / 2 * 1000;
       var prevZone = out.filter(function (x) { return x.start_ms >= lo - SEAM_TOL_MS; });
-      var incoming = (w.words || []).filter(function (x) {
-        return x.start_ms != null && x.start_ms >= lo - SEAM_TOL_MS && x.start_ms < hi + SEAM_TOL_MS;
+      (w.words || []).forEach(function (x) {
+        if (x.start_ms == null || x.start_ms < lo - SEAM_TOL_MS || x.start_ms >= hi + SEAM_TOL_MS) return;
+        if (x.start_ms < lo + SEAM_TOL_MS) {
+          var dup = prevZone.some(function (y) { return seamKey(y.text) === seamKey(x.text) && Math.abs(y.start_ms - x.start_ms) <= SEAM_TOL_MS; });
+          if (dup) return;
+        }
+        out.push(x);
       });
-      var nearSeam = incoming.filter(function (x) { return x.start_ms < lo + SEAM_TOL_MS; });
-      // A repeated word is not a duplicate unless the two source observations
-      // support the same occurrence. Keep nonoverlapping and ambiguous timings.
-      // Reciprocal matching prevents one old observation erasing multiple words.
-      var matched = new Set(nearSeam.filter(function (x) {
-        var old = bestSeamMatch(x, prevZone);
-        return old && bestSeamMatch(old, nearSeam) === x;
-      }));
-      incoming.forEach(function (x) { if (!matched.has(x)) out.push(x); });
     }
     return out.sort(function (a, b) { return a.start_ms - b.start_ms; });
   }

@@ -80,15 +80,13 @@ local save intact and the receipt says delivery was not confirmed.
    browser profile, not staging SQL, a visible button, or seek-only evidence.
    Test missing/wrong/revoked source (text remains readable where authorized),
    verified repeated utterances (separate intervals), and the explicit hole.
-5. Separately test durable ASR resume across two controlled windows. The
-   17-second synthetic audio does not cover more than one real planner window.
-6. Design the private link as part of delivery, not as a local ID lookup. Use
+5. Design the private link as part of delivery, not as a local ID lookup. Use
    a versioned release identifier, resolve it within the current account/grant,
    and open the installed lesson only after the receiver commit. Do not redirect
    through the legacy `?my_text=` early missing-ID path or use the assistant
    catalog event as evidence of successful delivery. Do not auto-open after
    navigation, sign-out, or account changes.
-7. Only then stage the release, test the production synthetic flow, and invite
+6. Only then stage the release, test the production synthetic flow, and invite
    the owner to open one private link in Chrome on iPhone without re-upload.
 
 ## Cold-link acceptance
@@ -195,12 +193,13 @@ context rows rendered, the deliberate timing gap stayed without a replay
 button, and row 2 replay ran from 3.550 to 4.601 seconds. No import or
 storage reset on the receiver was used. Production and iPhone remain open.
 
-### ASR seam, mocked windows
+### Physical iPhone acceptance (pending)
 
-Before the fix, two repetitions at 884.920–885.005 and 885.075–885.160 s
-collapsed in both fresh and resumed paths. The candidate requires
-significant overlapping intervals and a reciprocal one-to-one match;
-separate or ambiguous observations remain. The jittered observation of
-one utterance is emitted once. Fresh and resumed output agrees, and
-the resumed mock requests only the second window. No paid recognition
-or real recording was used for the seam test.
+Use Chrome on a physical iPhone as the primary browser. Safari is a
+supplementary check. On the PC create a new synthetic lesson in Studio,
+then open the receipt link under the same test account without re-import.
+Check cold and returning entry, six context rows, five controls, distinct
+playback of both repeated lines and no control on row four. Check refusal
+for another account and after consent revocation. Verify that edits and
+progress on a separate synthetic control lesson survive. Record both
+browsers independently. Desktop Chrome does not establish iPhone results.
