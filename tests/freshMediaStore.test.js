@@ -62,7 +62,9 @@ test('new grant does not revive old data; pending cleanup stays closed',async t=
   const fresh={ownerId:'a',grantId:'4'};
   assert.equal(await store.read(a,old.id),null);
   assert.equal((await store.publish(fresh,proof('ב'))).error,'CONSENT_REQUIRED');
-  sqlite.exec("DELETE FROM assistant_fresh_media WHERE grant_id='1'; UPDATE consent_records SET purged_at='4' WHERE id=3");
+  assert.deepEqual(await store.purgeBeforeRevocation('a','3'),{removed:1});
+  assert.equal((await store.publish(fresh,proof('б'))).error,'CONSENT_REQUIRED');
+  sqlite.exec("UPDATE consent_records SET purged_at='4' WHERE id=3");
   assert.equal(await store.read(fresh,old.id),null);
   assert.equal((await store.publish(fresh,proof('ב'))).ok,true);
 });
@@ -85,4 +87,25 @@ test('two concurrent candidates do not exceed quota',async t=>{
   const result=await Promise.all([store.publish(a,proof('א')),store.publish(a,proof('ב'))]);
   assert.equal(result.filter(r=>r.ok).length,1);
   assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM assistant_fresh_media').get().n,1);
+});
+
+
+test('delayed revocation cleanup never deletes a newer grant, other owner or old learner tables',async t=>{
+  const {sqlite,store,proof,a,b}=fixture(t);
+  const first=await store.publish(a,proof('א'));
+  const separate=await store.publish(b,proof('נ'));
+  sqlite.exec("INSERT INTO consent_records VALUES(3,'a','cloud_texts',0,'v1','1','done'),(4,'a','cloud_texts',1,'v1','1',NULL)");
+  const fresh={ownerId:'a',grantId:'4'};
+  const second=await store.publish(fresh,proof('ב'));
+  assert.equal(second.ok,true);
+  for(const [owner,id] of [['b','3'],['a','1'],['a','missing']]){
+    assert.deepEqual(await store.purgeBeforeRevocation(owner,id),{removed:0});
+  }
+  assert.deepEqual(await store.purgeBeforeRevocation('a','3'),{removed:1});
+  assert.deepEqual(await store.purgeBeforeRevocation('a','3'),{removed:0});
+  assert.deepEqual(sqlite.prepare('SELECT id FROM assistant_fresh_media ORDER BY id').all().map(x=>x.id),
+    [second.id,separate.id].sort());
+  assert.equal(await store.read(fresh,first.id),null);
+  assert.equal((await store.read(fresh,second.id)).ok,true);
+  assert.equal(sqlite.prepare('SELECT id FROM learner_artifacts').get().id,'old');
 });

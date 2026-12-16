@@ -92,6 +92,25 @@ function createFreshMediaStore({db,validateRelease,consentVersion,consentKey='cl
     if(!shape(payload)) return null;
     return {...receipt(row),payload};
   }
-  return Object.freeze({publish,read});
+  // Called by the internal revoke hook or sweep before acknowledging deletion.
+  // Scope to the specified revoke even if the owner has since granted again.
+  // Do not stamp purged_at here: the identity layer owns the combined deletion,
+  // including other cloud_texts stores and the authoritative evidence store.
+  async function purgeBeforeRevocation(ownerId,revokeId) {
+    if(typeof ownerId!=='string'||!ownerId||typeof revokeId!=='string'||!revokeId) {
+      throw new TypeError('Scoped revocation required');
+    }
+    const removed=await run(`DELETE FROM assistant_fresh_media
+      WHERE user_id=?1 AND EXISTS (
+        SELECT 1 FROM consent_records r JOIN consent_records g
+          ON g.user_id=r.user_id AND g.consent_key=r.consent_key
+        WHERE r.user_id=?1 AND CAST(r.id AS TEXT)=?2 AND r.consent_key=?3
+          AND r.granted=0 AND g.granted=1 AND CAST(g.id AS TEXT)=assistant_fresh_media.grant_id
+          AND (g.created_at<r.created_at OR (g.created_at=r.created_at AND g.id<r.id))
+      )`,[ownerId,revokeId,consentKey]);
+    return {removed};
+  }
+
+  return Object.freeze({publish,read,purgeBeforeRevocation});
 }
 module.exports={createFreshMediaStore};
