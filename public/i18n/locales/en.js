@@ -4448,6 +4448,7 @@ window.I18N_LOCALES.en = {
       wordsRetryWait: "Google is overloaded — retrying in {time} (attempt {attempt} of {of}). You can stop: finished parts are kept.",
       wordsGoCached: "Use completed transcription",
       audioMakeCached: "Create from completed transcription",
+      wordsSingleUpload: "This file cannot be split. It will be recognized in one request. If interrupted, the file will have to be sent again.",
       wordsCheckpointUnavailable: "Some transcription results could not be saved. Closing the page may require redoing unsaved parts.",
       wordsFailedPartial: "{reason} {k} of {n} parts are done and saved. To continue, choose the same file and press “Continue recognition” — even after a reload, within 7 days.",
       wordsStop: "Stop",

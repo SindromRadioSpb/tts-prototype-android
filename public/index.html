@@ -14040,6 +14040,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <!-- S12.5 sliced-mp3 transport — pure mp3 frame-map slicer (window.Mp3Slice), no cross-deps
      of its own, but must load before studio-import.js which consumes it in transcribeAudio(). -->
 <script src="/js/mp3-slice.js"></script>
+<script src="/js/asr-m4a-slice.js?v=1042"></script>
 <script src="/js/transcribe-client.js?v=1042"></script>
 <script src="/js/transcribe-resume-store.js?v=1042"></script>
 <script src="/js/word-timing-layer.js?v=1010"></script>
@@ -14084,7 +14085,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <script src="/js/studio-retell.js"></script>
 
 <!-- W1 Studio Ingest client — Import modal (URL/file/photo → #inputText). -->
-<script src="/js/studio-import-resume.js?v=789" defer></script>
+<script src="/js/studio-import-resume.js?v=1042" defer></script>
 <script src="/js/studio-import.js?v=1042" defer></script>
 <script src="/js/iphone-downloader-core.js?v=1" defer></script>
 <script src="/js/iphone-downloader-entry.js?v=1" defer></script>

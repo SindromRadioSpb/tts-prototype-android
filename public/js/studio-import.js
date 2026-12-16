@@ -2958,7 +2958,7 @@
     return true;
   }
 
-  async function lockCanonicalMediaIdentity() {
+  async function lockCanonicalMediaIdentity(preferStreaming) {
     if (!pendingAudio) return false;
     if (preparedCopyPending()) {
       setStatus("studio.import.mediaSaveRequired");
@@ -2978,11 +2978,11 @@
       pendingAudio.mediaReadiness = { outcome: "BLOCKED", reason: "acquired_opfs_identity_mismatch", next_action: "repeat-remote-acquisition" };
       renderMediaReadiness(); setStatus("studio.import.mediaShaMismatch"); return false;
     }
-    // A video may be many gigabytes: hash it in slices and keep no buffer (it is saved from the
-    // file). Audio stays in memory because the sliced-mp3 transport cuts chunks out of it.
-    var buf = pendingAudio.isVideo ? null : await pendingAudio.file.arrayBuffer();
-    var actualSha = pendingAudio.isVideo
-      ? await window.MediaStore.sha256File(pendingAudio.file)
+    // The MP3 frame slicer uses an ArrayBuffer; blob-window formats need only a streaming hash.
+    var streaming = pendingAudio.isVideo || preferStreaming;
+    var buf = streaming ? null : await pendingAudio.file.arrayBuffer();
+    var actualSha = streaming
+      ? await window.MediaStore.sha256File(pendingAudio.file, { chunkBytes: 2 * 1024 * 1024 })
       : await window.MediaStore.sha256Hex(buf);
     var expectedSha = pendingAudio.mediaReadiness && pendingAudio.mediaReadiness.canonical_sha256;
     if (pendingAudio.isVideo && expectedSha && actualSha !== expectedSha) {
@@ -3318,7 +3318,9 @@
     showWordsStop(true);
     try {
       setStatus("studio.import.audioUploading");
-      if (!await lockCanonicalMediaIdentity()) return;
+      var pickedMp3 = /^audio\/(mpeg|mp3)$/i.test(pendingAudio.mime || "") || /\.mp3$/i.test(pendingAudio.name || "");
+      if (!await lockCanonicalMediaIdentity(!pickedMp3)) return;
+      pendingAudio.streamingMediaHash = !pickedMp3;
       var blob, mime, bytes = null;
       pendingAudio.asrAudioSource = pendingAudio.isVideo ? "video-file" : "audio-file";
       if (speechFromCompanion()) {
@@ -3343,11 +3345,26 @@
           bytes = pendingAudio.buf ? new Uint8Array(pendingAudio.buf) : new Uint8Array(await blob.arrayBuffer());
         }
       }
-      var plan = TC.windowPlan({}, { bytes: bytes, durationSec: pendingAudio.durationSec, mimeType: mime });
+      var planned = await TC.prepareWindowPlan({}, { blob: blob, bytes: bytes, durationSec: pendingAudio.durationSec, mimeType: mime, fileName: pendingAudio.name });
       var store = wordsResumeStore();
-      var meta = { engine: TC.MODEL, sha256: pendingAudio.asrSpeechSha256 || pendingAudio.sha256, durationSec: pendingAudio.durationSec, plan: plan, name: pendingAudio.name || "" };
+      function checkpointMeta(ticket) {
+        return { engine: TC.MODEL + (ticket.checkpointVersion ? "@" + ticket.checkpointVersion : ""),
+          sha256: pendingAudio.asrSpeechSha256 || pendingAudio.sha256, durationSec: pendingAudio.durationSec,
+          plan: ticket.plan, name: pendingAudio.name || "" };
+      }
+      var meta = checkpointMeta(planned);
       var rkey = store && meta.sha256 ? RS.resumeKey(meta) : null;
       var prior = rkey ? await store.get(rkey).catch(function () { return null; }) : null;
+      // A completed legacy whole-file result is still reusable; never pay to recognize it again.
+      if (rkey && !prior && planned.legacy) {
+        var legacyMeta = checkpointMeta(planned.legacy), legacyKey = RS.resumeKey(legacyMeta);
+        var old = await store.get(legacyKey).catch(function () { return null; });
+        if (old && old.done === 1 && old.windowCount === 1) {
+          planned = planned.legacy; meta = legacyMeta; rkey = legacyKey; prior = old;
+        }
+      }
+      var plan = planned.plan;
+      if (planned.fallbackReason && !(prior && prior.done === plan.length)) toast("studio.import.wordsSingleUpload", "warning");
       var runDone = prior ? prior.done || 0 : 0;
       var checkpointWarned = false;
       function warnCheckpoint() {
@@ -3371,7 +3388,7 @@
         },
       }, {
         blob: blob, mimeType: mime, durationSec: pendingAudio.durationSec, signal: ctrl.signal,
-        doneWindows: prior ? prior.windows : [],
+        doneWindows: prior ? prior.windows : [], preparedPlan: planned,
         onProgress: function (p) {
           stopWordsCountdown();
           if (p.windows > 1) setStatus("studio.import.wordsWindow", { k: p.window + 1, n: p.windows });
@@ -3391,7 +3408,7 @@
       var parsed = { language: "he", segments: segments, warnings: [] };
       pendingAudio.asrWords = result.words;
       pendingAudio.asrWindows = plan;
-      pendingAudio.asrTransport = plan.length > 1 ? "sliced-mp3" : "single-file";
+      pendingAudio.asrTransport = planned.mode === "single" ? "single-file" : planned.mode;
       pendingAudio.sliceLog = null;
       pendingAudio.asrSeams = [];
       pendingAudio.coverageGaps = A2.findCoverageGaps(segments, pendingAudio.durationSec);

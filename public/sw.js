@@ -271,7 +271,7 @@ const PRECACHE_URLS = [
   // offset parity with the server's SSML marks; timing sidecars are lazy, not precached).
   "/js/studio-karaoke.js",
   // Studio Ingest W1 — import panel (URL/file → text, client-side extraction UI).
-  "/js/studio-import-resume.js?v=789",
+  "/js/studio-import-resume.js?v=1042",
   "/js/studio-import.js?v=1042",
   "/js/iphone-downloader-core.js?v=1",
   "/js/iphone-downloader-entry.js?v=1",
@@ -347,6 +347,7 @@ const PRECACHE_URLS = [
   // to the ranged-file transport — the very transport S12.5 exists to retire (T2 review).
   "/js/mp3-slice.js",
   // Gemini Transcribe Ф0 (docs/superpowers/specs/2026-12-15-gemini-transcribe-design.md).
+  "/js/asr-m4a-slice.js?v=1042",
   "/js/transcribe-client.js?v=1042",
   "/js/transcribe-resume-store.js?v=1042",
   "/js/word-timing-layer.js?v=1010",

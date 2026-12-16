@@ -79,8 +79,10 @@ test("a file's SHA-256 is computed in slices and equals the one-shot digest", as
 
 test("video identity is hashed from the file and saved from the file, not from one big buffer", () => {
   const studio = fs.readFileSync(path.join(__dirname, "../public/js/studio-import.js"), "utf8");
-  const start = studio.indexOf("async function lockCanonicalMediaIdentity()");
+  const start = studio.indexOf("async function lockCanonicalMediaIdentity(");
   const body = studio.slice(start, studio.indexOf("async function transcribeAudioLocal()", start));
-  assert.match(body, /pendingAudio\.isVideo[\s\S]*MediaStore\.sha256File\(pendingAudio\.file/);
+  assert.match(body, /streaming = pendingAudio\.isVideo \|\| preferStreaming/);
+  assert.match(body, /streaming[\s\S]*MediaStore\.sha256File\(pendingAudio\.file/);
+  assert.match(studio, /lockCanonicalMediaIdentity\(!pickedMp3\)/, "word ASR streams non-MP3 media by default");
   assert.match(studio, /saveMedia\(pendingAudio\.buf \|\| pendingAudio\.file, fileName\)/);
 });

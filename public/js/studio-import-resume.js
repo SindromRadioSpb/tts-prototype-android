@@ -73,8 +73,9 @@
   async function verifyFile(record, file, store) {
     if (!record || !file || !store) return { ok: false, reason: "NO_FILE" };
     if (record.size != null && Number(file.size) !== Number(record.size)) return { ok: false, reason: "SIZE_MISMATCH" };
-    var buf = record.isVideo ? null : await file.arrayBuffer();
-    var sha = record.isVideo ? await store.sha256File(file) : await store.sha256Hex(buf);
+    var streamHash = record.isVideo || !!(record.audio && record.audio.streamingMediaHash);
+    var buf = streamHash ? null : await file.arrayBuffer();
+    var sha = streamHash ? await store.sha256File(file, { chunkBytes: 2 * 1024 * 1024 }) : await store.sha256Hex(buf);
     if (sha !== record.sha256) return { ok: false, reason: "SHA_MISMATCH" };
     return { ok: true, buf: buf };
   }
