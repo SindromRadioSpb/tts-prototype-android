@@ -14005,9 +14005,9 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <script src="/js/youtube-asr.js?v=593"></script>
 <script src="/js/table-source-recovery.js?v=551"></script>
 <script src="/js/learning-material-task.js?v=1034"></script>
-<script src="/js/asr-draft-table.js?v=1034"></script>
-<script src="/js/assistant-translation.js?v=1034"></script>
-<script src="/js/learning-material-task-ui.js?v=1034"></script>
+<script src="/js/asr-draft-table.js?v=1038"></script>
+<script src="/js/assistant-translation.js?v=1038"></script>
+<script src="/js/learning-material-task-ui.js?v=1038"></script>
 <script src="/js/portable-learning-package-core.js?v=742"></script>
 <script src="/js/import-center-core.js?v=527"></script>
 <script src="/js/catalog-discovery-core.js?v=975"></script>
@@ -14155,7 +14155,7 @@ async function v3EnsureApkgExport() {
     // tests/i18n.smoke.js (Suite 10) валит сборку при расхождении.
     // Потребители: stale-tab guard транскрипции (studio-import.js), штамп
     // провенанса asr.codeVersion, source_client_version синка (cloud-sync.js).
-    window.APP_VERSION = "3.11.1037";
+    window.APP_VERSION = "3.11.1038";
 
     // ── LOCAL MODE (OPFS storage on device) ───────────────────────────────────
     // D5 kill switch: if a previous /api/client-config response stashed
@@ -35826,9 +35826,9 @@ window.LearningMaterialTaskUI.configure({
           headers:{'Content-Type':'application/json','X-LP-CSRF':localStorage.getItem('cloud.csrf')||''},
           body:JSON.stringify({text,purpose:'ASR_DRAFT'})});
         const body=await r.json().catch(()=>({}));
-        if(!r.ok||!body.ok)throw new Error(body.error||('HTTP_'+r.status));
+        if(!r.ok||!body.ok)throw new Error(r.status===429?'HTTP_429':(body.error||('HTTP_'+r.status)));
         return String(body.niqqud||'').split('\n');
-      });
+      },{onPiece:say});
       const voiced=await window.SubtitleMaterialVocalization.enrich(draft,{client,translitProfile:input.translit_profile,
         transliterate:window.LocalTranslit.transliterateWithProfile,onProgress:say});
       const applied=window.v3ApplySubtitleTable(window.AsrDraftTable.fromDicta(voiced.rows));

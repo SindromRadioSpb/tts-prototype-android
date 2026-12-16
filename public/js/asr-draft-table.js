@@ -8,7 +8,7 @@
   if (root) root.AsrDraftTable = api;
 })(typeof globalThis !== "undefined" ? globalThis : this, function () {
   "use strict";
-  var PIECE_CHARS = 30000;
+  var PIECE_CHARS = 3000;
 
   function rows(lines) {
     var at = new Date().toISOString();
@@ -25,23 +25,38 @@
       });
   }
 
-  // A client for enrich(): every line is pointed up front, in pieces of at most PIECE_CHARS (the server
-  // takes 100 000 characters and 10 requests a minute); enrich then asks it 16 lines at a time.
-  // fetchNiqqud(text) → the pointed lines of that text (same count) or throws. A piece that fails or
+  // A client for enrich(): every line is pointed up front, in pieces of at most PIECE_CHARS. The server waits
+  // 10 s for Dicta (21 000 characters did not make it, live run 2026-12-16; 3 000 take ~3 s) and takes 10
+  // requests a minute: a rate-limited piece waits a minute, another failure is tried once more.
+  // fetchNiqqud(text) → the pointed lines of that text (same count) or throws. A piece that still fails or
   // answers another number of lines leaves its lines empty: those rows stay unpointed, and say so.
-  async function dictaClient(lines, fetchNiqqud) {
-    var answers = new Map(), failed = 0, piece = [], size = 0, pieces = [];
+  // opts: { sleep(ms), onPiece(linesDone, linesTotal) }
+  async function dictaClient(lines, fetchNiqqud, opts) {
+    var o = opts || {};
+    var sleep = o.sleep || function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+    var answers = new Map(), failed = 0, piece = [], size = 0, pieces = [], total = 0, done = 0;
     (Array.isArray(lines) ? lines : []).forEach(function (line) {
       var l = String(line || "");
       if (piece.length && size + l.length + 1 > PIECE_CHARS) { pieces.push(piece); piece = []; size = 0; }
-      piece.push(l); size += l.length + 1;
+      piece.push(l); size += l.length + 1; total++;
     });
     if (piece.length) pieces.push(piece);
     for (var i = 0; i < pieces.length; i++) {
-      var p = pieces[i], got = null;
-      try { got = await fetchNiqqud(p.join("\n")); } catch (_) { got = null; }
-      if (!Array.isArray(got) || got.length !== p.length) { failed++; continue; }
-      p.forEach(function (l, k) { if (!answers.has(l)) answers.set(l, String(got[k] || "")); });
+      var p = pieces[i], got = null, waitsLeft = 2, retriesLeft = 1;
+      for (;;) {
+        try { got = await fetchNiqqud(p.join("\n")); break; }
+        catch (e) {
+          got = null;
+          var msg = String(e && (e.code || e.message) || "");
+          if (/429|RATE/i.test(msg) && waitsLeft > 0) { waitsLeft--; await sleep(61000); continue; }
+          if (retriesLeft > 0) { retriesLeft--; await sleep(2000); continue; }
+          break;
+        }
+      }
+      if (!Array.isArray(got) || got.length !== p.length) failed++;
+      else p.forEach(function (l, k) { if (!answers.has(l)) answers.set(l, String(got[k] || "")); });
+      done += p.length;
+      if (typeof o.onPiece === "function") { try { o.onPiece(done, total); } catch (_) {} }
     }
     return {
       failed: failed,

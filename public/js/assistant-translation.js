@@ -54,15 +54,17 @@
     }
     var running = null;
     // One pass over the waiting materials; overlapping calls share the pass.
+    // The pass starts after a tick: an empty pass used to finish synchronously, its `finally` cleared
+    // `running` before the assignment, and the queue stayed «busy» for good (live run 2026-12-16).
     function drive() {
       if (running) return running;
-      running = (async function () {
-        try {
-          var open = read().filter(function (r) { return r.state === "waiting" || r.state === "blocked"; });
-          for (var i = 0; i < open.length; i++) await tryOrder(open[i]);
-        } finally { running = null; }
-      })();
-      return running;
+      var pass = Promise.resolve().then(async function () {
+        var open = read().filter(function (r) { return r.state === "waiting" || r.state === "blocked"; });
+        for (var i = 0; i < open.length; i++) await tryOrder(open[i]);
+      });
+      running = pass;
+      pass.then(function () { if (running === pass) running = null; }, function () { if (running === pass) running = null; });
+      return pass;
     }
     return { enqueue: enqueue, forText: forText, forget: forget, list: read, drive: drive };
   }

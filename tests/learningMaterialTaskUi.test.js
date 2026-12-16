@@ -776,3 +776,34 @@ test('the AI assistant translates a ready text; a bare link points to a Studio t
     assert.match(r.message, /ассистент/i);
   }
 });
+
+// Owner's live run 2026-12-16 (ASR draft for the assistant, 768 rows, Dicta did not answer).
+test('an ASR draft names its unpointed rows as the assistant\'s work, not as a model failure', () => {
+  const rows = Array.from({ length: 3 }, () => ({ niqqud_status: 'not_vocalized', translation_meta_json: JSON.stringify({ provider: 'asr-draft', niqqud_source: 'dicta' }) }));
+  const notes = UI.qualityNotes({ state: 'ready', input: { provider: 'assistant' }, table: { rows } });
+  assert.equal(notes.length, 1);
+  assert.match(notes[0], /3 строк без огласовки/);
+  assert.match(notes[0], /Dicta/);
+  assert.match(notes[0], /помощник/);
+  assert.doesNotMatch(notes[0], /модель не смогла/);
+});
+
+test('the assistant path offers no paid Gemini word translation, and the ready screen keeps the rare actions under «Ещё»', () => {
+  assert.match(source, /function wordGlossChoice\(d,input,link\)\{\s*if\(input&&input\.provider==='assistant'\)return \{setDuration\(\)\{\},value\(\)\{return \{\};\}\};/);
+  assert.match(source, /const rare=finale\?/);
+  assert.match(source, /t\('more'\)/);
+});
+
+test('the ready screen of an assistant draft shows the translation order plaque', () => {
+  assert.match(source, /job\.input\.provider==='assistant'&&window\.AssistantStudio&&typeof window\.AssistantStudio\.mountTranslationPlaque==='function'/);
+});
+
+// Live run 2026-12-16: a recording played from its YouTube link (no copy kept) was reported as «локальный файл».
+test('a material that plays from YouTube without a kept copy is not called a local file', () => {
+  const lines = UI.finishLines({ state: 'ready', youtube_origin_bound: true,
+    input: { title: 'T', import_meta: { audio: { media: { playback: 'youtube' } } } },
+    playback_proof: { kind: 'local', total_rows: 768, bound_rows: 768 } });
+  assert.match(lines[0], /\(YouTube\)/);
+  assert.doesNotMatch(lines.join(' '), /локальн|тоже/);
+  assert.match(lines.join(" "), /копию записи приложение не хранит/);
+});

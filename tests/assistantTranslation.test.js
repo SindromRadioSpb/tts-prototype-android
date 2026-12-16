@@ -89,3 +89,17 @@ test("forget removes a finished material from the queue", () => {
   q.forget("t1");
   assert.equal(q.forText("t1"), null);
 });
+
+// Live run 2026-12-16: a first pass over an empty queue finished synchronously, its `finally` cleared
+// `running` before the assignment, and the queue stayed «busy» for good — no order was ever sent.
+test("drive after an empty pass still orders what was queued later", async () => {
+  const mem = {};
+  const storage = { getItem: k => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = String(v); } };
+  const sent = [];
+  const q = AT.create({ storage, lookupTextKey: async () => "text-1", correct: async b => { sent.push(b.text_key); return { ok: true, order: { order_id: "ao_1" } }; } });
+  await q.drive();
+  q.enqueue({ text_id: "t1", title: "x" });
+  await q.drive();
+  assert.deepEqual(sent, ["text-1"]);
+  assert.equal(q.forText("t1").state, "ordered");
+});

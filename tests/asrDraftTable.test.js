@@ -28,9 +28,9 @@ test("dictaClient: pieces of at most 30000 characters", async () => {
 });
 
 test("dictaClient: a failed piece leaves only its own lines unpointed", async () => {
-  const line = "ב".repeat(29998);
-  let n = 0;
-  const client = await D.dictaClient([line, "שלום"], async text => { n++; if (n === 1) throw new Error("NAKDAN_UNAVAILABLE"); return text.split("\n").map(l => "*" + l); });
+  const line = "ב".repeat(2998);
+  let n = 0; // the first piece fails twice (its one retry too); the second answers
+  const client = await D.dictaClient([line, "שלום"], async text => { n++; if (n <= 2) throw new Error("NAKDAN_UNAVAILABLE"); return text.split("\n").map(l => "*" + l); }, { sleep: async () => {} });
   const got = (await client.vocalizeTexts([line, "שלום"])).results;
   assert.deepEqual(got, ["", "*שלום"]);
   assert.equal(client.failed, 1);
@@ -50,4 +50,22 @@ test("fromDicta: the pointing is named by its source, not as the Companion's", (
   const out = D.fromDicta([{ niqqud_status: "local_model" }, { niqqud_status: "partial_local_model" }, { niqqud_status: "not_vocalized" }]);
   assert.deepEqual(out.map(r => r.niqqud_status), ["dicta", "partial_dicta", "not_vocalized"]);
   assert.equal(out[0].niqqud_model_version, "dicta");
+});
+
+// Live run 2026-12-16: 21 000 characters in one request outran the server's 10 s Dicta timeout (503).
+test("dictaClient: pieces stay small, a failed piece is tried again, a rate limit waits, progress is told", async () => {
+  assert.ok(D.PIECE_CHARS <= 3000);
+  const lines = Array.from({ length: 30 }, (_, i) => "שורה " + i + " " + "א".repeat(240));
+  let calls = 0; const waits = [], told = [];
+  const client = await D.dictaClient(lines, async text => {
+    calls++;
+    if (calls === 1) throw new Error("NAKDAN_UNAVAILABLE");
+    if (calls === 2) throw new Error("HTTP_429");
+    return text.split("\n").map(l => l + "!");
+  }, { sleep: async ms => { waits.push(ms); }, onPiece: (done, total) => told.push([done, total]) });
+  assert.equal(client.failed, 0);
+  assert.ok(waits.some(ms => ms >= 60000), "rate limit waits a minute");
+  const out = await client.vocalizeTexts(lines);
+  assert.ok(out.results.every((r, i) => r === lines[i] + "!"));
+  assert.deepEqual(told[told.length - 1], [lines.length, lines.length]);
 });
