@@ -121,9 +121,50 @@ const server = createServer(async (req, res) => {
           assert.equal(await tab.evaluate(async key => (await window.__localDB.getKnownWordStates())[key], mark.key), 'known');
           console.log(width, 'p206 saved word paint, independent hint, off/on, refresh and RTL OK');
         }
-        if (overlay) {
+        if (overlay && process.env.LP_ATLAS_OBJECTS_ONLY === '1') {
+          await tab.goto(origin + '/study-library.html#room=atlas%3A' + id + '&sec=resistance&pg=270', { waitUntil:'domcontentloaded' });
+          const table = tab.locator('[data-ref="' + id + ':p270:specific-cutting-resistance-values"]').first();
+          const caption = table.locator('caption .atlas-row');
+          const header = table.locator('td[data-cell="0:0"]');
+          await caption.waitFor({timeout:15000});
+          assert.equal(await header.getAttribute('colspan'), '7');
+          assert.equal(await table.locator('td[data-cell="1:0"]').innerText(), '3.2');
+          assert.equal(await table.locator('td[data-cell="1:7"]').innerText(), 'σ [N/mm²]');
+          assert.equal(await table.locator('td[data-cell="1:0"] .rm-w, td[data-cell="1:7"] .rm-w').count(), 0);
+          await tab.locator('.atlas-view-btn').click();
+          await tab.locator('.atlas-view-panel [data-preset="all"]').click();
+          await tab.locator('[data-atlas-reading-toggle="on"]').check();
+          for (const obj of [caption,header]) {
+            await obj.scrollIntoViewIfNeeded();
+            for (const col of ['.atlas-he:not(.atlas-niqqud)', '.atlas-niqqud', '.atlas-translit[lang=he-Latn]', '.atlas-ru']) {
+              assert.equal(await obj.locator(col).isVisible(), true, col);
+            }
+            await obj.locator('.atlas-niqqud .rm-w[data-atlas-reading-source="missing"]').first().waitFor({timeout:15000});
+            assert.equal(await obj.locator('[data-atlas-reading-source="context"], [data-atlas-reading-source="expression"]').count(), 0);
+          }
+          await tab.evaluate(() => { window.print = () => { window.__atlasPrinted = true; }; });
+          const scope = tab.locator('select').filter({has:tab.locator('option[value="range"]')});
+          await scope.selectOption('range');
+          await tab.locator('input[maxlength="12"]').fill('270-270');
+          await tab.locator('.atlas-print-btn').click();
+          await tab.waitForFunction(() => window.__atlasPrinted === true, null, {timeout:15000});
+          await tab.emulateMedia({media:'print'});
+          const printed = tab.locator('.atlas-print-root [data-ref="' + id + ':p270:specific-cutting-resistance-values"]').first();
+          const printedHead=printed.locator('td[data-cell="0:0"]');
+          assert.equal(await printedHead.getAttribute('colspan'), '7');
+          assert.equal(await printed.locator('td[data-cell="1:0"]').innerText(), '3.2');
+          for (const obj of [printed.locator('caption'),printedHead]) {
+            assert.equal(await obj.locator('[data-print-col="he"]').isVisible(), true);
+            assert.equal(await obj.locator('[data-print-col="niqqud"]').isVisible(), true);
+            assert.equal(await obj.locator('[data-print-col="translit"]').isVisible(), true);
+            assert.equal(await obj.locator('.atlas-paper-translation').isVisible(), true);
+            assert.equal(await obj.locator('.atlas-paper-context').count(), 0);
+          }
+          console.log(width, 'real p270 caption and merged cell multilayer, numeric and math geometry, no invented context, print OK');
+        }
+        if (overlay && process.env.LP_ATLAS_OBJECTS_ONLY !== '1') {
           await tab.goto(origin + '/study-library.html#room=atlas%3A' + id + '&sec=cutting-examples&pg=207', { waitUntil:'domcontentloaded' });
-          const legend = tab.locator('.atlas-regions li[data-region="' + id + ':p207:chip-length:curled"] .rm-w').first();
+          const legend = tab.locator('.atlas-regions li[data-region="' + id + ':p207:chip-length:curled"] .rm-w:visible').first();
           await legend.click({timeout:15000});
           assert.equal(await tab.locator('.atlas-rg[data-region="' + id + ':p207:chip-length:curled"].atlas-hl').count(), 1);
           assert.equal(await tab.locator('.rm-sheet.rm-open').count(), 0);

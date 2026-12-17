@@ -14483,15 +14483,15 @@ async function atlasAuthoredPrintContext(atlasId, pack, sources) {
   if (atlasId !== 'lathe97002-source' || !atlasReadingGlossPrefs().on || atlasStageOf(pack.id, atlasId) > 0) return null;
   const { ReaderMorph: RM, AtlasWords: AW, WordGlossAI: AI } = window;
   if (!RM || !AW || !AI?.rowPayloadFromData) return null;
-  const wanted = new Set(pack.pages.flatMap(page => (page.items || []).filter(item => item.type === 'block' &&
-    item.kind !== 'editor_note' && item.kind !== 'shared_source_context').map(item => item.id)));
+  const wantedPages = new Set(pack.pages.map(page => page.page));
   const hints = new Map();
   await Promise.all(sources.map(async section => {
-    const rows = AW.glossRows(AW.sectionContext(atlasId, section, RM));
+    const ctx = AW.sectionContext(atlasId, section, RM);
+    const rows = AW.glossRows(ctx);
     const layer = await atlasJson(atlasId, 'context-ai/' + encodeURIComponent(section.id) + '.json').catch(() => null);
     if (layer?.schema !== 'word-gloss-ai-layer-v1' || !Array.isArray(layer.rows)) return;
     const byOrder = new Map(layer.rows.map(row => [row?.order_index, row]));
-    rows.filter(row => wanted.has(row.id)).forEach(row => {
+    rows.filter(row => wantedPages.has(ctx.items.get(row.id)?.page)).forEach(row => {
       const p = AI.rowPayloadFromData(row), saved = byOrder.get(row.order_index);
       if (!p || !saved || saved.key !== p.key || saved.shared === true ||
           (saved.row_id || saved.block_id) && (saved.row_id || saved.block_id) !== row.id ||
@@ -14698,7 +14698,15 @@ function attachAtlasWords(atlasId, section, data, how) {
             covered: new Set(checked.rows.map(row => row.row_id || row.block_id)), uncertain };
           return remembered;
         }
-        return AI.remember(layer, rows);
+        const accepted = await AI.remember(layer, rows);
+        if (atlasId === 'lathe97002-source' && ctx === atlasWordsCtx && accepted.rejected === 0) {
+          const byOrder = new Map(rows.map(row => [row.order_index, row]));
+          ctx.contextLayerStatus = { covered: new Set(layer.rows.flatMap(row => {
+            const match = byOrder.get(row.order_index);
+            return match && !row.shared && (!row.row_id || row.row_id === match.id) && (!row.block_id || row.block_id === match.id) ? [match.id] : [];
+          })), uncertain: new Map() };
+        }
+        return accepted;
       })
       .catch(() => {})
       .then(() => { if (train) train.glossLoaded(); refreshReading(); });

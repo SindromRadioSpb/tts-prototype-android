@@ -181,6 +181,54 @@
     });
     // Append new kinds after the complete legacy sequence. Existing block order_index
     // values, gloss keys and occurrence corrections therefore keep their identities.
+    if (section?.atlas_id === 'lathe97002-source') {
+      var seen = new Set(out.map(function (it) { return it.id; }));
+      function append(page, parent, field, model) {
+        if (!model.id || seen.has(model.id) || !/[\u05d0-\u05ea]/.test(String(model.he || ''))) return;
+        seen.add(model.id);
+        out.push(Object.assign({ page: page.page, source_ref: parent.id,
+          source_context: sourceContext(section, page, parent, field, model.terms || []) }, model));
+      }
+      function heading(page, item, field, type) {
+        if (item[field + '_training_eligible'] === false) return;
+        append(page, item, field + '_he', { id: item.id + ':' + field, type: type,
+          he: item[field + '_he'], ru: item[field + '_ru'] || '',
+          he_niqqud: item[field + '_he_niqqud'], translit: item[field + '_translit'], translit_ru: item[field + '_translit_ru'],
+          terms: item[field + '_terms'] || [] });
+      }
+      (section.pages || []).forEach(function (page) {
+        (page.tables || []).forEach(function (table) {
+          if (!allowed(table)) return;
+          (table.cells || []).forEach(function (cell) {
+            if (!allowed(cell) || cell.parts?.length || cell.figure_images?.length) return;
+            append(page, table, 'cells[' + cell.row + ',' + cell.col + '].he', Object.assign({}, cell, {
+              id: cell.id || table.id + ':cell:' + cell.row + ':' + cell.col, type: 'table_cell',
+              source_cell: { row: cell.row, col: cell.col },
+            }));
+          });
+          heading(page, table, 'title', 'table_title');
+          if (String(table.caption_he || '').trim() !== String(table.title_he || '').trim()) heading(page, table, 'caption', 'table_caption');
+        });
+        (page.figures || []).forEach(function (figure) {
+          if (!allowed(figure)) return;
+          var excluded = (section.context_exclusions || []).some(function (x) { return x.ref === figure.id && x.field === 'caption_he'; });
+          if (!excluded) heading(page, figure, 'caption', 'figure_caption');
+          var groups = new Set();
+          (figure.regions || []).forEach(function (region) {
+            var key = String(region.label_he || '') + '\u0001' + String(region.label_ru || '');
+            if (groups.has(key)) return;
+            groups.add(key);
+            if (!allowed(region)) return;
+            append(page, figure, 'label_he', { id: region.id, type: 'figure_label',
+              he: region.label_he, ru: region.label_ru || '', he_niqqud: region.he_niqqud,
+              translit: region.translit, translit_ru: region.translit_ru, terms: region.terms || [] });
+          });
+        });
+        (page.examples || []).forEach(function (example) {
+          if (allowed(example)) heading(page, example, 'title', 'example_title');
+        });
+      });
+    }
     ((section && section.pages) || []).forEach(function (page) {
       // Preserve other published books' row ordering and existing context-layer keys.
       if (!section || !['a97001','a97001rc32'].includes(section.atlas_id)) return;
@@ -448,7 +496,7 @@
       return Object.assign({}, g, {model:answer.model, imported:true, wrongHint:!!g.wrong_hint && !g.manual, mwe:m?.gloss || g.mwe || '', mweFrom:m?.from,
         ...(m?.uncertain ? {uncertain:true,reason:[g.reason,m.reason].filter(Boolean).join('\n')} : {})});
     };
-    if (['a97001','a97001rc32'].includes(ctx.atlasId)) row.__lpAllowPreparedGloss = function () {
+    if (['a97001','a97001rc32'].includes(ctx.atlasId) || ctx.atlasId === 'lathe97002-source' && it.type !== 'block') row.__lpAllowPreparedGloss = function () {
       return !!(ctx.contextLayerStatus && ctx.contextLayerStatus.covered.has(id));
     };
     row.setAttribute("data-wg-row", "1");
@@ -482,8 +530,9 @@
     var observer = null, epoch = 0, running = false, pending = [], painted = new Set();
     var rows = Array.from(section.querySelectorAll('.atlas-row[data-ref]')).filter(function (row) {
       var it = ctx.items.get(row.getAttribute('data-ref'));
-      return it && it.type === 'block' && it.kind !== 'editor_note' &&
-        it.kind !== 'shared_source_context' && !row.closest('table,figure');
+      return it && it.kind !== 'editor_note' && it.kind !== 'shared_source_context' &&
+        (it.type === 'block' && !row.closest('table,figure') ||
+          ctx.atlasId === 'lathe97002-source' && /^(table_cell|table_title|table_caption|figure_caption|figure_label|example_title)$/.test(it.type));
     });
     var rowSelector = '.atlas-row[data-ref]';
     function anchor() {
@@ -520,7 +569,8 @@
           var valid = column === 'niqqud' || same || !niqqud.length && !row.__lpLearningRow?.he_niqqud || typeof row.__lpPreparedContextLookup === 'function';
           var g = AI && valid && AI.wordAt ? AI.wordAt(row, k, column) : null;
           var r = readingGlossLabel(g, last, k); last = g && !g.wrongHint ? g : null;
-          if (!r && !strict && WG && WG.glossFor) {
+          var suppliedObject = ctx.atlasId === 'lathe97002-source' && ctx.items.get(row.getAttribute('data-ref'))?.type !== 'block';
+          if (!r && !strict && !suppliedObject && WG && WG.glossFor) {
             var fallback = await WG.glossFor(surface(w), w.getAttribute('data-niqqud') || '');
             if (fallback && fallback.meaning) r = { text: '◇ ' + (fallback.prefix ? fallback.prefix + fallback.joiner : '') + fallback.meaning, source: 'dictionary' };
           }
