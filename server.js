@@ -1556,9 +1556,9 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/morph-host.js?v=807",
   "/js/room-b6-core.js?v=971",
   "/js/room-b6-core.js?v=1026",
-  "/css/studio-catalog.css?v=1021",
+  "/css/studio-catalog.css?v=1052",
   "/js/studio-topics.js?v=1009",
-  "/js/studio-catalog.js?v=1021",
+  "/js/studio-catalog.js?v=1052",
   "/db/local-db.js?v=1043",
   "/db/migrations.js?v=1009",
   "/db/db-worker.js",
@@ -1599,9 +1599,9 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/table-niqqud-normalizer.js?v=735",
   "/js/product-telemetry.js?v=669",
   "/i18n/index.js?v=999",
-  "/i18n/locales/ru.js?v=1051",
-  "/i18n/locales/en.js?v=1051",
-  "/i18n/locales/he.js?v=1051",
+  "/i18n/locales/ru.js?v=1052",
+  "/i18n/locales/en.js?v=1052",
+  "/i18n/locales/he.js?v=1052",
 ];
 let shellIntegrityCache = null;
 function shellIntegrity() {
