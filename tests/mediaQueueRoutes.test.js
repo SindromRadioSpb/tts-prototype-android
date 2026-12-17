@@ -150,10 +150,10 @@ test('MediaQueueError maps to its status and code', async t => {
 });
 
 // ---- M2 Task 5: dot's routes, the owner's withdraw, the instruction ---------------------------------------
-async function readyJob(h) {
+async function readyJob(h, zip = asrZip()) {
   const { body: { job } } = await h.call('POST', '/api/media-queue/jobs', { json: { url: 'https://youtu.be/' + ID }, headers: h.owner });
   await h.call('POST', '/api/media-queue/worker/lease', { json: {}, headers: bearer(h.key) });
-  await h.call('PUT', '/api/media-queue/worker/jobs/' + job.job_id + '/asr-zip', { body: asrZip(), type: 'application/zip', headers: bearer(h.key) });
+  await h.call('PUT', '/api/media-queue/worker/jobs/' + job.job_id + '/asr-zip', { body: zip, type: 'application/zip', headers: bearer(h.key) });
   return job;
 }
 test('dot takes the next job and downloads the ASR zip', async t => {
@@ -161,13 +161,15 @@ test('dot takes the next job and downloads the ASR zip', async t => {
   const empty = await h.call('GET', '/api/media-queue/editor/jobs/next', { headers: bearer(h.editorKey) });
   assert.equal(empty.status, 200); assert.equal(empty.body.job, null); assert.match(empty.body.task.version, /^[a-f0-9]{12}$/);
   assert.equal(empty.body.task.url, '/api/media-queue/dot-task.md');
-  const job = await readyJob(h);
+  // Compare the uploaded bytes: regenerated ZIP entries can have different timestamps.
+  const zip = asrZip();
+  const job = await readyJob(h, zip);
   const n = await h.call('GET', '/api/media-queue/editor/jobs/next', { headers: bearer(h.editorKey) });
   assert.equal(n.body.job.job_id, job.job_id); assert.equal(n.body.job.retry, false);
   assert.equal(n.body.job.asr_zip, '/api/media-queue/editor/jobs/' + job.job_id + '/asr-zip');
   assert.equal(n.body.job.archive, '/api/media-queue/editor/jobs/' + job.job_id + '/archive');
   const dl = await h.call('GET', n.body.job.asr_zip, { headers: bearer(h.editorKey) });
-  assert.equal(dl.status, 200); assert.deepEqual(dl.raw, asrZip());
+  assert.equal(dl.status, 200); assert.deepEqual(dl.raw, zip);
   assert.equal((await h.queue.get(job.job_id)).status, 'dot_taken');
   assert.ok(h.audits.some(a => a[0] === 'media_job_dot_taken'));
 });
