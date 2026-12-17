@@ -1825,11 +1825,15 @@ function createPublicationRepo(options = {}) {
     return result;
   }
   // The journal for the owner's screen and dot: newest batches first, each with its rows.
-  async function listCorrectionBatches({ limit = 30, batchId = null } = {}) {
+  async function listCorrectionBatches({ limit = 30, batchId = null, before = null } = {}) {
     const n = Math.max(1, Math.min(200, Number(limit) || 30));
     const batches = batchId
       ? await dbAll(database, "SELECT * FROM publication_correction_batches WHERE batch_id=?", [cleanId(batchId, "CORRECTION_NOT_FOUND")])
-      : await dbAll(database, "SELECT * FROM publication_correction_batches ORDER BY created_at DESC, rowid DESC LIMIT ?", [n]);
+      : before
+        ? await dbAll(database, `SELECT * FROM publication_correction_batches
+          WHERE (created_at, rowid) < (SELECT created_at, rowid FROM publication_correction_batches WHERE batch_id=?)
+          ORDER BY created_at DESC, rowid DESC LIMIT ?`, [cleanId(before, "CORRECTION_NOT_FOUND"), n])
+        : await dbAll(database, "SELECT * FROM publication_correction_batches ORDER BY created_at DESC, rowid DESC LIMIT ?", [n]);
     const out = [];
     for (const b of batches) {
       const rows = await dbAll(database, `SELECT correction_id,slug,public_work_id,order_index,field,before_text,after_text,defect,start_ms,status,reject_code,rolled_back_by,snapshot_after

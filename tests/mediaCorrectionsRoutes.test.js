@@ -65,6 +65,13 @@ test('owner rolls back with a session; dot key refused on the owner route; bad i
   assert.equal(ok.status, 200); assert.equal(ok.body.applied, 1);
   const owners = await s.call('GET', '/api/media-queue/editor/corrections', { headers: { cookie: OWNER_COOKIE } });
   assert.equal(owners.status, 200); assert.equal(owners.body.batches.length, 2);
+  const first = await s.call('GET', '/api/media-queue/editor/corrections?limit=1', { headers: { cookie: OWNER_COOKIE } });
+  const second = await s.call('GET', '/api/media-queue/editor/corrections?limit=1&before=' + encodeURIComponent(first.body.batches[0].batch_id), { headers: { cookie: OWNER_COOKIE } });
+  assert.equal(second.body.batches.length, 1);
+  assert.notEqual(second.body.batches[0].batch_id, first.body.batches[0].batch_id);
+  const end = await s.call('GET', '/api/media-queue/editor/corrections?before=' + encodeURIComponent(second.body.batches[0].batch_id), { headers: { cookie: OWNER_COOKIE } });
+  assert.deepEqual(end.body.batches, []);
+
   assert.equal((await s.call('POST', '/api/media-queue/editor/corrections', { headers: bearer(s.key), json: { batch: {}, targets: [] } })).status, 400);
   assert.equal((await s.call('POST', '/api/media-queue/editor/corrections/rollback', { headers: bearer(s.key), json: { batchId: 'pcb_nope' } })).status, 404);
 });

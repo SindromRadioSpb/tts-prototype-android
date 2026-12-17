@@ -232,6 +232,7 @@
     const LIST = { queue: '#ml-vq-list', candidates: '#ml-vq-cands', channels: '#ml-vq-channels', corrections: '#ml-vq-corr' };
     const views = Object.fromEntries(TABS.map(name => [name, { search: '', filter: 'all', page: 0 }]));
     const records = {};
+    let correctionHasMore = false, loadingOlder = false;
     const pageSize = 12;
     const ui = key => t('videoQueue.workspace.' + key);
     function category(row, name) {
@@ -288,7 +289,11 @@
           records[shown] = candidates;
         } else if (shown === 'corrections') {
           const { batches } = await api('/api/media-queue/editor/corrections?limit=30');
-          records[shown] = batches;
+          const older = (records[shown] || []).filter(row => !batches.some(fresh => fresh.batch_id === row.batch_id));
+          records[shown] = batches.concat(older);
+          if (!older.length) correctionHasMore = batches.length === 30;
+          const more = q('[data-vq-older]');
+          if (more) more.hidden = !correctionHasMore;
         } else {
           const { channels } = await api('/api/media-queue/channels');
           records[shown] = channels;
@@ -314,6 +319,25 @@
       await refresh();
     }
     async function onClick(event) {
+      const olderButton = event.target.closest('[data-vq-older]');
+      if (olderButton) {
+        if (loadingOlder) return;
+        loadingOlder = true;
+        olderButton.disabled = true;
+        try {
+          const loaded = records.corrections || [];
+          const last = loaded[loaded.length - 1];
+          if (!last) return;
+          const { batches } = await api('/api/media-queue/editor/corrections?limit=30&before=' + encodeURIComponent(last.batch_id));
+          const known = new Set(loaded.map(row => row.batch_id));
+          records.corrections = loaded.concat(batches.filter(row => !known.has(row.batch_id)));
+          correctionHasMore = batches.length === 30;
+          olderButton.hidden = !correctionHasMore;
+          if (tab === 'corrections') paint(tab);
+        } catch (error) { ctx.announce(ctx.errorText(error), true); }
+        finally { loadingOlder = false; olderButton.disabled = false; }
+        return;
+      }
       const pageButton = event.target.closest('[data-vq-page]');
       if (pageButton) {
         views[tab].page += pageButton.dataset.vqPage === 'next' ? 1 : -1;
@@ -369,6 +393,7 @@
       // Enter in either field submits the form: the tab on screen decides what is added.
       async data => {
         if (tab === 'channels') return addChannel();
+        if (tab !== 'queue') return;
         const url = String(data.get('url') || '').trim();
         if (!url) throw Object.assign(new Error('MEDIA_URL_INVALID'), { code: 'MEDIA_URL_INVALID' });
         const r = await api('/api/media-queue/jobs', { url });
@@ -390,6 +415,7 @@
         '"><span data-vq-count aria-live="polite"></span><button type="button" data-vq-page="prev">' +
         esc(ui('prev')) + '</button><button type="button" data-vq-page="next">' + esc(ui('next')) + '</button></nav>');
     }
+    q('#ml-vq-corr').insertAdjacentHTML('afterend', '<button type="button" data-vq-older hidden>' + esc(ui('older')) + '</button>');
     ctx.body.addEventListener('input', onFilter);
     ctx.body.addEventListener('change', onFilter);
     // A link from «Поделиться»: it waits in the field, one tap on «В очередь» sends it (nothing is queued unseen).

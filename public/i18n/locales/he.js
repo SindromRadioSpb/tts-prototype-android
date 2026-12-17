@@ -6108,3 +6108,5 @@ Object.assign(window.I18N_LOCALES.he.app = window.I18N_LOCALES.he.app || {}, {"u
 Object.assign(window.I18N_LOCALES.he.studio.import, {"asrRunCut": "הזיהוי של „{name}” ({duration}) נקטע — הדף נטען מחדש. {k} מתוך {n} חלקים הושלמו ונשמרו. לחצו „המשך” ובחרו את אותו קובץ — הזיהוי ימשיך מהמקום שבו נעצר.", "asrRunCutNone": "הזיהוי של „{name}” ({duration}) נקטע — הדף נטען מחדש לפני סוף החלק הראשון. לחצו „המשך” ובחרו את אותו קובץ — הזיהוי יתחיל מחדש.", "asrRunContinue": "המשך", "asrRunDismiss": "לא עכשיו"});
 
 window.I18N_LOCALES.he.mediatheque.videoQueue.workspace = {"search": "חיפוש לפי כותרת ומקור", "filter": "הצגה", "all": "הכול", "active": "בעבודה", "ready": "מוכן לעיון", "attention": "דורש טיפול", "archive": "היסטוריה", "empty": "לא נמצאו תוצאות", "pages": "עמודי הרשימה", "prev": "הקודם", "next": "הבא"};
+
+window.I18N_LOCALES.he.mediatheque.videoQueue.workspace.older = "טעינת תיקונים קודמים";

@@ -454,7 +454,7 @@ function mountMediaQueueRoutes(app, { queue, relayAuth, resolveUser, audit = () 
       });
       app.get('/api/media-queue/editor/corrections', read, noStore, async (req, res) => {
         const actor = await editorFor(req, res, { ownerMay: true }); if (!actor) return;
-        try { res.json({ ok: true, batches: await corrections.list({ limit: req.query.limit, batchId: req.query.batch || null }) }); } catch (e) { sendCoded(res, e); }
+        try { res.json({ ok: true, batches: await corrections.list({ limit: req.query.limit, batchId: req.query.batch || null, before: req.query.before || null }) }); } catch (e) { sendCoded(res, e); }
       });
       app.post('/api/media-queue/editor/corrections/rollback', ed, json, noStore, async (req, res) => {
         const actor = await editorFor(req, res, { mutating: true }); if (!actor) return;

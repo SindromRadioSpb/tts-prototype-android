@@ -6114,3 +6114,5 @@ Object.assign(window.I18N_LOCALES.ru.app = window.I18N_LOCALES.ru.app || {}, {"u
 Object.assign(window.I18N_LOCALES.ru.studio.import, {"asrRunCut": "Распознавание «{name}» ({duration}) прервалось — страница перезагрузилась. Готово {k} из {n} частей, они сохранены. Нажмите «Продолжить» и выберите тот же файл — распознавание пойдёт дальше с места остановки.", "asrRunCutNone": "Распознавание «{name}» ({duration}) прервалось — страница перезагрузилась до конца первой части. Нажмите «Продолжить» и выберите тот же файл — распознавание начнётся заново.", "asrRunContinue": "Продолжить", "asrRunDismiss": "Не сейчас"});
 
 window.I18N_LOCALES.ru.mediatheque.videoQueue.workspace = {"search": "Поиск по названию и источнику", "filter": "Показать", "all": "Все", "active": "В работе", "ready": "Готово к просмотру", "attention": "Требует внимания", "archive": "История", "empty": "По этим условиям ничего не найдено", "pages": "Страницы списка", "prev": "Назад", "next": "Дальше"};
+
+window.I18N_LOCALES.ru.mediatheque.videoQueue.workspace.older = "Загрузить более ранние правки";

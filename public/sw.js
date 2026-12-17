@@ -84,7 +84,7 @@ const PRECACHE_URLS = [
   "/js/dictionary-workbook.js?v=763",
   "/js/dictionary-ui.js?v=1029",
   "/css/mediatheque.css?v=1053",
-  "/js/mediatheque-ui.js?v=1029",
+  "/js/mediatheque-ui.js?v=1053",
   "/js/mediatheque-video-queue.js?v=1053",
   "/js/mediatheque-placement.js?v=929",
   "/js/mediatheque-core.js",
