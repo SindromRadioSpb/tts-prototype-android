@@ -25,6 +25,24 @@ function rawSegments(windowIdx, durationSec, opts = {}) {
   return out;
 }
 
+test("match the exact local profile, including legacy Turbo", async () => {
+  const f = makeFixture();
+  async function check(mode, expected) {
+    f.model.mode = mode;
+    const result = await L.normalizeLocalAsrResult(f, {codeVersion:"test"});
+    assert.equal(result.gates.s12_5.verdict, expected);
+  }
+  await check("fast", "PASS");
+  await check("maximum", "FAIL");
+  f.model = {model_id:"ivrit-ai/whisper-large-v3-ct2",revision:"e9ed4a4a98d761b0f617d668303de2c514236c66",
+    model_bin_sha256:"765965efd777190f76e8b337520056f00d68e48bb99b2f95d28670b2364a02ce"};
+  await check("maximum", "PASS");
+  await check("quality", "PASS");
+  await check("fast", "FAIL");
+  f.model.model_bin_sha256 = L.MODEL_BIN_SHA256;
+  await check("maximum", "FAIL");
+});
+
 function makeFixture(durationSec = 1800) {
   const windows = A.asrWindows(durationSec);
   const sourceHash = "a".repeat(64);

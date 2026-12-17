@@ -26,6 +26,7 @@ from .asr_constants import (
 def _worker_main(commands, responses) -> None:
     model = None
     model_path: str | None = None
+    turbo = None
     while True:
         command = commands.get()
         request_id = command.get("request_id")
@@ -38,7 +39,7 @@ def _worker_main(commands, responses) -> None:
                 responses.put({"request_id": request_id, "ok": True, "state": "ready" if model else "unloaded"})
                 continue
             if action == "load":
-                requested = str(command["model_path"])
+                requested = turbo = str(command["model_path"])
                 if model is None or model_path != requested:
                     from faster_whisper import WhisperModel
 
@@ -62,14 +63,31 @@ def _worker_main(commands, responses) -> None:
                 if not path.is_file():
                     raise FileNotFoundError("physical chunk is unavailable")
                 started = time.perf_counter()
-                stream, info = model.transcribe(
-                    str(path),
+                from .asr_modes import maximum, verified_full
+                mode = command.get("mode", "fast")
+                if mode not in ("fast", "quality", "maximum"):
+                    raise ValueError("ASR_MODE")
+                requested = turbo if mode == "fast" else verified_full()
+                if requested != model_path:
+                    model.model.unload_model()
+                    model = None
+                    model = WhisperModel(requested, device=ASR_DEVICE, compute_type=ASR_COMPUTE_TYPE,
+                                         num_workers=ASR_NUM_WORKERS, local_files_only=True)
+                    model_path = requested
+                options = dict(
                     language=ASR_LANGUAGE,
                     beam_size=ASR_BEAM_SIZE,
                     condition_on_previous_text=ASR_CONDITION_ON_PREVIOUS_TEXT,
                     vad_filter=ASR_VAD_FILTER,
                     word_timestamps=ASR_WORD_TIMESTAMPS,
                 )
+                if mode == "maximum":
+                    segments, review = maximum(model, path, options)
+                    responses.put(dict(request_id=request_id, ok=True, state="ready",
+                                       elapsed_sec=time.perf_counter()-started, language=ASR_LANGUAGE,
+                                       language_probability=1.0, segments=segments, review=review))
+                    continue
+                stream, info = model.transcribe(str(path), **options)
                 segments = []
                 for ordinal, segment in enumerate(stream):
                     segments.append({
@@ -165,8 +183,8 @@ class AsrWorkerManager:
     def ping(self, timeout_sec: float = 5) -> dict[str, Any]:
         return self.call("ping", timeout_sec=timeout_sec)
 
-    def transcribe(self, chunk_path: Path, timeout_sec: float = 360) -> dict[str, Any]:
-        return self.call("transcribe", timeout_sec=timeout_sec, chunk_path=str(chunk_path))
+    def transcribe(self, chunk_path: Path, timeout_sec: float = 360, mode: str = "fast") -> dict[str, Any]:
+        return self.call("transcribe", timeout_sec=timeout_sec if mode == "fast" else 1500, chunk_path=str(chunk_path), mode=mode)
 
     def hard_cancel(self, timeout_sec: float = 5) -> None:
         process = self._process

@@ -95,6 +95,6 @@ def test_read_settings_reports_the_source_of_every_effective_value(monkeypatch):
     monkeypatch.setenv("AI_LOCAL_UI_LANGUAGE", "ru")
     companion_settings.update_setting("media_hw_encoder", "auto")
     report = companion_settings.read_settings()
-    assert report["values"] == {"media_hw_encoder": "auto", "ui_language": "ru"}
-    assert report["sources"] == {"media_hw_encoder": "settings", "ui_language": "environment"}
+    assert report["values"] == {"media_hw_encoder": "auto", "ui_language": "ru", "asr_mode": "maximum"}
+    assert report["sources"] == {"media_hw_encoder": "settings", "ui_language": "environment", "asr_mode": "default"}
     assert report["allowed"]["media_hw_encoder"] == ["off", "auto"]

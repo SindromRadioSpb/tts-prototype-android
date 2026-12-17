@@ -23,8 +23,8 @@ from .asr_constants import (
     ASR_JOB_TTL_SEC,
     ASR_MAX_SOURCE_BYTES,
     ASR_MAX_SOURCE_MIB,
-    model_identity,
 )
+from . import asr_modes
 from .asr_worker import asr_worker
 from .gpu_scheduler import LeaseCancelled, heavy_gpu_scheduler
 from .media_slicer import (
@@ -357,7 +357,7 @@ class AsrJobManager:
                 "source_sha256": digest.hexdigest(),
                 "source_bytes": size,
                 "media_type": (media_type or "application/octet-stream")[:120],
-                "model": model_identity(),
+                "model": asr_modes.selected(),
                 "chunks": [],
                 "chunks_completed": 0,
                 "result_available": False,
@@ -416,7 +416,7 @@ class AsrJobManager:
             # Resumption re-slices from the source unless the chunks already exist on disk.
             if not (path / SOURCE_NAME).is_file() and not any((path / "chunks").glob("*.wav")):
                 raise ValueError("the source copy was released; start a new recognition")
-            if record.get("model") != model_identity():
+            if not asr_modes.compatible(record.get("model")):
                 raise ValueError("job model pin does not match the current L1 contract")
             record["attempt_id"] = uuid.uuid4().hex
             record["state"] = "QUEUED"
@@ -448,7 +448,7 @@ class AsrJobManager:
             record = _json(path / MANIFEST_NAME)
             if record.get("state") != "COMPLETE":
                 raise ValueError("only a completed job can retry gate-failed chunks")
-            if record.get("model") != model_identity():
+            if not asr_modes.compatible(record.get("model")):
                 raise ValueError("job model pin does not match the current L1 contract")
             by_index = {int(item["index"]): item for item in record.get("chunks", [])}
             if any(index not in by_index for index in indexes):
@@ -615,7 +615,10 @@ class AsrJobManager:
             if not model.verified:
                 raise RuntimeError(f"MODEL_{model.reason or 'UNVERIFIED'}")
             sample = await asyncio.to_thread(sample_nvidia)
-            if not sample.admission_ok():
+            # Full V3 measured ~4.1 GiB on a cold worker. Keep room for the driver.
+            cold_full = (record.get("model", {}).get("mode", "fast") != "fast"
+                         and asr_worker.status().state != "running")
+            if not sample.admission_ok() or (cold_full and sample.free_vram_mib < 5760):
                 raise RuntimeError("INSUFFICIENT_VRAM")
             if sample.must_abort():
                 raise RuntimeError("THERMAL_ABORT")
@@ -673,6 +676,9 @@ class AsrJobManager:
                         path, record, window.index, window.duration_sec, chunk_path, cancel, recorder
                     )
                     _atomic_json(manifest_path, record)
+                if record["model"].get("mode", "fast") != "fast":
+                    await asyncio.to_thread(asr_worker.hard_cancel)
+                    heavy_gpu_scheduler.invalidate("asr")
 
             self._save_state(path, record, "VALIDATING")
             recorder.require_healthy()
@@ -703,8 +709,8 @@ class AsrJobManager:
             for partial in path.rglob("*.partial"):
                 partial.unlink(missing_ok=True)
 
-    async def _transcribe_cancellable(self, chunk: Path, cancel: asyncio.Event) -> dict[str, Any]:
-        call = asyncio.create_task(asyncio.to_thread(asr_worker.transcribe, chunk))
+    async def _transcribe_cancellable(self, chunk: Path, cancel: asyncio.Event, mode="fast") -> dict[str, Any]:
+        call = asyncio.create_task(asyncio.to_thread(asr_worker.transcribe, chunk, mode=mode))
         cancellation = asyncio.create_task(cancel.wait())
         done, _ = await asyncio.wait({call, cancellation}, return_when=asyncio.FIRST_COMPLETED)
         if cancellation in done and cancel.is_set():
@@ -732,7 +738,8 @@ class AsrJobManager:
         attempts = entry.setdefault("raw_attempts", [])
         transient_used = int(entry.get("transient_retries", 0))
         while True:
-            response = await self._transcribe_cancellable(chunk_path, cancel)
+            mode = record.get("model", {}).get("mode", "fast")
+            response = await self._transcribe_cancellable(chunk_path, cancel, mode)
             recorder.require_healthy()
             attempt_no = len(attempts)
             raw_path = path / "raw" / f"chunk-{index:04d}-attempt-{attempt_no:02d}.json"

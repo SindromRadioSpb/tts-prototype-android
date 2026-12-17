@@ -13,7 +13,8 @@ from . import companion_settings, config
 from .lifecycle import ensure_loaded, eager_load, shutdown_slot, try_unload, use_model
 from .logging_setup import configure_logging
 from .monitor import start_monitor, stop_monitor
-from .asr_constants import ASR_MODEL_IDLE_TIMEOUT_SEC, ASR_PROTOCOL_VERSION, model_identity
+from .asr_constants import ASR_MODEL_IDLE_TIMEOUT_SEC, ASR_PROTOCOL_VERSION
+from . import asr_modes
 from .asr_jobs import JobCapacityError, JobNotFound, SourceTooLarge, asr_job_manager
 from .asr_worker import asr_worker
 from .gpu_scheduler import heavy_gpu_scheduler
@@ -317,7 +318,8 @@ async def v1_capabilities():
             "enabled": config.ASR_ENABLED,
             "default": False,
             "auth_required": True,
-            "model": model_identity(),
+            "model": asr_modes.selected(),
+            "full_available": asr_modes.full_path() is not None,
         },
         "local_mt": {
             "enabled": config.MT_ENABLED,

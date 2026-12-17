@@ -36,6 +36,7 @@ _KEYS: dict[str, tuple[tuple[str, ...], str, str]] = {
     "media_hw_encoder": (("off", "auto"), "AI_LOCAL_MEDIA_HW_ENCODER", "off"),
     # Companion window language. The bundled guides exist in ru/en/he; the window itself
     # offers the two languages the invite beta is used in.
+    "asr_mode": (("fast", "quality", "maximum"), "AI_LOCAL_ASR_MODE", "maximum"),
     "ui_language": (("en", "ru"), "AI_LOCAL_UI_LANGUAGE", "en"),
 }
 

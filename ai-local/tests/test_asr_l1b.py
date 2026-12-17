@@ -253,7 +253,8 @@ async def test_single_job_executor_writes_atomic_checkpoints_and_result(monkeypa
     )
     calls = 0
 
-    def transcribe(_path):
+    def transcribe(_path, *, mode):
+        assert mode in ("fast", "maximum")
         nonlocal calls
         calls += 1
         if calls == 1:
@@ -326,7 +327,8 @@ async def test_job_cancel_ack_and_terminal_state_are_bounded(monkeypatch, tmp_pa
     entered = threading.Event()
     released = threading.Event()
 
-    def transcribe(_path):
+    def transcribe(_path, *, mode):
+        assert mode in ("fast", "maximum")
         entered.set()
         released.wait(timeout=5)
         return {"ok": True, "segments": []}
@@ -437,7 +439,8 @@ async def test_worker_oom_gets_one_clean_same_pin_retry_then_fails(monkeypatch, 
     loads: list[Path] = []
     invalidations: list[str] = []
 
-    async def fake_transcribe(_chunk, _cancel):
+    async def fake_transcribe(_chunk, _cancel, mode):
+        assert mode == "fast"
         return responses.pop(0)
 
     monkeypatch.setattr(manager, "_transcribe_cancellable", fake_transcribe)
