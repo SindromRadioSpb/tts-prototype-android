@@ -112,13 +112,13 @@ async function usageBytes(userId) {
   return Number(r && r.b) || 0;
 }
 
-async function put(userId, deviceId, { artifact_key, updated_at, payload, kind = KIND, replace_equal = false, restore_assistant_layer = false, restore_media_layer = false } = {}, { quotaBytes = null } = {}) {
+async function put(userId, deviceId, { artifact_key, updated_at, payload, kind = KIND, replace_equal = false, expected_updated_at, restore_assistant_layer = false, restore_media_layer = false } = {}, { quotaBytes = null } = {}) {
   const db = getDb(); if (!db) throw new Error("DB_NOT_AVAILABLE");
   const k = String(kind || KIND);
   if (!KINDS.has(k)) return { ok: false, error: "BAD_KIND" };
   if (k === COURSE_KIND) return { ok: false, error: "USE_COURSE_CAS" };
   const key = String(artifact_key || "").trim();
-  const at = String(updated_at || "").trim();
+  let at = String(updated_at || "").trim();
   if (!key || key.length > 200 || (k === COURSE_KIND && !/^[a-z0-9-]{1,40}$/.test(key))) return { ok: false, error: "BAD_KEY" };
   if (!at || !Number.isFinite(Date.parse(at))) return { ok: false, error: "BAD_UPDATED_AT" };
   if (Date.parse(at) > Date.now() + MAX_FUTURE_SKEW_MS) return { ok: false, error: "FUTURE_UPDATED_AT" };
@@ -139,7 +139,7 @@ async function put(userId, deviceId, { artifact_key, updated_at, payload, kind =
   const assistantText = k === KIND && /^assistant:ao_[0-9a-f]{24}$/.test(key);
   if (restore_assistant_layer && !assistantText) return { ok: false, error: "BAD_KEY" };
   const media = require('../public/js/personal-media');
-  const { onlyText, restoreMissing } = require('../lib/assistantSyncLayer');
+  const { onlyText, restoreMissing, retainDelivered } = require('../lib/assistantSyncLayer');
   const incoming = onlyText(parsedPayload);
   const studioText = k === KIND && /^text-/.test(key) &&
     (restore_media_layer === true || (incoming?.text_key === key && media.eligible(incoming)));
@@ -147,7 +147,8 @@ async function put(userId, deviceId, { artifact_key, updated_at, payload, kind =
   const repair = restore_assistant_layer || restore_media_layer;
   const guarded = assistantText || studioText;
   const existing = await dbGet(db, `SELECT updated_at${guarded ? ', payload_json' : ''} FROM learner_artifacts WHERE user_id = ? AND kind = ? AND artifact_key = ?`, [userId, k, key]);
-  if (repair && (!existing || existing.updated_at !== at)) return { ok: true, stored: false, reason: "VERSION_CHANGED" };
+  if ((expected_updated_at !== undefined && existing?.updated_at !== expected_updated_at) ||
+      (repair && (!existing || existing.updated_at !== at))) return { ok: true, stored: false, reason: "VERSION_CHANGED" };
   if (existing) {
     const exMs = Date.parse(existing.updated_at), atMs = Date.parse(at);
     // replace_equal принимает ТОЛЬКО строгое равенство ts (миграция формата/merge-back);
@@ -171,10 +172,19 @@ async function put(userId, deviceId, { artifact_key, updated_at, payload, kind =
         if (verified) { text.source_meta.personal_replay = verified; added++; }
       }
     }
-    if (layer?.rows?.length && text && oldText) {
+    if (text && oldText && (layer?.rows?.length || (studioText && !repair))) {
       const history = await dbAll(db, `SELECT order_index,field,before_text,after_text FROM publication_corrections
         WHERE public_work_id=? AND (corpus_id=? OR (corpus_id='personal' AND EXISTS (SELECT 1 FROM users WHERE id=? AND role='owner')))
         AND (status='applied' OR (status='noop' AND before_text IS NOT after_text)) ORDER BY rowid`, [key, 'personal:' + userId, userId]);
+      if (studioText && !repair && oldText.text_key === key && media.eligible(oldText)) {
+        const retained = retainDelivered(text, oldText, history);
+        if (retained) {
+          // Make the merged version visible to the uploading device on its next pull.
+          at = new Date(Date.parse(at) + 1).toISOString();
+          text.updated_at = at;
+          added += retained;
+        }
+      }
       added += restoreMissing(text, oldText, layer, history);
     } else if (restore_assistant_layer) return { ok: false, error: "BAD_LAYER" };
     if (repair && !added) return { ok: true, stored: false, reason: "NO_MISSING_HINTS" };
