@@ -231,6 +231,8 @@ body.theme-dark .atlas-root, body.theme-dark .atlas-overlay {
 .atlas-root .atlas-rg:hover { border-color: var(--atlas-scan-mark); background: rgba(15, 111, 116, .08); }
 /* a chosen region tints the scan without covering it, and its mark turns solid */
 .atlas-root .atlas-rg.atlas-hl { background: rgba(15, 111, 116, .16); border-width: 2.5px; }
+.atlas-root .atlas-figbox.atlas-hl, .atlas-root .atlas-chipfig img.atlas-hl { outline: 3px solid var(--atlas-scan-mark); outline-offset: 2px; }
+.atlas-root .atlas-fig figcaption { cursor: pointer; }
 .atlas-root .atlas-rg i { position: absolute; inset-inline-start: 100%; top: -2px; margin-inline-start: 3px; font-style: normal; font-size: 11px; white-space: nowrap;
   background: var(--atlas-scan-label); color: var(--atlas-scan-mark); border: 1px solid var(--atlas-scan-mark); border-radius: 3px; padding: 0 4px; pointer-events: none; }
 .atlas-root .atlas-rg.atlas-hl i { background: var(--atlas-scan-mark); color: var(--atlas-scan-label); }
@@ -642,6 +644,10 @@ body.theme-dark .rm-sheet .rm-surface-top { --rm-surface-rule: #E0A458; }
   .atlas-semantic-paper .atlas-regions li { break-inside: avoid; margin: 0; }
   .atlas-semantic-paper .atlas-semantic-content > .atlas-tablewrap { margin: 2mm 0; }
   .atlas-semantic-paper .atlas-paper-pair { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 4mm; padding: 1.2mm 0; border-bottom: .25mm solid #ddd; break-inside: avoid; }
+  .atlas-semantic-paper.atlas-paper-no-translation .atlas-paper-pair { grid-template-columns: minmax(0,1fr); }
+  .atlas-semantic-paper .atlas-paper-source { min-width: 0; overflow-wrap: anywhere; }
+  .atlas-semantic-paper .atlas-paper-context { display: flex; flex-wrap: wrap; gap: .3mm 2mm; color: #333; font-size: 9pt; font-weight: 400; border-top: .2mm solid #ddd; margin-top: .8mm; }
+  .atlas-semantic-paper .atlas-paper-context > span { break-inside: avoid; }
   .atlas-semantic-paper .atlas-paper-heading { font-size: 13pt; font-weight: 700; }
   .atlas-semantic-paper .atlas-formula { border: .2mm solid #bbb; padding: 1.5mm; margin: 2mm 0; break-inside: avoid; }
   .atlas-semantic-paper .atlas-math { text-align: center; direction: ltr; margin: 0 0 1mm; }
@@ -663,10 +669,12 @@ body.theme-dark .rm-sheet .rm-surface-top { --rm-surface-rule: #E0A458; }
 /* Reading columns only: a training stage owns its own hints, and diagrams, tables and print never change. */
 @media screen {
   .atlas-root .atlas-reading-interlinear:not([class*="atlas-stage-"]) [data-col="niqqud"] .rm-w[data-atlas-reading-gloss],
+  .atlas-root .atlas-reading-interlinear:not([class*="atlas-stage-"]) .atlas-he-sole[data-col="he"] .rm-w[data-atlas-reading-gloss],
   .atlas-root .atlas-reading-interlinear.atlas-hide-niqqud:not([class*="atlas-stage-"]) [data-col="he"] .rm-w[data-atlas-reading-gloss] {
     display: inline-flex; flex-direction: column; align-items: center; vertical-align: top; line-height: 1.3;
   }
   .atlas-root .atlas-reading-interlinear:not([class*="atlas-stage-"]) [data-col="niqqud"] .rm-w[data-atlas-reading-gloss]::before,
+  .atlas-root .atlas-reading-interlinear:not([class*="atlas-stage-"]) .atlas-he-sole[data-col="he"] .rm-w[data-atlas-reading-gloss]::before,
   .atlas-root .atlas-reading-interlinear.atlas-hide-niqqud:not([class*="atlas-stage-"]) [data-col="he"] .rm-w[data-atlas-reading-gloss]::before {
     content: attr(data-atlas-reading-gloss); order: 2; display: block;
     max-inline-size: min(14em, 44vw); margin-block-start: 1px;
@@ -675,6 +683,20 @@ body.theme-dark .rm-sheet .rm-surface-top { --rm-surface-rule: #E0A458; }
     color: var(--atlas-muted); direction: ltr; unicode-bidi: isolate;
   }
   .atlas-root .atlas-reading-interlinear .rm-w[data-atlas-reading-source="missing"]::before { opacity: .8; }
+  /* Native booklet rows can pair long RTL phrases with a narrow translation column. */
+  .atlas-root .atlas-reading-interlinear .atlas-page-semantic .atlas-row > .atlas-he[data-col] {
+    container-type: inline-size;
+  }
+  .atlas-root .atlas-reading-interlinear .atlas-page-semantic .atlas-row > .atlas-he[data-col] .rm-w[data-atlas-reading-gloss] {
+    max-inline-size: 100%;
+  }
+  .atlas-root .atlas-reading-interlinear .atlas-page-semantic .atlas-row > .atlas-he[data-col] .rm-w[data-atlas-reading-gloss]::before {
+    max-inline-size: min(16em, 44vw);
+    max-inline-size: min(16em, 100cqi);
+    margin-block-start: 2px;
+    font-size: .73rem;
+    line-height: 1.28;
+  }
 }
 
 /* Owner-only atlas: use the native atlas layout, with clearer wayfinding and a scoped context sheet. */

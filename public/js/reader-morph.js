@@ -2511,7 +2511,7 @@
       : "";
     var head =
       '<div class="rm-head">' +
-      '<span class="rm-word-wrap"><span class="rm-word" lang="he">' + escapeHtml(card.niqqud || card.word) + "</span>" + speakBtn + headTranslitHtml(card.niqqud) + "</span>" +
+      '<span class="rm-head-form">' + headTranslitHtml(card.niqqud) + '<span class="rm-word-wrap"><span class="rm-word" dir="rtl" lang="he">' + escapeHtml(card.niqqud || card.word) + "</span>" + speakBtn + "</span></span>" +
       '<span class="rm-badges">' +
       '<span class="rm-prov-line"' + (_activeOcc ? ' hidden' : '') + '>' +
       '<span class="rm-prov rm-prov-' + escapeHtml(card.label) + '">' + escapeHtml(tt(label[0], label[1])) + "</span>" +
@@ -3115,6 +3115,9 @@
     };
 
     var onActivate = async function (span) {
+      // A host may consume a word activation without opening the sheet (e.g. first
+      // reveal an atlas illustration). Both keyboard and pointer use this gate.
+      if (typeof opts.beforeWordActivate === "function" && opts.beforeWordActivate(span) === false) return;
       if (_activeSpan) _activeSpan.classList.remove("rm-w-active");
       _activeSpan = span; span.classList.add("rm-w-active");
       var surface = span.getAttribute("data-surface") || span.textContent || "";
@@ -3220,6 +3223,7 @@
       if (e.pointerType === "mouse" && e.button !== 0) return;
       var span = e.target && e.target.closest ? e.target.closest(".rm-w") : null;
       if (!span || !mount.contains(span)) return;
+      if (typeof opts.allowWordLongPress === "function" && opts.allowWordLongPress(span) === false) return;
       _lpSpan = span; _lpXY = { x: e.clientX, y: e.clientY };
       if (_lpTimer) clearTimeout(_lpTimer);
       _lpTimer = setTimeout(function () {
@@ -3246,7 +3250,7 @@
       var span = e.target && e.target.closest ? e.target.closest(".rm-w") : null;
       if (!span || !mount.contains(span)) return;
       if (opts.rovingFocus && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
-        var cell = span.closest("td"), wordsInCell = cell ? Array.prototype.slice.call(cell.querySelectorAll(".rm-w")) : [];
+        var cell = span.closest("td, [data-col], [data-atlas-word-label]"), wordsInCell = cell ? Array.prototype.slice.call(cell.querySelectorAll(".rm-w")) : [];
         var at = wordsInCell.indexOf(span), rtl = cell && String(cell.getAttribute("dir") || "").toLowerCase() === "rtl";
         var delta = e.key === "ArrowLeft" ? (rtl ? 1 : -1) : (rtl ? -1 : 1);
         var next = wordsInCell[at + delta];
@@ -3560,7 +3564,7 @@
     var done = new Set(), priority = new Set(), started = new Set(), positions = new Map(), cursor = 0, current = null, closed = false, viewportFrame = null, sizeObserver = null;
     rows.forEach(function (row, i) { positions.set(row, i); });
     function add(row) { if (!closed && positions.has(row) && !done.has(row)) priority.add(row); }
-    function fromNode(node) { return node && node.closest ? node.closest('tr') : null; }
+    function fromNode(node) { return node && node.closest ? node.closest(options?.rowSelector || 'tr') : null; }
     function focus(event) { add(fromNode(event.target)); }
     var doc = mount.ownerDocument;
     function refreshViewport() {
@@ -3745,7 +3749,7 @@
     // keys function words by pid (consistent with resolveWordLight). Idempotent + offline-cheap.
     try { if (window.PealimFunctionLinks && window.PealimFunctionLinks.ensureReady) await window.PealimFunctionLinks.ensureReady(); } catch (_) {}
     if (!isCurrent()) return;
-    var rows = mount.querySelectorAll('tbody tr'), queue = createRowQueue(mount, rows.length ? rows : [mount], isCurrent), work = new Map();
+    var rows = mount.querySelectorAll(opts.rowSelector || 'tbody tr'), queue = createRowQueue(mount, rows.length ? rows : [mount], isCurrent, { rowSelector: opts.rowSelector }), work = new Map();
     try {
     await queue.ready;   // start with the rows on screen, not the top of the text
     if (!isCurrent()) return;

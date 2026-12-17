@@ -14399,7 +14399,10 @@ function renderAtlasCorpus(atlasId, token, liveResolved) {
   };
   // One sound in the Room: atlas listening stops the word-card and row audio before it plays (plan P3 §4.5).
   const audio = { onStart: () => { try { morphHost.stopAudio(); } catch (_) {} _karaokeStopping = true; try { if (readerAudio) readerAudio.stop(); } catch (_) {} } };
-  const words = { attach: (section, data, how) => attachAtlasWords(atlasId, section, data, how), detach: detachAtlasWords };
+  const words = {
+    attach: (section, data, how) => attachAtlasWords(atlasId, section, data, how), detach: detachAtlasWords,
+    printContext: (pack, sources) => atlasAuthoredPrintContext(atlasId, pack, sources)
+  };
   // P5 follow-up: «Термины к повторению» of the whole atlas on its home
   const homeExtra = (home) => atlasHomeQueue(atlasId, home);
   // P5 G1 — the translation stage of a section decides the columns shown (the saved columns stay the Room's)
@@ -14430,6 +14433,8 @@ var atlasWordsCtx = null;   // var: verifyOccurrence above may run before this l
 // W3 — colours by the word's status (E4: off by default). The atlas keeps its own switch, so turning the Room's
 // «Статус слов» on for ordinary texts does not colour the atlas. Painting only READS word_status.
 var atlasWordsSection = null, atlasPaintPass = 0, atlasReadingGloss = null;
+var personalAtlasWordsPaint = null;
+const ATLAS_STATUS_ROWS = '.atlas-row[data-ref], .atlas-learning-row[data-ref], [data-atlas-word-label]';
 function atlasColoursOn() { try { return localStorage.getItem('room.atlasWordStatus') === '1'; } catch (_) { return false; } }
 // P5 G1 — translation stages per section: a view preference of this device (never memory)
 const ATLAS_STAGE_KEY = 'room.atlas.stage.v1';
@@ -14452,25 +14457,60 @@ function atlasMyTermsSave(list, atlasId) {
   const mine = (list || []).filter((t) => !atlasId || t.id.startsWith(atlasId + ':term:'));
   try { localStorage.setItem(ATLAS_MY_TERMS_KEY, JSON.stringify(other.concat(mine))); return true; } catch (_) { return false; }
 }
+function paintAtlasStatus(section, useStatuses, isCurrent) {
+  const RM = window.ReaderMorph;
+  if (!RM?.decorateWords || !isCurrent()) return;
+  section.classList.toggle('atlas-colours-off', !atlasColoursOn());
+  // The existing local word-status map is shared with the Room, not the context layer.
+  // Queue exact atlas rows and diagram labels together, so the visible page paints first.
+  const apply = states => isCurrent() && RM.decorateWords(section, states || {}, {
+    color: useStatuses, fadeMode: 'full', rowSelector: ATLAS_STATUS_ROWS, isCurrent,
+  });
+  if (useStatuses) ensureWordStates().then(apply).catch(() => {});
+  else apply({});
+}
 function paintAtlasWords() {
-  const section = atlasWordsSection, RM = window.ReaderMorph;
-  if (!section || !section.isConnected || !RM || typeof RM.decorateWords !== 'function') return;
-  const ctx = atlasWordsCtx, pass = ++atlasPaintPass;
+  if (personalAtlasWordsPaint) personalAtlasWordsPaint();
+  const section = atlasWordsSection, ctx = atlasWordsCtx;
+  if (!section?.isConnected) return;
+  const pass = ++atlasPaintPass;
   const isCurrent = () => pass === atlasPaintPass && section === atlasWordsSection && ctx === atlasWordsCtx && section.isConnected;
-  // stage 1 hides the gloss of a known word: it needs the statuses even when the colours are off (then hidden by CSS)
-  const colours = atlasColoursOn(), statuses = colours || atlasStageOf(ctx && ctx.sectionId, ctx && ctx.atlasId) === 1;
-  section.classList.toggle('atlas-colours-off', !colours);
-  if (!statuses) { RM.decorateWords(section, {}, { color: false, fadeMode: 'full', isCurrent }); return; }
-  // row by row: decorateWords queues table rows (tbody tr); an atlas section is a list of .atlas-row blocks
-  (async () => {
-    const states = (await ensureWordStates()) || {};
-    for (const row of section.querySelectorAll('.atlas-row[data-ref], .atlas-learning-row[data-ref]')) {
-      if (!isCurrent()) return;
-      if (row.querySelector('.rm-w')) await RM.decorateWords(row, states, { color: true, fadeMode: 'full', isCurrent });
-    }
-  })().catch(() => {});
+  // Stage 1 hides glosses for known words even when the coloured backgrounds are off.
+  paintAtlasStatus(section, atlasColoursOn() || atlasStageOf(ctx?.sectionId, ctx?.atlasId) === 1, isCurrent);
 }
 const ATLAS_READING_GLOSS_KEY = 'room.atlas.readingGloss.v1';
+async function atlasAuthoredPrintContext(atlasId, pack, sources) {
+  if (atlasId !== 'lathe97002-source' || !atlasReadingGlossPrefs().on || atlasStageOf(pack.id, atlasId) > 0) return null;
+  const { ReaderMorph: RM, AtlasWords: AW, WordGlossAI: AI } = window;
+  if (!RM || !AW || !AI?.rowPayloadFromData) return null;
+  const wanted = new Set(pack.pages.flatMap(page => (page.items || []).filter(item => item.type === 'block' &&
+    item.kind !== 'editor_note' && item.kind !== 'shared_source_context').map(item => item.id)));
+  const hints = new Map();
+  await Promise.all(sources.map(async section => {
+    const rows = AW.glossRows(AW.sectionContext(atlasId, section, RM));
+    const layer = await atlasJson(atlasId, 'context-ai/' + encodeURIComponent(section.id) + '.json').catch(() => null);
+    if (layer?.schema !== 'word-gloss-ai-layer-v1' || !Array.isArray(layer.rows)) return;
+    const byOrder = new Map(layer.rows.map(row => [row?.order_index, row]));
+    rows.filter(row => wanted.has(row.id)).forEach(row => {
+      const p = AI.rowPayloadFromData(row), saved = byOrder.get(row.order_index);
+      if (!p || !saved || saved.key !== p.key || saved.shared === true ||
+          (saved.row_id || saved.block_id) && (saved.row_id || saved.block_id) !== row.id ||
+          !Array.isArray(saved.glosses) || saved.glosses.length !== p.words.length) return;
+      const phrases = Array.isArray(saved.mwe) ? saved.mwe.filter(m => m && Number.isInteger(m.from) &&
+        Number.isInteger(m.to) && m.from >= 0 && m.to >= m.from && m.to < p.words.length && typeof m.gloss === 'string') : [];
+      const line = [];
+      saved.glosses.forEach((g, k) => {
+        if (!g || typeof g.gloss !== 'string') return;
+        const m = phrases.find(entry => entry.from <= k && k <= entry.to);
+        const label = AW.readingGlossLabel({ gloss: g.gloss, wrongHint: g.wrong_hint,
+          uncertain: g.uncertain || m?.uncertain, mwe: m?.gloss, mweFrom: m?.from }, null, k);
+        if (label?.text) line.push({ word: m ? p.words.slice(m.from, m.to + 1).map(w => w.w).join(' ') : p.words[k].w, text: label.text });
+      });
+      if (line.length) hints.set(row.id, line);
+    });
+  }));
+  return hints;
+}
 function atlasReadingGlossPrefs() {
   try {
     const p = JSON.parse(localStorage.getItem(ATLAS_READING_GLOSS_KEY) || '{}') || {};
@@ -14509,7 +14549,7 @@ function atlasReadingGlossControls(panel, refresh, stageOf) {
   sync();
   return sync;
 }
-function atlasColoursControl(panel) {
+function atlasColoursControl(panel, repaint = paintAtlasWords) {
   if (!panel || panel.querySelector('.atlas-word-colours')) return;
   const box = el('div', { class: 'atlas-word-colours' });
   box.appendChild(el('div', { class: 'atlas-view-head', text: tt('atlas.word.colorsHead', 'Слова') }));
@@ -14533,7 +14573,9 @@ function atlasColoursControl(panel) {
   cb.addEventListener('change', () => {
     try { localStorage.setItem('room.atlasWordStatus', cb.checked ? '1' : '0'); } catch (_) {}
     legend.hidden = !cb.checked;
-    paintAtlasWords();
+    // The device's statuses may have changed in Studio since the reader warmed the cache.
+    if (cb.checked) morphHost.invalidateWordStates();
+    repaint();
   });
   panel.appendChild(box);
 }
@@ -14572,6 +14614,8 @@ function attachAtlasWords(atlasId, section, data, how) {
   const handle = attachReaderMorph(section, {
     cellSelector: '.atlas-row[data-ref] > [data-col="he"], .atlas-row[data-ref] > [data-col="niqqud"], .atlas-learning-row[data-ref] > [data-col="he"], .atlas-learning-row[data-ref] > [data-col="niqqud"]',
     rowSelector: '.atlas-row[data-ref], .atlas-learning-row[data-ref]', rowIndexAttribute: 'data-ref', rovingFocus: true,
+    beforeWordActivate: span => window.AtlasReader?.beforeFigureWordActivate?.(section, span) !== false,
+    allowWordLongPress: span => !window.AtlasReader?.hasFigureTarget?.(section, span),
     getRowForCell: (_cell, row) => (row && ctx.items.get(row.getAttribute('data-ref'))) || null,
     getPlainText: item => item && item.he,
     getVocalizedText: item => item && item.he_niqqud,
@@ -17953,6 +17997,8 @@ function mountPersonalAtlasWords(section, data, panel, glossOn, saveGloss) {
   const handle = RM.attach(section, {
     cellSelector: '.atlas-row[data-ref] > [data-col="he"], .atlas-row[data-ref] > [data-col="niqqud"]',
     rowSelector: '.atlas-row[data-ref]', rowIndexAttribute: 'data-ref', rovingFocus: true,
+    beforeWordActivate: span => window.AtlasReader?.beforeFigureWordActivate?.(section, span) !== false,
+    allowWordLongPress: span => !window.AtlasReader?.hasFigureTarget?.(section, span),
     getRowForCell: (_cell, row) => row && ctx.items.get(row.getAttribute('data-ref')),
     shouldWrap: (_item, _cell, _column, value) => /[א-ת]/.test(value),
     buildOccurrence: span => {
@@ -17970,7 +18016,20 @@ function mountPersonalAtlasWords(section, data, panel, glossOn, saveGloss) {
   panel.append(label);
   toggle.addEventListener('change', () => { saveGloss(toggle.checked); reading.refresh(toggle.checked, true); });
   reading.refresh(toggle.checked, true);
-  return () => { reading.stop(); handle?.detach(); };
+  let revision = 0, active = true;
+  const repaint = () => {
+    const pass = ++revision;
+    paintAtlasStatus(section, atlasColoursOn(), () => active && pass === revision && section.isConnected);
+  };
+  personalAtlasWordsPaint = repaint;
+  atlasColoursControl(panel, repaint);
+  repaint();
+  return () => {
+    active = false;
+    if (personalAtlasWordsPaint === repaint) personalAtlasWordsPaint = null;
+    reading.stop();
+    handle?.detach();
+  };
 }
 function bootPersonalAtlas(id) {
   const main = $('roomContent');

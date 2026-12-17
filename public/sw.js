@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.1049";
+const CACHE_VERSION = "v3.11.1050";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -162,7 +162,7 @@ const PRECACHE_URLS = [
   "/db/fresh-media-hall-session.mjs?v=1",
   "/db/fresh-media-snapshot.mjs?v=1",
   "/db/fresh-media-receipt.mjs?v=1",
-  "/js/library-ui.js?v=1046",
+  "/js/library-ui.js?v=1050",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-reader.js?v=912",
@@ -203,7 +203,7 @@ const PRECACHE_URLS = [
   "/js/reader-core.js?v=1024",
   "/js/reader-row-work.js?v=935",
   "/css/reader-core.css?v=661",
-  "/css/reader-morph.css?v=908",
+  "/css/reader-morph.css?v=1050",
   "/css/lexical-resolution.css?v=6",
   // Knowledge Map v3.8 (root-centric, always on)
   "/js/knowledge-map-data.js",
@@ -224,7 +224,7 @@ const PRECACHE_URLS = [
   // ②-note autogen resolver core (pure; shared with Node audit/parity smoke)
   "/js/notes-autogen.js",
   "/js/atlas-speech.js?v=1019",
-  "/js/atlas-reader.js?v=1027",
+  "/js/atlas-reader.js?v=1050",
   "/js/atlas-search.js?v=879",
   "/js/atlas-words.js?v=1020",
   "/js/atlas-context-contract.js?v=879",
@@ -232,7 +232,7 @@ const PRECACHE_URLS = [
   "/js/atlas-context-rc32-loader.js?v=879",
   "/js/atlas-train.js?v=1026",
   "/js/atlas-train-ui.js?v=876",
-  "/css/atlas-reader.css?v=1022",
+  "/css/atlas-reader.css?v=1050",
   "/js/obsidian-lexical-preview.js?v=10",
   "/js/lexical-resolution-core.js",
   "/js/lexical-resolution-repository.js",
@@ -267,7 +267,7 @@ const PRECACHE_URLS = [
   "/js/dicta-autoparse-offer.js?v=781",
   "/js/learning-field-provenance.js?v=802",
   "/js/learning-bidi.js?v=1024",
-  "/js/reader-morph.js?v=1024",
+  "/js/reader-morph.js?v=1050",
   "/js/ru-forms.js?v=739",
   "/js/word-gloss.js?v=908",
   "/js/word-gloss-ai.js?v=1020",
@@ -425,9 +425,9 @@ const PRECACHE_URLS = [
   // i18n
   "/i18n/index.js",
   "/i18n/index.js?v=999",
-  "/i18n/locales/ru.js?v=1049",
-  "/i18n/locales/en.js?v=1049",
-  "/i18n/locales/he.js?v=1049",
+  "/i18n/locales/ru.js?v=1050",
+  "/i18n/locales/en.js?v=1050",
+  "/i18n/locales/he.js?v=1050",
   // Local DB layer (OPFS + wa-sqlite WASM glue)
   "/db/wa-sqlite.mjs",
   "/db/wa-sqlite.wasm",
