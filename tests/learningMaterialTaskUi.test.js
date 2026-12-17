@@ -777,6 +777,13 @@ test('the AI assistant translates a ready text; a bare link points to a Studio t
   }
 });
 
+test("draft marks gaps inside a window and incomplete transliteration",()=>{
+  const gaps=UI.recordingGaps([{start:9,end:12},{start:12,end:100},{start:127.5,end:130}]);
+  assert.equal(gaps.length,2);
+  assert.match(gaps[1],/1:40/);
+  assert.match(UI.qualityNotes({input:{provider:"assistant"},table:{rows:[{niqqud_status:"partial_dicta"}]}}).join(" "),/Транслитерация/);
+});
+
 // Owner's live run 2026-12-16 (ASR draft for the assistant, 768 rows, Dicta did not answer).
 test('an ASR draft names its unpointed rows as the assistant\'s work, not as a model failure', () => {
   const rows = Array.from({ length: 3 }, () => ({ niqqud_status: 'not_vocalized', translation_meta_json: JSON.stringify({ provider: 'asr-draft', niqqud_source: 'dicta' }) }));

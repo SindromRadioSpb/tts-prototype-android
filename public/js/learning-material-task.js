@@ -331,6 +331,8 @@
           }
         }
         if(await cancelled())return await update({state:'cancelled'});
+        // Do not offer the assistant a provisional copy without the YouTube binding.
+        if(job.input.provider==='assistant'&&operations.queueDraft)operations.queueDraft(clone(job));
         // Ф3б: после привязки ▶ и ДО упаковки — чтобы ZIP уже нёс слой перевода слов.
         if(job.input.word_gloss_ai&&job.input.word_gloss_ai.enabled&&operations.glossWords&&!job.word_gloss){
           await update({phase:'glossing'});

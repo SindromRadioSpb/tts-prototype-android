@@ -1153,6 +1153,7 @@
       };
     }
     refreshLocalAsrControls();
+    paintWho();
     setStatus(null);
   }
 
@@ -2929,6 +2930,7 @@
     if (normalized.gates.s12_6.verdict === "NOT_APPLICABLE") parsed.warnings.push("ASR_COMPLETENESS_UNKNOWN");
     if (normalized.gates.s12_7.verdict === "FAIL") parsed.warnings.push("ASR_CLOCK_COMPRESSED");
     pendingAudio.asrMethod = "local-faster-whisper";
+    pendingAudio.asrWords = normalized.gates.s12_7.verdict === "PASS" && normalized.words?.length ? normalized.words : null;
     pendingAudio.asrModel = window.LocalAsrNormalizer.MODEL_ID;
     pendingAudio.asrTransport = "physical-pcm-windows";
     pendingAudio.asrSeams = normalized.seams || [];
@@ -4205,7 +4207,8 @@
     if (captionsTranslationUsable()) { await buildCaptionsFileTable(); return; }
     if (!await useText(false, true)) return;
     var landed = pending;
-    await window.LearningMaterialTaskUI.start(undefined, { onCreated: function () {
+    var name = landed?.kind === "audio" && titleFromFileName(landed.source);
+    await window.LearningMaterialTaskUI.start(undefined, { inputPatch: name ? {title:name} : {}, onCreated: function () {
       if (landed) landed.landed = true;
       forgetRecognition();
     } });
@@ -4268,6 +4271,10 @@
     else if (asrKeyCheck && asrKeyCheck.pending) text = tr("studio.import.asrKeyChecking");
     else if (asrKeyCheck) { text = tr(asrKeyCheck.verdict.key) + " (" + asrKeyCheck.tail + ")"; cls = asrKeyCheck.verdict.ok ? "ok" : asrKeyCheck.verdict.ok === false ? "bad" : ""; }
     else text = tr("studio.import.asrKeyOwn") + " (" + maskKey(asrKey(window)) + ")";
+    if (selectedAudioProvider() === "local" && own) {
+      var lang = document.documentElement.lang;
+      text += " · " + ({ru:"Компаньон не использует ключ Gemini",he:"Companion אינו משתמש במפתח Gemini",en:"Companion does not use the Gemini key"}[lang] || "Companion does not use the Gemini key");
+    }
     if (st) { st.textContent = text; st.className = "v3-import-asr-key-state " + cls; }
     if (sum) { sum.textContent = own ? (cls === "bad" ? " — ✗" : cls === "ok" ? " — ✓" : " — " + tr("studio.import.asrKeySet")) : ""; }
   }

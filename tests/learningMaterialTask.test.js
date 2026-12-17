@@ -313,3 +313,15 @@ test('a save without a material keeps its reason (duplicate-media and the like)'
   assert.equal(done.error,'TASK_SAVE_INCOMPLETE');
   assert.equal(done.error_reason,'duplicate-media');
 });
+
+test('a personal draft reaches the assistant queue only after its YouTube binding',async()=>{
+  const store=memory(),events=[];
+  const job=await T.create({source_text:'שלום עולם',title:'sample',provider:'assistant',
+    youtube_origin:{url:link.youtube_source.url}});
+  await store.add(job);
+  const ops={...linkOps({}),save:async()=>{events.push('save');return {id:'saved'};},
+    bindPlaybackSource:async()=>{events.push('bound');return {revision:1};},
+    queueDraft:j=>events.push([j.saved_text_id,j.youtube_origin_bound])};
+  assert.equal((await T.createRunner(store,ops).run(job.id)).state,'ready');
+  assert.deepEqual(events,['save','bound',['saved',true]]);
+});
