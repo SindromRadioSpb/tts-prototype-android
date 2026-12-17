@@ -7,6 +7,7 @@ const { createServer } = require('node:http');
 const { readFile } = require('node:fs/promises');
 const path = require('node:path');
 const { chromium } = require(process.env.LP_PLAYWRIGHT || 'playwright');
+const { seedWordStatus, assertStatusPaint } = require('./atlasWordStatusBrowserHelper.cjs');
 const { projectPersonalAtlas } = require('../assistant/personalAtlasProjection');
 const id='pa-'+'1'.repeat(24), ref='12345678-abcd-abcd-abcd-0123456789ab';
 const api='/api/me/assistant/atlases';
@@ -60,7 +61,7 @@ projection.index.sections[1].last=5;
 projection.index.source={title:'Synthetic source',kind:'authored'};
 
 const root=path.resolve(__dirname,'../public');
-const types={'.js':'text/javascript','.html':'text/html','.css':'text/css','.json':'application/json','.wasm':'application/wasm','.png':'image/png','.svg':'image/svg+xml','.webp':'image/webp'};
+const types={'.mjs':'text/javascript','.js':'text/javascript','.html':'text/html','.css':'text/css','.json':'application/json','.wasm':'application/wasm','.png':'image/png','.svg':'image/svg+xml','.webp':'image/webp'};
 let denied=false, calls=[], imports=0, importCsrf=null, studioSession='original';
 const server=createServer(async(req,res)=>{
   const url = new URL(req.url,'http://localhost');
@@ -134,6 +135,19 @@ const server=createServer(async(req,res)=>{
       await p.locator('.private-atlas-term-link').click();
       await p.locator('.atlas-view-btn').click();
       await p.locator('[data-private-gloss]').check();
+      await p.locator('.atlas-row[data-ref="text-one"]').scrollIntoViewIfNeeded();
+      await p.locator('[data-atlas-reading-gloss="семейный мир"]').first().waitFor();
+      const personalWord = p.locator('.atlas-row[data-ref="text-one"] [data-col="niqqud"] .rm-w').first();
+      await personalWord.waitFor({timeout:15000});
+      const mark = await seedWordStatus(personalWord);
+      const privateColours = p.locator('[data-atlas-colours]');
+      const personalGloss = await personalWord.getAttribute('data-atlas-reading-gloss');
+      await assertStatusPaint(personalWord, false, personalGloss);
+      await privateColours.check();
+      await assertStatusPaint(personalWord, true, personalGloss);
+      await privateColours.uncheck();
+      await assertStatusPaint(personalWord, false, personalGloss);
+      assert.equal(await p.evaluate(async key => (await window.__localDB.getKnownWordStates())[key], mark.key), 'known');
       await p.locator('[data-atlas-reading-gloss="семейный мир"]').first().waitFor();
       await p.locator('.atlas-view-btn').click();
       await p.locator('.atlas-semantic-content table').first().waitFor();
@@ -144,6 +158,15 @@ const server=createServer(async(req,res)=>{
         const fig=p.locator('details[data-ref="figure"]');
         assert.equal(await fig.evaluate(x=>x.open),false);
         assert.equal(await tab.evaluate(el=>!!(el.compareDocumentPosition(document.querySelector('details[data-ref="figure"]'))&4)),true);
+        await fig.locator('summary').click();
+        const labelWord=fig.locator('.atlas-regions .rm-w').first();
+        await labelWord.click();
+        assert.equal(await fig.locator('.atlas-rg.atlas-hl').count(),1);
+        assert.equal(await p.locator('.rm-sheet.rm-open').count(),0,'first tap only highlights the authored zone');
+        await labelWord.click();
+        await p.locator('.rm-sheet.rm-open .rm-head .rm-word').waitFor({timeout:15000});
+        await p.keyboard.press('Escape');
+        await fig.locator('summary').click();
       }
       await p.getByText('A = 7',{exact:true}).waitFor();
       assert.equal(await p.locator('.atlas-semantic-answer').first().evaluate(x=>x.open),false);
@@ -217,6 +240,16 @@ const server=createServer(async(req,res)=>{
     const st=await ctx.newPage();
     await st.addInitScript(() => localStorage.setItem('v3OnboardingSeenV1','1'));
     await st.goto(origin+'/index.html?studio=materials',{waitUntil:'domcontentloaded'});
+    await st.waitForFunction(() => !!window.StudioMorph && !!window.ReaderMorph && !!window.LocalTranslit);
+    await st.evaluate(() => {
+      window.StudioMorph.attachOnce();
+      void window.ReaderMorph.openWordCard('לצלם', 'לְצַלֵּם');
+    });
+    const studioHead = st.locator('.rm-sheet.rm-open .rm-head-form');
+    await studioHead.locator('.rm-head-translit').getByText('letsalem',{exact:true}).waitFor({timeout:15000});
+    assert.equal((await studioHead.locator('.rm-word').innerText()).normalize('NFC'),'לְצַלֵּם'.normalize('NFC'));
+    assert.equal(await studioHead.evaluate(el => el.firstElementChild.matches('.rm-head-translit')),true);
+    await st.keyboard.press('Escape');
     const link=st.locator('#v3PersonalAtlases a');
     await link.waitFor({timeout:35000});
     assert.equal(await link.getAttribute('href'),'/library.html?personal_atlas='+id);
