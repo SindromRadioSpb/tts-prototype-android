@@ -82,18 +82,27 @@
       const batch = [];
       const source = key(seg.text);
       let textCursor = 0;
-      let cursor = Math.max(lastEnd, Math.round(seg.start * 1000));
+      const from = Math.round(seg.start * 1000), to = Math.round(seg.end * 1000);
+      let cursor = lastEnd;
       for (const w of raw.words) {
         if (!w || typeof w.text !== "string" || !key(w.text) ||
             !Number.isSafeInteger(w.start_ms) || !Number.isSafeInteger(w.end_ms) ||
-            w.start_ms < 0 || w.end_ms <= w.start_ms || offset + w.start_ms < cursor ||
-            offset + w.end_ms > Math.round(seg.end * 1000)) break;
+            w.start_ms < 0 || w.end_ms <= w.start_ms ||
+            offset + w.end_ms > Math.round(chunk.manifest.end_sec * 1000)) break;
+        // Whisper sometimes starts the first word before its own segment.
+        // Intersect that edge with the measured row, without shifting the rest.
+        const start = Math.max(from, offset + w.start_ms);
+        const end = Math.min(to, offset + w.end_ms);
+        if (end <= start || start < cursor ||
+            (offset + w.start_ms < from && batch.length) ||
+            (offset + w.end_ms > to && w !== raw.words[raw.words.length-1]) ||
+            start - (offset + w.start_ms) > 500 || offset + w.end_ms - end > 500) break;
         const token = key(w.text);
         const pos = source.indexOf(token,textCursor);
         if (pos < 0) break;
         textCursor = pos + token.length;
-        cursor = offset + w.end_ms;
-        batch.push({text:w.text.trim(), start_ms:offset+w.start_ms, end_ms:cursor});
+        cursor = end;
+        batch.push({text:w.text.trim(), start_ms:start, end_ms:end});
       }
       if (batch.length && batch.length === raw.words.length) {
         out.push(...batch);

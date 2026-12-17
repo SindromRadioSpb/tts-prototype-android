@@ -92,6 +92,10 @@ test("local word marks follow kept occurrences, not identical text in another wi
   const result=await L.normalizeLocalAsrResult(fixture,{codeVersion:"test"});
   assert.equal(result.gates.s12_5.verdict,"PASS");
   assert.deepEqual(result.words.map(w=>w.start_ms),[120,930120]);
+  const edge={text:"כן",start:1.25,end:1.6,chunkIndex:0,rawSegmentOrdinal:0};
+  const chunks=[{manifest:{start_sec:0,end_sec:5},raw:{segments:[{text:"כן",words:[{text:"כן",start_ms:1000,end_ms:1440}]}]}}];
+  assert.deepEqual(L.retainedWords([edge],chunks),[{text:"כן",start_ms:1250,end_ms:1440}]);
+  assert.deepEqual(L.retainedWords([{...edge,start:1.5}],chunks),[]);
   const kept=result.segments[0];
   assert.deepEqual(L.retainedWords([{...kept,text:"changed"}],fixture.chunks),[]);
   fixture.chunks[0].raw.segments[0].words[0].end_ms=9500;
