@@ -6116,3 +6116,5 @@ Object.assign(window.I18N_LOCALES.ru.studio.import, {"asrRunCut": "Распоз�
 window.I18N_LOCALES.ru.mediatheque.videoQueue.workspace = {"search": "Поиск по названию и источнику", "filter": "Показать", "all": "Все", "active": "В работе", "ready": "Готово к просмотру", "attention": "Требует внимания", "archive": "История", "empty": "По этим условиям ничего не найдено", "pages": "Страницы списка", "prev": "Назад", "next": "Дальше"};
 
 window.I18N_LOCALES.ru.mediatheque.videoQueue.workspace.older = "Загрузить более ранние правки";
+
+Object.assign(window.I18N_LOCALES.ru.mediatheque.videoQueue.workspace, {"shortSearch": "Поиск…", "aboutCandidates": "О кандидатах", "aboutCorrections": "О правках"});

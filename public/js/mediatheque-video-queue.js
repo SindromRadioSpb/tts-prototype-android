@@ -109,7 +109,7 @@
     if (!worker || !worker.seen_at) return waiting ? `<span class="ml-vq-pc-away">⏸ ${esc(t('videoQueue.pcNever', { count: waiting }))}</span>` : '';
     if (waiting && now - Date.parse(worker.seen_at) > PC_AWAY_MS)
       return `<span class="ml-vq-pc-away">⏸ ${esc(t('videoQueue.pcAway', { time: when(worker.seen_at, now), count: waiting }))}</span>`;
-    return esc(t('videoQueue.pcSeen', { time: when(worker.seen_at, now) })) + (worker.ytdlp_version ? ` · <bdi dir="ltr">yt-dlp ${esc(worker.ytdlp_version)}</bdi>` : '');
+    return esc(t('videoQueue.pcSeen', { time: when(worker.seen_at, now) }));
   }
 
   function candidateRowHtml(c, { t, esc }, expanded = false) {
@@ -392,13 +392,13 @@
       + `<div class="ml-vq-add"><label>${esc(t('videoQueue.url'))}<input name="url" type="url" inputmode="url" autocomplete="off" dir="ltr" placeholder="https://youtu.be/…"></label>`
       + `<button type="submit" class="ml-primary">${esc(t('videoQueue.add'))}</button></div>`
       + `</details><p class="ml-vq-pc" id="ml-vq-pc"></p><ul class="ml-vq-list" id="ml-vq-list" aria-live="polite"></ul></section>`
-      + `<section data-vq-panel="candidates" hidden><p>${esc(t('videoQueue.candidatesIntro'))}</p><p class="ml-vq-quota" id="ml-vq-quota"></p>`
+      + `<section data-vq-panel="candidates" hidden><details class="ml-vq-help"><summary>${esc(ui('aboutCandidates'))}</summary><p>${esc(t('videoQueue.candidatesIntro'))}</p></details><p class="ml-vq-quota" id="ml-vq-quota"></p>`
       + `<ul class="ml-vq-list" id="ml-vq-cands" aria-live="polite"></ul></section>`
       + `<section data-vq-panel="channels" hidden><details class="ml-vq-intake"><summary>${esc(t('videoQueue.channelAdd'))}</summary><p>${esc(t('videoQueue.channelsIntro'))}</p>`
       + `<div class="ml-vq-add"><label>${esc(t('videoQueue.channelUrl'))}<input name="channel" type="text" inputmode="url" autocomplete="off" dir="ltr" placeholder="https://www.youtube.com/@…"></label>`
       + `<button type="button" class="ml-primary" data-vq-add-channel>${esc(t('videoQueue.channelAdd'))}</button></div>`
       + `</details><ul class="ml-vq-list" id="ml-vq-channels" aria-live="polite"></ul></section>`
-      + `<section data-vq-panel="corrections" hidden><p>${esc(t('videoQueue.correctionsIntro'))}</p><ul class="ml-vq-list" id="ml-vq-corr" aria-live="polite"></ul></section>`,
+      + `<section data-vq-panel="corrections" hidden><details class="ml-vq-help"><summary>${esc(ui('aboutCorrections'))}</summary><p>${esc(t('videoQueue.correctionsIntro'))}</p></details><ul class="ml-vq-list" id="ml-vq-corr" aria-live="polite"></ul></section>`,
       // Enter in either field submits the form: the tab on screen decides what is added.
       async data => {
         if (tab === 'channels') return addChannel();
@@ -413,9 +413,9 @@
       }, stop);
     for (const name of TABS) {
       const list = q(LIST[name]);
-      list.insertAdjacentHTML('beforebegin', '<div class="ml-vq-tools"><label>' + esc(ui('search')) +
-        '<input type="search" data-vq-search autocomplete="off"></label><label>' + esc(ui('filter')) +
-        '<select data-vq-filter>' + ['all', 'active', 'ready', 'attention', 'archive'].filter(key =>
+      list.insertAdjacentHTML('beforebegin', '<div class="ml-vq-tools"><label><span class="ml-vq-label">' + esc(ui('search')) +
+        '</span><input type="search" data-vq-search autocomplete="off" placeholder="' + esc(ui('shortSearch')) + '"></label><label><span class="ml-vq-label">' + esc(ui('filter')) +
+        '</span><select data-vq-filter>' + ['all', 'active', 'ready', 'attention', 'archive'].filter(key =>
           name === 'channels' ? !['active', 'archive'].includes(key) :
           name === 'corrections' ? !['active', 'attention'].includes(key) : true).map(key =>
           '<option value="' + key + '">' + esc(ui(key)) + '</option>').join('') +

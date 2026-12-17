@@ -147,9 +147,9 @@ test('SHARE_KEYS names every parameter sharedLink reads, so the page can drop th
 });
 
 const NOW = Date.parse('2026-11-27T08:30:00Z');
-test('the PC line: seen recently with its yt-dlp version', () => {
+test('the PC line: seen recently with a compact connection status', () => {
   const h = Q.workerLineHtml({ seen_at: '2026-11-27T08:20:00Z', ytdlp_version: '2026.11.23' }, [{ status: 'queued' }], { ...ctxT, now: NOW });
-  assert.ok(h.includes('videoQueue.pcSeen')); assert.ok(h.includes('2026.11.23')); assert.ok(!h.includes('pcAway'));
+  assert.ok(h.includes('videoQueue.pcSeen')); assert.ok(!h.includes('2026.11.23')); assert.ok(!h.includes('pcAway'));
 });
 test('the PC line: away for 25+ minutes while videos wait', () => {
   const h = Q.workerLineHtml({ seen_at: '2026-11-27T08:00:00Z', ytdlp_version: null }, [{ status: 'queued' }, { status: 'queued' }, { status: 'published' }], { ...ctxT, now: NOW });

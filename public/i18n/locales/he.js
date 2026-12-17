@@ -6110,3 +6110,5 @@ Object.assign(window.I18N_LOCALES.he.studio.import, {"asrRunCut": "הזיהוי 
 window.I18N_LOCALES.he.mediatheque.videoQueue.workspace = {"search": "חיפוש לפי כותרת ומקור", "filter": "הצגה", "all": "הכול", "active": "בעבודה", "ready": "מוכן לעיון", "attention": "דורש טיפול", "archive": "היסטוריה", "empty": "לא נמצאו תוצאות", "pages": "עמודי הרשימה", "prev": "הקודם", "next": "הבא"};
 
 window.I18N_LOCALES.he.mediatheque.videoQueue.workspace.older = "טעינת תיקונים קודמים";
+
+Object.assign(window.I18N_LOCALES.he.mediatheque.videoQueue.workspace, {"shortSearch": "חיפוש…", "aboutCandidates": "על המועמדים", "aboutCorrections": "על התיקונים"});

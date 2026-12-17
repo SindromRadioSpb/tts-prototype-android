@@ -6101,3 +6101,5 @@ Object.assign(window.I18N_LOCALES.en.studio.import, {"asrRunCut": "Recognition o
 window.I18N_LOCALES.en.mediatheque.videoQueue.workspace = {"search": "Search titles and sources", "filter": "Show", "all": "All", "active": "In progress", "ready": "Ready to review", "attention": "Needs attention", "archive": "History", "empty": "No matching items", "pages": "List pages", "prev": "Previous", "next": "Next"};
 
 window.I18N_LOCALES.en.mediatheque.videoQueue.workspace.older = "Load earlier corrections";
+
+Object.assign(window.I18N_LOCALES.en.mediatheque.videoQueue.workspace, {"shortSearch": "Search…", "aboutCandidates": "About candidates", "aboutCorrections": "About corrections"});
