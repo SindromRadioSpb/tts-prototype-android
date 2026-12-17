@@ -29,3 +29,11 @@ def test_repeats_and_gaps():
     assert row["text"] == "כן עוד"
     assert row["words"][1]["start_ms"] == 15005
     assert overlap[-1]["start_ms"] == 15000
+
+
+def test_isolated_direction_controls_are_not_spoken_words():
+    word = dict(text="\u202bשלום", start_ms=100, end_ms=450)
+    row = m.grouped([dict(text="\u202b", start_ms=0, end_ms=100), word])[0]
+    assert row["words"] == [word]
+    assert row["start"] == .1
+    assert row["text"] == word["text"]

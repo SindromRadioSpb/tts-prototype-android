@@ -96,11 +96,16 @@ def uncovered(words, speech, length):
         cursor = max(cursor, w["end_ms"])
 
 
+def visible_token(text):
+    # A standalone RTL control is formatting, never a spoken word.
+    return bool(re.sub(r"[\s\u200e\u200f\u202a-\u202e]", "", text))
+
+
 def grouped(words):
     rows = []
     for w in sorted(words, key=lambda x: x["start_ms"]):
         start, end = w["start_ms"], w["end_ms"]
-        if end <= start or not w["text"]:
+        if end <= start or not visible_token(w["text"]):
             continue
         if rows:
             prev = rows[-1]["words"][-1]

@@ -63,7 +63,7 @@ def _worker_main(commands, responses) -> None:
                 if not path.is_file():
                     raise FileNotFoundError("physical chunk is unavailable")
                 started = time.perf_counter()
-                from .asr_modes import maximum, verified_full
+                from .asr_modes import maximum, verified_full, visible_token
                 mode = command.get("mode", "fast")
                 if mode not in ("fast", "quality", "maximum"):
                     raise ValueError("ASR_MODE")
@@ -99,7 +99,7 @@ def _worker_main(commands, responses) -> None:
                             {"text": word.word.strip(), "start_ms": round(word.start * 1000),
                              "end_ms": round(word.end * 1000)}
                             for word in (getattr(segment, "words", None) or [])
-                            if word.word.strip() and word.end > word.start >= 0
+                            if visible_token(word.word) and word.end > word.start >= 0
                         ],
                     })
                 responses.put({
