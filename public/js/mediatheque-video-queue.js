@@ -230,32 +230,71 @@
     const q = sel => ctx.body.querySelector(sel);
     const all = sel => (ctx.body.querySelectorAll ? Array.from(ctx.body.querySelectorAll(sel)) : []);
     const LIST = { queue: '#ml-vq-list', candidates: '#ml-vq-cands', channels: '#ml-vq-channels', corrections: '#ml-vq-corr' };
-    const empty = key => `<li class="ml-muted">${esc(t(key))}</li>`;
+    const views = Object.fromEntries(TABS.map(name => [name, { search: '', filter: 'all', page: 0 }]));
+    const records = {};
+    const pageSize = 12;
+    const ui = key => t('videoQueue.workspace.' + key);
+    function category(row, name) {
+      if (name === 'channels') return row.last_error ? 'attention' : 'ready';
+      if (name === 'corrections') return row.rolled_back_of ? 'archive' : 'ready';
+      const status = row.status || row.job_status;
+      if (String(status).startsWith('failed')) return 'attention';
+      if (name === 'candidates' && (!status || REQUEUE.includes(status))) return 'ready';
+      if (['published', 'cancelled', 'withdrawn'].includes(status)) return 'archive';
+      if (status === 'asr_ready') return 'ready';
+      return 'active';
+    }
+    function paint(name) {
+      const view = views[name], rows = records[name] || [];
+      const needle = view.search.trim().toLocaleLowerCase();
+      const filtered = rows.filter(row => (view.filter === 'all' || category(row, name) === view.filter) &&
+        (!needle || [row.title, row.title_ru, row.channel_title, row.handle, row.label, row.video_id,
+          ...(row.corrections || []).map(c => c.before_text + ' ' + c.after_text)].join(' ').toLocaleLowerCase().includes(needle)));
+      view.page = Math.min(view.page, Math.max(0, Math.ceil(filtered.length / pageSize) - 1));
+      const start = view.page * pageSize;
+      const expanded = new Set(all(LIST[name] + ' details[open][data-vq-preview]').map(d => d.dataset.vqPreview));
+      const renderers = { queue: rowHtml, channels: channelRowHtml, corrections: correctionBatchHtml,
+        candidates: (row, ctx) => candidateRowHtml(row, ctx, expanded.has(row.video_id)) };
+      q(LIST[name]).innerHTML = filtered.slice(start, start + pageSize).map(row => renderers[name](row, {t, esc})).join('') ||
+        '<li class="ml-vq-empty">' + esc(ui('empty')) + '</li>';
+      const panel = q('[data-vq-panel="' + name + '"]');
+      const count = panel.querySelector('[data-vq-count]');
+      if (count) count.textContent = filtered.length ? (start + 1) + '–' + Math.min(start + pageSize, filtered.length) + ' / ' + filtered.length : '0';
+      for (const button of Array.from(panel.querySelectorAll('[data-vq-page]'))) {
+        button.disabled = button.dataset.vqPage === 'prev' ? view.page === 0 : start + pageSize >= filtered.length;
+      }
+    }
+    function onFilter(event) {
+      const field = event.target;
+      if (!field.matches('[data-vq-search], [data-vq-filter]')) return;
+      views[tab][field.hasAttribute('data-vq-search') ? 'search' : 'filter'] = field.value;
+      views[tab].page = 0;
+      paint(tab);
+    }
     // Only the tab on screen is read; a switch reads its tab at once.
     async function refresh() {
       const shown = tab, el = q(LIST[shown]);
       if (!el || !ctx.dialog.open) { stop(); return; }
+      if (shown === 'corrections' && el.querySelector?.('details[open]')) return;
       if (shown === 'queue' && el.querySelector?.('[data-vq-review][aria-expanded="true"]')) return;
       try {
-        let html;
         if (shown === 'queue') {
           const { jobs, worker } = await api('/api/media-queue/jobs');
           const pc = q('#ml-vq-pc'); if (pc) pc.innerHTML = workerLineHtml(worker, jobs, { t, esc });
-          html = jobs.length ? jobs.map(j => rowHtml(j, { t, esc })).join('') : empty('videoQueue.empty');
+          records[shown] = jobs;
         } else if (shown === 'candidates') {
           const { candidates, quota } = await api('/api/media-queue/candidates');
           const qEl = q('#ml-vq-quota'); if (qEl && quota) qEl.textContent = t('videoQueue.quota', { used: quota.used, limit: quota.limit });
-          const expanded = new Set(all('#ml-vq-cands details[open][data-vq-preview]').map(d => d.dataset.vqPreview));
-          html = candidates.length ? candidates.map(c => candidateRowHtml(c, { t, esc }, expanded.has(c.video_id))).join('') : empty('videoQueue.noCandidates');
+          records[shown] = candidates;
         } else if (shown === 'corrections') {
           const { batches } = await api('/api/media-queue/editor/corrections?limit=30');
-          html = batches.length ? batches.map(b => correctionBatchHtml(b, { t, esc })).join('') : empty('videoQueue.correctionsEmpty');
+          records[shown] = batches;
         } else {
           const { channels } = await api('/api/media-queue/channels');
-          html = channels.length ? channels.map(c => channelRowHtml(c, { t, esc })).join('') : empty('videoQueue.channelsEmpty');
+          records[shown] = channels;
         }
         // A tab switched while the answer was on its way keeps its own list.
-        if (tab === shown && q(LIST[shown])) q(LIST[shown]).innerHTML = html;
+        if (tab === shown && q(LIST[shown])) paint(shown);
       } catch (e) { if (tab === shown && q(LIST[shown])) q(LIST[shown]).innerHTML = `<li class="ml-form-error">${esc(ctx.errorText(e))}</li>`; }
     }
     function show(next) {
@@ -264,7 +303,7 @@
       for (const p of all('[data-vq-panel]')) p.hidden = p.dataset.vqPanel !== tab;
       return refresh();
     }
-    function stop() { if (timer) clearInterval(timer); timer = null; ctx.body.removeEventListener('click', onClick); if (current === self) current = null; }
+    function stop() { if (timer) clearInterval(timer); timer = null; ctx.body.removeEventListener('click', onClick); ctx.body.removeEventListener('input', onFilter); ctx.body.removeEventListener('change', onFilter); if (current === self) current = null; }
     const self = { stop };
     async function addChannel() {
       const input = q('input[name=channel]'), url = String(input && input.value || '').trim();
@@ -275,6 +314,13 @@
       await refresh();
     }
     async function onClick(event) {
+      const pageButton = event.target.closest('[data-vq-page]');
+      if (pageButton) {
+        views[tab].page += pageButton.dataset.vqPage === 'next' ? 1 : -1;
+        paint(tab);
+        q(LIST[tab]).scrollTop = 0;
+        return;
+      }
       const tabBtn = event.target.closest('[data-vq-tab]');
       if (tabBtn) { event.preventDefault(); return show(tabBtn.dataset.vqTab); }
       const review = event.target.closest('[data-vq-review]');
@@ -331,6 +377,21 @@
         ctx.announce(t(r.existing ? 'videoQueue.already' : 'videoQueue.added'));
         await refresh();
       }, stop);
+    for (const name of TABS) {
+      const list = q(LIST[name]);
+      list.insertAdjacentHTML('beforebegin', '<div class="ml-vq-tools"><label>' + esc(ui('search')) +
+        '<input type="search" data-vq-search autocomplete="off"></label><label>' + esc(ui('filter')) +
+        '<select data-vq-filter>' + ['all', 'active', 'ready', 'attention', 'archive'].filter(key =>
+          name === 'channels' ? !['active', 'archive'].includes(key) :
+          name === 'corrections' ? !['active', 'attention'].includes(key) : true).map(key =>
+          '<option value="' + key + '">' + esc(ui(key)) + '</option>').join('') +
+        '</select></label></div>');
+      list.insertAdjacentHTML('afterend', '<nav class="ml-vq-pages" aria-label="' + esc(ui('pages')) +
+        '"><span data-vq-count aria-live="polite"></span><button type="button" data-vq-page="prev">' +
+        esc(ui('prev')) + '</button><button type="button" data-vq-page="next">' + esc(ui('next')) + '</button></nav>');
+    }
+    ctx.body.addEventListener('input', onFilter);
+    ctx.body.addEventListener('change', onFilter);
     // A link from «Поделиться»: it waits in the field, one tap on «В очередь» sends it (nothing is queued unseen).
     if (prefill) {
       const input = q('input[name=url]'), add = q('[data-vq-panel="queue"] button[type=submit]');

@@ -26,7 +26,7 @@ test('a terminal job never shows a "will try again" hint', () => {
 test('reopening the dialog leaves one poll and one click listener', async () => {
   const listeners = new Set(), dialogListeners = [];
   const body = { addEventListener: (n, f) => listeners.add(f), removeEventListener: (n, f) => listeners.delete(f),
-    querySelector: s => s === '#ml-vq-list' ? { innerHTML: '' } : null };
+    querySelector: () => ({ innerHTML: '', insertAdjacentHTML() {}, querySelector() { return null; }, querySelectorAll() { return []; } }) };
   const dialog = { open: true, addEventListener: (n, f, o) => dialogListeners.push({ n, f, o }) };
   let polls = 0;
   const realSet = global.setInterval, realClear = global.clearInterval, live = new Set();
@@ -35,7 +35,7 @@ test('reopening the dialog leaves one poll and one click listener', async () => 
   try {
     const ctx = { api: async () => { polls++; return { jobs: [] }; }, t: k => k, esc: s => String(s), showDialog: () => {}, announce: () => {}, errorText: e => String(e), dialog, body };
     await Q.open(ctx); await Q.open(ctx);
-    assert.equal(listeners.size, 1, 'one click listener'); assert.equal(live.size, 1, 'one poll timer');
+    assert.equal(listeners.size, 2, 'one click handler and one shared filter handler'); assert.equal(live.size, 1, 'one poll timer');
     assert.ok(dialogListeners.some(l => l.n === 'close'), 'stops on dialog close');
     dialogListeners.filter(l => l.n === 'close').forEach(l => l.f());
     assert.equal(listeners.size, 0); assert.equal(live.size, 0);
