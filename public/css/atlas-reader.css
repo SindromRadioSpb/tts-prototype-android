@@ -156,6 +156,13 @@ body.theme-dark .atlas-root, body.theme-dark .atlas-overlay {
 .atlas-root .atlas-row[data-kind="heading"] .atlas-he, .atlas-root .atlas-row[data-kind="heading"] .atlas-ru { font-weight: 700; }
 .atlas-root .atlas-row[data-kind="heading"] .atlas-ru { font-size: 1.05rem; }
 
+/* Editorial attribution for checked pronunciation holds, independent of contextual hints. */
+.atlas-root .atlas-reading-notes, .atlas-print-root .atlas-reading-notes {
+  grid-column: 1 / -1; margin-block: .28em; font-size: .8em; line-height: 1.35; text-align: start;
+  overflow-wrap: anywhere;
+}
+.atlas-root .atlas-hide-he.atlas-hide-niqqud.atlas-hide-translit .atlas-reading-notes { display: none; }
+
 /* columns (the Room's presets): each hidden layer is one class on the section */
 .atlas-root .atlas-hide-he .atlas-row > .atlas-he:not(.atlas-niqqud):not(.atlas-raw):not(.atlas-he-sole),
 .atlas-root .atlas-hide-he .atlas-editor-note > .atlas-he:not(.atlas-niqqud):not(.atlas-raw):not(.atlas-he-sole) { display: none; }

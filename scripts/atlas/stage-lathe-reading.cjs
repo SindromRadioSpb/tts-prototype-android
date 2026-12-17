@@ -16,25 +16,122 @@ const hash = data => createHash('sha256').update(data).digest('hex');
 const encode = value => Buffer.from(JSON.stringify(value) + '\n');
 const rowsFor = (data, AW, RM) => AW.glossRows(AW.sectionContext(corpus, data, RM));
 
-function put(segment, entry, used) {
+function checkedReadings(text, holds, RM, identity) {
+  assert.ok(Array.isArray(holds) && holds.length <= 15, 'Invalid unresolved-reading notes');
+  const notes = new Map();
+  for (const note of holds) {
+    assert.ok(typeof note?.he === 'string' && /[\u05d0-\u05ea]/u.test(note.he) &&
+      typeof note.reason === 'string' && note.reason.trim() === note.reason && note.reason.length > 0 &&
+      note.reason.length <= 420 && !/[\r\n]/.test(note.reason), 'Unclear source-reading caveat');
+    assert.ok(!notes.has(plain(note.he)) || notes.get(plain(note.he)) === note.reason, 'Conflicting notes for source token: ' + identity);
+    notes.set(plain(note.he), note.reason);
+  }
+  if (!notes.size) return { text, restore: x => x };
+  assert.ok(!text.includes('@@LPHOLD'));
+  const seen = new Set(), replacements = [];
+  const acceptedPrefixes = new RegExp('^(?:' + ['הַ','בְּ','בַּ','לְ','מִ','שֶׁ','וְ','כְּ','כַּ','וּ'].map(part => part.normalize('NFC')).join('|') + ')', 'u');
+  const tokens = RM.tokenize(text);
+  const maxLength = Math.max(...Array.from(notes.keys()).map(value => value.length));
+  let safe = '';
+  for (let index = 0; index < tokens.length; index++) {
+    let last = -1, match = '', noteKey = '', chunk = '';
+    if (tokens[index].isWord) {
+      for (let end = index; end < tokens.length; end++) {
+        chunk += tokens[end].text;
+        const key = plain(chunk);
+        if (key.length > maxLength + 3) break;
+        const stem = plain(chunk.normalize('NFC').replace(acceptedPrefixes, ''));
+        const acronym = stem.replace(/["״]/g, '״');
+        const localAcronym = [...notes.keys()].find(n => /["״]/.test(n) &&
+          ['','ים','ות'].some(suffix => acronym === n.replace(/["״]/g, '״') + suffix));
+        const known = notes.has(key) ? key : notes.has(stem) ? stem : localAcronym || '';
+        if (tokens[end].isWord && known) { last = end; match = chunk; noteKey = known; }
+      }
+    }
+    if (last === -1) { safe += tokens[index].text; continue; }
+    const key = plain(match);
+    const displayed = match.normalize('NFC');
+    const withoutKnownPrefix = displayed.replace(acceptedPrefixes, prefix => plain(prefix));
+    assert.equal(withoutKnownPrefix.replace(/[\u05c1\u05c2]/gu, ''), key, 'An unresolved stem was already given vowel marks: ' + identity);
+    seen.add(noteKey);
+    const placeholder = '@@LPHOLD' + replacements.length + '@@';
+    replacements.push([placeholder, '〔' + key + '〕']);
+    safe += placeholder;
+    index = last;
+  }
+  assert.equal(seen.size, notes.size, 'An unresolved-reading note does not identify a source token: ' + identity + ' [' + [...notes.keys()].join(', ') + ']');
+  return { text: safe, restore: value => {
+    for (const [placeholder, output] of replacements) {
+      assert.ok(value.includes(placeholder), 'Transliterator changed an editorial placeholder');
+      value = value.replaceAll(placeholder, output);
+    }
+    return value;
+  } };
+}
+
+function put(segment, entry, used, RM) {
   const loc = entry.path;
-  assert.ok(Array.isArray(loc) && (
-    loc.length === 4 && loc[0] === 'pages' && loc[2] === 'items' ||
-    loc.length === 6 && loc[0] === 'pages' && (loc[2] === 'tables' && loc[4] === 'cells' || loc[2] === 'figures' && loc[4] === 'regions')
-  ) && loc.filter((_p, i) => i % 2).every(i => Number.isSafeInteger(i) && i >= 0), 'Unsupported reading location');
-  const key = loc.join('.');
+  assert.ok(Array.isArray(loc) && loc[0] === 'pages' &&
+    loc.filter((_p, i) => i % 2).every(i => Number.isSafeInteger(i) && i >= 0), 'Unsupported reading location');
+  const object = loc[2], subtype = loc[4], field = entry.field;
+  const caption = field === 'caption_he' && loc.length === 4 && ['figures','tables'].includes(object);
+  const title = field === 'title_he' && loc.length === 4 && object === 'tables';
+  const region = field === 'label_he' && loc.length === 6 && object === 'figures' && subtype === 'regions';
+  const row = field === 'he' && (loc.length === 4 && object === 'items' ||
+    loc.length === 6 && object === 'tables' && subtype === 'cells');
+  assert.ok(caption || title || region || row, 'Unsupported reading location or field');
+  const key = loc.join('.') + ':' + field;
   assert.ok(!used.has(key), 'Duplicate reviewed reading: ' + key);
   used.add(key);
   const target = loc.reduce((obj, k) => obj?.[k], segment);
-  const field = loc[4] === 'regions' ? 'label_he' : 'he';
-  assert.ok(target && entry.field === field && typeof entry.id === 'string' && target.id === entry.id &&
+  assert.ok(target && typeof entry.id === 'string' && target.id === entry.id &&
     typeof entry.he === 'string' && target[field] === entry.he && /[\u05d0-\u05ea]/u.test(target[field]), 'Original no longer matches ' + key);
-  assert.ok(!target.he_niqqud && !target.translit && !target.translit_ru, 'Refuse to replace an existing layer');
+  const prefix = caption ? 'caption_' : title ? 'title_' : '';
+  const destinations = ['he_niqqud','translit','translit_ru'].map(name => prefix + name);
+  assert.ok(destinations.every(name => !target[name]), 'Refuse to replace an existing layer');
   const pointed = entry.he_niqqud;
   assert.ok(typeof pointed === 'string' && vowels.test(pointed) && plain(pointed) === plain(target[field]), 'Pointing changed source ' + key);
-  target.he_niqqud = pointed.normalize('NFC');
-  target.translit = entry.translit || transliterateWithProfile(target.he_niqqud, 'learner-latin');
-  target.translit_ru = entry.translit_ru || transliterateWithProfile(target.he_niqqud, 'ru-phonetic');
+  const pointedNFC = pointed.normalize('NFC');
+  const [niqqud, latin, cyrillic] = destinations;
+  const notes = entry.reading_holds || [];
+  const guarded = checkedReadings(pointedNFC, notes, RM, entry.id);
+  if (notes.length) {
+    assert.ok(!entry.translit && !entry.translit_ru && !target[prefix + 'reading_notes'], 'Unresolved reading cannot use an unverified manual transliteration');
+    target[prefix + 'reading_notes'] = [...new Map(notes.map(({he, reason}) => [plain(he), {he, reason}])).values()];
+  }
+  const exactLatin = entry.exact_latin_tokens || [];
+  assert.ok(Array.isArray(exactLatin) && exactLatin.length <= 30);
+  for (const token of exactLatin) {
+    assert.ok(typeof token.value === 'string' && /[A-Za-z]/.test(token.value) &&
+      Number.isInteger(token.start) && Number.isInteger(token.end) && entry.he.slice(token.start, token.end) === token.value,
+      'A protected Latin token does not exactly match the original');
+  }
+  let transcribe = guarded.text;
+  const latinRestore = [];
+  assert.ok(!transcribe.includes('@@LPKEEP'));
+  for (const value of [...new Set(exactLatin.map(token => token.value))].sort((a, b) => b.length - a.length)) {
+    const quoted = Array.from(value, c => '^$.*+?()[]{}|\\'.includes(c) ? '\\' + c : c).join('');
+    const whole = new RegExp('(?<![\\p{L}\\p{N}])' + quoted + '(?![\\p{L}\\p{N}])', 'gu');
+    const placeholder = '@@LPKEEP' + latinRestore.length + '@@';
+    assert.ok(whole.test(transcribe), 'Protected Latin token missing from pointed text: ' + key + ' ' + value);
+    transcribe = transcribe.replace(whole, () => placeholder);
+    latinRestore.push([placeholder, value]);
+  }
+  function reading(profile) {
+    let text = guarded.restore(transliterateWithProfile(transcribe, profile));
+    for (const [placeholder, value] of latinRestore) {
+      assert.ok(text.includes(placeholder), 'Transliterator changed a protected Latin placeholder');
+      text = text.replaceAll(placeholder, value);
+    }
+    return text;
+  }
+  target[niqqud] = pointedNFC;
+  target[latin] = entry.translit || reading('learner-latin');
+  target[cyrillic] = entry.translit_ru || reading('ru-phonetic');
+  for (const token of exactLatin) {
+    assert.ok(target[latin].includes(token.value) && target[cyrillic].includes(token.value),
+      'Transliteration altered a protected Latin value: ' + key + ' ' + token.value);
+  }
 }
 
 async function stage(inputArg, reviewedArg, outputArg) {
@@ -69,7 +166,7 @@ async function stage(inputArg, reviewedArg, outputArg) {
     assert.equal(hash(bytes), index.sections_sha256[sid], 'Source section hash mismatch');
     assert.equal(hash(bytes), manifest.files[file], 'Source manifest hash mismatch');
     const before = rowsFor(section, AW, RM), used = new Set();
-    for (const entry of approved) put(section, entry, used);
+    for (const entry of approved) put(section, entry, used, RM);
     const after = rowsFor(section, AW, RM);
     assert.equal(before.length, after.length);
     section.content_pack_sha256 = hash(encode({ pages: section.pages, terms: section.terms }));
