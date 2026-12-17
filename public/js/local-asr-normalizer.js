@@ -68,6 +68,41 @@
     return { n: n, total: total, duplicate: duplicate, ratio: total ? duplicate / total : null };
   }
 
+  // Follow only surviving occurrences, never search for a repeated phrase by text.
+  // A seam may shorten a segment. Do not attach the removed tail to its neighbour.
+  function retainedWords(segments, chunks) {
+    var out = [], lastEnd = 0;
+    var key = s => String(s || "").normalize("NFC").replace(/[\s\u200e\u200f\u202a-\u202e]/g, "");
+    for (const seg of segments) {
+      const chunk = chunks[seg.chunkIndex], raw = chunk?.raw?.segments?.[seg.rawSegmentOrdinal];
+      if (!Array.isArray(raw?.words) || key(raw.text) !== key(seg.text)) continue;
+      const offset = Math.round(chunk.manifest.start_sec * 1000);
+      // Whisper can omit punctuation or a token with zero duration. Keep only
+      // ordered, attested tokens. RowWordTiming independently checks coverage.
+      const batch = [];
+      const source = key(seg.text);
+      let textCursor = 0;
+      let cursor = Math.max(lastEnd, Math.round(seg.start * 1000));
+      for (const w of raw.words) {
+        if (!w || typeof w.text !== "string" || !key(w.text) ||
+            !Number.isSafeInteger(w.start_ms) || !Number.isSafeInteger(w.end_ms) ||
+            w.start_ms < 0 || w.end_ms <= w.start_ms || offset + w.start_ms < cursor ||
+            offset + w.end_ms > Math.round(seg.end * 1000)) break;
+        const token = key(w.text);
+        const pos = source.indexOf(token,textCursor);
+        if (pos < 0) break;
+        textCursor = pos + token.length;
+        cursor = offset + w.end_ms;
+        batch.push({text:w.text.trim(), start_ms:offset+w.start_ms, end_ms:cursor});
+      }
+      if (batch.length && batch.length === raw.words.length) {
+        out.push(...batch);
+        lastEnd = cursor;
+      }
+    }
+    return out;
+  }
+
   async function normalizeLocalAsrResult(payload, options) {
     if (!A) throw new Error("AsrTranscript is required before LocalAsrNormalizer");
     var source = payload || {}, opts = options || {};
@@ -220,6 +255,7 @@
       model: model,
       codeVersion: opts.codeVersion || null,
       segments: stitched.segments,
+      words: physicalVerdict === "PASS" ? retainedWords(stitched.segments, chunks) : [],
       normalization_sha256: transcriptHash,
       seams: stitched.seamsMeta,
       blindRanges: compressed.map(function (item) { return { fromSec: item.fromSec, toSec: item.toSec }; }),
@@ -266,6 +302,7 @@
     MODEL_ID: MODEL_ID,
     MODEL_REVISION: MODEL_REVISION,
     MODEL_BIN_SHA256: MODEL_BIN_SHA256,
+    retainedWords: retainedWords,
     canonicalJson: canonicalJson,
     normalizeLocalAsrResult: normalizeLocalAsrResult,
     duplicateNgramRatio: duplicateNgramRatio,

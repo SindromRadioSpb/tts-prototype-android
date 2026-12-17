@@ -10,9 +10,9 @@
   Object.assign(words.en,{assistantNotForTask:'The AI assistant takes orders from the Order from the assistant button; a material from a video is built by a Studio translator. Choose Gemini or another translator in Translation and table settings.'});
   Object.assign(words.he,{assistantNotForTask:'עוזר ה־AI מקבל הזמנות מהכפתור „להזמין מהעוזר”, וחומר מסרטון בונה מתרגם הסטודיו. בחרו Gemini או מתרגם אחר בהגדרות התרגום והטבלה.'});
   // Ф1.2c (spec 2026-12-16 Д4–Д5): the assistant translates a recognized recording by an order.
-  Object.assign(words.ru,{assistantDraftNote:'Переводит {name} по заказу. Огласовку сразу поставит Dicta (бесплатно), транслит строится по ней. Черновик сохранится, как только строки будут готовы; заказ «Перевод» появится после сохранения в облако — затем напишите помощнику в чате: «Возьми мои заказы в LinguistPro».',assistantDraftCost:'Распознанное уже оплачено вашим ключом Gemini; этот шаг ничего не стоит.',assistantFallbackName:'ваш помощник'});
-  Object.assign(words.en,{assistantDraftNote:'{name} translates by an order. Dicta adds niqqud right away (free), and the transliteration follows it. The draft is saved as soon as the rows are ready; the «Translation» order appears after the cloud save — then write to your assistant in chat: “Take my LinguistPro orders”.',assistantDraftCost:'The recognition is already paid with your Gemini key; this step costs nothing.',assistantFallbackName:'your assistant'});
-  Object.assign(words.he,{assistantDraftNote:'{name} מתרגם לפי הזמנה. Dicta מנקדת מיד (בחינם), והתעתיק נבנה לפי הניקוד. הטיוטה נשמרת ברגע שהשורות מוכנות; הזמנת „תרגום” מופיעה אחרי השמירה בענן — ואז כתבו לעוזר בצ׳אט: „קח את ההזמנות שלי ב-LinguistPro”.',assistantDraftCost:'הזיהוי כבר שולם במפתח Gemini שלכם; שלב זה אינו עולה דבר.',assistantFallbackName:'העוזר שלכם'});
+  Object.assign(words.ru,{assistantDraftNote:'Переводит {name} по заказу. Огласовку сразу поставит Dicta (бесплатно), транслит строится по ней. Черновик сохранится, как только строки будут готовы; заказ «Перевод» появится после сохранения в облако — затем напишите помощнику в чате: «Возьми мои заказы в LinguistPro».',assistantDraftCost:'Повторного распознавания не будет.',assistantFallbackName:'ваш помощник'});
+  Object.assign(words.en,{assistantDraftNote:'{name} translates by an order. Dicta adds niqqud right away (free), and the transliteration follows it. The draft is saved as soon as the rows are ready; the «Translation» order appears after the cloud save — then write to your assistant in chat: “Take my LinguistPro orders”.',assistantDraftCost:'Recognition will not run again.',assistantFallbackName:'your assistant'});
+  Object.assign(words.he,{assistantDraftNote:'{name} מתרגם לפי הזמנה. Dicta מנקדת מיד (בחינם), והתעתיק נבנה לפי הניקוד. הטיוטה נשמרת ברגע שהשורות מוכנות; הזמנת „תרגום” מופיעה אחרי השמירה בענן — ואז כתבו לעוזר בצ׳אט: „קח את ההזמנות שלי ב-LinguistPro”.',assistantDraftCost:'הזיהוי לא יופעל שוב.',assistantFallbackName:'העוזר שלכם'});
   Object.assign(words.ru,{geminiRecommended:'Для более качественной учебной таблицы рекомендуем Gemini. Ключ и провайдер настраиваются в «Настройки перевода и таблицы».',geminiRequiredForLink:'Для распознавания видео по ссылке нужен ключ Gemini. Google Translate может переводить готовый текст, но не распознаёт речь из видео.',useGemini:'Использовать Gemini',openTranslationSettings:'Вернуться и настроить Gemini',continueGoogle:'Продолжить с Google Translate',keyLabel:'Ключ Gemini API',keySave:'Сохранить ключ и продолжить с Gemini',keyBad:'Ключ не принят: нужен ключ вида AIza… или AQ.… (aistudio.google.com).',keyHere:'Ключ можно вставить прямо здесь — он сохранится в этом браузере, как в настройках.',detailChunkWait:'Таблица приходит порциями по ≈{size} строк, и счётчик стоит, пока порция не готова. Первая порция самая долгая — обычно 3–6 минут. Сборка идёт, это не зависание.',totalRunning:'Общее время: {time}',totalDone:'Общее время сборки: {time}'});
   Object.assign(words.en,{geminiRecommended:'For a higher-quality study table, we recommend Gemini. Configure the key and provider in Translation and table settings.',geminiRequiredForLink:'A Gemini key is required to transcribe a linked video. Google Translate can translate prepared text, but cannot recognise speech from the video.',useGemini:'Use Gemini',openTranslationSettings:'Go back and configure Gemini',continueGoogle:'Continue with Google Translate',keyLabel:'Gemini API key',keySave:'Save key and continue with Gemini',keyBad:'Key not accepted: it should look like AIza… or AQ.… (aistudio.google.com).',keyHere:'You can paste the key right here — it is saved in this browser, same as in settings.',detailChunkWait:'The table arrives in portions of ≈{size} rows, and the counter stands still until a portion is ready. The first portion is the longest — usually 3–6 minutes. The build is running; it has not frozen.',totalRunning:'Total time: {time}',totalDone:'Total build time: {time}'});
   Object.assign(words.he,{geminiRecommended:'לטבלת לימוד איכותית יותר מומלץ להשתמש ב-Gemini. אפשר להגדיר את המפתח והספק בהגדרות התרגום והטבלה.',geminiRequiredForLink:'נדרש מפתח Gemini כדי לתמלל סרטון מקישור. Google Translate יכול לתרגם טקסט מוכן, אך אינו מזהה דיבור מתוך הסרטון.',useGemini:'שימוש ב-Gemini',openTranslationSettings:'חזרה להגדרת Gemini',continueGoogle:'המשך עם Google Translate',keyLabel:'מפתח Gemini API',keySave:'שמירת המפתח והמשך עם Gemini',keyBad:'המפתח לא התקבל: הוא צריך להיראות כמו AIza… או AQ.… (aistudio.google.com).',keyHere:'אפשר להדביק את המפתח כאן — הוא יישמר בדפדפן הזה, כמו בהגדרות.',detailChunkWait:'הטבלה מגיעה במנות של כ־{size} שורות, והמונה עומד עד שמנה מוכנה. המנה הראשונה היא הארוכה ביותר — בדרך כלל 3–6 דקות. הבנייה ממשיכה, היא לא תקועה.',totalRunning:'זמן כולל: {time}',totalDone:'זמן הבנייה הכולל: {time}'});
@@ -195,6 +195,11 @@
     const n=rows.filter(r=>r&&r.niqqud_status==='not_vocalized'&&!r.source_recovery).length;
     // An ASR draft for the assistant: Dicta did not point these rows; the assistant's «Перевод» order points them.
     if(n)notes.push(fill(t(job&&job.input&&job.input.provider==='assistant'?'unvocalizedDraftNote':'unvocalizedNote'),{n}));
+    if(job?.input?.provider==='assistant'){
+      const pending=rows.filter(r=>r&&!r.translit&&!r.translit_ru).length;
+      const lang=document.documentElement.lang;
+      if(pending>n)notes.push(fill(({ru:'Транслитерация ждёт проверки огласовок наставником в {n} строках.',en:'Transliteration awaits a vowel review by your assistant in {n} rows.',he:'התעתיק ממתין לבדיקת הניקוד בידי העוזר ב־{n} שורות.'})[lang]||'Transliteration pending ({n})',{n:pending}));
+    }
     if(restored.length)notes.push(fill(t('recoveredNote'),{n:restored.length}));
     const missing=restored.filter(r=>!r.he_niqqud||!r.translit).length;
     if(missing)notes.push(fill(t('recoveryMissing'),{n:missing}));
@@ -674,6 +679,16 @@
       value(){return cb.checked&&!cb.disabled?{word_gloss_ai:{enabled:true,quote:quote?{words:quote.words,usd:quote.usd,basis:quote.basis}:{words:0,usd:0}}}:{};},
     };
   }
+  function recordingGaps(segments){
+    const gaps=[];
+    let previous=0;
+    for(const s of Array.isArray(segments)?segments:[]){
+      if(!Number.isFinite(s.start)||!Number.isFinite(s.end)||s.end<s.start)continue;
+      if(s.start-previous>=8)gaps.push(clockShort(previous)+'–'+clockShort(s.start));
+      previous=Math.max(previous,s.end);
+    }
+    return gaps;
+  }
   async function start(capturedInput,hooks){
     hooks=hooks||{};
     ready();const input=JSON.parse(JSON.stringify({...(capturedInput||operations.capture()),...(hooks.inputPatch||{})})),d=dialog(t('title'));
@@ -681,6 +696,20 @@
     const link=input.youtube_source || null;
     if(!input.source_text && !link){d.append(element('p',t('missing')));button(d,t('close'),()=>d.close());return;}
     const title=element('input');title.type='text';title.maxLength=160;title.value=input.title || '';
+    const recording=input.import_meta?.audio;
+    if(recording?.asr){
+      const lang=document.documentElement.lang;
+      const method=recording.asr.method;
+      const provider=method==='local-faster-whisper'?'Companion · Whisper':method==='gemini-transcribe'?'Gemini Transcribe':method==='gemini-asr'?'Gemini':'';
+      if(provider)d.append(element('p',provider));
+      const gaps=recordingGaps(recording.segments);
+      if(gaps.length){
+        const msg={ru:'Проверьте паузы без текста. В них может быть речь.',en:'Check the gaps without text. They may contain speech.',he:'בדקו הפסקות ללא טקסט. ייתכן שיש בהן דיבור.'};
+        const details=element('details');
+        details.append(element('summary',(msg[lang]||msg.en)+' ('+gaps.length+')'),element('p',gaps.join(' · ')));
+        d.append(details);
+      }
+    }
     const label=element('label',t('name'));label.append(title);d.append(label);sourceLink(d,input);
     // Локальный файл, скачанный с YouTube: ссылка на исходный ролик делает материал доступным и на
     // других устройствах. Поле необязательное; сбой привязки ссылки не отменяет локальный материал.
@@ -857,6 +886,6 @@
     button(d,t('close'),()=>d.close());
   }
   function labels(){const start=document.getElementById('v3ImportPrepareTask');if(start)start.textContent=t('start');const tasks=document.getElementById('v3LearningTasks');if(tasks)tasks.textContent=t('tasks');}
-  window.LearningMaterialTaskUI={totalLine,totalElapsedSec,wordGlossLines,canSwitchToGemini,configure:value=>{operations=value;if(typeof setTimeout==='function')setTimeout(()=>{resumeBanner().catch(()=>{});},0);},pickResumable,resumeBanner,start,list,labels,stageModel,stageSummary,finishLines,liveDetail,quoteLine,geminiRecommendation,confirmGeminiRecommendation,qualityNotes,resumeNote,foregroundNote,paidNotes,titleNotice,applyTitleNotice};
+  window.LearningMaterialTaskUI={recordingGaps,totalLine,totalElapsedSec,wordGlossLines,canSwitchToGemini,configure:value=>{operations=value;if(typeof setTimeout==='function')setTimeout(()=>{resumeBanner().catch(()=>{});},0);},pickResumable,resumeBanner,start,list,labels,stageModel,stageSummary,finishLines,liveDetail,quoteLine,geminiRecommendation,confirmGeminiRecommendation,qualityNotes,resumeNote,foregroundNote,paidNotes,titleNotice,applyTitleNotice};
   document.addEventListener('DOMContentLoaded',labels);document.addEventListener('i18n:changed',labels);
 })();

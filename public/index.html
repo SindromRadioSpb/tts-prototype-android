@@ -13846,8 +13846,8 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 </div>
 
 <!-- i18n: locales + core module (must load before main script) -->
-<script src="/i18n/locales/ru.js?v=1042"></script>
-<script id="lpOptionalLocales" data-en="/i18n/locales/en.js?v=1042" data-he="/i18n/locales/he.js?v=1042">
+<script src="/i18n/locales/ru.js?v=1048"></script>
+<script id="lpOptionalLocales" data-en="/i18n/locales/en.js?v=1048" data-he="/i18n/locales/he.js?v=1048">
   // Existing callers translate synchronously during boot. Insert the saved language
   // at this parser position so it is ready before those callers execute.
   try {
@@ -14001,7 +14001,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <link rel="stylesheet" href="/css/study-video-source.css?v=788">
 <link rel="stylesheet" href="/css/assistant-studio.css?v=986">
 <script src="/js/playback-source.js?v=624"></script>
-<script src="/js/personal-media.js?v=1046"></script>
+<script src="/js/personal-media.js?v=1048"></script>
 <script src="/js/youtube-timing.js?v=593"></script>
 <script src="/js/youtube-full-timing.js?v=557"></script>
 <script src="/js/subtitle-text-decode.js?v=794"></script>
@@ -14013,10 +14013,10 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <script src="/js/study-video-source-ui.js?v=1029"></script>
 <script src="/js/youtube-asr.js?v=593"></script>
 <script src="/js/table-source-recovery.js?v=551"></script>
-<script src="/js/learning-material-task.js?v=1043"></script>
+<script src="/js/learning-material-task.js?v=1048"></script>
 <script src="/js/asr-draft-table.js?v=1039"></script>
 <script src="/js/assistant-translation.js?v=1041"></script>
-<script src="/js/learning-material-task-ui.js?v=1043"></script>
+<script src="/js/learning-material-task-ui.js?v=1048"></script>
 <script src="/js/portable-learning-package-core.js?v=742"></script>
 <script src="/js/import-center-core.js?v=527"></script>
 <script src="/js/catalog-discovery-core.js?v=975"></script>
@@ -14095,7 +14095,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 
 <!-- W1 Studio Ingest client — Import modal (URL/file/photo → #inputText). -->
 <script src="/js/studio-import-resume.js?v=1042" defer></script>
-<script src="/js/studio-import.js?v=1042" defer></script>
+<script src="/js/studio-import.js?v=1048" defer></script>
 <script src="/js/iphone-downloader-core.js?v=1" defer></script>
 <script src="/js/iphone-downloader-entry.js?v=1" defer></script>
 
@@ -14165,7 +14165,7 @@ async function v3EnsureApkgExport() {
     // tests/i18n.smoke.js (Suite 10) валит сборку при расхождении.
     // Потребители: stale-tab guard транскрипции (studio-import.js), штамп
     // провенанса asr.codeVersion, source_client_version синка (cloud-sync.js).
-    window.APP_VERSION = "3.11.1047";
+    window.APP_VERSION = "3.11.1048";
 
     // ── LOCAL MODE (OPFS storage on device) ───────────────────────────────────
     // D5 kill switch: if a previous /api/client-config response stashed
@@ -35958,14 +35958,19 @@ window.LearningMaterialTaskUI.configure({
     // A task is the person's explicit «make a material»: a card made earlier from the same recording stays, and this
     // one is saved beside it (before, duplicate-media came back as a silent TASK_SAVE_INCOMPLETE, 2026-12-15).
     const saved=await v3LibrarySaveCurrentCore({title:job.input.title,allowDuplicateMedia:true,freshMediaPilot:job.input.fresh_synthetic_pilot===true,learningMaterialTask:{id:job.id,signature:job.signature}});
-    // Ф1.2c: черновик сохранён — заказ «Перевод» ждёт облачной копии материала (assistant-translation.js).
-    if(job.input.provider==='assistant'&&saved&&saved.id&&window.AssistantTranslationQueue){
-      window.AssistantTranslationQueue.enqueue({text_id:String(saved.id),title:job.input.title||''});
-      // облачная копия появляется синхронизацией; после неё (lp:cloud-synced) очередь создаст заказ
-      if(window.assistantDeliverySync)Promise.resolve(window.assistantDeliverySync([])).catch(()=>{});
-      window.AssistantTranslationQueue.drive();
-    }
     return saved;
+  },
+  queueDraft(job) {
+    const q=window.AssistantTranslationQueue;
+    if(!q||!job.saved_text_id)return;
+    const existing=q.forText(job.saved_text_id);
+    if(existing?.order_id)return;
+    window.AssistantTranslationQueue.enqueue({text_id:String(job.saved_text_id),title:job.input.title||''});
+    // An earlier in-flight pass may have exported the draft before the video was bound.
+    // Run a fresh pass after it finishes, without blocking offline local use.
+    Promise.resolve(assistantSyncFlight?.promise).catch(()=>false)
+      .then(()=>window.assistantDeliverySync?.([])).catch(()=>false)
+      .then(()=>q.drive()).catch(()=>{});
   },
   async completeSourceRecovery(table,input) {
     const targets=table.rows.flatMap((r,i)=>r.source_recovery?.translit_status==='pending'?[{id:String(i),he_niqqud:r.he_niqqud}]:[]);
@@ -39708,8 +39713,21 @@ try {
     // Ф1.2c: очередь заказов «Перевод» — ключ облачной копии читается из локальной базы этой страницы.
     if (window.AssistantTranslation) window.AssistantTranslation.install(async (textId) => {
         const db = await ensureLocalDB(); if (!db) return null;
-        const hit = await db.dbQuery("SELECT text_key FROM texts WHERE id = ?", [String(textId)]);
-        return hit && hit[0] && hit[0].text_key ? String(hit[0].text_key) : null;
+        const card = await db.getTextByIdLite(String(textId));
+        if (!card?.text_key) return null;
+        if (window.PersonalMedia?.eligible(card)) {
+            const meta = PlaybackSource.parseMeta(card.source_meta_json || card.source_meta);
+            if (PersonalMedia.hasProof(card)) {
+                const answer = await CloudSync.jfetch('GET','/api/learner/artifacts/get?key='+encodeURIComponent(card.text_key));
+                const remote = answer.json?.payload?.texts?.[0];
+                if (answer.status !== 200 || remote?.text_key !== card.text_key ||
+                    answer.json.updated_at !== card.updated_at ||
+                    remote.source_meta?.source?.audio?.projection_sha256 !== meta.source?.audio?.projection_sha256 ||
+                    !await PersonalMedia.verify(remote, remote.rows, remote.source_meta?.personal_replay) ||
+                    !await PersonalMedia.verify(card, await db.getSentences(card.id), remote.source_meta?.personal_replay)) return null;
+            }
+        }
+        return String(card.text_key);
     });
     function initProviderSelect() {
         const el = document.getElementById("providerSelect");

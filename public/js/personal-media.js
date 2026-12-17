@@ -118,5 +118,5 @@
       return await Promise.race([pending, new Promise(done => { timer = setTimeout(() => done(null), 12000); })]);
     } finally { clearTimeout(timer); }
   }
-  return { eligible, verify, project, resolve };
+  return { eligible, hasProof: text => !!proof(text), verify, project, resolve };
 });

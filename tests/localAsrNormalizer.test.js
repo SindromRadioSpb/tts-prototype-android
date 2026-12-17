@@ -80,6 +80,25 @@ function makeFixture(durationSec = 1800) {
   };
 }
 
+test("local word marks follow kept occurrences, not identical text in another window", async () => {
+  const fixture=makeFixture(1800);
+  for (const chunk of fixture.chunks) {
+    const seg=chunk.raw.segments[chunk.manifest.index];
+    if(chunk.manifest.index){seg.start=60;seg.end=61;}
+    seg.text="כן";
+    seg.words=[{text:"כן",start_ms:seg.start*1000+120,end_ms:seg.start*1000+380}];
+    refreshRaw(chunk);
+  }
+  const result=await L.normalizeLocalAsrResult(fixture,{codeVersion:"test"});
+  assert.equal(result.gates.s12_5.verdict,"PASS");
+  assert.deepEqual(result.words.map(w=>w.start_ms),[120,930120]);
+  const kept=result.segments[0];
+  assert.deepEqual(L.retainedWords([{...kept,text:"changed"}],fixture.chunks),[]);
+  fixture.chunks[0].raw.segments[0].words[0].end_ms=9500;
+  assert.deepEqual(L.retainedWords([kept],fixture.chunks),[]);
+  assert.deepEqual((await L.normalizeLocalAsrResult(fixture,{codeVersion:"test"})).words,[]);
+});
+
 function refreshRaw(chunk) {
   chunk.raw_canonical_sha256 = hash(chunk.raw);
 }

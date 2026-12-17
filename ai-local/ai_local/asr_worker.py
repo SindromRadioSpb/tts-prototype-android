@@ -77,6 +77,12 @@ def _worker_main(commands, responses) -> None:
                         "start": float(segment.start),
                         "end": float(segment.end),
                         "text": segment.text.strip(),
+                        "words": [
+                            {"text": word.word.strip(), "start_ms": round(word.start * 1000),
+                             "end_ms": round(word.end * 1000)}
+                            for word in (getattr(segment, "words", None) or [])
+                            if word.word.strip() and word.end > word.start >= 0
+                        ],
                     })
                 responses.put({
                     "request_id": request_id,
