@@ -102,6 +102,12 @@ STRINGS: dict[str, dict[str, str]] = {
     "mt.cancel": {"en": "Cancel MT install", "ru": "Отменить установку MT"},
     "mt.delete": {"en": "Delete MADLAD…", "ru": "Удалить MADLAD…"},
     "settings.frame": {"en": "Settings", "ru": "Настройки"},
+    "settings.asr": {"en": "Recognition", "ru": "Распознавание"},
+    "settings.fast": {"en": "Fast", "ru": "Быстрый"},
+    "settings.quality": {"en": "Quality", "ru": "Качественный"},
+    "settings.maximum": {"en": "Maximum", "ru": "Максимальный"},
+    "settings.modeHint": {"en": "For new jobs. Fast uses Turbo, Quality uses Large V3. Maximum also checks speech gaps.", "ru": "Для новых заданий. Быстрый — Turbo, качественный — Large V3. Максимальный дополнительно проверяет пропуски речи."},
+    "settings.noFull": {"en": "Only Fast is available. Large V3 is missing from the local cache.", "ru": "Доступен только быстрый режим. Полная Large V3 не найдена на ПК."},
     "settings.language": {"en": "Language", "ru": "Язык"},
     "settings.encoder": {"en": "Video conversion", "ru": "Конвертация видео"},
     "settings.encoderCpu": {

@@ -127,8 +127,13 @@
     if (source.selected_provider !== "local" || source.actual_provider !== "local-faster-whisper") {
       physicalReasons.push("PROVIDER_PROVENANCE_MISMATCH");
     }
-    if (model.model_id !== MODEL_ID || model.revision !== MODEL_REVISION ||
-        model.model_bin_sha256 !== MODEL_BIN_SHA256) physicalReasons.push("MODEL_PIN_MISMATCH");
+    var turbo = (model.mode == null || model.mode === "fast") && model.model_id === MODEL_ID &&
+      model.revision === MODEL_REVISION && model.model_bin_sha256 === MODEL_BIN_SHA256;
+    var full = (model.mode === "quality" || model.mode === "maximum") &&
+      model.model_id === "ivrit-ai/whisper-large-v3-ct2" &&
+      model.revision === "e9ed4a4a98d761b0f617d668303de2c514236c66" &&
+      model.model_bin_sha256 === "765965efd777190f76e8b337520056f00d68e48bb99b2f95d28670b2364a02ce";
+    if (!turbo && !full) physicalReasons.push("MODEL_PIN_MISMATCH");
     if (!hex64(source.source_sha256)) physicalReasons.push("SOURCE_HASH_INVALID");
     if (typeof opts.codeVersion !== "string" || !opts.codeVersion) physicalReasons.push("CODE_VERSION_MISSING");
     if (chunks.length !== windows.length) physicalReasons.push("PHYSICAL_CHUNK_SET_INCOMPLETE");

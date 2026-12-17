@@ -1249,7 +1249,9 @@
       setLocalAsrConnectionState(true);
       var key = model && model.verified ? "studio.import.localAsrReady" : "studio.import.localAsrModelMissing";
       var capModel = capabilities && capabilities.local_asr && capabilities.local_asr.model;
-      setLocalAsrPairStatus(key, "", model && model.verified ? "ok" : "warn");
+      var profile = capModel && ["fast", "quality", "maximum"].includes(capModel.mode)
+        ? tr("studio.import.localProfile_" + capModel.mode) : "";
+      setLocalAsrPairStatus(key, model && model.verified ? profile : "", model && model.verified ? "ok" : "warn");
     } catch (error) {
       setLocalAsrConnectionState(false);
       // 401: the Companion rotated its token ("Disconnect all browsers") - reconnect, not "not running".
@@ -2931,7 +2933,8 @@
     if (normalized.gates.s12_7.verdict === "FAIL") parsed.warnings.push("ASR_CLOCK_COMPRESSED");
     pendingAudio.asrMethod = "local-faster-whisper";
     pendingAudio.asrWords = normalized.gates.s12_7.verdict === "PASS" && normalized.words?.length ? normalized.words : null;
-    pendingAudio.asrModel = window.LocalAsrNormalizer.MODEL_ID;
+    pendingAudio.asrModel = normalized.model.model_id;
+    pendingAudio.asrMode = normalized.model.mode || "fast";
     pendingAudio.asrTransport = "physical-pcm-windows";
     pendingAudio.asrSeams = normalized.seams || [];
     pendingAudio.coverageGaps = normalized.gates.s12_6.evidence.coverage_gaps || [];
@@ -2952,7 +2955,7 @@
     if (!parsed.segments.length) { setStatus("studio.import.errNoSpeech"); return false; }
     showPreview({
       kind: "audio", source: pendingAudio.name, method: "local-faster-whisper",
-      model: window.LocalAsrNormalizer.MODEL_ID,
+      model: pendingAudio.asrModel,
       warnings: parsed.warnings.concat(pendingAudio.validation.timingOk ? [] : ["ASR_TIMING_INVALID"]),
       summary: pendingAudio.asrSummary,
       text: pendingAudio.validation.segments.map(function (segment) { return segment.text; }).join("\n"),
@@ -4048,7 +4051,8 @@
                    ? { outcome: "TRANSCRIPT_ONLY", bind_outcome: "not_bound", playback: "not_prepared" }
                    : window.MediaReadiness.compatibilityEvidence(pendingAudio.mediaReadiness) || undefined },
         asr: { method: pendingAudio.asrMethod || "gemini-asr",
-               model: pendingAudio.asrModel || window.AsrTranscript.ASR_MODEL, at: new Date().toISOString(),
+               model: pendingAudio.asrModel || window.AsrTranscript.ASR_MODEL,
+               ...(pendingAudio.asrMethod === "local-faster-whisper" ? {mode: pendingAudio.asrMode} : {}), at: new Date().toISOString(),
                language: pendingAudio.parsed.language, filesApi: pendingAudio.asrMethod !== "local-faster-whisper",
                warnings: pendingAudio.parsed.warnings,
                transport: pendingAudio.asrTransport || "ranged-file", // S12.5 R9: sliced-mp3 | ranged-file

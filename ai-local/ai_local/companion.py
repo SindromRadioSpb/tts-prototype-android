@@ -455,6 +455,28 @@ class CompanionWindow:
         chooser.pack(side="left")
         chooser.bind("<<ComboboxSelected>>", self._on_language_changed)
 
+        from ai_local import asr_modes
+        full = asr_modes.full_path() is not None
+        modes = ("fast", "quality", "maximum") if full else ("fast",)
+        row = ttk.Frame(settings)
+        row.pack(fill="x", pady=(10, 0))
+        ttk.Label(row, text=self.t("settings.asr"), width=22).pack(side="left", anchor="n")
+        box = ttk.Frame(row)
+        box.pack(side="left", fill="x", expand=True)
+        mode = ttk.Combobox(box, state="readonly", width=19,
+                            values=[self.t("settings.fast"), self.t("settings.quality"),
+                                    self.t("settings.maximum")][:len(modes)])
+        mode.current(modes.index(asr_modes.selected()["mode"]))
+        mode.pack(anchor="w")
+
+        def choose_mode(_event):
+            self._store_setting("asr_mode", modes[mode.current()])
+            mode.current(modes.index(asr_modes.selected()["mode"]))
+
+        mode.bind("<<ComboboxSelected>>", choose_mode)
+        ttk.Label(box, text=self.t("settings.modeHint" if full else "settings.noFull"),
+                  wraplength=470, font=("Segoe UI", 8)).pack(anchor="w")
+
         encoder_row = ttk.Frame(settings)
         encoder_row.pack(fill="x", pady=(10, 0))
         ttk.Label(encoder_row, text=self.t("settings.encoder"), width=22).pack(side="left", anchor="n")

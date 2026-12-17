@@ -13846,8 +13846,8 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 </div>
 
 <!-- i18n: locales + core module (must load before main script) -->
-<script src="/i18n/locales/ru.js?v=1048"></script>
-<script id="lpOptionalLocales" data-en="/i18n/locales/en.js?v=1048" data-he="/i18n/locales/he.js?v=1048">
+<script src="/i18n/locales/ru.js?v=1049"></script>
+<script id="lpOptionalLocales" data-en="/i18n/locales/en.js?v=1049" data-he="/i18n/locales/he.js?v=1049">
   // Existing callers translate synchronously during boot. Insert the saved language
   // at this parser position so it is ready before those callers execute.
   try {
@@ -14095,7 +14095,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 
 <!-- W1 Studio Ingest client — Import modal (URL/file/photo → #inputText). -->
 <script src="/js/studio-import-resume.js?v=1042" defer></script>
-<script src="/js/studio-import.js?v=1048" defer></script>
+<script src="/js/studio-import.js?v=1049" defer></script>
 <script src="/js/iphone-downloader-core.js?v=1" defer></script>
 <script src="/js/iphone-downloader-entry.js?v=1" defer></script>
 
@@ -14165,7 +14165,7 @@ async function v3EnsureApkgExport() {
     // tests/i18n.smoke.js (Suite 10) валит сборку при расхождении.
     // Потребители: stale-tab guard транскрипции (studio-import.js), штамп
     // провенанса asr.codeVersion, source_client_version синка (cloud-sync.js).
-    window.APP_VERSION = "3.11.1048";
+    window.APP_VERSION = "3.11.1049";
 
     // ── LOCAL MODE (OPFS storage on device) ───────────────────────────────────
     // D5 kill switch: if a previous /api/client-config response stashed
