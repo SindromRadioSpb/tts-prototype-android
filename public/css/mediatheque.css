@@ -208,3 +208,10 @@ input::placeholder,textarea::placeholder{color:var(--ml-muted);opacity:1}
  .ml-vq-tools label:first-child{flex:1 1 150px}
  .ml-vq-tools label:last-child{flex:1 1 130px}
 }
+.ml-dialog:has(.ml-vq-tabs){--ml-soft:color-mix(in srgb,var(--ml-text) 4%,var(--ml-paper))}
+.ml-dialog .ml-vq-tabs button[aria-selected=true]{background:transparent;box-shadow:none}
+.ml-vq-intake{flex:none;border-bottom:1px solid var(--ml-line);padding-bottom:8px}
+.ml-vq-intake>summary{cursor:pointer;min-height:44px;display:list-item;align-content:center;font-weight:600;color:var(--ml-text)}
+.ml-vq-intake>p{max-width:75ch;font-size:.85rem;line-height:1.5;margin:8px 0 16px}
+.ml-vq-intake:focus-within{outline-offset:3px}
+.ml-dialog:has(.ml-vq-tabs) .ml-vq-row{padding-block:16px}

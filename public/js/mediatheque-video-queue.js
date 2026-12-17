@@ -379,16 +379,16 @@
     const tabButton = name => `<button type="button" role="tab" data-vq-tab="${name}" aria-selected="${name === 'queue'}">${esc(t('videoQueue.tab' + name[0].toUpperCase() + name.slice(1)))}</button>`;
     ctx.showDialog(t('videoQueue.title'),
       `<div class="ml-vq-tabs" role="tablist">${TABS.map(tabButton).join('')}</div>`
-      + `<section data-vq-panel="queue"><p>${esc(t('videoQueue.intro'))}</p>`
+      + `<section data-vq-panel="queue"><details class="ml-vq-intake"><summary>${esc(t('videoQueue.url'))}</summary><p>${esc(t('videoQueue.intro'))}</p>`
       + `<div class="ml-vq-add"><label>${esc(t('videoQueue.url'))}<input name="url" type="url" inputmode="url" autocomplete="off" dir="ltr" placeholder="https://youtu.be/…"></label>`
       + `<button type="submit" class="ml-primary">${esc(t('videoQueue.add'))}</button></div>`
-      + `<p class="ml-vq-pc" id="ml-vq-pc"></p><ul class="ml-vq-list" id="ml-vq-list" aria-live="polite"></ul></section>`
+      + `</details><p class="ml-vq-pc" id="ml-vq-pc"></p><ul class="ml-vq-list" id="ml-vq-list" aria-live="polite"></ul></section>`
       + `<section data-vq-panel="candidates" hidden><p>${esc(t('videoQueue.candidatesIntro'))}</p><p class="ml-vq-quota" id="ml-vq-quota"></p>`
       + `<ul class="ml-vq-list" id="ml-vq-cands" aria-live="polite"></ul></section>`
-      + `<section data-vq-panel="channels" hidden><p>${esc(t('videoQueue.channelsIntro'))}</p>`
+      + `<section data-vq-panel="channels" hidden><details class="ml-vq-intake"><summary>${esc(t('videoQueue.channelAdd'))}</summary><p>${esc(t('videoQueue.channelsIntro'))}</p>`
       + `<div class="ml-vq-add"><label>${esc(t('videoQueue.channelUrl'))}<input name="channel" type="text" inputmode="url" autocomplete="off" dir="ltr" placeholder="https://www.youtube.com/@…"></label>`
       + `<button type="button" class="ml-primary" data-vq-add-channel>${esc(t('videoQueue.channelAdd'))}</button></div>`
-      + `<ul class="ml-vq-list" id="ml-vq-channels" aria-live="polite"></ul></section>`
+      + `</details><ul class="ml-vq-list" id="ml-vq-channels" aria-live="polite"></ul></section>`
       + `<section data-vq-panel="corrections" hidden><p>${esc(t('videoQueue.correctionsIntro'))}</p><ul class="ml-vq-list" id="ml-vq-corr" aria-live="polite"></ul></section>`,
       // Enter in either field submits the form: the tab on screen decides what is added.
       async data => {
@@ -420,6 +420,7 @@
     ctx.body.addEventListener('change', onFilter);
     // A link from «Поделиться»: it waits in the field, one tap on «В очередь» sends it (nothing is queued unseen).
     if (prefill) {
+      q('[data-vq-panel="queue"] .ml-vq-intake').open = true;
       const input = q('input[name=url]'), add = q('[data-vq-panel="queue"] button[type=submit]');
       if (input) input.value = prefill.url || prefill.raw || '';
       const note = q('.ml-vq-add');
