@@ -26,7 +26,6 @@ from .asr_constants import (
 def _worker_main(commands, responses) -> None:
     model = None
     model_path: str | None = None
-    turbo = None
     while True:
         command = commands.get()
         request_id = command.get("request_id")
@@ -39,7 +38,7 @@ def _worker_main(commands, responses) -> None:
                 responses.put({"request_id": request_id, "ok": True, "state": "ready" if model else "unloaded"})
                 continue
             if action == "load":
-                requested = turbo = str(command["model_path"])
+                requested = str(command["model_path"])
                 if model is None or model_path != requested:
                     from faster_whisper import WhisperModel
 
@@ -57,8 +56,6 @@ def _worker_main(commands, responses) -> None:
                 responses.put({"request_id": request_id, "ok": True, "state": "ready", "load_sec": load_sec})
                 continue
             if action == "transcribe":
-                if model is None:
-                    raise RuntimeError("ASR model is not loaded")
                 path = Path(str(command["chunk_path"]))
                 if not path.is_file():
                     raise FileNotFoundError("physical chunk is unavailable")
@@ -67,10 +64,11 @@ def _worker_main(commands, responses) -> None:
                 mode = command.get("mode", "fast")
                 if mode not in ("fast", "quality", "maximum"):
                     raise ValueError("ASR_MODE")
-                requested = turbo if mode == "fast" else verified_full()
-                if requested != model_path:
-                    model.model.unload_model()
-                    model = None
+                requested = command.get("turbo_path") if mode == "fast" else verified_full()
+                if not requested or (model is not None and requested != model_path):
+                    raise RuntimeError("ASR model pin mismatch")
+                if model is None:
+                    from faster_whisper import WhisperModel
                     model = WhisperModel(requested, device=ASR_DEVICE, compute_type=ASR_COMPUTE_TYPE,
                                          num_workers=ASR_NUM_WORKERS, local_files_only=True)
                     model_path = requested
@@ -135,6 +133,8 @@ class AsrWorkerManager:
         self._responses = None
         self._process = None
         self._call_lock = threading.Lock()
+        self._turbo_path = None
+        self._full = False
 
     def status(self) -> WorkerStatus:
         process = self._process
@@ -159,6 +159,22 @@ class AsrWorkerManager:
 
     def call(self, action: str, *, timeout_sec: float = 30, **payload: Any) -> dict[str, Any]:
         with self._call_lock:
+            # Never unload a live CTranslate2 CUDA model to switch weights in
+            # place. One process owns one snapshot for its entire lifetime.
+            if action == "load":
+                path = str(payload["model_path"])
+                if self._full or self._turbo_path != path:
+                    self.hard_cancel()
+                self._turbo_path = path
+                self._full = False
+            if action == "transcribe":
+                full = payload.get("mode", "fast") in ("quality", "maximum")
+                if self._turbo_path is None:
+                    raise RuntimeError("ASR model is not loaded")
+                if full != self._full:
+                    self.hard_cancel()
+                    self._full = full
+                payload["turbo_path"] = self._turbo_path
             self._ensure_process()
             assert self._commands is not None and self._responses is not None
             request_id = uuid.uuid4().hex
@@ -201,6 +217,10 @@ class AsrWorkerManager:
     def shutdown(self, timeout_sec: float = 5) -> None:
         process = self._process
         if process is None:
+            return
+        if process.is_alive() and self._turbo_path is not None:
+            # CUDA destructors can abort at interpreter shutdown on Windows.
+            self.hard_cancel(timeout_sec=timeout_sec)
             return
         if process.is_alive():
             try:
