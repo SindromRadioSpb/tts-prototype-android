@@ -6097,3 +6097,7 @@ Object.assign(window.I18N_LOCALES.en.studio.import, {"asrKeyChecking": "Checking
 Object.assign(window.I18N_LOCALES.en.app = window.I18N_LOCALES.en.app || {}, {"updateHoldBusy": "A recording is being recognized. Updating reloads the page: recognition stops (finished windows are kept; the file must be picked again). Better wait until it ends. To update anyway, press “Update” again.", "updateHoldFile": "A file is picked in the import. Updating reloads the page and the file must be picked again. To update anyway, press “Update” again — or finish the import first."});
 // 2026-12-16: a recognition cut by a reload is shown at load.
 Object.assign(window.I18N_LOCALES.en.studio.import, {"asrRunCut": "Recognition of “{name}” ({duration}) was cut — the page reloaded. {k} of {n} parts are done and kept. Press “Continue” and pick the same file — it goes on from where it stopped.", "asrRunCutNone": "Recognition of “{name}” ({duration}) was cut — the page reloaded before the first part was done. Press “Continue” and pick the same file — it starts again.", "asrRunContinue": "Continue", "asrRunDismiss": "Not now"});
+
+window.I18N_LOCALES.en.mediatheque.videoQueue.workspace = {"search": "Search titles and sources", "filter": "Show", "all": "All", "active": "In progress", "ready": "Ready to review", "attention": "Needs attention", "archive": "History", "empty": "No matching items", "pages": "List pages", "prev": "Previous", "next": "Next"};
+
+window.I18N_LOCALES.en.mediatheque.videoQueue.workspace.older = "Load earlier corrections";

@@ -1382,9 +1382,9 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/xlsx-core.js?v=753",
   "/js/dictionary-workbook.js?v=763",
   "/js/dictionary-ui.js?v=1029",
-  "/css/mediatheque.css?v=955",
-  "/js/mediatheque-ui.js?v=1029",
-  "/js/mediatheque-video-queue.js?v=955",
+  "/css/mediatheque.css?v=1053",
+  "/js/mediatheque-ui.js?v=1053",
+  "/js/mediatheque-video-queue.js?v=1053",
   "/js/mediatheque-placement.js?v=929",
   "/js/mediatheque-core.js",
   "/js/mediatheque-editorial-core.js",
@@ -1599,9 +1599,9 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/table-niqqud-normalizer.js?v=735",
   "/js/product-telemetry.js?v=669",
   "/i18n/index.js?v=999",
-  "/i18n/locales/ru.js?v=1052",
-  "/i18n/locales/en.js?v=1052",
-  "/i18n/locales/he.js?v=1052",
+  "/i18n/locales/ru.js?v=1053",
+  "/i18n/locales/en.js?v=1053",
+  "/i18n/locales/he.js?v=1053",
 ];
 let shellIntegrityCache = null;
 function shellIntegrity() {
