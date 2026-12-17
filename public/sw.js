@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.1051";
+const CACHE_VERSION = "v3.11.1052";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -425,9 +425,9 @@ const PRECACHE_URLS = [
   // i18n
   "/i18n/index.js",
   "/i18n/index.js?v=999",
-  "/i18n/locales/ru.js?v=1051",
-  "/i18n/locales/en.js?v=1051",
-  "/i18n/locales/he.js?v=1051",
+  "/i18n/locales/ru.js?v=1052",
+  "/i18n/locales/en.js?v=1052",
+  "/i18n/locales/he.js?v=1052",
   // Local DB layer (OPFS + wa-sqlite WASM glue)
   "/db/wa-sqlite.mjs",
   "/db/wa-sqlite.wasm",
@@ -440,9 +440,9 @@ const PRECACHE_URLS = [
   "/db/AccessHandlePoolVFS.js",
   "/db/VFS.js",
   "/db/WebLocks.js",
-  "/css/studio-catalog.css?v=1021",
+  "/css/studio-catalog.css?v=1052",
   "/js/studio-topics.js?v=1009",
-  "/js/studio-catalog.js?v=1021",
+  "/js/studio-catalog.js?v=1052",
   "/db/local-db.js?v=1043",
   "/js/nakdan-derived-core.js",
   "/db/migrations.js?v=1009",

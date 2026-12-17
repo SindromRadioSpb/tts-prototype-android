@@ -6,13 +6,13 @@ const fs = require('node:fs');
 const assert = require('node:assert/strict');
 const out = path.resolve('.tmp/studio-catalog');
 fs.mkdirSync(out,{recursive:true});
-async function seedCatalog() {
+async function seedCatalog(tiny = false) {
     await window.__localDBInitPromise;
     const db=window.__localDB;
     if ((await db.dbQuery('SELECT id FROM texts LIMIT 1')).length) return;
     await db.execRaw('BEGIN IMMEDIATE');
     try {
-      for(let i=0;i<10000;i+=500){
+      for(let i=0;i<(tiny ? 1 : 10000);i+=500){
         await db.dbRun(`WITH RECURSIVE n(x) AS (VALUES(?) UNION ALL SELECT x+1 FROM n WHERE x<?)
           INSERT INTO texts(id,text_key,title,source_text,source,tags_json,source_meta_json,created_at,updated_at,last_opened_at)
           SELECT printf('cat-%05d',x),printf('catalog:%d',x),
@@ -28,7 +28,7 @@ async function seedCatalog() {
                 'publication','Нахон','issue',CASE WHEN x<=40 THEN 12 ELSE 1+(x%80) END,'position',x,'pages',printf('%d–%d',4+(x%40)*5,8+(x%40)*5),'genre','Рассказ'),
               'intake',json_object('batch',CASE WHEN x<=40 THEN 'Декабрьская поставка' ELSE printf('Поставка %03d',1+(x-41)/20) END)),
             strftime('%Y-%m-%dT%H:%M:%SZ',CASE WHEN x<=40 THEN '2026-12-10' ELSE '2026-11-10' END,printf('+%d minutes',x)),
-            CASE WHEN x=1 THEN '2020-01-01' ELSE strftime('%Y-%m-%dT%H:%M:%SZ',CASE WHEN x<=40 THEN '2026-12-10' ELSE '2026-11-10' END,printf('+%d minutes',x)) END,CASE WHEN x=9001 THEN '2026-12-12T14:00:00Z' END FROM n`,[i+1,i+500]);
+            CASE WHEN x=1 THEN '2020-01-01' ELSE strftime('%Y-%m-%dT%H:%M:%SZ',CASE WHEN x<=40 THEN '2026-12-10' ELSE '2026-11-10' END,printf('+%d minutes',x)) END,CASE WHEN x=9001 THEN '2026-12-12T14:00:00Z' END FROM n`,[i+1,i+(tiny ? 1 : 500)]);
       }
       await db.dbRun("UPDATE texts SET source='Нахон, выпуск 12, Лея Шахар', source_meta_json=json_object('intake',json_object('batch','Декабрьская поставка')) WHERE id='cat-00001'");
       // Only synthetic rows in this disposable origin. Keep an unfiled intake,
@@ -61,7 +61,7 @@ async function seedCatalog() {
         WHEN 1 THEN 'הקו הכחול מסמן את החוף.' WHEN 2 THEN 'נשווה בין שתי התכניות.' ELSE 'איפה עברה הדרך הישנה?' END,
         ru=CASE order_index WHEN 0 THEN 'На столе разложена карта Хайфы.' WHEN 1 THEN 'Синяя линия обозначает берег.'
         WHEN 2 THEN 'Сравним два плана.' ELSE 'Где проходила старая дорога?' END WHERE text_id='cat-00049'`);
-      await db.dbRun("INSERT INTO text_progress(text_id,last_row_idx,updated_at) VALUES('cat-09001',2,'2026-12-12')");
+      if (!tiny) await db.dbRun("INSERT INTO text_progress(text_id,last_row_idx,updated_at) VALUES('cat-09001',2,'2026-12-12')");
       await db.execRaw('COMMIT');
     } catch (error) { await db.execRaw('ROLLBACK'); throw error; }
 }
@@ -271,16 +271,53 @@ async function exerciseTopics(page,label) {
   await view('all');
 }
 
+async function searchAndCheckDestinations(page,ctx,row,label) {
+  await page.locator('#v3LibrarySearch').fill('Окно во двор');
+  await page.waitForFunction(()=>document.querySelectorAll('.sc-record').length===1 &&
+    document.querySelector('.sc-title')?.textContent==='Окно во двор');
+  await exerciseDestinations(page,ctx,row,label);
+}
+async function exerciseDestinations(page,ctx,row,label) {
+  const proof = page.locator('#scProof');
+  await row.locator('.sc-peek').click();
+  const studio = proof.getByRole('button',{name:'Открыть в Студии',exact:true});
+  const room = proof.getByRole('link',{name:'Открыть в Читальном зале',exact:true});
+  assert.equal(await room.getAttribute('href'),'/library.html?open=catalog%3A1');
+  assert.equal(await room.getAttribute('rel'),'noopener');
+  await room.scrollIntoViewIfNeeded();
+  assert.ok(await proof.evaluate(e=>e.scrollWidth-e.clientWidth)<=1);
+  await page.screenshot({path:path.join(out,label+'-destinations.png')});
+  const [reader] = await Promise.all([ctx.waitForEvent('page'), room.click()]);
+  try {
+      await reader.waitForFunction(()=>document.querySelector('#readerTitle')?.textContent==='Окно во двор',null,{timeout:25000});
+      assert.match(new URL(reader.url()).pathname,/^\/(?:study-)?library\.html$/);
+      await reader.getByText('Ветер дул с моря.',{exact:true}).first().waitFor({state:'visible'});
+      assert.equal(await proof.isVisible(),true,'Room keeps the Studio preview open');
+  } catch (error) {
+    console.error(await reader.evaluate(()=>({path:location.pathname,search:location.search,
+      title:document.title, reader:document.querySelector('#readerTitle')?.textContent,
+      sample:document.body.innerText.slice(0,500)})));
+    throw error;
+  } finally { await reader.close(); }
+  await studio.click();
+  await page.waitForFunction(()=>document.querySelector('#v3LibraryModal').classList.contains('hidden')&&document.querySelectorAll('#proTable tbody tr').length>=4);
+  assert.equal(await page.evaluate(()=>v3ActiveTextId),'cat-00001');
+  assert.match(new URL(page.url()).pathname,/^\/(?:study-studio\.html)?$/);
+  console.log(JSON.stringify({label,destinations:'Studio and Room verified'}));
+}
+
 async function run(engine,base,label,options) {
   const browser=await engine.launch();
   try {
     const ctx=await browser.newContext({...options,serviceWorkers:'block'});
+    await ctx.addInitScript(() => localStorage.setItem('app.locale', 'ru'));
     await ctx.route(/^https:\/\//,r=>r.abort());
     const page=await ctx.newPage();
     page.setDefaultTimeout(15000);
     page.on('pageerror',e=>console.error(label,e.message));
     await page.goto(base);
-    await page.evaluate(seedCatalog);
+    const destinationsOnly = process.argv.includes('--destinations-only');
+    await page.evaluate(seedCatalog,destinationsOnly);
     await page.evaluate(()=>{
       for(const id of ['v3OnboardingModal','v3Phase6Modal'])document.getElementById(id)?.remove();
     });
@@ -291,6 +328,10 @@ async function run(engine,base,label,options) {
     const row=list.locator('.sc-record');
     await row.first().waitFor();
     const openMs = Date.now()-openStart;
+    if (destinationsOnly) {
+      await searchAndCheckDestinations(page,ctx,row,label);
+      return;
+    }
     assert.equal(await row.count(),24);
     assert.match(await page.locator('#scRange').innerText(),/10\D?000/);
     const search=page.locator('#v3LibrarySearch');
@@ -311,8 +352,7 @@ async function run(engine,base,label,options) {
     assert.equal(await row.locator('.sc-title').innerText(),'Окно во двор');
     const searchMs=Date.now()-t;
     await exerciseDesk(page,label);
-    await row.locator('.sc-title').click();
-    await page.waitForFunction(()=>document.querySelector('#v3LibraryModal').classList.contains('hidden')&&document.querySelectorAll('#proTable tbody tr').length>=4);
+    await exerciseDestinations(page,ctx,row,label);
     await page.evaluate(()=>v3LibraryOpen());
     await search.fill('');
     await page.waitForFunction(()=>document.querySelectorAll('.sc-record').length===24);
@@ -387,10 +427,11 @@ async function run(engine,base,label,options) {
  const app=express();
  app.use((q,r,next)=>{
    r.set('Cross-Origin-Opener-Policy','same-origin');
-   if (q.path !== '/study-studio.html') r.set('Cross-Origin-Embedder-Policy','require-corp');
+   if (!['/study-studio.html','/study-library.html'].includes(q.path)) r.set('Cross-Origin-Embedder-Policy','require-corp');
    next();
  });
  app.get('/study-studio.html',(q,r)=>r.sendFile(path.resolve('public/index.html')));
+ app.get('/study-library.html',(q,r)=>r.sendFile(path.resolve('public/library.html')));
  app.use(express.static(path.resolve('public')));
  if (process.argv.includes('--preview')) {
    // This route exists only on the loopback fixture server.
