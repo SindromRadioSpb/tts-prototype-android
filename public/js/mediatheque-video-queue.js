@@ -172,7 +172,7 @@
     const meta = [shortDate(b.created_at) + ' ' + clock(b.created_at), b.source === 'dot' ? 'dot' : t('videoQueue.corrByOwner')].filter(Boolean).join(' · ');
     const counts = t('videoQueue.corrCounts', { applied: b.applied, rejected: b.rejected, rolled: b.rolled_back || 0 });
     const action = live ? `<div class="ml-actions"><button type="button" data-vq-corr="batch" data-id="${esc(b.batch_id)}">${esc(t('videoQueue.corrRollbackBatch'))}</button></div>` : '';
-    return `<li class="ml-vq-row ml-corr-batch" data-status="${b.rolled_back_of ? 'corr-rollback' : 'corr-batch'}"><div class="ml-vq-main"><span class="ml-vq-mark" aria-hidden="true">${b.rolled_back_of ? '↶' : '✎'}</span>`
+    return `<li class="ml-vq-row ml-corr-batch" data-batch-id="${esc(b.batch_id)}" data-status="${b.rolled_back_of ? 'corr-rollback' : 'corr-batch'}"><div class="ml-vq-main"><span class="ml-vq-mark" aria-hidden="true">${b.rolled_back_of ? '↶' : '✎'}</span>`
       + `<div><span class="ml-vq-name" dir="auto">${esc(title)}</span><small>${esc(meta)}</small><p class="ml-vq-status">${esc(counts)}</p>`
       + `<details><summary>${esc(t('videoQueue.corrList', { n: (b.corrections || []).length }))}</summary>`
       + `<ul class="ml-vq-list">${(b.corrections || []).map(c => correctionRowHtml(c, { t, esc })).join('')}</ul></details></div></div>${action}</li>`;
@@ -374,6 +374,11 @@
         else if (b.dataset.vqCorr) {
           const r = await api('/api/media-queue/corrections/rollback', b.dataset.vqCorr === 'batch' ? { batchId: b.dataset.id } : { correctionId: b.dataset.id });
           ctx.announce(t('videoQueue.corrRolledBack', { applied: r.applied, rejected: r.rejected }));
+          const batchId = b.closest('[data-batch-id]')?.dataset.batchId;
+          if (batchId) {
+            const { batches } = await api('/api/media-queue/editor/corrections?batch=' + encodeURIComponent(batchId));
+            records.corrections = (records.corrections || []).map(row => batches.find(fresh => fresh.batch_id === row.batch_id) || row);
+          }
         }
         else await api('/api/media-queue/jobs/' + encodeURIComponent(b.dataset.id) + '/' + b.dataset.vq, {});
       } catch (e) { ctx.announce(ctx.errorText(e), true); }
