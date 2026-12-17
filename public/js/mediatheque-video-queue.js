@@ -267,17 +267,21 @@
     }
     function onFilter(event) {
       const field = event.target;
+      if (event.type === 'keydown') {
+        if (event.key === 'Enter' && field.matches('[data-vq-search]')) event.preventDefault();
+        return;
+      }
       if (!field.matches('[data-vq-search], [data-vq-filter]')) return;
       views[tab][field.hasAttribute('data-vq-search') ? 'search' : 'filter'] = field.value;
       views[tab].page = 0;
       paint(tab);
     }
     // Only the tab on screen is read; a switch reads its tab at once.
-    async function refresh() {
+    async function refresh(force = false) {
       const shown = tab, el = q(LIST[shown]);
       if (!el || !ctx.dialog.open) { stop(); return; }
-      if (shown === 'corrections' && el.querySelector?.('details[open]')) return;
-      if (shown === 'queue' && el.querySelector?.('[data-vq-review][aria-expanded="true"]')) return;
+      if (!force && shown === 'corrections' && el.querySelector?.('details[open]')) return;
+      if (!force && shown === 'queue' && el.querySelector?.('[data-vq-review][aria-expanded="true"]')) return;
       try {
         if (shown === 'queue') {
           const { jobs, worker } = await api('/api/media-queue/jobs');
@@ -308,7 +312,7 @@
       for (const p of all('[data-vq-panel]')) p.hidden = p.dataset.vqPanel !== tab;
       return refresh();
     }
-    function stop() { if (timer) clearInterval(timer); timer = null; ctx.body.removeEventListener('click', onClick); ctx.body.removeEventListener('input', onFilter); ctx.body.removeEventListener('change', onFilter); if (current === self) current = null; }
+    function stop() { if (timer) clearInterval(timer); timer = null; ctx.body.removeEventListener('click', onClick); ctx.body.removeEventListener('input', onFilter); ctx.body.removeEventListener('change', onFilter); ctx.body.removeEventListener('keydown', onFilter); if (current === self) current = null; }
     const self = { stop };
     async function addChannel() {
       const input = q('input[name=channel]'), url = String(input && input.value || '').trim();
@@ -374,7 +378,7 @@
         else await api('/api/media-queue/jobs/' + encodeURIComponent(b.dataset.id) + '/' + b.dataset.vq, {});
       } catch (e) { ctx.announce(ctx.errorText(e), true); }
       b.disabled = false;
-      await refresh();
+      await refresh(true);
     }
     const tabButton = name => `<button type="button" role="tab" data-vq-tab="${name}" aria-selected="${name === 'queue'}">${esc(t('videoQueue.tab' + name[0].toUpperCase() + name.slice(1)))}</button>`;
     ctx.showDialog(t('videoQueue.title'),
@@ -416,6 +420,7 @@
         esc(ui('prev')) + '</button><button type="button" data-vq-page="next">' + esc(ui('next')) + '</button></nav>');
     }
     q('#ml-vq-corr').insertAdjacentHTML('afterend', '<button type="button" data-vq-older hidden>' + esc(ui('older')) + '</button>');
+    ctx.body.addEventListener('keydown', onFilter);
     ctx.body.addEventListener('input', onFilter);
     ctx.body.addEventListener('change', onFilter);
     // A link from «Поделиться»: it waits in the field, one tap on «В очередь» sends it (nothing is queued unseen).
