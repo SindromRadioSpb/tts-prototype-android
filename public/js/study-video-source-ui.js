@@ -7,6 +7,23 @@
   };
   function locale(){return ['ru','en','he'].includes(document.documentElement.lang)?document.documentElement.lang:'ru';}
   function label(key){return text[locale()][key];}
+  const importText={
+    ru:{title:'Добавить таймкоды к этому материалу',file:'Субтитры SRT / VTT или JSON с таймкодами',coverage:'Проверено строк в файле: {n} из {total}; меток слов: {words}. Несопоставленные строки не изменятся.',
+      confirm:'Я проверил(а) видео и совпадение строк в начале, середине и конце.',rollback:'Вернуть предыдущую привязку и таймкоды',done:'Таймкоды сохранены в этом материале.',restored:'Предыдущая привязка восстановлена.',
+      unmatched:'Строки без подтверждённых меток ({n}): {list}.',words:'Только построчное воспроизведение, точные метки слов не подтверждены ({n}): {list}.',
+      TEXT_MISMATCH:'не совпадает текст',INTERVAL_INVALID:'неверный интервал',INTERVAL_OUT_OF_ORDER:'нарушен порядок',MISSING:'нет строки в файле',
+      invalid:'Не удалось прочитать таймкоды. Проверьте формат файла и его соответствие этому видео и строкам.',wrong:'Файл или ссылка относятся к другому видео.',offset:'Проверьте смещение. Для частичного восстановления оставьте прежнее смещение.',stale:'Материал или его привязка изменились. Откройте окно заново.'},
+    en:{title:'Add timing to this material',file:'SRT / VTT subtitles or timing JSON',coverage:'Matched rows in the file: {n} of {total}; word timings: {words}. Unmatched rows are unchanged.',
+      confirm:'I checked the video and the rows at the beginning, middle and end.',rollback:'Restore the previous source and timing',done:'Timing saved to this material.',restored:'Previous source restored.',
+      unmatched:'Rows without verified timing ({n}): {list}.',words:'Row playback only; word timing could not be verified ({n}): {list}.',
+      TEXT_MISMATCH:'text differs',INTERVAL_INVALID:'invalid interval',INTERVAL_OUT_OF_ORDER:'out of order',MISSING:'missing in file',
+      invalid:'Could not read timing. Check the file format, video and rows.',wrong:'This file or link is for a different video.',offset:'Check the offset. Keep the previous offset for a partial repair.',stale:'This material or its source changed. Reopen the dialog.'},
+    he:{title:'הוספת תזמון לחומר הזה',file:'כתוביות SRT / VTT או קובץ JSON עם תזמון',coverage:'שורות תואמות בקובץ: {n} מתוך {total}; תזמוני מילים: {words}. שורות ללא התאמה לא ישתנו.',
+      confirm:'בדקתי את הסרטון ואת התאמת השורות בתחילתו, באמצעו ובסופו.',rollback:'שחזור המקור והתזמון הקודמים',done:'התזמון נשמר בחומר הזה.',restored:'המקור הקודם שוחזר.',
+      unmatched:'שורות ללא תזמון מאומת ({n}): {list}.',words:'הפעלה לפי שורה בלבד; תזמון המילים לא אומת ({n}): {list}.',
+      TEXT_MISMATCH:'הטקסט שונה',INTERVAL_INVALID:'טווח לא תקין',INTERVAL_OUT_OF_ORDER:'סדר שגוי',MISSING:'השורה אינה בקובץ',
+      invalid:'טעינת התזמון נכשלה. בדקו את פורמט הקובץ, הסרטון והשורות.',wrong:'הקובץ או הקישור שייכים לסרטון אחר.',offset:'בדקו את ההיסט. לשחזור חלקי השאירו את ההיסט הקודם.',stale:'החומר או המקור השתנו. פתחו מחדש את החלון.'}
+  };
   // A device-local viewing preference, not acquisition provenance or learner state.
   const choices=new Map();
   function preferredSource(id){
@@ -126,7 +143,8 @@
   }
   function returnPath(id){const raw=JSON.stringify({v:1,type:'text',id:String(id)});const bytes=new TextEncoder().encode(raw);const encoded=btoa(Array.from(bytes,b=>String.fromCharCode(b)).join('')).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');return '/index.html?room=1#/t/'+encoded;}
   async function launch(ctx,record,preview,target){
-    const view=await PlaybackSource.youtubeView(ctx.audio,ctx.rows,record);
+    const source=preview?ctx.audio:await PlaybackSource.guardAssistantTiming(ctx.card,ctx.rows,ctx.audio,record);
+    const view=await PlaybackSource.youtubeView(source,ctx.rows,record);
     if(!view.video)throw new Error('PLAYBACK_SOURCE_MISSING');
     // Preview uses a temporary assertion solely to audition the proposed mapping. No DB write.
     const token=await StudyVideoTransfer.put({schema:1,title:ctx.card.title,video_id:view.video.videoId,locale:locale(),return_path:returnPath(ctx.card.id),
@@ -135,7 +153,91 @@
     (target || window).location.assign('/study-video.html#'+token);
   }
   async function open(id){const ctx=await context(id);if(!ctx.record || !PlaybackSource.selected(ctx.record).source)return manage(id);if(window.StudyVideoInlineOpen)return window.StudyVideoInlineOpen(id);return launch(ctx,ctx.record,false);}
-  async function manage(id){
+  function canImportAssistantTiming(ctx){
+    const meta=PlaybackSource.parseMeta(ctx.card.source_meta_json);
+    return !!window.RowWordTiming?.importPersonalTiming && PlaybackSource.assistantEligible(ctx.card,meta) &&
+      !meta.source?.media_package_ref&&!meta.source?.audio?.media&&!ctx.audio?.media;
+  }
+  async function mountAssistantTiming(ctx,dialog,url,offset,status,focus){
+    const t=importText[locale()], ui=text[locale()], section=document.createElement('details');
+    section.dataset.section='assistant-video-timing';section.open=!!focus;
+    const element=(tag,value)=>{const n=document.createElement(tag);if(value)n.textContent=value;return n;};
+    section.append(element('summary',t.title));
+    const field=element('label',t.file),file=element('input');file.type='file';file.accept='.srt,.vtt,.json';field.append(file);section.append(field);
+    const coverage=element('p'),issues=element('div'),preview=element('pre');preview.style.cssText='max-height:160px;overflow:auto;white-space:pre-wrap';
+    issues.dataset.section='assistant-timing-issues';
+    const confirm=element('input');confirm.type='checkbox';
+    const confirmLabel=element('label',t.confirm);confirmLabel.prepend(confirm);
+    const actions=element('div');actions.className='study-source-actions';
+    section.append(coverage,issues,preview,confirmLabel,actions);dialog.append(section);
+    let proposal=null,ready=false,busy=false;
+    const canon=PlaybackSource.parseMeta(ctx.card.source_meta_json);const repo=PlaybackSource.createRepository(ctx.ldb);
+    const rowsSql='SELECT order_index,he_plain,he_niqqud FROM sentences WHERE text_id=? ORDER BY order_index';
+    const rowKey=rows=>JSON.stringify(rows.map(r=>[r.order_index,r.he_plain,r.he_niqqud]));
+    const rawRows=await ctx.ldb.dbQuery(rowsSql,[String(ctx.card.id)]);
+    if(rawRows.length!==ctx.rows.length || rawRows.some((r,i)=>r.he_plain!==(ctx.rows[i].he_plain ?? ctx.rows[i].he))) {section.remove();return;}
+    const expected={sourceMeta:ctx.card.source_meta_json??null,textKey:ctx.card.text_key,record:ctx.record,rowKey:rowKey(rawRows)};
+    const invalid=e=>{const code=e.code||e.message;status.dataset.code=code;status.textContent=/OFFSET/.test(code)?t.offset:/WRONG_VIDEO|VIDEO_MISMATCH/.test(code)?t.wrong:/STALE|ROWS_CHANGED/.test(code)?t.stale:t.invalid;};
+    const change=async fn=>{if(busy)return;busy=true;render();try{await fn();}catch(e){invalid(e);}finally{busy=false;render();}};
+    const button=(caption,fn)=>{const b=element('button',caption);b.type='button';b.onclick=()=>change(fn);actions.append(b);return b;};
+    const play=button(ui.preview,async()=>{
+      if(!proposal||PlaybackSource.parseVideoId(url.value)!==proposal.video_id)throw Error('ASSISTANT_VIDEO_MISMATCH');
+      const target=window.open('about:blank','_blank');if(!target)throw Error('PLAYBACK_POPUP_BLOCKED');target.opener=null;
+      try{
+        const source=PlaybackSource.append(null,{url:PlaybackSource.canonicalUrl(proposal.video_id),offset_ms:proposal.offset_ms},{basis_sha256:proposal.basis_sha256});
+        await launch({...ctx,audio:{timing:{entries:proposal.entries}}},source,true,target);ready=true;
+      }catch(error){target.close();throw error;}
+    });
+    const save=button(ui.save,async()=>{
+      if(!proposal||!ready||!confirm.checked)throw Error('ASSISTANT_VIDEO_REVIEW_REQUIRED');
+      if(PlaybackSource.parseVideoId(url.value)!==proposal.video_id)throw Error('ASSISTANT_VIDEO_MISMATCH');
+      await repo.saveAssistantTiming(ctx.card.id,expected,{...proposal,start_seconds:PlaybackSource.parseStartSeconds(url.value,{strict:true})});
+      status.textContent=t.done;section.remove();
+      window.dispatchEvent(new CustomEvent('playback-source-changed',{detail:{textId:String(ctx.card.id)}}));
+    });
+    const rollback=button(t.rollback,async()=>{
+      await repo.rollbackAssistantTiming(ctx.card.id,expected);status.textContent=t.restored;section.remove();
+      window.dispatchEvent(new CustomEvent('playback-source-changed',{detail:{textId:String(ctx.card.id)}}));
+    });
+    rollback.hidden=!canon.assistant_video_timing?.previous || canon.assistant_video_timing.playback_revision!==canon.playback_source?.revision;
+    function render(){
+      file.disabled=busy;play.disabled=busy||!proposal;save.disabled=busy||!ready||!proposal||!confirm.checked;rollback.disabled=busy;
+      confirm.disabled=!ready||busy;preview.hidden=!proposal;
+    }
+    function reset(){proposal=null;ready=false;confirm.checked=false;preview.textContent='';coverage.textContent='';issues.replaceChildren();delete status.dataset.code;status.textContent='';render();}
+    function listIssues(key,rows,describe){
+      if(!rows.length)return;
+      const max=16,list=rows.slice(0,max).map(describe).join(', ')+(rows.length>max?' …':'');
+      issues.append(element('p',t[key].replace('{n}',String(rows.length)).replace('{list}',list)));
+    }
+    url.addEventListener('input',reset);offset.addEventListener('input',reset);confirm.addEventListener('change',render);
+    file.onchange=()=>change(async()=>{
+      reset();const selected=file.files?.[0];if(!selected)return;
+      if(selected.size>5*1024*1024)throw Error('ASSISTANT_VIDEO_FILE_TOO_LARGE');
+      const format=selected.name.toLowerCase().split('.').pop(), videoId=PlaybackSource.parseVideoId(url.value);
+      if(!videoId)throw Error('PLAYBACK_SOURCE_INVALID');
+      PlaybackSource.parseStartSeconds(url.value,{strict:true});
+      const offsetMs=Math.round(Number(offset.value)*1000);
+      if(!offset.checkValidity()||!Number.isSafeInteger(offsetMs))throw Error('PLAYBACK_OFFSET_INVALID');
+      if(!['srt','vtt','json'].includes(format))throw Error('ASSISTANT_VIDEO_FILE_FORMAT');
+      const raw=window.SubtitleTextDecode?(await SubtitleTextDecode.readSubtitleFile(selected)).text:await selected.text();
+      const imported=await RowWordTiming.importPersonalTiming({format,raw,videoId,rows:ctx.rows,offsetSeconds:offsetMs/1000,
+        parseSubtitles:window.MediaPackageCore?.parseSubtitles});
+      listIssues('unmatched',imported.unmatchedRows||[],r=>String(r.line)+(t[r.reason]?' ('+t[r.reason]+')':''));
+      listIssues('words',imported.wordFallbackRows||[],String);
+      coverage.textContent=t.coverage.replace('{n}',String(imported.matchedRows ?? imported.entries.length))
+        .replace('{total}',String(ctx.rows.length)).replace('{words}',String(imported.matchedWords??0));
+      if (!imported.entries.length) return;
+      const candidate=await PlaybackSource.prepareAssistantTiming(ctx.card,ctx.rows,ctx.audio,ctx.record,videoId,imported,RowWordTiming,offsetMs);
+      if(PlaybackSource.parseVideoId(url.value)!==videoId||Math.round(Number(offset.value)*1000)!==offsetMs)
+        throw Error('PLAYBACK_SOURCE_STALE');
+      proposal=candidate;
+      const at=s=>(Math.round(s*1000)+proposal.offset_ms)/1000;
+      preview.textContent=proposal.entries.map(e=>String(e.o+1)+'. '+at(e.t)+'–'+at(e.end)+'  '+ctx.rows[e.o].he).join('\n');
+    });
+    render();if(focus)file.focus();
+  }
+  async function manage(id,options={}){
     const ctx=await context(id), t=text[locale()], oldFocus=document.activeElement;
     const dialog=document.createElement('dialog');dialog.className='study-source-dialog';dialog.setAttribute('aria-label',t.source);
     const h=document.createElement('h2');h.textContent=t.source;dialog.append(h);
@@ -144,8 +246,13 @@
     const url=document.createElement('input');url.type='url';url.dir='ltr';url.placeholder='https://www.youtube.com/watch?v=…';
     const offset=document.createElement('input');offset.type='number';offset.step='.001';offset.min='-10800';offset.max='10800';offset.value='0';
     const current=ctx.record?PlaybackSource.selected(ctx.record):null;
-    if(current && current.source){url.value=current.source.url;offset.value=String(current.offset_ms/1000);}
+    if(current && current.source){url.value=PlaybackSource.sourceShareUrl(PlaybackSource.parseMeta(ctx.card.source_meta_json),current);offset.value=String(current.offset_ms/1000);}
     field(t.url,url);field(t.offset,offset);
+    if(current?.source) {
+      const original=document.createElement('a');
+      original.textContent={ru:'Открыть оригинал на YouTube',en:'Open the original on YouTube',he:'פתיחת המקור ב-YouTube'}[locale()];
+      original.href=url.value;original.target='_blank';original.rel='noopener noreferrer';dialog.append(original);
+    }
     const note=document.createElement('p');note.textContent=ctx.basis?t.note:t.noTiming;dialog.append(note);
     // O-102: a material without media can take its own video or audio here.
     if(window.RoomMediaAttach)RoomMediaAttach.mount(dialog,String(id)).catch(()=>{});
@@ -164,6 +271,8 @@
     async function save(remove){
       const fresh=await context(id);
       if(fresh.basis!==ctx.basis)throw new Error('PLAYBACK_TIMING_CHANGED');
+      const receipt=PlaybackSource.parseMeta(fresh.card.source_meta_json).assistant_video_timing;
+      if(!remove&&receipt?.current&&PlaybackSource.parseVideoId(url.value)!==receipt.current.video_id)throw Error('ASSISTANT_VIDEO_MISMATCH');
       ctx.record=await repo.save(id,remove?{remove:true}:input(),{expected_revision:ctx.explicitRevision,basis_sha256:ctx.basis});
       ctx.explicitRevision=ctx.record.revision;
       const view=remove?null:await PlaybackSource.youtubeView(fresh.audio,fresh.rows,ctx.record);
@@ -172,11 +281,12 @@
     }
     const explicit=PlaybackSource.parseMeta(ctx.card.source_meta_json).playback_source;ctx.explicitRevision=explicit?explicit.revision:0;
     if(!published){button(t.save,()=>save(false));button(t.detach,()=>save(true));}else{url.readOnly=true;offset.readOnly=true;status.textContent=t.readOnly;}
-    if(!published&&window.StudyTimingRepair)button({ru:'Восстановить синхронизацию',en:'Restore synchronization',he:'שחזור סנכרון'}[locale()],()=>StudyTimingRepair.open(id));
+    if(!published&&window.StudyTimingRepair&&!canImportAssistantTiming(ctx))button({ru:'Восстановить синхронизацию',en:'Restore synchronization',he:'שחזור סנכרון'}[locale()],()=>StudyTimingRepair.open(id));
     button(t.close,()=>dialog.close());
     const history=document.createElement('details'), summary=document.createElement('summary'), list=document.createElement('ol');summary.textContent=t.history;history.append(summary,list);dialog.append(history);
     function renderHistory(){list.replaceChildren();if(ctx.record)ctx.record.history.forEach(entry=>{const li=document.createElement('li');li.textContent=(entry.source?entry.source.url:t.replaced)+' · '+entry.offset_ms/1000+' s';list.append(li);});}renderHistory();
     dialog.addEventListener('close',()=>{dialog.remove();if(oldFocus && oldFocus.isConnected)oldFocus.focus();});document.body.append(dialog);dialog.showModal();url.focus();
+    if(canImportAssistantTiming(ctx))await mountAssistantTiming(ctx,dialog,url,offset,status,options.focusTiming).catch(error=>{status.textContent=t.error;status.dataset.code=error.code||error.message;});
   }
-  window.StudyVideoSourceUI={open,manage,context,launch,label,playbackNote,playerError,watchPlayer,replayRow,playerActions,compatibleShell,preferredSource,selectSource};
+  window.StudyVideoSourceUI={open,manage,context,launch,label,playbackNote,playerError,watchPlayer,replayRow,playerActions,compatibleShell,preferredSource,selectSource,canImportAssistantTiming};
 })();

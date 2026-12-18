@@ -6932,6 +6932,7 @@ async function roomMediaSetup(textRow, textId) {
   roomMediaBaseAudio=audio;
   if(window.PlaybackSource)audio=await PlaybackSource.playbackAudio(audio,readerRows,textRow,StudyVideoSourceUI.preferredSource(textId));
   if(!audio || serial!==roomMediaSetupSerial)return;
+  if (audio.playbackKind === 'youtube' && !audio.timing?.entries?.length) roomMediaWordsForRow = null;
   const offset = audio.playbackKind === 'youtube' && audio.timing?.entries?.length &&
     roomMediaBaseAudio?.timing?.entries?.length ?
     Math.round((audio.timing.entries[0].t-roomMediaBaseAudio.timing.entries[0].t)*1000) : 0;
@@ -7037,7 +7038,11 @@ async function roomMediaEnsureYoutubeStage(audio) {
       mount, isCurrent, create: (host, id, options) => StudioYtPlayer.create(host, id, {
         ...options, inlineOnly: roomTvRequested,
       }), destroy: adapter => StudioYtPlayer.destroy(adapter),
-      onReady: adapter => StudyVideoSourceUI.watchPlayer(adapter, note, audio) });
+      onReady: adapter => {
+        StudyVideoSourceUI.watchPlayer(adapter, note, audio);
+        if (!(_sessionLastRow > 0) && Number.isFinite(audio.playbackStartSeconds) && audio.playbackStartSeconds > 0)
+          adapter.cueAt?.(audio.playbackStartSeconds);
+      } });
     if (!adapter || !isCurrent()) return null;
     StudioMediaKaraoke.bind({ media: adapter, entries: audio.timing ? audio.timing.entries : null,
       initialRow: _sessionLastRow, rowCount: readerRows.length, onRangeChange: roomMediaFollowRange, stopOtherAudio: roomMediaStopOthers,

@@ -11,6 +11,7 @@ const MaterialArchive = require('../publication/materialArchive');
 const { rowGlossKey, rowGlossInput } = require('../publication/glossRowKey');
 const { layerValue } = require('../lib/personalCorrections');
 const { cleanCatalog, deliveryMeta } = require('./catalogFields');
+const VideoOrder = require('./videoOrderSource');
 
 const INSTRUCTION_TEXT = fs.readFileSync(path.join(__dirname, 'instruction.md'), 'utf8');
 const CORRECTION_PAGE_ROWS = 200;
@@ -29,7 +30,13 @@ const { LINES_MAX } = require('./ordersRepo');
 const CHAT_ORDERS_PER_HOUR = 20;
 const CHAT_SAME_MS = 30 * 60e3;
 const SOURCE_KINDS = ['chat', 'image', 'document'];
-const chatKey = lines => crypto.createHash('sha256').update(lines.map(plainHebrew).join('\n')).digest('hex');
+const chatKey = (lines, video) => crypto.createHash('sha256')
+  .update(video ? JSON.stringify(['youtube-v1',video.url,video.start_seconds ?? null,video.offset_seconds,lines.map(plainHebrew)]) : lines.map(plainHebrew).join('\n'))
+  .digest('hex');
+const videoOf = o => o.inputs?.[0]?.source?.kind === 'youtube' ? o.inputs[0].source : null;
+const videoCoverageOf = o => o.options?._video_timing_coverage ? { video_timing_coverage:o.options._video_timing_coverage } : {};
+const sourceOf = o => videoOf(o) ? { source:videoOf(o) } : {};
+const legacySourceUrl = s => !!(s && typeof s.name === 'string' && /(?:https?:\/\/)?(?:[\w-]+\.)*(?:youtube(?:-nocookie)?\.com|youtu\.be)\//i.test(s.name));
 function chatSource(s) {
   const kind = s && SOURCE_KINDS.includes(s.kind) ? s.kind : 'chat';
   const name = kind !== 'chat' && s && typeof s.name === 'string' ? s.name.replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 200) : '';
@@ -312,13 +319,17 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
     if (!o) return { order: null };
     const lines = orderLines(o.inputs);
     const resume = o.retry ? { retry: true, missing_ranges: coverage(await repo.parts(userId, o.order_id), lines.length).missing } : {};
-    return { order: { order_id: o.order_id, title: o.title, lines, options: shownOptions(o.options), lease_until: o.lease_until, ...resume },
+    return { order: { order_id: o.order_id, title: o.title, lines, options: shownOptions(o.options), lease_until: o.lease_until, ...sourceOf(o), ...resume },
       instruction: { version: INSTRUCTION_VERSION, text: INSTRUCTION_TEXT } };
   }
 
   // ── an order from the chat ── The person gave the assistant a text (typed, read from a photo or a document): it becomes
   // an ordinary material order, taken at once by this conversation. The same text again within 30 minutes is the same order.
   async function createMaterial(userId, { text, title, tags, options, source, catalog } = {}, chapter) {
+    let video;
+    try { video = VideoOrder.cleanYoutube(source); }
+    catch (e) { if(e.code) return err(e.code,{detail:e.detail}); throw e; }
+    const warnings = legacySourceUrl(source) ? { warnings:['YOUTUBE_URL_IN_SOURCE_NAME_IGNORED_USE_YOUTUBE_SOURCE'] } : {};
     const meta = cleanCatalog(catalog);
     if (!meta) return err('ORDER_CATALOG_INVALID');
     const lines = orderLines([{ type: 'text', text: String(text == null ? '' : text) }]);
@@ -327,26 +338,26 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
     // The material reaches the device only through the cloud copy: no consent, no order.
     const consent = await artifacts.hasConsentVersioned(userId);
     if (!consent || !consent.ok) return err(consent && consent.reconsent ? 'CLOUD_RECONSENT_REQUIRED' : 'CLOUD_CONSENT_REQUIRED');
-    const key = chapter ? crypto.createHash('sha256').update(JSON.stringify(chapter)).digest('hex') : chatKey(lines), at = Date.parse(now());
+    const key = chapter ? crypto.createHash('sha256').update(JSON.stringify(chapter)).digest('hex') : chatKey(lines, video), at = Date.parse(now());
     const same = await repo.findChat(userId, key, new Date(at - CHAT_SAME_MS).toISOString());
     if (same && Object.keys(meta).length &&
         JSON.stringify(meta) !== JSON.stringify(same.options?._chat?.catalog || {})) {
       return err('ORDER_CATALOG_CONFLICT', { order_id: same.order_id, ...(same.result_key ? { text_key: same.result_key } : {}) });
     }
-    if (same && same.status === 'READY') return { ok: true, status: 'READY', order_id: same.order_id, text_key: same.result_key };
+    if (same && same.status === 'READY') return { ok: true, status: 'READY', order_id: same.order_id, text_key: same.result_key, ...warnings };
     let o = same ? await repo.takeById(userId, same.order_id) : null;
     if (!o) {
       if (await repo.countChatSince(userId, new Date(at - 3600e3).toISOString()) >= CHAT_ORDERS_PER_HOUR) return err('CHAT_ORDERS_RATE_LIMIT', { detail: { limit: CHAT_ORDERS_PER_HOUR } });
       const opts = options && typeof options === 'object' && !Array.isArray(options) ? options : {};
       try {
-        const made = await repo.create(userId, { inputs: [{ type: 'text', text: lines.join('\n'), source: { ...chatSource(source), ...(chapter ? { chapter } : {}) } }],
+        const made = await repo.create(userId, { inputs: [{ type: 'text', text: lines.join('\n'), source: { ...(video || chatSource(source)), ...(chapter ? { chapter } : {}) } }],
           options: { ...shownOptions(opts), _chat: { key, ...(chapter ? {study_guide:true} : {}), ...(Object.keys(meta).length ? { catalog: meta } : {}) } }, title: typeof title === 'string' ? title.trim() : '', tags: Array.isArray(tags) ? tags.filter(x => typeof x === 'string') : [] });
         o = await repo.takeById(userId, made.order_id);
       } catch (e) { if (e && e.code) return err(e.code, e.detail ? { detail: e.detail } : {}); throw e; }
       if (!o) return err('ORDER_STATE');
     }
-    return { order: { order_id: o.order_id, title: o.title, lines: orderLines(o.inputs), options: shownOptions(o.options), lease_until: o.lease_until },
-      instruction: { version: INSTRUCTION_VERSION, text: INSTRUCTION_TEXT } };
+    return { order: { order_id: o.order_id, title: o.title, lines: orderLines(o.inputs), options: shownOptions(o.options), lease_until: o.lease_until, ...sourceOf(o) },
+      ...warnings, instruction: { version: INSTRUCTION_VERSION, text: INSTRUCTION_TEXT } };
   }
 
   function checkRow(r, i, line, options) {
@@ -379,7 +390,7 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
     if (fail) return fail;
     const lines = orderLines(o.inputs);
     if (!Number.isInteger(row_from) || !Number.isInteger(row_to) || row_from < 0 || row_to < row_from || row_to >= lines.length
-      || !Array.isArray(rows) || rows.length !== row_to - row_from + 1) {
+      || !Array.isArray(rows) || rows.length > 100 || rows.length !== row_to - row_from + 1) {
       await repo.event(orderId, userId, 'part_rejected', { code: 'PART_RANGE_INVALID', row_from, row_to });
       return err('PART_RANGE_INVALID', { detail: { lines: lines.length } });
     }
@@ -387,8 +398,26 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
       const bad = checkRow(rows[k], row_from + k, lines[row_from + k], o.options);
       if (bad) { await repo.event(orderId, userId, 'part_rejected', { code: bad.error, row_from, row_to, ...bad.detail }); return bad; }
     }
-    const model = await assistantName(userId);
     const table = rows.map((r, k) => tableRow(r, row_from + k, lines[row_from + k]));
+    const times = [], word_timing_rows_rejected = [];
+    for (let k=0;k<rows.length;k++) {
+      const i=row_from+k;
+      try {
+        const timing=VideoOrder.rowTime(rows[k],videoOf(o),i,table[k]);
+        if(timing) {
+          if(times.length && timing.entry.t<times.at(-1).entry.t)
+            throw Object.assign(new Error('ORDER_VIDEO_TIMING_CONFLICT'),{code:'ORDER_VIDEO_TIMING_CONFLICT',detail:{field:'timing'}});
+          times.push(timing);
+          if(timing.word_mismatch) word_timing_rows_rejected.push(i);
+        }
+      } catch(e) {
+        if(!e.code) throw e;
+        const detail={row:i,...e.detail};
+        await repo.event(orderId,userId,'part_rejected',{code:e.code,row_from,row_to,...detail});
+        return err(e.code,{detail});
+      }
+    }
+    const model = await assistantName(userId);
     const gloss = [], gloss_rows_rejected = [];
     rows.forEach((r, k) => {
       const g = on(o.options, 'context') ? glossRow(r, row_from + k, table[k], model) : null;
@@ -400,23 +429,24 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
         gloss_rows_rejected.push({ row: row_from + k, reason: rep.rejected[0] ? rep.rejected[0].reason : 'SCHEMA_INVALID', words: input ? input.words.map(w => w.w) : [] });
       }
     });
-    const stored = await repo.putPart(userId, orderId, { from: row_from, to: row_to, body: { table, gloss } });
+    const stored = await repo.putPart(userId, orderId, { from: row_from, to: row_to, body: { table, gloss, ...(times.length ? {times} : {}) } });
     await repo.event(orderId, userId, 'part_accepted', { row_from, row_to, stored: stored.stored, gloss_rows: gloss.length, gloss_rejected: gloss_rows_rejected.length });
     const covered = coverage(await repo.parts(userId, orderId), lines.length);
-    return { ok: true, accepted_rows: rows.length, missing_ranges: covered.missing, ...(gloss_rows_rejected.length ? { gloss_rows_rejected } : {}) };
+    return { ok: true, accepted_rows: rows.length, missing_ranges: covered.missing, ...(word_timing_rows_rejected.length ? {word_timing_rows_rejected} : {}), ...(gloss_rows_rejected.length ? { gloss_rows_rejected } : {}) };
   }
 
   // The latest part wins for each row; missing ranges are listed inclusive.
   function coverage(parts, n) {
-    const rows = new Array(n).fill(null), gloss = new Array(n).fill(null);
+    const rows = new Array(n).fill(null), gloss = new Array(n).fill(null), times = new Array(n).fill(null);
     for (const p of parts) {
       for (const r of (p.body && p.body.table) || []) if (r.order_index >= p.from && r.order_index <= p.to) rows[r.order_index] = r;
-      for (let i = p.from; i <= p.to; i++) gloss[i] = null;
+      for (let i = p.from; i <= p.to; i++) {gloss[i] = null; times[i] = null;}
+      for (const t of (p.body && p.body.times) || []) if(t.entry.o>=p.from && t.entry.o<=p.to) times[t.entry.o]=t;
       for (const g of (p.body && p.body.gloss) || []) gloss[g.order_index] = g;
     }
     const missing = [];
     for (let i = 0; i < n; i++) if (!rows[i]) { if (missing.length && missing[missing.length - 1][1] === i - 1) missing[missing.length - 1][1] = i; else missing.push([i, i]); }
-    return { rows, gloss: gloss.filter(Boolean), missing };
+    return { rows, gloss: gloss.filter(Boolean), times, missing };
   }
 
   async function finishOrder(userId, orderId) {
@@ -432,10 +462,28 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
       await repo.event(orderId, userId, 'ready', { changes: n });
       return { ok: true, status: 'READY', changes: n };
     }
-    if (o.status === 'READY') return { ok: true, status: 'READY', text_key: o.result_key };
+    if (o.status === 'READY') return { ok: true, status: 'READY', text_key: o.result_key, ...videoCoverageOf(o) };
     const lines = orderLines(o.inputs);
     const c = coverage(await repo.parts(userId, orderId), lines.length);
     if (c.missing.length) return defect(userId, o, 'ORDER_ROWS_MISSING', { missing_ranges: c.missing });
+    if (videoOf(o) && on(o.options, 'context')) {
+      const byIndex = new Map(c.gloss.map(g => [g.order_index, g]));
+      const hasMeaning = value => typeof value === 'string' && /[\p{L}\p{N}]/u.test(value);
+      const missing = [];
+      for (const row of c.rows) {
+        if (!rowGlossInput(row)) continue;
+        const i = row.order_index, g = byIndex.get(i);
+        if (g?.key === rowGlossKey(row) &&
+            (g.glosses.some(w => hasMeaning(w.gloss)) || g.mwe.some(m => hasMeaning(m.gloss)))) continue;
+        if (missing.length && missing.at(-1)[1] === i - 1) missing.at(-1)[1] = i;
+        else missing.push([i, i]);
+      }
+      if (missing.length) {
+        const code = 'ORDER_VIDEO_CONTEXT_MISSING';
+        await repo.event(orderId, userId, 'finish_refused', { code });
+        return err(code, { missing_context_ranges: missing });
+      }
+    }
     // The device syncs only under the current consent map: an old grant would leave the material unseen.
     const consent = await artifacts.hasConsentVersioned(userId);
     if (!consent || !consent.ok) {
@@ -444,14 +492,21 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
       return err(code);
     }
     const at = now(), name = await assistantName(userId), textKey = 'assistant:' + o.order_id;
+    let mediaMeta;
+    try { mediaMeta=await VideoOrder.mediaMeta(videoOf(o),c.times,at,c.rows); }
+    catch(e) { if(e.code) return err(e.code,{detail:e.detail}); throw e; }
     // Provenance the device keeps: the text's source_meta and each row's translation provider (the Room's
     // provider filter reads both).
     const rows = c.rows.map(r => ({ ...r, translation_provider: 'assistant', translation_meta: { assistant_name: name, order_id: o.order_id } }));
+    const video = videoOf(o);
+    const source_label = video ? video.url + (video.start_seconds > 0 ? '&t=' + encodeURIComponent(String(video.start_seconds)) + 's' : '') : null;
     const text = {
       title: o.title || lines[0].slice(0, 80), topic: '', level: '', tags: Array.isArray(o.tags) ? o.tags : [], language: 'he',
       text_key: textKey, provider: 'assistant', updated_at: at, created_at: at,
+      ...(source_label ? { source_label } : {}),
       source_meta: { provider: 'assistant', assistant: { name, order_id: o.order_id, ordered_at: o.created_at, delivered_at: at, gloss_rows: c.gloss.length, ...chatMeta(o) },
         ...deliveryMeta(o.options?._chat?.catalog),
+        ...mediaMeta,
         ...(o.inputs?.[0]?.source?.chapter ? { study_chapter: o.inputs[0].source.chapter } : {}) },
       rows,
       ...(c.gloss.length ? { word_gloss_ai_layer: { schema: 'word-gloss-ai-layer-v1', rows: c.gloss } } : {}),
@@ -462,21 +517,23 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
       await repo.event(orderId, userId, 'finish_refused', { code: put && put.error || 'DELIVERY_FAILED' });
       return err(put && put.error || 'DELIVERY_FAILED');
     }
-    const moved = await repo.setStatus(userId, orderId, ['TAKEN'], 'READY', { result_key: textKey, delivered_at: at, inputs_json: null });
+    const videoCoverage = videoOf(o) ? VideoOrder.timingCoverage(c.times) : null;
+    const moved = await repo.setStatus(userId, orderId, ['TAKEN'], 'READY', { result_key: textKey, delivered_at: at, inputs_json: null,
+      ...(videoCoverage ? { options_json: JSON.stringify({ ...o.options, _video_timing_coverage: videoCoverage }) } : {}) });
     if (!moved) return err('ORDER_STATE');
     await repo.dropParts(userId, orderId);
     await repo.event(orderId, userId, 'ready', { rows: lines.length, gloss_rows: c.gloss.length });
     // Rows delivered without the «В контексте (ИИ)» layer: the assistant may add it by a correction order.
     const glossed = new Set(c.gloss.map(g => g.order_index));
     const without = on(o.options, 'context') ? c.rows.map(r => r.order_index).filter(i => !glossed.has(i)) : [];
-    return { ok: true, status: 'READY', text_key: textKey, ...(without.length ? { rows_without_context: without.slice(0, 200) } : {}) };
+    return { ok: true, status: 'READY', text_key: textKey, ...(videoCoverage ? { video_timing_coverage:videoCoverage } : {}), ...(without.length ? { rows_without_context: without.slice(0, 200) } : {}) };
   }
 
   // An order from the chat says so on the material, with where the text came from.
   function chatMeta(o) {
     if (!o.options || !o.options._chat) return {};
     const t = (o.inputs || []).find(x => x && x.type === 'text');
-    return { ordered_from: 'chat', source: chatSource(t && t.source) };
+    return { ordered_from: 'chat', source: videoOf(o) || chatSource(t && t.source) };
   }
 
   async function defect(userId, o, code, extra) {
@@ -518,7 +575,7 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
     const lines = o.inputs ? orderLines(o.inputs).length : null;
     const missing = o.status === 'TAKEN' && lines ? coverage(await repo.parts(userId, orderId), lines).missing : [];
     return { ok: true, order_id: o.order_id, status: o.status, lease_until: o.lease_until, attempts: o.attempts, last_error: o.last_error, missing_ranges: missing,
-      ...(o.status === 'READY' && o.kind !== 'correction' && o.result_key ? { text_key: o.result_key } : {}) };
+      ...(o.status === 'READY' && o.kind !== 'correction' && o.result_key ? { text_key: o.result_key, ...videoCoverageOf(o) } : {}) };
   }
 
   async function createStudyChapter(userId, chapter, catalog) {

@@ -1,0 +1,203 @@
+
+'use strict';
+// Disposable server, synthetic material and browser. No external requests or real account.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { randomBytes, createHash } = require('node:crypto');
+const { spawn } = require('node:child_process');
+const sqlite3 = require('sqlite3');
+const { chromium } = require('playwright');
+const { smokeServerEnv, SMOKE_SERVER_BOOTSTRAP, waitForSmokeServer, waitForSmokeHealth } = require('../smoke-server-env');
+const { REQUIRED_CONSENT_VERSION } = require('../../db/learnerArtifactsRepo');
+const root = path.resolve(__dirname,'../..');
+const dir = fs.mkdtempSync(path.join(os.tmpdir(),'lp-assistant-video-smoke-'));
+const secret = randomBytes(24).toString('hex');
+const env = {...smokeServerEnv(dir,0), AUTH_BOOTSTRAP_SECRET:secret, TTS_ENABLED:'false'};
+if(process.env.NODE_PATH) env.NODE_PATH=process.env.NODE_PATH;
+const child=spawn(process.execPath,['-e',SMOKE_SERVER_BOOTSTRAP],{cwd:root,env,stdio:['ignore','ignore','pipe','ipc'],windowsHide:true});
+let browser,db,log='';
+child.stderr.on('data',chunk=>{log=(log+chunk).slice(-3500);});
+const run=(s,args)=>new Promise((resolve,reject)=>db.run(s,args,e=>e?reject(e):resolve()));
+const video='AbcDef12345', url='https://www.youtube.com/watch?v='+video+'&t=1695s';
+const sourceRows=[
+  {he_plain:'שלום עולם',he_niqqud:'שָׁלוֹם עוֹלָם',translit:'shalom olam',translit_ru:'шалом олам',ru:'Привет, мир',en:'Hello, world'},
+  {he_plain:'בוקר טוב',he_niqqud:'בֹּקֶר טוֹב',translit:'boker tov',translit_ru:'бокер тов',ru:'Доброе утро',en:'Good morning'}
+];
+const oldRows=[
+  {he_plain:'ספר חדש',he_niqqud:'סֵפֶר חָדָשׁ',translit:'sefer khadash',translit_ru:'сефер хадаш',ru:'Новая книга',en:'A new book'},
+  {he_plain:'יום נעים',he_niqqud:'יוֹם נָעִים',translit:'yom naim',translit_ru:'йом наим',ru:'Приятный день',en:'A pleasant day'}
+];
+const clockRows=[
+  {timing:{start:1694.5,end:1695.4},words:[{word:'שלום',start:1694.5,end:1694.9},{word:'עולם',start:1694.9,end:1695.3}]},
+  {timing:{start:1695.3,end:1696.3},words:[{word:'בוקר',start:1695.3,end:1695.7},{word:'רע',start:1695.7,end:1696.1}]}
+];
+async function main() {
+  const base='http://127.0.0.1:'+await waitForSmokeServer(child,45000);
+  await waitForSmokeHealth(base,{timeoutMs:65000});
+  browser=await chromium.launch(process.env.LP_TEST_CHROME?{channel:'chrome',headless:true}:{headless:true});
+  const context=await browser.newContext({locale:'ru-RU',serviceWorkers:'block'});
+  await context.route('**/*',route=>route.request().url().startsWith(base+'/')?route.continue():route.abort());
+  const login=await context.request.post(base+'/api/auth/bootstrap-login',{data:{secret}});
+  assert.equal(login.status(),200); const user=await login.json();
+  assert.ok(user.user?.id && user.csrf);
+  assert.equal((await context.request.post(base+'/api/auth/consent',{headers:{'X-LP-CSRF':user.csrf},
+    data:{key:'cloud_texts',granted:true,version:REQUIRED_CONSENT_VERSION}})).status(),200);
+  db=new sqlite3.Database(path.join(dir,'app.db'));
+  await run('PRAGMA busy_timeout=5000',[]);
+  const token=randomBytes(24).toString('hex'), at=new Date().toISOString(), until=new Date(Date.now()+600000).toISOString();
+  await run('INSERT INTO assistant_oauth_clients(client_id,client_name,redirect_uris_json,created_at) VALUES(?,?,?,?)',['fixture','Fixture','[]',at]);
+  await run('INSERT INTO assistant_connections(connection_id,user_id,client_id,client_name,created_at,scope) VALUES(?,?,?,?,?,?)',['fixture',user.user.id,'fixture','Fixture',at,'orders']);
+  await run('INSERT INTO assistant_tokens(token_sha256,connection_id,user_id,kind,expires_at) VALUES(?,?,?,?,?)',[createHash('sha256').update(token).digest('hex'),'fixture',user.user.id,'access',until]);
+  async function rpc(name,args) {
+    const r=await fetch(base+'/mcp/assistant',{method:'POST',headers:{authorization:'Bearer '+token,
+      accept:'application/json, text/event-stream','content-type':'application/json','mcp-protocol-version':'2025-11-25'},
+      body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})});
+    assert.equal(r.status,200);
+    const body=await r.text(), output=body.startsWith('event:')?body.split(/\r?\n/).filter(x=>x.startsWith('data:')).at(-1).slice(5):body;
+    return JSON.parse(output).result.structuredContent;
+  }
+  async function make(name,withVideo){
+    const lesson=withVideo?sourceRows:oldRows;
+    const opts={title:name,text:lesson.map(x=>x.he_plain).join('\n'), options:{context:false},
+      ...(withVideo?{source:{kind:'youtube',url,offset_seconds:0}}:{})};
+    const order=(await rpc('create_material',opts)).order;
+    assert.ok(order?.order_id);
+    const part=await rpc('submit_part',{order_id:order.order_id,row_from:0,row_to:1,rows:lesson.map((r,i)=>({...r,...(withVideo?clockRows[i]:{})}))});
+    assert.equal(part.ok,true,JSON.stringify(part));
+    const ready=await rpc('finish_order',{order_id:order.order_id});
+    assert.equal(ready.status,'READY',JSON.stringify(ready));
+    return ready.text_key;
+  }
+  const created=await make('Видео с MCP',true), old=await make('Текстовая карточка',false);
+  assert.notEqual(old,created);
+  const studio=await context.newPage();
+  await studio.goto(base+'/index.html',{waitUntil:'domcontentloaded'});
+  await studio.waitForFunction(()=>window.ensureLocalDB && window.CloudSync && window.RowWordTiming && window.StudyVideoSourceUI);
+  async function materialRows(page,key){
+    return page.evaluate(async k=>{
+      const ldb=await ensureLocalDB();
+      const ids=await ldb.dbQuery('SELECT id FROM texts WHERE text_key=?',[k]);if(!ids.length)return null;
+      const rows=await ldb.dbQuery('SELECT id FROM sentences WHERE text_id=? ORDER BY order_index',[ids[0].id]);
+      return {id:ids[0].id, rows:rows.map(x=>x.id)};
+    },key);
+  }
+  async function syncStudio(page){
+    return page.evaluate(async()=>{
+      const ldb=await ensureLocalDB();
+      await ldb.setSyncState('slim_migrated','1');
+      return CloudSync.syncArtifacts(ldb,await CloudSync.me(),{auto:true});
+    });
+  }
+  assert.equal((await syncStudio(studio)).ok,true);
+  assert.equal((await materialRows(studio,old)).rows.length,2);
+  assert.equal((await materialRows(studio,created)).rows.length,2);
+  const other=await browser.newContext({locale:'ru-RU',viewport:{width:390,height:844},isMobile:true,hasTouch:true,serviceWorkers:'block'});
+  let otherOnline=false;
+  await other.route('**/*',route=>{
+    const u=route.request().url();
+    return u.startsWith(base+'/')&&(otherOnline||!u.startsWith(base+'/api/learner/'))?route.continue():route.abort();
+  });
+  const otherLogin=await other.request.post(base+'/api/auth/bootstrap-login',{data:{secret}});
+  assert.equal(otherLogin.status(),200); assert.equal((await otherLogin.json()).user.id,user.user.id);
+  const otherStudio=await other.newPage();
+  await otherStudio.goto(base+'/index.html',{waitUntil:'domcontentloaded'});
+  await otherStudio.waitForFunction(()=>window.ensureLocalDB && window.CloudSync);
+  const cached=await studio.evaluate(async key=>{
+    const ldb=await ensureLocalDB(),row=(await ldb.dbQuery('SELECT id FROM texts WHERE text_key=?',[key]))[0];
+    const bundle=await ldb.exportBundle({textIds:[row.id],slim:true});delete bundle.library;return bundle;
+  },old);
+  assert.equal(cached.texts[0].rows.length,2);
+  const seeded=await otherStudio.evaluate(async bundle=>(await ensureLocalDB()).importBundle(bundle,{mode:'skip'}),cached);
+  assert.equal(seeded.imported,1);
+  const otherBefore=await materialRows(otherStudio,old);
+  assert.equal(otherBefore.rows.length,2);
+  await otherStudio.evaluate(async ({id,rows,key})=>{
+    const ldb=await ensureLocalDB(), at=new Date().toISOString();
+    await ldb.dbRun('INSERT INTO text_progress(text_id,last_row_idx,updated_at) VALUES(?,?,?)',[id,1,at]);
+    await ldb.dbRun("INSERT INTO bookmarks(id,text_id,text_key,sentence_id,order_index,note) VALUES('timing-smoke-mark',?,?,?,?,?)",[id,key,rows[1],1,'Unchanged bookmark']);
+    await ldb.dbRun("INSERT INTO notes_v2(id,target_kind,target_id,text_id,body_json) VALUES('timing-smoke-note','sentence',?,?,?)",[rows[1],id,JSON.stringify({markdown:'Unchanged note'})]);
+  },{...otherBefore,key:old});
+  const outcome=await studio.evaluate(async ({created,old,video,url})=>{
+    const ldb=await window.ensureLocalDB();
+    async function card(key){
+      const id=(await ldb.dbQuery('SELECT id FROM texts WHERE text_key=?',[key]))[0]?.id;
+      if(!id) throw Error('Missing browser card');
+      return StudyVideoSourceUI.context(id);
+    }
+    async function project(ctx){return PlaybackSource.playbackAudio(ctx.audio,ctx.rows,ctx.card,'youtube');}
+    async function immutable(id){
+      const sentences=await ldb.dbQuery('SELECT * FROM sentences WHERE text_id=? ORDER BY order_index',[id]);
+      const progress=await ldb.dbQuery('SELECT * FROM text_progress WHERE text_id=?',[id]);
+      const bookmarks=await ldb.dbQuery('SELECT * FROM bookmarks WHERE text_id=?',[id]);
+      return {sentences,progress,bookmarks};
+    }
+    const fresh=await card(created), freshAudio=await project(fresh);
+    const freshMeta=PlaybackSource.parseMeta(fresh.card.source_meta_json);
+    const prior=await card(old), before=await immutable(prior.card.id);
+    if(prior.rows.length!==2 || fresh.rows.length!==2) throw Error(JSON.stringify({phase:'rows after sync',prior:prior.rows.length,fresh:fresh.rows.length}));
+    const oldMeta=PlaybackSource.parseMeta(prior.card.source_meta_json);
+    const rep={schema:'linguistpro-personal-timing-v1',source:url,offset_seconds:0,lines:[
+      {line:1,start:1694.5,end:1695.4,text:'ספר חדש',words:[{word:'ספר',start:1694.5,end:1694.9},{word:'חדש',start:1694.9,end:1695.3}]},
+      {line:2,start:1695.3,end:1696.3,text:'יום נעים',words:[{word:'יום',start:1695.3,end:1695.7},{word:'רע',start:1695.7,end:1696.1}]}
+    ]};
+    const imported=RowWordTiming.importPersonalTiming({format:'json',raw:JSON.stringify(rep),videoId:video,rows:prior.rows});
+    const proposed=await PlaybackSource.prepareAssistantTiming(prior.card,prior.rows,prior.audio,prior.record||null,video,imported,RowWordTiming);
+    proposed.start_seconds=1695;
+    const expected={sourceMeta:prior.card.source_meta_json??null,textKey:prior.card.text_key,
+      rowKey:JSON.stringify(prior.rows.map(r=>[r.order_index,r.he_plain,r.he_niqqud])),record:prior.record||null};
+    const repo=PlaybackSource.createRepository(ldb);
+    await repo.saveAssistantTiming(prior.card.id,expected,proposed);
+    const recovered=await card(old), recoveredAudio=await project(recovered);
+    const unchanged=JSON.stringify(await immutable(prior.card.id))===JSON.stringify(before);
+    let stale=false;
+    try{await repo.saveAssistantTiming(prior.card.id,expected,proposed);}catch(e){stale=e.code==='PLAYBACK_SOURCE_STALE';}
+    return {
+      oldHadVideo:!!oldMeta.playback_source, unchanged, stale, id:recovered.card.id,
+      fresh:freshAudio?.timing?.entries, freshStart:freshAudio?.playbackStartSeconds, freshWords:freshMeta.word_timing?.rows?.length, freshSource:fresh.card.source,
+      recovered:recoveredAudio?.timing?.entries, recoveredStart:recoveredAudio?.playbackStartSeconds,
+      recoveredWords:PlaybackSource.parseMeta(recovered.card.source_meta_json).word_timing?.rows?.length,
+    };
+  },{created,old,video,url});
+  assert.ok(outcome.unchanged && outcome.stale);
+  assert.equal(outcome.oldHadVideo,false);
+  assert.equal(outcome.freshSource,url);
+  assert.equal(outcome.freshStart,1695); assert.equal(outcome.recoveredStart,1695);
+  assert.equal(outcome.freshWords,1); assert.equal(outcome.recoveredWords,1);
+  assert.deepEqual(outcome.fresh,outcome.recovered);
+  assert.equal(outcome.fresh.length,2);
+  const push=await syncStudio(studio);
+  assert.equal(push.ok,true); assert.deepEqual(push.failed,[]); assert.ok(push.uploaded>=1);
+  otherOnline=true;
+  const pull=await syncStudio(otherStudio);
+  assert.equal(pull.ok,true); assert.deepEqual(pull.failed,[]); assert.equal(pull.mediaUpdated,1);
+  const onOther=await otherStudio.evaluate(async key=>{
+    const ldb=await ensureLocalDB();
+    const id=(await ldb.dbQuery('SELECT id FROM texts WHERE text_key=?',[key]))[0].id;
+    const ctx=await StudyVideoSourceUI.context(id);
+    const projected=await PlaybackSource.playbackAudio(ctx.audio,ctx.rows,ctx.card,'youtube');
+    const meta=PlaybackSource.parseMeta(ctx.card.source_meta_json);
+    return {entries:projected?.timing?.entries,words:meta.word_timing?.rows?.length,start:projected?.playbackStartSeconds};
+  },old);
+  assert.deepEqual(onOther,{entries:outcome.recovered,words:1,start:1695});
+  assert.deepEqual(await materialRows(otherStudio,old),otherBefore);
+  assert.deepEqual(await otherStudio.evaluate(async id=>{
+    const ldb=await ensureLocalDB();
+    return {
+      progress:(await ldb.dbQuery('SELECT last_row_idx FROM text_progress WHERE text_id=?',[id]))[0]?.last_row_idx,
+      bookmark:(await ldb.dbQuery("SELECT sentence_id,note FROM bookmarks WHERE id='timing-smoke-mark'"))[0],
+      note:(await ldb.dbQuery("SELECT target_id,body_json FROM notes_v2 WHERE id='timing-smoke-note'"))[0]
+    };
+  },otherBefore.id),{progress:1,bookmark:{sentence_id:otherBefore.rows[1],note:'Unchanged bookmark'},note:{target_id:otherBefore.rows[1],body_json:'{"markdown":"Unchanged note"}'}});
+  const room=await context.newPage();
+  await room.goto(base+'/library.html?open='+encodeURIComponent(old),{waitUntil:'domcontentloaded'});
+  await room.locator('#roomMediaBar').waitFor({state:'visible',timeout:30000});
+  await room.locator('button.smk-row-replay').first().waitFor({state:'visible',timeout:15000});
+  console.log('PASS: MCP → sync → local OPFS → Studio video projection; same-ID timing recovery → second browser sync → reopen in Room. No external player traffic.');
+}
+main().catch(e=>{console.error(e,log);process.exitCode=1;}).finally(async()=>{
+  if(browser)await browser.close();
+  if(db)await new Promise(r=>db.close(()=>r()));
+  child.kill();
+});

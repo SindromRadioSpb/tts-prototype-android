@@ -194,6 +194,126 @@
     return t < w[k][1] + GAP_HOLD_MS ? k : -1;
   }
 
+
+  // Strict path for external agents and recovery imports. A time attached to a
+  // different word is worse than missing karaoke: never interpolate or align by index alone.
+  function hebrewWords(text) {
+    var morph = typeof module === 'object' && module.exports ? require('./reader-morph') : globalThis.ReaderMorph;
+    if (morph && typeof morph.words === 'function') return morph.words(String(text || '')).filter(skeleton);
+    return (String(text || '').match(/[\u0591-\u05BD\u05BF\u05C1\u05C2\u05C4\u05C5\u05C7\u05D0-\u05EA]+/g) || []).filter(skeleton);
+  }
+
+  function buildVerifiedRow(orderIndex, plain, niqqud, asrWords) {
+    if (!Number.isInteger(orderIndex) || orderIndex < 0 || !Array.isArray(asrWords) || asrWords.length > 800) return null;
+    var p = hebrewWords(plain), v = hebrewWords(niqqud), display = rowWords(p, v);
+    if (!p.length || !display || p.length > 400 || p.some(function(w,i){ return matchForm(w) !== matchForm(display[i]); })) return null;
+    var words = [], lastS = -1, lastE = -1;
+    for (var i=0; i<asrWords.length; i++) {
+      var a = asrWords[i], tokens = a && typeof a.w === 'string' ? hebrewWords(a.w) : null;
+      if (!tokens || tokens.length > 1 || !Number.isFinite(a.s) || !Number.isFinite(a.e) ||
+          a.s < 0 || a.e <= a.s || a.s < lastS || a.e < lastE) return null;
+      lastS = a.s; lastE = a.e;
+      if (tokens.length) words.push({ w:tokens[0], s:a.s, e:a.e });
+    }
+    if (words.length !== p.length || p.some(function(w,i){ return skeleton(w) !== skeleton(words[i].w); })) return null;
+    return encodeRow(orderIndex, display, words.map(function(w){return [w.s,w.e];}));
+  }
+
+  function noTiming(code) { var err = new Error(code); err.code = code; throw err; }
+  function plainLine(s) {
+    return String(s || '').normalize('NFC').replace(/[\u0591-\u05BD\u05BF\u05C1\u05C2\u05C4\u05C5\u05C7\u200E\u200F\u202A-\u202E\u2066-\u2069]/g,'').replace(/\s+/g,' ').trim();
+  }
+  function cueText(s) {
+    return String(s || '').replace(/<(?:\d{2,}:)?\d{2}:\d{2}\.\d{3}>/g,'')
+      .replace(/<\/?(?:c(?:\.[^>\s]+)*|b|i|u|ruby|rt|v(?:\s+[^>]*)?|lang(?:\s+[^>]*)?)>/gi,'')
+      .replace(/&(?:amp|lt|gt|nbsp|lrm|rlm);/g,function(m){return {'&amp;':'&','&lt;':'<','&gt;':'>','&nbsp;':' ','&lrm;':'','&rlm;':''}[m];});
+  }
+
+  function vttWords(s, start, end) {
+    var pieces = String(s || '').split(/<((?:\d{2,}:)?\d{2}:\d{2}\.\d{3})>/);
+    if (pieces.length < 3) return [];
+    var out=[], at=start;
+    for(var i=0;i<pieces.length;i+=2){
+      var next = i+1 < pieces.length ? pieces[i+1].split(':').reduce(function(t,x){return t*60+Number(x);},0) : end;
+      if (!Number.isFinite(next) || next < at || next > end) return [];
+      var t = hebrewWords(cueText(pieces[i]));
+      if(t.length > 1 || (t.length && next <= at)) return [];
+      if(t.length) out.push({word:t[0],start:at,end:next});
+      at=next;
+    }
+    return out;
+  }
+
+  function importPersonalTiming(opts) {
+    opts = opts || {};
+    var raw=opts.raw, rows=opts.rows, format=opts.format, out=[], layer=[], unmatched=[];
+    if (!Array.isArray(rows) || !rows.length || rows.length > 1000 ||
+        typeof raw !== 'string' || raw.length > 4*1024*1024 || !/^[A-Za-z0-9_-]{11}$/.test(String(opts.videoId || '')))
+      noTiming('PERSONAL_TIMING_INPUT_INVALID');
+    var offset = opts.offsetSeconds == null ? 0 : opts.offsetSeconds;
+    if (!Number.isFinite(offset) || Math.abs(offset)>10800) noTiming('PERSONAL_TIMING_OFFSET_INVALID');
+    var cap = opts.durationSeconds == null ? Infinity : opts.durationSeconds;
+    if (!(cap>0) || (cap!==Infinity && !Number.isFinite(cap))) noTiming('PERSONAL_TIMING_INPUT_INVALID');
+    var lines;
+    if(format==='json'){
+      var data;
+      try { data=JSON.parse(raw.replace(/^\uFEFF/,'')); } catch (_) { noTiming('PERSONAL_TIMING_JSON_INVALID'); }
+      if(!data || (data.schema != null && data.schema!=='linguistpro-personal-timing-v1') || !Array.isArray(data.lines) || !data.lines.length || data.lines.length>1000)
+        noTiming('PERSONAL_TIMING_JSON_INVALID');
+      var playback = typeof module === 'object' && module.exports ? require('./playback-source') : globalThis.PlaybackSource;
+      var sourceUrl = typeof data.source==='string' ? data.source : data.source && data.source.url;
+      if(!playback || playback.parseVideoId(sourceUrl)!==opts.videoId) noTiming('PERSONAL_TIMING_WRONG_VIDEO');
+      if(data.offset_seconds!=null && (!Number.isFinite(data.offset_seconds) || Math.round(data.offset_seconds*1000)!==Math.round(offset*1000)))
+        noTiming('PERSONAL_TIMING_OFFSET_MISMATCH');
+      lines=data.lines;
+    } else if((format==='srt'||format==='vtt') && typeof opts.parseSubtitles==='function'){
+      var parsed=opts.parseSubtitles(raw,{hint:format});
+      if(!parsed || !Array.isArray(parsed.segments) || parsed.segments.length!==rows.length) noTiming('PERSONAL_TIMING_ROW_COUNT_MISMATCH');
+      lines=parsed.segments.map(function(s,i){
+        var start=s.start_ms/1000,end=s.end_ms/1000;
+        return {line:i+1,text:cueText(s.text),start:start,end:end,words:format==='vtt'?vttWords(s.text,start,end):[]};
+      });
+    } else noTiming('PERSONAL_TIMING_FORMAT_INVALID');
+
+    var seen=new Set(), issues=new Map(), valid=[];
+    lines.forEach(function(line){
+      if(!line || !Number.isInteger(line.line) || line.line<1 || line.line>rows.length) noTiming('PERSONAL_TIMING_LINE_INVALID');
+      if(seen.has(line.line)) noTiming('PERSONAL_TIMING_DUPLICATE_LINE');
+      seen.add(line.line);
+      var o=line.line-1,row=rows[o],plain=typeof row==='string'?row:row&&(row.he||row.he_plain||row.hebrew_plain||row.hebrew||row.text), niqqud=row&&row.he_niqqud;
+      if(typeof line.text!=='string' || !plainLine(plain) || plainLine(line.text)!==plainLine(plain)) {issues.set(line.line,'TEXT_MISMATCH');return;}
+      if(!Number.isFinite(line.start)||!Number.isFinite(line.end)||line.start<0||line.start+offset<0||
+         line.end+offset>cap||Math.round(line.end*1000)<=Math.round(line.start*1000)) {issues.set(line.line,'INTERVAL_INVALID');return;}
+      valid.push({o:o,start:line.start,end:line.end,plain:plain,niqqud:niqqud,words:line.words});
+    });
+    var lastStart=-1, matchedWords=0, wordFallbackRows=[];
+    valid.sort(function(a,b){return a.o-b.o;}).forEach(function(line){
+      if(line.start<lastStart){issues.set(line.o+1,'INTERVAL_OUT_OF_ORDER');return;}
+      lastStart=line.start;
+      out.push({o:line.o,t:Math.round(line.start*1000)/1000,end:Math.round(line.end*1000)/1000,end_o:line.o+1});
+      if(line.words==null || (Array.isArray(line.words) && !line.words.length)) return;
+      var wordRow=Array.isArray(line.words)&&line.words.length<=800&&line.words.every(function(w){
+        return w&&typeof w.word==='string'&&w.word.length<=256&&Number.isFinite(w.start)&&Number.isFinite(w.end)&&w.start>=line.start-1e-8&&w.end<=line.end+1e-8;
+      }) ? buildVerifiedRow(line.o,line.plain,line.niqqud,line.words.map(function(w){return {w:w.word,s:w.start*1000,e:w.end*1000};})) : null;
+      if(wordRow) { layer.push(wordRow);matchedWords+=wordRow.w.length/2; } else wordFallbackRows.push(line.o+1);
+    });
+    for(var i=1;i<=rows.length;i++) if(!seen.has(i)) issues.set(i,'MISSING');
+    issues.forEach(function(reason,line){unmatched.push({line:line,reason:reason});});
+    unmatched.sort(function(a,b){return a.line-b.line;});
+    return {entries:out,wordLayer:layer.length?{schema:SCHEMA,rows:layer}:null,matchedRows:out.length,matchedWords:matchedWords,
+      unmatchedRows:unmatched,wordFallbackRows:wordFallbackRows};
+  }
+
+  // PlaybackSource shifts the row clock; shift any explicit token layer in the same
+  // runtime view, leaving the persisted timing untouched.
+  function shiftWordTiming(layer, offsetMs, rowCount) {
+    var safe=validateLayer(layer,rowCount);
+    if(!safe || !Number.isFinite(offsetMs)) return null;
+    var cs = Math.round(offsetMs/CS);
+    if(!cs) return safe;
+    return validateLayer({schema:SCHEMA,rows:safe.rows.map(function(r){return {o:r.o,k:r.k,t:r.t+cs,w:r.w};})},rowCount);
+  }
+
   return { SCHEMA: SCHEMA, skeleton: skeleton, keyOfWords: keyOfWords, alignRow: alignRow, spansFromEntries: spansFromEntries,
-    buildLayer: buildLayer, validateLayer: validateLayer, wordsFor: wordsFor, rowWords: rowWords, layerFromPassport: layerFromPassport, activeWord: activeWord };
+    buildLayer: buildLayer, validateLayer: validateLayer, wordsFor: wordsFor, rowWords: rowWords, buildVerifiedRow: buildVerifiedRow, importPersonalTiming: importPersonalTiming, shiftWordTiming: shiftWordTiming, layerFromPassport: layerFromPassport, activeWord: activeWord };
 });
