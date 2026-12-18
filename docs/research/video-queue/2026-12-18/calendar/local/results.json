@@ -1,0 +1,50 @@
+[
+  {
+    "width": 380,
+    "lang": "ru",
+    "engine": "chromium",
+    "production": false,
+    "calendar": true,
+    "search": true,
+    "return": true,
+    "pollAnchor": true,
+    "midnight": true,
+    "olderCorrections": true
+  },
+  {
+    "width": 390,
+    "lang": "he",
+    "engine": "webkit",
+    "production": false,
+    "calendar": true,
+    "search": true,
+    "return": true,
+    "pollAnchor": true,
+    "midnight": true,
+    "olderCorrections": true
+  },
+  {
+    "width": 1440,
+    "lang": "ru",
+    "engine": "chromium",
+    "production": false,
+    "calendar": true,
+    "search": true,
+    "return": true,
+    "pollAnchor": true,
+    "midnight": true,
+    "olderCorrections": true
+  },
+  {
+    "width": 320,
+    "lang": "en",
+    "engine": "chromium",
+    "production": false,
+    "calendar": true,
+    "search": true,
+    "return": true,
+    "pollAnchor": true,
+    "midnight": true,
+    "olderCorrections": true
+  }
+]

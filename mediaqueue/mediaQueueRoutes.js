@@ -61,7 +61,7 @@ function mountMediaQueueRoutes(app, { queue, relayAuth, resolveUser, audit = () 
   });
   app.get('/api/media-queue/jobs', read, noStore, async (req, res) => {
     const actor = await ownerFor(req, res); if (!actor) return;
-    try { res.json({ ok: true, jobs: await queue.list(), worker: await queue.workerStatus() }); } catch (e) { send(res, e); }
+    try { res.json({ ok: true, jobs: await queue.list({ includeActive: true }), worker: await queue.workerStatus() }); } catch (e) { send(res, e); }
   });
   for (const action of ['retry', 'cancel']) {
     app.post('/api/media-queue/jobs/:id/' + action, write, json, noStore, async (req, res) => {

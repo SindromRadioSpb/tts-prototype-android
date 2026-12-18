@@ -6112,3 +6112,5 @@ window.I18N_LOCALES.he.mediatheque.videoQueue.workspace = {"search": "חיפוש
 window.I18N_LOCALES.he.mediatheque.videoQueue.workspace.older = "טעינת תיקונים קודמים";
 
 Object.assign(window.I18N_LOCALES.he.mediatheque.videoQueue.workspace, {"shortSearch": "חיפוש…", "aboutCandidates": "על המועמדים", "aboutCorrections": "על התיקונים"});
+
+Object.assign(window.I18N_LOCALES.he.mediatheque.videoQueue.workspace, {"now": "כעת", "unknown": "ללא תאריך", "today": "היום", "yesterday": "אתמול", "moreDay": "עוד מהיום הזה", "moreNow": "עוד משימות נוכחיות", "moreDates": "תאריכים מוקדמים יותר", "videoCount": "סרטונים: {n}", "batchCount": "קבוצות: {n}", "queueDates": "היסטוריה לפי תאריך ההוספה", "candidateDates": "לפי תאריך פרסום הסרטון", "correctionDates": "לפי תאריך התיקון"});

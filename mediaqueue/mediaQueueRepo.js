@@ -124,8 +124,15 @@ function createMediaQueue({ db, dataDir, now = () => Date.now() } = {}) {
   }
 
   // Reading the list also returns abandoned leases to the queue, so a job never shows «on the PC» forever.
-  const list = async ({ limit = 200 } = {}) => (await reclaimExpired(), await dbAll(db, `SELECT j.*, c.title_ru FROM media_jobs j
-    LEFT JOIN media_candidates c ON c.video_id=j.video_id ORDER BY j.created_at DESC, j.rowid DESC LIMIT ?`, [Math.max(1, Math.min(500, Number(limit) || 200))])).map(publicJob);
+  const list = async ({ limit = 200, includeActive = false } = {}) => {
+    await reclaimExpired();
+    const count = Math.max(1, Math.min(500, Number(limit) || 200));
+    // The calendar's current work must not disappear behind newer completed jobs.
+    const window = includeActive ? `WHERE j.status NOT IN ('published','cancelled','withdrawn') OR j.job_id IN
+      (SELECT job_id FROM media_jobs WHERE status IN ('published','cancelled','withdrawn') ORDER BY created_at DESC, rowid DESC LIMIT ?)` : '';
+    return (await dbAll(db, `SELECT j.*, c.title_ru FROM media_jobs j LEFT JOIN media_candidates c ON c.video_id=j.video_id
+      ${window} ORDER BY j.created_at DESC, j.rowid DESC ${includeActive ? '' : 'LIMIT ?'}`, [count])).map(publicJob);
+  };
 
   // A lease whose time ran out (the PC went off mid-job) goes back to the queue and counts as an attempt.
   async function reclaimExpired() {
