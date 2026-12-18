@@ -119,6 +119,9 @@ jobs:
           npx playwright install --with-deps chromium
       - name: Assistant catalog preview, approval and device sync
         run: node scripts/premium/studio-assistant-catalog-smoke.cjs
+      - name: Private assistant video delivery, restoration and two-device sync
+        timeout-minutes: 3
+        run: npm run smoke:assistant-video-sync
       - name: Private atlas transfer, source inventory, photos and print
         timeout-minutes: 3
         # Synthetic fixtures only; no owner's files or external requests.

@@ -145,7 +145,7 @@ function createOrdersRepo({ db, now = () => new Date().toISOString(), rid = () =
   }
 
   // Compare-and-set on status; patch may set the other columns this module knows.
-  const PATCHABLE = ['inputs_json', 'attempts', 'last_error', 'result_key', 'delivered_at', 'received_at', 'lease_until'];
+  const PATCHABLE = ['inputs_json', 'options_json', 'attempts', 'last_error', 'result_key', 'delivered_at', 'received_at', 'lease_until'];
   async function setStatus(userId, orderId, from, to, patch = {}) {
     const keys = Object.keys(patch).filter(k => PATCHABLE.includes(k));
     const sets = ['status=?'].concat(keys.map(k => k + '=?'));

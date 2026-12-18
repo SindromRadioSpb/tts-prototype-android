@@ -627,6 +627,25 @@
       var got = await jfetch("GET", "/api/learner/artifacts/get?key=" + encodeURIComponent(key)
         + (typeof ldb.applyPersonalCatalogPlan === 'function' ? '&catalog=1' : ''));
       if (got.status !== 200 || !got.json || !got.json.ok) continue;   // per-text best-effort down
+      if (loc && /^assistant:ao_[0-9a-f]{24}$/.test(key)) {
+        const payload=got.json.payload;
+        const installer=globalThis.PlaybackSource?.applySyncedAssistantTiming;
+        if (!installer && (payload?.texts || payload?.library?.texts)?.[0]?.source_meta?.assistant_video_timing) continue;
+        if (installer) {
+          try {
+            const media=await installer(ldb,loc,payload,got.json.updated_at);
+            if (media==='applied') {
+              out.mediaUpdated=(out.mediaUpdated||0)+1;
+              if (typeof window!=='undefined') window.dispatchEvent(new CustomEvent('playback-source-changed',{detail:{textId:String(loc.id)}}));
+              continue;
+            }
+            if (media!=='ordinary') continue;
+          } catch(error) {
+            out.failed.push({key,error:error.code||'ASSISTANT_VIDEO_SYNC_UNSAFE'});
+            continue; // An unsafe/raced media-only merge must not fall through to replace.
+          }
+        }
+      }
       try {
         // P2 §6.6 — server NEWER → mode:'replace': удаление старой версии АТОМАРНО с вставкой
         // внутри sp_text (сбой импорта откатывает — старый текст цел; раньше deleteText шёл ДО

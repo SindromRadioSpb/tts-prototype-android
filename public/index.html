@@ -14000,17 +14000,17 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <script src="/js/material-revision-repository.js?v=783"></script>
 <link rel="stylesheet" href="/css/study-video-source.css?v=788">
 <link rel="stylesheet" href="/css/assistant-studio.css?v=986">
-<script src="/js/playback-source.js?v=624"></script>
+<script src="/js/playback-source.js?v=625"></script>
 <script src="/js/personal-media.js?v=1048"></script>
 <script src="/js/youtube-timing.js?v=593"></script>
 <script src="/js/youtube-full-timing.js?v=557"></script>
 <script src="/js/subtitle-text-decode.js?v=794"></script>
-<script src="/js/study-timing-repair.js?v=794"></script>
+<script src="/js/study-timing-repair.js?v=795"></script>
 <script src="/js/study-video-transfer.js"></script>
 <script src="/js/subtitle-row-language.js?v=582"></script>
 <script src="/js/subtitle-timing-status.js?v=587"></script>
 <script src="/js/room-media-attach.js?v=796"></script>
-<script src="/js/study-video-source-ui.js?v=1029"></script>
+<script src="/js/study-video-source-ui.js?v=1030"></script>
 <script src="/js/youtube-asr.js?v=593"></script>
 <script src="/js/table-source-recovery.js?v=551"></script>
 <script src="/js/learning-material-task.js?v=1048"></script>
@@ -14053,7 +14053,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <script src="/js/transcribe-client.js?v=1042"></script>
 <script src="/js/transcribe-resume-store.js?v=1042"></script>
 <script src="/js/word-timing-layer.js?v=1010"></script>
-<script src="/js/row-word-timing.js?v=1031"></script>
+<script src="/js/row-word-timing.js?v=1056"></script>
 <script src="/js/live-transcribe-client.js?v=1010"></script>
 <script src="/js/transcribe-notice.js?v=1010"></script>
 <!-- E1 — ядро формата «карточка текста» v1/v2 (build/detect/adapt). Чистые функции,
@@ -14104,7 +14104,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
      POST-RENDER обёрткой renderTable (renderTable заморожен smoke:reader-parity —
      паттерн studio-karaoke; room-mode = читальный вид, инъекция скипается).
      cloud-sync.js — dormant UMD (нужен CS.me()/consents; ничего не вызывает сам). -->
-<script src="/js/cloud-sync.js?v=1046"></script>
+<script src="/js/cloud-sync.js?v=1047"></script>
 <script src="/js/personal-corrections.js?v=1040"></script>
 <script src="/js/assistant-studio.js?v=1034"></script>
 <script>
@@ -14165,7 +14165,7 @@ async function v3EnsureApkgExport() {
     // tests/i18n.smoke.js (Suite 10) валит сборку при расхождении.
     // Потребители: stale-tab guard транскрипции (studio-import.js), штамп
     // провенанса asr.codeVersion, source_client_version синка (cloud-sync.js).
-    window.APP_VERSION = "3.11.1055";
+    window.APP_VERSION = "3.11.1056";
 
     // ── LOCAL MODE (OPFS storage on device) ───────────────────────────────────
     // D5 kill switch: if a previous /api/client-config response stashed
@@ -26365,7 +26365,11 @@ async function v3MediaEnsureYoutubeStage(audio) {
   try {
     const adapter = await v3MediaLifecycle().ensureYoutube({ owner: audio, videoId: audio.video.videoId,
       mount, isCurrent, create: (...args) => StudioYtPlayer.create(...args), destroy: adapter => StudioYtPlayer.destroy(adapter),
-      onReady: adapter => StudyVideoSourceUI.watchPlayer(adapter, note, audio) });
+      onReady: adapter => {
+        StudyVideoSourceUI.watchPlayer(adapter, note, audio);
+        if (!(rowSelectedRowIdx > 0) && Number.isFinite(audio.playbackStartSeconds) && audio.playbackStartSeconds > 0)
+          adapter.cueAt?.(audio.playbackStartSeconds);
+      } });
     if (!adapter || !isCurrent()) return null;
     StudioMediaKaraoke.bind({ media: adapter, entries: audio.timing ? audio.timing.entries : null,
       initialRow: rowSelectedRowIdx, rowCount: Array.isArray(currentTableData) ? currentTableData.length : 0, onRangeChange: v3MediaFollowTableRange, wordsForRow:v3MediaWordsForRow });

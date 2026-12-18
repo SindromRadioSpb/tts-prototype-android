@@ -164,6 +164,12 @@
     return {record,playable:after.entries.filter(e=>!e.blind).length,total:ctx.rows.length};
   }
   async function open(id){
+    // Assistant lessons are metadata-only. Their import does not create or rewrite
+    // a StudioMediaPackage, and does not involve paid ASR or an unrelated card.
+    if(window.StudyVideoSourceUI?.canImportAssistantTiming){
+      const card=await StudyVideoSourceUI.context(id).catch(()=>null);
+      if(card&&StudyVideoSourceUI.canImportAssistantTiming(card))return StudyVideoSourceUI.manage(id,{focusTiming:true});
+    }
     const d=document.createElement('dialog');d.className='study-source-dialog';d.setAttribute('aria-label',tr('title'));
     const oldFocus=document.activeElement,el=(tag,value)=>{const n=document.createElement(tag);if(value)n.textContent=value;return n;};
     d.append(el('h2',tr('title')),el('p',tr('intro')));document.body.append(d);d.showModal();

@@ -24,6 +24,36 @@
     return parts.length === 2 && ['embed', 'shorts', 'live'].includes(parts[0]) && ID.test(parts[1]) ? parts[1] : null;
   }
   function canonicalUrl(id) { if (!ID.test(String(id || ''))) fail('PLAYBACK_SOURCE_INVALID'); return 'https://www.youtube.com/watch?v=' + id; }
+  function parseStartSeconds(value, options={}) {
+    if (!parseVideoId(value)) return null;
+    const u = new URL(value.trim());
+    const fragment=new URLSearchParams(u.hash.slice(1));
+    const params=[...u.searchParams.getAll('t'),...u.searchParams.getAll('start'),...fragment.getAll('t'),...fragment.getAll('start')];
+    if(!params.length)return null;
+    const invalid=()=>{if(options.strict)fail('PLAYBACK_START_INVALID');return null;};
+    if (params.length !== 1 || params[0].length > 20) return invalid();
+    const raw = params[0];
+    const hms = raw.match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/);
+    const n = /^\d+(?:\.\d+)?s?$/.test(raw) ? Number(raw.replace(/s$/,'')) : raw && hms ? Number(hms[1]||0)*3600 + Number(hms[2]||0)*60 + Number(hms[3]||0) : NaN;
+    return Number.isFinite(n) && n >= 0 && n <= 86400 ? Math.round(n*1000)/1000 : invalid();
+  }
+  function playbackStart(meta,active) {
+    const id=active?.source?.video_id;
+    if (!id) return null;
+    const selectedTiming=meta.assistant_video_timing?.current;
+    if (selectedTiming?.video_id===id && typeof selectedTiming.start_seconds==='number' &&
+        Number.isFinite(selectedTiming.start_seconds) && selectedTiming.start_seconds>=0 && selectedTiming.start_seconds<=86400)
+      return selectedTiming.start_seconds;
+    const source=meta.assistant?.source;
+    return !!source && (source.video_id===id || (!source.video_id&&parseVideoId(source.url)===id)) &&
+      (!source.url||parseVideoId(source.url)===id) && typeof source.start_seconds==='number' &&
+      Number.isFinite(source.start_seconds) && source.start_seconds>=0 && source.start_seconds<=86400 ? source.start_seconds : null;
+  }
+  function sourceShareUrl(meta, active) {
+    if (!active?.source) return '';
+    const base=canonicalUrl(active.source.video_id), start=playbackStart(meta,active);
+    return start>0?base+'&t='+encodeURIComponent(String(start))+'s':base;
+  }
   function exactKeys(value, keys) {
     if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !keys.includes(key))) fail('PLAYBACK_SOURCE_INVALID');
   }
@@ -177,15 +207,282 @@
     if (!record) return audio;
     const entry=selected(record);
     if (!entry.source) return audio ? {...audio,video:null} : null;
-    const view=await youtubeView(audio,rows,record);
+    const view=await youtubeView(await guardAssistantTiming(text, rows, audio, record),rows,record);
+    const start=assistantEligible(text,meta)?playbackStart(meta,entry):null;
     return {...(audio || {}),media:null,video:view.video,
       timing:view.entries?{...(audio && audio.timing || {}),entries:view.entries}:null,
-      playbackKind:'youtube',playbackReason:view.reason,playbackRevision:view.revision,playbackTimingPolicy:view.timingPolicy};
+      playbackKind:'youtube',playbackReason:view.reason,playbackRevision:view.revision,playbackTimingPolicy:view.timingPolicy,
+      ...(start!=null?{playbackStartSeconds:start}:{})};
   }
   function isPublished(meta) { return !!(meta && (meta.corpus || meta.public_corpus || meta.group_corpus)); }
+  const ASSISTANT_TIMING = 'assistant-video-timing-v1';
+  function assistantEligible(text, meta) {
+    return /^assistant:ao_[0-9a-f]{24}$/.test(String(text?.text_key || '')) &&
+      !isPublished(meta) && !text?.is_archived && meta.provider === 'assistant' &&
+      meta.assistant?.order_id === text.text_key.slice('assistant:'.length);
+  }
+  function strictAssistantEntries(entries, count) {
+    const safe = safeEntries({timing:{entries}}, count);
+    if (!safe || safe.length > count || safe.some((e,i) => e.blind || e.end_o !== e.o + 1 ||
+        !Number.isFinite(e.end) || e.end <= e.t || (i && safe[i-1].o >= e.o)))
+      fail('ASSISTANT_VIDEO_TIMING_INVALID');
+    return safe;
+  }
+  function checkedAssistantWords(layer,rows,entries) {
+    if(layer==null)return null;
+    const timing=typeof module==='object'&&module.exports?require('./row-word-timing'):globalThis.RowWordTiming;
+    const morph=typeof module==='object'&&module.exports?require('./reader-morph'):globalThis.ReaderMorph;
+    const clean=timing?.validateLayer(layer,rows.length);
+    if(!clean||!morph||clean.rows.length!==layer.rows.length)fail('ASSISTANT_VIDEO_WORDS_INVALID');
+    const spans=new Map(entries.map(e=>[e.o,e]));
+    for(const entry of clean.rows){
+      const span=spans.get(entry.o), row=rows[entry.o];
+      const words=timing.rowWords(morph.words(rowText(row)),morph.words(row.he_niqqud||row.hebrew_niqqud||''));
+      const times=timing.wordsFor(clean,entry.o,words);
+      if(!span||!times?.length||times.some(([s,e],i)=>e<s||(i&&times[i-1][1]>s)||
+        s<Math.round(span.t*100)*10||e>Math.round(span.end*100)*10))fail('ASSISTANT_VIDEO_WORDS_INVALID');
+    }
+    return clean;
+  }
+  async function guardAssistantTiming(text, rows, audio, record) {
+    const meta = parseMeta(text?.source_meta_json || text?.source_meta);
+    const receipt = meta.assistant_video_timing;
+    if (!assistantEligible(text,meta) || !receipt || !record) return audio;
+    const active = selected(record), timing = receipt.current, passport = meta.source?.audio;
+    // After rolling back to a legacy source there is no imported timing to certify.
+    if (receipt.schema === ASSISTANT_TIMING && timing === null) return audio;
+    try {
+      if (receipt.schema === ASSISTANT_TIMING && timing?.video_id && timing.video_id === active.source?.video_id &&
+          passport?.video?.videoId === timing.video_id && active.timing.basis_sha256 === timing.basis_sha256 &&
+          HASH.test(String(timing.basis_sha256 || ''))) {
+        const entries = strictAssistantEntries(passport.timing?.entries, rows.length);
+        const projection = {...audio, media:null, timing:{entries}, timingDropReason:null};
+        if (await timingBasis(projection,rows) === timing.basis_sha256) return projection;
+      }
+    } catch (_) { /* bad or stale metadata must not create a playable interval */ }
+    return {...audio, timing:null, timingDropReason:'ASSISTANT_VIDEO_TIMING_STALE'};
+  }
+  async function prepareAssistantTiming(text, rows, audio, record, videoId, imported, wordTiming, offsetMs) {
+    const meta = parseMeta(text?.source_meta_json || text?.source_meta);
+    if (!assistantEligible(text,meta) || meta.source?.media_package_ref || meta.source?.audio?.media || audio?.media)
+      fail('ASSISTANT_VIDEO_READ_ONLY');
+    if (!ID.test(String(videoId || ''))) fail('PLAYBACK_SOURCE_INVALID');
+    const chosen = record ? selected(record) : null;
+    if (chosen?.source && chosen.source.video_id !== videoId) fail('ASSISTANT_VIDEO_MISMATCH');
+    offsetMs=offsetMs??chosen?.offset_ms??0;
+    if(!Number.isSafeInteger(offsetMs)||Math.abs(offsetMs)>MAX_OFFSET_MS)fail('PLAYBACK_OFFSET_INVALID');
+    const incoming = strictAssistantEntries(imported?.entries, rows.length);
+    const merged = new Map(), words = new Map();
+    const guarded = await guardAssistantTiming(text,rows,audio,record);
+    const prior = chosen?.source ? await youtubeView(guarded,rows,record) : null;
+    // Merge only independent row spans on this same video; never turn a legacy
+    // span that covers multiple rows into a newly asserted per-row interval.
+    if (prior?.entries) {
+      const replaced = new Set(incoming.map(e => e.o));
+      if (chosen.offset_ms!==offsetMs&&incoming.length!==rows.length) fail('ASSISTANT_VIDEO_OFFSET_MISMATCH');
+      const retained = guarded.timing.entries.filter(e => !e.blind && !replaced.has(e.o));
+      if (retained.length) for (const e of strictAssistantEntries(retained,rows.length)) merged.set(e.o,e);
+      if (wordTiming) {
+        const layer = wordTiming.validateLayer(meta.word_timing,rows.length);
+        const replacement=new Map(incoming.map(e=>[e.o,e]));
+        const original=new Map(guarded.timing.entries.map(e=>[e.o,e]));
+        for (const row of layer?.rows || []) {
+          const next=replacement.get(row.o), before=original.get(row.o);
+          if (merged.has(row.o) || (next && before && next.t===before.t && next.end===before.end)) words.set(row.o,row);
+        }
+      }
+    }
+    for (const entry of incoming) merged.set(entry.o,entry);
+    if (wordTiming && imported?.wordLayer) {
+      const checked = wordTiming.validateLayer(imported.wordLayer, rows.length);
+      const on = new Set(incoming.map(e => e.o));
+      for (const row of checked?.rows || []) if (on.has(row.o)) words.set(row.o,row);
+    }
+    const entries = strictAssistantEntries([...merged.values()].sort((x,y) => x.o-y.o),rows.length);
+    if(entries.some(e=>Math.round(e.t*1000)+offsetMs<0)) fail('PLAYBACK_OFFSET_OUTSIDE');
+    const word_layer = words.size ? {schema:'row-word-timing-v1',rows:[...words.values()].sort((a,b)=>a.o-b.o)} : null;
+    return {video_id:videoId,entries,word_layer,offset_ms:offsetMs,basis_sha256:await timingBasis({timing:{entries}},rows)};
+  }
+  function stableJson(value) {
+    if (value == null || typeof value !== 'object') return JSON.stringify(value??null);
+    if (Array.isArray(value)) return '['+value.map(stableJson).join(',')+']';
+    return '{'+Object.keys(value).sort().map(k=>JSON.stringify(k)+':'+stableJson(value[k])).join(',')+'}';
+  }
+  function withoutAssistantClock(raw) {
+    const m=parseMeta(raw);delete m.playback_source;delete m.word_timing;delete m.assistant_video_timing;
+    if(m.source?.audio){
+      for(const key of ['v','video','timing','timingMap','timingSource']) delete m.source.audio[key];
+      if(!Object.keys(m.source.audio).length)delete m.source.audio;
+    }
+    if(m.source&&!Object.keys(m.source).length)delete m.source;
+    return m;
+  }
+  function compareAssistantBody(local, incoming) {
+    const rowShape = r => {
+      let edit=r.edit_meta??null, sourceLine=r.source_line_index??null, sentence=r.sentence_index??null;
+      const s=edit?._studio_source;
+      // Bundle re-import maps null positions through Number(null) to zero.
+      // Normalize only the exact synthetic v1 placeholder it creates, never
+      // real segment identities or other provenance. The raw local wrapper
+      // is still included in the SQL compare-and-swap and never overwritten.
+      if(s?.schema==='studio-row-source-v1' && s.source_segment_id===null &&
+          s.source_line_index===0 && s.sentence_index===0 && sourceLine===0 && sentence===0 &&
+          !r.source_segment_id && !r.caption_segment_id && !r.source_segment_ids?.length &&
+          Object.keys(s).sort().join(',')==='schema,sentence_index,source_line_index,source_segment_id'){
+        edit={...edit};delete edit._studio_source;
+        if(!Object.keys(edit).length)edit=null;
+        sourceLine=sentence=null;
+      }
+      return [r.order_index,r.hebrew_plain ?? r.he_plain ?? '',r.hebrew_niqqud ?? r.he_niqqud ?? '',
+        r.russian ?? r.ru ?? '',r.translit ?? '',r.translit_ru ?? '',edit,r.meta ?? null,
+        r.audio_asset_key ?? null,r.translation_provider ?? null,r.translation_meta ?? null,
+        r.niqqud_authority ?? null,r.niqqud_provenance ?? null,r.source_segment_id ?? null,r.source_segment_ids ?? null,
+        r.caption_segment_id ?? null,sourceLine,sentence];
+    };
+    const same=(x,y)=>stableJson(x)===stableJson(y);
+    if(!Array.isArray(local.rows)||!Array.isArray(incoming.rows)||!local.rows.length||local.rows.length!==incoming.rows.length||
+        !local.rows.every((r,i)=>same(rowShape(r),rowShape(incoming.rows[i]))))return false;
+    // Progress, bookmarks and notes are independently owned learner state, not
+    // part of an artifact's media edit. They are deliberately never applied here.
+    return ['text_key','title','level','tags','source_label','topic','source_text','corpus','table_model_meta',
+      'text_audio_asset_key','created_at','is_pinned','pin_order','manual_smart_tag','tts_profile_json'].every(k=>same(local[k],incoming[k])) &&
+      same(withoutAssistantClock(local.source_meta),withoutAssistantClock(incoming.source_meta));
+  }
+  function oneBundleText(bundle) {
+    const list=bundle?.texts || bundle?.library?.texts;
+    return Array.isArray(list)&&list.length===1?list[0]:null;
+  }
+  async function applySyncedAssistantTiming(ldb, localHead, bundle, at) {
+    if(!/^assistant:ao_[0-9a-f]{24}$/.test(localHead?.text_key || ''))return 'ordinary';
+    const incoming=oneBundleText(bundle), id=String(localHead.id), key=localHead.text_key;
+    if(incoming?.text_key!==key)return 'ordinary';
+    const remote=parseMeta(incoming.source_meta), receipt=remote.assistant_video_timing;
+    const row=(await ldb.dbQuery('SELECT id,text_key,is_archived,source_meta_json,updated_at FROM texts WHERE id=?',[id]))[0];
+    if(!row || row.text_key!==key || row.is_archived || incoming.is_archived)return 'stale';
+    const local=parseMeta(row.source_meta_json);
+    if(!receipt&&!local.assistant_video_timing)return 'ordinary';
+    if(!assistantEligible(row,local)||!assistantEligible(incoming,remote))return 'stale';
+    if(!Number.isFinite(Date.parse(at))||row.updated_at!==localHead.updated_at||Date.parse(row.updated_at)>=Date.parse(at))return 'stale';
+    // Snapshot raw editorial columns before the async portable export. Compare
+    // them again inside the update so an OPFS edit cannot race the merge.
+    const columns='order_index,he_plain,he_niqqud,ru,translit,translit_ru,edit_meta_json,meta_json,translation_provider,translation_meta_json';
+    const rowsSql='SELECT '+columns+' FROM sentences WHERE text_id=? ORDER BY order_index';
+    const rows=await ldb.dbQuery(rowsSql,[id]);
+    const version=JSON.stringify(rows.map(r=>columns.split(',').map(k=>r[k]??null)));
+    const portable=oneBundleText(await ldb.exportBundle({textIds:[id],slim:true}));
+    if(!portable||portable.text_key!==key||portable.updated_at!==row.updated_at)return 'stale';
+    if(!compareAssistantBody(portable,incoming))return 'ordinary';
+    if(!receipt || receipt.schema!==ASSISTANT_TIMING || !remote.playback_source)return 'stale';
+    const record=validate(remote.playback_source), active=selected(record);
+    if(receipt.playback_revision!==record.revision || remote.source?.media_package_ref || remote.source?.audio?.media ||
+        local.source?.media_package_ref || local.source?.audio?.media)return 'stale';
+    if(local.playback_source){
+      const previous=validate(local.playback_source);
+      // Timing revisions are append-only; an old or divergent attachment must
+      // never erase a newer local attachment just because its wall clock wins.
+      if(previous.history.length>record.history.length ||
+          !previous.history.every((entry,i)=>stableJson(entry)===stableJson(record.history[i])))return 'stale';
+    }
+    if(receipt.current){
+      const current=receipt.current, audio=remote.source?.audio;
+      if(!active.source||active.source.video_id!==current.video_id||audio?.video?.videoId!==current.video_id||
+          parseVideoId(audio.video.url)!==current.video_id||active.timing.basis_sha256!==current.basis_sha256)return 'stale';
+      if(current.start_seconds!=null&&(!Number.isFinite(current.start_seconds)||current.start_seconds<0||current.start_seconds>86400))return 'stale';
+      if(current.basis_sha256===null){if(audio.timing?.entries?.length||remote.word_timing)return 'stale';}
+      else {
+        const candidate=await guardAssistantTiming(incoming,rows,audio,record);
+        if(!candidate?.timing || !((await youtubeView(candidate,rows,record)).entries))return 'stale';
+        checkedAssistantWords(remote.word_timing,rows,candidate.timing.entries);
+      }
+    }else if(receipt.current!==null||receipt.previous!==null) return 'stale';
+    const next=parseMeta(local);
+    for(const k of ['assistant_video_timing','playback_source','word_timing']){
+      if(Object.prototype.hasOwnProperty.call(remote,k))next[k]=remote[k];else delete next[k];
+    }
+    if(remote.source?.audio)next.source={...next.source,audio:remote.source.audio};
+    else if(next.source){delete next.source.audio;if(!Object.keys(next.source).length)delete next.source;}
+    const serialized=JSON.stringify(next);
+    await ldb.dbRun(`UPDATE texts SET source_meta_json=?,updated_at=? WHERE id=? AND text_key=?
+      AND COALESCE(is_archived,0)=0 AND updated_at IS ? AND source_meta_json IS ?
+      AND (SELECT json_group_array(json_array(${columns})) FROM (${rowsSql}))=?`,
+      [serialized,at,id,key,row.updated_at,row.source_meta_json??null,id,version]);
+    const saved=(await ldb.dbQuery('SELECT source_meta_json,updated_at FROM texts WHERE id=?',[id]))[0];
+    return saved?.source_meta_json===serialized&&saved.updated_at===at?'applied':'stale';
+  }
   function createRepository(adapter) {
     const one = async id => (await adapter.dbQuery('SELECT id,source_meta_json FROM texts WHERE id=?',[String(id)]))[0] || null;
+    async function assistantChange(id, expected, proposal, rollback) {
+      id = String(id);
+      const row = (await adapter.dbQuery('SELECT id,text_key,is_archived,source_meta_json,updated_at FROM texts WHERE id=?',[id]))[0];
+      if (!row) fail('PLAYBACK_TEXT_MISSING');
+      const raw = row.source_meta_json ?? null, meta = parseMeta(raw);
+      if (!assistantEligible(row,meta) || meta.source?.media_package_ref || meta.source?.audio?.media)
+        fail('ASSISTANT_VIDEO_READ_ONLY');
+      if (raw !== expected.sourceMeta || row.text_key !== expected.textKey) fail('PLAYBACK_SOURCE_STALE');
+      const records = meta.playback_source ? validate(meta.playback_source) : null;
+      const source = records ? selected(records) : (expected.record ? selected(expected.record) : null);
+      const old = meta.assistant_video_timing;
+      const rows = await adapter.dbQuery('SELECT order_index,he_plain,he_niqqud FROM sentences WHERE text_id=? ORDER BY order_index',[id]);
+      const rowKey = JSON.stringify(rows.map(r => [r.order_index,r.he_plain,r.he_niqqud]));
+      if (rowKey !== expected.rowKey) fail('ASSISTANT_VIDEO_ROWS_CHANGED');
+      let sourceInput, basis, current, previous;
+      if (rollback) {
+        if (old?.schema !== ASSISTANT_TIMING || !old.previous || old.playback_revision !== records?.revision)
+          fail('ASSISTANT_VIDEO_ROLLBACK_UNAVAILABLE');
+        const past = old.previous;
+        sourceInput = past.source ? {url:past.source.url,offset_ms:past.source.offset_ms} : {remove:true};
+        current = past.current || null;
+        basis = current?.basis_sha256 || past.source?.basis_sha256 || null;
+        if (current && (current.video_id !== parseVideoId(sourceInput.url) ||
+            await timingBasis({timing:{entries:strictAssistantEntries(past.audio?.timing?.entries,rows.length)}},rows) !== basis))
+          fail('ASSISTANT_VIDEO_ROWS_CHANGED');
+        if (past.audio) meta.source.audio = past.audio; else delete meta.source.audio;
+        if (past.word_timing) meta.word_timing = past.word_timing; else delete meta.word_timing;
+        if (!past.had_source && !Object.keys(meta.source).length) delete meta.source;
+        previous = null;
+      } else {
+        if (!proposal || !ID.test(String(proposal.video_id || ''))) fail('ASSISTANT_VIDEO_TIMING_INVALID');
+        if (source?.source && source.source.video_id !== proposal.video_id) fail('ASSISTANT_VIDEO_MISMATCH');
+        const entries = strictAssistantEntries(proposal.entries,rows.length);
+        basis = await timingBasis({timing:{entries}},rows);
+        if (!basis || basis !== proposal.basis_sha256) fail('ASSISTANT_VIDEO_ROWS_CHANGED');
+        const explicitStart=proposal.start_seconds;
+        if(explicitStart!=null&&(!Number.isFinite(explicitStart)||explicitStart<0||explicitStart>86400))fail('PLAYBACK_START_INVALID');
+        const offset=proposal.offset_ms??source?.offset_ms??0;
+        if(!Number.isSafeInteger(offset)||Math.abs(offset)>MAX_OFFSET_MS||entries.some(e=>Math.round(e.t*1000)+offset<0))
+          fail('PLAYBACK_OFFSET_INVALID');
+        const start=explicitStart??playbackStart(meta,{source:{video_id:proposal.video_id}});
+        current = {video_id:proposal.video_id,basis_sha256:basis,...(start!=null?{start_seconds:start}:{})};
+        if (old?.schema === ASSISTANT_TIMING && current.video_id === old.current?.video_id && basis === old.current?.basis_sha256 &&
+            current.start_seconds === old.current?.start_seconds && source?.offset_ms === offset &&
+            JSON.stringify(meta.word_timing || null) === JSON.stringify(proposal.word_layer || null)) return records;
+        previous = {had_source:!!meta.source,audio:meta.source?.audio || null,word_timing:meta.word_timing || null,
+          current:old?.schema === ASSISTANT_TIMING && old.current?.video_id === source?.source?.video_id ? old.current : null,
+          source:source?.source ? {url:source.source.url,offset_ms:source.offset_ms,basis_sha256:source.timing.basis_sha256} : null};
+        const url = canonicalUrl(proposal.video_id);
+        const timed=new Set(entries.map(e=>e.o));
+        meta.source = {...meta.source,audio:{...meta.source?.audio,v:1,video:{platform:'youtube',videoId:proposal.video_id,url},timing:{entries},
+          timingSource:'assistant-video-timing',timingMap:{source:'assistant-video-timing',row_seg_idx:rows.map((_,i)=>timed.has(i)?i:null)}}};
+        if (proposal.word_layer) meta.word_timing = checkedAssistantWords(proposal.word_layer,rows,entries); else delete meta.word_timing;
+        sourceInput = {url,offset_ms:offset,confirmed:true};
+      }
+      const next = append(records,sourceInput,{basis_sha256:basis});
+      meta.playback_source = next;
+      meta.assistant_video_timing = {schema:ASSISTANT_TIMING,playback_revision:next.revision,current,previous};
+      const serialized = JSON.stringify(meta);
+      const touched=new Date(Math.max(Date.now(),(Date.parse(row.updated_at)||0)+1)).toISOString();
+      await adapter.dbRun(`UPDATE texts SET source_meta_json=?,updated_at=? WHERE id=? AND text_key=?
+        AND COALESCE(is_archived,0)=0 AND source_meta_json IS ? AND updated_at IS ?
+        AND (SELECT json_group_array(json_array(order_index,he_plain,he_niqqud))
+          FROM (SELECT order_index,he_plain,he_niqqud FROM sentences WHERE text_id=? ORDER BY order_index))=?`,
+        [serialized,touched,id,row.text_key,raw,row.updated_at,id,rowKey]);
+      const after = await one(id);
+      if (!after || after.source_meta_json !== serialized) fail('PLAYBACK_SOURCE_STALE');
+      return next;
+    }
     return {
+      saveAssistantTiming: (id, expected, proposal) => assistantChange(id,expected,proposal,false),
+      rollbackAssistantTiming: (id, expected) => assistantChange(id,expected,null,true),
       async read(id) { const row = await one(id); if (!row) fail('PLAYBACK_TEXT_MISSING'); const meta = parseMeta(row.source_meta_json); return meta.playback_source ? validate(meta.playback_source) : null; },
       async save(id, input, options) {
         options = options || {};
@@ -204,6 +501,7 @@
       }
     };
   }
-  return {SCHEMA,MAX_REVISIONS,parseVideoId,canonicalUrl,validate,selected,append,fromLegacy,fromText,fromPackageReference,
-    parseMeta,isPublished,timingBasis,basisMatches,rebindBasis,youtubeView,playbackAudio,safeEntries,digest,createRepository};
+  return {SCHEMA,MAX_REVISIONS,parseVideoId,parseStartSeconds,canonicalUrl,sourceShareUrl,validate,selected,append,fromLegacy,fromText,fromPackageReference,
+    parseMeta,isPublished,timingBasis,basisMatches,rebindBasis,youtubeView,playbackAudio,safeEntries,digest,createRepository,
+    assistantEligible,guardAssistantTiming,prepareAssistantTiming,applySyncedAssistantTiming};
 });

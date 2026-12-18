@@ -87,7 +87,7 @@ test('create_material: schema, hints, the work call, and a link to the material'
   const { TOOLS } = require('../assistant/mcp');
   const tool = TOOLS.find(x => x.name === 'create_material');
   assert.deepEqual(tool.inputSchema.required, ['text']);
-  assert.deepEqual(tool.inputSchema.properties.source.properties.kind.enum, ['chat', 'image', 'document']);
+  assert.deepEqual(tool.inputSchema.properties.source.properties.kind.enum, ['chat', 'image', 'document', 'youtube']);
   assert.deepEqual(tool.annotations, { readOnlyHint: false, destructiveHint: false, openWorldHint: false });
   const h = await harness(); t.after(h.close);
   const r = await h.call('create_material', { text: 'שלום', title: 'T', source: { kind: 'image', name: 'p.jpg' } });
