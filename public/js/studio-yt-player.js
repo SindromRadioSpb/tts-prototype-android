@@ -138,7 +138,16 @@
           }
           function cancel() { finish(new Error('YT_SEEK_CANCELLED')); }
           cancelSeek = cancel;
-          try { player.seekTo(target, true); } catch (_) { finish(new Error('YT_SEEK_FAILED')); return; }
+          try {
+            // Keep the fragment boundary inside YouTube's own player. A page
+            // timer cannot pause on time while the reader's main thread is busy.
+            // seekTo clears endSeconds, so bounded playback must reload the range.
+            if (Number.isFinite(end) && end > target) {
+              player.loadVideoById({ videoId: videoId, startSeconds: target, endSeconds: end });
+            } else {
+              player.seekTo(target, true);
+            }
+          } catch (_) { finish(new Error('YT_SEEK_FAILED')); return; }
           function poll() {
             if (destroyed) { cancel(); return; }
             var current; try { current = player.getCurrentTime(); } catch (_) {}

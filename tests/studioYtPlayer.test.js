@@ -109,6 +109,22 @@ test('ordinary top-level study page supports browsers without credentialless, is
   } finally { uninstallBrowserMocks(); }
 });
 
+test('bounded replay delegates the exact stop to YouTube, repeated ranges keep it and free seek clears it', async () => {
+  installBrowserMocks(); FakePlayer.instances.length=0; global.window.YT={Player:FakePlayer};
+  try {
+    const mod=freshModule(),ad=await mod.create(makeFakeEl('div'),'iG9CE55wbtY'),p=FakePlayer.instances[0];
+    const calls=[];
+    p.loadVideoById=function(range){calls.push(range);this._time=range.startSeconds;};
+    p.seekTo=function(t){calls.push({seek:t});this._time=t;};
+    await ad.seekAndWait(23.76,{end:24.92});
+    await ad.seekAndWait(23.76,{end:24.92});
+    assert.deepEqual(calls,[0,1].map(()=>({videoId:'iG9CE55wbtY',startSeconds:23.76,endSeconds:24.92})));
+    await ad.seekAndWait(30);
+    assert.deepEqual(calls[2],{seek:30});
+    ad.destroy();
+  } finally { uninstallBrowserMocks(); }
+});
+
 test('seek confirmation waits for the actual clock and teardown rejects outstanding seeks', async () => {
   installBrowserMocks(); FakePlayer.instances.length=0; global.window.YT={Player:FakePlayer};
   try {
