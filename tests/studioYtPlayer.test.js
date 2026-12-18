@@ -140,6 +140,26 @@ test('seek confirmation waits for the actual clock and teardown rejects outstand
   } finally { uninstallBrowserMocks(); }
 });
 
+test('fragment end resets the artificial YouTube end screen; real video end remains ended',async()=>{
+  installBrowserMocks();FakePlayer.instances.length=0;global.window.YT={Player:FakePlayer};
+  try{
+    const ad=await freshModule().create(makeFakeEl('div'),'iG9CE55wbtY'),p=FakePlayer.instances[0],cues=[];
+    p.getDuration=()=>100;
+    p.loadVideoById=r=>{p._time=r.startSeconds;};
+    p.cueVideoById=r=>{cues.push(r);p._time=r.startSeconds;p._state=5;};
+    let ended=0,paused=0;ad.addEventListener('ended',()=>ended++);ad.addEventListener('pause',()=>paused++);
+    for(const [start,end] of [[20,22],[20,22],[22,25]]){
+      await ad.seekAndWait(start,{end});p._time=end;p._state=0;p._opts.events.onStateChange({data:0});
+      assert.equal(ad.paused,true);assert.equal(ad.currentTime,end);assert.equal(ended,0);
+      p._time=0;p._opts.events.onStateChange({data:0});
+      assert.equal(ad.currentTime,end);assert.equal(ended,0,'cue transition must not leak another artificial end');
+    }
+    assert.equal(paused,3);assert.deepEqual(cues.map(c=>c.startSeconds),[22,22,25]);
+    await ad.seekAndWait(98,{end:100});p._time=100;p._state=0;p._opts.events.onStateChange({data:0});
+    assert.equal(ended,1);assert.equal(cues.length,3);ad.destroy();
+  }finally{uninstallBrowserMocks();}
+});
+
 // loadApi() returns an already-resolved Promise.resolve() when window.YT.Player is preset, so
 // create()'s iframe/player construction runs inside a deferred .then() callback (a microtask),
 // not synchronously within the create() call itself. Tests that need to reach into the player

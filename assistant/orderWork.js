@@ -461,7 +461,7 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
       const times=VideoOrder.finalTimes(c.times,c.rows,videoOf(o));
       await VideoOrder.mediaMeta(videoOf(o),times,now(),c.rows);
       const quality=VideoOrder.qualityReport(times,c.rows,c.gloss,on(o.options,'context'));
-      return {ok:true,status:o.status,ready:!quality.context.required||quality.context.complete,video_quality:quality};
+      return {ok:true,status:o.status,ready:(!quality.context.required||quality.context.complete)&&!quality.rows_needing_boundary_review.length,video_quality:quality};
     }catch(e){if(e.code)return err(e.code);throw e;}
   }
   async function finishOrder(userId, orderId) {
@@ -487,6 +487,7 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
       catch(e){if(e.code)return err(e.code);throw e;}
       quality=VideoOrder.qualityReport(c.times,c.rows,c.gloss,on(o.options,'context'));
     }
+    if(quality?.rows_needing_boundary_review.length)return err('ORDER_VIDEO_BOUNDARY_REVIEW_REQUIRED',{video_quality:quality});
     if (videoOf(o) && on(o.options, 'context')) {
       const missing = [];
       for (const item of quality.context.missing) {

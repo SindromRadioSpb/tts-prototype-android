@@ -15,7 +15,7 @@ const meta={provider:'assistant',assistant:{order_id:KEY.slice(10),name:'Fixture
 async function fixture(start=meta){
   const {Database}=await initSqlJs();const db=new Database();
   db.run(`CREATE TABLE texts(id TEXT PRIMARY KEY,text_key TEXT,is_archived INTEGER,source_meta_json TEXT,updated_at TEXT);
-    CREATE TABLE sentences(text_id TEXT,order_index INTEGER,he_plain TEXT,he_niqqud TEXT,ru TEXT,progress INTEGER,
+    CREATE TABLE sentences(id TEXT,text_id TEXT,order_index INTEGER,he_plain TEXT,he_niqqud TEXT,ru TEXT,progress INTEGER,
       translit TEXT,translit_ru TEXT,edit_meta_json TEXT,meta_json TEXT,translation_provider TEXT,translation_meta_json TEXT);
     CREATE TABLE reviews(text_id TEXT,score INTEGER);`);
   db.run("INSERT INTO texts VALUES ('aaa',?,0,?,'old')",[KEY,JSON.stringify(start)]);
@@ -177,11 +177,11 @@ test('metadata-only cloud install keeps the second device IDs, study state and e
   const oldWithNewTimestamp={texts:[{...incoming.texts[0],source_meta:meta}]};
   assert.equal(await P.applySyncedAssistantTiming(b.adapter,updated,oldWithNewTimestamp,'2099-01-01T00:00:00.000Z'),'stale');
   const genuine=JSON.parse(JSON.stringify(incoming));genuine.texts[0].rows[0].russian='Исправленный перевод';
-  assert.equal(await P.applySyncedAssistantTiming(b.adapter,updated,genuine,'2099-01-01T00:00:00.000Z'),'ordinary');
+  assert.equal(await P.applySyncedAssistantTiming(b.adapter,updated,genuine,'2099-01-01T00:00:00.000Z'),'stale');
   const actualProvenance=JSON.parse(JSON.stringify(incoming));actualProvenance.texts[0].rows[0].edit_meta={_studio_source:{
     schema:'studio-row-source-v1',source_segment_id:'provider-line-1',source_line_index:0,sentence_index:0}};
   actualProvenance.texts[0].rows[0].source_segment_id='provider-line-1';
-  assert.equal(await P.applySyncedAssistantTiming(b.adapter,updated,actualProvenance,'2099-01-01T00:00:00.000Z'),'ordinary');
+  assert.equal(await P.applySyncedAssistantTiming(b.adapter,updated,actualProvenance,'2099-01-01T00:00:00.000Z'),'stale');
   b.adapter.exportBundle=async()=>{
     const bundle={texts:[portable(await b.card('device-b'),'B')]};
     b.db.run("UPDATE sentences SET ru='Concurrent change' WHERE text_id='device-b' AND order_index=2");return bundle;

@@ -241,7 +241,7 @@
       const times=timing.wordsFor(clean,entry.o,words);
       // Match buildVerifiedRow: natural ASR overlap is valid when both clocks
       // remain ordered. Karaoke selects the latest word start during overlap.
-      if(!span||!times?.length||times.some(([s,e],i)=>e<s||(i&&(times[i-1][0]>s||times[i-1][1]>e))||
+      if(!span||!times?.length||times.some(([s,e],i)=>e<=s||(i&&(times[i-1][0]>s||times[i-1][1]>e))||
         s<Math.round(span.t*100)*10||e>Math.round(span.end*100)*10))fail('ASSISTANT_VIDEO_WORDS_INVALID');
     }
     return clean;
@@ -369,13 +369,31 @@
     if(!Number.isFinite(Date.parse(at))||row.updated_at!==localHead.updated_at||Date.parse(row.updated_at)>=Date.parse(at))return 'stale';
     // Snapshot raw editorial columns before the async portable export. Compare
     // them again inside the update so an OPFS edit cannot race the merge.
-    const columns='order_index,he_plain,he_niqqud,ru,translit,translit_ru,edit_meta_json,meta_json,translation_provider,translation_meta_json';
+    const columns='id,order_index,he_plain,he_niqqud,ru,translit,translit_ru,edit_meta_json,meta_json,translation_provider,translation_meta_json';
     const rowsSql='SELECT '+columns+' FROM sentences WHERE text_id=? ORDER BY order_index';
     const rows=await ldb.dbQuery(rowsSql,[id]);
     const version=JSON.stringify(rows.map(r=>columns.split(',').map(k=>r[k]??null)));
     const portable=oneBundleText(await ldb.exportBundle({textIds:[id],slim:true}));
     if(!portable||portable.text_key!==key||portable.updated_at!==row.updated_at)return 'stale';
-    if(!compareAssistantBody(portable,incoming))return 'ordinary';
+    let editorialRows=[];
+    if(!compareAssistantBody(portable,incoming)){
+      // A content edit never falls through to destructive bundle replacement.
+      // Reconstruct the exact predecessor for this device from bounded revision history.
+      const localRevision=local.playback_source?.revision||0;
+      const events=(receipt?.editorial_history||[]).filter(e=>e.to_revision>localRevision);
+      let cursor=localRevision;
+      for(const e of events){if(e.from_revision!==cursor||e.to_revision!==cursor+1||!Array.isArray(e.rows))return 'stale';cursor=e.to_revision;}
+      if(!events.length||cursor!==remote.playback_source?.revision)return 'stale';
+      const before=JSON.parse(JSON.stringify(incoming));
+      const changed=new Set();
+      for(const e of [...events].reverse())for(const c of e.rows){
+        if(!Number.isInteger(c.order_index)||!before.rows[c.order_index]||!compareAssistantBody({rows:[before.rows[c.order_index]]},{rows:[c.after]}))return 'stale';
+        before.rows[c.order_index]=c.before;changed.add(c.order_index);
+      }
+      if(!compareAssistantBody(portable,before))return 'stale';
+      editorialRows=[...changed].map(i=>incoming.rows[i]);
+      if(typeof ldb.applyAssistantVideoEdit!=='function')return 'stale';
+    }
     if(!receipt || receipt.schema!==ASSISTANT_TIMING || !remote.playback_source)return 'stale';
     const record=validate(remote.playback_source), active=selected(record);
     if(receipt.playback_revision!==record.revision || remote.source?.media_package_ref || remote.source?.audio?.media ||
@@ -394,9 +412,10 @@
       if(current.start_seconds!=null&&(!Number.isFinite(current.start_seconds)||current.start_seconds<0||current.start_seconds>86400))return 'stale';
       if(current.basis_sha256===null){if(audio.timing?.entries?.length||remote.word_timing)return 'stale';}
       else {
-        const candidate=await guardAssistantTiming(incoming,rows,audio,record);
-        if(!candidate?.timing || !((await youtubeView(candidate,rows,record)).entries))return 'stale';
-        checkedAssistantWords(remote.word_timing,rows,candidate.timing.entries);
+        const timingRows=editorialRows.length?incoming.rows:rows;
+        const candidate=await guardAssistantTiming(incoming,timingRows,audio,record);
+        if(!candidate?.timing || !((await youtubeView(candidate,timingRows,record)).entries))return 'stale';
+        checkedAssistantWords(remote.word_timing,timingRows,candidate.timing.entries);
       }
     }else if(receipt.current!==null||receipt.previous!==null) return 'stale';
     const next=parseMeta(local);
@@ -406,6 +425,17 @@
     if(remote.source?.audio)next.source={...next.source,audio:remote.source.audio};
     else if(next.source){delete next.source.audio;if(!Object.keys(next.source).length)delete next.source;}
     const serialized=JSON.stringify(next);
+    if(editorialRows.length){
+      // Cache by final content key before SQL: a failed CAS leaves only harmless
+      // derived entries, never a partially edited row or a stale context on it.
+      if(incoming.word_gloss_ai_layer){
+        if(!globalThis.WordGlossAI?.remember)return 'stale';
+        const finalRows=incoming.rows.map((r,i)=>({...r,id:rows[i].id,text_id:id}));
+        const hints=await globalThis.WordGlossAI.remember(incoming.word_gloss_ai_layer,finalRows);
+        if(hints.rejected)return 'stale';
+      }
+      return ldb.applyAssistantVideoEdit({id,key,updatedAt:row.updated_at,sourceMeta:row.source_meta_json??null,version,nextMeta:serialized,at,rows:editorialRows});
+    }
     await ldb.dbRun(`UPDATE texts SET source_meta_json=?,updated_at=? WHERE id=? AND text_key=?
       AND COALESCE(is_archived,0)=0 AND updated_at IS ? AND source_meta_json IS ?
       AND (SELECT json_group_array(json_array(${columns})) FROM (${rowsSql}))=?`,

@@ -219,6 +219,29 @@ async function main() {
   assert.equal((await syncStudio(otherStudio)).mediaUpdated,1);
   assert.deepEqual(await snapshot(otherStudio),immutableBefore);
   assert.deepEqual(await materialRows(otherStudio,old),otherBefore);
+  const textState=await rpc('read_video_lesson',{url:lessonUrl});
+  const textEdit={url:lessonUrl,expected_revision:textState.revision,expected_version:textState.version,rows:[{
+    order_index:0,timing:{start:1694.5,end:1695.4},words:[{word:'ספר',start:1694.5,end:1694.9},{word:'ישן',start:1694.9,end:1695.4}],
+    content:{he_plain:'ספר ישן',he_niqqud:'סֵפֶר יָשָׁן',ru:'Старая книга',en:'An old book',translit:'sefer yashan',translit_ru:'сефер яшан',glosses:[{gloss:'книга'},{gloss:'старая'}]},
+    audio_review:{row:true,words:true,note:'Synthetic browser test only, not listening evidence'}
+  }]};
+  const textPreview=await rpc('preview_video_edit',textEdit);assert.equal(textPreview.ok,true,JSON.stringify(textPreview));
+  const textApplied=await rpc('apply_video_edit',{...textEdit,preview:textPreview.preview});assert.equal(textApplied.ok,true,JSON.stringify(textApplied));
+  assert.equal((await rpc('apply_video_edit',{...textEdit,preview:textPreview.preview})).status,'already_applied');
+  const textPull=await syncStudio(otherStudio);assert.equal(textPull.mediaUpdated,1,JSON.stringify(textPull));
+  const edited=await snapshot(otherStudio);
+  for(const field of ['id','text_progress','bookmarks','notes_v2'])assert.deepEqual(edited[field],immutableBefore[field]);
+  assert.deepEqual(edited.sentences[1],immutableBefore.sentences[1]);
+  assert.equal(edited.sentences[0].id,immutableBefore.sentences[0].id);assert.equal(edited.sentences[0].he_plain,'ספר ישן');
+  await otherStudio.reload({waitUntil:'domcontentloaded'});
+  await otherStudio.waitForFunction(()=>typeof ensureLocalDB==='function');
+  assert.equal((await snapshot(otherStudio)).sentences[0].he_plain,'ספר ישן');
+  const textUndo={url:lessonUrl,expected_revision:textApplied.revision,expected_version:textApplied.version,action:'undo'};
+  const textUndoPreview=await rpc('preview_video_edit',textUndo);assert.equal(textUndoPreview.ok,true,JSON.stringify(textUndoPreview));
+  assert.equal((await rpc('apply_video_edit',{...textUndo,preview:textUndoPreview.preview})).ok,true);
+  assert.equal((await rpc('apply_video_edit',{...textUndo,preview:textUndoPreview.preview})).status,'already_applied');
+  assert.equal((await syncStudio(otherStudio)).mediaUpdated,1);
+  assert.deepEqual(await snapshot(otherStudio),immutableBefore);
   assert.equal((await syncStudio(studio)).ok,true);
   const room=await context.newPage();
   await room.goto(base+'/library.html?open='+encodeURIComponent(old),{waitUntil:'domcontentloaded'});

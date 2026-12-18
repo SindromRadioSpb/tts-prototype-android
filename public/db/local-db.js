@@ -374,6 +374,10 @@ async function freshMediaWorkerCall(type, {id,session,receipt,isCurrent,signal})
     return result.freshSnapshot;
   } finally { signal?.removeEventListener('abort', cancel); }
 }
+export async function applyAssistantVideoEdit(request) {
+  if (!_initialized || !_worker || _workerCrashed) throw new DbUnavailableError('DB_INIT_FAILED');
+  return (await _call('applyAssistantVideoEdit',undefined,undefined,{request})).videoEdit;
+}
 export const installFreshMediaSnapshot = params => freshMediaWorkerCall('installFreshMedia',params);
 export const readInstalledFreshMediaSnapshot = params => freshMediaWorkerCall('readFreshMedia',params);
 
@@ -476,7 +480,7 @@ async function _initializeLocalDB() {
 
 function _spawnWorker() {
   if (typeof _dbJournal !== 'undefined') _dbJournal.record({ phase: 'worker-module-loading', event: 'worker-created' });
-  _worker = new Worker('/db/db-worker-runtime.js?v=1043', { type: 'module' });
+  _worker = new Worker('/db/db-worker-runtime.js?v=1059', { type: 'module' });
   _worker.onmessage = ({ data }) => {
     if (data.kind === 'diagnostic-phase') { _dbJournal.record(data.snapshot); return; }
     if (data.kind === 'committed') {
