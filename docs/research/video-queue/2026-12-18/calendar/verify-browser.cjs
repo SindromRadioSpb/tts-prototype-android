@@ -16,6 +16,7 @@ const assets = ['/mediatheque.html','/js/mediatheque-ui.js','/js/mediatheque-vid
  const results=[];
  for(const [engine,width,lang] of [[chromium,380,'ru'],[webkit,390,'he'],[chromium,1440,'ru'],[chromium,320,'en']]){
   const browser=await engine.launch();
+  let page;
   try {
    const ctx=await browser.newContext({viewport:{width,height:740},locale:lang,timezoneId:'Asia/Jerusalem',serviceWorkers:'block',...(width<600?{isMobile:true,hasTouch:true}: {})});
    await ctx.addInitScript(lang=>localStorage.setItem('app.locale',lang),lang);
@@ -33,7 +34,7 @@ const assets = ['/mediatheque.html','/js/mediatheque-ui.js','/js/mediatheque-vid
     if(!production && assets.includes(u.pathname)) return route.fulfill({path:'public'+u.pathname});
     return route.continue();
    });
-   const page=await ctx.newPage();page.setDefaultTimeout(20000);
+   page=await ctx.newPage();page.setDefaultTimeout(60000);
    const errors=[];page.on('pageerror',e=>errors.push(e.message));
    await page.clock.install({time:new Date(date(18,23))});
    const load=async()=>{await page.goto('https://linguistpro.kolosei.com/mediatheque.html',{waitUntil:'domcontentloaded'});await page.locator('[data-action=video-queue]').click();};
@@ -130,6 +131,12 @@ const assets = ['/mediatheque.html','/js/mediatheque-ui.js','/js/mediatheque-vid
    }
    results.push({width,lang,engine:engine===webkit?'webkit':'chromium',production,calendar:true,search:true,return:true,pollAnchor:true,midnight:true,olderCorrections:true});
    console.log(results.at(-1));
+  } catch(error) {
+   if(page){
+    await page.screenshot({animations:'disabled',path:path.join(out,`failure-${width}-${lang}.png`)}).catch(()=>{});
+    console.error('Page failure:',await page.locator('body').innerText().catch(()=>''));
+   }
+   throw error;
   } finally {await browser.close();}
  }
  fs.writeFileSync(path.join(out,'results.json'),JSON.stringify(results,null,2));

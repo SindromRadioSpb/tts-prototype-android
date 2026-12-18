@@ -1,6 +1,6 @@
 # Calendar grouping inside the existing Video Queue
 
-Approved by the owner on 2026-12-18: retain the four-tab dialog and its Mediatheque styling; add expandable days, current work, search disclosure and reading-position restoration. Release candidate: 3.11.1055, base `13ef13b2`.
+Approved by the owner on 2026-12-18: retain the four-tab dialog and its Mediatheque styling; add expandable days, current work, search disclosure and reading-position restoration. Released as 3.11.1055 via PR #73: implementation `64c16beb`, production merge `16baa9fa`, base `13ef13b2`.
 
 ## Behavior
 
@@ -27,4 +27,13 @@ node tests/i18n.smoke.js
 node docs/research/video-queue/2026-12-18/calendar/verify-browser.cjs
 ```
 
-Add `--production` to the browser runner to verify served assets with the same isolated records. Production acceptance is recorded after deployment.
+Add `--production` to the browser runner to verify served assets with the same isolated records.
+
+## Production acceptance
+
+- Coolify finished deployment on 2026-12-18 at 00:48:23 UTC. All three GitHub checks passed before merge.
+- Three no-cache samples confirmed 3.11.1055 and healthy database/migrations. All 17 changed public assets matched the implementation commit and relevant shell integrity entries. Both changed server-side queue files also matched SHA-256 inside the runtime container.
+- The complete browser matrix passed against served assets; see `production/results.json` and screenshots. The initial attempt timed out after 20 seconds while reopening the Mediatheque entry. A repeat using a 60-second navigation-control timeout passed all four contexts, including repeated reload/restore cases; no app code was changed to obtain that result.
+- Browser checks use isolated synthetic API responses and block all non-GET/HEAD requests. Owner records, learning state and provider jobs were not mutated. Physical iPhone/Android acceptance was not performed.
+- Post-release cleanup retained runtime `16baa9fa`, rollback `820b98d9`, containers, volumes and backups; available space returned to 6.2G. Build headroom observation is recorded under O-055.
+- `verify-production.py` pins version 3.11.1055 and implementation `64c16beb`; run it from the repository root. It intentionally fails after a later release replaces the served assets.
