@@ -76,7 +76,7 @@
   const canWithdraw = job => job.status === 'published';
 
   // «26.11» from an ISO time, as the Mediatheque shows dates in lists.
-  const shortDate = iso => { const s = String(iso || ''); return s.length >= 10 ? s.slice(8, 10) + '.' + s.slice(5, 7) : ''; };
+  const shortDate = iso => { const s = dayKey(iso); return s === 'unknown' ? '' : s.slice(8, 10) + '.' + s.slice(5, 7); };
   const clock = iso => { try { return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); } catch (_) { return ''; } };
 
   // One video of youtube.com/watch or youtu.be → its plain address, as the server accepts it; anything else → null.
@@ -222,19 +222,80 @@
       + `</div></div>${actions ? `<div class="ml-actions">${actions}</div>` : ''}</li>`;
   }
 
+  // Calendar days use the reader's local timezone, just like the displayed clock.
+  function dayKey(value) {
+    if (!value) return 'unknown';
+    const d = new Date(value);
+    return Number.isNaN(d.getTime()) ? 'unknown' : [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
+  }
+  const historyJob = row => ['published', 'cancelled', 'withdrawn'].includes(row.status);
+  function calendarGroups(rows, name) {
+    const groups = new Map();
+    for (const row of rows) {
+      const key = name === 'queue' && !historyJob(row) ? 'now' : dayKey(name === 'candidates' ? row.published_at : row.created_at);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(row);
+    }
+    return [...groups].sort(([a], [b]) => a === b ? 0 : a === 'now' || b === 'unknown' ? -1 : b === 'now' || a === 'unknown' ? 1 : b.localeCompare(a))
+      .map(([key, items]) => ({ key, rows: items }));
+  }
+  function dayLabel(key, reference, locale, ui) {
+    if (key === 'now' || key === 'unknown') return ui(key);
+    const d = new Date(key + 'T12:00:00'), today = new Date(reference), yesterday = new Date(reference);
+    yesterday.setDate(yesterday.getDate() - 1);
+    const prefix = key === dayKey(today) ? ui('today') : key === dayKey(yesterday) ? ui('yesterday') : '';
+    const text = d.toLocaleDateString(locale, { day: 'numeric', month: 'long', ...(!prefix ? { weekday: 'short' } : {}), ...(d.getFullYear() !== today.getFullYear() ? { year: 'numeric' } : {}) });
+    return prefix ? prefix + ', ' + text : text;
+  }
+  const VIEW_KEY = 'lp.videoQueue.calendar.v1';
+  const DAY_SIZE = 4;
+  let rememberedView = null;
+  function readView() {
+    try { return JSON.parse(sessionStorage.getItem(VIEW_KEY)) || rememberedView; } catch (_) { return rememberedView; }
+  }
+  function writeView(value) {
+    rememberedView = value;
+    try { sessionStorage.setItem(VIEW_KEY, JSON.stringify(value)); } catch (_) { /* Session-only fallback when storage is unavailable. */ }
+  }
+
   // ctx: { api, t, esc, showDialog, formActions, announce, dialog, body }
   function open(ctx, { prefill = null } = {}) {
     const { api, t, esc } = ctx;
     if (current) current.stop();
-    let timer = null, tab = 'queue';
+    const saved = readView();
+    // Freeze relative headings while the dialog is open: midnight never rearranges reading.
+    const referenceDay = Date.now();
+    const locale = typeof document !== 'undefined' ? document.documentElement.lang || 'ru' : 'ru';
+    let timer = null, tab = !prefill && TABS.includes(saved?.tab) ? saved.tab : 'queue', stopped = false;
     const q = sel => ctx.body.querySelector(sel);
     const all = sel => (ctx.body.querySelectorAll ? Array.from(ctx.body.querySelectorAll(sel)) : []);
     const LIST = { queue: '#ml-vq-list', candidates: '#ml-vq-cands', channels: '#ml-vq-channels', corrections: '#ml-vq-corr' };
-    const views = Object.fromEntries(TABS.map(name => [name, { search: '', filter: 'all', page: 0 }]));
-    const records = {};
+    const views = Object.fromEntries(TABS.map(name => [name, { search: '', filter: 'all', page: 0, days: 7, opened: {}, limits: {}, scroll: 0, anchor: null, ...saved?.views?.[name], matchClosed: {} }]));
+    if (saved?.referenceDay !== dayKey(referenceDay)) for (const view of Object.values(views)) view.initialized = false;
+    const records = {}, painted = {};
     let correctionHasMore = false, loadingOlder = false;
     const pageSize = 12;
     const ui = key => t('videoQueue.workspace.' + key);
+    function remember() { writeView({ tab, views, referenceDay: dayKey(referenceDay), correctionDepth: (records.corrections || []).length || saved?.correctionDepth || 30 }); }
+    function capture(name) {
+      const list = q(LIST[name]), view = views[name];
+      if (!list?.getBoundingClientRect || !list.children.length || list.clientHeight === 0) return;
+      const top = list.getBoundingClientRect().top;
+      const nodes = Array.from(list.querySelectorAll('[data-vq-key]'));
+      const anchor = nodes.find(node => node.getBoundingClientRect().bottom > top && node.getBoundingClientRect().top >= top) || nodes.find(node => node.getBoundingClientRect().bottom > top);
+      view.scroll = list.scrollTop;
+      view.anchor = anchor ? { key: anchor.dataset.vqKey, offset: anchor.getBoundingClientRect().top - top } : null;
+    }
+    function restore(name) {
+      const list = q(LIST[name]), view = views[name];
+      if (!list?.getBoundingClientRect) return;
+      list.scrollTop = view.scroll;
+      const anchor = Array.from(list.querySelectorAll('[data-vq-key]')).find(node => node.dataset.vqKey === view.anchor?.key);
+      if (anchor) list.scrollTop += anchor.getBoundingClientRect().top - list.getBoundingClientRect().top - view.anchor.offset;
+    }
+    function onScroll(event) {
+      if (event.target === q(LIST[tab])) { capture(tab); remember(); }
+    }
     function category(row, name) {
       if (name === 'channels') return row.last_error ? 'attention' : 'ready';
       if (name === 'corrections') return row.rolled_back_of ? 'archive' : 'ready';
@@ -245,7 +306,8 @@
       if (status === 'asr_ready') return 'ready';
       return 'active';
     }
-    function paint(name) {
+    function paint(name, preserve = true) {
+      if (preserve) capture(name);
       const view = views[name], rows = records[name] || [];
       const needle = view.search.trim().toLocaleLowerCase();
       const filtered = rows.filter(row => (view.filter === 'all' || category(row, name) === view.filter) &&
@@ -256,14 +318,51 @@
       const expanded = new Set(all(LIST[name] + ' details[open][data-vq-preview]').map(d => d.dataset.vqPreview));
       const renderers = { queue: rowHtml, channels: channelRowHtml, corrections: correctionBatchHtml,
         candidates: (row, ctx) => candidateRowHtml(row, ctx, expanded.has(row.video_id)) };
-      q(LIST[name]).innerHTML = filtered.slice(start, start + pageSize).map(row => renderers[name](row, {t, esc})).join('') ||
-        '<li class="ml-vq-empty">' + esc(ui('empty')) + '</li>';
+      const list = q(LIST[name]);
+      const render = row => renderers[name](row, { t, esc }).replace('<li ', '<li data-vq-key="' + esc(name + ':' + (row.job_id || row.video_id || row.batch_id || row.channel_id)) + '" ');
+      let html;
+      if (name === 'channels') html = filtered.slice(start, start + pageSize).map(render).join('');
+      else {
+        const groups = calendarGroups(filtered, name), matching = !!needle || view.filter !== 'all';
+        const dated = groups.filter(group => group.key !== 'now');
+        if (!view.initialized && dated.length) { view.opened[dated[0].key] = true; view.initialized = true; }
+        const shown = matching ? groups : groups.filter(group => group.key === 'now' || dated.indexOf(group) < view.days);
+        const more = (key, remaining) => '<button type="button" class="ml-vq-day-more" data-vq-more="' + esc(key) + '">' + esc(ui(key === 'now' ? 'moreNow' : 'moreDay')) + ' · ' + remaining + '</button>';
+        html = shown.map(group => {
+          const key = group.key, limit = view.limits[key] || DAY_SIZE;
+          const rowsHtml = '<ul class="ml-vq-day-rows">' + group.rows.slice(0, limit).map(render).join('') + '</ul>' + (group.rows.length > limit ? more(key, group.rows.length - limit) : '');
+          const heading = '<span class="ml-vq-day-label">' + esc(dayLabel(key, referenceDay, locale, ui)) + '</span><span class="ml-vq-day-count">' + esc(t('videoQueue.workspace.' + (name === 'corrections' ? 'batchCount' : 'videoCount'), { n: group.rows.length })) + '</span>';
+          if (key === 'now') return '<li class="ml-vq-current"><div class="ml-vq-day-heading" data-vq-key="day:now">' + heading + '</div>' + rowsHtml + '</li>';
+          const isOpen = matching ? !view.matchClosed[key] : !!view.opened[key];
+          return '<li class="ml-vq-day"><details data-vq-day="' + esc(key) + '"' + (isOpen ? ' open' : '') + '><summary data-vq-key="day:' + esc(key) + '">' + heading + '</summary>' + rowsHtml + '</details></li>';
+        }).join('');
+        if (!matching && dated.length > view.days) html += '<li><button type="button" class="ml-vq-day-more" data-vq-dates>' + esc(ui('moreDates')) + '</button></li>';
+      }
+      html ||= '<li class="ml-vq-empty">' + esc(ui('empty')) + '</li>';
+      // Unchanged polls leave focus and expanded inner previews alone.
+      if (painted[name] !== html) {
+        const expandedBatches = new Set(all(LIST[name] + ' .ml-corr-batch').filter(el => el.querySelector('details')?.open).map(el => el.dataset.batchId));
+        const focused = typeof document !== 'undefined' && list.contains?.(document.activeElement) ? document.activeElement : null;
+        const focusKey = focused?.closest('[data-vq-key]')?.dataset.vqKey;
+        const focusHtml = focused?.outerHTML;
+        list.innerHTML = html;
+        painted[name] = html;
+        for (const el of all(LIST[name] + ' .ml-corr-batch')) if (expandedBatches.has(el.dataset.batchId)) el.querySelector('details').open = true;
+        if (focused) {
+          const node = Array.from(list.querySelectorAll('[data-vq-key]')).find(el => el.dataset.vqKey === focusKey);
+          const target = node && [node, ...node.querySelectorAll('button,a,summary')].find(el => el.outerHTML === focusHtml);
+          target?.focus({ preventScroll: true });
+        }
+      }
+      restore(name);
       const panel = q('[data-vq-panel="' + name + '"]');
       const count = panel.querySelector('[data-vq-count]');
-      if (count) count.textContent = filtered.length ? (start + 1) + '–' + Math.min(start + pageSize, filtered.length) + ' / ' + filtered.length : '0';
+      if (count) count.textContent = name === 'channels' ? (filtered.length ? (start + 1) + '–' + Math.min(start + pageSize, filtered.length) + ' / ' + filtered.length : '0') : ui(name === 'queue' ? 'queueDates' : name === 'candidates' ? 'candidateDates' : 'correctionDates');
       for (const button of Array.from(panel.querySelectorAll('[data-vq-page]'))) {
+        button.hidden = name !== 'channels';
         button.disabled = button.dataset.vqPage === 'prev' ? view.page === 0 : start + pageSize >= filtered.length;
       }
+      remember();
     }
     function onFilter(event) {
       const field = event.target;
@@ -274,45 +373,68 @@
       if (!field.matches('[data-vq-search], [data-vq-filter]')) return;
       views[tab][field.hasAttribute('data-vq-search') ? 'search' : 'filter'] = field.value;
       views[tab].page = 0;
-      paint(tab);
+      views[tab].matchClosed = {};
+      views[tab].anchor = null; views[tab].scroll = 0;
+      paint(tab, false);
     }
     // Only the tab on screen is read; a switch reads its tab at once.
     async function refresh(force = false) {
       const shown = tab, el = q(LIST[shown]);
-      if (!el || !ctx.dialog.open) { stop(); return; }
-      if (!force && shown === 'corrections' && el.querySelector?.('details[open]')) return;
+      if (stopped || !el || !ctx.dialog.open) { stop(); return; }
+      if (!force && shown === 'corrections' && el.querySelector?.('.ml-corr-batch details[open]')) return;
       if (!force && shown === 'queue' && el.querySelector?.('[data-vq-review][aria-expanded="true"]')) return;
       try {
         if (shown === 'queue') {
           const { jobs, worker } = await api('/api/media-queue/jobs');
+          if (stopped) return;
           const pc = q('#ml-vq-pc'); if (pc) pc.innerHTML = workerLineHtml(worker, jobs, { t, esc });
           records[shown] = jobs;
         } else if (shown === 'candidates') {
           const { candidates, quota } = await api('/api/media-queue/candidates');
+          if (stopped) return;
           const qEl = q('#ml-vq-quota'); if (qEl && quota) qEl.textContent = t('videoQueue.quota', { used: quota.used, limit: quota.limit });
           records[shown] = candidates;
         } else if (shown === 'corrections') {
           const { batches } = await api('/api/media-queue/editor/corrections?limit=30');
+          if (stopped) return;
+          const restoring = !records[shown];
           const older = (records[shown] || []).filter(row => !batches.some(fresh => fresh.batch_id === row.batch_id));
           records[shown] = batches.concat(older);
           if (!older.length) correctionHasMore = batches.length === 30;
+          // A return from an older correction restores its loaded window before scrolling.
+          while (restoring && correctionHasMore && records[shown].length < Math.min(saved?.correctionDepth || 30, 3000)) {
+            const loaded = records[shown], last = loaded[loaded.length - 1];
+            const response = await api('/api/media-queue/editor/corrections?limit=30&before=' + encodeURIComponent(last.batch_id));
+            if (stopped) return;
+            const next = response.batches.filter(row => !loaded.some(existing => existing.batch_id === row.batch_id));
+            records[shown] = loaded.concat(next);
+            correctionHasMore = response.batches.length === 30 && next.length > 0;
+          }
           const more = q('[data-vq-older]');
           if (more) more.hidden = !correctionHasMore;
         } else {
           const { channels } = await api('/api/media-queue/channels');
+          if (stopped) return;
           records[shown] = channels;
         }
         // A tab switched while the answer was on its way keeps its own list.
-        if (tab === shown && q(LIST[shown])) paint(shown);
-      } catch (e) { if (tab === shown && q(LIST[shown])) q(LIST[shown]).innerHTML = `<li class="ml-form-error">${esc(ctx.errorText(e))}</li>`; }
+        if (!stopped && tab === shown && q(LIST[shown])) paint(shown);
+      } catch (e) {
+        if (!stopped && tab === shown && q(LIST[shown])) {
+          if (!records[shown]) q(LIST[shown]).innerHTML = '<li class="ml-form-error">' + esc(ctx.errorText(e)) + '</li>';
+          ctx.announce(ctx.errorText(e), true);
+        }
+      }
     }
     function show(next) {
+      capture(tab);
       tab = TABS.includes(next) ? next : 'queue';
       for (const b of all('[data-vq-tab]')) b.setAttribute('aria-selected', String(b.dataset.vqTab === tab));
       for (const p of all('[data-vq-panel]')) p.hidden = p.dataset.vqPanel !== tab;
+      remember();
       return refresh();
     }
-    function stop() { if (timer) clearInterval(timer); timer = null; ctx.body.removeEventListener('click', onClick); ctx.body.removeEventListener('input', onFilter); ctx.body.removeEventListener('change', onFilter); ctx.body.removeEventListener('keydown', onFilter); if (current === self) current = null; }
+    function stop() { if (stopped) return; capture(tab); remember(); stopped = true; if (timer) clearInterval(timer); timer = null; ctx.body.removeEventListener('click', onClick); ctx.body.removeEventListener('input', onFilter); ctx.body.removeEventListener('change', onFilter); ctx.body.removeEventListener('keydown', onFilter); ctx.body.removeEventListener('scroll', onScroll, true); ctx.dialog.removeEventListener?.('close', stop); if (current === self) current = null; }
     const self = { stop };
     async function addChannel() {
       const input = q('input[name=channel]'), url = String(input && input.value || '').trim();
@@ -323,6 +445,33 @@
       await refresh();
     }
     async function onClick(event) {
+      const summary = event.target.closest('[data-vq-day] > summary');
+      if (summary) {
+        event.preventDefault();
+        const details = summary.parentElement, view = views[tab], key = details.dataset.vqDay;
+        details.open = !details.open;
+        if (view.search.trim() || view.filter !== 'all') view.matchClosed[key] = !details.open;
+        else view.opened[key] = details.open;
+        capture(tab); remember();
+        return;
+      }
+      const moreDay = event.target.closest('[data-vq-more]');
+      if (moreDay) {
+        const key = moreDay.dataset.vqMore, list = q(LIST[tab]);
+        const before = new Set(Array.from(list.querySelectorAll('[data-vq-key]')).map(el => el.dataset.vqKey));
+        views[tab].limits[key] = (views[tab].limits[key] || DAY_SIZE) + DAY_SIZE;
+        paint(tab);
+        const added = Array.from(list.querySelectorAll('[data-vq-key]')).find(el => !before.has(el.dataset.vqKey));
+        const link = added?.querySelector('a,button,summary');
+        link?.focus({ preventScroll: true });
+        return;
+      }
+      if (event.target.closest('[data-vq-dates]')) {
+        const before = new Set(all(LIST[tab] + ' [data-vq-day]').map(el => el.dataset.vqDay));
+        views[tab].days += 7; paint(tab);
+        all(LIST[tab] + ' [data-vq-day]').find(el => !before.has(el.dataset.vqDay))?.querySelector('summary').focus({ preventScroll: true });
+        return;
+      }
       const olderButton = event.target.closest('[data-vq-older]');
       if (olderButton) {
         if (loadingOlder) return;
@@ -385,7 +534,7 @@
       b.disabled = false;
       await refresh(true);
     }
-    const tabButton = name => `<button type="button" role="tab" data-vq-tab="${name}" aria-selected="${name === 'queue'}">${esc(t('videoQueue.tab' + name[0].toUpperCase() + name.slice(1)))}</button>`;
+    const tabButton = name => `<button type="button" role="tab" data-vq-tab="${name}" aria-selected="${name === tab}">${esc(t('videoQueue.tab' + name[0].toUpperCase() + name.slice(1)))}</button>`;
     ctx.showDialog(t('videoQueue.title'),
       `<div class="ml-vq-tabs" role="tablist">${TABS.map(tabButton).join('')}</div>`
       + `<section data-vq-panel="queue"><details class="ml-vq-intake"><summary>${esc(t('videoQueue.url'))}</summary><p>${esc(t('videoQueue.intro'))}</p>`
@@ -428,6 +577,14 @@
     ctx.body.addEventListener('keydown', onFilter);
     ctx.body.addEventListener('input', onFilter);
     ctx.body.addEventListener('change', onFilter);
+    ctx.body.addEventListener('scroll', onScroll, true);
+    for (const name of TABS) {
+      const panel = q('[data-vq-panel="' + name + '"]');
+      panel.hidden = name !== tab;
+      const search = panel.querySelector('[data-vq-search]'), filter = panel.querySelector('[data-vq-filter]');
+      if (search) search.value = views[name].search;
+      if (filter) filter.value = views[name].filter;
+    }
     // A link from «Поделиться»: it waits in the field, one tap on «В очередь» sends it (nothing is queued unseen).
     if (prefill) {
       q('[data-vq-panel="queue"] .ml-vq-intake').open = true;
@@ -445,5 +602,5 @@
     return refresh();
   }
 
-  return { STATUSES, HINT_CODES, FINAL_HINT_CODES, M3_KEYS, CORR_KEYS, correctionBatchHtml, correctionRowHtml, translationReviewHtml, SHARE_KEYS, sharedLink, workerLineHtml, statusLabelKey, hintKey, canRetry, canCancel, canWithdraw, rowHtml, candidateRowHtml, channelRowHtml, open };
+  return { dayKey, dayLabel, calendarGroups, STATUSES, HINT_CODES, FINAL_HINT_CODES, M3_KEYS, CORR_KEYS, correctionBatchHtml, correctionRowHtml, translationReviewHtml, SHARE_KEYS, sharedLink, workerLineHtml, statusLabelKey, hintKey, canRetry, canCancel, canWithdraw, rowHtml, candidateRowHtml, channelRowHtml, open };
 });

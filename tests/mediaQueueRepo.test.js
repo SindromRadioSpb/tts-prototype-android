@@ -52,6 +52,25 @@ function asrZip({ completed = true, extra = {} } = {}) {
 }
 const vid = n => 'v' + String(n).padStart(10, '0');
 
+test('calendar read includes old active and failed jobs beyond the history window', async t => {
+  const { db, queue, clock } = await setup(t);
+  const old = await enq(queue);
+  const failed = await enq(queue, 'https://youtu.be/' + vid(1));
+  await run(db, "UPDATE media_jobs SET status='failed_asr' WHERE job_id=?", [failed.job.job_id]);
+  for (let i = 2; i < 6; i++) {
+    clock.now += 1000;
+    const next = await enq(queue, 'https://youtu.be/' + vid(i));
+    await queue.cancel(next.job.job_id);
+  }
+  const recent = await queue.list({ limit: 2 });
+  assert.equal(recent.length, 2);
+  assert.ok(recent.every(job => job.status === 'cancelled'));
+  const calendar = await queue.list({ limit: 2, includeActive: true });
+  assert.equal(calendar.length, 4);
+  assert.ok(calendar.some(job => job.job_id === old.job.job_id));
+  assert.ok(calendar.some(job => job.job_id === failed.job.job_id));
+});
+
 test('parseYoutubeUrl accepts watch, youtu.be, m., &t= and list= (keeps v only)', () => {
   for (const u of ['https://www.youtube.com/watch?v=' + ID, 'https://youtu.be/' + ID, 'https://m.youtube.com/watch?v=' + ID,
     'https://youtube.com/watch?v=' + ID + '&t=30s', 'https://www.youtube.com/watch?v=' + ID + '&list=PLx123']) {

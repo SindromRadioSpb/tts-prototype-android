@@ -6118,3 +6118,5 @@ window.I18N_LOCALES.ru.mediatheque.videoQueue.workspace = {"search": "Поиск
 window.I18N_LOCALES.ru.mediatheque.videoQueue.workspace.older = "Загрузить более ранние правки";
 
 Object.assign(window.I18N_LOCALES.ru.mediatheque.videoQueue.workspace, {"shortSearch": "Поиск…", "aboutCandidates": "О кандидатах", "aboutCorrections": "О правках"});
+
+Object.assign(window.I18N_LOCALES.ru.mediatheque.videoQueue.workspace, {"now": "Сейчас", "unknown": "Без даты", "today": "Сегодня", "yesterday": "Вчера", "moreDay": "Ещё за этот день", "moreNow": "Ещё текущие задачи", "moreDates": "Более ранние даты", "videoCount": "Видео: {n}", "batchCount": "Пакетов: {n}", "queueDates": "История — по дате добавления", "candidateDates": "По дате публикации видео", "correctionDates": "По дате внесения правок"});

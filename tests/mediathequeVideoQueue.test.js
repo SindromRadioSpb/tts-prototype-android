@@ -35,7 +35,7 @@ test('reopening the dialog leaves one poll and one click listener', async () => 
   try {
     const ctx = { api: async () => { polls++; return { jobs: [] }; }, t: k => k, esc: s => String(s), showDialog: () => {}, announce: () => {}, errorText: e => String(e), dialog, body };
     await Q.open(ctx); await Q.open(ctx);
-    assert.equal(listeners.size, 2, 'one click handler and one shared filter handler'); assert.equal(live.size, 1, 'one poll timer');
+    assert.equal(listeners.size, 3, 'click, shared filter and scroll handlers'); assert.equal(live.size, 1, 'one poll timer');
     assert.ok(dialogListeners.some(l => l.n === 'close'), 'stops on dialog close');
     dialogListeners.filter(l => l.n === 'close').forEach(l => l.f());
     assert.equal(listeners.size, 0); assert.equal(live.size, 0);
@@ -43,6 +43,31 @@ test('reopening the dialog leaves one poll and one click listener', async () => 
 });
 test('retry only for failed_*', () => {
   for (const s of STATUSES) assert.equal(Q.canRetry({ status: s }), s.startsWith('failed_'), s);
+});
+
+test('calendar keeps unfinished old jobs in Now and uses stable, explicit dates', () => {
+  const rows = [
+    { job_id: 'old', status: 'queued', created_at: '2025-01-01T12:00:00' },
+    { job_id: 'failed', status: 'failed_asr', created_at: '2025-01-02T12:00:00' },
+    { job_id: 'ready', status: 'asr_ready', created_at: '2025-01-03T12:00:00' },
+    { job_id: 'done', status: 'published', created_at: '2026-12-17T12:00:00', updated_at: '2026-12-18T12:00:00' },
+    { job_id: 'unknown', status: 'cancelled', created_at: 'bad' }
+  ];
+  const groups = Q.calendarGroups(rows, 'queue');
+  assert.deepEqual(groups.map(g => g.key), ['now', '2026-12-17', 'unknown']);
+  assert.deepEqual(groups[0].rows.map(r => r.job_id), ['old', 'failed', 'ready']);
+  assert.equal(Q.calendarGroups([{ published_at:'2026-12-16T12:00:00', created_at:'2026-12-18T12:00:00' }], 'candidates')[0].key, '2026-12-16');
+  assert.equal(Q.calendarGroups([{ created_at:'2026-12-15T12:00:00' }], 'corrections')[0].key, '2026-12-15');
+  assert.equal(Q.dayKey(null), 'unknown');
+});
+
+test('calendar labels use local day boundaries, yesterday across a year and explicit old years', () => {
+  const reference = new Date(2027, 0, 1, 0, 5);
+  assert.match(Q.dayLabel('2027-01-01', reference, 'en', k => k), /^today,/);
+  assert.match(Q.dayLabel('2026-12-31', reference, 'en', k => k), /^yesterday,.*2026/);
+  assert.match(Q.dayLabel('2025-12-31', reference, 'en', k => k), /2025/);
+  const local = new Date(2026, 11, 18, 0, 1);
+  assert.equal(Q.dayKey(local.toISOString()), '2026-12-18');
 });
 test('cancel until dot takes the job (queued/acquiring/asr/asr_ready)', () => {
   for (const s of STATUSES) assert.equal(Q.canCancel({ status: s }), ['queued', 'acquiring', 'asr', 'asr_ready'].includes(s), s);
@@ -106,7 +131,9 @@ test('a candidate without a job offers «В очередь»; its title is escap
   const h = Q.candidateRowHtml(cand(), ctxT);
   assert.match(h, /data-vq-cand="enqueue"/); assert.ok(h.includes('data-url="https://www.youtube.com/watch?v=aaaaaaaaaaa"'));
   assert.ok(h.includes('הפטריוטים &lt;b>')); assert.ok(!h.includes('<b>'));
-  assert.ok(h.includes('Патриоты')); assert.ok(h.includes('<bdi>C14</bdi>')); assert.ok(h.includes('26.11'));
+  const local = new Date(cand().published_at);
+  const localDate = String(local.getDate()).padStart(2, '0') + '.' + String(local.getMonth() + 1).padStart(2, '0');
+  assert.ok(h.includes('Патриоты')); assert.ok(h.includes('<bdi>C14</bdi>')); assert.ok(h.includes(localDate), 'row and calendar use the same local date');
 });
 test('a candidate dot picked shows ★ and the job status instead of the button', () => {
   const h = Q.candidateRowHtml(cand({ job_id: 'mj_1', job_status: 'asr', job_source: 'dot' }), ctxT);

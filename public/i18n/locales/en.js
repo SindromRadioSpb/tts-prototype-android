@@ -6103,3 +6103,5 @@ window.I18N_LOCALES.en.mediatheque.videoQueue.workspace = {"search": "Search tit
 window.I18N_LOCALES.en.mediatheque.videoQueue.workspace.older = "Load earlier corrections";
 
 Object.assign(window.I18N_LOCALES.en.mediatheque.videoQueue.workspace, {"shortSearch": "Search…", "aboutCandidates": "About candidates", "aboutCorrections": "About corrections"});
+
+Object.assign(window.I18N_LOCALES.en.mediatheque.videoQueue.workspace, {"now": "Now", "unknown": "No date", "today": "Today", "yesterday": "Yesterday", "moreDay": "More from this day", "moreNow": "More current tasks", "moreDates": "Earlier dates", "videoCount": "Videos: {n}", "batchCount": "Batches: {n}", "queueDates": "History by date added", "candidateDates": "By video publication date", "correctionDates": "By correction date"});
