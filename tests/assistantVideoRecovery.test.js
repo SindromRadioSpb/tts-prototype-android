@@ -51,6 +51,50 @@ test('same assistant card: atomic apply, partial repair, rollback; no changes to
   assert.deepEqual(await x.card('bbb'),other);x.db.close();
 });
 
+test('overlapping word intervals survive import, preview, save and a fresh repository read',async()=>{
+  const x=await fixture(), before=await x.adapter.dbQuery('SELECT * FROM sentences');
+  const imported=R.importPersonalTiming({format:'json',videoId:A,rows,raw:JSON.stringify({
+    schema:'linguistpro-personal-timing-v1',source:P.canonicalUrl(A),lines:[
+      {line:1,text:rows[0].he_plain,start:7.74,end:10.62,words:[{word:'אחר',start:8,end:9}]},
+      {line:2,text:rows[1].he_plain,start:11.76,end:13.42,words:[
+        {word:'בוקר',start:11.76,end:12.5},{word:'טוב',start:12.48,end:13.42}]},
+      {line:3,text:rows[2].he_plain,start:4616.57,end:4618.27,words:[
+        {word:'לילה',start:4616.57,end:4617},{word:'טוב',start:4617,end:4618.27}]}
+    ]})});
+  assert.equal(imported.matchedRows,3);assert.equal(imported.matchedWords,4);
+  assert.deepEqual(imported.wordFallbackRows,[1]);
+  const proposal=await P.prepareAssistantTiming(await x.card(),rows,null,null,A,imported,R,0);
+  await x.repo.saveAssistantTiming('aaa',await x.expected(),proposal);
+  const fresh=P.createRepository(x.adapter), record=await fresh.read('aaa'), card=await x.card();
+  const saved=JSON.parse(card.source_meta_json);
+  assert.equal(saved.assistant_video_timing.playback_revision,record.revision);
+  for(let reopen=0;reopen<2;reopen++) {
+    const view=await P.playbackAudio(saved.source.audio,rows,card);
+    assert.deepEqual(view.timing.entries,imported.entries);
+    assert.equal(R.wordsFor(saved.word_timing,0,rows[0].he_niqqud.split(' ')),null);
+    const words=R.wordsFor(saved.word_timing,1,rows[1].he_niqqud.split(' '));
+    assert.deepEqual(words,[[11760,12500],[12480,13420]]);
+    assert.equal(R.activeWord(words,12490),1);
+  }
+  assert.deepEqual(await x.adapter.dbQuery('SELECT * FROM sentences'),before);
+  assert.deepEqual(await x.adapter.dbQuery('SELECT * FROM reviews'),[{text_id:'aaa',score:9}]);
+  x.db.close();
+});
+
+test('preview and save both reject reversed word clocks and out-of-row times',async()=>{
+  const x=await fixture(), card=await x.card(), snapshot=await x.expected();
+  const base=R.buildVerifiedRow(0,rows[0].he_plain,rows[0].he_niqqud,[
+    {w:'שלום',s:1000,e:2000},{w:'עולם',s:1800,e:2500}]);
+  for(const w of [[0,100,-110,160],[0,100,-50,20],[0,100,0,200]]) {
+    const imported={entries:[e(0,1,3)],wordLayer:{schema:R.SCHEMA,rows:[{...base,w}]}};
+    await assert.rejects(P.prepareAssistantTiming(card,rows,null,null,A,imported,R),/ASSISTANT_VIDEO_WORDS_INVALID/);
+    await assert.rejects(x.repo.saveAssistantTiming('aaa',snapshot,{video_id:A,entries:imported.entries,
+      word_layer:imported.wordLayer,offset_ms:0,basis_sha256:await P.timingBasis({timing:{entries:imported.entries}},rows)}),/ASSISTANT_VIDEO_WORDS_INVALID/);
+    assert.deepEqual(await x.card(),card);
+  }
+  x.db.close();
+});
+
 test('refuse wrong video, stale rows and a public assistant-like card; reject cross-row stretches',async()=>{
   const x=await fixture();const original=await x.card();const snapshot=await x.expected();
   const valid=await P.prepareAssistantTiming(original,rows,null,null,A,{entries:[e(0,4,6)]},R);

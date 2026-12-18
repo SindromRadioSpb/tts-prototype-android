@@ -60,6 +60,13 @@ const srt=text.map((t,i)=>`${i+1}\n00:00:0${i+1},000 --> 00:00:0${i+3},000\n${t}
     await section.getByRole('button',{name:'Проверить видео и строки'}).click();
     assert.equal(await page.evaluate(()=>window.writes),0);
     assert.equal(await page.evaluate(()=>window.previewData.entries[0].t),2.5);
+    // The real regression: import/preview accepted overlapping words, save rejected them.
+    await file.setInputFiles(stamp('overlap.json',JSON.stringify({schema:'linguistpro-personal-timing-v1',
+      source:'https://youtu.be/'+id,offset_seconds:1.5,lines:text.map((value,i)=>({line:i+1,text:value,start:i+1,end:i+3,
+        ...(i===1?{words:[{word:'בוקר',start:2,end:2.6},{word:'טוב',start:2.58,end:3.5}]}:{})}))})));
+    await section.getByText('меток слов: 2.',{exact:false}).waitFor();
+    assert.equal(await save.isDisabled(),true);
+    await section.getByRole('button',{name:'Проверить видео и строки'}).click();
     await check.check();await save.click();
     await dialog.getByRole('status').filter({hasText:'Таймкоды сохранены'}).waitFor();
     const saved=await page.evaluate(()=>JSON.parse(window.card.source_meta_json));
@@ -68,6 +75,7 @@ const srt=text.map((t,i)=>`${i+1}\n00:00:0${i+1},000 --> 00:00:0${i+3},000\n${t}
     assert.equal(saved.assistant_video_timing.current.start_seconds,40.5);
     assert.equal(saved.source.audio.timing.entries[0].end,3);
     assert.equal(saved.source.audio.timing.entries[1].t,2);
+    assert.deepEqual(await page.evaluate(()=>RowWordTiming.wordsFor(JSON.parse(window.card.source_meta_json).word_timing,1,['בוקר','טוב'])),[[2000,2600],[2580,3500]]);
     await dialog.getByRole('button',{name:'Закрыть'}).click();
     await page.evaluate(()=>StudyTimingRepair.open('rec-1'));
     await section.getByRole('button',{name:'Вернуть предыдущую привязку и таймкоды'}).click();

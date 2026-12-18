@@ -1404,7 +1404,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/study-video.html",
   "/css/study-video.css",
   "/css/study-video-source.css?v=788",
-  "/js/playback-source.js?v=625",
+  "/js/playback-source.js?v=1057",
   "/js/personal-media.js?v=1048",
   "/js/youtube-timing.js?v=593",
   "/js/youtube-full-timing.js?v=557",
