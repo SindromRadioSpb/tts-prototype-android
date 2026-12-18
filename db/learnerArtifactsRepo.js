@@ -112,7 +112,7 @@ async function usageBytes(userId) {
   return Number(r && r.b) || 0;
 }
 
-async function put(userId, deviceId, { artifact_key, updated_at, payload, kind = KIND, replace_equal = false, expected_updated_at, restore_assistant_layer = false, restore_media_layer = false } = {}, { quotaBytes = null } = {}) {
+async function put(userId, deviceId, { artifact_key, updated_at, payload, kind = KIND, replace_equal = false, expected_updated_at, expected_payload_json, restore_assistant_layer = false, restore_media_layer = false } = {}, { quotaBytes = null } = {}) {
   const db = getDb(); if (!db) throw new Error("DB_NOT_AVAILABLE");
   const k = String(kind || KIND);
   if (!KINDS.has(k)) return { ok: false, error: "BAD_KIND" };
@@ -148,6 +148,7 @@ async function put(userId, deviceId, { artifact_key, updated_at, payload, kind =
   const guarded = assistantText || studioText;
   const existing = await dbGet(db, `SELECT updated_at${guarded ? ', payload_json' : ''} FROM learner_artifacts WHERE user_id = ? AND kind = ? AND artifact_key = ?`, [userId, k, key]);
   if ((expected_updated_at !== undefined && existing?.updated_at !== expected_updated_at) ||
+      (expected_payload_json !== undefined && existing?.payload_json !== expected_payload_json) ||
       (repair && (!existing || existing.updated_at !== at))) return { ok: true, stored: false, reason: "VERSION_CHANGED" };
   if (existing) {
     const exMs = Date.parse(existing.updated_at), atMs = Date.parse(at);

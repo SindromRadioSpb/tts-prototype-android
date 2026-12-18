@@ -31,7 +31,20 @@ const atlasGuideText=require('node:fs').readFileSync(require('node:path').join(_
 const atlasGuide=Object.freeze({version:Number(/^version:\s*(\d+)/.exec(atlasGuideText)?.[1]),
   text:(atlasGuideText.split('## Личный корпус или атлас из документа')[1]||'').split('## Найти свой урок')[0].trim()});
 const guideUrl = {type:'string', maxLength:1000, description:'Exact private Reading Room link from the learner or a previous delivery.'};
+const videoEditProperties = {
+  url:guideUrl, expected_revision:{type:'integer',minimum:0}, expected_version:{type:'string',pattern:'^[a-f0-9]{64}$'},
+  action:{type:'string',enum:['edit','undo']},
+  source:{type:'object',additionalProperties:false,properties:{url:{type:'string',maxLength:2048},offset_seconds:{type:'number',minimum:-10800,maximum:10800}}},
+  rows:{type:'array',minItems:1,maxItems:1000,items:{type:'object',additionalProperties:false,required:['order_index','timing'],properties:{
+    order_index:{type:'integer',minimum:0,maximum:999},
+    timing:{anyOf:[{type:'null'},{type:'object',additionalProperties:false,required:['start','end'],properties:{start:{type:'number',minimum:0,maximum:86400},end:{type:'number',minimum:0,maximum:86400}}}]},
+    words:{type:'array',maxItems:256,items:{type:'object',additionalProperties:false,required:['word','start','end'],properties:{word:{type:'string',maxLength:150},start:{type:'number',minimum:0,maximum:86400},end:{type:'number',minimum:0,maximum:86400}}}}
+  }}}
+};
 const TOOLS = [
+  {name:'read_video_lesson',description:'Read the signed-in owner’s private assistant lesson media source, revision and version before a metadata-only edit. Rows use zero-based order_index. Pages contain up to 100 rows. Does not change text, learner state or media.',inputSchema:{type:'object',additionalProperties:false,required:['url'],properties:{url:guideUrl,row_from:{type:'integer',minimum:0},row_to:{type:'integer',minimum:0}}}},
+  {name:'preview_video_edit',description:'Preview a same-ID private video edit without writing. First read_video_lesson. Pass exact expected_revision and expected_version, source URL/offset and/or selected rows with timing and optional words. timing:null removes timing. A different video clears unsubmitted old-video timings; otherwise omitted rows stay unchanged. Supplied timing without words clears that row word layer. Mismatches retain row playback without fabricated highlighting. action:undo previews undo of the last media change. Inspect coverage and refusals, then apply_video_edit with identical arguments and preview.',inputSchema:{type:'object',additionalProperties:false,required:['url','expected_revision','expected_version'],properties:videoEditProperties}},
+  {name:'apply_video_edit',description:'Apply an inspected preview_video_edit on the existing private lesson ID. Send the same arguments and preview fingerprint. Ownership, version and revision are checked; a concurrent change is a conflict with no write. Exact retries return already_applied without another revision. action:undo uses the same preview/apply path. Text, translations, notes, bookmarks and progress are preserved.',inputSchema:{type:'object',additionalProperties:false,required:['url','expected_revision','expected_version','preview'],properties:{...videoEditProperties,preview:{type:'string',pattern:'^[a-f0-9]{64}$'}}}},
   {name:'prepare_study_page_upload',description:'Use when the learner gives you an accessible local file or attachment and wants its diagram preserved. On the computer that can read that exact file, render only the requested page to JPEG (recommended 1550px longest side, <=510000 bytes). POST the raw JPEG to the returned upload_url with Content-Type image/jpeg and the returned Authorization header within 5 minutes. Use the resulting source_ref with read_study_page and create_study_chapter. No website dialog needed. Never print the upload authorization in chat. If your computer cannot access the file use its existing private chapter URL, or offer the LinguistPro source picker.',inputSchema:{type:'object',additionalProperties:false,properties:{}}},
 
   {name:'read_study_guide', description:'Read the named private study chapter, current version and table of contents. Use before editing, undoing or grouping only the chapters requested by the learner.',inputSchema:{type:'object',additionalProperties:false,required:['url'],properties:{url:guideUrl}}},
@@ -85,8 +98,8 @@ const TOOLS = [
 // A catalog preview creates a temporary proposal but does not change the catalog.
 // Destructive: decline_order closes the person's order for good; a correction (submit_correction, then finish_order)
 // overwrites the person's material — undo exists, but the guidelines count overwriting as destructive all the same.
-const DESTRUCTIVE = new Set(['change_study_guide','undo_line_correction', 'decline_order', 'submit_correction', 'finish_order']);
-for (const t of TOOLS) t.annotations = { readOnlyHint: ['read_study_guide','read_study_page', 'search_personal_lessons', 'order_status', 'line_correction_status', 'personal_catalog_status'].includes(t.name), destructiveHint: DESTRUCTIVE.has(t.name), openWorldHint: false };
+const DESTRUCTIVE = new Set(['apply_video_edit','change_study_guide','undo_line_correction', 'decline_order', 'submit_correction', 'finish_order']);
+for (const t of TOOLS) t.annotations = { readOnlyHint: ['read_video_lesson','preview_video_edit','read_study_guide','read_study_page', 'search_personal_lessons', 'order_status', 'line_correction_status', 'personal_catalog_status'].includes(t.name), destructiveHint: DESTRUCTIVE.has(t.name), openWorldHint: false };
 const TOOL_NAMES = new Set(TOOLS.map(t => t.name));
 
 function readBody(req, max = MAX_BODY_BYTES) {
@@ -102,7 +115,7 @@ function readBody(req, max = MAX_BODY_BYTES) {
   });
 }
 
-function installAssistantMcp(rawApp, { origin, oauth, work, catalog, guides, chapterSources, atlasDrafts, cloudState, event = async () => {} }) {
+function installAssistantMcp(rawApp, { origin, oauth, work, catalog, guides, videoEdits, chapterSources, atlasDrafts, cloudState, event = async () => {} }) {
   const app = require('./safeRoutes').safeRoutes(rawApp, () => ({ jsonrpc: '2.0', error: { code: -32603, message: 'Internal error.' }, id: null }));
   const challenge = req => `Bearer resource_metadata="${origin(req)}${PR_PATH}"`;
 
@@ -192,6 +205,14 @@ function installAssistantMcp(rawApp, { origin, oauth, work, catalog, guides, cha
       }
       case 'line_correction_status': return work.linkedReceipt(u, String(a.order_id || ''), false);
       case 'undo_line_correction': return work.linkedReceipt(u, String(a.order_id || ''), true);
+      case 'read_video_lesson':
+      case 'preview_video_edit':
+      case 'apply_video_edit': {
+        const key=guideKey(a.url,base);
+        if(!key)return {ok:false,error:'VIDEO_LESSON_NOT_FOUND'};
+        const {url,...args}=a;
+        return videoEdits[{read_video_lesson:'read',preview_video_edit:'preview',apply_video_edit:'apply'}[name]](u,key,args);
+      }
       case 'create_material': return work.createMaterial(u, { text: a.text, title: a.title, tags: a.tags, options: a.options, source: a.source, catalog: a.catalog });
       case 'next_order': {
         // Ф1.2a (spec 2026-12-16 Д1): the queue belongs to the assistant the person chose; another one is told who.

@@ -30,6 +30,8 @@ function install(rawApp, { db, origin, requireUser, requireCsrf, artifacts, corr
   oauth.install(rawApp, { origin, requireUser, requireCsrf, limiter });
   const catalog = createCatalogWork({ db, artifacts });
   const guides = require('./guideWork').createGuideWork({ db, artifacts, cloudState });
+  const videoEdits = require('./videoEditWork').createVideoEditWork({artifacts,
+    quotaFor:async userId=>cloudQuotaFor({user:{role:await roleOf(userId)}})});
   const chapterSources = require('./studyChapter').sourcePages();
   const atlas = require('./personalAtlasStore').atlasStore({db,
     consentKey:artifacts.CONSENT_KEY || 'cloud_texts',
@@ -38,7 +40,7 @@ function install(rawApp, { db, origin, requireUser, requireCsrf, artifacts, corr
   const atlasDrafts = createAtlasDrafts({consent:atlas.currentGrant,commit:atlas.commit,
     connectionActive:async (u,id)=>!!(await get(d(), "SELECT 1 AS active FROM assistant_connections WHERE user_id=? AND connection_id=? AND scope='orders' AND revoked_at IS NULL",[u,id]))});
   oauth.onRetire(ids=>atlasDrafts.retireConnections(ids));
-  installAssistantMcp(rawApp, { origin, oauth, work, catalog, guides, chapterSources, atlasDrafts, cloudState, event: (orderId, userId, type, detail) => repo.event(orderId, userId, type, detail) });
+  installAssistantMcp(rawApp, { origin, oauth, work, catalog, guides, videoEdits, chapterSources, atlasDrafts, cloudState, event: (orderId, userId, type, detail) => repo.event(orderId, userId, type, detail) });
 
   const json = express.json({ limit: '256kb' });
   // a correction order carries the device's layer of the rows (≈ 0.5 MB for a 1000-row text)
