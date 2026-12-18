@@ -60,7 +60,7 @@ test('initialize and tools/list return the personal material tools', async (t) =
   const init = await h.post(h.rpc('initialize', { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: { name: 't', version: '1' } }));
   assert.equal(init.status, 200);
   const list = await h.read(await h.post(h.rpc('tools/list', {})));
-  const tools = ['read_video_lesson','preview_video_edit','apply_video_edit','change_study_guide','create_material','create_study_chapter','decline_order','finish_order','line_correction_status','next_order','open_line_correction',
+  const tools = ['preview_video_order','read_video_lesson','preview_video_edit','apply_video_edit','change_study_guide','create_material','create_study_chapter','decline_order','finish_order','line_correction_status','next_order','open_line_correction',
     'order_status','personal_catalog_status','prepare_study_page_upload','preview_personal_catalog','read_study_guide','read_study_page','search_personal_lessons','submit_correction','submit_part','undo_line_correction','start_personal_atlas','prepare_personal_atlas_image_upload','personal_atlas_draft_status','submit_personal_atlas_part','validate_personal_atlas','finish_personal_atlas'].sort();
   assert.deepEqual(list.result.tools.map(x => x.name).sort(),tools);
   assert.deepEqual([...TOOL_NAMES].sort(),tools);

@@ -42,6 +42,7 @@ const videoEditProperties = {
   }}}
 };
 const TOOLS = [
+  {name:'preview_video_order',description:'Before finish_order, inspect final video lesson quality after proofreading and merging utterances. Returns complete word timing coverage, each row without reliable words and its refusal reason, plus context coverage for every Hebrew word. Does not create or deliver a material. Resubmit corrected parts if needed; never guess word times. Partial timing may keep row playback, but required incomplete context blocks READY.',inputSchema:{type:'object',additionalProperties:false,required:['order_id'],properties:{order_id:id}}},
   {name:'read_video_lesson',description:'Read the signed-in owner’s private assistant lesson media source, revision and version before a metadata-only edit. Rows use zero-based order_index. Pages contain up to 100 rows. Does not change text, learner state or media.',inputSchema:{type:'object',additionalProperties:false,required:['url'],properties:{url:guideUrl,row_from:{type:'integer',minimum:0},row_to:{type:'integer',minimum:0}}}},
   {name:'preview_video_edit',description:'Preview a same-ID private video edit without writing. First read_video_lesson. Pass exact expected_revision and expected_version, source URL/offset and/or selected rows with timing and optional words. timing:null removes timing. A different video clears unsubmitted old-video timings; otherwise omitted rows stay unchanged. Supplied timing without words clears that row word layer. Mismatches retain row playback without fabricated highlighting. action:undo previews undo of the last media change. Inspect coverage and refusals, then apply_video_edit with identical arguments and preview.',inputSchema:{type:'object',additionalProperties:false,required:['url','expected_revision','expected_version'],properties:videoEditProperties}},
   {name:'apply_video_edit',description:'Apply an inspected preview_video_edit on the existing private lesson ID. Send the same arguments and preview fingerprint. Ownership, version and revision are checked; a concurrent change is a conflict with no write. Exact retries return already_applied without another revision. action:undo uses the same preview/apply path. Text, translations, notes, bookmarks and progress are preserved.',inputSchema:{type:'object',additionalProperties:false,required:['url','expected_revision','expected_version','preview'],properties:{...videoEditProperties,preview:{type:'string',pattern:'^[a-f0-9]{64}$'}}}},
@@ -99,7 +100,7 @@ const TOOLS = [
 // Destructive: decline_order closes the person's order for good; a correction (submit_correction, then finish_order)
 // overwrites the person's material — undo exists, but the guidelines count overwriting as destructive all the same.
 const DESTRUCTIVE = new Set(['apply_video_edit','change_study_guide','undo_line_correction', 'decline_order', 'submit_correction', 'finish_order']);
-for (const t of TOOLS) t.annotations = { readOnlyHint: ['read_video_lesson','preview_video_edit','read_study_guide','read_study_page', 'search_personal_lessons', 'order_status', 'line_correction_status', 'personal_catalog_status'].includes(t.name), destructiveHint: DESTRUCTIVE.has(t.name), openWorldHint: false };
+for (const t of TOOLS) t.annotations = { readOnlyHint: ['preview_video_order','read_video_lesson','preview_video_edit','read_study_guide','read_study_page', 'search_personal_lessons', 'order_status', 'line_correction_status', 'personal_catalog_status'].includes(t.name), destructiveHint: DESTRUCTIVE.has(t.name), openWorldHint: false };
 const TOOL_NAMES = new Set(TOOLS.map(t => t.name));
 
 function readBody(req, max = MAX_BODY_BYTES) {
@@ -205,6 +206,7 @@ function installAssistantMcp(rawApp, { origin, oauth, work, catalog, guides, vid
       }
       case 'line_correction_status': return work.linkedReceipt(u, String(a.order_id || ''), false);
       case 'undo_line_correction': return work.linkedReceipt(u, String(a.order_id || ''), true);
+      case 'preview_video_order': return work.previewVideoOrder(u,a.order_id);
       case 'read_video_lesson':
       case 'preview_video_edit':
       case 'apply_video_edit': {

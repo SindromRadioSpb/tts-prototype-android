@@ -118,13 +118,16 @@ function createVideoEditWork({artifacts, quotaFor=()=>null, now=()=>new Date().t
       const display=R.rowWords(morph.words(row.hebrew_plain??row.he_plain??''),morph.words(row.hebrew_niqqud??row.he_niqqud??''));
       if(!display||!R.wordsFor(wordLayer,w.o,display))fail('VIDEO_WORD_LAYER_STALE');
     }
-    const coverage=V.timingCoverage(s.text.rows.map((_,i)=>{const e=entries.find(e=>e.o===i),w=wordLayer?.rows.find(w=>w.o===i);return e?{entry:e,word:w}:null;}));
-    return {meta,changed:!equivalent,coverage,rejected,cleared:cleared.filter(i=>!(a.rows||[]).some(r=>r.order_index===i&&r.timing))};
+    const times=s.text.rows.map((_,i)=>{const e=entries.find(e=>e.o===i),w=wordLayer?.rows.find(w=>w.o===i);return e?{entry:e,word:w,...(rejected.some(r=>r.order_index===i)?{word_mismatch:true}:{})}:null;});
+    const checked=V.finalTimes(times,s.text.rows,null);
+    if(checked.some((t,i)=>times[i]?.word&&!t?.word))fail('VIDEO_WORD_LAYER_STALE');
+    const coverage=V.timingCoverage(checked),quality=V.qualityReport(checked,s.text.rows,s.text.word_gloss_ai_layer?.rows||[]);
+    return {meta,changed:!equivalent,coverage,quality,rejected,cleared:cleared.filter(i=>!(a.rows||[]).some(r=>r.order_index===i&&r.timing))};
   }
   async function preview(user,key,args) {
     try {
       const a=request(args),s=await load(user,key),p=await plan(s,a);
-      return {ok:true,...state(s),changed:p.changed,preview:hash([user,key,a]),coverage:p.coverage,
+      return {ok:true,...state(s),changed:p.changed,preview:hash([user,key,a]),coverage:p.coverage,video_quality:p.quality,
         word_timing_rejected:p.rejected,cleared_timing_rows:p.cleared,
         proposed_source:p.meta.playback_source?P.selected(p.meta.playback_source):null};
     } catch(e){return error(e);}
