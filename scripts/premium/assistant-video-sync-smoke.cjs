@@ -31,7 +31,8 @@ const oldRows=[
 ];
 const clockRows=[
   {timing:{start:1694.5,end:1695.4},words:[{word:'שלום',start:1694.5,end:1694.9},{word:'עולם',start:1694.9,end:1695.3}]},
-  {timing:{start:1695.3,end:1696.3},words:[{word:'בוקר',start:1695.3,end:1695.7},{word:'רע',start:1695.7,end:1696.1}]}
+  // Synthetic row-boundary review; the mismatched word layer must still be dropped.
+  {timing:{start:1695.3,end:1696.3},audio_review:{row:true,words:false,note:'Synthetic fixture: row bounds reviewed; word timing deliberately untrusted'},words:[{word:'בוקר',start:1695.3,end:1695.7},{word:'רע',start:1695.7,end:1696.1}]}
 ];
 async function main() {
   const base='http://127.0.0.1:'+await waitForSmokeServer(child,45000);
