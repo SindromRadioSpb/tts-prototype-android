@@ -18,6 +18,7 @@ async function harness({ receiver } = {}) {
     origin: () => base,
     oauth: { ...(receiver !== undefined ? { connection: async () => (receiver ? { client_name: receiver, assistant_name: receiver } : null) } : {}), verifyBearer: async req => ({ 'Bearer tok-a': { user_id: 'ua', connection_id: 'c1', client_name: 'dot' }, 'Bearer tok-b': { user_id: 'ub', connection_id: 'c2', client_name: 'x' } })[req.get('authorization')] || null },
     work: fakeWork(calls),
+    videoEdits:Object.fromEntries(['read','preview','apply'].map(name=>[name,async (...args)=>{calls.push(['video:'+name,...args]);return {ok:true};}])),
     event: async (...a) => { events.push(a); },
   });
   const server = await new Promise(r => { const s = app.listen(0, () => r(s)); });
@@ -41,12 +42,25 @@ test('no token → 401 with resource_metadata', async (t) => {
   assert.equal((await h.post(h.rpc('tools/list', {}), 'bad')).status, 401);
 });
 
+test('video tools bind ownership to bearer and reject foreign origins before calling storage',async t=>{
+  const h=await harness();t.after(h.close);
+  const key='assistant:ao_0123456789abcdef01234567',url=h.base+'/library.html?open='+encodeURIComponent(key);
+  await h.call('read_video_lesson',{url},'tok-b');
+  assert.deepEqual(h.calls.at(-1),['video:read','ub',key,{}]);
+  const a={url,expected_revision:1,expected_version:'a'.repeat(64),source:{offset_seconds:0.25}};
+  await h.call('preview_video_edit',a);
+  assert.deepEqual(h.calls.at(-1),['video:preview','ua',key,{expected_revision:1,expected_version:'a'.repeat(64),source:{offset_seconds:0.25}}]);
+  const n=h.calls.length;
+  const bad=await h.call('apply_video_edit',{...a,url:url.replace(h.base,'https://elsewhere.invalid'),preview:'b'.repeat(64)});
+  assert.equal(bad.body.result.structuredContent.error,'VIDEO_LESSON_NOT_FOUND');assert.equal(h.calls.length,n);
+});
+
 test('initialize and tools/list return the personal material tools', async (t) => {
   const h = await harness(); t.after(h.close);
   const init = await h.post(h.rpc('initialize', { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: { name: 't', version: '1' } }));
   assert.equal(init.status, 200);
   const list = await h.read(await h.post(h.rpc('tools/list', {})));
-  const tools = ['change_study_guide','create_material','create_study_chapter','decline_order','finish_order','line_correction_status','next_order','open_line_correction',
+  const tools = ['preview_video_order','read_video_lesson','preview_video_edit','apply_video_edit','change_study_guide','create_material','create_study_chapter','decline_order','finish_order','line_correction_status','next_order','open_line_correction',
     'order_status','personal_catalog_status','prepare_study_page_upload','preview_personal_catalog','read_study_guide','read_study_page','search_personal_lessons','submit_correction','submit_part','undo_line_correction','start_personal_atlas','prepare_personal_atlas_image_upload','personal_atlas_draft_status','submit_personal_atlas_part','validate_personal_atlas','finish_personal_atlas'].sort();
   assert.deepEqual(list.result.tools.map(x => x.name).sort(),tools);
   assert.deepEqual([...TOOL_NAMES].sort(),tools);

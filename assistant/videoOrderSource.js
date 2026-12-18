@@ -72,4 +72,49 @@ function timingCoverage(times) {
     words_with_timing:highlighted.reduce((sum,t)=>sum+t.word.w.length/2,0),
     rows_without_word_timing:times.length-highlighted.length};
 }
-module.exports={cleanYoutube,rowTime,mediaMeta,timingCoverage};
+// Recheck against the final row after multipart replacement/editorial merges.
+// Raw evidence is retained only in staged order parts, never reconstructed by guessing.
+function finalTimes(times,rows,source) {
+  return rows.map((row,i)=>{
+    const t=times[i];if(!t)return null;
+    if(t.word_evidence){
+      return rowTime({timing:{start:t.entry.t,end:t.entry.end},words:t.word_evidence},source,i,row);
+    }
+    if(t.word){
+      const morph=require('../public/js/reader-morph');
+      const plain=morph.words(row.hebrew_plain??row.he_plain??'');
+      const display=RowWordTiming.rowWords(plain,morph.words(row.hebrew_niqqud??row.he_niqqud??''));
+      const layer={schema:RowWordTiming.SCHEMA,rows:[t.word]};
+      const spans=display&&RowWordTiming.wordsFor(layer,i,display);
+      const verified=spans&&RowWordTiming.buildVerifiedRow(i,row.hebrew_plain??row.he_plain??'',row.hebrew_niqqud??row.he_niqqud??'',
+        plain.map((w,k)=>({w,s:spans[k]?.[0],e:spans[k]?.[1]})));
+      if(!verified)return {entry:t.entry,word_mismatch:true};
+    }
+    return t;
+  });
+}
+function qualityReport(times,rows,gloss=[],contextRequired=true) {
+  const {rowGlossInput,rowGlossKey}=require('../publication/glossRowKey');
+  const coverage=timingCoverage(times), without=[],contextMissing=[];
+  let contextRows=0,contextWords=0,contextCovered=0;
+  const hints=new Map(gloss.map(g=>[g.order_index,g]));
+  const meaningful=x=>typeof x==='string'&&/[\p{L}\p{N}]/u.test(x);
+  rows.forEach((row,i)=>{
+    const t=times[i];
+    if(!t?.word)without.push({order_index:i,reason:!t?'NO_ROW_TIMING':t.word_mismatch?'WORD_TEXT_MISMATCH':'NO_WORD_TIMING'});
+    const input=rowGlossInput(row);if(!input)return;
+    contextRows++;contextWords+=input.words.length;
+    const g=hints.get(i),valid=g?.key===rowGlossKey(row)&&Array.isArray(g.glosses)&&g.glosses.length===input.words.length;
+    const missing=[];
+    for(let k=0;k<input.words.length;k++){
+      const covered=valid&&(meaningful(g.glosses[k]?.gloss)||(g.mwe||[]).some(m=>Number.isInteger(m.from)&&Number.isInteger(m.to)&&m.from>=0&&m.to<input.words.length&&m.from<=k&&k<=m.to&&meaningful(m.gloss)));
+      if(covered)contextCovered++;else missing.push(k);
+    }
+    if(missing.length)contextMissing.push({order_index:i,reason:valid?'CONTEXT_WORDS_MISSING':'CONTEXT_LAYER_MISSING_OR_STALE',word_indices:missing});
+  });
+  return {...coverage,full_word_timing:coverage.rows_with_word_timing===rows.length,
+    rows_without_reliable_words:without,context:{required:contextRequired,rows_total:contextRows,
+      rows_complete:contextRows-contextMissing.length,words_total:contextWords,words_covered:contextCovered,
+      complete:!contextMissing.length,missing:contextMissing}};
+}
+module.exports={cleanYoutube,rowTime,mediaMeta,timingCoverage,finalTimes,qualityReport};

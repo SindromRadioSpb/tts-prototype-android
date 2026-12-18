@@ -34,7 +34,8 @@ const chatKey = (lines, video) => crypto.createHash('sha256')
   .update(video ? JSON.stringify(['youtube-v1',video.url,video.start_seconds ?? null,video.offset_seconds,lines.map(plainHebrew)]) : lines.map(plainHebrew).join('\n'))
   .digest('hex');
 const videoOf = o => o.inputs?.[0]?.source?.kind === 'youtube' ? o.inputs[0].source : null;
-const videoCoverageOf = o => o.options?._video_timing_coverage ? { video_timing_coverage:o.options._video_timing_coverage } : {};
+const videoCoverageOf = o => o.options?._video_timing_coverage ? { video_timing_coverage:o.options._video_timing_coverage,
+  ...(o.options._video_quality?{video_quality:o.options._video_quality}:{}) } : {};
 const sourceOf = o => videoOf(o) ? { source:videoOf(o) } : {};
 const legacySourceUrl = s => !!(s && typeof s.name === 'string' && /(?:https?:\/\/)?(?:[\w-]+\.)*(?:youtube(?:-nocookie)?\.com|youtu\.be)\//i.test(s.name));
 function chatSource(s) {
@@ -407,7 +408,7 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
         if(timing) {
           if(times.length && timing.entry.t<times.at(-1).entry.t)
             throw Object.assign(new Error('ORDER_VIDEO_TIMING_CONFLICT'),{code:'ORDER_VIDEO_TIMING_CONFLICT',detail:{field:'timing'}});
-          times.push(timing);
+          times.push({...timing,...(Array.isArray(rows[k].words)?{word_evidence:rows[k].words}:{})});
           if(timing.word_mismatch) word_timing_rows_rejected.push(i);
         }
       } catch(e) {
@@ -449,6 +450,20 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
     return { rows, gloss: gloss.filter(Boolean), times, missing };
   }
 
+  async function previewVideoOrder(userId,orderId) {
+    const o=await repo.get(userId,orderId);
+    if(!o)return err('ORDER_NOT_FOUND');
+    if(o.status==='READY')return {ok:true,status:'READY',...videoCoverageOf(o)};
+    if(!videoOf(o))return err('ORDER_VIDEO_SOURCE_REQUIRED');
+    const c=coverage(await repo.parts(userId,orderId),orderLines(o.inputs).length);
+    if(c.missing.length)return err('ORDER_ROWS_MISSING',{missing_ranges:c.missing});
+    try {
+      const times=VideoOrder.finalTimes(c.times,c.rows,videoOf(o));
+      await VideoOrder.mediaMeta(videoOf(o),times,now(),c.rows);
+      const quality=VideoOrder.qualityReport(times,c.rows,c.gloss,on(o.options,'context'));
+      return {ok:true,status:o.status,ready:!quality.context.required||quality.context.complete,video_quality:quality};
+    }catch(e){if(e.code)return err(e.code);throw e;}
+  }
   async function finishOrder(userId, orderId) {
     const { o, fail } = await held(userId, orderId, { allowReady: true });
     if (fail) return fail;
@@ -466,22 +481,23 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
     const lines = orderLines(o.inputs);
     const c = coverage(await repo.parts(userId, orderId), lines.length);
     if (c.missing.length) return defect(userId, o, 'ORDER_ROWS_MISSING', { missing_ranges: c.missing });
+    let quality=null;
+    if(videoOf(o)) {
+      try {c.times=VideoOrder.finalTimes(c.times,c.rows,videoOf(o));}
+      catch(e){if(e.code)return err(e.code);throw e;}
+      quality=VideoOrder.qualityReport(c.times,c.rows,c.gloss,on(o.options,'context'));
+    }
     if (videoOf(o) && on(o.options, 'context')) {
-      const byIndex = new Map(c.gloss.map(g => [g.order_index, g]));
-      const hasMeaning = value => typeof value === 'string' && /[\p{L}\p{N}]/u.test(value);
       const missing = [];
-      for (const row of c.rows) {
-        if (!rowGlossInput(row)) continue;
-        const i = row.order_index, g = byIndex.get(i);
-        if (g?.key === rowGlossKey(row) &&
-            (g.glosses.some(w => hasMeaning(w.gloss)) || g.mwe.some(m => hasMeaning(m.gloss)))) continue;
+      for (const item of quality.context.missing) {
+        const i=item.order_index;
         if (missing.length && missing.at(-1)[1] === i - 1) missing.at(-1)[1] = i;
         else missing.push([i, i]);
       }
       if (missing.length) {
         const code = 'ORDER_VIDEO_CONTEXT_MISSING';
         await repo.event(orderId, userId, 'finish_refused', { code });
-        return err(code, { missing_context_ranges: missing });
+        return err(code, { missing_context_ranges: missing,video_quality:quality });
       }
     }
     // The device syncs only under the current consent map: an old grant would leave the material unseen.
@@ -519,14 +535,14 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
     }
     const videoCoverage = videoOf(o) ? VideoOrder.timingCoverage(c.times) : null;
     const moved = await repo.setStatus(userId, orderId, ['TAKEN'], 'READY', { result_key: textKey, delivered_at: at, inputs_json: null,
-      ...(videoCoverage ? { options_json: JSON.stringify({ ...o.options, _video_timing_coverage: videoCoverage }) } : {}) });
+      ...(videoCoverage ? { options_json: JSON.stringify({ ...o.options, _video_timing_coverage: videoCoverage,_video_quality:quality }) } : {}) });
     if (!moved) return err('ORDER_STATE');
     await repo.dropParts(userId, orderId);
     await repo.event(orderId, userId, 'ready', { rows: lines.length, gloss_rows: c.gloss.length });
     // Rows delivered without the «В контексте (ИИ)» layer: the assistant may add it by a correction order.
     const glossed = new Set(c.gloss.map(g => g.order_index));
     const without = on(o.options, 'context') ? c.rows.map(r => r.order_index).filter(i => !glossed.has(i)) : [];
-    return { ok: true, status: 'READY', text_key: textKey, ...(videoCoverage ? { video_timing_coverage:videoCoverage } : {}), ...(without.length ? { rows_without_context: without.slice(0, 200) } : {}) };
+    return { ok: true, status: 'READY', text_key: textKey, ...(videoCoverage ? { video_timing_coverage:videoCoverage,video_quality:quality } : {}), ...(without.length ? { rows_without_context: without.slice(0, 200) } : {}) };
   }
 
   // An order from the chat says so on the material, with where the text came from.
@@ -589,7 +605,7 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
     if (!saved.ok) return saved;
     return finishOrder(userId, id);
   }
-  return { createStudyChapter, searchMaterials, linkedCorrection, linkedReceipt, nextOrder, createMaterial, submitPart, finishOrder, declineOrder, orderStatus, orderCorrection, submitCorrection, correctionChanges, rollbackCorrection };
+  return { previewVideoOrder,createStudyChapter, searchMaterials, linkedCorrection, linkedReceipt, nextOrder, createMaterial, submitPart, finishOrder, declineOrder, orderStatus, orderCorrection, submitCorrection, correctionChanges, rollbackCorrection };
 }
 
 module.exports = { createOrderWork, CORRECTION_PAGE_ROWS, INSTRUCTION_VERSION, plainHebrew, CORRECTION_FIELDS };

@@ -149,8 +149,9 @@ test('YouTube context completion blocks placeholders but remains repairable; pun
   assert.equal((await submit(0,row({glosses:[]}))).ok,true);
   assert.equal((await submit(1,row({glosses:[{gloss:'—'},{gloss:'…'}]}))).ok,true);
   assert.equal((await submit(2,row({he_plain:'...',he_niqqud:'...',glosses:[]}))).ok,true);
-  assert.deepEqual(await work.finishOrder('owner',o.order_id),
-    {ok:false,error:'ORDER_VIDEO_CONTEXT_MISSING',missing_context_ranges:[[0,1]]});
+  const refused=await work.finishOrder('owner',o.order_id);
+  assert.equal(refused.error,'ORDER_VIDEO_CONTEXT_MISSING');assert.deepEqual(refused.missing_context_ranges,[[0,1]]);
+  assert.equal(refused.video_quality.context.complete,false);
   assert.equal(writes.length,0);
   assert.equal((await submit(0,row())).ok,true);
   assert.deepEqual((await work.finishOrder('owner',o.order_id)).missing_context_ranges,[[1,1]]);
@@ -165,4 +166,53 @@ test('ordinary text and explicit context opt-out still finish without glosses',a
     assert.equal((await work.submitPart('owner',o.order_id,{row_from:0,row_to:0,rows:[row({glosses:[]})]})).ok,true);
     assert.equal((await work.finishOrder('owner',o.order_id)).status,'READY');
   }
+});
+
+test('quality preview requires context for every word; staged evidence is rechecked after final Hebrew changes',async()=>{
+  const {work,writes,parts}=repoFixture();
+  const {order:o}=await work.createMaterial('owner',{text,source:{kind:'youtube',url:watch}});
+  await work.submitPart('owner',o.order_id,{row_from:0,row_to:0,rows:[row({...valid,glosses:[{gloss:'привет'},{gloss:''}]})]});
+  const p=await work.previewVideoOrder('owner',o.order_id);
+  assert.equal(p.ready,false);assert.equal(p.video_quality.full_word_timing,true);
+  assert.deepEqual(p.video_quality.context.missing[0].word_indices,[1]);
+  assert.equal((await work.finishOrder('owner',o.order_id)).error,'ORDER_VIDEO_CONTEXT_MISSING');assert.equal(writes.length,0);
+  await work.submitPart('owner',o.order_id,{row_from:0,row_to:0,rows:[row(valid)]});
+  assert.equal((await work.previewVideoOrder('owner',o.order_id)).ready,true);
+  const part=parts.get('owner:'+o.order_id)[0];
+  part.body.table[0].hebrew_niqqud='שָׁלוֹם חָבֵר';
+  const changed=await work.previewVideoOrder('owner',o.order_id);
+  assert.deepEqual(changed.video_quality.rows_without_reliable_words,[{order_index:0,reason:'WORD_TEXT_MISMATCH'}]);
+  assert.equal(changed.video_quality.rows_with_timing,1);
+  assert.equal(changed.video_quality.context.complete,false);
+});
+
+test('a merged final row keeps known boundaries and a short word; missing or changed tokens have explicit reasons',()=>{
+  const V=require('../assistant/videoOrderSource');
+  const final={hebrew_plain:'מה אתה עושה',hebrew_niqqud:'מָה אַתָּה עוֹשֶׂה'};
+  const input={timing:{start:23.76,end:24.92},words:[{word:'מה',start:23.76,end:24.18},{word:'אתה',start:24.18,end:24.38},{word:'עושה',start:24.38,end:24.92}]};
+  const t={...rowTime(input,source,0,final),word_evidence:input.words};
+  const checked=V.finalTimes([t],[final],source);
+  assert.equal(V.qualityReport(checked,[final],[],false).full_word_timing,true);
+  const changed={...final,hebrew_plain:'מה היא עושה',hebrew_niqqud:'מָה הִיא עוֹשָׂה'};
+  const rejected=V.finalTimes([t],[changed],source);
+  assert.equal(rejected[0].word,undefined);assert.deepEqual(rejected[0].entry,t.entry);
+  assert.equal(V.qualityReport(rejected,[changed],[],false).rows_without_reliable_words[0].reason,'WORD_TEXT_MISMATCH');
+});
+
+test('1000 video rows survive ten parts, repeats and final quality with complete context',async()=>{
+  const {work,writes}=repoFixture();
+  const {order:o}=await work.createMaterial('owner',{text:Array(1000).fill(text).join('\n'),source:{kind:'youtube',url:watch}});
+  const make=i=>row({timing:{start:i*3,end:i*3+2},words:[{word:'שלום',start:i*3,end:i*3+1},{word:'עולם',start:i*3+1,end:i*3+2}]});
+  for(let start=0;start<1000;start+=100){
+    const part={row_from:start,row_to:start+99,rows:Array.from({length:100},(_,k)=>make(start+k))};
+    assert.equal((await work.submitPart('owner',o.order_id,part)).ok,true);
+    if(start===400)assert.equal((await work.submitPart('owner',o.order_id,part)).ok,true);
+  }
+  const preview=await work.previewVideoOrder('owner',o.order_id);assert.equal(preview.ready,true);
+  assert.equal(preview.video_quality.rows_total,1000);assert.equal(preview.video_quality.full_word_timing,true);
+  assert.equal(preview.video_quality.context.words_covered,2000);
+  const done=await work.finishOrder('owner',o.order_id);assert.equal(done.status,'READY');
+  assert.equal((await work.finishOrder('owner',o.order_id)).status,'READY');assert.equal(writes.length,1);
+  assert.deepEqual(writes[0].artifact.payload.texts[0].rows.map(r=>r.order_index),Array.from({length:1000},(_,i)=>i));
+  assert.equal(writes[0].artifact.payload.texts[0].source_meta.source.audio.timing.entries.length,1000);
 });

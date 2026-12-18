@@ -58,6 +58,7 @@ async function main() {
     const body=await r.text(), output=body.startsWith('event:')?body.split(/\r?\n/).filter(x=>x.startsWith('data:')).at(-1).slice(5):body;
     return JSON.parse(output).result.structuredContent;
   }
+  const deliveredUrls=new Map();
   async function make(name,withVideo){
     const lesson=withVideo?sourceRows:oldRows;
     const opts={title:name,text:lesson.map(x=>x.he_plain).join('\n'), options:{context:false},
@@ -68,6 +69,7 @@ async function main() {
     assert.equal(part.ok,true,JSON.stringify(part));
     const ready=await rpc('finish_order',{order_id:order.order_id});
     assert.equal(ready.status,'READY',JSON.stringify(ready));
+    deliveredUrls.set(ready.text_key,ready.url);
     return ready.text_key;
   }
   const created=await make('Видео с MCP',true), old=await make('Текстовая карточка',false);
@@ -190,13 +192,41 @@ async function main() {
       note:(await ldb.dbQuery("SELECT target_id,body_json FROM notes_v2 WHERE id='timing-smoke-note'"))[0]
     };
   },otherBefore.id),{progress:1,bookmark:{sentence_id:otherBefore.rows[1],note:'Unchanged bookmark'},note:{target_id:otherBefore.rows[1],body_json:'{"markdown":"Unchanged note"}'}});
+  // Real MCP preview/apply/undo against the isolated server, then canonical sync.
+  async function snapshot(page){return page.evaluate(async key=>{
+    const ldb=await ensureLocalDB(),t=(await ldb.dbQuery('SELECT * FROM texts WHERE text_key=?',[key]))[0];
+    const out={id:t.id};
+    for(const table of ['sentences','text_progress','bookmarks','notes_v2'])out[table]=await ldb.dbQuery('SELECT * FROM '+table+' WHERE text_id=?'+(table==='sentences'?' ORDER BY order_index':''),[t.id]);
+    return out;
+  },old);}
+  const immutableBefore=await snapshot(otherStudio);
+  // Use the exact connector link; transport still targets this disposable server.
+  const lessonUrl=deliveredUrls.get(old);
+  const beforeEdit=await rpc('read_video_lesson',{url:lessonUrl});assert.equal(beforeEdit.ok,true,JSON.stringify(beforeEdit));
+  const edit={url:lessonUrl,expected_revision:beforeEdit.revision,expected_version:beforeEdit.version,source:{offset_seconds:0.25}};
+  const preview=await rpc('preview_video_edit',edit);assert.equal(preview.ok,true,JSON.stringify(preview));
+  assert.equal((await rpc('read_video_lesson',{url:lessonUrl})).revision,beforeEdit.revision);
+  const applied=await rpc('apply_video_edit',{...edit,preview:preview.preview});assert.equal(applied.ok,true,JSON.stringify(applied));
+  assert.equal(applied.revision,beforeEdit.revision+1);
+  assert.equal((await rpc('apply_video_edit',{...edit,preview:preview.preview})).status,'already_applied');
+  const mediaPull=await syncStudio(otherStudio);assert.equal(mediaPull.mediaUpdated,1,JSON.stringify(mediaPull));
+  assert.deepEqual(await snapshot(otherStudio),immutableBefore);
+  const undo={url:lessonUrl,expected_revision:applied.revision,expected_version:applied.version,action:'undo'};
+  const undoPreview=await rpc('preview_video_edit',undo);assert.equal(undoPreview.ok,true,JSON.stringify(undoPreview));
+  const undone=await rpc('apply_video_edit',{...undo,preview:undoPreview.preview});assert.equal(undone.ok,true,JSON.stringify(undone));
+  assert.equal(undone.revision,applied.revision+1);
+  assert.equal((await rpc('apply_video_edit',{...undo,preview:undoPreview.preview})).status,'already_applied');
+  assert.equal((await syncStudio(otherStudio)).mediaUpdated,1);
+  assert.deepEqual(await snapshot(otherStudio),immutableBefore);
+  assert.deepEqual(await materialRows(otherStudio,old),otherBefore);
+  assert.equal((await syncStudio(studio)).ok,true);
   const room=await context.newPage();
   await room.goto(base+'/library.html?open='+encodeURIComponent(old),{waitUntil:'domcontentloaded'});
   await room.locator('#roomMediaBar').waitFor({state:'visible',timeout:30000});
   await room.locator('button.smk-row-replay').first().waitFor({state:'visible',timeout:15000});
   await room.reload({waitUntil:'domcontentloaded'});
   await room.locator('button.smk-row-replay').first().waitFor({state:'visible',timeout:30000});
-  console.log('PASS: MCP → sync → local OPFS → Studio video projection; same-ID timing recovery → second browser sync → reopen in Room. No external player traffic.');
+  console.log('PASS: MCP → sync → OPFS → Studio; same-ID timing recovery and MCP preview/apply/retry/undo → second browser, exact editorial/progress/bookmark/note preservation → Room reload. No external player traffic.');
 }
 main().catch(e=>{console.error(e,log);process.exitCode=1;}).finally(async()=>{
   if(browser)await browser.close();
