@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.1057";
+const CACHE_VERSION = "v3.11.1058";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -391,7 +391,7 @@ const PRECACHE_URLS = [
   "/js/media-host.js?v=1031",
   // Studio Ingest W2-S5a — captions ingest (parser core + YouTube player adapter).
   "/js/captions-parse.js?v=796",
-  "/js/studio-yt-player.js?v=931",
+  "/js/studio-yt-player.js?v=1058",
   // PAS-B — Studio agent UI (per-row 🤖 explain; весь агент-код Студии в этом модуле).
   "/js/studio-agent.js",
   // 3.11.904 — Studio row bookmarks (shared bookmarks table with the Room).
