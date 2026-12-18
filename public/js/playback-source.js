@@ -239,7 +239,9 @@
       const span=spans.get(entry.o), row=rows[entry.o];
       const words=timing.rowWords(morph.words(rowText(row)),morph.words(row.he_niqqud||row.hebrew_niqqud||''));
       const times=timing.wordsFor(clean,entry.o,words);
-      if(!span||!times?.length||times.some(([s,e],i)=>e<s||(i&&times[i-1][1]>s)||
+      // Match buildVerifiedRow: natural ASR overlap is valid when both clocks
+      // remain ordered. Karaoke selects the latest word start during overlap.
+      if(!span||!times?.length||times.some(([s,e],i)=>e<s||(i&&(times[i-1][0]>s||times[i-1][1]>e))||
         s<Math.round(span.t*100)*10||e>Math.round(span.end*100)*10))fail('ASSISTANT_VIDEO_WORDS_INVALID');
     }
     return clean;
@@ -301,6 +303,8 @@
     const entries = strictAssistantEntries([...merged.values()].sort((x,y) => x.o-y.o),rows.length);
     if(entries.some(e=>Math.round(e.t*1000)+offsetMs<0)) fail('PLAYBACK_OFFSET_OUTSIDE');
     const word_layer = words.size ? {schema:'row-word-timing-v1',rows:[...words.values()].sort((a,b)=>a.o-b.o)} : null;
+    // Preview and persistence must accept the same candidate, including merged layers.
+    checkedAssistantWords(word_layer,rows,entries);
     return {video_id:videoId,entries,word_layer,offset_ms:offsetMs,basis_sha256:await timingBasis({timing:{entries}},rows)};
   }
   function stableJson(value) {

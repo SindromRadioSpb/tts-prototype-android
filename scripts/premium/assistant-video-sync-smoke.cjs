@@ -139,7 +139,7 @@ async function main() {
     if(prior.rows.length!==2 || fresh.rows.length!==2) throw Error(JSON.stringify({phase:'rows after sync',prior:prior.rows.length,fresh:fresh.rows.length}));
     const oldMeta=PlaybackSource.parseMeta(prior.card.source_meta_json);
     const rep={schema:'linguistpro-personal-timing-v1',source:url,offset_seconds:0,lines:[
-      {line:1,start:1694.5,end:1695.4,text:'ספר חדש',words:[{word:'ספר',start:1694.5,end:1694.9},{word:'חדש',start:1694.9,end:1695.3}]},
+      {line:1,start:1694.5,end:1695.4,text:'ספר חדש',words:[{word:'ספר',start:1694.5,end:1694.9},{word:'חדש',start:1694.88,end:1695.3}]},
       {line:2,start:1695.3,end:1696.3,text:'יום נעים',words:[{word:'יום',start:1695.3,end:1695.7},{word:'רע',start:1695.7,end:1696.1}]}
     ]};
     const imported=RowWordTiming.importPersonalTiming({format:'json',raw:JSON.stringify(rep),videoId:video,rows:prior.rows});
@@ -194,6 +194,8 @@ async function main() {
   await room.goto(base+'/library.html?open='+encodeURIComponent(old),{waitUntil:'domcontentloaded'});
   await room.locator('#roomMediaBar').waitFor({state:'visible',timeout:30000});
   await room.locator('button.smk-row-replay').first().waitFor({state:'visible',timeout:15000});
+  await room.reload({waitUntil:'domcontentloaded'});
+  await room.locator('button.smk-row-replay').first().waitFor({state:'visible',timeout:30000});
   console.log('PASS: MCP → sync → local OPFS → Studio video projection; same-ID timing recovery → second browser sync → reopen in Room. No external player traffic.');
 }
 main().catch(e=>{console.error(e,log);process.exitCode=1;}).finally(async()=>{
