@@ -216,3 +216,29 @@ test('1000 video rows survive ten parts, repeats and final quality with complete
   assert.deepEqual(writes[0].artifact.payload.texts[0].rows.map(r=>r.order_index),Array.from({length:1000},(_,i)=>i));
   assert.equal(writes[0].artifact.payload.texts[0].source_meta.source.audio.timing.entries.length,1000);
 });
+
+test('early row boundary is visible by human row number and blocks delivery until audio review',async()=>{
+  const {work,writes}=repoFixture();
+  const {order:o}=await work.createMaterial('owner',{text,source:{kind:'youtube',url:watch}});
+  const input=row({timing:{start:1,end:5},words:[{word:'שלום',start:3,end:4},{word:'עולם',start:4,end:5}]});
+  assert.equal((await work.submitPart('owner',o.order_id,{row_from:0,row_to:0,rows:[input]})).ok,true);
+  const p=await work.previewVideoOrder('owner',o.order_id);
+  assert.equal(p.ready,false);assert.deepEqual(p.video_quality.rows_needing_boundary_review,[1]);
+  assert.equal(p.video_quality.row_diagnostics[0].first_word_start,3);
+  assert.equal((await work.finishOrder('owner',o.order_id)).error,'ORDER_VIDEO_BOUNDARY_REVIEW_REQUIRED');assert.equal(writes.length,0);
+  input.audio_review={row:true,words:true,note:'Synthetic fixture: silence before the same utterance; not real listening evidence'};
+  assert.equal((await work.submitPart('owner',o.order_id,{row_from:0,row_to:0,rows:[input]})).ok,true);
+  assert.equal((await work.previewVideoOrder('owner',o.order_id)).ready,true);
+});
+
+test('packed zero duration and out-of-row words cannot survive final publication validation',()=>{
+  const V=require('../assistant/videoOrderSource'),R=require('../public/js/row-word-timing');
+  const final={hebrew_plain:'שלום עולם',hebrew_niqqud:'שָׁלוֹם עוֹלָם'};
+  const t=rowTime({timing:{start:1,end:3},words:[{word:'שלום',start:1,end:2},{word:'עולם',start:2,end:3}]},source,0,final);
+  const zero=structuredClone(t);zero.word.w[1]=0;
+  assert.equal(V.finalTimes([zero],[final],source)[0].word,undefined);
+  const outside=structuredClone(t);outside.entry.end=2.5;
+  assert.equal(V.finalTimes([outside],[final],source)[0].word_reason,'WORD_OUTSIDE_ROW');
+  assert.equal(R.buildVerifiedRow(0,'שלום','שָׁלוֹם',[{w:'שלום',s:1000,e:1001}]),null);
+  assert.equal(R.buildVerifiedRow(0,'היא','הוּא',[{w:'היא',s:1000,e:1500}]),null,'vowel letters must not make a different pronoun look aligned');
+});

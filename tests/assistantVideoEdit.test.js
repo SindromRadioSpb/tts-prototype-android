@@ -23,6 +23,34 @@ async function fixture(){
     race:()=>{interfere=()=>{const b=JSON.parse(stored.payload_json);b.texts[0].rows[0].russian='concurrent learner edit';stored.payload_json=JSON.stringify(b);};}};
 }
 const args=(s,patch)=>({expected_revision:s.revision,expected_version:s.version,...patch});
+const content={he_plain:'שלום חבר',he_niqqud:'שָׁלוֹם חָבֵר',ru:'Привет, друг',translit:'shalom khaver',translit_ru:'шалом хавер',glosses:[{gloss:'привет'},{gloss:'друг'}]};
+test('text and audio edit is atomic, reviewed, same-ID, retryable and reversible',async()=>{
+  const f=await fixture(),before=f.get(),s=await f.read();
+  const patch={rows:[{order_index:0,...timed(0),content,words:[{word:'שלום',start:2,end:3},{word:'חבר',start:3,end:4}]}]};
+  assert.equal((await f.work.preview('alice',key,args(s,patch))).error,'VIDEO_ROW_AUDIO_REVIEW_REQUIRED');
+  patch.rows[0].audio_review={row:true,words:false,note:'Test fixture only; not real listening evidence'};
+  assert.equal((await f.work.preview('alice',key,args(s,patch))).error,'VIDEO_WORD_AUDIO_REVIEW_REQUIRED');
+  patch.rows[0].audio_review.words=true;
+  const a=args(s,patch),p=await f.work.preview('alice',key,a);
+  assert.equal(p.ok,true,JSON.stringify(p));assert.equal(p.row_changes[0].row_number,1);assert.equal(f.writes(),0);
+  assert.equal((await f.work.apply('alice',key,{...a,preview:p.preview})).status,'applied');
+  assert.equal((await f.work.apply('alice',key,{...a,preview:p.preview})).status,'already_applied');
+  const after=f.get();assert.equal(after.rows[0].hebrew_plain,content.he_plain);
+  assert.deepEqual(after.rows[1],before.rows[1]);
+  for(const k of ['id','text_key','notes','bookmarks','progress'])assert.deepEqual(after[k],before[k]);
+  assert.equal(after.word_gloss_ai_layer.rows[0].key,require('../publication/glossRowKey').rowGlossKey(after.rows[0]));
+  const undo=args(await f.read(),{action:'undo'}),u=await f.work.preview('alice',key,undo);
+  assert.equal(u.ok,true,JSON.stringify(u));
+  assert.equal((await f.work.apply('alice',key,{...undo,preview:u.preview})).status,'applied');
+  assert.equal((await f.work.apply('alice',key,{...undo,preview:u.preview})).status,'already_applied');
+  assert.deepEqual(f.get().rows,before.rows);assert.deepEqual(f.get().word_gloss_ai_layer,before.word_gloss_ai_layer);
+  assert.deepEqual(f.get().source_meta.word_timing,before.source_meta.word_timing);
+});
+test('punctuation edit retains exact word times without a new listening claim',async()=>{
+  const f=await fixture(),s=await f.read();
+  const a=args(s,{rows:[{order_index:0,timing:timed(0).timing,content:{...content,he_plain:'שלום, עולם!',he_niqqud:'שָׁלוֹם, עוֹלָם!',ru:'Привет, мир!',glosses:[{gloss:'привет'},{gloss:'мир'}]}}]});
+  const p=await f.work.preview('alice',key,a);assert.equal(p.ok,true,JSON.stringify(p));assert.equal(p.coverage.rows_with_word_timing,2);
+});
 test('preview writes nothing; same-ID edit, exact retry and undo preserve all editorial and learner data',async()=>{
   const f=await fixture(),before=f.get(),s=await f.read();assert.equal(s.ok,true);assert.equal(s.revision,1);
   const a=args(s,{source:{offset_seconds:0.25},rows:[{order_index:0,...timed(0)}]});
@@ -49,7 +77,7 @@ test('foreign owner, wrong fingerprint, stale revision and a same-timestamp conc
 });
 test('video replacement clears other-video timing; mismatch keeps interval only; undo restores old source',async()=>{
   const f=await fixture(),s=await f.read(),before=f.get();
-  const a=args(s,{source:{url:'https://youtu.be/ZyXwVuTsR98?t=9',offset_seconds:0},rows:[{order_index:0,...timed(0),words:[{word:'אחר',start:2,end:4}]}]});
+  const a=args(s,{source:{url:'https://youtu.be/ZyXwVuTsR98?t=9',offset_seconds:0},rows:[{order_index:0,...timed(0),words:[{word:'אחר',start:2,end:4}],audio_review:{row:true,words:false,note:'Synthetic fixture: row interval reviewed; words deliberately mismatched'}}]});
   const p=await f.work.preview('alice',key,a);assert.equal(p.ok,true);assert.deepEqual(p.cleared_timing_rows,[1]);
   assert.deepEqual(p.word_timing_rejected,[{order_index:0,reason:'WORD_TEXT_MISMATCH'}]);
   assert.equal(p.coverage.rows_with_timing,1);assert.equal(p.coverage.rows_with_word_timing,0);

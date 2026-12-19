@@ -206,7 +206,7 @@
   function buildVerifiedRow(orderIndex, plain, niqqud, asrWords) {
     if (!Number.isInteger(orderIndex) || orderIndex < 0 || !Array.isArray(asrWords) || asrWords.length > 800) return null;
     var p = hebrewWords(plain), v = hebrewWords(niqqud), display = rowWords(p, v);
-    if (!p.length || !display || p.length > 400 || p.some(function(w,i){ return matchForm(w) !== matchForm(display[i]); })) return null;
+    if (!p.length || !display || p.length > 400 || p.some(function(w,i){ return skeleton(w) !== skeleton(display[i]); })) return null;
     var words = [], lastS = -1, lastE = -1;
     for (var i=0; i<asrWords.length; i++) {
       var a = asrWords[i], tokens = a && typeof a.w === 'string' ? hebrewWords(a.w) : null;
@@ -216,7 +216,11 @@
       if (tokens.length) words.push({ w:tokens[0], s:a.s, e:a.e });
     }
     if (words.length !== p.length || p.some(function(w,i){ return skeleton(w) !== skeleton(words[i].w); })) return null;
-    return encodeRow(orderIndex, display, words.map(function(w){return [w.s,w.e];}));
+    var encoded = encodeRow(orderIndex, display, words.map(function(w){return [w.s,w.e];}));
+    // Storage rounds to 10 ms. A positive source duration must not become a
+    // zero-length highlight after encoding; no invented minimum duration.
+    if (decodeRow(encoded).some(function(p){return p[1]<=p[0];})) return null;
+    return encoded;
   }
 
   function noTiming(code) { var err = new Error(code); err.code = code; throw err; }

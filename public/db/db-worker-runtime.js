@@ -23,6 +23,7 @@
 //           | { id, ok: false, error: string }
 
 import { Factory, SQLITE_OPEN_READWRITE, SQLITE_OPEN_CREATE } from './sqlite-api.js?v=531';
+import { applyAssistantVideoEdit } from './assistant-video-edit.mjs?v=1';
 import { MIGRATIONS } from './migrations.js?v=1009';
 import { computeVfsOrder } from './vfs-order.js';
 import { OperationLease } from './operation-lease.js?v=869';
@@ -344,7 +345,7 @@ self.onmessage = ({ data }) => {
     }
   }
   lease.run(async () => {
-    requestId = id; operation = ['init', 'query', 'run', 'exec', 'close', 'readMaterial', 'atlasProgressSnapshot', 'installFreshMedia', 'readFreshMedia'].includes(type) ? type : 'unknown';
+    requestId = id; operation = ['init', 'query', 'run', 'exec', 'close', 'readMaterial', 'atlasProgressSnapshot', 'installFreshMedia', 'readFreshMedia', 'applyAssistantVideoEdit'].includes(type) ? type : 'unknown';
     setPhase(lease.opened ? 'transaction' : 'waiting-lock');
     if (type === 'init') {
       if (preferVfs && selectedVfs && preferVfs !== selectedVfs) throw new Error('DB_PREFERRED_STORAGE_UNAVAILABLE: storage identity mismatch');
@@ -370,6 +371,11 @@ self.onmessage = ({ data }) => {
       return { freshSnapshot: ready.length ? await readFreshMediaSnapshot({
         id: data.releaseId, session: data.session, isCurrent, query: queryRows,
       }) : null };
+    }
+    if(type==='applyAssistantVideoEdit'){
+      const videoEdit=await applyAssistantVideoEdit({request:data.request,query:queryRows,run:runSingle,exec:execMulti,inTransaction:()=>lease.inTransaction()});
+      if(videoEdit==='applied')lease.changes.record('UPDATE sentences SET he_plain=he_plain; UPDATE texts SET updated_at=updated_at;');
+      return {videoEdit};
     }
     if (type === 'atlasProgressSnapshot') return { rows: await readCommittedAtlasProgress({query:queryRows,inTransaction:() => !sqlite3.get_autocommit(db)}) };
     if (type === 'readMaterial') return { material: await readMaterial(data.textId, {

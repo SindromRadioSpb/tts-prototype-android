@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.1058";
+const CACHE_VERSION = "v3.11.1059";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -102,7 +102,7 @@ const PRECACHE_URLS = [
   "/study-library.html",
   "/css/study-video.css",
   "/css/study-video-source.css?v=788",
-  "/js/playback-source.js?v=1057",
+  "/js/playback-source.js?v=1059",
   "/js/personal-media.js?v=1048",
   "/js/youtube-timing.js?v=593",
   "/js/youtube-full-timing.js?v=557",
@@ -359,7 +359,7 @@ const PRECACHE_URLS = [
   "/js/transcribe-client.js?v=1042",
   "/js/transcribe-resume-store.js?v=1042",
   "/js/word-timing-layer.js?v=1010",
-  "/js/row-word-timing.js?v=1056",
+  "/js/row-word-timing.js?v=1059",
   "/js/live-transcribe-client.js?v=1010",
   "/js/transcribe-notice.js?v=1010",
   "/js/live-pcm-worklet.js",
@@ -391,7 +391,7 @@ const PRECACHE_URLS = [
   "/js/media-host.js?v=1031",
   // Studio Ingest W2-S5a — captions ingest (parser core + YouTube player adapter).
   "/js/captions-parse.js?v=796",
-  "/js/studio-yt-player.js?v=1058",
+  "/js/studio-yt-player.js?v=1059",
   // PAS-B — Studio agent UI (per-row 🤖 explain; весь агент-код Студии в этом модуле).
   "/js/studio-agent.js",
   // 3.11.904 — Studio row bookmarks (shared bookmarks table with the Room).
@@ -443,13 +443,14 @@ const PRECACHE_URLS = [
   "/css/studio-catalog.css?v=1052",
   "/js/studio-topics.js?v=1009",
   "/js/studio-catalog.js?v=1052",
-  "/db/local-db.js?v=1043",
+  "/db/local-db.js?v=1059",
   "/js/nakdan-derived-core.js",
   "/db/migrations.js?v=1009",
   "/db/tag.js",
   "/db/vfs-order.js",
   "/db/db-worker.js",
-  "/db/db-worker-runtime.js?v=1043",
+  "/db/db-worker-runtime.js?v=1059",
+  "/db/assistant-video-edit.mjs?v=1",
   "/db/material-read.js?v=1009",
   "/db/sqlite-api.js?v=531",
   "/db/operation-lease.js?v=869",

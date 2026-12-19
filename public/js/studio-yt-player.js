@@ -100,12 +100,12 @@
     // controls, playback fails) always wins over a stale intent. No polling/timer: intent is
     // retired by the next real event, never by a clock.
     var intent = null; // null = no pending intent, trust getPlayerState(); true/false = pending play/pause
-    var cancelSeek = null, destroyed = false;
-    function clearIntent() { intent = null; }
+    var cancelSeek = null, destroyed = false, fragmentEnd = null, completedFragment = null;
+    function clearIntent(state) { intent = null; if(state===1)completedFragment=null; }
     var adapter = {
       isYouTube: true,
-      get currentTime() { try { return player.getCurrentTime() || 0; } catch (_) { return 0; } },
-      set currentTime(t) { try { player.seekTo(Number(t) || 0, true); } catch (_) {} },
+      get currentTime() { if(completedFragment!==null)return completedFragment;try { return player.getCurrentTime() || 0; } catch (_) { return 0; } },
+      set currentTime(t) { fragmentEnd = completedFragment = null; try { player.seekTo(Number(t) || 0, true); } catch (_) {} },
       get paused() {
         if (intent !== null) return !intent;
         try {
@@ -121,12 +121,28 @@
       // bytes until Play. seekTo on an unstarted player can start playback.
       cueAt: function (seconds) {
         if (destroyed) return;
+        fragmentEnd = completedFragment = null;
         player.cueVideoById({ videoId: videoId, startSeconds: seconds });
+      },
+      _finishFragment: function () {
+        if(completedFragment!==null)return true; // cue may emit another ENDED before CUED
+        var end = fragmentEnd, duration;
+        try { duration = player.getDuration(); } catch (_) {}
+        if (end === null || !Number.isFinite(duration) || end >= duration - 0.25) return false;
+        fragmentEnd = null;completedFragment=end;
+        // endSeconds still stops playback inside the iframe even if the parent is
+        // busy (O-190). Reset only the resulting artificial end screen, without play.
+        intent = false;
+        try { player.cueVideoById({videoId:videoId,startSeconds:end}); }
+        catch (_) { completedFragment=null;return false; }
+        emit('pause');
+        return true;
       },
       play: function () { intent = true; try { player.playVideo(); } catch (_) {} return Promise.resolve(); },
       pause: function () { intent = false; try { player.pauseVideo(); } catch (_) {} },
       seekAndWait: function (seconds, options) {
         if (cancelSeek) cancelSeek();
+        completedFragment=null;
         var target = Number(seconds), end = options && options.end != null ? Number(options.end) : NaN;
         if (destroyed || !Number.isFinite(target) || target < 0) return Promise.reject(new Error('YT_SEEK_CANCELLED'));
         return new Promise(function (resolve, reject) {
@@ -143,8 +159,10 @@
             // timer cannot pause on time while the reader's main thread is busy.
             // seekTo clears endSeconds, so bounded playback must reload the range.
             if (Number.isFinite(end) && end > target) {
+              fragmentEnd = end;
               player.loadVideoById({ videoId: videoId, startSeconds: target, endSeconds: end });
             } else {
+              fragmentEnd = null;
               player.seekTo(target, true);
             }
           } catch (_) { finish(new Error('YT_SEEK_FAILED')); return; }
@@ -250,10 +268,10 @@
             },
             onStateChange: function (e) {
               if (!adapter) return;
-              adapter._clearIntent(); // any real state YouTube reports supersedes a pending play()/pause() intent
+              adapter._clearIntent(e.data); // any real state YouTube reports supersedes a pending play()/pause() intent
               if (e.data === 1) adapter._emit("play");
               else if (e.data === 2) adapter._emit("pause");
-              else if (e.data === 0) adapter._emit("ended");
+              else if (e.data === 0 && !adapter._finishFragment()) adapter._emit("ended");
               // Additive (whole-branch review 2026-07-28): fires for EVERY transition, including
               // ones with no named event above (BUFFERING=3, CUED=5, UNSTARTED=-1) — the four
               // named events above are UNCHANGED, this fires in addition to them, never instead.

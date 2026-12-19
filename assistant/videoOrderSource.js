@@ -23,6 +23,10 @@ function cleanYoutube(s) {
     offset_seconds:offset, ...(start != null ? {start_seconds:start} : {}) };
 }
 const spanOf=(v)=>v&&typeof v==='object'&&!Array.isArray(v) ? [seconds(v.start),seconds(v.end)] : [];
+function reviewKey(row,entry) {
+  const words=require('../public/js/reader-morph').words(row.hebrew_plain??row.he_plain??'');
+  return JSON.stringify([words.map(RowWordTiming.skeleton),entry.t,entry.end]);
+}
 function rowTime(r, source, o, row) {
   const hasTiming=own(r,'timing'), hasWords=own(r,'words');
   if (!hasTiming && !hasWords) return null;
@@ -31,7 +35,14 @@ function rowTime(r, source, o, row) {
   if (start==null || end==null || end<=start || Math.round((start+source.offset_seconds)*1000)<0)
     fail('ORDER_VIDEO_TIMING_INVALID','timing');
   const entry={o,t:start,end,end_o:o+1};
-  if (!hasWords) return {entry};
+  let review;
+  if(r.audio_review!==undefined){
+    const a=r.audio_review;
+    if(!a||typeof a.row!=='boolean'||typeof a.words!=='boolean'||typeof a.note!=='string'||!a.note.trim()||a.note.length>2000)fail('ORDER_AUDIO_REVIEW_INVALID','audio_review');
+    review={...a,key:reviewKey(row,entry)};
+  }
+  const base={entry,...(review?{audio_review:review}:{})};
+  if (!hasWords) return base;
   if (!Array.isArray(r.words) || r.words.length > MAX_WORDS) fail('ORDER_VIDEO_WORDS_INVALID','words');
   const words=[]; let priorStart=start, priorEnd=start;
   for (const item of r.words) {
@@ -41,9 +52,10 @@ function rowTime(r, source, o, row) {
     words.push({w:item.word.trim(),s:Math.round(s*1000),e:Math.round(e*1000)});
     priorStart=s; priorEnd=e;
   }
-  if (!words.length) return {entry};
+  if (!words.length) return base;
   const word=RowWordTiming.buildVerifiedRow(o,row.hebrew_plain,row.hebrew_niqqud,words);
-  return {entry,...(word?{word}:{word_mismatch:true})};
+  return {...base,...(word?{word}:{word_mismatch:true,
+    ...(words.some(w=>Math.round(w.e/10)<=Math.round(w.s/10))?{word_reason:'WORD_DURATION_LOST_IN_STORAGE'}:{})})};
 }
 async function mediaMeta(source, times, at, rows) {
   if (!source) return {};
@@ -62,7 +74,8 @@ async function mediaMeta(source, times, at, rows) {
     playback_source:playback,
     source:{audio},
     assistant_video_timing:{schema:'assistant-video-timing-v1',playback_revision:playback.revision,
-      current:{video_id:source.video_id,basis_sha256:basis},previous:null},
+      current:{video_id:source.video_id,basis_sha256:basis,
+        audio_reviews:times.flatMap((t,i)=>t?.audio_review?[{order_index:i,...t.audio_review}]:[])},previous:null},
     ...(words.length ? {word_timing:{schema:RowWordTiming.SCHEMA,rows:words}} : {})
   };
 }
@@ -78,7 +91,8 @@ function finalTimes(times,rows,source) {
   return rows.map((row,i)=>{
     const t=times[i];if(!t)return null;
     if(t.word_evidence){
-      return rowTime({timing:{start:t.entry.t,end:t.entry.end},words:t.word_evidence},source,i,row);
+      return rowTime({timing:{start:t.entry.t,end:t.entry.end},words:t.word_evidence,
+        ...(t.audio_review?.key===reviewKey(row,t.entry)?{audio_review:t.audio_review}:{})},source,i,row);
     }
     if(t.word){
       const morph=require('../public/js/reader-morph');
@@ -86,22 +100,41 @@ function finalTimes(times,rows,source) {
       const display=RowWordTiming.rowWords(plain,morph.words(row.hebrew_niqqud??row.he_niqqud??''));
       const layer={schema:RowWordTiming.SCHEMA,rows:[t.word]};
       const spans=display&&RowWordTiming.wordsFor(layer,i,display);
+      if(spans?.some(p=>p[1]<=p[0]))return {entry:t.entry,word_mismatch:true,word_reason:'WORD_ZERO_DURATION'};
       const verified=spans&&RowWordTiming.buildVerifiedRow(i,row.hebrew_plain??row.he_plain??'',row.hebrew_niqqud??row.he_niqqud??'',
         plain.map((w,k)=>({w,s:spans[k]?.[0],e:spans[k]?.[1]})));
-      if(!verified)return {entry:t.entry,word_mismatch:true};
+      if(!verified)return {entry:t.entry,word_mismatch:true,word_reason:'WORD_TEXT_OR_DURATION_INVALID'};
+      if(spans.some(p=>p[0]<Math.round(t.entry.t*1000)||p[1]>Math.round(t.entry.end*1000)))return {entry:t.entry,word_mismatch:true,word_reason:'WORD_OUTSIDE_ROW'};
     }
     return t;
   });
 }
 function qualityReport(times,rows,gloss=[],contextRequired=true) {
   const {rowGlossInput,rowGlossKey}=require('../publication/glossRowKey');
-  const coverage=timingCoverage(times), without=[],contextMissing=[];
+  const coverage=timingCoverage(times), without=[],contextMissing=[],diagnostics=[];
   let contextRows=0,contextWords=0,contextCovered=0;
   const hints=new Map(gloss.map(g=>[g.order_index,g]));
   const meaningful=x=>typeof x==='string'&&/[\p{L}\p{N}]/u.test(x);
   rows.forEach((row,i)=>{
     const t=times[i];
-    if(!t?.word)without.push({order_index:i,reason:!t?'NO_ROW_TIMING':t.word_mismatch?'WORD_TEXT_MISMATCH':'NO_WORD_TIMING'});
+    const reasons=[];
+    let first=null,last=null;
+    if(t?.word){
+      const morph=require('../public/js/reader-morph');
+      const display=RowWordTiming.rowWords(morph.words(row.hebrew_plain??row.he_plain??''),morph.words(row.hebrew_niqqud??row.he_niqqud??''));
+      const spans=display&&RowWordTiming.wordsFor({rows:[t.word]},i,display);
+      if(spans?.length){first=spans[0][0]/1000;last=spans.at(-1)[1]/1000;
+        if(first-t.entry.t>0.75)reasons.push('ROW_START_BEFORE_DISPLAYED_WORDS');
+        if(t.entry.end-last>0.75)reasons.push('ROW_END_AFTER_DISPLAYED_WORDS');
+      }
+    }
+    if(t?.word_mismatch)reasons.push(t.word_reason||'WORD_TEXT_MISMATCH');
+    const reviewed=!!t?.audio_review&&t.audio_review.key===reviewKey(row,t.entry)&&t.audio_review.row===true;
+    diagnostics.push({order_index:i,row_number:i+1,reasons,row_timing:t?{start:t.entry.t,end:t.entry.end}:null,
+      first_word_start:first,last_word_end:last,words_available:!!t?.word,
+      audio_review:reviewed?'agent_reported':'not_reviewed',
+      boundary_review_required:(reasons.some(r=>r.startsWith('ROW_'))||!!t?.word_mismatch)&&!reviewed});
+    if(!t?.word)without.push({order_index:i,reason:!t?'NO_ROW_TIMING':t.word_reason||(t.word_mismatch?'WORD_TEXT_MISMATCH':'NO_WORD_TIMING')});
     const input=rowGlossInput(row);if(!input)return;
     contextRows++;contextWords+=input.words.length;
     const g=hints.get(i),valid=g?.key===rowGlossKey(row)&&Array.isArray(g.glosses)&&g.glosses.length===input.words.length;
@@ -113,6 +146,8 @@ function qualityReport(times,rows,gloss=[],contextRequired=true) {
     if(missing.length)contextMissing.push({order_index:i,reason:valid?'CONTEXT_WORDS_MISSING':'CONTEXT_LAYER_MISSING_OR_STALE',word_indices:missing});
   });
   return {...coverage,full_word_timing:coverage.rows_with_word_timing===rows.length,
+    verification:'Structural text/time checks only. Audio review is an agent report, not independently verified listening.',
+    row_diagnostics:diagnostics,rows_needing_boundary_review:diagnostics.filter(d=>d.boundary_review_required).map(d=>d.row_number),
     rows_without_reliable_words:without,context:{required:contextRequired,rows_total:contextRows,
       rows_complete:contextRows-contextMissing.length,words_total:contextWords,words_covered:contextCovered,
       complete:!contextMissing.length,missing:contextMissing}};

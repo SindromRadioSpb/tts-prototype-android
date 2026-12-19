@@ -30,7 +30,7 @@
          cold start before the browser discovers the <script type="module">
          tags below. (Direction 7 Phase D.) -->
     <link rel="modulepreload" href="/db/sqlite-api.js">
-    <link rel="modulepreload" href="/db/local-db.js?v=1043">
+    <link rel="modulepreload" href="/db/local-db.js?v=1059">
     <link rel="modulepreload" href="/i18n/index.js">
 
     <!-- PWA: manifest + theme color (light/dark via media). Apple iOS
@@ -11155,7 +11155,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <!-- JSZip is loaded lazily via v3LoadJSZip() on first ZIP export/import.
      See v3LoadJSZip in the main script block below (Phase B). -->
 <script type="module">
-  import * as _ldb from '/db/local-db.js?v=1043';
+  import * as _ldb from '/db/local-db.js?v=1059';
   window.__localDB = _ldb;
   window.__localDBInitError = null;
   // Room↔Studio cross-nav (owner iPhone repro 2026-07-05): a bare `location.href` hard-navigation
@@ -14000,7 +14000,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <script src="/js/material-revision-repository.js?v=783"></script>
 <link rel="stylesheet" href="/css/study-video-source.css?v=788">
 <link rel="stylesheet" href="/css/assistant-studio.css?v=986">
-<script src="/js/playback-source.js?v=1057"></script>
+<script src="/js/playback-source.js?v=1059"></script>
 <script src="/js/personal-media.js?v=1048"></script>
 <script src="/js/youtube-timing.js?v=593"></script>
 <script src="/js/youtube-full-timing.js?v=557"></script>
@@ -14053,7 +14053,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <script src="/js/transcribe-client.js?v=1042"></script>
 <script src="/js/transcribe-resume-store.js?v=1042"></script>
 <script src="/js/word-timing-layer.js?v=1010"></script>
-<script src="/js/row-word-timing.js?v=1056"></script>
+<script src="/js/row-word-timing.js?v=1059"></script>
 <script src="/js/live-transcribe-client.js?v=1010"></script>
 <script src="/js/transcribe-notice.js?v=1010"></script>
 <!-- E1 — ядро формата «карточка текста» v1/v2 (build/detect/adapt). Чистые функции,
@@ -14083,7 +14083,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
      this page's own inline script block below (v3MediaBarRefresh/v3MediaPlayOriginal call
      window.StudioYtPlayer directly). -->
 <script src="/js/captions-parse.js?v=796"></script>
-<script src="/js/studio-yt-player.js?v=1058"></script>
+<script src="/js/studio-yt-player.js?v=1059"></script>
 
 <!-- W2-S11 graded-retell deps — corpus-vocab.js provides the canon coverage-zone engine
      (window.CorpusVocab.CFG.KNOWN_STATES/classifyZone) that studio-retell.js's
@@ -14165,7 +14165,7 @@ async function v3EnsureApkgExport() {
     // tests/i18n.smoke.js (Suite 10) валит сборку при расхождении.
     // Потребители: stale-tab guard транскрипции (studio-import.js), штамп
     // провенанса asr.codeVersion, source_client_version синка (cloud-sync.js).
-    window.APP_VERSION = "3.11.1058";
+    window.APP_VERSION = "3.11.1059";
 
     // ── LOCAL MODE (OPFS storage on device) ───────────────────────────────────
     // D5 kill switch: if a previous /api/client-config response stashed
