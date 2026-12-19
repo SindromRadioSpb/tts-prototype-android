@@ -4404,7 +4404,7 @@ function withArtifactDbLock(work) {
   artifactDbTail = done.catch(() => {});
   return done;
 }
-export function listOwnTextsForSync() {
+export async function listOwnTextsForSync() {
   return withArtifactDbLock(listOwnTextsForSyncUnlocked);
 }
 export function exportTextArtifactSnapshot(id, updatedAt, slim) {
@@ -6969,7 +6969,7 @@ async function _buildAdvancedNotesPayload(textIds, { slim = false } = {}) {
 // старой версии в lww_replace_backups + чистка occurrences заменяемого текста (FK нет).
 // `userRestore: true` — ПОЛЬЗОВАТЕЛЬСКИЙ импорт/Undo: ставит undelete-интенты для non-corpus
 // text_key бандла (пере-импорт снимает облачный tombstone). Cloud-sync/canon-автоимпорт НЕ передают.
-export function importBundle(bundleObj, opts) {
+export async function importBundle(bundleObj, opts) {
   return withArtifactDbLock(() => importBundleUnlocked(bundleObj, opts));
 }
 async function importBundleUnlocked(bundleObj, { mode = 'skip', canonVersion = null, userRestore = false, reconcileCanon = !userRestore, expectedVersion = null } = {}) {
