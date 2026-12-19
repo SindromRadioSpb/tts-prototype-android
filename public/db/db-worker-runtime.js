@@ -390,13 +390,14 @@ self.onmessage = ({ data }) => {
     // termination (back/forward cache) rolls back.
     result => { setPhase('ready'); self.postMessage({ id, ok: true, ...result, inTransaction: lease.opened && lease.inTransaction() }); },
     async error => {
+      const failurePhase = phase;
       let detail = null;
       if (String(error.code || '').startsWith('DB_LOCK_') || error.code === 'DB_STORAGE_CLOSE_FAILED') {
         try { detail = await diagnostics.capture(); } catch (_) {}
       }
       const holder = detail?.peers.find(peer => peer?.holdsLease);
       const suffix = detail ? ` [browser=${error.browserError || 'none'}; held=${detail.locks.held?.length ?? 'unknown'}; holder=${holder?.phase || 'unknown'}; holderId=${holderSummary(detail.locks)}; vfs=${selectedVfs || 'unknown'}]` : '';
-      self.postMessage({ id, ok: false, error: String(error.message || error) + suffix, code: error.code || null, diagnostics: detail,
+      self.postMessage({ id, ok: false, error: String(error.message || error) + suffix, code: error.code || null, diagnostics: detail, phase: failurePhase,
         inTransaction: lease.opened && lease.inTransaction() });
     }
   ).finally(() => { if (pending) freshOps.delete(data.token); });

@@ -67,6 +67,9 @@ jobs:
         # Disposable account and local OPFS. No production login or materials.
         run: node scripts/premium/o189-cold-assistant-smoke.cjs
 
+      - name: Verify batched learner sync and crash replay in SQLite
+        run: node scripts/premium/o189-sync-batch-smoke.cjs
+
       - name: Material identity, resume and independent tabs
         # Uses disposable OPFS and server fixtures; blocks provider requests.
         run: npm run smoke:material-reliability

@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.1061";
+const CACHE_VERSION = "v3.11.1062";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -82,9 +82,9 @@ const PRECACHE_URLS = [
   "/js/dictionary-progress-core.js?v=774",
   "/js/xlsx-core.js?v=753",
   "/js/dictionary-workbook.js?v=763",
-  "/js/dictionary-ui.js?v=1061",
+  "/js/dictionary-ui.js?v=1062",
   "/css/mediatheque.css?v=1055",
-  "/js/mediatheque-ui.js?v=1061",
+  "/js/mediatheque-ui.js?v=1062",
   "/js/mediatheque-video-queue.js?v=1055",
   "/js/mediatheque-placement.js?v=929",
   "/js/mediatheque-core.js",
@@ -113,7 +113,7 @@ const PRECACHE_URLS = [
   "/js/subtitle-row-language.js?v=582",
   "/js/subtitle-timing-status.js?v=587",
   "/js/room-media-attach.js?v=796",
-  "/js/study-video-source-ui.js?v=1061",
+  "/js/study-video-source-ui.js?v=1062",
   "/js/youtube-asr.js?v=593",
   "/js/table-source-recovery.js?v=551",
   "/js/learning-material-task.js?v=1048",
@@ -162,7 +162,7 @@ const PRECACHE_URLS = [
   "/db/fresh-media-hall-session.mjs?v=1",
   "/db/fresh-media-snapshot.mjs?v=1",
   "/db/fresh-media-receipt.mjs?v=1",
-  "/js/library-ui.js?v=1061",
+  "/js/library-ui.js?v=1062",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-reader.js?v=912",
@@ -249,7 +249,7 @@ const PRECACHE_URLS = [
   "/js/train-queue.js?v=461",
   "/js/retention-report.js?v=461",
   // CLG-P3 — Cloud Sync engine (dormant until explicit login+sync)
-  "/js/cloud-sync.js?v=1061",
+  "/js/cloud-sync.js?v=1062",
   "/js/personal-corrections.js?v=1040",
   "/js/assistant-studio.js?v=1034",
   "/css/assistant-studio.css?v=986",
@@ -425,9 +425,9 @@ const PRECACHE_URLS = [
   // i18n
   "/i18n/index.js",
   "/i18n/index.js?v=999",
-  "/i18n/locales/ru.js?v=1061",
-  "/i18n/locales/en.js?v=1061",
-  "/i18n/locales/he.js?v=1061",
+  "/i18n/locales/ru.js?v=1062",
+  "/i18n/locales/en.js?v=1062",
+  "/i18n/locales/he.js?v=1062",
   // Local DB layer (OPFS + wa-sqlite WASM glue)
   "/db/wa-sqlite.mjs",
   "/db/wa-sqlite.wasm",
@@ -443,13 +443,13 @@ const PRECACHE_URLS = [
   "/css/studio-catalog.css?v=1052",
   "/js/studio-topics.js?v=1009",
   "/js/studio-catalog.js?v=1052",
-  "/db/local-db.js?v=1061",
+  "/db/local-db.js?v=1062",
   "/js/nakdan-derived-core.js",
   "/db/migrations.js?v=1009",
   "/db/tag.js",
   "/db/vfs-order.js",
   "/db/db-worker.js",
-  "/db/db-worker-runtime.js?v=1059",
+  "/db/db-worker-runtime.js?v=1062",
   "/db/assistant-video-edit.mjs?v=1",
   "/db/material-read.js?v=1009",
   "/db/sqlite-api.js?v=531",
@@ -461,8 +461,8 @@ const PRECACHE_URLS = [
   "/db/operation-lease.js",
   "/db/runtime-diagnostics.js",
   "/db/runtime-diagnostics.js?v=544",
-  "/db/diagnostic-journal.js?v=545",
-  "/db/diagnostic-page.js?v=547",
+  "/db/diagnostic-journal.js?v=1062",
+  "/db/diagnostic-page.js?v=1062",
   "/db-diagnostics.html",
   "/db/storage-identity.js",
   "/db/jszip.min.js",

@@ -9,7 +9,7 @@ import '/js/material-open.js?v=815';
 //
 // i18n globals (window.t / applyI18n / appSetLocale) come from i18n/index.js,
 // loaded before this module; <html dir> flips to rtl for Hebrew automatically.
-import * as localDbRaw from '/db/local-db.js?v=1061';
+import * as localDbRaw from '/db/local-db.js?v=1062';
 // O-020: while the canon imports in the background, its long transaction owns the DB worker, and
 // any other BEGIN fails («cannot start a transaction within a transaction» — measured: opening a
 // text then failed for good). Room writes wait for the import; reads and the import itself go
@@ -5640,7 +5640,40 @@ function cloudSyncChangedLocalTruth(res) {
   if (Number(a.downloaded) > 0 || Number(a.updated) > 0 || Number(a.mediaUpdated) > 0 || Number(a.tombstoned) > 0 || Number(a.catalog?.applied) > 0) return true;
   return state.action === 'downloaded' || state.action === 'merged';
 }
-async function _cloudRunSync(auto) {
+let _roomCloudRunFlight = null;
+let _roomArtifactResumeTimer = null;
+let _roomArtifactResumeAttempts = 0;
+function _roomCloudScheduleResume(res) {
+  const a = res?.artifacts;
+  if (a?.error !== 'ARTIFACT_DOWNLOAD_RATE_LIMITED') {
+    clearTimeout(_roomArtifactResumeTimer);
+    _roomArtifactResumeTimer = null;
+    _roomArtifactResumeAttempts = 0;
+    return;
+  }
+  // An early focus/manual check can encounter the existing cooldown without
+  // doing new work. Do not cancel the productive pass's scheduled continuation.
+  if (!(a.downloaded || a.updated || a.mediaUpdated) || !a.coverage?.pending ||
+      _roomArtifactResumeAttempts >= 4 || !Number.isFinite(a.retryAfterMs) || a.retryAfterMs > 300000) return;
+  clearTimeout(_roomArtifactResumeTimer);
+  _roomArtifactResumeAttempts++;
+  _roomArtifactResumeTimer = setTimeout(() => {
+    _roomArtifactResumeTimer = null;
+    if (document.visibilityState === 'visible' && navigator.onLine !== false) void roomCloudMaybeResync(true);
+  }, Math.max(1000, a.retryAfterMs + 300));
+}
+function _cloudRunSync(auto) {
+  if (_roomCloudRunFlight) return _roomCloudRunFlight;
+  const flight = _cloudRunSyncOnce(auto).then(res => {
+    _roomCloudScheduleResume(res);
+    return res;
+  }).finally(() => {
+    if (_roomCloudRunFlight === flight) _roomCloudRunFlight = null;
+  });
+  _roomCloudRunFlight = flight;
+  return flight;
+}
+async function _cloudRunSyncOnce(auto) {
   const CS = window.CloudSync; if (!CS) return;
   const els = _cloudEls();
   let isOwner = false;
@@ -5648,7 +5681,14 @@ async function _cloudRunSync(auto) {
   if (els.syncBtn) els.syncBtn.disabled = true;
   if (!auto) _cloudStatus(tt('room.cloud.syncing', 'Синхронизация…'));
   let res = null;
-  try { res = await CS.fullSync(localDb, { auto: !!auto }); } catch (e) { res = { ok: false, error: String(e && e.message || e) }; }
+  const onProgress = p => {
+    let label = tt('room.cloud.syncing', 'Синхронизация…');
+    if (p.stage === 'review_download') label = tt('room.cloud.syncReviewProgress', 'Загружено событий') + ': ' + p.pulled;
+    else if (p.stage === 'artifacts') label = tt('room.cloud.textsRemaining', 'Осталось текстов') + ': ' + p.pending + ' / ' + p.total;
+    else if (p.stage === 'projection') label = tt('room.cloud.syncReviewProjection', 'Пересчёт словаря и повторений…');
+    _cloudStatus(label);
+  };
+  try { res = await CS.fullSync(localDb, { auto: !!auto, onProgress }); } catch (e) { res = { ok: false, error: String(e && e.message || e) }; }
   // Live corpora phase 4: dot's corrections of the owner's personal materials — and, since the assistant corrections
   // (plan 2026-12-11), every person's corrections ordered from their AI assistant — are applied here, after the sync
   // (this copy is current now); a second sync carries the corrected texts to the cloud and the other devices.
@@ -5688,12 +5728,13 @@ async function _cloudRunSync(auto) {
     if (a && ((a.failed && a.failed.length) || a.ok === false)) {
       artErr = true;
       const n = (a.failed && a.failed.length) || 0;
-      line += ' · 📄✗' + (n || '') + (a.error ? ' ' + a.error : '');
+      line += ' · 📄✗' + (a.error ? ' ' + a.error : '');
+      if (a.coverage?.pending) line += ' · ' + tt('room.cloud.textsRemaining', 'Осталось текстов') + ': ' + a.coverage.pending;
       const box = $('roomCloudExplain');
       if (box) {
         const first = a.failed && a.failed[0];
         box.textContent = tt('room.cloud.textsFail', 'Часть текстов не синхронизировалась') + ': '
-          + (first ? '«' + (first.title || first.key) + '» — ' + first.error + (n > 1 ? ' (+' + (n - 1) + ')' : '') : (a.error || '?'));
+          + (first ? first.error + (n > 1 ? ' (+' + (n - 1) + ')' : '') : (a.error || '?'));
         box.hidden = false;
       }
     }
@@ -5709,8 +5750,19 @@ async function _cloudRunSync(auto) {
     try { invalidateReadableSet(); } catch (_) {}
     try { applyDecorations(); } catch (_) {}
     try { refreshDueBadge(); } catch (_) {}
-  } else if (!auto || (res && res.error === 'INGEST_REJECTED')) {
-    _cloudStatus('✗ ' + tt('room.cloud.err', 'Ошибка синхронизации') + ': ' + ((res && res.error) || '?'), 'err');
+  } else if (!auto || res?.partial || res?.error === 'INGEST_REJECTED') {
+    const a = res?.artifacts;
+    const loaded = (a?.downloaded || 0) + (a?.updated || 0) + (a?.mediaUpdated || 0);
+    let message = '✗ ' + tt('room.cloud.err', 'Ошибка синхронизации') + ': ' + (res?.error || '?');
+    if (res?.stage) message += ' / ' + res.stage;
+    if (res?.cause) message += ' / ' + res.cause;
+    if (loaded) message += ' · 📄 ↓' + loaded;
+    if (a?.coverage?.pending) message += ' · ' + tt('room.cloud.textsRemaining', 'Осталось текстов') + ': ' + a.coverage.pending;
+    _cloudStatus(message, 'err');
+    if (loaded) {
+      try { invalidateReadableSet(); } catch (_) {}
+      try { refreshExternalLibrary(); } catch (_) {}
+    }
   }
   try { await _cloudRender(); } catch (_) {}
   return res;

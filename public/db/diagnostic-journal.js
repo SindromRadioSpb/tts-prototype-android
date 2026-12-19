@@ -31,6 +31,7 @@ export function readJournal(storage) {
       generation: Number.isInteger(row.generation) && row.generation >= 1 && row.generation <= 99 ? row.generation : undefined,
       version: /^\d+\.\d+\.\d+$/.test(row.version || '') ? row.version : 'unknown',
       surface: ['studio', 'room', 'other'].includes(row.surface) ? row.surface : 'other',
+      ...(row.firstFailure ? { firstFailure: safeSnapshot(row.firstFailure) } : {}),
       lifecycle: Array.isArray(row.lifecycle) ? row.lifecycle.slice(-12).map(safeSnapshot) : [],
       events: Array.isArray(row.events) ? row.events.slice(-24).map(safeSnapshot) : [],
     }));
@@ -48,6 +49,10 @@ export function createDiagnosticJournal({ storage, workerId, documentId, generat
     record(value) {
       if (!enabled()) return;
       const row = { ...safeSnapshot(value), at: now() };
+      // A late burst of rejected queued statements must not erase the first
+      // typed storage failure that made them fail. This stays content-free.
+      if (!entry.firstFailure && row.code && (row.event === 'rpc-error' || row.event === 'worker-error'))
+        entry.firstFailure = row;
       if (LIFECYCLE.has(row.event)) entry.lifecycle = [...entry.lifecycle, row].slice(-12);
       else entry.events = [...entry.events, row].slice(-24);
       try {

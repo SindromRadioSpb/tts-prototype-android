@@ -77,6 +77,23 @@ test('a newer edit made locally while waiting is not overwritten',async()=>{
   assert.equal(result.ok,true);assert.equal(f.installed.get(f.keys[1]),'2026-12-20T00:00:00Z');
   assert.deepEqual(f.attempts,f.keys);
 });
+test('645 queued texts converge over multiple rate windows without refetching committed items', async()=>{
+  const f=fixture(645,240,{remainsLimited:true});
+  const first=await run(f);
+  assert.equal(first.ok,false);assert.equal(first.coverage.pending,406);
+  f.attempts.length=0;f.nextWindow();
+  const second=await run(f);
+  assert.equal(second.ok,false);assert.equal(second.coverage.pending,167);
+  assert.equal(f.attempts[0],f.keys[239]);
+  f.attempts.length=0;f.nextWindow();
+  const last=await run(f);
+  assert.equal(last.ok,true);assert.deepEqual(last.coverage,{total:645,pending:0});
+  assert.equal(last.downloaded,167);assert.deepEqual(f.attempts,f.keys.slice(478));
+  f.attempts.length=0;f.nextWindow();
+  const synced=await run(f);
+  assert.equal(synced.ok,true);assert.deepEqual(synced.coverage,{total:645,pending:0});assert.deepEqual(f.attempts,[]);
+});
+
 test('a long Retry-After is not overridden',async()=>{
   const f=fixture(3,2,{retryAfter:'120'});const result=await run(f);
   assert.equal(f.renewals(),0);assert.equal(result.retryAfterMs,120000);assert.equal(result.ok,false);
