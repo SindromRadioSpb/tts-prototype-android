@@ -1,0 +1,165 @@
+'use strict';
+// Disposable public corpus, actual server and Chromium, synthetic mic, no external traffic.
+const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const assert=require('node:assert/strict');
+const {spawn}=require('node:child_process');
+const {chromium}=require('playwright');
+const sqlite=require('sqlite3');
+const {smokeServerEnv,SMOKE_SERVER_BOOTSTRAP,waitForSmokeServer,waitForSmokeHealth}=require('../smoke-server-env');
+const Timing=require('../../public/js/row-word-timing');
+
+const root=path.resolve(__dirname,'../..');
+const out=path.join(root,'.tmp/spoken-browser');
+const dir=fs.mkdtempSync(path.join(os.tmpdir(),'lp-spoken-'));
+async function seed() {
+  const db=new sqlite.Database(path.join(dir,'app.db'));
+  const run=(sql,p=[])=>new Promise((res,rej)=>db.run(sql,p,e=>e?rej(e):res()));
+  const sha='a'.repeat(64);
+  try {
+    await run("INSERT INTO users (id,role) VALUES ('speak-test','owner')");
+    await run("INSERT INTO published_corpora VALUES ('s','s','Series','','DRAFT_ACTIVE',NULL,'speak-test','speak-test','2026','2026')");
+    await run("INSERT INTO publication_drafts VALUES ('d','s',1,1,'PUBLISHED',NULL,'speak-test','speak-test','2026','2026')");
+    await run("INSERT INTO published_corpus_editions VALUES ('e','s',1,'d','{}',?,3,0,0,1,'x',1,?,'speak-test','2026')",[sha,sha]);
+    const fixtures=[
+      ['שלום, מה נשמע היום?', 'שָׁלוֹם, מַה נִּשְׁמָע הַיּוֹם?', 'Привет, как сегодня дела?', 'Разговор в начале рабочего дня'],
+      ['שלום לכולם, בוקר טוב!', 'שָׁלוֹם לְכֻלָּם, בֹּקֶר טוֹב!', 'Всем привет, доброе утро!', 'Утреннее интервью'],
+      ['הוא אמר שלום ויצא.', 'הוּא אָמַר שָׁלוֹם וְיָצָא.', 'Он поздоровался и вышел.', 'На улице в Тель-Авиве'],
+    ];
+    for(const [i,[plain,he,ru,title]] of fixtures.entries()) {
+      const words=plain.replace(/[.?!,]/g,'').split(' ').map((w,k)=>({w,s:10000+k*500,e:10500+k*500}));
+      const text={rows:[{hebrew_plain:plain,hebrew_niqqud:he,russian:ru,order_index:0}],source_meta:{
+        source:{audio:{video:{videoId:'LPtest1234'+i},timing:{entries:[{t:10,end:12,o:0}]}}},
+        word_timing:i===0?{schema:Timing.SCHEMA,rows:[Timing.buildVerifiedRow(0,plain,he,words)]}:null
+      }};
+      await run("INSERT INTO published_corpus_edition_items VALUES (?,'e',?,?,?,?,?, ?,?,1,1,0,'test','2026',0,0,0,1)",
+        ['i'+i,'source'+i,'work-'+i,i+1,title,'Channel',JSON.stringify({library:{texts:[text]}}),String(i).repeat(64)]);
+    }
+    await run("UPDATE published_corpora SET status='PUBLISHED',current_edition_id='e' WHERE corpus_id='s'");
+  } finally {await new Promise(r=>db.close(r));}
+}
+
+(async()=>{
+  fs.mkdirSync(out,{recursive:true});
+  const child=spawn(process.execPath,['-e',SMOKE_SERVER_BOOTSTRAP],{cwd:root,env:smokeServerEnv(dir,0),stdio:['ignore','ignore','pipe','ipc']});
+  let browser;
+  const log=[];
+  child.stderr.on('data',x=>log.push(String(x).slice(-400)));
+  try {
+    const base='http://127.0.0.1:'+await waitForSmokeServer(child,30000);
+    await waitForSmokeHealth(base,{timeoutMs:30000});
+    await seed();
+    const api=await fetch(base+'/api/mediatheque/examples?q='+encodeURIComponent('שלום'));
+    assert.equal(api.headers.get('cache-control'),'no-store');
+    const result=await api.json();
+    assert.equal(result.total,3,JSON.stringify(result));
+    assert.equal((await fetch(base+'/api/mediatheque/examples?q=123')).status,400);
+    browser=await chromium.launch({channel:process.env.LP_BROWSER_CHANNEL || 'chrome',args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']});
+    for(const [lang,width] of [['ru',1366],['ru',380],['he',380],['en',390]]) {
+      const context=await browser.newContext({viewport:{width,height:900},permissions:['microphone'],colorScheme:lang==='he'?'dark':'light'});
+      const p=await context.newPage(), errors=[], outbound=[];
+      p.setDefaultTimeout(6000);
+      p.on('pageerror',e=>errors.push(e.message));
+      await p.route('**/*',r=>{
+        const url=r.request().url();
+        if(url.startsWith(base+'/') || url.startsWith('blob:')) return r.continue();
+        outbound.push(url.split('?')[0]);
+        if(url.startsWith('https://generativelanguage.googleapis.com/v1beta/auth_tokens'))
+          return r.fulfill({json:{name:'test'},headers:{'access-control-allow-origin':'*','access-control-allow-headers':'*','access-control-allow-methods':'POST, OPTIONS'}});
+        return r.abort();
+      });
+      await p.addInitScript(locale=>{
+        if (window!==top) return;
+        localStorage.setItem('app.locale',locale);
+        const gum=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+        navigator.mediaDevices.getUserMedia=async opts=>{window.stream=await gum(opts);return window.stream;};
+        window.YT={Player:class {
+          constructor(el,{events}) {this.events=events;setTimeout(()=>events.onReady(),0);}
+          loadVideoById(x) {window.fragment=x;this.events.onStateChange({data:1});}
+          getCurrentTime() {return window.fragment.startSeconds;}
+          getAvailablePlaybackRates(){return [1,0.75];}
+          setPlaybackRate(rate){window.rate=rate;}
+          pauseVideo(){} destroy(){}
+        }};
+        window.WebSocket=class {
+          constructor(){setTimeout(()=>this.onopen(),10);}
+          send(input) {
+            const msg=JSON.parse(input);
+            if(msg.setup)this.onmessage({data:'{"setupComplete":{}}'});
+            if(msg.realtimeInput?.audio)window.pcm=true;
+            if(msg.realtimeInput?.activityEnd)this.onmessage({data:JSON.stringify({serverContent:{inputTranscription:{text:'שלום מה נשמע היום'}}})});
+          }
+          close(){this.onclose?.({code:1000});}
+        };
+      },lang);
+      try {
+        const resp=await p.goto(base+'/speaking.html');
+        assert.match(resp.headers()['permissions-policy'],/microphone=\(self\)/);
+        await p.waitForSelector('#he mark');
+        assert.equal(await p.locator('#list button').count(),3);
+        assert.equal(await p.locator('html').getAttribute('dir'),lang==='he'?'rtl':'ltr');
+        const fits=async()=>assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),lang+' '+width);
+        await fits();
+        await p.screenshot({path:path.join(out,lang+'-'+width+'.png'),fullPage:true});
+        if(lang==='ru' && width===1366) {
+          await p.click('#slow'); await p.click('#single');
+          await p.waitForFunction(()=>window.rate===0.75);
+          assert.deepEqual(await p.evaluate(()=>window.fragment),{videoId:'LPtest12340',startSeconds:10,endSeconds:10.5});
+          await p.click('#around'); assert.equal(await p.evaluate(()=>window.fragment.endSeconds),11.5);
+          await p.click('#line');assert.equal(await p.evaluate(()=>window.fragment.endSeconds),12);
+          await p.click('#mic');await p.waitForSelector('#mic[data-active]');await p.waitForTimeout(400);await p.click('#mic');
+          await p.waitForSelector('#audio:visible');
+          assert.ok(await p.evaluate(()=>window.stream.getTracks().every(x=>x.readyState==='ended')));
+          assert.ok(outbound.every(x=>x.startsWith('https://www.youtube.com/embed/')));
+          await p.click('#discard');assert.ok(await p.isHidden('#audio'));
+          await p.click('#cloud summary');await p.fill('#key','TEST-ONLY');await p.click('#live');
+          await p.waitForSelector('#mic[data-active]');await p.waitForFunction(()=>window.pcm);
+          await p.click('#mic'); await p.waitForSelector('#compare:enabled'); await p.click('#compare');
+          assert.match(await p.innerText('#comparison'),/4 \/ 4/);
+          assert.equal(await p.inputValue('#key'),'');
+          await p.fill('#draft','שלום сегодня');await p.click('#compare');
+          assert.match(await p.innerText('#comparison'),/1 \/ 4/);
+          await p.click('#mentor');assert.doesNotMatch(await p.inputValue('#prompt'),/сегодня$/);
+          await p.check('#include');assert.match(await p.inputValue('#prompt'),/сегодня$/);
+          await p.click('#close');
+          await p.click('#save');await p.click('#easy');
+          assert.ok(await p.isHidden('#he'));await p.click('#reveal');assert.ok(await p.isVisible('#he'));
+          await p.click('#saved');await p.click('#savedList button:first-child');
+          await p.waitForSelector('#save[aria-pressed=true]');
+          await p.click('#list button:nth-child(2)');assert.ok(await p.isHidden('#single'));
+          await p.click('#mic');await p.waitForSelector('#mic[data-active]');
+          await p.click('#list button:nth-child(3)');
+          assert.ok(await p.evaluate(()=>window.stream.getTracks().every(x=>x.readyState==='ended')));
+          await p.fill('#word','привет');await p.click('#search button.primary');
+          await p.waitForFunction(()=>document.querySelectorAll('#list button').length===2);
+          const scene=require('../../public/js/speaking-core').encodeScene(['איפה אתה?', 'איך הגעת?', 'מה תרצה?'].map(question=>({question,starter:'אני…'})));
+          const focus=result.examples[0].id;
+          await p.goto(base+'/speaking.html#'+new URLSearchParams({q:'שלום',focus,scene}));
+          await p.waitForSelector('#conversation:visible');
+          assert.equal(await p.innerText('#question'),'איפה אתה?');
+          await p.click('#hint');assert.equal(await p.innerText('#help'),'אני…');
+          await p.selectOption('#scene','work');
+          assert.match(await p.innerText('#question'),/מחלקה/);
+          await p.goto(base+'/speaking.html#'+new URLSearchParams({q:'שלום',focus:'f'.repeat(24)}));
+          await p.waitForFunction(()=>document.querySelector('#notice').textContent.includes('недоступна'));
+          assert.ok(await p.isHidden('.workspace'));
+          await p.goto(base+'/mediatheque.html');
+          await p.waitForSelector('a[href="/speaking.html"]');
+          await p.click('a[href="/speaking.html"]');await p.waitForSelector('.sheet');
+        }
+        await p.click('[data-level="2"]');await p.click('#hint');await p.click('#turn');
+        assert.match(await p.innerText('#instruction'),/2 \/.?3/);
+        await fits();
+        assert.deepEqual(errors,[]);
+        console.log(lang,width,'OK');
+      } catch(err) {
+        console.error(errors,await p.locator('body').innerText().then(s=>s.slice(0,600)));
+        throw err;
+      } finally { await context.close(); }
+    }
+  } catch(e) { console.error(log.slice(-3));throw e; }
+  finally {
+    if(browser)await browser.close();
+    if (child.exitCode===null) {const end=new Promise(r=>child.once('exit',r));child.kill();await end;}
+    fs.rmSync(dir,{recursive:true,force:true,maxRetries:3});
+  }
+})().catch(e=>{console.error(e);process.exitCode=1;});

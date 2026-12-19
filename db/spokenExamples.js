@@ -1,0 +1,193 @@
+'use strict';
+// Inverted index over the current public Mediatheque. Only the displayed fields
+// are packed in memory. Never persist audio, private material or source passports.
+// Look up the current edition and its read/stream permissions on every request.
+const { deflateRawSync, inflateRawSync } = require('node:zlib');
+const CHUNK = 32;
+const Morph = require('../public/js/reader-morph');
+const Clock = require('../public/js/playback-source');
+const Timing = require('../public/js/row-word-timing');
+const { createHash } = require('node:crypto');
+const plain = s => String(s || '').normalize('NFC').replace(/[\u0591-\u05bd\u05bf\u05c1\u05c2\u05c4\u05c5\u05c7]/gu, '')
+  .replace(/['’]/g,'׳').replace(/"/g,'״').toLowerCase().replace(/ё/g, 'е');
+const russian = s => plain(s).match(/[а-я]+/gu) || [];
+const content = row => ({ he: String(row.hebrew_plain || row.he || row.hebrew_niqqud || ''),
+  pointed: String(row.hebrew_niqqud || row.he_niqqud || ''), ru: String(row.russian || row.ru || '') });
+const keyOf = item => [item.slug, item.public_work_id, item.snapshot_sha256].join(':');
+const anchorKey = item => createHash('sha256').update(keyOf(item)).digest('hex').slice(0, 18);
+const anchor = (item, row) => anchorKey(item) + row.toString(16).padStart(6,'0');
+
+function queryTerms(query, prefixes) {
+  if (typeof query !== 'string' || query.length > 80) return [];
+  const q = plain(query.trim());
+  if (/^[а-я]{1,48}$/u.test(q)) return [q];
+  if (!/^[א-ת][א-ת׳״]{0,47}$/u.test(q)) return [];
+  return prefixes ? [q, ...Array.from('והבכלמש', p => p + q)] : [q];
+}
+
+async function projection(text, item) {
+  const rows = text.rows || [];
+  let spans = [], layer = null, videoId = null;
+  try {
+    const raw = text.source_meta || text.source_meta_json;
+    const meta = typeof raw === 'string' ? Clock.parseMeta(raw) : raw;
+    const audio = meta.source?.audio || meta.source?.captions || meta.audio;
+    const binding = Object.hasOwn(meta,'playback_source') ? Clock.validate(meta.playback_source) : Clock.fromLegacy(audio);
+    const view = await Clock.youtubeView(audio, rows, binding);
+    if (item.media.videoId && item.media.videoId === view.video?.videoId && view.entries && !audio?.timingDropReason) {
+      videoId = view.video.videoId;
+      spans = Timing.spansFromEntries(view.entries, rows.length);
+      layer = Timing.shiftWordTiming(meta.word_timing, view.offset_ms || 0, rows.length);
+    }
+  } catch (_) { /* Unusable clock or source. Text search still works. */ }
+  const words = new Map((layer?.rows || []).map(r => [r.o, r]));
+  function at(i) {
+    const row = content(rows[i]);
+    const p = Morph.words(row.he), n = Morph.words(row.pointed);
+    // Pointing may remove vowel letters. Never attach a changed word to an
+    // unrelated token simply because both versions have the same length.
+    const aligned = n.length === p.length && n.length > 0 && n.every((w,k) =>
+      plain(w).replace(/[יו]/g,'') === plain(p[k]).replace(/[יו]/g,''));
+    const tokens = aligned ? n : p;
+    const span = spans[i];
+    const range = span && Number.isFinite(span[1]) && span[1] > span[0] && span[0] >= 0 &&
+      (!item.media.durationSeconds || span[1] <= item.media.durationSeconds * 1000 + 250) ? span : null;
+    const timing = words.get(i);
+    const pairs = range && timing && (!n.length || aligned)
+      ? Timing.wordsFor({ rows: [timing] }, i, tokens) : null;
+    const safe = pairs?.every(([a,b], j) => a >= range[0] - 10 && b <= range[1] + 10 &&
+      b > a && (!j || pairs[j-1][1] <= a)) ? pairs : null;
+    return { text: aligned ? row.pointed : row.he, plain: row.he, ru: row.ru, p, tokens, range, pairs: safe };
+  }
+  return { at, count: rows.length, videoId };
+}
+
+// One posting per term and row, even when the same word occurs twice or
+// vocalization omits a mater lectionis. The player exposes each occurrence.
+async function indexOfRows(view) {
+  const chunks = [], batch = [];
+  const postings = new Map(), rank = new Uint16Array(view.count);
+  for (let i = 0; i < view.count; i++) {
+    const { p, tokens, text, plain:surface, ru, range, pairs } = view.at(i);
+    batch.push([text,surface,ru,range,pairs]);
+    if (batch.length === CHUNK || i === view.count-1) {
+      chunks.push(deflateRawSync(JSON.stringify(batch),{level:1}));
+      batch.length = 0;
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    const terms = new Set([...p.map(plain), ...tokens.map(plain), ...russian(ru)]);
+    rank[i] = (pairs ? 0 : range ? 1000 : 2000) + (ru ? 0 : 100) + Math.min(99, Math.abs(p.length - 6));
+    for (const term of terms) {
+      const prior = postings.get(term);
+      if (prior == null) postings.set(term, i);
+      else if (typeof prior === 'number') postings.set(term, [prior, i]);
+      else prior.push(i);
+    }
+  }
+  return { postings, rank, videoId:view.videoId, chunks };
+}
+
+function example(item, view, i, terms) {
+  const chunk = JSON.parse(inflateRawSync(view.chunks[Math.floor(i/CHUNK)]).toString());
+  const [text,surface,ru,range,pairs] = chunk[i % CHUNK];
+  const r = { text, plain:surface, p:Morph.words(surface), ru, range, pairs };
+  const matches = [];
+  const canPlay = item.public_stream_allowed === 1 && !!r.range;
+  const all = Morph.tokenize(r.text).filter(t => t.isWord);
+  all.forEach(({text,start,end}, k) => {
+    if (!terms.includes(plain(text)) && !terms.includes(plain(r.p[k]))) return;
+    const pairs = canPlay && r.pairs;
+    const clip = pairs && pairs[k];
+    const context = pairs && [pairs[Math.max(0,k-2)][0], pairs[Math.min(pairs.length-1,k+2)][1]];
+    matches.push({start, end, clip: clip || null, context: context || null});
+  });
+  return { id: anchor(item, i), ref: item.ref, title: item.title, source: item.creator, line: i + 1,
+    he: r.text, plain: r.plain, ru: r.ru, matches, videoId: canPlay ? view.videoId : null,
+    range: canPlay ? r.range : null };
+}
+
+function createSpokenExamples({ catalog, read, maxSnapshots = 1024 }) {
+  const cache = new Map();
+  let running;
+  async function sync() {
+    const list = await catalog();
+    const current = new Set(list.map(keyOf));
+    for (const key of cache.keys()) if (!current.has(key)) cache.delete(key);
+    const indexed = new Map(cache);
+    for (const item of list) {
+      const key = keyOf(item);
+      let entry = indexed.get(key);
+      if (!entry) {
+        const live = await read(item);
+        if (!live) continue;
+        entry = await indexOfRows(await projection(live.text, item));
+        cache.set(key, entry);
+        if (cache.size > maxSnapshots) cache.delete(cache.keys().next().value);
+        // Yield between immutable snapshots even when using an in-memory reader.
+        await new Promise(resolve => setImmediate(resolve));
+      }
+      indexed.set(key, entry);
+    }
+    return indexed;
+  }
+  function prepare() {
+    if (!running) running = sync().finally(() => { running = null; });
+    return running;
+  }
+  async function search({query, prefixes = false, offset = 0, limit = 10, focus = ''} = {}) {
+    const terms = queryTerms(query, prefixes);
+    if (!terms.length || !Number.isSafeInteger(offset) || offset < 0 || !Number.isInteger(limit) || limit < 1 || limit > 12 ||
+        typeof prefixes !== 'boolean' || typeof focus !== 'string' || (focus && !/^[0-9a-f]{24}$/.test(focus)))
+      return {ok:false, error:'BAD_WORD_QUERY'};
+    // Re-read the catalog after a cold fill so withdrawal during a build takes effect.
+    let list = await catalog(), indexed = cache;
+    if (list.some(item => !cache.has(keyOf(item)))) {
+      indexed = await prepare();
+      list = await catalog();
+    }
+    const groups = [];
+    let total = 0, coverage = 0;
+    for (const item of list) {
+      const idx = indexed.get(keyOf(item));
+      if (!idx) continue;
+      coverage++;
+      const hits = new Map();
+      for (const term of terms) {
+        const posting = idx.postings.get(term);
+        if (posting == null) continue;
+        for (const row of typeof posting === 'number' ? [posting] : posting)
+          if (!hits.has(row)) hits.set(row, (item.public_stream_allowed === 1 ? idx.rank[row] : 2000) + (term === terms[0] ? 0 : 300));
+      }
+      if (!hits.size) continue;
+      const rows = [...hits.keys()].sort((a,b) => hits.get(a)-hits.get(b) || a-b);
+      groups.push({item, rows, rank:hits.get(rows[0]),
+        target:focus && anchorKey(item)===focus.slice(0,18) ? parseInt(focus.slice(18),16) : -1});
+      total += rows.length;
+    }
+    groups.sort((a,b) => a.rank-b.rank || b.item.published_at.localeCompare(a.item.published_at));
+    // Rotate sources before repeating a programme. A saved or assistant link
+    // resolves the exact snapshot and row, never the nearest surviving result.
+    const page = [];
+    let count = 0, found = false;
+    for (let k = 0, active = groups; active.length && (count < offset+limit || (focus && !found)); k++) {
+      const next = [];
+      for (const group of active) {
+        const {item,rows} = group, i = rows[k];
+        if (count >= offset && count < offset+limit) page.push({item,i});
+        if (focus && !found && group.target === i) {
+          found = true;
+          if (count < offset || count >= offset+limit) page.unshift({item,i});
+        }
+        count++;
+        if (rows.length > k+1) next.push(group);
+      }
+      active = next;
+    }
+    const examples = page.map(({item,i}) => example(item,indexed.get(keyOf(item)),i,terms));
+    return { ok:true, query:terms[0], total, sources:groups.length, coverage, available:list.length,
+      next:offset+limit < total ? offset+limit : null, examples };
+  }
+  search.prepare = async () => (await prepare()).size;
+  return search;
+}
+module.exports = {createSpokenExamples, queryTerms};

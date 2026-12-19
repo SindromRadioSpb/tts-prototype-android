@@ -2612,6 +2612,10 @@
     var ctxPosLine = cpt
       ? '<div class="rm-alts" dir="ltr"><span class="rm-alts-k">' + escapeHtml(tt("room.morph.contextSuggests", "по контексту, возможно")) + ":</span> " + escapeHtml(tt(cpt[0], cpt[1])) + "</div>"
       : "";
+    var spokenWord = stripNiqqud(card.word || card.niqqud || "");
+    var spokenLink = /^[א-ת][א-ת׳״]{0,47}$/.test(spokenWord) && typeof window.appGetLocale === 'function'
+      ? '<div class="rm-actions"><a class="rm-link" target="_blank" rel="noopener noreferrer" href="/speaking.html#q=' + encodeURIComponent(spokenWord) + '">' +
+        escapeHtml(({ru:'Услышать в Медиатеке', en:'Hear in the media library', he:'האזנה במדיה'})[window.appGetLocale()] || 'Audio dictionary') + ' ↗</a></div>' : "";
     var linkLabel = card.pealim_direct ? tt("room.morph.pealimPage", "Открыть на Pealim") : tt("room.morph.pealimSearch", "Искать на Pealim");
     var link = card.pealim_url
       ? '<a class="rm-link" href="' + escapeHtml(card.pealim_url) + '" target="_blank" rel="noopener noreferrer">' + escapeHtml(linkLabel) + " ↗</a>"
@@ -2716,6 +2720,7 @@
       '<div class="rm-reading-heading">' + (_activeOcc ? '<span class="rm-alts-k">' + escapeHtml((card.pos === 'propernoun' ? tt('analysis.name', 'Имя') : tt('analysis.lemma', 'Словарная форма'))) + ':</span> ' : '') + '<bdi class="rm-reading-he" dir="rtl" lang="he">' + escapeHtml(card.lemma || card.word) + '</bdi>' +
       (card.pos ? ' <span class="rm-reading-pos">· ' + escapeHtml(posText(card.pos)) + '</span>' : '') + '</div>' +
       meaning + meaningEditor + '</div>';
+    head += spokenLink;
     var dictionaryDetails = scopedProvenance + lemmaMeaning + formLine + (_activeOcc ? '' : altLine) + ctxPosLine + usageHtml(card) + '<div class="rm-rows">' + rows + "</div>" + procliticHtml(card) + fam + conj;
     var occurrence = aiOccurrence();
     var contextual = !!(occurrence && !reviewed);
