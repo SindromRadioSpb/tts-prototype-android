@@ -50,6 +50,29 @@ test('classifyClose', () => {
   assert.equal(L.classifyClose(1006, ''), 'network');
 });
 
+test('depleted Google prepayment before setup is final even with a 1011 socket code',async()=>{
+  const rejection='Your prepayment credits are depleted. Please go to AI Studio to manage your project';
+  assert.equal(L.classifyClose(1011,rejection),'NO_CREDITS');
+  assert.equal(L.classifyClose(1008,'Your prepay balance is depleted'),'NO_CREDITS');
+  assert.equal(L.classifyClose(1011,'Billing account is disabled'),'BILLING');
+  let n=0;
+  class NoCredits extends ScriptedWS {
+    send(){this.onclose({code:1011,reason:rejection});}
+  }
+  const opts={setup:L.buildSetup({pushToTalk:true}),onRetry:()=>assert.fail('must not retry')};
+  await assert.rejects(L.connectForRecording({fetch:async()=>{n++;return tokenFetch()},WebSocket:NoCredits},opts),{code:'NO_CREDITS'});
+  assert.equal(n,1);
+  for(const [status,message,code] of [[402,'','BILLING'],[403,rejection,'NO_CREDITS'],[429,rejection,'NO_CREDITS'],[503,rejection,'NO_CREDITS']]){
+    await assert.rejects(L.connectForRecording({fetch:async()=>({ok:false,status,json:async()=>({error:{message}})})},opts),{code});
+  }
+});
+test('explicit billing message in the setup frame wins over a generic socket close',async()=>{
+  class Billing extends ScriptedWS {
+    send(){this.onmessage({data:JSON.stringify({error:{code:402,message:'Your prepayment credits are depleted.'}})});}
+  }
+  await assert.rejects(L.connectForRecording({fetch:tokenFetch,WebSocket:Billing},{setup:L.buildSetup({})}),{code:'NO_CREDITS'});
+});
+
 test('a server close is not proof of overload; retry only before setup with a fresh token',async()=>{
   assert.equal(L.classifyClose(1011,'internal error'),'service');
   assert.equal(L.classifyClose(1011,'quota exceeded'),'QUOTA');

@@ -52,6 +52,7 @@
          surface stylesheet below, preserving old/new SW compatibility. -->
     <link rel="stylesheet" href="/css/visual-foundations.css">
     <link rel="stylesheet" href="/css/app-nav.css?v=1004">
+    <link rel="stylesheet" href="/css/live-key-settings.css?v=1067">
     <link rel="stylesheet" href="/css/publication-center.css?v=643">
 
     <style>
@@ -12056,10 +12057,38 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 
                             <div id="localTtsDiagnostics" class="v3-help classic-help-block" style="display:none;"></div>
 
-                            <!-- GCP Cloud TTS per-user API key (shown when Online TTS provider selected) -->
-                            <div id="gcpTtsKeyGroup" style="display:none; margin-top:10px; padding:10px 12px; background:#f0f8ff; border:1px solid #b3d9ff; border-radius:8px;">
-                                <label class="input-label" style="margin-bottom:6px; display:block;">🔑 <span data-i18n="classic.gcpTtsKeyLabel">GCP TTS API Key</span> <span style="font-weight:400; color:#6c757d;" data-i18n="classic.gcpTtsKeySubtitle">(ваш личный ключ — Google Cloud Console)</span></label>
+                            <button type="button" class="btn-secondary lk-shortcut" data-open-key="ttsSettings" data-lk="ttsSettings">Ключ для озвучки</button>
+                        </div>
+                    </details>
+
+                    <details id="classicKeysCard" class="classic-card classic-disclosure" open>
+                        <summary class="classic-disclosure-summary">
+                            <span class="classic-card-title" data-lk="guide">Ключи по задачам</span>
+                            <span class="classic-card-subtitle" data-lk="guideHelp">Для разных задач можно использовать один ключ или разные.</span>
+                        </summary>
+                        <div class="classic-card-body">
+                            <details id="studioFileKey" class="lk-row">
+                                <summary><span class="lk-title" data-lk="filesTitle"></span><span class="lk-summary" data-usage="files"></span></summary>
+                                <div id="studioFileKeySlot">
+                                  <div id="fileKeyFields" class="v3-import-asr-key">
+                                    <p class="lk-note" data-lk="files"></p>
+                                    <input type="password" id="v3ImportAsrKey" autocomplete="off" spellcheck="false" data-i18n-placeholder="studio.import.asrKeyPlaceholder" placeholder="Ключ Gemini (AIza… или AQ.…)">
+                                    <button type="button" class="btn-secondary" onclick="StudioImport.saveAsrKey()" data-i18n="studio.import.asrKeySave">Сохранить</button>
+                                    <button type="button" class="btn-secondary" onclick="StudioImport.clearAsrKey()" data-i18n="studio.import.asrKeyClear">Убрать</button>
+                                    <div id="v3ImportAsrKeyState" class="v3-import-asr-key-state" role="status" aria-live="polite"></div>
+                                    <p class="lk-note" data-lk="filesHelp"></p>
+                                    <a href="https://aistudio.google.com/api-keys" target="_blank" rel="noopener noreferrer" data-lk="get"></a>
+                                  </div>
+                                </div>
+                            </details>
+                            <details id="liveKeyGroup" class="lk-row" hidden></details>
+
+                            <details class="lk-row" id="ttsSettings">
+                                <summary><span class="lk-title" data-lk="ttsTitle"></span><span class="lk-summary" data-usage="tts"></span></summary>
+                            <div id="gcpTtsKeyGroup" style=" margin-top:10px; padding:10px 12px; background:#f0f8ff; border:1px solid #b3d9ff; border-radius:8px;">
+                                <label for="gcpTtsApiKeyInput" class="input-label" style="margin-bottom:6px; display:block;">🔑 <span data-i18n="classic.gcpTtsKeyLabel">GCP TTS API Key</span> <span style="font-weight:400; color:#6c757d;" data-i18n="classic.gcpTtsKeySubtitle">(ваш личный ключ — Google Cloud Console)</span></label>
                                 <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+                                    <span class="lk-note" style="flex-basis:100%" data-lk="tts"></span>
                                     <input type="password" id="gcpTtsApiKeyInput"
                                            placeholder="AIzaSy…"
                                            autocomplete="off" spellcheck="false"
@@ -12081,6 +12110,55 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
                                     <a class="byokSetupGuideLink" href="/docs/BYOK_SETUP.md" target="_blank" rel="noopener" style="color:#1B4FB8;" data-i18n="classic.byokSetupGuideLink">Полная инструкция</a>
                                 </div>
                             </div>
+                            </details>
+
+                            <details class="lk-row" id="geminiSettings">
+                                <summary><span class="lk-title" data-lk="geminiTitle"></span><span class="lk-summary" data-usage="gemini"></span></summary>
+                            <div id="geminiKeyGroup" style=" margin-top:10px; padding:10px 12px; background:#f8f9fa; border:1px solid #e9ecef; border-radius:8px;">
+                                <label for="geminiApiKeyInput" class="input-label" style="margin-bottom:6px; display:block;">🔑 <span data-i18n="classic.geminiKeyLabel">Gemini API Key</span> <span style="font-weight:400; color:#6c757d;" data-i18n="classic.geminiKeySubtitle">(ваш личный ключ — Google AI Studio)</span></label>
+                                <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+                                    <span class="lk-note" style="flex-basis:100%" data-lk="gemini"></span>
+                                    <input type="password" id="geminiApiKeyInput"
+                                           placeholder="AIzaSy… / AQ.…"
+                                           autocomplete="off" spellcheck="false"
+                                           style="flex:1; min-width:200px; padding:7px 10px; border:1px solid #ced4da; border-radius:6px; font-size:13px; font-family:monospace; background:#fff;">
+                                    <button class="btn-secondary" onclick="geminiKeySave()" style="padding:5px 12px; white-space:nowrap;" title="Save key in this browser (localStorage)">💾 <span data-i18n="classic.geminiKeySave">Сохранить</span></button>
+                                    <button class="btn-secondary" onclick="geminiKeyClear()" style="padding:5px 10px; color:#c62828; border-color:#ffcdd2;" title="Remove saved key from browser">🗑️</button>
+                                </div>
+                                <div id="geminiKeyStatus" style="margin-top:6px; font-size:12px; color:#6c757d;"></div>
+                                <div style="margin-top:6px; font-size:11px; color:#6c757d; line-height:1.4;">
+                                    <span data-i18n="classic.geminiKeyStorageNote">Ключ хранится только в вашем браузере и передаётся серверу при каждом переводе по HTTPS. Получить ключ:</span>
+                                    <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener" style="color:#1B4FB8;">aistudio.google.com/app/apikey</a>
+                                    &nbsp;·&nbsp;
+                                    <a class="byokSetupGuideLink" href="/docs/BYOK_SETUP.md" target="_blank" rel="noopener" style="color:#1B4FB8;" data-i18n="classic.byokSetupGuideLink">Полная инструкция</a>
+                                </div>
+                            </div>
+                            </details>
+
+                            <details class="lk-row" id="translateSettings">
+                                <summary><span class="lk-title" data-lk="translationTitle"></span><span class="lk-summary" data-usage="translate"></span></summary>
+                            <div id="gcpTranslateKeyGroup" style=" margin-top:10px; padding:10px 12px; background:#f0f8ff; border:1px solid #b3d9ff; border-radius:8px;">
+                                <label for="gcpTranslateApiKeyInput" class="input-label" style="margin-bottom:6px; display:block;">🔑 <span data-i18n="classic.gcpTranslateKeyLabel">GCP Translate API Key</span> <span style="font-weight:400; color:#6c757d;" data-i18n="classic.gcpTranslateKeySubtitle">(ваш личный ключ — Google Cloud Console)</span></label>
+                                <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+                                    <span class="lk-note" style="flex-basis:100%" data-lk="translate"></span>
+                                    <input type="password" id="gcpTranslateApiKeyInput"
+                                           placeholder="AIzaSy…"
+                                           autocomplete="off" spellcheck="false"
+                                           style="flex:1; min-width:200px; padding:7px 10px; border:1px solid #ced4da; border-radius:6px; font-size:13px; font-family:monospace; background:#fff;">
+                                    <button class="btn-secondary" onclick="gcpTranslateKeySave()" style="padding:5px 12px; white-space:nowrap;" title="Save key in this browser (localStorage)">💾 <span data-i18n="classic.gcpTranslateKeySave">Сохранить</span></button>
+                                    <button class="btn-secondary" onclick="gcpTranslateKeyClear()" style="padding:5px 10px; color:#c62828; border-color:#ffcdd2;" title="Remove saved key from browser">🗑️</button>
+                                </div>
+                                <div id="gcpTranslateKeyStatus" style="margin-top:6px; font-size:12px; color:#6c757d;"></div>
+                                <div style="margin-top:6px; font-size:11px; color:#6c757d; line-height:1.4;">
+                                    <span data-i18n="classic.gcpTranslateKeyStorageNote">Ключ хранится только в этом браузере и передаётся серверу при каждом переводе по HTTPS. Ограничьте ключ только Cloud Translation API в настройках Google Cloud. Введите ключ на каждом устройстве отдельно. Получить ключ:</span>
+                                    <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener" style="color:#1B4FB8;">console.cloud.google.com/apis/credentials</a>
+                                    &nbsp;·&nbsp;
+                                    <a class="byokSetupGuideLink" href="/docs/BYOK_SETUP.md" target="_blank" rel="noopener" style="color:#1B4FB8;" data-i18n="classic.byokSetupGuideLink">Полная инструкция</a>
+                                </div>
+                            </div>
+                            </details>
+                            <p class="lk-note" data-lk="free"></p>
+                            <a class="byokSetupGuideLink" href="/docs/BYOK_SETUP.md" target="_blank" rel="noopener" data-i18n="classic.byokSetupGuideLink">Полная инструкция</a>
                         </div>
                     </details>
 
@@ -12139,45 +12217,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 				                <span id="gcpKeyStatus" class="provenance-badge" style="display:none"></span>
                             </div>
 
-                            <!-- GCP Cloud Translation per-user API key (shown when provider=gcp) -->
-                            <div id="gcpTranslateKeyGroup" style="display:none; margin-top:10px; padding:10px 12px; background:#f0f8ff; border:1px solid #b3d9ff; border-radius:8px;">
-                                <label class="input-label" style="margin-bottom:6px; display:block;">🔑 <span data-i18n="classic.gcpTranslateKeyLabel">GCP Translate API Key</span> <span style="font-weight:400; color:#6c757d;" data-i18n="classic.gcpTranslateKeySubtitle">(ваш личный ключ — Google Cloud Console)</span></label>
-                                <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
-                                    <input type="password" id="gcpTranslateApiKeyInput"
-                                           placeholder="AIzaSy…"
-                                           autocomplete="off" spellcheck="false"
-                                           style="flex:1; min-width:200px; padding:7px 10px; border:1px solid #ced4da; border-radius:6px; font-size:13px; font-family:monospace; background:#fff;">
-                                    <button class="btn-secondary" onclick="gcpTranslateKeySave()" style="padding:5px 12px; white-space:nowrap;" title="Save key in this browser (localStorage)">💾 <span data-i18n="classic.gcpTranslateKeySave">Сохранить</span></button>
-                                    <button class="btn-secondary" onclick="gcpTranslateKeyClear()" style="padding:5px 10px; color:#c62828; border-color:#ffcdd2;" title="Remove saved key from browser">🗑️</button>
-                                </div>
-                                <div id="gcpTranslateKeyStatus" style="margin-top:6px; font-size:12px; color:#6c757d;"></div>
-                                <div style="margin-top:6px; font-size:11px; color:#6c757d; line-height:1.4;">
-                                    <span data-i18n="classic.gcpTranslateKeyStorageNote">Ключ хранится только в этом браузере и передаётся серверу при каждом переводе по HTTPS. Ограничьте ключ только Cloud Translation API в настройках Google Cloud. Введите ключ на каждом устройстве отдельно. Получить ключ:</span>
-                                    <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener" style="color:#1B4FB8;">console.cloud.google.com/apis/credentials</a>
-                                    &nbsp;·&nbsp;
-                                    <a class="byokSetupGuideLink" href="/docs/BYOK_SETUP.md" target="_blank" rel="noopener" style="color:#1B4FB8;" data-i18n="classic.byokSetupGuideLink">Полная инструкция</a>
-                                </div>
-                            </div>
-
-                            <!-- Gemini per-user API key (shown when Gemini Legacy provider selected) -->
-                            <div id="geminiKeyGroup" style="display:none; margin-top:10px; padding:10px 12px; background:#f8f9fa; border:1px solid #e9ecef; border-radius:8px;">
-                                <label class="input-label" style="margin-bottom:6px; display:block;">🔑 <span data-i18n="classic.geminiKeyLabel">Gemini API Key</span> <span style="font-weight:400; color:#6c757d;" data-i18n="classic.geminiKeySubtitle">(ваш личный ключ — Google AI Studio)</span></label>
-                                <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
-                                    <input type="password" id="geminiApiKeyInput"
-                                           placeholder="AIzaSy… / AQ.…"
-                                           autocomplete="off" spellcheck="false"
-                                           style="flex:1; min-width:200px; padding:7px 10px; border:1px solid #ced4da; border-radius:6px; font-size:13px; font-family:monospace; background:#fff;">
-                                    <button class="btn-secondary" onclick="geminiKeySave()" style="padding:5px 12px; white-space:nowrap;" title="Save key in this browser (localStorage)">💾 <span data-i18n="classic.geminiKeySave">Сохранить</span></button>
-                                    <button class="btn-secondary" onclick="geminiKeyClear()" style="padding:5px 10px; color:#c62828; border-color:#ffcdd2;" title="Remove saved key from browser">🗑️</button>
-                                </div>
-                                <div id="geminiKeyStatus" style="margin-top:6px; font-size:12px; color:#6c757d;"></div>
-                                <div style="margin-top:6px; font-size:11px; color:#6c757d; line-height:1.4;">
-                                    <span data-i18n="classic.geminiKeyStorageNote">Ключ хранится только в вашем браузере и передаётся серверу при каждом переводе по HTTPS. Получить ключ:</span>
-                                    <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener" style="color:#1B4FB8;">aistudio.google.com/app/apikey</a>
-                                    &nbsp;·&nbsp;
-                                    <a class="byokSetupGuideLink" href="/docs/BYOK_SETUP.md" target="_blank" rel="noopener" style="color:#1B4FB8;" data-i18n="classic.byokSetupGuideLink">Полная инструкция</a>
-                                </div>
-                            </div>
+                            <button type="button" class="btn-secondary lk-shortcut" data-open-key="translation" data-lk="translationSettings">Ключи перевода</button>
                         </div>
                     </details>
                 </div>
@@ -14054,7 +14094,8 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <script src="/js/transcribe-resume-store.js?v=1042"></script>
 <script src="/js/word-timing-layer.js?v=1010"></script>
 <script src="/js/row-word-timing.js?v=1059"></script>
-<script src="/js/live-transcribe-client.js?v=1066"></script>
+<script src="/js/live-transcribe-client.js?v=1067"></script>
+<script src="/js/live-key-settings.js?v=1067"></script>
 <script src="/js/transcribe-notice.js?v=1010"></script>
 <!-- E1 — ядро формата «карточка текста» v1/v2 (build/detect/adapt). Чистые функции,
      потребляются inline-кодом шаринга/импорта ниже (window.TextCardFormat). -->
@@ -14095,7 +14136,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 
 <!-- W1 Studio Ingest client — Import modal (URL/file/photo → #inputText). -->
 <script src="/js/studio-import-resume.js?v=1042" defer></script>
-<script src="/js/studio-import.js?v=1049" defer></script>
+<script src="/js/studio-import.js?v=1067" defer></script>
 <script src="/js/iphone-downloader-core.js?v=1" defer></script>
 <script src="/js/iphone-downloader-entry.js?v=1" defer></script>
 
@@ -14165,7 +14206,7 @@ async function v3EnsureApkgExport() {
     // tests/i18n.smoke.js (Suite 10) валит сборку при расхождении.
     // Потребители: stale-tab guard транскрипции (studio-import.js), штамп
     // провенанса asr.codeVersion, source_client_version синка (cloud-sync.js).
-    window.APP_VERSION = "3.11.1066";
+    window.APP_VERSION = "3.11.1067";
 
     // ── LOCAL MODE (OPFS storage on device) ───────────────────────────────────
     // D5 kill switch: if a previous /api/client-config response stashed
@@ -18365,6 +18406,7 @@ function v3NotesRefreshAllButtons() {
     const classicExportHintEl = document.getElementById("classicExportHint");
     const classicExportActionsEl = document.querySelector(".classic-export-actions");
     const btnTableCustomizeToggleEl = document.getElementById("btnTableCustomizeToggle");
+    const classicKeysCardEl = document.getElementById("classicKeysCard");
     const classicTtsCardEl = document.getElementById("classicTtsCard");
     const classicTranslationCardEl = document.getElementById("classicTranslationCard");
     (function initCompactSecondaryNavigation() {
@@ -21984,7 +22026,7 @@ updatePlaylistButtonUI();
 
     function classicSyncDisclosureState() {
         const isMobile = classicIsMobileViewport();
-        [classicTtsCardEl, classicTranslationCardEl].forEach(function(card) {
+        [classicTtsCardEl, classicKeysCardEl, classicTranslationCardEl].forEach(function(card) {
             if (!card) return;
             if (isMobile) {
                 if (!card.dataset.mobileCollapsed) {
@@ -22067,7 +22109,7 @@ updatePlaylistButtonUI();
     window.classicOnLibraryOpen = function() {
         if (!classicIsMobileViewport()) return;
         // Force-close input / settings panels
-        [classicComposerPanelEl, classicTtsCardEl, classicTranslationCardEl].forEach(function(el) {
+        [classicComposerPanelEl, classicTtsCardEl, classicKeysCardEl, classicTranslationCardEl].forEach(function(el) {
             if (!el) return;
             delete el.dataset.mobileUserChoice;
             delete el.dataset.mobileCollapsed;
@@ -39055,6 +39097,7 @@ try {
     }
 
     function geminiKeyStatusRefresh() {
+        globalThis.LiveKeySettings?.update();
         const el = document.getElementById("geminiKeyStatus");
         if (!el) return;
         const key = geminiKeyGet();
@@ -39072,6 +39115,7 @@ try {
         try {
             const group = document.getElementById("geminiKeyGroup");
             if (!group) return;
+            if (group.closest("#classicKeysCard")) { group.style.display = ""; geminiKeyStatusRefresh(); return; }
             const isGemini = getSelectedProvider() === "gemini";
             group.style.display = isGemini ? "" : "none";
             if (isGemini) { try { geminiKeyStatusRefresh(); } catch (_) {} }
@@ -39123,6 +39167,7 @@ try {
     }
 
     function gcpTtsKeyStatusRefresh() {
+        globalThis.LiveKeySettings?.update();
         const el = document.getElementById("gcpTtsKeyStatus");
         if (!el) return;
         const key = gcpTtsKeyGet();
@@ -39174,6 +39219,7 @@ try {
         try {
             const group = document.getElementById("gcpTtsKeyGroup");
             if (!group) return;
+            if (group.closest("#classicKeysCard")) { group.style.display = ""; gcpTtsKeyStatusRefresh(); return; }
             const sel = document.getElementById("ttsProviderSelect");
             const isOnline = !sel || sel.value === "online_tts" || !sel.value;
             group.style.display = isOnline ? "" : "none";
@@ -39222,6 +39268,7 @@ try {
     }
 
     function gcpTranslateKeyStatusRefresh() {
+        globalThis.LiveKeySettings?.update();
         const el = document.getElementById("gcpTranslateKeyStatus");
         if (!el) return;
         const key = gcpTranslateKeyGet();
@@ -39239,6 +39286,7 @@ try {
         try {
             const group = document.getElementById("gcpTranslateKeyGroup");
             if (!group) return;
+            if (group.closest("#classicKeysCard")) { group.style.display = ""; gcpTranslateKeyStatusRefresh(); return; }
             const isGcp = (typeof getSelectedProvider === "function") && getSelectedProvider() === "gcp";
             group.style.display = isGcp ? "" : "none";
             if (isGcp) { try { gcpTranslateKeyStatusRefresh(); } catch (_) {} }
@@ -53027,12 +53075,8 @@ document.addEventListener("i18n:changed", function () {
             <!-- Ф1.2c (spec 2026-12-16 Д4): who recognizes, who translates, where it is kept — then one button. -->
             <div id="v3ImportWho" class="v3-import-who" aria-live="polite"></div>
             <details id="v3ImportAsrKeyBox" class="v3-import-asr-key">
-              <summary><span data-i18n="studio.import.asrKeySummary">Отдельный ключ Gemini для распознавания</span><span id="v3ImportAsrKeySummaryState"></span></summary>
-              <p class="muted" data-i18n="studio.import.asrKeyHint">Если пусто — распознаёт ключ перевода. Удобно, когда у ключа перевода кончились кредиты: сюда можно вставить бесплатный ключ другого проекта.</p>
-              <input type="password" id="v3ImportAsrKey" autocomplete="off" spellcheck="false" data-i18n-placeholder="studio.import.asrKeyPlaceholder" placeholder="Ключ Gemini (AIza… или AQ.…)">
-              <button type="button" class="btn-secondary" onclick="StudioImport.saveAsrKey()" data-i18n="studio.import.asrKeySave">Сохранить</button>
-              <button type="button" class="btn-secondary" onclick="StudioImport.clearAsrKey()" data-i18n="studio.import.asrKeyClear">Убрать</button>
-              <div id="v3ImportAsrKeyState" class="v3-import-asr-key-state" role="status" aria-live="polite"></div>
+              <summary><span data-lk="fileShortcut">Ключ для расшифровки файлов</span><span id="v3ImportAsrKeySummaryState"></span></summary>
+              <div id="importFileKeySlot"></div>
             </details>
             <button type="button" id="v3ImportAudioMake" class="btn-primary"
                     onclick="StudioImport.transcribeAndMake()" data-i18n="studio.import.audioMake">Распознать и создать материал</button>

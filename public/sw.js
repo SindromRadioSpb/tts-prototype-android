@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.1066";
+const CACHE_VERSION = "v3.11.1067";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -78,8 +78,10 @@ const PRECACHE_URLS = [
   "/speaking.html",
   "/css/speaking.css?v=1066",
   "/js/speaking-core.js?v=1064",
-  "/js/speaking-copy.js?v=1066",
-  "/js/speaking-voice.js?v=1066",
+  "/js/speaking-copy.js?v=1067",
+  "/js/speaking-voice.js?v=1067",
+  "/js/live-key-settings.js?v=1067",
+  "/css/live-key-settings.css?v=1067",
   "/js/speaking-skills.js?v=1066",
   "/js/speaking-check.js?v=1066",
   "/js/speaking.js?v=1066",
@@ -288,7 +290,7 @@ const PRECACHE_URLS = [
   "/js/studio-karaoke.js",
   // Studio Ingest W1 — import panel (URL/file → text, client-side extraction UI).
   "/js/studio-import-resume.js?v=1042",
-  "/js/studio-import.js?v=1049",
+  "/js/studio-import.js?v=1067",
   "/js/iphone-downloader-core.js?v=1",
   "/js/iphone-downloader-entry.js?v=1",
   "/download-media.html",
@@ -368,7 +370,7 @@ const PRECACHE_URLS = [
   "/js/transcribe-resume-store.js?v=1042",
   "/js/word-timing-layer.js?v=1010",
   "/js/row-word-timing.js?v=1059",
-  "/js/live-transcribe-client.js?v=1066",
+  "/js/live-transcribe-client.js?v=1067",
   "/js/transcribe-notice.js?v=1010",
   "/js/live-pcm-worklet.js",
   // E1 — формат «карточки текста» v1/v2 (share/import). Без него inline-код шаринга

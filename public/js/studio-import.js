@@ -3906,6 +3906,8 @@
   function close() {
     var m = $("v3ImportModal");
     var wasOpen = !!(m && !m.classList.contains("hidden"));
+    var fileKeyControl = $("v3ImportAsrKeyBox");
+    if (fileKeyControl) fileKeyControl.open = false;
     if (m) m.classList.add("hidden");
     cancelLocalAsr();
     if (mediaJobController) mediaJobController.abort();
@@ -4291,6 +4293,7 @@
       var r = await fetch("https://generativelanguage.googleapis.com/v1beta/models?pageSize=1", { headers: { "x-goog-api-key": k }, cache: "no-store" });
       status = r.status;
     } catch (_) { status = 0; }
+    if (asrKey(window) !== k) return;
     asrKeyCheck = { verdict: asrKeyVerdict({ status: status, sameAsTts: !!tts && tts === k }), tail: maskKey(k) };
     paintAsrKeyState(); paintWho();
   }
@@ -4299,11 +4302,14 @@
     if (!input || !String(input.value || "").trim()) return;
     asrKeySave(window, input.value);
     input.value = "";
+    window.LiveKeySettings?.update();
+    asrKeyCheck = { pending:true };
     paintWho();
     return checkAsrKey();
   }
   function clearAsrKey() {
     asrKeySave(window, "");
+    window.LiveKeySettings?.update();
     asrKeyCheck = null;
     paintWho();
   }

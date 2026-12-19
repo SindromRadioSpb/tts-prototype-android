@@ -4,19 +4,19 @@
   const {t} = SpeakingCopy;
   let current, url, transcriptSource = 'none';
   function connectionError(code) {
-    const reason=['KEY','QUOTA','key'].includes(code) && translate(TranscribeNotice.errorMessageKey(code));
-    if (reason) $('voiceNote').textContent=reason;
-    else note(code==='overloaded' ? 'busy' : 'notStarted');
+    if (['NO_CREDITS','BILLING','KEY','QUOTA','key'].includes(code)) {
+      LiveKeySettings.failure(code);
+      note(code==='NO_CREDITS' ? 'noCredit' : 'checkKey');
+      $('voiceNote').dataset.keyError='true';
+    } else note(code==='overloaded' ? 'busy' : 'notStarted');
   }
   const locale = SpeakingCopy.lang;
   const translate = key => key.split('.').reduce((value,k) => value?.[k],window.I18N_LOCALES?.[locale]);
-  function studioKey() {
-    try {return (localStorage.getItem('v3.geminiApiKey') || '').trim();} catch (_) {return '';}
-  }
+
   $('cloud').ontoggle = async () => {
-    if (!$('cloud').open) return;
-    $('setup').hidden=!!studioKey();
-    $('live').hidden=!$('setup').hidden;
+    if (!$('cloud').open) { LiveKeySettings.cancel(); return; }
+    LiveKeySettings.update();
+    if (!LiveKeySettings.active()) $('liveKeyGroup').open=true;
     $('live').disabled=true;
     try {
       await import('/i18n/locales/'+locale+'.js?v=1062');
@@ -27,19 +27,21 @@
         ok.onclick=()=>{card.onOk(); $('disclosure').replaceChildren();};
         $('disclosure').replaceChildren(body,ok);
       }});
-      $('live').disabled=!!current;
+      LiveKeySettings.update();
     } catch (_) {note('liveError');}
   };
-  window.addEventListener('focus',()=>{
-    if ($('cloud').open) {
-      $('setup').hidden=!!studioKey();
-      $('live').hidden=!$('setup').hidden;
-    }
-  });
-  const note = key => $('voiceNote').textContent = t(key);
+
+  function note(key) {
+    delete $('voiceNote').dataset.keyError;
+    $('voiceNote').textContent=t(key);
+  }
+  function clearKeyError() {
+    if (!current && $('voiceNote').dataset.keyError) note('private');
+  }
   const stopTracks = stream => stream?.getTracks().forEach(track => track.stop());
   function idle() {
-    for (const id of ['live','mentor','saved','easy','hard','line','single','around','hear']) $(id).disabled=false;
+    for (const id of ['mentor','saved','easy','hard','line','single','around','hear']) $(id).disabled=false;
+    LiveKeySettings.update();
     $('mic').removeAttribute('data-active');
     $('record').textContent = t('record');
     $('draft').readOnly = false;
@@ -62,6 +64,7 @@
     if (a.context && a.context.state !== 'closed') a.context.close().catch(()=>{});
   }
   function reset() {
+    LiveKeySettings.cancel();
     const a = current;
     current = null;
     if (a) {
@@ -112,12 +115,13 @@
   }
   async function start(cloud) {
     if (current) { stop(); return; }
-    const apiKey = cloud ? studioKey() : '';
+    const apiKey = cloud ? LiveKeySettings.active() : '';
     if (cloud && !apiKey) { $('setup').hidden=false; $('live').hidden=true; return; }
     window.SpeakingPractice.stopReference();
     const previousDraft=$('draft').value;
     reset();
     const a = current = { cloud, cancel:new AbortController(), parts:[] };
+    LiveKeySettings.update();
     function failedStart(code) {
       reset();
       if (previousDraft) {
@@ -208,7 +212,7 @@
   $('audio').onplay = ()=>window.SpeakingPractice.stopReference();
   $('discard').onclick = reset;
   $('draft').oninput = ()=>{transcriptSource='typed'; $('comparison').textContent='';};
-  window.SpeakingVoice = {reset, busy:()=>!!current, stop, source:()=>transcriptSource, recorded:()=>!!url};
+  window.SpeakingVoice = {reset, clearKeyError, busy:()=>!!current, stop, source:()=>transcriptSource, recorded:()=>!!url};
   document.addEventListener('visibilitychange',()=>{ if(document.hidden && current) stop(); });
   window.addEventListener('pagehide',reset);
   reset();

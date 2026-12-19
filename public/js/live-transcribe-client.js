@@ -65,9 +65,20 @@
     };
   }
 
+  // Google may accept the token request, then refuse setup on the socket
+  // with 1011. Preserve the billing reason without exposing provider text.
+  function billingReason(reason) {
+    var r = String(reason || '');
+    if (/prepay(?:ment)? credits? (?:are |is |have been )?depleted|(?:prepay|prepaid) balance (?:is )?(?:depleted|exhausted)|insufficient (?:prepaid )?credits/i.test(r)) return 'NO_CREDITS';
+    if (/billing (?:account )?(?:is )?(?:disabled|not enabled|required)|payment required/i.test(r)) return 'BILLING';
+    return null;
+  }
+
   function classifyClose(code, reason) {
     var r = String(reason || '');
     if (code === 1000) return 'normal';
+    var billing = billingReason(r);
+    if (billing) return billing;
     if (/time limit|duration/i.test(r)) return 'time_limit';
     if (/quota|resource.exhausted|rate limit/i.test(r)) return 'QUOTA';
     if (/high demand|overload|capacity exhausted/i.test(r)) return 'overloaded';
@@ -124,8 +135,13 @@
     });
     if (!resp.ok) {
       var e = new Error('TOKEN_HTTP_' + resp.status);
-      e.code = resp.status === 429 ? 'QUOTA' : resp.status === 401 || resp.status === 403 ? 'KEY'
-        : resp.status >= 500 ? 'service' : 'request';
+      var billing = null;
+      try {
+        var failure = await resp.json();
+        billing = billingReason(failure && failure.error && failure.error.message);
+      } catch (_) {}
+      e.code = billing || (resp.status === 402 ? 'BILLING' : resp.status === 429 ? 'QUOTA' :
+        resp.status === 401 || resp.status === 403 ? 'KEY' : resp.status >= 500 ? 'service' : 'request');
       throw e;
     }
     var token = await resp.json();
@@ -153,6 +169,11 @@
         if (typeof raw !== 'string') raw = new TextDecoder().decode(raw instanceof ArrayBuffer ? new Uint8Array(raw) : raw);
         var msg;
         try { msg = JSON.parse(raw); } catch (_) { return; }
+        if (!ready && msg.error && (billingReason(msg.error.message) || msg.error.code === 402)) {
+          reducer.closeAs(billingReason(msg.error.message) || 'BILLING');
+          abort();
+          return;
+        }
         if (msg.setupComplete && !ready) {
           ready = true;
           resolve({
