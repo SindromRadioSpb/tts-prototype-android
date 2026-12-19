@@ -104,8 +104,8 @@ async function seed() {
           await p.click('#slow'); await p.click('#single');
           await p.waitForFunction(()=>window.rate===0.75);
           assert.deepEqual(await p.evaluate(()=>window.fragment),{videoId:'LPtest12340',startSeconds:10,endSeconds:10.5});
-          await p.click('#around'); assert.equal(await p.evaluate(()=>window.fragment.endSeconds),11.5);
-          await p.click('#line');assert.equal(await p.evaluate(()=>window.fragment.endSeconds),12);
+          await p.click('#around'); await p.waitForFunction(()=>window.fragment.endSeconds===11.5);
+          await p.click('#line');await p.waitForFunction(()=>window.fragment.endSeconds===12);
           await p.click('#mic');await p.waitForSelector('#mic[data-active]');await p.waitForTimeout(400);await p.click('#mic');
           await p.waitForSelector('#audio:visible');
           assert.ok(await p.evaluate(()=>window.stream.getTracks().every(x=>x.readyState==='ended')));
@@ -147,6 +147,21 @@ async function seed() {
           await p.goto(base+'/speaking.html#'+new URLSearchParams({q:'שלום',focus:'f'.repeat(24)}));
           await p.waitForFunction(()=>document.querySelector('#notice').textContent.includes('недоступна'));
           assert.ok(await p.isHidden('.workspace'));
+          let phase=0;
+          await p.route('**/api/mediatheque/examples?*',r=>{
+            const batch=++phase===1 ? {...result,building:true,coverage:1,examples:result.examples.slice(0,1)} : result;
+            return r.fulfill({json:batch});
+          });
+          await p.goto(base+'/speaking.html#q='+encodeURIComponent('שלום'));
+          await p.waitForSelector('#notice:visible');
+          await p.waitForFunction(()=>document.querySelector('#notice').textContent.includes('1 / 3'));
+          assert.ok(await p.isHidden('#he'), 'saved recall level still applies to an early example');
+          await p.click('#textAnswer summary');
+          await p.fill('#draft','שלום');
+          await p.waitForFunction(()=>document.querySelectorAll('#list button').length===3 && !document.querySelector('#notice').textContent);
+          assert.equal(await p.inputValue('#draft'),'שלום');
+          assert.equal(phase,2);
+          await p.unroute('**/api/mediatheque/examples?*');
           await p.goto(base+'/mediatheque.html');
           await p.waitForSelector('a[href="/speaking.html"]');
           await p.click('a[href="/speaking.html"]');await p.waitForSelector('.sheet');

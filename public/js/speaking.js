@@ -84,11 +84,12 @@
   $('dialog').onclose=()=>{ $('prompt').value=''; };
 
   const time = ms => Math.floor(ms/60000)+':'+String(Math.floor(ms/1000)%60).padStart(2,'0');
-  function stopReference() {
+  let replayAfter=0;
+  function stopReference(replacing=false) {
     playSerial++;
     loading?.abort();
     loading=null;
-    player?.pause();
+    if (!replacing) player?.pause();
     window.speechSynthesis?.cancel();
     if (!player) $('player').hidden=true;
   }
@@ -96,6 +97,7 @@
     stopReference();
     player?.destroy();
     player=null;
+    replayAfter=0;
     $('player').replaceChildren();
     $('player').hidden=true;
   }
@@ -106,9 +108,17 @@
   async function play(range) {
     if (!range || voice.busy()) return;
     $('audio').pause();
-    stopReference();
+    stopReference(true);
     if (level===1 && $('he').hidden) hinted=true;
     const serial=playSerial;
+    // An artificial ENDED queues cueVideoById inside the iframe. Its late
+    // CUED can otherwise override a new range. Only the newest tap may play.
+    if (player) {
+      await new Promise(resolve=>setTimeout(resolve,90));
+      const wait=replayAfter-performance.now();
+      if (wait>0) await new Promise(resolve=>setTimeout(resolve,wait));
+      if (serial!==playSerial || voice.busy() || document.hidden) return;
+    }
     try {
       if (!player) {
         loading=new AbortController();
@@ -118,6 +128,8 @@
         if (serial!==playSerial) {adapter.destroy();return;}
         player=adapter;
         loading=null;
+        player.addEventListener('pause',()=>{replayAfter=performance.now()+440;});
+        player.addEventListener('statechange',state=>{ if (state===5) replayAfter=0; });
         player.addEventListener('blocked',()=>{ $('playerNote').textContent=t('blocked'); });
         player.addEventListener('error',()=>{ destroyPlayer(); $('playerNote').textContent=t('videoError'); });
         player.addEventListener('play',()=>{
@@ -296,36 +308,61 @@
     $('more').disabled=true;
     const query=params(word.trim(),pref,focus);
     query.set('offset',offset);
+    if (!offset) query.set('progressive','1');
     try {
-      const response=await fetch('/api/mediatheque/examples?'+query,{signal:controller.signal,cache:'no-store',credentials:'omit'});
-      const data=await response.json();
-      if (controller!==request) return;
-      if (!response.ok || !data.ok) throw new Error(response.status===400?'invalid':'error');
-      $('notice').textContent=data.coverage<data.available?t('partial')+' '+data.coverage+' / '+data.available:'';
-      const exact=focus && data.examples.find(x=>x.id===focus);
-      if (focus && !exact) { $('notice').textContent=t('stale'); return; }
-      if (!data.examples.length && !offset) { $('notice').textContent=t('none');return; }
-      next=data.next;
-      $('count').textContent=t('lines')+' '+data.total+' · '+t('sources')+' '+data.sources;
-      if (offset) {
-        const ids=new Set(examples.map(x=>x.id));
-        examples.push(...data.examples.filter(x=>!ids.has(x.id)));
-        listResults();
-        $('list').children[ids.size]?.focus();
-        return;
+      let painted=false;
+      for (let pass=0;pass<75;pass++) {
+        if (controller!==request) return;
+        // While the index fills, pin whichever early example the learner is using.
+        if (painted) query.set('focus',current.id);
+        const response=await fetch('/api/mediatheque/examples?'+query,{signal:controller.signal,cache:'no-store',credentials:'omit'});
+        const data=await response.json();
+        if (controller!==request) return;
+        if (!response.ok || !data.ok) throw new Error(response.status===400?'invalid':'error');
+        if (painted && query.get('focus')!==current.id) continue;
+        const wanted=query.get('focus');
+        const exact=wanted && data.examples.find(x=>x.id===wanted);
+        $('notice').textContent=data.building && !data.available ? t('warming')
+          : data.coverage<data.available ? t('partial')+' '+data.coverage+' / '+data.available : '';
+        if (offset) {
+          const ids=new Set(examples.map(x=>x.id));
+          examples.push(...data.examples.filter(x=>!ids.has(x.id)));
+          next=data.next;
+          listResults();
+          $('list').children[ids.size]?.focus();
+          return;
+        }
+        if (wanted && !exact && !data.building) {
+          destroyPlayer(); voice.reset(); workspace.hidden=true; $('notice').textContent=t('stale'); return;
+        }
+        if (!data.examples.length && !data.building) { $('notice').textContent=t('none');return; }
+        if (data.examples.length && (!wanted || exact) && (!painted || !data.building)) {
+          next=data.building ? null : data.next;
+          $('count').textContent=t('lines')+' '+data.total+' · '+t('sources')+' '+data.sources;
+          examples=data.examples;
+          if (painted) {
+            // Finishing a background search must not erase an answer or restart a clip.
+            if (exact.videoId!==current.videoId) {destroyPlayer();current=exact;renderPhrase();}
+            listResults();
+          } else {
+            scenes.custom=focus && SpeakingCore.decodeScene(scenario);
+            sceneId=scenes.custom ? focus : '';
+            scene=scenes.custom ? scenario : '';
+            if (scenario && !scene) $('notice').textContent=t('badScene');
+            q=data.query;
+            prefixes=!!pref;
+            const prior=profiles.get(q) || shelf().find(x=>x.q===q && x.profile)?.profile;
+            if (prior) profiles.set(q,prior);
+            workspace.hidden=false;
+            select(exact || choose(examples,prior,prior?.last), scene ? 2 : prior?.level || 0, exact ? hit : 0);
+            if (['transfer','vary','support'].includes(prior?.reason)) $('advice').textContent=t(prior.reason);
+            painted=true;
+          }
+        }
+        if (!data.building) return;
+        await new Promise(resolve=>setTimeout(resolve,painted?4000:1500));
       }
-      scenes.custom=focus && SpeakingCore.decodeScene(scenario);
-      sceneId=scenes.custom ? focus : '';
-      scene=scenes.custom ? scenario : '';
-      if (scenario && !scene) $('notice').textContent=t('badScene');
-      q=data.query;
-      prefixes=!!pref;
-      const prior=profiles.get(q) || shelf().find(x=>x.q===q && x.profile)?.profile;
-      if (prior) profiles.set(q,prior);
-      examples=data.examples;
-      workspace.hidden=false;
-      select(exact || choose(examples,prior,prior?.last), scene ? 2 : prior?.level || 0, exact ? hit : 0);
-      if (['transfer','vary','support'].includes(prior?.reason)) $('advice').textContent=t(prior.reason);
+      throw new Error('timeout');
     } catch (e) {
       if (controller===request) $('notice').textContent=t(e.message==='invalid'?'invalid':'error');
     } finally {

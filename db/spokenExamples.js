@@ -108,13 +108,14 @@ function example(item, view, i, terms) {
 
 function createSpokenExamples({ catalog, read, maxSnapshots = 1024 }) {
   const cache = new Map();
-  let running;
+  let running, warmed = false, lastFailure = 0;
   async function sync() {
     const list = await catalog();
     const current = new Set(list.map(keyOf));
     for (const key of cache.keys()) if (!current.has(key)) cache.delete(key);
     const indexed = new Map(cache);
-    for (const item of list) {
+    // Search useful recent material during the first fill.
+    for (const item of list.slice().sort((a,b) => String(b.published_at).localeCompare(String(a.published_at)))) {
       const key = keyOf(item);
       let entry = indexed.get(key);
       if (!entry) {
@@ -131,17 +132,32 @@ function createSpokenExamples({ catalog, read, maxSnapshots = 1024 }) {
     return indexed;
   }
   function prepare() {
-    if (!running) running = sync().finally(() => { running = null; });
+    if (!running) running = sync().then(index => {
+      warmed = true;
+      return index;
+    }, err => {
+      lastFailure = Date.now();
+      throw err;
+    }).finally(() => { running = null; });
     return running;
   }
-  async function search({query, prefixes = false, offset = 0, limit = 10, focus = ''} = {}) {
+  async function search({query, prefixes = false, offset = 0, limit = 10, focus = '', progressive = false} = {}) {
     const terms = queryTerms(query, prefixes);
     if (!terms.length || !Number.isSafeInteger(offset) || offset < 0 || !Number.isInteger(limit) || limit < 1 || limit > 12 ||
         typeof prefixes !== 'boolean' || typeof focus !== 'string' || (focus && !/^[0-9a-f]{24}$/.test(focus)))
       return {ok:false, error:'BAD_WORD_QUERY'};
-    // Re-read the catalog after a cold fill so withdrawal during a build takes effect.
+    // Interactive clients can start with the first indexed material while
+    // the full index warms. MCP and ordinary API calls still await completion.
+    if (progressive && !warmed && !running) {
+      if (Date.now()-lastFailure < 5000) return {ok:false,error:'INDEX_UNAVAILABLE'};
+      prepare().catch(() => {});
+    }
+    if (progressive && running && !cache.size)
+      return {ok:true, building:true, coverage:0, available:null, examples:[]};
+    const building = !!(progressive && running && !warmed);
+    // Never reuse a past reader's grant, even for early results.
     let list = await catalog(), indexed = cache;
-    if (list.some(item => !cache.has(keyOf(item)))) {
+    if (!building && list.some(item => !cache.has(keyOf(item)))) {
       indexed = await prepare();
       list = await catalog();
     }
@@ -184,7 +200,7 @@ function createSpokenExamples({ catalog, read, maxSnapshots = 1024 }) {
       active = next;
     }
     const examples = page.map(({item,i}) => example(item,indexed.get(keyOf(item)),i,terms));
-    return { ok:true, query:terms[0], total, sources:groups.length, coverage, available:list.length,
+    return { ok:true, building, query:terms[0], total, sources:groups.length, coverage, available:list.length,
       next:offset+limit < total ? offset+limit : null, examples };
   }
   search.prepare = async () => (await prepare()).size;

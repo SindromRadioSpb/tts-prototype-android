@@ -13,6 +13,7 @@
     storage:['Не удалось сохранить на устройстве.','Could not save on this device.','השמירה במכשיר נכשלה.'],
     remove:['Убрать','Remove','הסרה'], due:['Пора повторить','Ready for review','זמן לחזרה'],
     search:['Ищу в репликах публичной Медиатеки…','Searching public media transcripts…','חיפוש בשורות המדיה הציבורית…'],
+    warming:['Обновляю поиск по Медиатеке. Первые примеры появятся автоматически.','Updating media search. Examples will appear automatically.','החיפוש מתעדכן. הדוגמאות הראשונות יופיעו אוטומטית.'],
     partial:['Проверено материалов','Materials searched','מספר מקורות שנבדקו'],
     none:['Совпадений нет. Попробуйте другое слово или включите приставки.','No results. Try another word or include prefixes.','אין תוצאות. נסו מילה אחרת או הוסיפו אותיות שימוש.'],
     invalid:['Введите одно слово на иврите или по-русски.','Enter one word in Hebrew or Russian.','הקלידו מילה אחת בעברית או ברוסית.'],

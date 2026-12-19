@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.1064";
+const CACHE_VERSION = "v3.11.1065";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -78,9 +78,9 @@ const PRECACHE_URLS = [
   "/speaking.html",
   "/css/speaking.css?v=1064",
   "/js/speaking-core.js?v=1064",
-  "/js/speaking-copy.js?v=1064",
+  "/js/speaking-copy.js?v=1065",
   "/js/speaking-voice.js?v=1064",
-  "/js/speaking.js?v=1064",
+  "/js/speaking.js?v=1065",
   "/dictionary.html",
   "/css/dictionary.css?v=770",
   "/js/dictionary-core.js?v=805",

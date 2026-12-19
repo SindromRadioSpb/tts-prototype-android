@@ -77,6 +77,33 @@ test('same-sized but conflicting pointed text never acquires a clock or a search
   assert.equal(e.he,'שלום, שלום!');
   assert.equal(e.matches[0].clip,null);
 });
+test('progressive results never grant stale access, finish without blocking the first hit and keep full API semantics',async()=>{
+  const list=[1,2].map(i=>({media:{videoId:id},slug:'s',public_work_id:'w'+i,snapshot_sha256:'h'+i,
+    title:'Public '+i,public_stream_allowed:1,published_at:'2026'}));
+  let release, signal;
+  const pending=new Promise(r=>release=r);
+  const started=new Promise(r=>signal=r);
+  let current=list;
+  const search=createSpokenExamples({catalog:async()=>current,read:async item=>{
+    if (item===list[1]) {signal();await pending;}
+    return {text:text()};
+  }});
+  const ask=()=>search({query:'שלום',progressive:true});
+  const cold=await ask();
+  assert.ok(cold.building); assert.equal(cold.coverage,0);
+  await started;
+  const early=await ask();
+  assert.ok(early.building); assert.equal(early.coverage,1); assert.equal(early.examples[0].title,'Public 1');
+  const full=search({query:'שלום'});
+  current=[list[1]];
+  const withdrawn=await ask();
+  assert.equal(withdrawn.examples.length,0);
+  release();
+  const ready=await full;
+  assert.equal(ready.building,false);assert.equal(ready.total,2);
+  assert.equal(ready.examples[0].title,'Public 2');
+  assert.equal((await ask()).building,false);
+});
 test('concurrent build is coalesced, a withdrawn work vanishes before delivery', async()=>{
   const item={media:{videoId:id},slug:'s',public_work_id:'w',snapshot_sha256:'h'};
   let reads=0, current=[item];

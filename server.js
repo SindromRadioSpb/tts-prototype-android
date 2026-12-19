@@ -1385,9 +1385,9 @@ const SHELL_INTEGRITY_PATHS = [
   "/speaking.html",
   "/css/speaking.css?v=1064",
   "/js/speaking-core.js?v=1064",
-  "/js/speaking-copy.js?v=1064",
+  "/js/speaking-copy.js?v=1065",
   "/js/speaking-voice.js?v=1064",
-  "/js/speaking.js?v=1064",
+  "/js/speaking.js?v=1065",
   "/dictionary.html",
   "/css/dictionary.css?v=770",
   "/js/dictionary-core.js?v=805",
@@ -5160,7 +5160,8 @@ app.get('/api/mediatheque/examples', rlPublicCorpusRead, (req, res) => publicCor
   const {q, prefixes = '0', offset = '0', focus = ''} = req.query;
   if (!['0','1'].includes(prefixes) || typeof offset !== 'string' || !/^\d{1,8}$/.test(offset))
     return res.status(400).json({ok:false,error:'BAD_WORD_QUERY'});
-  const data = await repo.searchSpokenExamples({query:q, prefixes:prefixes === '1', offset:Number(offset), focus});
+  const data = await repo.searchSpokenExamples({query:q, prefixes:prefixes === '1', offset:Number(offset), focus,
+    progressive:req.query.progressive === '1' && offset === '0'});
   return res.status(data.ok ? 200 : 400).json(data);
 }));
 app.get('/api/mediatheque', rlPublicCorpusRead, (req, res) => publicCorpusRead(res, async repo => {
