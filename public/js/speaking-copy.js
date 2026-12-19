@@ -1,6 +1,11 @@
 (() => {
   'use strict';
   const strings = {
+    sharedTitle:['Диалог с ассистентом','Assistant dialogue','שיחה עם העוזר'],
+    showSource:['К примеру','View example','לדוגמה'],
+    endScene:['Завершить диалог','Finish dialogue','סיום השיחה'],
+    backScene:['Вернуться к диалогу','Return to the dialogue','חזרה לשיחה'],
+    noGrade:['Можно вернуться к исходной фразе или проверить слово отдельно. Разговор по подсказкам не меняет оценок.','Revisit the original or check the word separately. A guided dialogue does not change your results.','אפשר לחזור למקור או לבדוק את המילה בנפרד. שיחה עם רמזים אינה משנה תוצאות.'],
     practiceHall:['Разговорный зал','Speaking room','חדר שיחה'],
     reviewGone:['Пример больше не сохранён в этом браузере. Выберите другой в «Мои примеры».','This example is no longer saved in this browser. Choose another saved example.','הדוגמה אינה שמורה עוד בדפדפן הזה. בחרו דוגמה שמורה אחרת.'],
     otherClip:['Другой пример','Another example','דוגמה אחרת'],

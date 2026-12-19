@@ -326,17 +326,52 @@
     utterance.onerror=e=>{if (!['canceled','interrupted'].includes(e.error)) $('advice').textContent=t('hearingError');};
     speechSynthesis.speak(utterance);
   };
+  function focusDialogue(active) {
+    const focused=!!active && level===2 && current?.id===sceneId && !!scene && $('scene').value==='custom';
+    document.body.classList.toggle('shared-dialogue',focused);
+    $('sharedHeading').hidden=!focused;
+    $('resumeScene').hidden=focused || !scene || current?.id!==sceneId || level!==2 || $('scene').value!=='custom';
+    $('finishScene').hidden=!focused || turn!==questions.length-1;
+    $('focusActions').hidden=!focused;
+    if (focused) {
+      stopReference();
+      $('focusActions').append($('turn'),$('finishScene'));
+    } else if($('focusActions').contains($('turn'))) {
+      $('conversation').insertBefore($('turn'),$('help'));
+      $('conversation').append($('finishScene'));
+    }
+  }
+  $('showSource').onclick=()=>{
+    if(voice.busy())return;
+    hinted=true;
+    focusDialogue(false);
+    $('source').focus();
+  };
+  $('resumeScene').onclick=()=>{
+    if(voice.busy())return;
+    focusDialogue(true);
+    $('hint').focus();
+  };
+  $('finishScene').onclick=()=>{
+    if(voice.busy())return;
+    focusDialogue(false);
+    $('advice').textContent=t('noGrade');
+    $('advice').scrollIntoView({block:'nearest'});
+  };
   function question() {
     questions=scenes[$('scene').value] || scenes.source;
-    $('instruction').textContent=t('talkHelp')+' · '+(turn+1)+' / '+questions.length;
+    const step=document.createElement('bdi');
+    step.dir='ltr';step.textContent=(turn+1)+' / '+questions.length;
+    $('instruction').replaceChildren(t('talkHelp')+' ',step);
     $('question').textContent=questions[turn].he;
     $('help').textContent=questions[turn].help;
     $('help').hidden=true;
     $('turn').hidden=turn===questions.length-1;
+    $('finishScene').hidden=!document.body.classList.contains('shared-dialogue') || turn!==questions.length-1;
     $('turn').textContent=t('turn');
   }
   $('scene').onchange=()=>setLevel(2);
-  $('turn').onclick=()=>{ if(turn<questions.length-1) {stopReference();voice.reset();turn++;question();} };
+  $('turn').onclick=()=>{ if(!voice.busy() && turn<questions.length-1) {stopReference();voice.reset();turn++;question();} };
   $('hint').onclick=()=>{ hinted=true; $('help').hidden=!$('help').hidden; };
   function setLevel(requested) {
     stopReference();
@@ -356,6 +391,7 @@
     $('advice').textContent='';
     if (level===2) question();
     else $('instruction').textContent=t(level===1?'recallHelp':current.range?'repeatHelp':'textHelp');
+    focusDialogue(level===2);
   }
   for(const b of $('modes').children) b.onclick=()=>setLevel(+b.dataset.level);
   $('reveal').onclick=()=>{
@@ -430,6 +466,7 @@
     const controller=request=new AbortController();
     document.body.classList.toggle('pendingCheck',!!blind);
     if (!offset) {
+      focusDialogue(false);
       skills.exit();
       destroyPlayer();
       voice.reset();
@@ -506,6 +543,10 @@
             if (blind) {
               document.body.classList.remove('pendingCheck');
               skills.blind(blind.skill);
+              if (document.body.dataset.check && shelf().some(e=>e.id===current.id)) {
+                const review=PracticeBridge.link({skill:document.body.dataset.check,id:current.id});
+                if (review)history.replaceState(null,'',review);
+              }
             }
             painted=true;
           }

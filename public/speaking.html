@@ -33,6 +33,10 @@
     <p id="notice" role="status"></p>
     <div class="workspace" hidden>
       <section class="sheet" aria-labelledby="stage">
+        <div id="sharedHeading" hidden>
+          <h1 data-t="sharedTitle"></h1>
+          <button id="showSource" type="button" data-t="showSource"></button>
+        </div>
         <div class="source"><a id="source" dir="auto" target="_blank" rel="noopener"></a><bdi id="time"></bdi><button id="save"></button></div>
         <div class="phrase">
           <div id="he" dir="rtl" lang="he"></div>
@@ -79,6 +83,7 @@
             <button id="hear" hidden data-t="hear"></button>
             <button id="hint" data-t="hint"></button><button id="turn"></button>
             <p id="help" hidden></p>
+            <button type="button" id="finishScene" class="primary" data-t="endScene" hidden></button>
           </div>
           <div class="voice">
             <button id="mic"><span class="dot"></span><span id="record"></span></button>
@@ -109,12 +114,14 @@
             </div>
             <p id="skillResult" role="status"></p>
           </section>
+          <div id="focusActions" hidden></div>
           <div class="progress">
             <span data-t="self"></span>
             <button id="hard" data-t="hard"></button>
             <button id="easy" data-t="easy"></button>
           </div>
           <p id="advice" role="status"></p>
+          <button id="resumeScene" type="button" data-t="backScene" hidden></button>
         </div>
       </section>
       <section class="results" aria-labelledby="results">

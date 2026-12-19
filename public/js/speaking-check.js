@@ -104,6 +104,13 @@
       stop();
       voice.reset();
       delete document.body.dataset.check;
+      if (location.hash.startsWith('#review=')) {
+        const current=state().current, n=state().occurrence;
+        const row=PracticeBridge.examples().find(x=>x.id===current.id);
+        if (row) history.replaceState(null,'','/speaking.html#'+new URLSearchParams({
+          q:row.q,focus:row.id,prefixes:row.prefixes?'1':'0',hit:String(n||0)
+        }));
+      }
       $('skillTest').hidden=$('skillActions').hidden=true;
       $('skillPrompt').replaceChildren();
       $('skillResult').textContent='';

@@ -165,3 +165,46 @@ body[data-check] :is(.guided-link,#wordOnly){display:none}
   .lookup-heading h1{font-size:1.28rem}
   .hall-link{font-size:.85rem}
 }
+
+/* A link from an assistant opens one conversational turn. The public excerpt
+   and answer hints remain available explicitly without losing the draft. */
+.shared-dialogue .lookup,.shared-dialogue .source,.shared-dialogue .phrase,
+.shared-dialogue .results,.shared-dialogue .progress,.shared-dialogue .stageHead,
+.shared-dialogue #saved,.shared-dialogue #listen,.shared-dialogue #alternate,
+.shared-dialogue #wordSkills,.shared-dialogue #modes,.shared-dialogue #playerNote,
+.shared-dialogue #situationLink,.shared-dialogue #scene,.shared-dialogue label[for=scene],
+.shared-dialogue #advice,body[data-check] #resumeScene {display:none}
+.shared-dialogue .workspace {display:block;max-width:720px;margin:22px auto}
+.shared-dialogue header select {margin-inline-start:auto}
+#sharedHeading {display:flex;align-items:center;justify-content:space-between;gap:16px}
+#sharedHeading h1 {font-size:clamp(1.25rem,3vw,1.62rem);line-height:1.28}
+#sharedHeading button {flex:none}
+.shared-dialogue .practice {margin-top:14px;padding-top:10px}
+.shared-dialogue #question {font-size:clamp(1.62rem,3.5vw,2.25rem);line-height:1.72;text-align:start;letter-spacing:normal}
+.shared-dialogue #conversation {padding:16px 0}
+.shared-dialogue #turn {background:#174ea6;color:#fff;border-color:#174ea6}
+.shared-dialogue #finishScene {margin-top:6px}
+.shared-dialogue #mic {min-height:48px}
+@media (max-width:380px){ #sharedHeading {gap:6px;flex-wrap:wrap} }
+
+.shared-dialogue .sheet {overflow:hidden;border-radius:20px;padding:0}
+.shared-dialogue .sheet::before {
+  content:"";display:block;aspect-ratio:5.3;
+  background:var(--ml-soft) url(/practice/town.webp?v=1070) center 4% / 100% auto no-repeat
+}
+.shared-dialogue #sharedHeading {padding:15px 22px 0}
+.shared-dialogue .practice {margin:12px 22px 20px;padding-top:12px}
+.shared-dialogue #conversation {padding:10px 0;display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.shared-dialogue #question {width:100%;margin:4px 0 8px}
+.shared-dialogue #help {width:100%;margin:4px 0}
+.shared-dialogue #instruction {display:flex;align-items:center;justify-content:space-between;gap:12px}
+.shared-dialogue #instruction bdi {flex:none;color:var(--ml-accent);font-weight:630}
+.shared-dialogue #mic:not([data-active]) {background:#174ea6;color:#fff;border-color:#174ea6}
+#focusActions {margin-top:14px;display:flex;justify-content:flex-end}
+#focusActions #turn,#focusActions #finishScene {background:var(--ml-paper);color:var(--ml-accent);border:1px solid var(--ml-line)}
+@media(max-width:540px){
+  .shared-dialogue #sharedHeading {padding:10px 14px 0}
+  .shared-dialogue .practice {margin:10px 14px 14px}
+  .shared-dialogue .workspace{margin:12px auto}
+  .shared-dialogue .sheet::before{aspect-ratio:4.12;background-position:center top}
+}
