@@ -241,7 +241,11 @@ async function main() {
   const textUndoPreview=await rpc('preview_video_edit',textUndo);assert.equal(textUndoPreview.ok,true,JSON.stringify(textUndoPreview));
   assert.equal((await rpc('apply_video_edit',{...textUndo,preview:textUndoPreview.preview})).ok,true);
   assert.equal((await rpc('apply_video_edit',{...textUndo,preview:textUndoPreview.preview})).status,'already_applied');
-  assert.equal((await syncStudio(otherStudio)).mediaUpdated,1);
+  // Reload starts canonical background sync too. Either pull may own the update;
+  // the exact persisted rows and learner data below are the acceptance criterion.
+  const undoPull=await syncStudio(otherStudio);
+  assert.equal(undoPull.ok,true,JSON.stringify(undoPull));
+  assert.deepEqual(undoPull.failed,[],JSON.stringify(undoPull));
   assert.deepEqual(await snapshot(otherStudio),immutableBefore);
   assert.equal((await syncStudio(studio)).ok,true);
   const room=await context.newPage();
