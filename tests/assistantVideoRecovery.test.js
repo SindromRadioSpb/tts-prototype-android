@@ -158,11 +158,12 @@ test('metadata-only cloud install keeps the second device IDs, study state and e
   const card=await a.card(), change=await P.prepareAssistantTiming(card,rows,null,null,A,{entries:[e(0,1,4),e(2,3.2,5)]},R,500);
   await a.repo.saveAssistantTiming('aaa',await a.expected(),change);
   const newCard=await a.card();
-  const portable=(text,scope)=>({text_id:text.id,text_key:text.text_key,title:'A',source_text:'Exact body',
+  const portable=(text,scope)=>({text_id:text.id,text_key:text.text_key,title:'A',tags:['Nondefault'],
+    ...(scope==='B'?{level:null,topic:null,source_text:'',is_pinned:0}:{level:'',topic:''}),
     source_meta:JSON.parse(text.source_meta_json),updated_at:text.updated_at,is_archived:!!text.is_archived,
     rows:rows.map((r,i)=>({row_id:scope+i,order_index:i,hebrew_plain:r.he_plain,hebrew_niqqud:r.he_niqqud,russian:'Перевод',
       translit:'',translit_ru:'',note:scope==='B'?'My local note':null,
-      ...(scope==='B'?{edit_meta:{_studio_source:{schema:'studio-row-source-v1',source_segment_id:null,source_line_index:0,sentence_index:0}},
+      ...(scope==='B'?{niqqud_authority:'ASSERTED',edit_meta:{_studio_source:{schema:'studio-row-source-v1',source_segment_id:null,source_line_index:0,sentence_index:0}},
         source_line_index:0,sentence_index:0}:{source_line_index:null,sentence_index:null})})),progress:{last_row_idx:scope==='B'?2:0}});
   const incoming={texts:[portable(newCard,'A')]};
   const before=await localRows(), head=await b.card('device-b');
@@ -174,6 +175,13 @@ test('metadata-only cloud install keeps the second device IDs, study state and e
   assert.deepEqual(await b.adapter.dbQuery('SELECT * FROM reviews'),[{text_id:'device-b',score:10}]);
   const installed=JSON.parse(updated.source_meta_json);
   assert.deepEqual(installed.source.audio.timing.entries,change.entries);
+  assert.deepEqual(installed.other,{preserve:true});
+  const unrelated={texts:[{...incoming.texts[0],tags:['Real change']}]};
+  let refusal;
+  assert.equal(await P.applySyncedAssistantTiming(b.adapter,updated,unrelated,'2099-01-01T00:00:00.000Z',code=>{refusal=code;}),'stale');
+  assert.equal(refusal,'ASSISTANT_VIDEO_EDITORIAL_HISTORY_GAP');
+  assert.deepEqual(await localRows(),before);
+
   const oldWithNewTimestamp={texts:[{...incoming.texts[0],source_meta:meta}]};
   assert.equal(await P.applySyncedAssistantTiming(b.adapter,updated,oldWithNewTimestamp,'2099-01-01T00:00:00.000Z'),'stale');
   const genuine=JSON.parse(JSON.stringify(incoming));genuine.texts[0].rows[0].russian='Исправленный перевод';

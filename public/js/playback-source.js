@@ -337,10 +337,15 @@
         if(!Object.keys(edit).length)edit=null;
         sourceLine=sentence=null;
       }
-      return [r.order_index,r.hebrew_plain ?? r.he_plain ?? '',r.hebrew_niqqud ?? r.he_niqqud ?? '',
+      const niqqud=r.hebrew_niqqud ?? r.he_niqqud ?? '';
+      // OPFS export projects stored niqqud as ASSERTED; assistant wire rows
+      // already supply that exact value but omit the redundant authority flag.
+      // Do not equate a real DERIVED or differently-sourced layer.
+      const authority=r.niqqud_authority ?? (String(niqqud).trim() || edit?.edited?.he_niqqud ? 'ASSERTED' : null);
+      return [r.order_index,r.hebrew_plain ?? r.he_plain ?? '',niqqud,
         r.russian ?? r.ru ?? '',r.translit ?? '',r.translit_ru ?? '',edit,r.meta ?? null,
         r.audio_asset_key ?? null,r.translation_provider ?? null,r.translation_meta ?? null,
-        r.niqqud_authority ?? null,r.niqqud_provenance ?? null,r.source_segment_id ?? null,r.source_segment_ids ?? null,
+        authority,r.niqqud_provenance ?? null,r.source_segment_id ?? null,r.source_segment_ids ?? null,
         r.caption_segment_id ?? null,sourceLine,sentence];
     };
     const same=(x,y)=>stableJson(x)===stableJson(y);
@@ -348,25 +353,37 @@
         !local.rows.every((r,i)=>same(rowShape(r),rowShape(incoming.rows[i]))))return false;
     // Progress, bookmarks and notes are independently owned learner state, not
     // part of an artifact's media edit. They are deliberately never applied here.
+    // The connector's original delivery omits optional wire defaults that
+    // exportBundle materializes; an empty level/topic also round-trips as null.
+    // These are the only accepted equivalences. A real setting/content difference
+    // still refuses the whole in-place merge and never falls through to replace.
+    const headValue=(t,k)=>{
+      const v=t[k];
+      if(k==='level'||k==='topic')return v===''?null:v;
+      if(k==='source_text')return v??'';
+      if(k==='is_pinned')return v==null||v===false?0:v===true?1:v;
+      return v;
+    };
     return ['text_key','title','level','tags','source_label','topic','source_text','corpus','table_model_meta',
-      'text_audio_asset_key','created_at','is_pinned','pin_order','manual_smart_tag','tts_profile_json'].every(k=>same(local[k],incoming[k])) &&
+      'text_audio_asset_key','created_at','is_pinned','pin_order','manual_smart_tag','tts_profile_json'].every(k=>same(headValue(local,k),headValue(incoming,k))) &&
       same(withoutAssistantClock(local.source_meta),withoutAssistantClock(incoming.source_meta));
   }
   function oneBundleText(bundle) {
     const list=bundle?.texts || bundle?.library?.texts;
     return Array.isArray(list)&&list.length===1?list[0]:null;
   }
-  async function applySyncedAssistantTiming(ldb, localHead, bundle, at) {
+  async function applySyncedAssistantTiming(ldb, localHead, bundle, at, reportRefusal) {
+    const stale=code=>{reportRefusal?.(code);return 'stale';};
     if(!/^assistant:ao_[0-9a-f]{24}$/.test(localHead?.text_key || ''))return 'ordinary';
     const incoming=oneBundleText(bundle), id=String(localHead.id), key=localHead.text_key;
     if(incoming?.text_key!==key)return 'ordinary';
     const remote=parseMeta(incoming.source_meta), receipt=remote.assistant_video_timing;
     const row=(await ldb.dbQuery('SELECT id,text_key,is_archived,source_meta_json,updated_at FROM texts WHERE id=?',[id]))[0];
-    if(!row || row.text_key!==key || row.is_archived || incoming.is_archived)return 'stale';
+    if(!row || row.text_key!==key || row.is_archived || incoming.is_archived)return stale('ASSISTANT_VIDEO_CARD_UNAVAILABLE');
     const local=parseMeta(row.source_meta_json);
     if(!receipt&&!local.assistant_video_timing)return 'ordinary';
-    if(!assistantEligible(row,local)||!assistantEligible(incoming,remote))return 'stale';
-    if(!Number.isFinite(Date.parse(at))||row.updated_at!==localHead.updated_at||Date.parse(row.updated_at)>=Date.parse(at))return 'stale';
+    if(!assistantEligible(row,local)||!assistantEligible(incoming,remote))return stale('ASSISTANT_VIDEO_CARD_INELIGIBLE');
+    if(!Number.isFinite(Date.parse(at))||row.updated_at!==localHead.updated_at||Date.parse(row.updated_at)>=Date.parse(at))return stale('ASSISTANT_VIDEO_TIMESTAMP_CONFLICT');
     // Snapshot raw editorial columns before the async portable export. Compare
     // them again inside the update so an OPFS edit cannot race the merge.
     const columns='id,order_index,he_plain,he_niqqud,ru,translit,translit_ru,edit_meta_json,meta_json,translation_provider,translation_meta_json';
@@ -374,7 +391,7 @@
     const rows=await ldb.dbQuery(rowsSql,[id]);
     const version=JSON.stringify(rows.map(r=>columns.split(',').map(k=>r[k]??null)));
     const portable=oneBundleText(await ldb.exportBundle({textIds:[id],slim:true}));
-    if(!portable||portable.text_key!==key||portable.updated_at!==row.updated_at)return 'stale';
+    if(!portable||portable.text_key!==key||portable.updated_at!==row.updated_at)return stale('ASSISTANT_VIDEO_LOCAL_SNAPSHOT_CHANGED');
     let editorialRows=[];
     if(!compareAssistantBody(portable,incoming)){
       // A content edit never falls through to destructive bundle replacement.
@@ -382,19 +399,19 @@
       const localRevision=local.playback_source?.revision||0;
       const events=(receipt?.editorial_history||[]).filter(e=>e.to_revision>localRevision);
       let cursor=localRevision;
-      for(const e of events){if(e.from_revision!==cursor||e.to_revision!==cursor+1||!Array.isArray(e.rows))return 'stale';cursor=e.to_revision;}
-      if(!events.length||cursor!==remote.playback_source?.revision)return 'stale';
+      for(const e of events){if(e.from_revision!==cursor||e.to_revision!==cursor+1||!Array.isArray(e.rows))return stale('ASSISTANT_VIDEO_EDITORIAL_HISTORY_GAP');cursor=e.to_revision;}
+      if(!events.length||cursor!==remote.playback_source?.revision)return stale('ASSISTANT_VIDEO_EDITORIAL_HISTORY_GAP');
       const before=JSON.parse(JSON.stringify(incoming));
       const changed=new Set();
       for(const e of [...events].reverse())for(const c of e.rows){
-        if(!Number.isInteger(c.order_index)||!before.rows[c.order_index]||!compareAssistantBody({rows:[before.rows[c.order_index]]},{rows:[c.after]}))return 'stale';
+        if(!Number.isInteger(c.order_index)||!before.rows[c.order_index]||!compareAssistantBody({rows:[before.rows[c.order_index]]},{rows:[c.after]}))return stale('ASSISTANT_VIDEO_BAD_EDITORIAL_HISTORY');
         before.rows[c.order_index]=c.before;changed.add(c.order_index);
       }
-      if(!compareAssistantBody(portable,before))return 'stale';
+      if(!compareAssistantBody(portable,before))return stale('ASSISTANT_VIDEO_LOCAL_CONTENT_CONFLICT');
       editorialRows=[...changed].map(i=>incoming.rows[i]);
-      if(typeof ldb.applyAssistantVideoEdit!=='function')return 'stale';
+      if(typeof ldb.applyAssistantVideoEdit!=='function')return stale('ASSISTANT_VIDEO_CLIENT_OUTDATED');
     }
-    if(!receipt || receipt.schema!==ASSISTANT_TIMING || !remote.playback_source)return 'stale';
+    if(!receipt || receipt.schema!==ASSISTANT_TIMING || !remote.playback_source)return stale('ASSISTANT_VIDEO_REMOTE_TIMING_MISSING');
     const record=validate(remote.playback_source), active=selected(record);
     if(receipt.playback_revision!==record.revision || remote.source?.media_package_ref || remote.source?.audio?.media ||
         local.source?.media_package_ref || local.source?.audio?.media)return 'stale';
@@ -414,7 +431,7 @@
       else {
         const timingRows=editorialRows.length?incoming.rows:rows;
         const candidate=await guardAssistantTiming(incoming,timingRows,audio,record);
-        if(!candidate?.timing || !((await youtubeView(candidate,timingRows,record)).entries))return 'stale';
+        if(!candidate?.timing || !((await youtubeView(candidate,timingRows,record)).entries))return stale('ASSISTANT_VIDEO_TIMING_INVALID');
         checkedAssistantWords(remote.word_timing,timingRows,candidate.timing.entries);
       }
     }else if(receipt.current!==null||receipt.previous!==null) return 'stale';
@@ -429,12 +446,13 @@
       // Cache by final content key before SQL: a failed CAS leaves only harmless
       // derived entries, never a partially edited row or a stale context on it.
       if(incoming.word_gloss_ai_layer){
-        if(!globalThis.WordGlossAI?.remember)return 'stale';
+        if(!globalThis.WordGlossAI?.remember)return stale('ASSISTANT_VIDEO_CONTEXT_UNAVAILABLE');
         const finalRows=incoming.rows.map((r,i)=>({...r,id:rows[i].id,text_id:id}));
         const hints=await globalThis.WordGlossAI.remember(incoming.word_gloss_ai_layer,finalRows);
-        if(hints.rejected)return 'stale';
+        if(hints.rejected)return stale('ASSISTANT_VIDEO_CONTEXT_MISMATCH');
       }
-      return ldb.applyAssistantVideoEdit({id,key,updatedAt:row.updated_at,sourceMeta:row.source_meta_json??null,version,nextMeta:serialized,at,rows:editorialRows});
+      const result=await ldb.applyAssistantVideoEdit({id,key,updatedAt:row.updated_at,sourceMeta:row.source_meta_json??null,version,nextMeta:serialized,at,rows:editorialRows});
+      return result==='applied'?'editorial-applied':stale('ASSISTANT_VIDEO_DB_CONFLICT');
     }
     await ldb.dbRun(`UPDATE texts SET source_meta_json=?,updated_at=? WHERE id=? AND text_key=?
       AND COALESCE(is_archived,0)=0 AND updated_at IS ? AND source_meta_json IS ?

@@ -633,13 +633,24 @@
         if (!installer && (payload?.texts || payload?.library?.texts)?.[0]?.source_meta?.assistant_video_timing) continue;
         if (installer) {
           try {
-            const media=await installer(ldb,loc,payload,got.json.updated_at);
-            if (media==='applied') {
+            let refusal;
+            const media=await installer(ldb,loc,payload,got.json.updated_at,code=>{refusal=code;});
+            if (media==='applied'||media==='editorial-applied') {
               out.mediaUpdated=(out.mediaUpdated||0)+1;
-              if (typeof window!=='undefined') window.dispatchEvent(new CustomEvent('playback-source-changed',{detail:{textId:String(loc.id)}}));
+              if (typeof window!=='undefined') window.dispatchEvent(new CustomEvent('playback-source-changed',{detail:{textId:String(loc.id),editorial:media==='editorial-applied'}}));
               continue;
             }
-            if (media!=='ordinary') continue;
+            if (media!=='ordinary') {
+              // A concurrent tab may already have committed the same server revision.
+              const current=typeof ldb.dbQuery==='function'?
+                (await ldb.dbQuery('SELECT updated_at,source_meta_json FROM texts WHERE id=?',[loc.id]))[0]:null;
+              const remoteText=(payload?.texts || payload?.library?.texts)?.[0];
+              const remoteRevision=remoteText?.source_meta?.playback_source?.revision||0;
+              const localRevision=globalThis.PlaybackSource?.parseMeta(current?.source_meta_json)?.playback_source?.revision||0;
+              if(current?.updated_at!==got.json.updated_at && remoteRevision>localRevision)
+                out.failed.push({key,title:loc.title,error:refusal||'ASSISTANT_VIDEO_SYNC_STALE'});
+              continue; // Never replace the bundle after a refused in-place merge.
+            }
           } catch(error) {
             out.failed.push({key,error:error.code||'ASSISTANT_VIDEO_SYNC_UNSAFE'});
             continue; // An unsafe/raced media-only merge must not fall through to replace.
