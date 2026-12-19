@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const load = () => { const key = require.resolve('../public/js/cloud-sync.js'); delete require.cache[key]; return require(key); };
 const stamp = '2026-12-19T00:00:00.000Z';
 const row = i => ({id:'row-'+i,item_key:'word-'+i,kind:'seed',reviewed_at:stamp,source:'room'});
-const response = (json, status=200) => ({status,json:async()=>json,headers:{get:()=>null}});
+const response = (json, status=200, scope) => ({status,json:async()=>json,headers:{get:k=>k==='X-LP-Account-Scope'?scope:null}});
 const api = (fn) => async raw => fn(new URL(raw,'https://fixture.invalid'));
 
 test('12107 ordinary events use 25 insert operations and advance only after projections', async t => {
@@ -48,8 +48,8 @@ function fixture(CS, onLog) {
       case '/api/auth/me': return response({ok:true,user:{id:'account-fixture'},consents:{cloud_texts:{granted:true,version:'v2'}}});
       case '/api/learner/log': return onLog?.() || response({ok:true,rows:[],next_rid:0});
       case '/api/learner/counts': return response({ok:true,review_log:0});
-      case '/api/learner/artifacts': return response({ok:true,rows:[{artifact_key:'remote',updated_at:stamp}]});
-      case '/api/learner/artifacts/get': return response({ok:true,artifact_key:'remote',payload:{texts:[{text_key:'remote'}]}});
+      case '/api/learner/artifacts': return response({ok:true,rows:[{artifact_key:'remote',updated_at:stamp}]},200,'account-fixture');
+      case '/api/learner/artifacts/get': return response({ok:true,artifact_key:'remote',payload:{texts:[{text_key:'remote'}],notes:[{private:'unrelated'}]}},200,'account-fixture');
       default: assert.fail('Unexpected endpoint '+u.pathname);
     }
   });
@@ -86,6 +86,8 @@ test('failed event transport does not skip downloading missing texts or mutate e
   const CS=load(), f=fixture(CS,()=>response({ok:false,error:'TEMPORARY_LOG_FAILURE'},500));
   const saved=global.fetch;t.after(()=>{global.fetch=saved;});global.fetch=f.net;
   f.db.listArtifactIntents=async()=>assert.fail('must not touch delete intents in download-only recovery');
+  const install=f.db.importBundle;
+  f.db.importBundle=async (bundle, opts)=>{assert.equal(opts.reconcileCanon,false);assert.equal(bundle.notes,undefined);return install(bundle,opts);};
   const result=await CS.fullSync(f.db);
   assert.equal(result.ok,false);assert.equal(result.stage,'review_download');
   assert.equal(result.artifacts.downloaded,1);assert.equal(result.artifacts.coverage.pending,0);
@@ -112,4 +114,19 @@ test('a page-cache transaction quarantine never initiates background recovery', 
   assert.equal(result.cause,'DB_TRANSACTION_ABORTED');
   assert.equal(result.partial,true);assert.equal(f.recoveries(),0);
   assert.equal(f.states.has(CS.KEYS.PROJECTION_HEAL_KEY),false);
+});
+
+test('download-only fallback refuses an unbound artifact response', async t=>{
+  const CS=load(), f=fixture(CS,()=>response({ok:false,error:'TEMPORARY_LOG_FAILURE'},500));
+  const saved=global.fetch;t.after(()=>{global.fetch=saved;});
+  global.fetch=async (raw,opts)=>{
+    if(new URL(raw,'https://fixture.invalid').pathname==='/api/learner/artifacts/get'){
+      assert.equal(opts.headers['X-LP-Account-Scope'],'account-fixture');
+      return response({ok:true,artifact_key:'remote',payload:{texts:[{text_key:'remote'}]}},200,'other-account');
+    }
+    return f.net(raw);
+  };
+  const result=await CS.fullSync(f.db);
+  assert.equal(result.artifacts.error,'ARTIFACT_ACCOUNT_CHANGED');
+  assert.equal(f.keys.size,0);
 });

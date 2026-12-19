@@ -5692,7 +5692,7 @@ async function _cloudRunSyncOnce(auto) {
   // Live corpora phase 4: dot's corrections of the owner's personal materials — and, since the assistant corrections
   // (plan 2026-12-11), every person's corrections ordered from their AI assistant — are applied here, after the sync
   // (this copy is current now); a second sync carries the corrected texts to the cloud and the other devices.
-  if (res && res.ok && window.PersonalCorrections && typeof CS.jfetch === 'function') {
+  if (res && res.ok && res.artifacts?.ok !== false && window.PersonalCorrections && typeof CS.jfetch === 'function') {
     try {
       const repo = window.MaterialRevisionRepository && window.MaterialRevisionCore ? window.MaterialRevisionRepository.createRepository(localDbRaw, window.MaterialRevisionCore) : null;
       const ai = window.WordGlossAI && typeof window.WordGlossAI.readData === 'function' ? window.WordGlossAI : null;

@@ -1,7 +1,8 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const CS = require('../public/js/cloud-sync.js');
+const locate = () => { const p=require.resolve('../public/js/cloud-sync.js'); delete require.cache[p]; return require(p); };
+const CS = locate();
 const stamp = '2026-12-19T01:00:00Z';
 const session = { user: { id: 'synthetic' }, consents: { cloud_texts: { granted: true, version: CS.CLOUD_TEXTS_CONSENT_VERSION } } };
 const reply = (status, data, retryAfter) => ({ status, json: async () => data, headers: { get: () => retryAfter } });
@@ -39,7 +40,8 @@ function fixture(n, cap, { remainsLimited = false, failIndex = -1, retryAfter = 
 }
 async function run(f) {
   const saved=global.fetch;global.fetch=f.net;
-  try {return await CS.syncArtifacts(f.db,session,{auto:true})} finally {global.fetch=saved}
+  f.engine ||= locate();
+  try {return await f.engine.syncArtifacts(f.db,session,{auto:true})} finally {global.fetch=saved}
 }
 
 test('transient bulk limit resumes the same pending artifact only once', async()=>{
@@ -100,4 +102,12 @@ test('a long Retry-After is not overridden',async()=>{
   f.attempts.length=0; const early=await run(f);
   assert.equal(early.error,'ARTIFACT_DOWNLOAD_RATE_LIMITED');
   assert.deepEqual(f.attempts,[]);
+});
+
+test('a concurrent import that is already current counts as reconciled',async()=>{
+  const f=fixture(1,240);
+  f.db.importBundle=async p=>{ f.installed.set(p.texts[0].text_key,stamp); return {skipped:1}; };
+  const result=await run(f);
+  assert.equal(result.ok,true); assert.equal(result.downloaded,0);
+  assert.deepEqual(result.coverage,{total:1,pending:0});
 });

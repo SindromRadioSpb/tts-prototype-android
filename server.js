@@ -4529,8 +4529,21 @@ app.put('/api/learner/course-progress/:courseId', rlLearnerArtifacts, async (req
   } catch (_) { res.status(500).json({ error: 'COURSE_PROGRESS_PUT_FAILED' }); }
 });
 
+// Optional client-side account binding: this guard narrows the already authenticated
+// request. It is not authentication and cannot select another user's artifacts.
+function bindArtifactReadAccount(req, res, auth) {
+  const account = String(auth.user.id);
+  const expected = req.get("X-LP-Account-Scope");
+  res.set("Cache-Control", "private, no-store");
+  if (expected && expected !== account) {
+    res.status(409).json({ ok: false, error: "ARTIFACT_ACCOUNT_CHANGED" });
+    return false;
+  }
+  if (expected) res.set("X-LP-Account-Scope", account);
+  return true;
+}
 app.get("/api/learner/artifacts", rlLearnerArtifacts, async (req, res) => {
-  const auth = await requireUser(req, res, "account"); if (!auth) return;
+  const auth = await requireUser(req, res, "account"); if (!auth || !bindArtifactReadAccount(req, res, auth)) return;
   if (!(await requireArtifactConsent(req, res, auth))) return;
   try {
     const rows = await learnerArtifactsRepo.list(auth.user.id);
@@ -4548,7 +4561,7 @@ app.get("/api/learner/artifacts", rlLearnerArtifacts, async (req, res) => {
 });
 
 app.get("/api/learner/artifacts/get", rlLearnerArtifacts, async (req, res) => {
-  const auth = await requireUser(req, res, "account"); if (!auth) return;
+  const auth = await requireUser(req, res, "account"); if (!auth || !bindArtifactReadAccount(req, res, auth)) return;
   if (!(await requireArtifactConsent(req, res, auth))) return;
   try {
     const kind = String(req.query.kind || learnerArtifactsRepo.KIND);

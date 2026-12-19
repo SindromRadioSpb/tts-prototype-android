@@ -58,13 +58,15 @@
   async function jfetch(method, path, body, opts) {
     var h = { "Content-Type": "application/json" };
     if (method !== "GET" && csrf()) h["X-LP-CSRF"] = csrf();
+    if (opts?.accountScope) h["X-LP-Account-Scope"] = opts.accountScope;
     var res = await fetch(path, {
       method: method, headers: h, credentials: "same-origin",
       signal: opts?.signal, cache: opts?.cache,
       body: body != null ? JSON.stringify(body) : undefined,
     });
     var json = null; try { json = await res.json(); } catch (_) {}
-    return { status: res.status, json: json, retryAfter: res.headers?.get("Retry-After") || null };
+    return { status: res.status, json: json, retryAfter: res.headers?.get("Retry-After") || null,
+      accountScope: res.headers?.get("X-LP-Account-Scope") || null };
   }
 
   // ── session ──────────────────────────────────────────────────────────────
@@ -531,9 +533,16 @@
   }
 
   const isPoisonedDatabase = code => ["DB_TRANSACTION_ABORTED", "DB_STORAGE_CLOSE_FAILED", "DB_WORKER_CRASHED"].includes(code);
-  async function getArtifactBounded(path) {
-    const signal = typeof AbortSignal?.timeout === "function" ? AbortSignal.timeout(45000) : undefined;
-    try { return await jfetch("GET", path, undefined, { signal }); }
+  function isolateArtifactPayload(payload, key) {
+    const lib = payload?.library || payload;
+    if (!Array.isArray(lib?.texts) || lib.texts.length !== 1) return null;
+    const row = lib.texts[0];
+    if (String(row?.text_key || row?.text?.text_key || "") !== key) return null;
+    return { texts: [row], audio_assets: Array.isArray(lib.audio_assets) ? lib.audio_assets : [] };
+  }
+  async function getArtifactBounded(path, accountScope) {
+    const signal = typeof globalThis.AbortSignal?.timeout === "function" ? AbortSignal.timeout(45000) : undefined;
+    try { return await jfetch("GET", path, undefined, { signal, accountScope, cache: "no-store" }); }
     catch (e) {
       if (signal?.aborted) throw Object.assign(new Error("ARTIFACT_TIMEOUT"), { code: "ARTIFACT_TIMEOUT" });
       throw e;
@@ -603,11 +612,14 @@
         }
       } catch (_) {}
     }
-    var listRes = await jfetch("GET", "/api/learner/artifacts");
+    const accountScope = opts.downloadOnly ? String(session.user?.id || "") : null;
+    if (opts.downloadOnly && !accountScope) return { ok: false, error: "ARTIFACT_ACCOUNT_CHANGED" };
+    var listRes = await jfetch("GET", "/api/learner/artifacts", undefined, { accountScope, cache: "no-store" });
     if (listRes.status === 429) return artifactRateLimited(listRes, session);
     if (listRes.status !== 200 || !listRes.json || !listRes.json.ok) {
       return { ok: false, error: (listRes.json && listRes.json.error) || "ARTIFACTS_LIST_FAILED", status: listRes.status };
     }
+    if (accountScope && listRes.accountScope !== accountScope) return { ok: false, error: "ARTIFACT_ACCOUNT_CHANGED" };
     var server = new Map((listRes.json.rows || []).map(function (r) { return [String(r.artifact_key), String(r.updated_at)]; }));
     var serverState = listRes.json.state || null;   // additive-поле; старый сервер его не шлёт
     var local = await ldb.listOwnTextsForSync();
@@ -731,7 +743,7 @@
         + (typeof ldb.applyPersonalCatalogPlan === 'function' ? '&catalog=1' : '');
       let got;
       try {
-        got = await getArtifactBounded(artifactPath);
+        got = await getArtifactBounded(artifactPath, accountScope);
         if (got.status === 429 && !downRetryUsed) {
           const delay = artifactRetryDelay(got.retryAfter);
           if (delay <= 60000) {
@@ -745,7 +757,7 @@
             localByKey = new Map(local.map(t => [t.text_key,t]));
             loc = localByKey.get(key);
             if (usable(key, srvUpdated)) { seenSynchronized(key, srvUpdated); continue; }
-            got = await getArtifactBounded(artifactPath);
+            got = await getArtifactBounded(artifactPath, accountScope);
           }
         }
       } catch (e) {
@@ -757,8 +769,19 @@
         out.failed.push({ key, error: out.error });
         break; // next sync recomputes pending keys; do not burn the remaining budget
       }
+      if (got.status === 401 || got.json?.error === "ARTIFACT_ACCOUNT_CHANGED" ||
+          (got.status === 200 && accountScope && got.accountScope !== accountScope)) {
+        out.failed.push({ key, error: "ARTIFACT_ACCOUNT_CHANGED" });
+        out.error = "ARTIFACT_ACCOUNT_CHANGED";
+        break;
+      }
       if (got.status !== 200 || !got.json || !got.json.ok) {
         out.failed.push({ key, error: got.status !== 200 ? 'ARTIFACT_GET_HTTP_' + got.status : 'ARTIFACT_GET_INVALID' });
+        continue;
+      }
+      const installPayload = opts.downloadOnly ? isolateArtifactPayload(got.json.payload, key) : got.json.payload;
+      if (!installPayload) {
+        out.failed.push({ key, error: "ARTIFACT_GET_INVALID" });
         continue;
       }
       if (!opts.downloadOnly && loc && /^assistant:ao_[0-9a-f]{24}$/.test(key)) {
@@ -782,8 +805,10 @@
               const remoteText=(payload?.texts || payload?.library?.texts)?.[0];
               const remoteRevision=remoteText?.source_meta?.playback_source?.revision||0;
               const localRevision=globalThis.PlaybackSource?.parseMeta(current?.source_meta_json)?.playback_source?.revision||0;
-              if(current?.updated_at!==got.json.updated_at && remoteRevision>localRevision)
-                out.failed.push({key,title:loc.title,error:refusal||'ASSISTANT_VIDEO_SYNC_STALE'});
+              const currentEnough = current && (Date.parse(current.updated_at) >= Date.parse(srvUpdated)
+                || (remoteRevision > 0 && localRevision >= remoteRevision));
+              if (currentEnough) seenSynchronized(key, srvUpdated);
+              else out.failed.push({key,title:loc.title,error:refusal||'ASSISTANT_VIDEO_SYNC_STALE'});
               continue; // Never replace the bundle after a refused in-place merge.
             }
           } catch(error) {
@@ -797,20 +822,28 @@
         // внутри sp_text (сбой импорта откатывает — старый текст цел; раньше deleteText шёл ДО
         // импорта и сбой глотался = локальная потеря) + снапшот в lww_replace_backups + чистка
         // occurrences; закладки/occurrences восстанавливаются из самого slim-бандла.
-        var imp = await ldb.importBundle(got.json.payload, {
+        var imp = await ldb.importBundle(installPayload, {
           mode: loc ? "replace" : "skip",
+          ...(opts.downloadOnly ? { reconcileCanon: false } : {}),
           expectedVersion: loc ? { id: loc.id, updated_at: loc.updated_at } : null,
         });
         if (imp?.conflicts > 0) out.failed.push({ key, error: 'ARTIFACT_LOCAL_VERSION_CHANGED' });
         else if (imp && imp.imported >= 1) { if (loc) out.updated++; else out.downloaded++; seenSynchronized(key, srvUpdated); }
-        else if (presentAsCorpus && imp && imp.skipped >= 1) { reconciled[key] = srvUpdated; reconciledDirty = true; seenSynchronized(key, srvUpdated); }
-        else if (!imp || !(imp.skipped >= 1) || imp.errors?.length) out.failed.push({ key, error: 'ARTIFACT_LOCAL_IMPORT_FAILED' });
+        else if (presentAsCorpus && imp?.skipped >= 1 && !imp.errors?.length) {
+          reconciled[key] = srvUpdated; reconciledDirty = true; seenSynchronized(key, srvUpdated);
+        } else if (imp?.skipped >= 1 && !imp.errors?.length) {
+          // Another tab can win the import while this request is in flight.
+          const current = (await ldb.listOwnTextsForSync()).find(row => row.text_key === key);
+          if (current && (opts.downloadOnly || Date.parse(current.updated_at) >= Date.parse(srvUpdated)))
+            seenSynchronized(key, srvUpdated);
+          else out.failed.push({ key, error: 'ARTIFACT_RECONCILIATION_PENDING' });
+        } else out.failed.push({ key, error: 'ARTIFACT_LOCAL_IMPORT_FAILED' });
       } catch (e3) {
         out.failed.push({ key, error: e3?.code || 'ARTIFACT_LOCAL_IMPORT_FAILED' });
         if (isPoisonedDatabase(e3?.code)) { out.error = e3.code; break; }
       }
     }
-    if (isPoisonedDatabase(out.error)) return { ...out, ok: false };
+    if (isPoisonedDatabase(out.error) || out.error === "ARTIFACT_ACCOUNT_CHANGED") return { ...out, ok: false };
     try { if (!opts.downloadOnly) await syncPersonalCatalog(ldb, session, out); }
     catch (e) { out.failed.push({error:'CATALOG_SYNC_FAILED',detail:String(e && e.message || e)}); }
     try { if (!opts.downloadOnly && !out.retryAfterMs && out.error !== 'ARTIFACT_DOWNLOAD_RATE_LIMITED') await repairOpenAssistantLayer(ldb, local, server, session.user?.id); }
