@@ -342,6 +342,7 @@ app.use((req, res, next) => {
   const isMiniappShell = req.path === MINIAPP_SHELL_PATH;
   const isAgentAccessShell = req.path === AGENT_ACCESS_SHELL_PATH;
   const isPronunciationShell = req.path === PRONUNCIATION_SHELL_PATH;
+  const isPracticeShell = req.path === '/practice.html';
   const isSpeakingShell = req.path === '/speaking.html';
   const isStudyVideoShell = req.path === '/study-video.html';
   const isStudyFullShell = ['/study-studio.html','/study-library.html'].includes(req.path);
@@ -366,6 +367,11 @@ app.use((req, res, next) => {
     res.setHeader('Cross-Origin-Opener-Policy','same-origin');
     res.setHeader('X-Frame-Options','DENY');
     res.setHeader('Cache-Control','no-cache');
+  } else if (isPracticeShell) {
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; media-src 'self' blob:; connect-src 'self' https://generativelanguage.googleapis.com wss://generativelanguage.googleapis.com; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
   } else if (isSpeakingShell) {
     // Like the dedicated video reader this screen has no OPFS worker.
     res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
@@ -391,11 +397,11 @@ app.use((req, res, next) => {
   }
   res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   res.setHeader("X-Content-Type-Options", "nosniff");
-  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
-  res.setHeader("Permissions-Policy", isSpeakingShell ? "camera=(), microphone=(self), geolocation=(), browsing-topics=()" : isPronunciationShell
+  res.setHeader("Referrer-Policy", isPracticeShell ? "no-referrer" : "strict-origin-when-cross-origin");
+  res.setHeader("Permissions-Policy", isSpeakingShell || isPracticeShell ? "camera=(), microphone=(self), geolocation=(), browsing-topics=()" : isPronunciationShell
     ? "camera=(), microphone=(self), geolocation=(), browsing-topics=(), local-network-access=(self), local-network=(self), loopback-network=(self)"
     : "camera=(), microphone=(), geolocation=(), browsing-topics=()");
-  if (CSP_REPORT_ONLY_ENABLED && !isSpeakingShell && !isMiniappShell && !isAgentAccessShell && !isPronunciationShell) {
+  if (CSP_REPORT_ONLY_ENABLED && !isPracticeShell && !isSpeakingShell && !isMiniappShell && !isAgentAccessShell && !isPronunciationShell) {
     // Modern Reporting API endpoint (Chrome) + classic report-uri (all browsers).
     // The miniapp shell is excluded: it carries its own ENFORCED CSP above, and the
     // report-only frame-ancestors 'self' would spam violation reports from Telegram Web.
@@ -828,9 +834,20 @@ app.get('/library.html', async (req, res, next) => {
   }
   try {
     let data;
-    if (id && !slug && !workId) data = publicWorkSeo.benyehuda(id, DATA_DIR);
+    const pin = req.query.public_snapshot;
+    const expired = () => res.set('Cache-Control','no-store').status(410).type('html').send(
+      '<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'+
+      '<title>LinguistPro</title><main><h1>Материал изменился</h1><p>Попросите ассистента найти новую версию или выберите её в каталоге.</p>'+
+      '<p lang="en">This edition has changed. Ask for a new link.</p><p lang="he" dir="rtl">המהדורה השתנתה. בקשו קישור חדש.</p>'+
+      '<a href="/library.html">Открыть каталог · Library · ספרייה</a></main></html>');
+    if (pin!==undefined && (typeof pin!=='string'||!/^[a-f0-9]{64}$/.test(pin))) return expired();
+    if (id && !slug && !workId) {
+      if (pin && require('./db/benyehudaLearningRelease').publishedFile(id)?.sha256!==pin) return expired();
+      data = publicWorkSeo.benyehuda(id, DATA_DIR);
+    }
     else if (slug && workId && !id) {
       const work = await getPublicationRepo().getPublicWork(slug, workId);
+      if (pin && work.item.snapshot_sha256!==pin) return expired();
       data = publicWorkSeo.published(work, await publicWorkReadableExtras(String(slug), work));
     }
     if (!data) return res.status(404).send('Material not found');
@@ -1383,15 +1400,28 @@ const SHELL_INTEGRITY_PATHS = [
   "/db/IDBBatchAtomicVFS.js",
   "/mediatheque.html",
   "/speaking.html",
-  "/css/speaking.css?v=1066",
+  "/practice.html",
+  "/practice/course.json?v=1070",
+  "/practice/clips.json?v=1070",
+  "/css/practice.css?v=1070",
+  "/js/practice-language.js?v=1070",
+  "/js/practice-program.js?v=1070",
+  "/js/practice-device.js?v=1070",
+  "/js/practice-audio.js?v=1070",
+  "/js/practice-copy.js?v=1070",
+  "/js/practice-ui.js?v=1070",
+  "/js/practice-panels.js?v=1070",
+  "/js/practice.js?v=1070",
+  "/css/speaking.css?v=1070",
   "/js/speaking-core.js?v=1064",
-  "/js/speaking-copy.js?v=1067",
-  "/js/speaking-voice.js?v=1067",
+  "/js/speaking-copy.js?v=1070",
+  "/js/speaking-voice.js?v=1070",
   "/js/live-key-settings.js?v=1068",
   "/css/live-key-settings.css?v=1067",
   "/js/speaking-skills.js?v=1066",
-  "/js/speaking-check.js?v=1066",
-  "/js/speaking.js?v=1066",
+  "/js/speaking-check.js?v=1070",
+  "/js/practice-bridge.js?v=1070",
+  "/js/speaking.js?v=1070",
   "/dictionary.html",
   "/css/dictionary.css?v=770",
   "/js/dictionary-core.js?v=805",
@@ -1401,7 +1431,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/dictionary-workbook.js?v=763",
   "/js/dictionary-ui.js?v=1063",
   "/css/mediatheque.css?v=1055",
-  "/js/mediatheque-ui.js?v=1064",
+  "/js/mediatheque-ui.js?v=1070",
   "/js/mediatheque-video-queue.js?v=1055",
   "/js/mediatheque-placement.js?v=929",
   "/js/mediatheque-core.js",
@@ -1606,12 +1636,12 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/world-engine.js?v=908",
   "/js/world-render.js?v=856",
   "/css/world-skin.css?v=908",
-  "/js/app-nav.js?v=1004",
+  "/js/app-nav.js?v=1070",
   "/css/lp-gouache.css?v=969",
   "/js/lp-gouache.js?v=907",
   "/js/app-footer.js?v=669",
   "/js/original-title.js?v=657",
-  "/css/app-nav.css?v=1004",
+  "/css/app-nav.css?v=1070",
   "/js/media-host.js?v=1031",
   "/js/lesson-artifact.js",
   "/js/table-niqqud-normalizer.js?v=735",
@@ -2961,6 +2991,11 @@ require("./auth/googleSignInRoutes").mountGoogleSignIn(app, {
 // person's orders under /api/me/assistant. Materials land in the person's cloud copy of texts.
 const assistantApi = require("./assistant/routes").install(app, {
   spokenSearch: input => getPublicationRepo().searchSpokenExamples(input),
+  publicDirectory: require('./assistant/publicDirectory').createPublicDirectory({
+    dataDir: DATA_DIR,
+    rights: () => require('./db/publicationAgentRightsRepo').getPublicationAgentRightsRepo(),
+    news: () => newsStore(),
+  }),
   db: () => require("./db/sqlite").getDb(),
   origin: (req) => (req.hostname === "localhost" ? `http://localhost:${PORT}` : "https://linguistpro.kolosei.com"),
   requireUser, requireCsrf,

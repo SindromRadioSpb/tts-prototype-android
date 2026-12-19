@@ -152,3 +152,16 @@ body[data-check] .workspace { display:block; margin:24px auto; max-width:720px }
 body[data-check] header select { margin-inline-start:auto }
 body[data-check] .practice { border-top:0; padding-top:0; margin-top:12px }
 @media(prefers-reduced-motion:reduce){button,select{transition:none}}
+
+.lookup-heading{display:flex;align-items:baseline;gap:8px 18px;flex-wrap:wrap}
+.hall-link,.guided-link{display:inline-flex;align-items:center;min-height:44px;line-height:1.35}
+.hall-link{font-size:.96rem}
+.guided-link{padding:6px 0}
+#alternate{display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap;margin-top:8px}
+#alternate a{min-height:44px;display:inline-flex;align-items:center}
+body[data-check] :is(.guided-link,#wordOnly){display:none}
+@media(max-width:420px){
+  .lookup-heading{align-items:center;justify-content:space-between;gap:2px 8px}
+  .lookup-heading h1{font-size:1.28rem}
+  .hall-link{font-size:.85rem}
+}

@@ -3,6 +3,13 @@
   const $ = id => document.getElementById(id);
   const {t} = SpeakingCopy;
   let current, url, transcriptSource = 'none';
+  const controls=['mentor','saved','easy','hard','line','single','around','hear'];
+  const lockButtons=locked=>{
+    for (const id of controls) if ($(id)) $(id).disabled=locked;
+  };
+  // Both the public dictionary and the lesson player use the same capture
+  // lifecycle. The notification never carries audio, text or a key.
+  const notify=()=>document.dispatchEvent(new Event('lp:voice-change'));
   function connectionError(code) {
     if (['NO_CREDITS','BILLING','KEY','QUOTA','key'].includes(code)) {
       LiveKeySettings.failure(code);
@@ -40,7 +47,7 @@
   }
   const stopTracks = stream => stream?.getTracks().forEach(track => track.stop());
   function idle() {
-    for (const id of ['mentor','saved','easy','hard','line','single','around','hear']) $(id).disabled=false;
+    lockButtons(false);
     LiveKeySettings.update();
     $('mic').removeAttribute('data-active');
     $('record').textContent = t('record');
@@ -75,9 +82,11 @@
     idle();
     transcriptSource='none';
     discard();
-    $('draft').value = $('comparison').textContent = '';
+    $('draft').value = '';
+    if ($('comparison')) $('comparison').textContent='';
     $('textAnswer').open = $('cloud').open = false;
     note('private');
+    notify();
   }
   function finish(a, error) {
     if (a !== current) return;
@@ -94,6 +103,7 @@
       transcriptSource = complete ? 'live' : text ? 'partial' : 'none';
       note(!text ? 'noText' : complete ? 'verify' : 'liveError');
     } else note(error ? 'micError' : 'listenBack');
+    notify();
   }
   function stop(error = false) {
     const a = current;
@@ -131,8 +141,11 @@
       }
       $('cloud').open=true;
       connectionError(code);
+      notify();
     }
-    for (const id of ['live','mentor','saved','easy','hard','line','single','around','hear']) $(id).disabled=true;
+    lockButtons(true);
+    $('live').disabled=true;
+    notify();
     $('draft').readOnly = $('compare').disabled = true;
     $('record').textContent = t('cancel');
     note('wait');
@@ -211,7 +224,7 @@
   $('live').onclick = ()=>start(true);
   $('audio').onplay = ()=>window.SpeakingPractice.stopReference();
   $('discard').onclick = reset;
-  $('draft').oninput = ()=>{transcriptSource='typed'; $('comparison').textContent='';};
+  $('draft').oninput = ()=>{transcriptSource='typed'; if ($('comparison')) $('comparison').textContent='';notify();};
   window.SpeakingVoice = {reset, clearKeyError, busy:()=>!!current, stop, source:()=>transcriptSource, recorded:()=>!!url};
   document.addEventListener('visibilitychange',()=>{ if(document.hidden && current) stop(); });
   window.addEventListener('pagehide',reset);

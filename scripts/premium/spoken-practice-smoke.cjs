@@ -80,8 +80,8 @@ async function seed() {
         navigator.mediaDevices.getUserMedia=async opts=>{window.micCalls++;window.stream=await gum(opts);return window.stream;};
         window.YT={Player:class {
           constructor(el,{events}) {this.events=events;setTimeout(()=>events.onReady(),0);}
-          loadVideoById(x) {window.fragment=x;this.events.onStateChange({data:1});}
-          getCurrentTime() {return window.fragment.startSeconds;}
+          loadVideoById(x) {window.fragment=x;this.since=performance.now();this.events.onStateChange({data:1});}
+          getCurrentTime() {return Math.min(window.fragment.endSeconds,window.fragment.startSeconds+(performance.now()-this.since)/1000);}
           getAvailablePlaybackRates(){return [1,0.75];}
           setPlaybackRate(rate){window.rate=rate;}
           pauseVideo(){} destroy(){}

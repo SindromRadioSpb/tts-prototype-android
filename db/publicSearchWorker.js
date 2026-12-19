@@ -23,7 +23,9 @@ const liveHashes=source.prepare(`SELECT DISTINCT ei.snapshot_sha256 AS digest
 function openCache(filename) {
   const db=new DatabaseSync(filename);
   try {
-    db.exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;
+    db.exec('PRAGMA busy_timeout=5000;');
+    if (filename && db.prepare('PRAGMA journal_mode').get().journal_mode!=='wal')db.exec('PRAGMA journal_mode=WAL;');
+    db.exec(`PRAGMA synchronous=NORMAL;
       PRAGMA foreign_keys=ON; PRAGMA cache_size=-16384; PRAGMA temp_store=MEMORY;
       CREATE TABLE IF NOT EXISTS documents (
         doc INTEGER PRIMARY KEY, digest TEXT NOT NULL UNIQUE,
@@ -36,10 +38,24 @@ function openCache(filename) {
     return db;
   } catch (e) {db.close();throw e;}
 }
+// Two processes may cold-start after a missing or new derivative version.
+// SQLite can reject a simultaneous WAL upgrade immediately, without invoking
+// busy_timeout. Retry opening only on this worker, before serving any reads.
+function openShared(filename) {
+  const pause=new Int32Array(new SharedArrayBuffer(4));
+  for(let attempt=0;;attempt++) {
+    try {return openCache(filename);}
+    catch(e) {
+      const code=(Number(e.errcode)||Number(e.errno))&255;
+      if (attempt>=5 || (code!==5 && code!==6 && !/busy|locked/i.test(e.message)))throw e;
+      Atomics.wait(pause,0,0,20*2**attempt);
+    }
+  }
+}
 let index;
 try {
   fs.mkdirSync(workerData.directory,{recursive:true,mode:0o700});
-  index=openCache(path.join(workerData.directory,'public-search-v1.sqlite'));
+  index=openShared(path.join(workerData.directory,'public-search-v1.sqlite'));
 } catch (_) {
   // Remain functional on read-only storage or after an interrupted deployment.
   index=openCache('');
@@ -56,6 +72,32 @@ const forget=index.prepare('DELETE FROM documents WHERE digest=?');
 const stats={reads:0,builds:0,reuses:0};
 const retained=new Map();
 let retainedBytes=0;
+// Ten real popular hits can occupy 30+ MiB of source JSON, evicting one
+// another from the document cache on every request. Keep a separate small
+// in-memory row cache. A Buffer detaches strings from their source snapshot.
+// Each response still goes through example() with the current stream grant.
+const hotRows=new Map();
+let rowBytes=0;
+function evictRow(key) {
+  const b=hotRows.get(key);
+  if (b) {rowBytes-=b.length; hotRows.delete(key);}
+}
+function cached(key,view,i) {
+  let bytes=hotRows.get(key);
+  if (bytes) {
+    const [videoId,row]=JSON.parse(bytes.toString('utf8'));
+    hotRows.delete(key);hotRows.set(key,bytes);
+    return {videoId,at:()=>row};
+  }
+  if (!view || i>=view.count) return null;
+  const row=view.at(i);
+  bytes=Buffer.from(JSON.stringify([view.videoId,row]));
+  if (bytes.length<=workerData.maxRowBytes) {
+    hotRows.set(key,bytes);rowBytes+=bytes.length;
+    while (rowBytes>workerData.maxRowBytes || hotRows.size>4096) evictRow(hotRows.keys().next().value);
+  }
+  return {videoId:view.videoId,at:()=>row};
+}
 function textOf(raw,hash) {
   if (!raw?.snapshot_json) return null;
   stats.reads++;
@@ -118,6 +160,7 @@ const current=()=>readCatalog({includeStream:true});
 function pruneRevoked() {
   // This is a separate file containing only reconstructible public metadata.
   const live=new Set(liveHashes.all().map(x=>x.digest));
+  for (const key of hotRows.keys()) if (!live.has(key.slice(0,64))) evictRow(key);
   for(const {digest} of index.prepare('SELECT digest FROM documents').all()) {
     if (!live.has(digest)) {forget.run(digest);discard(digest);}
   }
@@ -201,9 +244,16 @@ async function search({items,terms,options}) {
     return doc==null ? null : matches.get(doc) || empty;
   },options);
   const examples=[];
-  for (const {item,i} of page) {
-    const view=await viewFor(item,true);
-    if (view && i<view.count) examples.push(example(item,view,i,terms));
+  // Read all hits before loading misses, so inserting the first new item on a
+  // page cannot evict the still-needed final item.
+  const slots=page.map(({item,i})=>{
+    const key=item.snapshot_sha256+':'+i;
+    const row=cached(key,retained.get(item.snapshot_sha256)?.view,i);
+    return {key,item,i,row};
+  });
+  for (const {key,item,i,row} of slots) {
+    const view=row || cached(key,await viewFor(item,true),i);
+    if (view) examples.push(example(item,view,i,terms));
   }
   return {ok:true,query:terms[0],building:pending && options.progressive,examples,total,sources,coverage,
     available:items.length,next:options.offset+options.limit<total?options.offset+options.limit:null};
@@ -216,7 +266,7 @@ parentPort.on('message',async ({id,op,payload})=>{
     else if (op==='prepare') {const items=await current();await prepare(items);
       const ready=readyMap();value=items.filter(it=>ready.has(it.snapshot_sha256)).length;}
     else if (op==='search') value=await withCurrentPublication(current,items=>search({...payload,items}));
-    else if (op==='stats') value={...stats,retainedBytes,retained:retained.size};
+    else if (op==='stats') value={...stats,retainedBytes,retained:retained.size,rowBytes,rows:hotRows.size};
     else if (op==='close') {if(running)await running;index.close();source.close();}
     else throw new Error('BAD_OPERATION');
     parentPort.postMessage({id,value});

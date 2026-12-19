@@ -7,6 +7,7 @@
   var ITEMS = [
     { id: "room", href: "/library.html", icon: "lp-mark-room", key: "appNav.room", fallback: "Зал" },
     { id: "mediatheque", href: "/mediatheque.html", icon: "lp-icon-play", key: "appNav.mediatheque", fallback: "Медиатека" },
+    { id: "practice", href: "/practice.html", icon: "lp-icon-audio", key: "appNav.practice", fallback: "Разговоры" },
     { id: "news", href: "/news.html", icon: "lp-icon-note", key: "appNav.news", fallback: "Новости" },
     { id: "studio", href: "/", icon: "lp-mark-studio", key: "appNav.studio", fallback: "Студия" },
     { id: "assistant", href: "/assistant.html", icon: "lp-icon-sparkle", key: "assistantStudio.provider", fallback: "ИИ-ассистент" },
@@ -49,6 +50,7 @@
     var p = String(loc.pathname || "/");
     if (p === "/mediatheque.html") return "mediatheque";
     if (p === "/assistant.html") return "assistant";
+    if (p === "/practice.html") return "practice";
     if (p === "/news.html") return "news";
     if (p === "/dictionary.html") return "dictionary";
     if (p === "/library.html" || p === "/study-library.html") return loc.hash === "#review" ? "review" : "room";
@@ -128,14 +130,49 @@
     try { window.history.replaceState(null, "", String(loc.pathname || "/") + (rest ? "?" + rest : "") + String(loc.hash || "")); } catch (_) {}
   }
 
+  function practiceName() {
+    var lang = document.documentElement.lang;
+    try { lang = window.appGetLocale ? window.appGetLocale() : localStorage.getItem('app.locale') || lang; } catch (_) {}
+    return lang === "en" ? "Speaking" : lang === "he" ? "שיחה" : "Разговоры";
+  }
+
+  // On small screens keep the existing bottom controls at their original
+  // tap size. Join the two shortcuts above the content, outside the reader.
+  function mobileLinks() {
+    var source = document.querySelector('body > .lp-assistant-shortcut, .room-head-controls > .lp-assistant-shortcut');
+    if (source) {
+      var group = document.createElement('div');
+      group.className = 'lp-quick-links';
+      var speaking = document.createElement('a');
+      speaking.href = '/practice.html';
+      speaking.className = 'lp-practice-shortcut';
+      speaking.innerHTML = '<svg class="lp-app-nav-icon" aria-hidden="true"><use href="' +
+        SPRITE + '#lp-icon-audio"></use></svg><span></span>';
+      source.before(group);
+      group.append(speaking,source);
+    }
+    var text = document.querySelector('.lp-practice-shortcut span');
+    if (text) text.textContent = practiceName();
+  }
+
+  function compactLabel(it) {
+    var lang = typeof window.appGetLocale === 'function' ? window.appGetLocale() : document.documentElement.lang;
+    var short = {mediatheque:['Медиа','Media','מדיה'], review:['Повтор','Review','חזרה'],dictionary:['Слова','Words','מילים'],
+      assistant:['Ассистент','Assistant','עוזר']};
+    return short[it.id] ? short[it.id][Math.max(0,['ru','en','he'].indexOf(lang))] : '';
+  }
+
   function render(nav) {
     var cur = currentId();
     nav.setAttribute("aria-label", label("appNav.label", "Разделы"));
     nav.innerHTML = ITEMS.map(function (it) {
+      var short = compactLabel(it);
+      var text = (it.id === "practice" ? practiceName() : label(it.key, it.fallback)).replace(/[<>&]/g, "");
       return '<a class="lp-app-nav-item" data-nav-id="' + it.id + '" href="' + it.href + '"' +
         (it.id === cur ? ' aria-current="page"' : "") + ">" +
         '<svg class="lp-app-nav-icon" aria-hidden="true" focusable="false"><use href="' + SPRITE + "#" + it.icon + '"></use></svg>' +
-        '<span class="lp-app-nav-label">' + label(it.key, it.fallback).replace(/[<>&]/g, "") + "</span></a>";
+        '<span class="lp-app-nav-label' + (short ? ' lp-nav-wide' : '') + '">' + text + '</span>' +
+        (short ? '<span class="lp-app-nav-label lp-nav-narrow">' + short + '</span>' : '') + '</a>';
     }).join("");
     renderAccount(nav);
   }
@@ -147,7 +184,7 @@
     render(nav);
     document.body.insertBefore(nav, document.body.firstChild);   // top strip on a desktop; fixed bottom bar on a phone
     document.body.classList.add("lp-has-app-nav");
-    document.addEventListener("i18n:changed", function () { render(nav); });
+    document.addEventListener("i18n:changed", function () { render(nav); mobileLinks(); });
     // The Room switches #review without a reload; keep the current section honest.
     if (typeof window.addEventListener === "function") window.addEventListener("hashchange", function () { render(nav); });
   }
@@ -217,6 +254,7 @@
     mount();
     var nav = document.querySelector("nav.lp-app-nav");
     if (nav) render(nav);
+    mobileLinks();
     applyGuestOnly();
     setTimeout(gouacheAir, 350);
   });

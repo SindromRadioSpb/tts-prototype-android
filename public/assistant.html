@@ -7,19 +7,39 @@
 <meta name="robots" content="noindex, nofollow">
 <title>LinguistPro — мой ассистент</title>
 <meta name="theme-color" content="#163d44">
-<link rel="stylesheet" href="/css/app-nav.css?v=1004">
-<link rel="stylesheet" href="/css/assistant-page.css?v=1010">
+<link rel="stylesheet" href="/css/app-nav.css?v=1070">
+<link rel="stylesheet" href="/css/assistant-page.css?v=1070">
 </head>
 <body>
-<script src="/js/app-nav.js?v=1004"></script>
+<script src="/js/app-nav.js?v=1070"></script>
 <header class="ap-hero"><div class="ap-hero-inner">
 
   <h1 data-i18n="assistantPage.title">Мой ИИ-ассистент</h1>
-  <p data-i18n="assistantPage.lead">Личные уроки из ваших фото и текстов</p>
+  <p data-ap-practice="lead">Открытые материалы, разговоры на иврите и ваши личные уроки</p>
 </div></header>
 <main>
 <div id="apError" hidden role="status"><span data-i18n="assistantPage.loadError"></span> <button id="apRetry" class="ap-btn" data-i18n="assistantPage.retry">Повторить</button></div>
   <p id="apSignin" hidden><a href="/api/auth/google/start?return=%2Fassistant.html&amp;mode=login" data-i18n="assistantPage.signin">Войдите через Google, чтобы подключить ассистента</a></p>
+  <section class="ap-connect ap-practice" aria-labelledby="apPracticeTitle">
+    <h2 id="apPracticeTitle" data-ap-practice="title">Позанимайтесь прямо в чате</h2>
+    <p data-ap-practice="explain">Попросите подключённого ассистента подобрать открытый материал или сыграть роль собеседника.</p>
+    <div class="ap-samples">
+      <button type="button" class="ap-btn" data-ap-sample="read" data-ap-practice="readTitle">Найти рассказ</button>
+      <button type="button" class="ap-btn" data-ap-sample="talk" data-ap-practice="talkTitle">Разыграть диалог</button>
+      <button type="button" class="ap-btn" data-ap-sample="word" data-ap-practice="wordTitle">Примеры из видео</button>
+    </div>
+    <div class="ap-example"><p id="apExample" dir="auto"></p>
+      <button id="apExampleCopy" class="ap-btn" data-ap-practice="copy" type="button">Скопировать</button></div>
+    <span role="status" id="apExampleNote" class="ap-muted"></span>
+    <div class="ap-samples">
+      <a class="ap-btn ap-primary" href="/practice.html" data-ap-practice="practice">В Разговорный зал</a>
+      <a class="ap-btn" href="/speaking.html" data-ap-practice="dictionary">Аудиословарь</a>
+    </div>
+    <details><summary data-ap-practice="how">Как это работает</summary>
+      <p data-ap-practice="refresh"></p>
+      <p data-ap-practice="privacy" class="ap-muted"></p>
+    </details>
+  </section>
   <div id="apBody" hidden>
     <section id="apCatalog" class="ap-connect ap-catalog" hidden aria-labelledby="apCatalogHeading">
       <h2 id="apCatalogHeading" data-i18n="assistantPage.catalogHeading">Проверить раскладку материалов</h2>
@@ -93,6 +113,6 @@
 <script src="/i18n/locales/en.js?v=1062"></script>
 <script src="/i18n/locales/he.js?v=1062"></script>
 <script src="/i18n/index.js"></script>
-<script src="/js/assistant-page.js?v=1032"></script>
+<script src="/js/assistant-page.js?v=1070"></script>
 </body>
 </html>

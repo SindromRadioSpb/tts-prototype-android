@@ -26,8 +26,8 @@ test("the nav module renders the sections with sprite icons and marks the curren
     const nav = document.querySelector("nav.lp-app-nav");
     assert.ok(nav, "nav mounted");
     const links = [...nav.querySelectorAll("a[data-nav-id]")];
-    assert.deepEqual(links.map((a) => a.getAttribute("data-nav-id")), ["room", "mediatheque", "news", "studio", "assistant", "review", "dictionary"]);
-    assert.deepEqual(links.map((a) => a.getAttribute("href")), ["/library.html", "/mediatheque.html", "/news.html", "/", "/assistant.html", "/library.html#review", "/dictionary.html"]);
+    assert.deepEqual(links.map((a) => a.getAttribute("data-nav-id")), ["room", "mediatheque", "practice", "news", "studio", "assistant", "review", "dictionary"]);
+    assert.deepEqual(links.map((a) => a.getAttribute("href")), ["/library.html", "/mediatheque.html", "/practice.html", "/news.html", "/", "/assistant.html", "/library.html#review", "/dictionary.html"]);
     assert.equal(nav.querySelector('[aria-current="page"]').getAttribute("data-nav-id"), current, url);
     for (const a of links) assert.match(a.innerHTML, /<use href="\/icons\/linguistpro-ui\.svg#lp-/);
     assert.ok(document.body.classList.contains("lp-has-app-nav"));

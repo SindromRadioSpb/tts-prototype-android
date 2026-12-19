@@ -143,19 +143,63 @@ body.theme-dark .lp-footer-chip, body.ml-dark .lp-footer-chip { background: #052
 .lp-app-about form { display: flex; justify-content: flex-end; }
 .lp-app-about .lp-about-close { min-height: 44px; padding: 0 18px; border-radius: 8px; border: 1px solid currentColor; background: transparent; color: inherit; font: inherit; cursor: pointer; }
 
-.lp-assistant-shortcut { display: none; }
+.lp-assistant-shortcut, .lp-quick-links { display: none; }
+html body .lp-app-nav [data-nav-id="practice"]::before { display: none; }
+html body .lp-app-nav [data-nav-id="practice"] svg { display: block; }
 html .lp-app-nav [data-nav-id="assistant"]::before { display: none; }
 html .lp-app-nav [data-nav-id="assistant"] svg { display: block; }
-@media (min-width:600px) and (max-width:1100px) {
+@media (min-width:600px) and (max-width:1280px) {
   html body nav.lp-app-nav { justify-content: safe center; overflow-x: auto; }
   html body nav.lp-app-nav .lp-app-nav-item { padding-inline: 8px; flex-shrink: 0; }
 }
 @media (max-width:599px) {
-  html body .lp-app-nav [data-nav-id="assistant"] { display: none; }
-  body:not(.room-reading):not(.room-study) > .lp-assistant-shortcut {
-    display: flex; align-items: center; gap: 8px; width: fit-content; position: relative;
-    margin: 6px 12px 4px auto; padding: 0 15px; min-height: 44px; border-radius: 24px;
-    background: #163d44; color: white; text-decoration: none; font: 600 14px/1.2 system-ui;
+  html body .lp-app-nav [data-nav-id="assistant"], html body .lp-app-nav [data-nav-id="practice"] { display: none; }
+  body:not(.room-reading):not(.room-study) > .lp-quick-links {
+    display:flex; gap:7px; margin:6px 10px 4px; justify-content:flex-end; position:relative;
   }
-  [dir="rtl"] body > .lp-assistant-shortcut { margin-inline: auto 12px; }
+  .lp-quick-links a.lp-assistant-shortcut, .lp-quick-links a.lp-practice-shortcut {
+    display:flex; align-items:center; justify-content:center; gap:7px; min-width:0; text-align:center;
+    padding:5px 12px; min-height:44px; box-sizing:border-box; border-radius:24px;
+    background:#163d44; color:white; text-decoration:none; font:600 14px/1.2 system-ui;
+  }
+  .lp-quick-links a.lp-practice-shortcut {background:#1b50b6}
+  .lp-quick-links svg {width:19px;height:19px}
+}
+@media (max-width:365px) {
+  /* A wide language selector would expand the viewport, cropping the
+     outermost navigation target on narrow right-to-left screens. */
+  body.lp-has-app-nav .nw-header { gap:6px; padding-inline:8px; flex-wrap:wrap; }
+  .lp-quick-links a.lp-assistant-shortcut, .lp-quick-links a.lp-practice-shortcut {
+    font-size:13px; gap:5px; padding-inline:8px;
+  }
+}
+
+/* Keep practice discoverable on the first screen without adding an eighth
+   bottom target. Labels remain readable alongside the account action. */
+.lp-app-nav .lp-nav-narrow { display:none; }
+@media (max-width:599px) {
+  body:not(.room-reading):not(.room-study) .room-head-controls > .lp-quick-links {
+    display:flex; gap:7px; flex:1 0 100%; max-width:100%; justify-content:flex-end; order:2;
+  }
+  html body.lp-has-app-nav nav.lp-app-nav .lp-app-nav-item.lp-app-nav-account.lp-app-nav-account-signin {
+    background:#1b50b6; color:white;
+  }
+  html body.lp-has-app-nav nav.lp-app-nav .lp-app-nav-item.lp-app-nav-account {
+    padding-inline:1px; margin-inline:0; flex:0 0 46px; border-radius:12px;
+  }
+  html body nav.lp-app-nav .lp-app-nav-item .lp-nav-wide { display:none; }
+  html body nav.lp-app-nav .lp-app-nav-item .lp-nav-narrow { display:inline; }
+  html body nav.lp-app-nav .lp-app-nav-item { min-width:0; padding-inline:1px; }
+  html body nav.lp-app-nav .lp-app-nav-label { font-size:clamp(10px,2.9vw,11.5px); line-height:1.22; letter-spacing:-.02em; }
+}
+@media (min-width:600px) and (max-width:1050px) {
+  html body nav.lp-app-nav .lp-app-nav-item .lp-nav-wide { display:none; }
+  html body nav.lp-app-nav .lp-app-nav-item .lp-nav-narrow { display:inline; }
+  html body nav.lp-app-nav .lp-app-nav-item {
+    flex:1 1 auto; flex-direction:column; gap:2px; padding:4px 3px; min-height:52px; font-size:13px;
+    text-align:center;
+  }
+  html body nav.lp-app-nav .lp-app-nav-item.lp-app-nav-account { margin-inline-start:0; padding-inline:5px; }
+  html body nav.lp-app-nav .lp-app-nav-account .lp-app-nav-label-long { display:none }
+  html body nav.lp-app-nav .lp-app-nav-account .lp-app-nav-label-short { display:inline }
 }
