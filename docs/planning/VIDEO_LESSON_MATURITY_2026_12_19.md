@@ -2,7 +2,10 @@
 
 Base: production 3.11.1058, origin/main `98dffb8c`. Worktree:
 `E:/projects/tts-prototype-android/.worktrees/video-lesson-maturity`.
-This document records an unfinished candidate, not release acceptance.
+Runtime shipped as 3.11.1059 (`ac9b2d9c`, PR #79). End-to-end acceptance remains
+open. Current release evidence and limits:
+[Production 1059](../research/video-lesson-maturity/2026-12-19/PRODUCTION-1059.md).
+The implementation notes below record the candidate work and are not final acceptance.
 
 ## Scope and boundaries
 
@@ -54,12 +57,11 @@ Owner confirmed physical iPhone availability for listening on 19 December.
 ## Still required
 
 Editor/worker conflict and rollback tests and connector schema are implemented.
-Candidate version and asset URLs are 3.11.1059. API smoke passed. Full unit suite
-and PR CI must be green; fresh checked backup, capacity and rollback gate remain
-required before production deployment and short verification.
-Then refresh Muse connector and use a fresh Muse chat for actual 50–100-row
+Version and asset URLs are 3.11.1059. API smoke, full unit suite and PR CI passed;
+backup, capacity and rollback gates passed; production assets and short playback
+checks passed. Connector refreshed and a fresh Muse chat started for actual 50–100-row
 creation, same-ID edit/retry/undo, PC and physical iPhone listening.
-No new release or completed acceptance is claimed yet.
+Release is deployed; completed acceptance is not claimed yet.
 
 The open Muse chat already contains the owner's request and says it will refresh
 its tool allowlist/documentation before the new-chat acceptance after release.
