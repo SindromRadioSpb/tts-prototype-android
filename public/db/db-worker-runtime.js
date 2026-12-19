@@ -22,11 +22,11 @@
 //   Response: { id, ok: true, rows?, changes?, vfs?, material? }
 //           | { id, ok: false, error: string }
 
-import { Factory, SQLiteError, SQLITE_OPEN_READWRITE, SQLITE_OPEN_CREATE } from './sqlite-api.js?v=531';
+import { Factory, SQLiteError, SQLITE_OPEN_READWRITE, SQLITE_OPEN_CREATE } from './sqlite-api.js?v=1063';
 import { applyAssistantVideoEdit } from './assistant-video-edit.mjs?v=1';
 import { MIGRATIONS } from './migrations.js?v=1009';
 import { computeVfsOrder } from './vfs-order.js';
-import { OperationLease } from './operation-lease.js?v=869';
+import { OperationLease } from './operation-lease.js?v=1063';
 import { readCommittedAtlasProgress } from './atlas-progress-snapshot.js?v=869';
 import { readMaterial } from './material-read.js?v=1009';
 import { installFreshMediaInWorker, readFreshMediaSnapshot } from './fresh-media-snapshot.mjs?v=1';
@@ -317,7 +317,7 @@ const lease = new OperationLease({
 });
 
 function runtimeSnapshot() { return {
-  runtime: 545, workerId, requestId, operation, phase, elapsedMs: Date.now() - phaseSince,
+  runtime: 1063, workerId, requestId, operation, phase, elapsedMs: Date.now() - phaseSince,
   holdsLease: !!lease.release || !!vfs?.hasLock?.(), transactionIdle: lease.opened && !!lease.timer,
   coordination: selectedVfs === 'tts-opfs-idb' ? 'sqlite-vfs' : 'opfs-owner',
   vfs: selectedVfs,
@@ -354,7 +354,7 @@ self.onmessage = ({ data }) => {
     // holder or waiter even if the worker is later frozen.
     if (diagnosticEnabled && !identityHeld) {
       identityHeld = holdIdentityLock({ locks: navigator.locks, holdMs: diagnosticUntil - Date.now(), name: identityLockName({
-        surface: data.diagnosticSurface, release: '3.11.545', documentId, workerId, generation, createdSec: workerCreatedSec }) });
+        surface: data.diagnosticSurface, release: '3.11.1063', documentId, workerId, generation, createdSec: workerCreatedSec }) });
     }
   }
   lease.run(async () => {

@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.1062";
+const CACHE_VERSION = "v3.11.1063";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -82,9 +82,9 @@ const PRECACHE_URLS = [
   "/js/dictionary-progress-core.js?v=774",
   "/js/xlsx-core.js?v=753",
   "/js/dictionary-workbook.js?v=763",
-  "/js/dictionary-ui.js?v=1062",
+  "/js/dictionary-ui.js?v=1063",
   "/css/mediatheque.css?v=1055",
-  "/js/mediatheque-ui.js?v=1062",
+  "/js/mediatheque-ui.js?v=1063",
   "/js/mediatheque-video-queue.js?v=1055",
   "/js/mediatheque-placement.js?v=929",
   "/js/mediatheque-core.js",
@@ -113,7 +113,7 @@ const PRECACHE_URLS = [
   "/js/subtitle-row-language.js?v=582",
   "/js/subtitle-timing-status.js?v=587",
   "/js/room-media-attach.js?v=796",
-  "/js/study-video-source-ui.js?v=1062",
+  "/js/study-video-source-ui.js?v=1063",
   "/js/youtube-asr.js?v=593",
   "/js/table-source-recovery.js?v=551",
   "/js/learning-material-task.js?v=1048",
@@ -162,7 +162,7 @@ const PRECACHE_URLS = [
   "/db/fresh-media-hall-session.mjs?v=1",
   "/db/fresh-media-snapshot.mjs?v=1",
   "/db/fresh-media-receipt.mjs?v=1",
-  "/js/library-ui.js?v=1062",
+  "/js/library-ui.js?v=1063",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-reader.js?v=912",
@@ -443,17 +443,17 @@ const PRECACHE_URLS = [
   "/css/studio-catalog.css?v=1052",
   "/js/studio-topics.js?v=1009",
   "/js/studio-catalog.js?v=1052",
-  "/db/local-db.js?v=1062",
+  "/db/local-db.js?v=1063",
   "/js/nakdan-derived-core.js",
   "/db/migrations.js?v=1009",
   "/db/tag.js",
   "/db/vfs-order.js",
   "/db/db-worker.js",
-  "/db/db-worker-runtime.js?v=1062",
+  "/db/db-worker-runtime.js?v=1063",
   "/db/assistant-video-edit.mjs?v=1",
   "/db/material-read.js?v=1009",
-  "/db/sqlite-api.js?v=531",
-  "/db/operation-lease.js?v=869",
+  "/db/sqlite-api.js?v=1063",
+  "/db/operation-lease.js?v=1063",
   "/db/atlas-progress-snapshot.js?v=869",
   "/db/change-scope.js?v=727",
   "/db/IDBBatchAtomicVFS.js?v=543",
@@ -461,8 +461,8 @@ const PRECACHE_URLS = [
   "/db/operation-lease.js",
   "/db/runtime-diagnostics.js",
   "/db/runtime-diagnostics.js?v=544",
-  "/db/diagnostic-journal.js?v=1062",
-  "/db/diagnostic-page.js?v=1062",
+  "/db/diagnostic-journal.js?v=1063",
+  "/db/diagnostic-page.js?v=1063",
   "/db-diagnostics.html",
   "/db/storage-identity.js",
   "/db/jszip.min.js",
