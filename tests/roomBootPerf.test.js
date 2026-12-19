@@ -96,6 +96,7 @@ test('an initial pageshow no longer forces a second full sync; empty auto-syncs 
   assert.match(ui, /addEventListener\('pageshow', \(event\) => \{ if \(event\.persisted\) roomCloudMaybeResync\(true\); \}\)/);
   const changed = fnSource('cloudSyncChangedLocalTruth');
   assert.match(changed, /if \(!\('lwwApplied' in down\)\) return true;/, 'an older result shape keeps the full refresh');
-  const run = fnSource('_cloudRunSync');
+  assert.match(fnSource('_cloudRunSync'), /_cloudRunSyncOnce\(auto\)/);
+  const run = fnSource('_cloudRunSyncOnce');
   assert.match(run, /if \(auto && !cloudSyncChangedLocalTruth\(res\)\)[\s\S]*ensureLearningCompassProjection\(true\)/);
 });
