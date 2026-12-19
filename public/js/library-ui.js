@@ -18355,7 +18355,10 @@ async function boot() {
     // O-020: on a cold profile the default «Библиотека» home does not wait for the canon import.
     // An atlas is served from its own JSON. Unpacking the unrelated canon ZIP
     // on first visit adds a large transient allocation before the book opens.
-    _canonDeferred = readerReturnRoute === 'mediatheque' ||
+    // O-196: a direct local/assistant lesson is already visible and editable.
+    // Keep the bundled canon's multi-step import out of this session until
+    // the learner actually visits one of its shelves (renderTrack).
+    _canonDeferred = readerReturnRoute === 'mediatheque' || localLinkOpened ||
       (!incomingMaterialLink && String(initialPresentation?.corpus || '').startsWith('atlas:'));
     let canonInBackground = false;
     if (!_canonDeferred && (publicLinkHandled || (canonImportLikelyNeeded() && !initialPresentation))) {

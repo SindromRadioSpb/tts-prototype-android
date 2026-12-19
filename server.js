@@ -1525,7 +1525,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/benyehuda-learning-niqqud-manifest.js?v=734",
   "/js/corpus-discovery-core.js?v=731",
   "/js/corpus-discovery-browser.js?v=811",
-  "/css/room-discovery.css?v=957",
+  "/css/room-discovery.css?v=1070",
   "/data/benyehuda/author-aliases-v1.json?v=730",
   "/js/text-key-scan.js?v=777",
   "/js/local-text-familiarity.js?v=884",
@@ -1548,7 +1548,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/db/fresh-media-hall-session.mjs?v=1",
   "/db/fresh-media-snapshot.mjs?v=1",
   "/db/fresh-media-receipt.mjs?v=1",
-  "/js/library-ui.js?v=1063",
+  "/js/library-ui.js?v=1070",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-prefs.js?v=920",

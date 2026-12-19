@@ -49,6 +49,11 @@ body.room-discovery-home .corpus-curated-link { margin:8px 16px; min-height:44px
 @media(max-width:600px) {
   html[data-world] body.room-discovery-home:not(.room-reading):not(.room-study) .room-header-row { padding-bottom:96px!important; }
   body.room-discovery-home .room-header-row { gap:6px; }
+  /* Keep the first card above the fixed bar when both mobile shortcuts
+     share the header. Preserve the world illustration and 44px controls. */
+  body.room-discovery-home #roomContent { padding-block-start:6px; }
+  body.room-discovery-home #roomContent .corpus-nav { padding-block-start:0; }
+  body.room-discovery-home .corpus-mode-switch button { font-size:.9375rem; padding-inline:8px; }
   body.room-discovery-home .room-tabs { margin-block-start:8px; }
   .corpus-work-row:has(.corpus-passport-button) { grid-template-columns:minmax(0,1fr) auto; gap:8px; }
   .corpus-work-row:has(.corpus-passport-button)>.corpus-work-col { grid-column:1/-1; }

@@ -104,22 +104,72 @@ async function main() {
   });
   const coldUrl = base + '/library.html?open=' + encodeURIComponent(created);
   const room = await context.newPage();
+  let canonDownloads=0;
+  room.on('request',r=>{if(/^\/data\/benyehuda\/canon-v\d+\.zip$/.test(new URL(r.url()).pathname))canonDownloads++;});
   await room.goto(coldUrl, {waitUntil:'domcontentloaded'});
   const table = room.locator('#roomReaderTable');
   await table.locator('tbody tr').first().waitFor({state:'visible',timeout:25000});
   assert.equal(await table.locator('tbody tr[data-row-idx]').count(), 2);
   assert.equal(targetGets,1); assert.equal(unrelatedGets,0);
-  await room.evaluate(async key => {
+  // Raw test SQL bypasses the typed write gate. Wait for the real boot
+  // boundary, and independently prove that the unrelated ZIP stayed deferred.
+  await room.waitForFunction(()=>window.__roomSettled,null,{timeout:10000});
+  assert.equal(canonDownloads,0,'a personal lesson must not start a concurrent canon import');
+  const before=await room.evaluate(async key => {
     const ldb=window.__localDB;
     const text=(await ldb.dbQuery('SELECT id FROM texts WHERE text_key=?',[key]))[0];
     const row=(await ldb.dbQuery('SELECT id FROM sentences WHERE text_id=? ORDER BY order_index LIMIT 1',[text.id]))[0];
     await ldb.dbRun('UPDATE sentences SET ru = ? WHERE id = ?', ['Local learner correction',row.id]);
-    return {id:text.id,row:row.id};
+    const check=(await ldb.dbQuery('SELECT COUNT(*) n FROM sentences WHERE id=? AND ru=?',[row.id,'Local learner correction']))[0];
+    return {stored:check.n,epoch:performance.timeOrigin,backend:localStorage.getItem('opfsVfsPreference_v1')};
   },created);
+  assert.equal(before.stored,1,'synthetic edit reached the local database before reopening');
   denySession = true;
-  await room.goto(coldUrl,{waitUntil:'domcontentloaded'});
-  await table.getByText('Local learner correction').first().waitFor({state:'visible',timeout:25000});
+  const response=await room.goto(coldUrl,{waitUntil:'domcontentloaded'});
+  // O-196. Keep the original UI assertion and deadline. Distinguish a lost
+  // edit, a stalled database and a stale render in this synthetic profile.
+  const inspect=()=>room.evaluate(async ({key,epoch})=>{
+    const local=window.__localDB;
+    const state={newDocument:performance.timeOrigin!==epoch,room:document.body.classList.contains('room-reading'),
+      rows:document.querySelectorAll('#roomReaderTable tbody tr[data-row-idx]').length,
+      shown:document.querySelector('#roomReaderTable')?.innerText.includes('Local learner correction'),
+      backend:localStorage.getItem('opfsVfsPreference_v1'),changed:local?.vfsBackendChanged?.(),
+      dbError:local?.getDbError?.()?.code||null};
+    if(!local)return state;
+    try{
+      const result=await Promise.race([
+        local.dbQuery('SELECT COUNT(*) total, SUM(CASE WHEN s.ru=? THEN 1 ELSE 0 END) kept FROM texts t JOIN sentences s ON s.text_id=t.id WHERE t.text_key=?',['Local learner correction',key]),
+        new Promise(resolve=>setTimeout(()=>resolve(null),2500))]);
+      state.local=result?.[0]||'query-timeout';
+    }catch(e){state.local=e.code||e.name;}
+    return state;
+  },{key:created,epoch:before.epoch});
+  try{
+    await table.getByText('Local learner correction').first().waitFor({state:'visible',timeout:25000});
+  }catch(error){
+    console.error('O-196 second open',JSON.stringify({before:before.backend,http:response?.status(),targetGets,unrelatedGets,
+      bulkRequests,state:await inspect().catch(()=>null)}));
+    throw error;
+  }
+  const after=await inspect();
+  assert.equal(after.newDocument,true,'reopen must cross a document boundary');
+  assert.deepEqual(after.local,{total:2,kept:1});
+  assert.equal(after.changed,false);
+  assert.equal(canonDownloads,0);
+  await room.waitForFunction(()=>window.__roomSettled,null,{timeout:10000});
+  assert.equal(canonDownloads,0);
   assert.equal(targetGets,1, 'Existing local material is not pulled/replaced');
+  await room.locator('#readerBack').click();
+  await room.locator('#tabAccessible').waitFor({state:'visible',timeout:10000});
+  assert.equal(canonDownloads,0,'shelves load only when requested');
+  const opened=room.waitForRequest(r=>r.url().includes('/data/benyehuda/canon-v4.zip'),{timeout:10000});
+  await room.locator('#tabAccessible').click();
+  await opened;
+  await room.locator('#roomContent .shelf-rail').first().waitFor({state:'visible',timeout:40000});
+  assert.equal(canonDownloads,1);
+  const afterShelf=await inspect();
+  assert.deepEqual(afterShelf.local,{total:2,kept:1});
+  console.log('canonical shelf accessible after personal link',canonDownloads);
   console.log(JSON.stringify({pass:true,targetGets,unrelatedGets,bulkRequests,localLinePreserved:true}));
 }
 
