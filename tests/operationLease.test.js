@@ -137,8 +137,10 @@ test('only an expired acquisition deadline is a lock-wait timeout', async () => 
 });
 test('failed physical cleanup retains exclusion and blocks subsequent writes', async () => {
   let broken = true;
-  const { lease, events } = await fixture({ close: async () => { if (broken) throw new Error('fixture close failure'); } });
-  await assert.rejects(lease.run(() => lease.ensureOpen()), { code: 'DB_STORAGE_CLOSE_FAILED' });
+  const cause = new DOMException('fixture close failure', 'InvalidStateError');
+  const { lease, events } = await fixture({ close: async () => { if (broken) throw cause; } });
+  await assert.rejects(lease.run(() => lease.ensureOpen()), error => error.code === 'DB_STORAGE_CLOSE_FAILED' && error.cause === cause);
+  assert.equal(cause.code, 11, 'the native DOMException is not overwritten');
   assert.equal(events.includes('release'), false);
   let written = false;
   await assert.rejects(lease.run(async () => { written = true; }), { code: 'DB_TRANSACTION_ABORTED' });

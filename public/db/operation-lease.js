@@ -66,7 +66,14 @@ export class OperationLease {
       this.poisoned = true;
       // Keep exclusion when physical closure is unproven. A later explicit
       // close can retry cleanup; queued writes cannot use the half-closed DB.
-      throw Object.assign(error, { code: 'DB_STORAGE_CLOSE_FAILED' });
+      // Original error codes can be read-only (e.g. DOMException.code).
+      // Keep them intact and retain the failure classification and lease.
+      const failure = Object.assign(new Error(error?.message || 'Storage close failed', { cause: error }), {
+        code: 'DB_STORAGE_CLOSE_FAILED',
+        sqliteCloseResult: error?.sqliteCloseResult,
+        browserCloseError: error?.browserCloseError
+      });
+      throw failure;
     }
     this.opened = false;
     this.changes.clear();

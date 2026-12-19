@@ -247,8 +247,12 @@ export function Factory(Module) {
     return async function (db) {
       verifyDatabase(db);
       const result = await f(db);
+      // sqlite3_close leaves this connection open on SQLITE_BUSY. Retain the
+      // handle until physical close succeeds so the caller can finish the
+      // statement and retry while still owning the storage lease.
+      if (result !== SQLite.SQLITE_OK) return check(fname, result, db);
       databases.delete(db);
-      return check(fname, result, db);
+      return result;
     };
   })();
 

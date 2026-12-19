@@ -493,7 +493,8 @@ function _spawnWorker() {
     _txOpen = data.inTransaction === true;
     clearTimeout(h.diagnosticTimer);
     _dbJournal.record({ event: data.ok ? 'rpc-completed' : 'rpc-error', requestId: data.id, code: data.code,
-      phase: data.phase, operation: h.type, pendingCount: _pending.size });
+      phase: data.phase, operation: h.type, pendingCount: _pending.size,
+      sqliteCloseResult: data.sqliteCloseResult, browserCloseError: data.browserCloseError });
     if (data.ok) {
       if (data.vfs) _vfs = data.vfs;
       if (data.vfsKind) _vfsKind = data.vfsKind;

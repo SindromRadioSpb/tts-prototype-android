@@ -55,3 +55,49 @@ test('2477 rows with 30 columns decode the names once and retain every result', 
     for (let col = 0; col < 30; col++) assert.equal(rows[row]['col_' + col], row + col);
   }
 });
+
+test('a busy SQLite close keeps the same handle usable for a confirmed close after statement finalization', async () => {
+  const db = await sqlite.open_v2(':memory:');
+  const cursor = sqlite.statements(db, 'SELECT 1');
+  await cursor.next();
+  try {
+    await assert.rejects(sqlite.close(db), { code: 5 });
+  } finally {
+    await cursor.return();
+  }
+  assert.equal(await sqlite.close(db), 0);
+  await assert.rejects(sqlite.close(db), { code: 21 });
+});
+
+test('known busy close cannot release the database lease until SQLite confirms a retry', async () => {
+  const { OperationLease } = await import('../public/db/operation-lease.js');
+  const db = await sqlite.open_v2(':memory:');
+  const cursor = sqlite.statements(db, 'SELECT 1');
+  await cursor.next();
+  const locks = [];
+  let closed = false;
+  const lease = new OperationLease({
+    locks: { request: async (_name, _opts, hold) => {
+      locks.push('held');
+      await hold();
+      locks.push('released');
+    } },
+    lockName: 'fixture',
+    open: async () => {},
+    close: async () => { if (!closed) { await sqlite.close(db); closed = true; } },
+    inTransaction: () => false
+  });
+  try {
+    await assert.rejects(lease.run(() => lease.ensureOpen()), error =>
+      error.code === 'DB_STORAGE_CLOSE_FAILED' && error.cause.code === 5);
+    assert.deepEqual(locks, ['held']);
+    await assert.rejects(lease.run(() => assert.fail('poisoned work must not execute')), { code: 'DB_TRANSACTION_ABORTED' });
+  } finally {
+    await cursor.return();
+  }
+  // The public worker close also passes through run(). An explicit successful
+  // close in the operation leaves the lease's final cleanup idempotent.
+  await lease.run(() => lease.close(), { reset: true });
+  assert.deepEqual(locks, ['held', 'released']);
+  assert.equal(closed, true);
+});

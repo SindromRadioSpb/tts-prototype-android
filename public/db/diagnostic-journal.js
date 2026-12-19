@@ -19,6 +19,10 @@ export function safeSnapshot(value = {}) {
   if (['AccessHandlePool', 'tts-opfs-idb'].includes(value.vfs)) out.vfs = value.vfs;
   if (/^[0-9a-f-]{36}$/.test(value.workerId || '')) out.workerId = value.workerId;
   if (/^DB_[A-Z0-9_]{1,64}$/.test(value.code || '')) out.code = value.code;
+  if (out.code === 'DB_STORAGE_CLOSE_FAILED') {
+    if (Number.isInteger(value.sqliteCloseResult) && value.sqliteCloseResult > 0 && value.sqliteCloseResult <= 65535) out.sqliteCloseResult = value.sqliteCloseResult;
+    if (['InvalidStateError', 'NoModificationAllowedError', 'QuotaExceededError', 'UnknownError', 'AbortError'].includes(value.browserCloseError)) out.browserCloseError = value.browserCloseError;
+  }
   return out;
 }
 export function readJournal(storage) {

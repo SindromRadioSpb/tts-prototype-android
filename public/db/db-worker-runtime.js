@@ -22,7 +22,7 @@
 //   Response: { id, ok: true, rows?, changes?, vfs?, material? }
 //           | { id, ok: false, error: string }
 
-import { Factory, SQLITE_OPEN_READWRITE, SQLITE_OPEN_CREATE } from './sqlite-api.js?v=531';
+import { Factory, SQLiteError, SQLITE_OPEN_READWRITE, SQLITE_OPEN_CREATE } from './sqlite-api.js?v=531';
 import { applyAssistantVideoEdit } from './assistant-video-edit.mjs?v=1';
 import { MIGRATIONS } from './migrations.js?v=1009';
 import { computeVfsOrder } from './vfs-order.js';
@@ -255,7 +255,20 @@ async function initDBOnce(preferVfs) {
 // the leaked connection/handles defeat the whole point of this cleanup.
 async function _closeCurrentConnection() {
   setPhase('closing-sqlite');
-  if (sqlite3 && db) await sqlite3.close(db);
+  if (sqlite3 && db) {
+    try { await sqlite3.close(db); }
+    catch (error) {
+      // Only a numeric engine result or a recognized browser category enters
+      // the local diagnostics. Do not persist exception text or SQL.
+      if (error instanceof SQLiteError) error.sqliteCloseResult = error.code;
+      else if (['InvalidStateError', 'NoModificationAllowedError', 'QuotaExceededError', 'UnknownError', 'AbortError'].includes(error?.name)) {
+        const detail = new Error('SQLite storage close failed', { cause: error });
+        detail.browserCloseError = error.name;
+        throw detail;
+      }
+      throw error;
+    }
+  }
   db = null;
   setPhase('closing-vfs');
   if (vfs && typeof vfs.close === 'function') await vfs.close();
@@ -398,6 +411,7 @@ self.onmessage = ({ data }) => {
       const holder = detail?.peers.find(peer => peer?.holdsLease);
       const suffix = detail ? ` [browser=${error.browserError || 'none'}; held=${detail.locks.held?.length ?? 'unknown'}; holder=${holder?.phase || 'unknown'}; holderId=${holderSummary(detail.locks)}; vfs=${selectedVfs || 'unknown'}]` : '';
       self.postMessage({ id, ok: false, error: String(error.message || error) + suffix, code: error.code || null, diagnostics: detail, phase: failurePhase,
+        sqliteCloseResult: error.sqliteCloseResult, browserCloseError: error.browserCloseError,
         inTransaction: lease.opened && lease.inTransaction() });
     }
   ).finally(() => { if (pending) freshOps.delete(data.token); });
