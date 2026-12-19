@@ -5934,7 +5934,7 @@ Object.assign(window.I18N_LOCALES.he.assistantStudio, {"correctHebrewTypos":"{na
 Object.assign(window.I18N_LOCALES.he.assistantStudio, {"correctionReady":"העוזר סיים את התיקון של «{title}» — מה השתנה מופיע ב«תיקוני העוזר»."});
 Object.assign(window.I18N_LOCALES.he.assistantStudio, {"fieldShort":{"gloss":"השכבה «בהקשר (AI)»"},"changeWords":"מילים {list}"});
 Object.assign(window.I18N_LOCALES.he.assistantStudio, {"changePhrases":"צירופים"});
-Object.assign(window.I18N_LOCALES.he.room, {"assistantLink":{"loading":"החומר נטען…","signIn":"התחברו כדי לפתוח את החומר","signInAction":"התחברות","missing":"החומר עוד לא הגיע למכשיר הזה","retry":"לנסות שוב"}});
+Object.assign(window.I18N_LOCALES.he.room, {"assistantLink":{"downloadFailed":"לא ניתן להוריד את השיעור","consent":"כדי לפתוח את השיעור, יש להפעיל את סנכרון החומרים האישיים","syncSettings":"הגדרות סנכרון","loading":"החומר נטען…","signIn":"התחברו כדי לפתוח את החומר","signInAction":"התחברות","missing":"החומר עוד לא הגיע למכשיר הזה","retry":"לנסות שוב"}});
 Object.assign(window.I18N_LOCALES.he.assistantStudio, {"source":{"image":"הטקסט זוהה על ידי העוזר מתמונה — כדאי לבדוק מקומות מפוקפקים","document":"הטקסט נלקח על ידי העוזר ממסמך"}});
 Object.assign(window.I18N_LOCALES.he.assistantConsent, {"can":"יוכל: להכין חומרי לימוד מטקסט, תמונה או מסמך שתתנו לו בצ׳אט; לקחת את ההזמנות שלכם מהאתר; לתקן חומר שביקשתם. מה שמוכן מגיע אל „החומרים שלי”.","cannot":"לא יוכל: לראות חומרים שלא ביקשתם, את ההגדרות שלכם או נתונים של אנשים אחרים.","reviewLogin":"כניסה לבודקים"});
 Object.assign(window.I18N_LOCALES.he.room.cloud, {"reviewLogin":"כניסה לבודקים"});

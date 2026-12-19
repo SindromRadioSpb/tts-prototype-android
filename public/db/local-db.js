@@ -4392,7 +4392,29 @@ export async function listReviewLogAfterRowid(rowid, limit) {
 // uploaded (privacy + size). P2 (§3.2): архивные СИНКАЮТСЯ (is_archived едет в бандле и
 // восстанавливается) — прежний фильтр замораживал серверную копию стейлом И заставлял DOWN-цикл
 // скачивать полный артефакт каждого архивного текста КАЖДЫЙ fullSync (localByKey его не видел).
+// Local artifact imports restore the authoritative version only at the end of
+// the savepoint. Never export, or take a sync inventory, midway through one.
+// This lock guards database work only. The direct lesson fetch and bulk network
+// requests never hold it.
+let artifactDbTail = Promise.resolve();
+function withArtifactDbLock(work) {
+  const locks = globalThis.navigator?.locks;
+  if (locks?.request) return locks.request('linguistpro-artifact-db', work);
+  const done = artifactDbTail.then(work);
+  artifactDbTail = done.catch(() => {});
+  return done;
+}
 export async function listOwnTextsForSync() {
+  return withArtifactDbLock(listOwnTextsForSyncUnlocked);
+}
+export function exportTextArtifactSnapshot(id, updatedAt, slim) {
+  return withArtifactDbLock(async () => {
+    const [current] = await q('SELECT updated_at FROM texts WHERE id = ?', [id]);
+    if (!current || String(current.updated_at || '') !== String(updatedAt || '')) return null;
+    return exportBundle({ textIds: [id], slim });
+  });
+}
+async function listOwnTextsForSyncUnlocked() {
   try {
     const rows = await q(`SELECT id, text_key, title, updated_at, source_meta_json FROM texts`, []);
     const out = [];
@@ -6947,7 +6969,10 @@ async function _buildAdvancedNotesPayload(textIds, { slim = false } = {}) {
 // старой версии в lww_replace_backups + чистка occurrences заменяемого текста (FK нет).
 // `userRestore: true` — ПОЛЬЗОВАТЕЛЬСКИЙ импорт/Undo: ставит undelete-интенты для non-corpus
 // text_key бандла (пере-импорт снимает облачный tombstone). Cloud-sync/canon-автоимпорт НЕ передают.
-export async function importBundle(bundleObj, { mode = 'skip', canonVersion = null, userRestore = false, reconcileCanon = !userRestore } = {}) {
+export async function importBundle(bundleObj, opts) {
+  return withArtifactDbLock(() => importBundleUnlocked(bundleObj, opts));
+}
+async function importBundleUnlocked(bundleObj, { mode = 'skip', canonVersion = null, userRestore = false, reconcileCanon = !userRestore, expectedVersion = null } = {}) {
   // Accept three bundle shapes:
   //   A) UNIFIED (Android v2 spec, current web export):
   //      { manifest, library: { texts: [{text_id, rows: [{hebrew_plain, ...}], ...}], audio_assets: [...] } }
@@ -7242,7 +7267,15 @@ export async function importBundle(bundleObj, { mode = 'skip', canonVersion = nu
       // Generate a fresh text_key when the source didn't provide one (defensive).
       const text_key = String(textData.text_key || textData.textKey || '').trim()
         || ('imported-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8));
-      const existing = await q('SELECT id FROM texts WHERE text_key = ?', [text_key]);
+      const existing = await q('SELECT id, updated_at FROM texts WHERE text_key = ?', [text_key]);
+      // A remote request ran outside the lock. Never replace a local text that
+      // changed or disappeared since the sync decided the cloud copy was newer.
+      if (mode === 'replace' && expectedVersion &&
+          (String(existing[0]?.id || '') !== String(expectedVersion.id || '') ||
+           String(existing[0]?.updated_at || '') !== String(expectedVersion.updated_at || ''))) {
+        result.conflicts = (result.conflicts || 0) + 1;
+        continue;
+      }
       if (existing.length > 0 && mode === 'skip') {
         // Phase 9.1.D: even on skip, remember the existing text id so
         // notes_advanced can attach to it. Note: sentence-level remap is

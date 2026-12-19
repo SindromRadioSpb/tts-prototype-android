@@ -63,6 +63,10 @@ jobs:
           fi
           npx playwright install --with-deps chromium
 
+      - name: Open a private lesson before bulk sync
+        # Disposable account and local OPFS. No production login or materials.
+        run: node scripts/premium/o189-cold-assistant-smoke.cjs
+
       - name: Material identity, resume and independent tabs
         # Uses disposable OPFS and server fixtures; blocks provider requests.
         run: npm run smoke:material-reliability

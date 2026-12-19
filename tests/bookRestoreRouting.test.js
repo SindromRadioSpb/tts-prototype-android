@@ -73,7 +73,10 @@ async function harness(){
   upsertAudioAssets:async()=>new Map(),
   setProgress:async(id,p)=>r('INSERT OR REPLACE INTO text_progress VALUES(?,?,?)',[id,p.last_row_idx,p.last_step_id]),
  };
- vm.createContext(ctx);vm.runInContext(src.slice(start,end).replace('export async function','async function')+'\nthis.importBundle=importBundle;',ctx);
+ const lockStart=src.indexOf('let artifactDbTail = Promise.resolve();');
+ const lockEnd=src.indexOf('export async function listOwnTextsForSync()',lockStart);
+ assert.ok(lockStart>=0 && lockEnd>lockStart && start>lockEnd && end>start,'import harness runs the real local artifact gate and import');
+ vm.createContext(ctx);vm.runInContext(src.slice(lockStart,lockEnd)+'\n'+src.slice(start,end).replace('export async function','async function')+'\nthis.importBundle=importBundle;',ctx);
  return{db,query,ai,importBundle:ctx.importBundle};
 }
 test('new book import and repeats preserve keys, manual rows, progress, review log and manual contextual gloss',async()=>{

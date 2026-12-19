@@ -1347,7 +1347,7 @@ app.use("/mockups", express.static(path.join(__dirname, "mockups")));
 // activates a new shell cache, so a mixed release fails closed and retries.
 const SHELL_INTEGRITY_PATHS = [
   "/tutor-connect.html",
-  "/js/cloud-sync.js?v=1060",
+  "/js/cloud-sync.js?v=1061",
   "/js/personal-corrections.js?v=1040",
   "/js/dot-corpora-owner.js?v=946",
   "/css/tutor-connect.css?v=1",
@@ -1382,9 +1382,9 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/dictionary-progress-core.js?v=774",
   "/js/xlsx-core.js?v=753",
   "/js/dictionary-workbook.js?v=763",
-  "/js/dictionary-ui.js?v=1029",
+  "/js/dictionary-ui.js?v=1061",
   "/css/mediatheque.css?v=1055",
-  "/js/mediatheque-ui.js?v=1055",
+  "/js/mediatheque-ui.js?v=1061",
   "/js/mediatheque-video-queue.js?v=1055",
   "/js/mediatheque-placement.js?v=929",
   "/js/mediatheque-core.js",
@@ -1426,7 +1426,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/subtitle-row-language.js?v=582",
   "/js/subtitle-timing-status.js?v=587",
   "/js/room-media-attach.js?v=796",
-  "/js/study-video-source-ui.js?v=1030",
+  "/js/study-video-source-ui.js?v=1061",
   "/js/youtube-asr.js?v=593",
   "/js/asr-m4a-slice.js?v=1042",
   "/js/transcribe-client.js?v=1042",
@@ -1501,7 +1501,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/db/fresh-media-hall-session.mjs?v=1",
   "/db/fresh-media-snapshot.mjs?v=1",
   "/db/fresh-media-receipt.mjs?v=1",
-  "/js/library-ui.js?v=1060",
+  "/js/library-ui.js?v=1061",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-prefs.js?v=920",
@@ -1560,7 +1560,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/css/studio-catalog.css?v=1052",
   "/js/studio-topics.js?v=1009",
   "/js/studio-catalog.js?v=1052",
-  "/db/local-db.js?v=1059",
+  "/db/local-db.js?v=1061",
   "/db/migrations.js?v=1009",
   "/db/db-worker.js",
   "/db/vfs-order.js",
@@ -1600,9 +1600,9 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/table-niqqud-normalizer.js?v=735",
   "/js/product-telemetry.js?v=669",
   "/i18n/index.js?v=999",
-  "/i18n/locales/ru.js?v=1055",
-  "/i18n/locales/en.js?v=1055",
-  "/i18n/locales/he.js?v=1055",
+  "/i18n/locales/ru.js?v=1061",
+  "/i18n/locales/en.js?v=1061",
+  "/i18n/locales/he.js?v=1061",
 ];
 let shellIntegrityCache = null;
 function shellIntegrity() {
