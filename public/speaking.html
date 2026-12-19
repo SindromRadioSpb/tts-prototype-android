@@ -7,7 +7,7 @@
   <title>Аудиословарь · LinguistPro</title>
   <link rel="icon" href="/icons/icon-192.png">
   <link rel="stylesheet" href="/css/mediatheque.css?v=1055">
-  <link rel="stylesheet" href="/css/speaking.css?v=1066">
+  <link rel="stylesheet" href="/css/speaking.css?v=1070">
   <link rel="stylesheet" href="/css/live-key-settings.css?v=1067">
 </head>
 <body>
@@ -19,7 +19,9 @@
   </header>
   <main>
     <div class="lookup">
-      <h1 data-t="title"></h1>
+      <div class="lookup-heading"><h1 data-t="title"></h1>
+        <a class="back hall-link" href="/practice.html" data-t="practiceHall"></a>
+      </div>
       <form id="search" role="search">
         <div class="field"><input id="word" type="search" dir="auto" required autocomplete="off" maxlength="80"><button class="primary" data-t="find"></button></div>
         <div class="subline">
@@ -31,6 +33,10 @@
     <p id="notice" role="status"></p>
     <div class="workspace" hidden>
       <section class="sheet" aria-labelledby="stage">
+        <div id="sharedHeading" hidden>
+          <h1 data-t="sharedTitle"></h1>
+          <button id="showSource" type="button" data-t="showSource"></button>
+        </div>
         <div class="source"><a id="source" dir="auto" target="_blank" rel="noopener"></a><bdi id="time"></bdi><button id="save"></button></div>
         <div class="phrase">
           <div id="he" dir="rtl" lang="he"></div>
@@ -49,6 +55,12 @@
           <button id="slow" aria-pressed="false" dir="ltr">0.75×</button>
         </div>
         <div id="playerNote" role="status"></div>
+        <div id="alternate" hidden>
+          <button type="button" id="tryOther" data-t="otherClip"></button>
+          <button type="button" id="wordOnly" data-t="wordOnly"></button>
+          <a class="back" id="tryLesson" href="/practice.html" data-t="guided"></a>
+        </div>
+        <a class="back guided-link" id="situationLink" href="/practice.html" hidden></a>
         <div class="practice">
           <div class="stageHead"><h2 id="stage" data-t="stage"></h2><button id="mentor" aria-haspopup="dialog" data-t="mentor"></button></div>
           <details id="wordSkills" hidden>
@@ -71,6 +83,7 @@
             <button id="hear" hidden data-t="hear"></button>
             <button id="hint" data-t="hint"></button><button id="turn"></button>
             <p id="help" hidden></p>
+            <button type="button" id="finishScene" class="primary" data-t="endScene" hidden></button>
           </div>
           <div class="voice">
             <button id="mic"><span class="dot"></span><span id="record"></span></button>
@@ -101,12 +114,14 @@
             </div>
             <p id="skillResult" role="status"></p>
           </section>
+          <div id="focusActions" hidden></div>
           <div class="progress">
             <span data-t="self"></span>
             <button id="hard" data-t="hard"></button>
             <button id="easy" data-t="easy"></button>
           </div>
           <p id="advice" role="status"></p>
+          <button id="resumeScene" type="button" data-t="backScene" hidden></button>
         </div>
       </section>
       <section class="results" aria-labelledby="results">
@@ -143,11 +158,13 @@
   <script src="/js/transcribe-notice.js?v=1010"></script>
   <script src="/js/live-transcribe-client.js?v=1067"></script>
   <script src="/js/speaking-core.js?v=1064"></script>
-  <script src="/js/speaking-copy.js?v=1067"></script>
+  <script src="/js/speaking-copy.js?v=1070"></script>
   <script src="/js/live-key-settings.js?v=1068"></script>
-  <script src="/js/speaking-voice.js?v=1067"></script>
+  <script src="/js/speaking-voice.js?v=1070"></script>
   <script src="/js/speaking-skills.js?v=1066"></script>
-  <script src="/js/speaking-check.js?v=1066"></script>
-  <script src="/js/speaking.js?v=1066"></script>
+  <script src="/js/public-word-audio.js?v=453"></script>
+  <script src="/js/practice-bridge.js?v=1070"></script>
+  <script src="/js/speaking-check.js?v=1070"></script>
+  <script src="/js/speaking.js?v=1070"></script>
 </body>
 </html>

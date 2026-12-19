@@ -14,7 +14,7 @@ const STATUS_HTTP = { CORRECTIONS_RATE_LIMIT: 429, OPEN_ORDERS_LIMIT: 409, ORDER
 const get = (db, sql, p = []) => new Promise((res, rej) => db.get(sql, p, (e, r) => e ? rej(e) : res(r)));
 
 // corrections(userId) → that person's journal of personal corrections (lib/personalCorrections forUser).
-function install(rawApp, { db, spokenSearch, origin, requireUser, requireCsrf, artifacts, corrections, limiter = (req, res, next) => next(), atlasReadLimiter = limiter, atlasWriteLimiter = limiter }) {
+function install(rawApp, { db, spokenSearch, publicDirectory, origin, requireUser, requireCsrf, artifacts, corrections, limiter = (req, res, next) => next(), atlasReadLimiter = limiter, atlasWriteLimiter = limiter }) {
   const app = require('./safeRoutes').safeRoutes(rawApp);
   const d = () => (typeof db === 'function' ? db() : db);
   // 'on' | 'reconsent' (an old consent map: the device's sync is paused) | 'off'
@@ -40,7 +40,7 @@ function install(rawApp, { db, spokenSearch, origin, requireUser, requireCsrf, a
   const atlasDrafts = createAtlasDrafts({consent:atlas.currentGrant,commit:atlas.commit,
     connectionActive:async (u,id)=>!!(await get(d(), "SELECT 1 AS active FROM assistant_connections WHERE user_id=? AND connection_id=? AND scope='orders' AND revoked_at IS NULL",[u,id]))});
   oauth.onRetire(ids=>atlasDrafts.retireConnections(ids));
-  installAssistantMcp(rawApp, { spokenSearch, origin, oauth, work, catalog, guides, videoEdits, chapterSources, atlasDrafts, cloudState, event: (orderId, userId, type, detail) => repo.event(orderId, userId, type, detail) });
+  installAssistantMcp(rawApp, { spokenSearch, publicDirectory, origin, oauth, work, catalog, guides, videoEdits, chapterSources, atlasDrafts, cloudState, event: (orderId, userId, type, detail) => repo.event(orderId, userId, type, detail) });
 
   const json = express.json({ limit: '256kb' });
   // a correction order carries the device's layer of the rows (≈ 0.5 MB for a 1000-row text)

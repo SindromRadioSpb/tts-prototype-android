@@ -25,7 +25,9 @@ test("a cold profile with a corpus catalog does not wait for the canon import", 
   assert.match(boot, /_canonPending = true;/);
   assert.match(boot, /autoImportCanon\(\{ quiet: true \}\)[\s\S]{0,80}await loadData\(\)/);
   assert.match(boot, /finally \{[\s\S]{0,120}_canonPending = false;[\s\S]{0,120}activeTrack !== 'corpus'[\s\S]{0,40}renderTrack\(\)/);
-  assert.match(boot, /_canonDeferred = readerReturnRoute === 'mediatheque' \|\|/);
+  assert.match(boot, /_canonDeferred = readerReturnRoute === 'mediatheque' \|\| localLinkOpened \|\|/);
+  const render=fnSource('renderTrack');
+  assert.match(render,/if \(_canonDeferred\)[\s\S]*?_canonDeferred = false;[\s\S]*?await autoImportCanon\(/);
   assert.match(boot, /if \(!canonInBackground && readerReturnRoute !== 'mediatheque'\) \{\s*if \(!_canonDeferred\) await autoImportCanon\(\);[^\n]*\n\s*await loadData\(\);\s*\}/);
 });
 

@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.1069";
+const CACHE_VERSION = "v3.11.1070";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -76,15 +76,28 @@ const PRECACHE_URLS = [
   "/js/tutor-practice.js?v=2",
   "/mediatheque.html",
   "/speaking.html",
-  "/css/speaking.css?v=1066",
+  "/practice.html",
+  "/practice/course.json?v=1070",
+  "/practice/clips.json?v=1070",
+  "/css/practice.css?v=1070",
+  "/js/practice-language.js?v=1070",
+  "/js/practice-program.js?v=1070",
+  "/js/practice-device.js?v=1070",
+  "/js/practice-audio.js?v=1070",
+  "/js/practice-copy.js?v=1070",
+  "/js/practice-ui.js?v=1070",
+  "/js/practice-panels.js?v=1070",
+  "/js/practice.js?v=1070",
+  "/css/speaking.css?v=1070",
   "/js/speaking-core.js?v=1064",
-  "/js/speaking-copy.js?v=1067",
-  "/js/speaking-voice.js?v=1067",
+  "/js/speaking-copy.js?v=1070",
+  "/js/speaking-voice.js?v=1070",
   "/js/live-key-settings.js?v=1068",
   "/css/live-key-settings.css?v=1067",
   "/js/speaking-skills.js?v=1066",
-  "/js/speaking-check.js?v=1066",
-  "/js/speaking.js?v=1066",
+  "/js/speaking-check.js?v=1070",
+  "/js/practice-bridge.js?v=1070",
+  "/js/speaking.js?v=1070",
   "/dictionary.html",
   "/css/dictionary.css?v=770",
   "/js/dictionary-core.js?v=805",
@@ -94,7 +107,7 @@ const PRECACHE_URLS = [
   "/js/dictionary-workbook.js?v=763",
   "/js/dictionary-ui.js?v=1063",
   "/css/mediatheque.css?v=1055",
-  "/js/mediatheque-ui.js?v=1064",
+  "/js/mediatheque-ui.js?v=1070",
   "/js/mediatheque-video-queue.js?v=1055",
   "/js/mediatheque-placement.js?v=929",
   "/js/mediatheque-core.js",
@@ -142,7 +155,7 @@ const PRECACHE_URLS = [
   "/js/benyehuda-learning-niqqud-manifest.js?v=734",
   "/js/corpus-discovery-core.js?v=731",
   "/js/corpus-discovery-browser.js?v=811",
-  "/css/room-discovery.css?v=957",
+  "/css/room-discovery.css?v=1070",
   "/data/benyehuda/author-aliases-v1.json?v=730",
   "/js/text-key-scan.js?v=777",
   "/js/local-text-familiarity.js?v=884",
@@ -172,7 +185,7 @@ const PRECACHE_URLS = [
   "/db/fresh-media-hall-session.mjs?v=1",
   "/db/fresh-media-snapshot.mjs?v=1",
   "/db/fresh-media-receipt.mjs?v=1",
-  "/js/library-ui.js?v=1063",
+  "/js/library-ui.js?v=1070",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-reader.js?v=912",
@@ -391,13 +404,13 @@ const PRECACHE_URLS = [
   "/js/world-engine.js?v=908",
   "/js/world-render.js?v=856",
   "/css/world-skin.css?v=908",
-  "/js/app-nav.js?v=1004",
+  "/js/app-nav.js?v=1070",
   // «Гуашь» look (3.11.898): the stylesheet and the one-breath canvas; paintings are fetched on demand
   "/css/lp-gouache.css?v=969",
   "/js/lp-gouache.js?v=907",
   "/js/app-footer.js?v=669",
   "/js/original-title.js?v=657",
-  "/css/app-nav.css?v=1004",
+  "/css/app-nav.css?v=1070",
   "/js/media-host.js?v=1031",
   // Studio Ingest W2-S5a — captions ingest (parser core + YouTube player adapter).
   "/js/captions-parse.js?v=796",
@@ -565,7 +578,7 @@ self.addEventListener("install", (event) => {
 // ── activate ─────────────────────────────────────────────────────────────
 self.addEventListener("activate", (event) => {
   event.waitUntil((async () => {
-    const keep = new Set([PRECACHE, RUNTIME, CONFIG_CACHE, PUBLIC_CORPUS_CACHE, MORPH_CACHE, GRAPH_CACHE, INFLECTION_CACHE, 'linguistpro-library-audio-v1', 'linguistpro-benyehuda-learning-v1']);
+    const keep = new Set([PRECACHE, RUNTIME, CONFIG_CACHE, PUBLIC_CORPUS_CACHE, MORPH_CACHE, GRAPH_CACHE, INFLECTION_CACHE, 'linguistpro-library-audio-v1', 'linguistpro-benyehuda-learning-v1', 'linguistpro-practice-voices-v1']);
     const names = await caches.keys();
     await Promise.all(
       names
@@ -601,6 +614,10 @@ self.addEventListener("fetch", (event) => {
   // Only handle same-origin requests. Cross-origin (e.g. dev tools, future
   // CDN) goes straight to network.
   if (url.origin !== self.location.origin) return;
+
+  // The practice player validates its audio packs before adding them to
+  // its own offline store. Do not copy them into the runtime cache too.
+  if (url.pathname.startsWith('/practice/packs/')) return;
 
   // Bounded corpus previews are native range requests. Never tee the response
   // into CacheStorage: that would keep downloading after the page cancels.

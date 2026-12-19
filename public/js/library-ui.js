@@ -18352,10 +18352,9 @@ async function boot() {
       if (window.NewsLocalSweep) window.NewsLocalSweep.maybeRun(localDb, { keepIds: readerTextId ? [String(readerTextId)] : [] }).catch(() => {});
     }, 45000);
     const corpusCatalogLoad = loadCorpusCatalog(); // R8: the catalog root loads beside the canon import
-    // O-020: on a cold profile the default «Библиотека» home does not wait for the canon import.
-    // An atlas is served from its own JSON. Unpacking the unrelated canon ZIP
-    // on first visit adds a large transient allocation before the book opens.
-    _canonDeferred = readerReturnRoute === 'mediatheque' ||
+    // O-020/O-196: direct readers must not share a pending canon import.
+    // renderTrack defers it to a shelf that needs it.
+    _canonDeferred = readerReturnRoute === 'mediatheque' || localLinkOpened ||
       (!incomingMaterialLink && String(initialPresentation?.corpus || '').startsWith('atlas:'));
     let canonInBackground = false;
     if (!_canonDeferred && (publicLinkHandled || (canonImportLikelyNeeded() && !initialPresentation))) {

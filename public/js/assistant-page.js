@@ -309,3 +309,43 @@
   setInterval(function () { if (csrf && document.visibilityState !== 'hidden') refresh(); }, 30000);
   window.AssistantPage = { ready: ready, refresh: refresh, render: render };
 })();
+
+(function(){
+  'use strict';
+  const root=document.querySelector('.ap-practice');
+  if (!root) return;
+  let key='talk';
+  const messages={
+    lead:['Открытые материалы, разговоры на иврите и ваши личные уроки','Public reading, Hebrew conversations and your own lessons','קריאה ציבורית, שיחות בעברית ושיעורים אישיים'],
+    title:['Позанимайтесь прямо в чате','Practise in your chat','תרגול ישירות בצ׳אט'],
+    explain:['Попросите подключённого ассистента подобрать открытый материал или сыграть роль собеседника. Выберите пример и вставьте его в чат.','Your connected assistant can suggest a public resource or act as a conversation partner. Copy an example into your chat.','העוזר המחובר יכול להציע חומר ציבורי או לשוחח איתכם. בחרו דוגמה והדביקו בצ׳אט.'],
+    readTitle:['Найти рассказ','Find a story','חיפוש סיפור'],
+    talkTitle:['Разыграть диалог','Role-play','תרגול שיחה'],
+    wordTitle:['Примеры из видео','Video examples','דוגמאות מווידאו'],
+    read:['Подбери в открытой библиотеке LinguistPro короткий рассказ на иврите. Пришли ссылку и разбери со мной первые две строки.','Find a short Hebrew story in LinguistPro’s public library, link it and help me read the first two lines.','מצא סיפור קצר בעברית בספרייה הציבורית של LinguistPro, צרף קישור וקרא איתי את שתי השורות הראשונות.'],
+    talk:['Найди в LinguistPro ситуацию, где нужно перенести встречу. Разыграй её со мной на иврите по одной реплике. В конце дай ссылку на новую ситуацию для самостоятельной проверки.','Find a LinguistPro situation for rescheduling a meeting. Practise in Hebrew one turn at a time. Finish with a link to try a new situation on my own.','מצא ב־LinguistPro מצב של דחיית פגישה. תרגל איתי שיחה בעברית, משפט אחד בכל פעם. בסוף שלח קישור לבדיקה עצמאית במצב חדש.'],
+    word:['Найди в открытых видео LinguistPro два примера со словом שלום. Дай ссылки на реплики и задай мне один вопрос на иврите.','Find two examples of שלום in public LinguistPro videos. Give me links and ask one question in Hebrew.','מצא שתי דוגמאות של המילה שלום בסרטונים ציבוריים ב־LinguistPro. צרף קישורים ושאל אותי שאלה אחת בעברית.'],
+    copy:['Скопировать','Copy','העתקה'], copied:['Вставьте текст в чат.','Paste the text into your chat.','הדביקו את הטקסט בצ׳אט.'],
+    manual:['Скопируйте выделенный текст.','Copy the selected text.','העתיקו את הטקסט המסומן.'],
+    practice:['В Разговорный зал','Start speaking','לחדר השיחה'],
+    dictionary:['Аудиословарь','Audio dictionary','מילון קולי'],
+    how:['Как это работает','How it works','איך זה עובד'],
+    refresh:['Для занятий на сайте подключение не требуется. Если помощник не видит открытых материалов, обновите список инструментов LinguistPro в настройках вашего чата. В ChatGPT откройте настройки приложения и нажмите «Обновить инструменты».','You can practise here without connecting a chat. If the assistant cannot find public lessons, refresh your LinguistPro tools in your chat settings. In ChatGPT, open the app settings and choose Refresh tools.','אפשר לתרגל באתר גם בלי חיבור. אם העוזר לא מוצא חומר ציבורי, רעננו את כלי LinguistPro בהגדרות הצ׳אט. ב־ChatGPT פתחו את הגדרות היישום ובחרו ברענון הכלים.'],
+    privacy:['В Разговорном зале результаты сохраняются в этом браузере. Чат хранится по правилам вашего ассистента. При работе с личными заказами действуют отдельные настройки облачного хранения LinguistPro.','Speaking room results stay in this browser. Your assistant’s own service governs chat retention. Personal orders use separate LinguistPro cloud settings.','תוצאות חדר השיחה נשמרות בדפדפן הזה. השיחות כפופות למדיניות העוזר. להזמנות אישיות יש הגדרות ענן נפרדות ב־LinguistPro.']
+  };
+  const text=k=>messages[k][Math.max(0,['ru','en','he'].indexOf(window.appGetLocale?.()||document.documentElement.lang))];
+  function render(){
+    document.querySelectorAll('[data-ap-practice]').forEach(x=>x.textContent=text(x.dataset.apPractice));
+    root.querySelectorAll('[data-ap-sample]').forEach(x=>x.setAttribute('aria-pressed',String(x.dataset.apSample===key)));
+    document.getElementById('apExample').textContent=text(key);
+    document.getElementById('apExampleNote').textContent='';
+  }
+  root.querySelectorAll('[data-ap-sample]').forEach(x=>x.onclick=()=>{key=x.dataset.apSample;render();});
+  document.getElementById('apExampleCopy').onclick=async()=>{
+    const example=document.getElementById('apExample'), note=document.getElementById('apExampleNote');
+    try {await navigator.clipboard.writeText(example.textContent);note.textContent=text('copied');}
+    catch {const r=document.createRange();r.selectNodeContents(example);const s=getSelection();s.removeAllRanges();s.addRange(r);note.textContent=text('manual');}
+  };
+  document.addEventListener('i18n:changed',render);
+  render();
+})();

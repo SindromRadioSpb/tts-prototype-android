@@ -43,14 +43,15 @@
       if (suggestion) $('tryNext').textContent=t('recommend')+' · '+title(suggestion.skill);
     }
     function begin(skill) {
-      const {current,occurrence,examples,level,question}=state(), word=target();
+      const {current,occurrence,examples,level,question,scenario}=state(), word=target();
       if (!word || active || voice.busy()) return;
       const options=S.possible(current,occurrence,examples)[skill];
       if (!options) return;
       returnFocus=skill;
       stop();
       voice.reset();
-      const p=level===2 ? question : scenes.work[0].he;
+      const p=level===2 ? question : scenario?.prompt?.he ||
+        (word.form==='שלום'?'נעים להכיר, איך קוראים לך?':scenes.source[1].he);
       // For an independent speaking check, avoid asking a question that itself
       // says the target, including a common prefixed form.
       const asks=[p,...scenes.work.map(x=>x.he),...scenes.service.map(x=>x.he),...scenes.source.map(x=>x.he)];
@@ -77,6 +78,11 @@
         $('textAnswer').open=true;
       } else if (skill==='use') {
         $('skillPrompt').textContent=active.question;
+        if (scenario && level!==2 && active.question===scenario.prompt.he) {
+          const task=document.createElement('span');
+          task.dir='ltr'; task.lang='ru';task.textContent=scenario.goal;
+          $('skillTask').append(document.createElement('br'),task);
+        }
       }
       if (Array.isArray(options)) {
         options.forEach(s=>{
@@ -98,6 +104,13 @@
       stop();
       voice.reset();
       delete document.body.dataset.check;
+      if (location.hash.startsWith('#review=')) {
+        const current=state().current, n=state().occurrence;
+        const row=PracticeBridge.examples().find(x=>x.id===current.id);
+        if (row) history.replaceState(null,'','/speaking.html#'+new URLSearchParams({
+          q:row.q,focus:row.id,prefixes:row.prefixes?'1':'0',hit:String(n||0)
+        }));
+      }
       $('skillTest').hidden=$('skillActions').hidden=true;
       $('skillPrompt').replaceChildren();
       $('skillResult').textContent='';

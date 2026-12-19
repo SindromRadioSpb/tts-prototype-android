@@ -1,12 +1,13 @@
 'use strict';
 // /mcp/assistant — the narrow connector a person's own AI assistant uses (spec 2026-12-10 §7.2).
 // Stateless Streamable HTTP (the transport of agent/access/mcpAdapter.js, none of its gates).
-// Each call acts only for the bearer’s learner; it is logged as an order
-// event — that log is the measurement's evidence (a server event, not the agent's word).
+// Order calls act only for the bearer and keep their existing audit events.
+// Public study tools have no order and do not write a learner activity log.
 const { Server, createMcpHandler } = require('@modelcontextprotocol/server');
 const { toNodeHandler } = require('@modelcontextprotocol/node');
 const { MCP_PATH, PR_PATH } = require('./oauth');
 const { catalogSchema } = require('./catalogFields');
+const Practice = require('./publicPractice');
 
 const MAX_BODY_BYTES = 512 * 1024;
 const PROTOCOLS = ['2025-11-25', '2026-07-28', '2025-06-18', '2025-03-26'];
@@ -66,6 +67,7 @@ const TOOLS = [
     inputSchema:{type:'object',additionalProperties:false,required:['selector','set'],properties:previewProperties} },
   { name:'personal_catalog_status', description:'Check the status of a private personal catalog preview after the owner has confirmed it on LinguistPro. Committed means queued for device sync, not proof a particular device applied it. It does not change anything.',
     inputSchema:{type:'object',additionalProperties:false,required:['plan_id'],properties:{plan_id:planId}} },
+  ...Practice.schemas,
   { name: 'prepare_spoken_dialogue', description: 'Turn a selected find_spoken_examples result into a shareable Speaking Room exercise. Give three distinct, short Hebrew questions as the conversation partner and a Hebrew answer starter for each. Ground them in that example and the requested situation. Use Hebrew and punctuation only. Never put learner answers, names, personal details or secrets into the link. Show the returned URL as a clickable link. No server write or audio transfer.',
     inputSchema:{type:'object', additionalProperties:false, required:['query','example_id','turns'], properties:{
       query:{type:'string',maxLength:80}, prefixes:{type:'boolean'}, example_id:{type:'string',pattern:'^[0-9a-f]{24}$'},
@@ -113,7 +115,7 @@ const TOOLS = [
 // Destructive: decline_order closes the person's order for good; a correction (submit_correction, then finish_order)
 // overwrites the person's material — undo exists, but the guidelines count overwriting as destructive all the same.
 const DESTRUCTIVE = new Set(['apply_video_edit','change_study_guide','undo_line_correction', 'decline_order', 'submit_correction', 'finish_order']);
-for (const t of TOOLS) t.annotations = { readOnlyHint: ['preview_video_order','read_video_lesson','preview_video_edit','read_study_guide','read_study_page', 'prepare_spoken_dialogue', 'find_spoken_examples', 'search_personal_lessons', 'order_status', 'line_correction_status', 'personal_catalog_status'].includes(t.name), destructiveHint: DESTRUCTIVE.has(t.name), openWorldHint: false };
+for (const t of TOOLS) t.annotations = { readOnlyHint: Practice.publicTools.has(t.name) || ['preview_video_order','read_video_lesson','preview_video_edit','read_study_guide','read_study_page', 'search_personal_lessons', 'order_status', 'line_correction_status', 'personal_catalog_status'].includes(t.name), destructiveHint: DESTRUCTIVE.has(t.name), openWorldHint: false };
 const TOOL_NAMES = new Set(TOOLS.map(t => t.name));
 
 function readBody(req, max = MAX_BODY_BYTES) {
@@ -129,7 +131,7 @@ function readBody(req, max = MAX_BODY_BYTES) {
   });
 }
 
-function installAssistantMcp(rawApp, { spokenSearch, origin, oauth, work, catalog, guides, videoEdits, chapterSources, atlasDrafts, cloudState, event = async () => {} }) {
+function installAssistantMcp(rawApp, { spokenSearch, publicDirectory, origin, oauth, work, catalog, guides, videoEdits, chapterSources, atlasDrafts, cloudState, event = async () => {} }) {
   const app = require('./safeRoutes').safeRoutes(rawApp, () => ({ jsonrpc: '2.0', error: { code: -32603, message: 'Internal error.' }, id: null }));
   const challenge = req => `Bearer resource_metadata="${origin(req)}${PR_PATH}"`;
 
@@ -207,11 +209,18 @@ function installAssistantMcp(rawApp, { spokenSearch, origin, oauth, work, catalo
         return { ...summary, changed_fields:[...new Set((entries||[]).flatMap(e=>e.changes.map(c=>c.field)))],
           ...(p.plan_id ? { confirmation_url: base + '/assistant.html?catalog_plan=' + encodeURIComponent(p.plan_id) } : {}) };
       }
+      case 'search_public_materials':
+        return publicDirectory ? publicDirectory.search(a,base) : {ok:false,error:'SEARCH_UNAVAILABLE'};
+      case 'read_public_fragment':
+        return publicDirectory ? publicDirectory.fragment(a,base) : {ok:false,error:'PUBLIC_MATERIAL_UNAVAILABLE'};
+      case 'start_hebrew_practice':
+        return Practice.start(a,base);
       case 'prepare_spoken_dialogue':
       case 'find_spoken_examples': {
         const prepare = name === 'prepare_spoken_dialogue';
         const scene = prepare && require('../public/js/speaking-core').encodeScene(a.turns);
         if (prepare && (!scene || !a.example_id)) return {ok:false,error:'INVALID_DIALOGUE'};
+        if (!Practice.exact(a,['query','prefixes','example_id',...(prepare?['turns']:[])]))return {ok:false,error:'INVALID_DIALOGUE'};
         if (!spokenSearch) return {ok:false, error:'SEARCH_UNAVAILABLE'};
         const r = await spokenSearch({query:a.query, prefixes:a.prefixes, focus:a.example_id, limit:3});
         if (!r.ok) return r;
@@ -277,8 +286,8 @@ function installAssistantMcp(rawApp, { spokenSearch, origin, oauth, work, catalo
   }
 
   function protocolServer(principal, bytes, base) {
-    const server = new Server({ name: 'linguistpro-assistant', version: '1.0.0' },
-      { capabilities: { tools: { listChanged: false } }, supportedProtocolVersions: PROTOCOLS });
+    const server = new Server({ name: 'linguistpro-assistant', version: '1.1.0' },
+      { instructions: Practice.guide, capabilities: { tools: { listChanged: false } }, supportedProtocolVersions: PROTOCOLS });
     server.setRequestHandler('tools/list', async () => ({ tools: TOOLS }));
     server.setRequestHandler('tools/call', async (request) => {
       const name = String(request.params && request.params.name || '');
@@ -286,7 +295,7 @@ function installAssistantMcp(rawApp, { spokenSearch, origin, oauth, work, catalo
       let out;
       try { out = TOOL_NAMES.has(name) ? withLink(await callTool(principal, name, args, base), base, ['create_study_chapter','read_study_guide','change_study_guide'].includes(name)) : { ok: false, error: 'UNKNOWN_TOOL' }; }
       catch (_) { out = { ok: false, error: 'SERVER_ERROR' }; }
-      try { await event(args.order_id ? String(args.order_id) : (out && out.order && out.order.order_id) || null, principal.user_id, 'tool',
+      if (!Practice.publicTools.has(name)) try { await event(args.order_id ? String(args.order_id) : (out && out.order && out.order.order_id) || null, principal.user_id, 'tool',
         { tool: name, bytes, ok: out && out.ok !== false, error: out && out.ok === false ? out.error : undefined, client: principal.client_name }); } catch (_) {}
       if (name === 'read_study_page' && out?.image) {
         return { content: [{ type: 'image', mimeType: 'image/jpeg', data: out.image.slice('data:image/jpeg;base64,'.length) }] };

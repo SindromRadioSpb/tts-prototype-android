@@ -18,9 +18,10 @@ async function withCurrentPublication(catalog, retrieve) {
 
 // The worker runs the same public catalog reader on its own read-only connection.
 // Only bounded pages and projected metadata cross the worker boundary.
-function createPublicSearchIndex({filename, dataDir, maxHotBytes=24*1024*1024}) {
+function createPublicSearchIndex({filename, dataDir, maxHotBytes=24*1024*1024, maxRowBytes=4*1024*1024}) {
   if (!filename || filename===':memory:' || !dataDir) throw new Error('INDEX_PATH_REQUIRED');
-  const options={filename:path.resolve(filename),directory:path.resolve(dataDir,'derived','public-search'),maxHotBytes};
+  if (![maxHotBytes,maxRowBytes].every(n=>Number.isSafeInteger(n)&&n>=0)) throw new Error('INDEX_CACHE_LIMIT');
+  const options={filename:path.resolve(filename),directory:path.resolve(dataDir,'derived','public-search'),maxHotBytes,maxRowBytes};
   let worker,sequence=0;
   const waiting=new Map();
   function open() {

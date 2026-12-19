@@ -130,3 +130,43 @@ test('a damaged derivative is disposable; a mismatched source is never indexed',
   await f.sql("UPDATE published_corpus_edition_items SET snapshot_json='{}'");
   await assert.rejects(f.open().repo.searchSpokenExamples({query:'שלום'}),/EDITION_HASH_MISMATCH/);
 });
+
+test('a result page larger than the source cache reuses detached rows and still revokes playback immediately',async t=>{
+  const f=await fixture();t.after(f.dispose);
+  for(let n=0;n<12;n++)await f.insert(n,publication(n,60));
+  const {repo,index}=f.open({maxHotBytes:150000,maxRowBytes:12000});
+  await repo.searchSpokenExamples.prepare();
+  const first=await repo.searchSpokenExamples({query:'שלום'});
+  assert.equal(first.examples.length,10);
+  assert.ok(first.examples.some(x=>x.matches[0].clip));
+  const a=await index.stats();
+  assert.ok(a.retained<10 && a.rows===10 && a.rowBytes<=12000);
+  for(let i=0;i<3;i++)assert.deepEqual(await repo.searchSpokenExamples({query:'שלום'}),first);
+  assert.equal((await index.stats()).reads,a.reads,'no full bodies reloaded after cache churn');
+  await f.sql('UPDATE published_corpus_edition_items SET public_stream_allowed=0');
+  const withdrawn=await repo.searchSpokenExamples({query:'שלום'});
+  assert.ok(withdrawn.examples.every(x=>!x.range && !x.videoId && !x.matches[0].clip));
+  await f.sql('UPDATE published_corpus_edition_items SET public_read_allowed=0');
+  assert.deepEqual((await repo.searchSpokenExamples({query:'שלום'})).examples,[]);
+  await repo.searchSpokenExamples.prepare();
+  assert.equal((await index.stats()).rowBytes,0);
+});
+
+test('very small budgets are hard limits and do not hide matches',async t=>{
+  const f=await fixture();t.after(f.dispose);await f.insert(1);
+  const {repo,index}=f.open({maxHotBytes:0,maxRowBytes:1});
+  const result=await repo.searchSpokenExamples({query:'שלום'});
+  assert.ok(result.examples.length>0);
+  const a=await index.stats();
+  assert.equal(a.rows,0);assert.equal(a.retained,0);
+});
+
+test('five concurrent cold openers share the on-disk schema rather than silently creating temporary copies',async t=>{
+  const f=await fixture();t.after(f.dispose);
+  for (let n=0;n<12;n++)await f.insert(n,publication(n,17));
+  const readers=Array.from({length:5},()=>f.open());
+  const results=await Promise.all(readers.map(x=>x.repo.searchSpokenExamples({query:'שלום'})));
+  for(const result of results)assert.deepEqual(result,results[0]);
+  const stats=await Promise.all(readers.map(x=>x.index.stats()));
+  assert.equal(stats.reduce((sum,row)=>sum+row.builds,0),12);
+});

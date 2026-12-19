@@ -154,6 +154,25 @@ function createPublicationAgentRightsRepo(options = {}) {
     [cleanSlug, cleanEdition, Number(afterPosition), Number(afterPosition), String(afterId || ""), needle, needle, needle, Number(limit)]);
   }
 
+  // Body-free, internal candidate set for the personal assistant's public
+  // directory. The public MCP response is always a small filtered page.
+  // Keep the physics grant and latest explicit revocations authoritative.
+  async function assistantCatalogItems() {
+    return all(db, `SELECT c.slug,c.title corpus_title,e.edition_id,i.edition_item_id,
+        i.snapshot_sha256,i.public_work_id,i.title,i.creator,i.position_no,e.published_at,
+        COALESCE(${latestAllowed("i", "'EDITION_ITEM'", "i.edition_item_id", "SOURCE_TEXT")},0) source_allowed
+      FROM published_corpora c JOIN published_corpus_editions e ON e.edition_id=c.current_edition_id
+      JOIN published_corpus_edition_items i ON i.edition_id=e.edition_id
+      WHERE c.status='PUBLISHED' AND i.public_read_allowed=1
+        AND COALESCE(${latestAllowed("i", "'EDITION_ITEM'", "i.edition_item_id", "DISCOVER")},${physicsDiscoverable("i")})=1
+        AND (c.slug NOT GLOB 'dot-*' OR EXISTS (
+          SELECT 1 FROM dot_corpus_volumes v JOIN dot_corpora dc ON v.corpus_id=dc.corpus_id
+            JOIN dot_corpus_materials dm ON dm.corpus_id=dc.corpus_id AND dm.volume_no=v.volume_no
+          WHERE v.pub_slug=c.slug AND dc.status='live' AND dm.status='live'
+            AND dm.public_work_id=i.public_work_id))
+      ORDER BY e.published_at DESC,c.slug,i.position_no,i.public_work_id`);
+  }
+
   async function getDiscoverableItem({ slug, editionId, editionItemId }) {
     const rows = await searchDiscoverableItems({ slug, editionId, limit: 2 });
     return rows.find(row => row.edition_item_id === editionItemId) || get(db, `SELECT c.corpus_id,c.slug,c.title corpus_title,e.edition_id,e.edition_number,e.manifest_sha256,
@@ -195,7 +214,7 @@ function createPublicationAgentRightsRepo(options = {}) {
      ORDER BY a.asset_key LIMIT ?`, [text(slug, 80, SLUG), text(editionId, 160, ID), text(editionItemId, 160, ID), String(afterKey || ""), Number(limit)]);
   }
 
-  return Object.freeze({ applyFacts, isAllowed, listDiscoverableCorpora, searchDiscoverableItems, getDiscoverableItem, getTextReadableItem, getDerivativeReadableItem, listReadableAssets });
+  return Object.freeze({ applyFacts, isAllowed, assistantCatalogItems, listDiscoverableCorpora, searchDiscoverableItems, getDiscoverableItem, getTextReadableItem, getDerivativeReadableItem, listReadableAssets });
 }
 
 let singleton = null;

@@ -80,8 +80,8 @@ async function seed() {
         navigator.mediaDevices.getUserMedia=async opts=>{window.micCalls++;window.stream=await gum(opts);return window.stream;};
         window.YT={Player:class {
           constructor(el,{events}) {this.events=events;setTimeout(()=>events.onReady(),0);}
-          loadVideoById(x) {window.fragment=x;this.events.onStateChange({data:1});}
-          getCurrentTime() {return window.fragment.startSeconds;}
+          loadVideoById(x) {window.fragment=x;this.since=performance.now();this.events.onStateChange({data:1});}
+          getCurrentTime() {return Math.min(window.fragment.endSeconds,window.fragment.startSeconds+(performance.now()-this.since)/1000);}
           getAvailablePlaybackRates(){return [1,0.75];}
           setPlaybackRate(rate){window.rate=rate;}
           pauseVideo(){} destroy(){}
@@ -216,7 +216,14 @@ async function seed() {
           await p.goto(base+'/speaking.html#'+new URLSearchParams({q:'שלום',focus,scene}));
           await p.waitForSelector('#conversation:visible');
           assert.equal(await p.innerText('#question'),'איפה אתה?');
+          for(const s of ['#he','#ru','#list','#word','#wordSkills','#help','#scene','#modes'])assert.ok(await p.isHidden(s),s);
           await p.click('#hint');assert.equal(await p.innerText('#help'),'אני…');
+          await p.click('#turn');assert.equal(await p.innerText('#question'),'איך הגעת?');
+          assert.ok(await p.isHidden('#help'));
+          await p.click('#showSource');assert.ok(await p.isVisible('#he'));
+          await p.click('#resumeScene');assert.equal(await p.innerText('#question'),'איך הגעת?');
+          await p.click('#turn');await p.click('#finishScene');
+          assert.ok(await p.isVisible('#scene'));assert.match(await p.innerText('#advice'),/не меняет оценок/);
           await p.selectOption('#scene','work');
           assert.match(await p.innerText('#question'),/מחלקה/);
           await p.goto(base+'/speaking.html#'+new URLSearchParams({q:'שלום',focus:'f'.repeat(24)}));

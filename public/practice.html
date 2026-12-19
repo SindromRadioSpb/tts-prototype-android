@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="ru" dir="ltr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#F5F7FB">
+  <meta name="referrer" content="no-referrer">
+  <title>Разговорный зал · LinguistPro</title>
+  <meta name="description" content="Слушайте иврит, вспоминайте слова и отвечайте в разговоре. Короткие занятия с объяснениями по-русски и повторением на вашем устройстве.">
+  <link rel="icon" href="/icons/icon-192.png">
+  <link rel="preload" href="/practice/coast.webp?v=1070" as="image" type="image/webp">
+  <link rel="preload" href="/fonts/golos-text/golos-text-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/css/practice.css?v=1070">
+  <link rel="stylesheet" href="/css/live-key-settings.css?v=1067">
+</head>
+<body>
+  <a class="skip-link" href="#practice" data-p="skipTo">К заданию</a>
+  <header class="top">
+    <div class="top-inner">
+      <div class="brand-set"><a class="identity" href="/" lang="en" dir="ltr"><span aria-hidden="true">ל</span>LinguistPro</a>
+        <span class="section-name" data-p="hall">Разговорный зал</span></div>
+      <nav id="sections" aria-label="Практика" data-p-label="hall">
+        <button type="button" data-nav="today" data-p="today" aria-current="page">Сегодня</button>
+        <button type="button" data-nav="topics" data-p="topics">Ситуации</button>
+        <button type="button" data-nav="progress" data-p="progress">Мой прогресс</button>
+      </nav>
+      <div class="utilities">
+        <a class="icon-action" id="dictionary" href="/speaking.html" data-icon="dictionary" data-p-label="dictionary">
+          <span data-p="dictionary">Аудиословарь</span>
+        </a>
+        <button type="button" class="icon-action" id="prefs" data-icon="settings" data-p-label="settings" aria-haspopup="dialog"></button>
+      </div>
+    </div>
+  </header>
+  <main id="practice" tabindex="-1">
+    <div id="storageWarning" class="banner" role="alert" hidden></div>
+    <div id="notice" role="status" aria-live="polite" hidden></div>
+    <section id="waiting" class="waiting">
+      <div class="wait-mark" aria-hidden="true"></div><p data-p="loading">Открываем занятие…</p>
+      <noscript>Для занятий в браузере включите JavaScript.</noscript>
+    </section>
+    <div id="lesson" class="lesson-layout" hidden>
+      <article id="sheet" aria-labelledby="place">
+        <div id="illustration" class="panorama" aria-hidden="true"></div>
+        <div class="paper">
+          <div class="kicker">
+            <div class="mode" id="mode"></div>
+            <div class="meter" id="meter"></div>
+          </div>
+          <h1 id="place" dir="auto" tabindex="-1"></h1>
+          <div id="instruction"></div>
+          <div id="query"></div>
+          <div id="listening" class="listening" hidden>
+            <button type="button" id="listen" class="listen" data-lock>
+              <span id="playIcon" class="play-icon"></span>
+              <span id="playLabel"></span>
+              <span class="wave" id="wave" aria-hidden="true"></span>
+            </button>
+            <button type="button" id="speakSlow" class="speed" dir="ltr" aria-pressed="false" data-lock>0.8×</button>
+          </div>
+          <div id="playWarning" class="banner" role="status" hidden></div>
+          <div id="choices" class="choices"></div>
+          <section id="inputArea" hidden>
+            <div class="answer-toolbar">
+              <button type="button" id="mic" data-icon="mic" class="primary"><span id="record"></span></button>
+              <button type="button" id="type" data-icon="keyboard" class="outlined" data-p-label="write" aria-expanded="false" aria-controls="textAnswer" data-lock><span data-p="write">Написать</span></button>
+              <button type="button" class="quiet" id="help" data-lock data-p="hint">Подсказка</button>
+            </div>
+            <details id="textAnswer">
+              <summary class="sr-only" tabindex="-1" data-p="textAnswer">Ответить текстом</summary>
+              <div class="editor">
+                <textarea id="draft" dir="rtl" lang="he" rows="2" autocomplete="off" autocorrect="off" spellcheck="false" maxlength="500" aria-label="Ответ на иврите" data-p-label="typeHebrew"></textarea>
+                <button type="button" id="keyboard" class="icon-action" data-icon="keyboard" data-p-label="keyboard" aria-controls="keys" aria-expanded="false" data-lock></button>
+              </div>
+              <div id="keys" hidden></div>
+            </details>
+            <div class="voice-row">
+              <audio id="audio" controls hidden data-p-label="myVoice"></audio>
+              <button type="button" id="discard" class="quiet" data-t="discard" hidden></button>
+            </div>
+            <p id="voiceNote" class="sub" role="status"></p>
+            <div id="comparison" role="status"></div>
+            <div id="assistance"></div>
+            <div id="answerOptions" class="actions"></div>
+            <div class="answer-buttons">
+              <button type="button" class="primary" id="compare" data-p="check" hidden>Проверить</button>
+            </div>
+            <div class="voice-tools">
+              <button type="button" class="quiet" id="silent" data-p="noMic" data-lock>Без записи</button>
+              <details id="cloud">
+                <summary data-t="cloud"></summary>
+                <p data-t="cost"></p>
+                <div id="disclosure"></div>
+                <details id="liveKeyGroup" hidden></details>
+                <a href="/#classicKeysCard" target="_blank" rel="noopener noreferrer" id="setup" hidden data-t="key"></a>
+                <button type="button" class="primary" id="live" data-t="live"></button>
+              </details>
+            </div>
+          </section>
+          <div id="feedback" tabindex="-1"></div>
+          <div id="actions" class="actions"></div>
+          <div id="extra" class="extras"></div>
+        </div>
+      </article>
+      <aside id="day" aria-labelledby="dayTitle">
+        <div class="head-row">
+          <h2 id="dayTitle" data-p="todayPlan">План на сегодня</h2>
+          <button type="button" id="planSettings" class="icon-action" data-icon="sliders" data-p-label="changePlan" aria-haspopup="dialog"></button>
+        </div>
+        <div id="daySummary" class="sub"></div>
+        <ol id="steps"></ol>
+        <div id="reason"></div>
+        <div class="other-actions">
+          <button type="button" class="icon-action" id="coach" data-icon="chat" aria-haspopup="dialog"><span data-p="myCoach">С моим ассистентом</span></button>
+          <button type="button" class="icon-action" id="change" data-icon="grid"><span data-p="chooseTopic">Выбрать ситуацию</span></button>
+        </div>
+        <div id="fromShelf"></div>
+        <div id="resume"></div>
+        <small id="localNote"></small>
+      </aside>
+    </div>
+    <section id="collection" class="page" hidden></section>
+    <section id="results" class="page" hidden></section>
+    <section id="summary" class="page" hidden></section>
+  </main>
+  <dialog id="panel" aria-labelledby="panelTitle">
+    <div class="head-row panel-header"><h2 id="panelTitle"></h2>
+      <button id="panelClose" class="icon-action" data-icon="close" data-p-label="close" autofocus></button>
+    </div>
+    <div id="panelBody"></div>
+  </dialog>
+  <script src="/js/transcribe-notice.js?v=1010"></script>
+  <script src="/js/live-transcribe-client.js?v=1067"></script>
+  <script src="/js/speaking-core.js?v=1064"></script>
+  <script src="/js/speaking-copy.js?v=1070"></script>
+  <script src="/js/speaking-skills.js?v=1066"></script>
+  <script src="/js/live-key-settings.js?v=1068"></script>
+  <script src="/js/speaking-voice.js?v=1070"></script>
+  <script src="/js/course-keyboard.js?v=854"></script>
+  <script src="/js/practice-bridge.js?v=1070"></script>
+  <script src="/js/practice-language.js?v=1070"></script>
+  <script src="/js/practice-program.js?v=1070"></script>
+  <script src="/js/practice-device.js?v=1070"></script>
+  <script src="/js/practice-audio.js?v=1070"></script>
+  <script src="/js/practice-copy.js?v=1070"></script>
+  <script src="/js/practice-ui.js?v=1070"></script>
+  <script src="/js/practice-panels.js?v=1070"></script>
+  <script src="/js/practice.js?v=1070"></script>
+</body>
+</html>
