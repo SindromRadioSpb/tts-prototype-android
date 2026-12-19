@@ -84,13 +84,13 @@ async function projection(text, item) {
 
 // One posting per term and row, even when the same word occurs twice or
 // vocalization omits a mater lectionis. The player exposes each occurrence.
-async function indexOfRows(view) {
+async function indexOfRows(view, {pack=true} = {}) {
   const chunks = [], batch = [];
   const postings = new Map(), rank = new Uint16Array(view.count);
   for (let i = 0; i < view.count; i++) {
     const { p, tokens, text, plain:surface, ru, range, pairs, meanings } = view.at(i);
-    batch.push([text,surface,ru,range,pairs,meanings]);
-    if (batch.length === CHUNK || i === view.count-1) {
+    if (pack) batch.push([text,surface,ru,range,pairs,meanings]);
+    if (pack && (batch.length === CHUNK || i === view.count-1)) {
       chunks.push(deflateRawSync(JSON.stringify(batch),{level:1}));
       batch.length = 0;
       await new Promise(resolve => setImmediate(resolve));
@@ -108,8 +108,15 @@ async function indexOfRows(view) {
 }
 
 function example(item, view, i, terms) {
-  const chunk = JSON.parse(inflateRawSync(view.chunks[Math.floor(i/CHUNK)]).toString());
-  const [text,surface,ru,range,pairs,meanings] = chunk[i % CHUNK];
+  let unpacked;
+  if (view.at) {
+    const row = view.at(i);
+    unpacked = [row.text,row.plain,row.ru,row.range,row.pairs,row.meanings];
+  } else {
+    const chunk = JSON.parse(inflateRawSync(view.chunks[Math.floor(i/CHUNK)]).toString());
+    unpacked = chunk[i % CHUNK];
+  }
+  const [text,surface,ru,range,pairs,meanings] = unpacked;
   const r = { text, plain:surface, p:Morph.words(surface), ru, range, pairs };
   const matches = [];
   const canPlay = item.public_stream_allowed === 1 && !!r.range;
@@ -126,6 +133,50 @@ function example(item, view, i, terms) {
   return { id: anchor(item, i), ref: item.ref, title: item.title, source: item.creator, line: i + 1,
     he: r.text, plain: r.plain, ru: r.ru, matches, videoId: canPlay ? view.videoId : null,
     range: canPlay ? r.range : null };
+}
+
+// Both the in-memory implementation and the file-backed worker rank the
+// same occurrences and keep existing #focus links stable.
+function selectRows(list, terms, indexFor, {focus,offset,limit}) {
+  const groups = [];
+  let total = 0, coverage = 0;
+  for (const item of list) {
+    const idx = indexFor(item);
+    if (!idx) continue;
+    coverage++;
+    const hits = new Map();
+    for (const term of terms) {
+      const posting = idx.postings.get(term);
+      if (posting == null) continue;
+      for (const row of typeof posting === 'number' ? [posting] : posting)
+        if (!hits.has(row)) hits.set(row, (item.public_stream_allowed === 1 ? idx.rank[row] : 2000) + (term === terms[0] ? 0 : 300));
+    }
+    if (!hits.size) continue;
+    const rows = [...hits.keys()].sort((a,b) => hits.get(a)-hits.get(b) || a-b);
+    groups.push({item, rows, rank:hits.get(rows[0]),
+      target:focus && anchorKey(item)===focus.slice(0,18) ? parseInt(focus.slice(18),16) : -1});
+    total += rows.length;
+  }
+  groups.sort((a,b) => a.rank-b.rank || b.item.published_at.localeCompare(a.item.published_at));
+  // Rotate sources before repeating a programme. A saved or assistant link
+  // resolves the exact snapshot and row, never the nearest surviving result.
+  const page = [];
+  let count = 0, found = false;
+  for (let k = 0, active = groups; active.length && (count < offset+limit || (focus && !found)); k++) {
+    const next = [];
+    for (const group of active) {
+      const {item,rows} = group, i = rows[k];
+      if (count >= offset && count < offset+limit) page.push({item,i});
+      if (focus && !found && group.target === i) {
+        found = true;
+        if (count < offset || count >= offset+limit) page.unshift({item,i});
+      }
+      count++;
+      if (rows.length > k+1) next.push(group);
+    }
+    active = next;
+  }
+  return { page, total, sources:groups.length, coverage };
 }
 
 function createSpokenExamples({ catalog, read, maxSnapshots = 1024 }) {
@@ -183,49 +234,12 @@ function createSpokenExamples({ catalog, read, maxSnapshots = 1024 }) {
       indexed = await prepare();
       list = await catalog();
     }
-    const groups = [];
-    let total = 0, coverage = 0;
-    for (const item of list) {
-      const idx = indexed.get(keyOf(item));
-      if (!idx) continue;
-      coverage++;
-      const hits = new Map();
-      for (const term of terms) {
-        const posting = idx.postings.get(term);
-        if (posting == null) continue;
-        for (const row of typeof posting === 'number' ? [posting] : posting)
-          if (!hits.has(row)) hits.set(row, (item.public_stream_allowed === 1 ? idx.rank[row] : 2000) + (term === terms[0] ? 0 : 300));
-      }
-      if (!hits.size) continue;
-      const rows = [...hits.keys()].sort((a,b) => hits.get(a)-hits.get(b) || a-b);
-      groups.push({item, rows, rank:hits.get(rows[0]),
-        target:focus && anchorKey(item)===focus.slice(0,18) ? parseInt(focus.slice(18),16) : -1});
-      total += rows.length;
-    }
-    groups.sort((a,b) => a.rank-b.rank || b.item.published_at.localeCompare(a.item.published_at));
-    // Rotate sources before repeating a programme. A saved or assistant link
-    // resolves the exact snapshot and row, never the nearest surviving result.
-    const page = [];
-    let count = 0, found = false;
-    for (let k = 0, active = groups; active.length && (count < offset+limit || (focus && !found)); k++) {
-      const next = [];
-      for (const group of active) {
-        const {item,rows} = group, i = rows[k];
-        if (count >= offset && count < offset+limit) page.push({item,i});
-        if (focus && !found && group.target === i) {
-          found = true;
-          if (count < offset || count >= offset+limit) page.unshift({item,i});
-        }
-        count++;
-        if (rows.length > k+1) next.push(group);
-      }
-      active = next;
-    }
+    const {page,total,sources,coverage} = selectRows(list, terms, item => indexed.get(keyOf(item)), {focus,offset,limit});
     const examples = page.map(({item,i}) => example(item,indexed.get(keyOf(item)),i,terms));
-    return { ok:true, building, query:terms[0], total, sources:groups.length, coverage, available:list.length,
+    return { ok:true, building, query:terms[0], total, sources, coverage, available:list.length,
       next:offset+limit < total ? offset+limit : null, examples };
   }
   search.prepare = async () => (await prepare()).size;
   return search;
 }
-module.exports = {createSpokenExamples, queryTerms};
+module.exports = {createSpokenExamples, queryTerms, projection, indexOfRows, example, selectRows, keyOf};

@@ -219,7 +219,28 @@ async function startupCheck(db) {
   }
 }
 
+// The full-file check must not own the request connection's SQLite mutex.
+// A second read-only WAL reader sees a consistent snapshot without opening a
+// second writer. Keep the original check for in-memory fixtures.
+async function startupFileCheck(database, filename, {check = startupCheck} = {}) {
+  if (!filename || filename === ':memory:') return check(database);
+  const sqlite = require('sqlite3');
+  let reader;
+  try {
+    reader = await new Promise((resolve, reject) => {
+      const db = new sqlite.Database(filename, sqlite.OPEN_READONLY, e => e ? reject(e) : resolve(db));
+    });
+  } catch (_) {
+    // Never skip the integrity check when the separate connection is unavailable.
+    console.warn('[integrity] separate reader unavailable, using primary connection');
+    return check(database);
+  }
+  try { return await check(reader); }
+  finally { await new Promise(resolve => reader.close(resolve)); }
+}
+
 module.exports = {
+  startupFileCheck,
   runIntegrityCheck,
   getExistingTables,
   checkCoreTables,

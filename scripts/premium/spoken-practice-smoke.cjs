@@ -34,8 +34,10 @@ async function seed() {
       text.word_gloss_ai_layer={schema:'word-gloss-ai-layer-v1',rows:[{order_index:0,
         key:require('../../publication/glossRowKey').rowGlossKey(text.rows[0]),
         glosses:['привет','что','слышно','сегодня'].map(gloss=>({gloss}))}]};
+      const snapshot=JSON.stringify({library:{texts:[text]}});
+      const digest=require('node:crypto').createHash('sha256').update(snapshot).digest('hex');
       await run("INSERT INTO published_corpus_edition_items VALUES (?,'e',?,?,?,?,?, ?,?,1,1,0,'test','2026',0,0,0,1)",
-        ['i'+i,'source'+i,'work-'+i,i+1,title,'Channel',JSON.stringify({library:{texts:[text]}}),String(i).repeat(64)]);
+        ['i'+i,'source'+i,'work-'+i,i+1,title,'Channel',snapshot,digest]);
     }
     await run("UPDATE published_corpora SET status='PUBLISHED',current_edition_id='e' WHERE corpus_id='s'");
   } finally {await new Promise(r=>db.close(r));}

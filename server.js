@@ -59,7 +59,7 @@ const {
 const { initDb, getDbHealth, ensureAudioAssetsDurationMsColumn } = require("./db/sqlite");
 
 const { runMigrations, getMigrationsHealth } = require("./db/migrate");
-const { startupCheck } = require("./db/integrity");
+const { startupFileCheck } = require("./db/integrity");
 const { createBackup, cleanupBackups, DEFAULT_MAX_BACKUPS } = require("./db/backup");
 
 const textToSpeech = require("@google-cloud/text-to-speech");
@@ -1912,7 +1912,7 @@ initDb(DB_PATH)
     try {
       const { getDb } = require("./db/sqlite");
       const db = getDb();
-      await startupCheck(db);
+      void startupFileCheck(db, DB_PATH).catch(() => console.warn('[integrity] check failed'));
     } catch (e) {
       console.warn("[db] startupCheck failed (non-fatal):", e && e.message);
     }
