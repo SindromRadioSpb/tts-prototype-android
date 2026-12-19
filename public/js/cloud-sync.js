@@ -612,7 +612,10 @@
         var srvAt = server.get(t.text_key);
         var needMigrate = slim && !migrated && srvAt && Date.parse(srvAt) === Date.parse(t.updated_at);
         if (srvAt && Date.parse(srvAt) >= Date.parse(t.updated_at) && !needMigrate) { out.upSkipped++; continue; }
-        var bundle = await ldb.exportBundle({ textIds: [t.id], slim: slim });
+        var bundle = typeof ldb.exportTextArtifactSnapshot === 'function'
+          ? await ldb.exportTextArtifactSnapshot(t.id, t.updated_at, slim)
+          : await ldb.exportBundle({ textIds: [t.id], slim: slim });
+        if (!bundle) { out.failed.push({ key: t.text_key, error: 'ARTIFACT_LOCAL_VERSION_CHANGED' }); continue; }
         // O-088: exportBundle кладёт тот же список текстов дважды (library.texts и верхний texts —
         // один объект, сериализуется дважды). В slim полки пусты; приёмник (importBundle) и серверные
         // читатели берут верхний texts — дубль удваивал вес длинного медиатекста (11,4 → 6,7 МБ).
@@ -746,8 +749,12 @@
         // внутри sp_text (сбой импорта откатывает — старый текст цел; раньше deleteText шёл ДО
         // импорта и сбой глотался = локальная потеря) + снапшот в lww_replace_backups + чистка
         // occurrences; закладки/occurrences восстанавливаются из самого slim-бандла.
-        var imp = await ldb.importBundle(got.json.payload, { mode: loc ? "replace" : "skip" });
-        if (imp && imp.imported >= 1) { if (loc) out.updated++; else out.downloaded++; }
+        var imp = await ldb.importBundle(got.json.payload, {
+          mode: loc ? "replace" : "skip",
+          expectedVersion: loc ? { id: loc.id, updated_at: loc.updated_at } : null,
+        });
+        if (imp?.conflicts > 0) out.failed.push({ key, error: 'ARTIFACT_LOCAL_VERSION_CHANGED' });
+        else if (imp && imp.imported >= 1) { if (loc) out.updated++; else out.downloaded++; }
         else if (presentAsCorpus && imp && imp.skipped >= 1) { reconciled[key] = srvUpdated; reconciledDirty = true; }
         else if (!imp || !(imp.skipped >= 1) || imp.errors?.length) out.failed.push({ key, error: 'ARTIFACT_LOCAL_IMPORT_FAILED' });
       } catch (e3) {

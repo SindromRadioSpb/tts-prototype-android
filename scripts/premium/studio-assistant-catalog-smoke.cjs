@@ -111,6 +111,29 @@ async function main() {
     await ldb.dbRun("INSERT INTO srs_cards(id,entity_type,entity_id,template_id,source_sentence_id,state,reps,interval_days) VALUES('card','sentence',?,'tpl_ru_to_he',?,'review',4,8)",[row.sid,row.sid]);
     await ldb.dbRun("INSERT INTO review_log(id,item_key,source,reviewed_at,grade) VALUES('study-review','card','studio','2026-12-01T00:00:00Z',4)");
   },a);
+  // Real same-profile browser lock: an unrelated tab with the import gate must hold
+  // the bulk export snapshot until it leaves, without modifying the visible relation.
+  const interleaveTab=await context.newPage();
+  await interleaveTab.goto(base+'/assistant.html',{waitUntil:'domcontentloaded'});
+  await interleaveTab.evaluate(() => {
+    navigator.locks.request('linguistpro-artifact-db', async () => {
+      await new Promise(resolve => { window.releaseImportGate=resolve; });
+    });
+  });
+  await interleaveTab.waitForFunction(() => !!window.releaseImportGate);
+  const capture=studio.evaluate(async key=>{
+    const ldb=await window.ensureLocalDB();
+    const [row]=await ldb.dbQuery('SELECT id,updated_at FROM texts WHERE text_key=?',[key]);
+    const snap=await ldb.exportTextArtifactSnapshot(row.id,row.updated_at,true);
+    const delayed=await ldb.importBundle(snap,{mode:'replace', expectedVersion:{id:row.id,updated_at:'stale'}});
+    const [after]=await ldb.dbQuery('SELECT id,updated_at FROM texts WHERE text_key=?',[key]);
+    return {rows:snap.texts[0].rows.length, declined:(await ldb.exportTextArtifactSnapshot(row.id,'stale',true))===null,
+      conflicted:delayed.conflicts===1 && delayed.imported===0, unchanged:after.id===row.id && after.updated_at===row.updated_at};
+  },a);
+  await interleaveTab.waitForFunction(async () => (await navigator.locks.query()).pending.some(x=>x.name==='linguistpro-artifact-db'));
+  await interleaveTab.evaluate(() => window.releaseImportGate());
+  assert.deepEqual(await capture,{rows:1,declined:true,conflicted:true,unchanged:true});
+  await interleaveTab.close();
   const before=await studio.evaluate(snapshot);
   const item=before.texts.find(t=>t.text_key===a), meta=JSON.parse(item.source_meta_json);
   assert.deepEqual(meta.bibliography,{...issue,author:'שירי נבון',genre:'סיפור',pages:'9–13',position:3});

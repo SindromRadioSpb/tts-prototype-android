@@ -92,7 +92,33 @@ test('corrections: the Room applies them for every signed-in person, the Studio 
   assert.match(ui, /\n  if \(res && res\.ok && window\.PersonalCorrections && typeof CS\.jfetch === 'function'\) \{/);
   assert.doesNotMatch(ui, /isOwner && res && res\.ok && window\.PersonalCorrections/);
   assert.match(html, /<script src="\/js\/personal-corrections\.js\?v=\d+"><\/script>/);
-  assert.match(html, /async function assistantDeliverySyncOnce\(list, flight\)[\s\S]{0,1500}PersonalCorrections\.applyPending\(\{ ldb: db, jfetch: CS\.jfetch, repo, ai, device: "studio" \}\)/);
+  const start = html.indexOf('async function assistantDeliverySyncOnce(list, flight)');
+  const end = html.indexOf('window.assistantDeliverySync = assistantDeliverySync;', start);
+  assert.ok(start >= 0 && end > start, 'read the complete Studio delivery function');
+  const src = html.slice(start, end);
+  assert.match(src, /PersonalCorrections\.applyPending\(\{ ldb: db, jfetch: CS\.jfetch, repo, ai, device: "studio" \}\)/);
+});
+
+test('Studio delivery does not apply corrections or acknowledge delivery after incomplete artifact sync', async () => {
+  const start = html.indexOf('async function assistantDeliverySyncOnce(list, flight)');
+  const end = html.indexOf('window.assistantDeliverySync = assistantDeliverySync;', start);
+  const run = new Function('window', 'localStorage', 'ensureLocalDB', 'document',
+    html.slice(start, end) + ';return assistantDeliverySyncOnce');
+  let applied = 0, result;
+  const db = {};
+  const window = {
+    CloudSync: { me: async () => ({ user: { id: 'owner' } }), fullSync: async () => result, jfetch() {} },
+    PersonalCorrections: { applyPending: async () => { applied++; return { ok: true, applied: 0 }; } },
+  };
+  const fn = run(window, { getItem: () => 'owner' }, async () => db, { getElementById: () => null });
+  result = { ok: true, artifacts: { ok: false } };
+  assert.equal(await fn([], {}), false);
+  result = { ok: true, artifacts: { ok: true, skipped: 'reconsent_required' } };
+  assert.equal(await fn([], {}), false);
+  assert.equal(applied, 0);
+  result = { ok: true, artifacts: { ok: true } };
+  assert.equal(await fn([], {}), true);
+  assert.equal(applied, 1);
 });
 
 // Owner 2026-12-11: «Попросить ассистента» sits above the table, before «Редактировать», styled like its neighbours.
