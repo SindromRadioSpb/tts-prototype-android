@@ -104,6 +104,13 @@
     function clearIntent(state) { intent = null; if(state===1)completedFragment=null; }
     var adapter = {
       isYouTube: true,
+      setPlaybackRate: function (rate) {
+        try {
+          if (player.getAvailablePlaybackRates().indexOf(rate) < 0) return false;
+          player.setPlaybackRate(rate);
+          return true;
+        } catch (_) { return false; }
+      },
       get currentTime() { if(completedFragment!==null)return completedFragment;try { return player.getCurrentTime() || 0; } catch (_) { return 0; } },
       set currentTime(t) { fragmentEnd = completedFragment = null; try { player.seekTo(Number(t) || 0, true); } catch (_) {} },
       get paused() {

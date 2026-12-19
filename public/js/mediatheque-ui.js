@@ -731,7 +731,7 @@ function render() {
   $('ml-root').dataset.space=state.space;
   $('ml-root').classList.toggle('ml-has-selection', organizeMode() && state.selected.size > 0);
   $('ml-root').innerHTML = `<div class="ml-heading"><div class="ml-heading-copy"><h1>${esc(t('title'))}</h1><p>${esc(d.home.title || t(state.space === 'public' ? 'publicSubtitle' : 'personalSubtitle'))}</p></div>
-    <div class="ml-actions">${canEdit() && !organizeMode() && documentState().canUndo ? button('undo', t('undo')) : ''}${state.preview ? '' : state.space === 'personal' && state.localReady ? button('organize', t(state.editing ? 'finishEditing' : 'organize'))
+    <div class="ml-actions">${state.space === 'public' && !organizeMode() ? '<a class="ml-textlink" href="/speaking.html">' + esc(({ru:'Аудиословарь и разговорная практика',en:'Audio dictionary & speaking',he:'מילון קולי ותרגול דיבור'})[window.appGetLocale()] || 'Audio dictionary') + '</a>' : ''}${canEdit() && !organizeMode() && documentState().canUndo ? button('undo', t('undo')) : ''}${state.preview ? '' : state.space === 'personal' && state.localReady ? button('organize', t(state.editing ? 'finishEditing' : 'organize'))
       : state.owner ? button('organize', t(state.editing ? 'closeEditor' : 'editPublic')) : ''}
       ${state.space === 'personal' ? `<a class="ml-textlink" href="/">${esc(t('addMaterial'))}</a>` : state.owner && !state.preview ? button('video-queue',t('videoQueue.open')) + button('publish-material',t('addPublicMaterial'),'','ml-primary') : ''}</div></div>
 

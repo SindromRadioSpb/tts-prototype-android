@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="ru" dir="ltr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#1B4FB8">
+  <title>Аудиословарь · LinguistPro</title>
+  <link rel="icon" href="/icons/icon-192.png">
+  <link rel="stylesheet" href="/css/mediatheque.css?v=1055">
+  <link rel="stylesheet" href="/css/speaking.css?v=1064">
+</head>
+<body>
+  <header>
+    <a class="brand" href="/mediatheque.html"><span aria-hidden="true">ל</span> LinguistPro</a>
+    <a class="back" href="/mediatheque.html" data-t="back"></a>
+    <button id="saved" aria-haspopup="dialog"></button>
+    <select id="language" aria-label="Язык / Language / שפה"><option value="ru">Рус</option><option value="en">Eng</option><option value="he">עברית</option></select>
+  </header>
+  <main>
+    <div class="lookup">
+      <h1 data-t="title"></h1>
+      <form id="search" role="search">
+        <div class="field"><input id="word" type="search" dir="auto" required autocomplete="off" maxlength="80"><button class="primary" data-t="find"></button></div>
+        <div class="subline">
+          <label><input type="checkbox" id="prefixes"> <span data-t="prefixes"></span></label>
+          <span class="seeds" dir="rtl"><button type="button" lang="he">שלום</button><button type="button" lang="he">עבודה</button><button type="button" lang="he">זמן</button></span>
+        </div>
+      </form>
+    </div>
+    <p id="notice" role="status"></p>
+    <div class="workspace" hidden>
+      <section class="sheet" aria-labelledby="stage">
+        <div class="source"><a id="source" dir="auto" target="_blank" rel="noopener"></a><bdi id="time"></bdi><button id="save"></button></div>
+        <div class="phrase">
+          <div id="he" dir="rtl" lang="he"></div>
+          <button id="reveal" data-t="reveal" hidden></button>
+          <p id="ru" dir="ltr" lang="ru"></p>
+        </div>
+        <div id="player" hidden></div>
+        <div id="listen">
+          <button id="line" class="primary"></button><button id="single"></button><button id="around" data-t="near"></button>
+          <button id="slow" aria-pressed="false" dir="ltr">0.75×</button>
+        </div>
+        <div id="playerNote" role="status"></div>
+        <div class="practice">
+          <div class="stageHead"><h2 id="stage" data-t="stage"></h2><button id="mentor" aria-haspopup="dialog" data-t="mentor"></button></div>
+          <div id="modes" role="group"><button data-t="repeat" data-level="0"></button><button data-t="recall" data-level="1"></button><button data-t="talk" data-level="2"></button></div>
+          <div id="instruction"></div>
+          <div id="conversation" hidden>
+            <label for="scene" data-t="scene"></label>
+            <select id="scene">
+              <option value="source" data-t="source"></option>
+              <option value="work" data-t="work"></option>
+              <option value="service" data-t="service"></option>
+              <option value="custom" data-t="custom" hidden disabled></option>
+            </select>
+            <p id="question" dir="rtl" lang="he"></p>
+            <button id="hear" hidden data-t="hear"></button>
+            <button id="hint" data-t="hint"></button><button id="turn"></button>
+            <p id="help" hidden></p>
+          </div>
+          <div class="voice">
+            <button id="mic"><span class="dot"></span><span id="record"></span></button>
+            <audio id="audio" controls hidden></audio>
+            <button id="discard" data-t="discard" hidden></button>
+          </div>
+          <p id="voiceNote" role="status"></p>
+          <details id="cloud">
+            <summary data-t="cloud"></summary>
+            <p data-t="cost"></p>
+            <div id="disclosure"></div>
+            <a href="/" target="_blank" rel="noopener" id="setup" hidden data-t="key"></a>
+            <button id="live" data-t="live"></button>
+          </details>
+          <details id="textAnswer">
+            <summary data-t="text"></summary>
+            <textarea id="draft" rows="2" lang="he" dir="rtl" maxlength="800" aria-label="עברית"></textarea>
+            <button id="compare" data-t="compare"></button>
+            <p id="comparison" role="status"></p>
+          </details>
+          <div class="progress">
+            <span data-t="self"></span>
+            <button id="hard" data-t="hard"></button>
+            <button id="easy" data-t="easy"></button>
+          </div>
+          <p id="advice" role="status"></p>
+        </div>
+      </section>
+      <section class="results" aria-labelledby="results">
+        <div class="resultsHead"><h2 id="results" data-t="results"></h2><span id="count"></span></div>
+        <div id="list"></div>
+        <button id="more" data-t="more"></button>
+      </section>
+    </div>
+  </main>
+  <dialog id="dialog" aria-labelledby="dialogTitle">
+    <div class="stageHead"><h2 id="dialogTitle"></h2><form method="dialog"><button id="close">×</button></form></div>
+    <div id="shelf" hidden><p data-t="shelfNote"></p><div id="savedList"></div></div>
+    <div id="coach" hidden>
+      <p data-t="coachNote"></p>
+      <textarea id="prompt" rows="8" dir="auto"></textarea>
+      <label id="includeLabel"><input type="checkbox" id="include"> <span data-t="include"></span></label>
+      <button class="primary" id="copy" data-t="copy"></button>
+      <a href="/assistant.html" target="_blank" rel="noopener" data-t="connect"></a>
+      <p id="copyStatus" role="status"></p>
+    </div>
+  </dialog>
+  <script src="/js/studio-yt-player.js?v=1064"></script>
+  <script src="/js/transcribe-notice.js?v=1010"></script>
+  <script src="/js/live-transcribe-client.js?v=1064"></script>
+  <script src="/js/speaking-core.js?v=1064"></script>
+  <script src="/js/speaking-copy.js?v=1064"></script>
+  <script src="/js/speaking-voice.js?v=1064"></script>
+  <script src="/js/speaking.js?v=1064"></script>
+</body>
+</html>

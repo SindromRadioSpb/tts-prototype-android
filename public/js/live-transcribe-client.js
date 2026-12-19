@@ -117,6 +117,7 @@
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-goog-api-key': deps.apiKey },
       body: JSON.stringify(buildTokenRequest(o.setup)),
+      signal: o.signal,
     });
     if (!resp.ok) {
       var e = new Error('TOKEN_HTTP_' + resp.status);
@@ -124,10 +125,13 @@
       throw e;
     }
     var token = await resp.json();
+    if (o.signal) o.signal.throwIfAborted();
     var ws = new deps.WebSocket(WSS_CONSTRAINED + '?access_token=' + encodeURIComponent(token.name));
     // Синхронная расшифровка кадров: при Blob и async-обработчике окончательный текст, пришедший
     // прямо перед закрытием, расшифровывался уже после onEnd и терялся (ревью Ф0).
     ws.binaryType = 'arraybuffer';
+    var abort = function () { try { ws.close(); } catch (_) {} };
+    if (o.signal) o.signal.addEventListener('abort', abort, { once:true });
     var stoppedByUser = false;
     var reducer = createTranscriptReducer();
     var send = function (obj) { ws.send(JSON.stringify(obj)); };
@@ -157,6 +161,7 @@
         if (sc.inputTranscription && o.onFinal) o.onFinal(sc.inputTranscription.text);
       };
       ws.onclose = function (ev) {
+        if (o.signal) o.signal.removeEventListener('abort', abort);
         if (stoppedByUser && ev && ev.code === 1000) reducer.closeAs('stopped');
         else reducer.close(ev && ev.code, ev && ev.reason);
         if (!ready) { var err = new Error('LIVE_CLOSED_BEFORE_SETUP'); err.code = reducer.result().endReason; reject(err); return; }
@@ -168,7 +173,7 @@
 
   async function startMicrophone(session, opts) {
     var ctx = (opts && opts.audioContext) || new AudioContext();
-    var stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+    var stream = opts && opts.stream || await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
     await ctx.audioWorklet.addModule((opts && opts.workletUrl) || '/js/live-pcm-worklet.js');
     var source = ctx.createMediaStreamSource(stream);
     var node = new AudioWorkletNode(ctx, 'lp-pcm-capture');
@@ -188,7 +193,10 @@
     source.connect(node);
     return {
       stop: function () {
+        node.port.onmessage = null;
         try { source.disconnect(); node.disconnect(); } catch (_) {}
+        pending.forEach(function (p) { session.sendPcm(p); });
+        pending = [];
         stream.getTracks().forEach(function (t) { t.stop(); });
         if (!(opts && opts.audioContext)) ctx.close();
       },

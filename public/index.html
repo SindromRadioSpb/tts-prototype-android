@@ -13938,7 +13938,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <script src="/js/learning-field-provenance.js?v=802"></script>
 <script src="/js/learning-targets.js?v=804"></script>
 <script src="/js/learning-bidi.js?v=1024"></script>
-<script src="/js/reader-morph.js?v=1050"></script>
+<script src="/js/reader-morph.js?v=1064"></script>
 <!-- Слой слов Ф1: подстрочник + лента слов (общий для Студии и Зала). -->
 <script src="/js/word-gloss.js?v=908"></script>
 <!-- Слой слов Ф3: перевод слов в контексте (Gemini, опция). -->
@@ -14054,7 +14054,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <script src="/js/transcribe-resume-store.js?v=1042"></script>
 <script src="/js/word-timing-layer.js?v=1010"></script>
 <script src="/js/row-word-timing.js?v=1059"></script>
-<script src="/js/live-transcribe-client.js?v=1010"></script>
+<script src="/js/live-transcribe-client.js?v=1064"></script>
 <script src="/js/transcribe-notice.js?v=1010"></script>
 <!-- E1 — ядро формата «карточка текста» v1/v2 (build/detect/adapt). Чистые функции,
      потребляются inline-кодом шаринга/импорта ниже (window.TextCardFormat). -->
@@ -14083,7 +14083,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
      this page's own inline script block below (v3MediaBarRefresh/v3MediaPlayOriginal call
      window.StudioYtPlayer directly). -->
 <script src="/js/captions-parse.js?v=796"></script>
-<script src="/js/studio-yt-player.js?v=1059"></script>
+<script src="/js/studio-yt-player.js?v=1064"></script>
 
 <!-- W2-S11 graded-retell deps — corpus-vocab.js provides the canon coverage-zone engine
      (window.CorpusVocab.CFG.KNOWN_STATES/classifyZone) that studio-retell.js's
@@ -14165,7 +14165,7 @@ async function v3EnsureApkgExport() {
     // tests/i18n.smoke.js (Suite 10) валит сборку при расхождении.
     // Потребители: stale-tab guard транскрипции (studio-import.js), штамп
     // провенанса asr.codeVersion, source_client_version синка (cloud-sync.js).
-    window.APP_VERSION = "3.11.1063";
+    window.APP_VERSION = "3.11.1064";
 
     // ── LOCAL MODE (OPFS storage on device) ───────────────────────────────────
     // D5 kill switch: if a previous /api/client-config response stashed

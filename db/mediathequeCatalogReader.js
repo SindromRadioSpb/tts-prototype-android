@@ -38,10 +38,10 @@ function createMediathequeCatalogReader({ all, maxEntries = 1024 }) {
     }
     return available;
   }
-  return async function readCatalog() {
+  return async function readCatalog({ includeStream = false } = {}) {
     const rows = await all(`SELECT ei.edition_item_id,c.slug,c.title corpus_title,e.published_at,
       ei.public_work_id,ei.snapshot_sha256,ei.title,ei.creator,ei.position_no,
-      ei.package_download_allowed download_allowed
+      ei.package_download_allowed download_allowed${includeStream ? ',ei.public_stream_allowed' : ''}
       FROM published_corpora c JOIN published_corpus_editions e ON e.edition_id=c.current_edition_id
       JOIN published_corpus_edition_items ei ON ei.edition_id=e.edition_id
       WHERE c.status='PUBLISHED' AND ei.public_read_allowed=1 ORDER BY c.slug,ei.position_no,ei.public_work_id`);

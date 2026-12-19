@@ -1085,6 +1085,17 @@ function createPublicationRepo(options = {}) {
       return { revision: draft.revision + 1, removed: draft.unavailable };
     });
   }
+  const searchSpokenExamples = require('./spokenExamples').createSpokenExamples({
+    catalog: () => mediathequeCatalog({includeStream:true}),
+    async read(item) {
+      const row = await dbGet(database, `SELECT ei.snapshot_json
+        FROM published_corpora c JOIN published_corpus_edition_items ei ON ei.edition_id=c.current_edition_id
+        WHERE c.status='PUBLISHED' AND c.slug=? AND ei.public_work_id=? AND ei.snapshot_sha256=? AND ei.public_read_allowed=1`,
+        [item.slug, item.public_work_id, item.snapshot_sha256]);
+      const text = row && parseJson(row.snapshot_json)?.library?.texts?.[0];
+      return Array.isArray(text?.rows) ? {text} : null;
+    }
+  });
   async function getPublicMediatheque() {
     const row = await dbGet(database, `SELECT e.* FROM publication_mediatheque_pointer p
       JOIN publication_mediatheque_editions e ON e.edition_id=p.edition_id WHERE p.singleton=1`);
@@ -1850,7 +1861,7 @@ function createPublicationRepo(options = {}) {
     validateDraft, publish, createRevisionDraft, getPublisherCorpus, listPublisherCorpora,
     listPublicCorpora, getPublicCorpus, getPublicLearningIndex, prewarmPublicLearningIndexes, getPublicWork, getPublicAsset, getPublicPackage, prunePackages,
     withdraw, restore, rollback,
-    getMediathequeDraft, getPublicMediatheque, saveMediathequeDraft, undoMediathequeDraft, repairMediathequeDraft, publishMediatheque, rollbackMediatheque,
+    getMediathequeDraft, getPublicMediatheque, searchSpokenExamples, saveMediathequeDraft, undoMediathequeDraft, repairMediathequeDraft, publishMediatheque, rollbackMediatheque,
     prepareMediathequeArchive, attachMediathequeMedia, copyMediathequeArchive, abandonActiveDraft,
     publishMediathequeDailyAddition, withdrawMediathequeDailyItem, placeMediathequeItem, sweepMediathequeDaily,
     recordMaterialRights: (actor,corpusId,input,opts)=>applyRightsPreset(actor,corpusId,input,opts,true),

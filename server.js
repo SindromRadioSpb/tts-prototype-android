@@ -342,6 +342,7 @@ app.use((req, res, next) => {
   const isMiniappShell = req.path === MINIAPP_SHELL_PATH;
   const isAgentAccessShell = req.path === AGENT_ACCESS_SHELL_PATH;
   const isPronunciationShell = req.path === PRONUNCIATION_SHELL_PATH;
+  const isSpeakingShell = req.path === '/speaking.html';
   const isStudyVideoShell = req.path === '/study-video.html';
   const isStudyFullShell = ['/study-studio.html','/study-library.html'].includes(req.path);
   const isNewsShell = req.path === '/news.html';
@@ -365,6 +366,12 @@ app.use((req, res, next) => {
     res.setHeader('Cross-Origin-Opener-Policy','same-origin');
     res.setHeader('X-Frame-Options','DENY');
     res.setHeader('Cache-Control','no-cache');
+  } else if (isSpeakingShell) {
+    // Like the dedicated video reader this screen has no OPFS worker.
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' https://www.youtube.com https://s.ytimg.com; frame-src https://www.youtube.com https://www.youtube-nocookie.com; style-src 'self' 'unsafe-inline'; media-src 'self' blob:; connect-src 'self' https://www.youtube.com https://generativelanguage.googleapis.com wss://generativelanguage.googleapis.com; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
   } else if (isStudyVideoShell) {
     // Top-level read-only projection: no SQLite/OPFS worker on this screen.
     res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
@@ -385,10 +392,10 @@ app.use((req, res, next) => {
   res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
-  res.setHeader("Permissions-Policy", isPronunciationShell
+  res.setHeader("Permissions-Policy", isSpeakingShell ? "camera=(), microphone=(self), geolocation=(), browsing-topics=()" : isPronunciationShell
     ? "camera=(), microphone=(self), geolocation=(), browsing-topics=(), local-network-access=(self), local-network=(self), loopback-network=(self)"
     : "camera=(), microphone=(), geolocation=(), browsing-topics=()");
-  if (CSP_REPORT_ONLY_ENABLED && !isMiniappShell && !isAgentAccessShell && !isPronunciationShell) {
+  if (CSP_REPORT_ONLY_ENABLED && !isSpeakingShell && !isMiniappShell && !isAgentAccessShell && !isPronunciationShell) {
     // Modern Reporting API endpoint (Chrome) + classic report-uri (all browsers).
     // The miniapp shell is excluded: it carries its own ENFORCED CSP above, and the
     // report-only frame-ancestors 'self' would spam violation reports from Telegram Web.
@@ -1375,6 +1382,12 @@ const SHELL_INTEGRITY_PATHS = [
   "/db/AccessHandlePoolVFS.js",
   "/db/IDBBatchAtomicVFS.js",
   "/mediatheque.html",
+  "/speaking.html",
+  "/css/speaking.css?v=1064",
+  "/js/speaking-core.js?v=1064",
+  "/js/speaking-copy.js?v=1064",
+  "/js/speaking-voice.js?v=1064",
+  "/js/speaking.js?v=1064",
   "/dictionary.html",
   "/css/dictionary.css?v=770",
   "/js/dictionary-core.js?v=805",
@@ -1384,7 +1397,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/dictionary-workbook.js?v=763",
   "/js/dictionary-ui.js?v=1063",
   "/css/mediatheque.css?v=1055",
-  "/js/mediatheque-ui.js?v=1063",
+  "/js/mediatheque-ui.js?v=1064",
   "/js/mediatheque-video-queue.js?v=1055",
   "/js/mediatheque-placement.js?v=929",
   "/js/mediatheque-core.js",
@@ -1433,14 +1446,14 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/transcribe-resume-store.js?v=1042",
   "/js/word-timing-layer.js?v=1010",
   "/js/row-word-timing.js?v=1059",
-  "/js/live-transcribe-client.js?v=1010",
+  "/js/live-transcribe-client.js?v=1064",
   "/js/transcribe-notice.js?v=1010",
   "/js/table-source-recovery.js?v=551",
   "/js/learning-material-task.js?v=1048",
   "/js/asr-draft-table.js?v=1039",
   "/js/assistant-translation.js?v=1041",
   "/js/learning-material-task-ui.js?v=1048",
-  "/js/studio-yt-player.js?v=1059",
+  "/js/studio-yt-player.js?v=1064",
   "/js/studio-media-karaoke.js?v=1029",
   "/js/portable-learning-package-core.js?v=742",
   "/js/portable-learning-package-repository.js?v=802",
@@ -1543,7 +1556,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/key-alias-core.js?v=804",
   "/js/learning-field-provenance.js?v=802",
   "/js/learning-bidi.js?v=1024",
-  "/js/reader-morph.js?v=1050",
+  "/js/reader-morph.js?v=1064",
   "/js/pealim-function-links.js?v=802",
   "/js/ru-forms.js?v=739",
   "/js/word-gloss.js?v=908",
@@ -1921,6 +1934,10 @@ initDb(DB_PATH)
     try {
       const catalog = await require("./db/publicationRepo").getPublicationRepo().getPublicMediatheque();
       console.log(`[mediatheque] public metadata ready: ${catalog.items.length} items`);
+      // Incremental, shared with any early requests. Does not gate readiness.
+      getPublicationRepo().searchSpokenExamples.prepare()
+        .then(size => console.log('[mediatheque] speech index ready:', size))
+        .catch(() => console.warn('[mediatheque] speech index will retry on demand'));
     } catch (e) {
       console.warn('[mediatheque] metadata prewarm failed (request fallback remains):', e && e.message);
     }
@@ -2939,6 +2956,7 @@ require("./auth/googleSignInRoutes").mountGoogleSignIn(app, {
 // A person's own AI assistant (spec 2026-12-10 §7.2, stage A): OAuth for assistants, /mcp/assistant, the
 // person's orders under /api/me/assistant. Materials land in the person's cloud copy of texts.
 const assistantApi = require("./assistant/routes").install(app, {
+  spokenSearch: input => getPublicationRepo().searchSpokenExamples(input),
   db: () => require("./db/sqlite").getDb(),
   origin: (req) => (req.hostname === "localhost" ? `http://localhost:${PORT}` : "https://linguistpro.kolosei.com"),
   requireUser, requireCsrf,
@@ -5137,6 +5155,14 @@ app.get("/api/media/original-title", rlOriginalTitle, async (req, res) => {
   }
 });
 
+app.get('/api/mediatheque/examples', rlPublicCorpusRead, (req, res) => publicCorpusRead(res, async repo => {
+  res.set('Cache-Control', 'no-store');
+  const {q, prefixes = '0', offset = '0', focus = ''} = req.query;
+  if (!['0','1'].includes(prefixes) || typeof offset !== 'string' || !/^\d{1,8}$/.test(offset))
+    return res.status(400).json({ok:false,error:'BAD_WORD_QUERY'});
+  const data = await repo.searchSpokenExamples({query:q, prefixes:prefixes === '1', offset:Number(offset), focus});
+  return res.status(data.ok ? 200 : 400).json(data);
+}));
 app.get('/api/mediatheque', rlPublicCorpusRead, (req, res) => publicCorpusRead(res, async repo => {
   // Public metadata only. No session, learner data or read-time mutation.
   res.set('Cache-Control', 'no-store');

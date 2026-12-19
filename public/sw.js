@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.1063";
+const CACHE_VERSION = "v3.11.1064";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -75,6 +75,12 @@ const PRECACHE_URLS = [
   "/js/tutor-panel.js?v=9",
   "/js/tutor-practice.js?v=2",
   "/mediatheque.html",
+  "/speaking.html",
+  "/css/speaking.css?v=1064",
+  "/js/speaking-core.js?v=1064",
+  "/js/speaking-copy.js?v=1064",
+  "/js/speaking-voice.js?v=1064",
+  "/js/speaking.js?v=1064",
   "/dictionary.html",
   "/css/dictionary.css?v=770",
   "/js/dictionary-core.js?v=805",
@@ -84,7 +90,7 @@ const PRECACHE_URLS = [
   "/js/dictionary-workbook.js?v=763",
   "/js/dictionary-ui.js?v=1063",
   "/css/mediatheque.css?v=1055",
-  "/js/mediatheque-ui.js?v=1063",
+  "/js/mediatheque-ui.js?v=1064",
   "/js/mediatheque-video-queue.js?v=1055",
   "/js/mediatheque-placement.js?v=929",
   "/js/mediatheque-core.js",
@@ -267,7 +273,7 @@ const PRECACHE_URLS = [
   "/js/dicta-autoparse-offer.js?v=781",
   "/js/learning-field-provenance.js?v=802",
   "/js/learning-bidi.js?v=1024",
-  "/js/reader-morph.js?v=1050",
+  "/js/reader-morph.js?v=1064",
   "/js/ru-forms.js?v=739",
   "/js/word-gloss.js?v=908",
   "/js/word-gloss-ai.js?v=1020",
@@ -360,7 +366,7 @@ const PRECACHE_URLS = [
   "/js/transcribe-resume-store.js?v=1042",
   "/js/word-timing-layer.js?v=1010",
   "/js/row-word-timing.js?v=1059",
-  "/js/live-transcribe-client.js?v=1010",
+  "/js/live-transcribe-client.js?v=1064",
   "/js/transcribe-notice.js?v=1010",
   "/js/live-pcm-worklet.js",
   // E1 — формат «карточки текста» v1/v2 (share/import). Без него inline-код шаринга
@@ -391,7 +397,7 @@ const PRECACHE_URLS = [
   "/js/media-host.js?v=1031",
   // Studio Ingest W2-S5a — captions ingest (parser core + YouTube player adapter).
   "/js/captions-parse.js?v=796",
-  "/js/studio-yt-player.js?v=1059",
+  "/js/studio-yt-player.js?v=1064",
   // PAS-B — Studio agent UI (per-row 🤖 explain; весь агент-код Студии в этом модуле).
   "/js/studio-agent.js",
   // 3.11.904 — Studio row bookmarks (shared bookmarks table with the Room).

@@ -10,14 +10,14 @@ function fakeWork(calls) {
   const answer = name => async (userId, ...a) => { calls.push([name, userId, ...a]); return name === 'nextOrder' ? { order: { order_id: 'o1', lines: ['שלום'] } } : name === 'createMaterial' ? (a[0].text === 'אין' ? { ok: false, error: 'CLOUD_CONSENT_REQUIRED' } : { ok: true, status: 'READY', order_id: 'ao_1', text_key: 'assistant:ao_1' }) : { ok: true, tool: name }; };
   return { createStudyChapter: async () => ({ok:true,text_key:'assistant:ao_guide'}), searchMaterials: async (uid, query) => { calls.push(['search', uid, query]); return { ok: true, matches: [{ title: 'Test', text_key: 'assistant:ao_test' }], more: false }; }, nextOrder: answer('nextOrder'), submitPart: answer('submitPart'), finishOrder: answer('finishOrder'), declineOrder: answer('declineOrder'), orderStatus: answer('orderStatus'), createMaterial: answer('createMaterial') };
 }
-async function harness({ receiver } = {}) {
+async function harness({ receiver, spokenSearch } = {}) {
   const calls = [], events = [];
   const app = express();
   let base = '';
   installAssistantMcp(app, {
     origin: () => base,
     oauth: { ...(receiver !== undefined ? { connection: async () => (receiver ? { client_name: receiver, assistant_name: receiver } : null) } : {}), verifyBearer: async req => ({ 'Bearer tok-a': { user_id: 'ua', connection_id: 'c1', client_name: 'dot' }, 'Bearer tok-b': { user_id: 'ub', connection_id: 'c2', client_name: 'x' } })[req.get('authorization')] || null },
-    work: fakeWork(calls),
+    work: fakeWork(calls), spokenSearch,
     videoEdits:Object.fromEntries(['read','preview','apply'].map(name=>[name,async (...args)=>{calls.push(['video:'+name,...args]);return {ok:true};}])),
     event: async (...a) => { events.push(a); },
   });
@@ -55,13 +55,39 @@ test('video tools bind ownership to bearer and reject foreign origins before cal
   assert.equal(bad.body.result.structuredContent.error,'VIDEO_LESSON_NOT_FOUND');assert.equal(h.calls.length,n);
 });
 
+test('assistant returns public examples, carries exact link and refuses a stale focus', async t => {
+  const id = 'a'.repeat(24);
+  const h = await harness({spokenSearch: async opts => {
+    assert.equal(opts.query, 'שלום'); assert.equal(opts.limit, 3);
+    return {ok:true, query:opts.query, total:1, examples:[{id, he:'שלום', line:2, title:'TV', matches:[], range:[1,2], forbidden:'not in chat'}]};
+  }});
+  t.after(h.close);
+  const a = (await h.call('find_spoken_examples',{query:'שלום'})).body.result.structuredContent;
+  assert.equal(a.examples[0].playback,'line');
+  assert.equal(new URL(a.examples[0].url).hash.endsWith(id),true);
+  assert.ok(!JSON.stringify(a).includes('forbidden'));
+  const b = (await h.call('find_spoken_examples',{query:'שלום',example_id:'b'.repeat(24)})).body.result;
+  assert.equal(b.structuredContent.error,'EXAMPLE_UNAVAILABLE');
+  const turns = ['מה נשמע?', 'מה חדש?', 'מתי ניפגש?'].map(question=>({question,starter:'היום…',private:'DROP'}));
+  const c = (await h.call('prepare_spoken_dialogue',{query:'שלום',example_id:id,turns})).body.result.structuredContent;
+  const link = new URL(c.url);
+  assert.equal(link.search,'');
+  const scene = new URLSearchParams(link.hash.slice(1)).get('scene');
+  const steps = require('../public/js/speaking-core').decodeScene(scene);
+  assert.deepEqual(steps[1],{he:'מה חדש?',help:'היום…'});
+  assert.doesNotMatch(Buffer.from(scene,'base64url').toString(),/DROP/);
+  turns[0].question='<img src=x>';
+  const invalid = (await h.call('prepare_spoken_dialogue',{query:'שלום',example_id:id,turns})).body.result;
+  assert.equal(invalid.structuredContent.error,'INVALID_DIALOGUE');
+});
+
 test('initialize and tools/list return the personal material tools', async (t) => {
   const h = await harness(); t.after(h.close);
   const init = await h.post(h.rpc('initialize', { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: { name: 't', version: '1' } }));
   assert.equal(init.status, 200);
   const list = await h.read(await h.post(h.rpc('tools/list', {})));
   const tools = ['preview_video_order','read_video_lesson','preview_video_edit','apply_video_edit','change_study_guide','create_material','create_study_chapter','decline_order','finish_order','line_correction_status','next_order','open_line_correction',
-    'order_status','personal_catalog_status','prepare_study_page_upload','preview_personal_catalog','read_study_guide','read_study_page','search_personal_lessons','submit_correction','submit_part','undo_line_correction','start_personal_atlas','prepare_personal_atlas_image_upload','personal_atlas_draft_status','submit_personal_atlas_part','validate_personal_atlas','finish_personal_atlas'].sort();
+    'order_status','personal_catalog_status','prepare_study_page_upload','preview_personal_catalog','read_study_guide','read_study_page','prepare_spoken_dialogue','find_spoken_examples','search_personal_lessons','submit_correction','submit_part','undo_line_correction','start_personal_atlas','prepare_personal_atlas_image_upload','personal_atlas_draft_status','submit_personal_atlas_part','validate_personal_atlas','finish_personal_atlas'].sort();
   assert.deepEqual(list.result.tools.map(x => x.name).sort(),tools);
   assert.deepEqual([...TOOL_NAMES].sort(),tools);
   for (const tool of list.result.tools) { assert.ok(tool.description.length > 30, tool.name); assert.equal(tool.inputSchema.type, 'object'); }
