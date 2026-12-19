@@ -5054,22 +5054,41 @@ function roomAssistantLinkPlan(key, state) {
   if (!/^assistant:/.test(String(key || ''))) return 'none';
   return state && state.signedIn ? 'sync' : 'signin';
 }
-// Not on the device: sync (signed in, this profile's account), look again; signed out: invite to sign in (the ☁ dialog).
+// Keep boot watchers from starting a bulk sync before this deep link gets its direct read.
+let roomAssistantColdBoot = /^assistant:ao_[0-9a-f]{24}$/.test(new URLSearchParams(location.search).get('open') || '') &&
+  !new URLSearchParams(location.search).has('my_text');
 async function roomAssistantLinkOpen(key) {
-  let signedIn = false;
-  try { const CS = window.CloudSync; const s = CS ? await CS.me() : null; signedIn = !!(s && s.user && roomCloudAccountBinding(s.user.id).ok); } catch (_) {}
-  const step = roomAssistantLinkPlan(key, { local: false, signedIn });
+  const CS = window.CloudSync;
+  let session = null;
+  try { session = CS ? await CS.me() : null; } catch (_) {}
+  const bound = session?.user?.id && roomCloudAccountBinding(session.user.id).ok;
+  const step = roomAssistantLinkPlan(key, { local: false, signedIn: !!bound });
   if (step === 'signin') {
-    roomToast(tt('room.assistantLink.signIn', 'Войдите, чтобы открыть материал'), tt('room.assistantLink.signInAction', 'Войти'), () => { location.hash = '#cloud'; }, 15000);
+    roomToast(tt('room.assistantLink.signIn', 'Sign in to open this material'), tt('room.assistantLink.signInAction', 'Sign in'), () => { location.hash = '#cloud'; }, 15000);
     return null;
   }
   if (step !== 'sync') return null;
-  roomToast(tt('room.assistantLink.loading', 'Материал загружается…'), null, null, 20000);
-  try { await roomCloudMaybeResync(true); } catch (_) {}
-  let row = null;
-  try { row = (await localDb.dbQuery('SELECT id, title FROM texts WHERE text_key = ? LIMIT 1', [key]))[0] || null; } catch (_) {}
-  if (!row) roomToast(tt('room.assistantLink.missing', 'Материал ещё не дошёл'), tt('room.assistantLink.retry', 'Повторить'), () => { location.reload(); }, 15000);
-  return row;
+  roomToast(tt('room.assistantLink.loading', 'Loading material…'), null, null, 20000);
+  let error = 'ARTIFACT_SYNC_UNAVAILABLE';
+  try {
+    const got = await CS.fetchAssistantMaterial(key, session);
+    error = got.error;
+    if (got.ok) {
+      if (!roomCloudAccountBinding(session.user.id, false).ok) return null;
+      const result = await localDb.importBundle(got.payload, { mode: 'skip' });
+      const row = (await localDb.dbQuery('SELECT id, title FROM texts WHERE text_key = ? LIMIT 1', [key]))[0] || null;
+      if (row) return row;
+      error = result?.errors?.[0]?.code || 'ARTIFACT_LOCAL_IMPORT_FAILED';
+    }
+  } catch (e) { error = e?.code || 'ARTIFACT_LOCAL_IMPORT_FAILED'; }
+  const missing = error === 'NOT_FOUND';
+  const consent = error === 'ARTIFACT_CONSENT_REQUIRED';
+  const message = missing ? tt('room.assistantLink.missing', 'This material is not on this device yet') :
+    consent ? tt('room.assistantLink.consent', 'Enable personal material sync to open this lesson') :
+    tt('room.assistantLink.downloadFailed', 'Could not download this lesson') + ' (' + error + ')';
+  roomToast(message, consent ? tt('room.assistantLink.syncSettings', 'Sync settings') : tt('room.assistantLink.retry', 'Retry'),
+    () => { if (consent) location.hash = '#cloud'; else location.reload(); }, 15000);
+  return null;
 }
 function roomToast(msg, actionLabel, actionFn, ttlMs) {
   try {
@@ -5678,6 +5697,7 @@ async function _cloudRunSync(auto) {
         box.hidden = false;
       }
     }
+    if (artErr) line = '✗ ' + line.slice(2);
     _cloudStatus(line, artErr ? 'err' : 'ok');
     // fresh foreign rows may recolour words / move the due ring — repaint like §4.3 demands.
     // Perf 2026-10-31: an auto run that brought nothing down leaves local learner truth as it
@@ -6008,6 +6028,7 @@ let _cloudLastAutoAt = 0;
 let _cloudSyncInFlight = null;
 let _cloudForcedSyncPending = false;
 async function roomCloudMaybeResync(force = false) {
+  if (roomAssistantColdBoot) return;
   if (_cloudSyncInFlight) {
     if (force) _cloudForcedSyncPending = true;
     return _cloudSyncInFlight;
@@ -6040,7 +6061,7 @@ async function roomCloudMaybeResync(force = false) {
 // the import repaints My materials (refreshExternalLibrary).
 try {
   if (window.AssistantStudio) {
-    window.AssistantStudio.watch({ onDelivered: async () => { const res = await roomCloudMaybeResync(true); return !!(res && res.ok); },
+    window.AssistantStudio.watch({ onDelivered: async () => { const res = await roomCloudMaybeResync(true); return !!(res && res.ok && res.artifacts?.ok !== false && !res.artifacts?.skipped); },
       onChanged: async () => { await roomCloudMaybeResync(true); } });
     // Corrections: «✎ Попросить ассистента» for the person's own open text; rows of the reader table for marking.
     window.AssistantStudio.mountCorrect($('readerAssistantSlot'), () => (readerIsOwnText && readerTextKey ? { text_key: readerTextKey, title: readerTextTitle || '', source_meta: readerSourceMeta,
@@ -18254,7 +18275,9 @@ async function boot() {
         ? await localDb.getTextByIdLite(initialQuery.get('my_text'))
         : (await localDb.dbQuery('SELECT id, title FROM texts WHERE text_key = ? LIMIT 1', [initialQuery.get('open')]))[0];
       // an assistant's link to a material that has not reached this device yet
-      if (!row && !initialQuery.has('my_text')) row = await roomAssistantLinkOpen(initialQuery.get('open'));
+      try {
+        if (!row && !initialQuery.has('my_text')) row = await roomAssistantLinkOpen(initialQuery.get('open'));
+      } finally { roomAssistantColdBoot = false; }
       if (row) {
         activeTrack = 'corpus';
         _roomPresentationReady = true;
@@ -18269,6 +18292,7 @@ async function boot() {
         if (atRow != null && initialQuery.get('play') === '1') roomCueRowReplay(atRow);
       }
     }
+    roomAssistantColdBoot = false;
     const newsLinkHandled = await openInitialNewsMaterial(initialQuery);
     const publicLinkHandled = newsLinkHandled || await openInitialPublicMaterial(initialQuery, initialPresentation, earlyCatalogs);
     // News: device copies of read articles without learner data go away (at most once a day, off the boot path).

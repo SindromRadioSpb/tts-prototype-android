@@ -13846,8 +13846,8 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 </div>
 
 <!-- i18n: locales + core module (must load before main script) -->
-<script src="/i18n/locales/ru.js?v=1055"></script>
-<script id="lpOptionalLocales" data-en="/i18n/locales/en.js?v=1055" data-he="/i18n/locales/he.js?v=1055">
+<script src="/i18n/locales/ru.js?v=1061"></script>
+<script id="lpOptionalLocales" data-en="/i18n/locales/en.js?v=1061" data-he="/i18n/locales/he.js?v=1061">
   // Existing callers translate synchronously during boot. Insert the saved language
   // at this parser position so it is ready before those callers execute.
   try {
@@ -14104,7 +14104,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
      POST-RENDER обёрткой renderTable (renderTable заморожен smoke:reader-parity —
      паттерн studio-karaoke; room-mode = читальный вид, инъекция скипается).
      cloud-sync.js — dormant UMD (нужен CS.me()/consents; ничего не вызывает сам). -->
-<script src="/js/cloud-sync.js?v=1060"></script>
+<script src="/js/cloud-sync.js?v=1061"></script>
 <script src="/js/personal-corrections.js?v=1040"></script>
 <script src="/js/assistant-studio.js?v=1034"></script>
 <script>
@@ -14165,7 +14165,7 @@ async function v3EnsureApkgExport() {
     // tests/i18n.smoke.js (Suite 10) валит сборку при расхождении.
     // Потребители: stale-tab guard транскрипции (studio-import.js), штамп
     // провенанса asr.codeVersion, source_client_version синка (cloud-sync.js).
-    window.APP_VERSION = "3.11.1060";
+    window.APP_VERSION = "3.11.1061";
 
     // ── LOCAL MODE (OPFS storage on device) ───────────────────────────────────
     // D5 kill switch: if a previous /api/client-config response stashed
@@ -39622,7 +39622,7 @@ try {
         const ldb = await ensureLocalDB();
         const db = ldb || window.__localDB;
         const res = await CS.fullSync(db, { auto: true });
-        if (!res || !res.ok) return false;
+        if (!res || !res.ok || res.artifacts?.ok === false || res.artifacts?.skipped) return false;
         // Corrections ordered from the assistant wait in the person's journal: apply them now (this copy is current),
         // then a second sync carries the corrected texts to the cloud and the other devices.
         let fixed = null;

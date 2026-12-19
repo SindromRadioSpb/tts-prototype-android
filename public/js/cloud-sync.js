@@ -60,10 +60,11 @@
     if (method !== "GET" && csrf()) h["X-LP-CSRF"] = csrf();
     var res = await fetch(path, {
       method: method, headers: h, credentials: "same-origin",
+      signal: opts?.signal, cache: opts?.cache,
       body: body != null ? JSON.stringify(body) : undefined,
     });
     var json = null; try { json = await res.json(); } catch (_) {}
-    return { status: res.status, json: json };
+    return { status: res.status, json: json, retryAfter: res.headers?.get("Retry-After") || null };
   }
 
   // ── session ──────────────────────────────────────────────────────────────
@@ -461,6 +462,51 @@
     out.catalog.pending = more || pending.length>0;
     out.catalog.conflict_batches = conflicts.slice();
   }
+  // Cold assistant deep links need one private artifact, not an account-wide sync.
+  // The existing server route enforces the authenticated owner and current consent.
+  async function fetchAssistantMaterial(key, session) {
+    if (!/^assistant:ao_[0-9a-f]{24}$/.test(String(key || ""))) return { ok: false, error: "NOT_FOUND" };
+    if (!session?.user?.id) return { ok: false, error: "UNAUTHENTICATED" };
+    const grant = session.consents?.cloud_texts;
+    if (grant?.granted !== true || String(grant.version || "") !== CLOUD_TEXTS_CONSENT_VERSION)
+      return { ok: false, error: "ARTIFACT_CONSENT_REQUIRED" };
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    try {
+      const got = await jfetch("GET", "/api/learner/artifacts/get?key=" + encodeURIComponent(key) + "&catalog=1",
+        undefined, { signal: controller.signal, cache: "no-store" });
+      if (got.status === 404) return { ok: false, error: "NOT_FOUND" };
+      if (got.status !== 200 || !got.json?.ok) return { ok: false, error: "ARTIFACT_HTTP_" + got.status };
+      const payload = got.json.payload;
+      const texts = payload?.library?.texts || payload?.texts;
+      if (got.json.artifact_key !== key || !Array.isArray(texts) || texts.length !== 1 ||
+          String(texts[0]?.text_key || texts[0]?.text?.text_key || "") !== key)
+        return { ok: false, error: "ARTIFACT_KEY_MISMATCH" };
+      // The server's assistant payload has exactly one text; import only that subset,
+      // so ancillary bundle fields never reconcile canon or mutate other materials.
+      return { ok: true, payload: { texts, audio_assets: payload.library?.audio_assets || payload.audio_assets || [] } };
+    } catch (e) {
+      return { ok: false, error: controller.signal.aborted ? "ARTIFACT_TIMEOUT" : "ARTIFACT_NETWORK_FAILED" };
+    } finally { clearTimeout(timer); }
+  }
+
+  // Retry-After may be delay-seconds or an HTTP date. Never retry early,
+  // and never park an active sync for more than one normal rate-limit window.
+  function artifactRetryDelay(value) {
+    const raw = String(value ?? '').trim();
+    if (!raw) return 60000;
+    if (/^\d+$/.test(raw)) return Number(raw) * 1000;
+    const at = Date.parse(raw);
+    return Number.isFinite(at) ? Math.max(0, at - Date.now()) : 60000;
+  }
+
+  let artifactDownloadCooldown = { userId: '', until: 0 };
+  function artifactRateLimited(response, session) {
+    const retryAfterMs = artifactRetryDelay(response.retryAfter);
+    artifactDownloadCooldown = { userId: String(session.user?.id || ''), until: Date.now() + retryAfterMs };
+    return { ok: false, error: 'ARTIFACT_DOWNLOAD_RATE_LIMITED', retryAfterMs };
+  }
+
   async function syncArtifacts(ldb, session, opts) {
     opts = opts || {};
     var consents = (session && session.consents) || {};
@@ -488,6 +534,9 @@
         } catch (_) {}
       }
       return { ok: true, skipped: "reconsent_required" };
+    }
+    if (artifactDownloadCooldown.userId === String(session.user?.id || '') && artifactDownloadCooldown.until > Date.now()) {
+      return { ok: false, error: 'ARTIFACT_DOWNLOAD_RATE_LIMITED', retryAfterMs: artifactDownloadCooldown.until - Date.now() };
     }
     var slim = typeof ldb.exportStateBundle === "function";
     try { if ((await ldb.getSyncState("sync_slim_disabled")) === "1") slim = false; } catch (_) {}
@@ -522,6 +571,7 @@
       } catch (_) {}
     }
     var listRes = await jfetch("GET", "/api/learner/artifacts");
+    if (listRes.status === 429) return artifactRateLimited(listRes, session);
     if (listRes.status !== 200 || !listRes.json || !listRes.json.ok) {
       return { ok: false, error: (listRes.json && listRes.json.error) || "ARTIFACTS_LIST_FAILED", status: listRes.status };
     }
@@ -618,15 +668,49 @@
           .map(function (r) { return String(r.text_key); }));
       }
     } catch (_) { presentKeys = null; }
-    for (const entry of server) {
+    let downRetryUsed = false;
+    const downEntries = Array.from(server);
+    for (let downIndex = 0; downIndex < downEntries.length; downIndex++) {
+      const entry = downEntries[downIndex];
       var key = entry[0], srvUpdated = entry[1];
       var loc = localByKey.get(key);
       if (loc && Date.parse(loc.updated_at) >= Date.parse(srvUpdated)) continue;
       var presentAsCorpus = !loc && !!presentKeys && presentKeys.has(key);
       if (presentAsCorpus && reconciled[key] === srvUpdated) continue;
-      var got = await jfetch("GET", "/api/learner/artifacts/get?key=" + encodeURIComponent(key)
-        + (typeof ldb.applyPersonalCatalogPlan === 'function' ? '&catalog=1' : ''));
-      if (got.status !== 200 || !got.json || !got.json.ok) continue;   // per-text best-effort down
+      const artifactPath = "/api/learner/artifacts/get?key=" + encodeURIComponent(key)
+        + (typeof ldb.applyPersonalCatalogPlan === 'function' ? '&catalog=1' : '');
+      let got;
+      try {
+        got = await jfetch("GET", artifactPath);
+        if (got.status === 429 && !downRetryUsed) {
+          const delay = artifactRetryDelay(got.retryAfter);
+          if (delay <= 60000) {
+            downRetryUsed = true;
+            await new Promise(resolve => setTimeout(resolve, delay));
+            const renewed = await jfetch("GET", "/api/auth/me");
+            if (renewed.status !== 200 || !renewed.json?.ok || String(renewed.json?.user?.id || '') !== String(session.user?.id || ''))
+              return { ...out, ok: false, error: 'ARTIFACT_ACCOUNT_CHANGED' };
+            // An edit may have landed locally while the bulk sync was waiting.
+            local = await ldb.listOwnTextsForSync();
+            localByKey = new Map(local.map(t => [t.text_key,t]));
+            loc = localByKey.get(key);
+            if (loc && Date.parse(loc.updated_at) >= Date.parse(srvUpdated)) continue;
+            got = await jfetch("GET", artifactPath);
+          }
+        }
+      } catch (_) {
+        out.failed.push({ key, error: 'ARTIFACT_NETWORK_FAILED' });
+        continue;
+      }
+      if (got.status === 429) {
+        Object.assign(out, artifactRateLimited(got, session));
+        out.failed.push({ key, error: out.error });
+        break; // next sync recomputes pending keys; do not burn the remaining budget
+      }
+      if (got.status !== 200 || !got.json || !got.json.ok) {
+        out.failed.push({ key, error: got.status !== 200 ? 'ARTIFACT_GET_HTTP_' + got.status : 'ARTIFACT_GET_INVALID' });
+        continue;
+      }
       if (loc && /^assistant:ao_[0-9a-f]{24}$/.test(key)) {
         const payload=got.json.payload;
         const installer=globalThis.PlaybackSource?.applySyncedAssistantTiming;
@@ -665,13 +749,14 @@
         var imp = await ldb.importBundle(got.json.payload, { mode: loc ? "replace" : "skip" });
         if (imp && imp.imported >= 1) { if (loc) out.updated++; else out.downloaded++; }
         else if (presentAsCorpus && imp && imp.skipped >= 1) { reconciled[key] = srvUpdated; reconciledDirty = true; }
+        else if (!imp || !(imp.skipped >= 1) || imp.errors?.length) out.failed.push({ key, error: 'ARTIFACT_LOCAL_IMPORT_FAILED' });
       } catch (e3) {
-        try { console.warn("[cloud-sync] artifact DOWN import failed:", key, e3 && e3.message); } catch (_) {}
+        out.failed.push({ key, error: e3?.code || 'ARTIFACT_LOCAL_IMPORT_FAILED' });
       }
     }
     try { await syncPersonalCatalog(ldb, session, out); }
     catch (e) { out.failed.push({error:'CATALOG_SYNC_FAILED',detail:String(e && e.message || e)}); }
-    try { await repairOpenAssistantLayer(ldb, local, server, session.user?.id); }
+    try { if (!out.retryAfterMs && out.error !== 'ARTIFACT_DOWNLOAD_RATE_LIMITED') await repairOpenAssistantLayer(ldb, local, server, session.user?.id); }
     catch (e) { out.failed.push({ error: 'ASSISTANT_LAYER_SYNC', detail: String(e && e.message || e) }); }
     if (reconciledDirty) {
       try {
@@ -680,6 +765,8 @@
         await ldb.setSyncState(DOWN_RECONCILED, JSON.stringify(keep));
       } catch (_) {}
     }
+    if (out.failed.length) out.ok = false;
+    if (out.error === 'ARTIFACT_DOWNLOAD_RATE_LIMITED') return out;
     // state_bundle — ПОСЛЕ текстов (§1.3: якоря state-occurrences резолвятся по text_key
     // уже-импортированных текстов). forceDown после LWW-replace: replace снёс occurrences
     // канонических заметок этого текста — state re-apply их возвращает (merge идемпотентен).
@@ -875,7 +962,7 @@
     me: me, login: login, logout: logout, jfetch: jfetch, providers: providers,
     syncUp: syncUp, syncDown: syncDown, fullSync: fullSync, reconcile: reconcile,
     healLocalProjections: healLocalProjections,
-    syncArtifacts: syncArtifacts,
+    syncArtifacts: syncArtifacts, fetchAssistantMaterial: fetchAssistantMaterial,
     syncCatalogOnly: async function(ldb,session) {
       const out = {failed:[]};
       const grant = session?.consents?.cloud_texts;
