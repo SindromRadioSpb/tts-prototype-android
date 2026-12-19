@@ -65,7 +65,7 @@
       <button type="button" class="btn-secondary" data-lk="check" id="liveKeyCheck"></button>
       <div class="lk-entry">
         <label for="liveKeyInput" id="liveKeyLabel"></label>
-        <input id="liveKeyInput" dir="ltr" type="password" maxlength="256" placeholder="AIza… / AQ.…" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <input id="liveKeyInput" dir="ltr" type="password" maxlength="256" placeholder="AIza… / AQ.…" autocomplete="new-password" data-api-entry autocapitalize="off" spellcheck="false">
         <button id="liveKeySave" class="btn-secondary" type="button" data-lk="save" disabled></button>
       </div>
       <div id="liveKeyFeedback" role="status" aria-live="polite"></div>
@@ -75,6 +75,30 @@
         <a href="https://aistudio.google.com/projects" target="_blank" rel="noopener noreferrer" data-lk="project"></a>
         <button type="button" id="liveKeyClear" class="btn-secondary" data-lk="clear"></button></div>
     </div>`;
+  // Account autofill in Chrome can populate even a closed details panel.
+  // These are API settings. Never store or check a browser-filled password.
+  function rejectAutofill(field) {
+    if (!field?.matches) return false;
+    for (const selector of [':autofill',':-webkit-autofill']) {
+      try {
+        if (field.matches(selector)) {field.value='';return true;}
+      } catch (_) {}
+    }
+    return false;
+  }
+  function clearAutofill() {
+    document.querySelectorAll('input[data-api-entry]').forEach(rejectAutofill);
+  }
+  document.addEventListener('input',event=>{
+    if (event.target?.hasAttribute('data-api-entry')) rejectAutofill(event.target);
+  },true);
+  document.addEventListener('toggle',event=>{
+    if (event.target?.open && event.target.querySelector('input[data-api-entry]')) {
+      clearAutofill();
+      update();
+    }
+  },true);
+  window.addEventListener('pageshow',clearAutofill);
   const input=$('liveKeyInput'),feedback=$('liveKeyFeedback');
   let pending=null;
   function show(key) {
@@ -82,6 +106,7 @@
     if (['ready','stored','clearHelp'].includes(key)) window.SpeakingVoice?.clearKeyError();
   }
   function update() {
+    rejectAutofill(input);
     const key=active(),busy=!!pending||!!window.SpeakingVoice?.busy();
     $('liveKeySource').textContent=t(get(slot)?'own':key?'shared':'none')+(key.length>=12?' · …'+key.slice(-4):'');
     $('liveKeyLabel').textContent=t(key?'entry':'first');
@@ -123,6 +148,7 @@
   }
   async function verify(save) {
     if (pending || window.SpeakingVoice?.busy()) return;
+    if (save && rejectAutofill(input)) {show('invalid');update();return;}
     const key=save ? input.value.trim() : active();
     if (!key || (save && !/^(?:AIza\S{16,}|AQ\.\S{7,})$/.test(key))) {show('invalid');return;}
     const controller=pending=new AbortController();
@@ -168,7 +194,7 @@
   window.addEventListener('focus',update);
   window.addEventListener('pagehide',cancel);
   document.addEventListener('i18n:changed',localize);
-  window.LiveKeySettings={active,update,cancel,failure};
+  window.LiveKeySettings={active,update,cancel,failure,rejectAutofill};
   function connectStudio() {
     localize();
     const jumpToSettings=()=>{

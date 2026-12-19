@@ -64,6 +64,7 @@ let browser;
      await card.waitFor({state:'visible'});
      if(!await card.evaluate(d=>d.open))await p.click('#classicKeysCard>summary');
      assert.equal(await card.locator('details.lk-row').count(),5);
+     assert.equal(await card.locator('input[data-api-entry][autocomplete="new-password"]').count(),5);
      if(!await p.locator('#providerSelect').isVisible())await p.click('#classicTranslationCard > summary');
      await p.locator('#providerSelect').selectOption('assistant');
      const signin=p.locator('dialog.lp-assistant-signin[open]');
@@ -84,6 +85,21 @@ let browser;
      await p.locator('#liveKeyGroup').screenshot({path:path.join(out,'live-'+lang+width+'.png')});
      await fits();
      if(lang==='ru' && width===1366){
+       const nBefore=auth.length;
+       await p.evaluate(()=>{
+         for (const id of ['v3ImportAsrKey','geminiApiKeyInput','gcpTtsApiKeyInput','gcpTranslateApiKeyInput','liveKeyInput']) {
+           const field=document.getElementById(id), original=field.matches;
+           field.value='AQ.fake_unwanted_autofill';
+           field.matches=sel=>sel===':autofill' || original.call(field,sel);
+           field.dispatchEvent(new Event('input',{bubbles:true}));
+           if (field.value) throw new Error('Autofill survived');
+           field.matches=original;
+         }
+         document.getElementById('v3ImportAsrKey').value='ordinary-non-key';
+         StudioImport.saveAsrKey();
+       });
+       assert.deepEqual(await keys(p),Object.values(fake));
+       assert.equal(auth.length,nBefore);
        await p.evaluate(()=>window.rejectLive=true);
        await p.fill('#liveKeyInput','AQ.test_BAD_0006');await p.click('#liveKeySave');
        await p.waitForFunction(()=>document.querySelector('#liveKeyFeedback').textContent.includes('предоплата'));

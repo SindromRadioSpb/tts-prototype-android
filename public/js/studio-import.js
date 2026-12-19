@@ -3809,6 +3809,7 @@
   function saveBuildKey() {
     var input = $("v3ImportBuildKey"), settingsInput = document.getElementById("geminiApiKeyInput");
     if (!input || !settingsInput || typeof window.geminiKeySave !== "function") return;
+    if (window.LiveKeySettings?.rejectAutofill(input)) return;
     settingsInput.value = input.value;
     window.geminiKeySave();
     settingsInput.value = "";
@@ -4299,8 +4300,14 @@
   }
   function saveAsrKey() {
     var input = $("v3ImportAsrKey");
-    if (!input || !String(input.value || "").trim()) return;
-    asrKeySave(window, input.value);
+    if (!input || window.LiveKeySettings?.rejectAutofill(input)) return;
+    var value=String(input.value || "").trim();
+    if (!/^(?:AIza\S{16,}|AQ\.\S{7,})$/.test(value)) {
+      var state=$("v3ImportAsrKeyState");
+      if (state) {state.className="v3-import-asr-key-state bad";state.textContent=tr("classic.geminiKeyErrorFormat");}
+      return;
+    }
+    asrKeySave(window, value);
     input.value = "";
     window.LiveKeySettings?.update();
     asrKeyCheck = { pending:true };
