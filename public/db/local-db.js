@@ -41,7 +41,7 @@ export { changesAffect, mergeChanges, normalizeChanges } from './change-scope.js
 //   importBundle()  — POST /api/library/import/bundle
 
 import '../js/nakdan-derived-core.js';
-import { createDiagnosticJournal } from './diagnostic-journal.js?v=1062';
+import { createDiagnosticJournal } from './diagnostic-journal.js?v=1063';
 import '../js/lexical-resolution-core.js';
 import '../js/lexical-resolution-repository.js';
 import '../js/learning-targets.js?v=804';
@@ -79,7 +79,7 @@ function _startDbDiagnostics() {
     const surface = /library\.html$/.test(location.pathname) ? 'room' : /(?:index\.html|study-studio\.html|\/)$/.test(location.pathname) ? 'studio' : 'other';
     _diagnosticSurface = surface;
     _dbJournal = createDiagnosticJournal({ storage: localStorage, workerId: _diagnosticWorkerId, documentId: _diagnosticDocumentId,
-      generation: _diagnosticGeneration, version: '3.11.545', surface });
+      generation: _diagnosticGeneration, version: '3.11.1063', surface });
     _dbJournal.record({ phase: 'browser-preflight', event: 'page-db-start' });
     if (!_diagnosticLifecycle) {
       _diagnosticLifecycle = true;
@@ -480,7 +480,7 @@ async function _initializeLocalDB() {
 
 function _spawnWorker() {
   if (typeof _dbJournal !== 'undefined') _dbJournal.record({ phase: 'worker-module-loading', event: 'worker-created' });
-  _worker = new Worker('/db/db-worker-runtime.js?v=1062', { type: 'module' });
+  _worker = new Worker('/db/db-worker-runtime.js?v=1063', { type: 'module' });
   _worker.onmessage = ({ data }) => {
     if (data.kind === 'diagnostic-phase') { _dbJournal.record(data.snapshot); return; }
     if (data.kind === 'committed') {
@@ -493,7 +493,8 @@ function _spawnWorker() {
     _txOpen = data.inTransaction === true;
     clearTimeout(h.diagnosticTimer);
     _dbJournal.record({ event: data.ok ? 'rpc-completed' : 'rpc-error', requestId: data.id, code: data.code,
-      phase: data.phase, operation: h.type, pendingCount: _pending.size });
+      phase: data.phase, operation: h.type, pendingCount: _pending.size,
+      sqliteCloseResult: data.sqliteCloseResult, browserCloseError: data.browserCloseError });
     if (data.ok) {
       if (data.vfs) _vfs = data.vfs;
       if (data.vfsKind) _vfsKind = data.vfsKind;

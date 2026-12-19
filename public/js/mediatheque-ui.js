@@ -1,7 +1,7 @@
 let localDb, localDbLoading, leavingForReader = false;
 function loadDatabaseModule() {
   if (!localDbLoading) {
-    localDbLoading = import('/db/local-db.js?v=1062').then(module => {
+    localDbLoading = import('/db/local-db.js?v=1063').then(module => {
       localDb = module;
       return module;
     }).catch(error => { localDbLoading = null; throw error; });

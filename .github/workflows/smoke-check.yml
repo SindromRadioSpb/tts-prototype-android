@@ -70,6 +70,9 @@ jobs:
       - name: Verify batched learner sync and crash replay in SQLite
         run: node scripts/premium/o189-sync-batch-smoke.cjs
 
+      - name: Keep real OPFS usable after a busy SQLite close
+        run: node scripts/premium/o189-close-smoke.cjs
+
       - name: Material identity, resume and independent tabs
         # Uses disposable OPFS and server fixtures; blocks provider requests.
         run: npm run smoke:material-reliability

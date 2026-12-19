@@ -56,10 +56,10 @@ test('first typed failure and failed phase survive a flood of later aborted call
   const data = new Map([[ENABLE_KEY, 10000]]);
   const storage = { getItem: k => data.get(k), setItem: (k,v) => data.set(k,v) };
   const j = createDiagnosticJournal({ storage, workerId:'00000000-0000-0000-0000-000000000003', version:'3.11.1062', surface:'room', now:()=>100 });
-  j.record({ event:'rpc-error', phase:'closing-sqlite', operation:'run', code:'DB_STORAGE_CLOSE_FAILED', error:'PRIVATE DETAILS' });
+  j.record({ event:'rpc-error', phase:'closing-sqlite', operation:'run', code:'DB_STORAGE_CLOSE_FAILED', sqliteCloseResult:5, browserCloseError:'PRIVATE DETAILS', error:'PRIVATE DETAILS' });
   for (let i=0;i<60;i++) j.record({ event:'rpc-error', operation:'query', code:'DB_TRANSACTION_ABORTED' });
   const [r] = readJournal(storage);
   assert.equal(r.events.length,24);
-  assert.deepEqual(r.firstFailure,{ event:'rpc-error',phase:'closing-sqlite',operation:'run',code:'DB_STORAGE_CLOSE_FAILED',at:100 });
+  assert.deepEqual(r.firstFailure,{ event:'rpc-error',phase:'closing-sqlite',operation:'run',code:'DB_STORAGE_CLOSE_FAILED',sqliteCloseResult:5,at:100 });
   assert.doesNotMatch(JSON.stringify(r),/PRIVATE DETAILS/);
 });

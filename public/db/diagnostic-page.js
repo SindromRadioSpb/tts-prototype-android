@@ -1,5 +1,5 @@
 import { createRuntimeDiagnostics } from './runtime-diagnostics.js?v=544';
-import { ENABLE_KEY, readJournal, safeSnapshot } from './diagnostic-journal.js?v=1062';
+import { ENABLE_KEY, readJournal, safeSnapshot } from './diagnostic-journal.js?v=1063';
 const $ = id => document.getElementById(id);
 let storage;
 try { storage = localStorage; } catch (_) {}

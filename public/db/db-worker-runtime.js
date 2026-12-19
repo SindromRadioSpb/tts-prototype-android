@@ -22,11 +22,11 @@
 //   Response: { id, ok: true, rows?, changes?, vfs?, material? }
 //           | { id, ok: false, error: string }
 
-import { Factory, SQLITE_OPEN_READWRITE, SQLITE_OPEN_CREATE } from './sqlite-api.js?v=531';
+import { Factory, SQLiteError, SQLITE_OPEN_READWRITE, SQLITE_OPEN_CREATE } from './sqlite-api.js?v=1063';
 import { applyAssistantVideoEdit } from './assistant-video-edit.mjs?v=1';
 import { MIGRATIONS } from './migrations.js?v=1009';
 import { computeVfsOrder } from './vfs-order.js';
-import { OperationLease } from './operation-lease.js?v=869';
+import { OperationLease } from './operation-lease.js?v=1063';
 import { readCommittedAtlasProgress } from './atlas-progress-snapshot.js?v=869';
 import { readMaterial } from './material-read.js?v=1009';
 import { installFreshMediaInWorker, readFreshMediaSnapshot } from './fresh-media-snapshot.mjs?v=1';
@@ -255,7 +255,20 @@ async function initDBOnce(preferVfs) {
 // the leaked connection/handles defeat the whole point of this cleanup.
 async function _closeCurrentConnection() {
   setPhase('closing-sqlite');
-  if (sqlite3 && db) await sqlite3.close(db);
+  if (sqlite3 && db) {
+    try { await sqlite3.closeOwnedConnection(db); }
+    catch (error) {
+      // Only a numeric engine result or a recognized browser category enters
+      // the local diagnostics. Do not persist exception text or SQL.
+      if (error instanceof SQLiteError) error.sqliteCloseResult = error.code;
+      else if (['InvalidStateError', 'NoModificationAllowedError', 'QuotaExceededError', 'UnknownError', 'AbortError'].includes(error?.name)) {
+        const detail = new Error('SQLite storage close failed', { cause: error });
+        detail.browserCloseError = error.name;
+        throw detail;
+      }
+      throw error;
+    }
+  }
   db = null;
   setPhase('closing-vfs');
   if (vfs && typeof vfs.close === 'function') await vfs.close();
@@ -304,7 +317,7 @@ const lease = new OperationLease({
 });
 
 function runtimeSnapshot() { return {
-  runtime: 545, workerId, requestId, operation, phase, elapsedMs: Date.now() - phaseSince,
+  runtime: 1063, workerId, requestId, operation, phase, elapsedMs: Date.now() - phaseSince,
   holdsLease: !!lease.release || !!vfs?.hasLock?.(), transactionIdle: lease.opened && !!lease.timer,
   coordination: selectedVfs === 'tts-opfs-idb' ? 'sqlite-vfs' : 'opfs-owner',
   vfs: selectedVfs,
@@ -341,7 +354,7 @@ self.onmessage = ({ data }) => {
     // holder or waiter even if the worker is later frozen.
     if (diagnosticEnabled && !identityHeld) {
       identityHeld = holdIdentityLock({ locks: navigator.locks, holdMs: diagnosticUntil - Date.now(), name: identityLockName({
-        surface: data.diagnosticSurface, release: '3.11.545', documentId, workerId, generation, createdSec: workerCreatedSec }) });
+        surface: data.diagnosticSurface, release: '3.11.1063', documentId, workerId, generation, createdSec: workerCreatedSec }) });
     }
   }
   lease.run(async () => {
@@ -398,6 +411,7 @@ self.onmessage = ({ data }) => {
       const holder = detail?.peers.find(peer => peer?.holdsLease);
       const suffix = detail ? ` [browser=${error.browserError || 'none'}; held=${detail.locks.held?.length ?? 'unknown'}; holder=${holder?.phase || 'unknown'}; holderId=${holderSummary(detail.locks)}; vfs=${selectedVfs || 'unknown'}]` : '';
       self.postMessage({ id, ok: false, error: String(error.message || error) + suffix, code: error.code || null, diagnostics: detail, phase: failurePhase,
+        sqliteCloseResult: error.sqliteCloseResult, browserCloseError: error.browserCloseError,
         inTransaction: lease.opened && lease.inTransaction() });
     }
   ).finally(() => { if (pending) freshOps.delete(data.token); });
