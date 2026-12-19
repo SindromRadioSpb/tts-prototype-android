@@ -69,8 +69,10 @@ function fixture(CS, onLog) {
 
 test('library imports before projection fault and preserves typed cause without fake checkpoint', async t=>{
   const CS=load(), f=fixture(CS), saved=global.fetch;t.after(()=>{global.fetch=saved;});global.fetch=f.net;
+  let workerError;
+  f.db.getDbError=()=>workerError;
   f.db.dbQuery=async sql=>{if(sql.includes('SELECT DISTINCT item_key FROM review_log')){
-    assert.equal(f.keys.size,1);throw Object.assign(new Error('private SQL message cannot escape'),{code:'DB_TRANSACTION_ABORTED'});
+    assert.equal(f.keys.size,1);workerError=Object.assign(new Error('private SQL message cannot escape'),{code:'DB_TRANSACTION_ABORTED'});throw workerError;
   }return [];};
   const out=await CS.fullSync(f.db);
   assert.equal(out.ok,false);assert.equal(out.partial,true);assert.equal(out.stage,'projection_keys');
@@ -97,4 +99,17 @@ test('unsafe worker close prevents all further artifact requests', async t=>{
   const out=await CS.fullSync(f.db);
   assert.equal(out.error,'SYNC_LOCAL_RECOVERY_FAILED');assert.equal(out.cause,'DB_STORAGE_CLOSE_FAILED');
   assert.deepEqual(f.calls,['/api/auth/me']);assert.equal(out.artifacts,null);
+});
+
+
+test('a page-cache transaction quarantine never initiates background recovery', async t=>{
+  const CS=load(), f=fixture(CS), saved=global.fetch;t.after(()=>{global.fetch=saved;});global.fetch=f.net;
+  f.db.getDbError=()=>null;
+  f.db.dbQuery=async sql=>{if(sql.includes('SELECT DISTINCT item_key FROM review_log')){
+    throw Object.assign(new Error('DB_TRANSACTION_ABORTED'),{code:'DB_TRANSACTION_ABORTED'});
+  }return [];};
+  const result=await CS.fullSync(f.db);
+  assert.equal(result.cause,'DB_TRANSACTION_ABORTED');
+  assert.equal(result.partial,true);assert.equal(f.recoveries(),0);
+  assert.equal(f.states.has(CS.KEYS.PROJECTION_HEAL_KEY),false);
 });

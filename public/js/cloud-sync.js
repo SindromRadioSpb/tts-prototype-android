@@ -1011,8 +1011,13 @@
     if (!session) return { ok: false, error: "UNAUTHENTICATED" };
     let recoveryAttempted = false;
     async function recoverIfPoisoned(problem) {
-      const cause = problem?.cause || ldb.getDbError?.()?.code;
-      if ((!recoveryFlights.has(ldb) && !isPoisonedDatabase(cause)) ||
+      const workerCode = ldb.getDbError?.()?.code;
+      const cause = problem?.cause || workerCode;
+      // The page-cache quarantine intentionally rejects stale transaction
+      // continuations with the same code, but does not mark the worker poisoned.
+      // Only a recorded worker-origin failure may trigger a background close.
+      const workerPoisoned = isPoisonedDatabase(cause) && isPoisonedDatabase(workerCode);
+      if ((!recoveryFlights.has(ldb) && !workerPoisoned) ||
           recoveryAttempted || typeof ldb.recoverLocalDB !== "function") return null;
       recoveryAttempted = true;
       try {
