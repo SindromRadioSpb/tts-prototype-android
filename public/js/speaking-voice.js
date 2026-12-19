@@ -3,6 +3,34 @@
   const $ = id => document.getElementById(id);
   const {t} = SpeakingCopy;
   let current, url;
+  const locale = SpeakingCopy.lang;
+  const translate = key => key.split('.').reduce((value,k) => value?.[k],window.I18N_LOCALES?.[locale]);
+  function studioKey() {
+    try {return (localStorage.getItem('v3.geminiApiKey') || '').trim();} catch (_) {return '';}
+  }
+  $('cloud').ontoggle = async () => {
+    if (!$('cloud').open) return;
+    $('setup').hidden=!!studioKey();
+    $('live').hidden=!$('setup').hidden;
+    $('live').disabled=true;
+    try {
+      await import('/i18n/locales/'+locale+'.js?v=1062');
+      await TranscribeNotice.ensureNoticeShown({t:translate,mount(card) {
+        const body=document.createElement('p'), ok=document.createElement('button');
+        body.textContent=card.body;
+        ok.textContent=card.ok;
+        ok.onclick=()=>{card.onOk(); $('disclosure').replaceChildren();};
+        $('disclosure').replaceChildren(body,ok);
+      }});
+      $('live').disabled=!!current;
+    } catch (_) {note('liveError');}
+  };
+  window.addEventListener('focus',()=>{
+    if ($('cloud').open) {
+      $('setup').hidden=!!studioKey();
+      $('live').hidden=!$('setup').hidden;
+    }
+  });
   const note = key => $('voiceNote').textContent = t(key);
   const stopTracks = stream => stream?.getTracks().forEach(track => track.stop());
   function idle() {
@@ -38,7 +66,7 @@
     }
     idle();
     discard();
-    $('key').value = $('draft').value = $('comparison').textContent = '';
+    $('draft').value = $('comparison').textContent = '';
     $('textAnswer').open = $('cloud').open = false;
     note('private');
   }
@@ -72,8 +100,8 @@
   }
   async function start(cloud) {
     if (current) { stop(); return; }
-    const apiKey = cloud ? $('key').value.trim() : '';
-    if (cloud && !apiKey) {note('key'); $('key').focus(); return;}
+    const apiKey = cloud ? studioKey() : '';
+    if (cloud && !apiKey) { $('setup').hidden=false; $('live').hidden=true; return; }
     window.SpeakingPractice.stopReference();
     reset();
     const a = current = { cloud, cancel:new AbortController(), parts:[] };
@@ -129,10 +157,12 @@
       show();
       a.tick = setInterval(show,500);
       a.deadline = setTimeout(stop,30000);
-    } catch (_) {
+    } catch (error) {
       if (a !== current) return;
       reset();
-      note(cloud && !a.stream ? 'liveError' : 'micError');
+      const reason=cloud && error.code && translate(TranscribeNotice.errorMessageKey(error.code));
+      if (reason) $('voiceNote').textContent=reason;
+      else note(cloud && !a.session ? 'liveError' : 'micError');
     }
   }
   $('mic').onclick = ()=>start(false);

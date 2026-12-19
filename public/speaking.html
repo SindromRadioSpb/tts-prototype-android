@@ -68,7 +68,8 @@
           <details id="cloud">
             <summary data-t="cloud"></summary>
             <p data-t="cost"></p>
-            <input id="key" type="password" placeholder="Gemini API key" aria-label="Gemini API key" autocomplete="off" spellcheck="false">
+            <div id="disclosure"></div>
+            <a href="/" target="_blank" rel="noopener" id="setup" hidden data-t="key"></a>
             <button id="live" data-t="live"></button>
           </details>
           <details id="textAnswer">
@@ -105,6 +106,7 @@
     </div>
   </dialog>
   <script src="/js/studio-yt-player.js?v=1064"></script>
+  <script src="/js/transcribe-notice.js?v=1010"></script>
   <script src="/js/live-transcribe-client.js?v=1064"></script>
   <script src="/js/speaking-core.js?v=1064"></script>
   <script src="/js/speaking-copy.js?v=1064"></script>

@@ -111,11 +111,16 @@ async function seed() {
           assert.ok(await p.evaluate(()=>window.stream.getTracks().every(x=>x.readyState==='ended')));
           assert.ok(outbound.every(x=>x.startsWith('https://www.youtube.com/embed/')));
           await p.click('#discard');assert.ok(await p.isHidden('#audio'));
-          await p.click('#cloud summary');await p.fill('#key','TEST-ONLY');await p.click('#live');
+          await p.click('#cloud summary');await p.waitForSelector('#setup:visible');
+          await p.waitForSelector('#disclosure p');await p.click('#disclosure button');
+          assert.equal(await p.locator('input[type=password]').count(),0);
+          await p.click('#cloud summary');
+          await p.evaluate(()=>localStorage.setItem('v3.geminiApiKey','TEST-ONLY'));
+          await p.click('#cloud summary');await p.click('#live');
           await p.waitForSelector('#mic[data-active]');await p.waitForFunction(()=>window.pcm);
           await p.click('#mic'); await p.waitForSelector('#compare:enabled'); await p.click('#compare');
           assert.match(await p.innerText('#comparison'),/4 \/ 4/);
-          assert.equal(await p.inputValue('#key'),'');
+          assert.equal(await p.evaluate(()=>localStorage.getItem('v3.geminiApiKey')),'TEST-ONLY');
           await p.fill('#draft','שלום сегодня');await p.click('#compare');
           assert.match(await p.innerText('#comparison'),/1 \/ 4/);
           await p.click('#mentor');assert.doesNotMatch(await p.inputValue('#prompt'),/сегодня$/);

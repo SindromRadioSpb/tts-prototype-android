@@ -60,7 +60,9 @@ audio { width:210px; flex:1; min-width:160px; height:44px }
 details { font-size:15px }
 details p { margin-block:5px 10px; color:var(--ml-muted) }
 summary { color:var(--ml-accent); cursor:pointer; padding:8px 0; font-weight:500 }
-#key,textarea { width:100%; font-size:16px; margin-bottom:10px }
+#setup { display:block; color:var(--ml-accent); margin-block:10px }
+#disclosure:not(:empty) { margin:10px 0; padding:12px; background:var(--ml-soft); border-radius:8px }
+textarea { width:100%; font-size:16px; margin-bottom:10px }
 #draft { font-size:21px }
 .progress { padding-top:16px; border-top:1px solid var(--ml-line) }
 .progress span { margin-inline-end:auto; font-weight:550 }
