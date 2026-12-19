@@ -140,6 +140,7 @@ function createPublicationRepo(options = {}) {
   const database = options.db || getDb();
   const dataDir = path.resolve(options.dataDir || DATA_DIR);
   const learningIndexJobs = new Map();
+  const searchIndex = options.searchIndex;
   const now = typeof options.now === "function" ? options.now : () => new Date().toISOString();
   if (!database) fail("DB_NOT_AVAILABLE", 503);
   let writeQueue = Promise.resolve();
@@ -645,6 +646,15 @@ function createPublicationRepo(options = {}) {
   // Corpus publication status, membership and item permissions are read from SQLite on every call.
   const catalogFacets = new Map();
   async function readCatalogFacets(editionId) {
+    if (searchIndex) {
+      const ids=await dbAll(database,'SELECT edition_item_id,snapshot_sha256 FROM published_corpus_edition_items WHERE edition_id=? AND public_read_allowed=1',[editionId]);
+      const results=new Map();
+      for(let i=0;i<ids.length;i+=64) {
+        const facets=await searchIndex.metadata(ids.slice(i,i+64));
+        for(const row of facets) results.set(row.snapshot_sha256,row.facets);
+      }
+      return results;
+    }
     const rows = await dbAll(database, `SELECT snapshot_sha256,
       SUBSTR(COALESCE(json_extract(snapshot_json,'$.library.texts[0].level'),''),1,64) AS level,
       SUBSTR(COALESCE(json_extract(snapshot_json,'$.library.texts[0].topic'),''),1,256) AS topic,
@@ -678,7 +688,7 @@ function createPublicationRepo(options = {}) {
     });
     return loading;
   }
-  async function getPublicCorpus(slug) {
+  async function getPublicCorpus(slug, { metadataOnly = false } = {}) {
     const clean = cleanSlug(slug);
     const corpus = await dbGet(database, `SELECT c.corpus_id,c.slug,c.title,c.description,c.status,c.current_edition_id,
       e.edition_id,e.edition_number,e.manifest_sha256,e.item_count,e.asset_count,e.asset_missing,e.package_complete,e.published_at
@@ -687,8 +697,19 @@ function createPublicationRepo(options = {}) {
     if (!corpus) fail("CORPUS_NOT_FOUND", 404);
     const itemRows = await dbAll(database, `SELECT public_work_id,position_no,title,creator,snapshot_sha256,public_read_allowed,public_stream_allowed,package_download_allowed,rights_basis,rights_asserted_at,expected_audio_count,included_audio_count,asset_missing,package_complete
       FROM published_corpus_edition_items WHERE edition_id=? AND public_read_allowed=1 ORDER BY position_no`, [corpus.edition_id]);
-    const facets = await catalogFacetsFor(corpus.edition_id, itemRows);
-    const items = itemRows.flatMap(item => {
+    const facets = metadataOnly ? null : await catalogFacetsFor(corpus.edition_id, itemRows);
+    if (!metadataOnly && searchIndex) {
+      const live = await dbAll(database, `SELECT i.public_work_id,i.snapshot_sha256,
+        i.public_stream_allowed,i.package_download_allowed FROM published_corpora c
+        JOIN published_corpus_edition_items i ON c.current_edition_id=i.edition_id
+        WHERE c.status='PUBLISHED' AND c.slug=? AND c.current_edition_id=? AND i.public_read_allowed=1
+        ORDER BY i.position_no`, [clean,corpus.edition_id]);
+      if (live.length!==itemRows.length ||
+          live.some((row,index)=>Object.keys(row).some(key=>row[key]!==itemRows[index][key]))) {
+        fail("CORPUS_NOT_FOUND", 404);
+      }
+    }
+    const items = metadataOnly ? itemRows : itemRows.flatMap(item => {
       const fields = facets.get(item.snapshot_sha256);
       if (!fields) return []; // The item may have been purged between the two reads.
       return [{ ...item, ...fields, tags: fields.tags.slice(), translation_providers: fields.translation_providers.slice() }];
@@ -738,8 +759,9 @@ function createPublicationRepo(options = {}) {
     });
   }
   async function buildPublicLearningIndex(published) {
-    const items = await dbAll(database, `SELECT public_work_id,snapshot_json,snapshot_sha256
-      FROM published_corpus_edition_items WHERE edition_id=? AND public_read_allowed=1 ORDER BY position_no,public_work_id`, [published.edition.edition_id]);
+    // An immutable edition's public pointer, manifest and current allowed hashes
+    // are enough to validate a prepared index. A cache hit reads no work bodies.
+    const items = published.items.map(({public_work_id,snapshot_sha256}) => ({public_work_id,snapshot_sha256}));
     if (items.length !== Number(published.edition.item_count)
         || items.some(item => !/^[a-f0-9]{64}$/i.test(String(item.snapshot_sha256)))) fail("EDITION_HASH_MISMATCH", 500);
     const signature = publicLearningIndexSignature(published, items);
@@ -751,11 +773,16 @@ function createPublicationRepo(options = {}) {
     } catch (_) {}
     let job = learningIndexJobs.get(signature);
     if (!job) {
-      job = runPublicLearningIndexWorker({
-        corpus_id: published.corpus.corpus_id, slug: published.corpus.slug,
-        edition_id: published.edition.edition_id, manifest_sha256: published.edition.manifest_sha256,
-        signature, output_path: outputPath, items,
-      }).finally(() => learningIndexJobs.delete(signature));
+      job = (async () => {
+        const bodies = await dbAll(database, `SELECT public_work_id,snapshot_json,snapshot_sha256
+          FROM published_corpus_edition_items WHERE edition_id=? AND public_read_allowed=1 ORDER BY position_no,public_work_id`, [published.edition.edition_id]);
+        if (publicLearningIndexSignature(published, bodies) !== signature) fail("EDITION_HASH_MISMATCH", 500);
+        return runPublicLearningIndexWorker({
+          corpus_id: published.corpus.corpus_id, slug: published.corpus.slug,
+          edition_id: published.edition.edition_id, manifest_sha256: published.edition.manifest_sha256,
+          signature, output_path: outputPath, items:bodies,
+        });
+      })().finally(() => learningIndexJobs.delete(signature));
       learningIndexJobs.set(signature, job);
     }
     const index = await job;
@@ -770,7 +797,7 @@ function createPublicationRepo(options = {}) {
     const result = { corpora: corpora.length, prepared: 0, works: 0, failures: [] };
     for (const corpus of corpora) {
       try {
-        const out = await getPublicLearningIndex(corpus.slug);
+        const out = await buildPublicLearningIndex(await getPublicCorpus(corpus.slug, {metadataOnly:true}));
         result.prepared += 1; result.works += Number(out.index.matched_total) || 0;
       } catch (error) {
         result.failures.push({ slug: String(corpus.slug), code: String(error && (error.code || error.message) || "FAILED").slice(0, 80) });
@@ -1058,7 +1085,8 @@ function createPublicationRepo(options = {}) {
       unavailable: unavailableMediathequeLinks(structure, items),
       canUndo: !!(row && row.undo_json), edition_id: pointer && pointer.edition_id || null, editions };
   }
-  const mediathequeCatalog = createMediathequeCatalogReader({ all: (sql, params) => dbAll(database, sql, params) });
+  const mediathequeCatalog = createMediathequeCatalogReader({ all: (sql, params) => dbAll(database, sql, params),
+    projectBatch: searchIndex?.metadata, maxEntries: searchIndex ? 4096 : 1024 });
   function unavailableMediathequeLinks(structure, items) {
     const available = new Set(items.map(item => Mediatheque.refKey(item.ref)));
     const places = new Map();
@@ -1085,8 +1113,9 @@ function createPublicationRepo(options = {}) {
       return { revision: draft.revision + 1, removed: draft.unavailable };
     });
   }
-  const searchSpokenExamples = require('./spokenExamples').createSpokenExamples({
-    catalog: () => mediathequeCatalog({includeStream:true}),
+  const speechCatalog = () => mediathequeCatalog({includeStream:true});
+  const searchSpokenExamples = searchIndex ? searchIndex.spoken() : require('./spokenExamples').createSpokenExamples({
+    catalog: speechCatalog,
     async read(item) {
       const row = await dbGet(database, `SELECT ei.snapshot_json
         FROM published_corpora c JOIN published_corpus_edition_items ei ON ei.edition_id=c.current_edition_id
@@ -1874,7 +1903,13 @@ function createPublicationRepo(options = {}) {
 
 let singleton = null;
 function singletonRepo() {
-  if (!singleton) singleton = createPublicationRepo();
+  if (!singleton) {
+    const db=getDb();
+    const filename=db.filename;
+    const searchIndex=filename && filename!==':memory:' && require('node:module').isBuiltin('node:sqlite')
+      ? require('./publicSearchIndex').createPublicSearchIndex({filename,dataDir:DATA_DIR}) : null;
+    singleton=createPublicationRepo({db,searchIndex});
+  }
   return singleton;
 }
 
