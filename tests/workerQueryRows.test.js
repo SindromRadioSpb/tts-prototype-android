@@ -101,3 +101,19 @@ test('known busy close cannot release the database lease until SQLite confirms a
   assert.deepEqual(locks, ['held', 'released']);
   assert.equal(closed, true);
 });
+
+test('owner-only close drains tracked statements on BUSY without touching another connection', async () => {
+  const first = await sqlite.open_v2(':memory:');
+  const second = await sqlite.open_v2(':memory:');
+  const stale = sqlite.statements(first, 'SELECT 1');
+  const active = sqlite.statements(second, 'SELECT 2');
+  const [one, two] = [await stale.next(), await active.next()];
+  assert.equal(await sqlite.closeOwnedConnection(first), 0);
+  await assert.rejects(sqlite.close(first), { code: 21 });
+  await assert.rejects(sqlite.step(one.value), { code: 21 });
+  assert.equal(await sqlite.step(two.value), 100);
+  assert.deepEqual(sqlite.row(two.value), [2]);
+  await stale.return();
+  await active.return();
+  assert.equal(await sqlite.close(second), 0);
+});

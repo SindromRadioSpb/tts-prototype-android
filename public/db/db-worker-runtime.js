@@ -256,7 +256,7 @@ async function initDBOnce(preferVfs) {
 async function _closeCurrentConnection() {
   setPhase('closing-sqlite');
   if (sqlite3 && db) {
-    try { await sqlite3.close(db); }
+    try { await sqlite3.closeOwnedConnection(db); }
     catch (error) {
       // Only a numeric engine result or a recognized browser category enters
       // the local diagnostics. Do not persist exception text or SQL.

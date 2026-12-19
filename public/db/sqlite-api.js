@@ -256,6 +256,21 @@ export function Factory(Module) {
     };
   })();
 
+  // Only a connection owner may use this operation, after its queued SQL
+  // has settled. On BUSY, finish statements that this adapter prepared and
+  // still owns for *this connection*, then retry close exactly once. If no
+  // statement is tracked (or the retry fails), closure remains unproven.
+  sqlite3.closeOwnedConnection = async function (db) {
+    try { return await sqlite3.close(db); }
+    catch (error) {
+      if (!(error instanceof SQLiteError) || (error.code & 0xff) !== SQLite.SQLITE_BUSY) throw error;
+      const owned = [...mapStmtToDB].filter(([, owner]) => owner === db).map(([stmt]) => stmt);
+      if (!owned.length) throw error;
+      for (const stmt of owned) await sqlite3.finalize(stmt);
+      return sqlite3.close(db);
+    }
+  };
+
   sqlite3.column = function (stmt, iCol) {
     verifyStatement(stmt);
     const type = sqlite3.column_type(stmt, iCol);
