@@ -41,7 +41,7 @@ export { changesAffect, mergeChanges, normalizeChanges } from './change-scope.js
 //   importBundle()  — POST /api/library/import/bundle
 
 import '../js/nakdan-derived-core.js';
-import { createDiagnosticJournal } from './diagnostic-journal.js?v=545';
+import { createDiagnosticJournal } from './diagnostic-journal.js?v=1062';
 import '../js/lexical-resolution-core.js';
 import '../js/lexical-resolution-repository.js';
 import '../js/learning-targets.js?v=804';
@@ -480,7 +480,7 @@ async function _initializeLocalDB() {
 
 function _spawnWorker() {
   if (typeof _dbJournal !== 'undefined') _dbJournal.record({ phase: 'worker-module-loading', event: 'worker-created' });
-  _worker = new Worker('/db/db-worker-runtime.js?v=1059', { type: 'module' });
+  _worker = new Worker('/db/db-worker-runtime.js?v=1062', { type: 'module' });
   _worker.onmessage = ({ data }) => {
     if (data.kind === 'diagnostic-phase') { _dbJournal.record(data.snapshot); return; }
     if (data.kind === 'committed') {
@@ -492,7 +492,8 @@ function _spawnWorker() {
     _pending.delete(data.id);
     _txOpen = data.inTransaction === true;
     clearTimeout(h.diagnosticTimer);
-    _dbJournal.record({ event: data.ok ? 'rpc-completed' : 'rpc-error', requestId: data.id, code: data.code, pendingCount: _pending.size });
+    _dbJournal.record({ event: data.ok ? 'rpc-completed' : 'rpc-error', requestId: data.id, code: data.code,
+      phase: data.phase, operation: h.type, pendingCount: _pending.size });
     if (data.ok) {
       if (data.vfs) _vfs = data.vfs;
       if (data.vfsKind) _vfsKind = data.vfsKind;
@@ -3662,9 +3663,9 @@ export async function backfillMarkRows() {
   return { backfilled };
 }
 // CLG-P3.2 — the LWW fold: last mark row per item_key (reviewed_at ASC, id ASC order) = the axis.
-export async function lastMarkStatus(itemKey) {
+export async function lastMarkStatus(itemKey, opts) {
   try {
-    const KA = _KA(), map = await getAliasMap(), key = String(itemKey || "");
+    const KA = _KA(), map = await getAliasMap(opts), key = String(itemKey || "");
     const members = KA && map.size ? KA.membersOf(map, key) : [key];
     if (members.length > 1) {   // Д8-К3: the word's status from all its keys — an absorbed spelling's clear is not the word's
       const all = await q(`SELECT id, item_key, reviewed_at, meta_json FROM review_log WHERE item_key IN (${members.map(() => "?").join(",")}) AND kind = 'mark'`, members);
@@ -3675,7 +3676,7 @@ export async function lastMarkStatus(itemKey) {
     if (!rows || !rows.length) return null;
     const m = JSON.parse(rows[0].meta_json || "{}");
     return m.status != null ? String(m.status) : null;
-  } catch (_) { return null; }
+  } catch (e) { if (opts?.strict) throw e; return null; }
 }
 // C2 — per-lemma recall SCHEDULE (only rows that have been recall-tested carry srs_due). Returns
 // { lemmaKey: { due(ms), interval, reps, lapses } }. Read-only; graceful {} if the column/table absent.
@@ -4066,11 +4067,11 @@ export async function getSentenceForReview(sentenceId, textKey, orderIndex) {
   } catch (_) {}
   return null;
 }
-export async function getWordStatus(lemmaKey) {
+export async function getWordStatus(lemmaKey, opts) {
   const lk = String(lemmaKey || "").trim();
   if (!lk) return "";
   try { const rows = await q(`SELECT status FROM word_status WHERE lemma_key = ?`, [lk]); return (rows && rows[0] && String(rows[0].status)) || ""; }
-  catch (_) { return ""; }
+  catch (e) { if (opts?.strict) throw e; return ""; }
 }
 // Explicit enrollment/marks of a selected form: event + projection + initial source are atomic.
 function _learningTargetsRepository() {
@@ -4082,13 +4083,13 @@ export async function commitLearningTargetMark(input) {
 export async function listLearningTargets(parentKey) {
   return _learningTargetsRepository().list(parentKey);
 }
-export async function getAllWordStatuses() {
+export async function getAllWordStatuses(opts) {
   try {
     const rows = await q(`SELECT lemma_key, status FROM word_status WHERE lemma_key NOT LIKE 'at1:%'`, []);
     const out = {};
     for (const w of (rows || [])) if (w.lemma_key) out[String(w.lemma_key)] = String(w.status || "");
     return out;
-  } catch (_) { return {}; }
+  } catch (e) { if (opts?.strict) throw e; return {}; }
 }
 
 // D7 (migration 059) — daily learning-activity LEDGER (study_day). The single source of truth for the
@@ -4146,33 +4147,34 @@ const _RL_KINDS = { review: 1, skip: 1, seed: 1, annul: 1, mark: 1, alias: 1 };
 // (kind 'alias'); the fold rule is KeyAliasCore — the same file the mentor's server requires.
 const _KA = () => (typeof globalThis !== "undefined" ? globalThis.KeyAliasCore : null);
 let _aliasMapCache = null;
-export async function getAliasMap() {
+export async function getAliasMap(opts) {
   if (_aliasMapCache) return _aliasMapCache;
   const KA = _KA();
   if (!KA) return new Map();
   let rows = [];
-  try { rows = (await q(`SELECT id, item_key, kind, reviewed_at, meta_json FROM review_log WHERE kind = 'alias'`, [])) || []; } catch (_) { rows = []; }
+  try { rows = (await q(`SELECT id, item_key, kind, reviewed_at, meta_json FROM review_log WHERE kind = 'alias'`, [])) || []; } catch (e) { if (opts?.strict) throw e; return new Map(); }
   _aliasMapCache = KA.mapFromRows(rows);
   return _aliasMapCache;
 }
-export async function canonicalKey(itemKey) {
-  const KA = _KA(), map = await getAliasMap();
+export async function canonicalKey(itemKey, opts) {
+  const KA = _KA(), map = await getAliasMap(opts);
   return KA && map.size ? KA.canonical(map, String(itemKey || "")) : String(itemKey || "");
 }
 // the history of a word: its own rows and the rows of every key aliased to it (by time); an aliased-away key has none
-export async function getReviewLogFolded(itemKey) {
-  const KA = _KA(), map = await getAliasMap(), key = String(itemKey || "");
-  if (!KA || !map.size) return (await getReviewLog(key)).filter((r) => r.kind !== "alias");
+export async function getReviewLogFolded(itemKey, opts) {
+  const KA = _KA(), map = await getAliasMap(opts), key = String(itemKey || "");
+  const read = k => opts?.strict ? q("SELECT * FROM review_log WHERE item_key = ? ORDER BY reviewed_at ASC, id ASC", [k]) : getReviewLog(k);
+  if (!KA || !map.size) return (await read(key)).filter((r) => r.kind !== "alias");
   if (KA.canonical(map, key) !== key) return [];
   const members = KA.membersOf(map, key);
-  if (members.length === 1) return (await getReviewLog(key)).filter((r) => r.kind !== KA.KIND);
+  if (members.length === 1) return (await read(key)).filter((r) => r.kind !== KA.KIND);
   const rows = await q(`SELECT * FROM review_log WHERE item_key IN (${members.map(() => "?").join(",")}) ORDER BY reviewed_at ASC, id ASC`, members);
   return (rows || []).filter((r) => r.kind !== KA.KIND);
 }
 // the keys an alias event touches: both ends and the word the old key belonged to before it (read BEFORE appending it)
-export async function aliasTouchedKeys(rows) {
+export async function aliasTouchedKeys(rows, opts) {
   const KA = _KA(); if (!KA) return [];
-  const map = await getAliasMap(), out = new Set(KA.touchedKeys(rows || []));
+  const map = await getAliasMap(opts), out = new Set(KA.touchedKeys(rows || []));
   (rows || []).forEach((r) => { if (r && r.kind === KA.KIND) out.add(KA.canonical(map, String(r.item_key || ""))); });
   return Array.from(out).filter(Boolean);
 }
@@ -4184,52 +4186,69 @@ export async function applyAliasProjection(keys, opts) {
   const clearWithoutMark = new Set(((opts && opts.clearWithoutMark) || []).map(String));
   if (!KA || !list.length) return { keys: 0 };
   _aliasMapCache = null;
-  const map = await getAliasMap();
-  await recomputeSrsFromLog(list);
+  const map = await getAliasMap(opts);
+  await recomputeSrsFromLog(list, opts);
   let statuses = 0;
   for (const k of list) {
     const target = KA.canonical(map, k);
-    if (target !== k) { if (await getWordStatus(k)) { await applyWordStatusFromSync(k, ""); statuses++; } continue; }
-    let st = await lastMarkStatus(k);
+    if (target !== k) { if (await getWordStatus(k, opts)) { if (await applyWordStatusFromSync(k, "")) statuses++; else if (opts?.strict) throw getDbError() || new Error("MARK_PROJECTION_FAILED"); } continue; }
+    let st = await lastMarkStatus(k, opts);
     if (st == null && clearWithoutMark.has(k)) st = "";
-    if (st != null && String((await getWordStatus(k)) || "") !== st) { await applyWordStatusFromSync(k, st); statuses++; }
+    if (st != null && String((await getWordStatus(k, opts)) || "") !== st) { if (await applyWordStatusFromSync(k, st)) statuses++; else if (opts?.strict) throw getDbError() || new Error("MARK_PROJECTION_FAILED"); }
   }
   return { keys: list.length, statuses };
 }
+function reviewLogInsertArgs(row) {
+  const id = row && row.id != null ? String(row.id).trim() : "";
+  const itemKey = row && row.item_key != null ? String(row.item_key).trim() : "";
+  const at = row && row.reviewed_at != null ? String(row.reviewed_at).trim() : "";
+  const source = row && row.source != null ? String(row.source).trim() : "";
+  const kind = row && row.kind != null ? String(row.kind) : "review";
+  if (!id || !itemKey || !at || !source || !_RL_KINDS[kind] ||
+      _badTargetKey(itemKey)) return null;
+  const grade = row.grade == null ? null : (Number(row.grade) || 0);
+  if (kind !== "seed" && kind !== "annul" && kind !== "mark" && kind !== "alias" && (grade == null || grade < 1 || grade > 4)) return null;
+  if (kind === "alias") { const KA = _KA(); if (!KA || !KA.validate(row).ok) return null; }
+  const meta = typeof row.meta_json === "string" ? row.meta_json : JSON.stringify(row.meta || {});
+  // P7.0a — зеркало серверного annul_without_target (learnerLogRepo): annul без цели —
+  // мусор, который сервер вечно реджектит → постоянный count-mismatch и heal-цикл синка.
+  if (kind === "annul") {
+    let target = null;
+    try { const m = JSON.parse(meta); target = m && m.annul_of != null ? String(m.annul_of).trim() : null; } catch (_) {}
+    if (!target) return null;
+  }
+  return [id, itemKey, kind, at, (kind === "seed" || kind === "annul" || kind === "mark" || kind === "alias") ? null : grade, source,
+    row.channel != null ? String(row.channel) : null,
+    row.latency_ms != null ? (Number(row.latency_ms) || 0) : null, meta];
+}
+const REVIEW_LOG_INSERT_COLUMNS = "review_log (id, item_key, kind, reviewed_at, grade, source, channel, latency_ms, meta_json)";
+const REVIEW_LOG_PLACEHOLDERS = "(?,?,?,?,?,?,?,?,?)";
 export async function appendReviewLog(rows) {
   const list = Array.isArray(rows) ? rows : [rows];
   let accepted = 0, refused = 0;
   for (const row of list) {
-    const id = row && row.id != null ? String(row.id).trim() : "";
-    const itemKey = row && row.item_key != null ? String(row.item_key).trim() : "";
-    const at = row && row.reviewed_at != null ? String(row.reviewed_at).trim() : "";
-    const source = row && row.source != null ? String(row.source).trim() : "";
-    const kind = row && row.kind != null ? String(row.kind) : "review";
-    if (!id || !itemKey || !at || !source || !_RL_KINDS[kind] ||
-        _badTargetKey(itemKey)) { refused++; continue; }
-    const grade = row.grade == null ? null : (Number(row.grade) || 0);
-    if (kind !== "seed" && kind !== "annul" && kind !== "mark" && kind !== "alias" && (grade == null || grade < 1 || grade > 4)) { refused++; continue; }
-    if (kind === "alias") { const KA = _KA(); if (!KA || !KA.validate(row).ok) { refused++; continue; } }
-    const meta = typeof row.meta_json === "string" ? row.meta_json : JSON.stringify(row.meta || {});
-    // P7.0a — зеркало серверного annul_without_target (learnerLogRepo): annul без цели —
-    // мусор, который сервер вечно реджектит → постоянный count-mismatch и heal-цикл синка.
-    if (kind === "annul") {
-      let target = null;
-      try { const m = JSON.parse(meta); target = m && m.annul_of != null ? String(m.annul_of).trim() : null; } catch (_) {}
-      if (!target) { refused++; continue; }
-    }
+    const values = reviewLogInsertArgs(row);
+    if (!values) { refused++; continue; }
     try {
-      await r(
-        `INSERT OR IGNORE INTO review_log (id, item_key, kind, reviewed_at, grade, source, channel, latency_ms, meta_json)
-         VALUES (?,?,?,?,?,?,?,?,?)`,
-        [id, itemKey, kind, at, (kind === "seed" || kind === "annul" || kind === "mark" || kind === "alias") ? null : grade, source,
-         row.channel != null ? String(row.channel) : null,
-         row.latency_ms != null ? (Number(row.latency_ms) || 0) : null, meta]);
-      if (kind === "alias") _aliasMapCache = null;
+      await r(`INSERT OR IGNORE INTO ${REVIEW_LOG_INSERT_COLUMNS} VALUES ${REVIEW_LOG_PLACEHOLDERS}`, values);
+      if (values[2] === "alias") _aliasMapCache = null;
       accepted++;
     } catch (_) { refused++; }
   }
   return { accepted, refused };
+}
+
+// One atomic statement per fetched cloud page; no transaction spanning browser
+// or network turns. RETURNING reports only actually inserted IDs. An alias page
+// stays sequential in the caller to preserve its before-append canonical mapping.
+export async function appendCloudReviewPage(rows) {
+  if (!Array.isArray(rows) || !rows.length || rows.length > 500 || rows.some(row => row?.kind === "alias"))
+    throw new Error("SYNC_EVENT_PAGE_INVALID");
+  const values = rows.map(reviewLogInsertArgs);
+  if (values.some(row => !row)) throw new Error("SYNC_EVENT_INVALID");
+  const inserted = await q(`INSERT INTO ${REVIEW_LOG_INSERT_COLUMNS}
+    VALUES ${values.map(() => REVIEW_LOG_PLACEHOLDERS).join(",")} ON CONFLICT(id) DO NOTHING RETURNING id`, values.flat());
+  return { accepted: values.length, insertedIds: inserted.map(row => String(row.id)) };
 }
 
 // Room Training premium release — one atomic grade commit. `review_log` is the event truth and
@@ -4514,7 +4533,7 @@ export async function reviewLogChecksum(sha1Hex) {
 // reviewedAt ms / scheme). Consumers-sweep: getSrsSchedule, getDueWithSource, dueCounts,
 // rankByWeakness, the P5 ring/recall ALL read these columns → this writer fills every one so none
 // reads a stale projection; ''-status passes every `status != 'ignore'` filter like 'new' did.
-export async function updateSrsState(itemKey, sched) {
+export async function updateSrsState(itemKey, sched, opts) {
   const lk = String(itemKey || "").trim();
   if (!lk || !sched || typeof sched !== "object") return false;
   const due = sched.due != null ? new Date(sched.due).toISOString() : null;
@@ -4531,7 +4550,7 @@ export async function updateSrsState(itemKey, sched) {
        sched.difficulty != null ? Number(sched.difficulty) : null, rvAt,
        sched.scheme != null ? String(sched.scheme) : "fsrs"]);
     return true;
-  } catch (_) { return false; }
+  } catch (e) { if (opts?.strict) throw e; return false; }
 }
 // R3.2 (ROOM_DUE_CONTINUITY) — «Сделано сегодня» by the SAME canon the server's getTodayActivity
 // uses (learnerGraphRepo): kind='review' ONLY (a skip is not «сделано»), annul-excluded, since the
@@ -4603,7 +4622,7 @@ export async function updateSrsSource(itemKey, source) {
 // НАВСЕГДА — due-кольцо планировало слово по отменённому грейду). Ручная ось НЕ трогается:
 // строка с реальным manual-статусом теряет только srs_*-колонки; чистый ''-carrier (P4.1)
 // удаляется целиком — Pass 15 бандл-мерджа такие строки и так дропает.
-export async function clearSrsState(itemKey) {
+export async function clearSrsState(itemKey, opts) {
   const lk = String(itemKey || "").trim();
   if (!lk) return false;
   try {
@@ -4620,7 +4639,7 @@ export async function clearSrsState(itemKey) {
          WHERE lemma_key = ?`, [lk]);
     }
     return true;
-  } catch (_) { return false; }
+  } catch (e) { if (opts?.strict) throw e; return false; }
 }
 // Recompute each item's derived SRS state by REPLAYING its merged review_log (recon B4 oracle:
 // state is a fold of the raw log, so a cross-surface merge = replay). PURE fold via the injected
@@ -4629,18 +4648,21 @@ export async function clearSrsState(itemKey) {
 // ('sent:…') carry no word_status row and are skipped by updateSrsState's lemma-only contract.
 // P7.0a: пустой фолд (annul-to-null) ⇒ ОЧИСТКА клиентской проекции (clearSrsState), не continue —
 // иначе клиент и сервер расходятся (сервер проекцию удаляет).
-export async function recomputeSrsFromLog(itemKeys) {
+export async function recomputeSrsFromLog(itemKeys, opts) {
   const FC = (typeof window !== "undefined") ? window.FsrsCore : null;
-  if (!FC || typeof FC.replay !== "function") return { recomputed: 0 };
   const keys = Array.from(new Set((Array.isArray(itemKeys) ? itemKeys : []).map((k) => String(k || "").trim()).filter(Boolean)));
+  if (!FC || typeof FC.replay !== "function") {
+    if (opts?.strict && keys.some(key => !key.startsWith("sent:"))) throw new Error("SRS_ENGINE_UNAVAILABLE");
+    return { recomputed: 0 };
+  }
   let recomputed = 0, cleared = 0;
   for (const key of keys) {
     if (key.indexOf("sent:") === 0) continue;   // sentence-card state lives in srs_cards.meta_json.fsrs, not word_status
     try {
-      const rows = await getReviewLogFolded(key);   // Д8-К3: one history per word
+      const rows = await getReviewLogFolded(key, opts);   // Д8-К3: one history per word
       const state = FC.replay(rows);
       if (!state || !(state.stability > 0)) {
-        if (await clearSrsState(key)) cleared++;
+        if (await clearSrsState(key, opts)) cleared++;
         continue;
       }
       const sched = {
@@ -4648,8 +4670,8 @@ export async function recomputeSrsFromLog(itemKeys) {
         reps: state.reps, lapses: state.lapses, stability: state.stability, difficulty: state.difficulty,
         reviewedAt: state.lastReviewedAt, scheme: "fsrs",
       };
-      if (await updateSrsState(key, sched)) recomputed++;
-    } catch (_) { /* per-key best-effort */ }
+      if (await updateSrsState(key, sched, opts)) recomputed++;
+    } catch (e) { if (opts?.strict) throw e; /* legacy best-effort */ }
   }
   return { recomputed, cleared };
 }

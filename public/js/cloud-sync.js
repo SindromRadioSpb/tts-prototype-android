@@ -58,13 +58,15 @@
   async function jfetch(method, path, body, opts) {
     var h = { "Content-Type": "application/json" };
     if (method !== "GET" && csrf()) h["X-LP-CSRF"] = csrf();
+    if (opts?.accountScope) h["X-LP-Account-Scope"] = opts.accountScope;
     var res = await fetch(path, {
       method: method, headers: h, credentials: "same-origin",
       signal: opts?.signal, cache: opts?.cache,
       body: body != null ? JSON.stringify(body) : undefined,
     });
     var json = null; try { json = await res.json(); } catch (_) {}
-    return { status: res.status, json: json, retryAfter: res.headers?.get("Retry-After") || null };
+    return { status: res.status, json: json, retryAfter: res.headers?.get("Retry-After") || null,
+      accountScope: res.headers?.get("X-LP-Account-Scope") || null };
   }
 
   // ── session ──────────────────────────────────────────────────────────────
@@ -175,7 +177,7 @@
     if (!up.ok) return { ...up, totals: totals };
     // review account: nothing went up, so the cursor stays where it was (the browser's own account still gets it all)
     if (up.readOnly) return { ok: true, readOnly: true, totals: totals };
-    await ldb.setSyncState(UP_CURSOR, String(up.cursor));
+    if (await ldb.setSyncState(UP_CURSOR, String(up.cursor)) === false) return syncIssue("review_cursor", "SYNC_CURSOR_WRITE_FAILED", ldb.getDbError?.());
     // §4.3 cutover: trust the cursor only after a full-scan verify reports 0 new server-side.
     var cutover = await ldb.getSyncState(CUTOVER_OK);
     if (!cutover) {
@@ -183,23 +185,34 @@
       var vf = await _uploadFrom(ldb, 0, "vf-" + Date.now(), vTotals);
       if (!vf.ok) return { ok: false, error: vf.error, status: vf.status, totals: totals };
       if (vTotals.new === 0) {
-        await ldb.setSyncState(CUTOVER_OK, "1");
+        if (await ldb.setSyncState(CUTOVER_OK, "1") === false) return syncIssue("review_cursor", "SYNC_CURSOR_WRITE_FAILED", ldb.getDbError?.());
       } else {
         // rows landed mid-scan (or a hole) — cursor catches up; next sync re-verifies
-        await ldb.setSyncState(UP_CURSOR, String(vf.cursor));
+        if (await ldb.setSyncState(UP_CURSOR, String(vf.cursor)) === false) return syncIssue("review_cursor", "SYNC_CURSOR_WRITE_FAILED", ldb.getDbError?.());
         totals.new += vTotals.new;
       }
     }
     return { ok: true, totals: totals };
   }
 
+  // Error codes cross the UI boundary, not SQL, text content or raw exceptions.
+  function syncIssue(stage, fallback, error) {
+    const code = [error?.code, error?.message].find(value =>
+      typeof value === "string" && /^(DB_[A-Z0-9_]{1,60}|SYNC_EVENT_[A-Z0-9_]{1,40}|SRS_ENGINE_UNAVAILABLE)$/.test(value));
+    return { ok: false, error: fallback, stage, ...(code ? { cause: code } : {}) };
+  }
+
   // ── download ─────────────────────────────────────────────────────────────
-  async function syncDown(ldb) {
+  function syncProgress(callback, update) {
+    try { if (typeof callback === "function") callback(update); } catch (_) {}
+  }
+  async function syncDown(ldb, opts = {}) {
     // Д8-К3: a device that ran an older version skipped the 'alias' events it did not know (appendReviewLog refused
     // them, the cursor moved on) — once, re-read the log from the start; INSERT OR IGNORE dedupes the rest
     if (!(await ldb.getSyncState(ALIAS_REPULL))) {
-      await ldb.setSyncState(DOWN_CURSOR, "0");
-      await ldb.setSyncState(ALIAS_REPULL, new Date().toISOString());
+      if (await ldb.setSyncState(DOWN_CURSOR, "0") === false ||
+          await ldb.setSyncState(ALIAS_REPULL, new Date().toISOString()) === false)
+        return syncIssue("review_cursor", "SYNC_CURSOR_WRITE_FAILED");
     }
     var afterRid = Number(await ldb.getSyncState(DOWN_CURSOR)) || 0;
     var addedKeys = new Set(); var pulled = 0; var lwwApplied = 0;
@@ -207,33 +220,40 @@
       var r = await jfetch("GET", "/api/learner/log?limit=" + BATCH_DOWN + "&after_rid=" + afterRid);
       if (r.status !== 200 || !r.json || !r.json.ok) return { ok: false, status: r.status, error: (r.json && r.json.error) || "READ_FAILED" };
       var rows = r.json.rows || [];
+      if (!Array.isArray(rows) || rows.length > BATCH_DOWN) return syncIssue("review_page", "SYNC_EVENT_PAGE_INVALID");
       if (!rows.length) break;
+      const nextRid = Number(r.json.next_rid);
+      if (!Number.isSafeInteger(nextRid) || nextRid <= afterRid) return syncIssue("review_cursor", "SYNC_CURSOR_STALLED");
       // Projection keys include rows already inserted by an interrupted prior attempt.
       // The cursor is the commit boundary, not INSERT novelty: retrying a page must retry
       // every derived write that was supposed to precede that cursor.
       var pageSrsKeys = new Set(); var pageMarkKeys = new Set(); var pageAliasKeys = new Set();
-      for (var i = 0; i < rows.length; i++) {
-        var w = rows[i];
-        // Д8-К3: the keys an alias touches are read BEFORE it is appended (the word the old key belonged to)
-        if (w.kind === "alias" && typeof ldb.aliasTouchedKeys === "function") {
-          try { (await ldb.aliasTouchedKeys([w])).forEach(function (k) { pageAliasKeys.add(k); }); } catch (_) {}
+      const collect = (w, added) => {
+        if (added) { addedKeys.add(String(w.item_key)); pulled++; }
+        if (w.kind === "seed" || w.kind === "review" || w.kind === "annul") pageSrsKeys.add(String(w.item_key));
+        if (w.kind === "mark") pageMarkKeys.add(String(w.item_key));
+      };
+      try {
+        if (typeof ldb.appendCloudReviewPage === "function" && !rows.some(w => w?.kind === "alias")) {
+          const batch = await ldb.appendCloudReviewPage(rows);
+          if (batch?.accepted !== rows.length || !Array.isArray(batch.insertedIds))
+            return { ...syncIssue("review_append", "SYNC_EVENT_REJECTED"), pulled };
+          const ids = new Set(batch.insertedIds);
+          for (const w of rows) collect(w, ids.delete(String(w.id).trim()));
+        } else {
+          for (const w of rows) {
+            if (w.kind === "alias" && typeof ldb.aliasTouchedKeys === "function")
+              (await ldb.aliasTouchedKeys([w], { strict: true })).forEach(k => pageAliasKeys.add(k));
+            const isNew = !(await ldb.hasReviewLogRow(w.id));
+            const res = await ldb.appendReviewLog({
+              id: w.id, item_key: w.item_key, kind: w.kind, reviewed_at: w.reviewed_at,
+              grade: w.grade, source: w.source, channel: w.channel, latency_ms: w.latency_ms, meta_json: w.meta_json,
+            });
+            if (res?.accepted !== 1) return { ...syncIssue("review_append", "SYNC_EVENT_REJECTED", ldb.getDbError?.()), pulled };
+            collect(w, isNew);
+          }
         }
-        // per-row existence pre-check: appendReviewLog's OR IGNORE can't tell new from dup,
-        // and we need the NEW item_keys for the projection recompute (§4.3: before repaint).
-        var isNew = !(await ldb.hasReviewLogRow(w.id));
-        var res = await ldb.appendReviewLog({
-          id: w.id, item_key: w.item_key, kind: w.kind, reviewed_at: w.reviewed_at,
-          grade: w.grade, source: w.source, channel: w.channel, latency_ms: w.latency_ms,
-          meta_json: w.meta_json,
-        });
-        if (isNew && res && res.accepted >= 1) {
-          addedKeys.add(String(w.item_key)); pulled++;
-        }
-        if (res && res.accepted >= 1 && (w.kind === "seed" || w.kind === "review" || w.kind === "annul")) {
-          pageSrsKeys.add(String(w.item_key));
-        }
-        if (res && res.accepted >= 1 && w.kind === "mark") pageMarkKeys.add(String(w.item_key));
-      }
+      } catch (e) { return { ...syncIssue("review_append", "SYNC_EVENT_WRITE_FAILED", e), pulled }; }
       // P7.0c (критика R13, crash-window): recompute ключей СТРАНИЦЫ ДО продвижения
       // курсора. Раньше один recompute шёл ПОСЛЕ всего цикла — краш вкладки между
       // сохранением курсора и рекомпьютом терял addedKeys НАВСЕГДА: для annul-to-null
@@ -242,12 +262,12 @@
       // слову нет). Recompute идемпотентен — повтор страницы после ретрая безопасен;
       // провал вызова НЕ продвигает курсор (следующий sync дотянет, OR IGNORE дедупит).
       if (pageAliasKeys.size && typeof ldb.applyAliasProjection === "function") {
-        try { await ldb.applyAliasProjection(Array.from(pageAliasKeys)); }
-        catch (e) { return { ok: false, error: "ALIAS_PROJECTION_FAILED", pulled: pulled }; }
+        try { await ldb.applyAliasProjection(Array.from(pageAliasKeys), { strict: true }); }
+        catch (e) { return { ...syncIssue("review_alias", "ALIAS_PROJECTION_FAILED", e), pulled }; }
       }
       if (pageSrsKeys.size && typeof ldb.recomputeSrsFromLog === "function") {
-        try { await ldb.recomputeSrsFromLog(Array.from(pageSrsKeys)); }
-        catch (e) { return { ok: false, error: "RECOMPUTE_FAILED", pulled: pulled }; }
+        try { await ldb.recomputeSrsFromLog(Array.from(pageSrsKeys), { strict: true }); }
+        catch (e) { return { ...syncIssue("review_srs", "RECOMPUTE_FAILED", e), pulled }; }
       }
       // Manual-axis LWW is part of the same page projection commit. Applying it after
       // setSyncState created a permanent stale-state hole when the tab/PWA closed there.
@@ -257,20 +277,22 @@
         }
         for (const mk0 of pageMarkKeys) {
           try {
-            var mk = typeof ldb.canonicalKey === "function" ? await ldb.canonicalKey(mk0) : mk0;   // Д8-К3
-            var target = await ldb.lastMarkStatus(mk);
+            var mk = typeof ldb.canonicalKey === "function" ? await ldb.canonicalKey(mk0, { strict: true }) : mk0;   // Д8-К3
+            var target = await ldb.lastMarkStatus(mk, { strict: true });
             if (target == null) continue;
-            var current = await ldb.getWordStatus(mk);
+            var current = await ldb.getWordStatus(mk, { strict: true });
             if (String(current || "") !== String(target)) {
               var applied = await ldb.applyWordStatusFromSync(mk, String(target));
-              if (applied !== true) return { ok: false, error: "MARK_PROJECTION_FAILED", pulled: pulled };
+              if (applied !== true) return { ...syncIssue("review_mark", "MARK_PROJECTION_FAILED", ldb.getDbError?.()), pulled };
               lwwApplied++;
             }
-          } catch (_) { return { ok: false, error: "MARK_PROJECTION_FAILED", pulled: pulled }; }
+          } catch (e) { return { ...syncIssue("review_mark", "MARK_PROJECTION_FAILED", e), pulled }; }
         }
       }
-      afterRid = Number(r.json.next_rid) || afterRid;
-      await ldb.setSyncState(DOWN_CURSOR, String(afterRid));
+      if (await ldb.setSyncState(DOWN_CURSOR, String(nextRid)) === false)
+        return { ...syncIssue("review_cursor", "SYNC_CURSOR_WRITE_FAILED", ldb.getDbError?.()), pulled };
+      afterRid = nextRid;
+      syncProgress(opts.onProgress, { stage: "review_download", pulled });
       if (rows.length < BATCH_DOWN) break;
     }
     // recompute уже прошёл по-странично ДО каждого продвижения курсора (см. цикл выше).
@@ -285,12 +307,15 @@
         typeof ldb.getAllWordStatuses !== "function" || typeof ldb.applyWordStatusFromSync !== "function") {
       return { ok: false, error: "PROJECTION_HEAL_UNSUPPORTED" };
     }
+    let stage = "projection_keys";
     try {
       var srsRows = await ldb.dbQuery(
         "SELECT DISTINCT item_key FROM review_log WHERE kind IN ('seed','review','annul') AND item_key NOT LIKE 'sent:%'", []);
       var srsKeys = Array.from(new Set((srsRows || []).map(function (r) { return String(r.item_key || ""); }).filter(Boolean)));
-      if (srsKeys.length) await ldb.recomputeSrsFromLog(srsKeys);
+      stage = "projection_srs";
+      if (srsKeys.length) await ldb.recomputeSrsFromLog(srsKeys, { strict: true });
 
+      stage = "projection_marks";
       var markRows = await ldb.dbQuery(
         "SELECT item_key, meta_json FROM review_log WHERE kind = 'mark' ORDER BY reviewed_at ASC, id ASC", []);
       var latest = new Map();
@@ -299,21 +324,21 @@
         try { var meta = JSON.parse(row.meta_json || "{}"); if (meta.status != null) status = String(meta.status); } catch (_) {}
         // Д8-К3: a mark on an aliased-away key belongs to its word (ascending order → the word's latest mark wins)
         var rkey = String(row.item_key || ""), mkey = rkey;
-        if (mkey && typeof ldb.canonicalKey === "function") { try { mkey = await ldb.canonicalKey(mkey); } catch (_) {} }
+        if (mkey && typeof ldb.canonicalKey === "function") mkey = await ldb.canonicalKey(mkey, { strict: true });
         if (mkey !== rkey && status === "") continue;   // an absorbed spelling's clear is not the word's (KeyAliasCore.foldMarks)
         if (mkey && status != null) latest.set(mkey, status);
       }
-      var current = await ldb.getAllWordStatuses(); var applied = 0;
+      var current = await ldb.getAllWordStatuses({ strict: true }); var applied = 0;
       for (const entry of latest.entries()) {
         if (String((current && current[entry[0]]) || "") === entry[1]) continue;
         if (await ldb.applyWordStatusFromSync(entry[0], entry[1]) !== true) {
-          return { ok: false, error: "MARK_PROJECTION_FAILED" };
+          return syncIssue(stage, "MARK_PROJECTION_FAILED", ldb.getDbError?.());
         }
         applied++;
       }
       return { ok: true, srsKeys: srsKeys.length, markKeys: latest.size, applied: applied };
     } catch (e) {
-      return { ok: false, error: "PROJECTION_HEAL_FAILED" };
+      return syncIssue(stage, "PROJECTION_HEAL_FAILED", e);
     }
   }
 
@@ -507,6 +532,23 @@
     return { ok: false, error: 'ARTIFACT_DOWNLOAD_RATE_LIMITED', retryAfterMs };
   }
 
+  const isPoisonedDatabase = code => ["DB_TRANSACTION_ABORTED", "DB_STORAGE_CLOSE_FAILED", "DB_WORKER_CRASHED"].includes(code);
+  function isolateArtifactPayload(payload, key) {
+    const lib = payload?.library || payload;
+    if (!Array.isArray(lib?.texts) || lib.texts.length !== 1) return null;
+    const row = lib.texts[0];
+    if (String(row?.text_key || row?.text?.text_key || "") !== key) return null;
+    return { texts: [row], audio_assets: Array.isArray(lib.audio_assets) ? lib.audio_assets : [] };
+  }
+  async function getArtifactBounded(path, accountScope) {
+    const signal = typeof globalThis.AbortSignal?.timeout === "function" ? AbortSignal.timeout(45000) : undefined;
+    try { return await jfetch("GET", path, undefined, { signal, accountScope, cache: "no-store" }); }
+    catch (e) {
+      if (signal?.aborted) throw Object.assign(new Error("ARTIFACT_TIMEOUT"), { code: "ARTIFACT_TIMEOUT" });
+      throw e;
+    }
+  }
+
   async function syncArtifacts(ldb, session, opts) {
     opts = opts || {};
     var consents = (session && session.consents) || {};
@@ -520,7 +562,7 @@
     // 403-ит list/get/put), но delete-интенты дренируются — right-to-delete работает под
     // любой версией (§6.7). ☁-модал показывает амбер-строку re-consent.
     if (String(consents.cloud_texts.version || "") !== CLOUD_TEXTS_CONSENT_VERSION) {
-      if (typeof ldb.listArtifactIntents === "function") {
+      if (!opts.downloadOnly && typeof ldb.listArtifactIntents === "function") {
         try {
           var vIntents = await ldb.listArtifactIntents();
           for (var vi = 0; vi < vIntents.length; vi++) {
@@ -543,7 +585,7 @@
     var out = { ok: true, uploaded: 0, downloaded: 0, updated: 0, upSkipped: 0, failed: [], nearCap: 0, state: null, intents: 0, tombstoned: 0 };
     // P2 §6.6 — разовый heal dangling occurrences (годы delete+reimport копили строки с
     // мёртвыми sentence-id; mode:'replace' далее не создаёт новых).
-    if (typeof ldb.healDanglingOccurrences === "function") {
+    if (!opts.downloadOnly && typeof ldb.healDanglingOccurrences === "function") {
       try {
         if ((await ldb.getSyncState("occ_dangle_healed_v1")) !== "1") {
           await ldb.healDanglingOccurrences();
@@ -554,7 +596,7 @@
     // P2 §6.5 — дренаж delete/undelete-интентов ДО list (и до любого UP): удаление, сделанное
     // в Студии офлайн, доезжает раньше, чем чей-либо UP успеет ресурректить. Per-intent
     // best-effort: 4xx-ответ снимает интент (не ретраить вечно), сбой сети оставляет в очереди.
-    if (typeof ldb.listArtifactIntents === "function") {
+    if (!opts.downloadOnly && typeof ldb.listArtifactIntents === "function") {
       try {
         var intents = await ldb.listArtifactIntents();
         for (var ii = 0; ii < intents.length; ii++) {
@@ -570,11 +612,14 @@
         }
       } catch (_) {}
     }
-    var listRes = await jfetch("GET", "/api/learner/artifacts");
+    const accountScope = opts.downloadOnly ? String(session.user?.id || "") : null;
+    if (opts.downloadOnly && !accountScope) return { ok: false, error: "ARTIFACT_ACCOUNT_CHANGED" };
+    var listRes = await jfetch("GET", "/api/learner/artifacts", undefined, { accountScope, cache: "no-store" });
     if (listRes.status === 429) return artifactRateLimited(listRes, session);
     if (listRes.status !== 200 || !listRes.json || !listRes.json.ok) {
       return { ok: false, error: (listRes.json && listRes.json.error) || "ARTIFACTS_LIST_FAILED", status: listRes.status };
     }
+    if (accountScope && listRes.accountScope !== accountScope) return { ok: false, error: "ARTIFACT_ACCOUNT_CHANGED" };
     var server = new Map((listRes.json.rows || []).map(function (r) { return [String(r.artifact_key), String(r.updated_at)]; }));
     var serverState = listRes.json.state || null;   // additive-поле; старый сервер его не шлёт
     var local = await ldb.listOwnTextsForSync();
@@ -583,7 +628,7 @@
     // удалённое своим UP'ом раньше, чем узнает об удалении). LWW: локальная копия НОВЕЕ
     // deleted_at → живёт, её UP снимет tombstone («правка воскрешает»).
     var tombs = (listRes.json.tombstones || []);
-    if (tombs.length && typeof ldb.deleteText === "function") {
+    if (!opts.downloadOnly && tombs.length && typeof ldb.deleteText === "function") {
       var deadKeys = new Set();
       for (var ti = 0; ti < tombs.length; ti++) {
         var tb = tombs[ti];
@@ -606,7 +651,7 @@
     // UP: new or locally-newer texts. PER-TEXT BEST-EFFORT: один негабаритный/битый текст не
     // должен абортить остальные 80 (урок owner-верифи 2026-07-05: «в облаке 0» при 81 локально —
     // и ошибка была НЕВИДИМА). Каждый провал — в failed[] с причиной, наружу и в console.
-    for (var i = 0; i < local.length; i++) {
+    for (var i = 0; !opts.downloadOnly && i < local.length; i++) {
       var t = local[i];
       try {
         var srvAt = server.get(t.text_key);
@@ -657,7 +702,7 @@
         try { console.warn("[cloud-sync] artifact export/PUT threw:", t.title, e); } catch (_) {}
       }
     }
-    if (slim && !migrated && !out.failed.length) { try { await ldb.setSyncState("slim_migrated", "1"); } catch (_) {} }
+    if (!opts.downloadOnly && slim && !migrated && !out.failed.length) { try { await ldb.setSyncState("slim_migrated", "1"); } catch (_) {} }
     // DOWN: missing or server-newer texts
     // Perf 2026-10-31: a server artifact whose key exists locally only as a CORPUS copy (excluded
     // from `local` above) imported as mode:'skip' on every sync — 35 GET + import per open on the
@@ -673,18 +718,32 @@
     } catch (_) { presentKeys = null; }
     let downRetryUsed = false;
     const downEntries = Array.from(server);
+    const usable = (key, stamp) => {
+      const row = localByKey.get(key);
+      return !!row && (opts.downloadOnly || Date.parse(row.updated_at) >= Date.parse(stamp));
+    };
+    out.coverage = { total: server.size, pending: downEntries.filter(([key, stamp]) =>
+      !usable(key, stamp) && !(presentKeys?.has(key) && !localByKey.has(key) && reconciled[key] === stamp)).length };
+    const notify = () => syncProgress(opts.onProgress, { stage: "artifacts", ...out.coverage });
+    notify();
+    let sinceNotify = 0;
+    const seenSynchronized = (key, stamp) => {
+      localByKey.set(key, { text_key: key, updated_at: stamp });
+      out.coverage.pending = Math.max(0, out.coverage.pending - 1);
+      if (++sinceNotify % 16 === 0 || !out.coverage.pending) notify();
+    };
     for (let downIndex = 0; downIndex < downEntries.length; downIndex++) {
       const entry = downEntries[downIndex];
       var key = entry[0], srvUpdated = entry[1];
       var loc = localByKey.get(key);
-      if (loc && Date.parse(loc.updated_at) >= Date.parse(srvUpdated)) continue;
+      if (usable(key, srvUpdated)) continue;
       var presentAsCorpus = !loc && !!presentKeys && presentKeys.has(key);
       if (presentAsCorpus && reconciled[key] === srvUpdated) continue;
       const artifactPath = "/api/learner/artifacts/get?key=" + encodeURIComponent(key)
         + (typeof ldb.applyPersonalCatalogPlan === 'function' ? '&catalog=1' : '');
       let got;
       try {
-        got = await jfetch("GET", artifactPath);
+        got = await getArtifactBounded(artifactPath, accountScope);
         if (got.status === 429 && !downRetryUsed) {
           const delay = artifactRetryDelay(got.retryAfter);
           if (delay <= 60000) {
@@ -697,12 +756,12 @@
             local = await ldb.listOwnTextsForSync();
             localByKey = new Map(local.map(t => [t.text_key,t]));
             loc = localByKey.get(key);
-            if (loc && Date.parse(loc.updated_at) >= Date.parse(srvUpdated)) continue;
-            got = await jfetch("GET", artifactPath);
+            if (usable(key, srvUpdated)) { seenSynchronized(key, srvUpdated); continue; }
+            got = await getArtifactBounded(artifactPath, accountScope);
           }
         }
-      } catch (_) {
-        out.failed.push({ key, error: 'ARTIFACT_NETWORK_FAILED' });
+      } catch (e) {
+        out.failed.push({ key, error: e?.code === 'ARTIFACT_TIMEOUT' ? e.code : 'ARTIFACT_NETWORK_FAILED' });
         continue;
       }
       if (got.status === 429) {
@@ -710,11 +769,22 @@
         out.failed.push({ key, error: out.error });
         break; // next sync recomputes pending keys; do not burn the remaining budget
       }
+      if (got.status === 401 || got.json?.error === "ARTIFACT_ACCOUNT_CHANGED" ||
+          (got.status === 200 && accountScope && got.accountScope !== accountScope)) {
+        out.failed.push({ key, error: "ARTIFACT_ACCOUNT_CHANGED" });
+        out.error = "ARTIFACT_ACCOUNT_CHANGED";
+        break;
+      }
       if (got.status !== 200 || !got.json || !got.json.ok) {
         out.failed.push({ key, error: got.status !== 200 ? 'ARTIFACT_GET_HTTP_' + got.status : 'ARTIFACT_GET_INVALID' });
         continue;
       }
-      if (loc && /^assistant:ao_[0-9a-f]{24}$/.test(key)) {
+      const installPayload = opts.downloadOnly ? isolateArtifactPayload(got.json.payload, key) : got.json.payload;
+      if (!installPayload) {
+        out.failed.push({ key, error: "ARTIFACT_GET_INVALID" });
+        continue;
+      }
+      if (!opts.downloadOnly && loc && /^assistant:ao_[0-9a-f]{24}$/.test(key)) {
         const payload=got.json.payload;
         const installer=globalThis.PlaybackSource?.applySyncedAssistantTiming;
         if (!installer && (payload?.texts || payload?.library?.texts)?.[0]?.source_meta?.assistant_video_timing) continue;
@@ -724,6 +794,7 @@
             const media=await installer(ldb,loc,payload,got.json.updated_at,code=>{refusal=code;});
             if (media==='applied'||media==='editorial-applied') {
               out.mediaUpdated=(out.mediaUpdated||0)+1;
+              seenSynchronized(key, srvUpdated);
               if (typeof window!=='undefined') window.dispatchEvent(new CustomEvent('playback-source-changed',{detail:{textId:String(loc.id),editorial:media==='editorial-applied'}}));
               continue;
             }
@@ -734,8 +805,10 @@
               const remoteText=(payload?.texts || payload?.library?.texts)?.[0];
               const remoteRevision=remoteText?.source_meta?.playback_source?.revision||0;
               const localRevision=globalThis.PlaybackSource?.parseMeta(current?.source_meta_json)?.playback_source?.revision||0;
-              if(current?.updated_at!==got.json.updated_at && remoteRevision>localRevision)
-                out.failed.push({key,title:loc.title,error:refusal||'ASSISTANT_VIDEO_SYNC_STALE'});
+              const currentEnough = current && (Date.parse(current.updated_at) >= Date.parse(srvUpdated)
+                || (remoteRevision > 0 && localRevision >= remoteRevision));
+              if (currentEnough) seenSynchronized(key, srvUpdated);
+              else out.failed.push({key,title:loc.title,error:refusal||'ASSISTANT_VIDEO_SYNC_STALE'});
               continue; // Never replace the bundle after a refused in-place merge.
             }
           } catch(error) {
@@ -749,21 +822,31 @@
         // внутри sp_text (сбой импорта откатывает — старый текст цел; раньше deleteText шёл ДО
         // импорта и сбой глотался = локальная потеря) + снапшот в lww_replace_backups + чистка
         // occurrences; закладки/occurrences восстанавливаются из самого slim-бандла.
-        var imp = await ldb.importBundle(got.json.payload, {
+        var imp = await ldb.importBundle(installPayload, {
           mode: loc ? "replace" : "skip",
+          ...(opts.downloadOnly ? { reconcileCanon: false } : {}),
           expectedVersion: loc ? { id: loc.id, updated_at: loc.updated_at } : null,
         });
         if (imp?.conflicts > 0) out.failed.push({ key, error: 'ARTIFACT_LOCAL_VERSION_CHANGED' });
-        else if (imp && imp.imported >= 1) { if (loc) out.updated++; else out.downloaded++; }
-        else if (presentAsCorpus && imp && imp.skipped >= 1) { reconciled[key] = srvUpdated; reconciledDirty = true; }
-        else if (!imp || !(imp.skipped >= 1) || imp.errors?.length) out.failed.push({ key, error: 'ARTIFACT_LOCAL_IMPORT_FAILED' });
+        else if (imp && imp.imported >= 1) { if (loc) out.updated++; else out.downloaded++; seenSynchronized(key, srvUpdated); }
+        else if (presentAsCorpus && imp?.skipped >= 1 && !imp.errors?.length) {
+          reconciled[key] = srvUpdated; reconciledDirty = true; seenSynchronized(key, srvUpdated);
+        } else if (imp?.skipped >= 1 && !imp.errors?.length) {
+          // Another tab can win the import while this request is in flight.
+          const current = (await ldb.listOwnTextsForSync()).find(row => row.text_key === key);
+          if (current && (opts.downloadOnly || Date.parse(current.updated_at) >= Date.parse(srvUpdated)))
+            seenSynchronized(key, srvUpdated);
+          else out.failed.push({ key, error: 'ARTIFACT_RECONCILIATION_PENDING' });
+        } else out.failed.push({ key, error: 'ARTIFACT_LOCAL_IMPORT_FAILED' });
       } catch (e3) {
         out.failed.push({ key, error: e3?.code || 'ARTIFACT_LOCAL_IMPORT_FAILED' });
+        if (isPoisonedDatabase(e3?.code)) { out.error = e3.code; break; }
       }
     }
-    try { await syncPersonalCatalog(ldb, session, out); }
+    if (isPoisonedDatabase(out.error) || out.error === "ARTIFACT_ACCOUNT_CHANGED") return { ...out, ok: false };
+    try { if (!opts.downloadOnly) await syncPersonalCatalog(ldb, session, out); }
     catch (e) { out.failed.push({error:'CATALOG_SYNC_FAILED',detail:String(e && e.message || e)}); }
-    try { if (!out.retryAfterMs && out.error !== 'ARTIFACT_DOWNLOAD_RATE_LIMITED') await repairOpenAssistantLayer(ldb, local, server, session.user?.id); }
+    try { if (!opts.downloadOnly && !out.retryAfterMs && out.error !== 'ARTIFACT_DOWNLOAD_RATE_LIMITED') await repairOpenAssistantLayer(ldb, local, server, session.user?.id); }
     catch (e) { out.failed.push({ error: 'ASSISTANT_LAYER_SYNC', detail: String(e && e.message || e) }); }
     if (reconciledDirty) {
       try {
@@ -772,12 +855,13 @@
         await ldb.setSyncState(DOWN_RECONCILED, JSON.stringify(keep));
       } catch (_) {}
     }
+    if (out.coverage.pending && !out.failed.length) out.failed.push({ error: "ARTIFACT_RECONCILIATION_PENDING" });
     if (out.failed.length) out.ok = false;
     if (out.error === 'ARTIFACT_DOWNLOAD_RATE_LIMITED') return out;
     // state_bundle — ПОСЛЕ текстов (§1.3: якоря state-occurrences резолвятся по text_key
     // уже-импортированных текстов). forceDown после LWW-replace: replace снёс occurrences
     // канонических заметок этого текста — state re-apply их возвращает (merge идемпотентен).
-    if (slim) {
+    if (!opts.downloadOnly && slim) {
       try {
         out.state = await _syncState(ldb, serverState, { manual: !opts.auto, forceDown: out.updated > 0 });
         if (out.state && out.state.nearCap) out.nearCap++;
@@ -876,77 +960,146 @@
   }
 
   // ── full cycle + reconciliation ──────────────────────────────────────────
-  async function fullSync(ldb, opts) {
-    var session = await me();
-    if (!session) return { ok: false, error: "UNAUTHENTICATED" };
-    // §4.7 backfill at cutover: manual разметка asserted BEFORE mark-emission existed gets its
-    // synthetic mark rows ONCE, so the historic axis rides the same log channel (idempotent).
+  async function syncReviewTransport(ldb, opts) {
     try {
-      if (!(await ldb.getSyncState(CUTOVER_OK)) && typeof ldb.backfillMarkRows === "function") {
+      if (!(await ldb.getSyncState(CUTOVER_OK)) && typeof ldb.backfillMarkRows === "function")
         await ldb.backfillMarkRows();
-      }
     } catch (_) {}
-    var up = await syncUp(ldb);
-    if (!up.ok) return up;
-    var down = await syncDown(ldb);
-    if (!down.ok) return down;
-    // Repair old cursor-crossed projection holes exactly once per semantics version. The
-    // marker is written only after a complete rebuild; a close/error retries next sync.
-    try {
-      if (String(await ldb.getSyncState(PROJECTION_HEAL_KEY) || "") !== PROJECTION_HEAL_VERSION) {
-        var projectionHeal = await healLocalProjections(ldb);
-        if (!projectionHeal.ok) return projectionHeal;
-        await ldb.setSyncState(PROJECTION_HEAL_KEY, PROJECTION_HEAL_VERSION);
-      }
-    } catch (_) { return { ok: false, error: "PROJECTION_HEAL_FAILED" }; }
-    // P7.0a heal: смена семантики фолда (FsrsCore.ENGINE_VERSION, annul-aware v2) →
-    // ОДНОРАЗОВЫЙ пересчёт всех локальных ключей с annul-строками. Обычный recompute
-    // трогает только ключи НОВЫХ down-sync строк — annul-строка, пришедшая ДО апгрейда
-    // движка (SW-кэш), фолдилась как neutral и без heal-а больше никогда не пересчиталась
-    // бы (version-skew, критика wf_1bf34023).
-    try {
-      var FCv = (typeof self !== "undefined" && self.FsrsCore) ? self.FsrsCore : null;
-      if (FCv && typeof ldb.dbQuery === "function" && typeof ldb.recomputeSrsFromLog === "function") {
-        var seen = await ldb.getSyncState("annul_engine_v");
-        if (String(seen || "") !== String(FCv.ENGINE_VERSION)) {
-          var aRows = await ldb.dbQuery("SELECT DISTINCT item_key FROM review_log WHERE kind = 'annul'", []);
-          var aKeys = (aRows || []).map(function (r) { return String(r.item_key); }).filter(Boolean);
-          if (aKeys.length) await ldb.recomputeSrsFromLog(aKeys);
-          await ldb.setSyncState("annul_engine_v", String(FCv.ENGINE_VERSION));
-        }
-      }
-    } catch (_) {}
-    // §4.3 постоянная reconciliation, встроенная в каждый цикл: после полного двустороннего
-    // синка local == server; расхождение (напр. унаследованная дыра v1-курсора) → ОДИН
-    // авто-heal: сброс курсоров → полный re-verify-upload + полный re-download (идемпотентно).
-    var healed = false, localN = null, serverN = null;
+    let up;
+    try { up = await syncUp(ldb); }
+    catch (e) { return syncIssue("review_upload", "SYNC_REVIEW_UPLOAD_FAILED", e); }
+    if (!up.ok) return { stage: "review_upload", ...up };
+    let down;
+    try { down = await syncDown(ldb, opts); }
+    catch (e) { return syncIssue("review_download", "SYNC_REVIEW_DOWNLOAD_FAILED", e); }
+    if (!down.ok) return { stage: "review_download", ...down, up: up.totals };
+    let healed = false, localN = null, serverN = null;
     try {
       localN = await ldb.countReviewLog();
-      var c = await jfetch("GET", "/api/learner/counts");
+      const c = await jfetch("GET", "/api/learner/counts");
       serverN = c.json && c.json.ok ? Number(c.json.review_log) : null;
-      if (serverN != null && serverN !== localN && !(opts && opts.noHeal)) {
-        await ldb.setSyncState(UP_CURSOR, "");
-        await ldb.setSyncState(CUTOVER_OK, "");
-        await ldb.setSyncState(DOWN_CURSOR, "");
-        var again = await fullSync(ldb, { noHeal: true, auto: !!(opts && opts.auto) });
-        if (!again || !again.ok) return again || { ok: false, error: "RECONCILE_FAILED" };
-        if (again.ok) {
-          healed = true;
-          up = { totals: again.up }; up.ok = true; up.totals = again.up;
-          down.pulled = (down.pulled || 0) + ((again.down && again.down.pulled) || 0);
-          localN = again.counts ? again.counts.local : await ldb.countReviewLog();
-          serverN = again.counts ? again.counts.cloud : serverN;
+      if (serverN != null && serverN !== localN && !opts.noHeal) {
+        // A bounded re-verify of the event log only: never re-download artifacts
+        // or enter the projection stage twice from this reconciliation.
+        for (const k of [UP_CURSOR, CUTOVER_OK, DOWN_CURSOR]) {
+          if (await ldb.setSyncState(k, "") === false)
+            return syncIssue("review_cursor", "SYNC_CURSOR_WRITE_FAILED", ldb.getDbError?.());
         }
+        const again = await syncReviewTransport(ldb, { ...opts, noHeal: true });
+        if (!again.ok) return again;
+        healed = true;
+        up = { ok: true, totals: again.up };
+        down.pulled += again.down.pulled || 0;
+        down.lwwApplied += again.down.lwwApplied || 0;
+        localN = again.counts.local; serverN = again.counts.cloud;
       }
     } catch (_) {}
-    // CLG-P5.5 — class-B artifacts ride the same cycle (consent-gated; no-op otherwise)
-    var artifacts = null;
-    try { artifacts = await syncArtifacts(ldb, session, { auto: !!(opts && opts.auto) }); } catch (e) { artifacts = { ok: false, error: String(e && e.message || e) }; }
-    try { await ldb.setSyncState(LAST_SYNC, new Date().toISOString()); } catch (_) {}
-    // Ф1.2c: a material waiting for its cloud copy (the «Перевод» order) may have it now.
-    try { if (typeof window !== "undefined" && window.dispatchEvent) window.dispatchEvent(new CustomEvent("lp:cloud-synced")); } catch (_) {}
-    return { ok: true, up: up.totals, down: { pulled: down.pulled, lwwApplied: down.lwwApplied || 0 }, healed: healed,
-             artifacts: artifacts, counts: { local: localN, cloud: serverN }, user: session.user };
+    return { ok: true, healed, up: up.totals, down: { pulled: down.pulled, lwwApplied: down.lwwApplied || 0 },
+      counts: { local: localN, cloud: serverN } };
+  }
+
+  async function syncReviewProjections(ldb) {
+    let stage = "projection_marker";
+    try {
+      if (String(await ldb.getSyncState(PROJECTION_HEAL_KEY) || "") !== PROJECTION_HEAL_VERSION) {
+        const result = await healLocalProjections(ldb);
+        if (!result.ok) return result;
+        if (await ldb.setSyncState(PROJECTION_HEAL_KEY, PROJECTION_HEAL_VERSION) === false)
+          return syncIssue(stage, "PROJECTION_HEAL_FAILED", ldb.getDbError?.());
+      }
+      stage = "projection_annul";
+      const FCv = typeof self !== "undefined" ? self.FsrsCore : null;
+      if (FCv && typeof ldb.dbQuery === "function" && typeof ldb.recomputeSrsFromLog === "function" &&
+          String(await ldb.getSyncState("annul_engine_v") || "") !== String(FCv.ENGINE_VERSION)) {
+        const rows = await ldb.dbQuery("SELECT DISTINCT item_key FROM review_log WHERE kind = 'annul'", []);
+        const keys = Array.from(new Set((rows || []).map(row => String(row.item_key || "")).filter(Boolean)));
+        if (keys.length) await ldb.recomputeSrsFromLog(keys, { strict: true });
+        if (await ldb.setSyncState("annul_engine_v", String(FCv.ENGINE_VERSION)) === false)
+          return syncIssue(stage, "PROJECTION_HEAL_FAILED", ldb.getDbError?.());
+      }
+      return { ok: true };
+    } catch (e) { return syncIssue(stage, "PROJECTION_HEAL_FAILED", e); }
+  }
+
+  const recoveryFlights = new WeakMap();
+  async function waitForRecovery(ldb) {
+    let run = recoveryFlights.get(ldb);
+    if (!run) {
+      run = Promise.resolve().then(() => ldb.recoverLocalDB())
+        .then(() => ({ ok: true }), e => syncIssue("database_recovery", "SYNC_LOCAL_RECOVERY_FAILED", e))
+        .finally(() => { if (recoveryFlights.get(ldb) === run) recoveryFlights.delete(ldb); });
+      recoveryFlights.set(ldb, run);
+    }
+    let timer;
+    try {
+      return await Promise.race([run, new Promise(resolve => {
+        timer = setTimeout(() => resolve(syncIssue("database_recovery", "SYNC_LOCAL_RECOVERY_PENDING")), 12000);
+        timer?.unref?.();
+      })]);
+    } finally { clearTimeout(timer); }
+  }
+
+  async function fullSync(ldb, opts = {}) {
+    const session = await me();
+    if (!session) return { ok: false, error: "UNAUTHENTICATED" };
+    let recoveryAttempted = false;
+    async function recoverIfPoisoned(problem) {
+      const workerCode = ldb.getDbError?.()?.code;
+      const cause = problem?.cause || workerCode;
+      // The page-cache quarantine intentionally rejects stale transaction
+      // continuations with the same code, but does not mark the worker poisoned.
+      // Only a recorded worker-origin failure may trigger a background close.
+      const workerPoisoned = isPoisonedDatabase(cause) && isPoisonedDatabase(workerCode);
+      if ((!recoveryFlights.has(ldb) && !workerPoisoned) ||
+          recoveryAttempted || typeof ldb.recoverLocalDB !== "function") return null;
+      recoveryAttempted = true;
+      try {
+        // recoverLocalDB awaits the worker's physical-close acknowledgement.
+        // Do not force-reset storage or release its Web Lock from this layer.
+        return await waitForRecovery(ldb);
+      } catch (e) { return syncIssue("database_recovery", "SYNC_LOCAL_RECOVERY_FAILED", e); }
+    }
+    syncProgress(opts.onProgress, { stage: "review_start" });
+    let recovery = await recoverIfPoisoned();
+    let memory = recovery?.ok === false ? recovery : await syncReviewTransport(ldb, opts);
+    if (!memory.ok && memory.status !== 401) {
+      recovery = (await recoverIfPoisoned(memory)) || recovery;
+    }
+    let artifacts = null;
+    if (memory.status !== 401 && recovery?.ok !== false) {
+      let sameAccount = true;
+      if (!memory.ok) {
+        try {
+          const active = await jfetch("GET", "/api/auth/me", undefined, { cache: "no-store" });
+          sameAccount = active.status === 200 && active.json?.ok && String(active.json.user?.id || "") === String(session.user?.id || "");
+        }
+        catch (_) { sameAccount = false; }
+      }
+      if (sameAccount) {
+        try { artifacts = await syncArtifacts(ldb, session, { auto: !!opts.auto, downloadOnly: !memory.ok, onProgress: opts.onProgress }); }
+        catch (e) { artifacts = syncIssue("artifacts", "ARTIFACT_SYNC_FAILED", e); }
+      } else artifacts = syncIssue("artifacts", "ARTIFACT_ACCOUNT_CHANGED");
+    }
+    // Independent data lane: the one-time projection rebuild is intentionally
+    // after the library phase. A failed rebuild still stays pending next sync.
+    if (isPoisonedDatabase(artifacts?.error)) recovery = (await recoverIfPoisoned({ cause: artifacts.error })) || recovery;
+    if (memory.ok && recovery?.ok !== false) syncProgress(opts.onProgress, { stage: "projection" });
+    let projection = memory.ok && recovery?.ok !== false ? await syncReviewProjections(ldb) : null;
+    if (projection?.ok === false) {
+      const repaired = await recoverIfPoisoned(projection);
+      if (repaired) recovery = repaired;
+      if (repaired?.ok) projection = await syncReviewProjections(ldb);
+    }
+    const issue = recovery?.ok === false ? recovery : (!memory.ok ? memory : projection?.ok === false ? projection : null);
+    const artifactFailed = artifacts?.ok === false || artifacts?.state?.ok === false;
+    if (!issue && !artifactFailed) {
+      try { await ldb.setSyncState(LAST_SYNC, new Date().toISOString()); } catch (_) {}
+    }
+    if (typeof window !== "undefined" && window.dispatchEvent && (!issue || artifacts?.downloaded || artifacts?.updated || artifacts?.mediaUpdated)) {
+      try { window.dispatchEvent(new CustomEvent("lp:cloud-synced")); } catch (_) {}
+    }
+    return { ...memory, ...(issue || {}), ok: !issue, partial: !!issue || artifactFailed,
+      artifacts, projection, recovery, user: session.user };
   }
   // Permanent reconciliation (§4.3): after a full two-way sync the local log and the server log
   // are the SAME SET — compare counts; on mismatch re-verify-upload from 0 + full re-download.

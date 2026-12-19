@@ -89,8 +89,8 @@ test('delivery: the Studio and the Room pull a READY order and the Studio librar
 // Assistant corrections, release A, Task 3: every person's device applies the corrections ordered from their assistant.
 test('corrections: the Room applies them for every signed-in person, the Studio after its delivery sync', () => {
   const ui = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'library-ui.js'), 'utf8');
-  assert.match(ui, /\n  if \(res && res\.ok && window\.PersonalCorrections && typeof CS\.jfetch === 'function'\) \{/);
-  assert.doesNotMatch(ui, /isOwner && res && res\.ok && window\.PersonalCorrections/);
+  assert.match(ui, /\n  if \(res && res\.ok && res\.artifacts\?\.ok !== false && window\.PersonalCorrections && typeof CS\.jfetch === 'function'\) \{/);
+  assert.doesNotMatch(ui, /isOwner && res && res\.ok && res\.artifacts\?\.ok !== false && window\.PersonalCorrections/);
   assert.match(html, /<script src="\/js\/personal-corrections\.js\?v=\d+"><\/script>/);
   const start = html.indexOf('async function assistantDeliverySyncOnce(list, flight)');
   const end = html.indexOf('window.assistantDeliverySync = assistantDeliverySync;', start);

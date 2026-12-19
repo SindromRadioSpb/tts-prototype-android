@@ -75,6 +75,15 @@ async function main() {
   }
   const created=await make('Видео с MCP',true), old=await make('Текстовая карточка',false);
   assert.notEqual(old,created);
+  for (const route of ['/api/learner/artifacts', '/api/learner/artifacts/get?key='+encodeURIComponent(created)]) {
+    const wrong = await context.request.get(base+route,{headers:{'X-LP-Account-Scope':'other-account'}});
+    assert.equal(wrong.status(),409);
+    assert.equal((await wrong.json()).error,'ARTIFACT_ACCOUNT_CHANGED');
+    const matching = await context.request.get(base+route,{headers:{'X-LP-Account-Scope':String(user.user.id)}});
+    assert.equal(matching.status(),200);
+    assert.equal(matching.headers()['x-lp-account-scope'], String(user.user.id));
+    assert.match(matching.headers()['cache-control'], /private, no-store/);
+  }
 
   let targetGets = 0, unrelatedGets = 0, bulkRequests = 0, denySession = false;
   await context.route(base+'/api/learner/**', async route => {

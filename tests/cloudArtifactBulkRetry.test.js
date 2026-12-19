@@ -1,7 +1,8 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const CS = require('../public/js/cloud-sync.js');
+const locate = () => { const p=require.resolve('../public/js/cloud-sync.js'); delete require.cache[p]; return require(p); };
+const CS = locate();
 const stamp = '2026-12-19T01:00:00Z';
 const session = { user: { id: 'synthetic' }, consents: { cloud_texts: { granted: true, version: CS.CLOUD_TEXTS_CONSENT_VERSION } } };
 const reply = (status, data, retryAfter) => ({ status, json: async () => data, headers: { get: () => retryAfter } });
@@ -39,7 +40,8 @@ function fixture(n, cap, { remainsLimited = false, failIndex = -1, retryAfter = 
 }
 async function run(f) {
   const saved=global.fetch;global.fetch=f.net;
-  try {return await CS.syncArtifacts(f.db,session,{auto:true})} finally {global.fetch=saved}
+  f.engine ||= locate();
+  try {return await f.engine.syncArtifacts(f.db,session,{auto:true})} finally {global.fetch=saved}
 }
 
 test('transient bulk limit resumes the same pending artifact only once', async()=>{
@@ -77,10 +79,35 @@ test('a newer edit made locally while waiting is not overwritten',async()=>{
   assert.equal(result.ok,true);assert.equal(f.installed.get(f.keys[1]),'2026-12-20T00:00:00Z');
   assert.deepEqual(f.attempts,f.keys);
 });
+test('645 queued texts converge over multiple rate windows without refetching committed items', async()=>{
+  const f=fixture(645,240,{remainsLimited:true});
+  const first=await run(f);
+  assert.equal(first.ok,false);assert.equal(first.coverage.pending,406);
+  f.attempts.length=0;f.nextWindow();
+  const second=await run(f);
+  assert.equal(second.ok,false);assert.equal(second.coverage.pending,167);
+  assert.equal(f.attempts[0],f.keys[239]);
+  f.attempts.length=0;f.nextWindow();
+  const last=await run(f);
+  assert.equal(last.ok,true);assert.deepEqual(last.coverage,{total:645,pending:0});
+  assert.equal(last.downloaded,167);assert.deepEqual(f.attempts,f.keys.slice(478));
+  f.attempts.length=0;f.nextWindow();
+  const synced=await run(f);
+  assert.equal(synced.ok,true);assert.deepEqual(synced.coverage,{total:645,pending:0});assert.deepEqual(f.attempts,[]);
+});
+
 test('a long Retry-After is not overridden',async()=>{
   const f=fixture(3,2,{retryAfter:'120'});const result=await run(f);
   assert.equal(f.renewals(),0);assert.equal(result.retryAfterMs,120000);assert.equal(result.ok,false);
   f.attempts.length=0; const early=await run(f);
   assert.equal(early.error,'ARTIFACT_DOWNLOAD_RATE_LIMITED');
   assert.deepEqual(f.attempts,[]);
+});
+
+test('a concurrent import that is already current counts as reconciled',async()=>{
+  const f=fixture(1,240);
+  f.db.importBundle=async p=>{ f.installed.set(p.texts[0].text_key,stamp); return {skipped:1}; };
+  const result=await run(f);
+  assert.equal(result.ok,true); assert.equal(result.downloaded,0);
+  assert.deepEqual(result.coverage,{total:1,pending:0});
 });

@@ -1347,7 +1347,7 @@ app.use("/mockups", express.static(path.join(__dirname, "mockups")));
 // activates a new shell cache, so a mixed release fails closed and retries.
 const SHELL_INTEGRITY_PATHS = [
   "/tutor-connect.html",
-  "/js/cloud-sync.js?v=1061",
+  "/js/cloud-sync.js?v=1062",
   "/js/personal-corrections.js?v=1040",
   "/js/dot-corpora-owner.js?v=946",
   "/css/tutor-connect.css?v=1",
@@ -1356,7 +1356,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/tutor-notebook.js?v=718",
   "/js/tutor-panel.js?v=9",
   "/js/tutor-practice.js?v=2",
-  "/db/db-worker-runtime.js?v=1059",
+  "/db/db-worker-runtime.js?v=1062",
   "/db/assistant-video-edit.mjs?v=1",
   "/db/material-read.js?v=1009",
   "/db/sqlite-api.js?v=531",
@@ -1368,8 +1368,8 @@ const SHELL_INTEGRITY_PATHS = [
   "/db/operation-lease.js",
   "/db/runtime-diagnostics.js",
   "/db/runtime-diagnostics.js?v=544",
-  "/db/diagnostic-journal.js?v=545",
-  "/db/diagnostic-page.js?v=547",
+  "/db/diagnostic-journal.js?v=1062",
+  "/db/diagnostic-page.js?v=1062",
   "/db-diagnostics.html",
   "/db/storage-identity.js",
   "/db/AccessHandlePoolVFS.js",
@@ -1382,9 +1382,9 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/dictionary-progress-core.js?v=774",
   "/js/xlsx-core.js?v=753",
   "/js/dictionary-workbook.js?v=763",
-  "/js/dictionary-ui.js?v=1061",
+  "/js/dictionary-ui.js?v=1062",
   "/css/mediatheque.css?v=1055",
-  "/js/mediatheque-ui.js?v=1061",
+  "/js/mediatheque-ui.js?v=1062",
   "/js/mediatheque-video-queue.js?v=1055",
   "/js/mediatheque-placement.js?v=929",
   "/js/mediatheque-core.js",
@@ -1426,7 +1426,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/subtitle-row-language.js?v=582",
   "/js/subtitle-timing-status.js?v=587",
   "/js/room-media-attach.js?v=796",
-  "/js/study-video-source-ui.js?v=1061",
+  "/js/study-video-source-ui.js?v=1062",
   "/js/youtube-asr.js?v=593",
   "/js/asr-m4a-slice.js?v=1042",
   "/js/transcribe-client.js?v=1042",
@@ -1501,7 +1501,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/db/fresh-media-hall-session.mjs?v=1",
   "/db/fresh-media-snapshot.mjs?v=1",
   "/db/fresh-media-receipt.mjs?v=1",
-  "/js/library-ui.js?v=1061",
+  "/js/library-ui.js?v=1062",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-prefs.js?v=920",
@@ -1560,7 +1560,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/css/studio-catalog.css?v=1052",
   "/js/studio-topics.js?v=1009",
   "/js/studio-catalog.js?v=1052",
-  "/db/local-db.js?v=1061",
+  "/db/local-db.js?v=1062",
   "/db/migrations.js?v=1009",
   "/db/db-worker.js",
   "/db/vfs-order.js",
@@ -1600,9 +1600,9 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/table-niqqud-normalizer.js?v=735",
   "/js/product-telemetry.js?v=669",
   "/i18n/index.js?v=999",
-  "/i18n/locales/ru.js?v=1061",
-  "/i18n/locales/en.js?v=1061",
-  "/i18n/locales/he.js?v=1061",
+  "/i18n/locales/ru.js?v=1062",
+  "/i18n/locales/en.js?v=1062",
+  "/i18n/locales/he.js?v=1062",
 ];
 let shellIntegrityCache = null;
 function shellIntegrity() {
@@ -4529,8 +4529,21 @@ app.put('/api/learner/course-progress/:courseId', rlLearnerArtifacts, async (req
   } catch (_) { res.status(500).json({ error: 'COURSE_PROGRESS_PUT_FAILED' }); }
 });
 
+// Optional client-side account binding: this guard narrows the already authenticated
+// request. It is not authentication and cannot select another user's artifacts.
+function bindArtifactReadAccount(req, res, auth) {
+  const account = String(auth.user.id);
+  const expected = req.get("X-LP-Account-Scope");
+  res.set("Cache-Control", "private, no-store");
+  if (expected && expected !== account) {
+    res.status(409).json({ ok: false, error: "ARTIFACT_ACCOUNT_CHANGED" });
+    return false;
+  }
+  if (expected) res.set("X-LP-Account-Scope", account);
+  return true;
+}
 app.get("/api/learner/artifacts", rlLearnerArtifacts, async (req, res) => {
-  const auth = await requireUser(req, res, "account"); if (!auth) return;
+  const auth = await requireUser(req, res, "account"); if (!auth || !bindArtifactReadAccount(req, res, auth)) return;
   if (!(await requireArtifactConsent(req, res, auth))) return;
   try {
     const rows = await learnerArtifactsRepo.list(auth.user.id);
@@ -4548,7 +4561,7 @@ app.get("/api/learner/artifacts", rlLearnerArtifacts, async (req, res) => {
 });
 
 app.get("/api/learner/artifacts/get", rlLearnerArtifacts, async (req, res) => {
-  const auth = await requireUser(req, res, "account"); if (!auth) return;
+  const auth = await requireUser(req, res, "account"); if (!auth || !bindArtifactReadAccount(req, res, auth)) return;
   if (!(await requireArtifactConsent(req, res, auth))) return;
   try {
     const kind = String(req.query.kind || learnerArtifactsRepo.KIND);
