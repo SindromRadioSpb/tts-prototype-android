@@ -1347,7 +1347,7 @@ app.use("/mockups", express.static(path.join(__dirname, "mockups")));
 // activates a new shell cache, so a mixed release fails closed and retries.
 const SHELL_INTEGRITY_PATHS = [
   "/tutor-connect.html",
-  "/js/cloud-sync.js?v=1047",
+  "/js/cloud-sync.js?v=1060",
   "/js/personal-corrections.js?v=1040",
   "/js/dot-corpora-owner.js?v=946",
   "/css/tutor-connect.css?v=1",
@@ -1405,7 +1405,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/study-video.html",
   "/css/study-video.css",
   "/css/study-video-source.css?v=788",
-  "/js/playback-source.js?v=1059",
+  "/js/playback-source.js?v=1060",
   "/js/personal-media.js?v=1048",
   "/js/youtube-timing.js?v=593",
   "/js/youtube-full-timing.js?v=557",
@@ -1501,7 +1501,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/db/fresh-media-hall-session.mjs?v=1",
   "/db/fresh-media-snapshot.mjs?v=1",
   "/db/fresh-media-receipt.mjs?v=1",
-  "/js/library-ui.js?v=1056",
+  "/js/library-ui.js?v=1060",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-prefs.js?v=920",

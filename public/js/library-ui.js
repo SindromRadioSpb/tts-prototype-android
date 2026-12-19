@@ -20,7 +20,7 @@ let _canonDeferred = false;
 const ROOM_DB_WRITES = new Set(['importBundle', 'rebasePublicText', 'reconcileAudioLinks', 'setProgress', 'touchOpened', 'setTextFinished',
   'clearTextFinished', 'setWordStatus', 'saveDerivedNiqqud', 'insertWordContexts', 'createNote', 'upsertAudioAsset',
   'linkSentenceAudio', 'addBookmark', 'removeBookmark', 'recordRecall', 'updateSrsSource', 'commitReviewAttempt',
-  'appendReviewLog', 'commitLearningTargetMark', 'putLearningCompassIngredients', 'putLearningCompassIngredientsBatch', 'deleteLearningCompassGroupCorpus']);
+  'appendReviewLog', 'commitLearningTargetMark', 'putLearningCompassIngredients', 'putLearningCompassIngredientsBatch', 'deleteLearningCompassGroupCorpus', 'applyAssistantVideoEdit']);
 const localDb = new Proxy(localDbRaw, {
   get(target, key) {
     const value = target[key];
@@ -5618,7 +5618,7 @@ function cloudSyncChangedLocalTruth(res) {
   const down = res.down || {}, a = res.artifacts || {}, state = a.state || {};
   if (!('lwwApplied' in down)) return true;
   if (res.healed || Number(down.pulled) > 0 || Number(down.lwwApplied) > 0) return true;
-  if (Number(a.downloaded) > 0 || Number(a.updated) > 0 || Number(a.tombstoned) > 0 || Number(a.catalog?.applied) > 0) return true;
+  if (Number(a.downloaded) > 0 || Number(a.updated) > 0 || Number(a.mediaUpdated) > 0 || Number(a.tombstoned) > 0 || Number(a.catalog?.applied) > 0) return true;
   return state.action === 'downloaded' || state.action === 'merged';
 }
 async function _cloudRunSync(auto) {
@@ -6962,11 +6962,35 @@ async function roomMediaSetup(textRow, textId) {
   roomAidsRefreshIfOpen();
 }
 let roomMediaBaseAudio=null;
-window.addEventListener('playback-source-changed',async e=>{
-  if(String(readerTextId)!==String(e.detail.textId))return;
-  const id=readerTextId,ctx=await StudyVideoSourceUI.context(id);
-  if(String(readerTextId)!==String(id))return;
-  StudyVideoSourceUI.selectSource(id,'youtube');await roomMediaSetup(ctx.card,id);
+async function roomApplySyncedPlaybackChange(detail) {
+  if (!detail || readerTextId == null || String(readerTextId) !== String(detail.textId)) return;
+  const id = readerTextId, epoch = readerOpenEpoch;
+  if (detail.editorial && /^assistant:/.test(String(readerTextKey || ''))) {
+    const anchor = readerPlaceAnchor();
+    const order = anchor && readerRows[anchor.idx]?._v3_orderIndex;
+    const returnContext = readerReturnContext, returnRoute = readerReturnRoute;
+    // Reload the authoritative rows and derived layers, not just the video.
+    // The existing player is stopped before the new timings are painted; never
+    // keep an old segment running against new text. Do not write progress,
+    // recency or browser history merely because another device edited a row.
+    const open = openReader(id, readerTextTitle, { presentationRestore: true,
+      linkIdentity: roomReaderLinkIdentity, scrollToOrderIndex: order });
+    const reopenedEpoch = readerOpenEpoch;
+    await open;
+    if (readerOpenEpoch === reopenedEpoch && String(readerTextId) === String(id)) {
+      readerReturnContext = returnContext;
+      setReaderReturnRoute(returnRoute);
+      restoreReaderPlaceAnchor(anchor);
+    }
+    return;
+  }
+  const ctx = await StudyVideoSourceUI.context(id);
+  if (readerOpenEpoch !== epoch || String(readerTextId) !== String(id)) return;
+  StudyVideoSourceUI.selectSource(id,'youtube');
+  await roomMediaSetup(ctx.card,id);
+}
+window.addEventListener('playback-source-changed',e=>{
+  roomApplySyncedPlaybackChange(e.detail).catch(error=>console.warn('[room] assistant video refresh',error));
 });
 window.StudyVideoInlineOpen=async id=>{
   if(String(readerTextId)!==String(id))return;

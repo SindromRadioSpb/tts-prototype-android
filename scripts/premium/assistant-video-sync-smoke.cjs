@@ -63,7 +63,7 @@ async function main() {
   async function make(name,withVideo){
     const lesson=withVideo?sourceRows:oldRows;
     const opts={title:name,text:lesson.map(x=>x.he_plain).join('\n'), options:{context:false},
-      ...(withVideo?{source:{kind:'youtube',url,offset_seconds:0}}:{})};
+      ...(withVideo?{tags:['acceptance-fixture','keep me'],source:{kind:'youtube',url,offset_seconds:0}}:{})};
     const order=(await rpc('create_material',opts)).order;
     assert.ok(order?.order_id);
     const part=await rpc('submit_part',{order_id:order.order_id,row_from:0,row_to:1,rows:lesson.map((r,i)=>({...r,...(withVideo?clockRows[i]:{})}))});
@@ -203,6 +203,7 @@ async function main() {
   const immutableBefore=await snapshot(otherStudio);
   // Use the exact connector link; transport still targets this disposable server.
   const lessonUrl=deliveredUrls.get(old);
+  const progressPosition = rows => rows.map(({updated_at,...rest})=>rest);
   const beforeEdit=await rpc('read_video_lesson',{url:lessonUrl});assert.equal(beforeEdit.ok,true,JSON.stringify(beforeEdit));
   const edit={url:lessonUrl,expected_revision:beforeEdit.revision,expected_version:beforeEdit.version,source:{offset_seconds:0.25}};
   const preview=await rpc('preview_video_edit',edit);assert.equal(preview.ok,true,JSON.stringify(preview));
@@ -220,6 +221,13 @@ async function main() {
   assert.equal((await syncStudio(otherStudio)).mediaUpdated,1);
   assert.deepEqual(await snapshot(otherStudio),immutableBefore);
   assert.deepEqual(await materialRows(otherStudio,old),otherBefore);
+  // Existing-profile Hall must repaint while it is already showing the local copy.
+  // Studio alone is insufficient: a media refresh did not replace readerRows.
+  const existingHall=await other.newPage();
+  await existingHall.goto(base+'/library.html?open='+encodeURIComponent(old)+'&nocloudauto=1',{waitUntil:'domcontentloaded'});
+  const hallFirstRow=existingHall.locator('#roomReaderTable tbody tr[data-row-idx="0"]');
+  await hallFirstRow.waitFor({state:'visible',timeout:30000});
+  assert.match(await hallFirstRow.innerText(), /ספר חדש|סֵפֶר חָדָשׁ/);
   const textState=await rpc('read_video_lesson',{url:lessonUrl});
   const textEdit={url:lessonUrl,expected_revision:textState.revision,expected_version:textState.version,rows:[{
     order_index:0,timing:{start:1694.5,end:1695.4},words:[{word:'ספר',start:1694.5,end:1694.9},{word:'ישן',start:1694.9,end:1695.4}],
@@ -229,9 +237,76 @@ async function main() {
   const textPreview=await rpc('preview_video_edit',textEdit);assert.equal(textPreview.ok,true,JSON.stringify(textPreview));
   const textApplied=await rpc('apply_video_edit',{...textEdit,preview:textPreview.preview});assert.equal(textApplied.ok,true,JSON.stringify(textApplied));
   assert.equal((await rpc('apply_video_edit',{...textEdit,preview:textPreview.preview})).status,'already_applied');
-  const textPull=await syncStudio(otherStudio);assert.equal(textPull.mediaUpdated,1,JSON.stringify(textPull));
+  const progressBeforeSync=(await snapshot(otherStudio)).text_progress;
+  const textPull=await existingHall.evaluate(async()=>CloudSync.syncArtifacts(window.__localDB,await CloudSync.me(),{auto:true}));
+  assert.equal(textPull.mediaUpdated,1,JSON.stringify(textPull));
+  assert.deepEqual(textPull.failed,[],JSON.stringify(textPull));
+  await existingHall.waitForFunction(()=>document.querySelector('#roomReaderTable tbody tr[data-row-idx="0"]')?.textContent.includes('Старая книга'));
+  assert.equal(await hallFirstRow.getAttribute('data-sentence-id'),otherBefore.rows[0]);
+  assert.deepEqual(progressPosition((await snapshot(otherStudio)).text_progress),progressPosition(progressBeforeSync));
+  await existingHall.reload({waitUntil:'domcontentloaded'});
+  await existingHall.waitForFunction(()=>document.querySelector('#roomReaderTable tbody tr[data-row-idx="0"]')?.textContent.includes('Старая книга'));
+  assert.equal(await hallFirstRow.getAttribute('data-sentence-id'),otherBefore.rows[0]);
+  await existingHall.close();
+  // The first test recovered a legacy lesson and uploaded it once, which makes
+  // the wire shape equal to exportBundle. New connector lessons have not.
+  const originalWire=await other.request.get(base+'/api/learner/artifacts/get?key='+encodeURIComponent(created));
+  const freshText=(await originalWire.json()).payload.texts[0];
+  assert.equal(freshText.level,'');assert.equal(freshText.topic,'');
+  assert.equal(Object.hasOwn(freshText,'source_text'),false);assert.equal(Object.hasOwn(freshText,'is_pinned'),false);
+  const freshBefore=await materialRows(otherStudio,created);
+  assert.equal(freshBefore.rows.length,2);
+  await otherStudio.evaluate(async ({id,rows,key})=>{
+    const ldb=await window.ensureLocalDB(), at=new Date().toISOString();
+    await ldb.dbRun('INSERT INTO text_progress(text_id,last_row_idx,updated_at) VALUES(?,?,?)',[id,1,at]);
+    await ldb.dbRun("INSERT INTO bookmarks(id,text_id,text_key,sentence_id,order_index,note) VALUES('wire-smoke-mark',?,?,?,?,?)",[id,key,rows[0],0,'Unchanged wire bookmark']);
+    await ldb.dbRun("INSERT INTO notes_v2(id,target_kind,target_id,text_id,body_json) VALUES('wire-smoke-note','sentence',?,?,?)",[rows[0],id,JSON.stringify({markdown:'Unchanged wire note'})]);
+  },{...freshBefore,key:created});
+  async function freshLearnerState(){
+    return otherStudio.evaluate(async id=>{
+      const ldb=await window.ensureLocalDB(), out={};
+      for(const table of ['text_progress','bookmarks','notes_v2'])out[table]=await ldb.dbQuery('SELECT * FROM '+table+' WHERE text_id=?',[id]);
+      const t=(await ldb.dbQuery('SELECT title,source,tags_json,source_meta_json FROM texts WHERE id=?',[id]))[0];
+      const meta=JSON.parse(t.source_meta_json);
+      out.metadata={title:t.title,source:t.source,tags:t.tags_json,provider:meta.provider,assistant:meta.assistant};
+      return out;
+    },freshBefore.id);
+  }
+  const freshHall=await other.newPage();
+  await freshHall.goto(base+'/library.html?my_text='+encodeURIComponent(freshBefore.id)+'&nocloudauto=1',{waitUntil:'domcontentloaded'});
+  const freshFirst=freshHall.locator('#roomReaderTable tbody tr[data-row-idx="0"]');
+  await freshFirst.waitFor({state:'visible',timeout:30000});
+  const freshOriginalLearner=await freshLearnerState();
+  const freshUrl=deliveredUrls.get(created), freshState=await rpc('read_video_lesson',{url:freshUrl});
+  const sourceRow=sourceRows[0];
+  const freshEdit={url:freshUrl,expected_revision:freshState.revision,expected_version:freshState.version,rows:[{
+    order_index:0,timing:clockRows[0].timing, content:{...sourceRow,
+      he_plain:sourceRow.he_plain+'…',he_niqqud:sourceRow.he_niqqud+'…',ru:sourceRow.ru+'…',glosses:[{gloss:'привет'},{gloss:'мир'}]}
+  }]};
+  const freshPreview=await rpc('preview_video_edit',freshEdit);assert.equal(freshPreview.ok,true,JSON.stringify(freshPreview));
+  const freshApplied=await rpc('apply_video_edit',{...freshEdit,preview:freshPreview.preview});assert.equal(freshApplied.ok,true,JSON.stringify(freshApplied));
+  const freshBeforeSync=await freshLearnerState();
+  assert.deepEqual({...freshBeforeSync,text_progress:progressPosition(freshBeforeSync.text_progress)},
+    {...freshOriginalLearner,text_progress:progressPosition(freshOriginalLearner.text_progress)});
+  const projected=await freshHall.evaluate(async()=>CloudSync.syncArtifacts(window.__localDB,await CloudSync.me(),{auto:true}));
+  assert.equal(projected.mediaUpdated,1,JSON.stringify(projected));
+  assert.deepEqual(projected.failed,[],JSON.stringify(projected));
+  await freshHall.waitForFunction(ru=>document.querySelector('#roomReaderTable tbody tr[data-row-idx="0"]')?.textContent.includes(ru),sourceRow.ru+'…');
+  assert.equal(await freshFirst.getAttribute('data-sentence-id'),freshBefore.rows[0]);
+  const updatedFreshLearner=await freshLearnerState();
+  assert.deepEqual({...updatedFreshLearner,text_progress:progressPosition(updatedFreshLearner.text_progress)},
+    {...freshBeforeSync,text_progress:progressPosition(freshBeforeSync.text_progress)});
+  await freshHall.reload({waitUntil:'domcontentloaded'});
+  await freshHall.waitForFunction(ru=>document.querySelector('#roomReaderTable tbody tr[data-row-idx="0"]')?.textContent.includes(ru),sourceRow.ru+'…');
+  assert.equal(await freshFirst.getAttribute('data-sentence-id'),freshBefore.rows[0]);
+  assert.deepEqual(await materialRows(otherStudio,created),freshBefore);
+  const reopenedFreshLearner=await freshLearnerState();
+  assert.deepEqual({...reopenedFreshLearner,text_progress:progressPosition(reopenedFreshLearner.text_progress)},
+    {...freshBeforeSync,text_progress:progressPosition(freshBeforeSync.text_progress)});
+  await freshHall.close();
   const edited=await snapshot(otherStudio);
-  for(const field of ['id','text_progress','bookmarks','notes_v2'])assert.deepEqual(edited[field],immutableBefore[field]);
+  assert.deepEqual(progressPosition(edited.text_progress),progressPosition(immutableBefore.text_progress));
+  for(const field of ['id','bookmarks','notes_v2'])assert.deepEqual(edited[field],immutableBefore[field]);
   assert.deepEqual(edited.sentences[1],immutableBefore.sentences[1]);
   assert.equal(edited.sentences[0].id,immutableBefore.sentences[0].id);assert.equal(edited.sentences[0].he_plain,'ספר ישן');
   await otherStudio.reload({waitUntil:'domcontentloaded'});
@@ -246,7 +321,9 @@ async function main() {
   const undoPull=await syncStudio(otherStudio);
   assert.equal(undoPull.ok,true,JSON.stringify(undoPull));
   assert.deepEqual(undoPull.failed,[],JSON.stringify(undoPull));
-  assert.deepEqual(await snapshot(otherStudio),immutableBefore);
+  const restored=await snapshot(otherStudio);
+  assert.deepEqual({...restored,text_progress:progressPosition(restored.text_progress)},
+    {...immutableBefore,text_progress:progressPosition(immutableBefore.text_progress)});
   assert.equal((await syncStudio(studio)).ok,true);
   const room=await context.newPage();
   await room.goto(base+'/library.html?open='+encodeURIComponent(old),{waitUntil:'domcontentloaded'});
