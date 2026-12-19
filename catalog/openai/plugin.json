@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "linguistpro",
-  "version": "1.0.7",
+  "version": "1.0.8",
   "description": "Turn a Hebrew text — typed, a photo or a document — into a LinguistPro study table: vowel marks, transliteration, translation and a gloss for every word, saved to your LinguistPro library with a link back.",
   "author": {
     "name": "LinguistPro",
@@ -21,14 +21,14 @@
       "interface": {
         "displayName": "LinguistPro",
         "shortDescription": "Hebrew study tables from chat",
-        "longDescription": "LinguistPro is a non-commercial app for learning Hebrew. Give ChatGPT a Hebrew text — type it, attach a photo of a page or a document — and ask for a study material. ChatGPT builds a LinguistPro study table line by line: the text with vowel marks (niqqud), Latin and Cyrillic transliteration, a Russian and an English translation, and a translation of every word with its set phrases. The finished material is saved to your own LinguistPro library and ChatGPT gives you a link that opens it in the Reading Room on any device where you are signed in.\n\nFind a previous assistant lesson by title in a new chat. From a lesson link in your chat, ask to correct a line or undo that change. The assistant can check whether your device has applied it. You can also order materials and corrections on the LinguistPro site and let ChatGPT do them, check how an order is going, and undo any correction in LinguistPro.\n\nThe connection reaches only your own LinguistPro orders: ChatGPT cannot see your other materials, your settings or anyone else's data. You sign in with Google and allow the connection yourself; you can disconnect at any time.",
+        "longDescription": "LinguistPro is a non-commercial app for learning Hebrew. Give ChatGPT a Hebrew text — type it, attach a photo of a page or a document — and ask for a study material. ChatGPT builds a LinguistPro study table line by line: the text with vowel marks (niqqud), Latin and Cyrillic transliteration, a Russian and an English translation, and a translation of every word with its set phrases. The finished material is saved to your own LinguistPro library and ChatGPT gives you a link that opens it in the Reading Room on any device where you are signed in.\n\nFind a previous assistant lesson by title in a new chat. From a lesson link in your chat, ask to correct a line or undo that change. The assistant can check whether your device has applied it. You can also order materials and corrections on the LinguistPro site and let ChatGPT do them, check how an order is going, and undo any correction in LinguistPro.\n\nFor speaking practice, find public video examples of a Hebrew word. Ask for three questions and hints in Hebrew, then open the shared exercise in the Speaking Room. Anyone with its link can read the questions. Voice recordings and learner replies stay out of the link.\n\nThe connection works with public examples and your own orders and assistant materials. It cannot read anyone else's private data. You sign in with Google and can disconnect at any time.",
         "developerName": "LinguistPro",
         "category": "Education & Research",
         "capabilities": [
           "Make a Hebrew study material from chat",
-          "Do orders made on the LinguistPro site",
+          "Check and complete orders made on the LinguistPro site",
           "Correct a material on request",
-          "Check an order",
+          "Find public Hebrew examples and prepare a spoken dialogue",
           "Create a multi-page private learning atlas"
         ],
         "websiteURL": "https://linguistpro.kolosei.com",
@@ -55,10 +55,10 @@
               "expected_behavior": "Create and finish the two-line lesson with the confirmed catalog fields and return its private Reading Room link. Use its exact personal key for preview_personal_catalog. The tool reports one material and affected fields, not private titles or existing field values. Give the confirmation link and say that nothing has been applied. The signed-in reviewer sees the exact change on the website and can confirm there; approval cannot be sent by the MCP tool. Once the reviewer confirms, personal_catalog_status reports committed, awaiting device synchronization, not proof of local application."
             },
             {
-              "description": "Create a timed video lesson with selected options, then preview and undo a source offset edit",
-              "prompt": "Make a private LinguistPro video lesson without transliteration and without English from מה אתה עושה? using https://www.youtube.com/watch?v=-xBOwLmifBo and offset 0. The supplied row interval is 23.76–24.92 seconds; word intervals are מה 23.76–24.18, אתה 24.18–24.38, עושה 24.38–24.92. Check final word and context coverage before saving. Then read that same lesson and preview offset 0.25. After I confirm in chat, apply exactly that preview; in a follow-up undo the offset change using another preview and apply. Do not change the text or invent timing.",
-              "tools_triggered": "create_material, submit_part, preview_video_order, finish_order, read_video_lesson, preview_video_edit, apply_video_edit",
-              "expected_behavior": "create_material carries the supplied YouTube URL, offset and options {\"translit\": false, \"en\": false}. Submit niqqud, Russian translation, full word context and the exact supplied timings; no English or transliteration. preview_video_order reports one timed row, three reliable word marks and full context before finish_order returns a private Room link. Read the saved lesson and use its current revision to preview only the offset change. Apply with the preview fingerprint after confirmation, keeping the same material and row IDs. A repeated apply creates neither a duplicate nor an extra revision. Undo through a new read/preview/apply restores offset 0. Text, translations, notes, bookmarks and progress remain intact; stale revision or wrong owner is rejected."
+              "description": "Create a timed lesson, undo an offset edit and practise a word in a separate public example",
+              "prompt": "Make a private LinguistPro video lesson without transliteration and without English from מה אתה עושה? using https://www.youtube.com/watch?v=-xBOwLmifBo and offset 0. The supplied row interval is 23.76–24.92 seconds; word intervals are מה 23.76–24.18, אתה 24.18–24.38, עושה 24.38–24.92. Check final word and context coverage before saving. Then read that same lesson and preview offset 0.25. After I confirm in chat, apply exactly that preview; in a follow-up undo the offset change using another preview and apply. Do not change the text or invent timing. Then find a public video example of the word עושה and send me a Speaking Room exercise based on the first result with three Hebrew questions and answer starters about work.",
+              "tools_triggered": "create_material, submit_part, preview_video_order, finish_order, read_video_lesson, preview_video_edit, apply_video_edit, find_spoken_examples, prepare_spoken_dialogue",
+              "expected_behavior": "create_material carries the supplied YouTube URL, offset and options {\"translit\": false, \"en\": false}. Submit niqqud, Russian translation, full word context and the exact supplied timings; no English or transliteration. preview_video_order reports one timed row, three reliable word marks and full context before finish_order returns a private Room link. Read the saved lesson and use its current revision to preview only the offset change. Apply with the preview fingerprint after confirmation, keeping the same material and row IDs. A repeated apply creates neither a duplicate nor an extra revision. Undo through a new read/preview/apply restores offset 0. Text, translations, notes, bookmarks and progress remain intact; stale revision or wrong owner is rejected. Find a published example with find_spoken_examples. Pass its exact example_id and three distinct Hebrew questions with short Hebrew starters to prepare_spoken_dialogue. Opening the returned link shows that example and the first question. No private lesson content, learner responses or audio should appear in the link."
             },
             {
               "description": "Hebrew read from an attached photo",
