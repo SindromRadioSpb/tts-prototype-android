@@ -50,6 +50,33 @@ test('classifyClose', () => {
   assert.equal(L.classifyClose(1006, ''), 'network');
 });
 
+test('a server close is not proof of overload; retry only before setup with a fresh token',async()=>{
+  assert.equal(L.classifyClose(1011,'internal error'),'service');
+  assert.equal(L.classifyClose(1011,'quota exceeded'),'QUOTA');
+  let calls=0, retries=0;
+  class RefuseOnce extends ScriptedWS {
+    send(s) {
+      if (calls===1) this.onclose({code:1011,reason:'high demand'});
+      else super.send(s);
+    }
+  }
+  const session=await L.connectForRecording({fetch:async()=>{calls++;return tokenFetch();},WebSocket:RefuseOnce,retryDelayMs:1},
+    {setup:L.buildSetup({pushToTalk:true}),onRetry:()=>retries++});
+  assert.equal(calls,2);assert.equal(retries,1);
+  ScriptedWS.last.onclose({code:1011,reason:'high demand'});
+  assert.equal(calls,2);assert.equal(session.result().endReason,'overloaded');
+});
+test('a quota refusal, cancellation or second rejection does not start another session',async()=>{
+  const probe=async (status,cancel,max)=>{
+    const ctrl=new AbortController();
+    let calls=0;
+    await assert.rejects(L.connectForRecording({fetch:async()=>{calls++;return {ok:false,status};},retryDelayMs:1},
+      {signal:ctrl.signal,onRetry(){if(cancel)ctrl.abort();}}));
+    assert.equal(calls,max);
+  };
+  await probe(403,false,1);await probe(429,false,1);await probe(503,true,1);await probe(503,false,2);
+});
+
 test('startSession: token minted with header key, WebSocket gets only the token, setup first, end sends audioStreamEnd', async () => {
   const calls = [];
   const sent = [];

@@ -69,8 +69,11 @@
     var r = String(reason || '');
     if (code === 1000) return 'normal';
     if (/time limit|duration/i.test(r)) return 'time_limit';
-    if (code === 1008) return 'key';
-    if (code === 1011 || /high demand|overload/i.test(r)) return 'overloaded';
+    if (/quota|resource.exhausted|rate limit/i.test(r)) return 'QUOTA';
+    if (/high demand|overload|capacity exhausted/i.test(r)) return 'overloaded';
+    if (code === 1008 || /unauthenticated|invalid api key/i.test(r)) return 'key';
+    // RFC 6455 §7.4.1: 1011 alone means an unexpected server condition.
+    if (code === 1011 || code === 1012 || code === 1013) return 'service';
     return 'network';
   }
 
@@ -121,7 +124,8 @@
     });
     if (!resp.ok) {
       var e = new Error('TOKEN_HTTP_' + resp.status);
-      e.code = resp.status === 429 ? 'QUOTA' : (resp.status === 401 || resp.status === 403 || resp.status === 400) ? 'KEY' : 'OVERLOADED';
+      e.code = resp.status === 429 ? 'QUOTA' : resp.status === 401 || resp.status === 403 ? 'KEY'
+        : resp.status >= 500 ? 'service' : 'request';
       throw e;
     }
     var token = await resp.json();
@@ -134,10 +138,16 @@
     if (o.signal) o.signal.addEventListener('abort', abort, { once:true });
     var stoppedByUser = false;
     var reducer = createTranscriptReducer();
-    var send = function (obj) { ws.send(JSON.stringify(obj)); };
+    var send = function (obj) {
+      if (ws.readyState != null && ws.readyState !== 1) throw new Error('LIVE_CLOSED');
+      ws.send(JSON.stringify(obj));
+    };
     return new Promise(function (resolve, reject) {
       var ready = false;
-      ws.onopen = function () { send({ setup: o.setup }); };
+      ws.onopen = function () {
+        if (o.signal && o.signal.aborted) { abort(); return; }
+        send({ setup: o.setup });
+      };
       ws.onmessage = function (ev) {
         var raw = ev.data;
         if (typeof raw !== 'string') raw = new TextDecoder().decode(raw instanceof ArrayBuffer ? new Uint8Array(raw) : raw);
@@ -159,6 +169,7 @@
         var sc = msg.serverContent || {};
         if (sc.interimInputTranscription && o.onInterim) o.onInterim(sc.interimInputTranscription.text);
         if (sc.inputTranscription && o.onFinal) o.onFinal(sc.inputTranscription.text);
+        if (sc.turnComplete && o.onTurnComplete) o.onTurnComplete();
       };
       ws.onclose = function (ev) {
         if (o.signal) o.signal.removeEventListener('abort', abort);
@@ -169,6 +180,31 @@
       };
       ws.onerror = function () {};
     });
+  }
+
+  // Only retry a failed handshake. Each attempt needs a new single-use token.
+  // The caller still owns the microphone and has not started it yet.
+  async function connectForRecording(deps, opts) {
+    var o = opts || {}, signal = o.signal;
+    try { return await startSession(deps, o); }
+    catch (error) {
+      if (signal && signal.aborted) throw error;
+      if (!['overloaded', 'service', 'network'].includes(error.code)) throw error;
+      if (o.onRetry) o.onRetry(error.code);
+      await new Promise(function (resolve, reject) {
+        var timer = setTimeout(function () {
+          if (signal) signal.removeEventListener('abort', stop);
+          resolve();
+        }, deps.retryDelayMs == null ? 1200 + Math.random()*600 : deps.retryDelayMs);
+        function stop() { clearTimeout(timer); reject(signal.reason); }
+        if (signal) {
+          if (signal.aborted) stop();
+          else signal.addEventListener('abort', stop, {once:true});
+        }
+      });
+      if (signal) signal.throwIfAborted();
+      return startSession(deps, o);
+    }
   }
 
   async function startMicrophone(session, opts) {
@@ -213,6 +249,7 @@
     classifyClose: classifyClose,
     createTranscriptReducer: createTranscriptReducer,
     startSession: startSession,
+    connectForRecording: connectForRecording,
     startMicrophone: startMicrophone,
   };
 });

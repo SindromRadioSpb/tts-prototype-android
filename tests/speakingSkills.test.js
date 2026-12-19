@@ -1,0 +1,55 @@
+'use strict';
+const test=require('node:test'), assert=require('node:assert/strict');
+const S=require('../public/js/speaking-skills');
+const x={id:'a'.repeat(24), he:'שָׁלוֹם חבר טוב', plain:'שלום חבר טוב',matches:[{
+  start:0,end:'שָׁלוֹם'.length,form:'שלום',meaning:'здравствуйте',clip:[70,460],alternatives:['друг','хороший','хороший']}]};
+const target=S.targetOf(x);
+const id2='b'.repeat(24), all={read:true,listen:true,recall:true,use:true};
+test('context word identity keeps homographs, prefix results and missing evidence separate',()=>{
+  const y=structuredClone(x);y.matches[0].meaning='мир';
+  assert.notEqual(S.targetOf(y).key,target.key);
+  assert.equal(S.targetOf({...x,matches:[]}),null);
+  const possible=S.possible(x,0,[x],()=>0);
+  assert.deepEqual(possible.read,['здравствуйте','друг','хороший']);
+  assert.deepEqual(possible.listen,['שלום','חבר','טוב']);
+  y.matches[0].clip=null;y.matches[0].meaning=null;
+  assert.deepEqual(S.possible(y,0,[y]),{read:null,listen:null,recall:false,use:true});
+});
+test('hearing requires playback; no recitation, silence, free synonym or unfinished text is graded as productive speech',()=>{
+  const assess=(skill,answer,options={})=>S.evaluate({skill,answer,target,reference:x.plain,question:'איך עבר היום?',...options});
+  assert.equal(assess('read','здравствуйте'),'match');
+  assert.equal(assess('listen','שלום'),'unheard');
+  assert.equal(assess('listen','שלום',{heard:true}),'match');
+  assert.equal(assess('recall','שלום'),'typed');
+  assert.equal(assess('recall','היי'),'alternative');
+  assert.equal(assess('recall','שלום',{source:'partial'}),'uncertain');
+  const live={recorded:true,source:'live',confirmed:true};
+  assert.equal(assess('use','אמרתי שלום לעובד'),'needVoice');
+  assert.equal(assess('use','שלום חבר טוב',live),'copy');
+  assert.equal(assess('use','אמרתי שלום לעובד',{...live,question:'אמרת שלום?'}),'prompted');
+  assert.equal(assess('use','אמרתי שלום לעובד',{...live,source:'partial'}),'uncertain');
+  assert.equal(assess('use','אמרתי שלום לעובד',{...live,source:'typed'}),'selfOnly');
+  assert.equal(assess('use','אמרתי שלום לעובד',{...live,confirmed:false}),'confirm');
+  assert.equal(assess('use','אמרתי שלום לעובד',live),'voice');
+  assert.equal(assess('use','אמרתי לך שלום',live),'voice');
+  assert.equal(assess('use','אני עובד עכשיו',live),'absent');
+});
+test('one skill cannot promote another, same-day attempts do not demonstrate transfer; next task considers available evidence',()=>{
+  const day=86400000;
+  let log=S.record(null,'read','match',x.id,0);
+  assert.equal(S.status(log,'use').label,'unknown');
+  assert.equal(S.recommend(log,all).skill,'listen');
+  log=S.record(log,'read','match',x.id,1000);
+  assert.equal(log.read.length,1);
+  log=S.record(log,'read','match',id2,2000);
+  assert.equal(S.status(log,'read').label,'match');
+  log=S.record(log,'read','match',id2,day+3000);
+  assert.equal(S.status(log,'read').label,'transfer');
+  assert.equal(S.recommend(log,{...all,listen:false}).skill,'recall');
+  assert.equal(S.record(log,'use','typed',id2),log);
+  log=S.record(log,'use','self',id2);
+  assert.equal(S.status(log,'use').label,'self');
+  log=S.record(log,'listen','help',id2,0);
+  assert.equal(S.recommend(log,all,day).skill,'listen');
+  assert.doesNotMatch(JSON.stringify(log),/שלום|здравствуйте|answer|transcript|audio/);
+});

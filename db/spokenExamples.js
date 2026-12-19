@@ -5,6 +5,7 @@
 const { deflateRawSync, inflateRawSync } = require('node:zlib');
 const CHUNK = 32;
 const Morph = require('../public/js/reader-morph');
+const { rowGlossKey } = require('../publication/glossRowKey');
 const Clock = require('../public/js/playback-source');
 const Timing = require('../public/js/row-word-timing');
 const { createHash } = require('node:crypto');
@@ -41,6 +42,12 @@ async function projection(text, item) {
     }
   } catch (_) { /* Unusable clock or source. Text search still works. */ }
   const words = new Map((layer?.rows || []).map(r => [r.o, r]));
+  const layerRows = text.word_gloss_ai_layer;
+  const glosses = new Map();
+  if (layerRows?.schema === 'word-gloss-ai-layer-v1' && Array.isArray(layerRows.rows)) {
+    for (const entry of layerRows.rows) if (Number.isInteger(entry?.order_index))
+      glosses.set(entry.order_index,glosses.has(entry.order_index) ? null : entry);
+  }
   function at(i) {
     const row = content(rows[i]);
     const p = Morph.words(row.he), n = Morph.words(row.pointed);
@@ -57,7 +64,20 @@ async function projection(text, item) {
       ? Timing.wordsFor({ rows: [timing] }, i, tokens) : null;
     const safe = pairs?.every(([a,b], j) => a >= range[0] - 10 && b <= range[1] + 10 &&
       b > a && (!j || pairs[j-1][1] <= a)) ? pairs : null;
-    return { text: aligned ? row.pointed : row.he, plain: row.he, ru: row.ru, p, tokens, range, pairs: safe };
+    // Accept only the published occurrence layer bound to this exact row.
+    // Never use a flagged word or part of a multi-word expression as a key.
+    const g=glosses.get(rows[i].order_index ?? i);
+    let meanings=null;
+    if ((aligned || !n.length) && Array.isArray(g?.glosses) && g.glosses.length===tokens.length &&
+        g.key===rowGlossKey(rows[i]) && Array.isArray(g.mwe || [])) {
+      meanings=g.glosses.map((x,k)=>{
+        if (!x || (x.wrong_hint && !x.manual) || typeof x.gloss!=='string' ||
+            (g.mwe || []).some(m=>!m || (m.from<=k && k<=m.to))) return null;
+        const meaning=x.gloss.trim();
+        return meaning.length<=120 && /[а-яё]/iu.test(meaning) ? meaning : null;
+      });
+    }
+    return { text: aligned ? row.pointed : row.he, plain: row.he, ru: row.ru, p, tokens, range, pairs: safe, meanings };
   }
   return { at, count: rows.length, videoId };
 }
@@ -68,8 +88,8 @@ async function indexOfRows(view) {
   const chunks = [], batch = [];
   const postings = new Map(), rank = new Uint16Array(view.count);
   for (let i = 0; i < view.count; i++) {
-    const { p, tokens, text, plain:surface, ru, range, pairs } = view.at(i);
-    batch.push([text,surface,ru,range,pairs]);
+    const { p, tokens, text, plain:surface, ru, range, pairs, meanings } = view.at(i);
+    batch.push([text,surface,ru,range,pairs,meanings]);
     if (batch.length === CHUNK || i === view.count-1) {
       chunks.push(deflateRawSync(JSON.stringify(batch),{level:1}));
       batch.length = 0;
@@ -89,7 +109,7 @@ async function indexOfRows(view) {
 
 function example(item, view, i, terms) {
   const chunk = JSON.parse(inflateRawSync(view.chunks[Math.floor(i/CHUNK)]).toString());
-  const [text,surface,ru,range,pairs] = chunk[i % CHUNK];
+  const [text,surface,ru,range,pairs,meanings] = chunk[i % CHUNK];
   const r = { text, plain:surface, p:Morph.words(surface), ru, range, pairs };
   const matches = [];
   const canPlay = item.public_stream_allowed === 1 && !!r.range;
@@ -99,7 +119,9 @@ function example(item, view, i, terms) {
     const pairs = canPlay && r.pairs;
     const clip = pairs && pairs[k];
     const context = pairs && [pairs[Math.max(0,k-2)][0], pairs[Math.min(pairs.length-1,k+2)][1]];
-    matches.push({start, end, clip: clip || null, context: context || null});
+    matches.push({start, end, clip: clip || null, context: context || null,
+      form: r.p[k] || text, meaning: meanings?.[k] || null,
+      alternatives: meanings ? meanings.filter((m,j) => m && j!==k && plain(r.p[j])!==plain(r.p[k])).slice(0,8) : []});
   });
   return { id: anchor(item, i), ref: item.ref, title: item.title, source: item.creator, line: i + 1,
     he: r.text, plain: r.plain, ru: r.ru, matches, videoId: canPlay ? view.videoId : null,

@@ -10,6 +10,23 @@
   const workspace = document.querySelector('.workspace');
   let q, prefixes, examples=[], current, occurrence=0, level=0, hinted=false, turn=0, next=null;
   let request, player, loading, playSerial=0;
+  const skills=SpeakingCheck.attach({
+    state:()=>({current,occurrence,examples,level,question:questions[turn]?.he}),
+    readSaved:key=>shelf().find(x=>x.skillKey===key) || shelf().find(x=>x.id===current.id && x.q===q && (x.occurrence || 0)===occurrence),
+    saveLog(key,log) {
+      const list=shelf();
+      let changed=false;
+      for (const x of list) {
+        if (x.skillKey!==key && !(x.id===current.id && x.q===q && (x.occurrence || 0)===occurrence)) continue;
+        if (x.id===current.id && x.q===q) Object.assign(x,skills.savedFields());
+        x.skills=log;
+        x.skillKey=key;
+        changed=true;
+      }
+      if (changed) write(list);
+    },
+    play,stop:destroyPlayer
+  });
   function shelf() {
     try {
       const list=JSON.parse(localStorage.getItem(shelfKey) || '[]');
@@ -32,12 +49,30 @@
     $('dialogTitle').textContent=t('saved');
     $('shelf').hidden=false;
     $('coach').hidden=true;
-    const list=shelf().sort((a,b)=>(a.profile?.due||Infinity)-(b.profile?.due||Infinity));
+    const filter=$('skillFilter').value;
+    const checked=filter?[filter]:SpokenSkills.names;
+    const list=shelf();
+    const due=x=>filter ? SpokenSkills.status(x.skills,filter).due :
+      Math.min(x.profile?.due||Infinity,...checked.filter(k=>x.skills?.[k]?.length).map(k=>SpokenSkills.status(x.skills,k).due));
+    list.sort((a,b)=>due(a)-due(b));
+    $('reviewTools').hidden=!list.length;
+    $('skillFilter').setAttribute('aria-label',t('allSkills'));
     $('savedList').textContent=list.length?'':t('empty');
     list.forEach(x=>{
       const row=document.createElement('div'), open=document.createElement('button'), remove=document.createElement('button');
       open.dir='auto';
-      open.textContent=x.q+' · '+x.title+(x.profile?.due<=Date.now()?' · '+t('due'):'');
+      open.textContent=(x.form || x.q)+' · '+x.title+(due(x) && due(x)<=Date.now()?' · '+t('due'):'');
+      const report=document.createElement('span');
+      report.className='savedSkills';
+      report.dir=document.documentElement.dir;
+      for (const k of checked) {
+        const cell=document.createElement('span');
+        const status=SpokenSkills.status(x.skills,k);
+        const unavailable=x.checks && !x.checks.includes(k) && status.label==='unknown';
+        cell.textContent=skills.title(k)+' · '+(unavailable?t('noData'):skills.label(status.label));
+        report.append(cell);
+      }
+      open.append(report);
       open.onclick=()=>{ $('dialog').close(); load(x.q,x.prefixes,x.id,0,'',x.occurrence); };
       remove.textContent=t('remove');
       remove.onclick=()=>{ write(list.filter(y=>y!==x)); showShelf(); };
@@ -47,11 +82,23 @@
     if (!$('dialog').open) $('dialog').showModal();
   }
   $('saved').onclick=showShelf;
+  $('skillFilter').onchange=showShelf;
+  $('blindCheck').onclick=()=>{
+    const filter=$('skillFilter').value;
+    const pool=shelf().filter(x=>/^[א-ת]/.test(x.q) && (!filter || !x.checks || x.checks.includes(filter)));
+    if (!pool.length) { $('savedList').textContent=t('noCheck');return; }
+    const fresh=pool.filter(x=>x.id!==current?.id);
+    const choices=fresh.length ? fresh : pool;
+    const x=choices[Math.floor(Math.random()*choices.length)];
+    $('dialog').close();
+    load(x.q,x.prefixes,x.id,0,'',x.occurrence,{skill:filter});
+  };
   $('save').onclick=()=>{
     const list=shelf(), left=list.filter(x=>x.id!==current.id || x.q!==q);
     if (left.length===list.length)
-      left.unshift({q,prefixes,id:current.id,occurrence,title:current.title,profile:profiles.get(q)});
+      left.unshift({q,prefixes,id:current.id,occurrence,title:current.title,profile:profiles.get(q),...skills.savedFields()});
     write(left);
+    skills.summary();
   };
 
   const params = (word,pref,focus) => new URLSearchParams({q:word,prefixes:pref?'1':'0',...(focus ? {focus} : {})});
@@ -84,7 +131,7 @@
   $('dialog').onclose=()=>{ $('prompt').value=''; };
 
   const time = ms => Math.floor(ms/60000)+':'+String(Math.floor(ms/1000)%60).padStart(2,'0');
-  let replayAfter=0;
+  let replayAfter=0, playbackStarted=-1, positionReached=-1;
   function stopReference(replacing=false) {
     playSerial++;
     loading?.abort();
@@ -134,6 +181,8 @@
         player.addEventListener('error',()=>{ destroyPlayer(); $('playerNote').textContent=t('videoError'); });
         player.addEventListener('play',()=>{
           if (voice.busy()) {player.pause();return;}
+          playbackStarted=playSerial;
+          if (positionReached===playSerial) skills.heard();
           $('audio').pause();
           if ($('slow').getAttribute('aria-pressed')==='true' && !player.setPlaybackRate(0.75))
             $('playerNote').textContent=t('speedError');
@@ -141,6 +190,10 @@
       }
       note();
       await player.seekAndWait(range[0]/1000,{end:range[1]/1000});
+      if (serial===playSerial) {
+        positionReached=serial;
+        if (playbackStarted===serial) skills.heard();
+      }
     } catch (_) {
       if (serial===playSerial) { destroyPlayer(); $('playerNote').textContent=t('videoError'); }
     }
@@ -155,6 +208,7 @@
     if(player && !player.setPlaybackRate(slow?0.75:1)) $('playerNote').textContent=t('speedError');
   };
   function renderPhrase() {
+    skills.summary();
     let cursor=0;
     $('he').replaceChildren();
     current.matches.forEach((m,k)=>{
@@ -264,6 +318,7 @@
     $('more').hidden=next==null;
   }
   function select(x, requested, hit=0) {
+    skills.exit();
     destroyPlayer();
     current=x;
     occurrence=Number.isSafeInteger(hit) && hit>0 && hit<x.matches.length ? hit : 0;
@@ -294,10 +349,12 @@
   $('hard').onclick=()=>rate('hard');
   $('easy').onclick=()=>rate('easy');
 
-  async function load(word,pref=false,focus='',offset=0,scenario='',hit=0) {
+  async function load(word,pref=false,focus='',offset=0,scenario='',hit=0,blind=null) {
     request?.abort();
     const controller=request=new AbortController();
+    document.body.classList.toggle('pendingCheck',!!blind);
     if (!offset) {
+      skills.exit();
       destroyPlayer();
       voice.reset();
       workspace.hidden=true;
@@ -310,13 +367,26 @@
     query.set('offset',offset);
     if (!offset) query.set('progressive','1');
     try {
-      let painted=false;
+      let painted=false, interruptions=0;
       for (let pass=0;pass<75;pass++) {
         if (controller!==request) return;
         // While the index fills, pin whichever early example the learner is using.
         if (painted) query.set('focus',current.id);
-        const response=await fetch('/api/mediatheque/examples?'+query,{signal:controller.signal,cache:'no-store',credentials:'omit'});
-        const data=await response.json();
+        let response,data;
+        try {
+          response=await fetch('/api/mediatheque/examples?'+query,{signal:controller.signal,cache:'no-store',credentials:'omit'});
+          data=await response.json();
+          if (response.status>=500) throw new Error('server');
+          interruptions=0;
+        } catch (error) {
+          // A just-started origin may briefly return the proxy's HTML or a
+          // transport error. Retry only this public, read-only index request.
+          if (controller!==request || controller.signal.aborted) return;
+          if (offset || (response && response.status>=400 && response.status<500) || ++interruptions>3) throw error;
+          $('notice').textContent=t('warming');
+          await new Promise(resolve=>setTimeout(resolve,1000*interruptions));
+          continue;
+        }
         if (controller!==request) return;
         if (!response.ok || !data.ok) throw new Error(response.status===400?'invalid':'error');
         if (painted && query.get('focus')!==current.id) continue;
@@ -333,7 +403,7 @@
           return;
         }
         if (wanted && !exact && !data.building) {
-          destroyPlayer(); voice.reset(); workspace.hidden=true; $('notice').textContent=t('stale'); return;
+          skills.exit(); destroyPlayer(); voice.reset(); workspace.hidden=true; $('notice').textContent=t('stale'); return;
         }
         if (!data.examples.length && !data.building) { $('notice').textContent=t('none');return; }
         if (data.examples.length && (!wanted || exact) && (!painted || !data.building)) {
@@ -342,7 +412,8 @@
           examples=data.examples;
           if (painted) {
             // Finishing a background search must not erase an answer or restart a clip.
-            if (exact.videoId!==current.videoId) {destroyPlayer();current=exact;renderPhrase();}
+            if (exact.videoId!==current.videoId) {skills.exit();destroyPlayer();current=exact;renderPhrase();}
+            skills.summary();
             listResults();
           } else {
             scenes.custom=focus && SpeakingCore.decodeScene(scenario);
@@ -356,6 +427,10 @@
             workspace.hidden=false;
             select(exact || choose(examples,prior,prior?.last), scene ? 2 : prior?.level || 0, exact ? hit : 0);
             if (['transfer','vary','support'].includes(prior?.reason)) $('advice').textContent=t(prior.reason);
+            if (blind) {
+              document.body.classList.remove('pendingCheck');
+              skills.blind(blind.skill);
+            }
             painted=true;
           }
         }
@@ -366,7 +441,10 @@
     } catch (e) {
       if (controller===request) $('notice').textContent=t(e.message==='invalid'?'invalid':'error');
     } finally {
-      if (controller===request) $('more').disabled=false;
+      if (controller===request) {
+        $('more').disabled=false;
+        document.body.classList.remove('pendingCheck');
+      }
     }
   }
   $('search').onsubmit=e=>{e.preventDefault(); load($('word').value,$('prefixes').checked);};

@@ -123,4 +123,32 @@ dialog a { display:inline-block; margin:10px }
   .source { flex-wrap:wrap }
   .source a { max-width:100% }
 }
+#reviewTools { display:flex; flex-wrap:wrap; gap:8px; margin-block:10px }
+#reviewTools select { max-width:100%; font-size:16px }
+#savedList>div { align-items:start }
+.savedSkills { display:grid; margin-top:8px; gap:2px; font-size:13px; color:var(--ml-muted); font-weight:400 }
+.pendingCheck .lookup { visibility:hidden }
+#wordSkills { margin-block:6px 10px }
+#wordSkills summary { font-weight:600 }
+#skillsList { display:grid; grid-template-columns:1fr 1fr; gap:6px }
+#skillsList button { text-align:start; padding:9px 12px }
+#skillsList b,#skillsList span { display:block }
+#skillsList span,#skillsNote { font-size:13px; color:var(--ml-muted) }
+#skillsNote { margin-block:8px }
+#skillPrompt { text-align:center; font:500 24px/1.55 Arial,sans-serif; margin-block:18px; overflow-wrap:anywhere }
+#skillPrompt mark { color:var(--ml-accent); background:var(--ml-soft); border-radius:4px; padding:4px }
+#skillTask { margin-block:12px; color:var(--ml-muted) }
+#skillOptions,.skillButtons { display:flex; gap:8px; flex-wrap:wrap; justify-content:center; margin-block:12px }
+#skillOptions button { flex:auto; font-size:18px; padding:10px; overflow-wrap:anywhere }
+#skillResult { font-size:16px; white-space:pre-line; overflow-wrap:anywhere; text-align:center }
+#hearWord { display:block; margin:0 auto 12px }
+body[data-check] .lookup,body[data-check] .source,body[data-check] .phrase,body[data-check] #listen,
+body[data-check] .practice>.stageHead,body[data-check] #wordSkills,body[data-check] #modes,
+body[data-check] #instruction,body[data-check] #conversation,body[data-check] .progress,
+body[data-check] #advice,body[data-check] #compare,body[data-check] .results,body[data-check] #saved,
+body[data-check]:not([data-check=listen]) #playerNote,
+body:is([data-check=read],[data-check=listen]) :is(.voice,#voiceNote,#cloud,#textAnswer) { display:none }
+body[data-check] .workspace { display:block; margin:24px auto; max-width:720px }
+body[data-check] header select { margin-inline-start:auto }
+body[data-check] .practice { border-top:0; padding-top:0; margin-top:12px }
 @media(prefers-reduced-motion:reduce){button,select{transition:none}}

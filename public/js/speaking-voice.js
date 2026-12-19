@@ -2,7 +2,12 @@
   'use strict';
   const $ = id => document.getElementById(id);
   const {t} = SpeakingCopy;
-  let current, url;
+  let current, url, transcriptSource = 'none';
+  function connectionError(code) {
+    const reason=['KEY','QUOTA','key'].includes(code) && translate(TranscribeNotice.errorMessageKey(code));
+    if (reason) $('voiceNote').textContent=reason;
+    else note(code==='overloaded' ? 'busy' : 'notStarted');
+  }
   const locale = SpeakingCopy.lang;
   const translate = key => key.split('.').reduce((value,k) => value?.[k],window.I18N_LOCALES?.[locale]);
   function studioKey() {
@@ -65,6 +70,7 @@
       release(a);
     }
     idle();
+    transcriptSource='none';
     discard();
     $('draft').value = $('comparison').textContent = '';
     $('textAnswer').open = $('cloud').open = false;
@@ -81,7 +87,9 @@
       const text = [...(result?.finals || []),result?.lastInterim || ''].join(' ').trim();
       $('draft').value = text;
       $('textAnswer').open = true;
-      note(error || !text || result?.lastInterim ? 'liveError' : 'verify');
+      const complete = text && !error && !result?.lastInterim && result?.finals.length;
+      transcriptSource = complete ? 'live' : text ? 'partial' : 'none';
+      note(!text ? 'noText' : complete ? 'verify' : 'liveError');
     } else note(error ? 'micError' : 'listenBack');
   }
   function stop(error = false) {
@@ -96,31 +104,62 @@
     }
     // Allow the tail transcript and the last MediaRecorder blob to arrive.
     a.failed = error;
-    a.finish = setTimeout(()=>finish(a,error),a.cloud && !error ? 2600 : 1200);
+    a.finish = setTimeout(()=>{
+      if (a.cloud && !a.failed && a.session?.result().lastInterim)
+        a.finish = setTimeout(()=>finish(a,a.failed),1900);
+      else finish(a,a.failed);
+    },a.cloud && !error ? 2600 : 1200);
   }
   async function start(cloud) {
     if (current) { stop(); return; }
     const apiKey = cloud ? studioKey() : '';
     if (cloud && !apiKey) { $('setup').hidden=false; $('live').hidden=true; return; }
     window.SpeakingPractice.stopReference();
+    const previousDraft=$('draft').value;
     reset();
     const a = current = { cloud, cancel:new AbortController(), parts:[] };
+    function failedStart(code) {
+      reset();
+      if (previousDraft) {
+        $('draft').value=previousDraft;
+        $('textAnswer').open=true;
+        transcriptSource='typed';
+      }
+      $('cloud').open=true;
+      connectionError(code);
+    }
     for (const id of ['live','mentor','saved','easy','hard','line','single','around','hear']) $(id).disabled=true;
     $('draft').readOnly = $('compare').disabled = true;
     $('record').textContent = t('cancel');
     note('wait');
-    a.deadline = setTimeout(()=>{ if (a === current) { reset(); note(cloud?'liveError':'micError'); } },25000);
+    a.deadline = setTimeout(()=>{
+      if (a!==current) return;
+      if (cloud && !a.session) failedStart('timeout');
+      else {reset(); note('micError');}
+    },25000);
     try {
       if (cloud) {
         a.context = new AudioContext();
         await a.context.resume();
         if (a !== current) return;
-        a.session = await LiveTranscribeClient.startSession({apiKey, fetch:window.fetch.bind(window), WebSocket},{
+        a.session = await LiveTranscribeClient.connectForRecording({apiKey, fetch:window.fetch.bind(window), WebSocket},{
           signal:a.cancel.signal,
+          onRetry() { if(a===current) note('retry'); },
           setup:LiveTranscribeClient.buildSetup({pushToTalk:true}),
           onInterim(text) { if (a===current) $('draft').value = [...a.session.result().finals,text].join(' '); },
           onFinal() { if (a===current) $('draft').value = a.session.result().text; },
-          onEnd() { if (a===current && !a.stopping) { if (a.recorder) stop(true); else {reset();note('liveError');} } }
+          onTurnComplete() {
+            if (a!==current || !a.stopping) return;
+            a.turnDone=true;
+            if (a.audioDone) finish(a,a.failed);
+          },
+          onEnd(result) {
+            if (a!==current) return;
+            if (!a.recorder) {failedStart(result.endReason);return;}
+            if (!a.stopping) stop(true);
+            else if (result.endReason!=='normal') a.failed=true;
+            if (a.audioDone) finish(a,a.failed);
+          }
         });
         if (a !== current) { a.session.close(); return; }
         $('textAnswer').open = true;
@@ -146,7 +185,8 @@
           $('audio').src = url;
           $('audio').hidden = $('discard').hidden = false;
         }
-        if (!cloud || a.failed) finish(a,a.failed || !a.parts.length);
+        a.audioDone=true;
+        if (!cloud || a.failed || a.turnDone) finish(a,a.failed || !a.parts.length);
       };
       rec.start();
       clearTimeout(a.deadline);
@@ -159,18 +199,16 @@
       a.deadline = setTimeout(stop,30000);
     } catch (error) {
       if (a !== current) return;
-      reset();
-      const reason=cloud && error.code && translate(TranscribeNotice.errorMessageKey(error.code));
-      if (reason) $('voiceNote').textContent=reason;
-      else note(cloud && !a.session ? 'liveError' : 'micError');
+      if (cloud && !a.session) failedStart(error.code);
+      else {reset(); note('micError');}
     }
   }
   $('mic').onclick = ()=>start(false);
   $('live').onclick = ()=>start(true);
   $('audio').onplay = ()=>window.SpeakingPractice.stopReference();
   $('discard').onclick = reset;
-  $('draft').oninput = ()=>$('comparison').textContent='';
-  window.SpeakingVoice = {reset, busy:()=>!!current, stop};
+  $('draft').oninput = ()=>{transcriptSource='typed'; $('comparison').textContent='';};
+  window.SpeakingVoice = {reset, busy:()=>!!current, stop, source:()=>transcriptSource, recorded:()=>!!url};
   document.addEventListener('visibilitychange',()=>{ if(document.hidden && current) stop(); });
   window.addEventListener('pagehide',reset);
   reset();

@@ -7,7 +7,7 @@
   <title>Аудиословарь · LinguistPro</title>
   <link rel="icon" href="/icons/icon-192.png">
   <link rel="stylesheet" href="/css/mediatheque.css?v=1055">
-  <link rel="stylesheet" href="/css/speaking.css?v=1064">
+  <link rel="stylesheet" href="/css/speaking.css?v=1066">
 </head>
 <body>
   <header>
@@ -36,6 +36,12 @@
           <button id="reveal" data-t="reveal" hidden></button>
           <p id="ru" dir="ltr" lang="ru"></p>
         </div>
+        <section id="skillTest" aria-labelledby="skillTitle" hidden>
+          <div class="stageHead"><h2 id="skillTitle" tabindex="-1"></h2><button id="finishTest"></button></div>
+          <p id="skillTask"></p>
+          <p id="skillPrompt" dir="auto"></p>
+          <button id="hearWord" class="primary" hidden></button>
+        </section>
         <div id="player" hidden></div>
         <div id="listen">
           <button id="line" class="primary"></button><button id="single"></button><button id="around" data-t="near"></button>
@@ -44,6 +50,12 @@
         <div id="playerNote" role="status"></div>
         <div class="practice">
           <div class="stageHead"><h2 id="stage" data-t="stage"></h2><button id="mentor" aria-haspopup="dialog" data-t="mentor"></button></div>
+          <details id="wordSkills" hidden>
+            <summary id="skillsLabel"></summary>
+            <div id="skillsList"></div>
+            <p id="skillsNote"></p>
+            <button id="tryNext"></button>
+          </details>
           <div id="modes" role="group"><button data-t="repeat" data-level="0"></button><button data-t="recall" data-level="1"></button><button data-t="talk" data-level="2"></button></div>
           <div id="instruction"></div>
           <div id="conversation" hidden>
@@ -78,6 +90,15 @@
             <button id="compare" data-t="compare"></button>
             <p id="comparison" role="status"></p>
           </details>
+          <section id="skillActions" hidden>
+            <div id="skillOptions"></div>
+            <div class="skillButtons">
+              <button id="submitSkill" class="primary"></button>
+              <button id="skipSkill"></button>
+              <button id="cancelSkill" hidden></button>
+            </div>
+            <p id="skillResult" role="status"></p>
+          </section>
           <div class="progress">
             <span data-t="self"></span>
             <button id="hard" data-t="hard"></button>
@@ -95,7 +116,18 @@
   </main>
   <dialog id="dialog" aria-labelledby="dialogTitle">
     <div class="stageHead"><h2 id="dialogTitle"></h2><form method="dialog"><button id="close">×</button></form></div>
-    <div id="shelf" hidden><p data-t="shelfNote"></p><div id="savedList"></div></div>
+    <div id="shelf" hidden>
+      <p data-t="shelfNote"></p>
+      <div id="reviewTools">
+        <select id="skillFilter">
+          <option value="" data-t="allSkills"></option><option value="read" data-t="read"></option>
+          <option value="listen" data-t="listen"></option><option value="recall" data-t="recallSkill"></option>
+          <option value="use" data-t="use"></option>
+        </select>
+        <button id="blindCheck" data-t="blindCheck"></button>
+      </div>
+      <div id="savedList"></div>
+    </div>
     <div id="coach" hidden>
       <p data-t="coachNote"></p>
       <textarea id="prompt" rows="8" dir="auto"></textarea>
@@ -107,10 +139,12 @@
   </dialog>
   <script src="/js/studio-yt-player.js?v=1064"></script>
   <script src="/js/transcribe-notice.js?v=1010"></script>
-  <script src="/js/live-transcribe-client.js?v=1064"></script>
+  <script src="/js/live-transcribe-client.js?v=1066"></script>
   <script src="/js/speaking-core.js?v=1064"></script>
-  <script src="/js/speaking-copy.js?v=1065"></script>
-  <script src="/js/speaking-voice.js?v=1064"></script>
-  <script src="/js/speaking.js?v=1065"></script>
+  <script src="/js/speaking-copy.js?v=1066"></script>
+  <script src="/js/speaking-voice.js?v=1066"></script>
+  <script src="/js/speaking-skills.js?v=1066"></script>
+  <script src="/js/speaking-check.js?v=1066"></script>
+  <script src="/js/speaking.js?v=1066"></script>
 </body>
 </html>

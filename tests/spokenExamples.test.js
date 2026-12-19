@@ -77,6 +77,22 @@ test('same-sized but conflicting pointed text never acquires a clock or a search
   assert.equal(e.he,'שלום, שלום!');
   assert.equal(e.matches[0].clip,null);
 });
+test('word checks require current gloss key and exclude revoked, flagged or expression readings',async t=>{
+  const {search,insert}=await fixture(t);
+  const {rowGlossKey}=require('../publication/glossRowKey');
+  for(let i=0;i<4;i++) {
+    const a=text();
+    const entry={order_index:0,key:rowGlossKey(a.rows[0]),glosses:[{gloss:'привет'},{gloss:'здравствуй',wrong_hint:true}]};
+    a.word_gloss_ai_layer={schema:'word-gloss-ai-layer-v1',rows:[entry]};
+    if (i===1) a.rows[0].russian='Сменился текст';
+    if (i===2) entry.mwe=[{from:0,to:1,gloss:'приветствие'}];
+    if (i===3) a.word_gloss_ai_layer.rows.push(entry);
+    await insert(i+1,a);
+  }
+  const results=(await search({query:'שלום'})).examples.filter(e=>e.line===1);
+  assert.deepEqual(results.map(x=>x.matches[0].meaning),['привет',null,null,null]);
+  assert.ok(results.every(x=>!x.matches[1].meaning));
+});
 test('progressive results never grant stale access, finish without blocking the first hit and keep full API semantics',async()=>{
   const list=[1,2].map(i=>({media:{videoId:id},slug:'s',public_work_id:'w'+i,snapshot_sha256:'h'+i,
     title:'Public '+i,public_stream_allowed:1,published_at:'2026'}));
