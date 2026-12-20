@@ -181,6 +181,24 @@ test('playlist shares stay in preview mode, mixed links retain both choices, and
   assert.equal(Q.runtime(45), '00:45');
   assert.equal(Q.runtime(null), '—');
 });
+test('a shared playlist offers preview without telling the owner to enqueue an individual video', async () => {
+  const notes = [], nodes = new Map();
+  let close;
+  const body = { addEventListener() {}, removeEventListener() {}, querySelector(selector) {
+    if (!nodes.has(selector)) nodes.set(selector, { innerHTML: '', querySelector() { return null; }, querySelectorAll() { return []; },
+      insertAdjacentHTML(_, html) { if (selector === '.ml-vq-add') notes.push(html); } });
+    return nodes.get(selector);
+  } };
+  const dialog = { open: true, addEventListener(k, fn) { if (k === 'close') close = fn; } };
+  const ctx = { body, dialog, api: async () => ({ jobs: [] }), t: k => k, esc: String, showDialog() {}, announce() {}, errorText: String };
+  try {
+    await Q.open(ctx, { prefill: { url:'https://www.youtube.com/playlist?list=PL1234567890abcdef' } });
+    assert.equal(body.querySelector('[data-vq-panel="queue"] button[type=submit]').textContent, 'videoQueue.playlist.preview');
+    assert.equal(notes.length, 0);
+    await Q.open(ctx, { prefill: { url:'https://youtu.be/z4NTzVuLp9U' } });
+    assert.match(notes[0], /videoQueue\.shared/);
+  } finally { close?.(); }
+});
 test('SHARE_KEYS names every parameter sharedLink reads, so the page can drop them', () => {
   assert.deepEqual(Q.SHARE_KEYS, ['share_url', 'share_text', 'share_title', 'url', 'text']);
 });

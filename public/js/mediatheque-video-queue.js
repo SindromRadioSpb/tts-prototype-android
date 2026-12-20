@@ -490,7 +490,10 @@
         return;
       }
       // Replacing the button or rows again on blur cancels the pending click in WebKit.
-      if (event.type === 'input' && field.matches('input[name=url]')) { urlMode(); q('[data-pl-note]').textContent = ''; return; }
+      if (event.type === 'input' && field.matches('input[name=url]')) {
+        q('.ml-vq-shared')?.remove();
+        urlMode(); q('[data-pl-note]').textContent = ''; return;
+      }
       if (playlist && ((event.type === 'input' && field.matches('[data-pl-search]')) ||
           (event.type === 'change' && field.matches('[data-pl-range]')))) { filterPlaylist(); return; }
       if (playlist && field.matches('[data-pl-id]') && event.type === 'change') {
@@ -731,16 +734,16 @@
       if (search) search.value = views[name].search;
       if (filter) filter.value = views[name].filter;
     }
-    // A link from «Поделиться»: it waits in the field, one tap on «В очередь» sends it (nothing is queued unseen).
+    // A shared playlist needs a preview. Only a single-video share gets the direct enqueue hint.
     if (prefill) {
       q('[data-vq-panel="queue"] .ml-vq-intake').open = true;
       const input = q('input[name=url]'), add = q('[data-vq-panel="queue"] button[type=submit]');
       if (input) input.value = prefill.url || prefill.raw || '';
-      const note = q('.ml-vq-add');
+      const note = playlistLink(prefill.url) ? null : q('.ml-vq-add');
       if (note && note.insertAdjacentHTML) note.insertAdjacentHTML('beforebegin', `<p class="ml-vq-shared${prefill.url ? '' : ' ml-vq-shared-bad'}" dir="auto">${esc(t(prefill.url ? 'videoQueue.shared' : 'videoQueue.sharedNoLink'))}</p>`);
+      urlMode();
       if (add && add.focus) add.focus();
     }
-    if (prefill) urlMode();
     ctx.body.addEventListener('click', onClick);
     // Closing the dialog stops the poll however it closes (the form's cancel hook is not called after a successful add).
     ctx.dialog.addEventListener('close', stop, { once: true });
