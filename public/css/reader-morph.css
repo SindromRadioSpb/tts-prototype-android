@@ -20,6 +20,8 @@
    same-hue FILLS для слов в тексте. new=violet · 1=red · 2=orange · 3=green ·
    4=blue (Anki) · known=teal · ignore=slate. */
 :root {
+  --smk-highlight: #f7b733;
+  --smk-ink: #1a1205;
   --ws-new: #7c3aed;   --ws-l1: #cf4b43;    --ws-l2: #d3801f;   --ws-l3: #43a047;
   --ws-l4: #4373e0;    --ws-known: #0d9488; --ws-ignore: #64748b;
   --ws-new-fill: rgba(124,58,237,.26);  --ws-l1-fill: rgba(207,75,67,.30);   --ws-l2-fill: rgba(211,128,31,.30);
@@ -567,6 +569,30 @@ button.rm-proc-chip:hover { border-color: var(--accent); }
 .rm-gloss-on .rm-w[data-gloss-label="unknown"]::before { opacity: 0; }
 .rm-gloss-on .rm-w.rm-w-due::after { position: absolute; top: 0; inset-inline-end: -6px; margin: 0; }
 .rm-gloss-on .rm-w.rm-w-active::before { color: inherit; opacity: .85; }
+
+/* The solid karaoke yellow needs its own dark ink even in the dark theme.
+   Keep touched words, word-status fills, and the control backgrounds intact. */
+#proTable tr.smk-row-wordless:not(.row-error):not(.row-playing) > td {
+  --table-text-niqqud: var(--smk-ink);
+  --table-text-translit: var(--smk-ink);
+  --table-text-ru: var(--smk-ink);
+  --text-primary: var(--smk-ink);
+  --text-secondary: var(--smk-ink);
+  --theme-text-primary: var(--smk-ink);
+  --theme-text-muted: var(--smk-ink);
+  --theme-text-secondary: var(--smk-ink);
+  color: var(--smk-ink) !important;
+}
+#proTable tr.smk-row-wordless:not(.row-error):not(.row-playing) .rm-w[data-gloss]:not(.rm-w-active)::before {
+  color: var(--smk-ink);
+}
+#proTable tr.smk-row-wordless:not(.row-error):not(.row-playing) .smk-row-replay {
+  color: #102a5a;
+  background: radial-gradient(circle, #fff 0 13px, transparent 14px);
+}
+#proTable tr.smk-row-wordless:not(.row-error):not(.row-playing) .col-action-cell[data-row-n]::before {
+  color: var(--smk-ink);
+}
 /* Prepared offscreen glosses must not repeatedly grow the entire long table.
    Reveal each row near the viewport; its source, controls and stored gloss stay
    in the DOM throughout. Once revealed, a row never collapses on scroll-away. */
