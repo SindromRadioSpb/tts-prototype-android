@@ -24,8 +24,8 @@ FROM node:22-alpine
 
 WORKDIR /app
 
-# Runtime deps for sqlite3 native binding
-RUN apk add --no-cache sqlite
+# The owner playlist preview only lists metadata. No media codecs or JS engine needed.
+RUN apk add --no-cache sqlite yt-dlp-core && python3 -I -m yt_dlp --version
 
 # Copy production node_modules from deps stage
 COPY --from=deps /app/node_modules ./node_modules

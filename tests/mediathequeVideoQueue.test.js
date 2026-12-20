@@ -169,6 +169,18 @@ test('sharedLink finds the YouTube video in what the phone shared', () => {
   assert.deepEqual(Q.sharedLink(P({ share_url: 'https://www.youtube.com/shorts/z4NTzVuLp9U' })), { raw: 'https://www.youtube.com/shorts/z4NTzVuLp9U' });
   assert.deepEqual(Q.sharedLink(P({ share_url: 'https://evil.example/watch?v=z4NTzVuLp9U' })), { raw: 'https://evil.example/watch?v=z4NTzVuLp9U' });
 });
+test('playlist shares stay in preview mode, mixed links retain both choices, and durations include hours', () => {
+  const list = 'PL1234567890abcdef';
+  const link = 'https://www.youtube.com/playlist?list=' + list;
+  assert.deepEqual(Q.sharedLink(P({ share_text: 'Смотри ' + link })), { url:link });
+  const both = 'https://youtu.be/z4NTzVuLp9U?list=' + list;
+  assert.equal(Q.playlistLink(both), link);
+  assert.deepEqual(Q.sharedLink(P({ share_url:both })), { url:both });
+  assert.equal(Q.playlistLink('https://example.org/playlist?list=' + list), null);
+  assert.equal(Q.runtime(258789), '71:53:09');
+  assert.equal(Q.runtime(45), '00:45');
+  assert.equal(Q.runtime(null), '—');
+});
 test('SHARE_KEYS names every parameter sharedLink reads, so the page can drop them', () => {
   assert.deepEqual(Q.SHARE_KEYS, ['share_url', 'share_text', 'share_title', 'url', 'text']);
 });

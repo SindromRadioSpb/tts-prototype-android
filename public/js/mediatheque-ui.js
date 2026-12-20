@@ -10,7 +10,7 @@ function loadDatabaseModule() {
 }
 import './mediatheque-core.js';
 import './mediatheque-editorial-core.js';
-import './mediatheque-video-queue.js?v=1055';
+import './mediatheque-video-queue.js?v=1074';
 import './mediatheque-placement.js?v=928';
 import { readPublicationResponse } from './mediatheque-api.js?v=802';
 const C = globalThis.MediathequeCore;
@@ -98,6 +98,7 @@ function errorText(error) {
   if (/MATERIAL_ARCHIVE_NO_MATERIAL/.test(code)) return t('archiveNoMaterial');
   // The package verifier's own codes (GRAPH_EDGE_DUPLICATE, MANIFEST_…) name the defect: show it.
   if (/MATERIAL_ARCHIVE|PACKAGE_|ZIP_|GRAPH_|MANIFEST_|CANONICAL_|PLAYBACK_SOURCE_INVALID/.test(code)) return t('archiveInvalid') + withCode(code);
+  if (/^MEDIA_PLAYLIST_(INVALID|FAILED|LIMIT|SELECTION|EXPIRED|BUSY)$/.test(code)) return t('videoQueue.hint.' + code);
   if (/^MEDIA_(URL_INVALID|QUEUE_FULL|CHANNEL_URL_INVALID|CHANNEL_NOT_FOUND|CHANNELS_FULL|CHANNEL_FETCH_FAILED|STORAGE_FULL|STORAGE_BUSY)$/.test(code)) return t('videoQueue.hint.' + code);
   if (/^MEDIATHEQUE_PLACE_(UNKNOWN|INVALID)$/.test(code)) return t('place.error.' + code);
   if (/UNAUTHENTICATED|PUBLISHER_FORBIDDEN|BAD_CSRF|OWNER_ONLY/.test(code)) return t('signInOwner');
@@ -111,7 +112,7 @@ async function api(path, body, idempotencyKey) {
     headers['Content-Type'] = 'application/json'; headers['X-Idempotency-Key'] = idempotencyKey || uid();
     try { headers['X-LP-CSRF'] = localStorage.getItem('cloud.csrf') || ''; } catch (_) {}
   }
-  const timeout = /:publish|materials:/.test(path) ? 300000 : 30000;
+  const timeout = path.endsWith('/playlists/preview') ? 75000 : /:publish|materials:/.test(path) ? 300000 : 30000;
   const controller = typeof AbortSignal.timeout === 'function' ? null : new AbortController();
   const timer = controller && setTimeout(() => controller.abort(), timeout);
   try {

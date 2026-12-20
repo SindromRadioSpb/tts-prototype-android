@@ -264,3 +264,34 @@ body.ml-dark #ml-dialog:has(.ml-vq-tabs) .ml-dialog-header h2{color:#d9eee7;back
   #ml-dialog:has(.ml-vq-tabs) .ml-vq-intake>summary,
   #ml-dialog:has(.ml-vq-tabs) .ml-vq-help>summary{min-height:28px;font-size:.78rem}
 }
+
+/* The picker uses the existing queue panel, with a scrollable list and fixed actions. */
+#ml-dialog .ml-selecting > :not(.ml-pl),#ml-dialog [data-pl-also][hidden],#ml-dialog [data-pl-note]:empty{display:none!important}
+#ml-dialog .ml-pl:not([hidden]){display:flex;flex-direction:column;min-height:0;flex:1;gap:8px;color:var(--vq-ink)}
+.ml-pl-head,.ml-pl-actions,.ml-pl-footer{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ml-pl-head strong{flex:1;min-width:0;overflow-wrap:anywhere}
+.ml-pl-head>span,.ml-pl>small,.ml-pl-item>span:first-child,.ml-pl-item small{color:var(--vq-muted);font-size:.82rem}
+.ml-pl-head>span,.ml-pl-footer>span,.ml-pl-item>bdi{font-variant-numeric:tabular-nums}
+.ml-pl-footer{justify-content:space-between;padding-block-start:6px;font-size:.93rem;font-weight:600}
+#ml-dialog .ml-pl :is(input[type=search],select){min-width:0;width:100%}
+#ml-dialog .ml-pl button{min-height:40px;padding:7px 12px;font-size:.89rem}
+#ml-dialog .ml-pl button:disabled{opacity:.55;cursor:default}
+.ml-pl [data-pl-rows]{overflow:auto;overscroll-behavior:contain;flex:1;min-height:116px;border-block:1px solid var(--vq-line)}
+#ml-dialog .ml-pl-item{display:grid;grid-template-columns:3ch 22px minmax(0,1fr) auto;gap:10px;align-items:center;min-height:48px;padding:7px 8px;border-bottom:1px solid var(--vq-line);color:var(--vq-ink);font-size:.95rem;font-weight:500;cursor:pointer;line-height:1.35}
+#ml-dialog .ml-pl-item:has(input:checked){background:var(--vq-wash)}
+#ml-dialog .ml-pl-item:not(:has(input)){color:var(--vq-muted);cursor:default}
+#ml-dialog .ml-pl-item input{width:19px;height:19px;min-height:0;padding:0;margin:0;accent-color:var(--vq-berry)}
+.ml-pl-item span{overflow-wrap:anywhere}
+.ml-pl-item small{display:block}
+.ml-pl-item>bdi{font-size:.85rem}
+#ml-dialog .ml-pl [data-pl-error]{color:var(--ml-danger);margin:0}
+@media(max-width:600px){
+  .ml-pl .ml-vq-tools{grid-template-columns:minmax(0,1fr) minmax(0,1fr);padding:4px}
+  #ml-dialog .ml-pl-item{font-size:.86rem;gap:6px;padding:8px 1px}
+  #ml-dialog .ml-pl button{font-size:.81rem;padding:6px 8px}
+  .ml-pl-head strong{font-size:.85rem}
+  .ml-pl-head>span,.ml-pl>small{font-size:.74rem}
+  .ml-pl-footer{gap:5px;font-size:.82rem}
+  #ml-dialog .ml-pl-footer button{flex:1}
+  #ml-dialog .ml-vq-add label{min-width:0;flex-basis:100%}
+}

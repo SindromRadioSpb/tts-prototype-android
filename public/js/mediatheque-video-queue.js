@@ -88,12 +88,28 @@
     else if (host === 'youtu.be') id = u.pathname.slice(1);
     return id && VIDEO_ID.test(id) ? 'https://www.youtube.com/watch?v=' + id : null;
   }
+  function playlistLink(text) {
+    let u;
+    try { u = new URL(text); } catch { return null; }
+    const ids = u.searchParams.getAll('list');
+    if (!['http:', 'https:'].includes(u.protocol) || u.username || u.password || u.port ||
+        !['www.youtube.com', 'youtube.com', 'm.youtube.com', 'music.youtube.com', 'youtu.be'].includes(u.hostname) ||
+        !(u.hostname === 'youtu.be' ? VIDEO_ID.test(u.pathname.slice(1)) : ['/playlist', '/watch'].includes(u.pathname)) ||
+        ids.length !== 1 || !/^(PL|UU|OLAK5uy_)[\w-]{8,80}$/.test(ids[0])) return null;
+    return 'https://www.youtube.com/playlist?list=' + ids[0];
+  }
+  function runtime(seconds) {
+    if (seconds == null) return '—';
+    const two = n => String(n).padStart(2, '0');
+    return (seconds >= 3600 ? Math.floor(seconds / 3600) + ':' : '') + two(Math.floor(seconds / 60) % 60) + ':' + two(seconds % 60);
+  }
   // → { url } | { raw } | null (not a share). The YouTube app puts the link inside the shared text.
   function sharedLink(params) {
     const values = SHARE_KEYS.map(k => params.get(k)).filter(v => v && String(v).trim());
     if (!values.length) return null;
     for (const v of values) for (const token of String(v).match(/https?:\/\/[^\s"'<>]+/g) || []) {
-      const url = youtubeVideo(token.replace(/[.,!?)»]+$/, ''));
+      const clean = token.replace(/[.,!?)»]+$/, '');
+      const url = playlistLink(clean) ? clean : youtubeVideo(clean);
       if (url) return { url };
     }
     return { raw: String(values[0]).trim().slice(0, 300) };
@@ -364,10 +380,124 @@
       }
       remember();
     }
+    const pl = (key, args) => t('videoQueue.playlist.' + key, args);
+    const selected = new Set();
+    let playlist = null, visible = [], saving = false;
+    function urlMode() {
+      const value = q('input[name=url]').value || '';
+      const link = playlistLink(value);
+      q('[data-vq-panel="queue"] button[type=submit]').textContent = link && !youtubeVideo(value) ? pl('preview') : t('videoQueue.add');
+      q('[data-pl-also]').hidden = !(link && youtubeVideo(value));
+    }
+    function selection() {
+      const rows = playlist.items.filter(x => selected.has(x.video_id) && !x.reason);
+      const duration = rows.reduce((sum, x) => sum + (x.duration_sec || 0), 0);
+      q('[data-pl-total]').textContent = pl('total', { n: rows.length, max: playlist.slots }) + ' · ' +
+        runtime(duration) + (rows.some(x => !x.duration_sec) ? ' + ?' : '');
+      q('[data-pl-send]').disabled = saving || !rows.length || rows.length > playlist.slots;
+      q('[data-pl-clear]').disabled = saving || !rows.length;
+      const count = Math.min(playlist.slots - rows.length, visible.filter(x => !x.reason && !x.existing && !selected.has(x.video_id)).length);
+      q('[data-pl-pick]').textContent = pl('pick', { n: Math.max(0, count) });
+      q('[data-pl-pick]').disabled = saving || count <= 0;
+      for (const box of all('[data-pl-id]')) {
+        box.checked = selected.has(box.dataset.plId);
+        box.disabled = saving || (!box.checked && rows.length >= playlist.slots);
+      }
+    }
+    function filterPlaylist() {
+      const needle = q('[data-pl-search]').value.trim().toLowerCase();
+      const range = q('[data-pl-range]').value;
+      visible = playlist.items.filter(x => {
+        const s = x.duration_sec;
+        return (!needle || (x.index + ' ' + x.title + ' ' + x.video_id).toLowerCase().includes(needle)) &&
+          (range === 'all' || (range === 'selected' && !x.reason && selected.has(x.video_id)) ||
+           (s && (range === 'short' ? s <= 60 : range === 'medium' ? s > 60 && s <= 600 : range === 'long' && s > 600)));
+      });
+      const list = q('[data-pl-rows]');
+      list.innerHTML = visible.map(x => {
+        const reason = x.reason || (x.existing ? 'existing' : '');
+        return '<label class="ml-pl-item"><span>' + x.index + '</span>' +
+          (reason ? '<span aria-hidden="true">–</span>' : '<input type="checkbox" data-pl-id="' + esc(x.video_id) + '">') +
+          '<span><bdi>' + esc(x.title || pl('unavailable')) + '</bdi>' +
+          (reason && x.title ? '<small>' + esc(pl(reason)) + '</small>' : '') + '</span><bdi dir="ltr">' + runtime(x.duration_sec) + '</bdi></label>';
+      }).join('') || '<p>' + esc(ui('empty')) + '</p>';
+      list.scrollTop = 0;
+      selection();
+    }
+    function leavePlaylist() {
+      playlist = null; selected.clear();
+      q('.ml-pl').hidden = true; q('.ml-pl').innerHTML = '';
+      q('[data-vq-panel="queue"]').classList.remove('ml-selecting');
+      q('input[name=url]').focus();
+    }
+    async function previewPlaylist(url) {
+      const area = q('.ml-pl');
+      if (!area || stopped || !area.hidden) return;
+      selected.clear();
+      area.hidden = false;
+      area.innerHTML = '<p role="status">' + esc(pl('loading')) + '</p>';
+      q('[data-vq-panel="queue"]').classList.add('ml-selecting');
+      try {
+        const result = await api('/api/media-queue/playlists/preview', { url });
+        if (stopped) return;
+        playlist = result;
+        area.innerHTML = '<div class="ml-pl-head"><button type="button" data-pl-back>' + esc(pl('back')) +
+          '</button><strong dir="auto">' + esc(result.title) + '</strong><span>' + result.items.length + ' · <bdi>' +
+          runtime(result.items.reduce((n,x) => n + (x.duration_sec || 0), 0)) + '</bdi></span></div>' +
+          '<div class="ml-vq-tools"><input type="search" data-pl-search autocomplete="off" aria-label="' + esc(pl('search')) + '" placeholder="' +
+          esc(ui('shortSearch')) + '"><select data-pl-range aria-label="' + esc(ui('filter')) + '">' +
+          ['all', 'short', 'medium', 'long', 'selected'].map(k => '<option value="' + k + '">' + esc(pl(k)) + '</option>').join('') +
+          '</select></div><div class="ml-pl-actions"><button type="button" data-pl-pick></button><button type="button" data-pl-clear>' +
+          esc(pl('clear')) + '</button></div><div data-pl-rows></div><div class="ml-pl-footer"><span data-pl-total role="status"></span>' +
+          '<button type="button" data-pl-send class="ml-primary">' + esc(pl('send')) + '</button></div><small>' +
+          esc(result.slots ? pl('hint') : t('videoQueue.hint.MEDIA_QUEUE_FULL')) + '</small><p data-pl-error role="alert" hidden></p>';
+        filterPlaylist();
+        if (tab === 'queue') q('[data-pl-back]').focus();
+      } catch (error) {
+        if (stopped) return;
+        leavePlaylist();
+        q('[data-pl-note]').textContent = ctx.errorText(error);
+      }
+    }
+    async function submitSelection() {
+      if (!playlist || saving || !selected.size) return;
+      saving = true; selection();
+      q('[data-pl-back]').disabled = true;
+      try {
+        const result = await api('/api/media-queue/playlists/enqueue', { token: playlist.token, video_ids: Array.from(selected) });
+        if (stopped) return;
+        leavePlaylist();
+        q('input[name=url]').value = ''; urlMode();
+        q('.ml-vq-shared')?.remove();
+        const message = pl('done', { n: result.added, skipped: result.skipped });
+        q('[data-pl-note]').textContent = message;
+        ctx.announce(message);
+        await refresh(true);
+      } catch (error) {
+        if (!stopped) {
+          q('[data-pl-error]').hidden = false;
+          q('[data-pl-error]').textContent = error.code === 'MEDIA_QUEUE_FULL' ? pl('capacity') : ctx.errorText(error);
+        }
+      } finally {
+        saving = false;
+        if (playlist && !stopped) { selection(); q('[data-pl-back]').disabled = false; }
+      }
+    }
     function onFilter(event) {
       const field = event.target;
       if (event.type === 'keydown') {
-        if (event.key === 'Enter' && field.matches('[data-vq-search]')) event.preventDefault();
+        if (event.key === 'Enter' && field.matches('[data-vq-search],[data-pl-search]')) event.preventDefault();
+        return;
+      }
+      // Replacing the button or rows again on blur cancels the pending click in WebKit.
+      if (event.type === 'input' && field.matches('input[name=url]')) { urlMode(); q('[data-pl-note]').textContent = ''; return; }
+      if (playlist && ((event.type === 'input' && field.matches('[data-pl-search]')) ||
+          (event.type === 'change' && field.matches('[data-pl-range]')))) { filterPlaylist(); return; }
+      if (playlist && field.matches('[data-pl-id]') && event.type === 'change') {
+        if (field.checked) selected.add(field.dataset.plId);
+        else selected.delete(field.dataset.plId);
+        if (q('[data-pl-range]').value === 'selected') filterPlaylist();
+        else selection();
         return;
       }
       if (!field.matches('[data-vq-search], [data-vq-filter]')) return;
@@ -445,6 +575,19 @@
       await refresh();
     }
     async function onClick(event) {
+      if (event.target.closest('[data-pl-also]')) return previewPlaylist(q('input[name=url]').value);
+      if (playlist && event.target.closest('[data-pl-back]') && !saving) return leavePlaylist();
+      if (playlist && event.target.closest('[data-pl-send]')) return submitSelection();
+      if (playlist && event.target.closest('[data-pl-pick],[data-pl-clear]') && !saving) {
+        if (event.target.closest('[data-pl-clear]')) selected.clear();
+        else for (const item of visible) {
+          if (selected.size >= playlist.slots) break;
+          if (!item.reason && !item.existing) selected.add(item.video_id);
+        }
+        if (q('[data-pl-range]').value === 'selected') filterPlaylist();
+        else selection();
+        return;
+      }
       const summary = event.target.closest('[data-vq-day] > summary');
       if (summary) {
         event.preventDefault();
@@ -540,7 +683,8 @@
       + `<section data-vq-panel="queue"><details class="ml-vq-intake"><summary>${esc(t('videoQueue.url'))}</summary><p>${esc(t('videoQueue.intro'))}</p>`
       + `<div class="ml-vq-add"><label>${esc(t('videoQueue.url'))}<input name="url" type="url" inputmode="url" autocomplete="off" dir="ltr" placeholder="https://youtu.be/…"></label>`
       + `<button type="submit" class="ml-primary">${esc(t('videoQueue.add'))}</button></div>`
-      + `</details><p class="ml-vq-pc" id="ml-vq-pc"></p><ul class="ml-vq-list" id="ml-vq-list" aria-live="polite"></ul></section>`
+      + '<button type="button" data-pl-also hidden>' + esc(pl('preview')) + '</button><p data-pl-note role="status"></p>'
+      + '</details><div class="ml-pl" hidden></div><p class="ml-vq-pc" id="ml-vq-pc"></p><ul class="ml-vq-list" id="ml-vq-list" aria-live="polite"></ul></section>'
       + `<section data-vq-panel="candidates" hidden><details class="ml-vq-help"><summary>${esc(ui('aboutCandidates'))}</summary><p>${esc(t('videoQueue.candidatesIntro'))}</p></details><p class="ml-vq-quota" id="ml-vq-quota"></p>`
       + `<ul class="ml-vq-list" id="ml-vq-cands" aria-live="polite"></ul></section>`
       + `<section data-vq-panel="channels" hidden><details class="ml-vq-intake"><summary>${esc(t('videoQueue.channelAdd'))}</summary><p>${esc(t('videoQueue.channelsIntro'))}</p>`
@@ -553,6 +697,8 @@
         if (tab === 'channels') return addChannel();
         if (tab !== 'queue') return;
         const url = String(data.get('url') || '').trim();
+        if (playlist || !q('.ml-pl').hidden) return;
+        if (playlistLink(url) && !youtubeVideo(url)) return previewPlaylist(url);
         if (!url) throw Object.assign(new Error('MEDIA_URL_INVALID'), { code: 'MEDIA_URL_INVALID' });
         const r = await api('/api/media-queue/jobs', { url });
         const input = q('input[name=url]'); if (input) input.value = '';
@@ -594,6 +740,7 @@
       if (note && note.insertAdjacentHTML) note.insertAdjacentHTML('beforebegin', `<p class="ml-vq-shared${prefill.url ? '' : ' ml-vq-shared-bad'}" dir="auto">${esc(t(prefill.url ? 'videoQueue.shared' : 'videoQueue.sharedNoLink'))}</p>`);
       if (add && add.focus) add.focus();
     }
+    if (prefill) urlMode();
     ctx.body.addEventListener('click', onClick);
     // Closing the dialog stops the poll however it closes (the form's cancel hook is not called after a successful add).
     ctx.dialog.addEventListener('close', stop, { once: true });
@@ -602,5 +749,5 @@
     return refresh();
   }
 
-  return { dayKey, dayLabel, calendarGroups, STATUSES, HINT_CODES, FINAL_HINT_CODES, M3_KEYS, CORR_KEYS, correctionBatchHtml, correctionRowHtml, translationReviewHtml, SHARE_KEYS, sharedLink, workerLineHtml, statusLabelKey, hintKey, canRetry, canCancel, canWithdraw, rowHtml, candidateRowHtml, channelRowHtml, open };
+  return { dayKey, dayLabel, calendarGroups, STATUSES, HINT_CODES, FINAL_HINT_CODES, M3_KEYS, CORR_KEYS, correctionBatchHtml, correctionRowHtml, translationReviewHtml, SHARE_KEYS, sharedLink, playlistLink, runtime, workerLineHtml, statusLabelKey, hintKey, canRetry, canCancel, canWithdraw, rowHtml, candidateRowHtml, channelRowHtml, open };
 });

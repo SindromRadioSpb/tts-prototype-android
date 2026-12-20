@@ -19,7 +19,7 @@ const V = n => 'c' + String(n).padStart(10, '0');
 const FEED = '<feed xmlns="http://www.w3.org/2005/Atom"><author><name>C14</name></author>' + [1, 2, 3, 4, 5, 6, 7].map(n =>
   `<entry><yt:videoId>${V(n)}</yt:videoId><title>כותרת ${n}</title><link rel="alternate" href="https://www.youtube.com/watch?v=${V(n)}"/><published>2026-11-2${n % 7}T10:00:00+00:00</published></entry>`).join('') + '</feed>';
 
-async function setup(t) {
+async function setup(t, readPlaylist) {
   const db = await openDb();
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lp-media-routes-'));
   const now = () => Date.parse('2026-11-27T08:00:00Z');
@@ -40,7 +40,7 @@ async function setup(t) {
   // A fake YouTube for the channels: C14's feed with three fresh videos.
   const fetchText = async url => url.includes('channel_id=' + C14) ? { status: 200, text: FEED } : { status: 404, text: '' };
   const channels = createChannels({ db, fetchText, now });
-  mountMediaQueueRoutes(app, { queue, relayAuth, resolveUser, audit: (...a) => audits.push(a), editorAuth, dailyPublisher, channels, translationReview: {
+  mountMediaQueueRoutes(app, { queue, relayAuth, resolveUser, readPlaylist, audit: (...a) => audits.push(a), editorAuth, dailyPublisher, channels, translationReview: {
     get: async id => ({id,mode:'shadow'}), draft: async (id,editor,bytes) => ({id,editor,n:bytes.length}),
     inspectPublished: async id => ({id,origin:'published'}), submit: async (id,editor,body) => ({id,editor,body}),
   } });
@@ -60,6 +60,50 @@ async function setup(t) {
   return { call, owner, base, key, editorKey, audits, queue, published, withdrawn, channels };
 }
 const bearer = k => ({ authorization: 'Bearer ' + k });
+
+test('playlist preview is owner-only, order is durable, and only selected snapshot IDs can be enqueued', async t => {
+  let reads = 0;
+  const { call, owner, key, editorKey, queue, audits } = await setup(t, async id => {
+    reads++;
+    return { playlist_id: id, title: 'Demo', channel: 'Test', items: [1,2,3,4].map(n =>
+      ({ video_id: V(n), title: 'Item ' + n, duration_sec: n * 45, reason: n === 3 ? 'unavailable' : null })) };
+  });
+  const url = 'https://www.youtube.com/playlist?list=PL01234567890';
+  const preview = (headers, link = url) => call('POST', '/api/media-queue/playlists/preview', { headers, json: { url: link } });
+  const send = (headers, token, ids) => call('POST', '/api/media-queue/playlists/enqueue', { headers, json: { token, video_ids: ids } });
+  for (const h of [{}, bearer(key), bearer(editorKey), { ...owner, cookie: READER_COOKIE }, { ...owner, 'x-lp-csrf': '' }]) {
+    assert.ok([401,403].includes((await preview(h)).status));
+    assert.ok([401,403].includes((await send(h, '', [V(1)])).status));
+  }
+  for (const bad of ['https://evil.example/?list=PL1234567890',url + '&list=PL9999999999','file:///playlist?list=PL1234567890',url.replace('PL0','--0')])
+    assert.equal((await preview(owner, bad)).status, 400);
+  assert.equal(reads, 0);
+  const p = await preview(owner);
+  assert.equal(p.status, 200); assert.equal(p.body.slots, 100); assert.equal(p.body.items.length, 4);
+  const { token } = p.body;
+  assert.equal((await send(owner, 'expired', [V(1)])).status, 409);
+  for (const ids of [[], [V(1),V(1)], [V(3)], [V(4),V(6)]]) assert.equal((await send(owner, token, ids)).status, 400);
+  assert.equal((await queue.list()).length, 0);
+  const add = await send(owner, token, [V(4),V(1)]);
+  assert.equal(add.body.added, 2);
+  assert.equal((await send(owner, token, [V(1)])).body.skipped, 1);
+  assert.equal(audits.filter(x => x[0] === 'media_job_enqueued').length, 2);
+  const after = await preview(owner);
+  assert.equal(after.body.slots, 98); assert.equal(after.body.items[0].existing, true);
+  const first = await queue.lease('home');
+  assert.equal(first.video_id, V(1)); assert.equal(first.duration_sec, 45);
+  assert.equal(first.title, 'Item 1'); assert.equal(first.source, 'owner');
+  assert.equal((await queue.lease('home')).video_id, V(4));
+  assert.equal(await queue.lease('home'), null);
+});
+
+test('playlist submission rechecks the limit without inserting part of a selection', async t => {
+  const { queue } = await setup(t);
+  const items = n => Array.from({length:n}, (_,i) => ({video_id: V(i), duration_sec: 30, title: 'demo'}));
+  await queue.enqueuePlaylist('owner', items(99), 'demo');
+  await assert.rejects(queue.enqueuePlaylist('owner', items(101).slice(99), 'demo'), { code:'MEDIA_QUEUE_FULL' });
+  assert.equal((await queue.list()).length,99);
+});
 function asrZip() {
   const z = new AdmZip();
   z.addFile('manifest.json', Buffer.from(JSON.stringify({ completed: true })));

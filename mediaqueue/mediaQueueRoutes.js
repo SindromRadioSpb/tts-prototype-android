@@ -5,6 +5,7 @@
 const crypto = require('node:crypto');
 const express = require('express');
 const { MediaQueueError } = require('./mediaQueueRepo');
+const { createPlaylistPreview } = require('./youtubePlaylist');
 const { createMediaDotTask, TASK_URL } = require('./mediaDotTask');
 
 // SQLite's «no room» and «someone else holds the lock» → a code the page can explain; anything else → null.
@@ -16,7 +17,7 @@ function storageErrorCode(error) {
 }
 const safeEqual =(a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 
-function mountMediaQueueRoutes(app, { queue, relayAuth, resolveUser, audit = () => {}, readLimiter = null, writeLimiter = null, workerLimiter = null,
+function mountMediaQueueRoutes(app, { queue, relayAuth, resolveUser, readPlaylist, audit = () => {}, readLimiter = null, writeLimiter = null, workerLimiter = null,
   editorAuth = null, dailyPublisher = null, dotTask = null, editorLimiter = null, channels = null, corrections = null, atlasCorrections = null, benyehudaCorrections = null, personalCorrections = null, dotCorpora = null, dotCoversDir = null, yaelCatalog = null, yaelLessons = null, translationReview = null }) {
   const pass = (req, res, next) => next();
   const read = readLimiter || pass, write = writeLimiter || pass, worker = workerLimiter || pass;
@@ -51,6 +52,20 @@ function mountMediaQueueRoutes(app, { queue, relayAuth, resolveUser, audit = () 
   }
 
   // ---- owner ----
+  const playlists = createPlaylistPreview(queue, readPlaylist);
+  app.post('/api/media-queue/playlists/preview', write, json, noStore, async (req, res) => {
+    const actor = await ownerFor(req, res, { mutating: true }); if (!actor) return;
+    try { res.json({ ok: true, ...await playlists.preview(actor.id, req.body?.url) }); }
+    catch (e) { send(res, e); }
+  });
+  app.post('/api/media-queue/playlists/enqueue', write, json, noStore, async (req, res) => {
+    const actor = await ownerFor(req, res, { mutating: true }); if (!actor) return;
+    try {
+      const r = await playlists.enqueue(actor.id, req.body?.token, req.body?.video_ids);
+      for (const job of r.jobs) audit('media_job_enqueued', actor.id, { job_id: job.job_id, video_id: job.video_id }, req.ip);
+      res.json({ ok: true, added: r.jobs.length, skipped: r.skipped });
+    } catch (e) { send(res, e); }
+  });
   app.post('/api/media-queue/jobs', write, json, noStore, async (req, res) => {
     const actor = await ownerFor(req, res, { mutating: true }); if (!actor) return;
     try {

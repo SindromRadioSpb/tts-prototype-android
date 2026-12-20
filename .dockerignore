@@ -89,3 +89,6 @@ yael-staging/preview.cjs
 yael-staging/start.cjs
 yael-staging/*.test.cjs
 yael-staging/test-bank.cjs
+
+# The Windows desktop client is installed separately. Its metadata reader is in mediaqueue/.
+scripts/media/playlist-studio/

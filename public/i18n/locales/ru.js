@@ -6123,3 +6123,39 @@ window.I18N_LOCALES.ru.mediatheque.videoQueue.workspace.older = "Загрузи�
 Object.assign(window.I18N_LOCALES.ru.mediatheque.videoQueue.workspace, {"shortSearch": "Поиск…", "aboutCandidates": "О кандидатах", "aboutCorrections": "О правках"});
 
 Object.assign(window.I18N_LOCALES.ru.mediatheque.videoQueue.workspace, {"now": "Сейчас", "unknown": "Без даты", "today": "Сегодня", "yesterday": "Вчера", "moreDay": "Ещё за этот день", "moreNow": "Ещё текущие задачи", "moreDates": "Более ранние даты", "videoCount": "Видео: {n}", "batchCount": "Пакетов: {n}", "queueDates": "История — по дате добавления", "candidateDates": "По дате публикации видео", "correctionDates": "По дате внесения правок"});
+
+Object.assign(window.I18N_LOCALES.ru.mediatheque.videoQueue, {
+  "url": "Ссылка на видео или плейлист YouTube",
+  "intro": "Вставьте ссылку. В плейлисте можно выбрать отдельные ролики. Домашний ПК скачает звук и подготовит ASR. Если ПК выключен, задания подождут.",
+  "playlist": {
+    "preview": "Показать плейлист",
+    "loading": "Читаю список видео и длительность…",
+    "back": "К очереди",
+    "search": "Название или номер",
+    "all": "Любая длина",
+    "short": "До 1 минуты",
+    "medium": "От 1 до 10 мин",
+    "long": "Более 10 мин",
+    "selected": "Выбранные",
+    "pick": "Выбрать {n}",
+    "clear": "Снять выбор",
+    "total": "Выбрано {n} из {max}",
+    "send": "В очередь",
+    "existing": "В очереди или готово",
+    "unavailable": "Недоступно",
+    "live": "Прямой эфир",
+    "duplicate": "Повтор",
+    "hint": "Выбранное поступит в обычную очередь. Готовые ASR сможет забрать редактор.",
+    "done": "Добавлено в очередь — {n}. Уже было — {skipped}.",
+    "capacity": "Свободных мест стало меньше. Уменьшите выбор или откройте плейлист заново."
+  }
+});
+Object.assign(window.I18N_LOCALES.ru.mediatheque.videoQueue.hint, {
+  "MEDIA_URL_INVALID": "Вставьте ссылку на видео или публичный плейлист YouTube.",
+  "MEDIA_PLAYLIST_INVALID": "Проверьте ссылку на публичный плейлист YouTube.",
+  "MEDIA_PLAYLIST_FAILED": "Не удалось прочитать плейлист целиком. Проверьте доступ и повторите.",
+  "MEDIA_PLAYLIST_LIMIT": "В списке более 2 000 позиций. Выберите меньший плейлист.",
+  "MEDIA_PLAYLIST_SELECTION": "Проверьте выбор видео.",
+  "MEDIA_PLAYLIST_EXPIRED": "Список устарел. Откройте плейлист заново.",
+  "MEDIA_PLAYLIST_BUSY": "Другой плейлист ещё загружается. Повторите чуть позже."
+});

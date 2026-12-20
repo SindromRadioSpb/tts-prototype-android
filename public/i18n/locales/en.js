@@ -6108,3 +6108,39 @@ window.I18N_LOCALES.en.mediatheque.videoQueue.workspace.older = "Load earlier co
 Object.assign(window.I18N_LOCALES.en.mediatheque.videoQueue.workspace, {"shortSearch": "Search…", "aboutCandidates": "About candidates", "aboutCorrections": "About corrections"});
 
 Object.assign(window.I18N_LOCALES.en.mediatheque.videoQueue.workspace, {"now": "Now", "unknown": "No date", "today": "Today", "yesterday": "Yesterday", "moreDay": "More from this day", "moreNow": "More current tasks", "moreDates": "Earlier dates", "videoCount": "Videos: {n}", "batchCount": "Batches: {n}", "queueDates": "History by date added", "candidateDates": "By video publication date", "correctionDates": "By correction date"});
+
+Object.assign(window.I18N_LOCALES.en.mediatheque.videoQueue, {
+  "url": "YouTube video or playlist link",
+  "intro": "Paste a link and pick the videos you want. Your home PC downloads the audio and prepares ASR when it is online.",
+  "playlist": {
+    "preview": "View playlist",
+    "loading": "Loading videos and durations…",
+    "back": "Back to queue",
+    "search": "Title or number",
+    "all": "Any length",
+    "short": "Up to 1 min",
+    "medium": "1 to 10 min",
+    "long": "Over 10 min",
+    "selected": "Selected",
+    "pick": "Select {n}",
+    "clear": "Clear selection",
+    "total": "Selected {n} of {max}",
+    "send": "Add to queue",
+    "existing": "Queued or ready",
+    "unavailable": "Unavailable",
+    "live": "Live stream",
+    "duplicate": "Duplicate",
+    "hint": "Selected videos enter the regular queue. The editor can pick up completed ASR files.",
+    "done": "Added {n} to the queue. Already present — {skipped}.",
+    "capacity": "Fewer slots are available. Select fewer videos or reopen the playlist."
+  }
+});
+Object.assign(window.I18N_LOCALES.en.mediatheque.videoQueue.hint, {
+  "MEDIA_URL_INVALID": "Paste a YouTube video or public playlist link.",
+  "MEDIA_PLAYLIST_INVALID": "Check the public YouTube playlist link.",
+  "MEDIA_PLAYLIST_FAILED": "Could not read the full playlist. Check access and try again.",
+  "MEDIA_PLAYLIST_LIMIT": "More than 2,000 entries. Choose a smaller playlist.",
+  "MEDIA_PLAYLIST_SELECTION": "Check your video selection.",
+  "MEDIA_PLAYLIST_EXPIRED": "This list expired. Reopen the playlist.",
+  "MEDIA_PLAYLIST_BUSY": "Another playlist is loading. Try again shortly."
+});

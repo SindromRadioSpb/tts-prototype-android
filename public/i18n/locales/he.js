@@ -6117,3 +6117,39 @@ window.I18N_LOCALES.he.mediatheque.videoQueue.workspace.older = "טעינת תי
 Object.assign(window.I18N_LOCALES.he.mediatheque.videoQueue.workspace, {"shortSearch": "חיפוש…", "aboutCandidates": "על המועמדים", "aboutCorrections": "על התיקונים"});
 
 Object.assign(window.I18N_LOCALES.he.mediatheque.videoQueue.workspace, {"now": "כעת", "unknown": "ללא תאריך", "today": "היום", "yesterday": "אתמול", "moreDay": "עוד מהיום הזה", "moreNow": "עוד משימות נוכחיות", "moreDates": "תאריכים מוקדמים יותר", "videoCount": "סרטונים: {n}", "batchCount": "קבוצות: {n}", "queueDates": "היסטוריה לפי תאריך ההוספה", "candidateDates": "לפי תאריך פרסום הסרטון", "correctionDates": "לפי תאריך התיקון"});
+
+Object.assign(window.I18N_LOCALES.he.mediatheque.videoQueue, {
+  "url": "קישור לסרטון או לפלייליסט ב־YouTube",
+  "intro": "הדביקו קישור ובחרו סרטונים מהפלייליסט. המחשב הביתי יוריד את השמע ויתמלל כשהוא מחובר.",
+  "playlist": {
+    "preview": "הצגת הפלייליסט",
+    "loading": "טוען סרטונים ומשכי זמן…",
+    "back": "חזרה לתור",
+    "search": "שם או מספר",
+    "all": "כל אורכי הסרטונים",
+    "short": "עד דקה",
+    "medium": "מדקה עד 10 דקות",
+    "long": "מעל 10 דקות",
+    "selected": "נבחרו",
+    "pick": "בחירת {n}",
+    "clear": "ניקוי הבחירה",
+    "total": "נבחרו {n} מתוך {max}",
+    "send": "הוספה לתור",
+    "existing": "בתור או מוכן",
+    "unavailable": "לא זמין",
+    "live": "שידור חי",
+    "duplicate": "כפילות",
+    "hint": "הסרטונים יתווספו לתור הרגיל. העורך יוכל לקבל את התמלילים המוכנים.",
+    "done": "נוספו לתור {n}. כבר היו {skipped}.",
+    "capacity": "נותרו פחות מקומות. בחרו פחות סרטונים או פתחו שוב את הפלייליסט."
+  }
+});
+Object.assign(window.I18N_LOCALES.he.mediatheque.videoQueue.hint, {
+  "MEDIA_URL_INVALID": "הדביקו קישור לסרטון או לפלייליסט ציבורי ב־YouTube.",
+  "MEDIA_PLAYLIST_INVALID": "בדקו את הקישור לפלייליסט הציבורי.",
+  "MEDIA_PLAYLIST_FAILED": "לא ניתן לקרוא את כל הפלייליסט. בדקו את הגישה ונסו שוב.",
+  "MEDIA_PLAYLIST_LIMIT": "יותר מ־2,000 פריטים. בחרו פלייליסט קצר יותר.",
+  "MEDIA_PLAYLIST_SELECTION": "בדקו את בחירת הסרטונים.",
+  "MEDIA_PLAYLIST_EXPIRED": "תוקף הרשימה פג. פתחו שוב את הפלייליסט.",
+  "MEDIA_PLAYLIST_BUSY": "פלייליסט אחר בטעינה. נסו שוב בעוד רגע."
+});

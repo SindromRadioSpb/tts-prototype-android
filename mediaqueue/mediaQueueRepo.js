@@ -123,6 +123,32 @@ function createMediaQueue({ db, dataDir, now = () => Date.now() } = {}) {
     return { job: await get(jobId), existing: false };
   }
 
+  async function playlistCapacity(items) {
+    const ids = JSON.stringify(items.map(item => item.video_id));
+    const rows = await dbAll(db, `SELECT video_id FROM media_jobs
+      WHERE video_id IN (SELECT value FROM json_each(?)) AND status IN (${inList(DEDUPE)})`, [ids, ...DEDUPE]);
+    const open = await dbGet(db, `SELECT COUNT(*) n FROM media_jobs WHERE source='owner' AND status IN (${inList(OPEN)})`, OPEN);
+    return { existing: new Set(rows.map(r => r.video_id)), slots: Math.max(0, OWNER_OPEN_LIMIT - open.n) };
+  }
+
+  // Recheck capacity under the same lock as single-video orders. One insert, in playlist order.
+  const enqueuePlaylist = (actorId, items, channel) => exclusive(async () => {
+    const { existing, slots } = await playlistCapacity(items);
+    const jobs = items.filter(x => !existing.has(x.video_id)).map(x => ({
+      job_id: 'mj_' + crypto.randomBytes(8).toString('hex'), video_id: x.video_id,
+      title: clip(x.title, 500), duration_sec: x.duration_sec
+    }));
+    if (jobs.length > slots) fail('MEDIA_QUEUE_FULL', 409, { limit: OWNER_OPEN_LIMIT, slots });
+    const t = iso();
+    if (jobs.length) await dbRun(db, `INSERT INTO media_jobs
+      (job_id,video_id,url,source,priority,status,attempts,created_by,created_at,updated_at,title,channel_title,duration_sec)
+      SELECT json_extract(value,'$.job_id'), json_extract(value,'$.video_id'),
+        'https://www.youtube.com/watch?v=' || json_extract(value,'$.video_id'), 'owner', ?, 'queued', 0, ?, ?, ?,
+        json_extract(value,'$.title'), ?, json_extract(value,'$.duration_sec')
+      FROM json_each(?) ORDER BY key`, [OWNER_PRIORITY, String(actorId), t, t, clip(channel, 200), JSON.stringify(jobs)]);
+    return { jobs, skipped: items.length - jobs.length };
+  });
+
   // Reading the list also returns abandoned leases to the queue, so a job never shows «on the PC» forever.
   const list = async ({ limit = 200, includeActive = false } = {}) => {
     await reclaimExpired();
@@ -309,7 +335,7 @@ function createMediaQueue({ db, dataDir, now = () => Date.now() } = {}) {
   const retireCandidates = beforeIso => dbAll(db, `SELECT job_id, published_slug, published_work_id FROM media_jobs
     WHERE status='published' AND published_at<? ORDER BY published_at`, [String(beforeIso)]);
 
-  return { enqueue, dotQuota, workerStatus, list, get, lease, step, fail: failJob, acceptAsrZip, asrZipPath, retry, cancel,
+  return { enqueue, playlistCapacity, enqueuePlaylist, dotQuota, workerStatus, list, get, lease, step, fail: failJob, acceptAsrZip, asrZipPath, retry, cancel,
     nextForDot, takeForDot, beginPublish, publishFailed, markPublished, dotFail, withdraw, retireCandidates };
 }
 

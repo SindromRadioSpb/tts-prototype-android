@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.1073";
+const CACHE_VERSION = "v3.11.1074";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -111,9 +111,9 @@ const PRECACHE_URLS = [
   "/js/xlsx-core.js?v=753",
   "/js/dictionary-workbook.js?v=763",
   "/js/dictionary-ui.js?v=1063",
-  "/css/mediatheque.css?v=1055",
-  "/js/mediatheque-ui.js?v=1070",
-  "/js/mediatheque-video-queue.js?v=1055",
+  "/css/mediatheque.css?v=1074",
+  "/js/mediatheque-ui.js?v=1074",
+  "/js/mediatheque-video-queue.js?v=1074",
   "/js/mediatheque-placement.js?v=929",
   "/js/mediatheque-core.js",
   "/js/mediatheque-editorial-core.js",
@@ -453,9 +453,9 @@ const PRECACHE_URLS = [
   // i18n
   "/i18n/index.js",
   "/i18n/index.js?v=999",
-  "/i18n/locales/ru.js?v=1062",
-  "/i18n/locales/en.js?v=1062",
-  "/i18n/locales/he.js?v=1062",
+  "/i18n/locales/ru.js?v=1074",
+  "/i18n/locales/en.js?v=1074",
+  "/i18n/locales/he.js?v=1074",
   // Local DB layer (OPFS + wa-sqlite WASM glue)
   "/db/wa-sqlite.mjs",
   "/db/wa-sqlite.wasm",
