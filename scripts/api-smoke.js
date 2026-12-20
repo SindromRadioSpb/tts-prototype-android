@@ -112,6 +112,14 @@ async function run() {
     await waitForSmokeHealth(BASE_URL);
     console.log(`PASS /healthz -> server booted on ${BASE_URL}`);
 
+    // Mount repair routes without evaluating the database-backed queue before initDb.
+    const repair = await fetch(`${BASE_URL}/api/media-queue/jobs/mj_smoke_unissued/asr-repairs`);
+    const repairBody = await repair.json();
+    if (repair.status !== 401 || repairBody.error !== "UNAUTHENTICATED")
+      throw new Error(`ASR repair route expected 401 after boot, got ${repair.status}: ${JSON.stringify(repairBody)}`);
+    console.log("PASS ASR repair routes mounted lazily and require authentication");
+
+
     // 1. Phase-6 tripwire: removed stateful endpoints must stay 410 GONE_PHASE6.
     for (const ep of GONE_ENDPOINTS) {
       const res = await fetch(`${BASE_URL}${ep}`);

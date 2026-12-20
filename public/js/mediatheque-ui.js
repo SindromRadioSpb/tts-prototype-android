@@ -113,7 +113,7 @@ async function api(path, body, idempotencyKey) {
     headers['Content-Type'] = 'application/json'; headers['X-Idempotency-Key'] = idempotencyKey || uid();
     try { headers['X-LP-CSRF'] = localStorage.getItem('cloud.csrf') || ''; } catch (_) {}
   }
-  const timeout = (path.endsWith('/playlists/preview') || path.startsWith('/api/mentor-archive/')) ? 90000 : /:publish|materials:|asr-repair-resume$/.test(path) ? 300000 : 30000;
+  const timeout = (path.endsWith('/playlists/preview') || path.startsWith('/api/mentor-archive/')) ? 90000 : /asr-repair-resume$/.test(path) ? 300000 : /:publish|materials:/.test(path) ? 300000 : 30000;
   const controller = typeof AbortSignal.timeout === 'function' ? null : new AbortController();
   const timer = controller && setTimeout(() => controller.abort(), timeout);
   try {

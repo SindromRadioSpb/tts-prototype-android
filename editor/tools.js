@@ -404,7 +404,7 @@ function createEditorTools(deps) {
       const m=a.work_id?mediaAt(actor,a):null;
       if(m?.fail)return m.fail;
       if(m && m.job.job_id!==String(a.job_id || ''))return err('MEDIA_JOB_NOT_TAKEN');
-      const job=await d.queue.dotFail(String(a.job_id || ''),actor.editor_id,{reason:a.reason,source:m?.job.editor_asr_binding});
+      const job=await d.queue.dotFail(String(a.job_id || ''),actor.editor_id,{reason:a.reason,...(m?.job.editor_asr_binding ? {source:m.job.editor_asr_binding} : {})});
       audit('media_job_dot_refused', actor, { job_id: job.job_id });
       d.ws.close(actor.editor_id, 'm_' + job.job_id);
       return { ok: true, job: { job_id: job.job_id, status: job.status } };
