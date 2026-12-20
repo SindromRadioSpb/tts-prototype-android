@@ -140,6 +140,17 @@ async function seed() {
         await p.click('#finishTest');
         await p.click('#skillsLabel');
         if(lang==='ru' && width===1366) {
+          await p.waitForSelector('#studyVoice:visible');
+          await p.evaluate(()=>{
+            const start=HTMLMediaElement.prototype.play;
+            HTMLMediaElement.prototype.play=function(){
+              if(this.src.startsWith('blob:'))this.addEventListener('ended',()=>window.studyWordPlayed=true,{once:true});
+              return start.call(this);
+            };
+          });
+          await p.click('#studyVoice');await p.waitForFunction(()=>window.studyWordPlayed===true);
+          assert.match(await p.innerText('#playerNote'),/Синтезированная/);
+          assert.ok(await p.isHidden('#player'));
           await p.click('#slow'); await p.click('#single');
           await p.waitForFunction(()=>window.rate===0.75);
           assert.deepEqual(await p.evaluate(()=>window.fragment),{videoId:'LPtest12340',startSeconds:10,endSeconds:10.5});

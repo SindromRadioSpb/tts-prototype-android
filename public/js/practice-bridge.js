@@ -44,6 +44,8 @@
   }
   function lesson(course,word){
     if (!word?.form || !course?.lessons)return null;
+    // The beginner scene concerns a greeting, not peace between countries.
+    if(word.form==='שלום' && /(?:^|[\s,.;(])мир(?:а|у|ом|е)?(?:$|[\s,.;)])/iu.test(word.meaning||''))return null;
     return course.lessons.find(l=>l.forms.includes(word.form))||null;
   }
   return Object.freeze({examples,next,link,resolve,lesson});

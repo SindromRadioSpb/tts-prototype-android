@@ -19,16 +19,25 @@
     stop:()=>{stopReference();$('audio').pause();}
   });
   let request, player, loading, playSerial=0;
-  let watchPlayback,alternateAudio,practiceCourse;
+  let watchPlayback,alternateAudio,practiceCourse,coursePlayer;
+  const recordedWord=()=>{
+    const match=current?.matches?.[occurrence];
+    if(!match||!practiceCourse)return null;
+    const display=current.he.slice(match.start,match.end).normalize('NFC');
+    return practiceCourse.lessons.find(x=>x.word.normalize('NFC')===display)||null;
+  };
+  $('studyVoice').setAttribute('aria-label',t('wordOnly'));
+  $('studyVoice').title=t('synthesized');
   const wordLesson=()=>PracticeBridge.lesson(practiceCourse,SpokenSkills.targetOf(current,occurrence));
   function updatePracticeLink() {
     const l=wordLesson();
     $('situationLink').hidden=!l;
+    $('studyVoice').hidden=!recordedWord();
     if(!l)return;
     $('situationLink').href='/practice.html#'+new URLSearchParams({lesson:l.id,scene:'0',skill:'use',from:'word'});
     $('situationLink').textContent=t('practiceHall')+' · '+l.scenes[0].place+' ↗';
   }
-  fetch('/practice/course.json?v=1070',{credentials:'omit'}).then(r=>r.ok?r.json():null).then(data=>{
+  const courseReady=fetch('/practice/course.json?v=1070',{credentials:'omit'}).then(r=>r.ok?r.json():null).then(data=>{
     if(data?.schema==='practice.he-ru.1'){practiceCourse=data;updatePracticeLink();}
   }).catch(()=>{});
 
@@ -53,22 +62,40 @@
     if(listening)skills.blind('listen');
     else $('line').focus();
   };
-  $('wordOnly').onclick=async()=>{
+  $('studyVoice').onclick=$('wordOnly').onclick=async e=>{
     if(voice.busy()||document.body.dataset.check)return;
     const m=current.matches[occurrence];
     if(!m)return;
     const exact=current.he.slice(m.start,m.end);
-    stopReference();$('audio').pause();
+    destroyPlayer();$('audio').pause();
     const serial=playSerial;
     // Only an existing exact public recording. No request to a synthesis
     // provider. Synthetic playback can never mark a live example as heard.
     try {
-      const asset=await PublicWordAudio.resolve(exact);
+      await courseReady;
       if(serial!==playSerial||voice.busy())return;
-      if(!asset)throw Error();
-      alternateAudio=new Audio(asset.audio_url);
-      await alternateAudio.play();
-      if(serial===playSerial)showAlternative('synthesized');
+      const lesson=recordedWord();
+      if (lesson) {
+        if (!coursePlayer) {
+          const response=await fetch('/practice/clips.json?v=1070',{credentials:'omit'});
+          if(!response.ok)throw Error();
+          const manifest=await response.json();
+          if(serial!==playSerial||voice.busy())return;
+          coursePlayer=PracticeAudio.create(manifest);
+        }
+        $('playerNote').textContent=t('synthesized');
+        if(!await coursePlayer.play(lesson.id,lesson.id+'.word'))return;
+      } else {
+        const asset=await PublicWordAudio.resolve(exact);
+        if(serial!==playSerial||voice.busy())return;
+        if(!asset)throw Error();
+        alternateAudio=new Audio(asset.audio_url);
+        await alternateAudio.play();
+      }
+      if(serial===playSerial){
+        if(e.target.closest('#wordOnly'))showAlternative('synthesized');
+        else $('playerNote').textContent=t('synthesized');
+      }
     } catch {if(serial===playSerial)showAlternative('noAlt');}
   };
   function monitor(serial,range) {
@@ -220,6 +247,7 @@
   function stopReference(replacing=false) {
     playSerial++;
     clearInterval(watchPlayback);
+    coursePlayer?.stop();
     if(alternateAudio){alternateAudio.pause();alternateAudio=null;}
     $('alternate').hidden=true;
     loading?.abort();
@@ -422,6 +450,8 @@
     if (level===2) question();
     else $('instruction').textContent=t(level===1?'recallHelp':current.range?'repeatHelp':'textHelp');
     focusDialogue(level===2);
+    if (level===0 && !current.range)showAlternative('noClock');
+    else if(level===0 && current.matches[occurrence] && !current.matches[occurrence].clip)showAlternative('onlyLine');
   }
   for(const b of $('modes').children) b.onclick=()=>setLevel(+b.dataset.level);
   $('reveal').onclick=()=>{

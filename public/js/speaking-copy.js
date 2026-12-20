@@ -25,7 +25,7 @@
     practiceHall:['Разговорный зал','Speaking room','חדר שיחה'],
     reviewGone:['Пример больше не сохранён в этом браузере. Выберите другой в «Мои примеры».','This example is no longer saved in this browser. Choose another saved example.','הדוגמה אינה שמורה עוד בדפדפן הזה. בחרו דוגמה שמורה אחרת.'],
     otherClip:['Другой пример','Another example','דוגמה אחרת'],
-    wordOnly:['Озвучка слова','Synthesized word','מילה בקול ממוחשב'],
+    wordOnly:['Озвучка слова · синтез','Synthesized word','מילה בקול ממוחשב'],
     guided:['Тренировка с озвучкой','Practise with audio','תרגול עם שמע'],
     fallback:['Видео пока не играет. Можно сменить пример.','Video has not started. Try another example.','הסרטון טרם התחיל. אפשר לנסות דוגמה אחרת.'],
     noAlt:['Точной озвучки этого написания нет. Выберите другую запись.','No exact recording for this spelling. Choose another example.','אין הקלטה מדויקת לכתיב הזה. בחרו דוגמה אחרת.'],

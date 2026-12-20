@@ -243,3 +243,9 @@ body[data-check] #entry,.shared-dialogue #entry,#entry.is-recalling { display:no
 .reading-choice span em {display:block; color:var(--ml-muted); font-style:normal; font-size:.86rem; margin-top:2px}
 #closeReadings {min-width:44px}
 #formList bdi {font-family:"Noto Sans Hebrew",Arial,sans-serif}
+
+#studyVoice{display:inline-grid;place-items:center;width:44px;height:44px;border-radius:50%;padding:0;color:var(--ml-accent);flex:none}
+@media(max-width:420px){
+ .entry-head:has(#studyVoice:not([hidden])) #entryMeaning{flex:1 1 112px}
+ .entry-head:has(#studyVoice:not([hidden])) #chooseReading{min-height:40px;background:none;border-color:transparent;color:var(--ml-accent);margin-inline-start:0;padding-inline:0}
+}

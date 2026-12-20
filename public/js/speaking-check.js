@@ -51,7 +51,8 @@
       stop();
       voice.reset();
       const p=level===2 ? question : scenario?.prompt?.he ||
-        (word.form==='שלום'?'נעים להכיר, איך קוראים לך?':scenes.source[1].he);
+        (word.form==='שלום' && /мир/iu.test(word.meaning||'')?'מָה הָיִיתָ מְאַחֵל לְכָל הָעוֹלָם?':
+          word.form==='שלום'?'נעים להכיר, איך קוראים לך?':scenes.source[1].he);
       // For an independent speaking check, avoid asking a question that itself
       // says the target, including a common prefixed form.
       const asks=[p,...scenes.work.map(x=>x.he),...scenes.service.map(x=>x.he),...scenes.source.map(x=>x.he)];
