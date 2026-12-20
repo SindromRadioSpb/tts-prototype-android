@@ -125,10 +125,16 @@ function createMediaQueue({ db, dataDir, now = () => Date.now() } = {}) {
 
   async function playlistCapacity(items) {
     const ids = JSON.stringify(items.map(item => item.video_id));
-    const rows = await dbAll(db, `SELECT video_id FROM media_jobs
-      WHERE video_id IN (SELECT value FROM json_each(?)) AND status IN (${inList(DEDUPE)})`, [ids, ...DEDUPE]);
+    const rows = await dbAll(db, `SELECT video_id, job_id, status FROM media_jobs
+      WHERE video_id IN (SELECT value FROM json_each(?))
+      ORDER BY status IN (${inList(DEDUPE)}) DESC, created_at DESC, rowid DESC`, [ids, ...DEDUPE]);
+    const states = new Map(), existing = new Set();
+    for (const row of rows) {
+      if (!states.has(row.video_id)) states.set(row.video_id, { job_id: row.job_id, status: row.status });
+      if (DEDUPE.includes(row.status)) existing.add(row.video_id);
+    }
     const open = await dbGet(db, `SELECT COUNT(*) n FROM media_jobs WHERE source='owner' AND status IN (${inList(OPEN)})`, OPEN);
-    return { existing: new Set(rows.map(r => r.video_id)), slots: Math.max(0, OWNER_OPEN_LIMIT - open.n) };
+    return { existing, states, slots: Math.max(0, OWNER_OPEN_LIMIT - open.n) };
   }
 
   // Recheck capacity under the same lock as single-video orders. One insert, in playlist order.

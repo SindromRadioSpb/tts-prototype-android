@@ -7,9 +7,12 @@ import queue
 import subprocess
 import threading
 import tkinter as tk
+import webbrowser
 from tkinter import ttk, messagebox
 
 from archive import BASE, MODES, directory, load_list, process, read
+from playlist_view import Files, REASONS, STATES, STEPS, inspect_files, sorted_rows, video_url
+from preview import Preview
 
 INK = "#153535"
 TEAL = "#006758"
@@ -33,14 +36,18 @@ class Studio:
         self.data = None
         self.items = {}
         self.chosen = set()
-        self.notes = {}
+        self.files, self.steps = {}, {}
+        self.sort_key, self.descending = "index", False
+        self.preview = None
+        self.hovered = None
+        self.pressed = None
         self.stop = threading.Event()
         self.messages = queue.Queue()
         self.busy = False
         self.pending_close = False
         self.win.title("Плейлисты · LinguistPro")
-        self.win.geometry("1140x750")
-        self.win.minsize(925, 580)
+        self.win.geometry("1220x790")
+        self.win.minsize(990, 590)
         self.win.configure(bg=PAPER)
         self.win.protocol("WM_DELETE_WINDOW", self.close)
         self.url = tk.StringVar()
@@ -49,6 +56,7 @@ class Studio:
         self.status = tk.StringVar(value="Вставьте ссылку на общедоступный плейлист YouTube")
         self.stats = tk.StringVar()
         self.total = tk.StringVar()
+        self.location = tk.StringVar()
         self.title = tk.StringVar(value="Плейлист YouTube")
         self.configure()
         self.layout()
@@ -70,11 +78,11 @@ class Studio:
         style.configure("TEntry", padding=7, fieldbackground="white")
         style.configure("TCombobox", padding=6, arrowsize=14)
         style.map("TCombobox", fieldbackground=[("readonly", "white")])
-        style.configure("Treeview", font=("Segoe UI", 11), rowheight=36, borderwidth=0,
+        style.configure("Treeview", font=("Segoe UI", 11), rowheight=40, borderwidth=0,
                         fieldbackground="white", background="white", foreground=INK)
         style.configure("Treeview.Heading", padding=6, foreground=MUTED,
                         background="#e2eeea", font=("Segoe UI", 10, "bold"))
-        style.map("Treeview", background=[("selected", "#cfebe3")], foreground=[("selected", INK)])
+        style.map("Treeview", background=[("selected", "#e5eeee")], foreground=[("selected", INK)])
         style.configure("TProgressbar", background=TEAL, troughcolor="#d8e6e2", borderwidth=0)
 
     def layout(self):
@@ -111,29 +119,48 @@ class Studio:
         self.range.current(0)
         self.range.pack(side="left", padx=(0, 8))
         self.range.bind("<<ComboboxSelected>>", lambda _e: self.render())
+        self.state_filter = ttk.Combobox(filters, values=tuple(STATES.values()), state="readonly", width=14)
+        self.state_filter.current(0)
+        self.state_filter.pack(side="left", padx=(0,8))
+        self.state_filter.bind("<<ComboboxSelected>>", lambda _e: self.render())
         self.pick = button(filters, "Выбрать показанные", self.select_visible)
         self.clear = button(filters, "Снять выбор", self.unselect)
         self.resume = button(filters, "Продолжить", self.restore)
         pane = ttk.Frame(wrap)
         pane.pack(fill="both", expand=True)
-        columns = ("mark", "index", "title", "duration", "status")
-        tree = self.tree = ttk.Treeview(pane, show="headings", columns=columns, selectmode="browse")
+        columns = ("mark", "index", "preview", "title", "duration", "status", "folder")
+        tree = self.tree = ttk.Treeview(pane, show="headings", columns=columns, selectmode="browse", height=3)
         scroll = ttk.Scrollbar(pane, orient="vertical", command=tree.yview)
         tree.configure(yscrollcommand=scroll.set)
         scroll.pack(side="right", fill="y")
         tree.pack(fill="both", expand=True)
-        for key, text, size in zip(columns, ("", "№", "Видео", "Время", "На компьютере"), (44, 58, 380, 95, 196)):
-            tree.column(key, width=size, minwidth=36, stretch=key == "title", anchor="w" if key in ("title","status") else "center")
-            tree.heading(key, text=text, anchor="w" if key in ("title","status") else "center")
+        self.headings = {"index": "№", "title": "Название", "duration": "Время", "status": "Статус"}
+        for key, size in zip(columns, (44, 65, 82, 340, 108, 196, 98)):
+            anchor = "w" if key in ("title","status") else "center"
+            tree.column(key, width=size, minwidth=36, stretch=key == "title", anchor=anchor)
+            if key in self.headings:
+                tree.heading(key, anchor=anchor, command=lambda k=key: self.sort(k))
+            else:
+                tree.heading(key, text={"mark":"", "preview":"Обзор", "folder":"Папка"}[key], anchor=anchor)
+        self.update_headings()
         tree.tag_configure("chosen", background="#dff3eb", foreground=TEAL)
+        tree.tag_configure("ready", foreground=TEAL)
+        tree.tag_configure("active", background="#fff5dd", foreground="#774509")
         tree.tag_configure("unavailable", foreground="#7a8180", background="#eff1f0")
         tree.tag_configure("error", foreground="#9d3937")
-        tree.bind("<ButtonRelease-1>", lambda e: self.toggle(tree.identify_row(e.y)) if tree.identify_region(e.x,e.y) == "cell" else None)
+        tree.bind("<ButtonPress-1>", self.press)
+        tree.bind("<ButtonRelease-1>", self.click)
+        tree.bind("<Motion>", self.hover)
+        tree.bind("<Leave>", lambda _e: self.reset_hover())
+        tree.bind("<Button-3>", self.popup)
         tree.bind("<space>", lambda _e: self.toggle(tree.focus()))
         tree.bind("<Return>", lambda _e: self.folder(tree.focus()))
+        tree.bind("<Control-Return>", lambda _e: self.open_youtube(tree.focus()))
+        tree.bind("<F4>", lambda _e: self.show_preview(tree.focus()))
         summary = row(6)
         ttk.Label(summary, textvariable=self.total, font=("Segoe UI", 11, "bold"), foreground=TEAL).pack(side="left", pady=7)
-        ttk.Label(summary, text="Щелчок — выбрать     Enter — открыть папку", foreground=MUTED).pack(side="right")
+        ttk.Label(summary, textvariable=self.location, foreground=MUTED, anchor="e").pack(side="right", fill="x", expand=True)
+        self.reset_hover()
         run = row()
         self.mode = ttk.Combobox(run, values=LABELS, state="readonly", width=17)
         self.mode.current(2)
@@ -167,13 +194,16 @@ class Studio:
         self.url.set("https://www.youtube.com/playlist?list=" + data["playlist_id"])
         self.items = {x["video_id"]: x for x in data["items"] if not x["reason"]}
         self.chosen.clear()
-        self.notes.clear()
+        self.files.clear()
+        self.steps.clear()
         self.title.set(data["title"][:65])
-        self.stats.set(f"Доступно для выбора {len(self.items)} из {len(data['items'])}    ·    {stamp(sum(x['duration_sec'] or 0 for x in self.items.values()))}")
         self.range.current(0)
+        self.state_filter.current(0)
+        self.sort_key, self.descending = "index", False
+        self.update_headings()
         self.search.set("")
         self.read_state()
-        self.status.set("Готовые файлы останутся на ПК. Публикации и отправки на сайт нет.")
+        self.status.set("Файлы сохраняются на этом ПК. На сайт ничего не отправляется.")
         if self.remaining:
             self.status.set(f"В прошлом запуске осталось {len(self.remaining)}. «Продолжить» восстановит выбор и параметры.")
 
@@ -182,19 +212,8 @@ class Studio:
         self.previous = read(root / "last-run.json", {})
         results = self.previous.get("results", {})
         self.remaining = [v for v in self.previous.get("ids", []) if v in self.items and results.get(v, {}).get("status") != "done"]
-        self.notes.clear()
-        for vid in self.items:
-            folder = root / vid
-            if not folder.is_dir():
-                continue
-            files = [p.name for p in folder.iterdir() if p.is_file() and ".part" not in p.name]
-            labels = [label for ext, label in [(".mp4", "Видео"), (".m4a", "Звук"), (".webm", "Звук")] if vid + ext in files]
-            if any("_ASR" in f and f.endswith(".zip") and "_partial" not in f for f in files):
-                labels.append("ASR")
-            self.notes[vid] = " · ".join(labels)
-        for vid, info in results.items():
-            if info["status"] == "error":
-                self.notes[vid] = "Ошибка · см. отчёт"
+        self.files = {v: inspect_files(root, v) for v in self.items}
+        self.steps = {v: ("error" if results.get(v, {}).get("status") == "error" else "pending") for v in self.remaining}
         self.render()
         self.controls()
 
@@ -203,32 +222,179 @@ class Studio:
         self.mode.current(MODES.index(self.previous["mode"]))
         self.asr.set(self.previous["asr"])
         self.range.current(4)
+        self.state_filter.current(0)
         self.search.set("")
         self.status.set("Восстановлены незавершённые задания. Нажмите «Запустить» для продолжения.")
         self.controls()
+
+    def state(self, item):
+        if item["reason"]:
+            return "excluded"
+        vid = item["video_id"]
+        step = self.steps.get(vid)
+        if step in ("pending", "error"):
+            return step
+        if step:
+            return "active"
+        return self.files.get(vid, Files()).state
 
     def values(self, item):
         vid = item["video_id"]
         reason = item["reason"]
         picked = not reason and vid in self.chosen
-        note = {"unavailable": "Недоступно", "duplicate": "Повтор", "live": "Прямой эфир"}.get(reason, self.notes.get(vid, ""))
-        tag = "unavailable" if reason else "error" if note.startswith("Ошибка") else "chosen" if picked else ""
+        files = self.files.get(vid, Files())
+        step = self.steps.get(vid)
+        note = REASONS.get(reason) or STEPS.get(step) or files.description
+        if step == "pending":
+            note = "Скачано · пауза" if files.video or files.audio else "На паузе"
+        state = self.state(item)
+        tag = "unavailable" if reason else "chosen" if picked and state not in ("error","active") else state
+        name = item["title"] or "Видео недоступно"
         return dict(values=("–" if reason else "☑" if picked else "☐", item["index"],
-                            item["title"] or "Видео недоступно", stamp(item["duration_sec"]), note), tags=(tag,))
+                            "" if reason else "▶", name if reason else "↗  " + name,
+                            stamp(item["duration_sec"]), note, "Открыть" if files.folder and not reason else "—"), tags=(tag,))
 
-    def render(self):
+    def update_headings(self):
+        for key, title in self.headings.items():
+            arrow = "↕" if key != self.sort_key else "↓" if self.descending else "↑"
+            self.tree.heading(key, text=title + "  " + arrow)
+
+    def sort(self, key):
+        self.descending = not self.descending if key == self.sort_key else False
+        self.sort_key = key
+        self.update_headings()
+        self.render()
+
+    def render(self, keep=False):
         if not self.data:
             return
+        top = self.tree.yview()[0] if keep else 0
+        focus = self.tree.focus()
         self.tree.delete(*self.tree.get_children())
         text, mode = self.search.get().casefold().strip(), self.range.current()
+        status = tuple(STATES)[self.state_filter.current()]
+        rows = []
         for x in self.data["items"]:
             s = x["duration_sec"] or 0
             if text and text not in (str(x["index"]) + " " + x["title"] + " " + str(x["video_id"])).casefold():
                 continue
+            if status != "all" and self.state(x) != status:
+                files = self.files.get(x["video_id"], Files())
+                if status != "saved" or x["reason"] or not (files.audio or files.video):
+                    continue
             if not (mode == 0 or mode == 1 and 0 < s <= 60 or mode == 2 and 60 < s <= 600 or mode == 3 and s > 600 or
                     mode == 4 and x["video_id"] in self.chosen and not x["reason"]):
                 continue
+            rows.append(x)
+        for x in sorted_rows(rows, self.sort_key, self.descending, self.state):
             self.tree.insert("", "end", iid=str(x["index"]), **self.values(x))
+        if focus and self.tree.exists(focus):
+            self.tree.focus(focus)
+        self.tree.yview_moveto(top)
+        shown = len(rows)
+        self.stats.set(f"Показано {shown} из {len(self.data['items'])}    ·    Доступно {len(self.items)}    ·    {stamp(sum(x['duration_sec'] or 0 for x in rows if not x['reason']))}")
+        self.reset_hover()
+
+    def item(self, row):
+        if row and self.data and self.tree.exists(row):
+            item = self.data["items"][int(row)-1]
+            if not item["reason"] and item["video_id"] in self.items:
+                return item
+        return None
+
+    def target(self, event):
+        if self.tree.identify_region(event.x,event.y) != "cell":
+            return None, None
+        row = self.tree.identify_row(event.y)
+        column = self.tree.identify_column(event.x)
+        if not self.item(row) or not column:
+            return None, None
+        return row, self.tree.column(column, option="id")
+
+    def press(self, event):
+        self.pressed = self.target(event)
+
+    def click(self, event):
+        row, column = self.target(event)
+        if not row or (row, column) != self.pressed:
+            return
+        if column == "title":
+            self.open_youtube(row)
+        elif column == "preview":
+            self.show_preview(row)
+        elif column == "folder":
+            self.folder(row)
+        else:
+            self.toggle(row)
+
+    def reset_hover(self):
+        self.hovered = None
+        self.tree.configure(cursor="")
+        self.location.set("☐  Выбрать      ▶  Предпросмотр      ↗  Открыть на YouTube")
+
+    def hover(self, event):
+        row, column = self.target(event)
+        if (row, column) == self.hovered:
+            return
+        self.reset_hover()
+        self.hovered = (row, column)
+        if not row:
+            return
+        vid = self.item(row)["video_id"]
+        files = self.files.get(vid, Files())
+        if column == "folder" and not files.folder:
+            self.location.set("Папка появится при загрузке")
+            return
+        if column in ("folder", "title", "preview") or not self.busy:
+            self.tree.configure(cursor="hand2")
+        if column == "title":
+            self.location.set("Открыть видео в новой вкладке YouTube")
+        elif column == "preview":
+            self.location.set("Предпросмотр с ПК" if files.video else "Предпросмотр с YouTube")
+        elif files.folder:
+            self.location.set(str(files.folder))
+
+    def show_preview(self, row):
+        item = self.item(row)
+        if not item:
+            return
+        if self.preview:
+            self.preview.close()
+        vid = item["video_id"]
+        self.files[vid] = inspect_files(directory(self.data), vid)
+        self.preview = Preview(self.win, item, self.files[vid])
+
+    def open_youtube(self, row):
+        item = self.item(row)
+        if item:
+            webbrowser.open_new_tab(video_url(item["video_id"]))
+
+    def copy_text(self, text):
+        self.win.clipboard_clear()
+        self.win.clipboard_append(text)
+        self.location.set("Скопировано")
+
+    def popup(self, event):
+        row, _ = self.target(event)
+        item = self.item(row)
+        if not item:
+            return
+        self.tree.focus(row)
+        vid = item["video_id"]
+        files = inspect_files(directory(self.data), vid)
+        menu = tk.Menu(self.win, tearoff=False)
+        menu.add_command(label="Предпросмотр", accelerator="F4", command=lambda: self.show_preview(row))
+        menu.add_command(label="Открыть на YouTube", accelerator="Ctrl+Enter", command=lambda: self.open_youtube(row))
+        menu.add_command(label="Скопировать ссылку", command=lambda: self.copy_text(video_url(vid)))
+        if files.folder:
+            menu.add_separator()
+            menu.add_command(label="Открыть папку", accelerator="Enter", command=lambda: self.folder(row))
+            menu.add_command(label="Скопировать путь", command=lambda: self.copy_text(str(files.folder)))
+            for name, file in (("Воспроизвести видео",files.video),("Слушать аудио",files.audio),("Открыть архив ASR",files.archive)):
+                if file:
+                    menu.add_command(label=name, command=lambda f=file: os.startfile(f))
+        menu.bind("<Unmap>", lambda _e: self.win.after_idle(menu.destroy))
+        menu.tk_popup(event.x_root, event.y_root)
 
     def toggle(self, row):
         if self.busy or not row:
@@ -257,10 +423,14 @@ class Studio:
 
     def folder(self, row=None):
         root = directory(self.data) if self.data else BASE
-        if row and self.data:
-            vid = self.data["items"][int(row)-1]["video_id"]
-            if vid in self.items and (root / vid).is_dir():
-                root = root / vid
+        if row is not None:
+            item = self.item(row)
+            if not item:
+                return
+            root = inspect_files(root, item["video_id"]).folder
+            if not root:
+                self.location.set("Папка появится при загрузке")
+                return
         os.startfile(root)
 
     def show_report(self):
@@ -315,6 +485,8 @@ class Studio:
             return
         mode, asr = MODES[self.mode.current()], self.asr.get()
         ids = list(self.chosen)
+        self.steps.update(dict.fromkeys(ids, "queued"))
+        self.render(keep=True)
         self.start_thread(lambda: process(self.data, ids, mode, asr, self.stop,
                                          lambda *args: self.messages.put(("step", args))), True)
 
@@ -328,11 +500,19 @@ class Studio:
             kind, msg = self.messages.get()
             if kind == "step":
                 vid, state, detail = msg
-                self.notes[vid] = {"loading":"Скачиваю…","waiting":"Ждёт ASR","asr":"Распознаю…","error":"Ошибка","done":"Готово"}[state]
+                if state == "asr" and "Видеокарта занята" in detail:
+                    state = "busy"
+                if self.steps.get(vid) != state:
+                    if state == "done":
+                        self.steps.pop(vid, None)
+                    else:
+                        self.steps[vid] = state
+                    self.files[vid] = inspect_files(directory(self.data),vid)
+                    if self.sort_key == "status" or self.state_filter.current() != 0:
+                        self.render(keep=True)
                 row = str(self.items[vid]["index"])
                 if self.tree.exists(row):
                     self.tree.item(row, **self.values(self.items[vid]))
-                    self.tree.see(row)
                 if state in ("done","error"):
                     self.finished.add(vid)
                     self.progress["value"] = len(self.finished)
@@ -355,6 +535,8 @@ class Studio:
         self.win.after(160, self.poll)
 
     def close(self):
+        if self.preview:
+            self.preview.close()
         if self.busy:
             if messagebox.askyesno("Остановить обработку?", "Завершить текущий этап и закрыть окно? Готовые файлы сохранятся."):
                 self.pending_close = True

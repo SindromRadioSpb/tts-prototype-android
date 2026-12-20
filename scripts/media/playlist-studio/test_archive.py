@@ -8,6 +8,8 @@ import zipfile
 
 import archive
 import batch_asr
+from playlist_view import Files, inspect_files, sorted_rows, video_url
+from preview import clip
 from playlist_catalog import normalize, playlist_id
 
 KEY = "PLabcdefghijklmn"
@@ -19,6 +21,51 @@ def demo():
 
 
 class ArchiveTests(unittest.TestCase):
+    def test_visual_sort_keeps_stable_indices_and_unknown_times_last(self):
+        rows = [dict(index=i,title="פרק " + str(n),duration_sec=s)
+                for i,(n,s) in enumerate([(11,95),(2,None),(1,24),(7,24)])]
+        def order(key, descending=False):
+            return [x["index"] for x in sorted_rows(rows,key,descending,lambda x:"new")]
+        self.assertEqual(order("title"),[2,1,3,0])
+        self.assertEqual(order("duration",True),[0,2,3,1])
+        self.assertEqual(order("duration"),[2,3,0,1])
+        self.assertEqual(order("index"),[0,1,2,3])
+
+    def test_folder_state_is_based_on_exact_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertEqual(inspect_files(root,ONE),Files())
+            folder = root / ONE
+            folder.mkdir()
+            (folder / (ONE + ".mp4.part")).write_bytes(b"incomplete")
+            (folder / (TWO + ".mp4")).write_bytes(b"unrelated")
+            (folder / (ONE + "_ASR.zip")).write_bytes(b"broken")
+            self.assertEqual(inspect_files(root,ONE).state,"new")
+            (folder / (ONE + ".m4a")).write_bytes(b"audio")
+            self.assertEqual(inspect_files(root,ONE).state,"saved")
+            with zipfile.ZipFile(folder / (ONE + "_ASR_2.zip"),"w") as z:
+                z.writestr("manifest.json",json.dumps({"completed":True}))
+                for file in ("review.json","raw/windows.jsonl"):
+                    z.writestr(file,b"test")
+            self.assertEqual(inspect_files(root,ONE).state,"ready")
+            self.assertEqual(inspect_files(root,".."), Files())
+
+    def test_preview_is_bounded_and_separate_from_the_archive(self):
+        self.assertEqual(video_url(ONE), "https://www.youtube.com/watch?v=" + ONE)
+        with self.assertRaises(ValueError):
+            video_url("x&list=bad")
+        with patch("preview.subprocess.run") as run:
+            run.return_value.returncode = 0
+            with self.assertRaises(ValueError):
+                clip(ONE)
+            args = run.call_args.args[0]
+            self.assertIn("--no-playlist",args)
+            self.assertEqual(args[args.index("--download-sections")+1], "*0-30")
+            target = Path(args[args.index("-o")+1])
+            self.assertTrue(target.parent.name.startswith("lp-preview-"))
+            self.assertFalse(target.parent.exists())
+            self.assertEqual(args[-1], video_url(ONE))
+
     def test_links_and_incomplete(self):
         self.assertEqual(playlist_id("https://www.youtube.com/watch?v=abcdefghijk&list=" + KEY), KEY)
         for bad in ("https://no.example/playlist?list=", "https://youtube.com@no.example/playlist?list=",

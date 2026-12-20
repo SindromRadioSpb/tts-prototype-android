@@ -45,9 +45,11 @@ function createPlaylistPreview(queue, load = readCatalog, now = Date.now) {
     expire();
     if (snapshots.size >= 8) snapshots.delete(snapshots.keys().next().value);
     const token = crypto.randomUUID();
-    const { existing, slots } = await queue.playlistCapacity(data.items);
+    const { existing, states, slots } = await queue.playlistCapacity(data.items);
     snapshots.set(token, { owner, data, until: now() + 2 * 60 * 60 * 1000 });
-    return { ...data, token, slots, items: data.items.map(item => ({ ...item, existing: existing.has(item.video_id) })) };
+    return { ...data, token, slots, limit: LIMITS.OWNER_OPEN_LIMIT, items: data.items.map(item => ({
+      ...item, existing: existing.has(item.video_id), job: states.get(item.video_id) || null
+    })) };
   }
   async function enqueue(owner, token, ids) {
     expire();

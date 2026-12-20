@@ -103,6 +103,52 @@
     const two = n => String(n).padStart(2, '0');
     return (seconds >= 3600 ? Math.floor(seconds / 3600) + ':' : '') + two(Math.floor(seconds / 60) % 60) + ':' + two(seconds % 60);
   }
+  const PL_ACTIVE = ['queued', 'acquiring', 'asr'];
+  const PL_EXISTING = [...PL_ACTIVE, 'asr_ready', 'dot_taken', 'publishing', 'published'];
+  const PL_SORTS = ['index', 'title', 'duration', 'status'];
+  function playlistState(x) {
+    if (x.reason) return 'blocked';
+    const status = x.job?.status;
+    if (PL_ACTIVE.includes(status)) return 'working';
+    if (status?.startsWith('failed_')) return 'problem';
+    if (x.existing || HAS_ASR.includes(status)) return 'ready';
+    return 'available';
+  }
+  function sortPlaylist(rows, key, direction, locale) {
+    const collator = new Intl.Collator(locale, { numeric: true, sensitivity: 'base', ignorePunctuation: true });
+    const order = ['working', 'ready', 'problem', 'available', 'blocked'];
+    const value = x => key === 'duration' ? x.duration_sec : key === 'title' ? x.title || null :
+      key === 'status' ? order.indexOf(playlistState(x)) : x.index;
+    return [...rows].sort((a, b) => {
+      const x = value(a), y = value(b);
+      if (x == null || y == null) return (x == null) - (y == null) || a.index - b.index;
+      return direction * (key === 'title' ? collator.compare(x, y) : x - y) || a.index - b.index;
+    });
+  }
+
+  // The ordinary queue poll omits older publications. Keep those snapshot statuses until there is newer evidence.
+  function syncPlaylist(data, jobs, selected) {
+    const byId = new Map();
+    let free = data.limit;
+    for (const job of jobs) {
+      if (job.source === 'owner' && PL_ACTIVE.includes(job.status)) free--;
+      const prior = byId.get(job.video_id);
+      if (!prior || (!PL_EXISTING.includes(prior.status) && PL_EXISTING.includes(job.status))) byId.set(job.video_id, job);
+    }
+    let changed = false;
+    if (Number.isFinite(free) && data.slots !== Math.max(0, free)) {
+      data.slots = Math.max(0, free); changed = true;
+    }
+    for (const x of data.items) {
+      const job = byId.get(x.video_id);
+      if (!job || (x.job?.job_id === job.job_id && x.job?.status === job.status)) continue;
+      x.job = { job_id: job.job_id, status: job.status };
+      x.existing = PL_EXISTING.includes(job.status);
+      if (x.existing) selected.delete(x.video_id);
+      changed = true;
+    }
+    return changed;
+  }
   // → { url } | { raw } | null (not a share). The YouTube app puts the link inside the shared text.
   function sharedLink(params) {
     const values = SHARE_KEYS.map(k => params.get(k)).filter(v => v && String(v).trim());
@@ -382,7 +428,7 @@
     }
     const pl = (key, args) => t('videoQueue.playlist.' + key, args);
     const selected = new Set();
-    let playlist = null, visible = [], saving = false;
+    let playlist = null, visible = [], saving = false, sortKey = 'index', direction = 1;
     function urlMode() {
       const value = q('input[name=url]').value || '';
       const link = playlistLink(value);
@@ -395,6 +441,9 @@
       q('[data-pl-total]').textContent = pl('total', { n: rows.length, max: playlist.slots }) + ' · ' +
         runtime(duration) + (rows.some(x => !x.duration_sec) ? ' + ?' : '');
       q('[data-pl-send]').disabled = saving || !rows.length || rows.length > playlist.slots;
+      q('[data-pl-count]').textContent = pl('shown', { n: visible.length });
+      q('[data-pl-hint]').textContent = !playlist.slots ? t('videoQueue.hint.MEDIA_QUEUE_FULL') :
+        rows.length > playlist.slots ? pl('capacity') : pl('hint');
       q('[data-pl-clear]').disabled = saving || !rows.length;
       const count = Math.min(playlist.slots - rows.length, visible.filter(x => !x.reason && !x.existing && !selected.has(x.video_id)).length);
       q('[data-pl-pick]').textContent = pl('pick', { n: Math.max(0, count) });
@@ -404,25 +453,50 @@
         box.disabled = saving || (!box.checked && rows.length >= playlist.slots);
       }
     }
-    function filterPlaylist() {
+    function playlistRow(x) {
+      const state = playlistState(x);
+      const video = !x.reason && VIDEO_ID.test(x.video_id || '');
+      const title = esc(x.title || pl('unavailable'));
+      const label = x.reason ? pl(x.reason) : x.job ? t(statusLabelKey(x.job)) : pl(x.existing ? 'existing' : 'available');
+      const archive = !x.reason && HAS_ASR.includes(x.job?.status) && /^mj_[a-f0-9]{16}$/.test(x.job.job_id);
+      const link = video ? '<a dir="auto" target="_blank" rel="noopener noreferrer" href="https://www.youtube.com/watch?v=' +
+        esc(x.video_id) + '" title="' + esc(pl('youtube')) + '">' + title +
+        '<span class="ml-vq-label"> ' + esc(pl('youtube')) + '</span></a>' : '<bdi>' + title + '</bdi>';
+      const mark = !video || x.existing ? '<span aria-hidden="true">–</span>' :
+        '<input type="checkbox" aria-label="' + esc(x.index + ' · ' + x.title) + '" data-pl-id="' + esc(x.video_id) + '">';
+      const status = archive ? '<a href="/api/media-queue/jobs/' + x.job.job_id + '/asr-zip" download title="' +
+        esc(t('videoQueue.download')) + '">' + esc(label) + ' ↓<span class="ml-vq-label"> ' +
+        esc(t('videoQueue.download')) + '</span></a>' : esc(label);
+      return '<div class="ml-pl-item" data-index="' + x.index + '" data-state="' + state + '">' +
+        '<label class="ml-pl-check"><span>' + x.index + '</span>' + mark + '</label>' +
+        '<div class="ml-pl-name">' + link + '</div><bdi dir="ltr" class="ml-pl-time">' + runtime(x.duration_sec) +
+        '</bdi><small class="ml-pl-state">' + status + '</small></div>';
+    }
+    function filterPlaylist(keep = false) {
+      const list = q('[data-pl-rows]');
+      const scroll = keep ? list.scrollTop : 0;
+      const focused = keep && list.contains(document.activeElement) ? document.activeElement : null;
+      const row = focused?.closest('.ml-pl-item')?.dataset.index;
       const needle = q('[data-pl-search]').value.trim().toLowerCase();
       const range = q('[data-pl-range]').value;
-      visible = playlist.items.filter(x => {
+      const status = q('[data-pl-state]').value;
+      visible = sortPlaylist(playlist.items.filter(x => {
         const s = x.duration_sec;
-        return (!needle || (x.index + ' ' + x.title + ' ' + x.video_id).toLowerCase().includes(needle)) &&
+        return (status === 'any' || playlistState(x) === status) &&
+          (!needle || (x.index + ' ' + x.title + ' ' + x.video_id).toLowerCase().includes(needle)) &&
           (range === 'all' || (range === 'selected' && !x.reason && selected.has(x.video_id)) ||
            (s && (range === 'short' ? s <= 60 : range === 'medium' ? s > 60 && s <= 600 : range === 'long' && s > 600)));
-      });
-      const list = q('[data-pl-rows]');
-      list.innerHTML = visible.map(x => {
-        const reason = x.reason || (x.existing ? 'existing' : '');
-        return '<label class="ml-pl-item"><span>' + x.index + '</span>' +
-          (reason ? '<span aria-hidden="true">–</span>' : '<input type="checkbox" data-pl-id="' + esc(x.video_id) + '">') +
-          '<span><bdi>' + esc(x.title || pl('unavailable')) + '</bdi>' +
-          (reason && x.title ? '<small>' + esc(pl(reason)) + '</small>' : '') + '</span><bdi dir="ltr">' + runtime(x.duration_sec) + '</bdi></label>';
-      }).join('') || '<p>' + esc(ui('empty')) + '</p>';
-      list.scrollTop = 0;
+      }), sortKey, direction, locale);
+      for (const button of all('[data-pl-sort]')) {
+        const key = button.dataset.plSort, active = key === sortKey;
+        button.setAttribute('aria-pressed', String(active));
+        button.setAttribute('aria-label', pl(key) + (active ? ' · ' + pl(direction > 0 ? 'ascending' : 'descending') : ''));
+        button.querySelector('span').textContent = !active ? '↕' : direction > 0 ? '↑' : '↓';
+      }
+      list.innerHTML = visible.map(playlistRow).join('') || '<p>' + esc(ui('empty')) + '</p>';
+      list.scrollTop = scroll;
       selection();
+      if (row) list.querySelector('[data-index="' + row + '"] ' + (focused.matches('input') ? 'input' : focused.matches('[download]') ? 'a[download]' : '.ml-pl-name a'))?.focus({ preventScroll: true });
     }
     function leavePlaylist() {
       playlist = null; selected.clear();
@@ -440,17 +514,21 @@
       try {
         const result = await api('/api/media-queue/playlists/preview', { url });
         if (stopped) return;
-        playlist = result;
+        playlist = result; sortKey = 'index'; direction = 1;
         area.innerHTML = '<div class="ml-pl-head"><button type="button" data-pl-back>' + esc(pl('back')) +
           '</button><strong dir="auto">' + esc(result.title) + '</strong><span>' + result.items.length + ' · <bdi>' +
           runtime(result.items.reduce((n,x) => n + (x.duration_sec || 0), 0)) + '</bdi></span></div>' +
           '<div class="ml-vq-tools"><input type="search" data-pl-search autocomplete="off" aria-label="' + esc(pl('search')) + '" placeholder="' +
           esc(ui('shortSearch')) + '"><select data-pl-range aria-label="' + esc(ui('filter')) + '">' +
           ['all', 'short', 'medium', 'long', 'selected'].map(k => '<option value="' + k + '">' + esc(pl(k)) + '</option>').join('') +
+          '</select><select data-pl-state aria-label="' + esc(pl('status')) + '">' +
+          ['any', 'available', 'working', 'ready', 'problem', 'blocked'].map(k => '<option value="' + k + '">' + esc(pl(k)) + '</option>').join('') +
           '</select></div><div class="ml-pl-actions"><button type="button" data-pl-pick></button><button type="button" data-pl-clear>' +
-          esc(pl('clear')) + '</button></div><div data-pl-rows></div><div class="ml-pl-footer"><span data-pl-total role="status"></span>' +
-          '<button type="button" data-pl-send class="ml-primary">' + esc(pl('send')) + '</button></div><small>' +
-          esc(result.slots ? pl('hint') : t('videoQueue.hint.MEDIA_QUEUE_FULL')) + '</small><p data-pl-error role="alert" hidden></p>';
+          esc(pl('clear')) + '</button><small data-pl-count></small></div><div class="ml-pl-sort" role="group" aria-label="' + esc(pl('sort')) + '">' +
+          PL_SORTS.map(k => '<button type="button" data-pl-sort="' + k + '">' + esc(pl(k)) + ' <span aria-hidden="true"></span></button>').join('') +
+          '</div><div data-pl-rows></div><div class="ml-pl-footer"><span data-pl-total role="status"></span>' +
+          '<button type="button" data-pl-send class="ml-primary">' + esc(pl('send')) + '</button></div><small data-pl-hint></small>' +
+          '<p data-pl-result role="status" hidden></p><p data-pl-error role="alert" hidden></p>';
         filterPlaylist();
         if (tab === 'queue') q('[data-pl-back]').focus();
       } catch (error) {
@@ -462,15 +540,22 @@
     async function submitSelection() {
       if (!playlist || saving || !selected.size) return;
       saving = true; selection();
+      q('[data-pl-error]').hidden = true;
+      q('[data-pl-result]').hidden = true;
       q('[data-pl-back]').disabled = true;
       try {
         const result = await api('/api/media-queue/playlists/enqueue', { token: playlist.token, video_ids: Array.from(selected) });
         if (stopped) return;
-        leavePlaylist();
-        q('input[name=url]').value = ''; urlMode();
-        q('.ml-vq-shared')?.remove();
+        for (const x of playlist.items) if (!x.reason && selected.has(x.video_id)) {
+          x.existing = true; x.job = null;
+        }
+        playlist.slots = Math.max(0, playlist.slots - result.added);
+        selected.clear();
+        if (q('[data-pl-range]').value === 'selected') q('[data-pl-range]').value = 'all';
+        filterPlaylist(true);
         const message = pl('done', { n: result.added, skipped: result.skipped });
-        q('[data-pl-note]').textContent = message;
+        q('[data-pl-result]').hidden = false;
+        q('[data-pl-result]').textContent = message;
         ctx.announce(message);
         await refresh(true);
       } catch (error) {
@@ -495,7 +580,7 @@
         urlMode(); q('[data-pl-note]').textContent = ''; return;
       }
       if (playlist && ((event.type === 'input' && field.matches('[data-pl-search]')) ||
-          (event.type === 'change' && field.matches('[data-pl-range]')))) { filterPlaylist(); return; }
+          (event.type === 'change' && field.matches('[data-pl-range],[data-pl-state]')))) { filterPlaylist(); return; }
       if (playlist && field.matches('[data-pl-id]') && event.type === 'change') {
         if (field.checked) selected.add(field.dataset.plId);
         else selected.delete(field.dataset.plId);
@@ -522,6 +607,7 @@
           if (stopped) return;
           const pc = q('#ml-vq-pc'); if (pc) pc.innerHTML = workerLineHtml(worker, jobs, { t, esc });
           records[shown] = jobs;
+          if (playlist && (!saving || force) && syncPlaylist(playlist, jobs, selected)) filterPlaylist(true);
         } else if (shown === 'candidates') {
           const { candidates, quota } = await api('/api/media-queue/candidates');
           if (stopped) return;
@@ -578,6 +664,13 @@
       await refresh();
     }
     async function onClick(event) {
+      const sorter = event.target.closest('[data-pl-sort]');
+      if (playlist && sorter) {
+        const key = sorter.dataset.plSort;
+        direction = sortKey === key ? -direction : 1; sortKey = key;
+        filterPlaylist();
+        return;
+      }
       if (event.target.closest('[data-pl-also]')) return previewPlaylist(q('input[name=url]').value);
       if (playlist && event.target.closest('[data-pl-back]') && !saving) return leavePlaylist();
       if (playlist && event.target.closest('[data-pl-send]')) return submitSelection();
@@ -752,5 +845,5 @@
     return refresh();
   }
 
-  return { dayKey, dayLabel, calendarGroups, STATUSES, HINT_CODES, FINAL_HINT_CODES, M3_KEYS, CORR_KEYS, correctionBatchHtml, correctionRowHtml, translationReviewHtml, SHARE_KEYS, sharedLink, playlistLink, runtime, workerLineHtml, statusLabelKey, hintKey, canRetry, canCancel, canWithdraw, rowHtml, candidateRowHtml, channelRowHtml, open };
+  return { dayKey, dayLabel, calendarGroups, STATUSES, HINT_CODES, FINAL_HINT_CODES, M3_KEYS, CORR_KEYS, correctionBatchHtml, correctionRowHtml, translationReviewHtml, SHARE_KEYS, sharedLink, playlistLink, runtime, sortPlaylist, syncPlaylist, playlistState, workerLineHtml, statusLabelKey, hintKey, canRetry, canCancel, canWithdraw, rowHtml, candidateRowHtml, channelRowHtml, open };
 });

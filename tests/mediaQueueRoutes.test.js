@@ -90,7 +90,11 @@ test('playlist preview is owner-only, order is durable, and only selected snapsh
   assert.equal(audits.filter(x => x[0] === 'media_job_enqueued').length, 2);
   const after = await preview(owner);
   assert.equal(after.body.slots, 98); assert.equal(after.body.items[0].existing, true);
+  assert.equal(after.body.limit, 100);
+  assert.equal(after.body.items[0].job.status, 'queued');
+  assert.equal(after.body.items[1].job, null);
   const first = await queue.lease('home');
+  assert.deepEqual((await preview(owner)).body.items[0].job, {job_id:first.job_id,status:'acquiring'});
   assert.equal(first.video_id, V(1)); assert.equal(first.duration_sec, 45);
   assert.equal(first.title, 'Item 1'); assert.equal(first.source, 'owner');
   assert.equal((await queue.lease('home')).video_id, V(4));

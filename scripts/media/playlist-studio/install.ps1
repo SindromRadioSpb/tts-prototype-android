@@ -10,7 +10,15 @@ foreach ($file in @($python, $pythonw, $config.ffmpeg, (Join-Path $asrRoot 'asr_
 Get-Command 'yt-dlp.exe' -ErrorAction Stop | Out-Null
 $target = Join-Path $env:LOCALAPPDATA 'LinguistPro\Playlists'
 New-Item -Path $target -ItemType Directory -Force | Out-Null
-$files = @('studio.py', 'archive.py', 'batch_asr.py', '..\..\..\mediaqueue\playlist_catalog.py', 'README.md')
+$wheel = Join-Path $target 'python_vlc-3.0.21203-py3-none-any.whl'
+$vlcHash = '1613451a31b692ec276296ceeae0c0ba82bfc2d094dabf9aceb70f58944a6320'
+if (-not (Test-Path -LiteralPath $wheel) -or (Get-FileHash -LiteralPath $wheel).Hash -ne $vlcHash) {
+    $download = Join-Path $target 'python-vlc.tmp'
+    Invoke-WebRequest -UseBasicParsing -Uri 'https://files.pythonhosted.org/packages/5b/ee/7d76eb3b50ccb1397621f32ede0fb4d17aa55a9aa2251bc34e6b9929fdce/python_vlc-3.0.21203-py3-none-any.whl' -OutFile $download -TimeoutSec 30
+    if ((Get-FileHash -LiteralPath $download).Hash -ne $vlcHash) { throw 'VLC binding checksum mismatch' }
+    Move-Item -LiteralPath $download -Destination $wheel -Force
+}
+$files = @('studio.py', 'archive.py', 'batch_asr.py', 'playlist_view.py', 'preview.py', '..\..\..\mediaqueue\playlist_catalog.py', 'README.md')
 foreach ($file in $files) {
     $source = Join-Path $PSScriptRoot $file
     $name = Split-Path -Leaf $source
@@ -20,7 +28,7 @@ foreach ($file in $files) {
 }
 Push-Location -LiteralPath $target
 try {
-    & $python -X utf8 -B -c "import studio, archive, playlist_catalog, batch_asr; assert batch_asr.tool.PARAMS['language']=='he'; assert batch_asr.windows.POLICY['core_seconds']==15"
+    & $python -X utf8 -B -c "import studio, archive, playlist_catalog, batch_asr, preview; assert batch_asr.tool.PARAMS['language']=='he'; assert batch_asr.windows.POLICY['core_seconds']==15; player = preview.vlc_instance(); player.release()"
     if ($LASTEXITCODE) { throw 'ASR or UI import failed' }
 } finally { Pop-Location }
 $desktop = [Environment]::GetFolderPath('Desktop')

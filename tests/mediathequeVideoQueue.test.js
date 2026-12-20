@@ -181,6 +181,30 @@ test('playlist shares stay in preview mode, mixed links retain both choices, and
   assert.equal(Q.runtime(45), '00:45');
   assert.equal(Q.runtime(null), '—');
 });
+test('sorting is stable and numeric, preserves the source order and keeps unknown durations last', () => {
+  const rows = [45, null, 35, 45].map((duration_sec, index) => ({ index, duration_sec, title: 'סרט ' + [10,2,3,4][index] }));
+  const order = (key, direction) => Q.sortPlaylist(rows, key, direction, 'he').map(r => r.index);
+  assert.deepEqual(order('duration',1), [2,0,3,1]);
+  assert.deepEqual(order('duration',-1), [0,3,2,1]);
+  assert.deepEqual(order('title',1), [1,2,3,0]);
+  assert.deepEqual(order('index',1), [0,1,2,3]);
+  assert.equal(rows[0].duration_sec,45);
+});
+
+test('queue updates remove duplicates from the selection, preserve older results and refresh counters', () => {
+  const data = {limit:100,slots:100,items:[{video_id:'x'}, {video_id:'y',job:{status:'published'},existing:true}, {video_id:'z'}]};
+  const selected = new Set(['x','z']);
+  const job = {video_id:'x',job_id:'1',source:'owner',status:'acquiring'};
+  assert.equal(Q.syncPlaylist(data,[job],selected),true);
+  assert.deepEqual(Array.from(selected),['z']);
+  assert.equal(data.slots,99);
+  assert.deepEqual(data.items.map(Q.playlistState),['working','ready','available']);
+  assert.equal(Q.syncPlaylist(data,[job],selected),false);
+  assert.equal(Q.syncPlaylist(data,[{...job,status:'failed_acquire'}],selected),true);
+  assert.equal(data.slots,100); assert.equal(data.items[0].existing,false);
+  assert.equal(Q.playlistState(data.items[0]),'problem');
+});
+
 test('a shared playlist offers preview without telling the owner to enqueue an individual video', async () => {
   const notes = [], nodes = new Map();
   let close;
