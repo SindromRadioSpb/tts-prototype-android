@@ -7,7 +7,7 @@
   <title>Аудиословарь · LinguistPro</title>
   <link rel="icon" href="/icons/icon-192.png">
   <link rel="stylesheet" href="/css/mediatheque.css?v=1055">
-  <link rel="stylesheet" href="/css/speaking.css?v=1070">
+  <link rel="stylesheet" href="/css/speaking.css?v=1071">
   <link rel="stylesheet" href="/css/live-key-settings.css?v=1067">
 </head>
 <body>
@@ -38,6 +38,17 @@
           <button id="showSource" type="button" data-t="showSource"></button>
         </div>
         <div class="source"><a id="source" dir="auto" target="_blank" rel="noopener"></a><bdi id="time"></bdi><button id="save"></button></div>
+        <section id="entry" hidden>
+          <div class="entry-head">
+            <bdi id="entryForm" lang="he" dir="rtl"></bdi>
+            <button id="studyVoice" hidden type="button">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3zM16 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/></svg>
+            </button>
+            <span id="entryMeaning" lang="ru" dir="ltr"></span>
+            <button type="button" id="chooseReading" aria-haspopup="dialog" data-t="wordForms"></button>
+          </div>
+          <p id="entryNote"></p>
+        </section>
         <div class="phrase">
           <div id="he" dir="rtl" lang="he"></div>
           <button id="reveal" data-t="reveal" hidden></button>
@@ -53,6 +64,7 @@
         <div id="listen">
           <button id="line" class="primary"></button><button id="single"></button><button id="around" data-t="near"></button>
           <button id="slow" aria-pressed="false" dir="ltr">0.75×</button>
+          <button type="button" id="another" data-t="another" hidden></button>
         </div>
         <div id="playerNote" role="status"></div>
         <div id="alternate" hidden>
@@ -131,6 +143,11 @@
       </section>
     </div>
   </main>
+  <dialog id="readings" aria-labelledby="formTitle">
+    <div class="stageHead"><h2 id="formTitle" data-t="wordForms"></h2><form method="dialog"><button id="closeReadings" type="submit">×</button></form></div>
+    <p id="formStatus" role="status"></p>
+    <div id="formList"></div>
+  </dialog>
   <dialog id="dialog" aria-labelledby="dialogTitle">
     <div class="stageHead"><h2 id="dialogTitle"></h2><form method="dialog"><button id="close">×</button></form></div>
     <div id="shelf" hidden>
@@ -158,13 +175,15 @@
   <script src="/js/transcribe-notice.js?v=1010"></script>
   <script src="/js/live-transcribe-client.js?v=1067"></script>
   <script src="/js/speaking-core.js?v=1064"></script>
-  <script src="/js/speaking-copy.js?v=1070"></script>
+  <script src="/js/speaking-copy.js?v=1071"></script>
   <script src="/js/live-key-settings.js?v=1068"></script>
   <script src="/js/speaking-voice.js?v=1070"></script>
   <script src="/js/speaking-skills.js?v=1066"></script>
   <script src="/js/public-word-audio.js?v=453"></script>
-  <script src="/js/practice-bridge.js?v=1070"></script>
-  <script src="/js/speaking-check.js?v=1070"></script>
-  <script src="/js/speaking.js?v=1070"></script>
+  <script src="/js/practice-audio.js?v=1071"></script>
+  <script src="/js/practice-bridge.js?v=1071"></script>
+  <script src="/js/speaking-check.js?v=1071"></script>
+  <script src="/js/spoken-readings.js?v=1071"></script>
+  <script src="/js/speaking.js?v=1071"></script>
 </body>
 </html>

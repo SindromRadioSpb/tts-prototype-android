@@ -142,13 +142,21 @@
     var db = deps.db, Edition = deps.Edition;
     if (!card || !card.text_key) throw new Error("BY_CARD_INCOMPLETE");
     var localId = await localIdByKey(db, card.text_key);
-    card = await liveCard(card, deps, !localId);
+    // An incoming link may point at a correction made since the previous
+    // visit. Check before the first paint. Ordinary in-app shelf opens keep
+    // their fast local-first path with a background pointer refresh.
+    var pin = opts.expectedSnapshot || '';
+    if (pin && !HEX.test(pin)) throw new Error("PUBLIC_WORK_SNAPSHOT_MISMATCH");
+    if (pin && livePointers[String(card.id)]?.p?.bundle_sha256 !== pin) delete livePointers[String(card.id)];
+    card = await liveCard(card, deps, !localId || !!pin || !!opts.linked);
+    if (pin && card.bundle_sha256 !== pin) throw new Error("PUBLIC_WORK_SNAPSHOT_MISMATCH");
+    if ((pin || opts.linked) && opts.isCurrent && !opts.isCurrent()) return null;
     if (localId && card.learning_edition_id) {
       var current = await db.getTextById(localId);
       if (String(byehudaIdOf(current)) !== String(card.id)) throw new Error("Published local key belongs to another source work");
     }
     var previousIds = [];
-    if (!localId && card.learning_edition_id && !opts.openPublished) {
+    if (!localId && card.learning_edition_id && !opts.openPublished && !pin) {
       var keys = card.previous_text_keys || [];
       for (var i = 0; i < keys.length; i++) {
         var id = await localIdByKey(db, keys[i]);
@@ -157,11 +165,15 @@
         if (String(byehudaIdOf(previous)) === String(card.id)) previousIds.push(id);
       }
     }
-    var choice = Edition.deviceChoice(card, localId, previousIds, !!opts.openPublished);
+    var choice = Edition.deviceChoice(card, localId, previousIds, !!opts.openPublished || !!pin);
     if (choice.id) {
       var rebased = null;
       if (choice.edition === 'published' && card.live_revision) {
-        try { rebased = await rebaseBenYehudaCopy(card, choice.id, deps); } catch (_) { rebased = null; }   // offline: the copy opens as it is
+        try { rebased = await rebaseBenYehudaCopy(card, choice.id, deps); }
+        catch (error) { if (pin) throw error; rebased = null; }
+        if (pin && !rebased && correctionRevisionOf(await db.getTextById(choice.id)) < card.live_revision) {
+          throw new Error("PUBLIC_WORK_SNAPSHOT_MISMATCH");
+        }
       }
       var refreshed = choice.edition === 'published' ? await restoreBenYehudaLayer(card, choice.id, deps, opts) : null;
       return { localId: choice.id, edition: choice.edition, imported: false, ...(rebased ? { rebased: rebased } : {}), ...(refreshed ? { wordGlossAi: refreshed } : {}) };

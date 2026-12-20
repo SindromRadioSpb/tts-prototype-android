@@ -6,6 +6,7 @@ const {DatabaseSync}=require('node:sqlite');
 const fs=require('node:fs'), path=require('node:path'), crypto=require('node:crypto');
 const {setImmediate:yieldTurn}=require('node:timers/promises');
 const {projectMetadata}=require('./publicSearchMetadata');
+const Keys=require('./spokenWordKeys');
 const {withCurrentPublication}=require('./publicSearchIndex');
 const {createMediathequeCatalogReader}=require('./mediathequeCatalogReader');
 const {projection,indexOfRows,selectRows,example}=require('./spokenExamples');
@@ -34,7 +35,10 @@ function openCache(filename) {
       CREATE TABLE IF NOT EXISTS terms (
         term TEXT NOT NULL, doc INTEGER NOT NULL REFERENCES documents(doc) ON DELETE CASCADE,
         hits BLOB NOT NULL, PRIMARY KEY(doc,term)
-      ) WITHOUT ROWID;`);
+      ) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS lexical (
+        doc INTEGER PRIMARY KEY REFERENCES documents(doc) ON DELETE CASCADE
+      );`);
     return db;
   } catch (e) {db.close();throw e;}
 }
@@ -61,7 +65,12 @@ try {
   index=openCache('');
   parentPort.postMessage({warning:'temporary-index'});
 }
-const get=index.prepare('SELECT doc,metadata,ready FROM documents WHERE digest=?');
+const get=index.prepare(`SELECT doc,metadata,ready,
+  EXISTS(SELECT 1 FROM lexical l WHERE l.doc=documents.doc) AS layered
+  FROM documents WHERE digest=?`);
+const layered=index.prepare('INSERT INTO lexical(doc) VALUES(?)');
+const readingQuery=index.prepare(`SELECT doc,term,length(hits)/6 AS n FROM terms
+  WHERE doc IN (SELECT doc FROM lexical) AND term>=? AND term<?`);
 const add=index.prepare('INSERT INTO documents(digest,metadata) VALUES (?,?) ON CONFLICT(digest) DO UPDATE SET metadata=excluded.metadata');
 const finish=index.prepare('UPDATE documents SET ready=1 WHERE doc=?');
 const addTerm=index.prepare('INSERT INTO terms(term,doc,hits) VALUES (?,?,?)');
@@ -169,18 +178,18 @@ function pruneRevoked() {
 async function build(item) {
   const hash=item.snapshot_sha256;
   const old=get.get(hash);
-  if (old?.ready===1) return;
+  if (old?.ready===1 && old.layered) return;
   const view=await viewFor(item,false);
   if (!view || !old) return;
-  const {postings,rank}=await indexOfRows(view,{pack:false});
+  const {postings,rank}=await indexOfRows(view,{pack:false,layerOnly:!!old.ready});
   index.exec('BEGIN IMMEDIATE');
   try {
     // A second instance may have completed the identical snapshot.
     const doc=get.get(hash);
-    if (doc && !doc.ready) {
+    if (doc && !doc.layered && (!old.ready || doc.ready)) {
       for (const term of Array.from(postings.keys()).sort()) {
         const entry=postings.get(term);
-        if (!term || term.length>49) continue;
+        if (!term || term.length>(Keys.isExtra(term)?180:49) || (doc.ready&&!Keys.isExtra(term)))continue;
         const rows=typeof entry==='number' ? [entry] : entry;
         const bytes=Buffer.allocUnsafe(rows.length*6);
         for (let j=0;j<rows.length;j++) {
@@ -189,7 +198,8 @@ async function build(item) {
         }
         addTerm.run(term,doc.doc,bytes);
       }
-      finish.run(doc.doc);
+      if (!doc.ready) finish.run(doc.doc);
+      layered.run(doc.doc);
       stats.builds++;
     }
     index.exec('COMMIT');
@@ -208,20 +218,49 @@ function prepare(rows) {
   })().finally(()=>{running=null;});
   return running;
 }
-function readyMap() {
-  return new Map(index.prepare('SELECT digest,doc FROM documents WHERE ready=1').all().map(x=>[x.digest,x.doc]));
+function readyMap(extra=false) {
+  const clause=extra?' AND doc IN (SELECT doc FROM lexical)':'';
+  return new Map(index.prepare('SELECT digest,doc FROM documents WHERE ready=1'+clause).all().map(x=>[x.digest,x.doc]));
+}
+async function inventory(items,{queries}) {
+  let ready=readyMap(true);
+  if(items.some(it=>!ready.has(it.snapshot_sha256))){
+    await prepare(items);
+    ready=readyMap(true);
+  }
+  const allowed=new Map();
+  for(const item of items) {
+    const doc=ready.get(item.snapshot_sha256);
+    if(doc)allowed.set(doc,(allowed.get(doc)||0)+1);
+  }
+  const variants=[];
+  for(const form of queries) {
+    const counts=new Map();
+    for(const row of readingQuery.all('V'+form+':','V'+form+';')){
+      const n=allowed.get(row.doc);
+      if(!n)continue;
+      const token=Keys.split(row.term);
+      if(!token||!Keys.pointed(token.reading))continue;
+      const stats=counts.get(row.term)||{...token,lines:0,sources:0};
+      stats.lines+=Number(row.n)*n;stats.sources+=n;
+      counts.set(row.term,stats);
+    }
+    variants.push(...counts.values());
+  }
+  return variants.sort((a,b)=>b.lines-a.lines||a.reading.localeCompare(b.reading,'he'));
 }
 async function search({items,terms,options}) {
-  let ready=readyMap();
+  const extra=terms.some(Keys.isExtra);
+  let ready=readyMap(extra);
   const pending=items.some(it=>!ready.has(it.snapshot_sha256));
   if (pending) {
     const job=prepare(items);
     if (options.progressive) job.catch(()=>parentPort.postMessage({warning:'search-build'}));
     else {
       await job;
-      ready=readyMap();
+      ready=readyMap(extra);
       // A publication may have arrived while the previous fill ran.
-      if (items.some(it=>!ready.has(it.snapshot_sha256))) {await prepare(items);ready=readyMap();}
+      if (items.some(it=>!ready.has(it.snapshot_sha256))) {await prepare(items);ready=readyMap(extra);}
     }
   }
   const matches=new Map();
@@ -255,7 +294,7 @@ async function search({items,terms,options}) {
     const view=row || cached(key,await viewFor(item,true),i);
     if (view) examples.push(example(item,view,i,terms));
   }
-  return {ok:true,query:terms[0],building:pending && options.progressive,examples,total,sources,coverage,
+  return {ok:true,query:Keys.queryOf(terms),building:pending && options.progressive,examples,total,sources,coverage,
     available:items.length,next:options.offset+options.limit<total?options.offset+options.limit:null};
 }
 
@@ -265,6 +304,7 @@ parentPort.on('message',async ({id,op,payload})=>{
     if (op==='metadata') value=await metadata(payload);
     else if (op==='prepare') {const items=await current();await prepare(items);
       const ready=readyMap();value=items.filter(it=>ready.has(it.snapshot_sha256)).length;}
+    else if (op==='forms') value=await withCurrentPublication(current,items=>inventory(items,payload));
     else if (op==='search') value=await withCurrentPublication(current,items=>search({...payload,items}));
     else if (op==='stats') value={...stats,retainedBytes,retained:retained.size,rowBytes,rows:hotRows.size};
     else if (op==='close') {if(running)await running;index.close();source.close();}

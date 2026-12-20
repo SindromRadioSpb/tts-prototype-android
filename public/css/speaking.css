@@ -208,3 +208,44 @@ body[data-check] :is(.guided-link,#wordOnly){display:none}
   .shared-dialogue .workspace{margin:12px auto}
   .shared-dialogue .sheet::before{aspect-ratio:4.12;background-position:center top}
 }
+
+/* Dictionary readings are suggestions for browsing. Keep them entirely out
+   of a blind check, a shared role or a prompt whose Hebrew is concealed. */
+body[data-check] #entry,.shared-dialogue #entry,#entry.is-recalling { display:none }
+#entry { margin:16px 0 0; padding:12px 16px; border-radius:14px; background:var(--ml-soft) }
+.entry-head { display:flex; gap:4px 14px; align-items:center; flex-wrap:wrap }
+#entryForm { font:600 1.55rem/1.65 Arial,sans-serif; color:var(--ml-text); letter-spacing:0 }
+#entryMeaning { flex:1 1 132px; font-size:1rem; color:var(--ml-text); overflow-wrap:anywhere }
+#entryMeaning:empty,#entryForm:empty,#entryNote:empty { display:none }
+#entryNote { font-size:.845rem; line-height:1.45; color:var(--ml-muted); margin:5px 0 0 }
+#chooseReading { margin-inline-start:auto; font-size:.9rem; font-weight:600 }
+#readings { width:min(650px,95%); max-height:88vh; max-height:88dvh; padding:24px; overscroll-behavior:contain }
+#readings h3 { font-size:1.08rem; line-height:1.6; margin:18px 0 8px }
+#readings p { color:var(--ml-muted); font-size:.94rem; line-height:1.5; margin:12px 0 }
+#readings button { max-width:100%; min-height:44px; white-space:normal }
+.reading-choices { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,217px),1fr)); gap:8px }
+.reading-choice { display:flex; gap:7px 12px; align-items:center; text-align:start; justify-content:space-between; flex-wrap:wrap }
+.reading-choice bdi,.reading-family bdi { font:600 1.32rem/1.65 Arial,sans-serif; letter-spacing:0 }
+.reading-choice span,.reading-family span { font-size:.93rem; font-weight:450; color:var(--ml-text); overflow-wrap:anywhere; flex:1 1 96px }
+.reading-choice small { font-variant-numeric:tabular-nums; font-weight:600; color:var(--ml-muted); margin-inline-start:auto }
+.reading-choice[aria-pressed=true] { background:var(--ml-soft); border-color:var(--ml-accent) }
+.reading-family { display:flex; align-items:center; gap:8px 12px; margin-top:16px; margin-bottom:8px; flex-wrap:wrap }
+@media(max-width:540px){
+  #readings { padding:16px }
+  #entry { padding:8px 10px; margin:12px 0 0 }
+  .entry-head { gap:3px 9px }
+  #entryMeaning { flex-basis:90px; font-size:.94rem }
+  #entryForm { font-size:1.28rem }
+  #chooseReading { font-size:.81rem; padding:7px 9px }
+  #entryNote { font-size:.78rem }
+}
+
+.reading-choice span em {display:block; color:var(--ml-muted); font-style:normal; font-size:.86rem; margin-top:2px}
+#closeReadings {min-width:44px}
+#formList bdi {font-family:"Noto Sans Hebrew",Arial,sans-serif}
+
+#studyVoice{display:inline-grid;place-items:center;width:44px;height:44px;border-radius:50%;padding:0;color:var(--ml-accent);flex:none}
+@media(max-width:420px){
+ .entry-head:has(#studyVoice:not([hidden])) #entryMeaning{flex:1 1 112px}
+ .entry-head:has(#studyVoice:not([hidden])) #chooseReading{min-height:40px;background:none;border-color:transparent;color:var(--ml-accent);margin-inline-start:0;padding-inline:0}
+}

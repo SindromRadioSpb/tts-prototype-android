@@ -10511,7 +10511,8 @@ async function openCorpusWork(card, openOpts) {
     // Д6.1 one way to put a work on the device — the same module «Мой словарь» downloads with
     const got = await window.CorpusMaterialize.ensureBenYehudaWork(card,
       { db: localDb, fetch: (u, o) => fetch(u, o), Edition: window.BenYehudaLearningEdition, catalogVersion: CORPUS_CATALOG_VERSION },
-      { openPublished: !!openOpts?._openPublishedEdition, isCurrent: () => openEpoch === readerOpenEpoch });
+      { openPublished: !!openOpts?._openPublishedEdition, linked: !!openOpts?.replaceInitialHistory,
+        expectedSnapshot: openOpts?.expectedSnapshot, isCurrent: () => openEpoch === readerOpenEpoch });
     if (!got) return;
     noticeWordGlossOutcome(got.wordGlossAi);
     const localId = got.localId, choice = { id: got.localId, edition: got.edition };
@@ -18475,7 +18476,8 @@ async function boot() {
       const bakedWorkId = initialQuery.get('corpus_work');
       if (bakedWorkId) {
         const target = ((corpusIndex && corpusIndex.ready) || []).find((card) => String(card.id) === String(bakedWorkId));
-        if (target) await openCorpusWork(target, { resume: true, replaceInitialHistory: true, partId: initialQuery.get('part') || undefined });
+        if (target) await openCorpusWork(target, { resume: true, replaceInitialHistory: true, partId: initialQuery.get('part') || undefined,
+          expectedSnapshot: initialQuery.get('public_snapshot') || undefined });
         else roomToast(tt('room.work.unavailable', 'Текст пока недоступен'));
       }
     } catch (_) {}

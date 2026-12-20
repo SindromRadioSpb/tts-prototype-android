@@ -66,12 +66,17 @@ function createPublicSearchIndex({filename, dataDir, maxHotBytes=24*1024*1024, m
       if (!starting) starting=call('prepare').finally(()=>{starting=null;});
       return starting;
     };
-    const search=async ({query,prefixes=false,offset=0,limit=10,focus='',progressive=false}={})=>{
-      const terms=queryTerms(query,prefixes);
+    const search=async ({query,prefixes=false,reading='',offset=0,limit=10,focus='',progressive=false}={})=>{
+      const terms=queryTerms(query,prefixes,reading);
       if (!terms.length || !Number.isSafeInteger(offset) || offset<0 || !Number.isInteger(limit) || limit<1 || limit>12 ||
           typeof prefixes!=='boolean' || typeof focus!=='string' || (focus && !/^[0-9a-f]{24}$/.test(focus)))
         return {ok:false,error:'BAD_WORD_QUERY'};
       return call('search',{terms,options:{offset,limit,focus,progressive:progressive===true}});
+    };
+    search.forms=queries=>{
+      if(!Array.isArray(queries)||!queries.length||queries.length>56||
+          queries.some(q=>typeof q!=='string'||!require('./spokenWordKeys').word.test(q)))return Promise.resolve([]);
+      return call('forms',{queries});
     };
     search.prepare=prepare;
     return search;

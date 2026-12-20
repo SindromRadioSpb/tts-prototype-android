@@ -158,6 +158,15 @@ test('the Room: a copy of an older revision is updated in place; a row the learn
   const fresh = require('../public/js/corpus-materialize.js');
   const r3 = await fresh.ensureBenYehudaWork(other, deps, {});
   assert.equal(r3.rebased, undefined);
+  // A direct assistant link must not require a second open to apply corrections.
+  meta.public_learning.correction_revision = 0;
+  sentences[1].ru = 'Здравствуй, мир';
+  CM.forgetLivePointers();
+  const direct = await CM.ensureBenYehudaWork(card,deps,{linked:true,expectedSnapshot:pointer.payload.bundle_sha256});
+  assert.deepEqual(direct.rebased,{updated:1,kept:1});
+  assert.equal(sentences[1].ru,'Привет, мир');
+  assert.equal(sentences[2].ru,'Моё введение');
+  await assert.rejects(CM.ensureBenYehudaWork(card,deps,{expectedSnapshot:'a'.repeat(64)}),/PUBLIC_WORK_SNAPSHOT_MISMATCH/);
 });
 
 test('the Room: a first download takes the corrected body named by the pointer', async t => {

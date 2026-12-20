@@ -19,21 +19,24 @@ async function seed() {
     await run("INSERT INTO users (id,role) VALUES ('speak-test','owner')");
     await run("INSERT INTO published_corpora VALUES ('s','s','Series','','DRAFT_ACTIVE',NULL,'speak-test','speak-test','2026','2026')");
     await run("INSERT INTO publication_drafts VALUES ('d','s',1,1,'PUBLISHED',NULL,'speak-test','speak-test','2026','2026')");
-    await run("INSERT INTO published_corpus_editions VALUES ('e','s',1,'d','{}',?,3,0,0,1,'x',1,?,'speak-test','2026')",[sha,sha]);
+    await run("INSERT INTO published_corpus_editions VALUES ('e','s',1,'d','{}',?,6,0,0,1,'x',1,?,'speak-test','2026')",[sha,sha]);
     const fixtures=[
       ['שלום, מה נשמע היום?', 'שָׁלוֹם, מַה נִּשְׁמָע הַיּוֹם?', 'Привет, как сегодня дела?', 'Разговор в начале рабочего дня'],
       ['שלום לכולם, בוקר טוב!', 'שָׁלוֹם לְכֻלָּם, בֹּקֶר טוֹב!', 'Всем привет, доброе утро!', 'Утреннее интервью'],
       ['הוא אמר שלום ויצא.', 'הוּא אָמַר שָׁלוֹם וְיָצָא.', 'Он поздоровался и вышел.', 'На улице в Тель-Авиве'],
+      ['זה ספר חדש', 'זֶה סֵפֶר חָדָשׁ', 'Это новая книга', 'В книжном магазине'],
+      ['הוא סיפר לי', 'הוּא סִפֵּר לִי', 'Он рассказал мне', 'Вечерняя встреча'],
+      ['יש ספרים בבית', 'יֵשׁ סְפָרִים בַּבַּיִת', 'Дома есть книги', 'Что читаем'],
     ];
     for(const [i,[plain,he,ru,title]] of fixtures.entries()) {
       const words=plain.replace(/[.?!,]/g,'').split(' ').map((w,k)=>({w,s:10000+k*500,e:10500+k*500}));
       const text={rows:[{hebrew_plain:plain,hebrew_niqqud:he,russian:ru,order_index:0}],source_meta:{
         source:{audio:{video:{videoId:'LPtest1234'+i},timing:{entries:[{t:10,end:12,o:0}]}}},
-        word_timing:i===0?{schema:Timing.SCHEMA,rows:[Timing.buildVerifiedRow(0,plain,he,words)]}:null
+        word_timing:i===0||i>2?{schema:Timing.SCHEMA,rows:[Timing.buildVerifiedRow(0,plain,he,words)]}:null
       }};
       text.word_gloss_ai_layer={schema:'word-gloss-ai-layer-v1',rows:[{order_index:0,
         key:require('../../publication/glossRowKey').rowGlossKey(text.rows[0]),
-        glosses:['привет','что','слышно','сегодня'].map(gloss=>({gloss}))}]};
+        glosses:[['привет','что','слышно','сегодня'],['привет','всем','утро','доброе'],['он','сказал','привет','и вышел'],['это','книга','новая'],['он','рассказал','мне'],['есть','книги','дома']][i].map(gloss=>({gloss}))}]};
       const snapshot=JSON.stringify({library:{texts:[text]}});
       const digest=require('node:crypto').createHash('sha256').update(snapshot).digest('hex');
       await run("INSERT INTO published_corpus_edition_items VALUES (?,'e',?,?,?,?,?, ?,?,1,1,0,'test','2026',0,0,0,1)",
@@ -137,6 +140,17 @@ async function seed() {
         await p.click('#finishTest');
         await p.click('#skillsLabel');
         if(lang==='ru' && width===1366) {
+          await p.waitForSelector('#studyVoice:visible');
+          await p.evaluate(()=>{
+            const start=HTMLMediaElement.prototype.play;
+            HTMLMediaElement.prototype.play=function(){
+              if(this.src.startsWith('blob:'))this.addEventListener('ended',()=>window.studyWordPlayed=true,{once:true});
+              return start.call(this);
+            };
+          });
+          await p.click('#studyVoice');await p.waitForFunction(()=>window.studyWordPlayed===true);
+          assert.match(await p.innerText('#playerNote'),/Синтезированная/);
+          assert.ok(await p.isHidden('#player'));
           await p.click('#slow'); await p.click('#single');
           await p.waitForFunction(()=>window.rate===0.75);
           assert.deepEqual(await p.evaluate(()=>window.fragment),{videoId:'LPtest12340',startSeconds:10,endSeconds:10.5});
@@ -200,6 +214,10 @@ async function seed() {
           await p.selectOption('#skillFilter','recall');await p.click('#blindCheck');
           await p.waitForSelector('body[data-check="recall"]');
           assert.ok(await p.isHidden('#word') && await p.isHidden('#he'));
+          assert.ok(await p.isHidden('#entry'));
+          assert.ok(!new URL(p.url()).hash.includes('q='));
+          await p.reload({waitUntil:'domcontentloaded'});await p.waitForSelector('body[data-check=recall]');
+          assert.ok(await p.isHidden('#entry'));
           await p.click('#finishTest');
           await p.click('#easy');
           assert.ok(await p.isHidden('#he'));await p.click('#reveal');assert.ok(await p.isVisible('#he'));
@@ -210,7 +228,18 @@ async function seed() {
           await p.click('#list button:nth-child(3)');
           assert.ok(await p.evaluate(()=>window.stream.getTracks().every(x=>x.readyState==='ended')));
           await p.fill('#word','привет');await p.click('#search button.primary');
-          await p.waitForFunction(()=>document.querySelectorAll('#list button').length===2);
+          await p.waitForFunction(()=>document.querySelectorAll('#list button').length===3 && document.querySelector('#entryNote').textContent.includes('разборе'));
+          assert.equal(await p.innerText('#entryMeaning'),'привет');
+          assert.equal((await p.innerText('#entryForm')).normalize('NFC'),'שָׁלוֹם'.normalize('NFC'));
+          await p.click('#chooseReading');
+          await p.waitForSelector('#formList .reading-choice',{timeout:15000});
+          await p.click('#formList .reading-choice');
+          await p.waitForFunction(()=>location.hash.includes('reading=')&&!document.querySelector('.workspace').hidden);
+          await p.reload({waitUntil:'domcontentloaded'});
+          await p.waitForSelector('#entryForm:visible');
+          assert.match(await p.innerText('#entryNote'),/огласовкой/);
+          await p.click('#chooseReading');await p.click('#formList > button');
+          await p.waitForFunction(()=>!location.hash.includes('reading=')&&!document.querySelector('.workspace').hidden);
           const scene=require('../../public/js/speaking-core').encodeScene(['איפה אתה?', 'איך הגעת?', 'מה תרצה?'].map(question=>({question,starter:'אני…'})));
           const focus=result.examples[0].id;
           await p.goto(base+'/speaking.html#'+new URLSearchParams({q:'שלום',focus,scene}));
@@ -237,7 +266,8 @@ async function seed() {
           });
           await p.goto(base+'/speaking.html#q='+encodeURIComponent('שלום'));
           await p.waitForSelector('#notice:visible');
-          await p.waitForFunction(()=>document.querySelector('#notice').textContent.includes('1 / 3'));
+          assert.equal(result.available,6);
+          await p.waitForFunction(n=>document.querySelector('#notice').textContent.includes('1 / '+n),result.available);
           assert.ok(await p.isHidden('#he'), 'saved recall level still applies to an early example');
           await p.click('#textAnswer summary');
           await p.fill('#draft','שלום');
@@ -257,6 +287,23 @@ async function seed() {
           await p.screenshot({path:path.join(out,lang+'-shelf-'+width+'.png'),fullPage:false});
           await fits();await p.click('#close');
         }
+        await p.fill('#word','ספר');await p.click('#search button.primary');
+        await p.waitForFunction(()=>document.querySelectorAll('#list button').length===2 && !document.querySelector('.workspace').hidden);
+        await p.click('#chooseReading');
+        await p.locator('#formList .reading-choice').filter({hasText:'книга'}).waitFor({timeout:25000});
+        await p.screenshot({path:path.join(out,lang+'-forms-'+width+'.png'),fullPage:false});
+        await fits();
+        await p.locator('#formList .reading-choice').filter({hasText:'рассказал'}).click();
+        await p.waitForFunction(()=>document.querySelectorAll('#list button').length===1 && document.querySelector('#entryMeaning').textContent==='рассказал');
+        await p.click('#save');
+        await p.waitForSelector('#save[aria-pressed=true]');
+        await p.reload({waitUntil:'domcontentloaded'});
+        await p.waitForSelector('#save[aria-pressed=true]');
+        assert.equal((await p.innerText('#entryForm')).normalize('NFC'),'סִפֵּר'.normalize('NFC'));
+        await p.click('#chooseReading');
+        await p.locator('#formList .reading-choice').filter({hasText:'סְפָרִים'}).click();
+        await p.waitForFunction(()=>document.querySelector('#entryMeaning').textContent==='книги' && document.querySelector('#word').value==='ספרים');
+        await fits();
         assert.deepEqual(errors,[]);
         console.log(lang,width,'OK');
       } catch(err) {

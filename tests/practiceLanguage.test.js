@@ -183,5 +183,6 @@ test('a saved media review links only by its public reference, respects due skil
   assert.equal(Bridge.resolve([saved[0]],params),null);
   assert.equal(Bridge.next([samples[0]],n).skill,'read');
   assert.equal(Bridge.lesson(course,{form:'שלום'}).id,'hello');
+  assert.equal(Bridge.lesson(course,{form:'שלום',meaning:'мира'}),null);
   assert.deepEqual(Bridge.examples({getItem(){throw Error()}}),[]);
 });

@@ -71,7 +71,9 @@
     }
     function stop() {
       version++;
-      if (!active) return;
+      // A slow first download can still be pending before an Audio element
+      // exists. Invalidate its ticket AND release the visible stop control.
+      if (!active) {hooks.change?.('',false);return;}
       const a=active;
       active=null;
       clearTimeout(a.deadline);

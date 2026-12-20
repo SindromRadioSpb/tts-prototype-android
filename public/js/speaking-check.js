@@ -51,7 +51,8 @@
       stop();
       voice.reset();
       const p=level===2 ? question : scenario?.prompt?.he ||
-        (word.form==='שלום'?'נעים להכיר, איך קוראים לך?':scenes.source[1].he);
+        (word.form==='שלום' && /мир/iu.test(word.meaning||'')?'מָה הָיִיתָ מְאַחֵל לְכָל הָעוֹלָם?':
+          word.form==='שלום'?'נעים להכיר, איך קוראים לך?':scenes.source[1].he);
       // For an independent speaking check, avoid asking a question that itself
       // says the target, including a common prefixed form.
       const asks=[p,...scenes.work.map(x=>x.he),...scenes.service.map(x=>x.he),...scenes.source.map(x=>x.he)];
@@ -106,9 +107,10 @@
       delete document.body.dataset.check;
       if (location.hash.startsWith('#review=')) {
         const current=state().current, n=state().occurrence;
-        const row=PracticeBridge.examples().find(x=>x.id===current.id);
+        const slot=Number(new URLSearchParams(location.hash.slice(1)).get('slot')||0);
+        const row=PracticeBridge.examples().find(x=>x.id===current.id&&(x.slot||0)===slot);
         if (row) history.replaceState(null,'','/speaking.html#'+new URLSearchParams({
-          q:row.q,focus:row.id,prefixes:row.prefixes?'1':'0',hit:String(n||0)
+          q:row.q,focus:row.id,prefixes:row.prefixes?'1':'0',hit:String(n||0),...(row.reading?{reading:row.reading}:{})
         }));
       }
       $('skillTest').hidden=$('skillActions').hidden=true;

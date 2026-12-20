@@ -9,17 +9,35 @@
   const profiles = new Map();
   const workspace = document.querySelector('.workspace');
   let q, prefixes, examples=[], current, occurrence=0, level=0, hinted=false, turn=0, next=null;
+  let reading='';
+  const sameQuery=x=>x.q===q && (x.reading||'')===reading;
+  const sameExample=x=>x.id===current?.id && sameQuery(x) && (x.occurrence||0)===occurrence;
+  const trackKey=()=>JSON.stringify([q,reading]);
+  const forms=SpokenReadings.attach({
+    state:()=>({current,occurrence,q,reading,prefixes,examples}),
+    open:(word,variant)=>load(word,false,'',0,'',0,null,variant),
+    stop:()=>{stopReference();$('audio').pause();}
+  });
   let request, player, loading, playSerial=0;
-  let watchPlayback,alternateAudio,practiceCourse;
+  let watchPlayback,alternateAudio,practiceCourse,coursePlayer;
+  const recordedWord=()=>{
+    const match=current?.matches?.[occurrence];
+    if(!match||!practiceCourse)return null;
+    const display=current.he.slice(match.start,match.end).normalize('NFC');
+    return practiceCourse.lessons.find(x=>x.word.normalize('NFC')===display)||null;
+  };
+  $('studyVoice').setAttribute('aria-label',t('wordOnly'));
+  $('studyVoice').title=t('synthesized');
   const wordLesson=()=>PracticeBridge.lesson(practiceCourse,SpokenSkills.targetOf(current,occurrence));
   function updatePracticeLink() {
     const l=wordLesson();
     $('situationLink').hidden=!l;
+    $('studyVoice').hidden=!recordedWord();
     if(!l)return;
     $('situationLink').href='/practice.html#'+new URLSearchParams({lesson:l.id,scene:'0',skill:'use',from:'word'});
     $('situationLink').textContent=t('practiceHall')+' · '+l.scenes[0].place+' ↗';
   }
-  fetch('/practice/course.json?v=1070',{credentials:'omit'}).then(r=>r.ok?r.json():null).then(data=>{
+  const courseReady=fetch('/practice/course.json?v=1070',{credentials:'omit'}).then(r=>r.ok?r.json():null).then(data=>{
     if(data?.schema==='practice.he-ru.1'){practiceCourse=data;updatePracticeLink();}
   }).catch(()=>{});
 
@@ -44,22 +62,40 @@
     if(listening)skills.blind('listen');
     else $('line').focus();
   };
-  $('wordOnly').onclick=async()=>{
+  $('studyVoice').onclick=$('wordOnly').onclick=async e=>{
     if(voice.busy()||document.body.dataset.check)return;
     const m=current.matches[occurrence];
     if(!m)return;
     const exact=current.he.slice(m.start,m.end);
-    stopReference();$('audio').pause();
+    destroyPlayer();$('audio').pause();
     const serial=playSerial;
     // Only an existing exact public recording. No request to a synthesis
     // provider. Synthetic playback can never mark a live example as heard.
     try {
-      const asset=await PublicWordAudio.resolve(exact);
+      await courseReady;
       if(serial!==playSerial||voice.busy())return;
-      if(!asset)throw Error();
-      alternateAudio=new Audio(asset.audio_url);
-      await alternateAudio.play();
-      if(serial===playSerial)showAlternative('synthesized');
+      const lesson=recordedWord();
+      if (lesson) {
+        if (!coursePlayer) {
+          const response=await fetch('/practice/clips.json?v=1070',{credentials:'omit'});
+          if(!response.ok)throw Error();
+          const manifest=await response.json();
+          if(serial!==playSerial||voice.busy())return;
+          coursePlayer=PracticeAudio.create(manifest);
+        }
+        $('playerNote').textContent=t('synthesized');
+        if(!await coursePlayer.play(lesson.id,lesson.id+'.word'))return;
+      } else {
+        const asset=await PublicWordAudio.resolve(exact);
+        if(serial!==playSerial||voice.busy())return;
+        if(!asset)throw Error();
+        alternateAudio=new Audio(asset.audio_url);
+        await alternateAudio.play();
+      }
+      if(serial===playSerial){
+        if(e.target.closest('#wordOnly'))showAlternative('synthesized');
+        else $('playerNote').textContent=t('synthesized');
+      }
     } catch {if(serial===playSerial)showAlternative('noAlt');}
   };
   function monitor(serial,range) {
@@ -85,13 +121,13 @@
   const skills=SpeakingCheck.attach({
     state:()=>({current,occurrence,examples,level,question:questions[turn]?.he,
       scenario:$('scene').value==='custom'?null:wordLesson()?.scenes[0]}),
-    readSaved:key=>shelf().find(x=>x.skillKey===key) || shelf().find(x=>x.id===current.id && x.q===q && (x.occurrence || 0)===occurrence),
+    readSaved:key=>shelf().find(x=>x.skillKey===key) || shelf().find(sameExample),
     saveLog(key,log) {
       const list=shelf();
       let changed=false;
       for (const x of list) {
-        if (x.skillKey!==key && !(x.id===current.id && x.q===q && (x.occurrence || 0)===occurrence)) continue;
-        if (x.id===current.id && x.q===q) Object.assign(x,skills.savedFields());
+        if (x.skillKey!==key && !sameExample(x)) continue;
+        if (sameExample(x)) Object.assign(x,skills.savedFields());
         x.skills=log;
         x.skillKey=key;
         changed=true;
@@ -114,7 +150,7 @@
   function updateSaved() {
     const list=shelf();
     $('saved').textContent=t('saved') + (list.length ? ' · '+list.length : '');
-    const saved=list.some(x=>x.id===current?.id && x.q===q);
+    const saved=list.some(sameExample);
     $('save').textContent=t(saved?'savedOne':'save');
     $('save').setAttribute('aria-pressed',String(saved));
   }
@@ -146,7 +182,7 @@
         report.append(cell);
       }
       open.append(report);
-      open.onclick=()=>{ $('dialog').close(); load(x.q,x.prefixes,x.id,0,'',x.occurrence); };
+      open.onclick=()=>{ $('dialog').close(); load(x.q,x.prefixes,x.id,0,'',x.occurrence,null,x.reading||''); };
       remove.textContent=t('remove');
       remove.onclick=()=>{ write(list.filter(y=>y!==x)); showShelf(); };
       row.append(open,remove);
@@ -164,19 +200,22 @@
     const choices=fresh.length ? fresh : pool;
     const x=choices[Math.floor(Math.random()*choices.length)];
     $('dialog').close();
-    load(x.q,x.prefixes,x.id,0,'',x.occurrence,{skill:filter});
+    load(x.q,x.prefixes,x.id,0,'',x.occurrence,{skill:filter},x.reading||'');
   };
   $('save').onclick=()=>{
-    const list=shelf(), left=list.filter(x=>x.id!==current.id || x.q!==q);
+    const list=shelf(), left=list.filter(x=>!sameExample(x));
     if (left.length===list.length)
-      left.unshift({q,prefixes,id:current.id,occurrence,title:current.title,profile:profiles.get(q),...skills.savedFields()});
+      left.unshift({q,prefixes,id:current.id,occurrence,title:current.title,reading,
+        slot:1+Math.max(0,...list.filter(x=>x.id===current.id).map(x=>Number.isSafeInteger(x.slot)?x.slot:0)),
+        profile:profiles.get(trackKey()),...skills.savedFields()});
     write(left);
     skills.summary();
   };
 
-  const params = (word,pref,focus) => new URLSearchParams({q:word,prefixes:pref?'1':'0',...(focus ? {focus} : {})});
+  const params = (word,pref,focus,variant) => new URLSearchParams({q:word,prefixes:pref?'1':'0',
+    ...(variant ? {reading:variant} : {}),...(focus ? {focus} : {})});
   function link() {
-    const p=params(q,prefixes,current.id);
+    const p=params(q,prefixes,current.id,reading);
     if (current.id===sceneId && scene) p.set('scene',scene);
     if (occurrence) p.set('hit',String(occurrence));
     return location.origin + '/speaking.html#' + p;
@@ -208,6 +247,7 @@
   function stopReference(replacing=false) {
     playSerial++;
     clearInterval(watchPlayback);
+    coursePlayer?.stop();
     if(alternateAudio){alternateAudio.pause();alternateAudio=null;}
     $('alternate').hidden=true;
     loading?.abort();
@@ -273,6 +313,20 @@
       if (serial===playSerial) { destroyPlayer(); showAlternative('videoError'); }
     }
   }
+  function otherSource(){
+    const i=examples.findIndex(x=>x.id===current?.id);
+    if(i<0 || !current.range)return null;
+    return examples.slice(i+1).concat(examples.slice(0,i)).find(x=>
+      x.videoId && x.videoId!==current.videoId && x.matches.some(m=>m.clip)) || null;
+  }
+  $('another').onclick=()=>{
+    if(voice.busy())return;
+    const alternative=otherSource();
+    if(!alternative)return;
+    const k=alternative.matches.findIndex(m=>m.clip);
+    select(alternative,0,k);
+    play(alternative.matches[k].context||alternative.matches[k].clip);
+  };
   $('line').onclick=()=>play(current.range);
   $('single').onclick=()=>play(current.matches[occurrence].clip);
   $('around').onclick=()=>play(current.matches[occurrence].context);
@@ -284,7 +338,10 @@
   };
   function renderPhrase() {
     skills.summary();
+    updateSaved();
     updatePracticeLink();
+    forms.draw();
+    $('another').hidden=!otherSource();
     let cursor=0;
     $('he').replaceChildren();
     current.matches.forEach((m,k)=>{
@@ -384,6 +441,7 @@
       button.disabled=button.dataset.level==='1' && !current.ru;
     }
     $('he').hidden=level===1;
+    $('entry').classList.toggle('is-recalling',level===1);
     $('list').classList.toggle('recall',level===1);
     $('reveal').hidden=level!==1;
     $('conversation').hidden=level!==2;
@@ -392,11 +450,14 @@
     if (level===2) question();
     else $('instruction').textContent=t(level===1?'recallHelp':current.range?'repeatHelp':'textHelp');
     focusDialogue(level===2);
+    if (level===0 && !current.range)showAlternative('noClock');
+    else if(level===0 && current.matches[occurrence] && !current.matches[occurrence].clip)showAlternative('onlyLine');
   }
   for(const b of $('modes').children) b.onclick=()=>setLevel(+b.dataset.level);
   $('reveal').onclick=()=>{
     hinted=!$('draft').value.trim() && $('audio').hidden || hinted;
     $('he').hidden=false;
+    $('entry').classList.remove('is-recalling');
     $('list').classList.remove('recall');
     $('reveal').hidden=true;
   };
@@ -449,10 +510,10 @@
   }
   function rate(result) {
     if (voice.busy()) return;
-    const profile=step(profiles.get(q),{level,id:current.id,result,hinted});
-    profiles.set(q,profile);
+    const profile=step(profiles.get(trackKey()),{level,id:current.id,result,hinted});
+    profiles.set(trackKey(),profile);
     const list=shelf();
-    if (list.some(x=>x.q===q)) write(list.map(x=>x.q===q?{...x,profile}:x));
+    if (list.some(sameQuery)) write(list.map(x=>sameQuery(x)?{...x,profile}:x));
     const x=choose(examples,profile,current.id);
     select(x,profile.level);
     $('advice').textContent=t(profile.reason);
@@ -461,7 +522,7 @@
   $('hard').onclick=()=>rate('hard');
   $('easy').onclick=()=>rate('easy');
 
-  async function load(word,pref=false,focus='',offset=0,scenario='',hit=0,blind=null) {
+  async function load(word,pref=false,focus='',offset=0,scenario='',hit=0,blind=null,variant='') {
     request?.abort();
     const controller=request=new AbortController();
     document.body.classList.toggle('pendingCheck',!!blind);
@@ -476,7 +537,7 @@
     }
     $('notice').textContent=t('search');
     $('more').disabled=true;
-    const query=params(word.trim(),pref,focus);
+    const query=params(word.trim(),pref,focus,variant);
     query.set('offset',offset);
     if (!offset) query.set('progressive','1');
     try {
@@ -535,16 +596,17 @@
             if (scenario && !scene) $('notice').textContent=t('badScene');
             q=data.query;
             prefixes=!!pref;
-            const prior=profiles.get(q) || shelf().find(x=>x.q===q && x.profile)?.profile;
-            if (prior) profiles.set(q,prior);
+            reading=variant.normalize('NFC');
+            const prior=profiles.get(trackKey()) || shelf().find(x=>sameQuery(x) && x.profile)?.profile;
+            if (prior) profiles.set(trackKey(),prior);
             workspace.hidden=false;
             select(exact || choose(examples,prior,prior?.last), scene ? 2 : prior?.level || 0, exact ? hit : 0);
             if (['transfer','vary','support'].includes(prior?.reason)) $('advice').textContent=t(prior.reason);
             if (blind) {
               document.body.classList.remove('pendingCheck');
               skills.blind(blind.skill);
-              if (document.body.dataset.check && shelf().some(e=>e.id===current.id)) {
-                const review=PracticeBridge.link({skill:document.body.dataset.check,id:current.id});
+              if (document.body.dataset.check && shelf().some(sameExample)) {
+                const review=PracticeBridge.link({skill:document.body.dataset.check,id:current.id,slot:shelf().find(sameExample)?.slot});
                 if (review)history.replaceState(null,'',review);
               }
             }
@@ -567,7 +629,7 @@
   $('search').onsubmit=e=>{e.preventDefault(); load($('word').value,$('prefixes').checked);};
   $('prefixes').onchange=()=>load($('word').value,$('prefixes').checked);
   document.querySelectorAll('.seeds button').forEach(b=>b.onclick=()=>load(b.textContent));
-  $('more').onclick=()=>load(q,prefixes,'',next);
+  $('more').onclick=()=>load(q,prefixes,'',next,'',0,null,reading);
   $('language').value=lang;
   $('language').onchange=()=>{
     try {localStorage.setItem('app.locale',$('language').value);} catch (_) {}
@@ -584,10 +646,10 @@
     if (p.has('review')) {
       const choice=PracticeBridge.resolve(shelf(),p);
       if(!choice){$('notice').textContent=t('reviewGone');return;}
-      load(choice.q,choice.prefixes,choice.focus,0,'',choice.hit,{skill:choice.skill});
+      load(choice.q,choice.prefixes,choice.focus,0,'',choice.hit,{skill:choice.skill},choice.reading||'');
       return;
     }
-    load(p.get('q') || 'שלום',p.get('prefixes')==='1',p.get('focus') || '',0,p.get('scene') || '',Number(p.get('hit')));
+    load(p.get('q') || 'שלום',p.get('prefixes')==='1',p.get('focus') || '',0,p.get('scene') || '',Number(p.get('hit')),null,p.get('reading')||'');
   }
   window.addEventListener('hashchange',openHash);
   window.addEventListener('pagehide',destroyPlayer);

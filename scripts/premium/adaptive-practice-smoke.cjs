@@ -110,6 +110,7 @@ async function lessonRun(width,height) {
     assert.ok(top+45<height);
     await click('#listen');await visible('#listen.is-playing');
     await click('#listen');assert.equal(await p.locator('#choices button:enabled').count(),0);
+    assert.equal(await p.locator('#listen.is-playing').count(),0);
     await click('#speakSlow');
     await p.locator('#speakSlow[aria-pressed=true]').waitFor();
     await click('#listen');await word('Кофе без сахара');
@@ -256,6 +257,20 @@ async function voiceRun() {
 }
 
 async function recovery() {
+  const slow=await open();
+  try{
+    let release;
+    const gate=new Promise(r=>{release=r;});
+    await slow.p.route('**/practice/packs/**',async route=>{await gate;await route.continue();});
+    await slow.visit();
+    await slow.click('#listen');await slow.visible('#listen.is-playing');
+    await slow.click('#listen');
+    assert.equal(await slow.p.locator('#listen.is-playing').count(),0,'can cancel before any bytes arrive');
+    await slow.click('#listen');release();
+    await slow.visible('#choices button:enabled');
+    assert.equal(await slow.saved(),null,'no credit for a completed playback alone');
+    await slow.assertPrivate();
+  }finally{await slow.ctx.close();}
   const blocked=await open({w:380,h:740,offlineAudio:true});
   try{
     await blocked.visit();
