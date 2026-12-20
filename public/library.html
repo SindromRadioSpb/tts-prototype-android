@@ -1498,6 +1498,10 @@
        the actively sounding row distinguishable without replacing the saved location. */
     #roomReader #roomReaderTable #proTable tbody tr.smk-row-active:not(.row-error) td,
     #roomReader #roomReaderTable #proTable tbody tr.smk-row-active:not(.row-error) td.rtl { background: var(--row-hl-playing) !important; }
+    #roomReader #roomReaderTable #proTable tbody tr.smk-row-wordless:not(.row-error):not(.row-playing) > td {
+      --smk-line-wash: color-mix(in srgb, #f7b733 32%, var(--bg-card));
+      background-image: linear-gradient(var(--smk-line-wash), var(--smk-line-wash)) !important;
+    }
     #roomReader #roomReaderTable #proTable tbody tr.smk-row-active:not(.row-error) td:first-child,
     #roomReader #roomReaderTable #proTable tbody tr.row-playing:not(.row-error) td:first-child { box-shadow: inset 3px 0 0 var(--row-rail-playing); }
     @media (prefers-reduced-motion: no-preference) {
@@ -3541,7 +3545,7 @@ body.room-study #roomReader:has(#readerPersonalChapter:not([hidden])) #roomReade
       <a href="/db-diagnostics.html" target="_blank" rel="noopener" data-i18n="dashboard.secDiag">Диагностика системы</a>
       <a href="/privacy.html" target="_blank" rel="noopener" data-i18n="room.cloud.privacyLink">Конфиденциальность</a>
       <a href="/terms.html" target="_blank" rel="noopener" data-i18n="room.cloud.termsLink">Условия</a>
-      <button class="room-footer-version" id="roomFooterVersion" type="button" data-i18n-title="room.footer.about" title="О Зале">v3.11.1079</button>
+      <button class="room-footer-version" id="roomFooterVersion" type="button" data-i18n-title="room.footer.about" title="О Зале">v3.11.1080</button>
     </p>
   </div>
 </div>
@@ -3861,7 +3865,7 @@ body.room-study #roomReader:has(#readerPersonalChapter:not([hidden])) #roomReade
 <script src="/js/row-word-timing.js?v=1059"></script>
 <script src="/js/live-transcribe-client.js?v=1067"></script>
 <script src="/js/transcribe-notice.js?v=1010"></script>
-<script src="/js/studio-media-karaoke.js?v=1029"></script>
+<script src="/js/studio-media-karaoke.js?v=1080"></script>
 <script src="/js/studio-yt-player.js?v=1064"></script>
 <script src="/js/table-presets.js?v=782"></script>
 <script src="/js/media-host.js?v=1031"></script>
