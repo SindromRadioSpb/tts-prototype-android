@@ -320,7 +320,7 @@
     }
     async function inspect(tid){
       const r=await load('/review',{task_id:tid,action:'read'});
-      snapshot={tid,sha:r.sha};
+      snapshot={tid,sha:r.sha,reviewToken:r.review_token};
       view('review','<p>'+esc(tr('Оригинал ASR, иврит и перевод','ASR, Hebrew and translation','תמלול, עברית ותרגום'))+'</p>'+
         '<div class="ma-scroll">'+r.rows.map(x=>'<article class="ma-line"><small>'+time(Math.floor(x.start_ms/1000))+' · '+esc(x.raw.map(v=>v.text).join(' '))+'</small>'+
         '<p dir="rtl">'+esc(x.he)+'</p><p>'+esc(x.ru)+'</p><small>'+esc(x.glosses.join(' · '))+'</small></article>').join('')+
@@ -384,7 +384,7 @@
         if(a==='share'||a==='unshare'){await load('/grant',{ids:[...chosen],target:a==='share'?q('[data-receiver]').value:''});return reload();}
         if(a==='start'){const out=await load('/start',{batch_id:snapshot.batch_id,rights:q('[data-rights]')?.checked===true});chosen.clear();editSetup=null;return detail(out.batch_id);}
         if(a==='read')return inspect(el.dataset.task);
-        if(a==='approve'||a==='return'){await load('/review',{task_id:snapshot.tid,sha:snapshot.sha,action:a});return detail(current);}
+        if(a==='approve'||a==='return'){await load('/review',{task_id:snapshot.tid,sha:snapshot.sha,review_token:snapshot.reviewToken,action:a});return detail(current);}
         if(a==='devices')return devices();
         if(a==='import'){
           let cursor=0,n=0,f=0;

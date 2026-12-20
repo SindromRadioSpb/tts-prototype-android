@@ -5,7 +5,8 @@ const { project } = require('./translationReview');
 const media = require('../editor/mediaJob');
 const { sha } = require('./mentorCourse');
 const destinations = require('./mentorDestination');
-const { readSource } = require('./asrEvidence');
+const { readSource,matchesRawSegments } = require('./asrEvidence');
+const {randomUUID}=require('node:crypto');
 const fs = require('node:fs/promises');
 const fields=['he_plain','he_niqqud','translit','translit_ru','ru'];
 const required=r=>r && fields.every(k=>typeof r[k]==='string' && r[k].trim()) && Array.isArray(r.glosses) && r.glosses.length;
@@ -17,38 +18,49 @@ function createMentorWork(d) {
   const pending=new Set(),tickets=new Map();
   async function source(actor,taskId){
     const t=await get(`SELECT t.user_id,t.assignee,t.audience,t.editor,t.lease_until,t.status,t.asset_id,
-      j.status AS job_status,j.dot_editor_id,j.dot_lease_until FROM mentor_tasks t LEFT JOIN media_jobs j ON j.job_id=t.job_id
+      j.job_id,j.asr_zip_sha256,j.asr_repair_count,j.dot_lease_generation,j.status AS job_status,j.dot_editor_id,j.dot_lease_until FROM mentor_tasks t LEFT JOIN media_jobs j ON j.job_id=t.job_id
       WHERE t.user_id=? AND t.task_id=?`,[actor.user_id,taskId]);
     if(!t || !allowed(t.assignee,actor))fail('NOT_FOUND',404);
     if(t.audience==='private'){
       if(t.editor!==actor.target||t.status!=='working'||t.lease_until<=iso()||!await d.consent(t.user_id))fail('LEASE',403);
     } else if(actor.role!=='editor'||actor.target!=='editor:'+t.dot_editor_id||t.job_status!=='dot_taken'||t.dot_lease_until<=iso())fail('LEASE',403);
-    return t.asset_id;
+    return {asset_id:t.asset_id,job_id:t.job_id,sha:t.asr_zip_sha256||null,generation:t.dot_lease_generation||null,repaired:t.asr_repair_count>0};
   }
   async function ticket(actor,tid){
-    const asset_id=await source(actor,tid);
+    const bound=await source(actor,tid);
     for(const [k,v] of tickets)if(v.expires<now())tickets.delete(k);
     if(tickets.size>=256)fail('BUSY',429);
     const token=d.id('zip'),expires=now()+300000;
-    tickets.set(token,{target:actor.target,user:actor.user_id,tid,expires});
-    return {asset_id,url:'/api/mentor-archive/source/'+token,expires_at:iso(expires),requires_same_bearer:true};
+    tickets.set(token,{target:actor.target,user:actor.user_id,tid,expires,bound});
+    return {asset_id:bound.asset_id,url:'/api/mentor-archive/source/'+token,expires_at:iso(expires),requires_same_bearer:true, ...(bound.repaired?{editor_asr_binding:{asrSha:bound.sha,generation:bound.generation}}:{})};
   }
   async function redeem(actor,token) {
     const r=tickets.get(token);
     if(!r||r.target!==actor.target||r.user!==actor.user_id||r.expires<=now())fail('NOT_FOUND',404);
     tickets.delete(token);
-    const asset=await source(actor,r.tid);
-    const row=await get('SELECT archive,video_id FROM mentor_assets WHERE user_id=? AND asset_id=?',[actor.user_id,asset]);
+    const active=await source(actor,r.tid);
+    if(active.asset_id!==r.bound.asset_id || active.job_id!==r.bound.job_id ||
+      active.sha!==r.bound.sha || active.generation!==r.bound.generation)fail('STALE',409);
+    if(active.repaired){
+      const archive=await fs.readFile(await queue.asrZipPath(active.job_id,active.sha));
+      if(sha(archive)!==active.sha)fail('SOURCE',409);
+      const current=await source(actor,r.tid);
+      if(current.sha!==active.sha || current.generation!==active.generation)fail('STALE',409);
+      const job=await queue.get(active.job_id);
+      return {archive,video_id:job.video_id,editor_asr_binding:{asrSha:active.sha,generation:active.generation}};
+    }
+    const row=await get('SELECT archive,video_id FROM mentor_assets WHERE user_id=? AND asset_id=?',[actor.user_id,active.asset_id]);
     if(!row)fail('NOT_FOUND',404);
     return row;
   }
   async function inspect(job,bytes) {
     if(!Buffer.isBuffer(bytes)||!bytes.length||bytes.length>48*1024**2)fail('PACKAGE_SIZE',413);
-    const asr=await fs.readFile(await queue.asrZipPath(job.job_id));
+    const asr=await fs.readFile(await queue.asrZipPath(job.job_id,job.asr_zip_sha256));
     if(sha(asr)!==job.asr_zip_sha256)fail('SOURCE',409);
     const evidence=readRaw(asr);
     let parsed;
-    try { parsed=await inspectArchive(bytes,{mode:'youtube',youtubeUrl:job.url}); }
+    try { parsed=await inspectArchive(bytes,{mode:'youtube',youtubeUrl:job.url,
+      ...(job.asr_repair_count>0?{expectedAsrSha:job.asr_zip_sha256,expectedAudioSha:media.segmentsFromAsrZip(asr).audio?.sha256,verifyAsrSegments:raw=>matchesRawSegments(evidence,raw)}:{} )}); }
     catch(e) {
       const code=/^(MATERIAL_|PACKAGE_|ZIP_|MANIFEST_|CANONICAL_|PLAYBACK_)/.test(e.code||'')?e.code:'MATERIAL_ARCHIVE_INVALID';
       throw new MediaQueueError(code,400);
@@ -69,10 +81,11 @@ function createMentorWork(d) {
       warnings:view.signals.length,accuracy_validated:false};
     return {quality,rows:view.rows,signals:view.signals,recoveredWords};
   }
-  async function checkPublication(job, editorId, bytes, approval) {
+  async function checkPublication(job, editorId, bytes, approval, sourceBinding=null) {
     const cfg=job.mentor;
-    const t=await get('SELECT t.*,j.dot_editor_id,j.dot_lease_until FROM mentor_tasks t JOIN media_jobs j ON t.job_id=j.job_id WHERE t.task_id=? AND t.job_id=?',[cfg.task_id,job.job_id]);
+    const t=await get('SELECT t.*,j.dot_editor_id,j.dot_lease_until,j.dot_lease_generation,j.asr_repair_count,j.asr_zip_sha256,j.status current_job_status,j.archive_sha256 FROM mentor_tasks t JOIN media_jobs j ON t.job_id=j.job_id WHERE t.task_id=? AND t.job_id=?',[cfg.task_id,job.job_id]);
     if(!t || t.audience!=='public' || !cfg.rights_at || t.dot_editor_id!==String(editorId) || !await d.owner(t.user_id))fail('DENIED',403);
+    if(t.asr_repair_count>0 && (sourceBinding?.asrSha!==t.asr_zip_sha256 || sourceBinding?.generation!==t.dot_lease_generation))fail('STALE',409);
     if(!['dot_taken','publishing','needs_review'].includes(job.status))fail('STATE',409);
     const digest=sha(bytes);
     if(job.status==='needs_review' && !approval){
@@ -84,44 +97,59 @@ function createMentorWork(d) {
       destinations.validate(cfg,destinations.choices((await publication.getPublicMediatheque()).structure));
     }
     const checked=await inspect(job,bytes);
-    if(cfg.review && (!approval || approval.uid!==t.user_id || approval.sha!==digest || digest!==t.review_sha)){
+    if (cfg.review && job.status==='publishing' && t.asr_repair_count>0) {
+      if(t.current_job_status!=='publishing' || t.archive_sha256!==digest || t.review_sha!==digest ||
+         !t.asr_review_token || t.asr_approved_generation!==t.dot_lease_generation ||
+         !t.review_zip || sha(t.review_zip)!==digest)fail('STALE',409);
+      return {recoveredWords:checked.recoveredWords};
+    }
+    if(cfg.review && (!approval || approval.uid!==t.user_id || approval.sha!==digest || digest!==t.review_sha || (t.asr_repair_count>0 && approval.reviewToken!==t.asr_review_token))){
       await tx(async()=>{
-        const r=await run("UPDATE media_jobs SET status='needs_review',updated_at=? WHERE job_id=? AND status='dot_taken' AND dot_editor_id=?",[iso(),job.job_id,editorId]);
+        const r=await run("UPDATE media_jobs SET status='needs_review',updated_at=? WHERE job_id=? AND status='dot_taken' AND dot_editor_id=? AND asr_zip_sha256=? AND COALESCE(dot_lease_generation,'')=?",[iso(),job.job_id,editorId,t.asr_zip_sha256,t.dot_lease_generation||'']);
         if(!r.changes)fail('STATE',409);
-        await run("UPDATE mentor_tasks SET review_zip=?,review_sha=?,quality_json=?,updated_at=? WHERE task_id=?",[bytes,digest,JSON.stringify(checked.quality),iso(),t.task_id]);
+        await run("UPDATE mentor_tasks SET review_zip=?,review_sha=?,asr_review_token=?,asr_approved_generation=NULL,quality_json=?,updated_at=? WHERE task_id=?",
+          [bytes,digest,t.asr_repair_count>0?randomUUID():null,JSON.stringify(checked.quality),iso(),t.task_id]);
         await event(t.user_id,t.batch_id,t.task_id,'needs_review');
       });
       return {job:await queue.get(job.job_id),pending_review:true,quality:checked.quality};
     }
-    if(cfg.review) {
-      const r=await run("UPDATE media_jobs SET status='dot_taken',dot_lease_until=?,updated_at=? WHERE job_id=? AND status='needs_review' AND dot_editor_id=? AND EXISTS(SELECT 1 FROM mentor_tasks WHERE task_id=? AND review_sha=?)",
-        [iso(now()+14400000),iso(),job.job_id,editorId,t.task_id,digest]);
+    if(cfg.review) await tx(async()=> {
+      const r=await run("UPDATE media_jobs SET status='dot_taken',dot_lease_until=?,updated_at=? WHERE job_id=? AND status='needs_review' AND dot_editor_id=? AND asr_zip_sha256=? AND COALESCE(dot_lease_generation,'')=? AND EXISTS(SELECT 1 FROM mentor_tasks WHERE task_id=? AND review_sha=? AND COALESCE(asr_review_token,'')=?)",
+        [iso(now()+14400000),iso(),job.job_id,editorId,t.asr_zip_sha256,t.dot_lease_generation||'',t.task_id,digest,t.asr_review_token||'']);
       if(!r.changes)fail('STALE',409);
+      if(t.asr_repair_count>0) {
+        const approved=await run('UPDATE mentor_tasks SET asr_approved_generation=? WHERE task_id=? AND review_sha=? AND asr_review_token=?',
+          [t.dot_lease_generation,t.task_id,digest,t.asr_review_token]);
+        if(!approved.changes)fail('STALE',409);
+      }
       await event(t.user_id,t.batch_id,t.task_id,'approved');
-    }
-    await run('UPDATE mentor_tasks SET quality_json=?,updated_at=? WHERE task_id=?',[JSON.stringify(checked.quality),iso(),t.task_id]);
+    });
+    const written=await run("UPDATE mentor_tasks SET quality_json=?,updated_at=? WHERE task_id=? AND EXISTS(SELECT 1 FROM media_jobs WHERE job_id=? AND asr_zip_sha256=? AND COALESCE(dot_lease_generation,'')=?)",[JSON.stringify(checked.quality),iso(),t.task_id,job.job_id,t.asr_zip_sha256,t.dot_lease_generation||'']);
+    if(!written.changes)fail('STALE',409);
     return {recoveredWords:checked.recoveredWords};
   }
-  async function review(uid,tid,action,expected){
+  async function review(uid,tid,action,expected,reviewToken=null) {
     if(!await d.owner(uid))fail('DENIED',403);
-    const t=await get("SELECT t.*,j.dot_editor_id FROM mentor_tasks t JOIN media_jobs j ON j.job_id=t.job_id WHERE t.task_id=? AND t.user_id=? AND j.status='needs_review'",[tid,uid]);
+    const t=await get("SELECT t.*,j.dot_editor_id,j.asr_zip_sha256,j.dot_lease_generation,j.asr_repair_count FROM mentor_tasks t JOIN media_jobs j ON j.job_id=t.job_id WHERE t.task_id=? AND t.user_id=? AND j.status='needs_review'",[tid,uid]);
     if(!t || !t.review_zip || sha(t.review_zip)!==t.review_sha)fail('STALE',409);
     if(action==='read'){
       const {quality,rows,signals}=await inspect(await queue.get(t.job_id),t.review_zip);
-      return {sha:t.review_sha,quality,rows,signals};
+      return {sha:t.review_sha,quality,rows,signals,...(t.asr_repair_count>0?{review_token:t.asr_review_token}:{})};
     }
-    if(expected!==t.review_sha)fail('STALE',409);
+    if(expected!==t.review_sha || (t.asr_repair_count>0 && (!t.asr_review_token || reviewToken!==t.asr_review_token)))fail('STALE',409);
     if(action==='return'){
       return tx(async()=>{
-        const r=await run("UPDATE media_jobs SET status='asr_ready',dot_editor_id=NULL,dot_lease_until=NULL,updated_at=? WHERE job_id=? AND status='needs_review' AND EXISTS(SELECT 1 FROM mentor_tasks WHERE task_id=? AND review_sha=?)",[iso(),t.job_id,tid,expected]);
+        const r=await run("UPDATE media_jobs SET status='asr_ready',dot_editor_id=NULL,dot_lease_until=NULL,dot_lease_generation=NULL,updated_at=? WHERE job_id=? AND status='needs_review' AND asr_zip_sha256=? AND COALESCE(dot_lease_generation,'')=? AND dot_editor_id=? AND EXISTS(SELECT 1 FROM mentor_tasks WHERE task_id=? AND review_sha=? AND COALESCE(asr_review_token,'')=?)",
+          [iso(),t.job_id,t.asr_zip_sha256,t.dot_lease_generation||'',t.dot_editor_id,tid,expected,t.asr_review_token||'']);
         if(!r.changes)fail('STALE',409);
-        await run('UPDATE mentor_tasks SET review_zip=NULL,review_sha=NULL WHERE task_id=?',[tid]);
+        await run('UPDATE mentor_tasks SET review_zip=NULL,review_sha=NULL,asr_review_token=NULL,asr_approved_generation=NULL WHERE task_id=?',[tid]);
         await event(uid,t.batch_id,tid,'returned');return {returned:true};
       });
     }
     if(action!=='approve')fail('INPUT');
-    const r=await d.publish(t.job_id,t.dot_editor_id,t.review_zip,{uid,sha:expected});
-    await run('UPDATE mentor_tasks SET review_zip=NULL WHERE task_id=?',[tid]);
+    const r=await d.publish(t.job_id,t.dot_editor_id,t.review_zip,{uid,sha:expected,reviewToken},t.asr_repair_count>0?{asrSha:t.asr_zip_sha256,generation:t.dot_lease_generation}:null);
+    await run("UPDATE mentor_tasks SET review_zip=NULL,asr_review_token=NULL,asr_approved_generation=NULL WHERE task_id=? AND review_sha=? AND COALESCE(asr_review_token,'')=? AND EXISTS(SELECT 1 FROM media_jobs WHERE job_id=? AND status='published' AND asr_zip_sha256=? AND COALESCE(dot_lease_generation,'')=?)",
+      [tid,expected,t.asr_review_token||'',t.job_id,t.asr_zip_sha256,t.dot_lease_generation||'']);
     return {url:d.href(r.material.slug,r.material.workId)};
   }
 

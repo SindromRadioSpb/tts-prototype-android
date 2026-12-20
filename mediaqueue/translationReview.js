@@ -62,15 +62,16 @@ function createTranslationReview({db, queue, repo, now = () => new Date().toISOS
     stale: r.asr_sha256 !== job.asr_zip_sha256 || !!(r.origin === 'draft' && archive && archive !== r.archive_sha256)
   });
   async function readRaw(job) {
-    const bytes = await fs.readFile(await queue.asrZipPath(job.job_id)).catch(() => fail('MEDIA_REVIEW_ASR_UNAVAILABLE',409));
+    const bytes = await fs.readFile(await queue.asrZipPath(job.job_id,job.asr_zip_sha256)).catch(() => fail('MEDIA_REVIEW_ASR_UNAVAILABLE',409));
     if (sha(bytes) !== job.asr_zip_sha256) fail('MEDIA_REVIEW_ASR_UNAVAILABLE',409);
     return readSource(bytes);
   }
   const leased = (job, editor) => job.status === 'dot_taken' && job.dot_editor_id === editor && job.dot_lease_until >= now();
-  async function draft(id, editor, bytes) {
+  async function draft(id, editor, bytes, source=null) {
     const job = await jobRow(id);
     if (!job) fail('MEDIA_JOB_NOT_FOUND',404);
     if (!leased(job,editor)) fail('MEDIA_JOB_NOT_TAKEN',409);
+    if(job.asr_repair_count>0 && (job.asr_zip_sha256!==source?.asrSha || job.dot_lease_generation!==source?.generation)) fail('MEDIA_REVIEW_STALE',409);
     const hash = sha(bytes);
     let checked;
     try { checked = await inspectArchive(bytes,{mode:'youtube',youtubeUrl:job.url}); }
@@ -95,11 +96,11 @@ function createTranslationReview({db, queue, repo, now = () => new Date().toISOS
     const data=json(rows), revision=sha(json([job.asr_zip_sha256,archiveHash,snapshotHash,data]));
     if (Buffer.byteLength(data)>8*1024*1024) fail('MEDIA_REVIEW_INPUT_INVALID',413,'rows');
     const r = await dbRun(db,`INSERT INTO media_translation_reviews(job_id,revision_sha256,asr_sha256,archive_sha256,author_id,origin,rows_json,signals_json,updated_at)
-      SELECT ?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM media_jobs WHERE job_id=? AND asr_zip_sha256=? AND status=? AND COALESCE(dot_editor_id,'')=? AND (?='published' OR dot_lease_until>=?))
+      SELECT ?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM media_jobs WHERE job_id=? AND asr_zip_sha256=? AND status=? AND COALESCE(dot_editor_id,'')=? AND (?='published' OR dot_lease_until>=?) AND (asr_repair_count=0 OR COALESCE(dot_lease_generation,'')=?))
       ON CONFLICT(job_id) DO UPDATE SET revision_sha256=excluded.revision_sha256,asr_sha256=excluded.asr_sha256,archive_sha256=excluded.archive_sha256,
       author_id=excluded.author_id,origin=excluded.origin,rows_json=excluded.rows_json,signals_json=excluded.signals_json,updated_at=excluded.updated_at,
       verdict_json=NULL,reviewer_id=NULL WHERE media_translation_reviews.revision_sha256<>excluded.revision_sha256`,
-      [job.job_id,revision,job.asr_zip_sha256,archiveHash,editor,origin,data,json(signals),now(),job.job_id,job.asr_zip_sha256,origin==='draft'?'dot_taken':'published',editor,origin,now()]);
+      [job.job_id,revision,job.asr_zip_sha256,archiveHash,editor,origin,data,json(signals),now(),job.job_id,job.asr_zip_sha256,origin==='draft'?'dot_taken':'published',editor,origin,now(),job.dot_lease_generation||'']);
     const active = await reviewRow(job.job_id);
     if (!r.changes && active?.revision_sha256 !== revision) fail('MEDIA_REVIEW_STALE',409);
     return shape(active,job);

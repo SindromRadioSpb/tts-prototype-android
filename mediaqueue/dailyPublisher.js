@@ -42,12 +42,17 @@ function createDailyPublisher({ repo, queue, ownerActor, mentor = null, now = ()
   const exclusive = typeof repo.mediathequeExclusive === 'function' ? fn => repo.mediathequeExclusive(fn)
     : fn => { const run = chain.then(fn, fn); chain = run.catch(() => {}); return run; };
 
-  async function jobAsrWords(jobId) {
-    try { return asrWordsFromZip(await fs.promises.readFile(await queue.asrZipPath(jobId))); } catch (_) { return []; }
+  async function jobAsrWords(jobId, expectedSha) {
+    try { return asrWordsFromZip(await fs.promises.readFile(await queue.asrZipPath(jobId,expectedSha))); } catch (_) { return []; }
   }
-  async function publishNow(jobId, editorId, archiveBytes, recoveredWords) {
+  async function publishNow(jobId, editorId, archiveBytes, recoveredWords, source) {
     if (!Buffer.isBuffer(archiveBytes) || !archiveBytes.length) throw new MediaQueueError('MATERIAL_ARCHIVE_INVALID', 400, 'empty');
-    const begun = await queue.beginPublish(jobId, editorId, sha(archiveBytes));
+    const previous=await queue.get(jobId);
+    if(previous?.asr_repair_count>0 && previous.status!=='published') {
+      if(previous.status==='publishing' && previous.archive_sha256!==sha(archiveBytes)) throw new MediaQueueError('MEDIA_JOB_STATE',409);
+      await queue.repair.savePublication(jobId,editorId,archiveBytes,source);
+    }
+    const begun = await queue.beginPublish(jobId, editorId, sha(archiveBytes),source);
     if (begun.repeat && begun.job.status === 'published') {
       const item = (await repo.getPublicMediatheque()).items.find(i => i.ref.slug === begun.job.published_slug && i.ref.workId === begun.job.published_work_id);
       return { job: begun.job, material: { slug: begun.job.published_slug, workId: begun.job.published_work_id, title: item ? item.title : null }, repeat: true };
@@ -63,7 +68,7 @@ function createDailyPublisher({ repo, queue, ownerActor, mentor = null, now = ()
       stage = 'prepare';
       // An unreadable ZIP throws without a code: it is an invalid archive, as on the owner's route.
       // Whisper's word timing of this job's ASR (spec 2026-12-15-mediatheque-word-sync): optional, never fails a publish.
-      const asrWords = await jobAsrWords(job.job_id);
+      const asrWords = await jobAsrWords(job.job_id,job.asr_zip_sha256);
       const prepared = await repo.prepareMediathequeArchive(owner, archiveBytes, { mode: 'youtube', youtubeUrl: job.url, asrWords, recoveredWords })
         .catch(e => { throw e && e.code ? e : coded('MATERIAL_ARCHIVE_INVALID', 400); });
       stage = 'corpus';
@@ -116,7 +121,7 @@ function createDailyPublisher({ repo, queue, ownerActor, mentor = null, now = ()
       let done;
       const place = permanent ? repo.publishMentorAddition : repo.publishMediathequeDailyAddition;
       await retryWriteContention(() => place(owner, { ref: item.ref, retireKeys, config:cfg }, o('daily'), async transactionDb => {
-        done = await queue.markPublished(job.job_id, { slug, workId: target }, transactionDb);
+        done = await queue.markPublished(job.job_id, { slug, workId: target }, transactionDb,source);
       }), wait);
       log(`media-queue: ${job.video_id} published as ${slug}/${target} by ${editorId}`);
       return { job: done, material: { slug, workId: target, title: item.title }, repeat: false };
@@ -132,20 +137,20 @@ function createDailyPublisher({ repo, queue, ownerActor, mentor = null, now = ()
       else if (raw === 'MEDIA_DAILY_DRAFT_BUSY' || raw === 'MEDIA_PUBLISH_RETRY') err = new MediaQueueError(raw, 409, e.detail || null);
       else err = new MediaQueueError('MEDIA_PUBLISH_RETRY', 409, { code: raw || 'INTERNAL', stage });
       if (err.code === 'MEDIA_PUBLISH_RETRY') log(`media-queue: ${job.job_id} publish failed at ${stage}: ${raw || 'INTERNAL'} ${String(e?.message || '').slice(0, 180)}`);
-      await retryWriteContention(() => queue.publishFailed(job.job_id, err.code, err.detail ? JSON.stringify(err.detail).slice(0, 300) : null), wait)
+      await retryWriteContention(() => queue.publishFailed(job.job_id, err.code, err.detail ? JSON.stringify(err.detail).slice(0, 300) : null,source), wait)
         .catch(failure => log(`media-queue: ${job.job_id} could not record publish failure: ${failure?.code || 'INTERNAL'}`));
       throw err;
     }
   }
-  const publish = (jobId,editorId,bytes,approval=null) => exclusive(async () => {
-    const job=await queue.get(jobId);
+  const publish = (jobId,editorId,bytes,approval=null,source=null) => exclusive(async () => {
+    const job=await queue.requireDotSource(jobId,editorId,source);
     if(job?.mentor && job.status!=='published') {
       if(!mentor) throw new MediaQueueError('MENTOR_UNAVAILABLE',503);
-      const checked=await mentor().checkPublication(job,editorId,bytes,approval);
+      const checked=await mentor().checkPublication(job,editorId,bytes,approval,source);
       if(checked?.pending_review)return checked;
-      return publishNow(jobId,editorId,bytes,checked?.recoveredWords);
+      return publishNow(jobId,editorId,bytes,checked?.recoveredWords,source);
     }
-    return publishNow(jobId,editorId,bytes);
+    return publishNow(jobId,editorId,bytes,null,source);
   });
   // The owner's «Снять» (spec §5.5): the material leaves «Видео дня» in the edition and the draft. It stays in its
   // corpus; deleting it for good is the Mediatheque's own «Удалить» command.

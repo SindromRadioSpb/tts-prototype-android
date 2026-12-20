@@ -51,6 +51,44 @@ function mountMediaQueueRoutes(app, { queue, relayAuth, resolveUser, readPlaylis
     return k;
   }
 
+  const sourceBinding = req => ({ asrSha:req.get('x-lp-asr-sha256'), generation:req.get('x-lp-asr-lease') });
+  // Owner consent is separate from the relay's ability to stage and never changes the job on request.
+  if (queue.repair) {
+    const route='/api/media-queue/jobs/:id/asr-repairs';
+    const ownerAction=fn=>async (req,res)=>{
+      const actor=await ownerFor(req,res,{mutating:true}); if(!actor)return;
+      try { const repair=await fn(req,actor.id); res.json({ok:true,repair}); }
+      catch(e){send(res,e);}
+    };
+    app.post(route,write,json,noStore,ownerAction((q,uid)=>queue.repair.create(q.params.id,uid,q.body)));
+    app.get(route,read,noStore,async (q,res)=>{
+      const actor=await ownerFor(q,res);if(!actor)return;
+      try{res.json({ok:true,status:await queue.repair.describe(q.params.id,actor.id)});}catch(e){send(res,e);}
+    });
+    app.get(route+'/:rid',read,noStore,async (q,res)=>{
+      const actor=await ownerFor(q,res); if(!actor)return;
+      try{res.json({ok:true,repair:await queue.repair.preview(q.params.id,q.params.rid,actor.id)});}catch(e){send(res,e);}
+    });
+    app.post(route+'/:rid/confirm',write,json,noStore,ownerAction((q,uid)=>queue.repair.confirm(q.params.id,q.params.rid,uid,q.body)));
+    app.post(route+'/:rid/cancel',write,json,noStore,ownerAction((q,uid)=>queue.repair.cancel(q.params.id,q.params.rid,uid,q.body)));
+    if(dailyPublisher) app.post('/api/media-queue/jobs/:id/asr-repair-resume',write,json,noStore,async(q,res)=>{
+      const actor=await ownerFor(q,res,{mutating:true}); if(!actor)return;
+      try{
+        const {editorId,bytes,source}=await queue.repair.recovery(q.params.id,actor.id,q.body);
+        const result=await dailyPublisher.publish(q.params.id,editorId,bytes,null,source);
+        audit('media_job_repair_publication_resumed',actor.id,{job_id:q.params.id,archive_sha256:q.body.expected_archive_sha256,repeat:!!result.repeat},q.ip);
+        res.json({ok:true,job:result.job,material:result.material,repeat:!!result.repeat});
+      }catch(e){send(res,e);}
+    });
+    const workerRoute='/api/media-queue/worker/jobs/:id/asr-repairs/:rid';
+    const repairWorker=async (q,res,next)=>{const actor=await workerFor(q,res);if(actor){q.mqRepairKey=actor.key_id;next();}};
+    app.post(workerRoute+'/claim',worker,noStore,repairWorker,async (q,res)=>{
+      try{res.json({ok:true,repair:await queue.repair.claim(q.params.id,q.params.rid,q.mqRepairKey)});}catch(e){send(res,e);}
+    });
+    app.put(workerRoute+'/candidate',worker,noStore,repairWorker,express.raw({type:'application/zip',limit:'50mb'}),async (q,res)=>{
+      try{res.json({ok:true,repair:await queue.repair.stage(q.params.id,q.params.rid,q.mqRepairKey,q.get('x-lp-asr-repair-lease'),q.body,q.get('x-media-queue-preflight'))});}catch(e){send(res,e);}
+    });
+  }
   // ---- owner ----
   const playlists = createPlaylistPreview(queue, readPlaylist);
   app.post('/api/media-queue/playlists/preview', write, json, noStore, async (req, res) => {
@@ -76,7 +114,10 @@ function mountMediaQueueRoutes(app, { queue, relayAuth, resolveUser, readPlaylis
   });
   app.get('/api/media-queue/jobs', read, noStore, async (req, res) => {
     const actor = await ownerFor(req, res); if (!actor) return;
-    try { res.json({ ok: true, jobs: await queue.list({ includeActive: true }), worker: await queue.workerStatus() }); } catch (e) { send(res, e); }
+    try {
+      const jobs=await queue.list({includeActive:true});
+      res.json({ok:true,jobs:queue.repair?await queue.repair.forQueue(actor.id,jobs):jobs,worker:await queue.workerStatus()});
+    }catch(e){send(res,e);}
   });
   for (const action of ['retry', 'cancel']) {
     app.post('/api/media-queue/jobs/:id/' + action, write, json, noStore, async (req, res) => {
@@ -171,7 +212,7 @@ function mountMediaQueueRoutes(app, { queue, relayAuth, resolveUser, readPlaylis
       });
       app.put(reviewPath + '/draft', ed, noStore, editorFirst, express.raw({ type: 'application/zip', limit: '48mb' }), async (req, res) => {
         if (!Buffer.isBuffer(req.body) || !req.body.length) return send(res,new MediaQueueError('MATERIAL_ARCHIVE_INVALID',400));
-        try { res.json({ ok: true, review: await translationReview.draft(req.params.id, req.mqEditor.editor_id, req.body) }); } catch (e) { send(res, e); }
+        try { res.json({ ok: true, review: await translationReview.draft(req.params.id, req.mqEditor.editor_id, req.body, sourceBinding(req)) }); } catch (e) { send(res, e); }
       });
       app.post(reviewPath + '/published', ed, noStore, editorFirst, async (req, res) => {
         try { res.json({ ok: true, review: await translationReview.inspectPublished(req.params.id) }); } catch (e) { send(res, e); }
@@ -191,7 +232,11 @@ function mountMediaQueueRoutes(app, { queue, relayAuth, resolveUser, readPlaylis
       try {
         const job = await queue.takeForDot(req.params.id, actor.editor_id);
         audit('media_job_dot_taken', actor.id, { job_id: job.job_id, editor: actor.id }, req.ip);
-        res.download(await queue.asrZipPath(job.job_id), job.video_id + '_ASR.zip', { headers: { 'Content-Type': 'application/zip', 'X-Content-Type-Options': 'nosniff' } }, err => {
+        if(job.editor_asr_binding) {
+          res.set('X-LP-ASR-SHA256',job.editor_asr_binding.asrSha);
+          res.set('X-LP-ASR-Lease',job.editor_asr_binding.generation);
+        }
+        res.download(await queue.asrZipPath(job.job_id,job.asr_zip_sha256), job.video_id + '_ASR.zip', { headers: { 'Content-Type': 'application/zip', 'X-Content-Type-Options': 'nosniff' } }, err => {
           if (err && !res.headersSent) send(res, new MediaQueueError('MEDIA_JOB_STATE', 409, 'file_missing'));
         });
       } catch (e) { send(res, e); }
@@ -199,7 +244,7 @@ function mountMediaQueueRoutes(app, { queue, relayAuth, resolveUser, readPlaylis
     app.post('/api/media-queue/editor/jobs/:id/archive', ed, noStore, editorFirst, express.raw({ type: 'application/zip', limit: '512mb' }), async (req, res) => {
       const actor = req.mqEditor;
       try {
-        const r = await dailyPublisher.publish(req.params.id, actor.editor_id, Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0));
+        const r = await dailyPublisher.publish(req.params.id, actor.editor_id, Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0),null,sourceBinding(req));
         if(r.pending_review){
           audit('media_job_awaiting_review',actor.id,{job_id:r.job.job_id},req.ip);
           return res.status(202).json({ok:true,job:r.job,pending_review:true,quality:r.quality});
@@ -212,7 +257,7 @@ function mountMediaQueueRoutes(app, { queue, relayAuth, resolveUser, readPlaylis
     app.post('/api/media-queue/editor/jobs/:id/fail', ed, json, noStore, async (req, res) => {
       const actor = await editorFor(req, res, { mutating: true }); if (!actor) return;
       try {
-        const job = await queue.dotFail(req.params.id, actor.editor_id, { reason: req.body && req.body.reason });
+        const job = await queue.dotFail(req.params.id, actor.editor_id, { reason: req.body && req.body.reason, source: sourceBinding(req) });
         audit('media_job_dot_refused', actor.id, { job_id: job.job_id, editor: actor.id }, req.ip);
         res.json({ ok: true, job });
       } catch (e) { send(res, e); }

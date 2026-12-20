@@ -45,6 +45,12 @@ async function inspectArchive(bytes, options={}) {
   }
   const verified=await Portable.verifyZip(packageBytes);
   const p=verified.payload,m=verified.manifest;
+  if(options.expectedAsrSha){
+    const raw=p.caption_revisions.find(c=>c.portable_revision_id===p.raw_track.current_revision_id);
+    if(raw?.revision?.provenance?.asr_zip_sha256!==options.expectedAsrSha ||
+       !options.expectedAudioSha || m.media.sha256!==options.expectedAudioSha ||
+       typeof options.verifyAsrSegments!=='function' || !options.verifyAsrSegments(raw.revision.segments))fail('MATERIAL_ASR_REVISION_MISMATCH');
+  }
   const table=p.table_revisions.find(t=>t.portable_table_revision_id===m.roots.table_revision);
   const caption=p.caption_revisions.find(c=>c.portable_revision_id===table.bound_caption_revision_id);
   if(!caption||caption.revision.canonical_sha256!==table.bound_caption_revision_sha256)fail('MATERIAL_ARCHIVE_INVALID');

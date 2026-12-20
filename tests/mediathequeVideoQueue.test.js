@@ -318,3 +318,37 @@ test('candidate keeps the translation visible and reveals only a valid escaped p
   assert.match(Q.candidateRowHtml({ ...candidate, preview_ru: 'Текст', preview_state: 'ready' }, ctx, true), /data-vq-preview="aaaaaaaaaaa" open>/);
   assert.doesNotMatch(Q.candidateRowHtml({ ...candidate, preview_state: 'unavailable' }, ctx), /<details/);
 });
+
+test('ASR repair panel is owner-capability gated, localised in RU/EN/HE and not a raw download surface',()=>{
+ const esc=s=>String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+ const sha='a'.repeat(64),candidate='b'.repeat(64);
+ let seen=[];
+ for(const lang of ['ru','en','he']){
+  const ctx={window:{I18N_LOCALES:{}}};
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../public/i18n/locales/'+lang+'.js'),'utf8'),ctx);
+  const dict=ctx.window.I18N_LOCALES[lang].mediatheque.videoQueue;
+  const t=(key,p={})=>key.replace(/^videoQueue\./,'').split('.').reduce((v,k)=>v?.[k],dict)?.replace(/\{(\w+)\}/g,(_,k)=>p[k]??'')||key;
+  const initial={job_id:'mj_test-1234567890',title:'<script>safe</script>',current_asr_sha256:sha,can_request:true};
+  const first=Q.repairPanelHtml(initial,{t,esc});
+  assert.ok(first.includes(sha));assert.ok(first.includes(esc(dict.repair.scope)));
+  assert.ok(first.includes(dict.repair.requestButton));assert.ok(!first.includes('<script>'));assert.ok(!first.includes('href=')&&!first.includes('download'));
+  assert.equal(Q.repairMutation('confirm',initial),null);
+  assert.ok(!first.includes('data-vq-repair-action="confirm"'));
+  const requested={...initial,can_request:false,repair:{status:'requested',request_id:'repair-1234567890',owner_token:'one',previous_asr_sha256:sha,reason:'<img id="fake">'}};
+  assert.ok(!Q.repairPanelHtml(requested,{t,esc}).includes('<img'));
+  assert.equal(Q.repairMutation('confirm',requested),null);
+  const staged={...requested,can_confirm:true,repair:{...requested.repair,status:'staged',owner_token:'two',new_asr_sha256:candidate,evidence:{before:{segments:7,gaps:5},after:{segments:10,gaps:1}}}};
+  const panel=Q.repairPanelHtml(staged,{t,esc});
+  assert.ok(panel.includes(sha)&&panel.includes(candidate)&&panel.includes(dict.repair.confirmButton));
+  assert.ok(panel.includes(dict.repair.notVerified));
+  assert.deepEqual(Q.repairMutation('confirm',staged)[1],{owner_token:'two',expected_asr_sha256:sha,candidate_asr_sha256:candidate});
+  assert.deepEqual(Q.repairMutation('cancel',staged)[1],{owner_token:'two'});
+  assert.equal(Q.repairMutation('confirm',{...staged,can_confirm:false}),null);
+  const job={job_id:'mj_test-1234567890',video_id:'01234567890',url:'https://youtu.be/01234567890',status:'asr_ready'};
+  assert.ok(!Q.rowHtml(job,{t,esc}).includes('data-vq-repair='));
+  assert.ok(Q.rowHtml({...job,owner_asr_repair:{}},{t,esc}).includes('data-vq-repair='));
+  assert.ok(!Q.rowHtml({...job,status:'published',owner_asr_repair:{}},{t,esc}).includes('data-vq-repair='));
+  seen.push(dict.repair.open);
+ }
+ assert.equal(new Set(seen).size,3);
+});

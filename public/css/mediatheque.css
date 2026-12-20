@@ -406,3 +406,7 @@ body.ml-dark #ml-dialog:has(.ml-vq-tabs) .ml-dialog-header h2{color:#d9eee7;back
  #ml-dialog .ma-destination{gap:6px;padding-block:7px}
  #ml-dialog .ma-root .ma-setup [data-public]:not([hidden]){gap:7px}
 }
+.ml-vq-repair-ids { margin-block:.5rem; }
+.ml-vq-repair-ids dt { font-weight:600; }
+.ml-vq-repair-ids dd { margin-inline-start:0; font-family:monospace; overflow-wrap:anywhere; }
+.ml-vq-repair textarea { display:block; box-sizing:border-box; inline-size:100%; margin-block:.35rem; }

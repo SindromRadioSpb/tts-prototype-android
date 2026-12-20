@@ -25,7 +25,7 @@ async function buildMediaArchive({ job, segments, audio, rows, limitations = [],
   // The media is the audio the ASR heard (as in dot's archives); without it, a fingerprint of the video itself.
   const mediaSha = audio && /^[a-f0-9]{64}$/.test(String(audio.sha256)) ? audio.sha256 : sha('youtube:' + (job.video_id || job.url));
   const raw = await MediaCore.createRawRevision({ format: 'asr', media_sha256: mediaSha, provider: 'linguistpro-home-asr', model: 'ivrit-ai/whisper-large-v3', language: 'he',
-    segments: segments.map(s => ({ start_ms: s.start_ms, end_ms: s.end_ms, text: s.text })), provenance: { source: 'media-queue', job_id: job.job_id } });
+    segments: segments.map(s => ({ start_ms: s.start_ms, end_ms: s.end_ms, text: s.text })), provenance: { source: 'media-queue', job_id: job.job_id, ...(job.editor_asr_binding?{asr_zip_sha256:job.editor_asr_binding.asrSha}:{}) } });
   const rawRevisionId = 'rev:' + raw.canonical_sha256;
   const rawBySegment = new Map(segments.map((s, k) => [s.i, raw.segments[k]]));
   let n = 0;
