@@ -1,5 +1,6 @@
 """Scoped Playlists connection. Only the ASR ZIP and its source metadata leave the PC."""
 import base64
+import asr_preflight
 import ctypes
 from ctypes import wintypes
 import hashlib
@@ -96,7 +97,13 @@ def upload(token, data, item, *, completed=None, receipts=None):
         run=read(root/"last-run.json",{}).get("results",{}).get(vid,{})
     if not archive or archive.stat().st_size>50*1024*1024:
         raise TransferError("Нужен готовый архив ASR до 50 МиБ")
+    if not asr_preflight.verified_archive(archive):
+        raise TransferError("ASR не прошёл проверку или изменился. Передача остановлена.")
     body=archive.read_bytes()
+    # Check the exact bytes being sent, not just the previous path contents.
+    proof=json.loads(asr_preflight.proof_path(archive).read_text(encoding="utf-8"))
+    if hashlib.sha256(body).hexdigest()!=proof.get("archive_sha256"):
+        raise TransferError("ASR изменился после проверки. Передача остановлена.")
     digest=hashlib.sha256(body).hexdigest()
     receipt=(receipts or {}).get(vid,{})
     if receipt.get("zip_sha")==digest and receipt.get("asset_id"):

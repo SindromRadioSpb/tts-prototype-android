@@ -36,7 +36,7 @@ function mountMentorRoutes(app,{service,requireUser,requireCsrf,editorAuth,owner
   app.post(api+'/preview',limit,json,user((l,u,r)=>l.preview(person(u),r.body)));
   app.post(api+'/personalize',limit,json,user((l,u,r)=>l.personalize(u,r.body.batch_id)));
   app.post(api+'/start',limit,json,user((l,u,r)=>l.start(u,r.body.batch_id,r.body.rights)));
-  app.post(api+'/review',limit,json,user((l,u,r)=>l.review(u,r.body.task_id,r.body.action,r.body.sha)));
+  app.post(api+'/review',limit,json,user((l,u,r)=>l.review(u,r.body.task_id,r.body.action,r.body.sha,r.body.review_token)));
   app.get(api+'/zip/:id',limit,user(async(l,u,r,res)=>{
     const asset=await l.download(u,r.params.id);
     res.type('application/zip').attachment(asset.video_id+'_ASR.zip').send(asset.archive);
@@ -67,6 +67,7 @@ function mountMentorRoutes(app,{service,requireUser,requireCsrf,editorAuth,owner
         {role:'assistant',target:'assistant:'+p.connection_id,user_id:String(p.user_id)};
     }
     const asset=await service().redeem(actor,req.params.token);
+    if(asset.editor_asr_binding){res.set('X-LP-ASR-SHA256',asset.editor_asr_binding.asrSha);res.set('X-LP-ASR-Lease',asset.editor_asr_binding.generation);}
     res.type('application/zip').attachment(asset.video_id+'_ASR.zip').send(asset.archive);
   }));
   const methods=new Set(tools(true).map(x=>x.name));

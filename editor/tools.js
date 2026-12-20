@@ -105,7 +105,7 @@ TOOLS.push(
   { name: 'media_set_quality', description: 'The honest limitations of the lesson for its quality report: quiet speech, mixed Hebrew/Arabic, places where the ASR is doubtful (up to 30 lines, each up to 300 characters). Replaces the previous list.',
     inputSchema: obj({ work_id: workId, limitations: { type: 'array', maxItems: 30, items: { type: 'string', maxLength: 300 } } }, ['work_id', 'limitations']) },
   { name: 'media_fail_job', description: 'Refuse a video you took when no lesson can be made of it (speech not in Hebrew, the ASR is unusable, music without speech) — with a short reason the owner will see.',
-    inputSchema: obj({ job_id: { type: 'string', maxLength: 80 }, reason: str(300) }, ['job_id', 'reason']) },
+    inputSchema: obj({ job_id: { type: 'string', maxLength: 80 }, reason: str(300), work_id: workId }, ['job_id', 'reason']) },
 );
 TOOLS.push(
   { name: 'media_publish', description: 'Publish the lesson: the server builds the learning archive from your rows (timing from the ASR, the YouTube link of the job, your «в контексте (ИИ)» words, the quality report) and releases it to the assigned collection or «Видео дня». If pending_review is true, report that it awaits owner approval and do not claim publication. Every segment needs a row or drop first. title_ru — the lesson\'s Russian title (else the video\'s). Answer: the material and its link. Publishing again returns the same material. Tell the owner the result.',
@@ -330,12 +330,10 @@ function createEditorTools(deps) {
     async media_take_job(actor, a) {
       let id = a.job_id ? String(a.job_id) : null;
       if (!id) { const next = await d.queue.nextForDot(actor.editor_id); if (!next) return { ok: true, job: null, your_work: d.ws.list(actor.editor_id) }; id = next.job_id; }
-      if(typeof d.queue.get==='function'){
-        const requested=await d.queue.get(id);
-        if(requested?.mentor && !['editor:*','editor:'+actor.editor_id].includes(requested.mentor.assignee))return err('MEDIA_JOB_NOT_TAKEN');
-      }
+      const requested=typeof d.queue.get==='function'?await d.queue.get(id):null;
+      if(requested?.mentor && !['editor:*','editor:'+actor.editor_id].includes(requested.mentor.assignee))return err('MEDIA_JOB_NOT_TAKEN');
       let bytes;
-      try { bytes = fs.readFileSync(await d.queue.asrZipPath(id)); }
+      try { bytes = fs.readFileSync(await d.queue.asrZipPath(id,requested?.asr_zip_sha256)); }
       catch (e) { if (e && e.code === 'ENOENT') return { ok: false, error: 'MEDIA_ASR_UNAVAILABLE', job_id: id }; throw e; }
       let asr;
       try { asr = MediaJob.segmentsFromAsrZip(bytes); }
@@ -346,12 +344,14 @@ function createEditorTools(deps) {
         return { ok: false, error: e.code, job_id: id, next: 'media_fail_job' };
       }
       const job = await d.queue.takeForDot(id, actor.editor_id);
+      if(job.editor_asr_binding && requested?.asr_zip_sha256!==job.editor_asr_binding.asrSha)
+        return err('MEDIA_ASR_REPAIR_EDITOR_STALE');
       const info = { job_id: job.job_id, url: job.url, title: job.title || null, channel_title: job.channel_title || null, duration_sec: job.duration_sec || null };
       const z = new AdmZip();
-      z.addFile('job.json', Buffer.from(JSON.stringify({ ...info, video_id: job.video_id || null })));
+      z.addFile('job.json', Buffer.from(JSON.stringify({ ...info, video_id: job.video_id || null, ...(job.editor_asr_binding?{editor_asr_binding:job.editor_asr_binding}:{}) })));
       z.addFile('segments.json', Buffer.from(JSON.stringify({ segments: asr.segments, gaps: asr.gaps, audio: asr.audio })));
       z.addFile('qc.json', Buffer.from(JSON.stringify(asr.qc || null)));
-      const { work_id, reopened } = d.ws.open(actor.editor_id, 'media', job.job_id, z.toBuffer());
+      const { work_id, reopened } = d.ws.open(actor.editor_id, 'media', job.editor_asr_binding ? job.job_id+'-'+job.editor_asr_binding.generation : job.job_id, z.toBuffer());
       audit('media_job_dot_taken', actor, { job_id: job.job_id });
       const qc = asr.qc && Buffer.byteLength(JSON.stringify(asr.qc)) <= 20 * 1024 ? asr.qc : null;
       return { ok: true, work_id, reopened, job: info, segment_count: asr.segments.length, gaps: asr.gaps.slice(0, 200), qc, left: mediaLeft(d.ws.dir(actor.editor_id, work_id)) };
@@ -367,7 +367,8 @@ function createEditorTools(deps) {
       const m = mediaAt(actor, a, { write: true }); if (m.fail) return m.fail;
       if (fs.existsSync(path.join(m.dir, '.sent'))) return err('MEDIA_PUBLISH_PENDING');
       // Saving rows keeps the video held (4 hours from now), so a long video is not handed back to dot mid-work.
-      await d.queue.takeForDot(m.job.job_id, actor.editor_id);
+      if(d.queue.renewForDot) await d.queue.renewForDot(m.job.job_id,actor.editor_id,m.job.editor_asr_binding);
+      else await d.queue.takeForDot(m.job.job_id,actor.editor_id);
       const { from, to, rows } = a;
       if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to < from || to >= m.segments.length || !Array.isArray(rows) || rows.length !== to - from + 1 || rows.length > 100)
         return err('ROWS_RANGE_MISMATCH', { segment_count: m.segments.length, left: mediaLeft(m.dir) });
@@ -381,7 +382,8 @@ function createEditorTools(deps) {
     async media_set_quality(actor, a) {
       const m = mediaAt(actor, a, { write: true }); if (m.fail) return m.fail;
       if (fs.existsSync(path.join(m.dir, '.sent'))) return err('MEDIA_PUBLISH_PENDING');
-      await d.queue.takeForDot(m.job.job_id, actor.editor_id);
+      if(d.queue.renewForDot) await d.queue.renewForDot(m.job.job_id,actor.editor_id,m.job.editor_asr_binding);
+      else await d.queue.takeForDot(m.job.job_id,actor.editor_id);
       const list = a.limitations;
       if (!Array.isArray(list) || list.length > 30 || !list.every(x => typeof x === 'string' && x.trim() && x.length <= 300)) return err('QUALITY_INVALID');
       writeJson(path.join(m.dir, 'quality.json'), { limitations: list.map(x => x.trim()) });
@@ -399,7 +401,10 @@ function createEditorTools(deps) {
       return p;
     },
     async media_fail_job(actor, a) {
-      const job = await d.queue.dotFail(String(a.job_id || ''), actor.editor_id, { reason: a.reason });
+      const m=a.work_id?mediaAt(actor,a):null;
+      if(m?.fail)return m.fail;
+      if(m && m.job.job_id!==String(a.job_id || ''))return err('MEDIA_JOB_NOT_TAKEN');
+      const job=await d.queue.dotFail(String(a.job_id || ''),actor.editor_id,{reason:a.reason,...(m?.job.editor_asr_binding ? {source:m.job.editor_asr_binding} : {})});
       audit('media_job_dot_refused', actor, { job_id: job.job_id });
       d.ws.close(actor.editor_id, 'm_' + job.job_id);
       return { ok: true, job: { job_id: job.job_id, status: job.status } };
@@ -482,7 +487,7 @@ function createEditorTools(deps) {
     // MEDIA_PUBLISH_RETRY could become a second public material when the first one already reached the corpus.
     fs.writeFileSync(path.join(m.dir, '.sent'), new Date(clock()).toISOString());
     let r;
-    try { r = await d.dailyPublisher.publish(m.job.job_id, actor.editor_id, bytes); }
+    try { r = await d.dailyPublisher.publish(m.job.job_id,actor.editor_id,bytes,null,m.job.editor_asr_binding); }
     catch (e) {
       if (e && MEDIA_ARCHIVE_CODE.test(String(e.code || ''))) { fs.rmSync(zipFile, { force: true }); fs.rmSync(path.join(m.dir, '.sent'), { force: true }); }
       throw e;

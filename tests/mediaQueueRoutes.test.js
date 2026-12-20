@@ -414,3 +414,21 @@ test('shadow review HTTP routes are isolated from guests, relay and owner write 
   assert.equal((await h.call('POST',editor+'/published',{headers:bearer(h.editorKey)})).body.review.origin,'published');
   assert.equal(h.published.length,0);
 });
+
+test('ASR repair HTTP is opt-in, owner CSRF scoped, and relay-only for staging', async t=>{
+ const {call,owner,key,editorKey,queue}=await setup(t);
+ const {job}=await queue.enqueue({url:'https://youtu.be/'+ID,source:'owner',actorId:'owner'});
+ const id=job.job_id,rid='repair-http-example-1',url='/api/media-queue/jobs/'+id+'/asr-repairs';
+ const body={request_id:rid,expected_asr_sha256:'a'.repeat(64),reason:'Missing speech'};
+ for(const who of [{},bearer(key),bearer(editorKey)]) assert.equal((await call('POST',url,{headers:who,json:body})).status,401);
+ assert.equal((await call('POST',url,{headers:{...owner,'x-lp-csrf':'wrong'},json:body})).body.error,'BAD_CSRF');
+ assert.equal((await call('POST',url,{headers:{...owner,origin:'https://example.org'},json:body})).body.error,'BAD_ORIGIN');
+ assert.equal((await call('POST',url,{headers:owner,json:body})).body.error,'MEDIA_ASR_REPAIR_NOT_FOUND');
+ const worker='/api/media-queue/worker/jobs/'+id+'/asr-repairs/'+rid;
+ for(const who of [{},owner,bearer(editorKey)]) {
+   assert.equal((await call('POST',worker+'/claim',{headers:who})).status,401);
+   assert.equal((await call('PUT',worker+'/candidate',{headers:who,body:Buffer.from('no'),type:'application/zip'})).status,401);
+ }
+ assert.equal((await call('POST',worker+'/claim',{headers:bearer(key)})).body.error,'MEDIA_ASR_REPAIR_NOT_FOUND');
+ assert.equal((await queue.get(id)).status,'queued');
+});

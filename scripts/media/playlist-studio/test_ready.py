@@ -8,6 +8,7 @@ from unittest.mock import patch
 import zipfile
 
 import archive
+import asr_preflight
 import folders
 import mentor
 from ready import Batch
@@ -41,6 +42,10 @@ class LiveTransferTests(unittest.TestCase):
                 processing_profile="windowed-review", archive_name=target.name)))
             for name in ("raw/windows.jsonl","raw/segments.json","review.json","qc.json"):
                 z.writestr(name, "{}")
+        asr_preflight.proof_path(target).write_text(json.dumps({
+            "schema_version": asr_preflight.VERSION, "status": "ready",
+            "archive_sha256": asr_preflight.digest(target),
+        }), encoding="utf-8")
         self.run["results"][vid]=dict(status=state,zip=target.name,folder=folder.name)
         archive.save(self.file,self.run)
         return target

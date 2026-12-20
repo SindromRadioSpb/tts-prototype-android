@@ -3,10 +3,77 @@
 // One run: lease one job with the relay key → yt-dlp downloads the audio only → the unchanged ASR tool
 // (asr_tool.py --profile windowed-review, CUDA) → the ASR ZIP goes to the server. The audio stays on the PC.
 // yt-dlp flags are fixed here: no browser cookies, no playlists, no proxies. A refusal by YouTube is reported, never worked around.
-const fs = require('node:fs'), path = require('node:path');
+const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
+
+const { audioEvidence } = require('./asrAudioOnlyEvidence');
 
 const W = path.win32;
 const API = '/api/media-queue/worker';
+const PREFLIGHT_CLI = path.join(__dirname, '..', 'scripts', 'media', 'playlist-studio', 'home-worker-preflight.py');
+const PREFLIGHT_PREFIX = 'LP_ASR_PREFLIGHT ';
+const PREFLIGHT_PAUSE_MS = 30 * 60 * 1000;
+const CAPTION_REVIEW_CODES = Object.freeze({
+  original_track_present: 'ASR_PREFLIGHT_ORIGINAL_UNAVAILABLE',
+  alternative_hebrew_track_present: 'ASR_PREFLIGHT_ALTERNATE_HEBREW',
+  inventory_unknown: 'ASR_PREFLIGHT_INVENTORY_UNKNOWN',
+});
+const preflightPauseFile = dir => path.join(dir, 'asr-preflight-provider-pause.json');
+
+function providerPreflightPaused(dir, now) {
+  let pausedUntil;
+  try { pausedUntil = JSON.parse(fs.readFileSync(preflightPauseFile(dir), 'utf8')).until; }
+  catch (e) { if (e.code === 'ENOENT') return false; throw e; }
+  if (!Number.isSafeInteger(pausedUntil)) throw new Error('Invalid ASR preflight pause marker');
+  return pausedUntil > now();
+}
+
+function parsePreflightReceipt(stdout, videoId) {
+  const markers = String(stdout || '').split(/\r?\n/).filter(l => l.startsWith(PREFLIGHT_PREFIX));
+  if (markers.length !== 1 || markers[0].length > 4096) return null;
+  try {
+    const report = JSON.parse(markers[0].slice(PREFLIGHT_PREFIX.length));
+    if (report.schema_version !== 1 || report.video_id !== videoId ||
+        !['ready', 'review_required', 'no_original_captions', 'network_paused', 'network_review_required', 'busy', 'invalid', 'cancelled', ...Object.keys(CAPTION_REVIEW_CODES)].includes(report.status)) return null;
+    return report;
+  } catch { return null; }
+}
+
+function reviewedAsrBytes(dir, videoId, receipt) {
+  if (!/^[A-Za-z0-9_-]{11}$/.test(videoId) || receipt.status !== 'ready' || receipt.unresolved !== 0 ||
+      !/^[a-f0-9]{64}$/.test(receipt.archive_sha256 || '')) return null;
+  const name = receipt.archive;
+  if (typeof name !== 'string' || !name.startsWith(videoId) || !/^_ASR(?:_[0-9]+)?\.zip$/.test(name.slice(videoId.length))) return null;
+  const file = path.join(dir, name), proofFile = file + '.preflight.json', captionFile = file + '.original.iw-orig.vtt';
+  try {
+    const fileStat = fs.lstatSync(file), proofStat = fs.lstatSync(proofFile);
+    if (!fileStat.isFile() || !proofStat.isFile() || fileStat.size <= 0 || fileStat.size > 50 * 1024 * 1024 ||
+        proofStat.size <= 0 || proofStat.size > 2_000_000) return null;
+    const proof = JSON.parse(fs.readFileSync(proofFile, 'utf8'));
+    if (proof.schema_version !== 1 || proof.status !== 'ready' || proof.archive_sha256 !== receipt.archive_sha256 ||
+        !/^[a-f0-9]{64}$/.test(proof.source_audio_sha256 || '') ||
+        !Array.isArray(proof.unresolved_issue_indices) || proof.unresolved_issue_indices.length !== 0) return null;
+    let evidence;
+    if (proof.mode === 'audio_only' && receipt.mode === 'audio_only') {
+      evidence = audioEvidence(proof, videoId);
+      if (!evidence) return null;
+    } else {
+      if (![undefined, 'captioned'].includes(proof.mode) || ![undefined, 'captioned'].includes(receipt.mode)) return null;
+      const captionStat = fs.lstatSync(captionFile);
+      if (!captionStat.isFile() || captionStat.size <= 0 || captionStat.size > 5_000_000 ||
+          proof.vtt?.state !== 'ok' || proof.vtt?.language !== 'iw-orig' ||
+          proof.vtt?.url !== 'https://www.youtube.com/watch?v=' + videoId ||
+          !/^[a-f0-9]{64}$/.test(proof.vtt?.sha256 || '')) return null;
+      if (crypto.createHash('sha256').update(fs.readFileSync(captionFile)).digest('hex') !== proof.vtt.sha256) return null;
+      evidence = { captions: 'iw-orig', captions_sha256: proof.vtt.sha256 };
+    }
+    const bytes = fs.readFileSync(file);
+    if (crypto.createHash('sha256').update(bytes).digest('hex') !== receipt.archive_sha256) return null;
+    const attestation = Buffer.from(JSON.stringify({ version: 1, status: 'ready', video_id: videoId, unresolved: 0,
+      zip_sha256: proof.archive_sha256, audio_sha256: proof.source_audio_sha256,
+      ...evidence }), 'utf8').toString('base64url');
+    return { bytes, attestation };
+  } catch { return null; }
+}
 
 // Exactly the variables ASR_WINDOWED_REVIEW.cmd sets (%~dp0 ends with a backslash).
 function asrEnv(asrRoot, baseEnv = process.env) {
@@ -123,7 +190,12 @@ function findAsrZip(dir, stem, readdir = d => fs.readdirSync(d)) {
 
 // → 'idle' | 'done' | 'failed' (this video failed; go on) | 'busy' | 'stop' (the PC or YouTube-to-this-PC is at fault; end the run)
 // exec(cmd, args, { cwd, env, timeoutMs }) → { code, stdout, stderr, timedOut? }; code -1 = the program could not start.
-async function runOnce({ origin, key, workDir, asrRoot, exec, fetch = globalThis.fetch, log = () => {}, readFile, heartbeatMs = 120000, ytDlp = 'yt-dlp', now = Date.now, ytdlpVersion = null }) {
+async function runOnce({ origin, key, workDir, asrRoot, exec, fetch = globalThis.fetch, log = () => {}, readFile, heartbeatMs = 120000, ytDlp = 'yt-dlp', now = Date.now, ytdlpVersion = null, preflightCli = PREFLIGHT_CLI }) {
+  // Only old contract tests call runOnce with null. The scheduled CLI never opts out.
+  if (preflightCli && providerPreflightPaused(workDir, now)) {
+    log('ASR preflight: pause after a provider refusal');
+    return 'idle';
+  }
   const headers = { authorization: 'Bearer ' + key };
   async function post(p, body) {
     const r = await fetch(origin + API + p, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(body || {}), signal: AbortSignal.timeout(TIMEOUTS.http) });
@@ -131,13 +203,27 @@ async function runOnce({ origin, key, workDir, asrRoot, exec, fetch = globalThis
     if (!r.ok || !j || j.ok !== true) throw new Error('server ' + r.status + ' ' + (j && j.error || ''));
     return j;
   }
-  const { job } = await post('/lease', { ytdlp_version: ytdlpVersion });
+  const { job } = await post('/lease', { ytdlp_version: ytdlpVersion, ...(preflightCli ? { asr_preflight_version: 1 } : {}) });
   if (!job) return 'idle';
   const id = job.job_id;
-  const step = (status, extra = {}) => post('/jobs/' + id + '/step', { status, ...extra });
+  let leaseUntil = typeof job.lease_until === 'string' ? job.lease_until : null;
+  let pendingStep = Promise.resolve();
+  const step = (status, extra = {}) => {
+    const next = pendingStep.then(async () => {
+      const expected = leaseUntil ? { expected_lease_until: leaseUntil } : {};
+      const result = await post('/jobs/' + id + '/step', { status, ...extra, ...expected });
+      if (typeof result.job?.lease_until === 'string') leaseUntil = result.job.lease_until;
+      return result;
+    });
+    // Keep the chain rejected after a stale lease so the next step cannot revive it.
+    pendingStep = next;
+    return next;
+  };
   const failWith = async (code, detail, retryable, countAttempt = true) => {
+    await pendingStep;
     log(`${job.video_id}: ${code}${detail ? ' — ' + detail : ''}`);
-    await post('/jobs/' + id + '/fail', { code, detail: detail == null ? null : clip(detail), retryable, countAttempt });
+    const expected = leaseUntil ? { expected_lease_until: leaseUntil } : {};
+    await post('/jobs/' + id + '/fail', { code, detail: detail == null ? null : clip(detail), retryable, countAttempt, ...expected });
   };
   // A yt-dlp result that is not a success → the reported failure and what the run does next.
   async function ytFailed(r) {
@@ -184,26 +270,75 @@ async function runOnce({ origin, key, workDir, asrRoot, exec, fetch = globalThis
     if (!audio || !fs.existsSync(audio)) { await failWith('ACQUIRE_FAILED', 'no audio file', true); return 'stop'; }
   }
 
+  if (preflightCli && (path.dirname(path.resolve(audio)) !== path.resolve(dir) ||
+      path.basename(audio, path.extname(audio)) !== job.video_id || !fs.lstatSync(audio).isFile())) {
+    await failWith('ASR_PREFLIGHT_INVALID', 'Unexpected cached audio path', false, false);
+    return 'failed';
+  }
+
   // 2. ASR with the tool's own environment; a heartbeat keeps the lease while it runs.
-  await step('asr');
+  await step('asr', preflightCli ? { detail: 'ASR_PREFLIGHT_RUNNING' } : {});
   const python = asrPython(asrRoot, readFile);
   let beat = null;
-  if (heartbeatMs > 0) beat = setInterval(() => { step('asr').catch(() => {}); }, heartbeatMs);
+  if (heartbeatMs > 0) beat = setInterval(() => { step('asr', preflightCli ? { detail: 'ASR_PREFLIGHT_RUNNING' } : {}).catch(() => {}); }, heartbeatMs);
   let asr;
   try {
-    asr = await exec(python, ['-B', path.join(asrRoot, 'asr_tool.py'), '--audio', audio, '--profile', 'windowed-review'], { cwd: asrRoot, env: asrEnv(asrRoot), timeoutMs: TIMEOUTS.asr });
+    const args = preflightCli
+      ? ['-B', preflightCli, '--audio', audio, '--video-id', job.video_id, '--yt-dlp', ytDlp]
+      : ['-B', path.join(asrRoot, 'asr_tool.py'), '--audio', audio, '--profile', 'windowed-review'];
+    asr = await exec(python, args, { cwd: asrRoot, env: asrEnv(asrRoot), timeoutMs: TIMEOUTS.asr });
   } finally { if (beat) clearInterval(beat); }
   if (asr.timedOut) { await failWith('ASR_FAILED', 'timeout', true); return 'stop'; }
   if (asr.code === -1) { await failWith('TOOL_MISSING', lastLine(asr.stderr), true, false); return 'stop'; }
   if (asr.code === 3) { await failWith('ASR_BUSY', null, true, false); return 'busy'; }
   if (asr.code !== 0) { await failWith('ASR_FAILED', 'exit ' + asr.code + (lastLine(asr.stderr) ? ': ' + lastLine(asr.stderr) : ''), true); return 'stop'; }
-  const found = findAsrZip(dir, path.basename(audio, path.extname(audio)));
-  if (!found) { await failWith('ASR_FAILED', 'no ASR zip', true); return 'stop'; }
-  if (found.partial) { await failWith('ASR_PARTIAL', null, false); return 'failed'; }
+  let bytes, attestation;
+  if (preflightCli) {
+    const receipt = parsePreflightReceipt(asr.stdout, job.video_id);
+    if (receipt?.status === 'busy') { await failWith('ASR_BUSY', null, true, false); return 'busy'; }
+    if (receipt?.status === 'network_paused') {
+      fs.writeFileSync(preflightPauseFile(workDir), JSON.stringify({ until: now() + PREFLIGHT_PAUSE_MS }));
+      await failWith('ASR_PREFLIGHT_PAUSED', 'Provider temporarily refused captions', true, false);
+      return 'stop';
+    }
+    if (receipt?.status === 'network_review_required') {
+      await failWith('ASR_PREFLIGHT_NO_SIGNAL', 'Caption request failed; cached audio retained locally', false, false);
+      return 'stop';
+    }
+    if (receipt?.status === 'cancelled') {
+      await failWith('ASR_PREFLIGHT_CANCELLED', null, true, false);
+      return 'stop';
+    }
+    if (receipt && Object.hasOwn(CAPTION_REVIEW_CODES, receipt.status)) {
+      await failWith(CAPTION_REVIEW_CODES[receipt.status], 'Baseline ASR and audio retained locally', false, false);
+      return 'failed';
+    }
+    if (receipt?.status === 'no_original_captions') {
+      await failWith('ASR_PREFLIGHT_NO_CAPTIONS', 'Original Hebrew captions not available to the worker; baseline ASR and audio retained locally', false, false);
+      return 'failed';
+    }
+    if (receipt?.status === 'review_required') {
+      const count = receipt.unresolved;
+      await failWith('ASR_PREFLIGHT_REVIEW', Number.isSafeInteger(count) && count >= 0 ? 'Unresolved evidence: ' + count : null, false, false);
+      return 'failed';
+    }
+    const candidate = receipt ? reviewedAsrBytes(dir, job.video_id, receipt) : null;
+    if (!candidate) {
+      await failWith('ASR_PREFLIGHT_INVALID', 'Missing, stale or invalid preflight proof', false, false);
+      return 'failed';
+    }
+    ({ bytes, attestation } = candidate);
+    // Re-check the live lease after the local work and before handing off the exact bytes read above.
+    await step('asr', { detail: 'ASR_PREFLIGHT_VERIFIED' });
+  } else {
+    const found = findAsrZip(dir, path.basename(audio, path.extname(audio)));
+    if (!found) { await failWith('ASR_FAILED', 'no ASR zip', true); return 'stop'; }
+    if (found.partial) { await failWith('ASR_PARTIAL', null, false); return 'failed'; }
+    bytes = fs.readFileSync(found.zip);
+  }
 
-  // 3. Hand in the ZIP (no audio inside: the tool leaves audio and PCM out).
-  const bytes = fs.readFileSync(found.zip);
-  const r = await fetch(origin + API + '/jobs/' + id + '/asr-zip', { method: 'PUT', headers: { ...headers, 'content-type': 'application/zip' }, body: bytes, signal: AbortSignal.timeout(TIMEOUTS.upload) });
+  // 3. Hand in the inspected ZIP (no audio or external captions inside).
+  const r = await fetch(origin + API + '/jobs/' + id + '/asr-zip', { method: 'PUT', headers: { ...headers, 'content-type': 'application/zip', ...(leaseUntil ? { 'x-media-queue-lease-until': leaseUntil } : {}), ...(attestation ? { 'x-media-queue-preflight': attestation } : {}) }, body: bytes, signal: AbortSignal.timeout(TIMEOUTS.upload) });
   if (!r.ok) {
     const j = await r.json().catch(() => null);
     await failWith('UPLOAD_REJECTED', j && j.error || 'HTTP ' + r.status, false);
@@ -213,4 +348,4 @@ async function runOnce({ origin, key, workDir, asrRoot, exec, fetch = globalThis
   return 'done';
 }
 
-module.exports = { asrEnv, asrPython, ytDlpArgs, classifyYtDlpError, findAsrZip, runOnce, maintain, pruneAudio, findCachedAudio, AUDIO_KEEP_MS, UPDATE_EVERY_MS };
+module.exports = { parsePreflightReceipt, reviewedAsrBytes, asrEnv, asrPython, ytDlpArgs, classifyYtDlpError, findAsrZip, runOnce, maintain, pruneAudio, findCachedAudio, AUDIO_KEEP_MS, UPDATE_EVERY_MS };

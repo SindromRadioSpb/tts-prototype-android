@@ -11,7 +11,7 @@ const {createOrderWork}=require('../assistant/orderWork');
 const {buildMediaArchive}=require('../editor/mediaArchive');
 const {sha, rank}=require('../mediaqueue/mentorCourse');
 const {dbRun,dbGet}=require('../db/newsRepo');
-const migrations=[20,56,57,58,63,67,68,69,78,99,100,101,102,103,105,112,114,122,123,124,125,130,132];
+const migrations=[20,56,57,58,63,67,68,69,78,99,100,101,102,103,105,112,114,122,123,124,125,130,132,133];
 const name='sYd4zgR7f6w';
 const editor={user_id:'owner',role:'editor',target:'editor:ed'};
 const user={role:'user',user_id:'owner'};
@@ -28,7 +28,7 @@ function sample(video_id=name,position=1,source={schema_version:1,segments},wind
  const bytes=z.toBuffer();
  return [{video_id,position,playlist_id:'PL1234567890',playlist:'Demo',title:'Test '+position,url:'https://www.youtube.com/watch?v='+video_id,duration_sec:4,sha256:sha(bytes)},bytes];
 }
-async function setup(t){
+async function setup(t,fixtureVideo=name){
  const db=new sqlite3.Database(':memory:'),dir=fs.mkdtempSync(path.join(os.tmpdir(),'lp-asr-plan-'));
  t.after(async()=>{await new Promise(r=>db.close(r));fs.rmSync(dir,{recursive:true,force:true});});
  const exec=s=>new Promise((resolve,reject)=>db.exec(s,e=>e?reject(e):resolve()));
@@ -48,7 +48,7 @@ async function setup(t){
  const token='lppl_'+'a'.repeat(64);
  await lib.link('owner',sha(token));
  const pc=await lib.device(token);
- const demo=sample();
+ const demo=sample(fixtureVideo);
  const asset=await lib.ingest(pc,...demo);
  return {lib,queue,pc,asset,token,demo,db,dir,delivered,publication,publisher};
 }
@@ -430,4 +430,280 @@ if(process.env.LP_MENTOR_REPLAY_DIR) test('replay two real Playlists uploads in 
  assert.equal(coll.items.length,2);assert.ok(order.every((workId,i)=>coll.items[i].includes(workId)));
  console.log({category:cfg.createCategory.title,collection:cfg.create.title,rows,glosses,mwe,restored});
  assert.deepEqual({rows,glosses,mwe,restored},{rows:21,glosses:115,mwe:32,restored:1});
+});
+
+// ASR repair uses the same exact owner/video/audio as the first Playlists archive.
+const repairVideo='RprTest0001';
+const captionFixtureSha=sha('synthetic ready Hebrew caption file');
+function repairedSample(videoId,source){
+ const [,raw]=sample(videoId,1,source);
+ const z=new Zip(raw),m=JSON.parse(z.readAsText('manifest.json'));
+ const audio=sha(videoId);
+ const extras={
+   'raw/segments.jsonl':source.segments.map(x=>JSON.stringify(x)).join('\n')+'\n',
+   'transcript.srt':'1\n00:00:00,000 --> 00:00:03,000\n'+source.segments[0].text+'\n',
+   'review.json':JSON.stringify({preflight_v1:{schema_version:1,status:'ready',source_audio_sha256:audio,
+     caption_language:'iw-orig',caption_sha256:captionFixtureSha,caption_url:'https://www.youtube.com/watch?v='+videoId,
+     human_audio_verified:false,unresolved_issue_indices:[],canonical_rows:source.segments.length}})
+ };
+ for(const [n,text] of Object.entries(extras)){
+   const bytes=Buffer.from(text);
+   if(z.getEntry(n))z.updateFile(n,bytes);else z.addFile(n,bytes);
+   m.files[n]={bytes:bytes.length,sha256:sha(bytes)};
+ }
+ z.updateFile('manifest.json',Buffer.from(JSON.stringify(m)));
+ return [m,z.toBuffer()];
+}
+const repairKey=n=>'repair-test-request-'+n;
+async function repairSetup(t, opts={}) {
+ const h=await setup(t,repairVideo), plan=await h.lib.preview(user,{audience:'public',target:'editor:*',...opts});
+ await h.lib.start('owner',plan.batch_id,true);
+ const job=await h.queue.nextForDot('ed');
+ assert.ok(job?.mentor?.task_id);
+ const src=(text,start=0,end=3)=>({schema_version:1,segments:[{text,start,end,words:[]}]});
+ return {...h,job,src};
+}
+const codeError=code=>({code});
+const attestation=b=>Buffer.from(JSON.stringify({version:1,status:'ready',video_id:repairVideo,unresolved:0,
+ zip_sha256:sha(b),audio_sha256:sha(repairVideo),captions:'iw-orig',captions_sha256:captionFixtureSha})).toString('base64url');
+const ownerToken=async(h,key)=>(await h.queue.repair.preview(h.job.job_id,key,'owner')).owner_token;
+async function stageRepair(h,key,bytes) {
+ const made=await h.queue.repair.create(h.job.job_id,'owner',{request_id:key,expected_asr_sha256:h.job.asr_zip_sha256,reason:'Missing speech'});
+ assert.equal(made.status,'requested');
+ const claim=await h.queue.repair.claim(h.job.job_id,key,'relay-a');
+ assert.equal(claim.status,'requested');
+ await assert.rejects(h.queue.repair.stage(h.job.job_id,key,'relay-b',claim.worker_generation,bytes,attestation(bytes)),codeError('MEDIA_ASR_REPAIR_LEASE'));
+ await h.queue.repair.stage(h.job.job_id,key,'relay-a',claim.worker_generation,bytes,attestation(bytes));
+ return h.queue.repair.preview(h.job.job_id,key,'owner');
+}
+test('ASR repair is explicit, leaves original immutable, and rejects the stale same-editor workspace/ticket',async t=>{
+ const h=await repairSetup(t),jid=h.job.job_id,tid=h.job.mentor.task_id;
+ const key=repairKey(1);
+ const old=await h.queue.takeForDot(jid,'ed');
+ const issued=await h.lib.agent(editor,'mentor_source',{task_id:tid});
+ const staleToken=issued.url.split('/').at(-1);
+ await assert.rejects(h.queue.repair.create(jid,'owner',{request_id:key,expected_asr_sha256:old.asr_zip_sha256,reason:'Missing speech'}),codeError('MEDIA_ASR_REPAIR_STALE'));
+ await h.queue.dotFail(jid,'ed',{reason:'repairable'});
+ const [,candidate]=repairedSample(repairVideo,h.src('שלום מחדש'));
+ const staged=await stageRepair(h,key,candidate);
+ assert.equal(staged.new_asr_sha256,sha(candidate));
+ assert.equal((await h.queue.get(jid)).asr_zip_sha256,old.asr_zip_sha256);
+ await assert.rejects(h.queue.repair.confirm(jid,key,'other',{expected_asr_sha256:old.asr_zip_sha256,candidate_asr_sha256:sha(candidate)}),codeError('MEDIA_ASR_REPAIR_NOT_FOUND'));
+ const approval={owner_token:staged.owner_token,expected_asr_sha256:old.asr_zip_sha256,candidate_asr_sha256:sha(candidate)};
+ const receipts=await Promise.all([h.queue.repair.confirm(jid,key,'owner',approval),h.queue.repair.confirm(jid,key,'owner',approval)]);
+ assert.equal(receipts.filter(r=>!r.repeat).length,1);
+ assert.equal((await h.queue.get(jid)).status,'asr_ready');
+ assert.deepEqual(await fs.promises.readFile(await h.queue.asrZipPath(jid)),candidate);
+ assert.deepEqual(await fs.promises.readFile(path.join(path.dirname(await h.queue.asrZipPath(jid)),old.asr_zip_sha256+'.zip')),h.demo[1]);
+ assert.deepEqual((await h.lib.download('owner',h.asset.asset_id)).archive,h.demo[1]);
+ const one=await h.queue.takeForDot(jid,'ed');
+ await assert.rejects(h.lib.redeem(editor,staleToken),codeError('MENTOR_STALE'));
+ const fresh=(await h.lib.agent(editor,'mentor_source',{task_id:tid})).url.split('/').at(-1);
+ const result=await h.lib.redeem(editor,fresh);
+ assert.deepEqual(result.archive,candidate);
+ assert.deepEqual(result.editor_asr_binding,one.editor_asr_binding);
+ const two=await h.queue.takeForDot(jid,'ed');
+ assert.notEqual(one.editor_asr_binding.generation,two.editor_asr_binding.generation);
+ await assert.rejects(h.queue.beginPublish(jid,'ed',sha('learning zip'),one.editor_asr_binding),codeError('MEDIA_ASR_REPAIR_EDITOR_STALE'));
+ await assert.rejects(h.queue.beginPublish(jid,'ed',sha('learning zip')),codeError('MEDIA_ASR_REPAIR_EDITOR_STALE'));
+ await h.queue.renewForDot(jid,'ed',two.editor_asr_binding);
+ await h.queue.beginPublish(jid,'ed',sha('learning zip'),two.editor_asr_binding);
+ await h.queue.markPublished(jid,{slug:'media-test',workId:'work-test'},h.db,two.editor_asr_binding);
+ assert.equal((await h.queue.get(jid)).status,'published');
+ await assert.rejects(h.queue.repair.create(jid,'owner',{request_id:repairKey(2),expected_asr_sha256:sha(candidate),reason:'Missing speech'}),codeError('MEDIA_ASR_REPAIR_STALE'));
+ assert.equal((await dbGet(h.db,'SELECT COUNT(*) n FROM media_jobs')).n,1);
+ assert.equal((await dbGet(h.db,'SELECT COUNT(*) n FROM mentor_assets')).n,1);
+});
+test('wrong source, stale candidate, partial publisher and competing take never alter the active ASR',async t=>{
+ const h=await repairSetup(t),jid=h.job.job_id, asr=h.job.asr_zip_sha256,key=repairKey(3);
+ await assert.rejects(h.queue.repair.create(jid,'other',{request_id:key,expected_asr_sha256:asr,reason:'Missing speech'}),codeError('MEDIA_ASR_REPAIR_NOT_FOUND'));
+ await h.queue.repair.create(jid,'owner',{request_id:key,expected_asr_sha256:asr,reason:'Missing speech'});
+ await assert.rejects(h.queue.repair.create(jid,'owner',{request_id:repairKey(4),expected_asr_sha256:asr,reason:'Missing speech'}),codeError('MEDIA_ASR_REPAIR_BUSY'));
+ const c=await h.queue.repair.claim(jid,key,'relay-a');
+ assert.equal((await h.queue.repair.claim(jid,key,'relay-a')).worker_generation,c.worker_generation);
+ await assert.rejects(h.queue.repair.claim(jid,key,'relay-b'),codeError('MEDIA_ASR_REPAIR_BUSY'));
+ const [,other]=repairedSample('RprTest0002',h.src('שלום חדש'));
+ await assert.rejects(h.queue.repair.stage(jid,key,'relay-a',c.worker_generation,other,attestation(other)),codeError('MENTOR_BAD_ARCHIVE'));
+ // Valid file structure, requested URL identity, and changed audio hash: reject the stronger audio binding.
+ const z=new Zip(other),m=JSON.parse(z.readAsText('manifest.json'));
+ m.archive_name=repairVideo+'_ASR.zip';z.updateFile('manifest.json',Buffer.from(JSON.stringify(m)));
+ const altered=z.toBuffer();
+ await assert.rejects(h.queue.repair.stage(jid,key,'relay-a',c.worker_generation,altered,attestation(altered)),codeError('MEDIA_ASR_REPAIR_SOURCE'));
+ const [,candidate]=repairedSample(repairVideo,h.src('שלום חדש'));
+ const out=await h.queue.repair.stage(jid,key,'relay-a',c.worker_generation,candidate,attestation(candidate));
+ assert.equal(out.status,'staged');
+ const input={owner_token:await ownerToken(h,key),expected_asr_sha256:asr,candidate_asr_sha256:sha(candidate)};
+ await assert.rejects(h.queue.repair.confirm(jid,key,'owner',{...input,candidate_asr_sha256:sha('wrong')}),codeError('MEDIA_ASR_REPAIR_STALE'));
+ // A real already-started editor can win before confirmation; repair never cancels or replaces it.
+ await h.queue.takeForDot(jid,'ed');
+ await assert.rejects(h.queue.repair.confirm(jid,key,'owner',input),codeError('MEDIA_ASR_REPAIR_STALE'));
+ await h.queue.beginPublish(jid,'ed',sha('different pending learning zip'));
+ await h.queue.publishFailed(jid,'MEDIA_PUBLISH_RETRY');
+ await h.queue.dotFail(jid,'ed',{reason:'returned with prior publication attempt'});
+ await assert.rejects(h.queue.repair.confirm(jid,key,'owner',input),codeError('MEDIA_ASR_REPAIR_STALE'));
+ assert.equal((await h.queue.get(jid)).asr_zip_sha256,asr);
+ assert.equal((await h.queue.repair.cancel(jid,key,'owner',{owner_token:await ownerToken(h,key)})).status,'cancelled');
+});
+test('commit/take race never changes the source under a winning editor lease',async t=>{
+ const h=await repairSetup(t),jid=h.job.job_id,key=repairKey(5),asr=h.job.asr_zip_sha256;
+ const [,candidate]=repairedSample(repairVideo,h.src('שלום מתוקן'));
+ await stageRepair(h,key,candidate);
+ const [commit,take]=await Promise.allSettled([
+   h.queue.repair.confirm(jid,key,'owner',{owner_token:await ownerToken(h,key),expected_asr_sha256:asr,candidate_asr_sha256:sha(candidate)}),
+   h.queue.takeForDot(jid,'ed')
+ ]);
+ const j=await h.queue.get(jid);
+ assert.ok(commit.status==='fulfilled'||take.status==='fulfilled');
+ if(take.status==='fulfilled') assert.equal(take.value.asr_zip_sha256,j.asr_zip_sha256);
+ if(commit.status==='fulfilled') assert.equal(j.asr_zip_sha256,sha(candidate));
+ else assert.equal(j.asr_zip_sha256,asr);
+});
+
+for (const review of [false,true]) test('repaired publication resumes the exact interrupted archive; review='+review,async t=>{
+ const h=await repairSetup(t,{review}),jid=h.job.job_id,key=repairKey(6),oldAsr=h.job.asr_zip_sha256;
+ const [,candidate]=repairedSample(repairVideo,h.src('שלום עולם מחדש'));
+ await stageRepair(h,key,candidate);
+ await h.queue.repair.confirm(jid,key,'owner',{owner_token:await ownerToken(h,key),expected_asr_sha256:oldAsr,candidate_asr_sha256:sha(candidate)});
+ const j=await h.queue.takeForDot(jid,'ed'),source=j.editor_asr_binding;
+ const archive=(source,headline,rawText='שלום עולם מחדש')=>buildMediaArchive({
+   job:{...j,editor_asr_binding:source},segments:[{i:0,start_ms:0,end_ms:3000,text:rawText}],
+   audio:{sha256:sha(repairVideo),bytes:2000,duration_ms:4000},rows:{0:lesson},title:headline,label:'editor',exportedAt:'2026-01-01T00:00:00Z'
+ });
+ const stale=await archive({...source,asrSha:oldAsr},'Old'),valid=await archive(source,'New'),fake=await archive(source,'Untrusted raw','טקסט שונה');
+ await assert.rejects(h.publisher.publish(jid,'ed',stale.bytes,null,source),{code:'MATERIAL_ASR_REVISION_MISMATCH'});
+ await assert.rejects(h.publisher.publish(jid,'ed',fake.bytes,null,source),{code:'MATERIAL_ASR_REVISION_MISMATCH'});
+ let approved;
+ if(review) {
+   assert.equal((await h.publisher.publish(jid,'ed',valid.bytes,null,source)).pending_review,true);
+   approved=await h.lib.review('owner',h.job.mentor.task_id,'read');
+   assert.equal(approved.sha,sha(valid.bytes));
+   await assert.rejects(h.queue.repair.recovery(jid,'owner',{expected_asr_sha256:source.asrSha,expected_archive_sha256:approved.sha}),{code:'MEDIA_ASR_REPAIR_STALE'});
+ }
+ const daily=h.publication.publishMediathequeDailyAddition,mentor=h.publication.publishMentorAddition;
+ let failOnce=true;
+ const wrap=fn=>(...args)=>{if(failOnce){failOnce=false;throw new Error('test interruption after corpus publish');}return fn(...args);};
+ h.publication.publishMediathequeDailyAddition=wrap(daily);
+ h.publication.publishMentorAddition=wrap(mentor);
+ const record=h.queue.publishFailed;
+ if(!review) h.queue.publishFailed=async()=>{throw new Error('test interrupted before writing failure status');};
+ await assert.rejects(review
+   ? h.lib.review('owner',h.job.mentor.task_id,'approve',approved.sha,approved.review_token)
+   : h.publisher.publish(jid,'ed',valid.bytes,null,source),{code:'MEDIA_PUBLISH_RETRY'});
+ h.queue.publishFailed=record;
+ assert.equal((await h.queue.get(jid)).status,'publishing');
+ assert.equal(await h.queue.nextForDot('ed'),null);
+ await assert.rejects(h.publisher.publish(jid,'ed',valid.bytes,null,{...source,generation:'wrong'}),{code:'MEDIA_ASR_REPAIR_EDITOR_STALE'});
+ const different=await archive(source,'Different');
+ await assert.rejects(h.publisher.publish(jid,'ed',different.bytes,null,source),{code:review?'MENTOR_STALE':'MEDIA_JOB_STATE'});
+ const recoveryInput={expected_asr_sha256:source.asrSha,expected_archive_sha256:sha(valid.bytes)};
+ await assert.rejects(h.queue.repair.recovery(jid,'other',recoveryInput),{code:'MEDIA_ASR_REPAIR_NOT_FOUND'});
+ await assert.rejects(h.queue.repair.recovery(jid,'owner',{...recoveryInput,expected_archive_sha256:sha(different.bytes)}),{code:'MEDIA_ASR_REPAIR_STALE'});
+ const saved=await h.queue.repair.recovery(jid,'owner',recoveryInput);
+ assert.deepEqual(saved.bytes,valid.bytes);
+ if(review){
+   const tid=h.job.mentor.task_id;
+   await dbRun(h.db,'UPDATE mentor_tasks SET asr_approved_generation=? WHERE task_id=?',['other-generation',tid]);
+   await assert.rejects(h.publisher.publish(jid,saved.editorId,saved.bytes,null,saved.source),{code:'MENTOR_STALE'});
+   await dbRun(h.db,'UPDATE mentor_tasks SET asr_approved_generation=? WHERE task_id=?',[saved.source.generation,tid]);
+ }
+ const complete=await h.publisher.publish(jid,saved.editorId,saved.bytes,null,saved.source);
+ assert.equal(complete.job.status,'published');
+ if(review){
+   const finalized=await dbGet(h.db,'SELECT review_zip,asr_review_token,asr_approved_generation FROM mentor_tasks WHERE task_id=?',[h.job.mentor.task_id]);
+   assert.deepEqual(finalized,{review_zip:null,asr_review_token:null,asr_approved_generation:null});
+ }
+ assert.equal((await h.publication.getPublicMediatheque()).items.length,1);
+ const replay=await h.publisher.publish(jid,'ed',valid.bytes,null,source);
+ assert.equal(replay.repeat,true);
+ assert.equal(replay.material.workId,complete.material.workId);
+});
+
+test('repaired owner review requires its exact issuance even when the same learning bytes reappear',async t=>{
+ const h=await repairSetup(t,{review:true}),jid=h.job.job_id,tid=h.job.mentor.task_id,key=repairKey(7);
+ const [,candidate]=repairedSample(repairVideo,h.src('שלום עולם מחדש'));
+ await stageRepair(h,key,candidate);
+ await h.queue.repair.confirm(jid,key,'owner',{owner_token:await ownerToken(h,key),expected_asr_sha256:h.job.asr_zip_sha256,candidate_asr_sha256:sha(candidate)});
+ const one=await h.queue.takeForDot(jid,'ed');
+ const {bytes}=await buildMediaArchive({
+   job:one,segments:[{i:0,start_ms:0,end_ms:3000,text:'שלום עולם מחדש'}],
+   audio:{sha256:sha(repairVideo),bytes:2000,duration_ms:4000},rows:{0:lesson},title:'Review issuance',label:'editor',exportedAt:'2026-01-01T00:00:00Z'
+ });
+ assert.ok((await h.publisher.publish(jid,'ed',bytes,null,one.editor_asr_binding)).pending_review);
+ const first=await h.lib.review('owner',tid,'read');
+ assert.ok(first.review_token);
+ assert.ok((await h.lib.review('owner',tid,'return',first.sha,first.review_token)).returned);
+ const two=await h.queue.takeForDot(jid,'ed');
+ assert.ok((await h.publisher.publish(jid,'ed',bytes,null,two.editor_asr_binding)).pending_review);
+ const second=await h.lib.review('owner',tid,'read');
+ assert.equal(first.sha,second.sha);
+ assert.notEqual(first.review_token,second.review_token);
+ for(const action of ['return','approve']){
+   await assert.rejects(h.lib.review('owner',tid,action,first.sha),{code:'MENTOR_STALE'});
+   await assert.rejects(h.lib.review('owner',tid,action,first.sha,first.review_token),{code:'MENTOR_STALE'});
+ }
+ assert.ok((await h.lib.review('owner',tid,'approve',second.sha,second.review_token)).url);
+ assert.equal((await h.queue.get(jid)).status,'published');
+});
+
+test('expired relay generation and tampered staged bytes cannot commit a repair',async t=>{
+ const h=await repairSetup(t),jid=h.job.job_id,asr=h.job.asr_zip_sha256,key=repairKey(8);
+ const [,candidate]=repairedSample(repairVideo,h.src('שלום נשמר'));
+ await h.queue.repair.create(jid,'owner',{request_id:key,expected_asr_sha256:asr,reason:'Missing speech'});
+ const first=await h.queue.repair.claim(jid,key,'relay-a');
+ await dbRun(h.db,"UPDATE media_asr_repairs SET worker_until='2000-01-01T00:00:00.000Z' WHERE request_id=?",[key]);
+ const second=await h.queue.repair.claim(jid,key,'relay-a');
+ assert.notEqual(first.worker_generation,second.worker_generation);
+ await assert.rejects(h.queue.repair.stage(jid,key,'relay-a',first.worker_generation,candidate,attestation(candidate)),{code:'MEDIA_ASR_REPAIR_LEASE'});
+ await h.queue.repair.stage(jid,key,'relay-a',second.worker_generation,candidate,attestation(candidate));
+ const pending=path.join(path.dirname(await h.queue.asrZipPath(jid)),sha(candidate)+'.zip');
+ await fs.promises.writeFile(pending,Buffer.from('tampered test fixture'));
+ await assert.rejects(h.queue.repair.confirm(jid,key,'owner',{owner_token:await ownerToken(h,key),expected_asr_sha256:asr,candidate_asr_sha256:sha(candidate)}),{code:'MEDIA_ASR_REPAIR_STORAGE'});
+ assert.equal((await h.queue.get(jid)).asr_zip_sha256,asr);
+ assert.deepEqual(await fs.promises.readFile(await h.queue.asrZipPath(jid)),h.demo[1]);
+});
+
+test('the owner confirms or cancels only the visible request generation; staged metadata never contains raw bytes',async t=>{
+ const h=await repairSetup(t),jid=h.job.job_id,key=repairKey(9),asr=h.job.asr_zip_sha256;
+ const screen=await h.queue.repair.describe(jid,'owner');
+ assert.equal(screen.current_asr_sha256,asr);assert.equal(screen.can_request,true);assert.equal(screen.repair,null);
+ await assert.rejects(h.queue.repair.describe(jid,'other'),{code:'MEDIA_ASR_REPAIR_NOT_FOUND'});
+ assert.equal((await h.queue.repair.forQueue('other',[h.job]))[0].owner_asr_repair,undefined);
+ assert.ok((await h.queue.repair.forQueue('owner',[h.job]))[0].owner_asr_repair);
+ const created=await h.queue.repair.create(jid,'owner',{request_id:key,expected_asr_sha256:asr,reason:'Missing opening line'});
+ const [,candidate]=repairedSample(repairVideo,h.src('שלום חדש'));
+ const c=await h.queue.repair.claim(jid,key,'relay-a');
+ await assert.rejects(h.queue.repair.stage(jid,key,'relay-a',c.worker_generation,candidate,'e30'),{code:'MEDIA_ASR_REPAIR_PROOF'});
+ assert.equal(c.owner_token,undefined);
+ const [,unchecked]=sample(repairVideo,1,h.src('טקסט ללא בדיקה'));
+ await assert.rejects(h.queue.repair.stage(jid,key,'relay-a',c.worker_generation,unchecked,attestation(unchecked)),{code:'MEDIA_ASR_REPAIR_PROOF'});
+ const stage=await h.queue.repair.stage(jid,key,'relay-a',c.worker_generation,candidate,attestation(candidate));
+ assert.equal(stage.owner_token,undefined);
+ const after=await h.queue.repair.describe(jid,'owner');
+ assert.equal(after.can_confirm,true);
+ assert.equal(after.repair.reason,'Missing opening line');
+ assert.equal(after.repair.previous_asr_sha256,asr);
+ assert.notEqual(after.repair.owner_token,created.owner_token);
+ assert.equal(after.repair.archive,undefined);assert.equal(after.repair.bytes,undefined);
+ const input={expected_asr_sha256:asr,candidate_asr_sha256:sha(candidate),owner_token:created.owner_token};
+ await assert.rejects(h.queue.repair.confirm(jid,key,'owner',input),{code:'MEDIA_ASR_REPAIR_STALE'});
+ await assert.rejects(h.queue.repair.cancel(jid,key,'owner',input),{code:'MEDIA_ASR_REPAIR_STALE'});
+ await h.queue.repair.confirm(jid,key,'owner',{...input,owner_token:after.repair.owner_token});
+ assert.equal((await h.queue.get(jid)).asr_zip_sha256,sha(candidate));
+});
+
+test('owner-requested repair accepts exact audio-only proof but not changed inventory',async t=>{
+ const {audioOnlyZip}=require('./helpers/mediaAudioOnlyFixture.cjs');
+ const h=await repairSetup(t),jid=h.job.job_id,key=repairKey(22),oldAsr=h.job.asr_zip_sha256;
+ await dbRun(h.db,'UPDATE media_jobs SET duration_sec=NULL WHERE job_id=?',[jid]);
+ const {bytes,encode,proof}=audioOnlyZip(repairVideo,{audio:sha(repairVideo)});
+ await h.queue.repair.create(jid,'owner',{request_id:key,expected_asr_sha256:oldAsr,reason:'Missing speech'});
+ const claim=await h.queue.repair.claim(jid,key,'relay-a');
+ const stage=attestation=>h.queue.repair.stage(jid,key,'relay-a',claim.worker_generation,bytes,attestation);
+ await assert.rejects(stage(encode({inventory_sha256:'d'.repeat(64)})),{code:'MEDIA_ASR_REPAIR_PROOF'});
+ const staged=await stage(encode());
+ assert.deepEqual(staged.evidence.preflight,{version:1,mode:'audio_only',caption_state:'confirmed_absent',
+   inventory_sha256:proof.inventory_sha256,unresolved:0});
+ assert.equal((await h.queue.get(jid)).asr_zip_sha256,oldAsr);
+ await h.queue.repair.confirm(jid,key,'owner',{owner_token:await ownerToken(h,key),expected_asr_sha256:oldAsr,candidate_asr_sha256:proof.zip_sha256});
+ assert.equal((await h.queue.get(jid)).asr_zip_sha256,proof.zip_sha256);
 });

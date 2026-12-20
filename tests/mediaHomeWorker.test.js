@@ -2,7 +2,7 @@
 // The home PC worker core (spec 2026-11-27 §5.3; plan M1 Task 4). yt-dlp, the ASR tool and the server are
 // stand-ins here: no network, no GPU.
 const test = require('node:test'), assert = require('node:assert/strict');
-const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), crypto = require('node:crypto');
 const AdmZip = require('adm-zip');
 const W = require('../mediaqueue/homeWorkerCore');
 
@@ -59,16 +59,17 @@ test('classifyYtDlpError', () => {
 function zipBytes() { const z = new AdmZip(); z.addFile('manifest.json', Buffer.from('{"completed":true}')); return z.toBuffer(); }
 function harness(t, { lease = { job_id: 'mj_0123456789abcdef', video_id: ID, url: 'https://www.youtube.com/watch?v=' + ID, attempts: 0 },
   ytMeta = { code: 0, stdout: JSON.stringify({ title: 'Сюжет', duration: 754.3, channel: 'Kan 11' }), stderr: '' },
-  ytDl = null, asr = { code: 0 }, asrOutput = 'zip', putStatus = 200, metaStepJob = null, ytdlpVersion = null, heartbeatMs = 0, ytDlDelayMs = 0 } = {}) {
+  ytDl = null, asr = { code: 0 }, asrOutput = 'zip', putStatus = 200, metaStepJob = null, ytdlpVersion = null, heartbeatMs = 0, ytDlDelayMs = 0, preflight = null, blockedAtCommit = false } = {}) {
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lp-worker-'));
   t.after(() => fs.rmSync(workDir, { recursive: true, force: true }));
   const calls = [], execs = [], written = {};
   const fetchImpl = async (url, init = {}) => {
     const u = new URL(url), body = init.body && !Buffer.isBuffer(init.body) && typeof init.body === 'string' ? JSON.parse(init.body) : init.body;
-    calls.push({ method: init.method, path: u.pathname, body, auth: init.headers && init.headers.authorization, type: init.headers && init.headers['content-type'] });
+    calls.push({ method: init.method, path: u.pathname, body, auth: init.headers?.authorization, type: init.headers?.['content-type'], attestation: init.headers?.['x-media-queue-preflight'] });
     const ok = s => new Response(JSON.stringify(s), { status: 200, headers: { 'content-type': 'application/json' } });
     if (u.pathname === '/api/media-queue/worker/lease') return ok({ ok: true, job: lease });
     if (u.pathname.endsWith('/asr-zip')) return new Response(JSON.stringify(putStatus === 200 ? { ok: true } : { ok: false, error: 'MEDIA_ASR_ZIP_INVALID' }), { status: putStatus });
+    if (blockedAtCommit && body?.detail === 'ASR_PREFLIGHT_VERIFIED') return new Response(JSON.stringify({ ok: false, error: 'MEDIA_JOB_NOT_LEASED' }), { status: 409 });
     if (metaStepJob && body && body.meta) return ok({ ok: true, job: metaStepJob });
     return ok({ ok: true, job: {} });
   };
@@ -86,10 +87,25 @@ function harness(t, { lease = { job_id: 'mj_0123456789abcdef', video_id: ID, url
     const audio = args[args.indexOf('--audio') + 1], dir = path.dirname(audio);
     if (asrOutput === 'zip') fs.writeFileSync(path.join(dir, ID + '_ASR.zip'), written.zip = zipBytes());
     if (asrOutput === 'partial') fs.writeFileSync(path.join(dir, ID + '_ASR_partial.zip'), zipBytes());
+    if (preflight) {
+      const archive_sha256 = crypto.createHash('sha256').update(written.zip || Buffer.alloc(0)).digest('hex');
+      const captions = Buffer.from('WEBVTT\nLanguage: iw');
+      const captions_sha256 = crypto.createHash('sha256').update(captions).digest('hex');
+      if (!preflight.noVtt) fs.writeFileSync(path.join(dir, ID + '_ASR.zip.original.iw-orig.vtt'), preflight.badVtt ? Buffer.from('bad') : captions);
+      const proof = { schema_version: 1, status: 'ready', archive_sha256, source_audio_sha256: 'b'.repeat(64), unresolved_issue_indices: [],
+        vtt: { state: 'ok', language: 'iw-orig', url: 'https://www.youtube.com/watch?v=' + ID, sha256: captions_sha256 },
+        ...preflight.proof };
+      if (!preflight.noProof) fs.writeFileSync(path.join(dir, ID + '_ASR.zip.preflight.json'), JSON.stringify(proof));
+      if (preflight.tamper) fs.appendFileSync(path.join(dir, ID + '_ASR.zip'), 'different bytes');
+      const report = { schema_version: 1, status: 'ready', video_id: ID, archive: ID + '_ASR.zip',
+        archive_sha256, unresolved: 0, ...preflight.report };
+      const marker = 'LP_ASR_PREFLIGHT ' + JSON.stringify(report);
+      return { code: asr.code, stdout: preflight.noMarker ? '' : preflight.duplicateMarker ? [marker, marker].join('\n') : marker, stderr: '' };
+    }
     return { code: asr.code, stdout: '', stderr: asr.code ? 'boom' : '' };
   };
   const run = () => W.runOnce({ origin: ORIGIN, key: KEY, workDir, asrRoot: ROOT, exec, fetch: fetchImpl, log: () => {},
-    readFile: () => JSON.stringify({ venv: 'F:\\venv' }), heartbeatMs, ytdlpVersion });
+    readFile: () => JSON.stringify({ venv: 'F:\\venv' }), heartbeatMs, ytdlpVersion, preflightCli: preflight ? undefined : null });
   return { run, calls, execs, workDir, written };
 }
 const steps = calls => calls.map(c => c.path.replace(/mj_[0-9a-f]+/, ':id') + (c.body && c.body.status ? ':' + c.body.status : '') + (c.body && c.body.code ? ':' + c.body.code : ''));
@@ -294,4 +310,101 @@ test('the lease is kept alive while the audio downloads', async t => {
   assert.equal(await h.run(), 'done');
   const beats = steps(h.calls).filter(s => s.endsWith('step:acquiring')).length;
   assert.ok(beats >= 4, 'beats: ' + beats);
+});
+
+
+// New workers are fail-closed; the original tests above explicitly exercise historical clients.
+test('site preflight: new worker runs shared Python bridge for owner and editor candidate sources, pins proof before upload', async t => {
+  for (const source of ['owner', 'dot']) {
+    const h = harness(t, { preflight: {}, lease: { source, job_id: 'mj_0123456789abcdef', video_id: ID,
+      url: 'https://www.youtube.com/watch?v=' + ID, attempts: 0 } });
+    assert.equal(await h.run(), 'done');
+    const asrCall = h.execs[2];
+    assert.match(asrCall.args[1], /home-worker-preflight\.py$/);
+    assert.deepEqual(asrCall.args.slice(-4), ['--video-id', ID, '--yt-dlp', 'yt-dlp']);
+    assert.equal(h.calls.findLast(c => c.method === 'POST').body.detail, 'ASR_PREFLIGHT_VERIFIED');
+    const put = h.calls.find(c => c.method === 'PUT');
+    assert.deepEqual(put.body, h.written.zip);
+    const attestation = JSON.parse(Buffer.from(put.attestation, 'base64url').toString('utf8'));
+    assert.equal(attestation.zip_sha256, crypto.createHash('sha256').update(put.body).digest('hex'));
+    assert.equal(attestation.audio_sha256, 'b'.repeat(64));
+    assert.equal(attestation.captions, 'iw-orig');
+    assert.equal(h.calls[0].body.asr_preflight_version, 1);
+  }
+});
+
+test('audio-only first transfer submits bound compact proof without a caption sidecar', async t => {
+  const inventory = { availability: 'public', extractor: 'Youtube', live_status: 'not_live',
+    track_languages: { automatic: ['en'], manual: [] }, video_id: ID };
+  const inventorySha = crypto.createHash('sha256').update(JSON.stringify(inventory)).digest('hex');
+  const proof = { mode: 'audio_only', video_id: ID, vtt: undefined, canonical_rows: 1,
+    inventory, caption: { state: 'confirmed_absent', inventory_sha256: inventorySha },
+    raw_windows_sha256: 'b'.repeat(64), raw_windows_file_sha256: 'c'.repeat(64), vad_sha256: 'd'.repeat(64),
+    bounded_target_count: 1, targeted_unique_seconds: 2, human_audio_verified: false, independent_lexical_validation: false };
+  const ready = harness(t, { preflight: { report: { mode: 'audio_only' }, proof, noVtt: true } });
+  assert.equal(await ready.run(), 'done');
+  const put = ready.calls.find(c => c.method === 'PUT');
+  const signed = JSON.parse(Buffer.from(put.attestation, 'base64url').toString('utf8'));
+  assert.equal(signed.mode, 'audio_only');
+  assert.equal(signed.inventory_sha256, inventorySha);
+  assert.equal(signed.windows_sha256, 'c'.repeat(64));
+  assert.equal(signed.captions_sha256, undefined);
+  for (const changes of [{ caption: { state: 'inventory_unknown', inventory_sha256: inventorySha } },
+    { caption: { state: 'confirmed_absent', inventory_sha256: 'e'.repeat(64) } },
+    { video_id: 'AAAAAAAAAAA' }, { independent_lexical_validation: true }]) {
+    const held = harness(t, { preflight: { report: { mode: 'audio_only' }, proof: { ...proof, ...changes }, noVtt: true } });
+    assert.equal(await held.run(), 'failed');
+    assert.equal(held.calls.some(c => c.method === 'PUT'), false);
+  }
+});
+
+test('site preflight: structural readiness does not authorize unknown, unresolved, replayed or changed ASR', async t => {
+  for (const [opts, code] of [
+    [{ report: { status: 'review_required', unresolved: 3 } }, 'ASR_PREFLIGHT_REVIEW'],
+    [{ report: { status: 'no_original_captions', unresolved: 1 } }, 'ASR_PREFLIGHT_NO_CAPTIONS'],
+    [{ report: { status: 'original_track_present', unresolved: 1 } }, 'ASR_PREFLIGHT_ORIGINAL_UNAVAILABLE'],
+    [{ report: { status: 'alternative_hebrew_track_present', unresolved: 1 } }, 'ASR_PREFLIGHT_ALTERNATE_HEBREW'],
+    [{ report: { status: 'inventory_unknown', unresolved: 1 } }, 'ASR_PREFLIGHT_INVENTORY_UNKNOWN'],
+    [{ proof: { unresolved_issue_indices: [1] } }, 'ASR_PREFLIGHT_INVALID'],
+    [{ proof: { vtt: { state: 'ok', language: 'en', url: 'https://youtube.invalid', sha256: 'a'.repeat(64) } } }, 'ASR_PREFLIGHT_INVALID'],
+    [{ noProof: true }, 'ASR_PREFLIGHT_INVALID'],
+    [{ noVtt: true }, 'ASR_PREFLIGHT_INVALID'],
+    [{ badVtt: true }, 'ASR_PREFLIGHT_INVALID'],
+    [{ noMarker: true }, 'ASR_PREFLIGHT_INVALID'],
+    [{ duplicateMarker: true }, 'ASR_PREFLIGHT_INVALID'],
+    [{ tamper: true }, 'ASR_PREFLIGHT_INVALID'],
+    [{ report: { archive: '../evil.zip' } }, 'ASR_PREFLIGHT_INVALID'],
+    [{ report: { video_id: 'AAAAAAAAAAA' } }, 'ASR_PREFLIGHT_INVALID'],
+  ]) {
+    const h = harness(t, { preflight: opts });
+    assert.equal(await h.run(), 'failed');
+    assert.equal(h.calls.at(-1).body.code, code);
+    assert.equal(h.calls.some(c => c.method === 'PUT'), false);
+  }
+});
+
+test('site preflight: provider refusal pauses locally without leasing a second job', async t => {
+  const h = harness(t, { preflight: { report: { status: 'network_paused' } } });
+  assert.equal(await h.run(), 'stop');
+  assert.equal(h.calls.at(-1).body.code, 'ASR_PREFLIGHT_PAUSED');
+  assert.equal(h.calls.at(-1).body.countAttempt, false);
+  const previous = h.calls.length;
+  assert.equal(await h.run(), 'idle');
+  assert.equal(h.calls.length, previous);
+  assert.equal(h.calls.some(c => c.method === 'PUT'), false);
+});
+
+test('site preflight: cancelled source lease prevents a verified archive from being sent', async t => {
+  const h = harness(t, { preflight: {}, blockedAtCommit: true });
+  await assert.rejects(h.run(), /MEDIA_JOB_NOT_LEASED/);
+  assert.equal(h.calls.some(c => c.method === 'PUT'), false);
+});
+
+test('site preflight: retry on cached audio never downloads the media again', async t => {
+  const h = harness(t, { preflight: {}, lease: { job_id: 'mj_0123456789abcdef', video_id: ID,
+    url: 'https://www.youtube.com/watch?v=' + ID, attempts: 1 } });
+  attempt(h.workDir, ID, 1, Date.now() - DAY, { [ID + '.m4a']: 'prior audio' });
+  assert.equal(await h.run(), 'done');
+  assert.equal(h.execs.filter(x => x.cmd === 'yt-dlp').length, 1);
+  assert.equal(h.execs.find(x => x.cmd === 'yt-dlp').args[0], '-J');
 });

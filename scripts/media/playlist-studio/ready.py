@@ -1,5 +1,6 @@
 """Pick finished ASR results without touching the active download/recognition queue."""
 import json
+import asr_preflight
 import os
 from pathlib import Path
 import queue
@@ -44,7 +45,7 @@ def completed_zip(root, vid, entry):
     path = folder / name
     if not path.is_file() or folders.linked(folder) or folders.linked(path) or folder.resolve().parent != root.resolve():
         return None
-    return path
+    return path if asr_preflight.verified_archive(path) else None
 
 
 def valid_result(path):

@@ -81,4 +81,25 @@ function windowIndex(zip) {
   return matches;
 }
 
-module.exports={validatedSegments,readSource};
+// Every original interval/text must be present verbatim modulo normalization; any
+// extra raw segment needs an exact decoded window in the trusted source ZIP.
+function matchesRawSegments(source,segments) {
+  if(!Array.isArray(segments)||segments.length<source.segments.length||segments.length>30000)return false;
+  const key=(start,end,text)=>JSON.stringify([start,end,clean(text)]);
+  const counts=new Map(), additions=new Set();
+  for(const s of source.segments){
+    const k=key(ms(s.start),ms(s.end),s.text);
+    counts.set(k,(counts.get(k)||0)+1);
+  }
+  for(const s of segments){
+    if(!Number.isSafeInteger(s?.start_ms)||!Number.isSafeInteger(s?.end_ms)||!clean(s.text))return false;
+    const k=key(s.start_ms,s.end_ms,s.text),n=counts.get(k)||0;
+    if(n>0)counts.set(k,n-1);
+    else{
+      if(additions.has(k)||!source.windowFor(s.start_ms,s.end_ms,s.text))return false;
+      additions.add(k);
+    }
+  }
+  return [...counts.values()].every(n=>n===0);
+}
+module.exports={validatedSegments,readSource,matchesRawSegments};
