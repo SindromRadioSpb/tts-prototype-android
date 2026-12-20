@@ -106,9 +106,10 @@
       delete document.body.dataset.check;
       if (location.hash.startsWith('#review=')) {
         const current=state().current, n=state().occurrence;
-        const row=PracticeBridge.examples().find(x=>x.id===current.id);
+        const slot=Number(new URLSearchParams(location.hash.slice(1)).get('slot')||0);
+        const row=PracticeBridge.examples().find(x=>x.id===current.id&&(x.slot||0)===slot);
         if (row) history.replaceState(null,'','/speaking.html#'+new URLSearchParams({
-          q:row.q,focus:row.id,prefixes:row.prefixes?'1':'0',hit:String(n||0)
+          q:row.q,focus:row.id,prefixes:row.prefixes?'1':'0',hit:String(n||0),...(row.reading?{reading:row.reading}:{})
         }));
       }
       $('skillTest').hidden=$('skillActions').hidden=true;

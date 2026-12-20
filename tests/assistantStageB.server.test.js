@@ -28,8 +28,8 @@ async function work({ options = {}, name = 'dot (ChatGPT)' } = {}) {
 }
 const full = (he, extra = {}) => ({ he_plain: he, he_niqqud: he, translit: 'x', translit_ru: 'х', ru: 'п', en: 'e', ...extra });
 
-test('instruction is version 22 and explains every option', () => {
-  assert.equal(INSTRUCTION_VERSION, 22);
+test('instruction is version 23 and explains every option', () => {
+  assert.equal(INSTRUCTION_VERSION, 23);
   const text = fs.readFileSync(path.join(__dirname, '..', 'assistant', 'instruction.md'), 'utf8');
   for (const k of ['niqqud', 'translit', 'en', 'context']) assert.match(text, new RegExp('options\\.' + k));
 });

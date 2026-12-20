@@ -254,7 +254,7 @@
       if(!list.length)return null;
       const box=el('div','saved-examples');box.append(text('shelfExplain'));
       for(const x of list.slice(0,12)) {
-        const params=new URLSearchParams({q:x.q,prefixes:x.prefixes?'1':'0',focus:x.id,hit:String(Number(x.occurrence)||0)});
+        const params=new URLSearchParams({q:x.q,prefixes:x.prefixes?'1':'0',focus:x.id,hit:String(Number(x.occurrence)||0),...(x.reading?{reading:x.reading}:{})});
         const a=link(String(x.form||x.q).slice(0,70)+' · '+String(x.title||'').slice(0,120),
           '/speaking.html#'+params,'saved-example','open');
         a.querySelector('span').dir='auto';

@@ -9,6 +9,7 @@ const { rowGlossKey } = require('../publication/glossRowKey');
 const Clock = require('../public/js/playback-source');
 const Timing = require('../public/js/row-word-timing');
 const { createHash } = require('node:crypto');
+const WordKeys = require('./spokenWordKeys');
 const plain = s => String(s || '').normalize('NFC').replace(/[\u0591-\u05bd\u05bf\u05c1\u05c2\u05c4\u05c5\u05c7]/gu, '')
   .replace(/['’]/g,'׳').replace(/"/g,'״').toLowerCase().replace(/ё/g, 'е');
 const russian = s => plain(s).match(/[а-я]+/gu) || [];
@@ -18,13 +19,7 @@ const keyOf = item => [item.slug, item.public_work_id, item.snapshot_sha256].joi
 const anchorKey = item => createHash('sha256').update(keyOf(item)).digest('hex').slice(0, 18);
 const anchor = (item, row) => anchorKey(item) + row.toString(16).padStart(6,'0');
 
-function queryTerms(query, prefixes) {
-  if (typeof query !== 'string' || query.length > 80) return [];
-  const q = plain(query.trim());
-  if (/^[а-я]{1,48}$/u.test(q)) return [q];
-  if (!/^[א-ת][א-ת׳״]{0,47}$/u.test(q)) return [];
-  return prefixes ? [q, ...Array.from('והבכלמש', p => p + q)] : [q];
-}
+const queryTerms = WordKeys.lookup;
 
 async function projection(text, item) {
   const rows = text.rows || [];
@@ -84,7 +79,7 @@ async function projection(text, item) {
 
 // One posting per term and row, even when the same word occurs twice or
 // vocalization omits a mater lectionis. The player exposes each occurrence.
-async function indexOfRows(view, {pack=true} = {}) {
+async function indexOfRows(view, {pack=true,layerOnly=false} = {}) {
   const chunks = [], batch = [];
   const postings = new Map(), rank = new Uint16Array(view.count);
   for (let i = 0; i < view.count; i++) {
@@ -95,7 +90,8 @@ async function indexOfRows(view, {pack=true} = {}) {
       batch.length = 0;
       await new Promise(resolve => setImmediate(resolve));
     }
-    const terms = new Set([...p.map(plain), ...tokens.map(plain), ...russian(ru)]);
+    const terms = layerOnly ? new Set() : new Set([...p.map(plain), ...tokens.map(plain), ...russian(ru)]);
+    WordKeys.add(terms,tokens,p,meanings);
     rank[i] = (pairs ? 0 : range ? 1000 : 2000) + (ru ? 0 : 100) + Math.min(99, Math.abs(p.length - 6));
     for (const term of terms) {
       const prior = postings.get(term);
@@ -122,7 +118,7 @@ function example(item, view, i, terms) {
   const canPlay = item.public_stream_allowed === 1 && !!r.range;
   const all = Morph.tokenize(r.text).filter(t => t.isWord);
   all.forEach(({text,start,end}, k) => {
-    if (!terms.includes(plain(text)) && !terms.includes(plain(r.p[k]))) return;
+    if (!WordKeys.matched(terms,text,r.p[k],meanings?.[k])) return;
     const pairs = canPlay && r.pairs;
     const clip = pairs && pairs[k];
     const context = pairs && [pairs[Math.max(0,k-2)][0], pairs[Math.min(pairs.length-1,k+2)][1]];
@@ -148,12 +144,16 @@ function selectRows(list, terms, indexFor, {focus,offset,limit}) {
     for (const term of terms) {
       const posting = idx.postings.get(term);
       if (posting == null) continue;
-      for (const row of typeof posting === 'number' ? [posting] : posting)
-        if (!hits.has(row)) hits.set(row, (item.public_stream_allowed === 1 ? idx.rank[row] : 2000) + (term === terms[0] ? 0 : 300));
+      const weight=WordKeys.prioritize(terms,term);
+      for (const row of typeof posting === 'number' ? [posting] : posting) {
+        const score=(item.public_stream_allowed===1 ? idx.rank[row] : 2000)+weight;
+        if(!hits.has(row)||score<hits.get(row))hits.set(row,score);
+      }
     }
     if (!hits.size) continue;
     const rows = [...hits.keys()].sort((a,b) => hits.get(a)-hits.get(b) || a-b);
-    groups.push({item, rows, rank:hits.get(rows[0]),
+    const split=terms[1]?.[0]==='G'?rows.findIndex(i=>hits.get(i)>=WordKeys.TRANSLATION_PENALTY):-1;
+    groups.push({item, rows, split, rank:hits.get(rows[0]),
       target:focus && anchorKey(item)===focus.slice(0,18) ? parseInt(focus.slice(18),16) : -1});
     total += rows.length;
   }
@@ -162,19 +162,27 @@ function selectRows(list, terms, indexFor, {focus,offset,limit}) {
   // resolves the exact snapshot and row, never the nearest surviving result.
   const page = [];
   let count = 0, found = false;
-  for (let k = 0, active = groups; active.length && (count < offset+limit || (focus && !found)); k++) {
-    const next = [];
-    for (const group of active) {
-      const {item,rows} = group, i = rows[k];
-      if (count >= offset && count < offset+limit) page.push({item,i});
-      if (focus && !found && group.target === i) {
-        found = true;
-        if (count < offset || count >= offset+limit) page.unshift({item,i});
+  // Rotate within each evidence class. A mere match in the whole Russian
+  // sentence must never displace a linked word, even on later pages.
+  const pools=terms[1]?.[0]==='G' ? [
+    groups.map(g=>({...g,rows:g.split<0?g.rows:g.rows.slice(0,g.split)})).filter(g=>g.rows.length),
+    groups.filter(g=>g.split>=0).map(g=>({...g,rows:g.rows.slice(g.split)}))
+  ] : [groups];
+  for(const pool of pools) {
+    for (let k = 0, active = pool; active.length && (count < offset+limit || (focus && !found)); k++) {
+      const next = [];
+      for (const group of active) {
+        const {item,rows} = group, i = rows[k];
+        if (count >= offset && count < offset+limit) page.push({item,i});
+        if (focus && !found && group.target === i) {
+          found = true;
+          if (count < offset || count >= offset+limit) page.unshift({item,i});
+        }
+        count++;
+        if (rows.length > k+1) next.push(group);
       }
-      count++;
-      if (rows.length > k+1) next.push(group);
+      active = next;
     }
-    active = next;
   }
   return { page, total, sources:groups.length, coverage };
 }
@@ -214,8 +222,8 @@ function createSpokenExamples({ catalog, read, maxSnapshots = 1024 }) {
     }).finally(() => { running = null; });
     return running;
   }
-  async function search({query, prefixes = false, offset = 0, limit = 10, focus = '', progressive = false} = {}) {
-    const terms = queryTerms(query, prefixes);
+  async function search({query, prefixes = false, reading='', offset = 0, limit = 10, focus = '', progressive = false} = {}) {
+    const terms = queryTerms(query, prefixes, reading);
     if (!terms.length || !Number.isSafeInteger(offset) || offset < 0 || !Number.isInteger(limit) || limit < 1 || limit > 12 ||
         typeof prefixes !== 'boolean' || typeof focus !== 'string' || (focus && !/^[0-9a-f]{24}$/.test(focus)))
       return {ok:false, error:'BAD_WORD_QUERY'};
@@ -236,9 +244,30 @@ function createSpokenExamples({ catalog, read, maxSnapshots = 1024 }) {
     }
     const {page,total,sources,coverage} = selectRows(list, terms, item => indexed.get(keyOf(item)), {focus,offset,limit});
     const examples = page.map(({item,i}) => example(item,indexed.get(keyOf(item)),i,terms));
-    return { ok:true, building, query:terms[0], total, sources, coverage, available:list.length,
+    return { ok:true, building, query:WordKeys.queryOf(terms), total, sources, coverage, available:list.length,
       next:offset+limit < total ? offset+limit : null, examples };
   }
+  search.forms=async queries=>{
+    if(!Array.isArray(queries)||!queries.length||queries.length>56 ||
+        queries.some(q=>typeof q!=='string'||!WordKeys.word.test(q)))return [];
+    const list=await catalog();
+    const entries=list.every(x=>cache.has(keyOf(x)))?cache:await prepare();
+    const latest=await catalog();
+    const allowed=new Set(queries), counts=new Map();
+    for (const item of latest) {
+      const idx=entries.get(keyOf(item));
+      if(!idx)continue;
+      for(const [term,hits] of idx.postings) {
+        const pair=WordKeys.split(term);
+        if(!pair||!allowed.has(pair.form))continue;
+        const row=counts.get(term)||{...pair,lines:0,sources:0};
+        row.lines+=typeof hits==='number'?1:hits.length;
+        row.sources++;
+        counts.set(term,row);
+      }
+    }
+    return Array.from(counts.values()).sort((a,b)=>b.lines-a.lines||a.reading.localeCompare(b.reading,'he'));
+  };
   search.prepare = async () => (await prepare()).size;
   return search;
 }

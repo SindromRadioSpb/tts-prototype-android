@@ -1407,21 +1407,22 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/practice-language.js?v=1070",
   "/js/practice-program.js?v=1070",
   "/js/practice-device.js?v=1070",
-  "/js/practice-audio.js?v=1070",
+  "/js/practice-audio.js?v=1071",
   "/js/practice-copy.js?v=1070",
   "/js/practice-ui.js?v=1070",
-  "/js/practice-panels.js?v=1070",
+  "/js/practice-panels.js?v=1071",
   "/js/practice.js?v=1070",
-  "/css/speaking.css?v=1070",
+  "/css/speaking.css?v=1071",
   "/js/speaking-core.js?v=1064",
-  "/js/speaking-copy.js?v=1070",
+  "/js/speaking-copy.js?v=1071",
   "/js/speaking-voice.js?v=1070",
   "/js/live-key-settings.js?v=1068",
   "/css/live-key-settings.css?v=1067",
   "/js/speaking-skills.js?v=1066",
-  "/js/speaking-check.js?v=1070",
-  "/js/practice-bridge.js?v=1070",
-  "/js/speaking.js?v=1070",
+  "/js/speaking-check.js?v=1071",
+  "/js/practice-bridge.js?v=1071",
+  "/js/spoken-readings.js?v=1071",
+  "/js/speaking.js?v=1071",
   "/dictionary.html",
   "/css/dictionary.css?v=770",
   "/js/dictionary-core.js?v=805",
@@ -2991,6 +2992,7 @@ require("./auth/googleSignInRoutes").mountGoogleSignIn(app, {
 // person's orders under /api/me/assistant. Materials land in the person's cloud copy of texts.
 const assistantApi = require("./assistant/routes").install(app, {
   spokenSearch: input => getPublicationRepo().searchSpokenExamples(input),
+  spokenForms: query => require('./db/spokenWordExplorer').explore(getPublicationRepo().searchSpokenExamples,{query,expand:true}),
   publicDirectory: require('./assistant/publicDirectory').createPublicDirectory({
     dataDir: DATA_DIR,
     rights: () => require('./db/publicationAgentRightsRepo').getPublicationAgentRightsRepo(),
@@ -5194,12 +5196,20 @@ app.get("/api/media/original-title", rlOriginalTitle, async (req, res) => {
   }
 });
 
+app.get('/api/mediatheque/word-forms', rlPublicCorpusRead, (req,res)=>publicCorpusRead(res,async repo=>{
+  res.set('Cache-Control','no-store');
+  if(!['0','1'].includes(req.query.expand??'0'))return res.status(400).json({ok:false,error:'BAD_WORD_QUERY'});
+  const data=await require('./db/spokenWordExplorer').explore(repo.searchSpokenExamples,{
+    query:req.query.q,expand:req.query.expand==='1'
+  });
+  return res.status(data.ok?200:data.error==='BAD_WORD_QUERY'?400:503).json(data);
+}));
 app.get('/api/mediatheque/examples', rlPublicCorpusRead, (req, res) => publicCorpusRead(res, async repo => {
   res.set('Cache-Control', 'no-store');
   const {q, prefixes = '0', offset = '0', focus = ''} = req.query;
   if (!['0','1'].includes(prefixes) || typeof offset !== 'string' || !/^\d{1,8}$/.test(offset))
     return res.status(400).json({ok:false,error:'BAD_WORD_QUERY'});
-  const data = await repo.searchSpokenExamples({query:q, prefixes:prefixes === '1', offset:Number(offset), focus,
+  const data = await repo.searchSpokenExamples({query:q, reading:req.query.reading, prefixes:prefixes === '1', offset:Number(offset), focus,
     progressive:req.query.progressive === '1' && offset === '0'});
   return res.status(data.ok ? 200 : 400).json(data);
 }));

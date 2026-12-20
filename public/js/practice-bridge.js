@@ -24,21 +24,23 @@
         if (!x.checks.includes(skill))continue;
         const state=S.status(x.skills,skill,now);
         if(state.due>now)continue;
-        choices.push({skill,id:x.id,rank:state.label==='needs'?0:state.label==='unknown'?2:1,due:state.due});
+        choices.push({skill,id:x.id,slot:x.slot,rank:state.label==='needs'?0:state.label==='unknown'?2:1,due:state.due});
       }
     }
     return choices.sort((a,b)=>a.rank-b.rank||a.due-b.due)[0]||null;
   }
   function link(row) {
     if(!row||!S.names.includes(row.skill)||!/^[a-f0-9]{24}$/.test(row.id))return '';
-    return '/speaking.html#'+new URLSearchParams({review:row.id,skill:row.skill});
+    return '/speaking.html#'+new URLSearchParams({review:row.id,skill:row.skill,...(row.slot?{slot:row.slot}:{})});
   }
   function resolve(rows,params){
     const id=params.get('review'),skill=params.get('skill');
     if (!S.names.includes(skill)||!id||!/^[a-f0-9]{24}$/.test(id))return null;
-    const x=rows.find(row=>row.id===id&&row.checks?.includes(skill));
+    const slot=Number(params.get('slot')||0);
+    if(!Number.isSafeInteger(slot)||slot<0)return null;
+    const x=rows.find(row=>row.id===id&&(row.slot||0)===slot&&row.checks?.includes(skill));
     if(!x)return null;
-    return {q:x.q,prefixes:!!x.prefixes,focus:id,hit:x.occurrence||0,skill};
+    return {q:x.q,prefixes:!!x.prefixes,focus:id,hit:x.occurrence||0,skill,...(x.reading?{reading:x.reading}:{})};
   }
   function lesson(course,word){
     if (!word?.form || !course?.lessons)return null;

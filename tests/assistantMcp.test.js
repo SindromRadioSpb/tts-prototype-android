@@ -10,14 +10,14 @@ function fakeWork(calls) {
   const answer = name => async (userId, ...a) => { calls.push([name, userId, ...a]); return name === 'nextOrder' ? { order: { order_id: 'o1', lines: ['שלום'] } } : name === 'createMaterial' ? (a[0].text === 'אין' ? { ok: false, error: 'CLOUD_CONSENT_REQUIRED' } : { ok: true, status: 'READY', order_id: 'ao_1', text_key: 'assistant:ao_1' }) : { ok: true, tool: name }; };
   return { createStudyChapter: async () => ({ok:true,text_key:'assistant:ao_guide'}), searchMaterials: async (uid, query) => { calls.push(['search', uid, query]); return { ok: true, matches: [{ title: 'Test', text_key: 'assistant:ao_test' }], more: false }; }, nextOrder: answer('nextOrder'), submitPart: answer('submitPart'), finishOrder: answer('finishOrder'), declineOrder: answer('declineOrder'), orderStatus: answer('orderStatus'), createMaterial: answer('createMaterial') };
 }
-async function harness({ receiver, spokenSearch, publicDirectory } = {}) {
+async function harness({ receiver, spokenSearch, spokenForms, publicDirectory } = {}) {
   const calls = [], events = [];
   const app = express();
   let base = '';
   installAssistantMcp(app, {
     origin: () => base,
     oauth: { ...(receiver !== undefined ? { connection: async () => (receiver ? { client_name: receiver, assistant_name: receiver } : null) } : {}), verifyBearer: async req => ({ 'Bearer tok-a': { user_id: 'ua', connection_id: 'c1', client_name: 'dot' }, 'Bearer tok-b': { user_id: 'ub', connection_id: 'c2', client_name: 'x' } })[req.get('authorization')] || null },
-    work: fakeWork(calls), spokenSearch, publicDirectory,
+    work: fakeWork(calls), spokenSearch, spokenForms, publicDirectory,
     videoEdits:Object.fromEntries(['read','preview','apply'].map(name=>[name,async (...args)=>{calls.push(['video:'+name,...args]);return {ok:true};}])),
     event: async (...a) => { events.push(a); },
   });
@@ -206,4 +206,28 @@ test('public discovery, bounded reading and role-play use the real authenticated
   assert.deepEqual(h.events,[]);assert.deepEqual(h.calls,[]);
   const unauth=await h.call('search_public_materials',{},'');
   assert.equal(unauth.status,401);
+});
+
+test('public video discovery preserves the requested vocalization and never silently mixes the selected reading in a role link', async t=>{
+  const id='a'.repeat(24),reading='סֵפֶר',calls=[];
+  const h=await harness({
+    spokenForms:async key=>{calls.push(key);return {ok:true,readings:[{form:key,reading,lines:1,sources:1}],families:[]};},
+    spokenSearch:async a=>{
+      calls.push(a);
+      return {ok:true,query:'ספר',total:1,examples:[{id,he:reading,ru:'книга',title:'test',line:2,
+        matches:[{start:0,end:reading.length,form:'ספר',meaning:'книга',clip:[0,500]}]}]};
+    }
+  });t.after(h.close);
+  const call=async(name,a)=>(await h.call(name,a)).body.result.structuredContent;
+  const found=await call('find_spoken_examples',{query:'ספר',reading,show_forms:true});
+  assert.equal(calls[0],'ספר');assert.equal(calls[1].reading,reading);
+  assert.equal(found.forms.readings[0].reading,reading);
+  assert.deepEqual(found.examples[0].words,[{form:'ספר',reading,meaning:'книга'}]);
+  const param=href=>new URLSearchParams(new URL(href).hash.slice(1));
+  assert.equal(param(found.examples[0].url).get('reading'),reading);
+  const turns=['מה קראת?','מה אהבת?','מה תרצה לקרוא מחר?'].map(question=>({question,starter:'אני…'}));
+  const scene=await call('prepare_spoken_dialogue',{query:'ספר',reading,example_id:id,turns});
+  assert.equal(param(scene.url).get('reading'),reading);
+  assert.equal((await call('find_spoken_examples',{query:'ספר',show_forms:'a'})).ok,false);
+  assert.deepEqual(h.events,[]);
 });
