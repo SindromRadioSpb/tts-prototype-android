@@ -18,7 +18,7 @@ if (-not (Test-Path -LiteralPath $wheel) -or (Get-FileHash -LiteralPath $wheel).
     if ((Get-FileHash -LiteralPath $download).Hash -ne $vlcHash) { throw 'VLC binding checksum mismatch' }
     Move-Item -LiteralPath $download -Destination $wheel -Force
 }
-$files = @('studio.py', 'archive.py', 'batch_asr.py', 'playlist_view.py', 'preview.py', 'mentor.py', 'folders.py', '..\..\..\mediaqueue\playlist_catalog.py', 'README.md')
+$files = @('studio.py', 'archive.py', 'batch_asr.py', 'playlist_view.py', 'preview.py', 'mentor.py', 'ready.py', 'folders.py', '..\..\..\mediaqueue\playlist_catalog.py', 'README.md')
 foreach ($file in $files) {
     $source = Join-Path $PSScriptRoot $file
     $name = Split-Path -Leaf $source
@@ -28,7 +28,7 @@ foreach ($file in $files) {
 }
 Push-Location -LiteralPath $target
 try {
-    & $python -X utf8 -B -c "import studio, archive, playlist_catalog, batch_asr, preview; assert batch_asr.tool.PARAMS['language']=='he'; assert batch_asr.windows.POLICY['core_seconds']==15; player = preview.vlc_instance(); player.release()"
+    & $python -X utf8 -B -c "import studio, archive, playlist_catalog, batch_asr, preview, ready; assert batch_asr.tool.PARAMS['language']=='he'; assert batch_asr.windows.POLICY['core_seconds']==15; player = preview.vlc_instance(); player.release()"
     if ($LASTEXITCODE) { throw 'ASR or UI import failed' }
 } finally { Pop-Location }
 $desktop = [Environment]::GetFolderPath('Desktop')

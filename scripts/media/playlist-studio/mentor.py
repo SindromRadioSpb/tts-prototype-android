@@ -79,19 +79,64 @@ def send(token, method, body, meta=None):
         raise TransferError("Нет связи с сервером") from None
 
 
-def upload(token, data, item):
+def read_token(state):
+    try:
+        return protect(base64.b64decode(state["key"]),True).decode() if state.get("key") else ""
+    except (ValueError,OSError):
+        return ""
+
+
+def upload(token, data, item, *, completed=None, receipts=None):
     root=directory(data)
     vid=item["video_id"]
-    archive=inspect_files(root,vid).archive
+    if completed:
+        archive, run = completed
+    else:
+        archive=inspect_files(root,vid).archive
+        run=read(root/"last-run.json",{}).get("results",{}).get(vid,{})
     if not archive or archive.stat().st_size>50*1024*1024:
         raise TransferError("Нужен готовый архив ASR до 50 МиБ")
     body=archive.read_bytes()
-    run=read(root/"last-run.json",{}).get("results",{}).get(vid,{})
+    digest=hashlib.sha256(body).hexdigest()
+    receipt=(receipts or {}).get(vid,{})
+    if receipt.get("zip_sha")==digest and receipt.get("asset_id"):
+        return receipt
     meta=dict(video_id=vid, url=video_url(vid),title=item["title"][:500],channel=data["channel"][:200],
               duration_sec=item.get("duration_sec"),playlist_id=data["playlist_id"],playlist=data["title"][:300],
-              position=item["index"],sha256=hashlib.sha256(body).hexdigest(),
+              position=item["index"],sha256=digest,
               retry_seconds=run.get("retry_seconds") if run.get("zip")==archive.name else None)
     return send(token,"archive",body,meta)
+
+
+def transfer_batch(token,data,items,mode,notify,*,completed=None,receipts=None):
+    """Use a fixed selection and never create a partial handoff."""
+    ids,errors=[],[]
+    key=data["playlist_id"]
+    for i,item in enumerate(items,1):
+        vid=item["video_id"]
+        notify("note",f"Передаю ASR   {i} из {len(items)}")
+        try:
+            kwargs={} if completed is None else {"completed":completed[vid],"receipts":receipts}
+            asset=upload(token,data,item,**kwargs)
+            ids.append(asset["asset_id"])
+            notify("stored",(key,vid,token))
+        except (OSError,ValueError,TransferError,KeyError) as exc:
+            errors.append(f"№ {item['index']} · {str(exc)[:90]}")
+        if i<len(items):
+            time.sleep(.45)
+    url=None
+    if ids and mode!="store" and not errors:
+        try:
+            receipt=send(token,"handoff",dict(ids=ids,playlist_id=key,course=mode=="course"))
+            if not re.fullmatch(r"mb_[0-9a-f]{32}",receipt.get("batch_id","")):
+                raise TransferError("Не удалось получить ссылку на состав задания")
+            url=SITE+"/mediatheque.html?mentor_request="+receipt["batch_id"]
+        except (TransferError,ValueError,OSError) as exc:
+            errors.append(str(exc)[:100])
+    note=f"В архиве {len(ids)} из {len(items)}"
+    if errors:
+        note+=" · "+errors[0]
+    return note,url,not errors
 
 
 class Connection:
@@ -99,12 +144,8 @@ class Connection:
         self.app=app
         self.win=app.win
         self.state=read(STATE,{})
-        self.token=""
-        try:
-            if self.state.get("key"):
-                self.token=protect(base64.b64decode(self.state["key"]),True).decode()
-        except (ValueError,OSError):
-            self.state={}
+        self.token=read_token(self.state)
+        self.picker=None
         self.linked=False
         self.receipts={}
         self.queue=queue.Queue()
@@ -127,7 +168,12 @@ class Connection:
     def controls(self):
         self.connect.configure(text="Архив на сайте ↗" if self.linked else "Подключить ПК")
         self.check.configure(state="normal" if self.linked else "disabled")
-        self.transfer.configure(state="normal" if not self.syncing and self.app.chosen and not self.app.busy else "disabled")
+        running=self.app.busy and getattr(self.app,"running",False)
+        ready=sum(1 for vid in self.app.chosen if vid in getattr(self.app,"finished",()) and
+                  self.app.files.get(vid) and self.app.files[vid].archive) if running and self.app.asr.get() else 0
+        available=ready if self.app.busy else self.app.chosen
+        self.transfer.configure(text="Передать наставнику"+(f" · {ready}" if running else ""),
+                                state="normal" if available and not self.syncing else "disabled")
         if hasattr(self.app,"change_path"):
             self.app.change_path.configure(state="normal" if self.app.data and not self.syncing and not self.app.busy else "disabled")
 
@@ -172,8 +218,17 @@ class Connection:
         webbrowser.open_new_tab(SITE+url)
 
     def assign(self):
+        if self.picker and not self.picker.closed:
+            self.picker.win.deiconify()
+            self.picker.win.lift()
+            return
         if not self.linked:
             self.pair()
+            return
+        if self.app.busy:
+            if getattr(self.app,"running",False) and not self.syncing:
+                from ready import ReadyWindow
+                self.picker=ReadyWindow(tk.Toplevel(self.win),self.app.data,self.token,self)
             return
         eligible=[item for item in self.app.items.values() if item["video_id"] in self.app.chosen and
                   self.app.files.get(item["video_id"]) and self.app.files[item["video_id"]].archive]
@@ -217,28 +272,10 @@ class Connection:
         self.controls()
         token=self.token
         def worker():
-            ids,errors=[],[]
-            url=None
+            note,url="Не удалось передать архивы",None
             try:
-                for i,item in enumerate(items,1):
-                    self.queue.put(("note",f"Передаю ASR   {i} из {len(items)}"))
-                    try:
-                        ids.append(upload(token,data,item)["asset_id"])
-                        self.queue.put(("stored",(key,item["video_id"],token)))
-                    except (OSError,ValueError,TransferError,KeyError) as e:
-                        errors.append(str(e)[:100])
-                    if i<len(items):
-                        time.sleep(.45)
-                if ids and mode!="store" and not errors:
-                    receipt=send(token,"handoff",dict(ids=ids,playlist_id=key,course=mode=="course"))
-                    if re.fullmatch(r"mb_[0-9a-f]{32}",receipt.get("batch_id","")):
-                        url=SITE+"/mediatheque.html?mentor_request="+receipt["batch_id"]
-            except (TransferError,ValueError,OSError) as e:
-                errors.append(str(e)[:100])
+                note,url,_=transfer_batch(token,data,items,mode,lambda k,v:self.queue.put((k,v)))
             finally:
-                note=f"В архиве {len(ids)} из {len(items)}"
-                if errors:
-                    note+=" · "+errors[0]
                 self.queue.put(("sent",(note,url)))
         threading.Thread(target=worker,daemon=True).start()
 

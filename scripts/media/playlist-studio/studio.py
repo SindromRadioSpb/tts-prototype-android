@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import queue
 import subprocess
+import sys
 import threading
 import tkinter as tk
 import webbrowser
@@ -75,7 +76,8 @@ class Studio:
                 self.status.set("Не удалось открыть папку плейлиста. " + str(exc))
         self.controls()
 
-    def configure(self):
+    @staticmethod
+    def configure():
         style = ttk.Style()
         style.theme_use("clam")
         style.configure(".", background=PAPER, foreground=INK, font=("Segoe UI", 10))
@@ -638,6 +640,7 @@ class Studio:
                 if state in ("done","error"):
                     self.finished.add(vid)
                     self.progress["value"] = len(self.finished)
+                    self.mentor.controls()
                 if not self.stop.is_set():
                     self.status.set(f"{len(self.finished)} из {len(self.chosen)}   ·   № {row}   ·   {detail}")
                 continue
@@ -685,13 +688,22 @@ class Studio:
 
 
 def main():
+    if "--ready" in sys.argv:
+        from ready import open_standalone
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        open_standalone(Studio.configure)
+        return
     BASE.mkdir(exist_ok=True, parents=True)
     with (BASE / ".studio.lock").open("a+b") as lock:
         lock.seek(0)
         try:
             msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
         except OSError:
-            messagebox.showinfo("LinguistPro", "Плейлисты уже открыты. Переключитесь в окно приложения.")
+            # A running copy still owns the GPU queue. Open just its completed
+            # results, including when that copy predates the new transfer UI.
+            from ready import open_standalone
+            ctypes.windll.shcore.SetProcessDpiAwareness(1)
+            open_standalone(Studio.configure)
             return
         ctypes.windll.shcore.SetProcessDpiAwareness(1)
         win = tk.Tk()
