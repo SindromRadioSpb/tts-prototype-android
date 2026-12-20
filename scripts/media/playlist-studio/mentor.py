@@ -128,6 +128,8 @@ class Connection:
         self.connect.configure(text="Архив на сайте ↗" if self.linked else "Подключить ПК")
         self.check.configure(state="normal" if self.linked else "disabled")
         self.transfer.configure(state="normal" if not self.syncing and self.app.chosen and not self.app.busy else "disabled")
+        if hasattr(self.app,"change_path"):
+            self.app.change_path.configure(state="normal" if self.app.data and not self.syncing and not self.app.busy else "disabled")
 
     def pair(self):
         if self.linked:
@@ -282,12 +284,12 @@ class Connection:
                         self.receipts=updated
                         self.app.render(keep=True)
             self.controls()
-        if self.linked and self.auto.get() and not self.syncing and time.monotonic()>=self.retry_at:
+        if self.linked and self.auto.get() and not self.syncing and not self.app.relocating and time.monotonic()>=self.retry_at:
             self.retry_at=time.monotonic()+60
             for key,ids in self.state.get("pending",{}).items():
                 if not ids or not re.fullmatch(r"[\w-]{8,96}",key):
                     continue
-                data=read(BASE/key/"playlist.json")
+                data=read(directory({"playlist_id":key})/"playlist.json")
                 if data and data.get("playlist_id")==key:
                     ready=[v for v in data["items"] if not v["reason"] and v["video_id"] in ids]
                     if ready:

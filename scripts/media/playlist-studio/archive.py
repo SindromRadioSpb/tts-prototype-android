@@ -14,6 +14,7 @@ if not (HERE / "playlist_catalog.py").is_file():
     sys.path.insert(0, str(HERE.parents[2] / "mediaqueue"))
 from playlist_catalog import LIST_ID, VIDEO_ID, FLAGS, catalog, playlist_id
 from batch_asr import tool, gpu_batch
+import folders
 
 BASE = Path(os.environ.get("LP_PLAYLIST_DIR", r"F:\LinguistPro_Playlists"))
 MODES = ("audio", "video", "both")
@@ -38,15 +39,12 @@ def save(path, data):
 
 
 def directory(data):
-    key = data["playlist_id"]
-    if not LIST_ID.fullmatch(key):
-        raise ValueError("Неверный идентификатор плейлиста")
-    return BASE / key
+    return folders.setting(BASE, data["playlist_id"])[0]
 
 
 def load_list(url):
     data = catalog(playlist_id(url))
-    save(directory(data) / "playlist.json", data)
+    folders.init_playlist(BASE, data)
     save(BASE / "last.json", {"playlist_id": data["playlist_id"]})
     return data
 
@@ -79,7 +77,7 @@ def valid_file(path, video=False):
 
 def download(folder, vid, video):
     # Fixed single-video URL and output path. Never run a playlist in download mode.
-    args = ["yt-dlp.exe", *FLAGS, "--no-playlist", "--no-progress", "--no-overwrites",
+    args = ["yt-dlp.exe", *FLAGS, "--encoding", "utf-8", "--no-playlist", "--no-progress", "--no-overwrites",
             "--match-filter", "!is_live & !is_upcoming & !post_live",
             "--ffmpeg-location", str(tool.FFMPEG.parent), "-P", str(folder), "-o", FORMAT,
             "-f", VIDEO if video else AUDIO, "--print", "after_move:filepath"]
@@ -166,11 +164,15 @@ def groups(items):
 
 
 def process(data, ids, mode, asr, stop, notify):
-    root = directory(data)
+    root, style = folders.setting(BASE, data["playlist_id"])
     wanted = set(ids)
     items = [x for x in data["items"] if x["video_id"] in wanted and not x["reason"]]
     if not items or len(items) != len(wanted) or mode not in MODES or any(not VIDEO_ID.fullmatch(x["video_id"]) for x in items):
         raise ValueError("Проверьте выбор")
+    if not root.exists() and not folders.path_key(BASE,data["playlist_id"]).exists():
+        root = folders.init_playlist(BASE, data)
+    folders.ensure_bound(root, data["playlist_id"])
+    folders.index.cache_clear()
     start = time.monotonic()
     run = {"mode": mode, "asr": asr, "ids": [x["video_id"] for x in items], "results": {},
            "started": datetime.datetime.now().isoformat(timespec="seconds")}
@@ -194,11 +196,10 @@ def process(data, ids, mode, asr, stop, notify):
                 if stop.is_set():
                     break
                 vid = item["video_id"]
-                if shutil.disk_usage(BASE).free < 3 * 1024**3:
+                if shutil.disk_usage(root).free < 3 * 1024**3:
                     raise OSError("Свободно менее 3 ГБ. Освободите место и продолжите.")
-                folder = root / vid
-                folder.mkdir(exist_ok=True)
-                info = run["results"][vid] = {"title": item["title"], "times": {}, "status": "loading"}
+                folder = folders.obtain(root, item, style)
+                info = run["results"][vid] = {"title": item["title"], "folder": folder.name, "times": {}, "status": "loading"}
                 try:
                     source = acquire(folder, vid, mode, info["times"], lambda s: notify(vid, "loading", s))
                     info["source"] = source.name

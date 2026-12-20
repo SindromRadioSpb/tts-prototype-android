@@ -7,6 +7,7 @@ from unittest.mock import patch
 import zipfile
 
 import archive
+import folders
 import batch_asr
 from playlist_view import Files, inspect_files, sorted_rows, video_url
 from preview import clip
@@ -21,6 +22,80 @@ def demo():
 
 
 class ArchiveTests(unittest.TestCase):
+    def test_playlist_root_and_material_name_survive_title_and_order_changes(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(archive, "BASE", Path(tmp)):
+            data=demo()
+            data["title"]="מילים / Мультфильмы"
+            item=data["items"][0]
+            item["title"]="פרק: \"יום\" | אביב? 🧽"
+            root=folders.init_playlist(Path(tmp),data)
+            self.assertEqual(root.name,"מילים — Мультфильмы")
+            first=folders.obtain(root,item,"number")
+            self.assertTrue(first.name.startswith("001 — פרק"))
+            self.assertIsNone(folders.BAD.search(first.name))
+            (first/(ONE+".m4a")).write_bytes(b"fixture")
+            item.update(index=20,title="Новый заголовок")
+            data["title"]="Другое имя"
+            self.assertEqual(folders.init_playlist(Path(tmp),data),root)
+            self.assertEqual(folders.obtain(root,item,"number"),first)
+            self.assertEqual(inspect_files(root,ONE).audio,first/(ONE+".m4a"))
+            self.assertIn(video_url(ONE),(first/folders.MARKER).read_text(encoding="utf8"))
+
+    def test_duplicate_and_reserved_titles_stay_distinct_and_bounded(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            self.assertEqual(folders.safe("CON","Видео"),"_CON")
+            self.assertEqual(folders.safe("..","Видео"),"Видео")
+            for title in ("Тест/урок", "Вопрос? "*90, "🧽"*200):
+                path=folders.material_name(root,dict(index=9,video_id=ONE,title=title))
+                self.assertLessEqual(folders.units(root/path),folders.MAX_MATERIAL)
+                self.assertFalse(folders.BAD.search(path))
+            a,b=demo()["items"]
+            a["title"]=b["title"]="Одинаково"
+            first=folders.obtain(root,a,"title")
+            second=folders.obtain(root,b,"title")
+            self.assertEqual((first.name,second.name),("Одинаково","Одинаково (2)"))
+            folders.index.cache_clear()
+            self.assertEqual(folders.item_folder(root,TWO),second)
+
+    def test_change_destination_keeps_ids_reports_and_ignores_unrelated_files(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(archive, "BASE", Path(tmp)):
+            data=demo()
+            old=Path(tmp)/KEY
+            (old/ONE).mkdir(parents=True)
+            (old/(ONE)/(ONE+".m4a")).write_bytes(b"audio")
+            (old/"note.txt").write_bytes(b"mine")
+            archive.save(old/"playlist.json",data)
+            archive.save(old/"last-run.json",{"ids":[ONE]})
+            new=Path(tmp)/"Мультфильмы"/"Губка Боб"
+            new.mkdir(parents=True)
+            folders.choose(Path(tmp),data,new,"number")
+            self.assertEqual(archive.directory(data),new)
+            self.assertEqual(inspect_files(new,ONE).audio.read_bytes(),b"audio")
+            self.assertEqual((old/"note.txt").read_bytes(),b"mine")
+            self.assertEqual(archive.read(new/"last-run.json")["ids"],[ONE])
+            folders.choose(Path(tmp),data,new,"title")
+            self.assertEqual(inspect_files(new,ONE).folder.name,"a")
+            self.assertFalse((new/TWO).exists())
+
+    def test_refuse_occupied_nested_folders_and_roll_back_failed_move(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(archive, "BASE", Path(tmp)):
+            data=demo()
+            root=folders.init_playlist(Path(tmp),data)
+            folder=folders.obtain(root,data["items"][0],"number")
+            dest=Path(tmp)/"full"
+            dest.mkdir()
+            (dest/"personal.txt").write_bytes(b"keep")
+            for bad in (dest,root/"inside",Path(tmp),Path("relative")):
+                with self.assertRaises(ValueError):
+                    folders.choose(Path(tmp),data,bad,"number")
+            with patch.object(folders,"remember",side_effect=OSError("busy")):
+                with self.assertRaises(OSError):
+                    folders.choose(Path(tmp),data,Path(tmp)/"new","number")
+            self.assertEqual(archive.directory(data),root)
+            self.assertTrue(folder.is_dir())
+            self.assertEqual((dest/"personal.txt").read_bytes(),b"keep")
+
     def test_visual_sort_keeps_stable_indices_and_unknown_times_last(self):
         rows = [dict(index=i,title="פרק " + str(n),duration_sec=s)
                 for i,(n,s) in enumerate([(11,95),(2,None),(1,24),(7,24)])]
@@ -97,8 +172,8 @@ class ArchiveTests(unittest.TestCase):
                     stop.set()
                 run = archive.process(demo(), [ONE,TWO], "audio", False, stop, pause)
                 self.assertNotIn(TWO, run["results"])
-                self.assertEqual(archive.read(Path(tmp)/KEY/"last-run.json")["ids"], [ONE,TWO])
-                self.assertEqual(len(list((Path(tmp)/KEY/"reports").glob("*.json"))), 2)
+                self.assertEqual(archive.read(archive.directory(demo())/"last-run.json")["ids"], [ONE,TWO])
+                self.assertEqual(len(list((archive.directory(demo())/"reports").glob("*.json"))), 2)
 
     def test_completed_zip_for_same_input_only(self):
         with tempfile.TemporaryDirectory() as tmp:

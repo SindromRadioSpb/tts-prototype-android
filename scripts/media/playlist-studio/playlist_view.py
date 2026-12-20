@@ -7,6 +7,7 @@ import unicodedata
 import zipfile
 
 from archive import CACHED, VIDEO_ID
+from folders import item_folder
 
 STATES = {"all": "Все статусы", "new": "Не скачано", "active": "В работе", "saved": "Скачано",
           "ready": "ASR готов", "pending": "На паузе", "error": "С ошибкой", "excluded": "Недоступно"}
@@ -80,7 +81,9 @@ class Files:
 def inspect_files(root, vid):
     if not VIDEO_ID.fullmatch(vid or ""):
         return Files()
-    folder = root / vid
+    folder = item_folder(root,vid)
+    if folder is None:
+        return Files()
     try:
         if not folder.is_dir() or folder.resolve().parent != root.resolve():
             return Files()
