@@ -40,14 +40,12 @@
     $('situationLink').href='/practice.html#'+new URLSearchParams({lesson:l.id,scene:'0',skill:'use',from:'word'});
     $('situationLink').textContent=t('practiceHall')+' · '+l.scenes[0].place+' ↗';
   }
-  const courseReady=fetch('/practice/course.json?v=1070',{credentials:'omit'}).then(r=>r.ok?r.json():null).then(data=>{
+  const courseReady=fetch('/practice/course.json?v=1073',{credentials:'omit'}).then(r=>r.ok?r.json():null).then(data=>{
     if(data?.schema==='practice.he-ru.1'){practiceCourse=data;updatePracticeLink();}
   }).catch(()=>{});
 
   function nextClip() {
-    const i=examples.indexOf(current);
-    return examples.slice(i+1).concat(examples.slice(0,i)).find(x=>
-      x.id!==current.id && x.range && (document.body.dataset.check!=='listen'||x.matches.some(m=>m.clip)));
+    return SpokenSkills.alternative(examples,current,occurrence,{blind:document.body.dataset.check==='listen'});
   }
   function showAlternative(key) {
     $('playerNote').textContent=t(key);
@@ -69,9 +67,14 @@
     if (voice.busy())return;
     const next=nextClip(),listening=document.body.dataset.check==='listen';
     if (!next)return;
-    select(next,0,Math.max(0,next.matches.findIndex(m=>m.clip)));
-    if(listening)skills.blind('listen');
-    else $('line').focus();
+    const previous=location.hash;
+    select(next.example,0,next.hit,listening);
+    if(listening){
+      skills.blind('listen');
+      if(document.body.dataset.check==='listen'){
+        history.replaceState(null,'','/speaking.html'+(previous.startsWith('#review=')?previous:''));
+      }
+    }else $('line').focus();
   };
   $('studyVoice').onclick=$('wordOnly').onclick=async e=>{
     if(voice.busy()||document.body.dataset.check)return;
@@ -406,18 +409,16 @@
     }
   }
   function otherSource(){
-    const i=examples.findIndex(x=>x.id===current?.id);
-    if(i<0 || !current.range)return null;
-    return examples.slice(i+1).concat(examples.slice(0,i)).find(x=>
-      x.videoId && x.videoId!==current.videoId && x.matches.some(m=>m.clip)) || null;
+    return current?.range?SpokenSkills.alternative(examples,current,occurrence,{differentVideo:true}):null;
   }
   $('another').onclick=()=>{
     if(voice.busy())return;
     const alternative=otherSource();
     if(!alternative)return;
-    const k=alternative.matches.findIndex(m=>m.clip);
-    select(alternative,0,k);
-    play(alternative.matches[k].context||alternative.matches[k].clip);
+    const {example,hit}=alternative;
+    select(example,0,hit);
+    const m=example.matches[hit];
+    play(m.expression?.clip||m.context||m.clip);
   };
   $('expressionPlay').onclick=()=>{
     const clip=current?.matches?.[occurrence]?.expression?.clip;
@@ -589,7 +590,7 @@
     $('more').hidden=next==null;
   }
   function select(x, requested, hit=0, blind=false) {
-    skills.exit();
+    skills.exit({reveal:!blind});
     destroyPlayer();
     current=x;
     occurrence=Number.isSafeInteger(hit) && hit>0 && hit<x.matches.length ? hit : 0;
@@ -627,7 +628,7 @@
     document.body.classList.toggle('pendingCheck',!!blind);
     if (!offset) {
       focusDialogue(false);
-      skills.exit();
+      skills.exit({reveal:false});
       destroyPlayer();
       voice.reset();
       workspace.hidden=true;

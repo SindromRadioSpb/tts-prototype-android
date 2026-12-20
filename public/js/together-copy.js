@@ -61,7 +61,7 @@
     checkSolo:["Проверить себя в Зале","Try a solo challenge","לבדוק את עצמי בחדר השיחה"],
     after:["Выберите новую ситуацию вместе или попробуйте ответить самостоятельно. Оценки за разговор не ставятся.","Try a new situation together or answer on your own. Pair practice is not scored.","בחרו יחד מצב חדש או ענו לבד. אין ציון על השיחה."],
     partnerLink:["Ссылка для собеседника","Partner’s link","קישור לשותף"],
-    scan:["Наведите камеру второго телефона на код или передайте ссылку. Откроется другая роль.","Scan with the other device or share the link. It opens the other role.","סרקו במכשיר השני או שלחו את הקישור. התפקיד השני ייפתח."],
+    scan:["Покажите код собеседнику или отправьте ссылку. На его экране откроется вторая роль.","Scan with the other device or share the link. It opens the other role.","סרקו במכשיר השני או שלחו את הקישור. התפקיד השני ייפתח."],
     privacy:["В ссылке только ситуация и роль. Ваш выбор, подсказки и результаты останутся у вас.","Only the situation and role are shared. Choices, hints and results stay with you.","הקישור מכיל רק את המצב והתפקיד. הבחירה, הרמזים והתוצאות נשארים אצלכם."],
     share:["Поделиться","Share","שיתוף"],
     copy:["Скопировать ссылку","Copy link","העתקת קישור"],

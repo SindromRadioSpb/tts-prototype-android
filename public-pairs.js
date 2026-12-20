@@ -2,7 +2,7 @@
 const course=require('./public/practice/course.json');
 // Editorial roles, ordered by the three scenes within each lesson.
 const roles={
-  'without':[["Бариста","Гость"],["Бариста","Гость","Кафе на пляже"],["Повар","Гость"]],
+  'without':[["Бариста","Гость"],["Бариста","Гость"],["Повар","Гость"]],
   'can':[["Официант","Гость"],["Преподаватель","Ученик"],["Организатор","Зритель"]],
   'have':[["Продавец","Покупатель"],["Кассир","Зритель"],["Библиотекарь","Читатель"]],
   'how-much':[["Продавец","Покупатель"],["Кассир","Пассажир"],["Ведущий встречи","Организатор"]],
@@ -36,7 +36,7 @@ const paths=['/together/',...scenarios];
 function activity(id,number) {
   if(!byLesson.has(id) || typeof number!=='string' || !/^[123]$/.test(number))return null;
   const l=byLesson.get(id),index=Number(number)-1,s=l.scenes[index];
-  const [lead,reply,place=s.place]=roles[id][index];
+  const [lead,reply]=roles[id][index],place=s.place;
   return {id,index,place,lead,reply,art:s.art,path:pathFor(id,index),
     swap:pathFor(id,(index+1)%3),check:(index+2)%3,lesson:l.title,
     track:course.tracks.find(x=>x.id===l.track).title,
@@ -104,7 +104,7 @@ function collection() {
     return `<section class="unit" id="${tr.id}" lang="ru" dir="ltr">
       <div class="unit-intro"><h2>${escape(tr.title)}</h2><p>${escape(tr.blurb)}</p></div>
       <div class="places">${list.map(l=>`<article><h3>${escape(l.title)}</h3>
-        <ul>${l.scenes.map((s,i)=>`<li><a href="${pathFor(l.id,i)}">${escape(roles[l.id][i][2]||s.place)}</a></li>`).join('')}</ul></article>`).join('')}
+        <ul>${l.scenes.map((s,i)=>`<li><a href="${pathFor(l.id,i)}">${escape(s.place)}</a></li>`).join('')}</ul></article>`).join('')}
       </div>
     </section>`;
   });

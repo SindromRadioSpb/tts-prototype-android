@@ -106,7 +106,9 @@ async function journey(){
   await guest.click('[data-pick="1"]');await guest.snap('secret');
   assert.equal(await h.innerText('#turns'),hostBefore);
   assert.ok(!g.url().includes('pick')&&!g.url().includes('answer'));
-  await guest.invite();assert.equal(await g.inputValue('#inviteBody input'),invitation);
+  await guest.invite();
+  assert.ok(await g.isHidden('#turns'),'keep the selected detail hidden while showing a QR code');
+  assert.equal(await g.inputValue('#inviteBody input'),invitation);
   await g.evaluate(()=>window.cancelShare=true);await guest.click('#nativeShare');
   assert.equal(await g.innerText('.copy-feedback'),'');
   await guest.click('#leave');await guest.click('#coachPair');await guest.click('#copyInvite');

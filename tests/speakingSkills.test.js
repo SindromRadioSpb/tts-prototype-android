@@ -116,3 +116,19 @@ test('a school is not evidence for an isolated book, and only a contiguous phras
   assert.deepEqual(options.initial([school,book]),{example:book,hit:0});
   assert.equal(options.initial([school]).example,school);
 });
+
+test('audio fallback keeps the whole expression and clips with the right occurrence; blind checks never change the target',()=>{
+  const phrase=(id,form='בית ספר',sense='школа')=>{
+    const text='זה '+form+' חדש',start=text.indexOf('ספר');
+    return {id,he:text,plain:text,videoId:id,range:[0,1500],
+      matches:[{form:'ספר',start,end:start+3,clip:[700,900],expression:{he:form,plain:form,meaning:sense,start:3,end:3+form.length,clip:[250,900]}}]};
+  };
+  const a=phrase('a'),b=phrase('b','בית ספר','школа'),c=phrase('c','ספר תורה','свиток Торы');
+  const book={id:'z',videoId:'z',range:[0,900],plain:'ספר קטן היום',he:'ספר קטן היום',matches:[{form:'ספר',start:0,end:3,clip:[0,400],meaning:'книга'}]};
+  assert.equal(S.alternative([a,book,c,b],a,0,{differentVideo:true}).example,b);
+  assert.equal(S.alternative([a,book,c],a,0,{differentVideo:true}),null);
+  const changed={...book,id:'y',matches:[{...book.matches[0],meaning:'ספר אחר'}]};
+  assert.equal(S.alternative([book,a,changed],book,0,{blind:true}),null);
+  const second={...book,id:'x',matches:[{...book.matches[0],meaning:'другое'},book.matches[0]]};
+  assert.equal(S.alternative([book,a,changed,second],book,0,{blind:true}).hit,1);
+});

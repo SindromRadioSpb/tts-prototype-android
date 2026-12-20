@@ -69,6 +69,7 @@
 .turn-back{margin-top:12px;padding-inline:0}
 #audioNote:not(:empty){margin-top:12px;color:var(--red)}
 #partnerPanel{max-width:min(455px,94vw);padding:22px;max-height:92dvh;color:var(--ink);overflow:auto}
+body.practice-modal #turns {visibility:hidden}
 #partnerPanel::backdrop{background:rgb(12 28 49 / .78);backdrop-filter:blur(12px)}
 #inviteBody{margin-top:8px}
 #inviteBody .sub,#inviteBody .pair-note{font-size:.94rem}
@@ -137,6 +138,16 @@
   .pair-play .paper{padding-inline:14px}
   .pair-actions .pace{font-size:.91rem;padding-inline:11px}
   .pair-side .sub{line-height:1.45}
+}
+@media(max-height:760px){
+  #partnerPanel{padding:13px 16px;max-height:95dvh}
+  #partnerPanel h2{font-size:1.08rem}
+  .invite-code{margin-block:9px}
+  .invite-code canvas{width:min(100%,clamp(156px,26dvh,194px))}
+  #inviteBody{margin-top:4px}
+  #inviteBody .sub,#inviteBody .pair-note{font-size:.86rem;line-height:1.4}
+  .party .pair-actions{margin-block:9px}
+  .party .pair-actions>.primary,.party .pair-actions>.outlined{min-height:44px;padding:8px 10px}
 }
 @media(prefers-reduced-motion:no-preference){
   #roles a,.pick button{transition:background-color .13s,color .13s}

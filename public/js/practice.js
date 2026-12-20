@@ -649,7 +649,7 @@
     window.addEventListener('pagehide',()=>{confirm=null;feedbackDraft='';});
   }
   async function boot() {
-    const lessonFiles=['/practice/course.json?v=1070','/practice/clips.json?v=1070'];
+    const lessonFiles=['/practice/course.json?v=1073','/practice/clips.json?v=1070'];
     const fetchFile=async url=>{
       const r=await fetch(url,{credentials:'same-origin',referrerPolicy:'no-referrer'});
       if(!r.ok)throw Error('PRACTICE_RESOURCE');
