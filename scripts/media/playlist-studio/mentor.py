@@ -4,6 +4,8 @@ import asr_preflight
 import ctypes
 from ctypes import wintypes
 import hashlib
+import io
+import zipfile
 import json
 import os
 from pathlib import Path
@@ -88,12 +90,13 @@ def read_token(state):
 
 
 def upload(token, data, item, *, completed=None, receipts=None):
+    from ready import approved_current_legacy, legacy_parent_from_manifest, read_snapshot
     root=directory(data)
     vid=item["video_id"]
     if completed:
         archive, run = completed
     else:
-        archive=inspect_files(root,vid).archive
+        archive=approved_current_legacy(root,vid) or inspect_files(root,vid).archive
         run=read(root/"last-run.json",{}).get("results",{}).get(vid,{})
     if not archive or archive.stat().st_size>50*1024*1024:
         raise TransferError("Нужен готовый архив ASR до 50 МиБ")
@@ -101,10 +104,24 @@ def upload(token, data, item, *, completed=None, receipts=None):
         raise TransferError("ASR не прошёл проверку или изменился. Передача остановлена.")
     body=archive.read_bytes()
     # Check the exact bytes being sent, not just the previous path contents.
-    proof=json.loads(asr_preflight.proof_path(archive).read_text(encoding="utf-8"))
+    proof=read_snapshot(asr_preflight.proof_path(archive))
     if hashlib.sha256(body).hexdigest()!=proof.get("archive_sha256"):
         raise TransferError("ASR изменился после проверки. Передача остановлена.")
     digest=hashlib.sha256(body).hexdigest()
+    try:
+        with zipfile.ZipFile(io.BytesIO(body)) as z:
+            if z.getinfo("manifest.json").file_size > 1024 * 1024:
+                raise ValueError("manifest")
+            parent = legacy_parent_from_manifest(json.loads(z.read("manifest.json")))
+    except (OSError, AttributeError, KeyError, ValueError, TypeError, zipfile.BadZipFile):
+        raise TransferError("Не удалось подтвердить манифест ASR ZIP.") from None
+    # Check every route, including the general Studio fallback and receipt reuse.
+    sidecar_parent = proof.get("parent_archive_sha256")
+    if parent is not None or sidecar_parent is not None:
+        if (parent is None or parent != sidecar_parent or
+            approved_current_legacy(root, vid, parent) != archive or
+            asr_preflight.digest(archive) != digest):
+            raise TransferError("Повторная проверка ASR не связана с текущим исходным архивом. Передача остановлена.")
     receipt=(receipts or {}).get(vid,{})
     if receipt.get("zip_sha")==digest and receipt.get("asset_id"):
         return receipt

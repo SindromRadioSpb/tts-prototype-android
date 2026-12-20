@@ -141,6 +141,9 @@ def archived(folder, source):
         try:
             with zipfile.ZipFile(path) as z:
                 manifest = json.loads(z.read("manifest.json"))
+                # Legacy derivatives are Ready only through a matching local parent receipt.
+                if "legacy_preflight" in manifest:
+                    continue
                 if (manifest["completed"] is True and manifest["processing_profile"] == "windowed-review"
                         and manifest["model"]["id"] == tool.MODEL_ID and manifest["model"]["commit"] == tool.REVISION
                         and manifest["audio"]["sha256"] == tool.digest(source)

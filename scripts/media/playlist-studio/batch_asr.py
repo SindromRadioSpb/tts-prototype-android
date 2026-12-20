@@ -30,11 +30,17 @@ class WarmBackend(Windowed):
 
     def transcribe(self, pcm):
         original, info = super().transcribe(pcm)
+        return self.preflight_from_original(pcm, original, info)
+
+    def preflight_from_original(self, pcm, original, info, *, decoder=None):
+        """Apply normal preflight to an already verified canonical baseline."""
         def generate():
             import numpy as np
             rows = list(original)
             self.preflight_original = rows
             def decode(start, end, beam):
+                if decoder is not None:
+                    return decoder(start,end,beam)
                 lo, hi = round(start*16000), round(end*16000)
                 self.ct2.set_random_seed(tool.SEED)
                 it, _ = self.model.transcribe(np.array(pcm[lo:hi]), **dict(

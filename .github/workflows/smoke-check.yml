@@ -48,6 +48,10 @@ jobs:
           python -B -m unittest discover -s tests -p 'test_*.py'
           python -B -m unittest test_home_worker_preflight
 
+      - name: Playlists legacy archive and transfer contract (synthetic only)
+        working-directory: scripts/media/playlist-studio
+        run: python -S -B run_legacy_contract_tests.py
+
       - name: API and migration smoke (disposable server)
         run: npm run test:api-smoke
 
