@@ -198,7 +198,7 @@ class Test(unittest.TestCase):
    backend=batch_asr.WarmBackend.__new__(batch_asr.WarmBackend);backend.job=folder;backend.event=lambda _:None
    backend.preflight_stop=threading.Event();backend.preflight_source_sha="a"*64
    backend.preflight_vtt={"state":"ok","language":"iw-orig","sha256":"b"*64,"url":"https://www.youtube.com/watch?v=abcdefghijk","_raw":b"external VTT bytes"}
-   with patch.object(batch_asr.Windowed,"transcribe",lambda this,pcm:(iter(rows),{})), patch.object(q,"run",return_value=(rows,status)):
+   with patch.dict(sys.modules, {"numpy": object()}), patch.object(batch_asr.Windowed,"transcribe",lambda this,pcm:(iter(rows),{})), patch.object(q,"run",return_value=(rows,status)):
     stream,_=backend.transcribe([0]*16000);self.assertEqual(list(stream),rows)
    review=json.loads((folder/"review.json").read_text(encoding="utf-8"))
    proof=review["preflight_v1"];self.assertEqual(proof["source_audio_sha256"],"a"*64)
