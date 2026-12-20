@@ -12,6 +12,11 @@ const API = '/api/media-queue/worker';
 const PREFLIGHT_CLI = path.join(__dirname, '..', 'scripts', 'media', 'playlist-studio', 'home-worker-preflight.py');
 const PREFLIGHT_PREFIX = 'LP_ASR_PREFLIGHT ';
 const PREFLIGHT_PAUSE_MS = 30 * 60 * 1000;
+const CAPTION_REVIEW_CODES = Object.freeze({
+  original_track_present: 'ASR_PREFLIGHT_ORIGINAL_UNAVAILABLE',
+  alternative_hebrew_track_present: 'ASR_PREFLIGHT_ALTERNATE_HEBREW',
+  inventory_unknown: 'ASR_PREFLIGHT_INVENTORY_UNKNOWN',
+});
 const preflightPauseFile = dir => path.join(dir, 'asr-preflight-provider-pause.json');
 
 function providerPreflightPaused(dir, now) {
@@ -28,7 +33,7 @@ function parsePreflightReceipt(stdout, videoId) {
   try {
     const report = JSON.parse(markers[0].slice(PREFLIGHT_PREFIX.length));
     if (report.schema_version !== 1 || report.video_id !== videoId ||
-        !['ready', 'review_required', 'no_original_captions', 'network_paused', 'network_review_required', 'busy', 'invalid', 'cancelled'].includes(report.status)) return null;
+        !['ready', 'review_required', 'no_original_captions', 'network_paused', 'network_review_required', 'busy', 'invalid', 'cancelled', ...Object.keys(CAPTION_REVIEW_CODES)].includes(report.status)) return null;
     return report;
   } catch { return null; }
 }
@@ -304,8 +309,12 @@ async function runOnce({ origin, key, workDir, asrRoot, exec, fetch = globalThis
       await failWith('ASR_PREFLIGHT_CANCELLED', null, true, false);
       return 'stop';
     }
+    if (receipt && Object.hasOwn(CAPTION_REVIEW_CODES, receipt.status)) {
+      await failWith(CAPTION_REVIEW_CODES[receipt.status], 'Baseline ASR and audio retained locally', false, false);
+      return 'failed';
+    }
     if (receipt?.status === 'no_original_captions') {
-      await failWith('ASR_PREFLIGHT_NO_CAPTIONS', 'No original Hebrew automatic captions; baseline ASR and audio retained locally', false, false);
+      await failWith('ASR_PREFLIGHT_NO_CAPTIONS', 'Original Hebrew captions not available to the worker; baseline ASR and audio retained locally', false, false);
       return 'failed';
     }
     if (receipt?.status === 'review_required') {

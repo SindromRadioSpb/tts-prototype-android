@@ -13,6 +13,11 @@ POLICY = {"sample_rate": 16000, "vad_uncovered_min_s": .30, "short_word_min_s": 
 HE = re.compile(r"^(?:iw|he|heb)(?:$|[-_])", re.I)
 HASH = re.compile(r"[0-9a-f]{64}\Z")
 ABSENT = "confirmed_absent"
+CAPTION_INVENTORY_HOLDS = {
+    "original_track_present": "Исходная дорожка заявлена, но её не удалось получить.",
+    "alternative_hebrew_track_present": "Найдена другая дорожка на иврите, без исходных автосубтитров.",
+    "inventory_unknown": "Не удалось подтвердить список дорожек субтитров.",
+}
 
 def _json_hash(obj):
     return hashlib.sha256(json.dumps(obj,ensure_ascii=False,sort_keys=True,separators=(",",":")).encode("utf-8")).hexdigest()
@@ -73,7 +78,7 @@ def inventory_for_missing_caption(caption, vid, *, stop=None, yt_dlp="yt-dlp.exe
     if inventory["state"] == "cancelled":
         return {"state": "cancelled"}
     # No usable caption signal, but never promote this outcome to audio-only.
-    return {"state": "vtt_unavailable"}
+    return {"state": inventory["state"] if inventory["state"] in CAPTION_INVENTORY_HOLDS else "inventory_unknown"}
 
 
 def _union(spans):

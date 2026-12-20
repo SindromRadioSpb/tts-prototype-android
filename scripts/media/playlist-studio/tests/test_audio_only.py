@@ -1,7 +1,27 @@
 import json, pathlib, subprocess, sys, threading, unittest
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]))
-from audio_only_preflight import confirm_missing_track,run_audio_only
+from audio_only_preflight import confirm_missing_track, inventory_for_missing_caption, run_audio_only
 VID='abcdefghijk'; SHA='a'*64
+
+
+class InventoryHandoffTests(unittest.TestCase):
+ def test_positively_distinguish_missing_from_unreadable_alternate_or_unknown(self):
+  from unittest.mock import patch
+  missing = {"state": "vtt_unavailable"}
+  for reason in ("confirmed_absent", "original_track_present", "alternative_hebrew_track_present",
+                 "inventory_unknown", "provider_paused", "cancelled"):
+   with self.subTest(reason=reason), patch("audio_only_preflight.confirm_missing_track",
+                                          return_value={"state": reason}) as queried:
+    outcome = inventory_for_missing_caption(missing, VID, yt_dlp="fixture-executable")
+    expected = {"confirmed_absent": "audio_only", "provider_paused": "network_paused"}.get(reason, reason)
+    self.assertEqual(outcome["state"], expected)
+    self.assertEqual("inventory" in outcome, reason == "confirmed_absent")
+    self.assertEqual(queried.call_args.kwargs["yt_dlp"], "fixture-executable")
+  with patch("audio_only_preflight.confirm_missing_track") as queried:
+   for reason in ("ok", "network_paused", "network_review_required", "vtt_no_word_anchors", "vtt_invalid"):
+    self.assertEqual(inventory_for_missing_caption({"state": reason}, VID), {"state": reason})
+   queried.assert_not_called()
+
 def inv(available='public',tracks=None,subs=None,rc=0,error='',remove=()):
  a=dict(id=VID,extractor_key='Youtube',availability=available,duration=10,live_status='not_live',automatic_captions=tracks if tracks is not None else {},subtitles=subs if subs is not None else {})
  for k in remove:a.pop(k)

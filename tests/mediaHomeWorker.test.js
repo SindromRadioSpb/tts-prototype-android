@@ -362,6 +362,9 @@ test('site preflight: structural readiness does not authorize unknown, unresolve
   for (const [opts, code] of [
     [{ report: { status: 'review_required', unresolved: 3 } }, 'ASR_PREFLIGHT_REVIEW'],
     [{ report: { status: 'no_original_captions', unresolved: 1 } }, 'ASR_PREFLIGHT_NO_CAPTIONS'],
+    [{ report: { status: 'original_track_present', unresolved: 1 } }, 'ASR_PREFLIGHT_ORIGINAL_UNAVAILABLE'],
+    [{ report: { status: 'alternative_hebrew_track_present', unresolved: 1 } }, 'ASR_PREFLIGHT_ALTERNATE_HEBREW'],
+    [{ report: { status: 'inventory_unknown', unresolved: 1 } }, 'ASR_PREFLIGHT_INVENTORY_UNKNOWN'],
     [{ proof: { unresolved_issue_indices: [1] } }, 'ASR_PREFLIGHT_INVALID'],
     [{ proof: { vtt: { state: 'ok', language: 'en', url: 'https://youtube.invalid', sha256: 'a'.repeat(64) } } }, 'ASR_PREFLIGHT_INVALID'],
     [{ noProof: true }, 'ASR_PREFLIGHT_INVALID'],

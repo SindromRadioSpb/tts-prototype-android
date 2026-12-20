@@ -79,10 +79,12 @@ class BridgeTest(unittest.TestCase):
     def test_missing_original_runs_baseline_but_does_not_emit_archive(self):
         with tempfile.TemporaryDirectory() as d:
             result = {"preflight_status": "review_required", "preflight_unresolved": 1}
-            report, leases = self.run_bridge(Path(d), {"state": "vtt_unavailable"}, result)
-            self.assertEqual(leases, [False])
-            self.assertEqual(report["status"], "no_original_captions")
-            self.assertNotIn("archive", report)
+            for reason in ("original_track_present", "alternative_hebrew_track_present", "inventory_unknown"):
+                report, leases = self.run_bridge(Path(d), {"state": "vtt_unavailable"}, result,
+                    inventory_result={"state": reason})
+                self.assertEqual(leases, [False])
+                self.assertEqual(report["status"], reason)
+                self.assertNotIn("archive", report)
             report, leases = self.run_bridge(Path(d), {"state": "network_review_required"}, None)
             self.assertEqual(leases, [])
             self.assertEqual(report["status"], "network_review_required")

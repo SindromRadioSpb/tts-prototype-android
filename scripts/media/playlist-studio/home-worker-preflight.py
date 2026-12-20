@@ -8,7 +8,7 @@ import threading
 from pathlib import Path
 
 import asr_preflight
-from audio_only_preflight import inventory_for_missing_caption
+from audio_only_preflight import CAPTION_INVENTORY_HOLDS, inventory_for_missing_caption
 
 
 MARKER = "LP_ASR_PREFLIGHT "
@@ -63,8 +63,8 @@ def main():
         if stop.is_set():
             emit(vid, "cancelled")
             return 0
-        if status == "review_required" and vtt["state"] == "vtt_unavailable":
-            emit(vid, "no_original_captions", unresolved=result["preflight_unresolved"])
+        if status in {"review_required", "ready"} and vtt["state"] in CAPTION_INVENTORY_HOLDS:
+            emit(vid, vtt["state"], unresolved=result["preflight_unresolved"])
             return 0
         if status != "ready":
             emit(vid, status, unresolved=result["preflight_unresolved"])

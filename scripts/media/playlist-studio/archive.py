@@ -1,7 +1,7 @@
 """Local, resumable playlist archive. No account, server or publishing capability."""
 import datetime
 import asr_preflight
-from audio_only_preflight import inventory_for_missing_caption
+from audio_only_preflight import CAPTION_INVENTORY_HOLDS, inventory_for_missing_caption
 import json
 import os
 from pathlib import Path
@@ -248,10 +248,15 @@ def process(data, ids, mode, asr, stop, notify):
                     try:
                         detail = timed(info["times"], "asr_total", lambda: recognize(source, caption))
                         info.update(detail)
+                        caption_issue = CAPTION_INVENTORY_HOLDS.get(caption["state"])
+                        if caption_issue:
+                            info["caption_inventory_issue"] = caption["state"]
                         if stop.is_set() or detail["preflight_status"]=="cancelled":
                             asr_preflight.revoke_fresh_proof(source.parent / detail["zip"],detail["preflight_archive_sha256"])
                             info["preflight_status"]="cancelled"
                             finish(vid, info, "review", "Проверка отменена. Архив сохранён, передача отключена.")
+                        elif detail["preflight_status"] != "ready" and caption_issue:
+                            finish(vid, info, "review", caption_issue + " Черновое ASR сохранено; отправка недоступна.")
                         elif detail["preflight_status"] == "ready":
                             finish(vid, info, "done", "ASR проверен — " + str(detail["words"]) + " слов")
                         else:
