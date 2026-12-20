@@ -18,7 +18,7 @@ VID = "dQw4w9WgXcQ"
 
 
 class BridgeTest(unittest.TestCase):
-    def run_bridge(self, root, captions, result, *, audio_sha=None, valid_audio_name=True):
+    def run_bridge(self, root, captions, result, *, audio_sha=None, valid_audio_name=True, inventory_result=None):
         audio = root / ((VID if valid_audio_name else "other") + ".m4a")
         audio.write_bytes(b"authorised local audio")
         argv = ["bridge", "--audio", str(audio), "--video-id", VID, "--yt-dlp", "fixed-yt-dlp.exe"]
@@ -27,7 +27,7 @@ class BridgeTest(unittest.TestCase):
             archive = root / result["zip"]
             archive.write_bytes(b"exact tested archive bytes")
             bridge.asr_preflight.proof_path(archive).write_text(json.dumps({
-                "schema_version": 1, "status": "ready",
+                "schema_version": 1, "status": "ready", **({"mode": "audio_only"} if inventory_result and inventory_result["state"] == "audio_only" else {}),
                 "archive_sha256": bridge.asr_preflight.digest(archive),
                 "source_audio_sha256": audio_sha or bridge.asr_preflight.digest(audio),
             }), encoding="utf-8")
@@ -42,11 +42,13 @@ class BridgeTest(unittest.TestCase):
         with patch.object(sys, "argv", argv), patch.object(bridge.signal, "signal"), \
                 patch.dict(sys.modules, {"batch_asr": types.SimpleNamespace(gpu_batch=fake_batch)}), \
                 patch.object(bridge.asr_preflight, "fetch", return_value=captions) as fetch, \
+                patch.object(bridge, "inventory_for_missing_caption", return_value=inventory_result or captions) as inventory, \
                 contextlib.redirect_stdout(output):
             self.assertEqual(bridge.main(), 0)
         if valid_audio_name:
             self.assertEqual(fetch.call_args.kwargs["yt_dlp"], "fixed-yt-dlp.exe")
             self.assertIsNotNone(fetch.call_args.kwargs["stop"])
+            self.assertEqual(inventory.call_args.kwargs["yt_dlp"], "fixed-yt-dlp.exe")
         else:
             fetch.assert_not_called()
         lines = output.getvalue().splitlines()
@@ -84,6 +86,18 @@ class BridgeTest(unittest.TestCase):
             report, leases = self.run_bridge(Path(d), {"state": "network_review_required"}, None)
             self.assertEqual(leases, [])
             self.assertEqual(report["status"], "network_review_required")
+
+    def test_confirmed_absence_may_use_real_audio_mode_and_pause_does_not(self):
+        with tempfile.TemporaryDirectory() as d:
+            report, leases = self.run_bridge(Path(d), {"state": "vtt_unavailable"},
+                {"preflight_status": "ready", "zip": VID + "_ASR.zip", "preflight_unresolved": 0},
+                inventory_result={"state": "audio_only"})
+            self.assertEqual(leases, [False])
+            self.assertEqual((report["status"], report["mode"]), ("ready", "audio_only"))
+            report, leases = self.run_bridge(Path(d), {"state": "vtt_unavailable"}, None,
+                inventory_result={"state": "network_paused"})
+            self.assertEqual(leases, [])
+            self.assertEqual(report["status"], "network_paused")
 
     def test_review_does_not_emit_candidate_path_and_busy_is_not_failure(self):
         result = {"preflight_status": "review_required", "zip": VID + "_ASR.zip", "preflight_unresolved": 3}

@@ -4,6 +4,7 @@
 // and hands in the ASR ZIP; the server never downloads from YouTube and never stores audio or video.
 const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
 const AdmZip = require('adm-zip');
+const { audioEvidence, windowsCover } = require('./asrAudioOnlyEvidence');
 const { dbGet, dbAll, dbRun } = require('../db/newsRepo');
 
 class MediaQueueError extends Error {
@@ -102,9 +103,25 @@ function inspectPreflightMembers(bytes, manifest, proof, job) {
     const report = JSON.parse(zip.readAsText('review.json')).preflight_v1;
     const decoded = JSON.parse(zip.readAsText('raw/segments.json'));
     const rows = Array.isArray(decoded) ? decoded : decoded.segments;
-    return report?.schema_version === 1 && report.status === 'ready' &&
-      report.source_audio_sha256 === proof.audio_sha256 && report.caption_language === 'iw-orig' &&
-      report.caption_sha256 === proof.captions_sha256 && report.caption_url === job.url &&
+    let signal;
+    if (proof.mode === 'audio_only') {
+      const evidence = audioEvidence(report, job.video_id);
+      signal = evidence && proof.captions === undefined && proof.captions_sha256 === undefined &&
+        Object.entries(evidence).every(([k, value]) => proof[k] === value) &&
+        windowsCover(zip.readFile('raw/windows.jsonl'), manifest.pcm.duration_seconds, evidence.windows_sha256) &&
+        Array.isArray(rows) && rows.every((row, i) => row && Number.isFinite(row.start) &&
+          (i === 0 || rows[i - 1].end <= row.start + 0.001) &&
+          Array.isArray(row.words) && row.words.every((word, j) => word && typeof word.word === 'string' && word.word.trim() &&
+            Number.isFinite(word.start) && Number.isFinite(word.end) && word.start >= row.start - 0.001 &&
+            word.start < word.end && word.end <= row.end + 0.001 &&
+            (j === 0 || row.words[j - 1].end <= word.start + 0.001)));
+    } else {
+      signal = proof.mode === undefined && report?.mode === undefined &&
+        proof.captions === 'iw-orig' && typeof proof.captions_sha256 === 'string' && /^[a-f0-9]{64}$/.test(proof.captions_sha256) &&
+        report?.caption_language === 'iw-orig' && report.caption_sha256 === proof.captions_sha256 && report.caption_url === job.url;
+    }
+    return signal && report?.schema_version === 1 && report.status === 'ready' &&
+      report.source_audio_sha256 === proof.audio_sha256 &&
       report.human_audio_verified === false && Array.isArray(report.unresolved_issue_indices) &&
       report.unresolved_issue_indices.length === 0 && Array.isArray(rows) &&
       rows.length > 0 && rows.length <= 30000 && Number.isFinite(manifest.pcm?.duration_seconds) &&
@@ -314,7 +331,6 @@ function createMediaQueue({ db, dataDir, now = () => Date.now(), preflightRequir
           manifest.processing_profile !== 'windowed-review' ||
           manifest.effective_transcribe_options?.language !== 'he' ||
           !new RegExp('^' + r.video_id + '_ASR(?:_[0-9]+)?\\.zip$').test(manifest.archive_name || '') ||
-          proof.captions !== 'iw-orig' || !sha256(proof.captions_sha256) ||
           !inspectPreflightMembers(bytes, manifest, proof, r)) fail('MEDIA_ASR_PREFLIGHT_INVALID', 422);
     }
     await fs.promises.mkdir(asrDir, { recursive: true });

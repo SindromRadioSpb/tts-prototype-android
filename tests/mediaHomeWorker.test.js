@@ -333,6 +333,31 @@ test('site preflight: new worker runs shared Python bridge for owner and editor 
   }
 });
 
+test('audio-only first transfer submits bound compact proof without a caption sidecar', async t => {
+  const inventory = { availability: 'public', extractor: 'Youtube', live_status: 'not_live',
+    track_languages: { automatic: ['en'], manual: [] }, video_id: ID };
+  const inventorySha = crypto.createHash('sha256').update(JSON.stringify(inventory)).digest('hex');
+  const proof = { mode: 'audio_only', video_id: ID, vtt: undefined, canonical_rows: 1,
+    inventory, caption: { state: 'confirmed_absent', inventory_sha256: inventorySha },
+    raw_windows_sha256: 'b'.repeat(64), raw_windows_file_sha256: 'c'.repeat(64), vad_sha256: 'd'.repeat(64),
+    bounded_target_count: 1, targeted_unique_seconds: 2, human_audio_verified: false, independent_lexical_validation: false };
+  const ready = harness(t, { preflight: { report: { mode: 'audio_only' }, proof, noVtt: true } });
+  assert.equal(await ready.run(), 'done');
+  const put = ready.calls.find(c => c.method === 'PUT');
+  const signed = JSON.parse(Buffer.from(put.attestation, 'base64url').toString('utf8'));
+  assert.equal(signed.mode, 'audio_only');
+  assert.equal(signed.inventory_sha256, inventorySha);
+  assert.equal(signed.windows_sha256, 'c'.repeat(64));
+  assert.equal(signed.captions_sha256, undefined);
+  for (const changes of [{ caption: { state: 'inventory_unknown', inventory_sha256: inventorySha } },
+    { caption: { state: 'confirmed_absent', inventory_sha256: 'e'.repeat(64) } },
+    { video_id: 'AAAAAAAAAAA' }, { independent_lexical_validation: true }]) {
+    const held = harness(t, { preflight: { report: { mode: 'audio_only' }, proof: { ...proof, ...changes }, noVtt: true } });
+    assert.equal(await held.run(), 'failed');
+    assert.equal(held.calls.some(c => c.method === 'PUT'), false);
+  }
+});
+
 test('site preflight: structural readiness does not authorize unknown, unresolved, replayed or changed ASR', async t => {
   for (const [opts, code] of [
     [{ report: { status: 'review_required', unresolved: 3 } }, 'ASR_PREFLIGHT_REVIEW'],

@@ -601,6 +601,64 @@ function commissionedZip(video, { omitEmbedded = false, unresolved = [], badFile
   return { bytes, proof, encode: edits => Buffer.from(JSON.stringify({ ...proof, ...edits })).toString('base64url') };
 }
 
+function audioOnlyZip(video, { invalidCoverage = false, invalidWord = false, alternateHebrew = false,
+  unresolved = [], overBudget = false, forgedWindowsSha = false } = {}) {
+  const audio = 'a'.repeat(64), vad = 'c'.repeat(64), duration = 18;
+  const inventory = { availability: 'public', extractor: 'Youtube', live_status: 'not_live',
+    track_languages: { automatic: ['en'], manual: alternateHebrew ? ['he-IL'] : [] }, video_id: video };
+  const inventoryHash = sha256(JSON.stringify(inventory));
+  const windows = [
+    { window_index: 0, core_start: 0, core_end: 15, status: 'decoded', model_segments_absolute: [] },
+    { window_index: 1, core_start: 15, core_end: duration, status: 'decoded', model_segments_absolute: [] },
+  ].slice(0, invalidCoverage ? 1 : 2).map(row => JSON.stringify(row)).join('\n') + '\n';
+  const windowsSha = forgedWindowsSha ? 'd'.repeat(64) : sha256(windows);
+  const row = { start: 0, end: 1, text: 'שלום', words: [{ word: 'שלום', start: 0.1, end: invalidWord ? 0.1 : 0.8 }] };
+  const report = { schema_version: 1, mode: 'audio_only', status: 'ready', video_id: video,
+    source_audio_sha256: audio, caption: { state: 'confirmed_absent', inventory_sha256: inventoryHash }, inventory,
+    raw_windows_sha256: 'b'.repeat(64), raw_windows_file_sha256: windowsSha, vad_sha256: vad,
+    bounded_target_count: overBudget ? 7 : 0, targeted_unique_seconds: overBudget ? 61 : 0, canonical_rows: 1,
+    human_audio_verified: false, independent_lexical_validation: false, unresolved_issue_indices: unresolved };
+  const members = { 'raw/segments.json': JSON.stringify({ segments: [row] }),
+    'raw/segments.jsonl': JSON.stringify(row), 'raw/windows.jsonl': windows,
+    'transcript.srt': 'fixture', 'qc.json': '{}', 'review.json': JSON.stringify({ preflight_v1: report }) };
+  const zip = new AdmZip(), files = {};
+  for (const [name, content] of Object.entries(members)) {
+    const b = Buffer.from(content);
+    files[name] = { bytes: b.length, sha256: sha256(b) };
+    zip.addFile(name, b);
+  }
+  zip.addFile('manifest.json', Buffer.from(JSON.stringify({ completed: true, processing_profile: 'windowed-review',
+    effective_transcribe_options: { language: 'he' }, archive_name: video + '_ASR.zip', segments: 1,
+    audio: { sha256: audio }, pcm: { belongs_to_audio_sha256: audio, duration_seconds: duration }, files })));
+  const bytes = zip.toBuffer();
+  const proof = { version: 1, mode: 'audio_only', status: 'ready', video_id: video, unresolved: 0,
+    audio_sha256: audio, zip_sha256: sha256(bytes), inventory_sha256: inventoryHash, windows_sha256: windowsSha,
+    vad_sha256: vad, bounded_target_count: report.bounded_target_count, targeted_unique_seconds: report.targeted_unique_seconds };
+  return { bytes, proof, encode: edits => Buffer.from(JSON.stringify({ ...proof, ...edits })).toString('base64url') };
+}
+
+test('audio-only attestation is source bound, never a substitute for missing or unsafe evidence', async t => {
+  const { queue } = await setup(t, '2026-11-27T08:00:00.000Z');
+  await enq(queue);
+  const lease = await queue.lease('relay', { preflightVersion: 1 });
+  const active = await queue.step(lease.job_id, 'relay', { status: 'asr', expected_lease_until: lease.lease_until });
+  const zip = audioOnlyZip(ID);
+  for (const changes of [{ inventory_sha256: 'd'.repeat(64) }, { vad_sha256: 'd'.repeat(64) },
+    { windows_sha256: 'd'.repeat(64) }, { captions: 'iw-orig' }, { mode: undefined }]) {
+    assert.deepEqual(await codeOf(queue.acceptAsrZip(active.job_id, 'relay', zip.bytes, active.lease_until, zip.encode(changes))),
+      ['MEDIA_ASR_PREFLIGHT_INVALID', 422]);
+  }
+  for (const opts of [{ invalidCoverage: true }, { invalidWord: true }, { alternateHebrew: true }, { unresolved: [0] },
+    { overBudget: true }, { forgedWindowsSha: true }]) {
+    const rejected = audioOnlyZip(ID, opts);
+    assert.deepEqual(await codeOf(queue.acceptAsrZip(active.job_id, 'relay', rejected.bytes, active.lease_until, rejected.encode())),
+      ['MEDIA_ASR_PREFLIGHT_INVALID', 422]);
+  }
+  const done = await queue.acceptAsrZip(active.job_id, 'relay', zip.bytes, active.lease_until, zip.encode());
+  assert.equal(done.status, 'asr_ready');
+  assert.equal(done.asr_zip_sha256, zip.proof.zip_sha256);
+});
+
 test('a cutover keeps older jobs compatible and does not lease new jobs to old workers', async t => {
   const cutoff = '2026-11-27T08:00:01.000Z';
   const { queue, clock } = await setup(t, cutoff);

@@ -5,6 +5,8 @@
 // yt-dlp flags are fixed here: no browser cookies, no playlists, no proxies. A refusal by YouTube is reported, never worked around.
 const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
 
+const { audioEvidence } = require('./asrAudioOnlyEvidence');
+
 const W = path.win32;
 const API = '/api/media-queue/worker';
 const PREFLIGHT_CLI = path.join(__dirname, '..', 'scripts', 'media', 'playlist-studio', 'home-worker-preflight.py');
@@ -38,24 +40,32 @@ function reviewedAsrBytes(dir, videoId, receipt) {
   if (typeof name !== 'string' || !name.startsWith(videoId) || !/^_ASR(?:_[0-9]+)?\.zip$/.test(name.slice(videoId.length))) return null;
   const file = path.join(dir, name), proofFile = file + '.preflight.json', captionFile = file + '.original.iw-orig.vtt';
   try {
-    const fileStat = fs.lstatSync(file), proofStat = fs.lstatSync(proofFile), captionStat = fs.lstatSync(captionFile);
+    const fileStat = fs.lstatSync(file), proofStat = fs.lstatSync(proofFile);
     if (!fileStat.isFile() || !proofStat.isFile() || fileStat.size <= 0 || fileStat.size > 50 * 1024 * 1024 ||
-        !captionStat.isFile() || captionStat.size <= 0 || captionStat.size > 5_000_000 ||
         proofStat.size <= 0 || proofStat.size > 2_000_000) return null;
     const proof = JSON.parse(fs.readFileSync(proofFile, 'utf8'));
     if (proof.schema_version !== 1 || proof.status !== 'ready' || proof.archive_sha256 !== receipt.archive_sha256 ||
-        proof.vtt?.state !== 'ok' || proof.vtt?.language !== 'iw-orig' ||
         !/^[a-f0-9]{64}$/.test(proof.source_audio_sha256 || '') ||
-        proof.vtt?.url !== 'https://www.youtube.com/watch?v=' + videoId ||
-        !/^[a-f0-9]{64}$/.test(proof.vtt?.sha256 || '') || !Array.isArray(proof.unresolved_issue_indices) ||
-        proof.unresolved_issue_indices.length !== 0) return null;
-    const captions = fs.readFileSync(captionFile);
-    if (crypto.createHash('sha256').update(captions).digest('hex') !== proof.vtt.sha256) return null;
+        !Array.isArray(proof.unresolved_issue_indices) || proof.unresolved_issue_indices.length !== 0) return null;
+    let evidence;
+    if (proof.mode === 'audio_only' && receipt.mode === 'audio_only') {
+      evidence = audioEvidence(proof, videoId);
+      if (!evidence) return null;
+    } else {
+      if (![undefined, 'captioned'].includes(proof.mode) || ![undefined, 'captioned'].includes(receipt.mode)) return null;
+      const captionStat = fs.lstatSync(captionFile);
+      if (!captionStat.isFile() || captionStat.size <= 0 || captionStat.size > 5_000_000 ||
+          proof.vtt?.state !== 'ok' || proof.vtt?.language !== 'iw-orig' ||
+          proof.vtt?.url !== 'https://www.youtube.com/watch?v=' + videoId ||
+          !/^[a-f0-9]{64}$/.test(proof.vtt?.sha256 || '')) return null;
+      if (crypto.createHash('sha256').update(fs.readFileSync(captionFile)).digest('hex') !== proof.vtt.sha256) return null;
+      evidence = { captions: 'iw-orig', captions_sha256: proof.vtt.sha256 };
+    }
     const bytes = fs.readFileSync(file);
     if (crypto.createHash('sha256').update(bytes).digest('hex') !== receipt.archive_sha256) return null;
     const attestation = Buffer.from(JSON.stringify({ version: 1, status: 'ready', video_id: videoId, unresolved: 0,
       zip_sha256: proof.archive_sha256, audio_sha256: proof.source_audio_sha256,
-      captions: 'iw-orig', captions_sha256: proof.vtt.sha256 }), 'utf8').toString('base64url');
+      ...evidence }), 'utf8').toString('base64url');
     return { bytes, attestation };
   } catch { return null; }
 }
@@ -329,4 +339,4 @@ async function runOnce({ origin, key, workDir, asrRoot, exec, fetch = globalThis
   return 'done';
 }
 
-module.exports = { asrEnv, asrPython, ytDlpArgs, classifyYtDlpError, findAsrZip, runOnce, maintain, pruneAudio, findCachedAudio, AUDIO_KEEP_MS, UPDATE_EVERY_MS };
+module.exports = { parsePreflightReceipt, reviewedAsrBytes, asrEnv, asrPython, ytDlpArgs, classifyYtDlpError, findAsrZip, runOnce, maintain, pruneAudio, findCachedAudio, AUDIO_KEEP_MS, UPDATE_EVERY_MS };

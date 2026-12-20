@@ -2,6 +2,7 @@
 import contextlib
 import dataclasses
 import asr_preflight
+import audio_only_preflight
 import gc
 import json
 import os
@@ -44,9 +45,38 @@ class WarmBackend(Windowed):
                     row["_preflight_origin"] = dict(local_model_segments=local, sample_start=lo,
                                                     sample_end=hi, segment_index=si)
                 return absolute
-            raw_windows = [json.loads(line) for line in (self.job/"raw/windows.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
-            canonical, self.preflight_result = asr_preflight.run(
-                rows, self.preflight_vtt, len(pcm)/16000, decode, self.preflight_stop, self.event, raw_windows=raw_windows)
+            window_file = self.job/"raw/windows.jsonl"
+            raw_windows = [json.loads(line) for line in window_file.read_text(encoding="utf-8").splitlines() if line.strip()]
+            audio_only = self.preflight_vtt["state"] == "audio_only"
+            if audio_only:
+                try:
+                    vad = audio_only_preflight.vad_intervals_from_pcm(np.asarray(pcm, dtype=np.float32), windows)
+                except (AttributeError, ImportError, ValueError, TypeError, RuntimeError, OSError):
+                    vad = None
+                def audio_decode(start, end, beam):
+                    return [r for r in decode(start, end, beam)] if not self.preflight_stop.is_set() else []
+                canonical, self.preflight_result = audio_only_preflight.run_audio_only(
+                    rows, len(pcm)/16000, raw_windows, vad, audio_decode, self.preflight_stop, self.event,
+                    self.preflight_vtt["inventory"], video_id=self.preflight_vtt["video_id"],
+                    source_audio_sha256=self.preflight_source_sha)
+                self.preflight_result["raw_windows_file_sha256"] = asr_preflight.digest(window_file)
+                if self.preflight_result["status"] == "ready":
+                    # The existing importer maps each recovery row to one real model segment.
+                    for recovered in self.preflight_result["recoveries"]:
+                        target = next((r for r in canonical if r == recovered["row"]), None)
+                        indices = recovered["pass0_word_indices"]
+                        si = indices[0][0]
+                        passage = self.preflight_result["attempts"][recovered["attempt"]]["passes"][0]
+                        provenance = passage["model_rows"][si].get("_preflight_origin")
+                        if target is None or provenance is None or any(seg != si for seg, _ in indices):
+                            self.preflight_result["unresolved_issue_indices"] = [recovered["issue"]]
+                            self.preflight_result["status"] = "review_required"
+                            break
+                        target["_preflight_origin"] = provenance
+                        target["_preflight_word_indices"] = [wi for _, wi in indices]
+            else:
+                canonical, self.preflight_result = asr_preflight.run(
+                    rows, self.preflight_vtt, len(pcm)/16000, decode, self.preflight_stop, self.event, raw_windows=raw_windows)
             if self.preflight_stop.is_set():
                 self.preflight_result["status"]="cancelled"
             if self.preflight_result["status"] == "ready":
@@ -87,6 +117,13 @@ class WarmBackend(Windowed):
                     "unresolved_issue_indices": self.preflight_result["unresolved_issue_indices"],
                     "human_audio_verified": False,
                 }
+                if audio_only:
+                    sealed = self.preflight_result
+                    keep = ("mode", "video_id", "caption", "inventory", "raw_windows_sha256", "raw_windows_file_sha256",
+                            "vad_sha256", "independent_lexical_validation", "policy", "bounded_target_count", "targeted_unique_seconds")
+                    review["preflight_v1"].update({k: sealed[k] for k in keep})
+                    for k in ("caption_language", "caption_sha256", "caption_url"):
+                        del review["preflight_v1"][k]
                 if self.preflight_stop.is_set():
                     self.preflight_result["status"]="cancelled"
                 else:

@@ -8,6 +8,7 @@ import threading
 from pathlib import Path
 
 import asr_preflight
+from audio_only_preflight import inventory_for_missing_caption
 
 
 MARKER = "LP_ASR_PREFLIGHT "
@@ -44,7 +45,8 @@ def main():
 
     try:
         vtt = asr_preflight.fetch(vid, stop=stop, yt_dlp=args.yt_dlp)
-        if stop.is_set():
+        vtt = inventory_for_missing_caption(vtt, vid, stop=stop, yt_dlp=args.yt_dlp)
+        if stop.is_set() or vtt["state"] == "cancelled":
             emit(vid, "cancelled")
             return 0
         if vtt["state"] in {"network_paused", "network_review_required"}:
@@ -79,7 +81,7 @@ def main():
         if proof.get("source_audio_sha256") != asr_preflight.digest(audio):
             emit(vid, "invalid")
             return 0
-        emit(vid, "ready", archive=name, archive_sha256=proof["archive_sha256"], unresolved=0)
+        emit(vid, "ready", archive=name, archive_sha256=proof["archive_sha256"], unresolved=0, mode=proof.get("mode", "captioned"))
         return 0
     except KeyboardInterrupt:
         emit(vid, "cancelled")

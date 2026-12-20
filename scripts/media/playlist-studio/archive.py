@@ -1,6 +1,7 @@
 """Local, resumable playlist archive. No account, server or publishing capability."""
 import datetime
 import asr_preflight
+from audio_only_preflight import inventory_for_missing_caption
 import json
 import os
 from pathlib import Path
@@ -216,7 +217,7 @@ def process(data, ids, mode, asr, stop, notify):
                         if last_vtt_at is not None and stop.wait(max(0, 5-(time.monotonic()-last_vtt_at))):
                             break
                         notify(vid, "loading", "Проверка дорожки оригинальных субтитров…")
-                        caption = asr_preflight.fetch(vid, stop=stop)
+                        caption = inventory_for_missing_caption(asr_preflight.fetch(vid, stop=stop), vid, stop=stop)
                         last_vtt_at = time.monotonic()
                         if caption["state"]=="cancelled":
                             finish(vid, info, "waiting", "Проверка субтитров отменена. Можно продолжить.")

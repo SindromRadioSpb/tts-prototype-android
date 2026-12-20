@@ -45,7 +45,7 @@ jobs:
       - name: Shared ASR preflight and first-transfer bridge (synthetic only)
         working-directory: scripts/media/playlist-studio
         run: |
-          python -B -m unittest discover -s tests -p 'test_preflight.py'
+          python -B -m unittest discover -s tests -p 'test_*.py'
           python -B -m unittest test_home_worker_preflight
 
       - name: API and migration smoke (disposable server)
