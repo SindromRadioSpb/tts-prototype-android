@@ -89,18 +89,54 @@ def read_token(state):
         return ""
 
 
+def group_receipts(rows):
+    """Server can return multiple asset revisions per video, in any order."""
+    by_video={}
+    for row in rows:
+        if isinstance(row,dict) and isinstance(row.get("video_id"),str) and VIDEO_ID.fullmatch(row["video_id"]):
+            by_video.setdefault(row["video_id"],[]).append(row)
+    return {vid:(values[0] if len(values)==1 else
+                 {"status":"multiple_server_revisions","revisions":sorted(values,key=lambda r:str(r.get("asset_id","")))})
+            for vid,values in by_video.items()}
+
+
+def exact_receipt(value,digest):
+    if not isinstance(value,dict):return {}
+    rows=value.get("revisions")
+    if not isinstance(rows,list):rows=[value] if value else []
+    hits=[x for x in rows if isinstance(x,dict) and x.get("zip_sha")==digest and x.get("asset_id")]
+    if len(hits)==1:return hits[0]
+    return {"status":"multiple_server_revisions"} if rows else {}
+
+
+def pending_auto_path(root, entry):
+    """Only exact freshly-approved, non-legacy and explicitly pinned automatic work."""
+    if (not isinstance(entry,dict) or not isinstance(entry.get("video_id"),str)
+        or not VIDEO_ID.fullmatch(entry["video_id"]) or not isinstance(entry.get("archive_sha256"),str)
+        or not re.fullmatch(r"[0-9a-f]{64}",entry["archive_sha256"])):
+        return None
+    from ready import approved_catalog_archive,local_manifest,legacy_parent_from_manifest
+    p=approved_catalog_archive(root,entry["video_id"])
+    try:
+        return p if p and legacy_parent_from_manifest(local_manifest(p)) is None and asr_preflight.digest(p)==entry["archive_sha256"] else None
+    except (OSError,ValueError,TypeError,KeyError,zipfile.BadZipFile):
+        return None
+
+
 def upload(token, data, item, *, completed=None, receipts=None):
-    from ready import approved_current_legacy, legacy_parent_from_manifest, read_snapshot
+    from ready import approved_catalog_archive, approved_current_legacy, legacy_parent_from_manifest, read_snapshot
     root=directory(data)
     vid=item["video_id"]
     if completed:
         archive, run = completed
     else:
-        archive=approved_current_legacy(root,vid) or inspect_files(root,vid).archive
+        archive=approved_catalog_archive(root,vid)
         run=read(root/"last-run.json",{}).get("results",{}).get(vid,{})
+    if run.get("auto_archive_sha256") and pending_auto_path(root,dict(video_id=vid,archive_sha256=run["auto_archive_sha256"]))!=archive:
+        raise TransferError("Автоотправка не связана с исходным проверенным архивом.")
     if not archive or archive.stat().st_size>50*1024*1024:
         raise TransferError("Нужен готовый архив ASR до 50 МиБ")
-    if not asr_preflight.verified_archive(archive):
+    if approved_catalog_archive(root,vid)!=archive or not asr_preflight.verified_archive(archive):
         raise TransferError("ASR не прошёл проверку или изменился. Передача остановлена.")
     body=archive.read_bytes()
     # Check the exact bytes being sent, not just the previous path contents.
@@ -122,9 +158,12 @@ def upload(token, data, item, *, completed=None, receipts=None):
             approved_current_legacy(root, vid, parent) != archive or
             asr_preflight.digest(archive) != digest):
             raise TransferError("Повторная проверка ASR не связана с текущим исходным архивом. Передача остановлена.")
-    receipt=(receipts or {}).get(vid,{})
-    if receipt.get("zip_sha")==digest and receipt.get("asset_id"):
-        return receipt
+    stored=(receipts or {}).get(vid,{})
+    receipt=exact_receipt(stored,digest)
+    if stored:
+        if receipt.get("zip_sha")==digest and receipt.get("asset_id"):
+            return receipt
+        raise TransferError("У этого видео уже есть другая переданная версия. Автоматическая замена отключена.")
     meta=dict(video_id=vid, url=video_url(vid),title=item["title"][:500],channel=data["channel"][:200],
               duration_sec=item.get("duration_sec"),playlist_id=data["playlist_id"],playlist=data["title"][:300],
               position=item["index"],sha256=digest,
@@ -136,11 +175,14 @@ def transfer_batch(token,data,items,mode,notify,*,completed=None,receipts=None):
     """Use a fixed selection and never create a partial handoff."""
     ids,errors=[],[]
     key=data["playlist_id"]
+    retake={"stored","cancelled","declined","failed_publish",None}
+    if mode!="store" and any((receipts or {}).get(item["video_id"],{}).get("status") not in retake for item in items):
+        return "У некоторых выбранных видео уже есть действующее или опубликованное задание.",None,False
     for i,item in enumerate(items,1):
         vid=item["video_id"]
         notify("note",f"Передаю ASR   {i} из {len(items)}")
         try:
-            kwargs={} if completed is None else {"completed":completed[vid],"receipts":receipts}
+            kwargs={"receipts":receipts} if completed is None else {"completed":completed[vid],"receipts":receipts}
             asset=upload(token,data,item,**kwargs)
             ids.append(asset["asset_id"])
             notify("stored",(key,vid,token))
@@ -279,13 +321,21 @@ class Connection:
 
     def new_asr(self,vid):
         if self.token and self.auto.get() and self.app.asr.get() and self.app.files[vid].archive:
+            from ready import approved_catalog_archive,local_manifest,legacy_parent_from_manifest
+            root=directory(self.app.data)
+            p=approved_catalog_archive(root,vid)
+            try:
+                if not p or legacy_parent_from_manifest(local_manifest(p)) is not None:return
+                entry=dict(video_id=vid,archive_sha256=asr_preflight.digest(p))
+            except (OSError,KeyError,ValueError,TypeError,zipfile.BadZipFile):
+                return
             pending=self.state.setdefault("pending",{}).setdefault(self.key(),[])
-            if vid not in pending:
-                pending.append(vid)
+            if entry not in pending:
+                pending.append(entry)
                 save(STATE,self.state)
             self.retry_at=0
 
-    def enqueue(self,items,mode,source=None):
+    def enqueue(self,items,mode,source=None,*,completed=None):
         data=source or self.app.data
         key=data["playlist_id"]
         if not self.token or not items:
@@ -295,10 +345,11 @@ class Connection:
         self.syncing=True
         self.controls()
         token=self.token
+        remote=dict(self.receipts)
         def worker():
             note,url="Не удалось передать архивы",None
             try:
-                note,url,_=transfer_batch(token,data,items,mode,lambda k,v:self.queue.put((k,v)))
+                note,url,_=transfer_batch(token,data,items,mode,lambda k,v:self.queue.put((k,v)),receipts=remote,completed=completed)
             finally:
                 self.queue.put(("sent",(note,url)))
         threading.Thread(target=worker,daemon=True).start()
@@ -309,9 +360,11 @@ class Connection:
             if kind=="stored":
                 key,vid,token=value
                 pending=self.state.get("pending",{}).get(key,[])
-                if self.token==token and vid in pending:
-                    pending.remove(vid)
-                    save(STATE,self.state)
+                if self.token==token:
+                    rest=[e for e in pending if (e.get("video_id") if isinstance(e,dict) else e)!=vid]
+                    if len(rest)!=len(pending):
+                        self.state["pending"][key]=rest
+                        save(STATE,self.state)
             elif kind=="sent":
                 self.syncing=False
                 self.next_check=0
@@ -340,7 +393,7 @@ class Connection:
                         self.state["connected"]=True
                         save(STATE,self.state)
                     self.linked=True
-                    updated={row["video_id"]:row for row in items if VIDEO_ID.fullmatch(row.get("video_id",""))}
+                    updated=group_receipts(items)
                     if self.receipts!=updated:
                         self.receipts=updated
                         self.app.render(keep=True)
@@ -348,13 +401,19 @@ class Connection:
         if self.linked and self.auto.get() and not self.syncing and not self.app.relocating and time.monotonic()>=self.retry_at:
             self.retry_at=time.monotonic()+60
             for key,ids in self.state.get("pending",{}).items():
-                if not ids or not re.fullmatch(r"[\w-]{8,96}",key):
+                if key!=self.key() or not ids or not re.fullmatch(r"[\w-]{8,96}",key):
                     continue
                 data=read(directory({"playlist_id":key})/"playlist.json")
                 if data and data.get("playlist_id")==key:
-                    ready=[v for v in data["items"] if not v["reason"] and v["video_id"] in ids]
+                    root=directory(data)
+                    completed={}
+                    for entry in ids:
+                        p=pending_auto_path(root,entry)
+                        if p:
+                            completed[entry["video_id"]]=(p,dict(zip=p.name,auto_archive_sha256=entry["archive_sha256"]))
+                    ready=[v for v in data["items"] if not v["reason"] and v["video_id"] in completed]
                     if ready:
-                        self.enqueue(ready,"store",data)
+                        self.enqueue(ready,"store",data,completed=completed)
                         break
         if self.token and not self.connection and time.monotonic()>=self.next_check:
             key,token=self.key(),self.token

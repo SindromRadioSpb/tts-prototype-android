@@ -109,18 +109,149 @@ def resolved_review(source, vid, run_id):
         return None
 
 
-def approved_current_legacy(root, vid, expected_parent=None):
-    """The sole legacy authorization gate for every outgoing Mentor entry."""
+def recorded_runs(root):
+    """Read only the app's named run snapshots, not loose ZIP discovery."""
+    reports = root / "reports"
+    paths = [root / "last-run.json"]
+    if reports.is_dir() and not folders.linked(reports):
+        paths.extend(sorted((p for p in reports.iterdir()
+            if re.fullmatch(r"[0-9]{8}-[0-9]{6}-[0-9]{6}\.json",p.name)),reverse=True))
+    for path in paths:
+        try:
+            if folders.linked(path) or path.stat().st_size > 16*1024*1024:
+                continue
+            data=read_snapshot(path)
+            ids,start=data["ids"],data["started"]
+            if (not isinstance(start,str) or not start or not isinstance(ids,list) or
+                not ids or len(ids)>5000 or any(not isinstance(x,str) or not archive.VIDEO_ID.fullmatch(x) for x in ids)
+                or len(ids)!=len(set(ids)) or not isinstance(data.get("results"),dict)):
+                continue
+            yield (start,tuple(ids)),data,path
+        except (OSError,AttributeError,ValueError,KeyError,TypeError):
+            continue
+
+
+def run_graph(root, videos=None):
+    """One visit per report; identical live/report aliases are merged by full run identity."""
+    graph={}
+    active=None
+    for ident, data, filename in recorded_runs(root):
+        if filename.name=="last-run.json":
+            active=(ident,data)
+        for vid,row in data["results"].items():
+            if (videos is not None and vid not in videos) or vid not in ident[1] or not isinstance(row,dict):
+                continue
+            if row.get("status") not in {"done","review"} or not row.get("zip"):
+                continue
+            records=graph.setdefault(vid,{})
+            key=(ident,row.get("folder") or vid,row.get("zip"))
+            if not isinstance(key[1],str) or not isinstance(key[2],str):
+                continue
+            old=records.get(key)
+            if old is None:
+                records[key]=row
+            elif isinstance(old,dict):
+                pins={x for x in (old.get("preflight_archive_sha256"),row.get("preflight_archive_sha256")) if isinstance(x,str)}
+                if len(pins)>1:
+                    records[key]=None
+                elif pins and not old.get("preflight_archive_sha256"):
+                    records[key]=row
+    return active,graph
+
+
+def archive_parent_pin(path, records):
+    sha=asr_preflight.digest(path)
+    pins={r.get("preflight_archive_sha256") for r in records if isinstance(r.get("preflight_archive_sha256"),str)}
+    if pins and pins!={sha}:return None
+    receipt=receipt_path(path)
+    if receipt.is_file() or folders.linked(receipt):
+        try:
+            if folders.linked(receipt) or receipt.stat().st_size>8192:return None
+            if read_snapshot(receipt).get("parent_archive_sha256")!=sha:return None
+        except (OSError,ValueError,TypeError,AttributeError):
+            return None
+    return sha
+
+
+def verdict_for(root,vid,records):
+    """Resolve one exact source, never pick an arbitrary file or guess between revisions."""
+    by_path={}
+    for (ident,folder,name),row in records.items():
+        if row is None:
+            return (None,None,None,"История запуска противоречива",None,set())
+        p=checkpoint_zip(root,vid,row)
+        if p:by_path.setdefault(p,[]).append((ident,row))
+    known=set(by_path)
+    if not known:
+        return (None,None,None,"Исходный ZIP из отчёта не найден",None,known)
     try:
-        snapshot = read_snapshot(root / "last-run.json")
-        ids = snapshot["ids"]
-        if not isinstance(ids, list) or vid not in ids or not snapshot["started"]:
-            return None
-        source = checkpoint_zip(root, vid, snapshot["results"].get(vid, {}))
-        if not source or (expected_parent is not None and asr_preflight.digest(source) != expected_parent):
-            return None
-        return resolved_review(source, vid, (snapshot["started"], tuple(ids)))
-    except (OSError, AttributeError, KeyError, ValueError, TypeError):
+        accepted=[]; sources=[]; real_parents=set()
+        for path,runs in by_path.items():
+            if not valid_result(path):
+                continue
+            sha=archive_parent_pin(path,[r for _,r in runs])
+            if sha is None:
+                return (None,None,None,"Исходный ZIP заменён или его контрольная сумма не подтверждена",None,known)
+            manifest_parent=legacy_parent_from_manifest(local_manifest(path))
+            if manifest_parent:
+                # A reviewed child only enters through its separately recorded parent.
+                continue
+            real_parents.add(path)
+            ordered=sorted(runs,key=lambda x:x[0])
+            found=[]
+            for ident,row in ordered:
+                derived=resolved_review(path,vid,ident)
+                if derived:found.append((derived,ident,row))
+            if found:
+                for derived,ident,row in found:
+                    known.add(derived)
+                    accepted.append((derived,path,ident,row,sha))
+            elif asr_preflight.verified_archive(path):
+                proof=read_snapshot(asr_preflight.proof_path(path))
+                if proof.get("parent_archive_sha256") is None:
+                    ident,row=ordered[0]
+                    accepted.append((path,path,ident,row,sha))
+            held=path.with_name(path.name+".legacy-hold.json")
+            note="Требует проверки ASR"
+            if held.is_file() and not folders.linked(held) and held.stat().st_size<=8192:
+                try:
+                    h=read_snapshot(held); all_runs={run_identity(i) for i,_ in ordered}
+                    if h.get("parent_archive_sha256")==sha and h.get("run_sha256") in all_runs and isinstance(h.get("reason"),str):
+                        note=h["reason"][:145]
+                except (OSError,ValueError,TypeError,AttributeError):
+                    pass
+            ident,row=ordered[0]
+            sources.append((path,ident,row,sha,note))
+        if len(real_parents)>1 or len({x[0] for x in accepted})>1:
+            return (None,None,None,"Несколько разных архивов этой строки; нужна отдельная сверка",None,known)
+        if accepted:
+            out,path,ident,row,sha=accepted[0]
+            return (out,path,ident,None,dict(row,zip=out.name),known)
+        if sources:
+            path,ident,row,sha,note=sources[0]
+            if not source_audio(path,vid):
+                return (None,None,None,"Нет подтверждённого исходного аудио",None,known)
+            return (None,path,ident,note,dict(row),known)
+    except (OSError,AttributeError,ValueError,KeyError,TypeError,zipfile.BadZipFile):
+        pass
+    return (None,None,None,"Исходные данные не подтверждены",None,known)
+
+
+def approved_catalog_archive(root,vid):
+    _,graph=run_graph(root,{vid})
+    if vid not in graph:return None
+    return verdict_for(root,vid,graph[vid])[0]
+
+
+def approved_current_legacy(root, vid, expected_parent=None):
+    """Keep compatibility: one proof-bearing derivative with an exact historical parent."""
+    _,graph=run_graph(root,{vid})
+    if vid not in graph:return None
+    ready,source,_,_,_,_=verdict_for(root,vid,graph[vid])
+    if not ready or ready==source:return None
+    try:
+        return ready if expected_parent is None or asr_preflight.digest(source)==expected_parent else None
+    except OSError:
         return None
 
 
@@ -171,6 +302,51 @@ def legacy_review_lock(root):
                 fcntl.flock(stream, fcntl.LOCK_UN)
 
 
+def review_progress_form(root):
+    """Observational status. Only an actually held lock means active."""
+    lock=root/".legacy-review.lock"
+    active=None
+    if lock.is_file() and not folders.linked(lock):
+        try:
+            with lock.open("r+b") as f:
+                f.seek(0)
+                if os.name=="nt":
+                    import msvcrt
+                    try:msvcrt.locking(f.fileno(),msvcrt.LK_NBLCK,1)
+                    except PermissionError:active=True
+                    except OSError as error:
+                        active=True if error.errno in {13,36} else None
+                    else:
+                        msvcrt.locking(f.fileno(),msvcrt.LK_UNLCK,1);active=False
+                else:
+                    import fcntl
+                    try:fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                    except BlockingIOError:active=True
+                    else:
+                        fcntl.flock(f,fcntl.LOCK_UN);active=False
+        except OSError:
+            pass
+    elif not lock.exists():
+        active=False
+    jpath=root/".legacy-review-progress.json"
+    try:
+        if folders.linked(jpath) or jpath.stat().st_size>1024*1024:raise ValueError("journal")
+        snapshot=read_snapshot(jpath)
+        if not isinstance(snapshot,dict) or snapshot.get("schema_version")!=1:raise ValueError("journal")
+    except (OSError,ValueError,TypeError):
+        snapshot=None
+    return active,snapshot
+
+
+def write_review_progress(root,data):
+    dest=root/".legacy-review-progress.json"
+    if folders.linked(dest):return
+    try:
+        archive.save(dest,dict(data,updated_utc=int(time.time())))
+    except OSError:
+        pass
+
+
 def valid_result(path):
     try:
         with zipfile.ZipFile(path) as z:
@@ -206,60 +382,50 @@ class Batch:
     def update(self):
         if archive.directory(self.data) != self.root:
             raise ValueError("Папка плейлиста изменилась. Откройте окно заново.")
-        log = read_snapshot(self.root / "last-run.json")
-        ids = log.get("ids", [])
-        if not isinstance(ids, list) or not log.get("started"):
-            raise ValueError("Нет сохранённого запуска")
-        identity = (log["started"], tuple(ids))
-        if self.run_id and identity != self.run_id:
-            raise ValueError("Началась другая партия. Откройте окно заново.")
-        self.run_id = identity
-        self.total = len(ids)
-        self.complete = log.get("complete") is True
-        done, legacy, bound = {}, {}, set()
-        for vid in ids:
-            if vid not in self.items:
-                continue
-            row = log.get("results", {}).get(vid, {})
-            if row.get("status") not in {"done", "review"} or not row.get("zip"):
-                continue
-            path = checkpoint_zip(self.root, vid, row)
-            if not path:
-                legacy[vid] = (None, "ZIP недоступен или путь не совпадает")
-                continue
-            bound.add(path)
-            def stamp(file):
-                stat = file.stat() if file.is_file() and not folders.linked(file) else None
-                return (stat.st_size, stat.st_mtime_ns) if stat else None
-            receipt = receipt_path(path)
-            # Include both archives and their proof files, so removal or substitution invalidates the cache.
-            derived = None
-            if stamp(receipt) and receipt.stat().st_size <= 8192:
-                try:
-                    derived = checkpoint_zip(self.root, vid, {"status":"done","folder":path.parent.name,
-                                             "zip":read_snapshot(receipt).get("zip")})
-                except (OSError, AttributeError, TypeError, ValueError):
-                    pass
-            signature = (path, stamp(path), stamp(asr_preflight.proof_path(path)), stamp(receipt), derived,
-                         stamp(derived) if derived else None, stamp(asr_preflight.proof_path(derived)) if derived else None)
-            cached = self.checked.get(vid)
-            if not cached or cached[0] != signature:
-                if not valid_result(path):
-                    verdict = (None, "ZIP не завершён или повреждён")
-                else:
-                    # Derivatives must resolve FROM a current parent receipt; their proof alone is not enough.
-                    ready = (path if asr_preflight.verified_archive(path) and
-                             legacy_parent_from_manifest(local_manifest(path)) is None and
-                             read_snapshot(asr_preflight.proof_path(path)).get("parent_archive_sha256") is None
-                             else resolved_review(path, vid, self.run_id))
-                    verdict = (ready, self.notices.get(vid, "Требует проверки ASR"))
-                self.checked[vid] = (signature, verdict)
-            ready, reason = self.checked[vid][1]
+        active,graph=run_graph(self.root,self.items)
+        if not active and not graph:
+            raise ValueError("Нет сохранённых отчётов о запусках")
+        self.run_id=active[0] if active else None
+        latest=active[1].get("results",{}) if active else {}
+        self.latest_progress=(sum(1 for v in self.run_id[1] if latest.get(v,{}).get("status") in {"done","review","error"}),len(self.run_id[1])) if active else None
+        self.total=len(set(graph)|set(self.run_id[1] if self.run_id else ()))
+        self.complete=bool(active and active[1].get("complete") is True)
+        done,legacy,bound={},{},set()
+        self.review_runs={}
+        self.review_signatures={}
+        def stamp(file):
+            try:
+                st=file.stat() if file.is_file() and not folders.linked(file) else None
+                return (st.st_size,st.st_mtime_ns,st.st_ino) if st else None
+            except OSError:return None
+        for vid, records in graph.items():
+            signature=[]
+            for (ident,folder,name),row in records.items():
+                parent=checkpoint_zip(self.root,vid,row) if row else None
+                receipt=receipt_path(parent) if parent else None
+                derived=None
+                if receipt and stamp(receipt):
+                    try:
+                        if receipt.stat().st_size<=8192:
+                            derived=checkpoint_zip(self.root,vid,{"zip":read_snapshot(receipt).get("zip"),"folder":folder,"status":"done"})
+                    except (OSError,AttributeError,ValueError,TypeError):
+                        pass
+                hold=parent.with_name(parent.name+".legacy-hold.json") if parent else None
+                signature.append((ident,folder,name,row,parent,stamp(parent) if parent else None,stamp(receipt) if receipt else None,
+                                  stamp(hold) if hold else None,stamp(asr_preflight.proof_path(parent)) if parent else None,
+                                  tuple(stamp(parent.parent/(vid+"."+ext)) for ext in archive.CACHED) if parent else None,
+                                  derived,stamp(derived) if derived else None,stamp(asr_preflight.proof_path(derived)) if derived else None))
+            cached=self.checked.get(vid)
+            if not cached or cached[0]!=signature:
+                self.checked[vid]=(signature,verdict_for(self.root,vid,records))
+            ready,path,ident,reason,row,seen=self.checked[vid][1];bound.update(seen)
             if ready:
-                bound.add(ready)
-                done[vid] = (ready, dict(row, zip=ready.name))
+                done[vid]=(ready,row)
             else:
-                legacy[vid] = (path if reason != "ZIP не завершён или повреждён" else None, self.notices.get(vid, reason))
+                legacy[vid]=(path,self.notices.get(vid,reason))
+                if path:
+                    self.review_runs[vid]=ident
+                    self.review_signatures[vid]=next((z[5] for z in signature if z[4]==path),None)
         self.rejected = len(legacy)
         changed = done != self.ready or legacy != self.legacy
         self.ready, self.legacy = done, legacy
@@ -282,18 +448,22 @@ class Batch:
     def freeze(self):
         # Never silently reduce the user's selection after a refresh.
         wanted = set(self.selection)
+        prior=self.run_id
         self.update()
-        if not wanted or not wanted.issubset(self.ready):
+        if (not wanted or not wanted.issubset(self.ready) or prior and prior!=self.run_id and
+            not any(ident==prior for ident,_,_ in recorded_runs(self.root))):
             raise ValueError("Состав изменился. Проверьте выбранные архивы.")
         items = tuple(item for vid, item in self.items.items() if vid in wanted)
         return items, {vid: self.ready[vid] for vid in wanted}
 
     def freeze_reviews(self):
         wanted = set(self.review_selection)
+        prior={vid:(self.legacy.get(vid,(None,))[0],self.review_signatures.get(vid)) for vid in wanted}
         self.update()
-        if not wanted or wanted != self.review_selection:
+        if (not wanted or wanted != self.review_selection or
+            any(prior[vid]!=(self.legacy[vid][0],self.review_signatures.get(vid)) for vid in wanted)):
             raise ValueError("Состав изменился. Снова выберите архивы для проверки.")
-        return tuple((vid, p, asr_preflight.digest(p)) for vid in self.items if vid in wanted
+        return tuple((vid, p, asr_preflight.digest(p), self.review_runs[vid]) for vid in self.items if vid in wanted
                      for p, _ in [self.legacy[vid]])
 
 
@@ -302,21 +472,31 @@ def review_selected(root, run_id, selection, stop, notify, runner=None):
     if runner is None:
         from legacy_preflight import review_legacy as runner
     verdicts = {}
-    current_path = root / "last-run.json"
     last_probe = None
+    progress={"schema_version":1,"run_sha256":run_identity(run_id),"selection_size":len(selection),
+              "state":"running","target_video_id":None,"ready":0,"held":0,"checked":0}
 
-    def current(vid, source):
-        snapshot = read_snapshot(current_path)
-        return ((snapshot["started"], tuple(snapshot["ids"])) == run_id and
-                checkpoint_zip(root, vid, snapshot["results"].get(vid, {})) == source)
+    def current(vid,source,ident):
+        _,graph=run_graph(root,{vid})
+        records=graph.get(vid,{})
+        if not any(ref==ident and row and checkpoint_zip(root,vid,row)==source for (ref,_,_),row in records.items()):
+            return False
+        verdict=verdict_for(root,vid,records)
+        return (verdict[1]==source and verdict[2] is not None) or verdict[3]=="Нет подтверждённого исходного аудио"
 
     with legacy_review_lock(root) as acquired:
         if not acquired:
-            return dict.fromkeys((vid for vid, _, _ in selection), "Другая локальная проверка уже запущена")
-        for i, (vid, source, parent_sha) in enumerate(selection, 1):
+            return dict.fromkeys((entry[0] for entry in selection), "Другая локальная проверка уже запущена")
+        write_review_progress(root,progress)
+        for i, entry in enumerate(selection,1):
+            vid,source,parent_sha=entry[:3]
+            bound_run=entry[3] if len(entry)==4 else run_id
             if stop.is_set():
                 break
+            progress.update(target_video_id=vid,target_run_sha256=run_identity(bound_run))
+            write_review_progress(root,progress)
             result, derived, committed = None, None, False
+            reused=False
 
             def abandon_fresh_proof():
                 if not result or not derived or derived == source or result.get("parent_archive_sha256") != parent_sha:
@@ -329,14 +509,15 @@ def review_selected(root, run_id, selection, stop, notify, runner=None):
                     pass
 
             try:
-                if not current(vid, source):
+                if not current(vid, source, bound_run):
                     verdicts[vid] = "Партия изменилась; архив не проверен"
                     continue
                 if asr_preflight.digest(source) != parent_sha:
                     verdicts[vid] = "Исходный ZIP заменён после выбора; выберите заново"
                     continue
-                if resolved_review(source, vid, run_id):
+                if approved_catalog_archive(root,vid) is not None:
                     verdicts[vid] = "Уже проверен"
+                    reused=True
                     continue
                 audio = source_audio(source, vid)
                 if not audio:
@@ -361,6 +542,11 @@ def review_selected(root, run_id, selection, stop, notify, runner=None):
                         verdicts[vid] = detail
                     else:
                         verdicts[vid] = REVIEW_STATUS.get(status, "Нужна отдельная сверка исходника")
+                    if status=="review_required" and not stop.is_set() and current(vid,source,bound_run) and asr_preflight.digest(source)==parent_sha:
+                        hold_path=source.with_name(source.name+".legacy-hold.json")
+                        if not folders.linked(hold_path):
+                            hold={"parent_archive_sha256":parent_sha,"run_sha256":run_identity(bound_run),"reason":verdicts[vid]}
+                            archive.save(hold_path,hold)
                     if status in {"provider_paused", "network_paused", "busy"}:
                         break
                     continue
@@ -369,10 +555,10 @@ def review_selected(root, run_id, selection, stop, notify, runner=None):
                     or result.get("archive_sha256") != asr_preflight.digest(derived)
                     or legacy_parent_from_manifest(local_manifest(derived)) != parent_sha
                     or read_snapshot(asr_preflight.proof_path(derived)).get("parent_archive_sha256") != parent_sha
-                    or asr_preflight.digest(source) != parent_sha or not current(vid, source)):
+                    or asr_preflight.digest(source) != parent_sha or not current(vid, source, bound_run)):
                     verdicts[vid] = "Исходник изменился или новый архив не подтверждён"
                     continue
-                record = dict(video_id=vid, run_sha256=run_identity(run_id), zip=derived.name,
+                record = dict(video_id=vid, run_sha256=run_identity(bound_run), zip=derived.name,
                               parent_archive_sha256=parent_sha, archive_sha256=result["archive_sha256"])
                 f = tempfile.NamedTemporaryFile(dir=source.parent, prefix=".legacy-review-", delete=False)
                 tmp = Path(f.name)
@@ -386,7 +572,7 @@ def review_selected(root, run_id, selection, stop, notify, runner=None):
                     receipt = receipt_path(source)
                     os.replace(tmp, receipt)
                     try:
-                        if stop.is_set() or not current(vid, source) or asr_preflight.digest(source) != parent_sha:
+                        if stop.is_set() or not current(vid, source, bound_run) or asr_preflight.digest(source) != parent_sha:
                             receipt.unlink(missing_ok=True)
                             if stop.is_set():
                                 verdicts[vid] = "Проверка отменена"
@@ -405,6 +591,13 @@ def review_selected(root, run_id, selection, stop, notify, runner=None):
             finally:
                 if not committed:
                     abandon_fresh_proof()
+                if vid in verdicts and verdicts[vid]!="Проверка отменена":
+                    progress["checked"]+=1
+                    progress["ready" if committed or reused else "held"]+=1
+                write_review_progress(root,progress)
+        progress.update(target_video_id=None,state=("cancelled" if stop.is_set() else
+                        "completed" if progress["checked"]==len(selection) else "paused"))
+        write_review_progress(root,progress)
     return verdicts
 
 
@@ -464,6 +657,8 @@ class ReadyWindow:
         ttk.Entry(tools, textvariable=self.query, width=20).pack(side="left", fill="x", expand=True, padx=(0,8))
         self.pick = ttk.Button(tools, text="Выбрать без задания", command=self.select_free)
         self.pick.pack(side="left", padx=(0,7))
+        self.pick_review = ttk.Button(tools,text="Все для проверки",command=self.select_all_eligible_reviews)
+        self.pick_review.pack(side="left",padx=(0,7))
         self.clear = ttk.Button(tools, text="Снять выбор", command=self.clear_selection)
         self.clear.pack(side="left", padx=(0,7))
         self.refresh = ttk.Button(tools, text="Обновить", command=self.reload)
@@ -502,6 +697,8 @@ class ReadyWindow:
                               style="Main.TButton" if mode=="assign" else "TButton")
             action.pack(side="right",padx=(6,0))
             self.actions.append(action)
+        self.review_progress_label=tk.StringVar(value="")
+        ttk.Label(panel,textvariable=self.review_progress_label,foreground="#486364",wraplength=780,justify="left").pack(anchor="w")
         ttk.Label(panel,textvariable=self.unbound,foreground="#884f19",wraplength=780,justify="left").pack(anchor="w")
         ttk.Label(panel,textvariable=self.note,foreground="#486364",wraplength=780,justify="left").pack(anchor="w")
         self.poll()
@@ -512,7 +709,16 @@ class ReadyWindow:
     def label(self,vid):
         if vid in self.batch.legacy:
             return self.batch.legacy[vid][1]
-        value=self.remote.get(vid,{}).get("status")
+        received=self.remote.get(vid,{})
+        try:
+            ready=self.batch.ready.get(vid)
+            proof=read_snapshot(asr_preflight.proof_path(ready[0])) if ready else {}
+            receipt=mentor.exact_receipt(received,proof.get("archive_sha256"))
+        except (OSError,TypeError,ValueError,AttributeError):
+            receipt={}
+        value=receipt.get("status")
+        if value=="multiple_server_revisions":
+            return "Есть другая или неоднозначная версия на сайте"
         if value=="stored":
             return "В архиве"
         return mentor.LABELS.get(value, "Готов к передаче" if self.confirmed else "Готов на ПК")
@@ -524,20 +730,24 @@ class ReadyWindow:
 
     def counts(self):
         b=self.batch
-        self.count.set(f"Готово {len(b.ready)} из {b.total}  ·  Требуют проверки {len(b.legacy)}")
-        self.unbound.set(f"Вне текущего запуска: {b.unbound_count} ZIP. Нет соответствующей записи запуска: не проверяем и не удаляем."
+        self.count.set(f"Проверено на ПК: {len(b.ready)}  ·  Нужна сверка: {len(b.legacy)}" +
+                       (f"  ·  Последний запуск: {b.latest_progress[0]}/{b.latest_progress[1]} обработано" if getattr(b,"latest_progress",None) else ""))
+        self.unbound.set(f"ZIP без точной связи с отчётом: {b.unbound_count}. Не проверяем и не удаляем."
                          if b.unbound_count else "")
         secs=sum(b.items[v]["duration_sec"] or 0 for v in b.selection)
         self.chosen.set(f"К передаче {len(b.selection)}  ·  {duration(secs)}  /  На проверку {len(b.review_selection)}")
-        reviewing = self.review_stop is not None
+        own_review=self.review_stop is not None
+        reviewing=own_review or getattr(self,"external_review_active",False)
         allowed = not reviewing and not self.sending and not self.err and self.confirmed and not (self.connection and self.connection.syncing)
         for button in self.actions:
             button.configure(state="normal" if allowed and b.selection else "disabled")
         available=sum(1 for v in self.visible if v in b.ready and self.no_task(v))
         self.pick.configure(text=f"Выбрать без задания ({available})",state="normal" if allowed and available else "disabled")
+        reviewable=sum(1 for v in self.visible if b.legacy.get(v,(None,))[0])
+        self.pick_review.configure(text=f"Все для проверки ({reviewable})",state="normal" if reviewable and not reviewing and not self.sending and not self.err else "disabled")
         self.clear.configure(state="normal" if (b.selection or b.review_selection) and not self.sending and not reviewing else "disabled")
         self.review_button.configure(state="normal" if b.review_selection and not reviewing and not self.sending and not self.err else "disabled")
-        self.cancel_review_button.configure(state="normal" if reviewing and not self.review_stop.is_set() else "disabled")
+        self.cancel_review_button.configure(state="normal" if own_review and not self.review_stop.is_set() else "disabled")
 
     def values(self,vid):
         item=self.batch.items[vid]
@@ -586,6 +796,11 @@ class ReadyWindow:
         self.batch.selection={v for v in self.visible if v in self.batch.ready and self.no_task(v)}
         self.render()
 
+    def select_all_eligible_reviews(self):
+        if self.sending or self.review_stop is not None:return
+        self.batch.review_selection={v for v in self.visible if self.batch.legacy.get(v,(None,))[0]}
+        self.render()
+
     def clear_selection(self):
         self.batch.selection.clear()
         self.batch.review_selection.clear()
@@ -595,7 +810,7 @@ class ReadyWindow:
         self.last_status=self.last_update=0
 
     def begin_review(self):
-        if self.review_stop is not None or self.sending or self.err:
+        if self.review_stop is not None or getattr(self,"external_review_active",False) or self.sending or self.err:
             return
         try:
             selection = self.batch.freeze_reviews()
@@ -617,7 +832,7 @@ class ReadyWindow:
                 verdicts = review_selected(root, run_id, selection, stop, lambda msg: self.messages.put(("note", msg)))
                 self.messages.put(("reviewed", (verdicts, stop.is_set())))
             except (ImportError, OSError, ValueError, RuntimeError):
-                self.messages.put(("reviewed", (dict.fromkeys((vid for vid, _, _ in selection),
+                self.messages.put(("reviewed", (dict.fromkeys((entry[0] for entry in selection),
                     "Проверка недоступна; исходный архив сохранён"), stop.is_set())))
         threading.Thread(target=work, daemon=True).start()
 
@@ -628,7 +843,7 @@ class ReadyWindow:
             self.counts()
 
     def start(self,mode):
-        if self.sending or self.review_stop is not None or not self.confirmed or self.err or (self.connection and self.connection.syncing):
+        if self.sending or self.review_stop is not None or getattr(self,"external_review_active",False) or not self.confirmed or self.err or (self.connection and self.connection.syncing):
             return
         try:
             items,completed=self.batch.freeze()
@@ -660,10 +875,33 @@ class ReadyWindow:
         def fetch():
             try:
                 rows=mentor.send(self.token,"status",{"playlist_id":self.batch.data["playlist_id"]})["items"]
-                self.messages.put(("remote",{r["video_id"]:r for r in rows}))
+                self.messages.put(("remote",mentor.group_receipts(rows)))
             except (ValueError,KeyError,TypeError,mentor.TransferError) as e:
                 self.messages.put(("error",str(e)))
         threading.Thread(target=fetch,daemon=True).start()
+
+    def refresh_review_progress(self):
+        active,p=review_progress_form(self.batch.root)
+        external=active is True and self.review_stop is None
+        if external!=getattr(self,"external_review_active",False):
+            self.external_review_active=external
+            self.counts()
+        if not p:
+            message="Локальная проверка выполняется в другом окне или процессе; подробности пока недоступны." if active else ""
+        else:
+            n=p.get("checked",0); total=p.get("selection_size",0); valid=p.get("ready",0); held=p.get("held",0)
+            fresh=isinstance(p.get("updated_utc"),int) and 0<=time.time()-p["updated_utc"]<180
+            target=self.batch.items.get(p.get("target_video_id"),{}).get("title","")
+            when=time.strftime("%H:%M:%S",time.localtime(p["updated_utc"])) if isinstance(p.get("updated_utc"),int) else ""
+            if active and fresh and p.get("state")=="running":
+                message=f"Проверка: {n}/{total} · готовы {valid} · нужна сверка {held}"+(f" · сейчас: {target}" if target else "")
+            elif active:
+                message="Проверка занимает локальную очередь; журнал последнего обновления может отставать."
+            else:
+                message=f"Последняя проверка: {n}/{total} · готовы {valid} · нужна сверка {held}"
+                if p.get("state")=="running":message+=" · продолжение не подтверждено"
+            if when:message+=f" · обновлено {when}"
+        self.review_progress_label.set(message)
 
     def poll(self):
         changed=False
@@ -710,7 +948,8 @@ class ReadyWindow:
         if not self.sending and self.review_stop is None and now-self.last_update>=2:
             self.last_update=now
             try:
-                changed=self.batch.update() or changed or bool(self.err)
+                changed=self.batch.update() or changed
+                self.refresh_review_progress()
                 if self.err:self.note.set("Список обновлён")
                 self.err=""
             except (OSError,ValueError,KeyError) as e:
