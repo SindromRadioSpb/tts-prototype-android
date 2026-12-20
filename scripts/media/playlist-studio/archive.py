@@ -1,5 +1,6 @@
 """Local, resumable playlist archive. No account, server or publishing capability."""
 import datetime
+import asr_preflight
 import json
 import os
 from pathlib import Path
@@ -192,6 +193,7 @@ def process(data, ids, mode, asr, stop, notify):
     try:
         for chunk in groups(items):
             pending = []
+            last_vtt_at = None
             for item in chunk:
                 if stop.is_set():
                     break
@@ -206,9 +208,23 @@ def process(data, ids, mode, asr, stop, notify):
                     existing = archived(folder, source) if asr else None
                     if existing:
                         info["zip"] = existing
-                        finish(vid, info, "done", "ASR уже готов")
+                        if asr_preflight.verified_archive(folder / existing):
+                            finish(vid, info, "done", "ASR уже проверен")
+                        else:
+                            finish(vid, info, "review", "Сохранённый ASR без действующей проверки; не передаётся")
                     elif asr:
-                        pending.append((vid, source, info))
+                        if last_vtt_at is not None and stop.wait(max(0, 5-(time.monotonic()-last_vtt_at))):
+                            break
+                        notify(vid, "loading", "Проверка дорожки оригинальных субтитров…")
+                        caption = asr_preflight.fetch(vid, stop=stop)
+                        last_vtt_at = time.monotonic()
+                        if caption["state"]=="cancelled":
+                            finish(vid, info, "waiting", "Проверка субтитров отменена. Можно продолжить.")
+                            return run
+                        if caption["state"] in {"network_paused","network_review_required"}:
+                            finish(vid, info, "review", "YouTube недоступен: проверка и передача приостановлены")
+                            return run
+                        pending.append((vid, source, info, caption))
                         info["status"] = "waiting"
                         notify(vid, "waiting", "Ждёт ASR")
                         checkpoint()
@@ -224,14 +240,21 @@ def process(data, ids, mode, asr, stop, notify):
                 continue
             vid = pending[0][0]
             with gpu_batch(stop, lambda s: notify(vid, "asr", s)) as recognize:
-                for vid, source, info in pending:
+                for vid, source, info, caption in pending:
                     if stop.is_set() or not recognize:
                         break
                     notify(vid, "asr", "Распознаю речь…")
                     try:
-                        detail = timed(info["times"], "asr_total", lambda: recognize(source))
+                        detail = timed(info["times"], "asr_total", lambda: recognize(source, caption))
                         info.update(detail)
-                        finish(vid, info, "done", "Готово · " + str(detail["words"]) + " слов")
+                        if stop.is_set() or detail["preflight_status"]=="cancelled":
+                            asr_preflight.revoke_fresh_proof(source.parent / detail["zip"],detail["preflight_archive_sha256"])
+                            info["preflight_status"]="cancelled"
+                            finish(vid, info, "review", "Проверка отменена. Архив сохранён, передача отключена.")
+                        elif detail["preflight_status"] == "ready":
+                            finish(vid, info, "done", "ASR проверен — " + str(detail["words"]) + " слов")
+                        else:
+                            finish(vid, info, "review", "ASR сохранён; нужна проверка: " + str(detail["preflight_unresolved"]))
                     except (RuntimeError, tool.UserIssue) as exc:
                         finish(vid, info, "error", str(exc)[:200])
             if stop.is_set():

@@ -233,7 +233,7 @@ class Studio:
         results = self.previous.get("results", {})
         self.remaining = [v for v in self.previous.get("ids", []) if v in self.items and results.get(v, {}).get("status") != "done"]
         self.files = {v: inspect_files(root, v) for v in self.items}
-        self.steps = {v: ("error" if results.get(v, {}).get("status") == "error" else "pending") for v in self.remaining}
+        self.steps = {v: (results.get(v, {}).get("status") if results.get(v, {}).get("status") in {"review","error"} else "pending") for v in self.remaining}
         self.render()
         self.controls()
 
@@ -252,6 +252,8 @@ class Studio:
             return "excluded"
         vid = item["video_id"]
         step = self.steps.get(vid)
+        if step == "review":
+            return "error"
         if step in ("pending", "error"):
             return step
         if step:
@@ -264,7 +266,7 @@ class Studio:
         picked = not reason and vid in self.chosen
         files = self.files.get(vid, Files())
         step = self.steps.get(vid)
-        note = REASONS.get(reason) or STEPS.get(step) or files.description
+        note = REASONS.get(reason) or ("Нужна проверка ASR" if step == "review" else STEPS.get(step)) or files.description
         if step == "pending":
             note = "Скачано · пауза" if files.video or files.audio else "На паузе"
         state = self.state(item)
@@ -637,7 +639,7 @@ class Studio:
                     self.tree.item(row, **self.values(self.items[vid]))
                 if state == "done":
                     self.mentor.new_asr(vid)
-                if state in ("done","error"):
+                if state in ("done","error","review"):
                     self.finished.add(vid)
                     self.progress["value"] = len(self.finished)
                     self.mentor.controls()
@@ -688,6 +690,16 @@ class Studio:
 
 
 def main():
+    if "--preflight-check" in sys.argv:
+        # Read-only commissioning from the real entry point, before lock/UI/network/GPU.
+        import asr_preflight
+        import json
+        args = sys.argv[sys.argv.index("--preflight-check")+1:]
+        if len(args) != 2:
+            raise SystemExit("usage: studio.py --preflight-check EXISTING_ASR.zip CAPTIONS.vtt")
+        print(json.dumps(asr_preflight.inspect_archive(Path(args[0]), Path(args[1])),
+                         ensure_ascii=True, indent=2))
+        return
     if "--ready" in sys.argv:
         from ready import open_standalone
         ctypes.windll.shcore.SetProcessDpiAwareness(1)

@@ -33,12 +33,12 @@ const AdmZip = require('adm-zip');
 const { parseYoutubeUrl, createMediaQueue, MediaQueueError } = require('../mediaqueue/mediaQueueRepo');
 
 const ID = 'dQw4w9WgXcQ';
-async function setup(t) {
+async function setup(t, preflightRequiredFrom = undefined) {
   const db = await openDb();
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lp-media-queue-'));
   t.after(() => { fs.rmSync(dataDir, { recursive: true, force: true }); db.close(); });
   const clock = { now: Date.parse('2026-11-27T08:00:00Z') };
-  const queue = createMediaQueue({ db, dataDir, now: () => clock.now });
+  const queue = createMediaQueue({ db, dataDir, now: () => clock.now, preflightRequiredFrom });
   return { db, dataDir, clock, queue };
 }
 const enq = (queue, url = 'https://youtu.be/' + ID) => queue.enqueue({ url, source: 'owner', actorId: 'owner1' });
@@ -225,6 +225,28 @@ test('acceptAsrZip stores a valid zip and marks asr_ready', async t => {
   assert.equal(p, path.join(dataDir, 'media-queue', 'asr', sha + '.zip'));
   assert.deepEqual(fs.readFileSync(p), bytes);
 });
+test('cancel during first ASR ZIP write does not resurrect the job or bind a digest', async t => {
+  const { queue } = await setup(t);
+  await enq(queue);
+  const job = await queue.lease('k1');
+  await queue.step(job.job_id, 'k1', { status: 'asr' });
+  const write = fs.promises.writeFile;
+  let interrupted = false;
+  try {
+    fs.promises.writeFile = async (file, ...args) => {
+      if (String(file).endsWith('.zip') && !interrupted) {
+        interrupted = true;
+        await queue.cancel(job.job_id);
+      }
+      return write(file, ...args);
+    };
+    assert.deepEqual(await codeOf(queue.acceptAsrZip(job.job_id, 'k1', asrZip())), ['MEDIA_JOB_NOT_LEASED', 409]);
+  } finally { fs.promises.writeFile = write; }
+  assert.ok(interrupted);
+  const state = await queue.get(job.job_id);
+  assert.equal(state.status, 'cancelled');
+  assert.equal(state.asr_zip_sha256, null);
+});
 test('acceptAsrZip rejects audio, traversal, incomplete, non-zip and oversized', async t => {
   const { queue } = await setup(t);
   await enq(queue);
@@ -393,6 +415,31 @@ test('retireCandidates returns only dot publications older than the cut and not 
   const r = await queue.retireCandidates(new Date(clock.now - 30 * 24 * 3600 * 1000).toISOString());
   assert.deepEqual(r, [{ job_id: old.job_id, published_slug: 's', published_work_id: 'w1' }]);
 });
+test('a delayed owner cancel cannot overwrite an editor claim', async t => {
+  const { db, queue, clock } = await setup(t);
+  const job = await asrReady(queue, clock, 12);
+  const [before] = await all(db, 'SELECT asr_zip_sha256 FROM media_jobs WHERE job_id=?', [job.job_id]);
+  const nativeRun = db.run;
+  let claim;
+  db.run = function(sql, args, callback) {
+    if (/SET status='cancelled'/.test(sql)) {
+      db.run = nativeRun;
+      claim = queue.takeForDot(job.job_id, 'ed-race');
+      claim.then(() => nativeRun.call(db, sql, args, callback), callback);
+      return db;
+    }
+    return nativeRun.call(db, sql, args, callback);
+  };
+  t.after(() => { db.run = nativeRun; });
+  assert.deepEqual(await codeOf(queue.cancel(job.job_id)), ['MEDIA_JOB_STATE', 409]);
+  assert.equal((await claim).status, 'dot_taken');
+  const [row] = await all(db, 'SELECT status,dot_editor_id,asr_zip_sha256 FROM media_jobs WHERE job_id=?', [job.job_id]);
+  assert.equal(row.status, 'dot_taken');
+  assert.equal(row.dot_editor_id, 'ed-race');
+  assert.ok(before.asr_zip_sha256);
+  assert.equal(row.asr_zip_sha256, before.asr_zip_sha256);
+});
+
 test('cancel is allowed while ASR is ready (dot has not taken it)', async t => {
   const { queue, clock } = await setup(t);
   const a = await asrReady(queue, clock, 1);
@@ -526,4 +573,87 @@ test('a lease marks the PC as seen even with nothing to do; the version is clipp
   clock.now += 60000;
   await queue.lease('k2');
   assert.equal((await queue.workerStatus()).ytdlp_version, null, 'an old worker without a version');
+});
+
+const sha256 = b => crypto.createHash('sha256').update(b).digest('hex');
+function commissionedZip(video, { omitEmbedded = false, unresolved = [], badFileHash = false } = {}) {
+  const audio = 'a'.repeat(64), captions = 'b'.repeat(64), url = 'https://www.youtube.com/watch?v=' + video;
+  const members = {
+    'raw/segments.json': JSON.stringify({ segments: [{ start: 0, end: 1, text: 'שלום' }] }),
+    'raw/segments.jsonl': '{}\n', 'raw/windows.jsonl': '{}\n', 'transcript.srt': 'fixture', 'qc.json': '{}',
+    'review.json': JSON.stringify(omitEmbedded ? {} : { preflight_v1: { schema_version: 1, status: 'ready',
+      source_audio_sha256: audio, caption_language: 'iw-orig', caption_sha256: captions, caption_url: url,
+      canonical_rows: 1, unresolved_issue_indices: unresolved, human_audio_verified: false } }),
+  };
+  const zip = new AdmZip();
+  const files = {};
+  for (const [name, content] of Object.entries(members)) {
+    const b = Buffer.from(content);
+    files[name] = { bytes: b.length, sha256: badFileHash && name === 'review.json' ? 'c'.repeat(64) : sha256(b) };
+    zip.addFile(name, b);
+  }
+  zip.addFile('manifest.json', Buffer.from(JSON.stringify({ completed: true, processing_profile: 'windowed-review',
+    effective_transcribe_options: { language: 'he' }, archive_name: video + '_ASR.zip', segments: 1,
+    audio: { sha256: audio }, pcm: { belongs_to_audio_sha256: audio, duration_seconds: 1.1 }, files })));
+  const bytes = zip.toBuffer();
+  const proof = { version: 1, status: 'ready', unresolved: 0, video_id: video,
+    zip_sha256: sha256(bytes), audio_sha256: audio, captions: 'iw-orig', captions_sha256: captions };
+  return { bytes, proof, encode: edits => Buffer.from(JSON.stringify({ ...proof, ...edits })).toString('base64url') };
+}
+
+test('a cutover keeps older jobs compatible and does not lease new jobs to old workers', async t => {
+  const cutoff = '2026-11-27T08:00:01.000Z';
+  const { queue, clock } = await setup(t, cutoff);
+  await enq(queue);
+  clock.now += 1000;
+  await enq(queue, 'https://youtu.be/' + vid(2));
+  const old = await queue.lease('legacy');
+  assert.equal(old.video_id, ID);
+  await queue.step(old.job_id, 'legacy', { status: 'asr' });
+  assert.equal((await queue.acceptAsrZip(old.job_id, 'legacy', asrZip())).status, 'asr_ready');
+  assert.equal(await queue.lease('legacy'), null);
+  const first = await queue.lease('updated', { preflightVersion: 1 });
+  assert.equal(first.video_id, vid(2));
+  assert.deepEqual(await codeOf(queue.step(first.job_id, 'updated', { status: 'asr' })), ['MEDIA_JOB_NOT_LEASED', 409]);
+  assert.deepEqual(await codeOf(queue.fail(first.job_id, 'updated', { code: 'ASR_FAILED' })), ['MEDIA_JOB_NOT_LEASED', 409]);
+  const active = await queue.step(first.job_id, 'updated', { status: 'asr', expected_lease_until: first.lease_until });
+  const zip = commissionedZip(vid(2));
+  assert.deepEqual(await codeOf(queue.acceptAsrZip(first.job_id, 'updated', zip.bytes, active.lease_until)),
+    ['MEDIA_ASR_PREFLIGHT_REQUIRED', 409]);
+  assert.deepEqual(await codeOf(queue.acceptAsrZip(first.job_id, 'updated', zip.bytes, first.lease_until, zip.encode())),
+    ['MEDIA_JOB_NOT_LEASED', 409]);
+  for (const proof of [zip.encode({ zip_sha256: 'c'.repeat(64) }), zip.encode({ audio_sha256: 'c'.repeat(64) }),
+    zip.encode({ status: 'review_required' }), zip.encode({ unresolved: 1 }), 'bogus']) {
+    assert.deepEqual(await codeOf(queue.acceptAsrZip(first.job_id, 'updated', zip.bytes, active.lease_until, proof)),
+      ['MEDIA_ASR_PREFLIGHT_INVALID', 422]);
+  }
+  for (const opts of [{ omitEmbedded: true }, { unresolved: [0] }, { badFileHash: true }]) {
+    const invalid = commissionedZip(vid(2), opts);
+    assert.deepEqual(await codeOf(queue.acceptAsrZip(first.job_id, 'updated', invalid.bytes, active.lease_until, invalid.encode())),
+      ['MEDIA_ASR_PREFLIGHT_INVALID', 422]);
+  }
+  const done = await queue.acceptAsrZip(first.job_id, 'updated', zip.bytes, active.lease_until, zip.encode());
+  assert.equal(done.asr_zip_sha256, zip.proof.zip_sha256);
+  assert.equal(done.status, 'asr_ready');
+});
+
+test('expired or previous rolling lease cannot heartbeat, fail, or submit an ASR ZIP', async t => {
+  const { queue, clock } = await setup(t);
+  await enq(queue);
+  const v1 = await queue.lease('same-key');
+  clock.now += 31 * 60 * 1000;
+  for (const job of [
+    () => queue.step(v1.job_id, 'same-key', { status: 'asr', expected_lease_until: v1.lease_until }),
+    () => queue.fail(v1.job_id, 'same-key', { code: 'ASR_FAILED', expected_lease_until: v1.lease_until }),
+    () => queue.acceptAsrZip(v1.job_id, 'same-key', asrZip(), v1.lease_until),
+  ]) assert.deepEqual(await codeOf(job()), ['MEDIA_JOB_NOT_LEASED', 409]);
+  const v2 = await queue.lease('same-key');
+  assert.equal(v2.job_id, v1.job_id);
+  assert.notEqual(v2.lease_until, v1.lease_until);
+  assert.deepEqual(await codeOf(queue.step(v2.job_id, 'same-key', { status: 'asr', expected_lease_until: v1.lease_until })),
+    ['MEDIA_JOB_NOT_LEASED', 409]);
+  const current = await queue.step(v2.job_id, 'same-key', { status: 'asr', expected_lease_until: v2.lease_until });
+  assert.deepEqual(await codeOf(queue.fail(v2.job_id, 'same-key', { code: 'ASR_FAILED', expected_lease_until: v2.lease_until })),
+    ['MEDIA_JOB_NOT_LEASED', 409]);
+  assert.equal((await queue.get(v2.job_id)).lease_until, current.lease_until);
 });

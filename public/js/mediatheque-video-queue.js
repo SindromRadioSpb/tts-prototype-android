@@ -14,7 +14,7 @@
   // Codes of the publication checks: one hint that names the code.
   const PUBLISH_CODE = /^(MATERIAL_|PACKAGE_|ZIP_|MANIFEST_|CANONICAL_|GRAPH_|SOURCE_|MEDIATHEQUE_|PLAYBACK_|PUBLICATION_)/;
   const DAILY_HREF = '/mediatheque.html?section=catalog&amp;category=m_daily_video';
-  const HINT_CODES = ['ACQUIRE_FAILED', 'ASR_FAILED', 'ASR_PARTIAL', 'ASR_BUSY', 'LEASE_EXPIRED', 'UPLOAD_REJECTED',
+  const HINT_CODES = ['ACQUIRE_FAILED', 'ASR_FAILED', 'ASR_PARTIAL', 'ASR_BUSY', 'ASR_PREFLIGHT_REVIEW', 'ASR_PREFLIGHT_INVALID', 'ASR_PREFLIGHT_NO_SIGNAL', 'ASR_PREFLIGHT_NO_CAPTIONS', 'ASR_PREFLIGHT_PAUSED', 'ASR_PREFLIGHT_CANCELLED', 'LEASE_EXPIRED', 'UPLOAD_REJECTED',
     'YOUTUBE_SIGN_IN', 'YOUTUBE_PRIVATE', 'YOUTUBE_UNAVAILABLE', 'YOUTUBE_BLOCKED', 'YOUTUBE_LIVE', 'TOOL_MISSING', 'MEDIA_URL_INVALID', 'MEDIA_QUEUE_FULL', 'MEDIA_STORAGE_FULL', 'MEDIA_STORAGE_BUSY', 'DOT_REFUSED', 'PUBLISH_FAILED', 'MEDIA_PUBLISH_RETRY', 'MEDIA_DAILY_DRAFT_BUSY',
     'MEDIA_TOO_LONG', 'MEDIA_DOT_DAILY_LIMIT', 'MEDIA_CHANNEL_URL_INVALID', 'MEDIA_CHANNEL_NOT_FOUND', 'MEDIA_CHANNELS_FULL', 'MEDIA_CHANNEL_FETCH_FAILED'];
   // Stage M3: the candidates and channels tabs.
@@ -62,7 +62,8 @@
   const POLL_MS = 15000;
   const MARK = { queued: '⏸', acquiring: '●', asr: '●', asr_ready: '✓', dot_taken: '●', publishing: '●', published: '★', cancelled: '–', withdrawn: '–' };
 
-  const statusLabelKey = job => 'videoQueue.status.' + job.status;
+  const statusLabelKey = job => job.status === 'asr' && /^ASR_PREFLIGHT_(?:RUNNING|VERIFIED)$/.test(job.step_detail || '')
+    ? 'videoQueue.status.preflight' : 'videoQueue.status.' + job.status;
   function hintKey(job) {
     if (!job.error_code) return null;
     if (PUBLISH_CODE.test(job.error_code)) return 'videoQueue.hint.PUBLISH_FAILED';

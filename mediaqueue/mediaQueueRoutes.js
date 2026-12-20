@@ -547,7 +547,7 @@ function mountMediaQueueRoutes(app, { queue, relayAuth, resolveUser, readPlaylis
   // ---- home PC (relay key only) ----
   app.post('/api/media-queue/worker/lease', worker, json, noStore, async (req, res) => {
     const k = await workerFor(req, res); if (!k) return;
-    try { res.json({ ok: true, job: await queue.lease(k.key_id, { ytdlpVersion: req.body && req.body.ytdlp_version }) }); } catch (e) { send(res, e); }
+    try { res.json({ ok: true, job: await queue.lease(k.key_id, { ytdlpVersion: req.body && req.body.ytdlp_version, preflightVersion: req.body && req.body.asr_preflight_version }) }); } catch (e) { send(res, e); }
   });
   app.post('/api/media-queue/worker/jobs/:id/step', worker, json, noStore, async (req, res) => {
     const k = await workerFor(req, res); if (!k) return;
@@ -560,7 +560,7 @@ function mountMediaQueueRoutes(app, { queue, relayAuth, resolveUser, readPlaylis
   app.put('/api/media-queue/worker/jobs/:id/asr-zip', worker, express.raw({ type: 'application/zip', limit: '50mb' }), noStore, async (req, res) => {
     const k = await workerFor(req, res); if (!k) return;
     try {
-      const job = await queue.acceptAsrZip(req.params.id, k.key_id, Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0));
+      const job = await queue.acceptAsrZip(req.params.id, k.key_id, Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0), req.get('x-media-queue-lease-until'), req.get('x-media-queue-preflight'));
       audit('media_job_asr_ready', null, { job_id: job.job_id, relay_key: k.key_id, bytes: job.asr_zip_bytes }, req.ip);
       res.json({ ok: true, job });
     } catch (e) { send(res, e); }

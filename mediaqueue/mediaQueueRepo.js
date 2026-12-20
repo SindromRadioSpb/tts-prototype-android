@@ -81,9 +81,50 @@ function inspectAsrZip(bytes, { maxUnpacked = ASR_ZIP_UNPACKED_MAX } = {}) {
   }
   if (!manifest) fail('MEDIA_ASR_ZIP_INVALID', 400, 'no_manifest');
   if (manifest.completed !== true) fail('MEDIA_ASR_ZIP_INVALID', 400, 'not_completed');
+  return manifest;
 }
 
-function createMediaQueue({ db, dataDir, now = () => Date.now() } = {}) {
+// Safe rolling activation. A date is set only after the host worker and server are upgraded.
+function inspectPreflightMembers(bytes, manifest, proof, job) {
+  try {
+    const zip = new AdmZip(bytes), present = new Set();
+    const allowed = new Set(['manifest.json', 'raw/segments.json', 'raw/segments.jsonl', 'raw/windows.jsonl',
+      'transcript.txt', 'transcript.srt', 'transcript.vtt', 'review.json', 'qc.json', 'README.txt', 'report.txt', 'run.log']);
+    for (const e of zip.getEntries()) {
+      if (!allowed.has(e.entryName) || present.has(e.entryName) || e.isDirectory) return false;
+      present.add(e.entryName);
+      if (e.entryName === 'manifest.json') continue;
+      const record = manifest.files?.[e.entryName];
+      if (record?.bytes !== e.header.size || crypto.createHash('sha256').update(e.getData()).digest('hex') !== record.sha256) return false;
+    }
+    const required = ['raw/segments.json', 'raw/segments.jsonl', 'raw/windows.jsonl', 'transcript.srt', 'review.json', 'qc.json'];
+    if (required.some(name => !present.has(name)) || zip.getEntry('review.json').header.size > 16 * 1024 * 1024) return false;
+    const report = JSON.parse(zip.readAsText('review.json')).preflight_v1;
+    const decoded = JSON.parse(zip.readAsText('raw/segments.json'));
+    const rows = Array.isArray(decoded) ? decoded : decoded.segments;
+    return report?.schema_version === 1 && report.status === 'ready' &&
+      report.source_audio_sha256 === proof.audio_sha256 && report.caption_language === 'iw-orig' &&
+      report.caption_sha256 === proof.captions_sha256 && report.caption_url === job.url &&
+      report.human_audio_verified === false && Array.isArray(report.unresolved_issue_indices) &&
+      report.unresolved_issue_indices.length === 0 && Array.isArray(rows) &&
+      rows.length > 0 && rows.length <= 30000 && Number.isFinite(manifest.pcm?.duration_seconds) &&
+      manifest.pcm.duration_seconds > 0 && manifest.pcm.duration_seconds <= 43200 &&
+      rows.length === manifest.segments && rows.length === report.canonical_rows &&
+      rows.every(row => row && typeof row.text === 'string' && row.text.trim() &&
+        Number.isFinite(row.start) && Number.isFinite(row.end) && row.start >= 0 &&
+        Math.round(row.start * 1000) < Math.round(row.end * 1000) &&
+        row.end <= manifest.pcm.duration_seconds + 0.15);
+  } catch { return false; }
+}
+
+function createMediaQueue({ db, dataDir, now = () => Date.now(), preflightRequiredFrom = process.env.MEDIA_QUEUE_PREFLIGHT_REQUIRED_FROM || null } = {}) {
+  if (preflightRequiredFrom != null &&
+      (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(preflightRequiredFrom) ||
+       !Number.isFinite(Date.parse(preflightRequiredFrom)) ||
+       new Date(preflightRequiredFrom).toISOString() !== preflightRequiredFrom)) {
+    throw new Error('MEDIA_QUEUE_PREFLIGHT_REQUIRED_FROM must be an exact UTC ISO instant');
+  }
+  const requiresPreflight = r => preflightRequiredFrom != null && r.created_at >= preflightRequiredFrom;
   const iso = (ms = now()) => new Date(ms).toISOString();
   const asrDir = path.join(dataDir, 'media-queue', 'asr');
   const row = jobId => dbGet(db, 'SELECT * FROM media_jobs WHERE job_id=?', [String(jobId)]);
@@ -185,12 +226,15 @@ function createMediaQueue({ db, dataDir, now = () => Date.now() } = {}) {
   }
   const workerStatus = async () => (await dbGet(db, 'SELECT seen_at, ytdlp_version FROM media_worker_seen ORDER BY seen_at DESC LIMIT 1')) || null;
 
-  async function lease(keyId, { ytdlpVersion = null } = {}) {
+  async function lease(keyId, { ytdlpVersion = null, preflightVersion = null } = {}) {
     await markSeen(keyId, ytdlpVersion);
     await reclaimExpired();
     // A conditional update hands each job to one key even if two leases race.
     for (let i = 0; i < 5; i++) {
-      const next = await dbGet(db, "SELECT job_id FROM media_jobs WHERE status='queued' ORDER BY priority DESC, created_at, rowid LIMIT 1");
+      const limited = preflightVersion !== 1 && preflightRequiredFrom != null;
+      const next = await dbGet(db, "SELECT job_id FROM media_jobs WHERE status='queued'" +
+        (limited ? ' AND created_at<?' : '') + ' ORDER BY priority DESC, created_at, rowid LIMIT 1',
+        limited ? [preflightRequiredFrom] : []);
       if (!next) return null;
       const t = iso();
       const r = await dbRun(db, `UPDATE media_jobs SET status='acquiring', lease_key_id=?, lease_until=?, progress=NULL, step_detail=NULL, error_code=NULL, error_detail=NULL, updated_at=?
@@ -200,49 +244,90 @@ function createMediaQueue({ db, dataDir, now = () => Date.now() } = {}) {
     return null;
   }
 
-  async function leased(jobId, keyId) {
+  async function leased(jobId, keyId, expectedLeaseUntil = null) {
     const r = await mustRow(jobId);
-    if (!OPEN.includes(r.status) || r.status === 'queued' || r.lease_key_id !== String(keyId)) fail('MEDIA_JOB_NOT_LEASED', 409);
+    if (!OPEN.includes(r.status) || r.status === 'queued' || r.lease_key_id !== String(keyId) ||
+        !r.lease_until || r.lease_until < iso() || (requiresPreflight(r) && expectedLeaseUntil == null) ||
+        (expectedLeaseUntil != null && r.lease_until !== expectedLeaseUntil)) fail('MEDIA_JOB_NOT_LEASED', 409);
     return r;
   }
 
-  async function step(jobId, keyId, { status, progress = null, detail = null, meta = null } = {}) {
+  async function step(jobId, keyId, { status, progress = null, detail = null, meta = null, expected_lease_until = null } = {}) {
     if (!['acquiring', 'asr'].includes(status)) fail('MEDIA_INPUT_INVALID', 400, 'status');
     if (progress != null && !(Number.isFinite(Number(progress)) && progress >= 0 && progress <= 1)) fail('MEDIA_INPUT_INVALID', 400, 'progress');
-    const r = await leased(jobId, keyId);
+    const r = await leased(jobId, keyId, expected_lease_until);
     const m = meta && typeof meta === 'object' ? meta : {};
     const dur = Number.isFinite(Number(m.duration_sec)) && Number(m.duration_sec) >= 0 ? Math.round(Number(m.duration_sec)) : null;
-    await dbRun(db, `UPDATE media_jobs SET status=?, progress=?, step_detail=?, title=COALESCE(?,title), duration_sec=COALESCE(?,duration_sec),
-        channel_title=COALESCE(?,channel_title), lease_until=?, updated_at=? WHERE job_id=?`,
-      [status, progress == null ? null : Number(progress), clip(detail, 300), clip(m.title, 500), dur, clip(m.channel_title, 200),
-        iso(now() + LEASE_MS), iso(), r.job_id]);
-    // dot's pick over 2 hours is closed before the download; it gives its place in the day's quota back.
+    const t = now(), stamp = iso(t);
+    const guarded = [r.job_id, r.status, r.lease_key_id, r.lease_until, stamp];
+    let u;
     if (r.source === 'dot' && dur != null && dur > DOT_MAX_DURATION_SEC) {
-      await dbRun(db, `UPDATE media_jobs SET status='failed_acquire', error_code='MEDIA_TOO_LONG', error_detail=?, lease_key_id=NULL, lease_until=NULL,
-          progress=NULL, step_detail=NULL, updated_at=? WHERE job_id=?`, [String(dur), iso(), r.job_id]);
+      // Keep the metadata, but close the pick atomically before its media is downloaded.
+      u = await dbRun(db, `UPDATE media_jobs SET status='failed_acquire', error_code='MEDIA_TOO_LONG', error_detail=?,
+          title=COALESCE(?,title), duration_sec=?, channel_title=COALESCE(?,channel_title), lease_key_id=NULL, lease_until=NULL,
+          progress=NULL, step_detail=NULL, updated_at=?
+          WHERE job_id=? AND status=? AND lease_key_id=? AND lease_until=? AND lease_until>=?`,
+        [String(dur), clip(m.title, 500), dur, clip(m.channel_title, 200), stamp, ...guarded]);
+    } else {
+      const nextLease = iso(Math.max(t + LEASE_MS, Date.parse(r.lease_until) + 1));
+      u = await dbRun(db, `UPDATE media_jobs SET status=?, progress=?, step_detail=?, title=COALESCE(?,title), duration_sec=COALESCE(?,duration_sec),
+          channel_title=COALESCE(?,channel_title), lease_until=?, updated_at=?
+          WHERE job_id=? AND status=? AND lease_key_id=? AND lease_until=? AND lease_until>=?`,
+        [status, progress == null ? null : Number(progress), clip(detail, 300), clip(m.title, 500), dur, clip(m.channel_title, 200),
+          nextLease, stamp, ...guarded]);
     }
+    if (!u.changes) fail('MEDIA_JOB_NOT_LEASED', 409);
     return get(r.job_id);
   }
 
-  async function failJob(jobId, keyId, { code, detail = null, retryable = false, countAttempt = true } = {}) {
+  async function failJob(jobId, keyId, { code, detail = null, retryable = false, countAttempt = true, expected_lease_until = null } = {}) {
     if (!/^[A-Z][A-Z0-9_]{1,40}$/.test(String(code || ''))) fail('MEDIA_INPUT_INVALID', 400, 'code');
-    const r = await leased(jobId, keyId);
+    const r = await leased(jobId, keyId, expected_lease_until);
     const attempts = r.attempts + (countAttempt ? 1 : 0);
     const final = !retryable || attempts >= MAX_ATTEMPTS;
     const status = final ? (/^UPLOAD/.test(code) ? 'failed_upload' : FAILED_OF[r.status]) : 'queued';
-    await dbRun(db, `UPDATE media_jobs SET status=?, attempts=?, error_code=?, error_detail=?, lease_key_id=NULL, lease_until=NULL,
-        progress=NULL, step_detail=NULL, updated_at=? WHERE job_id=?`, [status, attempts, String(code), clip(detail, 300), iso(), r.job_id]);
+    const stamp = iso();
+    const u = await dbRun(db, `UPDATE media_jobs SET status=?, attempts=?, error_code=?, error_detail=?, lease_key_id=NULL, lease_until=NULL,
+        progress=NULL, step_detail=NULL, updated_at=?
+        WHERE job_id=? AND status=? AND lease_key_id=? AND lease_until=? AND lease_until>=?`,
+    [status, attempts, String(code), clip(detail, 300), stamp, r.job_id, r.status, r.lease_key_id, r.lease_until, stamp]);
+    if (!u.changes) fail('MEDIA_JOB_NOT_LEASED', 409);
     return get(r.job_id);
   }
 
-  async function acceptAsrZip(jobId, keyId, bytes) {
-    const r = await leased(jobId, keyId);
-    inspectAsrZip(bytes);
+  async function acceptAsrZip(jobId, keyId, bytes, expectedLeaseUntil = null, preflight = null) {
+    const r = await leased(jobId, keyId, expectedLeaseUntil);
+    const manifest = inspectAsrZip(bytes);
     const sha = crypto.createHash('sha256').update(bytes).digest('hex');
+    if (requiresPreflight(r)) {
+      // Relay-authenticated commissioning attestation, not a claim of human accuracy.
+      if (typeof preflight !== 'string' || preflight.length > 1024 || !/^[A-Za-z0-9_-]+$/.test(preflight) ||
+          expectedLeaseUntil == null) fail('MEDIA_ASR_PREFLIGHT_REQUIRED', 409);
+      let proof;
+      try { proof = JSON.parse(Buffer.from(preflight, 'base64url').toString('utf8')); }
+      catch { fail('MEDIA_ASR_PREFLIGHT_INVALID', 422); }
+      const sha256 = s => typeof s === 'string' && /^[a-f0-9]{64}$/.test(s);
+      if (!proof || proof.version !== 1 || proof.status !== 'ready' || proof.unresolved !== 0 ||
+          proof.video_id !== r.video_id || proof.zip_sha256 !== sha ||
+          !sha256(proof.audio_sha256) || proof.audio_sha256 !== manifest.audio?.sha256 ||
+          manifest.pcm?.belongs_to_audio_sha256 !== proof.audio_sha256 ||
+          manifest.processing_profile !== 'windowed-review' ||
+          manifest.effective_transcribe_options?.language !== 'he' ||
+          !new RegExp('^' + r.video_id + '_ASR(?:_[0-9]+)?\\.zip$').test(manifest.archive_name || '') ||
+          proof.captions !== 'iw-orig' || !sha256(proof.captions_sha256) ||
+          !inspectPreflightMembers(bytes, manifest, proof, r)) fail('MEDIA_ASR_PREFLIGHT_INVALID', 422);
+    }
     await fs.promises.mkdir(asrDir, { recursive: true });
     await fs.promises.writeFile(path.join(asrDir, sha + '.zip'), bytes, { flag: 'wx' }).catch(e => { if (e.code !== 'EEXIST') throw e; });
-    await dbRun(db, `UPDATE media_jobs SET status='asr_ready', asr_zip_sha256=?, asr_zip_bytes=?, lease_key_id=NULL, lease_until=NULL,
-        progress=NULL, step_detail=NULL, error_code=NULL, error_detail=NULL, updated_at=? WHERE job_id=?`, [sha, bytes.length, iso(), r.job_id]);
+    // The owner's cancellation (or a new lease) may occur while ZIP bytes are being written.
+    // Never resurrect that job or publish a result under a different lease snapshot.
+    const stamp = iso();
+    const u = await dbRun(db, `UPDATE media_jobs SET status='asr_ready', asr_zip_sha256=?, asr_zip_bytes=?, lease_key_id=NULL, lease_until=NULL,
+        progress=NULL, step_detail=NULL, error_code=NULL, error_detail=NULL, updated_at=?
+      WHERE job_id=? AND status=? AND lease_key_id=? AND lease_until=? AND lease_until>=?
+        AND COALESCE(asr_zip_sha256,'')=?`,
+    [sha, bytes.length, stamp, r.job_id, r.status, r.lease_key_id, r.lease_until, stamp, r.asr_zip_sha256 || '']);
+    if (!u.changes) fail('MEDIA_JOB_NOT_LEASED', 409);
     return get(r.job_id);
   }
 
@@ -271,7 +356,12 @@ function createMediaQueue({ db, dataDir, now = () => Date.now() } = {}) {
   async function cancel(jobId) {
     const r = await mustRow(jobId);
     if (!CANCELLABLE.includes(r.status)) fail('MEDIA_JOB_STATE', 409);
-    await dbRun(db, `UPDATE media_jobs SET status='cancelled', lease_key_id=NULL, lease_until=NULL, progress=NULL, updated_at=? WHERE job_id=?`, [iso(), r.job_id]);
+    const updated = await dbRun(db, `UPDATE media_jobs SET status='cancelled', lease_key_id=NULL, lease_until=NULL, progress=NULL, updated_at=?
+      WHERE job_id=? AND status=? AND lease_key_id IS ? AND lease_until IS ?
+        AND asr_zip_sha256 IS ? AND dot_editor_id IS ? AND dot_lease_until IS ?`,
+      [iso(), r.job_id, r.status, r.lease_key_id, r.lease_until,
+        r.asr_zip_sha256, r.dot_editor_id, r.dot_lease_until]);
+    if (updated.changes !== 1) fail('MEDIA_JOB_STATE', 409);
     return get(r.job_id);
   }
 
