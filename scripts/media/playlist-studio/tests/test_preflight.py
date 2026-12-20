@@ -30,6 +30,51 @@ class Test(unittest.TestCase):
   v=cues("00:00:00.000 --> 00:00:01.900\n<00:00:00.120><c>שלום</c><00:00:01.200><c>שלום</c>")
   canon, r=q.run(rows,v,2,lambda *_:self.fail("unexpected local decode"),threading.Event(),lambda _:None)
   self.assertEqual(r['status'],'ready');self.assertEqual(canon,rows)
+ def _observed(self,win,words):
+  import copy
+  absolute=row(words); local=copy.deepcopy(absolute)
+  offset=9 if win==1 else 0
+  for r in (local,*local["words"]):
+   for k in ("start","end"):r[k]-=offset
+  return dict(window_index=win,selected_by_vad=True,status="decoded",
+              context_start_sample=offset*16000,context_end_sample=30*16000,
+              absolute_offset_seconds=offset,model_segments_absolute=[absolute],model_segments_local=[local])
+ def test_source_window_join_keeps_decoder_times_and_requires_two_windows_and_caption(self):
+  r0=row([word(" עוד",13.0,13.5),word(" ביש",13.5,14.02)])
+  r1=row([word(" מזל",13.98,14.5),word(" שלי",14.5,15.12)])
+  exact=[word(" עוד",13.0,13.50),word(" ביש",13.5,14.01),word(" מזל",14.01,14.5),word(" שלי",14.5,15.12)]
+  other=[word(" עוד",13.02,13.50),word(" ביש",13.5,14.0),word(" מזל",14.0,14.53),word(" שלי",14.53,15.16)]
+  w=[self._observed(0,exact),self._observed(1,other)]
+  v=cues("00:00:12.900 --> 00:00:15.900\n<00:00:13.150><c>עוד</c><00:00:13.660><c>ביש</c><00:00:14.400><c>מזל</c><00:00:14.960><c>שלי</c>")
+  def analyze(win,vtt):
+   return q.run([r0,r1],vtt,20,lambda *_:self.fail("no GPU"),threading.Event(),lambda _:None,max_targets=0,raw_windows=win)
+  c,r=analyze(w,v)
+  self.assertEqual(r["status"],"ready",r);self.assertEqual(len(c),1)
+  self.assertEqual(c[0]["words"],exact);self.assertEqual(c[0]["word_provenance"][2]["raw_word"],exact[2])
+  self.assertNotEqual(c[0]["words"][2]["start"],14.400)
+  self.assertEqual(r["source_window_repairs"][0]["corroborating_windows"],[0,1])
+  self.assertEqual(analyze(w[:1],v)[1]["status"],"review_required")
+  w[1]["model_segments_local"][0]["words"][2]["start"]+=.02
+  self.assertEqual(analyze(w,v)[1]["status"],"review_required")
+  changed=cues("00:00:12.900 --> 00:00:15.900\n<00:00:13.150><c>עוד</c><00:00:13.660><c>ביש</c><00:00:14.400><c>שלום</c><00:00:14.960><c>שלי</c>")
+  self.assertEqual(analyze(w,changed)[1]["status"],"review_required")
+ def test_jittered_duplicate_requires_same_observed_event_and_scoped_caption(self):
+  keep=[word(" אה,",13.7,14.04),word(" השינה.",14.15,15.4)]
+  other=[word(" אה,",13.7,14.02),word(" השינה.",14.60,15.4)]
+  rows=[row(keep),row([other[1]])]
+  v=cues("00:00:14.960 --> 00:00:16.000\n&gt;&gt; השינה.")
+  w=[self._observed(0,keep),self._observed(1,other)]
+  def check(rr,vtt,win):
+   return q.run(rr,vtt,18,lambda *_:self.fail("no GPU"),threading.Event(),lambda _:None,max_targets=0,raw_windows=win)
+  c,p=check(rows,v,w)
+  self.assertEqual(p["status"],"ready",p);self.assertEqual(c,rows[:1])
+  self.assertEqual(p["source_window_repairs"][0]["removed"],1)
+  self.assertEqual(check(rows,v,w[:1])[1]["status"],"review_required")
+  mismatch=cues("00:00:14.960 --> 00:00:16.000\n&gt;&gt; משהו אחר.")
+  self.assertEqual(check(rows,mismatch,w)[1]["status"],"review_required")
+  clean=[rows[0],row([word(" השינה.",15.62,16.3)])]
+  c,p=check(clean,v,w);self.assertEqual(c,clean)
+  self.assertFalse(p["source_window_repairs"])
  def test_overlap_repeated_holds(self):
   rows=[row([word(" רגע",1,2)]),row([word(" רגע",1.8,2.2)])]
   v=cues("00:00:00.000 --> 00:00:02.900\n<00:00:01.120><c>רגע</c>")
