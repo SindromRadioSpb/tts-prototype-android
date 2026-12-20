@@ -29,3 +29,39 @@ def test_repeats_and_gaps():
     assert row["text"] == "כן עוד"
     assert row["words"][1]["start_ms"] == 15005
     assert overlap[-1]["start_ms"] == 15000
+
+
+def test_isolated_direction_controls_are_not_spoken_words():
+    word = dict(text="\u202bשלום", start_ms=100, end_ms=450)
+    row = m.grouped([dict(text="\u202b", start_ms=0, end_ms=100), word])[0]
+    assert row["words"] == [word]
+    assert row["start"] == .1
+    assert row["text"] == word["text"]
+
+
+
+def test_snapshot_switch_starts_a_clean_process(monkeypatch, tmp_path):
+    from ai_local.asr_worker import AsrWorkerManager
+    from queue import Queue
+
+    worker = AsrWorkerManager()
+    starts = []
+
+    class Echo:
+        def put(self, command):
+            responses.put({"request_id": command["request_id"], "ok": True})
+
+    responses = Queue()
+
+    def ensure():
+        if worker._commands is None:
+            starts.append(worker._full)
+            worker._commands = Echo()
+            worker._responses = responses
+
+    monkeypatch.setattr(worker, "_ensure_process", ensure)
+    monkeypatch.setattr(worker, "hard_cancel", lambda: setattr(worker, "_commands", None))
+    worker.load(tmp_path)
+    for mode in ("fast", "quality", "maximum", "fast"):
+        assert worker.transcribe(tmp_path / "sample.wav", mode=mode)["ok"]
+    assert starts == [False, True, False]
