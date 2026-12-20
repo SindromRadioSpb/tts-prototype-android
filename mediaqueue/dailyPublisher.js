@@ -10,6 +10,7 @@ const { asrWordsFromZip } = require('../editor/mediaJob');
 const Mediatheque = require('../public/js/mediatheque-core.js');
 const { DAILY_VIDEO } = require('../db/publicationRepo');
 const { MediaQueueError } = require('./mediaQueueRepo');
+const destinations = require('./mentorDestination');
 
 const sha = s => crypto.createHash('sha256').update(s).digest('hex');
 // dot's own corpus: the owner's wizard derives a topic's corpus from the category id, so dot never shares a draft with
@@ -53,8 +54,8 @@ function createDailyPublisher({ repo, queue, ownerActor, mentor = null, now = ()
     }
     const job = begun.job;
     const cfg = job.mentor;
-    const permanent = !!(cfg && (cfg.collections.length || cfg.create));
-    const slug = permanent ? 'media-' + sha('mentor:' + (cfg.create?.id || cfg.collections[0])).slice(0,20) : DAILY_SLUG;
+    const permanent = destinations.permanent(cfg);
+    const slug = permanent ? 'media-' + sha('mentor:' + (cfg.create?.id || cfg.collections[0] || cfg.categoryTarget)).slice(0,20) : DAILY_SLUG;
     const o = step => ({ idempotencyKey: `mq-${job.job_id}-${begun.uploadNo}-${step}` });
     let owner, copiedSource = null, corpusPublished = false, stage = 'owner';
     try {
@@ -153,7 +154,7 @@ function createDailyPublisher({ repo, queue, ownerActor, mentor = null, now = ()
     if (!job) throw new MediaQueueError('MEDIA_JOB_NOT_FOUND', 404);
     if (job.status !== 'published') throw new MediaQueueError('MEDIA_JOB_STATE', 409);
     const owner = await ownerActor();
-    if(job.mentor && (job.mentor.collections.length || job.mentor.create)){
+    if(destinations.permanent(job.mentor)){
       const ref={kind:'public',slug:job.published_slug,workId:job.published_work_id};
       await repo.publishMentorAddition(owner,{ref,config:job.mentor,remove:true},{idempotencyKey:'unplace-'+jobId});
       return queue.withdraw(jobId);

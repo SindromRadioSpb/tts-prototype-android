@@ -10,8 +10,8 @@ function loadDatabaseModule() {
 }
 import './mediatheque-core.js';
 import './mediatheque-editorial-core.js';
-import './mentor-library.js?v=1077';
-import './mediatheque-video-queue.js?v=1077';
+import './mentor-library.js?v=1078';
+import './mediatheque-video-queue.js?v=1078';
 import './mediatheque-placement.js?v=928';
 import { readPublicationResponse } from './mediatheque-api.js?v=802';
 const C = globalThis.MediathequeCore;

@@ -26,7 +26,7 @@
     if (!LiveKeySettings.active()) $('liveKeyGroup').open=true;
     $('live').disabled=true;
     try {
-      await import('/i18n/locales/'+locale+'.js?v=1076');
+      await import('/i18n/locales/'+locale+'.js?v=1078');
       await TranscribeNotice.ensureNoticeShown({t:translate,mount(card) {
         const body=document.createElement('p'), ok=document.createElement('button');
         body.textContent=card.body;

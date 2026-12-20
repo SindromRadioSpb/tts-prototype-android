@@ -17,6 +17,7 @@
     const {esc,api,t}=ctx;
     const base='/api/mentor-archive';
     let active=true, busy=false, timer=null, screen='', model, chosen=new Set(), visible=[], snapshot=null, current=null;
+    let editSetup=null;
     let filter='', playlist='', quality='', search='', sort='playlist', status='', items=[];
     const b=(act,label,primary=false,extra='')=>'<button type="button" data-ma="'+act+'" '+(primary?'class="ml-primary" ':'')+extra+'>'+esc(label)+'</button>';
     const option=(v,label,s)=>'<option value="'+esc(String(v))+'"'+(v===s?' selected':'')+'>'+esc(String(label))+'</option>';
@@ -39,8 +40,13 @@
         MENTOR_RIGHTS:tr('Для публичного размещения подтвердите права.','Confirm public release rights.','אשרו הרשאה לפרסום.'),
         MENTOR_STALE:tr('Версия изменилась. Откройте задание заново.','Reopen the updated task.','פתחו מחדש את המשימה.'),
         MENTOR_RECIPIENT:tr('Подключение изменилось. Выберите наставника заново.','Choose a connected mentor.','בחרו מנחה מחובר.'),
+        MENTOR_CATEGORY:tr('Проверьте выбранную категорию.','Check the category.','בדקו את הקטגוריה.'),
+        MENTOR_CATEGORY_EXISTS:tr('Категория уже создана. Обновите список.','Category already created. Refresh the list.','הקטגוריה כבר קיימת. רעננו את הרשימה.'),
+        MENTOR_COLLECTION_EXISTS:tr('Коллекция уже создана. Обновите список.','Collection already created. Refresh the list.','האוסף כבר קיים. רעננו את הרשימה.'),
+        MENTOR_COLLECTION_REQUIRED:tr('Выберите категорию или коллекцию.','Choose a category or collection.','בחרו קטגוריה או אוסף.'),
+        MENTOR_NAME:tr('Проверьте название.','Check the name.','בדקו את השם.'),
         MENTOR_COLLECTION:tr('Проверьте выбранную коллекцию.','Check the destination collection.','בדקו את האוסף שנבחר.'),
-        MENTOR_EXPIRED:tr('Обновите подборку.','Refresh the plan.','רעננו את התוכנית.'),
+        MENTOR_EXPIRED:tr('Обновите состав задания.','Refresh the plan.','רעננו את התוכנית.'),
         MENTOR_NOT_FOUND:tr('Задание не найдено в этой учётной записи.','Task not found for this account.','המשימה לא נמצאה בחשבון הזה.')};
       if(!active)return;
       q('.ma-error').hidden=false;
@@ -110,47 +116,143 @@
       filterRows();
     }
     function recipients(v) {
-      return '<select data-receiver>'+model.targets.map(x=>option(x.id,x.name+(x.role==='editor'?' · '+tr('редактор','editor','עורך'):''),v)).join('')+'</select>';
+      return '<select data-receiver>'+model.targets.map(x=>option(x.id,x.id==='editor:*'?tr('Любой редактор','Any editor','כל עורך'):
+        x.name+(x.role==='editor'?' · '+tr('редактор','editor','עורך'):''),v)).join('')+'</select>';
+    }
+    const daily=()=>tr('Видео дня','Video of the day','סרטוני היום');
+    const categoryPath=id=>model.categories.find(x=>x.id===id)?.path||model.categories.find(x=>x.id===id)?.title||'';
+    const collectionPath=x=>[x.category||categoryPath(x.categoryId),x.title].filter(Boolean).join(' / ');
+    function destinations(p){
+      const names=p.collections.map(id=>model.collections.find(c=>c.id===id)).filter(Boolean).map(collectionPath);
+      const parent=p.createCategory?[categoryPath(p.createCategory.parentId),p.createCategory.title].filter(Boolean).join(' / '):
+        categoryPath(p.create?.categoryId||p.categoryTarget);
+      if(p.create)names.push([parent,p.create.title].filter(Boolean).join(' / '));
+      else if(p.categoryTarget && parent)names.push(parent);
+      return names;
+    }
+    function placementHtml(){
+      const categories=model.categories.map(c=>option(c.id,c.path||c.title)).join('');
+      return '<div class="ma-destination"><div class="ma-grid">'+
+        '<div><div class="ma-category-label"><label for="ma-category">'+esc(t('category'))+'</label>'+
+        b('new-category','+ '+t('newCategory'),false,'aria-expanded="false" aria-controls="ma-create-category"')+'</div>'+
+        '<select id="ma-category" data-category>'+option('',tr('Все категории','All categories','כל הקטגוריות'))+categories+'</select>'+
+        '<div id="ma-create-category" hidden><input data-new-category type="text" maxlength="120" aria-label="'+esc(t('place.newTopicName'))+'" placeholder="'+esc(t('place.newTopicName'))+'">'+
+        label(t('parentCategory'),'<select data-parent>'+option('',tr('Верхний уровень','Top level','רמה ראשית'))+categories+'</select>')+'</div></div>'+
+        '<label class="ma-new-collection">'+esc(tr('Новая коллекция','New collection','אוסף חדש'))+
+        '<input data-new maxlength="120" placeholder="'+esc(tr('Название, если создаёте новую','Name if creating one','שם לאוסף חדש'))+'"></label></div>'+
+        '<div class="ma-existing"><strong data-existing></strong><input type="search" data-find-collection autocomplete="off" aria-label="'+
+        esc(tr('Найти коллекцию','Find a collection','חיפוש אוסף'))+'" placeholder="'+esc(tr('Найти коллекцию…','Find a collection…','חיפוש אוסף…'))+'"></div>'+
+        '<div class="ma-places" role="group" aria-label="'+esc(t('collections'))+'"></div>'+
+        '<div class="ma-where"><strong>'+esc(tr('Место публикации','Publish to','יעד הפרסום'))+'</strong><div data-where aria-live="polite"></div>'+
+        b('reset-place',tr('Сбросить','Reset','איפוס'))+'</div><p data-place-error role="alert" hidden></p></div>';
+    }
+    function setupPlacement(){
+      const cat=q('[data-category]'), create=q('#ma-create-category'), toggle=q('[data-ma=new-category]');
+      const title=q('[data-new-category]'), parent=q('[data-parent]'), fresh=q('[data-new]'), search=q('[data-find-collection]');
+      const list=q('.ma-places'), picked=new Set(), where=q('[data-where]'), error=q('[data-place-error]');
+      const reuse=q('[data-reuse]'), reset=q('[data-ma=reset-place]');
+      const normalize=v=>String(v).normalize('NFC').trim().toLocaleLowerCase().replace(/\s+/g,' ');
+      const currentCategory=()=>create.hidden?cat.value:'';
+      const filtered=()=>model.collections.filter(x=>(!currentCategory()||x.categoryId===currentCategory())&&
+        normalize(collectionPath(x)).includes(normalize(search.value)));
+      function draw(){
+        const rows=filtered();
+        q('[data-existing]').textContent=tr('Существующие коллекции','Existing collections','אוספים קיימים')+' ('+rows.length+')';
+        list.innerHTML=rows.map(c=>'<label class="ma-check"><input data-collection type="checkbox" value="'+esc(c.id)+'" '+
+          (picked.has(c.id)?'checked':'')+'><span><bdi>'+esc(c.title)+'</bdi>'+
+          (!currentCategory()&&c.category?'<small dir="auto">'+esc(c.category)+'</small>':'')+'</span></label>').join('')||
+          '<p>'+esc(search.value?tr('Совпадений нет. Измените поиск.','No matches. Try a different search.','אין תוצאות. נסו חיפוש אחר.'):
+            tr('Здесь ещё нет коллекций. Можно создать первую.','No collections here yet. Create the first one.','עדיין אין כאן אוספים. אפשר ליצור את הראשון.'))+'</p>';
+        list.scrollTop=0;
+      }
+      function update(){
+        const personal=q('[data-audience]').value==='private';
+        const newName=create.hidden?'':title.value.trim(), folder=fresh.value.trim(), category=currentCategory();
+        const path=newName?[categoryPath(parent.value),newName].filter(Boolean).join(' / '):categoryPath(category);
+        const selected=[...picked].map(id=>model.collections.find(c=>c.id===id)).filter(Boolean);
+        const primary=folder?[path,folder].filter(Boolean).join(' / '):(newName||!picked.size?path:'');
+        const names=selected.map(c=>b('unpick',collectionPath(c)+' ×',false,'data-remove="'+esc(c.id)+'" aria-label="'+esc(tr('Убрать ','Remove ','הסרה ')+collectionPath(c))+'"'));
+        if(primary)names.push('<bdi>'+esc(primary)+'</bdi>');
+        let problem='';
+        if(!create.hidden&&!newName)problem=tr('Введите название новой категории.','Enter a new category name.','הזינו שם לקטגוריה החדשה.');
+        else if(newName&&model.categories.some(c=>(c.parentId||'')===parent.value&&normalize(c.title)===normalize(newName)))problem=tr('Такая категория уже есть. Выберите её из списка.','That category exists. Choose it from the list.','הקטגוריה קיימת. בחרו אותה מהרשימה.');
+        else if(folder&&!newName&&model.collections.some(c=>(c.categoryId||'')===category&&normalize(c.title)===normalize(folder)))problem=tr('Такая коллекция уже есть. Отметьте её в списке.','This collection exists. Select it below.','האוסף כבר קיים. בחרו אותו ברשימה.');
+        else if(picked.size>12)problem=tr('Выберите до 12 существующих коллекций.','Choose up to 12 collections.','בחרו עד 12 אוספים.');
+        else if(!names.length && (reuse.checked||normalize(search.value)))problem=tr('Выберите коллекцию или сбросьте выбор.','Choose a collection or reset.','בחרו אוסף או אפסו.');
+        where.innerHTML=names.join('')||(problem?'—':esc(daily()));
+        reset.hidden=!names.length&&!problem;
+        error.textContent=problem;error.hidden=!problem;
+        q('[data-ma=preview]').disabled=!!problem&&!personal;
+        return personal?{}:{category_id:category||null,new_category:newName,parent_category_id:newName?parent.value||null:null,
+          new_collection:folder,collections:[...picked],reuse_public:reuse.checked};
+      }
+      function switchCategory(on){
+        cat.hidden=on;create.hidden=!on;
+        toggle.textContent=on?tr('Выбрать существующую','Choose existing','בחירה מרשימה'):'+ '+t('newCategory');
+        toggle.setAttribute('aria-expanded',String(on));
+        q('.ma-category-label label').htmlFor=on?'ma-new-category':'ma-category';
+        search.value='';
+        draw();update();
+      }
+      title.id='ma-new-category';
+      toggle.onclick=()=>{switchCategory(create.hidden);(create.hidden?cat:title).focus();};
+      reset.onclick=()=>{
+        picked.clear();cat.value=parent.value=title.value=fresh.value='';reuse.checked=false;
+        switchCategory(false);cat.focus();
+      };
+      where.onclick=e=>{
+        const el=e.target.closest('[data-remove]');if(!el)return;
+        picked.delete(el.dataset.remove);draw();update();
+      };
+      cat.onchange=()=>{search.value='';draw();update();};
+      parent.onchange=title.oninput=fresh.oninput=reuse.onchange=update;
+      search.oninput=()=>{draw();update();};
+      list.onchange=e=>{
+        const el=e.target;
+        if(!el.matches('[data-collection]'))return;
+        if(el.checked)picked.add(el.value);else picked.delete(el.value);
+        update();
+      };
+      draw();update();
+      return update;
     }
     function setup(makeCourse) {
       const rows=chosen.size?items.filter(x=>chosen.has(x.asset_id)):visible;
       if(!rows.length)return archive();
-      const checks=model.collections.map(c=>'<label class="ma-check"><input data-collection type="checkbox" value="'+esc(c.id)+'"><bdi>'+esc([c.category,c.title].filter(Boolean).join(' / '))+'</bdi></label>').join('');
-      view('plan','<h3>'+esc(makeCourse?course():send())+' · '+rows.length+'</h3><div class="ma-grid">'+
+      view('plan','<div class="ma-setup"><h3>'+esc(makeCourse?course():send())+' · '+rows.length+'</h3><div class="ma-grid ma-inputs">'+
         label(tr('Наставник','Mentor','מנחה'),recipients())+
         label(tr('Назначение','Destination','יעד'),'<select data-audience><option value="public">'+esc(general())+'</option><option value="private">'+esc(personal())+'</option></select>')+
         label(tr('Название задания','Name','שם המשימה'),'<input data-title maxlength="150" value="'+esc(rows[0].playlist)+'">')+
         label(tr('Сколько роликов','Videos','מספר סרטונים'),'<input type="number" min="1" max="'+rows.length+'" data-limit value="'+(makeCourse?Math.min(30,rows.length):rows.length)+'">')+'</div>'+
         '<p>'+esc(makeCourse?tr('От простого к сложному по вашим отметкам «Знаю», темпу и новой лексике. Близкие повторы будут исключены.','Easy to hard using your known words, speech rate and vocabulary. Near repeats are omitted.','מהקל לקשה לפי המילים המוכרות וקצב הדיבור, ללא חזרות קרובות.'):tr('Сохраним порядок плейлиста.','Original playlist order.','לפי סדר הפלייליסט.'))+'</p>'+
-        '<div data-public><div class="ma-grid">'+label(tr('Новая коллекция','New collection','אוסף חדש'),'<input data-new maxlength="120" placeholder="'+esc(tr('Если нужна','Optional','לא חובה'))+'">')+
-        label(tr('Тема коллекции','Parent category','נושא האוסף'),'<select data-category>'+option('',tr('Без темы','No category','ללא נושא'))+model.categories.map(c=>option(c.id,c.title)).join('')+'</select>')+'</div>'+
-        (checks?'<details><summary>'+esc(tr('Добавить в существующие коллекции','Use existing collections','הוספה לאוספים קיימים'))+'</summary><div class="ma-places">'+checks+'</div></details>':'')+
-        '<p>'+esc(tr('Если не выбрать коллекцию, материал попадёт в «Видео дня».','No collection selected sends the lesson to Video of the Day.','ללא אוסף השיעור יתווסף לסרטוני היום.'))+'</p>'+
-        '<label class="ma-check"><input type="checkbox" data-reuse>'+esc(tr('Добавить уже опубликованные уроки ссылками','Include published lessons as links','הוספת שיעורים שכבר פורסמו כקישורים'))+'</label>'+
-        label(tr('Публикация','Release','פרסום'),'<select data-release>'+option('auto',auto())+option('review',review())+'</select>')+'</div>'+
-        '<div class="ma-actions ma-foot">'+b('archive',tr('Назад','Back','חזרה'))+b('preview',tr('Посмотреть подборку','Preview selection','תצוגה מקדימה'),true)+'</div>');
+        '<div data-public>'+placementHtml()+'<div class="ma-grid ma-release">'+
+        label(tr('Публикация','Release','פרסום'),'<select data-release>'+option('auto',auto())+option('review',review())+'</select>')+
+        '<label class="ma-check"><input type="checkbox" data-reuse>'+esc(tr('Добавить уже опубликованные уроки ссылками','Include published lessons as links','הוספת שיעורים שכבר פורסמו כקישורים'))+'</label></div></div></div>'+
+        '<div class="ma-actions ma-foot">'+b('archive',tr('Назад','Back','חזרה'))+b('preview',tr('Проверить задание','Preview assignment','בדיקת המשימה'),true)+'</div>');
+      const placement=setupPlacement();
       function recipient(){
         const can=model.admin&&q('[data-receiver]').value.startsWith('editor:');
         q('[data-audience]').value=can?'public':'private';
         q('[data-audience]').disabled=!can;
-        q('[data-public]').hidden=!can;
+        q('[data-public]').hidden=!can;placement();
       }
       q('[data-receiver]').onchange=recipient;
-      q('[data-audience]').onchange=()=>{q('[data-public]').hidden=q('[data-audience]').value==='private';};
+      q('[data-audience]').onchange=()=>{q('[data-public]').hidden=q('[data-audience]').value==='private';placement();};
       recipient();
       q('[data-ma=preview]').onclick=()=>run(async()=>{
+        const selection=placement();
+        q('[data-ma=preview]').disabled=true;
         const p=await load('/preview',{ids:rows.map(x=>x.asset_id),playlist_id:playlist,course:makeCourse,
           count:Number(q('[data-limit]').value),target:q('[data-receiver]').value,audience:q('[data-audience]').value,
-          new_collection:q('[data-new]').value.trim(),category_id:q('[data-category]').value,
-          collections:[...body.querySelectorAll('[data-collection]:checked')].map(c=>c.value),
-          title:q('[data-title]').value,review:q('[data-release]').value==='review',reuse_public:q('[data-reuse]').checked});
+          ...selection,title:q('[data-title]').value,review:q('[data-release]').value==='review'});
+        if(!active)return;
+        editSetup={nodes:[...body.childNodes],scroll:q('.ma-setup').scrollTop};
         plan(p);
       },q('[data-ma=preview]'));
     }
     function summary(p){
       const pub=p.audience==='public';
-      const names=p.collections.map(id=>model.collections.find(c=>c.id===id)?.title||id);
-      if(p.create)names.push(p.create.title);
+      const names=destinations(p);
       return '<h3 dir="auto">'+esc(p.title)+'</h3><p>'+esc([p.recipient,pub?general():personal(),pub?(names.join(' · ')||tr('Видео дня','Video of the day','סרטוני היום')):'',pub?(p.review?review():auto()):''].filter(Boolean).join(' · '))+'</p>'+
         '<strong>'+p.rows.length+' / '+p.count+' · '+time(p.seconds)+'</strong> '+
         (p.course?esc(p.personalized?tr('Учтены отметки «Знаю».','Using your known words.','לפי סימוני המילים שלך.'):tr('Без отметок «Знаю». Порядок оценён по речи и тексту.','No known marks used. Order estimated from speech and text.','ללא סימוני ידע. הסדר מוערך לפי קצב וטקסט.')):'');
@@ -178,7 +280,7 @@
         (p.excluded.length?'<details><summary>'+esc(tr('Пропущено','Skipped','דולגו'))+' · '+p.excluded.length+'</summary>'+
           p.excluded.map(e=>'<p>'+esc(items.find(x=>x.asset_id===e.asset_id)?.title||e.asset_id)+' · '+esc(e.reason==='overlap'?tr('Повтор','Overlap','חזרה')+' '+e.overlap+'%':state(e.reason))+'</p>').join('')+'</details>':'')+'</div>'+
         (pub&&p.rows.length?'<label class="ma-check"><input type="checkbox" data-rights>'+esc(tr('Подтверждаю права на публикацию текста, перевода и скачивание учебного пакета.','I confirm rights to publish the text and translation and allow package downloads.','אני מאשר את הזכויות לפרסום הטקסט, התרגום והורדת החבילה.'))+'</label>':'')+
-        '<div class="ma-actions ma-foot">'+b('archive',name())+(p.rows.length?b('start',send(),true):'')+'</div>');
+        '<div class="ma-actions ma-foot">'+(editSetup?b('edit-plan',tr('Изменить задание','Edit assignment','עריכת משימה')):b('archive',name()))+(p.rows.length?b('start',send(),true):'')+'</div>');
       if(q('[data-rights]')){
         const go=q('[data-ma=start]');go.disabled=true;
         q('[data-rights]').onchange=e=>{go.disabled=!e.target.checked;};
@@ -267,16 +369,20 @@
         for(const c of body.querySelectorAll('[data-asset]'))c.checked=chosen.has(c.dataset.asset);
         return totals();
       }
-      if(a==='preview')return;
+      if(['preview','new-category','reset-place','unpick'].includes(a))return;
+      if(a==='edit-plan' && editSetup && !busy){
+        view('plan','');body.replaceChildren(...editSetup.nodes);q('.ma-setup').scrollTop=editSetup.scroll;
+        q('[data-ma=preview]').disabled=false;editSetup=null;return;
+      }
       run(async()=>{
-        if(a==='archive'){opts.pair=null;return reload();}
+        if(a==='archive'){opts.pair=null;editSetup=null;return reload();}
         if(a==='orders')return list();
         if(a==='batch')return detail(el.dataset.batch);
         if(a==='assign'||a==='course')return setup(a==='course');
         if(a==='grant')return view('grant','<p>'+esc(tr('Открыть только сведения о выбранных архивах для подбора в чате. Задание не создаётся.','Share selected metadata for planning in chat. No assignment is created.','שיתוף פרטי התמלולים לתכנון בצ׳אט בלבד, ללא הזמנת שיעור.'))+'</p>'+recipients()+
           '<div class="ma-actions">'+b('share',tr('Разрешить','Share','שיתוף'),true)+b('unshare',tr('Закрыть доступ','Remove access','ביטול גישה'))+'</div>');
         if(a==='share'||a==='unshare'){await load('/grant',{ids:[...chosen],target:a==='share'?q('[data-receiver]').value:''});return reload();}
-        if(a==='start'){const out=await load('/start',{batch_id:snapshot.batch_id,rights:q('[data-rights]')?.checked===true});chosen.clear();return detail(out.batch_id);}
+        if(a==='start'){const out=await load('/start',{batch_id:snapshot.batch_id,rights:q('[data-rights]')?.checked===true});chosen.clear();editSetup=null;return detail(out.batch_id);}
         if(a==='read')return inspect(el.dataset.task);
         if(a==='approve'||a==='return'){await load('/review',{task_id:snapshot.tid,sha:snapshot.sha,action:a});return detail(current);}
         if(a==='devices')return devices();

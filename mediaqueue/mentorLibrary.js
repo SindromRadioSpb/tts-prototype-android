@@ -5,6 +5,7 @@ const { dbGet, dbAll, dbRun } = require('../db/newsRepo');
 const { withTxnLock } = require('../db/txnLock');
 const { MediaQueueError } = require('./mediaQueueRepo');
 const { inspect, rank, sha, knownSet } = require('./mentorCourse');
+const destinations = require('./mentorDestination');
 const { connectionEditorId } = require('../news/newsEditorAuth');
 const fail = (code, status=400, detail=null) => { throw new MediaQueueError('MENTOR_'+code,status,detail); };
 const text = (value,max=240) => String(value ?? '').replace(/[\u0000-\u001f]/g,' ').trim().slice(0,max);
@@ -105,8 +106,7 @@ function createMentorLibrary(deps) {
     for(const c of connections.filter(c=>c.scope==='orders'))targets.push({id:'assistant:'+c.connection_id,name:c.display_name||c.client_name,role:'assistant'});
     targets.push({id:'assistant:*',name:'Мои наставники',role:'assistant'});
     const s=admin?(await publication.getPublicMediatheque()).structure:null;
-    return {admin,targets,collections:(s?.collections||[]).map(c=>({id:c.id,title:c.title,category:s.categories.find(x=>x.id===c.categoryId)?.title||''})),
-      categories:(s?.categories||[]).map(c=>({id:c.id,title:c.title})),
+    return {admin,targets,...destinations.choices(s),
       devices:await all('SELECT device_id,created_at,expires_at FROM mentor_devices WHERE user_id=? AND revoked_at IS NULL AND expires_at>?',[uid,iso()])};
   }
   async function catalog(actor, q={}, features=false) {
@@ -197,12 +197,10 @@ function createMentorLibrary(deps) {
       ({known,hasMarks}=await knownSet(view.manual,new Set(fresh.flatMap(x=>x.features.words.map(([w])=>w))),deps.keying));
     }
     const result=rank(fresh,known,{course,count,order:q.order,avoid_repeats:q.avoid_repeats??course});
-    const collections=audience==='public'?[...new Set((Array.isArray(q.collections)?q.collections:[]).map(x=>text(x,100)))]:[];
-    if(collections.length>12 || collections.some(k=>!opts.collections.some(c=>c.id===k)))fail('COLLECTION');
-    const create=audience==='public'&&q.new_collection?{id:'m_'+randomBytes(16).toString('hex'),title:text(q.new_collection,120),categoryId:text(q.category_id,100)||null}:null;
-    if(create && (!create.title || (create.categoryId&&!opts.categories.some(c=>c.id===create.categoryId))))fail('COLLECTION');
+    const destination=destinations.destination(q,opts,audience==='public');
+    if(audience==='public' && q.reuse_public && !destinations.permanent(destination))fail('COLLECTION_REQUIRED');
     const data={...result,excluded:skipped.concat(result.excluded),title:text(q.title||result.rows[0]?.playlist||'YouTube',150),
-      personalized:hasMarks,course,count,assignee,recipient:target.name,audience,collections,create,
+      personalized:hasMarks,course,count,assignee,recipient:target.name,audience,...destination,
       ...(course&&actor.role==='editor'?{candidates:fresh.slice(0,2000).map(r=>r.asset_id)}:{}),
       reuse_public:audience==='public' && q.reuse_public===true,review:audience==='public'&&q.review===true,requested_by:actor.role,playlist_id:text(q.playlist_id||'')};
     if(!result.rows.length)return {...data,batch_id:null};
@@ -215,7 +213,8 @@ function createMentorLibrary(deps) {
     // Only the user's own browser sees their vocabulary profile. Editor tokens
     // never receive learner projections or the private revision of the plan.
     return preview({user_id:uid,role:'user'},{...p,ids:p.candidates,target:p.assignee,
-      new_collection:p.create?.title,category_id:p.create?.categoryId});
+      new_category:p.createCategory?.title,parent_category_id:p.createCategory?.parentId,
+      new_collection:p.create?.title,category_id:p.createCategory?null:(p.create?.categoryId||p.categoryTarget)});
   }
   async function start(uid,bid,rights){
     const plan=await batch(uid,bid);
@@ -226,9 +225,9 @@ function createMentorLibrary(deps) {
     if(!recipient)fail('RECIPIENT',403);
     if(pub && (!opts.admin || recipient.role!=='editor' || rights!==true))fail('RIGHTS',403);
     if(!pub && !(await deps.consent(uid)))fail('CLOUD_REQUIRED',403);
-    if(pub && plan.collections.some(k=>!opts.collections.some(c=>c.id===k)))fail('COLLECTION',409);
+    if(pub)destinations.validate(plan,opts);
     const result={batch_id:bid,created:0,skipped:0};
-    if(!plan.rows.length || plan.rows.length>2000 || (plan.reuse_public&&!plan.create&&!plan.collections.length))fail('SELECTION');
+    if(!plan.rows.length || plan.rows.length>2000 || (plan.reuse_public&&!destinations.permanent(plan)))fail('SELECTION');
     const sources=new Map();
     if(pub){
       await fs.promises.mkdir(path.dirname(asrFile('')), {recursive:true});
@@ -251,13 +250,15 @@ function createMentorLibrary(deps) {
         if(pub) {
           const prior=await get("SELECT * FROM media_jobs WHERE video_id=? AND status IN "+ACTIVE+" ORDER BY created_at DESC LIMIT 1",[x.video_id]);
           if(prior){
-            if(prior.status==='published' && plan.reuse_public && (plan.collections.length||plan.create)){
+            if(prior.status==='published' && plan.reuse_public && destinations.permanent(plan)){
               linked.push({prior,tid,x});jobId=prior.job_id;status='linked';
             } else {result.skipped++;continue;}
           } else {
             const src=sources.get(x.asset_id);
             const config={batch_id:bid,task_id:tid,assignee:plan.assignee,collections:plan.collections,create:plan.create,
-              collection_title:opts.collections.find(c=>c.id===plan.collections[0])?.title||null,review:plan.review,rights_at:iso(),ordinal:x.ordinal,position:x.position,course:plan.course};
+              createCategory:plan.createCategory,categoryTarget:plan.categoryTarget,
+              collection_title:opts.collections.find(c=>c.id===plan.collections[0])?.title||plan.createCategory?.title||
+                opts.categories.find(c=>c.id===plan.categoryTarget)?.title||null,review:plan.review,rights_at:iso(),ordinal:x.ordinal,position:x.position,course:plan.course};
             jobId='mj_'+randomBytes(8).toString('hex');
             await run("INSERT INTO media_jobs(job_id,video_id,url,source,priority,status,attempts,created_by,created_at,updated_at,title,channel_title,duration_sec,asr_zip_sha256,asr_zip_bytes,mentor_json) VALUES(?,?,?,'owner',100,'asr_ready',0,?,?,?,?,?,?,?,?,?)",
               [jobId,x.video_id,videoUrl(x.video_id),uid,iso(),iso(),x.title,x.channel,x.seconds,src.sha,src.size,JSON.stringify(config)]);

@@ -1228,7 +1228,8 @@ function createPublicationRepo(options = {}) {
   // unrelated item, including changes that exist solely in the owner's draft.
   async function publishMentorAddition(actor, { ref, config, remove = false }, opts, beforeCommit) {
     mediathequeOwner(actor);
-    const targets = [...config.collections, ...(config.create ? [config.create.id] : [])];
+    const targets = [...config.collections, ...(config.create ? [config.create.id] : [])].map(id=>({target:'collection',id}));
+    if(config.categoryTarget)targets.push({target:'category',id:config.categoryTarget});
     if (!targets.length || ref?.kind !== 'public') fail('PUBLICATION_INPUT_INVALID',400);
     return withIdempotency(actor,'MEDIATHEQUE_MENTOR_ADD',opts,{ref,config,remove},async () => {
       const published = await getPublicMediatheque();
@@ -1247,23 +1248,34 @@ function createPublicationRepo(options = {}) {
       function apply(structure,isDraft) {
         let s=structure;
         const command = cmd=>{s=Mediatheque.command(s,cmd,{publicOnly:true});};
-        for(const cid of targets) {
-          if(!s.collections.some(c=>c.id===cid)) {
-            if(isDraft && published.structure.collections.some(c=>c.id===cid)) continue;
+        const category=config.createCategory;
+        if(category && !remove && !s.categories.some(c=>c.id===category.id)){
+          const removedInDraft=isDraft && published.structure.categories.some(c=>c.id===category.id);
+          const parentMissing=category.parentId && !s.categories.some(c=>c.id===category.parentId);
+          if(!removedInDraft && !(isDraft && parentMissing)) {
+            if(parentMissing || s.categories.some(c=>c.parentId===category.parentId && Mediatheque.normalize(c.title)===Mediatheque.normalize(category.title)))
+              fail('MEDIATHEQUE_REFERENCE_UNAVAILABLE',409);
+            command({type:'category.create',id:category.id,title:category.title,parentId:category.parentId});
+          }
+        }
+        for(const {target,id:cid} of targets) {
+          const group=target==='category'?'categories':'collections';
+          if(!s[group].some(c=>c.id===cid)) {
+            if(isDraft && (published.structure[group].some(c=>c.id===cid) || (target==='category' && category?.id===cid))) continue;
             if(remove) continue;
-            if(config.create?.id!==cid)fail('MEDIATHEQUE_REFERENCE_UNAVAILABLE',409);
+            if(target!=='collection' || config.create?.id!==cid)fail('MEDIATHEQUE_REFERENCE_UNAVAILABLE',409);
             if(config.create.categoryId && !s.categories.some(c=>c.id===config.create.categoryId)) {
               if(isDraft)continue;
               fail('MEDIATHEQUE_REFERENCE_UNAVAILABLE',409);
             }
             command({type:'collection.create',...config.create});
           }
-          if(remove){command({type:'items.remove',target:'collection',id:cid,keys:[key]});continue;}
-          command({type:'items.add',target:'collection',id:cid,references:[current]});
-          const keys=s.collections.find(c=>c.id===cid).items;
+          if(remove){command({type:'items.remove',target,id:cid,keys:[key]});continue;}
+          command({type:'items.add',target,id:cid,references:[current]});
+          const keys=s[group].find(c=>c.id===cid).items;
           const sorted=keys.filter(k=>ranks.has(k)).sort((a,b)=>ranks.get(a)-ranks.get(b));
           let i=0;
-          command({type:'items.order',target:'collection',id:cid,keys:keys.map(k=>ranks.has(k)?sorted[i++]:k)});
+          command({type:'items.order',target,id:cid,keys:keys.map(k=>ranks.has(k)?sorted[i++]:k)});
         }
         return s;
       }

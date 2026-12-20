@@ -4,6 +4,7 @@ const { inspectArchive } = require('../publication/materialArchive');
 const { project } = require('./translationReview');
 const media = require('../editor/mediaJob');
 const { sha } = require('./mentorCourse');
+const destinations = require('./mentorDestination');
 const Zip = require('adm-zip');
 const fs = require('node:fs/promises');
 const fields=['he_plain','he_niqqud','translit','translit_ru','ru'];
@@ -68,10 +69,8 @@ function createMentorWork(d) {
       return {job,pending_review:true};
     }
     if(job.status==='dot_taken' && t.dot_lease_until<iso())fail('LEASE',409);
-    if(cfg.collections.length || cfg.create?.categoryId){
-      const s=(await publication.getPublicMediatheque()).structure;
-      if(cfg.collections.some(id=>!s.collections.some(c=>c.id===id)) ||
-        (cfg.create?.categoryId&&!s.categories.some(c=>c.id===cfg.create.categoryId)))fail('COLLECTION',409);
+    if(destinations.permanent(cfg)){
+      destinations.validate(cfg,destinations.choices((await publication.getPublicMediatheque()).structure));
     }
     const checked=await inspect(job,bytes);
     if(cfg.review && (!approval || approval.uid!==t.user_id || approval.sha!==digest || digest!==t.review_sha)){
@@ -210,8 +209,9 @@ function createMentorWork(d) {
     if(actor.role==='editor'&&!await d.owner(uid))fail('DENIED',403);
     if(method==='mentor_catalog') {
       const rows=await d.catalog(actor,a), start=Math.max(0,Number(a.offset)||0);
+      const choices=actor.role==='editor'?await d.options(uid):null;
       return {total:rows.length,items:rows.slice(start,start+100),
-        ...(actor.role==='editor'?{collections:(await d.options(uid)).collections}:{})};
+        ...(choices?{collections:choices.collections,categories:choices.categories}:{})};
     }
     if(method==='mentor_plan') {
       const result=await d.preview(actor,a);
