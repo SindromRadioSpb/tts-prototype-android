@@ -28,7 +28,8 @@
   };
   $('studyVoice').setAttribute('aria-label',t('wordOnly'));
   $('studyVoice').title=t('synthesized');
-  const wordLesson=()=>PracticeBridge.lesson(practiceCourse,SpokenSkills.targetOf(current,occurrence));
+  const wordLesson=()=>current?.matches?.[occurrence]?.expression ? null :
+    PracticeBridge.lesson(practiceCourse,SpokenSkills.targetOf(current,occurrence));
   function updatePracticeLink() {
     const l=wordLesson();
     $('situationLink').hidden=!l;
@@ -118,32 +119,49 @@
       }
     },60);
   }
+  function learningTarget(){
+    const word=SpokenSkills.targetOf(current,occurrence);
+    if(!word?.expression)return word;
+    // An older saved row may already carry observations about one word.
+    // Keep that target intact rather than applying them to the new phrase.
+    const saved=shelf().find(sameExample);
+    return saved?.skillKey && saved.skillKey!==word.key ?
+      SpokenSkills.targetOf(current,occurrence,false) : word;
+  }
+  const viewed=new Map();
+  function preview(){
+    if(!current || document.body.dataset.check || document.body.classList.contains('shared-dialogue'))return;
+    const word=learningTarget();
+    if(!word)return;
+    viewed.set(word.form,Date.now());
+    if(viewed.size>128)viewed.delete(viewed.keys().next().value);
+    PracticeBridge.preview(shelf().filter(x=>sameExample(x) || x.form===word.form));
+  }
   const skills=SpeakingCheck.attach({
+    preview,target:learningTarget,
+    exposed:word=>Date.now()-(viewed.get(word.form)||0)<SpokenSkills.REST ||
+      PracticeBridge.visibleWords(shelf()).has(word.form),
     state:()=>({current,occurrence,examples,level,question:questions[turn]?.he,
       scenario:$('scene').value==='custom'?null:wordLesson()?.scenes[0]}),
     readSaved:key=>shelf().find(x=>x.skillKey===key) || shelf().find(sameExample),
     saveLog(key,log) {
       const list=shelf();
-      let changed=false;
-      for (const x of list) {
-        if (x.skillKey!==key && !sameExample(x)) continue;
-        if (sameExample(x)) Object.assign(x,skills.savedFields());
-        x.skills=log;
-        x.skillKey=key;
-        changed=true;
-      }
-      if (changed) write(list);
+      if(!list.some(x=>x.skillKey===key||sameExample(x)))return;
+      const updated=skills.savedFields();
+      write(list.map(x=>sameExample(x)?{...x,...updated,skills:log,skillKey:key}:
+        x.skillKey===key?{...x,skills:log}:x));
     },
     play,stop:destroyPlayer
   });
-  function shelf() {
-    try {
-      const list=JSON.parse(localStorage.getItem(shelfKey) || '[]');
-      return list.filter(x=>x && typeof x.q==='string' && /^[a-f0-9]{24}$/.test(x.id));
-    } catch (_) { return []; }
-  }
+  function shelf() {return PracticeBridge.examples();}
   function write(list) {
-    try { localStorage.setItem(shelfKey,JSON.stringify(list)); }
+    try {
+      // A damaged or future-format shelf must never be replaced by a
+      // filtered, partial interpretation of it.
+      const source=JSON.parse(localStorage.getItem(shelfKey)||'[]');
+      if(!Array.isArray(source)||source.length!==shelf().length)throw Error('UNREADABLE_SHELF');
+      localStorage.setItem(shelfKey,JSON.stringify(list));
+    }
     catch (_) { $('notice').textContent=t('storage'); }
     updateSaved();
   }
@@ -154,27 +172,55 @@
     $('save').textContent=t(saved?'savedOne':'save');
     $('save').setAttribute('aria-pressed',String(saved));
   }
-  function showShelf() {
-    $('dialogTitle').textContent=t('saved');
-    $('shelf').hidden=false;
-    $('coach').hidden=true;
+  const pageSize=12;
+  let shownRows=pageSize;
+  function shortlist(){
+    const filter=$('skillFilter').value, now=Date.now();
+    const rows=shelf();
+    const candidates=PracticeBridge.candidates(rows,now,filter,true);
+    // A direct lesson switch may have revealed this form before it was saved.
+    const opened=x=>now-(viewed.get(x.form)||0)<SpokenSkills.REST;
+    const byId=new Map(rows.map(x=>[x.id+':'+(x.slot||0),x]));
+    const result=[];
+    for(const c of candidates){
+      const row=byId.get(c.id+':'+(c.slot||0));
+      if(row)result.push({...c,assisted:c.assisted||opened(row),row});
+    }
+    return result.sort((a,b)=>Number(a.assisted)-Number(b.assisted));
+  }
+  function offerReview(){
+    const first=shortlist()[0];
+    $('reviewHint').textContent=t(!first?'noCheck':first.assisted?'reviewRest':'reviewReady');
+    const start=$('blindCheck');
+    start.hidden=!first;
+    if(first)start.textContent=t(first.assisted?'reviewNow':'reviewChoose');
+  }
+  function listSaved(keepFocus=false){
+    const list=shelf();
     const filter=$('skillFilter').value;
     const checked=filter?[filter]:SpokenSkills.names;
-    const list=shelf();
     const due=x=>filter ? SpokenSkills.status(x.skills,filter).due :
       Math.min(x.profile?.due||Infinity,...checked.filter(k=>x.skills?.[k]?.length).map(k=>SpokenSkills.status(x.skills,k).due));
-    list.sort((a,b)=>due(a)-due(b));
-    $('reviewTools').hidden=!list.length;
-    $('skillFilter').setAttribute('aria-label',t('allSkills'));
-    $('savedList').textContent=list.length?'':t('empty');
-    list.forEach(x=>{
-      const row=document.createElement('div'), open=document.createElement('button'), remove=document.createElement('button');
-      open.dir='auto';
-      open.textContent=(x.form || x.q)+' · '+x.title+(due(x) && due(x)<=Date.now()?' · '+t('due'):'');
+    const sorted=list.map(x=>({x,due:due(x)})).sort((a,b)=>a.due-b.due);
+    const shown=sorted.slice(0,shownRows);
+    const root=$('savedList'),prior=root.childElementCount;
+    root.replaceChildren();
+    for(const {x,due} of shown) {
+      const row=document.createElement('div'),open=document.createElement('button'),remove=document.createElement('button');
+      const word=document.createElement('bdi');word.dir='auto';
+      word.textContent=x.display||x.form||x.q;
+      if(x.display||x.form)word.lang='he';
+      open.append(word);
+      if(x.meaning){
+        const meaning=document.createElement('span');
+        meaning.className='savedMeaning';meaning.lang='ru';meaning.dir='ltr';meaning.textContent=x.meaning;
+        open.append(meaning);
+      }
+      const source=document.createElement('span');source.dir='auto';source.className='savedTitle';
+      source.textContent=String(x.title||'')+(due && due<=Date.now()?' · '+t('due'):'');open.append(source);
       const report=document.createElement('span');
       report.className='savedSkills';
-      report.dir=document.documentElement.dir;
-      for (const k of checked) {
+      for(const k of checked) {
         const cell=document.createElement('span');
         const status=SpokenSkills.status(x.skills,k);
         const unavailable=x.checks && !x.checks.includes(k) && status.label==='unknown';
@@ -184,28 +230,56 @@
       open.append(report);
       open.onclick=()=>{ $('dialog').close(); load(x.q,x.prefixes,x.id,0,'',x.occurrence,null,x.reading||''); };
       remove.textContent=t('remove');
-      remove.onclick=()=>{ write(list.filter(y=>y!==x)); showShelf(); };
-      row.append(open,remove);
-      $('savedList').append(row);
-    });
+      remove.setAttribute('aria-label',t('remove')+' · '+word.textContent);
+      remove.onclick=()=>{
+        const index=[...root.children].indexOf(row);
+        // Other tabs may have added examples since this preview opened.
+        const items=shelf().filter(y=>!(y.id===x.id && (y.slot||0)===(x.slot||0) &&
+          y.q===x.q && (y.occurrence||0)===(x.occurrence||0) && (y.reading||'')===(x.reading||'')));
+        write(items);showShelf(false);
+        (root.children[Math.min(index,root.childElementCount-1)]?.firstElementChild||$('close')).focus();
+      };
+      row.append(open,remove);root.append(row);
+    }
+    $('savedMore').hidden=shown.length>=list.length;
+    if(keepFocus)root.children[prior]?.firstElementChild?.focus();
+    // Opening the list deliberately reveals the words. Keep them out of
+    // independent checks for a short time without changing any grade.
+    PracticeBridge.preview(shown.map(r=>r.x));
+    offerReview();
+  }
+  function showShelf(reset=true) {
+    $('dialogTitle').textContent=t('saved');
+    $('shelf').hidden=false;
+    $('coach').hidden=true;
+    const list=shelf();
+    const filter=$('skillFilter');
+    filter.setAttribute('aria-label',t('allSkills'));
+    const fold=$('shelfWords');
+    fold.hidden=$('reviewTools').hidden=!list.length;
+    $('shelfNote').textContent=t(list.length?'shelfNote':'empty');
+    if(reset||!list.length){fold.open=false;shownRows=pageSize;$('savedList').replaceChildren();}
+    if(list.length){
+      if(fold.open)listSaved();
+      else offerReview();
+    }
     if (!$('dialog').open) $('dialog').showModal();
   }
-  $('saved').onclick=showShelf;
-  $('skillFilter').onchange=showShelf;
+  $('saved').onclick=()=>showShelf();
+  $('skillFilter').onchange=()=>showShelf(false);
+  $('shelfWords').ontoggle=()=>{if($('shelfWords').open)listSaved();};
+  $('savedMore').onclick=()=>{shownRows+=pageSize;listSaved(true);};
   $('blindCheck').onclick=()=>{
-    const filter=$('skillFilter').value;
-    const pool=shelf().filter(x=>/^[א-ת]/.test(x.q) && (!filter || !x.checks || x.checks.includes(filter)));
-    if (!pool.length) { $('savedList').textContent=t('noCheck');return; }
-    const fresh=pool.filter(x=>x.id!==current?.id);
-    const choices=fresh.length ? fresh : pool;
-    const x=choices[Math.floor(Math.random()*choices.length)];
+    const first=shortlist()[0];
+    if(!first){showShelf(false);return;}
+    const x=first.row;
     $('dialog').close();
-    load(x.q,x.prefixes,x.id,0,'',x.occurrence,{skill:filter},x.reading||'');
+    load(x.q,x.prefixes,x.id,0,'',x.occurrence,{skill:first.skill},x.reading||'');
   };
   $('save').onclick=()=>{
     const list=shelf(), left=list.filter(x=>!sameExample(x));
     if (left.length===list.length)
-      left.unshift({q,prefixes,id:current.id,occurrence,title:current.title,reading,
+      left.unshift({q,prefixes,id:current.id,occurrence,title:current.title,reading,savedAt:Date.now(),
         slot:1+Math.max(0,...list.filter(x=>x.id===current.id).map(x=>Number.isSafeInteger(x.slot)?x.slot:0)),
         profile:profiles.get(trackKey()),...skills.savedFields()});
     write(left);
@@ -221,7 +295,9 @@
     return location.origin + '/speaking.html#' + p;
   }
   function prompt() {
-    $('prompt').value=[t('ask'), '«'+current.he+'»', current.ru, link(),
+    const expression=current.matches[occurrence]?.expression;
+    $('prompt').value=[t('ask'), '«'+current.he+'»', current.ru,
+      expression?t('expressionFocus')+' «'+expression.he+'» — '+expression.meaning+'.':'',link(),
       $('include').checked ? t('text')+' — '+$('draft').value : ''].filter(Boolean).join('\n');
     $('copyStatus').textContent='';
   }
@@ -265,6 +341,10 @@
     $('player').hidden=true;
   }
   window.SpeakingPractice={stopReference};
+  voice.comparePlayback({label:'pairVideo',
+    available:()=>level===0&&!!current?.range&&!document.body.dataset.check&&!workspace.hidden,
+    reference:()=>play(current.range)
+  });
   function note() {
     $('playerNote').textContent=t(!current.range?'noClock':current.matches[occurrence]?.clip?'approximate':'onlyLine');
   }
@@ -327,13 +407,17 @@
     select(alternative,0,k);
     play(alternative.matches[k].context||alternative.matches[k].clip);
   };
+  $('expressionPlay').onclick=()=>{
+    const clip=current?.matches?.[occurrence]?.expression?.clip;
+    if (clip && !voice.busy() && !document.body.dataset.check)play(clip);
+  };
   $('line').onclick=()=>play(current.range);
   $('single').onclick=()=>play(current.matches[occurrence].clip);
   $('around').onclick=()=>play(current.matches[occurrence].context);
   $('slow').onclick=()=>{
     const slow=$('slow').getAttribute('aria-pressed')!=='true';
     $('slow').setAttribute('aria-pressed',String(slow));
-    $('slow').setAttribute('aria-label',t(slow?'normal':'slow'));
+    $('slow').title=t(slow?'normal':'slow');
     if(player && !player.setPlaybackRate(slow?0.75:1)) $('playerNote').textContent=t('speedError');
   };
   function renderPhrase() {
@@ -349,7 +433,7 @@
       el.textContent=current.he.slice(m.start,m.end);
       if (current.matches.length>1) {
         el.setAttribute('aria-pressed',String(k===occurrence));
-        el.onclick=()=>{ occurrence=k; history.replaceState(null,'',link()); renderPhrase(); $('he').querySelectorAll('button')[k].focus(); if (m.clip) play(m.clip); };
+        el.onclick=()=>{ occurrence=k; history.replaceState(null,'',link()); renderPhrase(); preview(); $('he').querySelectorAll('button')[k].focus(); if (m.clip) play(m.clip); };
       }
       $('he').append(current.he.slice(cursor,m.start),el);
       cursor=m.end;
@@ -402,6 +486,7 @@
     if(voice.busy())return;
     hinted=true;
     focusDialogue(false);
+    preview();
     $('source').focus();
   };
   $('resumeScene').onclick=()=>{
@@ -460,6 +545,7 @@
     $('entry').classList.remove('is-recalling');
     $('list').classList.remove('recall');
     $('reveal').hidden=true;
+    preview();
   };
   $('compare').onclick=()=>{
     let r=compare(current.plain,$('draft').value);
@@ -490,7 +576,7 @@
     }
     $('more').hidden=next==null;
   }
-  function select(x, requested, hit=0) {
+  function select(x, requested, hit=0, blind=false) {
     skills.exit();
     destroyPlayer();
     current=x;
@@ -506,6 +592,7 @@
     updateSaved();
     renderPhrase();
     setLevel(requested);
+    if(!blind)preview();
     listResults();
   }
   function rate(result) {
@@ -600,7 +687,8 @@
             const prior=profiles.get(trackKey()) || shelf().find(x=>sameQuery(x) && x.profile)?.profile;
             if (prior) profiles.set(trackKey(),prior);
             workspace.hidden=false;
-            select(exact || choose(examples,prior,prior?.last), scene ? 2 : prior?.level || 0, exact ? hit : 0);
+            const initial=exact?{example:exact,hit}:SpeakingCore.initial(examples,prior);
+            select(initial.example, scene ? 2 : prior?.level || 0, initial.hit, !!blind);
             if (['transfer','vary','support'].includes(prior?.reason)) $('advice').textContent=t(prior.reason);
             if (blind) {
               document.body.classList.remove('pendingCheck');
@@ -638,7 +726,7 @@
   $('word').placeholder=t('word');
   $('word').setAttribute('aria-label',t('word'));
   $('close').setAttribute('aria-label',t('close'));
-  $('slow').setAttribute('aria-label',t('slow'));
+  $('slow').setAttribute('aria-label',$('slow').textContent+' · '+t('slow'));
   $('prompt').setAttribute('aria-label',t('mentor'));
   $('modes').setAttribute('aria-label',t('stage'));
   function openHash() {

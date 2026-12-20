@@ -3,16 +3,16 @@
   const $=id=>document.getElementById(id);
   const {t,scenes}=SpeakingCopy, S=SpokenSkills, voice=SpeakingVoice;
   const title=k=>t(k==='recall'?'recallSkill':k);
-  const label=k=>t(k==='self'?'selfOnlyMark':k);
+  const label=k=>t(({guided:'withSupport',self:'selfOnlyMark',transfer:'transferReview'})[k]||k);
   const memory=new Map();
-  function attach({state,readSaved,saveLog,play,stop}) {
+  function attach({state,readSaved,saveLog,play,stop,exposed,preview,target}) {
     let active, suggestion, returnFocus;
-    const target=()=>S.targetOf(state().current,state().occurrence);
     function savedFields() {
       const word=target();
       const {current,occurrence,examples}=state();
-      const available=S.possible(current,occurrence,examples,()=>0);
-      return word ? {skillKey:word.key, form:word.form, skills:memory.get(word.key),
+      const available=S.possible(current,occurrence,examples,()=>0,word);
+      return word ? {skillKey:word.key, form:word.form, display:word.display, meaning:word.meaning,
+        hasCue:!!(word.meaning||current.ru||state().scenario),skills:memory.get(word.key),
         checks:S.names.filter(k=>available[k])} : {};
     }
     function summary() {
@@ -24,7 +24,7 @@
       const log=memory.get(word.key);
       $('skillsLabel').textContent=t('skills')+' · '+word.display;
       $('skillsNote').textContent=t(saved?'keptSkills':'localSkills');
-      const available=S.possible(current,occurrence,examples,()=>0);
+      const available=S.possible(current,occurrence,examples,()=>0,word);
       $('skillsList').replaceChildren();
       for (const skill of S.names) {
         const button=document.createElement('button'), name=document.createElement('b'), line=document.createElement('span');
@@ -42,10 +42,10 @@
       $('tryNext').hidden=!suggestion;
       if (suggestion) $('tryNext').textContent=t('recommend')+' · '+title(suggestion.skill);
     }
-    function begin(skill) {
+    function begin(skill,blind=false) {
       const {current,occurrence,examples,level,question,scenario}=state(), word=target();
       if (!word || active || voice.busy()) return;
-      const options=S.possible(current,occurrence,examples)[skill];
+      const options=S.possible(current,occurrence,examples,Math.random,word)[skill];
       if (!options) return;
       returnFocus=skill;
       stop();
@@ -57,11 +57,13 @@
       // says the target, including a common prefixed form.
       const asks=[p,...scenes.work.map(x=>x.he),...scenes.service.map(x=>x.he),...scenes.source.map(x=>x.he)];
       const neutral=asks.find(s=>!SpeakingCore.words(s).some(x=>x===word.form || x.slice(1)===word.form));
-      active={skill,word,options,current,occurrence,question:neutral||p,heard:false,done:false,previous:memory.get(word.key)};
+      const previous=memory.get(word.key);
+      const assisted=!blind || exposed(word) || S.recent(previous);
+      active={skill,word,options,current,occurrence,question:neutral||p,heard:false,done:false,previous,assisted};
       document.body.dataset.check=skill;
       $('skillTest').hidden=$('skillActions').hidden=false;
       $('skillTitle').textContent=title(skill);
-      $('skillTask').textContent=t(skill+'Task');
+      $('skillTask').textContent=t(word.expression && skill!=='use'?skill+'Expression':skill+'Task');
       $('skillResult').textContent='';
       $('skillPrompt').replaceChildren();
       $('skillOptions').replaceChildren();
@@ -70,8 +72,9 @@
       $('skipSkill').hidden=false;
       $('cancelSkill').hidden=true;
       $('hearWord').hidden=skill!=='listen';
+      $('hearWord').textContent=t(word.expression?'hearExpression':'hearWord');
       if (skill==='read') {
-        const m=current.matches[occurrence], mark=document.createElement('mark');
+        const m=word.expression?word:current.matches[occurrence], mark=document.createElement('mark');
         mark.textContent=word.display;
         $('skillPrompt').append(current.he.slice(0,m.start),mark,current.he.slice(m.end));
       } else if (skill==='recall') {
@@ -83,6 +86,24 @@
           const task=document.createElement('span');
           task.dir='ltr'; task.lang='ru';task.textContent=scenario.goal;
           $('skillTask').append(document.createElement('br'),task);
+        } else if(blind||word.expression) {
+          // A hidden word needs a meaningful retrieval cue. The unprompted
+          // answer should not depend on guessing which saved example was drawn.
+          const cue=document.createElement('span'),meaning=document.createElement('bdi');
+          cue.className='meaning-cue';cue.dir=document.documentElement.dir;
+          meaning.dir='ltr';meaning.lang='ru';
+          const safe=value=>value && !/[א-ת]/u.test(value);
+          if(safe(word.meaning)) {
+            cue.append(t(word.expression?'expressionCue':'skillCue')+' «');meaning.textContent=word.meaning;
+            cue.append(meaning,'».');
+          } else if(safe(current.ru)) {
+            cue.append(t('lineCue')+' ');meaning.textContent=current.ru;cue.append(meaning);
+          } else {
+            // No usable clue in this edition. Do not score a guessing task.
+            exit();return false;
+          }
+          $('skillPrompt').replaceChildren(cue);
+          active.question='';
         }
       }
       if (Array.isArray(options)) {
@@ -105,6 +126,11 @@
       stop();
       voice.reset();
       delete document.body.dataset.check;
+      delete document.body.dataset.skillDone;
+      $('finishTest').classList.remove('primary');
+      $('skillTitle').after($('finishTest'));
+      $('reviewNext').hidden=true;$('reviewNext').removeAttribute('href');
+      preview();
       if (location.hash.startsWith('#review=')) {
         const current=state().current, n=state().occurrence;
         const slot=Number(new URLSearchParams(location.hash.slice(1)).get('slot')||0);
@@ -122,17 +148,45 @@
     function record(kind) {
       const a=active;
       if (!a || a.done) return;
-      const log=S.record(a.previous,a.skill,kind,a.current.id);
+      const log=S.record(a.previous,a.skill,kind,a.current.id,Date.now(),a.assisted);
       memory.set(a.word.key,log);
       saveLog(a.word.key,log);
       a.done=true;
       $('skillOptions').replaceChildren();
       $('submitSkill').hidden=$('skipSkill').hidden=true;
       $('cancelSkill').hidden=false;
-      $('skillResult').textContent=(kind==='different'?t('different'):label(S.status(log,a.skill).label))+
-        ' · '+t('expected')+' — '+a.word.display+(a.word.meaning?' · '+a.word.meaning:'')+
-        (a.skill==='read'?'\n'+t('glossOrigin'):'');
-      $('finishTest').focus();
+      stop();
+      const guided=log[a.skill].at(-1).assisted;
+      const status=kind==='different'?'different':kind==='written'?'writingOnly':kind==='typed'?'recalled':
+        kind==='match'?'recognized':kind==='self'?'selfOnlyMark':kind==='help'?'needs':'voice';
+      const panel=$('skillResult');
+      const heading=document.createElement('strong');
+      const term=document.createElement('bdi');
+      term.lang='he';term.dir='rtl';term.textContent=a.word.display;
+      heading.textContent=t(guided?'guidedDone':status);
+      panel.replaceChildren(heading,term);
+      if(a.word.meaning) {
+        const meaning=document.createElement('span');
+        meaning.lang='ru';meaning.dir='ltr';meaning.textContent=a.word.meaning;
+        panel.append(meaning);
+      }
+      if(guided || a.skill==='read') {
+        const note=document.createElement('small');
+        note.textContent=t(guided?'afterPreview':'glossOrigin');
+        panel.append(note);
+      }
+      document.body.dataset.skillDone=kind;
+      const next=PracticeBridge.next(PracticeBridge.examples());
+      const again=$('reviewNext');
+      again.hidden=!next;
+      if(next) {
+        again.textContent=t('reviewNext')+' · '+title(next.skill);
+        again.href=PracticeBridge.link(next);
+      } else again.removeAttribute('href');
+      const finish=$('finishTest');
+      finish.classList.toggle('primary',!next);
+      $('cancelSkill').before(finish);
+      panel.focus();
     }
     function check(answer) {
       const a=active;
@@ -141,13 +195,14 @@
         recorded:voice.recorded(),question:a.question,reference:a.current.plain,
         confirmed:a.pending==='confirm' && a.pendingAnswer===answer && a.pendingURL===$('audio').src});
       if (result==='selfOnly' && a.pending===result && a.pendingURL===$('audio').src) return record('self');
-      if (['match','different','typed','voice'].includes(result)) return record(result);
+      if (['match','different','typed','voice','written'].includes(result)) return record(result);
+      if(result==='selfOnly')a.assisted=true;
       a.pending=result;
       a.pendingAnswer=answer;
       a.pendingURL=$('audio').src;
-      $('submitSkill').textContent=t(result==='confirm'?'confirmSkill':result==='selfOnly'?'selfMark':'submitSkill');
-      $('skillResult').textContent=t(result==='copy'?'echoed':result)+
-        (['confirm','selfOnly'].includes(result)?' · '+a.word.display:'');
+      $('submitSkill').textContent=t(result==='confirm'?(a.assisted?'confirmPractice':'confirmSkill'):result==='selfOnly'?'selfMark':'submitSkill');
+      const message=result==='copy'?'echoed':result==='confirm'&&a.assisted?'confirmGuided':result;
+      $('skillResult').textContent=t(message)+(result==='selfOnly'?' · '+a.word.display:'');
     }
     function heard() {
       if (active?.skill!=='listen' || active.done) return;
@@ -175,7 +230,7 @@
     function blind(skill) {
       $('wordSkills').open=true;
       const next=skill || suggestion?.skill;
-      if (!next || !begin(next)) $('notice').textContent=t('noCheck');
+      if (!next || !begin(next,true)) $('notice').textContent=t('noCheck');
     }
     return {summary,exit,savedFields,heard,blind,title,label};
   }

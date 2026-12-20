@@ -39,7 +39,7 @@ input[type=checkbox] { accent-color:var(--ml-accent); width:17px; height:17px; m
 #he button[aria-pressed=true] { box-shadow:inset 0 -2px var(--ml-accent) }
 #ru { margin-top:9px; color:var(--ml-muted); font-size:17px; text-wrap:balance }
 #listen { justify-content:center; flex-wrap:wrap; gap:6px }
-#player { aspect-ratio:16/9; min-height:202px; margin:0 auto 16px; background:#101926; max-width:560px; border-radius:10px; overflow:hidden }
+#player { width:100%; min-width:0; aspect-ratio:16/9; min-height:202px; margin:0 auto 16px; background:#101926; max-width:560px; border-radius:10px; overflow:hidden }
 #player iframe { display:block; width:100%; height:100%; min-height:202px; aspect-ratio:16/9 }
 #playerNote { margin-top:10px; text-align:center; font-size:13px }
 .practice { border-top:1px solid var(--ml-line); margin-top:24px; padding-top:17px }
@@ -52,10 +52,13 @@ input[type=checkbox] { accent-color:var(--ml-accent); width:17px; height:17px; m
 #help,#comparison,#advice:not(:empty) { margin-top:10px; white-space:pre-line; overflow-wrap:anywhere }
 .voice,.progress { flex-wrap:wrap; margin-top:14px }
 #mic { display:flex; align-items:center; gap:10px; background:var(--ml-soft); border-color:transparent; color:var(--ml-accent); min-height:48px; padding-inline:19px }
+.ml-dark #mic:not([data-active]) { color:#ccdefe }
 #mic[data-active] { color:var(--ml-danger); border-color:currentColor }
 .dot { width:11px; height:11px; background:currentColor; border-radius:50% }
 [data-active] .dot { border-radius:1px }
 audio { width:210px; flex:1; min-width:160px; height:44px }
+#compareAudio { width:100%; min-height:46px; color:var(--ml-accent); margin-top:10px }
+#compareAudio[aria-pressed=true] { background:var(--ml-soft); border-color:var(--ml-accent) }
 #voiceNote { margin:6px 0 10px }
 details { font-size:15px }
 details p { margin-block:5px 10px; color:var(--ml-muted) }
@@ -123,8 +126,20 @@ dialog a { display:inline-block; margin:10px }
   .source { flex-wrap:wrap }
   .source a { max-width:100% }
 }
-#reviewTools { display:flex; flex-wrap:wrap; gap:8px; margin-block:10px }
-#reviewTools select { max-width:100%; font-size:16px }
+#dialog:has(#shelf:not([hidden]))::backdrop { background:#121f39b3; backdrop-filter:blur(5px) }
+#reviewTools { display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:16px; margin-block:14px; border-radius:13px; background:var(--ml-soft) }
+#reviewHint { flex-basis:100%; font-size:15px; margin:0 0 5px; color:var(--ml-text); overflow-wrap:anywhere }
+#reviewTools select { max-width:100%; font-size:16px; flex:1 0 140px }
+#blindCheck { flex:1 1 auto; min-height:46px }
+#shelfWords summary { min-height:44px; display:list-item; padding-block:10px; font-weight:600 }
+#savedMore { width:100%; margin-top:8px }
+#savedList bdi { font-size:20px; font-weight:600; display:block; line-height:1.6 }
+#savedList .savedTitle { font-size:14px; font-weight:500; color:var(--ml-muted); display:block }
+#savedList .savedMeaning { font-size:15px; margin-bottom:5px; display:block }
+#savedList button { min-height:44px }
+#savedList>div { margin-block:10px }
+#skillPrompt .meaning-cue { display:block; font:500 17px/1.55 'Golos Text',sans-serif; margin-top:14px; text-wrap:balance; direction:ltr }
+#skillPrompt .meaning-cue bdi { font-weight:650 }
 #savedList>div { align-items:start }
 .savedSkills { display:grid; margin-top:8px; gap:2px; font-size:13px; color:var(--ml-muted); font-weight:400 }
 .pendingCheck .lookup { visibility:hidden }
@@ -141,6 +156,17 @@ dialog a { display:inline-block; margin:10px }
 #skillOptions,.skillButtons { display:flex; gap:8px; flex-wrap:wrap; justify-content:center; margin-block:12px }
 #skillOptions button { flex:auto; font-size:18px; padding:10px; overflow-wrap:anywhere }
 #skillResult { font-size:16px; white-space:pre-line; overflow-wrap:anywhere; text-align:center }
+body[data-skill-done] :is(#skillTask,#skillPrompt,#mic,#voiceNote,#cloud,#textAnswer,#hearWord) { display:none }
+body[data-skill-done] .stageHead {justify-content:center}
+body[data-skill-done] .practice { margin-block:0 }
+body[data-skill-done] #skillResult { display:grid; justify-items:center; gap:7px; margin:6px auto 20px; max-width:500px; padding:21px 16px; border-radius:14px; background:var(--ml-soft); color:var(--ml-text); outline-offset:3px }
+body[data-skill-done] #skillResult:focus:not(:focus-visible) {outline:none}
+#skillResult strong { font-weight:650; font-size:1.06rem; line-height:1.45 }
+#skillResult bdi { font:600 2rem/1.55 'Noto Sans Hebrew',Arial,sans-serif; letter-spacing:0 }
+#skillResult small { font-size:.92rem; color:var(--ml-muted) }
+#reviewNext { background:var(--ml-accent); color:var(--ml-paper); display:flex; align-items:center; justify-content:center; font-weight:600; min-height:46px; padding:10px 15px; font-size:15px; border-radius:9px; text-decoration:none; text-align:center }
+#reviewNext:focus-visible { outline-offset:4px }
+#cancelSkill { color:var(--ml-muted); border-color:transparent }
 #hearWord { display:block; margin:0 auto 12px }
 body[data-check] .lookup,body[data-check] .source,body[data-check] .phrase,body[data-check] #listen,
 body[data-check] .practice>.stageHead,body[data-check] #wordSkills,body[data-check] #modes,
@@ -217,6 +243,12 @@ body[data-check] #entry,.shared-dialogue #entry,#entry.is-recalling { display:no
 #entryForm { font:600 1.55rem/1.65 Arial,sans-serif; color:var(--ml-text); letter-spacing:0 }
 #entryMeaning { flex:1 1 132px; font-size:1rem; color:var(--ml-text); overflow-wrap:anywhere }
 #entryMeaning:empty,#entryForm:empty,#entryNote:empty { display:none }
+#expression { border-top:1px solid var(--ml-line); padding-top:10px; margin-top:8px }
+#expression>span { font-size:.86rem; color:var(--ml-muted) }
+#expression>div { display:flex; align-items:baseline; gap:4px 12px; flex-wrap:wrap; margin-top:4px; overflow-wrap:anywhere }
+#expressionHe { font:600 1.47rem/1.6 'Noto Sans Hebrew',Arial,sans-serif; letter-spacing:0 }
+#expressionMeaning { font-size:1rem }
+#expressionPlay { margin-top:9px; min-height:44px; color:var(--ml-accent); background:var(--ml-paper) }
 #entryNote { font-size:.845rem; line-height:1.45; color:var(--ml-muted); margin:5px 0 0 }
 #chooseReading { margin-inline-start:auto; font-size:.9rem; font-weight:600 }
 #readings { width:min(650px,95%); max-height:88vh; max-height:88dvh; padding:24px; overscroll-behavior:contain }
@@ -242,6 +274,9 @@ body[data-check] #entry,.shared-dialogue #entry,#entry.is-recalling { display:no
 
 .reading-choice span em {display:block; color:var(--ml-muted); font-style:normal; font-size:.86rem; margin-top:2px}
 #closeReadings {min-width:44px}
+.main-readings .reading-choice { min-height:71px }
+.main-readings .no-meaning { font-size:.85rem; color:var(--ml-muted) }
+#readings { margin-block-start:6dvh }
 #formList bdi {font-family:"Noto Sans Hebrew",Arial,sans-serif}
 
 #studyVoice{display:inline-grid;place-items:center;width:44px;height:44px;border-radius:50%;padding:0;color:var(--ml-accent);flex:none}

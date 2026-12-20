@@ -246,7 +246,33 @@ async function voiceRun() {
       await q.waitForFunction(()=>!SpeakingVoice.busy());
       await second.click('#compare');await second.visible('#answerOptions .primary');
       await second.click('#answerOptions .primary');await second.visible('.verdict');
-      assert.equal((await second.saved()).log[0].kind,'self');
+      const before=await second.saved();
+      assert.equal(before.log[0].kind,'self');
+      await second.click('#actions .outlined');await second.mode('shadow');
+      assert.ok(await q.isHidden('#compareAudio'));
+      await second.click('#mic');await second.visible('#mic[data-active]');await q.waitForTimeout(900);
+      await second.click('#mic');await second.visible('#compareAudio');
+      assert.ok(await q.isHidden('#compare'));
+      await second.snap('recorded-replay');
+      await q.evaluate(()=>{
+        window.playOrder=[];
+        const play=HTMLMediaElement.prototype.play;
+        HTMLMediaElement.prototype.play=function(...args){
+          window.playOrder.push(this.id==='audio'?'mine':'model');
+          return play.apply(this,args);
+        };
+      });
+      await second.click('#compareAudio');await second.visible('#compareAudio[aria-pressed=true]');
+      await second.click('#compareAudio');
+      assert.ok(await q.evaluate(()=>document.querySelector('#audio').paused));
+      await q.waitForTimeout(1100);
+      assert.deepEqual(await q.evaluate(()=>window.playOrder),['mine']);
+      await second.click('#compareAudio');
+      await q.waitForFunction(()=>window.playOrder.length>=3);
+      await q.waitForFunction(()=>document.querySelector('#listen').getAttribute('aria-pressed')==='false');
+      assert.deepEqual(await q.evaluate(()=>window.playOrder),['mine','mine','model']);
+      assert.deepEqual((await second.saved()).log,before.log);
+      await second.click('#discard');assert.ok(await q.isHidden('#compareAudio'));
       assert.ok(!second.network.some(n=>n.origin!==base));
       await second.assertPrivate();
     } finally {await second.ctx.close();}
@@ -349,7 +375,10 @@ async function offlineLesson(){
     await click('#prefs');
     await click('#panelBody .fold:first-of-type summary');
     await click('#panelBody .fold:first-of-type button.outlined');
-    await p.waitForFunction(()=>document.querySelector('#panelBody [role=status]').textContent.includes('доступны без сети'),null,{timeout:120000});
+    await p.waitForFunction(()=>/доступны без сети|нужно ещё загрузить|Не удалось скачать/.test(document.querySelector('#panelBody [role=status]').textContent),null,{timeout:120000});
+    assert.match(await p.innerText('#panelBody [role=status]'),/доступны без сети/);
+    await p.waitForFunction(async()=> (await Promise.all(PracticeUI.atlases.map(path=>caches.match(path)))).every(Boolean));
+    assert.ok(await p.evaluate(async()=>{const tag=document.querySelector('script[src*="/js/practice.js?"]');return !!await caches.match(tag.src);}));
     await click('#panelClose');
     await f.ctx.setOffline(true);
     await p.reload({waitUntil:'domcontentloaded'});
@@ -360,7 +389,14 @@ async function offlineLesson(){
     await visible('.verdict');
     assert.equal((await saved()).log[0].kind,'match');
     await f.assertPrivate();
-    progress.push({case:'all 24 lesson packs cached, offline reload, real playback and saved result'});
+    await click('[data-nav=topics]');
+    await p.waitForFunction(()=>document.querySelector('#collection img[src*="town.webp"]')!=null);
+    const town=p.locator('#collection img[src*="town.webp"]').first();
+    await town.scrollIntoViewIfNeeded();await town.evaluate(el=>el.decode());
+    assert.ok(await town.evaluate(el=>el.naturalWidth>0));
+    await click('#prefs');await click('#panelBody .fold:first-of-type summary');
+    await p.waitForFunction(()=>document.querySelector('#panelBody [role=status]').textContent.includes('доступны без сети'));
+    progress.push({case:'all 24 lesson packs, both illustrations, offline reload, real playback and saved result'});
   }finally{await f.ctx.close();}
 }
 

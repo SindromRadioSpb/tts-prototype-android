@@ -159,7 +159,7 @@ test('an order from the site carries no chat source', async () => {
 });
 
 test('instruction advertises the current personal order limit', () => {
-  assert.equal(INSTRUCTION_VERSION, 23);
+  assert.equal(INSTRUCTION_VERSION, 24);
   const text = fs.readFileSync(path.join(__dirname, '..', 'assistant', 'instruction.md'), 'utf8');
   assert.match(text, /create_material/);
   assert.match(text, /\[\?\]/);

@@ -4,12 +4,21 @@
 })(globalThis,function(core) {
   'use strict';
   const names=['read','listen','recall','use'];
-  const DAY=86400000;
+  const DAY=86400000, REST=10*60000;
   const words=core.words;
   const clean=s=>words(s).join(' ');
-  function targetOf(example,n=0) {
+  function targetOf(example,n=0,preferPhrase=true) {
     const m=example?.matches?.[n];
     if (!m) return null;
+    const expr=m.expression;
+    if(preferPhrase && expr?.meaning && Number.isInteger(expr.start) && Number.isInteger(expr.end) &&
+        expr.start<=m.start && expr.end>=m.end && example.he.slice(expr.start,expr.end)===expr.he) {
+      const form=clean(expr.plain);
+      if(form.includes(' ') && words(form).length===words(expr.he).length)return {
+        form,display:expr.he,meaning:expr.meaning,clip:expr.clip,expression:true,start:expr.start,end:expr.end,
+        key:JSON.stringify(['phrase',form,expr.he.normalize('NFC'),expr.meaning])
+      };
+    }
     const display=example.he.slice(m.start,m.end);
     const form=clean(m.form || display);
     if (!form || form.includes(' ')) return null;
@@ -31,14 +40,20 @@
     [selected[0],selected[at]]=[selected[at],selected[0]];
     return selected;
   }
-  function possible(example,n,pool,rand) {
-    const target=targetOf(example,n);
+  function possible(example,n,pool,rand,target=targetOf(example,n)) {
     if (!target) return {};
     const meanings=pool.flatMap(x=>x.matches.map(m=>m.meaning));
     const distractors=pool.flatMap(x=>x.matches.flatMap(m=>m.alternatives || []))
       .filter(m=>!meanings.includes(m));
-    const alternatives=pool.flatMap(x=>words(x.plain)).filter(s=>s!==clean(target.display) && s.length>=2);
-    const read=options(target.meaning,distractors,rand);
+    let alternatives=pool.flatMap(x=>words(x.plain)).filter(s=>s!==clean(target.display) && s.length>=2);
+    if(target.expression){
+      // Comparable phrases, not one conspicuously long correct choice.
+      const n=words(target.form).length;
+      alternatives=pool.flatMap(x=>x.matches.map(m=>m.expression?.plain))
+        .filter(x=>x && words(x).length===n && clean(x)!==clean(target.display));
+    }
+    const cues=target.expression?pool.flatMap(x=>x.matches.map(m=>m.expression?.meaning)):distractors;
+    const read=options(target.meaning,cues,rand);
     const listen=target.clip ? options(target.form,alternatives,rand) : [];
     return {read:read.length ? read : null,listen:listen.length ? listen : null,recall:!!target.meaning,use:true};
   }
@@ -51,50 +66,76 @@
     const hit=w=>w===target.form || w===clean(target.display);
     if (skill==='recall') {
       if (!target.meaning) return 'unavailable';
-      if (tokens.length!==1) return 'singleWord';
-      if (!hit(tokens[0])) return 'alternative';
+      if (target.expression) {
+        if(tokens.length!==words(target.form).length || !hit(tokens.join(' ')))return 'wholeExpression';
+      }else{
+        if (tokens.length!==1) return 'singleWord';
+        if (!hit(tokens[0])) return 'alternative';
+      }
       return source==='live' && recorded ? (confirmed ? 'voice' : 'confirm') : 'typed';
     }
-    if (!recorded) return 'needVoice';
-    if (source!=='live') return 'selfOnly';
+    const written=source==='typed' && !!tokens.length;
+    if (!recorded && !written) return 'needVoice';
+    if (!written && source!=='live') return 'selfOnly';
     if (tokens.length<3) return 'short';
-    if (!tokens.some(hit)) return 'absent';
-    if (words(question).some(x=>hit(x) || (/^[והבכלמש]/.test(x) && hit(x.slice(1))))) return 'prompted';
+    const width=words(target.form).length;
+    const includesTarget=(parts,prefixed=false)=>parts.some((_,i)=>{
+      const chunk=parts.slice(i,i+width).join(' ');
+      return hit(chunk) || (prefixed && /^[והבכלמש]/u.test(chunk) && hit(chunk.slice(1)));
+    });
+    if (!includesTarget(tokens)) return target.expression?'wholeExpression':'absent';
+    if (tokens.length<=width) return 'short';
+    if (includesTarget(words(question),true)) return 'prompted';
     const sentence=' '+tokens.join(' ')+' ', model=' '+clean(reference)+' ';
-    if (clean(reference) && (sentence.includes(model) || model.includes(sentence))) return 'copy';
+    if (clean(reference) && !hit(clean(reference)) && (sentence.includes(model) || model.includes(sentence))) return 'copy';
+    if (written)return 'written';
     return confirmed ? 'voice' : 'confirm';
   }
-  const allowed={read:['match','different'],listen:['match','different'],recall:['typed','voice'],use:['voice','self']};
+  const allowed={read:['match','different'],listen:['match','different'],recall:['typed','voice'],use:['voice','self','written']};
   const positive=s=>['match','typed','voice'].includes(s);
   function history(log,skill) {
     if (!names.includes(skill) || !Array.isArray(log?.[skill])) return [];
     return log[skill].filter(x=>x && Number.isFinite(x.at) &&
       (allowed[skill].includes(x.kind)||x.kind==='help') && /^[a-f0-9]{24}$/.test(x.id));
   }
-  function record(log,skill,kind,id,now=Date.now()) {
+  function recent(log,now=Date.now()) {
+    return names.some(k=>history(log,k).some(e=>Math.abs(now-e.at)<REST));
+  }
+  // A successful response immediately after a visible model is useful
+  // practice. Keep its input method, but never let it stand for retrieval.
+  function record(log,skill,kind,id,now=Date.now(),assisted=false) {
     if (!names.includes(skill) || (!allowed[skill].includes(kind) && kind!=='help') ||
         !/^[a-f0-9]{24}$/.test(id)) return log;
     const before=history(log,skill);
     // Rehearsal of the same item within a day cannot build a streak.
-    const keep=before.filter(e=>e.id!==id || now-e.at>=DAY);
-    return {...log,[skill]:[...keep,{at:now,id,kind}].slice(-12)};
+    const guided=positive(kind) && assisted===true;
+    const keep=before.filter(e=>e.id!==id || now-e.at>=DAY ||
+      ((guided||kind==='written'||kind==='self') && !e.assisted && positive(e.kind)));
+    const event=guided ? {at:now,id,kind,assisted:true} : {at:now,id,kind};
+    return {...log,[skill]:[...keep,event].slice(-12)};
   }
   function status(log,skill,now=Date.now()) {
     const events=history(log,skill);
     const last=events.at(-1);
     if (!last) return {label:'unknown',due:0};
-    if (last.kind==='self') return {label:'self',due:last.at+DAY};
-    if (!positive(last.kind)) return {label:'needs',due:last.at+600000};
-    const successes=events.slice(events.findLastIndex(e=>!positive(e.kind))+1);
+    if (last.kind==='self'||last.kind==='written')return {label:last.kind,due:last.at+DAY};
+    if (!positive(last.kind)) return {label:'needs',due:last.at+REST};
+    const successes=events.slice(events.findLastIndex(e=>!positive(e.kind))+1).filter(e=>!e.assisted);
+    if (last.assisted) {
+      if (!successes.length) return {label:'guided',due:last.at+REST};
+      // Rehearsal neither erases a previous independent result nor postpones
+      // its next check, even if the latest recording came from a new source.
+      return {...status({[skill]:successes},skill,now),guided:true};
+    }
     const transfer=successes.some(e=>e.id!==last.id && last.at-e.at>=DAY);
     const label=transfer?'transfer':last.kind==='typed'?'typed':last.kind==='voice'?'voice':'match';
     return {label,due:last.at+(transfer?7:1)*DAY};
   }
   function recommend(log,available,now=Date.now()) {
     const candidates=names.filter(k=>available[k]).map(skill=>({skill,...status(log,skill,now)}));
-    return candidates.find(x=>x.label==='needs' && x.due<=now) ||
+    return candidates.find(x=>['needs','guided'].includes(x.label) && x.due<=now) ||
       candidates.find(x=>x.label==='unknown') ||
       candidates.sort((a,b)=>a.due-b.due)[0] || null;
   }
-  return {names,targetOf,possible,evaluate,record,status,recommend};
+  return {names,targetOf,possible,evaluate,record,status,recommend,history,recent,REST};
 });

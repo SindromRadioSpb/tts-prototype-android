@@ -225,7 +225,64 @@
   $('audio').onplay = ()=>window.SpeakingPractice.stopReference();
   $('discard').onclick = reset;
   $('draft').oninput = ()=>{transcriptSource='typed'; if ($('comparison')) $('comparison').textContent='';notify();};
-  window.SpeakingVoice = {reset, clearKeyError, busy:()=>!!current, stop, source:()=>transcriptSource, recorded:()=>!!url};
+  // Explicit on-device comparison. It can only start with a completed
+  // recording. Finishing, cancelling or changing a turn cannot reopen a mic.
+  function comparePlayback({available,reference,label}) {
+    const button=$('compareAudio'),audio=$('audio');
+    if(!button)return;
+    let pair=null;
+    const enabled=()=>!!url && !current && !audio.hidden && available();
+    function end(cancel=false){
+      const previous=pair;
+      pair=null;
+      button.textContent=t(label);
+      button.setAttribute('aria-pressed','false');
+      button.hidden=!enabled();
+      if(cancel&&previous)audio.pause();
+    }
+    function fail(token){
+      if(pair!==token)return;
+      end(true);
+      note('compareFailed');
+    }
+    button.onclick=async()=>{
+      if(pair){end(true);return;}
+      if(!enabled()||document.hidden)return;
+      window.SpeakingPractice.stopReference();
+      const token=pair={url,played:false};
+      button.textContent=t('pairStop');
+      button.setAttribute('aria-pressed','true');
+      try{
+        audio.currentTime=0;
+        await audio.play();
+      }catch{fail(token);}
+    };
+    audio.addEventListener('playing',()=>{
+      if(pair&&pair.url===url)pair.played=true;
+    });
+    audio.addEventListener('ended',()=>{
+      if(!pair)return;
+      const heard=pair.played&&pair.url===url&&enabled()&&!document.hidden&&
+        !audio.muted&&audio.volume>0&&audio.currentTime>0;
+      const token=pair;
+      if(!heard){fail(token);return;}
+      end();
+      // Use the existing player and all of its playback/permission guards.
+      // Only the public reference is requested. The recorded URL stays here.
+      reference();
+    });
+    audio.addEventListener('pause',()=>{if(pair&&!audio.ended&&audio.paused)end();});
+    audio.addEventListener('error',()=>{if(pair)fail(pair);});
+    document.addEventListener('lp:voice-change',()=>{if(!pair || !enabled()||pair.url!==url)end(true);});
+    document.addEventListener('visibilitychange',()=>{if(document.hidden&&pair)end(true);});
+    // A deliberate action elsewhere (recording, changing reference, following
+    // a link, opening a panel) cancels the second sound, even during loading.
+    document.addEventListener('click',e=>{
+      if(pair&&e.target!==button&&e.target!==audio)end(true);
+    },true);
+    end();
+  }
+  window.SpeakingVoice = {reset, comparePlayback, clearKeyError, busy:()=>!!current, stop, source:()=>transcriptSource, recorded:()=>!!url};
   document.addEventListener('visibilitychange',()=>{ if(document.hidden && current) stop(); });
   window.addEventListener('pagehide',reset);
   reset();

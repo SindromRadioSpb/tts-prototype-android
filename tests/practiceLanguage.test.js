@@ -181,8 +181,45 @@ test('a saved media review links only by its public reference, respects due skil
   const params=new URLSearchParams(link.split('#')[1]);
   assert.deepEqual(Bridge.resolve(saved,params),{q:'מים',prefixes:false,focus:id2,hit:0,skill:'listen'});
   assert.equal(Bridge.resolve([saved[0]],params),null);
-  assert.equal(Bridge.next([samples[0]],n).skill,'read');
+  assert.equal(Bridge.next([samples[0]],n),null,'the word was just revealed for a different skill');
+  assert.equal(Bridge.next([samples[0]],n+600000).skill,'read');
   assert.equal(Bridge.lesson(course,{form:'שלום'}).id,'hello');
   assert.equal(Bridge.lesson(course,{form:'שלום',meaning:'мира'}),null);
   assert.deepEqual(Bridge.examples({getItem(){throw Error()}}),[]);
+});
+
+test('a word found from Russian can be reviewed, unaligned sentence matches cannot, and slots stay exact',()=>{
+  const B=require('../public/js/practice-bridge');
+  const now=1e9,id='1'.repeat(24);
+  const a={q:'работа',form:'העבודה',id,occurrence:2,checks:['read','recall','use'],slot:3};
+  const other={q:'работа',id,slot:2,checks:['use']};
+  assert.equal(B.next([other],now),null);
+  assert.equal(B.next([{...a,checks:['use'],hasCue:false}],now),null);
+  const card=B.candidates([other,a],now,'recall')[0];
+  assert.equal(card.slot,3);const href=B.link(card);
+  assert.doesNotMatch(decodeURIComponent(href),/работа|העבודה/);
+  const p=new URLSearchParams(href.split('#')[1]);
+  assert.deepEqual(B.resolve([other,a],p),{q:'работа',prefixes:false,focus:id,hit:2,skill:'recall'});
+  assert.equal(B.resolve([other],p),null);
+  assert.equal(B.next([{...a,savedAt:now}],now),null);
+  assert.equal(B.next([{...a,savedAt:now}],now+600000).slot,3);
+});
+
+test('a local preview is private, expires and never changes grades or checks a different saved word',()=>{
+  const B=require('../public/js/practice-bridge');
+  const at=1e9,id='7'.repeat(24),second='8'.repeat(24),answer='עבודה';
+  const a={q:'работа',id,form:answer,checks:['recall']},b={q:'עבודה',id:second,form:answer,checks:['recall']};
+  const c={q:'ספר',id:'c'.repeat(24),checks:['recall']};
+  let data='[]';const storage={getItem:()=>data,setItem:(k,v)=>{assert.equal(k,'lp.spoken.shown.1');data=v;}};
+  const source=JSON.stringify([a,b,c]);
+  B.preview([a],at,storage);
+  assert.doesNotMatch(data,/עבודה|работа|recall|ספר/);
+  assert.equal(B.candidates([a,b,c],at,'',false,storage)[0].id,c.id);
+  assert.equal(B.candidates([a,b],at+16000,'',false,storage).length,0);
+  assert.equal(B.candidates([a,b],at+16000,'',true,storage)[0].assisted,true);
+  assert.equal(B.candidates([a,b],at+600000,'',false,storage).length,2);
+  assert.equal(JSON.stringify([a,b,c]),source);
+  const shared={recall:[{at,id,kind:'typed'}]};
+  assert.equal(B.next([{...a,skills:shared},{...b,skills:shared}],at+86400000).id,second);
+  assert.doesNotThrow(()=>B.preview([a],at,{getItem(){throw Error()},setItem(){throw Error()}}));
 });

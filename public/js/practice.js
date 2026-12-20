@@ -509,7 +509,7 @@
     if(Voice.source()==='typed'||Voice.recorded()) {
       $('answerOptions').replaceChildren();
       set('comparison','');
-      hide('compare',false);
+      hide('compare',state.shadow&&!$('draft').value.trim());
       set('compare',t(state.shadow?'compare':x.item.skill==='use'?'answer':'check'));
     }
     if(Voice.source()==='live'||Voice.source()==='partial')$('textAnswer').open=true;
@@ -608,12 +608,16 @@
     $('planSettings').onclick=()=>panels.settings(true);
     $('change').onclick=()=>go('topics');
     $('coach').onclick=()=>panels.coach(active()?.lesson.id,active()?.item.scene);
+    Voice.comparePlayback({label:'pairOriginal',
+      available:()=>state.shadow && !!mainClip && !!active() && !state.blocked && !$('panel').open,
+      reference:()=>play(active().lesson.id,mainClip,$('listen'),true)
+    });
     document.addEventListener('lp:voice-change',voiceUpdate);
     $('textAnswer').ontoggle=()=>{
       const open=$('textAnswer').open;
       $('type').setAttribute('aria-expanded',String(open));
       if (!state.blocked && !$('inputArea').hidden)
-        hide('compare',recording()||!open&&!Voice.recorded()||!!$('answerOptions').querySelector('.primary'));
+        hide('compare',recording()||state.shadow&&!$('draft').value.trim()||!open&&!Voice.recorded()||!!$('answerOptions').querySelector('.primary'));
     };
     $('type').onclick=()=>{
       if(!ready())return;
@@ -636,18 +640,19 @@
     window.addEventListener('pagehide',()=>{confirm=null;feedbackDraft='';});
   }
   async function boot() {
-    const fetchFile=async f=>{
-      const r=await fetch('/practice/'+f+'.json?v=1070',{credentials:'same-origin',referrerPolicy:'no-referrer'});
+    const lessonFiles=['/practice/course.json?v=1070','/practice/clips.json?v=1070'];
+    const fetchFile=async url=>{
+      const r=await fetch(url,{credentials:'same-origin',referrerPolicy:'no-referrer'});
       if(!r.ok)throw Error('PRACTICE_RESOURCE');
       return r.json();
     };
-    [course,manifest]=await Promise.all([fetchFile('course'),fetchFile('clips')]);
+    [course,manifest]=await Promise.all(lessonFiles.map(fetchFile));
     if(course.schema!=='practice.he-ru.1')throw Error('PRACTICE_EDITION');
     app=PracticeProgram.create(course);
     media=PracticeAudio.create(manifest,{change:playback,time:animation});
     store=await PracticeDevice.open(app,block);
     p=await store.read();
-    panels=PracticePanels.attach({get:()=>p,app,store,media,course,go,save,resume,begin,ready,
+    panels=PracticePanels.attach({get:()=>p,app,store,media,course,lessonFiles,go,save,resume,begin,ready,
       smallPlayer,undo,notice,stopAudio,problem,removeAssignment});
     startFromHash();
     p=app.today(p);

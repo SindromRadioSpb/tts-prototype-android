@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.1071";
+const CACHE_VERSION = "v3.11.1072";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -79,26 +79,26 @@ const PRECACHE_URLS = [
   "/practice.html",
   "/practice/course.json?v=1070",
   "/practice/clips.json?v=1070",
-  "/css/practice.css?v=1070",
+  "/css/practice.css?v=1072",
   "/js/practice-language.js?v=1070",
   "/js/practice-program.js?v=1070",
   "/js/practice-device.js?v=1070",
   "/js/practice-audio.js?v=1071",
-  "/js/practice-copy.js?v=1070",
-  "/js/practice-ui.js?v=1070",
-  "/js/practice-panels.js?v=1071",
-  "/js/practice.js?v=1070",
-  "/css/speaking.css?v=1071",
-  "/js/speaking-core.js?v=1064",
-  "/js/speaking-copy.js?v=1071",
-  "/js/speaking-voice.js?v=1070",
+  "/js/practice-copy.js?v=1072",
+  "/js/practice-ui.js?v=1072",
+  "/js/practice-panels.js?v=1072",
+  "/js/practice.js?v=1072",
+  "/css/speaking.css?v=1072",
+  "/js/speaking-core.js?v=1072",
+  "/js/speaking-copy.js?v=1072",
+  "/js/speaking-voice.js?v=1072",
   "/js/live-key-settings.js?v=1068",
   "/css/live-key-settings.css?v=1067",
-  "/js/speaking-skills.js?v=1066",
-  "/js/speaking-check.js?v=1071",
-  "/js/practice-bridge.js?v=1071",
-  "/js/spoken-readings.js?v=1071",
-  "/js/speaking.js?v=1071",
+  "/js/speaking-skills.js?v=1072",
+  "/js/speaking-check.js?v=1072",
+  "/js/practice-bridge.js?v=1072",
+  "/js/spoken-readings.js?v=1072",
+  "/js/speaking.js?v=1072",
   "/dictionary.html",
   "/css/dictionary.css?v=770",
   "/js/dictionary-core.js?v=805",

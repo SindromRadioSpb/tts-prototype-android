@@ -11,7 +11,7 @@
     relation:['Проверьте, к какому слову относится изучаемая форма. Порядок слов меняет смысл.','Check which detail the target word refers to. Word order matters.','בדקו לאיזו מילה מתייחסת הצורה הנלמדת. סדר המילים משנה את המשמעות.'],
     replyTaken:['Вы уже уточнили деталь. Собеседник отвечает.','You included the detail. Your partner replies.','הפרט כבר צוין. הנה התגובה.'],
     afterTalk:['Разбор разговора','Review conversation','סיכום השיחה'],
-    savedPractice:["Из аудиословаря","From my audio dictionary","מהמילון הקולי שלי"],
+    savedPractice:["Проверка из аудиословаря","Audio dictionary review","חזרה מהמילון הקולי"],
     fromChat:["Задание из чата","A task from chat","תרגיל מהצ'אט"],
     write:["Написать","Type","כתיבה"],
     compactRecord:["Записать","Record","הקלטה"],

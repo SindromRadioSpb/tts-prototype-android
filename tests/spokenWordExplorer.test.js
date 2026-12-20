@@ -117,3 +117,33 @@ test('do not index a Russian phrase as a translation of one isolated token',()=>
   assert.deepEqual(Keys.glosses('КНИГА; учебник'),['книга','учебник']);
   assert.deepEqual(Keys.glosses('быстро; במהירות האפשרית — как можно скорее'),['быстро']);
 });
+
+test('a row-bound expression has its own boundaries, never one word’s gloss or a playback grant',async t=>{
+  const f=await fixture();t.after(f.dispose);
+  const he='זֶה בֵּית סֵפֶר חָדָשׁ';
+  const span={from:1,to:2,gloss:'школа'};
+  const list=[[span],[{...span,uncertain:true}],[{...span,wrong_hint:true}],[{...span,to:20}],
+    [span,{from:2,to:3,gloss:'пересечение'}],[{...span,from:2}],[span]];
+  const raw=textFor(0,list.map(()=>['זה בית ספר חדש',he,'Это новое учебное заведение',['это','дом','книга','новое']]));
+  raw.word_gloss_ai_layer.rows.forEach((row,i)=>{row.mwe=list[i];});
+  raw.word_gloss_ai_layer.rows.at(-1).key='other';
+  await f.insert(0,raw);
+  const {repo}=f.open(), opts={query:'ספר'};
+  const found=await repo.searchSpokenExamples(opts);
+  const subset=found.examples.filter(x=>x.matches[0].expression);
+  assert.equal(subset.length,1);
+  const word=subset[0].matches[0],spanResult=word.expression;
+  assert.equal(word.meaning,null);assert.deepEqual(word.clip,[640,920]);
+  assert.equal(subset[0].he.slice(spanResult.start,spanResult.end),'בֵּית סֵפֶר');
+  assert.equal(spanResult.meaning,'школа');
+  assert.equal(spanResult.plain,'בית ספר');
+  assert.deepEqual(spanResult.clip,[320,920]);
+  assert.equal((await repo.searchSpokenExamples({query:'школа'})).total,0);
+  assert.deepEqual(await f.original.searchSpokenExamples(opts),found);
+  await f.sql('UPDATE published_corpus_edition_items SET public_stream_allowed=0');
+  const next=await repo.searchSpokenExamples(opts);
+  const m=next.examples.find(e=>e.line===1).matches[0];
+  assert.equal(m.expression.clip,null);assert.equal(m.clip,null);
+  await f.sql('UPDATE published_corpus_edition_items SET public_read_allowed=0');
+  assert.equal((await repo.searchSpokenExamples(opts)).total,0);
+});
