@@ -1,5 +1,8 @@
 """Pick finished ASR results without touching the active download/recognition queue."""
+import contextlib
+import hashlib
 import json
+import tempfile
 import asr_preflight
 import os
 from pathlib import Path
@@ -32,8 +35,8 @@ def read_snapshot(path):
         return json.load(stream)
 
 
-def completed_zip(root, vid, entry):
-    if not archive.VIDEO_ID.fullmatch(vid) or entry.get("status") != "done":
+def checkpoint_zip(root, vid, entry):
+    if not archive.VIDEO_ID.fullmatch(vid) or entry.get("status") not in {"done", "review"}:
         return None
     name = entry.get("zip")
     if not isinstance(name, str) or not re.fullmatch(re.escape(vid) + r"_ASR(?:_\d+)?\.zip", name):
@@ -45,7 +48,127 @@ def completed_zip(root, vid, entry):
     path = folder / name
     if not path.is_file() or folders.linked(folder) or folders.linked(path) or folder.resolve().parent != root.resolve():
         return None
-    return path if asr_preflight.verified_archive(path) else None
+    return path
+
+
+def completed_zip(root, vid, entry):
+    path = checkpoint_zip(root, vid, entry)
+    return path if path and asr_preflight.verified_archive(path) else None
+
+
+def receipt_path(source):
+    return source.with_name(source.name + ".legacy-review.json")
+
+
+def run_identity(run_id):
+    return hashlib.sha256(json.dumps(run_id, ensure_ascii=True, separators=(",", ":")).encode("ascii")).hexdigest()
+
+
+def legacy_parent_from_manifest(manifest):
+    if not isinstance(manifest, dict):
+        raise ValueError("Неверный манифест ASR ZIP.")
+    if "legacy_preflight" not in manifest:
+        return None
+    meta = manifest["legacy_preflight"]
+    parent = meta.get("parent_sha256") if isinstance(meta, dict) else None
+    if not isinstance(parent, str) or not re.fullmatch(r"[0-9a-f]{64}", parent):
+        raise ValueError("Не указан исходник нового ASR ZIP.")
+    return parent
+
+
+def local_manifest(path):
+    with zipfile.ZipFile(path) as z:
+        if z.getinfo("manifest.json").file_size > 1024 * 1024:
+            raise ValueError("Манифест слишком большой.")
+        return json.loads(z.read("manifest.json"))
+
+
+def resolved_review(source, vid, run_id):
+    """Read only a local result pinned to this completed row and original ZIP."""
+    try:
+        receipt = receipt_path(source)
+        if folders.linked(receipt) or receipt.stat().st_size > 8192:
+            return None
+        d = read_snapshot(receipt)
+        if d.get("run_sha256") != run_identity(run_id) or d.get("video_id") != vid:
+            return None
+        if d.get("parent_archive_sha256") != asr_preflight.digest(source):
+            return None
+        derived = checkpoint_zip(source.parent.parent, vid,
+            {"folder": source.parent.name, "zip": d.get("zip"), "status": "done"})
+        if not derived or derived == source or not asr_preflight.verified_archive(derived):
+            return None
+        if asr_preflight.digest(derived) != d.get("archive_sha256") or not valid_result(derived):
+            return None
+        proof = read_snapshot(asr_preflight.proof_path(derived))
+        if (legacy_parent_from_manifest(local_manifest(derived)) != d["parent_archive_sha256"]
+            or proof.get("parent_archive_sha256") != d["parent_archive_sha256"]):
+            return None
+        return derived
+    except (OSError, AttributeError, KeyError, ValueError, TypeError, zipfile.BadZipFile):
+        return None
+
+
+def approved_current_legacy(root, vid, expected_parent=None):
+    """The sole legacy authorization gate for every outgoing Mentor entry."""
+    try:
+        snapshot = read_snapshot(root / "last-run.json")
+        ids = snapshot["ids"]
+        if not isinstance(ids, list) or vid not in ids or not snapshot["started"]:
+            return None
+        source = checkpoint_zip(root, vid, snapshot["results"].get(vid, {}))
+        if not source or (expected_parent is not None and asr_preflight.digest(source) != expected_parent):
+            return None
+        return resolved_review(source, vid, (snapshot["started"], tuple(ids)))
+    except (OSError, AttributeError, KeyError, ValueError, TypeError):
+        return None
+
+
+def source_audio(source, vid):
+    try:
+        with zipfile.ZipFile(source) as z:
+            if z.getinfo("manifest.json").file_size > 1024 * 1024:
+                return None
+            manifest = json.loads(z.read("manifest.json"))
+        expected = manifest.get("audio", {}).get("sha256")
+        if not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected):
+            return None
+        for ext in archive.CACHED:
+            candidate = source.parent / (vid + "." + ext)
+            if candidate.is_file() and not folders.linked(candidate) and asr_preflight.digest(candidate) == expected:
+                return candidate
+    except (OSError, AttributeError, KeyError, TypeError, ValueError, zipfile.BadZipFile):
+        pass
+    return None
+
+
+@contextlib.contextmanager
+def legacy_review_lock(root):
+    # Serialize independent Ready windows without writing the live checkpoint.
+    lock = root / ".legacy-review.lock"
+    if folders.linked(lock):
+        yield False
+        return
+    with lock.open("a+b") as stream:
+        stream.seek(0)
+        try:
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            yield False
+            return
+        try:
+            yield True
+        finally:
+            if os.name == "nt":
+                stream.seek(0)
+                msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(stream, fcntl.LOCK_UN)
 
 
 def valid_result(path):
@@ -68,6 +191,11 @@ class Batch:
         self.root = archive.directory(data)
         self.items = {item["video_id"]: item for item in data["items"] if not item["reason"]}
         self.ready = {}
+        self.legacy = {}
+        self.review_selection = set()
+        self.notices = {}
+        self.unbound_count = None
+        self.unbound_checked = 0
         self.checked = {}
         self.selection = set()
         self.run_id = None
@@ -88,27 +216,67 @@ class Batch:
         self.run_id = identity
         self.total = len(ids)
         self.complete = log.get("complete") is True
-        done, invalid = {}, 0
+        done, legacy, bound = {}, {}, set()
         for vid in ids:
             if vid not in self.items:
                 continue
             row = log.get("results", {}).get(vid, {})
-            if row.get("status") != "done" or not row.get("zip"):
+            if row.get("status") not in {"done", "review"} or not row.get("zip"):
                 continue
-            path = completed_zip(self.root, vid, row)
-            if path:
-                stat = path.stat()
-                signature = (path, stat.st_size, stat.st_mtime_ns)
-                if self.checked.get(vid) != signature and valid_result(path):
-                    self.checked[vid] = signature
-                if self.checked.get(vid) == signature:
-                    done[vid] = (path, row)
-                    continue
-            invalid += 1
-        self.rejected = invalid
-        changed = done.keys() != self.ready.keys()
-        self.ready = done
+            path = checkpoint_zip(self.root, vid, row)
+            if not path:
+                legacy[vid] = (None, "ZIP недоступен или путь не совпадает")
+                continue
+            bound.add(path)
+            def stamp(file):
+                stat = file.stat() if file.is_file() and not folders.linked(file) else None
+                return (stat.st_size, stat.st_mtime_ns) if stat else None
+            receipt = receipt_path(path)
+            # Include both archives and their proof files, so removal or substitution invalidates the cache.
+            derived = None
+            if stamp(receipt) and receipt.stat().st_size <= 8192:
+                try:
+                    derived = checkpoint_zip(self.root, vid, {"status":"done","folder":path.parent.name,
+                                             "zip":read_snapshot(receipt).get("zip")})
+                except (OSError, AttributeError, TypeError, ValueError):
+                    pass
+            signature = (path, stamp(path), stamp(asr_preflight.proof_path(path)), stamp(receipt), derived,
+                         stamp(derived) if derived else None, stamp(asr_preflight.proof_path(derived)) if derived else None)
+            cached = self.checked.get(vid)
+            if not cached or cached[0] != signature:
+                if not valid_result(path):
+                    verdict = (None, "ZIP не завершён или повреждён")
+                else:
+                    # Derivatives must resolve FROM a current parent receipt; their proof alone is not enough.
+                    ready = (path if asr_preflight.verified_archive(path) and
+                             legacy_parent_from_manifest(local_manifest(path)) is None and
+                             read_snapshot(asr_preflight.proof_path(path)).get("parent_archive_sha256") is None
+                             else resolved_review(path, vid, self.run_id))
+                    verdict = (ready, self.notices.get(vid, "Требует проверки ASR"))
+                self.checked[vid] = (signature, verdict)
+            ready, reason = self.checked[vid][1]
+            if ready:
+                bound.add(ready)
+                done[vid] = (ready, dict(row, zip=ready.name))
+            else:
+                legacy[vid] = (path if reason != "ZIP не завершён или повреждён" else None, self.notices.get(vid, reason))
+        self.rejected = len(legacy)
+        changed = done != self.ready or legacy != self.legacy
+        self.ready, self.legacy = done, legacy
+        now = time.monotonic()
+        if changed or self.unbound_count is None and self.unbound_checked == 0 or now-self.unbound_checked >= 15:
+            self.unbound_checked = now
+            try:
+                count = sum(1 for folder in self.root.iterdir() if folder.is_dir() and not folders.linked(folder)
+                            for file in folder.glob("*_ASR*.zip")
+                            if file not in bound and file.is_file() and not folders.linked(file)
+                            and re.fullmatch(r"[A-Za-z0-9_-]{11}_ASR(?:_\d+)?\.zip", file.name))
+            except OSError:
+                count = None
+            changed = changed or count != self.unbound_count
+            self.unbound_count = count
         self.selection.intersection_update(done)
+        self.review_selection.intersection_update(vid for vid, (path, _) in legacy.items() if path)
         return changed
 
     def freeze(self):
@@ -119,6 +287,140 @@ class Batch:
             raise ValueError("Состав изменился. Проверьте выбранные архивы.")
         items = tuple(item for vid, item in self.items.items() if vid in wanted)
         return items, {vid: self.ready[vid] for vid in wanted}
+
+    def freeze_reviews(self):
+        wanted = set(self.review_selection)
+        self.update()
+        if not wanted or wanted != self.review_selection:
+            raise ValueError("Состав изменился. Снова выберите архивы для проверки.")
+        return tuple((vid, p, asr_preflight.digest(p)) for vid in self.items if vid in wanted
+                     for p, _ in [self.legacy[vid]])
+
+
+def review_selected(root, run_id, selection, stop, notify, runner=None):
+    """Explicit local review only. Never import, send or call full ASR."""
+    if runner is None:
+        from legacy_preflight import review_legacy as runner
+    verdicts = {}
+    current_path = root / "last-run.json"
+    last_probe = None
+
+    def current(vid, source):
+        snapshot = read_snapshot(current_path)
+        return ((snapshot["started"], tuple(snapshot["ids"])) == run_id and
+                checkpoint_zip(root, vid, snapshot["results"].get(vid, {})) == source)
+
+    with legacy_review_lock(root) as acquired:
+        if not acquired:
+            return dict.fromkeys((vid for vid, _, _ in selection), "Другая локальная проверка уже запущена")
+        for i, (vid, source, parent_sha) in enumerate(selection, 1):
+            if stop.is_set():
+                break
+            result, derived, committed = None, None, False
+
+            def abandon_fresh_proof():
+                if not result or not derived or derived == source or result.get("parent_archive_sha256") != parent_sha:
+                    return
+                sha = result.get("archive_sha256")
+                try:
+                    if isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{64}", sha) and asr_preflight.digest(derived) == sha:
+                        asr_preflight.revoke_fresh_proof(derived, sha)
+                except (OSError, ValueError):
+                    pass
+
+            try:
+                if not current(vid, source):
+                    verdicts[vid] = "Партия изменилась; архив не проверен"
+                    continue
+                if asr_preflight.digest(source) != parent_sha:
+                    verdicts[vid] = "Исходный ZIP заменён после выбора; выберите заново"
+                    continue
+                if resolved_review(source, vid, run_id):
+                    verdicts[vid] = "Уже проверен"
+                    continue
+                audio = source_audio(source, vid)
+                if not audio:
+                    verdicts[vid] = "Нет подходящего исходного аудио на ПК"
+                    continue
+                if last_probe is not None and stop.wait(max(0, 5 - (time.monotonic() - last_probe))):
+                    break
+                notify(f"Проверка {i} из {len(selection)} …")
+                last_probe = time.monotonic()
+                result = runner(source, audio, vid, source_sha256=parent_sha, stop=stop, notify=notify)
+                status = result.get("status")
+                derived = checkpoint_zip(root, vid, {"folder": source.parent.name, "zip": result.get("zip"), "status":"done"})
+
+                if stop.is_set() or status == "cancelled":
+                    abandon_fresh_proof()
+                    verdicts[vid] = "Проверка отменена"
+                    break
+                if status != "ready":
+                    reason = result.get("reason")
+                    detail = reason.strip()[:145] if isinstance(reason, str) else ""
+                    if status == "review_required" and detail:
+                        verdicts[vid] = detail
+                    else:
+                        verdicts[vid] = REVIEW_STATUS.get(status, "Нужна отдельная сверка исходника")
+                    if status in {"provider_paused", "network_paused", "busy"}:
+                        break
+                    continue
+                if (not derived or derived == source or not valid_result(derived)
+                    or result.get("parent_archive_sha256") != parent_sha or not asr_preflight.verified_archive(derived)
+                    or result.get("archive_sha256") != asr_preflight.digest(derived)
+                    or legacy_parent_from_manifest(local_manifest(derived)) != parent_sha
+                    or read_snapshot(asr_preflight.proof_path(derived)).get("parent_archive_sha256") != parent_sha
+                    or asr_preflight.digest(source) != parent_sha or not current(vid, source)):
+                    verdicts[vid] = "Исходник изменился или новый архив не подтверждён"
+                    continue
+                record = dict(video_id=vid, run_sha256=run_identity(run_id), zip=derived.name,
+                              parent_archive_sha256=parent_sha, archive_sha256=result["archive_sha256"])
+                f = tempfile.NamedTemporaryFile(dir=source.parent, prefix=".legacy-review-", delete=False)
+                tmp = Path(f.name)
+                try:
+                    with f:
+                        f.write(json.dumps(record).encode("utf-8"))
+                    if stop.is_set():
+                        abandon_fresh_proof()
+                        verdicts[vid] = "Проверка отменена"
+                        break
+                    receipt = receipt_path(source)
+                    os.replace(tmp, receipt)
+                    try:
+                        if stop.is_set() or not current(vid, source) or asr_preflight.digest(source) != parent_sha:
+                            receipt.unlink(missing_ok=True)
+                            if stop.is_set():
+                                verdicts[vid] = "Проверка отменена"
+                                break
+                            verdicts[vid] = "Партия или исходный ZIP изменились; отметка готовности не сохранена"
+                            continue
+                    except (OSError, ValueError, KeyError, TypeError):
+                        receipt.unlink(missing_ok=True)
+                        raise
+                finally:
+                    tmp.unlink(missing_ok=True)
+                committed = True
+                verdicts[vid] = "Готов к передаче"
+            except (OSError, AttributeError, ValueError, KeyError, RuntimeError, TypeError):
+                verdicts[vid] = "Не удалось подтвердить архив; исходник сохранён"
+            finally:
+                if not committed:
+                    abandon_fresh_proof()
+    return verdicts
+
+
+REVIEW_STATUS = {
+    "review_required": "Остались спорные места ASR",
+    "provider_paused": "YouTube ограничил доступ; проверка приостановлена",
+    "network_paused": "YouTube ограничил доступ; проверка приостановлена",
+    "network_review_required": "Не удалось получить данные YouTube",
+    "inventory_unknown": "Не удалось проверить список субтитров",
+    "original_track_present": "Исходная дорожка есть, но недоступна",
+    "alternative_hebrew_track_present": "Найдена другая дорожка на иврите",
+    "busy": "Распознавание занято; повторите в свободное время",
+    "invalid_source": "Не подтверждён исходный ZIP или аудио",
+    "vtt_invalid": "Субтитры получены, но не прошли проверку",
+    "vtt_no_word_anchors": "Субтитры не содержат достаточно точных меток",
+}
 
 
 def duration(seconds):
@@ -131,6 +433,7 @@ class ReadyWindow:
         self.win, self.connection, self.token = win, connection, token
         self.batch = Batch(data)
         self.closed = self.sending = self.checking = self.offline = False
+        self.review_stop = None
         self.last_update = self.last_status = 0
         self.remote = dict(connection.receipts) if connection else {}
         self.confirmed = bool(connection and connection.linked)
@@ -140,6 +443,7 @@ class ReadyWindow:
         self.reverse = False
         self.err = ""
         self.query = tk.StringVar(master=win)
+        self.unbound = tk.StringVar(master=win)
         self.note = tk.StringVar(master=win, value="Передача ZIP не прерывает распознавание. Задание подтверждается на сайте.")
         self.count = tk.StringVar(master=win)
         self.chosen = tk.StringVar(master=win)
@@ -163,7 +467,13 @@ class ReadyWindow:
         self.clear = ttk.Button(tools, text="Снять выбор", command=self.clear_selection)
         self.clear.pack(side="left", padx=(0,7))
         self.refresh = ttk.Button(tools, text="Обновить", command=self.reload)
-        self.refresh.pack(side="left")
+        self.refresh.pack(side="left", padx=(0,7))
+        self.review_button = ttk.Button(tools, text="Проверить готовые архивы", command=self.begin_review)
+        self.review_button.pack(side="left", padx=(0,5))
+        self.cancel_review_button = ttk.Button(tools, text="Отменить проверку", command=self.cancel_review)
+        self.cancel_review_button.pack(side="left")
+        ttk.Label(panel, text="Готовые к передаче и архивы, требующие проверки, показаны вместе. Проверка ничего не отправляет.",
+                  foreground="#486364").pack(anchor="w", pady=(0,5))
         table = ttk.Frame(panel)
         table.pack(fill="both",expand=True)
         columns = ("mark","index","title","duration","status")
@@ -172,13 +482,14 @@ class ReadyWindow:
         scroll.pack(side="right", fill="y")
         tree.pack(fill="both", expand=True)
         tree.configure(yscrollcommand=scroll.set)
-        self.titles = dict(index="№",title="Видео",duration="Время",status="На сайте")
-        for name,size in zip(columns,(44,64,390,100,165)):
+        self.titles = dict(index="№",title="Видео",duration="Время",status="Проверка / передача")
+        for name,size in zip(columns,(44,56,380,90,280)):
             tree.column(name,width=size,stretch=name=="title",anchor="w" if name in ("title","status") else "center")
             if name!="mark":
                 tree.heading(name, anchor="w" if name in ("title","status") else "center",command=lambda k=name:self.sort_by(k))
         tree.tag_configure("picked", background="#dff3eb", foreground="#006758")
         tree.tag_configure("assigned", foreground="#607777")
+        tree.tag_configure("legacy", foreground="#884f19")
         tree.bind("<ButtonRelease-1>",lambda e:self.toggle(tree.identify_row(e.y)) if tree.identify_region(e.x,e.y)=="cell" else None)
         tree.bind("<space>",lambda e:self.toggle(tree.focus()))
         self.query.trace_add("write",lambda *_:self.render())
@@ -191,6 +502,7 @@ class ReadyWindow:
                               style="Main.TButton" if mode=="assign" else "TButton")
             action.pack(side="right",padx=(6,0))
             self.actions.append(action)
+        ttk.Label(panel,textvariable=self.unbound,foreground="#884f19",wraplength=780,justify="left").pack(anchor="w")
         ttk.Label(panel,textvariable=self.note,foreground="#486364",wraplength=780,justify="left").pack(anchor="w")
         self.poll()
 
@@ -198,6 +510,8 @@ class ReadyWindow:
         return self.remote.get(vid,{}).get("status") in (None,"stored","cancelled","declined","failed_publish")
 
     def label(self,vid):
+        if vid in self.batch.legacy:
+            return self.batch.legacy[vid][1]
         value=self.remote.get(vid,{}).get("status")
         if value=="stored":
             return "В архиве"
@@ -210,28 +524,35 @@ class ReadyWindow:
 
     def counts(self):
         b=self.batch
-        self.count.set(f"Готово {len(b.ready)} из {b.total}")
+        self.count.set(f"Готово {len(b.ready)} из {b.total}  ·  Требуют проверки {len(b.legacy)}")
+        self.unbound.set(f"Вне текущего запуска: {b.unbound_count} ZIP. Нет соответствующей записи запуска: не проверяем и не удаляем."
+                         if b.unbound_count else "")
         secs=sum(b.items[v]["duration_sec"] or 0 for v in b.selection)
-        self.chosen.set(f"Выбрано {len(b.selection)}  ·  {duration(secs)}")
-        allowed = not self.sending and not self.err and self.confirmed and not (self.connection and self.connection.syncing)
+        self.chosen.set(f"К передаче {len(b.selection)}  ·  {duration(secs)}  /  На проверку {len(b.review_selection)}")
+        reviewing = self.review_stop is not None
+        allowed = not reviewing and not self.sending and not self.err and self.confirmed and not (self.connection and self.connection.syncing)
         for button in self.actions:
             button.configure(state="normal" if allowed and b.selection else "disabled")
-        available=sum(1 for v in self.visible if self.no_task(v))
+        available=sum(1 for v in self.visible if v in b.ready and self.no_task(v))
         self.pick.configure(text=f"Выбрать без задания ({available})",state="normal" if allowed and available else "disabled")
-        self.clear.configure(state="normal" if b.selection and not self.sending else "disabled")
+        self.clear.configure(state="normal" if (b.selection or b.review_selection) and not self.sending and not reviewing else "disabled")
+        self.review_button.configure(state="normal" if b.review_selection and not reviewing and not self.sending and not self.err else "disabled")
+        self.cancel_review_button.configure(state="normal" if reviewing and not self.review_stop.is_set() else "disabled")
 
     def values(self,vid):
         item=self.batch.items[vid]
-        picked=vid in self.batch.selection
-        return dict(values=("☑" if picked else "☐",item["index"],item["title"],duration(item.get("duration_sec")),self.label(vid)),
-                    tags=("picked" if picked else "assigned" if not self.no_task(vid) else "",))
+        legacy = self.batch.legacy.get(vid)
+        picked=vid in self.batch.selection or vid in self.batch.review_selection
+        mark = "☑" if picked else ("—" if legacy and not legacy[0] else "☐")
+        return dict(values=(mark,item["index"],item["title"],duration(item.get("duration_sec")),self.label(vid)),
+                    tags=("picked" if picked else "legacy" if legacy else "assigned" if not self.no_task(vid) else "",))
 
     def render(self):
         tree,b=self.tree,self.batch
         before=tree.yview()[0]
         focus=tree.focus()
         needle=self.query.get().casefold().strip()
-        self.visible=[v for v,x in b.items.items() if v in b.ready and needle in f"{x['index']} {x['title']}".casefold()]
+        self.visible=[v for v,x in b.items.items() if (v in b.ready or v in b.legacy) and needle in f"{x['index']} {x['title']}".casefold()]
         def key(vid):
             item=b.items[vid]
             if self.sort=="status":return self.label(vid)
@@ -249,24 +570,65 @@ class ReadyWindow:
         self.counts()
 
     def toggle(self,vid):
-        if vid and not self.sending and vid in self.batch.ready:
+        if not vid or self.sending or self.review_stop is not None:
+            return
+        if vid in self.batch.ready:
             self.batch.selection.symmetric_difference_update([vid])
-            self.tree.item(vid,**self.values(vid))
-            self.counts()
+        elif self.batch.legacy.get(vid, (None,))[0]:
+            self.batch.review_selection.symmetric_difference_update([vid])
+            self.note.set(self.label(vid)+" · Исходный ZIP остаётся на ПК.")
+        else:
+            return
+        self.tree.item(vid,**self.values(vid))
+        self.counts()
 
     def select_free(self):
-        self.batch.selection={v for v in self.visible if self.no_task(v)}
+        self.batch.selection={v for v in self.visible if v in self.batch.ready and self.no_task(v)}
         self.render()
 
     def clear_selection(self):
         self.batch.selection.clear()
+        self.batch.review_selection.clear()
         self.render()
 
     def reload(self):
         self.last_status=self.last_update=0
 
+    def begin_review(self):
+        if self.review_stop is not None or self.sending or self.err:
+            return
+        try:
+            selection = self.batch.freeze_reviews()
+        except (OSError, ValueError, KeyError) as e:
+            self.note.set(str(e))
+            self.render()
+            return
+        if not messagebox.askokcancel("Локальная проверка",
+                f"Проверить {len(selection)} выбранных архивов?\nСуществующее аудио и исходные ZIP сохранятся. "
+                "Может потребоваться запрос субтитров у YouTube и повторная проверка отдельных отрезков. "
+                "Материал не будет отправлен на сайт.", parent=self.win):
+            return
+        stop = self.review_stop = threading.Event()
+        root, run_id = self.batch.root, self.batch.run_id
+        self.note.set("Проверка выбранных архивов…")
+        self.counts()
+        def work():
+            try:
+                verdicts = review_selected(root, run_id, selection, stop, lambda msg: self.messages.put(("note", msg)))
+                self.messages.put(("reviewed", (verdicts, stop.is_set())))
+            except (ImportError, OSError, ValueError, RuntimeError):
+                self.messages.put(("reviewed", (dict.fromkeys((vid for vid, _, _ in selection),
+                    "Проверка недоступна; исходный архив сохранён"), stop.is_set())))
+        threading.Thread(target=work, daemon=True).start()
+
+    def cancel_review(self):
+        if self.review_stop is not None:
+            self.review_stop.set()
+            self.note.set("Останавливаю проверку. Исходные файлы не изменятся.")
+            self.counts()
+
     def start(self,mode):
-        if self.sending or not self.confirmed or self.err or (self.connection and self.connection.syncing):
+        if self.sending or self.review_stop is not None or not self.confirmed or self.err or (self.connection and self.connection.syncing):
             return
         try:
             items,completed=self.batch.freeze()
@@ -319,8 +681,18 @@ class ReadyWindow:
                 if url:webbrowser.open_new_tab(url)
                 self.reload()
                 changed=True
+            elif kind=="reviewed":
+                verdicts, cancelled = value
+                self.review_stop = None
+                self.batch.notices.update(verdicts)
+                self.batch.review_selection.difference_update(verdicts)
+                self.batch.checked.clear()
+                self.note.set("Проверка остановлена." if cancelled else "Локальная проверка завершена. Ничего не отправлено.")
+                self.reload()
+                changed=True
             elif kind=="note":
-                self.note.set(value)
+                if self.review_stop is None or not self.review_stop.is_set():
+                    self.note.set(value)
             elif kind=="remote":
                 self.remote=value
                 self.confirmed=True
@@ -335,17 +707,16 @@ class ReadyWindow:
                 self.checking=False
                 self.note.set(value+" · Проверьте подключение в Playlists и нажмите «Обновить».")
         now=time.monotonic()
-        if not self.sending and now-self.last_update>=2:
+        if not self.sending and self.review_stop is None and now-self.last_update>=2:
             self.last_update=now
             try:
                 changed=self.batch.update() or changed or bool(self.err)
                 if self.err:self.note.set("Список обновлён")
                 self.err=""
-                if self.batch.rejected:self.note.set("Некоторые ZIP не прошли проверку. Показаны только готовые.")
             except (OSError,ValueError,KeyError) as e:
                 self.err=str(e)
                 self.note.set("Не удалось прочитать партию. "+self.err[:180])
-        if not self.sending and not self.checking and now-self.last_status>=35:
+        if self.token and not self.sending and self.review_stop is None and not self.checking and now-self.last_status>=35:
             self.last_status=now
             self.status()
         if changed or not self.tree.heading("index", "text"):
@@ -355,6 +726,9 @@ class ReadyWindow:
         self.tick=self.win.after(350,self.poll)
 
     def close(self):
+        if self.review_stop is not None:
+            self.cancel_review()
+            return
         if self.sending:
             messagebox.showinfo("Готовые ASR","Дождитесь окончания передачи выбранных архивов.",parent=self.win)
             return
@@ -369,17 +743,18 @@ def open_standalone(configure):
     root.withdraw()
     configure()
     try:
-        state=read_snapshot(mentor.STATE)
-        token=mentor.read_token(state)
-        if not token:
-            raise ValueError("Подключите ПК в основном окне Playlists.")
+        token=None
+        try:
+            token=mentor.read_token(read_snapshot(mentor.STATE))
+        except (OSError, ValueError):
+            pass
         saved=read_snapshot(archive.BASE/"last.json")
         path=archive.directory(saved)
         folders.ensure_bound(path,saved["playlist_id"])
         data=read_snapshot(path/"playlist.json")
         ReadyWindow(root,data,token)
     except (OSError,KeyError,ValueError) as e:
-        messagebox.showinfo("Плейлисты открыты","Откройте запись и подключите ПК в основном окне Playlists.\n"+str(e)[:180],parent=root)
+        messagebox.showinfo("Плейлисты открыты","Откройте плейлист в основном окне Playlists.\n"+str(e)[:180],parent=root)
         root.destroy()
         return
     root.deiconify()

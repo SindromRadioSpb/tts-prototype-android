@@ -2,6 +2,7 @@
 import hashlib
 import json
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -11,7 +12,7 @@ import archive
 import asr_preflight
 import folders
 import mentor
-from ready import Batch
+from ready import Batch, receipt_path, review_selected
 
 IDS = ["a0000000001", "b0000000002", "c0000000003", "d0000000004"]
 
@@ -87,6 +88,106 @@ class LiveTransferTests(unittest.TestCase):
         archive.save(self.file,self.run)
         self.batch.update()
         self.assertEqual(len(self.batch.ready),0)
+
+    def legacy_video(self, n):
+        vid=IDS[n]
+        target=self.video(n)
+        asr_preflight.proof_path(target).unlink()
+        audio=target.parent/(vid+".m4a")
+        audio.write_bytes(b"synthetic audio bytes")
+        with zipfile.ZipFile(target,"w") as z:
+            z.writestr("manifest.json",json.dumps(dict(completed=True, status="completed",
+                processing_profile="windowed-review", archive_name=target.name,
+                audio={"sha256":asr_preflight.digest(audio)})))
+            for name in ("raw/windows.jsonl","raw/segments.json","review.json","qc.json"):
+                z.writestr(name, "{}")
+        return target, audio
+
+    def derived(self, original, vid, parent_sha):
+        fresh=original.with_name(vid+"_ASR_2.zip")
+        with zipfile.ZipFile(fresh,"w") as z:
+            z.writestr("manifest.json",json.dumps(dict(completed=True, status="completed",
+                processing_profile="windowed-review", archive_name=fresh.name,
+                legacy_preflight={"parent_sha256":parent_sha})))
+            for name in ("raw/windows.jsonl","raw/segments.json","review.json","qc.json"):
+                z.writestr(name, "{}")
+        sha=asr_preflight.digest(fresh)
+        asr_preflight.proof_path(fresh).write_text(json.dumps({
+            "schema_version":asr_preflight.VERSION,"status":"ready","archive_sha256":sha,"parent_archive_sha256":parent_sha}))
+        return {"status":"ready","zip":fresh.name,"parent_archive_sha256":parent_sha,"archive_sha256":sha}
+
+    def test_legacy_is_visible_selective_and_only_derived_proof_can_enter_ready(self):
+        first,audio=self.legacy_video(0)
+        second,_=self.legacy_video(1)
+        self.video(2)
+        saved=self.file.read_bytes()
+        original=first.read_bytes()
+        self.batch.update()
+        self.assertEqual(list(self.batch.legacy),IDS[:2])
+        self.assertEqual(list(self.batch.ready),[IDS[2]])
+        self.assertEqual(self.batch.legacy[IDS[0]][1],"Требует проверки ASR")
+        self.batch.review_selection.add(IDS[0])
+        calls=[]
+        def runner(src, aud, vid, *, source_sha256, stop, notify):
+            calls.append((src,aud,vid))
+            return self.derived(src,vid,source_sha256)
+        with patch.object(mentor,"send") as send:
+            result=review_selected(self.root,self.batch.run_id,self.batch.freeze_reviews(),
+                threading.Event(),lambda x:None,runner)
+            send.assert_not_called()
+        self.assertEqual(calls,[(first,audio,IDS[0])])
+        self.assertEqual(result, {IDS[0]:"Готов к передаче"})
+        self.assertEqual(self.file.read_bytes(),saved)
+        self.assertEqual(first.read_bytes(),original)
+        self.assertFalse(receipt_path(second).exists())
+        self.batch.update()
+        self.assertIn(IDS[0],self.batch.ready)
+        self.assertNotEqual(self.batch.ready[IDS[0]][0],first)
+        self.assertFalse(self.batch.selection)
+        self.batch.selection={IDS[0]}
+        _, entries=self.batch.freeze()
+        self.assertEqual(entries[IDS[0]][0].name,IDS[0]+"_ASR_2.zip")
+        first.write_bytes(first.read_bytes()+b"changed")
+        self.batch.update()
+        self.assertNotIn(IDS[0],self.batch.ready)
+
+    def test_cancel_stale_batch_and_missing_audio_never_add_ready_receipt(self):
+        first,audio=self.legacy_video(0)
+        self.batch.update()
+        self.batch.review_selection.add(IDS[0])
+        selection=self.batch.freeze_reviews()
+        stop=threading.Event()
+        def cancelled(src, aud, vid, *, source_sha256, stop, notify):
+            result=self.derived(src,vid,source_sha256)
+            stop.set()
+            return result
+        review_selected(self.root,self.batch.run_id,selection,stop,lambda x:None,cancelled)
+        self.assertFalse(receipt_path(first).exists())
+        self.assertFalse(asr_preflight.verified_archive(first.with_name(IDS[0]+"_ASR_2.zip")))
+        self.batch.update()
+        self.assertNotIn(IDS[0],self.batch.ready)
+        audio.unlink()
+        def prohibited(*args,**kwargs):
+            self.fail("no decoder or network calls until the upstream source is verified")
+        result=review_selected(self.root,self.batch.run_id,selection,threading.Event(),lambda x:None,prohibited)
+        self.assertEqual(result[IDS[0]],"Нет подходящего исходного аудио на ПК")
+        archive.save(self.file,dict(self.run,started="new-run"))
+        result=review_selected(self.root,self.batch.run_id,selection,threading.Event(),lambda x:None,prohibited)
+        self.assertEqual(result[IDS[0]],"Партия изменилась; архив не проверен")
+        self.assertTrue(first.exists())
+
+    def test_unresolved_or_untrusted_output_never_becomes_ready(self):
+        first,_=self.legacy_video(0)
+        self.batch.update()
+        self.batch.review_selection.add(IDS[0])
+        selection=self.batch.freeze_reviews()
+        for outcome in ({"status":"review_required"}, {"status":"ready","zip":first.name},
+                        {"status":"ready","zip":"../another.zip"}):
+            review_selected(self.root,self.batch.run_id,selection,threading.Event(),lambda x:None,
+                            lambda *args,**kwargs:outcome)
+            self.assertFalse(receipt_path(first).exists())
+            self.batch.update()
+            self.assertNotIn(IDS[0],self.batch.ready)
 
     def test_only_selected_files_go_to_handoff_with_verified_server_reuse(self):
         first=self.video(0)
