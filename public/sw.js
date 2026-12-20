@@ -149,7 +149,7 @@ const PRECACHE_URLS = [
   "/js/catalog-discovery-core.js?v=975",
   "/js/catalog-discovery-ui.js?v=971",
   "/js/benyehuda-learning-edition.js?v=731",
-  "/js/corpus-materialize.js?v=1023",
+  "/js/corpus-materialize.js?v=1071",
   "/js/work-parts.js?v=820",
   "/js/work-zip.js?v=810",
   "/js/benyehuda-learning-niqqud.js?v=734",
@@ -186,7 +186,7 @@ const PRECACHE_URLS = [
   "/db/fresh-media-hall-session.mjs?v=1",
   "/db/fresh-media-snapshot.mjs?v=1",
   "/db/fresh-media-receipt.mjs?v=1",
-  "/js/library-ui.js?v=1070",
+  "/js/library-ui.js?v=1071",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-reader.js?v=912",

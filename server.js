@@ -835,10 +835,15 @@ app.get('/library.html', async (req, res, next) => {
   try {
     let data;
     const pin = req.query.public_snapshot;
+    const replacement=id && !slug && !workId && /^\d{1,8}$/.test(String(id))
+      ? '/library.html?corpus_work='+encodeURIComponent(id)
+      : !id && typeof slug==='string' && typeof workId==='string' ?
+        '/library.html?public_corpus='+encodeURIComponent(slug)+'&amp;public_work='+encodeURIComponent(workId):null;
     const expired = () => res.set('Cache-Control','no-store').status(410).type('html').send(
       '<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'+
       '<title>LinguistPro</title><main><h1>Материал изменился</h1><p>Попросите ассистента найти новую версию или выберите её в каталоге.</p>'+
       '<p lang="en">This edition has changed. Ask for a new link.</p><p lang="he" dir="rtl">המהדורה השתנתה. בקשו קישור חדש.</p>'+
+      (replacement?'<p><a href="'+replacement+'">Открыть текущую версию · Current edition · הגרסה הנוכחית</a></p>':'')+
       '<a href="/library.html">Открыть каталог · Library · ספרייה</a></main></html>');
     if (pin!==undefined && (typeof pin!=='string'||!/^[a-f0-9]{64}$/.test(pin))) return expired();
     if (id && !slug && !workId) {
@@ -1519,7 +1524,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/catalog-discovery-core.js?v=975",
   "/js/catalog-discovery-ui.js?v=971",
   "/js/benyehuda-learning-edition.js?v=731",
-  "/js/corpus-materialize.js?v=1023",
+  "/js/corpus-materialize.js?v=1071",
   "/js/work-parts.js?v=820",
   "/js/work-zip.js?v=810",
   "/js/benyehuda-learning-niqqud.js?v=734",
@@ -1549,7 +1554,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/db/fresh-media-hall-session.mjs?v=1",
   "/db/fresh-media-snapshot.mjs?v=1",
   "/db/fresh-media-receipt.mjs?v=1",
-  "/js/library-ui.js?v=1070",
+  "/js/library-ui.js?v=1071",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-prefs.js?v=920",
