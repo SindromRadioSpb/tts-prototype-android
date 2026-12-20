@@ -1,15 +1,15 @@
 'use strict';
 const { MediaQueueError } = require('./mediaQueueRepo');
-const { inspectArchive } = require('../publication/materialArchive');
+const { inspectArchive, wordTimingLayer } = require('../publication/materialArchive');
 const { project } = require('./translationReview');
 const media = require('../editor/mediaJob');
 const { sha } = require('./mentorCourse');
 const destinations = require('./mentorDestination');
-const Zip = require('adm-zip');
+const { readSource } = require('./asrEvidence');
 const fs = require('node:fs/promises');
 const fields=['he_plain','he_niqqud','translit','translit_ru','ru'];
 const required=r=>r && fields.every(k=>typeof r[k]==='string' && r[k].trim()) && Array.isArray(r.glosses) && r.glosses.length;
-const readRaw=bytes=>JSON.parse(new Zip(bytes).readAsText('raw/segments.json'));
+const readRaw=bytes=>readSource(bytes,{maxSegments:30000,maxBytes:160*1024*1024});
 const privateLink=key=>'/library.html?open='+encodeURIComponent(key);
 
 function createMentorWork(d) {
@@ -46,17 +46,28 @@ function createMentorWork(d) {
     if(!Buffer.isBuffer(bytes)||!bytes.length||bytes.length>48*1024**2)fail('PACKAGE_SIZE',413);
     const asr=await fs.readFile(await queue.asrZipPath(job.job_id));
     if(sha(asr)!==job.asr_zip_sha256)fail('SOURCE',409);
-    const parsed=await inspectArchive(bytes,{mode:'youtube',youtubeUrl:job.url,asrWords:media.asrWordsFromZip(asr)});
+    const evidence=readRaw(asr);
+    let parsed;
+    try { parsed=await inspectArchive(bytes,{mode:'youtube',youtubeUrl:job.url}); }
+    catch(e) {
+      const code=/^(MATERIAL_|PACKAGE_|ZIP_|MANIFEST_|CANONICAL_|PLAYBACK_)/.test(e.code||'')?e.code:'MATERIAL_ARCHIVE_INVALID';
+      throw new MediaQueueError(code,400);
+    }
     if(parsed.videoId!==job.video_id)fail('SOURCE',409);
-    const view=project(parsed.snapshot, readRaw(asr));
-    const rows=parsed.snapshot.library.texts[0].rows;
+    const recoveredWords=new Map();
+    const view=project(parsed.snapshot,evidence,recoveredWords);
+    const text=parsed.snapshot.library.texts[0],rows=text.rows;
     const issues=rows.map((r,i)=>({i,r})).filter(({r,i})=>!r.hebrew_plain?.trim() || !r.russian?.trim() ||
-      !r.hebrew_niqqud?.trim() || !r.translit?.trim() || !r.translit_ru?.trim() || !view.rows[i].raw.length);
+      !r.hebrew_niqqud?.trim() || !r.translit?.trim() || !r.translit_ru?.trim() ||
+      !view.rows[i].raw.some(s=>s.start<=view.rows[i].start_ms && s.end>view.rows[i].start_ms) ||
+      !view.rows[i].raw.some(s=>s.start<view.rows[i].end_ms && s.end>=view.rows[i].end_ms));
     if(issues.length||parsed.wordGlossRows!==parsed.rowCount||parsed.wordGlossRejected)
       throw new MediaQueueError('MATERIAL_MENTOR_INCOMPLETE',409,{missing:issues.slice(0,100).map(x=>x.i),context:parsed.wordGlossRows,rows:parsed.rowCount});
-    const quality={rows:parsed.rowCount,context:parsed.wordGlossRows,word_timing:parsed.wordTimingRows,
+    const timing=wordTimingLayer(rows,text.source_meta.source.audio,media.asrWordsFromZip(asr),recoveredWords);
+    const quality={rows:parsed.rowCount,context:parsed.wordGlossRows,word_timing:timing?.rows.length||0,
+      recovered_rows:view.rows.filter(r=>r.raw.some(s=>s.origin==='raw/windows.jsonl')).length,
       warnings:view.signals.length,accuracy_validated:false};
-    return {quality,rows:view.rows,signals:view.signals};
+    return {quality,rows:view.rows,signals:view.signals,recoveredWords};
   }
   async function checkPublication(job, editorId, bytes, approval) {
     const cfg=job.mentor;
@@ -89,13 +100,16 @@ function createMentorWork(d) {
       await event(t.user_id,t.batch_id,t.task_id,'approved');
     }
     await run('UPDATE mentor_tasks SET quality_json=?,updated_at=? WHERE task_id=?',[JSON.stringify(checked.quality),iso(),t.task_id]);
-    return null;
+    return {recoveredWords:checked.recoveredWords};
   }
   async function review(uid,tid,action,expected){
     if(!await d.owner(uid))fail('DENIED',403);
     const t=await get("SELECT t.*,j.dot_editor_id FROM mentor_tasks t JOIN media_jobs j ON j.job_id=t.job_id WHERE t.task_id=? AND t.user_id=? AND j.status='needs_review'",[tid,uid]);
     if(!t || !t.review_zip || sha(t.review_zip)!==t.review_sha)fail('STALE',409);
-    if(action==='read')return {sha:t.review_sha,...await inspect(await queue.get(t.job_id),t.review_zip)};
+    if(action==='read'){
+      const {quality,rows,signals}=await inspect(await queue.get(t.job_id),t.review_zip);
+      return {sha:t.review_sha,quality,rows,signals};
+    }
     if(expected!==t.review_sha)fail('STALE',409);
     if(action==='return'){
       return tx(async()=>{
@@ -164,7 +178,7 @@ function createMentorWork(d) {
       if(t.status==='delivered')return {already:true,url:privateLink(t.artifact)};
       const uid=t.user_id, rows=JSON.parse(t.rows_json||'{}'), data=media.segmentsFromAsrZip(t.archive);
       if(data.segments.some(s=>!rows[s.i]))fail('INCOMPLETE',409);
-      const raw=readRaw(t.archive), segments=data.segments.filter(s=>!rows[s.i].drop);
+      const raw=readRaw(t.archive).segments, segments=data.segments.filter(s=>!rows[s.i].drop);
       if(!segments.length)fail('EMPTY');
       const plan=await d.batch(uid,t.batch_id), item=plan.rows.find(x=>x.asset_id===t.asset_id);
       const quality=JSON.parse(t.quality_json||'{"lessons":[],"rows":0,"word_timing":0,"context":0}');

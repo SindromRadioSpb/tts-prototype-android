@@ -19,9 +19,12 @@ function readJson(zip, name) {
 }
 
 // → { segments: [{ i, start_ms, end_ms, text }], gaps: [{ start_ms, end_ms, verified_silence }], qc, audio }
+function segmentArray(value) {
+  const rows = Array.isArray(value) ? value : value?.segments;
+  return Array.isArray(rows) ? rows : null;
+}
 function rawSegments(zip) {
-  let raw = readJson(zip, 'raw/segments.json');
-  raw = raw && (Array.isArray(raw) ? raw : raw.segments);
+  let raw = segmentArray(readJson(zip, 'raw/segments.json'));
   if (!Array.isArray(raw)) {
     const e = zip.getEntry('raw/segments.jsonl');
     if (e) raw = zip.readAsText(e).split(/\r?\n/).filter(l => l.trim()).map(l => { try { return JSON.parse(l); } catch (_) { return null; } });
@@ -90,4 +93,4 @@ function checkRow(item, i) {
   return { row, problems };
 }
 
-module.exports = { segmentsFromAsrZip, asrWordsFromZip, checkRow };
+module.exports = { segmentArray, segmentsFromAsrZip, asrWordsFromZip, checkRow };

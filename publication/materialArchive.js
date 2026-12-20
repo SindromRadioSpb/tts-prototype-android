@@ -75,15 +75,40 @@ async function inspectArchive(bytes, options={}) {
   if(wordGloss)text.word_gloss_ai_layer=wordGloss;
   // Mediatheque word sync (spec 2026-12-15): whisper's word timing of the job, aligned to each row's words (the same
   // words the gloss layer and the Reading Room's word spans count). Optional: no words → no layer, same snapshot.
-  const wordTiming=Array.isArray(options.asrWords)&&options.asrWords.length?wordTimingLayer(text.rows,passport,options.asrWords):null;
+  const wordTiming=options.asrWords?.length||options.recoveredWords?.size
+    ?wordTimingLayer(text.rows,passport,options.asrWords,options.recoveredWords):null;
   if(wordTiming)sourceMeta.word_timing=wordTiming;
   return {snapshot:{library:{texts:[text]}},packageBytes,media:options.mode==='youtube'?null:media,contentRoot:m.content_root_sha256,
     expectedMedia:{sha256:m.media.sha256,mime:m.media.mime,sizeBytes:m.media.size_bytes},
     title:text.title||p.material.text.title||'Untitled',rowCount:text.rows.length,wordGlossRows:wordGloss?wordGloss.rows.length:0,wordGlossRejected:glossReport.rejected.length,wordGlossRejectedReasons:rejectedReasons(glossReport.rejected),videoId:passport.video?.videoId||null,wordTimingRows:wordTiming?wordTiming.rows.length:0};
 }
 const rowTimingWords=row=>{const input=rowGlossInput(row);return input?input.words.map(w=>w.w):[];};
-function wordTimingLayer(rows,passport,asrWords){
-  return RowWordTiming.buildLayer(rows.map((r,i)=>({order_index:i,words:rowTimingWords(r)})),RowWordTiming.spansFromEntries(passport&&passport.timing&&passport.timing.entries,rows.length),asrWords);
+function wordTimingLayer(rows,passport,asrWords,recoveredWords){
+  // Public subtitles have a reliable line clock even when a correction changes a word.
+  // Never fill an unmatched word with interpolated time or use a neighbouring word.
+  const spans=RowWordTiming.spansFromEntries(passport?.timing?.entries,rows.length);
+  const verified=[],words=Array.isArray(asrWords)?asrWords:[];
+  for(const [i,r] of rows.entries()){
+    const span=spans[i];
+    if(!span)continue;
+    const [start,end]=span;
+    const inside=recoveredWords?.get(i) || words.filter(w=>w.s<end&&w.e>start);
+    if(!inside.length || inside.some(w=>w.s<start || w.e>end))continue;
+    const plain=r.hebrew_plain||r.he_plain||r.he;
+    const row=RowWordTiming.buildVerifiedRow(i,plain,'',inside);
+    if(!row)continue;
+    // Verify every unpointed word against Whisper first. The display may omit
+    // vowel letters in a pointed spelling (לכולם / לְכֻלָּם), but never a token.
+    const display=rowTimingWords(r), unpointed=rowTimingWords({hebrew_plain:plain});
+    const sk=RowWordTiming.skeleton;
+    const variants=(a,b)=>/[\u05b0-\u05c7]/u.test(b) && sk(b).replace(/[וי]/g,'') &&
+      sk(a).replace(/[וי]/g,'')===sk(b).replace(/[וי]/g,'');
+    if(display.length!==unpointed.length || display.length*2!==row.w.length ||
+       unpointed.some((w,j)=>sk(w)!==sk(display[j])&&!variants(w,display[j])))continue;
+    row.k=RowWordTiming.keyOfWords(display);
+    verified.push(row);
+  }
+  return verified.length?{schema:RowWordTiming.SCHEMA,rows:verified}:null;
 }
 const str=(v,max)=>typeof v==='string'&&v.length<=max;
 function boundedFieldMeta(input) {

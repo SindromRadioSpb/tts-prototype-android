@@ -30,11 +30,13 @@ async function archiveBytes() {
 test('inspectArchive puts word timing into source_meta for matching rows', async () => {
   const r = await MaterialArchive.inspectArchive(await archiveBytes(), { mode: 'youtube', youtubeUrl: 'https://youtu.be/' + VIDEO, asrWords: MediaJob.asrWordsFromZip(asrZip()) });
   const text = r.snapshot.library.texts[0], layer = text.source_meta.word_timing;
-  assert.equal(r.wordTimingRows, 3);
-  assert.deepEqual(layer.rows.map(x => x.o), [0, 1, 2]);
-  // the corrected word (על → אל) is interpolated, the others keep whisper's time
-  assert.deepEqual(RowWordTiming.wordsFor(layer, 1, ['הַיּוֹם', 'נְדַבֵּר', 'אֶל', 'הַיָּם']), [[6500, 7000], [7100, 7900], [7900, 8400], [8400, 9600]]);
-  assert.equal(RowWordTiming.validateLayer(layer, text.rows.length).rows.length, 3);
+  assert.equal(r.wordTimingRows, 2);
+  assert.deepEqual(layer.rows.map(x => x.o), [0, 2]);
+  // על → אל is a different word. The whole row stays playable without invented karaoke.
+  assert.equal(RowWordTiming.wordsFor(layer, 1, ['הַיּוֹם', 'נְדַבֵּר', 'אֶל', 'הַיָּם']), null);
+  const entry=text.source_meta.source.audio.timing.entries.find(e=>e.o===1);
+  assert.equal(entry.t,6.4);assert.equal(entry.end,9.9);
+  assert.equal(RowWordTiming.validateLayer(layer, text.rows.length).rows.length, 2);
 });
 
 test('inspectArchive without asrWords leaves no layer and the same snapshot', async () => {
@@ -53,7 +55,7 @@ test('publish from the queue carries the job ASR words into the public card', as
   assert.equal(r.ok, true, JSON.stringify(r));
   const text = await textOf(h, r.material);
   assert.equal(text.source_meta.word_timing.schema, 'row-word-timing-v1');
-  assert.equal(text.source_meta.word_timing.rows.length, 3);
+  assert.equal(text.source_meta.word_timing.rows.length, 2);
 });
 
 test('publish still works when the ASR has no word timing', async t => {

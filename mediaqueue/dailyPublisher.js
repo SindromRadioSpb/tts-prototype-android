@@ -45,7 +45,7 @@ function createDailyPublisher({ repo, queue, ownerActor, mentor = null, now = ()
   async function jobAsrWords(jobId) {
     try { return asrWordsFromZip(await fs.promises.readFile(await queue.asrZipPath(jobId))); } catch (_) { return []; }
   }
-  async function publishNow(jobId, editorId, archiveBytes) {
+  async function publishNow(jobId, editorId, archiveBytes, recoveredWords) {
     if (!Buffer.isBuffer(archiveBytes) || !archiveBytes.length) throw new MediaQueueError('MATERIAL_ARCHIVE_INVALID', 400, 'empty');
     const begun = await queue.beginPublish(jobId, editorId, sha(archiveBytes));
     if (begun.repeat && begun.job.status === 'published') {
@@ -64,7 +64,7 @@ function createDailyPublisher({ repo, queue, ownerActor, mentor = null, now = ()
       // An unreadable ZIP throws without a code: it is an invalid archive, as on the owner's route.
       // Whisper's word timing of this job's ASR (spec 2026-12-15-mediatheque-word-sync): optional, never fails a publish.
       const asrWords = await jobAsrWords(job.job_id);
-      const prepared = await repo.prepareMediathequeArchive(owner, archiveBytes, { mode: 'youtube', youtubeUrl: job.url, asrWords })
+      const prepared = await repo.prepareMediathequeArchive(owner, archiveBytes, { mode: 'youtube', youtubeUrl: job.url, asrWords, recoveredWords })
         .catch(e => { throw e && e.code ? e : coded('MATERIAL_ARCHIVE_INVALID', 400); });
       stage = 'corpus';
       let corpus = (await repo.listPublisherCorpora(owner)).find(c => c.slug === slug);
@@ -141,8 +141,9 @@ function createDailyPublisher({ repo, queue, ownerActor, mentor = null, now = ()
     const job=await queue.get(jobId);
     if(job?.mentor && job.status!=='published') {
       if(!mentor) throw new MediaQueueError('MENTOR_UNAVAILABLE',503);
-      const pending=await mentor().checkPublication(job,editorId,bytes,approval);
-      if(pending)return pending;
+      const checked=await mentor().checkPublication(job,editorId,bytes,approval);
+      if(checked?.pending_review)return checked;
+      return publishNow(jobId,editorId,bytes,checked?.recoveredWords);
     }
     return publishNow(jobId,editorId,bytes);
   });

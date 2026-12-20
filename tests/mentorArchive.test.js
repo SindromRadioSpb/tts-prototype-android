@@ -18,13 +18,13 @@ const user={role:'user',user_id:'owner'};
 const assistant={role:'assistant',user_id:'owner',target:'assistant:acn_test'};
 const lesson={he_plain:'שלום עולם',he_niqqud:'שָׁלוֹם עוֹלָם',translit:'shalom olam',translit_ru:'шалом олам',ru:'Привет, мир',glosses:[{gloss:'привет'},{gloss:'мир'}]};
 const segments=[{text:lesson.he_plain,start:0,end:3,words:[{word:'שלום',start:0,end:1},{word:'עולם',start:1,end:3}]}];
-function sample(video_id=name,position=1){
+function sample(video_id=name,position=1,source={schema_version:1,segments},windows={}){
  const z=new Zip(),hash=sha(video_id),files={};
- for(const [name,val] of Object.entries({'raw/segments.json':segments,'raw/windows.jsonl':{},'review.json':{},'qc.json':{}})){
+ for(const [name,val] of Object.entries({'raw/segments.json':source,'raw/windows.jsonl':windows,'review.json':{},'qc.json':{}})){
   const buf=Buffer.from(JSON.stringify(val));z.addFile(name,buf);files[name]={bytes:buf.length,sha256:sha(buf)};
  }
  z.addFile('manifest.json',Buffer.from(JSON.stringify({files,completed:true,segments:1,processing_profile:'windowed-review',status:'completed',archive_name:video_id+'_ASR.zip',
- effective_transcribe_options:{language:'he'},audio:{sha256:hash,container_duration_seconds:4,bytes:2000},pcm:{duration_seconds:4,belongs_to_audio_sha256:hash}})));
+ effective_transcribe_options:{language:'he'},audio:{sha256:hash,container_duration_seconds:4,bytes:2000},pcm:{sample_rate:16000,duration_seconds:4,belongs_to_audio_sha256:hash}})));
  const bytes=z.toBuffer();
  return [{video_id,position,playlist_id:'PL1234567890',playlist:'Demo',title:'Test '+position,url:'https://www.youtube.com/watch?v='+video_id,duration_sec:4,sha256:sha(bytes)},bytes];
 }
@@ -50,7 +50,7 @@ async function setup(t){
  const pc=await lib.device(token);
  const demo=sample();
  const asset=await lib.ingest(pc,...demo);
- return {lib,queue,pc,asset,token,demo,db,delivered,publication,publisher};
+ return {lib,queue,pc,asset,token,demo,db,dir,delivered,publication,publisher};
 }
 async function submit(h,id,vid=name){
  const job=await h.queue.takeForDot(id,'ed');
@@ -307,4 +307,127 @@ test('direct category placement remains permanent and withdrawal removes only th
  assert.equal(privatePlan.createCategory,null);assert.equal(privatePlan.create,null);assert.equal(privatePlan.categoryTarget,null);
  await assert.rejects(l.preview(user,{category_id:'m_daily_video'}),{code:'MENTOR_CATEGORY'});
  await assert.rejects(l.preview(user,{parent_category_id:'missing',new_category:'Bad'}),{code:'MENTOR_CATEGORY'});
+});
+
+test('ASR reader normalizes both formats and rejects invalid sources explicitly',()=>{
+ const {validatedSegments,readSource}=require('../mediaqueue/asrEvidence');
+ const {project}=require('../mediaqueue/translationReview');
+ for (const val of [segments,{segments}]){
+  assert.deepEqual(readSource(sample(name,1,val)[1]).segments,segments);
+  assert.deepEqual(validatedSegments(val),segments);
+ }
+ for (const bad of [null,{},[],{segments:[]},{segments:'bad'},[null],[{start:0,end:2}],[{text:'test',start:1,end:0}],[{text:'test',start:-1,end:1}],[{text:'test',start:'0',end:1}]]){
+  assert.throws(()=>readSource(sample(name,1,bad)[1]),{code:'MEDIA_REVIEW_ASR_UNAVAILABLE',status:409});
+  assert.throws(()=>project({library:{texts:[{rows:[{}]}]}},bad),{code:'MEDIA_REVIEW_ASR_UNAVAILABLE'});
+ }
+});
+test('a restored line must match text and time in a decoded window of the original archive',async t=>{
+ const h=await setup(t), vid='v9999999999';
+ const rec={start:3.2,end:3.9,text:lesson.he_plain,words:[{word:'שלום',start:3.2,end:3.5},{word:'עולם',start:3.5,end:3.9}]};
+ const win={status:'decoded',window_index:1,selected_by_vad:true,context_start_sample:48000,
+  context_end_sample:64000,absolute_offset_seconds:3,model_segments_absolute:[rec],
+  model_segments_local:[{...rec,start:.2,end:.9,words:[{word:'שלום',start:.2,end:.5},{word:'עולם',start:.5,end:.9}]}]};
+ const [meta,asr]=sample(vid,2,{segments},win), uploaded=await h.lib.ingest(h.pc,meta,asr);
+ const p=await h.lib.preview(user,{ids:[uploaded.asset_id],new_category:'Demo',new_collection:'Test'});
+ await h.lib.start('owner',p.batch_id,true);
+ const j=await h.queue.nextForDot('ed');
+ const job=await h.queue.takeForDot(j.job_id,'ed');
+ const build=async (start_ms=3200,row=lesson,jobUrl=job.url)=>(await buildMediaArchive({job:{...job,url:jobUrl},segments:[
+   {i:0,start_ms:0,end_ms:3000,text:lesson.he_plain},{i:1,start_ms,end_ms:3900,text:rec.text}],
+   audio:{sha256:sha(vid),bytes:2000,duration_ms:4000},rows:{0:lesson,1:row},exportedAt:'2026-01-01T00:00:00Z'})).bytes;
+ const attempt=buf=>h.publisher.publish(job.job_id,'ed',buf);
+ await assert.rejects(attempt(await build(3199)),{code:'MATERIAL_MENTOR_INCOMPLETE',status:409});
+ await assert.rejects(attempt(await build(3200,{...lesson,he_plain:'בוקר טוב',he_niqqud:'בֹּקֶר טוֹב'})),{code:'MATERIAL_MENTOR_INCOMPLETE'});
+ await assert.rejects(attempt(await build(3200,lesson,'https://www.youtube.com/watch?v='+name)),{code:'MATERIAL_SOURCE_MISMATCH'});
+ assert.equal((await h.queue.get(job.job_id)).upload_count,0);
+ const ok=await attempt(await build());
+ assert.equal(ok.job.status,'published');
+ const snap=(await h.publication.getPublicWork(ok.material.slug,ok.material.workId)).item.snapshot;
+ const {project}=require('../mediaqueue/translationReview'),{readSource}=require('../mediaqueue/asrEvidence');
+ const restored=project(snap,readSource(asr)).rows[1].raw;
+ assert.equal(restored.length,1);assert.equal(restored[0].origin,'raw/windows.jsonl');
+ assert.equal(restored[0].window_index,1);assert.equal(restored[0].start,3200);
+ for(const invalid of [{...win,status:'skipped_review_pending'},{...win,absolute_offset_seconds:2},
+    {...win,model_segments_local:[{...win.model_segments_local[0],start:.5}]},{...win,selected_by_vad:false}]) {
+   assert.deepEqual(project(snap,readSource(sample(vid,2,{segments},invalid)[1])).rows[1].raw,[]);
+ }
+ const layer=snap.library.texts[0].source_meta.word_timing;
+ assert.deepEqual(require('../public/js/row-word-timing').wordsFor(layer,1,['שלום','עולם']),[[3200,3500],[3500,3900]]);
+});
+
+// Optional operator replay: use only local copies in a disposable DB. No network
+// except loopback, no service credentials or personal fixtures in source control.
+if(process.env.LP_MENTOR_REPLAY_DIR) test('replay two real Playlists uploads in reverse order and retry each unchanged ZIP',async t=>{
+ const root=process.env.LP_MENTOR_REPLAY_DIR,h=await setup(t);
+ const pairs=fs.readdirSync(root).filter(x=>/^mj_[a-f0-9]{16}$/.test(x)).map(dir=>{
+   const read=f=>fs.readFileSync(path.join(root,dir,f));
+   const j=JSON.parse(read('job.json')),asr=read('asr.zip'),lessonBytes=read('lesson.learning.zip');
+   assert.equal(j.job_id,dir);assert.equal(sha(asr),j.asr_zip_sha256);
+   return {j,asr,lessonBytes};
+ }).sort((a,b)=>a.j.mentor.ordinal-b.j.mentor.ordinal);
+ assert.equal(pairs.length,2);
+ const cfg=pairs[0].j.mentor;
+ const {createTranslationReview}=require('../mediaqueue/translationReview');
+ const review=createTranslationReview({db:h.db,repo:h.publication,queue:h.queue});
+ const express=require('express'), app=express();
+ const {mountMediaQueueRoutes}=require('../mediaqueue/mediaQueueRoutes');
+ mountMediaQueueRoutes(app,{queue:h.queue,resolveUser:async()=>null,editorAuth:{resolve:async()=>({editor_id:'ed',id:'editor:ed',via:'bearer'})},dailyPublisher:h.publisher});
+ const server=await new Promise(r=>{const s=app.listen(0,'127.0.0.1',()=>r(s));});
+ t.after(()=>new Promise(resolve=>server.close(resolve)));
+ const at=new Date().toISOString();
+ await dbRun(h.db,"INSERT INTO mentor_batches VALUES(?,'owner','active','{}',?,?)",[cfg.batch_id,at,at]);
+ fs.mkdirSync(path.join(h.dir,'media-queue','asr'),{recursive:true});
+ for(const {j,asr} of pairs) {
+   const c=j.mentor;
+   assert.equal(c.batch_id,cfg.batch_id);
+   const asset=await h.lib.ingest(h.pc,{playlist_id:'PL1234567890',position:c.position,video_id:j.video_id,title:j.title,url:j.url,sha256:sha(asr),duration_sec:j.duration_sec},asr);
+   fs.writeFileSync(path.join(h.dir,'media-queue','asr',sha(asr)+'.zip'),asr);
+   await dbRun(h.db,"INSERT INTO media_jobs(job_id,video_id,url,source,priority,status,created_at,updated_at,title,channel_title,duration_sec,asr_zip_sha256,mentor_json,dot_editor_id,dot_lease_until) VALUES(?,?,?,'owner',100,'dot_taken',?,?,?,?,?,?,?,'ed',?)",
+       [j.job_id,j.video_id,j.url,at,at,j.title,j.channel_title,j.duration_sec,sha(asr),JSON.stringify({...c,assignee:'editor:ed'}),new Date(Date.now()+600000).toISOString()]);
+   await dbRun(h.db,"INSERT INTO mentor_tasks(task_id,user_id,batch_id,asset_id,ordinal,audience,assignee,job_id,status,updated_at) VALUES(?,'owner',?,?,?,'public','editor:ed',?,'waiting',?)",
+       [c.task_id,c.batch_id,asset.asset_id,c.ordinal,j.job_id,at]);
+ }
+ let restored=0,rows=0,glosses=0,mwe=0;
+ const order=[];
+ for(const {j,lessonBytes} of [...pairs].reverse()){
+   const send=async()=>{
+     const response=await fetch('http://127.0.0.1:'+server.address().port+'/api/media-queue/editor/jobs/'+j.job_id+'/archive',
+       {method:'POST',headers:{'content-type':'application/zip'},body:lessonBytes});
+     const out=await response.json();
+     assert.equal(response.status,200,JSON.stringify({error:out.error,detail:out.detail}));return out;
+   };
+   const sent=await send(),again=await send();
+   assert.equal(again.material.workId,sent.material.workId);
+   assert.equal(again.job.upload_count,1);
+   const {slug,workId}=sent.material;
+   order.unshift(workId);
+   const {item}=await h.publication.getPublicWork(slug,workId);
+   const text=item.snapshot.library.texts[0],clock=text.source_meta.source.audio;
+   const viewed=await review.inspectPublished(j.job_id);
+   const wordLayer=text.source_meta.word_timing;
+   assert.equal(clock.video.videoId,j.video_id);
+   assert.equal(viewed.rows.length,text.rows.length);
+   assert.equal(viewed.rows.filter(r=>!r.raw.length||!(r.end_ms>r.start_ms)).length,0);
+   const sources=require('../mediaqueue/asrEvidence').readSource(pairs.find(p=>p.j===j).asr);
+   const timed=require('../editor/mediaJob').asrWordsFromZip(pairs.find(p=>p.j===j).asr);
+   const timing=require('../public/js/row-word-timing');
+   for(const row of viewed.rows) {
+     const hit=sources.windowFor(row.start_ms,row.end_ms,row.he);
+     if(row.raw.some(x=>x.origin==='raw/windows.jsonl')){restored++;assert.ok(hit);}
+     rows++;glosses+=row.glosses.length;mwe+=row.mwe.length;
+     const words=require('../publication/materialArchive').rowTimingWords(text.rows[row.order_index]);
+     const pairsMs=timing.wordsFor(wordLayer,row.order_index,words);
+     if(pairsMs)for(const [s,e] of pairsMs) assert.ok(timed.concat(hit?.words||[]).some(w=>Math.round(w.s/10)*10===s&&Math.round(w.e/10)*10===e),'word lacks real ASR timing');
+     else assert.ok(clock.timing.entries.some(e=>e.o===row.order_index),'line timing missing');
+   }
+   console.log(j.job_id,JSON.stringify({http:200,repeat:200,rows:text.rows.length,wordsOnRows:wordLayer?.rows.length||0,wordRows:wordLayer?.rows.map(r=>r.o),video:j.video_id}));
+ }
+ const pub=await h.publication.getPublicMediatheque();
+ assert.equal(pub.items.length,2);assert.equal(pub.structure.categories.length,1);assert.equal(pub.structure.collections.length,1);
+ assert.equal(pub.structure.categories[0].title,cfg.createCategory.title);
+ const coll=pub.structure.collections[0];
+ assert.equal(coll.title,cfg.create.title);assert.equal(coll.categoryId,cfg.createCategory.id);
+ assert.equal(coll.items.length,2);assert.ok(order.every((workId,i)=>coll.items[i].includes(workId)));
+ console.log({category:cfg.createCategory.title,collection:cfg.create.title,rows,glosses,mwe,restored});
+ assert.deepEqual({rows,glosses,mwe,restored},{rows:21,glosses:115,mwe:32,restored:1});
 });

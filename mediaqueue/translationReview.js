@@ -1,6 +1,6 @@
 'use strict';
 const fs = require('node:fs/promises');
-const Zip = require('adm-zip');
+const { readSource, validatedSegments } = require('./asrEvidence');
 const { inspectArchive, sha } = require('../publication/materialArchive');
 const { dbGet, dbRun } = require('../db/newsRepo');
 const { MediaQueueError } = require('./mediaQueueRepo');
@@ -11,15 +11,16 @@ const normalizeHe = s => compact(s).normalize('NFKD').replace(/\p{M}/gu, '');
 const attribution = /(?:репорт[её]р|ведущ(?:ий|ая)|журналист(?:ка)?)\s+(?:его\s+)?(?:называет|утверждает|говорит|обвиняет)|по словам (?:репорт[её]ра|ведущего|журналиста)|так он(?:а)? объясняет/iu;
 const attributionHe = /(?:לדברי|לפי|לטענת|לטענתו|לטענתה|אומר|אמר|טוענ|טען|מסביר|הסביר|מכנה|כינה|כינתה|קרא|מאשים|האשים)/u;
 const marked = /\[(?:לא ברור|неразборчиво)[^\]]*\]/iu;
-function project(snapshot, raw) {
+function project(snapshot, sourceEvidence, recoveredWords = null) {
   const text = snapshot?.library?.texts?.[0], rows = text?.rows;
   const source = text?.source_meta?.source?.audio;
   if (!Array.isArray(rows) || !rows.length || rows.length > 4000) fail('MEDIA_REVIEW_INPUT_INVALID');
   const layer = new Map((text.word_gloss_ai_layer?.rows || []).map(r => [r.order_index,r]));
   const captions = new Map((source?.segments || []).map(s => [s.caption_segment_id,s]));
   const byIndex = new Map((source?.segments || []).map(s => [Number(s.i),s]));
-  const windows = raw.filter(s => s && typeof s==='object').map((s, i) => ({ i, start: Number.isFinite(s.start) ? Math.round(s.start*1000) : NaN, end: Number.isFinite(s.end) ? Math.round(s.end*1000) : NaN, text: compact(s.text) }))
-    .filter(s => Number.isFinite(s.start) && Number.isFinite(s.end));
+  const windows = validatedSegments(sourceEvidence,30000).map((s,i)=>({
+    i, start:Math.round(s.start*1000), end:Math.round(s.end*1000), text:compact(s.text)
+  }));
   const signals = [];
   const result = rows.map((r, i) => {
     const binding = source?.timingMap?.row_caption_segment_ids;
@@ -28,6 +29,13 @@ function project(snapshot, raw) {
     const end_ms = t && Number.isFinite(t.end) ? Math.round(t.end*1000) : null;
     const original = start_ms === null || end_ms === null ? [] : windows.filter(w => (w.end > start_ms && w.start < end_ms) || (w.start === start_ms && w.end === end_ms));
     const he = compact(r.hebrew_plain), ru = compact(r.russian), g = layer.get(i);
+    if (!original.length && start_ms!==null && end_ms>start_ms && sourceEvidence.windowFor) {
+      const hit=sourceEvidence.windowFor(start_ms,end_ms,he);
+      if(hit){
+        original.push(hit.raw);
+        if(recoveredWords && hit.words.length)recoveredWords.set(i,hit.words);
+      }
+    }
     const glosses = (g?.glosses || []).map(g => compact(g.gloss));
     const mwe = (g?.mwe || []).map(m => ({ from:m.from,to:m.to,gloss:compact(m.gloss) }));
     const add = (field, code) => signals.push({order_index:i,field,code});
@@ -56,13 +64,7 @@ function createTranslationReview({db, queue, repo, now = () => new Date().toISOS
   async function readRaw(job) {
     const bytes = await fs.readFile(await queue.asrZipPath(job.job_id)).catch(() => fail('MEDIA_REVIEW_ASR_UNAVAILABLE',409));
     if (sha(bytes) !== job.asr_zip_sha256) fail('MEDIA_REVIEW_ASR_UNAVAILABLE',409);
-    const entry = new Zip(bytes).getEntry('raw/segments.json');
-    if (!entry || entry.header.size > 16*1024*1024) fail('MEDIA_REVIEW_ASR_UNAVAILABLE',409);
-    let parsed;
-    try { parsed = JSON.parse(entry.getData().toString('utf8')); } catch (_) { fail('MEDIA_REVIEW_ASR_UNAVAILABLE',409); }
-    const raw = Array.isArray(parsed) ? parsed : parsed.segments;
-    if (!Array.isArray(raw) || !raw.length || raw.length > 12000) fail('MEDIA_REVIEW_ASR_UNAVAILABLE',409);
-    return raw;
+    return readSource(bytes);
   }
   const leased = (job, editor) => job.status === 'dot_taken' && job.dot_editor_id === editor && job.dot_lease_until >= now();
   async function draft(id, editor, bytes) {

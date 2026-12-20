@@ -47,7 +47,7 @@ test('backfill dry run changes nothing and reports counts', async t => {
   const { h, m } = await oldPublished(t);
   const before = (await itemOf(h, m)).snapshot_sha256;
   const report = await backfillWordTiming({ db: h.db, repo: h.repo, dataDir: h.dir, actor: OWNER, apply: false });
-  assert.deepEqual(report.items.map(x => [x.slug, x.workId, x.status, x.rowsWithWords, x.rows]), [[m.slug, m.workId, 'planned', 3, 3]]);
+  assert.deepEqual(report.items.map(x => [x.slug, x.workId, x.status, x.rowsWithWords, x.rows]), [[m.slug, m.workId, 'planned', 2, 3]]);
   assert.equal((await itemOf(h, m)).snapshot_sha256, before);
 });
 
@@ -55,7 +55,7 @@ test('backfill apply is idempotent', async t => {
   const { h, m } = await oldPublished(t);
   const first = await backfillWordTiming({ db: h.db, repo: h.repo, dataDir: h.dir, actor: OWNER, apply: true });
   assert.equal(first.items[0].status, 'applied');
-  assert.equal((await textOf(h, m)).source_meta.word_timing.rows.length, 3);
+  assert.deepEqual((await textOf(h, m)).source_meta.word_timing.rows.map(r=>r.o), [0,2]);
   const second = await backfillWordTiming({ db: h.db, repo: h.repo, dataDir: h.dir, actor: OWNER, apply: true });
   assert.equal(second.items[0].status, 'same');
 });
