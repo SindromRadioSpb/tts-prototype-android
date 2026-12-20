@@ -64,12 +64,28 @@
     var els = table.querySelectorAll('tbody tr[data-row-idx="' + String(row) + '"] .rm-w[data-w-offset="' + String(k) + '"]');
     for (var j = 0; j < els.length; j++) { els[j].classList.add(WORD_CLS); wordEls.push(els[j]); }
   }
+  var LINE_CLS = "smk-row-wordless", lineRow = -1, lineEl = null;
+  function paintWordlessRow(row) {
+    if (row === lineRow && (row < 0 || (lineEl && lineEl.isConnected))) return;
+    if (lineEl) lineEl.classList.remove(LINE_CLS);
+    lineRow = row; lineEl = null;
+    if (row < 0) return;
+    var table = document.getElementById("proTable");
+    lineEl = table && table.querySelector('tbody tr[data-row-idx="' + String(row) + '"]');
+    if (lineEl) lineEl.classList.add(LINE_CLS);
+  }
   function updateWord(run, range, t) {
     var RT = window.RowWordTiming, w = null;
-    if (run && run.wordsForRow && range && range.rowEnd - range.rowStart === 1 && run.audioEl && !run.audioEl.paused && RT) {
-      try { w = run.wordsForRow(range.rowStart); } catch (_) { w = null; }
+    // A multi-row, blind, or paused segment does not identify one currently sounding line.
+    var row = run && range && range.rowEnd - range.rowStart === 1 &&
+      run.audioEl && !run.audioEl.paused && !run.audioEl.seeking ? range.rowStart : -1;
+    if (row >= 0 && RT && run.wordsForRow) {
+      try { w = run.wordsForRow(row); } catch (_) { w = null; }
     }
-    paintWord(w ? range.rowStart : -1, w ? RT.activeWord(w, t * 1000) : -1);
+    var hasWords = Array.isArray(w) && w.length > 0;
+    // A gap between valid word marks is not a missing word layer.
+    paintWordlessRow(hasWords ? -1 : row);
+    paintWord(row, hasWords ? RT.activeWord(w, t * 1000) : -1);
   }
 
   function cancelLoop(run) {
@@ -141,6 +157,7 @@
   }
 
   function stop() {
+    paintWordlessRow(-1);
     paintWord(-1, -1);
     if (!cur) { paintRange(null); return; }
     cancelLoop(cur);

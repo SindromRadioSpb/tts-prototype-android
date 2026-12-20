@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.1079";
+const CACHE_VERSION = "v3.11.1080";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -399,7 +399,7 @@ const PRECACHE_URLS = [
   // Package bytes, file hand-off and browser save remain separate outcomes.
   "/js/share-service.js",
   "/js/material-actions.js?v=1",
-  "/js/studio-media-karaoke.js?v=1029",
+  "/js/studio-media-karaoke.js?v=1080",
   // Room media player (spec 2026-08-04) — общий паспорт-пайплайн/DOM-хелперы (window.MediaHost).
   // Без precache офлайн-сессия после бампа молча теряет медиа-бар на ОБЕИХ поверхностях.
   "/js/table-presets.js?v=782",

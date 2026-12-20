@@ -3436,6 +3436,12 @@ body:not(.theme-light) .row-note-btn .row-note-btn-count { color: var(--theme-bg
   background: var(--row-hl-playing) !important;   /* D: звучащая строка = «Нажато», как TTS */
 }
 
+/* Media row fallback: only a sounding single segment with no validated word layer. */
+#proTable tbody tr.smk-row-wordless:not(.row-error):not(.row-playing) > td {
+  --smk-line-wash: color-mix(in srgb, #f7b733 32%, var(--theme-bg-card));
+  background-image: linear-gradient(var(--smk-line-wash), var(--smk-line-wash)) !important;
+}
+
 /* 3) Selected (last played) */
 #proTable tbody tr.row-selected:not(.smk-row-active):not(.row-error) td,
 #proTable tbody tr.row-selected:not(.smk-row-active):not(.row-error) td.rtl {
@@ -14101,7 +14107,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
      потребляются inline-кодом шаринга/импорта ниже (window.TextCardFormat). -->
 <script src="/js/text-card-format.js?v=742"></script>
 <script src="/js/share-service.js"></script>
-<script src="/js/studio-media-karaoke.js?v=1029"></script>
+<script src="/js/studio-media-karaoke.js?v=1080"></script>
 <!-- Room media player (spec 2026-08-04): общий паспорт-пайплайн + DOM-хелперы плеера
      (window.MediaHost). Обе поверхности (эта и library.html) обязаны звать его, не форкать. -->
 <script src="/js/table-presets.js?v=782"></script>
@@ -14206,7 +14212,7 @@ async function v3EnsureApkgExport() {
     // tests/i18n.smoke.js (Suite 10) валит сборку при расхождении.
     // Потребители: stale-tab guard транскрипции (studio-import.js), штамп
     // провенанса asr.codeVersion, source_client_version синка (cloud-sync.js).
-    window.APP_VERSION = "3.11.1079";
+    window.APP_VERSION = "3.11.1080";
 
     // ── LOCAL MODE (OPFS storage on device) ───────────────────────────────────
     // D5 kill switch: if a previous /api/client-config response stashed
