@@ -27,7 +27,7 @@ function audioOnlyZip(video, { invalidCoverage = false, invalidWord = false, alt
     files[name] = { bytes: b.length, sha256: sha256(b) };
     zip.addFile(name, b);
   }
-  zip.addFile('manifest.json', Buffer.from(JSON.stringify({ completed: true, processing_profile: 'windowed-review',
+  zip.addFile('manifest.json', Buffer.from(JSON.stringify({ completed: true, status:'completed', processing_profile: 'windowed-review',
     effective_transcribe_options: { language: 'he' }, archive_name: video + '_ASR.zip', segments: 1,
     audio: { sha256: audio }, pcm: { belongs_to_audio_sha256: audio, duration_seconds: duration }, files })));
   const bytes = zip.toBuffer();

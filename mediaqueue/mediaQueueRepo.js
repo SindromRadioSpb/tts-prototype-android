@@ -457,7 +457,7 @@ function createMediaQueue({ db, dataDir, now = () => Date.now(), preflightRequir
   }
   async function publishFailed(jobId, code, detail = null, input = null) {
     const r = await mustRow(jobId); assertDotSource(r,input);
-    await dbRun(db, `UPDATE media_jobs SET status='dot_taken', error_code=?, error_detail=?, updated_at=? WHERE job_id=? AND status='publishing'
+    await dbRun(db, `UPDATE media_jobs SET status=CASE WHEN asr_repair_count>0 THEN 'publishing' ELSE 'dot_taken' END, error_code=?, error_detail=?, updated_at=? WHERE job_id=? AND status='publishing'
       AND COALESCE(asr_zip_sha256,'')=? AND COALESCE(dot_lease_generation,'')=?`,
       [clip(code, 60), clip(detail, 300), iso(), r.job_id,r.asr_zip_sha256||'',generationOf(r)]);
     return get(r.job_id);
@@ -473,6 +473,12 @@ function createMediaQueue({ db, dataDir, now = () => Date.now(), preflightRequir
       WHERE job_id=? AND status='publishing' AND COALESCE(asr_zip_sha256,'')=? AND COALESCE(dot_lease_generation,'')=?`,
       [String(slug), String(workId), t, t, r.job_id,r.asr_zip_sha256||'',generationOf(r)]);
     if(!u.changes) fail('MEDIA_ASR_REPAIR_EDITOR_STALE',409);
+    if(r.asr_repair_count>0 && r.mentor_json) {
+      const tid=JSON.parse(r.mentor_json).task_id;
+      await dbRun(transactionDb,`UPDATE mentor_tasks SET review_zip=NULL,asr_review_token=NULL,asr_approved_generation=NULL
+        WHERE task_id=? AND job_id=? AND review_sha=? AND asr_approved_generation=?`,
+        [tid,r.job_id,r.archive_sha256,generationOf(r)]);
+    }
     return get(r.job_id);
   }
   async function dotFail(jobId, editorId, { reason = null, source = null } = {}) {
