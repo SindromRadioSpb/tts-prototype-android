@@ -118,14 +118,14 @@ class Durable(unittest.TestCase):
   x=self.setup_case();self.first_archive(x);self.check(x,x.batch)
   p=approved_catalog_archive(x.root,VID);self.assertIsNotNone(p)
   self.assertIsNone(mentor.pending_auto_path(x.root,VID))
-  self.assertIsNone(mentor.pending_auto_path(x.root,dict(video_id=VID,archive_sha256=asr_preflight.digest(p))))
+  self.assertIsNone(mentor.pending_auto_path(x.root,dict(video_id=VID,archive_sha256=asr_preflight.digest(p),source_kind="first_asr")))
   self.assertIsNone(mentor.pending_auto_path(x.root,dict(video_id=VID,archive_sha256="f"*64)))
  def test_auto_accepts_exact_nonlegacy_only_and_rejects_bad_pin(self):
   x=self.setup_case()
   p=x.old
   sha=asr_preflight.digest(p)
   asr_preflight.proof_path(p).write_text(json.dumps(dict(schema_version=1,status="ready",archive_sha256=sha)),encoding='utf-8')
-  self.assertEqual(mentor.pending_auto_path(x.root,dict(video_id=VID,archive_sha256=sha)),p)
+  self.assertEqual(mentor.pending_auto_path(x.root,dict(video_id=VID,archive_sha256=sha,source_kind="first_asr")),p)
   self.assertIsNone(mentor.pending_auto_path(x.root,dict(video_id=VID,archive_sha256="f"*64)))
  def test_remote_multiple_revisions_are_exact_and_order_independent(self):
   x=self.setup_case();self.first_archive(x);self.check(x,x.batch);p=approved_catalog_archive(x.root,VID)

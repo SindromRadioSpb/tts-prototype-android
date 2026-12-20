@@ -21,6 +21,7 @@ import urllib.request
 import webbrowser
 
 from archive import BASE, directory, read, save, VIDEO_ID
+import folders
 from playlist_view import inspect_files, video_url
 
 SITE = "https://linguistpro.kolosei.com"
@@ -112,7 +113,7 @@ def exact_receipt(value,digest):
 def pending_auto_path(root, entry):
     """Only exact freshly-approved, non-legacy and explicitly pinned automatic work."""
     if (not isinstance(entry,dict) or not isinstance(entry.get("video_id"),str)
-        or not VIDEO_ID.fullmatch(entry["video_id"]) or not isinstance(entry.get("archive_sha256"),str)
+        or not VIDEO_ID.fullmatch(entry["video_id"]) or entry.get("source_kind")!="first_asr" or not isinstance(entry.get("archive_sha256"),str)
         or not re.fullmatch(r"[0-9a-f]{64}",entry["archive_sha256"])):
         return None
     from ready import approved_catalog_archive,local_manifest,legacy_parent_from_manifest
@@ -132,7 +133,7 @@ def upload(token, data, item, *, completed=None, receipts=None):
     else:
         archive=approved_catalog_archive(root,vid)
         run=read(root/"last-run.json",{}).get("results",{}).get(vid,{})
-    if run.get("auto_archive_sha256") and pending_auto_path(root,dict(video_id=vid,archive_sha256=run["auto_archive_sha256"]))!=archive:
+    if run.get("auto_archive_sha256") and pending_auto_path(root,dict(video_id=vid,archive_sha256=run["auto_archive_sha256"],source_kind="first_asr"))!=archive:
         raise TransferError("Автоотправка не связана с исходным проверенным архивом.")
     if not archive or archive.stat().st_size>50*1024*1024:
         raise TransferError("Нужен готовый архив ASR до 50 МиБ")
@@ -144,6 +145,8 @@ def upload(token, data, item, *, completed=None, receipts=None):
     if hashlib.sha256(body).hexdigest()!=proof.get("archive_sha256"):
         raise TransferError("ASR изменился после проверки. Передача остановлена.")
     digest=hashlib.sha256(body).hexdigest()
+    if "auto_archive_sha256" in run and digest!=run["auto_archive_sha256"]:
+        raise TransferError("Содержимое ASR не совпадает с ожидаемой версией автоотправки.")
     try:
         with zipfile.ZipFile(io.BytesIO(body)) as z:
             if z.getinfo("manifest.json").file_size > 1024 * 1024:
@@ -171,6 +174,45 @@ def upload(token, data, item, *, completed=None, receipts=None):
     return send(token,"archive",body,meta)
 
 
+def handoff_once(token,data,ids,mode):
+    """No implicit repeat POST after a lost response, process restart or uncertain save."""
+    if mode not in {"assign","course"} or not ids or len(ids)!=len(set(ids)):
+        raise TransferError("Неполный или повторяющийся состав задания.")
+    # Use the set of assets in the key so a reordered retry cannot create another
+    # draft. The original selection order is still sent in the authorized POST.
+    key=data["playlist_id"]
+    fingerprint=hashlib.sha256(json.dumps([key,mode,sorted(ids)],separators=(",",":")).encode("utf-8")).hexdigest()
+    pairing=hashlib.sha256(token.encode("utf-8")).hexdigest()
+    folder=directory(data)/".mentor-handoff"
+    if folders.linked(folder):
+        raise TransferError("Нельзя безопасно проверить локальный журнал заданий.")
+    folder.mkdir(exist_ok=True)
+    path=folder/(fingerprint+".json")
+    if folders.linked(path):
+        raise TransferError("Нельзя безопасно проверить прежнее задание.")
+    row=dict(schema_version=1,state="pending_or_unknown",pairing_sha256=pairing)
+    try:
+        with path.open("x",encoding="utf-8") as f:
+            json.dump(row,f);f.flush();os.fsync(f.fileno())
+    except FileExistsError:
+        saved=read(path,{})
+        if (isinstance(saved,dict) and saved.get("pairing_sha256")==pairing and saved.get("state")=="confirmed"
+                and re.fullmatch(r"mb_[0-9a-f]{32}",str(saved.get("batch_id")))
+                and isinstance(saved.get("confirmed_utc"),int)
+                and 0<=time.time()-saved["confirmed_utc"]<86400):
+            return saved["batch_id"]
+        raise TransferError("Запрос на этот состав уже отправлялся или не подтверждён. Проверьте задания на сайте; повтора нет.")
+    try:
+        result=send(token,"handoff",dict(ids=ids,playlist_id=key,course=mode=="course"))
+        batch=result.get("batch_id")
+        if not isinstance(batch,str) or not re.fullmatch(r"mb_[0-9a-f]{32}",batch):
+            raise TransferError("Нет подтверждения создания задания.")
+        save(path,dict(row,state="confirmed",batch_id=batch,confirmed_utc=int(time.time())))
+        return batch
+    except (OSError,TypeError,KeyError,ValueError,TransferError) as error:
+        raise TransferError("Отправку задания не удалось подтвердить. Проверьте задания на сайте; повтор отключён.") from error
+
+
 def transfer_batch(token,data,items,mode,notify,*,completed=None,receipts=None):
     """Use a fixed selection and never create a partial handoff."""
     ids,errors=[],[]
@@ -193,10 +235,8 @@ def transfer_batch(token,data,items,mode,notify,*,completed=None,receipts=None):
     url=None
     if ids and mode!="store" and not errors:
         try:
-            receipt=send(token,"handoff",dict(ids=ids,playlist_id=key,course=mode=="course"))
-            if not re.fullmatch(r"mb_[0-9a-f]{32}",receipt.get("batch_id","")):
-                raise TransferError("Не удалось получить ссылку на состав задания")
-            url=SITE+"/mediatheque.html?mentor_request="+receipt["batch_id"]
+            batch_id=handoff_once(token,data,ids,mode)
+            url=SITE+"/mediatheque.html?mentor_request="+batch_id
         except (TransferError,ValueError,OSError) as exc:
             errors.append(str(exc)[:100])
     note=f"В архиве {len(ids)} из {len(items)}"
@@ -319,14 +359,17 @@ class Connection:
         popup.bind("<Escape>",lambda _e:popup.destroy())
         popup.grab_set()
 
-    def new_asr(self,vid):
+    def new_asr(self,vid,expected_sha):
         if self.token and self.auto.get() and self.app.asr.get() and self.app.files[vid].archive:
             from ready import approved_catalog_archive,local_manifest,legacy_parent_from_manifest
             root=directory(self.app.data)
             p=approved_catalog_archive(root,vid)
+            current=read(root/"last-run.json",{}).get("results",{}).get(vid,{})
             try:
-                if not p or legacy_parent_from_manifest(local_manifest(p)) is not None:return
-                entry=dict(video_id=vid,archive_sha256=asr_preflight.digest(p))
+                if (not p or legacy_parent_from_manifest(local_manifest(p)) is not None
+                    or current.get("archive_origin")!="new_asr" or current.get("zip")!=p.name
+                    or current.get("preflight_archive_sha256")!=expected_sha or asr_preflight.digest(p)!=expected_sha):return
+                entry=dict(video_id=vid,archive_sha256=expected_sha,source_kind="first_asr")
             except (OSError,KeyError,ValueError,TypeError,zipfile.BadZipFile):
                 return
             pending=self.state.setdefault("pending",{}).setdefault(self.key(),[])

@@ -147,6 +147,8 @@ def run_graph(root, videos=None):
             key=(ident,row.get("folder") or vid,row.get("zip"))
             if not isinstance(key[1],str) or not isinstance(key[2],str):
                 continue
+            if key in records and records[key] is None:
+                continue
             old=records.get(key)
             if old is None:
                 records[key]=row
@@ -185,7 +187,7 @@ def verdict_for(root,vid,records):
     if not known:
         return (None,None,None,"Исходный ZIP из отчёта не найден",None,known)
     try:
-        accepted=[]; sources=[]; real_parents=set()
+        accepted=[]; sources=[]; real_parents={}
         for path,runs in by_path.items():
             if not valid_result(path):
                 continue
@@ -196,7 +198,7 @@ def verdict_for(root,vid,records):
             if manifest_parent:
                 # A reviewed child only enters through its separately recorded parent.
                 continue
-            real_parents.add(path)
+            real_parents[path]=sha
             ordered=sorted(runs,key=lambda x:x[0])
             found=[]
             for ident,row in ordered:
@@ -222,16 +224,17 @@ def verdict_for(root,vid,records):
                     pass
             ident,row=ordered[0]
             sources.append((path,ident,row,sha,note))
-        if len(real_parents)>1 or len({x[0] for x in accepted})>1:
+        accepted_sha={asr_preflight.digest(x[0]) for x in accepted}
+        if len(set(real_parents.values()))>1 or len(accepted_sha)>1:
             return (None,None,None,"Несколько разных архивов этой строки; нужна отдельная сверка",None,known)
         if accepted:
-            out,path,ident,row,sha=accepted[0]
+            out,path,ident,row,sha=min(accepted,key=lambda x:(x[2],str(x[1]),str(x[0])))
             return (out,path,ident,None,dict(row,zip=out.name),known)
         if sources:
-            path,ident,row,sha,note=sources[0]
-            if not source_audio(path,vid):
-                return (None,None,None,"Нет подтверждённого исходного аудио",None,known)
-            return (None,path,ident,note,dict(row),known)
+            for path,ident,row,sha,note in sorted(sources,key=lambda x:(x[1],str(x[0]))):
+                if source_audio(path,vid):
+                    return (None,path,ident,note,dict(row),known)
+            return (None,None,None,"Нет подтверждённого исходного аудио",None,known)
     except (OSError,AttributeError,ValueError,KeyError,TypeError,zipfile.BadZipFile):
         pass
     return (None,None,None,"Исходные данные не подтверждены",None,known)
@@ -546,6 +549,10 @@ def review_selected(root, run_id, selection, stop, notify, runner=None):
                         hold_path=source.with_name(source.name+".legacy-hold.json")
                         if not folders.linked(hold_path):
                             hold={"parent_archive_sha256":parent_sha,"run_sha256":run_identity(bound_run),"reason":verdicts[vid]}
+                            for field in ("diagnostic_id","diagnostic_status"):
+                                value=result.get(field)
+                                if isinstance(value,str) and re.fullmatch(r"[\w.-]{1,120}",value):
+                                    hold[field]=value
                             archive.save(hold_path,hold)
                     if status in {"provider_paused", "network_paused", "busy"}:
                         break

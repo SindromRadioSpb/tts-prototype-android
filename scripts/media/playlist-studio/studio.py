@@ -625,6 +625,9 @@ class Studio:
             kind, msg = self.messages.get()
             if kind == "step":
                 vid, state, detail = msg
+                if state=="fresh_asr":
+                    if not self.stop.is_set():self.mentor.new_asr(vid,detail)
+                    continue
                 if state == "asr" and "Видеокарта занята" in detail:
                     state = "busy"
                 if self.steps.get(vid) != state:
@@ -638,8 +641,6 @@ class Studio:
                 row = str(self.items[vid]["index"])
                 if self.tree.exists(row):
                     self.tree.item(row, **self.values(self.items[vid]))
-                if state == "done":
-                    self.mentor.new_asr(vid)
                 if state in ("done","error","review"):
                     self.finished.add(vid)
                     self.progress["value"] = len(self.finished)
