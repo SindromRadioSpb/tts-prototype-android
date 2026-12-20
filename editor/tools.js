@@ -108,7 +108,7 @@ TOOLS.push(
     inputSchema: obj({ job_id: { type: 'string', maxLength: 80 }, reason: str(300) }, ['job_id', 'reason']) },
 );
 TOOLS.push(
-  { name: 'media_publish', description: 'Publish the lesson: the server builds the learning archive from your rows (timing from the ASR, the YouTube link of the job, your «в контексте (ИИ)» words, the quality report) and publishes it into «Видео дня». Every segment needs a row or drop first. title_ru — the lesson\'s Russian title (else the video\'s). Answer: the material and its link. Publishing again returns the same material. Tell the owner the result.',
+  { name: 'media_publish', description: 'Publish the lesson: the server builds the learning archive from your rows (timing from the ASR, the YouTube link of the job, your «в контексте (ИИ)» words, the quality report) and releases it to the assigned collection or «Видео дня». If pending_review is true, report that it awaits owner approval and do not claim publication. Every segment needs a row or drop first. title_ru — the lesson\'s Russian title (else the video\'s). Answer: the material and its link. Publishing again returns the same material. Tell the owner the result.',
     inputSchema: obj({ work_id: workId, title_ru: { type: 'string', maxLength: 300 } }, ['work_id']) },
 );
 const READ_ONLY = new Set(['media_read_segments', 'news_check', 'news_read_article', 'news_read_overview', 'news_candidates', 'editor_status', 'editor_instructions', 'news_orders_list', 'news_card_translations_next', 'news_corrections_journal', 'media_corrections_journal', 'media_candidates']);
@@ -190,7 +190,7 @@ function createEditorTools(deps) {
   const handlers = {
     async editor_status(actor) {
       const [edition, open, cards, job, cands] = await Promise.all([d.harvester.nextEdition(), d.orders.list({ status: 'open' }),
-        d.cardTranslations.next(50), d.queue.nextForDot(), d.channels.candidates()]);
+        d.cardTranslations.next(50), d.queue.nextForDot(actor.editor_id), d.channels.candidates()]);
       return { ok: true,
         news: { edition: edition ? { edition_id: edition.edition_id, slot: edition.slot, retry: !!edition.retry } : null,
           orders_open: (open || []).length, card_translations_waiting: (cards || []).length, your_work: d.ws ? d.ws.list(actor.editor_id) : [] },
@@ -329,7 +329,11 @@ function createEditorTools(deps) {
     // mediaqueue/mediaQueueRoutes.js GET …/jobs/next + …/jobs/:id/asr-zip (taking = downloading the ASR ZIP).
     async media_take_job(actor, a) {
       let id = a.job_id ? String(a.job_id) : null;
-      if (!id) { const next = await d.queue.nextForDot(); if (!next) return { ok: true, job: null, your_work: d.ws.list(actor.editor_id) }; id = next.job_id; }
+      if (!id) { const next = await d.queue.nextForDot(actor.editor_id); if (!next) return { ok: true, job: null, your_work: d.ws.list(actor.editor_id) }; id = next.job_id; }
+      if(typeof d.queue.get==='function'){
+        const requested=await d.queue.get(id);
+        if(requested?.mentor && !['editor:*','editor:'+actor.editor_id].includes(requested.mentor.assignee))return err('MEDIA_JOB_NOT_TAKEN');
+      }
       let bytes;
       try { bytes = fs.readFileSync(await d.queue.asrZipPath(id)); }
       catch (e) { if (e && e.code === 'ENOENT') return { ok: false, error: 'MEDIA_ASR_UNAVAILABLE', job_id: id }; throw e; }
@@ -482,6 +486,10 @@ function createEditorTools(deps) {
     catch (e) {
       if (e && MEDIA_ARCHIVE_CODE.test(String(e.code || ''))) { fs.rmSync(zipFile, { force: true }); fs.rmSync(path.join(m.dir, '.sent'), { force: true }); }
       throw e;
+    }
+    if(r.pending_review){
+      d.ws.close(actor.editor_id,a.work_id);
+      return {ok:true,pending_review:true,job_id:r.job.job_id,quality:r.quality};
     }
     const result = { material: r.material, url: '/library.html?public_corpus=' + encodeURIComponent(r.material.slug) + '&public_work=' + encodeURIComponent(r.material.workId) };
     fs.writeFileSync(receiptFile(m.dir), JSON.stringify(result));

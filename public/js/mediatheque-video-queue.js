@@ -10,7 +10,7 @@
   // The owner may cancel until dot has taken the job (stage M2).
   const CANCELLABLE = ['queued', 'acquiring', 'asr', 'asr_ready'];
   // The ASR ZIP stays downloadable once it exists.
-  const HAS_ASR = ['asr_ready', 'dot_taken', 'publishing', 'published', 'failed_publish'];
+  const HAS_ASR = ['asr_ready', 'dot_taken', 'needs_review', 'publishing', 'published', 'failed_publish'];
   // Codes of the publication checks: one hint that names the code.
   const PUBLISH_CODE = /^(MATERIAL_|PACKAGE_|ZIP_|MANIFEST_|CANONICAL_|GRAPH_|SOURCE_|MEDIATHEQUE_|PLAYBACK_|PUBLICATION_)/;
   const DAILY_HREF = '/mediatheque.html?section=catalog&amp;category=m_daily_video';
@@ -104,7 +104,7 @@
     return (seconds >= 3600 ? Math.floor(seconds / 3600) + ':' : '') + two(Math.floor(seconds / 60) % 60) + ':' + two(seconds % 60);
   }
   const PL_ACTIVE = ['queued', 'acquiring', 'asr'];
-  const PL_EXISTING = [...PL_ACTIVE, 'asr_ready', 'dot_taken', 'publishing', 'published'];
+  const PL_EXISTING = [...PL_ACTIVE, 'asr_ready', 'dot_taken', 'needs_review', 'publishing', 'published'];
   const PL_SORTS = ['index', 'title', 'duration', 'status'];
   function playlistState(x) {
     if (x.reason) return 'blocked';
@@ -269,7 +269,8 @@
     const actions = [
       canRetry(job) ? `<button type="button" data-vq="retry" data-id="${id}">${esc(t('videoQueue.retry'))}</button>` : '',
       canCancel(job) ? `<button type="button" data-vq="cancel" data-id="${id}">${esc(t('videoQueue.cancel'))}</button>` : '',
-      canWithdraw(job) ? `<a class="ml-primary ml-vq-download" href="${DAILY_HREF}">${esc(t('videoQueue.openMaterial'))}</a>` : '',
+      canWithdraw(job) ? `<a class="ml-primary ml-vq-download" href="${job.mentor && job.published_slug ? '/library.html?public_corpus=' + encodeURIComponent(job.published_slug) + '&amp;public_work=' + encodeURIComponent(job.published_work_id) : DAILY_HREF}">${esc(t('videoQueue.openMaterial'))}</a>` : '',
+      job.status === 'needs_review' ? '<button type="button" data-vq-mentor="orders">'+esc(globalThis.LpMentor.orders())+'</button>' : '',
       canWithdraw(job) ? `<button type="button" data-vq="withdraw" data-id="${id}">${esc(t('videoQueue.withdraw'))}</button>` : '',
       HAS_ASR.includes(job.status) ? `<a class="${job.status === 'asr_ready' ? 'ml-primary ' : ''}ml-vq-download" href="/api/media-queue/jobs/${id}/asr-zip" download>${esc(t('videoQueue.download'))}</a>` : '',
     ].join('');
@@ -278,7 +279,7 @@
       + `<div><a class="ml-vq-name" dir="auto" href="${esc(job.url)}" target="_blank" rel="noopener">${esc(name)}</a>`
       + (job.title_ru ? `<p class="ml-vq-tr" dir="auto">${esc(job.title_ru)}</p>` : '')
       + (meta ? `<small>${meta}</small>` : '')
-      + `<p class="ml-vq-status">${esc(t(statusLabelKey(job)))}</p>`
+      + `<p class="ml-vq-status">${esc(job.status==='needs_review'?globalThis.LpMentor.review():t(statusLabelKey(job)))}</p>`
       + (hint ? `<p class="ml-vq-hint" dir="auto">${esc(t(hint, { code: job.error_code, detail: job.error_detail || '' }))}</p>` : '')
       + (['dot_taken','publishing','published'].includes(job.status) ? `<button type="button" data-vq-review="${id}" aria-expanded="false" aria-controls="vq-review-${id}">${esc(t('videoQueue.reviewOpen'))}</button><section id="vq-review-${id}" class="ml-vq-review" hidden></section>` : '')
       + `</div></div>${actions ? `<div class="ml-actions">${actions}</div>` : ''}</li>`;
@@ -457,7 +458,7 @@
       const state = playlistState(x);
       const video = !x.reason && VIDEO_ID.test(x.video_id || '');
       const title = esc(x.title || pl('unavailable'));
-      const label = x.reason ? pl(x.reason) : x.job ? t(statusLabelKey(x.job)) : pl(x.existing ? 'existing' : 'available');
+      const label = x.reason ? pl(x.reason) : x.job?.status==='needs_review' ? globalThis.LpMentor.review() : x.job ? t(statusLabelKey(x.job)) : pl(x.existing ? 'existing' : 'available');
       const archive = !x.reason && HAS_ASR.includes(x.job?.status) && /^mj_[a-f0-9]{16}$/.test(x.job.job_id);
       const link = video ? '<a dir="auto" target="_blank" rel="noopener noreferrer" href="https://www.youtube.com/watch?v=' +
         esc(x.video_id) + '" title="' + esc(pl('youtube')) + '">' + title +
@@ -664,6 +665,11 @@
       await refresh();
     }
     async function onClick(event) {
+      const mentorButton = event.target.closest('[data-vq-mentor]');
+      if (mentorButton && globalThis.LpMentor) {
+        stop();
+        return globalThis.LpMentor.open({ ...ctx, back: () => open(ctx) }, {tab:mentorButton.dataset.vqMentor});
+      }
       const sorter = event.target.closest('[data-pl-sort]');
       if (playlist && sorter) {
         const key = sorter.dataset.plSort;
@@ -775,7 +781,9 @@
     }
     const tabButton = name => `<button type="button" role="tab" data-vq-tab="${name}" aria-selected="${name === tab}">${esc(t('videoQueue.tab' + name[0].toUpperCase() + name.slice(1)))}</button>`;
     ctx.showDialog(t('videoQueue.title'),
-      `<div class="ml-vq-tabs" role="tablist">${TABS.map(tabButton).join('')}</div>`
+      `<div class="ml-vq-tabs" role="tablist">${TABS.map(tabButton).join('')}` +
+      (globalThis.LpMentor ? '<button type="button" data-vq-mentor="archive">'+esc(globalThis.LpMentor.name())+'</button>' +
+        '<button type="button" data-vq-mentor="orders">'+esc(globalThis.LpMentor.orders())+'</button>' : '') + '</div>'
       + `<section data-vq-panel="queue"><details class="ml-vq-intake"><summary>${esc(t('videoQueue.url'))}</summary><p>${esc(t('videoQueue.intro'))}</p>`
       + `<div class="ml-vq-add"><label>${esc(t('videoQueue.url'))}<input name="url" type="url" inputmode="url" autocomplete="off" dir="ltr" placeholder="https://youtu.be/…"></label>`
       + `<button type="submit" class="ml-primary">${esc(t('videoQueue.add'))}</button></div>`

@@ -29,7 +29,7 @@ const ASR_ZIP_MANIFEST_MAX = 1024 * 1024;
 const ASR_ZIP_ENTRIES_MAX = 2000;
 const OPEN = ['queued', 'acquiring', 'asr'];
 // A video that is open, has its ASR, is with dot or is published is not queued a second time.
-const DEDUPE = [...OPEN, 'asr_ready', 'dot_taken', 'publishing', 'published'];
+const DEDUPE = [...OPEN, 'asr_ready', 'dot_taken', 'needs_review', 'publishing', 'published'];
 const DOT_LEASE_MS = 4 * 3600 * 1000;
 // A publish that has not finished in 30 minutes died with the process: dot may take the job again.
 const STALE_PUBLISH_MS = 30 * 60 * 1000;
@@ -56,7 +56,8 @@ function parseYoutubeUrl(s) {
 const clip = (s, n) => s == null ? null : String(s).slice(0, n);
 function publicJob(row) {
   if (!row) return null;
-  const { lease_key_id, dot_editor_id, ...job } = row;
+  const { lease_key_id, dot_editor_id, mentor_json, ...job } = row;
+  if (mentor_json) job.mentor = JSON.parse(mentor_json);
   // The PC learns the length only from yt-dlp: it is told the limit with the job.
   return { ...job, max_duration_sec: job.source === 'dot' ? DOT_MAX_DURATION_SEC : null };
 }
@@ -276,21 +277,23 @@ function createMediaQueue({ db, dataDir, now = () => Date.now() } = {}) {
 
   // ---- dot (spec §5.4): take a job with ASR ready, upload the learning archive, the server publishes ----
   // → the oldest ready job (owner orders first), else a job whose dot lease ran out (retry: true).
-  async function nextForDot() {
-    const t = iso();
-    const ready = await dbGet(db, "SELECT * FROM media_jobs WHERE status='asr_ready' ORDER BY priority DESC, created_at, rowid LIMIT 1");
+  async function nextForDot(editorId) {
+    const t = iso(), target = 'editor:' + String(editorId || '');
+    const scope = "(mentor_json IS NULL OR json_extract(mentor_json,'$.assignee') IN ('editor:*',?))";
+    const ready = await dbGet(db, "SELECT * FROM media_jobs WHERE status='asr_ready' AND "+scope+" ORDER BY priority DESC, created_at, rowid LIMIT 1",[target]);
     if (ready) return { ...publicJob(ready), retry: false };
-    const stale = await dbGet(db, `SELECT * FROM media_jobs WHERE (status='dot_taken' AND dot_lease_until<?) OR (status='publishing' AND updated_at<?)
-      ORDER BY priority DESC, created_at, rowid LIMIT 1`, [t, iso(now() - STALE_PUBLISH_MS)]);
+    const stale = await dbGet(db, `SELECT * FROM media_jobs WHERE ((status='dot_taken' AND dot_lease_until<?) OR (status='publishing' AND updated_at<?))
+      AND ${scope} ORDER BY priority DESC, created_at, rowid LIMIT 1`, [t, iso(now() - STALE_PUBLISH_MS),target]);
     return stale ? { ...publicJob(stale), retry: true } : null;
   }
   async function takeForDot(jobId, editorId) {
     const r = await mustRow(jobId), t = iso(), ed = String(editorId);
+    if (r.mentor_json && !['editor:*','editor:'+ed].includes(JSON.parse(r.mentor_json).assignee)) fail('MEDIA_JOB_NOT_TAKEN',403);
     const ok = r.status === 'asr_ready' || (r.status === 'dot_taken' && (r.dot_editor_id === ed || !r.dot_lease_until || r.dot_lease_until < t))
       || (r.status === 'publishing' && r.updated_at < iso(now() - STALE_PUBLISH_MS));
     if (!ok) fail('MEDIA_JOB_NOT_TAKEN', 409);
-    const u = await dbRun(db, `UPDATE media_jobs SET status='dot_taken', dot_editor_id=?, dot_lease_until=?, updated_at=? WHERE job_id=? AND status=? AND COALESCE(dot_editor_id,'')=?`,
-      [ed, iso(now() + DOT_LEASE_MS), t, r.job_id, r.status, r.dot_editor_id || '']);
+    const u = await dbRun(db, `UPDATE media_jobs SET status='dot_taken', dot_editor_id=?, dot_lease_until=?, updated_at=? WHERE job_id=? AND status=? AND COALESCE(dot_editor_id,'')=? AND COALESCE(dot_lease_until,'')=?`,
+      [ed, iso(now() + DOT_LEASE_MS), t, r.job_id, r.status, r.dot_editor_id || '', r.dot_lease_until || '']);
     if (u.changes !== 1) fail('MEDIA_JOB_NOT_TAKEN', 409);
     return get(r.job_id);
   }
@@ -341,7 +344,7 @@ function createMediaQueue({ db, dataDir, now = () => Date.now() } = {}) {
   const retireCandidates = beforeIso => dbAll(db, `SELECT job_id, published_slug, published_work_id FROM media_jobs
     WHERE status='published' AND published_at<? ORDER BY published_at`, [String(beforeIso)]);
 
-  return { enqueue, playlistCapacity, enqueuePlaylist, dotQuota, workerStatus, list, get, lease, step, fail: failJob, acceptAsrZip, asrZipPath, retry, cancel,
+  return { enqueue, mentorExclusive: exclusive, playlistCapacity, enqueuePlaylist, dotQuota, workerStatus, list, get, lease, step, fail: failJob, acceptAsrZip, asrZipPath, retry, cancel,
     nextForDot, takeForDot, beginPublish, publishFailed, markPublished, dotFail, withdraw, retireCandidates };
 }
 

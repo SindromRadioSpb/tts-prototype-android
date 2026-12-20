@@ -13,6 +13,7 @@ from tkinter import ttk, messagebox
 from archive import BASE, MODES, directory, load_list, process, read
 from playlist_view import Files, REASONS, STATES, STEPS, inspect_files, sorted_rows, video_url
 from preview import Preview
+from mentor import Connection
 
 INK = "#153535"
 TEAL = "#006758"
@@ -46,7 +47,7 @@ class Studio:
         self.busy = False
         self.pending_close = False
         self.win.title("Плейлисты · LinguistPro")
-        self.win.geometry("1220x790")
+        self.win.geometry("1300x825")
         self.win.minsize(990, 590)
         self.win.configure(bg=PAPER)
         self.win.protocol("WM_DELETE_WINDOW", self.close)
@@ -58,6 +59,7 @@ class Studio:
         self.total = tk.StringVar()
         self.location = tk.StringVar()
         self.title = tk.StringVar(value="Плейлист YouTube")
+        self.mentor = Connection(self)
         self.configure()
         self.layout()
         saved = read(BASE / "last.json")
@@ -128,20 +130,20 @@ class Studio:
         self.resume = button(filters, "Продолжить", self.restore)
         pane = ttk.Frame(wrap)
         pane.pack(fill="both", expand=True)
-        columns = ("mark", "index", "preview", "title", "duration", "status", "folder")
+        columns = ("mark", "index", "preview", "title", "duration", "status", "folder", "cloud")
         tree = self.tree = ttk.Treeview(pane, show="headings", columns=columns, selectmode="browse", height=3)
         scroll = ttk.Scrollbar(pane, orient="vertical", command=tree.yview)
         tree.configure(yscrollcommand=scroll.set)
         scroll.pack(side="right", fill="y")
         tree.pack(fill="both", expand=True)
         self.headings = {"index": "№", "title": "Название", "duration": "Время", "status": "Статус"}
-        for key, size in zip(columns, (44, 65, 82, 340, 108, 196, 98)):
+        for key, size in zip(columns, (40, 55, 74, 340, 96, 185, 84, 124)):
             anchor = "w" if key in ("title","status") else "center"
             tree.column(key, width=size, minwidth=36, stretch=key == "title", anchor=anchor)
             if key in self.headings:
                 tree.heading(key, anchor=anchor, command=lambda k=key: self.sort(k))
             else:
-                tree.heading(key, text={"mark":"", "preview":"Обзор", "folder":"Папка"}[key], anchor=anchor)
+                tree.heading(key, text={"mark":"", "preview":"Обзор", "folder":"Папка", "cloud":"На сайте"}[key], anchor=anchor)
         self.update_headings()
         tree.tag_configure("chosen", background="#dff3eb", foreground=TEAL)
         tree.tag_configure("ready", foreground=TEAL)
@@ -171,12 +173,14 @@ class Studio:
         self.pause = button(run, "Пауза", self.pause_work)
         self.output = button(run, "Папка архива", self.folder, "right")
         self.report = button(run, "Отчёт", self.show_report, "right")
+        self.mentor.layout(row(6), button)
         self.progress = ttk.Progressbar(wrap, mode="determinate")
         self.progress.pack(fill="x", pady=(4, 6), ipady=0)
         ttk.Label(wrap, textvariable=self.status, foreground=MUTED, wraplength=860, justify="left").pack(anchor="w")
         self.win.after(160, self.poll)
 
     def controls(self):
+        self.mentor.controls()
         for w in (self.entry, self.open, self.check):
             w.configure(state="disabled" if self.busy else "normal")
         self.mode.configure(state="disabled" if self.busy else "readonly")
@@ -191,6 +195,7 @@ class Studio:
 
     def display(self, data):
         self.data = data
+        self.mentor.change_list()
         self.url.set("https://www.youtube.com/playlist?list=" + data["playlist_id"])
         self.items = {x["video_id"]: x for x in data["items"] if not x["reason"]}
         self.chosen.clear()
@@ -203,7 +208,7 @@ class Studio:
         self.update_headings()
         self.search.set("")
         self.read_state()
-        self.status.set("Файлы сохраняются на этом ПК. На сайт ничего не отправляется.")
+        self.status.set("Видео и звук остаются на этом ПК. Передача ASR не запускает публикацию.")
         if self.remaining:
             self.status.set(f"В прошлом запуске осталось {len(self.remaining)}. «Продолжить» восстановит выбор и параметры.")
 
@@ -252,7 +257,8 @@ class Studio:
         name = item["title"] or "Видео недоступно"
         return dict(values=("–" if reason else "☑" if picked else "☐", item["index"],
                             "" if reason else "▶", name if reason else "↗  " + name,
-                            stamp(item["duration_sec"]), note, "Открыть" if files.folder and not reason else "—"), tags=(tag,))
+                            stamp(item["duration_sec"]), note, "Открыть" if files.folder and not reason else "—",
+                            "" if reason else self.mentor.label(vid)), tags=(tag,))
 
     def update_headings(self):
         for key, title in self.headings.items():
@@ -322,6 +328,8 @@ class Studio:
             self.open_youtube(row)
         elif column == "preview":
             self.show_preview(row)
+        elif column == "cloud":
+            self.mentor.follow(self.item(row)["video_id"])
         elif column == "folder":
             self.folder(row)
         else:
@@ -342,6 +350,13 @@ class Studio:
             return
         vid = self.item(row)["video_id"]
         files = self.files.get(vid, Files())
+        if column == "cloud":
+            if vid in self.mentor.receipts:
+                self.tree.configure(cursor="hand2")
+                self.location.set("Открыть на сайте")
+            else:
+                self.location.set("Архив не передан")
+            return
         if column == "folder" and not files.folder:
             self.location.set("Папка появится при загрузке")
             return
@@ -513,6 +528,8 @@ class Studio:
                 row = str(self.items[vid]["index"])
                 if self.tree.exists(row):
                     self.tree.item(row, **self.values(self.items[vid]))
+                if state == "done":
+                    self.mentor.new_asr(vid)
                 if state in ("done","error"):
                     self.finished.add(vid)
                     self.progress["value"] = len(self.finished)
@@ -537,6 +554,8 @@ class Studio:
     def close(self):
         if self.preview:
             self.preview.close()
+        if self.mentor.syncing and not messagebox.askyesno("Передача ASR", "Прервать передачу? Её можно повторить без дублей."):
+            return
         if self.busy:
             if messagebox.askyesno("Остановить обработку?", "Завершить текущий этап и закрыть окно? Готовые файлы сохранятся."):
                 self.pending_close = True

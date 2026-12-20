@@ -319,3 +319,52 @@ body.ml-dark #ml-dialog:has(.ml-vq-tabs) .ml-dialog-header h2{color:#d9eee7;back
   #ml-dialog .ml-pl-footer button{flex:1}
   #ml-dialog .ml-vq-add label{min-width:0;flex-basis:100%}
 }
+
+/* Ready archives and mentor assignments share the Mediatheque dialog. */
+#ml-dialog:has(.ml-vq-tabs) .ml-vq-tabs:has([data-vq-mentor]){grid-template-columns:repeat(6,minmax(0,1fr))}
+#ml-dialog:has(.ma-root){width:min(1020px,96vw);max-width:1020px;height:min(860px,95dvh);max-height:95dvh;padding:0;overflow:hidden;background:var(--ml-paper);border-radius:18px}
+#ml-dialog:has(.ma-root)[open],#ml-dialog:has(.ma-root) :is(#ml-dialog-body,#ml-form,.ma-root,.ma-content){display:flex;flex-direction:column;min-height:0;flex:1;gap:0}
+#ml-dialog:has(.ma-root) .ml-dialog-header{margin:0;padding:12px 20px;background:var(--ml-soft);flex:none}
+#ml-dialog:has(.ma-root) .ml-dialog-header h2{font-size:1.2rem;margin:0}
+#ml-dialog:has(.ma-root) .ma-root .ma-content{gap:12px;padding:16px 20px 18px;overflow:auto;overscroll-behavior:contain}
+#ml-dialog .ma-root [data-public]:not([hidden]){display:grid;gap:12px}
+.ma-root nav,.ma-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ma-root nav{flex:none;padding:8px 20px;border-bottom:1px solid var(--ml-line)}
+#ml-dialog .ma-root nav button{box-shadow:none;border:0;background:transparent;font-weight:600}
+#ml-dialog .ma-root nav button[aria-current]{background:var(--ml-soft);color:var(--ml-accent)}
+#ml-dialog .ma-root :is(button,input,select){width:auto;max-width:100%;min-width:0;min-height:41px;font-size:.91rem;padding:7px 12px}
+#ml-dialog .ma-root :is(select,input:not([type=checkbox])){width:100%;font-size:16px}
+#ml-dialog .ma-root input[type=checkbox]{width:20px;height:20px;min-height:0;margin:0;flex:none;accent-color:var(--ml-accent)}
+#ml-dialog .ma-root :is(button,select,input,a,summary):focus-visible{outline:2px solid var(--ml-accent);outline-offset:2px}
+.ma-root h3,.ma-root p,.ma-root details{margin:0;overflow-wrap:anywhere}
+.ma-root summary{min-height:36px;cursor:pointer;padding-block:7px;font-weight:600}
+.ma-root .ma-error{color:var(--ml-danger);padding:8px 18px}
+.ma-root .ma-filters,.ma-root .ma-grid,.ma-places{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.ma-root .ma-filters{grid-template-columns:repeat(3,minmax(0,1fr));background:var(--ml-soft);padding:10px;border-radius:12px}
+.ma-list,.ma-scroll{min-height:120px;overflow:auto;overscroll-behavior:contain;flex:1;border-block:1px solid var(--ml-line);scrollbar-gutter:stable}
+.ma-film,.ma-record,.ma-line{display:grid;gap:10px;padding:12px 7px;grid-template-columns:66px minmax(0,1fr) 84px minmax(100px,20%);align-items:center;border-bottom:1px solid var(--ml-line);overflow-wrap:anywhere}
+.ma-film:has(input:checked){background:var(--ml-soft)}
+.ma-record{grid-template-columns:minmax(0,1fr) auto}
+.ma-line{grid-template-columns:minmax(0,1fr)}
+.ma-line [dir=rtl]{font-size:1.15rem}
+#ml-dialog .ma-root :is(.ma-check,.ma-film label){display:flex;gap:8px;align-items:center;cursor:pointer;min-height:40px;flex-direction:row}
+.ma-root small{display:block;font-size:.82rem;color:var(--ml-muted);margin-block-start:4px}
+.ma-root bdi,.ma-foot strong{font-variant-numeric:tabular-nums}
+.ma-root a{color:var(--ml-accent);text-underline-offset:3px}
+.ma-root a[download]{display:block;font-size:.8rem;margin-top:5px}
+.ma-root .ma-foot{margin-block-start:auto;justify-content:flex-end;padding-block-start:8px}
+.ma-foot strong{margin-inline-end:auto}
+@media(max-width:720px){
+ #ml-dialog:has(.ml-vq-tabs) .ml-vq-tabs:has([data-vq-mentor]){grid-template-columns:repeat(3,minmax(0,1fr));padding:5px}
+ #ml-dialog:has(.ma-root) .ma-root .ma-content{padding:9px;gap:8px}
+ .ma-root nav{padding:6px 8px;flex-wrap:nowrap}
+ #ml-dialog .ma-root button,#ml-dialog .ma-root nav button{font-size:.82rem;padding:5px 7px;flex:1 1 auto;line-height:1.25}
+ .ma-root .ma-filters{grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;padding:6px}
+ .ma-root .ma-grid,.ma-places{grid-template-columns:1fr}
+ .ma-film{grid-template-columns:48px minmax(0,1fr) auto;gap:6px;font-size:.89rem;padding:9px 1px}
+ .ma-film>div:last-child{grid-column:2/-1;font-size:.82rem;color:var(--ml-muted)}
+ .ma-root a[download]{display:inline-block;margin:0;padding:5px}
+ .ma-record{grid-template-columns:minmax(0,1fr);gap:4px;font-size:.9rem}
+ .ma-actions{gap:5px}
+ .ma-foot strong{width:100%;font-size:.9rem}
+}

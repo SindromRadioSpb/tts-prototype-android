@@ -12,7 +12,7 @@ const { EDITOR_SCOPE } = require('../assistant/oauth');
 
 // editorAuth: () => the news editor auth. services: () => { harvester, orders, cardTranslations, newsRepo, queue,
 // channels, candidateRound, mediaCorrections, ws, packRate, dailyPublisher, translationReview }.
-function installEditorConnector(app, { origin, oauth, editorAuth, services, audit = () => {} }) {
+function installEditorConnector(app, { origin, oauth, editorAuth, services, mentor, audit = () => {} }) {
   oauth.onRetire(async ids => { for (const id of ids) await editorAuth().revokeConnectionEditor(id); });
   const newsTask = createDotTask(), mediaTask = createMediaDotTask();
   const lazy = key => new Proxy({}, { get: (_, k) => { const s = services()[key]; const v = s[k]; return typeof v === 'function' ? v.bind(s) : v; } });
@@ -26,7 +26,18 @@ function installEditorConnector(app, { origin, oauth, editorAuth, services, audi
     mediaTask: { meta: () => mediaTask.meta(), text: () => mediaTask.get().text },
     audit: (type, actorId, detail) => audit(type, actorId, detail),
   });
-  installEditorMcp(app, { origin, oauth, tools, audit, actorFor: principal => editorActor(principal, editorAuth()) });
+  if(mentor){
+    const extra=require('../mediaqueue/mentorTools');
+    const calls=extra.tools(true), basic=tools.call;
+    tools.TOOLS=tools.TOOLS.concat(calls);
+    tools.call=(actor,name,args)=>calls.some(t=>t.name===name)
+      ? extra.call(mentor(),{role:'editor',target:'editor:'+actor.editor_id,user_id:actor.user_id},name,args)
+      : basic(actor,name,args);
+  }
+  installEditorMcp(app, { origin, oauth, tools, audit, actorFor: async principal => {
+    const actor=await editorActor(principal,editorAuth());
+    return actor && {...actor,user_id:String(principal.user_id)};
+  }});
   // The owner revoked a news editor on the News page: when it is a connection's editor, the connection goes too,
   // so the assistant page and the News page tell the same story.
   async function editorRevoked(editorId) {

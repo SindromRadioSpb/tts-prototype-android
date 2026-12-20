@@ -1454,9 +1454,10 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/xlsx-core.js?v=753",
   "/js/dictionary-workbook.js?v=763",
   "/js/dictionary-ui.js?v=1063",
-  "/css/mediatheque.css?v=1076",
-  "/js/mediatheque-ui.js?v=1076",
-  "/js/mediatheque-video-queue.js?v=1076",
+  "/css/mediatheque.css?v=1077",
+  "/js/mediatheque-ui.js?v=1077",
+  "/js/mediatheque-video-queue.js?v=1077",
+  "/js/mentor-library.js?v=1077",
   "/js/mediatheque-placement.js?v=929",
   "/js/mediatheque-core.js",
   "/js/mediatheque-editorial-core.js",
@@ -3014,6 +3015,7 @@ require("./auth/googleSignInRoutes").mountGoogleSignIn(app, {
 // A person's own AI assistant (spec 2026-12-10 §7.2, stage A): OAuth for assistants, /mcp/assistant, the
 // person's orders under /api/me/assistant. Materials land in the person's cloud copy of texts.
 const assistantApi = require("./assistant/routes").install(app, {
+  mentor: () => mentorLibrary(),
   spokenSearch: input => getPublicationRepo().searchSpokenExamples(input),
   spokenForms: query => require('./db/spokenWordExplorer').explore(getPublicationRepo().searchSpokenExamples,{query,expand:true}),
   publicDirectory: require('./assistant/publicDirectory').createPublicDirectory({
@@ -4930,8 +4932,22 @@ const mediaOwnerActor = async () => {
   return { id: row.id, role: "owner" };
 };
 const dailyPublisher = () => _dailyPublisher || (_dailyPublisher = require("./mediaqueue/dailyPublisher").createDailyPublisher({
-  repo: getPublicationRepo(), queue: lazyQueue, log: m => console.log(m), ownerActor: mediaOwnerActor,
+  repo: getPublicationRepo(), queue: lazyQueue, mentor: () => mentorLibrary(), log: m => console.log(m), ownerActor: mediaOwnerActor,
 }));
+let _mentorLibrary;
+function mentorLibrary() {
+  return _mentorLibrary || (_mentorLibrary = require('./mediaqueue/mentorLibrary').createMentorLibrary({
+    db: require('./db/sqlite').getDb(), dataDir: DATA_DIR, queue: mediaQueue(), ownerActor: mediaOwnerActor,
+    publication: getPublicationRepo(), work: assistantApi.work, publish: (...args) => dailyPublisher().publish(...args),
+    known: uid => learnerGraphRepo.getCoverageProjection(uid,{nowMs:Date.now()}), keying:keyingService,
+    consent: async uid => !!(await require('./db/learnerArtifactsRepo').hasConsentVersioned(uid))?.ok
+  }));
+}
+require('./mediaqueue/mentorRoutes').mountMentorRoutes(app, {
+  service:mentorLibrary, requireUser, requireCsrf, editorAuth:()=>newsStore().auth, ownerActor:mediaOwnerActor, oauth:assistantApi.oauth,
+  limit:makeRateLimiter({windowMs:60000,max:100,name:'mentor-library'}),
+  uploadLimit:makeRateLimiter({windowMs:60000,max:180,name:'mentor-device'})
+});
 // «Разложить» (spec 2026-11-28): hourly, «Видео дня» keeps 5 days; unplaced materials move to «Нераспределённые».
 const sweepMediaDaily = () => mediaOwnerActor().then(owner => getPublicationRepo().sweepMediathequeDaily(owner))
   .then(r => { if (r.expired.length) console.log("[media-daily] swept", { expired: r.expired.length, unsorted: r.unsorted.length }); })
@@ -5092,6 +5108,7 @@ const editorWorkspace = () => _editorWorkspace || (_editorWorkspace = require(".
 // Folders untouched for 24 hours go even when nobody takes new work (and after a restart lost the 1-hour close).
 setInterval(() => { try { editorWorkspace().sweep(); } catch (e) { console.warn("[editor-work] sweep failed:", e && e.message); } }, 3600 * 1000).unref();
 editorConnector = require("./editor/routes").installEditorConnector(app, {
+  mentor: () => mentorLibrary(),
   origin: (req) => (req.hostname === "localhost" ? `http://localhost:${PORT}` : "https://linguistpro.kolosei.com"),
   oauth: assistantApi.oauth,
   editorAuth: () => newsStore().auth,

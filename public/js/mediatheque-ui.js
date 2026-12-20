@@ -10,7 +10,8 @@ function loadDatabaseModule() {
 }
 import './mediatheque-core.js';
 import './mediatheque-editorial-core.js';
-import './mediatheque-video-queue.js?v=1076';
+import './mentor-library.js?v=1077';
+import './mediatheque-video-queue.js?v=1077';
 import './mediatheque-placement.js?v=928';
 import { readPublicationResponse } from './mediatheque-api.js?v=802';
 const C = globalThis.MediathequeCore;
@@ -112,7 +113,7 @@ async function api(path, body, idempotencyKey) {
     headers['Content-Type'] = 'application/json'; headers['X-Idempotency-Key'] = idempotencyKey || uid();
     try { headers['X-LP-CSRF'] = localStorage.getItem('cloud.csrf') || ''; } catch (_) {}
   }
-  const timeout = path.endsWith('/playlists/preview') ? 75000 : /:publish|materials:/.test(path) ? 300000 : 30000;
+  const timeout = (path.endsWith('/playlists/preview') || path.startsWith('/api/mentor-archive/')) ? 90000 : /:publish|materials:/.test(path) ? 300000 : 30000;
   const controller = typeof AbortSignal.timeout === 'function' ? null : new AbortController();
   const timer = controller && setTimeout(() => controller.abort(), timeout);
   try {
@@ -292,6 +293,7 @@ async function loadAll() {
   const ownerTask = api('/api/auth/me').then(async result => {
     if (!isCurrent()) return;
     state.owner = result.user?.role === 'owner';
+    state.mentorAccount = !!result.user;
     try { if (result.csrf) localStorage.setItem('cloud.csrf', result.csrf); } catch (_) {}
     paint();
     offerShare();
@@ -302,7 +304,7 @@ async function loadAll() {
       if (draft && !state.editing && !state.busy && !$('ml-dialog').open) state.draft = draft;
       paint();
     }
-  }).catch(() => { if (isCurrent()) { state.owner = false; paint(); offerShare(); } });
+  }).catch(() => { if (isCurrent()) { state.owner = false; state.mentorAccount = false; paint(); offerShare(); } });
   await Promise.allSettled([publicTask, localTask]);
   if (!isCurrent()) return;
   if (state.localReady && state.publicReady && !state.editing && !state.busy && !$('ml-dialog').open) {
@@ -734,7 +736,7 @@ function render() {
   $('ml-root').innerHTML = `<div class="ml-heading"><div class="ml-heading-copy"><h1>${esc(t('title'))}</h1><p>${esc(d.home.title || t(state.space === 'public' ? 'publicSubtitle' : 'personalSubtitle'))}</p></div>
     <div class="ml-actions">${state.space === 'public' && !organizeMode() ? '<a class="ml-textlink" href="/speaking.html">' + esc(({ru:'Аудиословарь',en:'Audio dictionary',he:'מילון קולי'})[window.appGetLocale()] || 'Audio dictionary') + '</a>' : ''}${canEdit() && !organizeMode() && documentState().canUndo ? button('undo', t('undo')) : ''}${state.preview ? '' : state.space === 'personal' && state.localReady ? button('organize', t(state.editing ? 'finishEditing' : 'organize'))
       : state.owner ? button('organize', t(state.editing ? 'closeEditor' : 'editPublic')) : ''}
-      ${state.space === 'personal' ? `<a class="ml-textlink" href="/">${esc(t('addMaterial'))}</a>` : state.owner && !state.preview ? button('video-queue',t('videoQueue.open')) + button('publish-material',t('addPublicMaterial'),'','ml-primary') : ''}</div></div>
+      ${state.space === 'personal' ? (state.mentorAccount ? button('mentor-archive',globalThis.LpMentor.name()) : '') + `<a class="ml-textlink" href="/">${esc(t('addMaterial'))}</a>` : state.owner && !state.preview ? button('video-queue',t('videoQueue.open')) + button('publish-material',t('addPublicMaterial'),'','ml-primary') : ''}</div></div>
 
     ${state.preview ? `<div class="ml-banner"><div><strong>${esc(t('previewTitle'))}</strong><p>${esc(t('previewHelp'))}</p></div><div class="ml-actions">${button('publish', t('publish'), '', 'ml-primary')}${button('exit-preview', t('backToDraft'))}</div></div>`
       : state.editing && state.space === 'public' ? `<div class="ml-banner"><span>${esc(t('draftNotice'))} · ${esc(t('revision', { count: state.draft?.revision || 0 }))}</span><div class="ml-actions">${pendingShowcaseChanges() ? button('publish-pending', t('publishNow'), '', 'ml-primary') : ''}${button('preview', t('preview'))}</div></div>`
@@ -1096,7 +1098,10 @@ async function reorder(type, id, direction, targetId) {
 // The owner gets the queue with the shared link in the field (one tap sends it); anyone else is asked to sign in,
 // and the address keeps the link so it can be opened again after signing in.
 function offerShare() {
-  if (!pendingShare) return;
+  if (!pendingShare) {
+    if (state.mentorAccount && !$('ml-dialog').open) offerMentor();
+    return;
+  }
   if (!state.owner) { announce(t('videoQueue.shareSignIn'), true); return; }
   if ($('ml-dialog').open) return;
   const prefill = pendingShare; pendingShare = null;
@@ -1107,10 +1112,23 @@ function offerShare() {
   } catch (_) {}
   return globalThis.MediathequeVideoQueue.open({ api, t, esc, showDialog, announce, errorText, dialog: $('ml-dialog'), body: $('ml-dialog-body') }, { prefill });
 }
+function openMentor(opts={}) {
+  const ctx={api,t,esc,showDialog,announce,errorText,dialog:$('ml-dialog'),body:$('ml-dialog-body')};
+  return globalThis.LpMentor.open({...ctx,back:()=>globalThis.MediathequeVideoQueue.open(ctx)},opts);
+}
+let mentorOffered=false;
+function offerMentor() {
+  if(mentorOffered)return;
+  const params=new URLSearchParams(location.search),pair=params.get('mentor_pair'),request=params.get('mentor_request');
+  if(!/^[a-f0-9]{64}$/.test(pair||'') && !/^mb_[a-f0-9]{32}$/.test(request||'') && !params.has('mentor'))return;
+  mentorOffered=true;
+  openMentor({pair:/^[a-f0-9]{64}$/.test(pair||'')?pair:null,request,tab:params.get('mentor')});
+}
 async function onAction(action, node) {
   if (state.busy && action !== 'cancel-dialog') return;
   const id = node.dataset.id;
   if (action === 'cancel-dialog') return closeDialog();
+  if (action === 'mentor-archive' && state.mentorAccount) return openMentor();
   // Spec 2026-11-27 §5.6: YouTube link → home PC → ASR ZIP, owner only.
   if (action === 'video-queue' && state.owner) {
     return globalThis.MediathequeVideoQueue.open({ api, t, esc, showDialog, announce, errorText, dialog: $('ml-dialog'), body: $('ml-dialog-body') });

@@ -1,0 +1,80 @@
+'use strict';
+const express=require('express');
+const { tools, call }=require('./mentorTools');
+const { MediaQueueError }=require('./mediaQueueRepo');
+function mountMentorRoutes(app,{service,requireUser,requireCsrf,editorAuth,ownerActor,limit,uploadLimit,oauth}){
+  const api='/api/mentor-archive', json=express.json({limit:'256kb'});
+  const fail=(code,status=400)=>{throw new MediaQueueError('MENTOR_'+code,status);};
+  const wrap=fn=>async(req,res)=>{
+    res.set('Cache-Control','private, no-store');
+    try {
+      const data=await fn(req,res);
+      if(!res.headersSent)res.json({ok:true,...data});
+    }catch(e){
+      if(!res.headersSent)res.status(e instanceof MediaQueueError?e.status:500).json({ok:false,error:e instanceof MediaQueueError?e.code:'MENTOR_INTERNAL',detail:e instanceof MediaQueueError?e.detail:null});
+    }
+  };
+  const user=fn=>wrap(async(req,res)=>{
+    if(req.get('authorization'))fail('DENIED',403);
+    const auth=await requireUser(req,res,'account'); if(!auth)return;
+    if(req.method!=='GET'){
+      if(req.get('sec-fetch-site')==='cross-site'||req.get('origin')!==req.protocol+'://'+req.get('host'))fail('ORIGIN',403);
+      if(!requireCsrf(req,res,auth))return;
+    }
+    const uid=String(auth.user.id), lib=service();
+    await lib.access(uid);
+    return fn(lib,uid,req,res);
+  });
+  const person=user_id=>({user_id,role:'user'});
+  app.get(api+'/library',limit,user(async(l,u,r)=>({...await l.options(u),items:await l.catalog(person(u),r.query),...await l.overview(u)})));
+  app.get(api+'/tasks',limit,user((l,u)=>l.overview(u)));
+  app.get(api+'/batch/:id',limit,user((l,u,r)=>l.detail(u,r.params.id)));
+  app.post(api+'/pair',limit,json,user((l,u,r)=>l.link(u,r.body.fingerprint)));
+  app.post(api+'/from-queue',limit,json,user((l,u,r)=>l.fromQueue(u,r.body?.cursor)));
+  app.post(api+'/revoke',limit,json,user((l,u,r)=>l.revoke(u,r.body.device_id)));
+  app.post(api+'/grant',limit,json,user((l,u,r)=>l.grant(u,r.body.ids,r.body.target)));
+  app.post(api+'/preview',limit,json,user((l,u,r)=>l.preview(person(u),r.body)));
+  app.post(api+'/personalize',limit,json,user((l,u,r)=>l.personalize(u,r.body.batch_id)));
+  app.post(api+'/start',limit,json,user((l,u,r)=>l.start(u,r.body.batch_id,r.body.rights)));
+  app.post(api+'/review',limit,json,user((l,u,r)=>l.review(u,r.body.task_id,r.body.action,r.body.sha)));
+  app.get(api+'/zip/:id',limit,user(async(l,u,r,res)=>{
+    const asset=await l.download(u,r.params.id);
+    res.type('application/zip').attachment(asset.video_id+'_ASR.zip').send(asset.archive);
+  }));
+  // The desktop credential never authorizes any read of raw archives, orders or publication.
+  const desktop=async(req,res,next)=>{
+    try{
+      const match=/^Bearer (lppl_[a-f0-9]{64})$/.exec(req.get('authorization')||'');
+      if(!match)fail('PAIR',401);
+      req.playlists=await service().device(match[1]);next();
+    }catch(e){res.status(e.status||401).json({ok:false,error:e.code||'MENTOR_PAIR'});}
+  };
+  app.post(api+'/device/status',uploadLimit,desktop,json,wrap(r=>service().receipts(r.playlists,r.body.playlist_id)));
+  app.post(api+'/device/handoff',uploadLimit,desktop,json,wrap(r=>service().handoff(r.playlists,r.body)));
+  app.post(api+'/device/archive',uploadLimit,desktop,express.raw({type:'application/zip',limit:'50mb',inflate:false}),wrap(r=>{
+    let meta;try{meta=JSON.parse(Buffer.from(r.get('x-lp-archive')||'','base64url').toString('utf8'));}catch{fail('SOURCE');}
+    if(!meta || typeof meta!=='object')fail('SOURCE');
+    return service().ingest(r.playlists,meta,r.body);
+  }));
+  app.get(api+'/source/:token',limit,wrap(async(req,res)=>{
+    const ed=await editorAuth().resolve(req);
+    let actor;
+    if(ed?.via==='bearer')actor={role:'editor',target:'editor:'+ed.editor_id,user_id:String((await ownerActor()).id)};
+    else {
+      const p=await oauth?.verifyBearer(req,{scope:'editor'})||await oauth?.verifyBearer(req);
+      if(!p)fail('DENIED',403);
+      actor=p.scope==='editor'?{role:'editor',target:'editor:'+require('../news/newsEditorAuth').connectionEditorId(p.connection_id),user_id:String(p.user_id)}:
+        {role:'assistant',target:'assistant:'+p.connection_id,user_id:String(p.user_id)};
+    }
+    const asset=await service().redeem(actor,req.params.token);
+    res.type('application/zip').attachment(asset.video_id+'_ASR.zip').send(asset.archive);
+  }));
+  const methods=new Set(tools(true).map(x=>x.name));
+  app.post('/api/media-queue/editor/mentor/:method',limit,json,wrap(async(req,res)=>{
+    const who=await editorAuth().resolve(req);
+    if(!who||who.via!=='bearer')fail('DENIED',403);
+    if(!methods.has(req.params.method))fail('NOT_FOUND',404);
+    return call(service(),{role:'editor',target:'editor:'+who.editor_id,user_id:String((await ownerActor()).id)},req.params.method,req.body||{});
+  }));
+}
+module.exports={mountMentorRoutes};

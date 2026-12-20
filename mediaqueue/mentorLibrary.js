@@ -1,0 +1,318 @@
+'use strict';
+const { randomUUID, randomBytes } = require('node:crypto');
+const fs = require('node:fs'), path = require('node:path');
+const { dbGet, dbAll, dbRun } = require('../db/newsRepo');
+const { withTxnLock } = require('../db/txnLock');
+const { MediaQueueError } = require('./mediaQueueRepo');
+const { inspect, rank, sha, knownSet } = require('./mentorCourse');
+const { connectionEditorId } = require('../news/newsEditorAuth');
+const fail = (code, status=400, detail=null) => { throw new MediaQueueError('MENTOR_'+code,status,detail); };
+const text = (value,max=240) => String(value ?? '').replace(/[\u0000-\u001f]/g,' ').trim().slice(0,max);
+const id = prefix => prefix+'_'+randomUUID().replaceAll('-','');
+const videoUrl = v => 'https://www.youtube.com/watch?v='+v;
+const href = (slug,work) => '/library.html?public_corpus='+encodeURIComponent(slug)+'&public_work='+encodeURIComponent(work);
+const allowed = (scope,actor) => scope === actor.target || scope === actor.role+':*';
+const userView = r => ({asset_id:r.asset_id,video_id:r.video_id,url:videoUrl(r.video_id),title:r.title,channel:r.channel,
+  playlist_id:r.playlist_id,playlist:r.playlist,position:r.position,seconds:r.seconds,profile:r.profile,
+  metrics:JSON.parse(r.metrics_json),created_at:r.created_at});
+const sqlSelect = 'SELECT a.asset_id,a.video_id,a.profile,a.seconds,a.metrics_json,a.created_at,a.grant_to,o.*';
+const sqlFrom = ' FROM mentor_assets a JOIN mentor_origins o ON o.asset_id=a.asset_id AND o.user_id=a.user_id WHERE a.user_id=?';
+const ACTIVE = "('queued','acquiring','asr','asr_ready','dot_taken','publishing','needs_review','published')";
+const urlFor = t => t.published_slug && t.published_work_id ? href(t.published_slug,t.published_work_id)
+  : t.artifact ? '/library.html?open='+encodeURIComponent(t.artifact) : null;
+
+function createMentorLibrary(deps) {
+  const {db, dataDir, ownerActor, publication, queue, work, now=Date.now} = deps;
+  const get=(s,p=[])=>dbGet(db,s,p), all=(s,p=[])=>dbAll(db,s,p), run=(s,p=[])=>dbRun(db,s,p);
+  const iso=(ms=now())=>new Date(ms).toISOString();
+  const tx=fn=>withTxnLock(async()=>{
+    await run('BEGIN IMMEDIATE');
+    try {const result=await fn();await run('COMMIT');return result;}
+    catch(e){await run('ROLLBACK').catch(()=>{});throw e;}
+  });
+  const event=(uid,bid,tid,name)=>run('INSERT INTO mentor_events(user_id,batch_id,task_id,event,at) VALUES(?,?,?,?,?)',[uid,bid,tid,name,iso()]);
+  const asrFile=hash=>path.join(dataDir,'media-queue','asr',hash+'.zip');
+  const owner=async uid=>String((await ownerActor()).id)===String(uid);
+  async function access(uid){
+    if(!uid)fail('DENIED',403);
+    if(!await owner(uid) && !await deps.consent(uid))fail('CLOUD_REQUIRED',403);
+  }
+  async function link(uid, fingerprint) {
+    await access(uid);
+    if(!/^[0-9a-f]{64}$/.test(fingerprint))fail('PAIR');
+    const prev=await get('SELECT * FROM mentor_devices WHERE secret_hash=?',[fingerprint]);
+    if(prev){
+      if(prev.user_id!==uid || prev.revoked_at || prev.expires_at<=iso())fail('PAIR',409);
+      return {device_id:prev.device_id};
+    }
+    const device=id('mpc');
+    await run('INSERT INTO mentor_devices(device_id,user_id,secret_hash,created_at,expires_at) VALUES(?,?,?,?,?)',
+      [device,uid,fingerprint,iso(),iso(now()+180*86400000)]);
+    return {device_id:device};
+  }
+  async function device(token){
+    if(!/^lppl_[a-f0-9]{64}$/.test(token||''))fail('PAIR',401);
+    const row=await get('SELECT device_id,user_id FROM mentor_devices WHERE secret_hash=? AND revoked_at IS NULL AND expires_at>?',[sha(token),iso()]);
+    if(!row)fail('PAIR',401);
+    await access(row.user_id); return row;
+  }
+  async function revoke(uid,deviceId){
+    await run('UPDATE mentor_devices SET revoked_at=? WHERE user_id=? AND device_id=?',[iso(),uid,deviceId]);
+    return {revoked:true};
+  }
+  async function ingest(actor, meta, bytes){
+    const uid=actor.user_id;
+    if(!/^[\w-]{11}$/.test(meta.video_id||'') || meta.url!==videoUrl(meta.video_id) ||
+        !/^[\w-]{8,96}$/.test(meta.playlist_id||'') || !Number.isInteger(meta.position) || meta.position<1 ||
+        !text(meta.title) || (meta.duration_sec!=null && (!Number.isFinite(meta.duration_sec)||meta.duration_sec<=0))) fail('SOURCE');
+    if(!Buffer.isBuffer(bytes) || !bytes.length)fail('BAD_ARCHIVE');
+    let info;
+    try{info=inspect(bytes,meta);}catch(e){if(e instanceof MediaQueueError)throw e;fail('BAD_ARCHIVE',422);}
+    const max=await owner(uid)?1024:128;
+    return tx(async()=>{
+      if(actor.device_id && !await get('SELECT 1 ok FROM mentor_devices WHERE device_id=? AND user_id=? AND revoked_at IS NULL AND expires_at>?',[actor.device_id,uid,iso()]))fail('PAIR',401);
+      const prev=await get('SELECT asset_id,zip_sha FROM mentor_assets WHERE user_id=? AND video_id=? AND audio_sha=?',[uid,meta.video_id,info.audio]);
+      const asset=prev?.asset_id||id('asr');
+      if(prev && prev.zip_sha!==meta.sha256)fail('REVISION_CONFLICT',409);
+      if(!prev){
+        const size=await get('SELECT SUM(bytes) n FROM mentor_assets WHERE user_id=?',[uid]);
+        if((size.n||0)+bytes.length>max*1024*1024)fail('QUOTA',413);
+        const disk=await fs.promises.statfs(dataDir);
+        if(disk.bavail*disk.bsize<1024**3+bytes.length*3)fail('STORAGE',507);
+        await run('INSERT INTO mentor_assets(asset_id,user_id,video_id,audio_sha,zip_sha,bytes,profile,seconds,metrics_json,features_json,archive,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+          [asset,uid,meta.video_id,info.audio,meta.sha256,bytes.length,info.profile,info.seconds,JSON.stringify(info.metrics),JSON.stringify(info.features),bytes,iso()]);
+      }
+      await run('INSERT INTO mentor_origins(user_id,asset_id,playlist_id,position,playlist,channel,title,device_id) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(user_id,asset_id,playlist_id) DO UPDATE SET position=excluded.position,device_id=excluded.device_id',
+        [uid,asset,meta.playlist_id,meta.position,text(meta.playlist),text(meta.channel),text(meta.title,500),actor.device_id||null]);
+      return {asset_id:asset,existing:!!prev};
+    });
+  }
+  async function options(uid) {
+    await access(uid);
+    const admin=await owner(uid);
+    const targets=[], connections=await all('SELECT connection_id,client_name,display_name,scope FROM assistant_connections WHERE user_id=? AND revoked_at IS NULL ORDER BY created_at DESC',[uid]);
+    if(admin){
+      targets.push({id:'editor:*',name:'Редакторы',role:'editor'});
+      const editorIds=new Set();
+      for(const e of await all("SELECT editor_id,label FROM news_editors WHERE status='ACTIVE'")){
+        targets.push({id:'editor:'+e.editor_id,name:e.label,role:'editor'});editorIds.add(e.editor_id);
+      }
+      for(const c of connections.filter(c=>c.scope==='editor')){
+        const editor=connectionEditorId(c.connection_id);
+        if(!editorIds.has(editor))targets.push({id:'editor:'+editor,name:c.client_name,role:'editor'});
+      }
+    }
+    for(const c of connections.filter(c=>c.scope==='orders'))targets.push({id:'assistant:'+c.connection_id,name:c.display_name||c.client_name,role:'assistant'});
+    targets.push({id:'assistant:*',name:'Мои наставники',role:'assistant'});
+    const s=admin?(await publication.getPublicMediatheque()).structure:null;
+    return {admin,targets,collections:(s?.collections||[]).map(c=>({id:c.id,title:c.title,category:s.categories.find(x=>x.id===c.categoryId)?.title||''})),
+      categories:(s?.categories||[]).map(c=>({id:c.id,title:c.title})),
+      devices:await all('SELECT device_id,created_at,expires_at FROM mentor_devices WHERE user_id=? AND revoked_at IS NULL AND expires_at>?',[uid,iso()])};
+  }
+  async function catalog(actor, q={}, features=false) {
+    const uid=actor.user_id; await access(uid);
+    const params=[uid];
+    let sql=sqlSelect+(features?',a.features_json':'')+sqlFrom;
+    if(actor.role!=='user') {sql+=' AND a.grant_to IN (?,?)';params.push(actor.target,actor.role+':*');}
+    if(q.playlist_id){sql+=' AND o.playlist_id=?';params.push(text(q.playlist_id));}
+    if(Array.isArray(q.ids)){sql+=' AND a.asset_id IN (SELECT value FROM json_each(?))';params.push(JSON.stringify(q.ids.slice(0,2000)));}
+    if(q.search){sql+=' AND instr(lower(o.title||char(32)||o.playlist||char(32)||o.channel||char(32)||a.video_id),lower(?))>0';params.push(text(q.search));}
+    if(q.min_seconds>0){sql+=' AND a.seconds>=?';params.push(Number(q.min_seconds));}
+    if(q.max_seconds>0){sql+=' AND a.seconds<=?';params.push(Number(q.max_seconds));}
+    const rows=await all(sql+' ORDER BY o.playlist,o.position LIMIT 10000',params);
+    const stats=await taskList(uid);
+    const byAsset=new Map();
+    for(const t of stats) if(!byAsset.has(t.asset_id)) byAsset.set(t.asset_id,t);
+    return rows.map(r=>{
+      const item=userView(r);
+      if(features)item.features=JSON.parse(r.features_json);
+      const task=byAsset.get(r.asset_id);
+      if(actor.role==='user')item.grant_to=r.grant_to;
+      if(task && (actor.role==='user'||allowed(task.assignee,actor))){
+        item.status=task.status;item.url_result=task.url;item.batch_id=task.batch_id;
+      }
+      return item;
+    }).filter(x=>(!q.status || (x.status||'stored')===q.status) &&
+      (!q.language || x.metrics.language===q.language) &&
+      (!q.quality || (q.quality==='flagged')===!!(x.metrics.gaps||x.metrics.unresolved)));
+  }
+  async function grant(uid, ids, target) {
+    if(!Array.isArray(ids)||!ids.length||ids.length>2000)fail('SELECTION');
+    if(target && !(await options(uid)).targets.some(t=>t.id===target))fail('DENIED',403);
+    const r=await run("UPDATE mentor_assets SET grant_to=? WHERE user_id=? AND asset_id IN (SELECT value FROM json_each(?))",[target||'',uid,JSON.stringify(ids)]);
+    return {changed:r.changes};
+  }
+  async function taskList(uid,batch=null) {
+    const rows=await all("SELECT t.task_id,t.batch_id,t.asset_id,t.assignee,t.ordinal,t.audience,t.artifact,t.job_id,t.updated_at,t.quality_json,t.error,j.error_code,COALESCE(j.status,t.status) status,j.published_slug,j.published_work_id FROM mentor_tasks t LEFT JOIN media_jobs j ON j.job_id=t.job_id WHERE t.user_id=?"+(batch?' AND t.batch_id=? ORDER BY t.ordinal':' ORDER BY t.rowid DESC LIMIT 5000'),batch?[uid,batch]:[uid]);
+    return rows.map(({quality_json,...r})=>({...r,url:urlFor(r),quality:JSON.parse(quality_json||'null')}));
+  }
+  async function storePlan(uid,kind,data){
+    const batch=id('mb');
+    await run("DELETE FROM mentor_batches WHERE user_id=? AND kind IN ('handoff','proposal') AND created_at<?",[uid,iso(now()-86400000)]);
+    await run('INSERT INTO mentor_batches(batch_id,user_id,kind,json,created_at,updated_at) VALUES(?,?,?,?,?,?)',[batch,uid,kind,JSON.stringify(data),iso(),iso()]);
+    return {batch_id:batch,url:'/mediatheque.html?mentor_request='+batch};
+  }
+  async function handoff(actor, body) {
+    const items=await all('SELECT asset_id FROM mentor_origins WHERE device_id=? AND user_id=? AND playlist_id=?',[actor.device_id,actor.user_id,body.playlist_id]);
+    const available=new Set(items.map(x=>x.asset_id));
+    if(!Array.isArray(body.ids)||!body.ids.length||body.ids.length>2000||body.ids.some(x=>!available.has(x)))fail('SELECTION');
+    return storePlan(actor.user_id,'handoff',{ids:body.ids,playlist_id:body.playlist_id,course:!!body.course});
+  }
+  async function receipts(actor, playlist) {
+    const assets=await all('SELECT a.asset_id,a.video_id,a.zip_sha FROM mentor_origins o JOIN mentor_assets a ON a.asset_id=o.asset_id WHERE o.device_id=? AND o.user_id=? AND o.playlist_id=?',[actor.device_id,actor.user_id,playlist]);
+    const tasks=await taskList(actor.user_id);
+    return {items:assets.map(a=>{const t=tasks.find(t=>t.asset_id===a.asset_id);return {...a,status:t?.status||'stored',url:t?.url||null};})};
+  }
+  async function batch(uid,bid){
+    const r=await get('SELECT * FROM mentor_batches WHERE user_id=? AND batch_id=?',[uid,bid]);
+    if(!r)fail('NOT_FOUND',404);
+    return {batch_id:r.batch_id,kind:r.kind,...JSON.parse(r.json),created_at:r.created_at};
+  }
+  async function preview(actor,q={}) {
+    const uid=actor.user_id,opts=await options(uid);
+    const assignee=actor.role==='user'?(q.target || opts.targets[0]?.id):actor.target;
+    const target=opts.targets.find(x=>x.id===assignee);
+    if(!target)fail('RECIPIENT',403);
+    const canPublic=opts.admin && target.role==='editor' && actor.role!=='assistant';
+    if(q.audience==='public'&&!canPublic)fail('PRIVATE_ONLY',403);
+    const audience=canPublic && q.audience!=='private'?'public':'private';
+    if(audience==='private' && !(await deps.consent(uid)))fail('CLOUD_REQUIRED',403);
+    const course=!!q.course, count=Math.min(2000,Math.max(1,Math.floor(Number(q.count)|| (course?30:2000))));
+    if(q.ids!=null && (!Array.isArray(q.ids)||!q.ids.length||q.ids.length>2000))fail('SELECTION');
+    const selected=await catalog(actor,q,true);
+    const prior=await taskList(uid);
+    const published=audience==='public'?new Map((await all("SELECT video_id,status FROM media_jobs WHERE status IN "+ACTIVE)).map(r=>[r.video_id,r.status])):new Map();
+    const skipped=[];
+    const fresh=selected.filter(x=>{
+      const old=prior.find(t=>t.asset_id===x.asset_id&&t.audience===audience&&!/^(failed|cancelled|withdrawn|declined)/.test(t.status));
+      const reason=audience==='public'?published.get(x.video_id):old?.status;
+      if(reason && !(reason==='published' && q.reuse_public===true)) {
+        skipped.push({asset_id:x.asset_id,reason});return false;
+      }
+      return true;
+    });
+    let known=new Set(),hasMarks=false;
+    if(course && actor.role!=='editor'){
+      const view=await deps.known(uid);
+      ({known,hasMarks}=await knownSet(view.manual,new Set(fresh.flatMap(x=>x.features.words.map(([w])=>w))),deps.keying));
+    }
+    const result=rank(fresh,known,{course,count,order:q.order,avoid_repeats:q.avoid_repeats??course});
+    const collections=audience==='public'?[...new Set((Array.isArray(q.collections)?q.collections:[]).map(x=>text(x,100)))]:[];
+    if(collections.length>12 || collections.some(k=>!opts.collections.some(c=>c.id===k)))fail('COLLECTION');
+    const create=audience==='public'&&q.new_collection?{id:'m_'+randomBytes(16).toString('hex'),title:text(q.new_collection,120),categoryId:text(q.category_id,100)||null}:null;
+    if(create && (!create.title || (create.categoryId&&!opts.categories.some(c=>c.id===create.categoryId))))fail('COLLECTION');
+    const data={...result,excluded:skipped.concat(result.excluded),title:text(q.title||result.rows[0]?.playlist||'YouTube',150),
+      personalized:hasMarks,course,count,assignee,recipient:target.name,audience,collections,create,
+      ...(course&&actor.role==='editor'?{candidates:fresh.slice(0,2000).map(r=>r.asset_id)}:{}),
+      reuse_public:audience==='public' && q.reuse_public===true,review:audience==='public'&&q.review===true,requested_by:actor.role,playlist_id:text(q.playlist_id||'')};
+    if(!result.rows.length)return {...data,batch_id:null};
+    const receipt=await storePlan(uid,'proposal',data);
+    return {...data,...receipt};
+  }
+  async function personalize(uid,bid) {
+    const p=await batch(uid,bid);
+    if(p.kind!=='proposal'||p.requested_by!=='editor'||!p.course||!p.candidates?.length)fail('EXPIRED',409);
+    // Only the user's own browser sees their vocabulary profile. Editor tokens
+    // never receive learner projections or the private revision of the plan.
+    return preview({user_id:uid,role:'user'},{...p,ids:p.candidates,target:p.assignee,
+      new_collection:p.create?.title,category_id:p.create?.categoryId});
+  }
+  async function start(uid,bid,rights){
+    const plan=await batch(uid,bid);
+    if(plan.kind==='active')return {batch_id:bid,already:true};
+    if(plan.kind!=='proposal'||Date.parse(plan.created_at)<now()-86400000)fail('EXPIRED',409);
+    const pub=plan.audience==='public', opts=await options(uid);
+    const recipient=opts.targets.find(t=>t.id===plan.assignee);
+    if(!recipient)fail('RECIPIENT',403);
+    if(pub && (!opts.admin || recipient.role!=='editor' || rights!==true))fail('RIGHTS',403);
+    if(!pub && !(await deps.consent(uid)))fail('CLOUD_REQUIRED',403);
+    if(pub && plan.collections.some(k=>!opts.collections.some(c=>c.id===k)))fail('COLLECTION',409);
+    const result={batch_id:bid,created:0,skipped:0};
+    if(!plan.rows.length || plan.rows.length>2000 || (plan.reuse_public&&!plan.create&&!plan.collections.length))fail('SELECTION');
+    const sources=new Map();
+    if(pub){
+      await fs.promises.mkdir(path.dirname(asrFile('')), {recursive:true});
+      for(const item of plan.rows) {
+        const source=await get('SELECT archive,zip_sha,video_id FROM mentor_assets WHERE user_id=? AND asset_id=?',[uid,item.asset_id]);
+        if(!source || sha(source.archive)!==source.zip_sha||source.video_id!==item.video_id)fail('SOURCE',409);
+        await fs.promises.writeFile(asrFile(source.zip_sha),source.archive,{flag:'wx'}).catch(async e=>{
+          if(e.code!=='EEXIST'||sha(await fs.promises.readFile(asrFile(source.zip_sha)))!==source.zip_sha)throw e;
+        });
+        sources.set(item.asset_id,{sha:source.zip_sha,size:source.archive.length});
+      }
+    }
+    const linked=[];
+    await queue.mentorExclusive(()=>tx(async()=>{
+      const changed=await run("UPDATE mentor_batches SET kind='active',updated_at=? WHERE batch_id=? AND user_id=? AND kind='proposal'",[iso(),bid,uid]);
+      if(!changed.changes)fail('EXPIRED',409);
+      for(const x of plan.rows) {
+        const tid=id('mt');
+        let jobId=null, status='waiting';
+        if(pub) {
+          const prior=await get("SELECT * FROM media_jobs WHERE video_id=? AND status IN "+ACTIVE+" ORDER BY created_at DESC LIMIT 1",[x.video_id]);
+          if(prior){
+            if(prior.status==='published' && plan.reuse_public && (plan.collections.length||plan.create)){
+              linked.push({prior,tid,x});jobId=prior.job_id;status='linked';
+            } else {result.skipped++;continue;}
+          } else {
+            const src=sources.get(x.asset_id);
+            const config={batch_id:bid,task_id:tid,assignee:plan.assignee,collections:plan.collections,create:plan.create,
+              collection_title:opts.collections.find(c=>c.id===plan.collections[0])?.title||null,review:plan.review,rights_at:iso(),ordinal:x.ordinal,position:x.position,course:plan.course};
+            jobId='mj_'+randomBytes(8).toString('hex');
+            await run("INSERT INTO media_jobs(job_id,video_id,url,source,priority,status,attempts,created_by,created_at,updated_at,title,channel_title,duration_sec,asr_zip_sha256,asr_zip_bytes,mentor_json) VALUES(?,?,?,'owner',100,'asr_ready',0,?,?,?,?,?,?,?,?,?)",
+              [jobId,x.video_id,videoUrl(x.video_id),uid,iso(),iso(),x.title,x.channel,x.seconds,src.sha,src.size,JSON.stringify(config)]);
+          }
+        } else {
+          const prior=await get("SELECT task_id FROM mentor_tasks WHERE user_id=? AND asset_id=? AND audience='private' AND status NOT IN ('declined','cancelled')",[uid,x.asset_id]);
+          if(prior){result.skipped++;continue;}
+        }
+        await run('INSERT INTO mentor_tasks(task_id,user_id,batch_id,asset_id,ordinal,audience,assignee,job_id,status,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)',
+          [tid,uid,bid,x.asset_id,x.ordinal,plan.audience,plan.assignee,jobId,status,iso()]);
+        result.created++;
+      }
+      await event(uid,bid,null,pub?'rights_confirmed':'private_order');
+      await event(uid,bid,null,'started');
+    }));
+    for(const {prior,tid} of linked) {
+      try { await publication.publishMentorAddition(await ownerActor(),{ref:{kind:'public',slug:prior.published_slug,workId:prior.published_work_id},config:plan},{idempotencyKey:'link-'+tid}); }
+      catch(e){await run("UPDATE mentor_tasks SET error='PLACEMENT_FAILED' WHERE task_id=?",[tid]);}
+    }
+    return result;
+  }
+  async function overview(uid) {
+    const batches=await all("SELECT batch_id,created_at,json_extract(json,'$.title') title,json_extract(json,'$.audience') audience,json_extract(json,'$.recipient') recipient,json_extract(json,'$.course') course FROM mentor_batches WHERE user_id=? AND kind='active' ORDER BY created_at DESC LIMIT 100",[uid]);
+    return {batches,tasks:await taskList(uid)};
+  }
+  async function detail(uid,bid) {
+    const plan=await batch(uid,bid);
+    return {...plan,tasks:await taskList(uid,bid),events:await all('SELECT task_id,event,at FROM mentor_events WHERE user_id=? AND batch_id=? ORDER BY id DESC LIMIT 100',[uid,bid])};
+  }
+  const api={...deps,get,all,run,tx,iso,now,access,event,batch,detail,catalog,preview,options,taskList,allowed,fail,id,href,owner};
+  async function fromQueue(uid,cursor=0){
+    if(!await owner(uid))fail('DENIED',403);
+    const rows=await all(`SELECT rowid AS seq,video_id,title,url,job_id,channel_title,duration_sec,asr_zip_sha256
+      FROM media_jobs j WHERE rowid>? AND asr_zip_sha256 IS NOT NULL AND mentor_json IS NULL
+      AND NOT EXISTS(SELECT 1 FROM mentor_assets a WHERE a.zip_sha=j.asr_zip_sha256 AND a.user_id=?)
+      ORDER BY rowid LIMIT 10`,[Number(cursor)||0,uid]);
+    let count=0;
+    const failed=[];
+    for(const j of rows){
+      try{
+        const bytes=await fs.promises.readFile(await queue.asrZipPath(j.job_id));
+        await ingest({user_id:uid},{playlist_id:'server_queue',playlist:'LinguistPro',video_id:j.video_id,
+          position:j.seq,url:videoUrl(j.video_id),channel:j.channel_title,title:j.title||j.video_id,duration_sec:j.duration_sec,
+          sha256:j.asr_zip_sha256},bytes);
+        count++;
+      }catch(e){failed.push({job_id:j.job_id,code:e.code||'READ_FAILED'});}
+    }
+    return {count,failed,next:rows.length===10?rows.at(-1).seq:null};
+  }
+  async function download(uid,id) {
+    const row=await get('SELECT archive,video_id FROM mentor_assets WHERE user_id=? AND asset_id=?',[uid,id]);
+    if(!row)fail('NOT_FOUND',404);
+    return row;
+  }
+  return {link,device,revoke,ingest,options,catalog,grant,handoff,receipts,batch,preview,personalize,start,overview,detail,access,download,fromQueue,
+    ...require('./mentorWork').createMentorWork(api)};
+}
+module.exports={createMentorLibrary};

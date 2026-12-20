@@ -1224,6 +1224,52 @@ function createPublicationRepo(options = {}) {
       return writeNarrowEdition(actor, dailyCommands(published.structure, ref, retireKeys), dailyCommands(draftBase, ref, retireKeys), draft.revision);
     }, beforeCommit);
   }
+  // A playlist lesson adds only its own references. Keep the positions of every
+  // unrelated item, including changes that exist solely in the owner's draft.
+  async function publishMentorAddition(actor, { ref, config, remove = false }, opts, beforeCommit) {
+    mediathequeOwner(actor);
+    const targets = [...config.collections, ...(config.create ? [config.create.id] : [])];
+    if (!targets.length || ref?.kind !== 'public') fail('PUBLICATION_INPUT_INVALID',400);
+    return withIdempotency(actor,'MEDIATHEQUE_MENTOR_ADD',opts,{ref,config,remove},async () => {
+      const published = await getPublicMediatheque();
+      const findRef=(slug,workId)=>published.items.find(x=>x.ref.slug===slug && x.ref.workId===workId)?.ref;
+      const current=findRef(ref.slug,ref.workId);
+      if(!current || (ref.snapshotHash && current.snapshotHash!==ref.snapshotHash)) fail('MEDIATHEQUE_REFERENCE_UNAVAILABLE',409);
+      const key=Mediatheque.refKey(current);
+      const draft=await getMediathequeDraft(actor);
+      const ranks = new Map([[key,config.ordinal || 0]]);
+      const siblings = await dbAll(database,`SELECT t.ordinal,j.published_slug,j.published_work_id FROM mentor_tasks t
+        JOIN media_jobs j ON j.job_id=t.job_id WHERE t.batch_id=? AND j.status='published'`,[config.batch_id]);
+      for (const x of siblings) {
+        const sibling=findRef(x.published_slug,x.published_work_id);
+        if(sibling) ranks.set(Mediatheque.refKey(sibling),x.ordinal);
+      }
+      function apply(structure,isDraft) {
+        let s=structure;
+        const command = cmd=>{s=Mediatheque.command(s,cmd,{publicOnly:true});};
+        for(const cid of targets) {
+          if(!s.collections.some(c=>c.id===cid)) {
+            if(isDraft && published.structure.collections.some(c=>c.id===cid)) continue;
+            if(remove) continue;
+            if(config.create?.id!==cid)fail('MEDIATHEQUE_REFERENCE_UNAVAILABLE',409);
+            if(config.create.categoryId && !s.categories.some(c=>c.id===config.create.categoryId)) {
+              if(isDraft)continue;
+              fail('MEDIATHEQUE_REFERENCE_UNAVAILABLE',409);
+            }
+            command({type:'collection.create',...config.create});
+          }
+          if(remove){command({type:'items.remove',target:'collection',id:cid,keys:[key]});continue;}
+          command({type:'items.add',target:'collection',id:cid,references:[current]});
+          const keys=s.collections.find(c=>c.id===cid).items;
+          const sorted=keys.filter(k=>ranks.has(k)).sort((a,b)=>ranks.get(a)-ranks.get(b));
+          let i=0;
+          command({type:'items.order',target:'collection',id:cid,keys:keys.map(k=>ranks.has(k)?sorted[i++]:k)});
+        }
+        return s;
+      }
+      return writeNarrowEdition(actor,apply(published.structure,false),apply(draft.revision?draft.structure:published.structure,true),draft.revision);
+    },beforeCommit);
+  }
   // «Разложить» (docs/superpowers/specs/2026-11-28-mediatheque-daily-sorting-design.md): the owner places one material
   // into public topics/collections at once — the same narrow edition as dot's, so no other draft edit gets published.
   // places = the whole wanted set; a place the owner already removed in the draft is skipped there.
@@ -1892,7 +1938,7 @@ function createPublicationRepo(options = {}) {
     withdraw, restore, rollback,
     getMediathequeDraft, getPublicMediatheque, searchSpokenExamples, saveMediathequeDraft, undoMediathequeDraft, repairMediathequeDraft, publishMediatheque, rollbackMediatheque,
     prepareMediathequeArchive, attachMediathequeMedia, copyMediathequeArchive, abandonActiveDraft,
-    publishMediathequeDailyAddition, withdrawMediathequeDailyItem, placeMediathequeItem, sweepMediathequeDaily,
+    publishMediathequeDailyAddition, publishMentorAddition, withdrawMediathequeDailyItem, placeMediathequeItem, sweepMediathequeDaily,
     recordMaterialRights: (actor,corpusId,input,opts)=>applyRightsPreset(actor,corpusId,input,opts,true),
     deleteMediathequeMaterials, discardMediathequePendingImport, updateMediathequeMaterial, mediathequeMaterialArchive,
     correctMediathequeRows, rollbackCorrections, listCorrectionBatches, mediathequeExclusive,

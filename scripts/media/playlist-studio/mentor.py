@@ -1,0 +1,307 @@
+"""Scoped Playlists connection. Only the ASR ZIP and its source metadata leave the PC."""
+import base64
+import ctypes
+from ctypes import wintypes
+import hashlib
+import json
+import os
+from pathlib import Path
+import queue
+import re
+import secrets
+import threading
+import time
+import tkinter as tk
+from tkinter import ttk
+import urllib.error
+import urllib.request
+import webbrowser
+
+from archive import BASE, directory, read, save, VIDEO_ID
+from playlist_view import inspect_files, video_url
+
+SITE = "https://linguistpro.kolosei.com"
+STATE = Path(os.environ["LOCALAPPDATA"]) / "LinguistPro" / "Playlists" / "connection.json"
+LABELS = {"stored":"Передан", "waiting":"Назначен", "asr_ready":"У редактора",
+          "working":"В работе", "dot_taken":"В работе", "publishing":"Публикация",
+          "needs_review":"На проверке", "published":"Урок ↗", "delivered":"Личный ↗",
+          "failed_publish":"Ошибка", "declined":"Отклонён", "withdrawn":"Снят", "cancelled":"Отменён"}
+
+
+class Blob(ctypes.Structure):
+    _fields_ = [("size", wintypes.DWORD), ("ptr", ctypes.POINTER(ctypes.c_ubyte))]
+
+
+def protect(data, decrypt=False):
+    # Per-Windows-user DPAPI. No plaintext token in files, logs or browser links.
+    raw = (ctypes.c_ubyte * len(data)).from_buffer_copy(data)
+    src, out = Blob(len(data), raw), Blob()
+    fn = ctypes.windll.crypt32.CryptUnprotectData if decrypt else ctypes.windll.crypt32.CryptProtectData
+    if not fn(ctypes.byref(src), None, None, None, None, 1, ctypes.byref(out)):
+        raise OSError("Не удалось прочитать подключение Windows")
+    try:
+        return ctypes.string_at(out.ptr, out.size)
+    finally:
+        ctypes.windll.kernel32.LocalFree(out.ptr)
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+class TransferError(Exception):
+    pass
+
+
+def send(token, method, body, meta=None):
+    if not re.fullmatch("lppl_[a-f0-9]{64}", token):
+        raise TransferError("Подключите ПК")
+    headers = {"Authorization":"Bearer "+token,"Content-Type":"application/json"}
+    if meta is None:
+        body = json.dumps(body).encode()
+    else:
+        headers.update({"Content-Type":"application/zip",
+                        "X-LP-Archive":base64.urlsafe_b64encode(json.dumps(meta,ensure_ascii=False).encode()).decode()})
+    req = urllib.request.Request(SITE+"/api/mentor-archive/device/"+method, data=body, headers=headers)
+    try:
+        with urllib.request.build_opener(NoRedirect).open(req, timeout=70) as response:
+            result=json.load(response)
+        if not result.get("ok"):
+            raise TransferError("Сервер не принял запрос")
+        return result
+    except urllib.error.HTTPError as err:
+        codes={401:"Подключите ПК на сайте",403:"Проверьте доступ и синхронизацию библиотеки",
+               409:"Другой архив этого источника уже загружен",413:"Превышен объём архива",
+               422:"Проверьте целостность архива и источник",429:"Пауза сервера, повторите позже"}
+        raise TransferError(codes.get(err.code,"Ошибка сервера, повторите позже")) from None
+    except (ValueError,OSError):
+        raise TransferError("Нет связи с сервером") from None
+
+
+def upload(token, data, item):
+    root=directory(data)
+    vid=item["video_id"]
+    archive=inspect_files(root,vid).archive
+    if not archive or archive.stat().st_size>50*1024*1024:
+        raise TransferError("Нужен готовый архив ASR до 50 МиБ")
+    body=archive.read_bytes()
+    run=read(root/"last-run.json",{}).get("results",{}).get(vid,{})
+    meta=dict(video_id=vid, url=video_url(vid),title=item["title"][:500],channel=data["channel"][:200],
+              duration_sec=item.get("duration_sec"),playlist_id=data["playlist_id"],playlist=data["title"][:300],
+              position=item["index"],sha256=hashlib.sha256(body).hexdigest(),
+              retry_seconds=run.get("retry_seconds") if run.get("zip")==archive.name else None)
+    return send(token,"archive",body,meta)
+
+
+class Connection:
+    def __init__(self, app):
+        self.app=app
+        self.win=app.win
+        self.state=read(STATE,{})
+        self.token=""
+        try:
+            if self.state.get("key"):
+                self.token=protect(base64.b64decode(self.state["key"]),True).decode()
+        except (ValueError,OSError):
+            self.state={}
+        self.linked=False
+        self.receipts={}
+        self.queue=queue.Queue()
+        self.retry_at=0
+        self.syncing=False
+        self.auto=tk.BooleanVar(value=bool(self.token and self.state.get("auto")))
+        self.note=tk.StringVar(value="Архивы остаются на ПК")
+        self.connection=None
+        self.next_check=0
+        self.win.after(300,self.poll)
+
+    def layout(self,bar,button):
+        self.connect=button(bar,"Подключить ПК",self.pair)
+        self.transfer=button(bar,"Передать наставнику",self.assign,primary=True)
+        self.check=ttk.Checkbutton(bar,text="Новые ASR в облако",variable=self.auto,command=self.enable_auto)
+        self.check.pack(side="left",padx=6)
+        ttk.Label(bar,textvariable=self.note,foreground="#486364",anchor="e",width=32).pack(side="right",expand=True,fill="x")
+        self.controls()
+
+    def controls(self):
+        self.connect.configure(text="Архив на сайте ↗" if self.linked else "Подключить ПК")
+        self.check.configure(state="normal" if self.linked else "disabled")
+        self.transfer.configure(state="normal" if not self.syncing and self.app.chosen and not self.app.busy else "disabled")
+
+    def pair(self):
+        if self.linked:
+            webbrowser.open_new_tab(SITE+"/mediatheque.html?mentor=archive")
+            return
+        if not self.token or self.state.get("connected"):
+            self.token="lppl_"+secrets.token_hex(32)
+            self.auto.set(False)
+            self.state={"key":base64.b64encode(protect(self.token.encode())).decode()}
+            save(STATE,self.state)
+        fingerprint=hashlib.sha256(self.token.encode()).hexdigest()
+        self.note.set("Сверьте код "+fingerprint[:8].upper()+" на сайте")
+        webbrowser.open_new_tab(SITE+"/mediatheque.html?mentor_pair="+fingerprint)
+        self.next_check=0
+
+    def enable_auto(self):
+        self.state["auto"]=bool(self.auto.get() and self.linked)
+        if not self.state["auto"]:
+            self.state.pop("pending",None)
+        save(STATE,self.state)
+        self.note.set("Только новые ASR · без публикации" if self.auto.get() else "Передача по кнопке")
+
+    def change_list(self):
+        self.receipts.clear()
+        self.next_check=0
+
+    def key(self):
+        return self.app.data["playlist_id"] if self.app.data else ""
+
+    def label(self,vid):
+        status=self.receipts.get(vid,{}).get("status")
+        return LABELS.get(status,"—")
+
+    def follow(self,vid):
+        if vid not in self.receipts:
+            return
+        url=self.receipts[vid].get("url")
+        if not url or not url.startswith("/library.html?"):
+            url="/mediatheque.html?mentor=orders"
+        webbrowser.open_new_tab(SITE+url)
+
+    def assign(self):
+        if not self.linked:
+            self.pair()
+            return
+        eligible=[item for item in self.app.items.values() if item["video_id"] in self.app.chosen and
+                  self.app.files.get(item["video_id"]) and self.app.files[item["video_id"]].archive]
+        if not eligible:
+            self.note.set("Сначала подготовьте ASR выбранных видео")
+            return
+        popup=tk.Toplevel(self.win)
+        popup.title("Передать наставнику")
+        popup.transient(self.win)
+        box=ttk.Frame(popup,padding=20)
+        box.pack()
+        ttk.Label(box,text=f"Готовые ASR   ·   {len(eligible)} из {len(self.app.chosen)}",font=("Segoe UI",13,"bold")).pack(anchor="w")
+        ttk.Label(box,text="На сайт отправятся архивы распознавания и ссылки YouTube. Видео и звук останутся на ПК. Наставника, коллекцию и публикацию вы выберете на сайте.",wraplength=450,justify="left").pack(pady=12,anchor="w")
+        actions=ttk.Frame(box)
+        actions.pack(fill="x")
+        def start(mode):
+            popup.destroy()
+            self.enqueue(eligible,mode)
+        for title,mode in [("Только в архив","store"),("Собрать курс","course"),("Создать задание","assign")]:
+            ttk.Button(actions,text=title,style="Main.TButton" if mode=="assign" else "TButton",
+                       command=lambda m=mode:start(m)).pack(side="left",padx=3)
+        popup.bind("<Escape>",lambda _e:popup.destroy())
+        popup.grab_set()
+
+    def new_asr(self,vid):
+        if self.token and self.auto.get() and self.app.asr.get() and self.app.files[vid].archive:
+            pending=self.state.setdefault("pending",{}).setdefault(self.key(),[])
+            if vid not in pending:
+                pending.append(vid)
+                save(STATE,self.state)
+            self.retry_at=0
+
+    def enqueue(self,items,mode,source=None):
+        data=source or self.app.data
+        key=data["playlist_id"]
+        if not self.token or not items:
+            return
+        if self.syncing:
+            return
+        self.syncing=True
+        self.controls()
+        token=self.token
+        def worker():
+            ids,errors=[],[]
+            url=None
+            try:
+                for i,item in enumerate(items,1):
+                    self.queue.put(("note",f"Передаю ASR   {i} из {len(items)}"))
+                    try:
+                        ids.append(upload(token,data,item)["asset_id"])
+                        self.queue.put(("stored",(key,item["video_id"],token)))
+                    except (OSError,ValueError,TransferError,KeyError) as e:
+                        errors.append(str(e)[:100])
+                    if i<len(items):
+                        time.sleep(.45)
+                if ids and mode!="store" and not errors:
+                    receipt=send(token,"handoff",dict(ids=ids,playlist_id=key,course=mode=="course"))
+                    if re.fullmatch(r"mb_[0-9a-f]{32}",receipt.get("batch_id","")):
+                        url=SITE+"/mediatheque.html?mentor_request="+receipt["batch_id"]
+            except (TransferError,ValueError,OSError) as e:
+                errors.append(str(e)[:100])
+            finally:
+                note=f"В архиве {len(ids)} из {len(items)}"
+                if errors:
+                    note+=" · "+errors[0]
+                self.queue.put(("sent",(note,url)))
+        threading.Thread(target=worker,daemon=True).start()
+
+    def poll(self):
+        while not self.queue.empty():
+            kind,value=self.queue.get()
+            if kind=="stored":
+                key,vid,token=value
+                pending=self.state.get("pending",{}).get(key,[])
+                if self.token==token and vid in pending:
+                    pending.remove(vid)
+                    save(STATE,self.state)
+            elif kind=="sent":
+                self.syncing=False
+                self.next_check=0
+                self.retry_at=time.monotonic()+60
+                self.note.set(value[0])
+                if value[1]:
+                    webbrowser.open_new_tab(value[1])
+            elif kind=="note":
+                self.note.set(value)
+            elif kind=="status":
+                self.connection=None
+                key,token,items,error=value
+                if token!=self.token or key!=self.key():
+                    continue
+                if error:
+                    if "Подключите" in error:
+                        self.linked=False
+                        self.receipts.clear()
+                        if self.state.get("connected"):
+                            self.note.set(error)
+                    elif not self.syncing:
+                        self.note.set(error)
+                else:
+                    if not self.linked:
+                        self.note.set("ПК подключён · архивы "+("автоматически" if self.auto.get() else "по кнопке"))
+                        self.state["connected"]=True
+                        save(STATE,self.state)
+                    self.linked=True
+                    updated={row["video_id"]:row for row in items if VIDEO_ID.fullmatch(row.get("video_id",""))}
+                    if self.receipts!=updated:
+                        self.receipts=updated
+                        self.app.render(keep=True)
+            self.controls()
+        if self.linked and self.auto.get() and not self.syncing and time.monotonic()>=self.retry_at:
+            self.retry_at=time.monotonic()+60
+            for key,ids in self.state.get("pending",{}).items():
+                if not ids or not re.fullmatch(r"[\w-]{8,96}",key):
+                    continue
+                data=read(BASE/key/"playlist.json")
+                if data and data.get("playlist_id")==key:
+                    ready=[v for v in data["items"] if not v["reason"] and v["video_id"] in ids]
+                    if ready:
+                        self.enqueue(ready,"store",data)
+                        break
+        if self.token and not self.connection and time.monotonic()>=self.next_check:
+            key,token=self.key(),self.token
+            self.next_check=time.monotonic()+(35 if self.linked or self.state.get("connected") else 6)
+            def fetch():
+                try:
+                    rows=send(token,"status",dict(playlist_id=key))["items"]
+                    self.queue.put(("status",(key,token,rows,None)))
+                except (TransferError,KeyError) as e:
+                    self.queue.put(("status",(key,token,[],str(e))))
+            self.connection=threading.Thread(target=fetch,daemon=True)
+            self.connection.start()
+        self.win.after(450,self.poll)

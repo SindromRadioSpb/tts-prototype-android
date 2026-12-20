@@ -400,6 +400,18 @@ async function restoreArtifact(userId, { artifact_key, kind = KIND } = {}) {
 // + tombstones. Возвращает счётчики для audit; провал — вверх (роут отвечает 500 PURGE_FAILED).
 async function purgeAllForUser(userId) {
   const db = getDb(); if (!db) throw new Error("DB_NOT_AVAILABLE");
+  if (await dbGet(db,"SELECT 1 ok FROM sqlite_master WHERE type='table' AND name='mentor_assets'")) {
+    // Private drafts and credentials cannot survive withdrawal of library sync.
+    // Owner editorial source archives are independent from personal lessons.
+    await dbRun(db, "DELETE FROM mentor_batches WHERE user_id=? AND json_extract(json,'$.audience')='private'",[userId]);
+    await dbRun(db, "UPDATE mentor_assets SET grant_to='' WHERE user_id=? AND grant_to LIKE 'assistant:%'",[userId]);
+    const own=await dbGet(db,"SELECT 1 ok FROM users WHERE id=? AND role='owner'",[userId]);
+    if (!own) {
+      await dbRun(db,'DELETE FROM mentor_batches WHERE user_id=?',[userId]);
+      await dbRun(db,'DELETE FROM mentor_assets WHERE user_id=?',[userId]);
+      await dbRun(db,'DELETE FROM mentor_devices WHERE user_id=?',[userId]);
+    }
+  }
   const a = await dbRun(db, `DELETE FROM learner_artifacts WHERE user_id = ?`, [userId]);
   const t = await dbRun(db, `DELETE FROM artifact_tombstones WHERE user_id = ?`, [userId]);
   return { artifacts: (a && a.changes) || 0, tombstones: (t && t.changes) || 0 };

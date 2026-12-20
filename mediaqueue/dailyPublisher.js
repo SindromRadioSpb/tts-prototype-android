@@ -33,7 +33,7 @@ async function retryWriteContention(work, wait) {
 }
 
 
-function createDailyPublisher({ repo, queue, ownerActor, now = () => Date.now(), log = () => {}, wait = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
+function createDailyPublisher({ repo, queue, ownerActor, mentor = null, now = () => Date.now(), log = () => {}, wait = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
   const day = () => new Date(now()).toISOString().slice(0, 10);
   // One publication at a time: the steps share the corpus draft and the Mediatheque structure (review M2-I3).
   // The repository's queue is shared with dot's corrections (spec 2026-12-01-dot-corrections): both edit the corpus draft.
@@ -52,6 +52,9 @@ function createDailyPublisher({ repo, queue, ownerActor, now = () => Date.now(),
       return { job: begun.job, material: { slug: begun.job.published_slug, workId: begun.job.published_work_id, title: item ? item.title : null }, repeat: true };
     }
     const job = begun.job;
+    const cfg = job.mentor;
+    const permanent = !!(cfg && (cfg.collections.length || cfg.create));
+    const slug = permanent ? 'media-' + sha('mentor:' + (cfg.create?.id || cfg.collections[0])).slice(0,20) : DAILY_SLUG;
     const o = step => ({ idempotencyKey: `mq-${job.job_id}-${begun.uploadNo}-${step}` });
     let owner, copiedSource = null, corpusPublished = false, stage = 'owner';
     try {
@@ -63,8 +66,8 @@ function createDailyPublisher({ repo, queue, ownerActor, now = () => Date.now(),
       const prepared = await repo.prepareMediathequeArchive(owner, archiveBytes, { mode: 'youtube', youtubeUrl: job.url, asrWords })
         .catch(e => { throw e && e.code ? e : coded('MATERIAL_ARCHIVE_INVALID', 400); });
       stage = 'corpus';
-      let corpus = (await repo.listPublisherCorpora(owner)).find(c => c.slug === DAILY_SLUG);
-      if (!corpus) corpus = await repo.createCorpus(owner, { slug: DAILY_SLUG, title: DAILY_VIDEO.title, description: '' }, o('corpus'));
+      let corpus = (await repo.listPublisherCorpora(owner)).find(c => c.slug === slug);
+      if (!corpus) corpus = await repo.createCorpus(owner, { slug, title: permanent ? (cfg.create?.title || cfg.collection_title || job.title) : DAILY_VIDEO.title, description: '' }, o('corpus'));
       const fresh = async () => {
         let d = await repo.getPublisherCorpus(owner, corpus.corpus_id);
         if (!d.draft) { await repo.createRevisionDraft(owner, corpus.corpus_id, o('revision-' + Date.now())); d = await repo.getPublisherCorpus(owner, corpus.corpus_id); }
@@ -73,14 +76,14 @@ function createDailyPublisher({ repo, queue, ownerActor, now = () => Date.now(),
       const listLive = async () => (await repo.getPublicMediatheque()).items;
       const target = workIdOf('archive_' + prepared.contentRoot);
       let items = await listLive();
-      const live = new Set(items.filter(i => i.ref.slug === DAILY_SLUG).map(i => i.ref.workId));
+      const live = new Set(items.filter(i => i.ref.slug === slug).map(i => i.ref.workId));
       if (!live.has(target)) {
         // A copy that a crashed upload left in the draft is dropped first, so it is never published by this job (M2-I2).
         let detail = await fresh();
         const extras = (detail.items || []).filter(i => !live.has(workIdOf(i.source_work_id)));
         if (extras.length > 1) throw coded('MEDIA_DAILY_DRAFT_BUSY', 409, { extras: extras.length });
         if (extras.length === 1) {
-          await repo.discardMediathequePendingImport(owner, { slug: DAILY_SLUG, sourceWorkId: extras[0].source_work_id }, o('residue'));
+          await repo.discardMediathequePendingImport(owner, { slug, sourceWorkId: extras[0].source_work_id }, o('residue'));
           detail = await fresh();
         }
         stage = 'copy';
@@ -102,23 +105,24 @@ function createDailyPublisher({ repo, queue, ownerActor, now = () => Date.now(),
       }
       // Already public (an earlier upload of this archive stopped after the corpus publish, M2-I1): go on from here.
       stage = 'find-public-work';
-      const item = items.find(i => i.ref.slug === DAILY_SLUG && i.ref.workId === target);
+      const item = items.find(i => i.ref.slug === slug && i.ref.workId === target);
       if (!item) throw coded('MEDIA_PUBLISH_RETRY', 409, { code: 'NOT_PUBLIC_AFTER_PUBLISH' });
       // Materials of dot older than 30 days leave «Видео дня» (they stay public in their corpus).
       stage = 'finalize';
-      const old = await queue.retireCandidates(new Date(now() - RETIRE_AFTER_MS).toISOString());
+      const old = permanent ? [] : await queue.retireCandidates(new Date(now() - RETIRE_AFTER_MS).toISOString());
       const retireKeys = old.map(r => items.find(i => i.ref.slug === r.published_slug && i.ref.workId === r.published_work_id))
         .filter(Boolean).map(i => Mediatheque.refKey(i.ref));
       let done;
-      await retryWriteContention(() => repo.publishMediathequeDailyAddition(owner, { ref: item.ref, retireKeys }, o('daily'), async transactionDb => {
-        done = await queue.markPublished(job.job_id, { slug: DAILY_SLUG, workId: target }, transactionDb);
+      const place = permanent ? repo.publishMentorAddition : repo.publishMediathequeDailyAddition;
+      await retryWriteContention(() => place(owner, { ref: item.ref, retireKeys, config:cfg }, o('daily'), async transactionDb => {
+        done = await queue.markPublished(job.job_id, { slug, workId: target }, transactionDb);
       }), wait);
-      log(`media-queue: ${job.video_id} published as ${DAILY_SLUG}/${target} by ${editorId}`);
-      return { job: done, material: { slug: DAILY_SLUG, workId: target, title: item.title }, repeat: false };
+      log(`media-queue: ${job.video_id} published as ${slug}/${target} by ${editorId}`);
+      return { job: done, material: { slug, workId: target, title: item.title }, repeat: false };
     } catch (e) {
       // A copy that did not reach the public edition is dropped now, so it cannot ride along with the next job.
       if (copiedSource && !corpusPublished) {
-        await repo.discardMediathequePendingImport(owner, { slug: DAILY_SLUG, sourceWorkId: copiedSource }, o('rollback')).catch(() => {});
+        await repo.discardMediathequePendingImport(owner, { slug, sourceWorkId: copiedSource }, o('rollback')).catch(() => {});
       }
       const raw = String(e && e.code || '');
       let err;
@@ -132,7 +136,15 @@ function createDailyPublisher({ repo, queue, ownerActor, now = () => Date.now(),
       throw err;
     }
   }
-  const publish = (...a) => exclusive(() => publishNow(...a));
+  const publish = (jobId,editorId,bytes,approval=null) => exclusive(async () => {
+    const job=await queue.get(jobId);
+    if(job?.mentor && job.status!=='published') {
+      if(!mentor) throw new MediaQueueError('MENTOR_UNAVAILABLE',503);
+      const pending=await mentor().checkPublication(job,editorId,bytes,approval);
+      if(pending)return pending;
+    }
+    return publishNow(jobId,editorId,bytes);
+  });
   // The owner's «Снять» (spec §5.5): the material leaves «Видео дня» in the edition and the draft. It stays in its
   // corpus; deleting it for good is the Mediatheque's own «Удалить» command.
   const withdraw = jobId => exclusive(() => withdrawNow(jobId));
@@ -141,6 +153,11 @@ function createDailyPublisher({ repo, queue, ownerActor, now = () => Date.now(),
     if (!job) throw new MediaQueueError('MEDIA_JOB_NOT_FOUND', 404);
     if (job.status !== 'published') throw new MediaQueueError('MEDIA_JOB_STATE', 409);
     const owner = await ownerActor();
+    if(job.mentor && (job.mentor.collections.length || job.mentor.create)){
+      const ref={kind:'public',slug:job.published_slug,workId:job.published_work_id};
+      await repo.publishMentorAddition(owner,{ref,config:job.mentor,remove:true},{idempotencyKey:'unplace-'+jobId});
+      return queue.withdraw(jobId);
+    }
     const pub = await repo.getPublicMediatheque();
     const item = pub.items.find(i => i.ref.slug === job.published_slug && i.ref.workId === job.published_work_id);
     const dailyCat = pub.structure.categories.find(c => c.id === DAILY_VIDEO.id);

@@ -183,7 +183,7 @@ function mountMediaQueueRoutes(app, { queue, relayAuth, resolveUser, readPlaylis
     const links = job => job && { ...job, ...(translationReview ? { translation_review: '/api/media-queue/editor/jobs/' + job.job_id + '/translation-review' } : {}), asr_zip: '/api/media-queue/editor/jobs/' + job.job_id + '/asr-zip', archive: '/api/media-queue/editor/jobs/' + job.job_id + '/archive' };
     app.get('/api/media-queue/editor/jobs/next', read, noStore, async (req, res) => {
       const actor = await editorFor(req, res, { ownerMay: true }); if (!actor) return;
-      try { res.json({ ok: true, job: links(await queue.nextForDot()), task: task.meta() }); } catch (e) { send(res, e); }
+      try { res.json({ ok: true, job: links(await queue.nextForDot(actor.editor_id)), task: task.meta() }); } catch (e) { send(res, e); }
     });
     // Downloading the ASR ZIP takes the job for 4 hours.
     app.get('/api/media-queue/editor/jobs/:id/asr-zip', read, noStore, async (req, res) => {
@@ -200,6 +200,10 @@ function mountMediaQueueRoutes(app, { queue, relayAuth, resolveUser, readPlaylis
       const actor = req.mqEditor;
       try {
         const r = await dailyPublisher.publish(req.params.id, actor.editor_id, Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0));
+        if(r.pending_review){
+          audit('media_job_awaiting_review',actor.id,{job_id:r.job.job_id},req.ip);
+          return res.status(202).json({ok:true,job:r.job,pending_review:true,quality:r.quality});
+        }
         audit('media_job_published', actor.id, { job_id: r.job.job_id, editor: actor.id, slug: r.material.slug, work_id: r.material.workId, repeat: !!r.repeat }, req.ip);
         res.json({ ok: true, job: r.job, material: r.material });
         if (translationReview?.observe && !r.repeat) Promise.resolve().then(() => translationReview.observe(r.job.job_id)).catch(() => {});
