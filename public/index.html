@@ -2037,7 +2037,7 @@ body:not(.room-mode) #tableContainer > #proTable:not(.tbl-edit-mode) .col-action
 /* R2 (owner D3): the next glyph after the last word; 44px target via negative margins. */
 #proTable .rm-w.smk-word-active {
   transition: none;
-  background: #f7b733; color: #1a1205; border-radius: 4px; box-shadow: 0 0 0 2px rgba(247,183,51,.45);
+  background: var(--smk-highlight); color: var(--smk-ink); border-radius: 4px; box-shadow: 0 0 0 2px rgba(247,183,51,.45);
 }
 .smk-row-replay {
   display: inline-flex; align-items: center; justify-content: center; vertical-align: middle;
@@ -3438,8 +3438,7 @@ body:not(.theme-light) .row-note-btn .row-note-btn-count { color: var(--theme-bg
 
 /* Media row fallback: only a sounding single segment with no validated word layer. */
 #proTable tbody tr.smk-row-wordless:not(.row-error):not(.row-playing) > td {
-  --smk-line-wash: color-mix(in srgb, #f7b733 32%, var(--theme-bg-card));
-  background-image: linear-gradient(var(--smk-line-wash), var(--smk-line-wash)) !important;
+  background-image: linear-gradient(var(--smk-highlight), var(--smk-highlight)) !important;
 }
 
 /* 3) Selected (last played) */
@@ -11113,7 +11112,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 
 <!-- Общие стили морф-карточки ReaderMorph + палитра статусов слов (одна реализация с Залом,
      форк запрещён). После инлайн-<style>: при равной специфичности выигрывает карточный файл. -->
-<link rel="stylesheet" href="/css/reader-morph.css?v=1050">
+<link rel="stylesheet" href="/css/reader-morph.css?v=1081">
 
 <!-- ── Direction 2: theme bootstrap (apply BEFORE first paint, no FOWT) ── -->
 <script>
@@ -14212,7 +14211,7 @@ async function v3EnsureApkgExport() {
     // tests/i18n.smoke.js (Suite 10) валит сборку при расхождении.
     // Потребители: stale-tab guard транскрипции (studio-import.js), штамп
     // провенанса asr.codeVersion, source_client_version синка (cloud-sync.js).
-    window.APP_VERSION = "3.11.1080";
+    window.APP_VERSION = "3.11.1081";
 
     // ── LOCAL MODE (OPFS storage on device) ───────────────────────────────────
     // D5 kill switch: if a previous /api/client-config response stashed
