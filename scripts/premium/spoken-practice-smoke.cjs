@@ -155,6 +155,7 @@ async function seed() {
               return start.call(this);
             };
           });
+          await p.waitForSelector('#sample:visible');
           await p.click('#studyVoice');await p.waitForFunction(()=>window.studyWordPlayed===true);
           assert.match(await p.innerText('#playerNote'),/Синтезированная/);
           assert.ok(await p.isHidden('#player'));
@@ -338,6 +339,13 @@ async function seed() {
         assert.equal(await p.innerText('#entryMeaning'),'');
         assert.equal(await p.innerText('#expressionMeaning'),'школа');
         await p.screenshot({path:path.join(out,lang+'-phrase-'+width+'.png'),fullPage:false});
+        await p.waitForSelector('#sample:visible');
+        await p.click('#sample summary');
+        assert.equal((await p.innerText('#sampleWord')).normalize('NFC'),'בֵּית סֵפֶר'.normalize('NFC'));
+        await p.click('#samplePlay');
+        await p.waitForSelector('#samplePlay[aria-pressed=true]');
+        await p.waitForSelector('#samplePlay[aria-pressed=false]');
+        await p.click('#sample summary');
         await p.click('#expressionPlay');
         await p.waitForFunction(()=>window.fragment?.videoId==='LPtest12346');
         assert.deepEqual(await p.evaluate(()=>window.fragment),{videoId:'LPtest12346',startSeconds:10.5,endSeconds:11.5});
@@ -374,6 +382,12 @@ async function seed() {
         }
         await p.click('#chooseReading');
         await p.locator('#formList .reading-choice').filter({hasText:'книга'}).waitFor({timeout:25000});
+        await p.waitForSelector('.reading-play');
+        const hash=p.url();
+        await p.click('.reading-play');
+        await p.waitForSelector('.reading-play[aria-pressed=true]');
+        await p.waitForFunction(()=>!document.querySelector('.reading-play[aria-pressed=true]'));
+        assert.equal(p.url(),hash);
         await p.screenshot({path:path.join(out,lang+'-forms-'+width+'.png'),fullPage:false});
         await fits();
         await p.locator('#formList .reading-choice').filter({hasText:'рассказал'}).click();

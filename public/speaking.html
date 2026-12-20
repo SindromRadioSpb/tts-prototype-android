@@ -7,7 +7,7 @@
   <title>Аудиословарь · LinguistPro</title>
   <link rel="icon" href="/icons/icon-192.png">
   <link rel="stylesheet" href="/css/mediatheque.css?v=1055">
-  <link rel="stylesheet" href="/css/speaking.css?v=1072">
+  <link rel="stylesheet" href="/css/speaking.css?v=1073">
   <link rel="stylesheet" href="/css/live-key-settings.css?v=1067">
 </head>
 <body>
@@ -52,8 +52,23 @@
             <span data-t="asExpression"></span>
             <div><bdi id="expressionHe" dir="rtl" lang="he"></bdi>
               <span id="expressionMeaning" dir="ltr" lang="ru"></span></div>
-            <button id="expressionPlay" type="button" data-t="hearExpression" hidden></button>
+            <button id="expressionPlay" type="button" data-t="hearFromVideo" hidden></button>
           </div>
+          <details id="sample" hidden>
+            <summary data-t="studyExample"></summary>
+            <div class="sample-info">
+              <bdi id="sampleWord" dir="rtl" lang="he"></bdi>
+              <span id="sampleSound" lang="ru" dir="ltr"></span>
+              <span id="sampleMeaning" lang="ru" dir="ltr"></span>
+            </div>
+            <p dir="rtl" lang="he" id="sampleHe"></p>
+            <p dir="ltr" lang="ru" id="sampleRu"></p>
+            <div class="sample-controls">
+              <button id="sampleUnit" type="button"></button>
+              <button id="samplePlay" type="button" data-t="hearSample"></button>
+            </div>
+            <p class="small-note" data-t="sampleSource"></p>
+          </details>
         </section>
         <div class="phrase">
           <div id="he" dir="rtl" lang="he"></div>
@@ -74,6 +89,7 @@
         </div>
         <div id="playerNote" role="status"></div>
         <div id="alternate" hidden>
+          <a id="watchSource" class="back" hidden target="_blank" rel="noopener noreferrer" data-t="watchSource"></a>
           <button type="button" id="tryOther" data-t="otherClip"></button>
           <button type="button" id="wordOnly" data-t="wordOnly"></button>
           <a class="back" id="tryLesson" href="/practice.html" data-t="guided"></a>
@@ -155,6 +171,7 @@
     <div class="stageHead"><h2 id="formTitle" data-t="wordForms"></h2><form method="dialog"><button id="closeReadings" type="submit">×</button></form></div>
     <p id="formStatus" role="status"></p>
     <div id="formList"></div>
+    <div id="sampleStatus" role="status"></div>
   </dialog>
   <dialog id="dialog" aria-labelledby="dialogTitle">
     <div class="stageHead"><h2 id="dialogTitle"></h2><form method="dialog"><button id="close">×</button></form></div>
@@ -188,7 +205,7 @@
   <script src="/js/transcribe-notice.js?v=1010"></script>
   <script src="/js/live-transcribe-client.js?v=1067"></script>
   <script src="/js/speaking-core.js?v=1072"></script>
-  <script src="/js/speaking-copy.js?v=1072"></script>
+  <script src="/js/speaking-copy.js?v=1073"></script>
   <script src="/js/live-key-settings.js?v=1068"></script>
   <script src="/js/speaking-voice.js?v=1072"></script>
   <script src="/js/speaking-skills.js?v=1072"></script>
@@ -196,7 +213,7 @@
   <script src="/js/practice-audio.js?v=1071"></script>
   <script src="/js/practice-bridge.js?v=1072"></script>
   <script src="/js/speaking-check.js?v=1072"></script>
-  <script src="/js/spoken-readings.js?v=1072"></script>
-  <script src="/js/speaking.js?v=1072"></script>
+  <script src="/js/spoken-readings.js?v=1073"></script>
+  <script src="/js/speaking.js?v=1073"></script>
 </body>
 </html>

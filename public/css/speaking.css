@@ -284,3 +284,23 @@ body[data-check] #entry,.shared-dialogue #entry,#entry.is-recalling { display:no
  .entry-head:has(#studyVoice:not([hidden])) #entryMeaning{flex:1 1 112px}
  .entry-head:has(#studyVoice:not([hidden])) #chooseReading{min-height:40px;background:none;border-color:transparent;color:var(--ml-accent);margin-inline-start:0;padding-inline:0}
 }
+
+/* A reading has a separate play action so hearing it does not navigate. */
+.reading-sound { display:grid; grid-template-columns:minmax(0,1fr) 44px; gap:6px; align-items:center }
+.reading-sound .reading-choice { padding-inline:10px; column-gap:8px }
+.reading-sound .reading-choice span { flex:1 1 72px }
+#studyVoice,.reading-play,.sample-controls button { transition:none }
+.ml-dark .reading-play,.ml-dark #studyVoice { color:#ccdefe }
+.reading-play { display:grid; place-items:center; padding:0; border-radius:50%; height:44px; width:44px; color:var(--ml-accent) }
+#studyVoice[aria-pressed=true],body .reading-play[aria-pressed=true],.sample-controls button[aria-pressed=true] { background:var(--ml-accent); color:var(--ml-paper); border-color:var(--ml-accent) }
+#sampleStatus,.small-note { font-size:.83rem; color:var(--ml-muted); margin-block:7px 0 }
+#sample { margin-top:6px; border-top:1px solid var(--ml-line) }
+#sample summary { padding:10px 0; min-height:44px; font-weight:550; color:var(--ml-text) }
+#sample .sample-info {display:flex; gap:6px 12px; flex-wrap:wrap; align-items:baseline }
+#sampleWord {font:600 1.32rem/1.6 'Noto Sans Hebrew',Arial,sans-serif}
+#sampleSound { color:var(--ml-muted) }
+#sampleHe { font:500 1.5rem/1.55 'Noto Sans Hebrew',Arial,sans-serif; text-align:center; color:var(--ml-text); text-wrap:balance; margin-block:12px 6px }
+#sampleRu { text-align:center; text-wrap:balance }
+.sample-controls { display:flex; gap:6px; justify-content:center; flex-wrap:wrap }
+.sample-controls button { flex:1 0 auto; padding:8px 9px; font-size:.92rem; max-width:100% }
+#watchSource { display:block; padding-block:10px; text-align:center; flex-basis:100% }

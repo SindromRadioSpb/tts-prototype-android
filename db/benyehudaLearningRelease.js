@@ -11,7 +11,18 @@ let cached;
 // new immutable body. The server sets the pointers here at start and after each correction; every reader of a body
 // (agent sentences, SEO page) resolves through publishedFile and so reads the corrected one.
 const live = new Map();
+let liveEpoch=0;
+function publicPointers(){
+  return {epoch:liveEpoch,pointers:Array.from(live,([id,p])=>[id,p.file,p.bundle_sha256])};
+}
+function isCurrentEpoch(n){return n===liveEpoch;}
+function lookup(rows) {
+  const index=new Map();
+  for(const item of rows||[]) if(!index.has(item.work_id)) index.set(item.work_id,item);
+  return index;
+}
 function setLive(workId, payload) {
+  liveEpoch++;
   const id = String(workId);
   if (payload && /^works\/\d{1,8}-[a-f0-9]{32}\.json$/.test(String(payload.file || '')) && /^[a-f0-9]{64}$/.test(String(payload.bundle_sha256 || ''))) live.set(id, payload);
   else live.delete(id);
@@ -36,14 +47,18 @@ function codePublishedFile(workId, manifestPath = MANIFEST) {
     if (!cached || cached.stamps !== stamps) {
       const bytes = fs.readFileSync(manifestPath), root = JSON.parse(fs.readFileSync(rootPath, 'utf8'));
       checkBody(bytes, root.release_manifest_sha256);
-      cached = { stamps, manifest: JSON.parse(bytes.toString('utf8')) };
+      const parsed=JSON.parse(bytes.toString('utf8'));
+      if(!Array.isArray(parsed.works))throw Error('Invalid learning manifest');
+      cached = { stamps, works:lookup(parsed.works), retained:lookup(parsed.retained_works) };
     }
-    manifest = cached.manifest;
+    manifest = cached;
   } else {
-    manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    const parsed=JSON.parse(fs.readFileSync(manifestPath,'utf8'));
+    if(!Array.isArray(parsed.works))throw Error('Invalid learning manifest');
+    manifest={works:lookup(parsed.works),retained:lookup(parsed.retained_works)};
   }
-  const work = manifest.works.find(item => item.work_id === String(workId));
-  const retained = !work && manifest.retained_works?.find(item => item.work_id === String(workId));
+  const work = manifest.works.get(String(workId));
+  const retained = !work && manifest.retained.get(String(workId));
   if (retained) {
     if (retained.body !== 'works/' + workId + '.json' || !/^[a-f0-9]{64}$/.test(retained.sha256)) throw new Error('Invalid retained work reference');
     return { name: path.basename(retained.body), sha256: retained.sha256 };
@@ -56,4 +71,4 @@ function codePublishedFile(workId, manifestPath = MANIFEST) {
 function checkBody(bytes, expected) {
   if (crypto.createHash('sha256').update(bytes).digest('hex') !== expected) throw new Error('Published work checksum mismatch');
 }
-module.exports = { publishedFile, codePublishedFile, setLive, checkBody };
+module.exports = { publishedFile, codePublishedFile, setLive, checkBody, publicPointers, isCurrentEpoch };

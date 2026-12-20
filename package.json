@@ -18,6 +18,7 @@
     "test:tts-browser-smoke": "node scripts/tts_browser_smoke.js",
     "test:api-smoke": "node scripts/api-smoke.js",
     "smoke:hebrew-practice": "node scripts/premium/adaptive-practice-smoke.cjs",
+    "smoke:hebrew-partners": "node scripts/premium/paired-practice-smoke.cjs --all",
     "test": "node scripts/test-unit.js",
     "course:validate": "node scripts/course/validate-course.cjs",
     "build:local-translit": "node scripts/build-local-translit.js",

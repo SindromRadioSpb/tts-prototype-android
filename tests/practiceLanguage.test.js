@@ -131,6 +131,18 @@ test('all public voices are byte-verified, paired with their cues, and downloada
       keys.add(refs[ref]);
     }
   }
+  const drills=require('../public/practice/reading-examples.json');
+  const index=require('../scripts/course/reading-voices.cjs').inventory(require('../content/course/reading-examples-he-ru.json'));
+  const block=drills.packs.readings;
+  const file=block.sha256+'.bin';files.add(file);
+  const bytes=fs.readFileSync(path.join(folder,file));
+  assert.equal(bytes.length,block.length);assert.equal(digest(bytes),block.sha256);
+  assert.deepEqual(drills.cards,require('../content/course/reading-examples-he-ru.json').cards);
+  assert.deepEqual(Object.keys(block.entries).sort(),Object.keys(index.refs).sort());
+  for(const [ref,[start,length]] of Object.entries(block.entries)){
+    assert.ok(length>1024 && start>=0 && start+length<=block.length);
+    assert.equal(digest(bytes.subarray(start,start+length)),drills.clips[ref]);
+  }
   assert.deepEqual(files,new Set(fs.readdirSync(folder)));
   assert.equal(keys.size,jobs.length);
 });

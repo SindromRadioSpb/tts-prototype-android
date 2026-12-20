@@ -16,6 +16,7 @@
   const forms=SpokenReadings.attach({
     state:()=>({current,occurrence,q,reading,prefixes,examples}),
     open:(word,variant)=>load(word,false,'',0,'',0,null,variant),
+    beforeSample:()=>{destroyPlayer();$('audio').pause();},
     stop:()=>{stopReference();$('audio').pause();}
   });
   let request, player, loading, playSerial=0;
@@ -34,6 +35,7 @@
     const l=wordLesson();
     $('situationLink').hidden=!l;
     $('studyVoice').hidden=!recordedWord();
+    forms.updateSample();
     if(!l)return;
     $('situationLink').href='/practice.html#'+new URLSearchParams({lesson:l.id,scene:'0',skill:'use',from:'word'});
     $('situationLink').textContent=t('practiceHall')+' · '+l.scenes[0].place+' ↗';
@@ -52,6 +54,14 @@
     $('alternate').hidden=false;
     $('tryOther').hidden=!nextClip();
     $('wordOnly').hidden=!current.matches[occurrence] || !!document.body.dataset.check;
+    $('wordOnly').textContent=t(forms.currentCard()?'hearStudy':'wordOnly');
+    const point=current.matches[occurrence]?.expression?.clip||current.matches[occurrence]?.clip||current.range;
+    const allowed=!document.body.dataset.check && point && /^[a-zA-Z0-9_-]{11}$/.test(current.videoId||'');
+    $('watchSource').hidden=!allowed;
+    if(allowed)$('watchSource').href='https://www.youtube.com/watch?'+new URLSearchParams({
+      v:current.videoId,t:Math.max(0,Math.floor(point[0]/1000)-1)+'s'
+    });
+    else $('watchSource').removeAttribute('href');
     const l=wordLesson();
     $('tryLesson').href=l?'/practice.html#'+new URLSearchParams({lesson:l.id,scene:'0',skill:'listen',from:'word'}):'/practice.html';
   }
@@ -67,6 +77,7 @@
     if(voice.busy()||document.body.dataset.check)return;
     const m=current.matches[occurrence];
     if(!m)return;
+    if(forms.hearCurrent(e.currentTarget,e.currentTarget===$('wordOnly')))return;
     const exact=current.he.slice(m.start,m.end);
     destroyPlayer();$('audio').pause();
     const serial=playSerial;
@@ -324,6 +335,7 @@
     playSerial++;
     clearInterval(watchPlayback);
     coursePlayer?.stop();
+    forms.stopSample();
     if(alternateAudio){alternateAudio.pause();alternateAudio=null;}
     $('alternate').hidden=true;
     loading?.abort();

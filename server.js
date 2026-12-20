@@ -871,7 +871,20 @@ app.get('/library.html', async (req, res, next) => {
   }
 });
 app.get('/robots.txt', (_req, res) => res.type('text').send('User-agent: *\nAllow: /\nDisallow: /api/\nAllow: /api/mediatheque$\nAllow: /api/public-corpora/\nAllow: /api/public-corpora$\nSitemap: https://linguistpro.kolosei.com/sitemap.xml\n'));
+// Authored public exercises and role invitations have no learner data.
+require('./public-pairs').install(app);
 app.get('/sitemap.xml', async (_req, res) => {
+  // Finish checking the large immutable books before fetching the latest
+  // publication and access snapshots. Do not cache a stale or failed scan.
+  const unavailable=()=>res.set({'Cache-Control':'no-store','Retry-After':'30'}).status(503).type('text/plain').send('Sitemap temporarily unavailable');
+  let books;
+  try {
+    books=await require('./lib/publicSitemap').currentBooks(DATA_DIR);
+  } catch {
+    console.warn('[public-work-seo] book index unavailable');
+    return unavailable();
+  }
+  if(res.destroyed)return;
   let items = [];
   try {
     const repo = getPublicationRepo();
@@ -890,8 +903,9 @@ app.get('/sitemap.xml', async (_req, res) => {
   } catch (error) {
     console.warn('[public-work-seo] public media omitted from sitemap:', error && error.message);
   }
+  if(!require('./db/benyehudaLearningRelease').isCurrentEpoch(books.epoch))return unavailable();
   res.set('Cache-Control', 'public, max-age=300, must-revalidate');
-  return res.type('application/xml').send(publicWorkSeo.sitemap(items, DATA_DIR));
+  return res.type('application/xml').send(publicWorkSeo.formatSitemap(items,books.ids));
 });
 // O-019: versioned URLs this build did not ship (a rolling deploy's other container) are never cached.
 const STATIC_SHIPPED_VERSIONS = parsePrecacheVersions(fs.readFileSync(path.join(__dirname, "public", "sw.js"), "utf8"));
@@ -1408,26 +1422,30 @@ const SHELL_INTEGRITY_PATHS = [
   "/practice.html",
   "/practice/course.json?v=1070",
   "/practice/clips.json?v=1070",
-  "/css/practice.css?v=1072",
-  "/js/practice-language.js?v=1070",
+  "/practice/reading-examples.json?v=1073",
+  "/css/together.css?v=1073",
+  "/js/together-copy.js?v=1073",
+  "/js/together.js?v=1073",
+  "/css/practice.css?v=1073",
+  "/js/practice-language.js?v=1073",
   "/js/practice-program.js?v=1070",
   "/js/practice-device.js?v=1070",
   "/js/practice-audio.js?v=1071",
-  "/js/practice-copy.js?v=1072",
-  "/js/practice-ui.js?v=1072",
-  "/js/practice-panels.js?v=1072",
-  "/js/practice.js?v=1072",
-  "/css/speaking.css?v=1072",
+  "/js/practice-copy.js?v=1073",
+  "/js/practice-ui.js?v=1073",
+  "/js/practice-panels.js?v=1073",
+  "/js/practice.js?v=1073",
+  "/css/speaking.css?v=1073",
   "/js/speaking-core.js?v=1072",
-  "/js/speaking-copy.js?v=1072",
+  "/js/speaking-copy.js?v=1073",
   "/js/speaking-voice.js?v=1072",
   "/js/live-key-settings.js?v=1068",
   "/css/live-key-settings.css?v=1067",
   "/js/speaking-skills.js?v=1072",
   "/js/speaking-check.js?v=1072",
   "/js/practice-bridge.js?v=1072",
-  "/js/spoken-readings.js?v=1072",
-  "/js/speaking.js?v=1072",
+  "/js/spoken-readings.js?v=1073",
+  "/js/speaking.js?v=1073",
   "/dictionary.html",
   "/css/dictionary.css?v=770",
   "/js/dictionary-core.js?v=805",
