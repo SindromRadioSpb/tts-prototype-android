@@ -76,6 +76,7 @@
     const card=el('details',klass),name=el('summary','',label);
     card.append(name,content);return card;
   }
+  const atlases=['/practice/coast.webp?v=1070','/practice/town.webp?v=1070'];
   function picture(name,hero=false) {
     const map={cafe:0,market:1,workshop:2,train:3,promenade:4,reading:5,jaffa:6,cinema:7};
     const n=map[name]??0;
@@ -84,7 +85,7 @@
     img.fetchPriority=hero?'high':'auto';
     if(!hero)img.loading='lazy';
     img.onerror=()=>frame.classList.add('art-missing');
-    img.src='/practice/'+(n<4?'coast':'town')+'.webp?v=1070';
+    img.src=atlases[n<4?0:1];
     frame.setAttribute('aria-hidden','true');frame.append(img);
     return frame;
   }
@@ -112,5 +113,5 @@
       day:'numeric',month:'short',...(time?{hour:'2-digit',minute:'2-digit'}:{})}).format(new Date(value));
   }
   document.querySelectorAll('[data-icon]').forEach(b=>b.prepend(icon(b.dataset.icon)));
-  root.PracticeUI={$,el,ru,he,control,link,details,picture,icon,quote,wave,formatDate,learnLink};
+  root.PracticeUI={$,el,ru,he,control,link,details,picture,atlases,icon,quote,wave,formatDate,learnLink};
 })(globalThis);

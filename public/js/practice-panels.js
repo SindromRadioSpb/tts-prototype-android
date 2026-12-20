@@ -98,6 +98,37 @@
       }
       dialog(t(planOnly?'choosePlan':'settings'),s);
     }
+    // Test the actual shell in the controlling worker. A previous release's
+    // cache or an unversioned copy of just one script is insufficient.
+    async function offlineReady(prepare) {
+      const worker=navigator.serviceWorker?.controller;
+      if(!worker||!globalThis.caches)return false;
+      try{
+        const version=await new Promise(resolve=>{
+          const channel=new MessageChannel();
+          const done=v=>{clearTimeout(timer);channel.port1.close();resolve(v);};
+          const timer=setTimeout(()=>done(''),2500);
+          channel.port1.onmessage=e=>done(e.data?.version);
+          worker.postMessage({type:'GET_VERSION'},[channel.port2]);
+        });
+        if(!/^\d+\.\d+\.\d+$/.test(version)||worker!==navigator.serviceWorker.controller)return false;
+        const cacheName='linguistpro-precache-v'+version;
+        if(!await caches.has(cacheName))return false;
+        const shelf=await caches.open(cacheName);
+        const linked=Array.from(document.querySelectorAll('script[src],link[rel=stylesheet]'),
+          el=>new URL(el.src||el.href)).filter(u=>u.origin===location.origin && /^\/(?:js|css)\//.test(u.pathname));
+        const files=['/practice.html',...ctx.lessonFiles,...linked.map(u=>u.pathname+u.search)];
+        const entries=new Set((await shelf.keys()).map(r=>r.url));
+        if(files.some(p=>!entries.has(new URL(p,location.href).href)))return false;
+        // Pictures are on-demand and optional for speech. Warm both atlases
+        // only on the learner's explicit request to practise offline.
+        if(prepare)await Promise.allSettled(PracticeUI.atlases.map(async path=>{
+          const r=await fetch(path,{credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(8500)});
+          if(r.ok)await r.arrayBuffer();
+        }));
+        return worker===navigator.serviceWorker.controller;
+      }catch{return false;}
+    }
     function audioSettings() {
       const box=el('div','form-stack');
       const status=el('p','sub');status.setAttribute('role','status');
@@ -105,26 +136,25 @@
       const action=control(t('downloadAudio',{size:total}),null,'outlined','download');
       const clear=btn('clearAudio',null,'quiet danger');
       const label=n=>t('offlineCount',{n,total:media.total});
-      let running=false;
-      const count=async()=>{
+      let running=false,counter=0;
+      const count=async(prepare=false)=>{
+        const ticket=++counter;
         const n=await media.count().catch(()=>null);
-        status.textContent=n==null?t('offlineFailed'):label(n);
+        const report=n===media.total ? t(await offlineReady(prepare)?'cached':'audioOnly') :
+          n==null?t('offlineFailed'):label(n);
+        if(ticket!==counter)return;
+        status.textContent=report;
         clear.hidden=!n;
         action.disabled=n==null;
       };
       const normal=()=>{action.querySelector('span').textContent=t('downloadAudio',{size:total});};
       action.onclick=async()=>{
         if(running){media.cancel();return;}
-        running=true;clear.disabled=true;
+        running=true;counter++;clear.disabled=true;
         action.querySelector('span').textContent=SpeakingCopy.t('cancel');
         try{
           const ok=await media.download(n=>{status.textContent=label(n);});
-          await count();
-          if(ok) {
-            const parts=['/practice.html','/practice/course.json?v=1070','/practice/clips.json?v=1070','/js/practice.js?v=1070'];
-            const ready=!!navigator.serviceWorker?.controller && (await Promise.all(parts.map(x=>caches.match(x)))).every(Boolean);
-            status.textContent=t(ready?'cached':'audioOnly');
-          }
+          await count(ok);
         } catch {status.textContent=t('offlineFailed');}
         finally{running=false;clear.disabled=false;normal();}
       };
@@ -134,7 +164,10 @@
       };
       box.append(text('offlineExplain'),status,group(action,clear));
       const card=details(t('offlineHeading'),box,'fold');
-      card.ontoggle=()=>{if(card.open)count();};
+      card.ontoggle=()=>{if(card.open&&!running)count();};
+      const refresh=()=>{if(!running&&card.open&&card.isConnected)count();};
+      navigator.serviceWorker?.addEventListener('controllerchange',refresh);
+      panel.addEventListener('close',()=>navigator.serviceWorker?.removeEventListener('controllerchange',refresh),{once:true});
       return card;
     }
     function dataSettings() {
@@ -255,7 +288,7 @@
       const box=el('div','saved-examples');box.append(text('shelfExplain'));
       for(const x of list.slice(0,12)) {
         const params=new URLSearchParams({q:x.q,prefixes:x.prefixes?'1':'0',focus:x.id,hit:String(Number(x.occurrence)||0),...(x.reading?{reading:x.reading}:{})});
-        const a=link(String(x.form||x.q).slice(0,70)+' · '+String(x.title||'').slice(0,120),
+        const a=link(String(x.display||x.form||x.q).slice(0,70)+' · '+String(x.title||'').slice(0,120),
           '/speaking.html#'+params,'saved-example','open');
         a.querySelector('span').dir='auto';
         const badges=el('div','badges');
@@ -268,7 +301,9 @@
         box.append(a,badges);
       }
       box.append(link(t('dictionary'),'/speaking.html','quiet','dictionary'));
-      return details(t('shelf')+' · '+list.length,box,'fold');
+      const fold=details(t('shelf')+' · '+list.length,box,'fold');
+      fold.ontoggle=()=>{if(fold.open)PracticeBridge.preview(list.slice(0,12));};
+      return fold;
     }
     function evidence(l,skill) {
       const p=get();
@@ -361,7 +396,18 @@
       }
       if(report.rows.length)root.append(list,text('transferExplain'));
       const viaChat=afterChat(p);if(viaChat)root.append(viaChat);
-      const shelf=savedExamples();if(shelf)root.append(shelf);
+      const shelf=savedExamples();
+      if(shelf) {
+        const review=PracticeBridge.next(PracticeBridge.examples());
+        if(review) {
+          const action=link(t('savedPractice')+' · '+t(review.skill),PracticeBridge.link(review),'outlined','bookmark');
+          // Once the learner elects to see the words, direct them back to
+          // extra practice in the dictionary instead of implying a blind test.
+          shelf.addEventListener('toggle',()=>{if(shelf.open)action.remove();});
+          root.append(action);
+        }
+        root.append(shelf);
+      }
       root.append(stats(report),dataSettings());
     }
     function summary() {

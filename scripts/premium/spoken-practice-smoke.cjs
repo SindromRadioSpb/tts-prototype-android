@@ -19,7 +19,7 @@ async function seed() {
     await run("INSERT INTO users (id,role) VALUES ('speak-test','owner')");
     await run("INSERT INTO published_corpora VALUES ('s','s','Series','','DRAFT_ACTIVE',NULL,'speak-test','speak-test','2026','2026')");
     await run("INSERT INTO publication_drafts VALUES ('d','s',1,1,'PUBLISHED',NULL,'speak-test','speak-test','2026','2026')");
-    await run("INSERT INTO published_corpus_editions VALUES ('e','s',1,'d','{}',?,6,0,0,1,'x',1,?,'speak-test','2026')",[sha,sha]);
+    await run("INSERT INTO published_corpus_editions VALUES ('e','s',1,'d','{}',?,7,0,0,1,'x',1,?,'speak-test','2026')",[sha,sha]);
     const fixtures=[
       ['שלום, מה נשמע היום?', 'שָׁלוֹם, מַה נִּשְׁמָע הַיּוֹם?', 'Привет, как сегодня дела?', 'Разговор в начале рабочего дня'],
       ['שלום לכולם, בוקר טוב!', 'שָׁלוֹם לְכֻלָּם, בֹּקֶר טוֹב!', 'Всем привет, доброе утро!', 'Утреннее интервью'],
@@ -27,6 +27,7 @@ async function seed() {
       ['זה ספר חדש', 'זֶה סֵפֶר חָדָשׁ', 'Это новая книга', 'В книжном магазине'],
       ['הוא סיפר לי', 'הוּא סִפֵּר לִי', 'Он рассказал мне', 'Вечерняя встреча'],
       ['יש ספרים בבית', 'יֵשׁ סְפָרִים בַּבַּיִת', 'Дома есть книги', 'Что читаем'],
+      ['זה בית ספר חדש', 'זֶה בֵּית סֵפֶר חָדָשׁ', 'Это новая школа', 'Пешком по району'],
     ];
     for(const [i,[plain,he,ru,title]] of fixtures.entries()) {
       const words=plain.replace(/[.?!,]/g,'').split(' ').map((w,k)=>({w,s:10000+k*500,e:10500+k*500}));
@@ -36,7 +37,8 @@ async function seed() {
       }};
       text.word_gloss_ai_layer={schema:'word-gloss-ai-layer-v1',rows:[{order_index:0,
         key:require('../../publication/glossRowKey').rowGlossKey(text.rows[0]),
-        glosses:[['привет','что','слышно','сегодня'],['привет','всем','утро','доброе'],['он','сказал','привет','и вышел'],['это','книга','новая'],['он','рассказал','мне'],['есть','книги','дома']][i].map(gloss=>({gloss}))}]};
+        glosses:[['привет','что','слышно','сегодня'],['привет','всем','утро','доброе'],['он','сказал','привет','и вышел'],['это','книга','новая'],['он','рассказал','мне'],['есть','книги','дома'],['это','дом','книга','новая']][i].map(gloss=>({gloss}))}]};
+      if(i===6)text.word_gloss_ai_layer.rows[0].mwe=[{from:1,to:2,gloss:'школа'}];
       const snapshot=JSON.stringify({library:{texts:[text]}});
       const digest=require('node:crypto').createHash('sha256').update(snapshot).digest('hex');
       await run("INSERT INTO published_corpus_edition_items VALUES (?,'e',?,?,?,?,?, ?,?,1,1,0,'test','2026',0,0,0,1)",
@@ -137,7 +139,12 @@ async function seed() {
         await p.screenshot({path:path.join(out,lang+'-use-'+width+'.png'),fullPage:true});
         await p.click('#submitSkill');
         assert.ok(await p.isHidden('#cancelSkill'));
-        await p.click('#finishTest');
+        await p.click('#textAnswer summary');
+        await p.fill('#draft','אני אומר שלום לכולם');
+        await p.click('#submitSkill');
+        await p.waitForSelector('#cancelSkill');
+        if(lang==='ru')assert.match(await p.innerText('#skillResult'),/Устная речь пока не проверена/);
+        await p.click('#cancelSkill');
         await p.click('#skillsLabel');
         if(lang==='ru' && width===1366) {
           await p.waitForSelector('#studyVoice:visible');
@@ -159,6 +166,12 @@ async function seed() {
           await p.click('#mic');await p.waitForSelector('#mic[data-active]');await p.waitForTimeout(400);await p.click('#mic');
           await p.waitForSelector('#audio:visible');
           assert.ok(await p.evaluate(()=>window.stream.getTracks().every(x=>x.readyState==='ended')));
+          await p.waitForSelector('#compareAudio:visible');
+          const microphoneCount=await p.evaluate(()=>{window.fragment=null;return window.micCalls;});
+          await p.click('#compareAudio');
+          await p.waitForFunction(()=>window.fragment?.endSeconds===12);
+          assert.equal(await p.evaluate(()=>window.micCalls),microphoneCount);
+          assert.equal(await p.evaluate(()=>localStorage.getItem('lp.spoken.public.v1')),null);
           assert.ok(outbound.every(x=>x.startsWith('https://www.youtube.com/embed/')));
           await p.click('#discard');assert.ok(await p.isHidden('#audio'));
           await p.click('#cloud > summary');await p.waitForSelector('#setup:visible');
@@ -198,6 +211,7 @@ async function seed() {
           await p.waitForSelector('#mic[data-active]');await p.waitForFunction(()=>window.pcm);
           await p.click('#mic');await p.waitForFunction(()=>!document.querySelector('#draft').readOnly);
           await p.click('#submitSkill');assert.match(await p.innerText('#skillResult'),/расшифровку/);
+          assert.doesNotMatch(await p.innerText('#skillResult'),/[א-ת]/u);
           await p.click('#submitSkill');await p.waitForSelector('#cancelSkill:visible');
           const saved=await p.evaluate(()=>localStorage.getItem('lp.spoken.public.v1'));
           assert.doesNotMatch(saved,/אני אומר|TEST-ONLY|blob:/);
@@ -209,8 +223,12 @@ async function seed() {
           await p.click('#finishTest');await p.click('#skillsLabel');
           await p.reload({waitUntil:'domcontentloaded'});
           await p.waitForSelector('#he mark');
-          await p.click('#saved');await p.waitForSelector('.savedSkills');
-          assert.match(await p.innerText('.savedSkills'),/Сказано и подтверждено/);
+          assert.ok(history.use[0].assisted && history.read[0].assisted && history.recall[0].assisted);
+          await p.click('#saved');assert.ok(await p.isHidden('#savedList'));
+          assert.doesNotMatch(await p.innerText('#shelf'),/שלום|שָׁלוֹם|привет/u);
+          assert.match(await p.innerText('#reviewHint'),/10 минут/);
+          await p.click('#shelfWords summary');await p.waitForSelector('.savedSkills');
+          assert.match(await p.innerText('.savedSkills'),/Говорю · С опорой/);
           await p.selectOption('#skillFilter','recall');await p.click('#blindCheck');
           await p.waitForSelector('body[data-check="recall"]');
           assert.ok(await p.isHidden('#word') && await p.isHidden('#he'));
@@ -221,7 +239,7 @@ async function seed() {
           await p.click('#finishTest');
           await p.click('#easy');
           assert.ok(await p.isHidden('#he'));await p.click('#reveal');assert.ok(await p.isVisible('#he'));
-          await p.click('#saved');await p.click('#savedList button:first-child');
+          await p.click('#saved');await p.click('#shelfWords summary');await p.click('#savedList button:first-child');
           await p.waitForSelector('#save[aria-pressed=true]');
           await p.click('#list button:nth-child(2)');assert.ok(await p.isHidden('#single'));
           await p.click('#mic');await p.waitForSelector('#mic[data-active]');
@@ -231,6 +249,31 @@ async function seed() {
           await p.waitForFunction(()=>document.querySelectorAll('#list button').length===3 && document.querySelector('#entryNote').textContent.includes('разборе'));
           assert.equal(await p.innerText('#entryMeaning'),'привет');
           assert.equal((await p.innerText('#entryForm')).normalize('NFC'),'שָׁלוֹם'.normalize('NFC'));
+          await p.click('#save');await p.waitForSelector('#save[aria-pressed=true]');
+          const review=await p.evaluate(()=>{
+            const key='lp.spoken.public.v1',rows=JSON.parse(localStorage.getItem(key));
+            const ru=rows.find(x=>x.q==='привет');
+            // Simulate a later day on this isolated profile.
+            for(const row of rows){
+              row.savedAt=Date.now()-90000000;
+              for(const event of Object.values(row.skills||{}).flat())event.at-=90000000;
+            }
+            localStorage.setItem(key,JSON.stringify(rows));
+            sessionStorage.removeItem('lp.spoken.shown.1');
+            return PracticeBridge.link({id:ru.id,slot:ru.slot,skill:'recall'});
+          });
+          assert.doesNotMatch(decodeURIComponent(review),/привет|שלום/);
+          await p.goto(base+'/practice.html',{waitUntil:'domcontentloaded'});
+          await p.goto(base+review,{waitUntil:'domcontentloaded'});
+          await p.waitForSelector('body[data-check=recall]');
+          assert.ok(await p.isHidden('#entry') && await p.isHidden('#word'));
+          assert.equal(await p.innerText('#skillPrompt'),'привет');
+          await p.fill('#draft','שלום');await p.click('#submitSkill');
+          await p.waitForSelector('#cancelSkill:visible');
+          assert.match(await p.innerText('#skillResult'),/Вспомнили письменно/);
+          const lastAnswer=await p.evaluate(()=>JSON.parse(localStorage.getItem('lp.spoken.public.v1')).find(x=>x.q==='привет').skills.recall.at(-1));
+          assert.equal(lastAnswer.kind,'typed');assert.ok(!lastAnswer.assisted);
+          await p.click('#finishTest');await p.waitForSelector('#entryForm:visible');
           await p.click('#chooseReading');
           await p.waitForSelector('#formList .reading-choice',{timeout:15000});
           await p.click('#formList .reading-choice');
@@ -266,7 +309,7 @@ async function seed() {
           });
           await p.goto(base+'/speaking.html#q='+encodeURIComponent('שלום'));
           await p.waitForSelector('#notice:visible');
-          assert.equal(result.available,6);
+          assert.equal(result.available,7);
           await p.waitForFunction(n=>document.querySelector('#notice').textContent.includes('1 / '+n),result.available);
           assert.ok(await p.isHidden('#he'), 'saved recall level still applies to an early example');
           await p.click('#textAnswer summary');
@@ -288,7 +331,47 @@ async function seed() {
           await fits();await p.click('#close');
         }
         await p.fill('#word','ספר');await p.click('#search button.primary');
-        await p.waitForFunction(()=>document.querySelectorAll('#list button').length===2 && !document.querySelector('.workspace').hidden);
+        await p.waitForFunction(()=>document.querySelectorAll('#list button').length===3 && !document.querySelector('.workspace').hidden);
+        assert.ok(await p.isHidden('#expression'));
+        await p.locator('#list button').filter({hasText:'Пешком по району'}).click();
+        await p.waitForSelector('#expressionPlay');
+        assert.equal(await p.innerText('#entryMeaning'),'');
+        assert.equal(await p.innerText('#expressionMeaning'),'школа');
+        await p.screenshot({path:path.join(out,lang+'-phrase-'+width+'.png'),fullPage:false});
+        await p.click('#expressionPlay');
+        await p.waitForFunction(()=>window.fragment?.videoId==='LPtest12346');
+        assert.deepEqual(await p.evaluate(()=>window.fragment),{videoId:'LPtest12346',startSeconds:10.5,endSeconds:11.5});
+        await fits();
+        assert.ok(await p.locator('#player').evaluate(x=>x.getBoundingClientRect().width<=x.parentElement.clientWidth));
+        if (!await p.locator('#wordSkills').evaluate(x=>x.open))await p.click('#skillsLabel');
+        await p.click('[data-skill=recall]');
+        assert.equal(await p.innerText('#skillPrompt'),'школа');
+        await p.fill('#draft','ספר');await p.click('#submitSkill');
+        assert.ok(await p.isHidden('#cancelSkill'));
+        await p.fill('#draft','בית ספר');await p.click('#submitSkill');await p.waitForSelector('#cancelSkill');
+        await p.click('#finishTest');
+        if(width===1366) {
+          await p.click('#save');
+          const row=await p.evaluate(()=>JSON.parse(localStorage.getItem('lp.spoken.public.v1'))[0]);
+          assert.equal(row.form,'בית ספר');assert.ok(row.skills.recall[0].assisted);
+          await p.click('#mentor');assert.match(await p.inputValue('#prompt'),/сочетание целиком/);await p.click('#close');
+          // Delay and fail optional morphology to prove the primary list is
+          // usable without it. The default fixture below still uses the API.
+          let release;
+          const pending=new Promise(resolve=>{release=resolve;});
+          await p.route('**/api/mediatheque/word-forms?*',async r=>{
+            if(new URL(r.request().url()).searchParams.get('expand')==='1'){
+              await pending;return r.fulfill({status:503,json:{ok:false}});
+            }
+            return r.continue();
+          });
+          await p.click('#chooseReading');await p.waitForSelector('.main-readings button');
+          await p.locator('.main-readings button').first().focus();
+          release();
+          await p.waitForFunction(()=>document.querySelector('#formList').innerText.includes('не загрузились'));
+          assert.ok(await p.evaluate(()=>document.activeElement?.classList.contains('reading-choice')));
+          await p.click('#closeReadings');await p.unroute('**/api/mediatheque/word-forms?*');
+        }
         await p.click('#chooseReading');
         await p.locator('#formList .reading-choice').filter({hasText:'книга'}).waitFor({timeout:25000});
         await p.screenshot({path:path.join(out,lang+'-forms-'+width+'.png'),fullPage:false});
@@ -301,7 +384,7 @@ async function seed() {
         await p.waitForSelector('#save[aria-pressed=true]');
         assert.equal((await p.innerText('#entryForm')).normalize('NFC'),'סִפֵּר'.normalize('NFC'));
         await p.click('#chooseReading');
-        await p.locator('#formList .reading-choice').filter({hasText:'סְפָרִים'}).click();
+        await p.locator('#formList .reading-choice').filter({hasText:'סְפָרִים'}).click({timeout:20000});
         await p.waitForFunction(()=>document.querySelector('#entryMeaning').textContent==='книги' && document.querySelector('#word').value==='ספרים');
         await fits();
         assert.deepEqual(errors,[]);

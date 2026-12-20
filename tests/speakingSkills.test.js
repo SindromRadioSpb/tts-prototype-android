@@ -28,7 +28,11 @@ test('hearing requires playback; no recitation, silence, free synonym or unfinis
   assert.equal(assess('use','שלום חבר טוב',live),'copy');
   assert.equal(assess('use','אמרתי שלום לעובד',{...live,question:'אמרת שלום?'}),'prompted');
   assert.equal(assess('use','אמרתי שלום לעובד',{...live,source:'partial'}),'uncertain');
-  assert.equal(assess('use','אמרתי שלום לעובד',{...live,source:'typed'}),'selfOnly');
+  assert.equal(assess('use','אמרתי שלום לעובד',{...live,source:'typed'}),'written');
+  assert.equal(assess('use','אמרתי שלום לעובד',{source:'typed'}),'written');
+  assert.equal(assess('use','שלום חבר טוב',{source:'typed'}),'copy');
+  assert.equal(assess('use','',{...live,source:'local'}),'selfOnly');
+  assert.equal(S.status(S.record({},'use','written',x.id),'use').label,'written');
   assert.equal(assess('use','אמרתי שלום לעובד',{...live,confirmed:false}),'confirm');
   assert.equal(assess('use','אמרתי שלום לעובד',live),'voice');
   assert.equal(assess('use','אמרתי לך שלום',live),'voice');
@@ -52,4 +56,63 @@ test('one skill cannot promote another, same-day attempts do not demonstrate tra
   log=S.record(log,'listen','help',id2,0);
   assert.equal(S.recommend(log,all,day).skill,'listen');
   assert.doesNotMatch(JSON.stringify(log),/שלום|здравствуйте|answer|transcript|audio/);
+});
+
+test('a guided success records the input method but is never independent or transferred',()=>{
+  const day=86400000;
+  for(const [skill,kind] of [['read','match'],['listen','match'],['recall','typed'],['use','voice']]) {
+    let log=S.record({},skill,kind,x.id,day,true);
+    assert.equal(log[skill][0].kind,kind);
+    assert.equal(log[skill][0].assisted,true);
+    assert.deepEqual(S.status(log,skill),{label:'guided',due:day+600000});
+    assert.ok(S.recent(log,day+599999));
+    assert.equal(S.recent(log,day+600000),false);
+    log=S.record(log,skill,kind,id2,day*2,true);
+    assert.equal(S.status(log,skill).label,'guided');
+    log=S.record(log,skill,kind,x.id,day*3);
+    assert.equal(S.status(log,skill).label,kind);
+    log=S.record(log,skill,kind,x.id,day*3+200,true);
+    assert.deepEqual(S.status(log,skill),{label:kind,due:day*4,guided:true});
+    log=S.record(log,skill,kind,id2,day*4,true);
+    assert.equal(S.status(log,skill).label,kind);
+    log=S.record(log,skill,kind,id2,day*5);
+    assert.equal(S.status(log,skill).label,'transfer');
+    log=S.record(log,skill,'help',id2,day*5+1,true);
+    assert.equal(S.status(log,skill).label,'needs');
+  }
+});
+
+test('target history is bounded, guided results cannot produce a streak or a false voice sample',()=>{
+  let log;
+  for(let n=1;n<=25;n++) log=S.record(log,'use','voice',x.id,n*86400000,true);
+  assert.equal(log.use.length,12);
+  assert.equal(S.status(log,'use').label,'guided');
+  assert.equal(S.status(log,'listen').label,'unknown');
+  assert.equal(S.status(S.record(log,'use','self',id2,30*86400000,true),'use').label,'self');
+  assert.equal(S.record(log,'use','typed',id2,32*86400000,true),log);
+});
+
+test('a school is not evidence for an isolated book, and only a contiguous phrase counts as a full reply',()=>{
+  const text='זה בית ספר חדש';
+  const school={id:id2,he:text,plain:text,range:[0,1500],matches:[{form:'ספר',start:7,end:10,meaning:null,clip:[700,900],
+    expression:{he:'בית ספר',plain:'בית ספר',start:3,end:10,clip:[300,900],meaning:'школа'}}]};
+  const t=S.targetOf(school),single=S.targetOf(school,0,false);
+  assert.notEqual(t.key,single.key);
+  assert.equal(single.meaning,'');assert.equal(t.meaning,'школа');
+  assert.equal(t.form,'בית ספר');assert.deepEqual(t.clip,[300,900]);
+  const available=S.possible(school,0,[school]);
+  assert.equal(available.read,null);assert.equal(available.listen,null);
+  const check=(answer,skill='recall',question='מה יש פה?')=>S.evaluate({
+    target:t,answer,skill,question,recorded:true,source:'live',confirmed:true,reference:text});
+  assert.equal(check('ספר'),'wholeExpression');
+  assert.equal(check('בית גדול ספר'),'wholeExpression');
+  assert.equal(check('בית־ספר'),'voice');
+  assert.equal(check('ליד בית ספר יש חנות','use'),'voice');
+  assert.equal(check('ליד בית יפה היה ספר','use'),'wholeExpression');
+  assert.equal(check('ליד בית ספר יש חנות','use','זה בית ספר?'),'prompted');
+  assert.equal(check(text,'use'),'copy');
+  const options=require('../public/js/speaking-core');
+  const book={id:x.id,he:'ספר',plain:'ספר',range:[0,500],matches:[{meaning:'книга',clip:[100,500]}]};
+  assert.deepEqual(options.initial([school,book]),{example:book,hit:0});
+  assert.equal(options.initial([school]).example,school);
 });

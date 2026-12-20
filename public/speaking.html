@@ -7,7 +7,7 @@
   <title>Аудиословарь · LinguistPro</title>
   <link rel="icon" href="/icons/icon-192.png">
   <link rel="stylesheet" href="/css/mediatheque.css?v=1055">
-  <link rel="stylesheet" href="/css/speaking.css?v=1071">
+  <link rel="stylesheet" href="/css/speaking.css?v=1072">
   <link rel="stylesheet" href="/css/live-key-settings.css?v=1067">
 </head>
 <body>
@@ -48,6 +48,12 @@
             <button type="button" id="chooseReading" aria-haspopup="dialog" data-t="wordForms"></button>
           </div>
           <p id="entryNote"></p>
+          <div id="expression" hidden>
+            <span data-t="asExpression"></span>
+            <div><bdi id="expressionHe" dir="rtl" lang="he"></bdi>
+              <span id="expressionMeaning" dir="ltr" lang="ru"></span></div>
+            <button id="expressionPlay" type="button" data-t="hearExpression" hidden></button>
+          </div>
         </section>
         <div class="phrase">
           <div id="he" dir="rtl" lang="he"></div>
@@ -102,6 +108,7 @@
             <audio id="audio" controls hidden></audio>
             <button id="discard" data-t="discard" hidden></button>
           </div>
+          <button type="button" id="compareAudio" hidden></button>
           <p id="voiceNote" role="status"></p>
           <details id="cloud">
             <summary data-t="cloud"></summary>
@@ -119,12 +126,13 @@
           </details>
           <section id="skillActions" hidden>
             <div id="skillOptions"></div>
+            <p id="skillResult" role="status" tabindex="-1"></p>
             <div class="skillButtons">
+              <a id="reviewNext" hidden></a>
               <button id="submitSkill" class="primary"></button>
               <button id="skipSkill"></button>
               <button id="cancelSkill" hidden></button>
             </div>
-            <p id="skillResult" role="status"></p>
           </section>
           <div id="focusActions" hidden></div>
           <div class="progress">
@@ -151,16 +159,21 @@
   <dialog id="dialog" aria-labelledby="dialogTitle">
     <div class="stageHead"><h2 id="dialogTitle"></h2><form method="dialog"><button id="close">×</button></form></div>
     <div id="shelf" hidden>
-      <p data-t="shelfNote"></p>
+      <p id="shelfNote" data-t="shelfNote"></p>
       <div id="reviewTools">
+        <p id="reviewHint" role="status"></p>
         <select id="skillFilter">
           <option value="" data-t="allSkills"></option><option value="read" data-t="read"></option>
           <option value="listen" data-t="listen"></option><option value="recall" data-t="recallSkill"></option>
           <option value="use" data-t="use"></option>
         </select>
-        <button id="blindCheck" data-t="blindCheck"></button>
+        <button id="blindCheck" class="primary" data-t="blindCheck"></button>
       </div>
-      <div id="savedList"></div>
+      <details id="shelfWords">
+        <summary data-t="openSaved"></summary>
+        <div id="savedList"></div>
+        <button type="button" id="savedMore" hidden data-t="savedMore"></button>
+      </details>
     </div>
     <div id="coach" hidden>
       <p data-t="coachNote"></p>
@@ -174,16 +187,16 @@
   <script src="/js/studio-yt-player.js?v=1064"></script>
   <script src="/js/transcribe-notice.js?v=1010"></script>
   <script src="/js/live-transcribe-client.js?v=1067"></script>
-  <script src="/js/speaking-core.js?v=1064"></script>
-  <script src="/js/speaking-copy.js?v=1071"></script>
+  <script src="/js/speaking-core.js?v=1072"></script>
+  <script src="/js/speaking-copy.js?v=1072"></script>
   <script src="/js/live-key-settings.js?v=1068"></script>
-  <script src="/js/speaking-voice.js?v=1070"></script>
-  <script src="/js/speaking-skills.js?v=1066"></script>
+  <script src="/js/speaking-voice.js?v=1072"></script>
+  <script src="/js/speaking-skills.js?v=1072"></script>
   <script src="/js/public-word-audio.js?v=453"></script>
   <script src="/js/practice-audio.js?v=1071"></script>
-  <script src="/js/practice-bridge.js?v=1071"></script>
-  <script src="/js/speaking-check.js?v=1071"></script>
-  <script src="/js/spoken-readings.js?v=1071"></script>
-  <script src="/js/speaking.js?v=1071"></script>
+  <script src="/js/practice-bridge.js?v=1072"></script>
+  <script src="/js/speaking-check.js?v=1072"></script>
+  <script src="/js/spoken-readings.js?v=1072"></script>
+  <script src="/js/speaking.js?v=1072"></script>
 </body>
 </html>

@@ -142,6 +142,8 @@ main{width:min(1080px,92%);margin:clamp(22px,4.4vh,52px) auto 0;padding-block-en
 #steps .sub{display:block;margin:2px 0 12px;font-size:.85rem;line-height:1.35}
 #steps b{font-weight:590;font-size:1rem}
 #reason{margin:0 0 17px}
+#compareAudio{width:100%;min-height:46px;justify-content:center;margin-block:8px}
+#compareAudio[aria-pressed=true]{background:var(--quiet);border-color:var(--blue)}
 #reason details p{margin:6px 0 14px}
 .other-actions{padding-top:13px;border-top:1px solid var(--line)}
 .other-actions>button{justify-content:flex-start;color:var(--blue);gap:11px;text-align:start;padding:10px 3px}

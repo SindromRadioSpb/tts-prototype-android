@@ -62,9 +62,22 @@ async function projection(text, item) {
     // Accept only the published occurrence layer bound to this exact row.
     // Never use a flagged word or part of a multi-word expression as a key.
     const g=glosses.get(rows[i].order_index ?? i);
-    let meanings=null;
+    let meanings=null,expressions=null;
     if ((aligned || !n.length) && Array.isArray(g?.glosses) && g.glosses.length===tokens.length &&
         g.key===rowGlossKey(rows[i]) && Array.isArray(g.mwe || [])) {
+      // Expressions belong to the whole span. Keep them out of standalone
+      // word meanings, the Russian inverted index and the word skill key.
+      if(g.mwe?.length) {
+        const ranges=g.mwe;
+        const safeSpan=m=>m && Number.isInteger(m.from) && Number.isInteger(m.to) &&
+          m.from>=0 && m.to>m.from && m.to<tokens.length && m.to-m.from<12 &&
+          typeof m.gloss==='string' && m.gloss.length<=120 && /[а-яё]/iu.test(m.gloss) &&
+          !m.uncertain && !m.wrong_hint && !/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/u.test(m.gloss);
+        if(ranges.length<=tokens.length && ranges.every(safeSpan)){
+          const ordered=ranges.slice().sort((a,b)=>a.from-b.from);
+          if(ordered.every((m,j)=>!j||m.from>ordered[j-1].to))expressions=ordered.map(m=>[m.from,m.to,m.gloss.trim()]);
+        }
+      }
       meanings=g.glosses.map((x,k)=>{
         if (!x || (x.wrong_hint && !x.manual) || typeof x.gloss!=='string' ||
             (g.mwe || []).some(m=>!m || (m.from<=k && k<=m.to))) return null;
@@ -72,7 +85,7 @@ async function projection(text, item) {
         return meaning.length<=120 && /[а-яё]/iu.test(meaning) ? meaning : null;
       });
     }
-    return { text: aligned ? row.pointed : row.he, plain: row.he, ru: row.ru, p, tokens, range, pairs: safe, meanings };
+    return { text: aligned ? row.pointed : row.he, plain: row.he, ru: row.ru, p, tokens, range, pairs: safe, meanings, expressions };
   }
   return { at, count: rows.length, videoId };
 }
@@ -83,8 +96,8 @@ async function indexOfRows(view, {pack=true,layerOnly=false} = {}) {
   const chunks = [], batch = [];
   const postings = new Map(), rank = new Uint16Array(view.count);
   for (let i = 0; i < view.count; i++) {
-    const { p, tokens, text, plain:surface, ru, range, pairs, meanings } = view.at(i);
-    if (pack) batch.push([text,surface,ru,range,pairs,meanings]);
+    const { p, tokens, text, plain:surface, ru, range, pairs, meanings, expressions } = view.at(i);
+    if (pack) batch.push([text,surface,ru,range,pairs,meanings,expressions]);
     if (pack && (batch.length === CHUNK || i === view.count-1)) {
       chunks.push(deflateRawSync(JSON.stringify(batch),{level:1}));
       batch.length = 0;
@@ -107,12 +120,12 @@ function example(item, view, i, terms) {
   let unpacked;
   if (view.at) {
     const row = view.at(i);
-    unpacked = [row.text,row.plain,row.ru,row.range,row.pairs,row.meanings];
+    unpacked = [row.text,row.plain,row.ru,row.range,row.pairs,row.meanings,row.expressions];
   } else {
     const chunk = JSON.parse(inflateRawSync(view.chunks[Math.floor(i/CHUNK)]).toString());
     unpacked = chunk[i % CHUNK];
   }
-  const [text,surface,ru,range,pairs,meanings] = unpacked;
+  const [text,surface,ru,range,pairs,meanings,expressions] = unpacked;
   const r = { text, plain:surface, p:Morph.words(surface), ru, range, pairs };
   const matches = [];
   const canPlay = item.public_stream_allowed === 1 && !!r.range;
@@ -122,7 +135,16 @@ function example(item, view, i, terms) {
     const pairs = canPlay && r.pairs;
     const clip = pairs && pairs[k];
     const context = pairs && [pairs[Math.max(0,k-2)][0], pairs[Math.min(pairs.length-1,k+2)][1]];
-    matches.push({start, end, clip: clip || null, context: context || null,
+    const span=expressions?.find(([a,b])=>a<=k && k<=b);
+    let expression;
+    if(span && all.length===r.p.length){
+      const [a,b,meaning]=span;
+      const he=r.text.slice(all[a].start,all[b].end);
+      const raw=r.p.slice(a,b+1).join(' ');
+      if(he.length<=180 && Morph.words(he).length===b-a+1 && raw.length<=150)
+        expression={he,meaning,plain:raw,start:all[a].start,end:all[b].end,clip:pairs ? [pairs[a][0],pairs[b][1]] : null};
+    }
+    matches.push({start, end, clip: clip || null, context: context || null,...(expression?{expression}:{}),
       form: r.p[k] || text, meaning: meanings?.[k] || null,
       alternatives: meanings ? meanings.filter((m,j) => m && j!==k && plain(r.p[j])!==plain(r.p[k])).slice(0,8) : []});
   });

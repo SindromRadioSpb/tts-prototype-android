@@ -49,6 +49,17 @@
     if (profile?.reason !== 'support') return options[0];
     return options.slice().sort((a,b) => Math.abs(words(a.plain).length - 4) - Math.abs(words(b.plain).length - 4))[0];
   }
+  // Prefer a first example with an actual word-level explanation and a
+  // playable clip. Compound expressions, which have no standalone gloss,
+  // remain available in the list and via their original deep links.
+  function initial(list,profile) {
+    if (profile)return {example:choose(list,profile,profile.last),hit:0};
+    for (const example of list) {
+      const hit=example.matches.findIndex(m=>m.meaning && m.clip && !m.expression);
+      if(hit>=0)return {example,hit};
+    }
+    return {example:choose(list),hit:0};
+  }
   // The link is user-editable. It contains only three public Hebrew prompts,
   // no permissions, learner answers, executable content or playback coordinates.
   function validScene(turns) {
@@ -71,5 +82,5 @@
       return encodeScene(turns)===value ? turns.map(r=>({he:r.question,help:r.starter})) : null;
     } catch (_) {return null;}
   }
-  return {words, compare, step, choose, encodeScene, decodeScene};
+  return {words, compare, step, choose, initial, encodeScene, decodeScene};
 });

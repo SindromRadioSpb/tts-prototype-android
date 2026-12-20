@@ -231,3 +231,14 @@ test('public video discovery preserves the requested vocalization and never sile
   assert.equal((await call('find_spoken_examples',{query:'ספר',show_forms:'a'})).ok,false);
   assert.deepEqual(h.events,[]);
 });
+
+test('the assistant distinguishes an annotated phrase from a word and omits internal offsets and timing',async t=>{
+  const h=await harness({spokenSearch:async()=>({
+    ok:true,query:'ספר',total:1,examples:[{id:'b'.repeat(24),he:'בית ספר',ru:'школа',line:1,
+      matches:[{start:4,end:7,form:'ספר',expression:{he:'בית ספר',meaning:'школа',start:0,clip:[50,800]}}]}]
+  })});
+  t.after(h.close);
+  const r=(await h.call('find_spoken_examples',{query:'ספר'})).body.result.structuredContent;
+  assert.deepEqual(r.examples[0].words,[{form:'ספר',reading:'ספר',meaning:null,expression:{hebrew:'בית ספר',meaning:'школа'}}]);
+  assert.deepEqual(h.events,[]);assert.deepEqual(h.calls,[]);
+});
