@@ -146,8 +146,8 @@ main{width:min(1080px,92%);margin:clamp(22px,4.4vh,52px) auto 0;padding-block-en
 #compareAudio[aria-pressed=true]{background:var(--quiet);border-color:var(--blue)}
 #reason details p{margin:6px 0 14px}
 .other-actions{padding-top:13px;border-top:1px solid var(--line)}
-.other-actions>button{justify-content:flex-start;color:var(--blue);gap:11px;text-align:start;padding:10px 3px}
-.other-actions>button:hover{background:var(--sky)}
+.other-actions>:is(button,a){justify-content:flex-start;color:var(--blue);gap:11px;text-align:start;padding:10px 3px}
+.other-actions>:is(button,a):hover{background:var(--sky)}
 #localNote{margin-top:16px;font-size:.8rem}
 .waiting{text-align:center;padding:65px 14px;color:var(--sub)}
 .wait-mark{width:34px;height:34px;border:3px solid var(--line);border-top-color:var(--action);margin:20px auto;border-radius:50%;animation:spin .8s linear infinite}
@@ -414,7 +414,7 @@ dialog::backdrop{background:rgb(11 24 50 / .44)}
   #actions .outlined{flex:auto}
   #day{padding-inline:6px}
   #feedback .example .line-tools{gap:4px 12px}
-  .other-actions button{font-size:.94rem}
+  .other-actions :is(button,a){font-size:.94rem}
 }
 @media (max-width:370px) {
   main{width:calc(100% - 16px);margin-top:11px}

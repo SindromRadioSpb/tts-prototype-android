@@ -1,7 +1,15 @@
 (() => {
   'use strict';
   const strings = {
-    asExpression:['Вместе в этой фразе','In this expression','בביטוי הזה'],
+    studyExample:['Учебный пример со звуком','A recorded practice example','דוגמה לתרגול עם שמע'],
+    hearSample:['Слушать фразу','Play the sentence','השמעת המשפט'],
+    hearStudy:['Слушать учебный пример','Play practice audio','השמעת דוגמה לתרגול'],
+    watchSource:['Открыть с этого места на YouTube ↗','Open here on YouTube ↗','פתיחה בנקודה זו ב־YouTube ↗'],
+    sampleSource:['Пример LinguistPro с синтезированной речью. В видео значение может отличаться.','A synthesized LinguistPro example. The video may use a different meaning.','דוגמה בקול ממוחשב של LinguistPro. ייתכן שהמשמעות בסרטון שונה.'],
+    sampleLabel:['Послушать чтение','Hear this reading','האזנה להגייה'],
+    asExpression:['Значение всего выражения','Meaning of the full expression','פירוש הביטוי השלם'],
+    hearFromVideo:['Слушать в видео','Play from the video','השמעה מתוך הסרטון'],
+    readSoundNote:['Число — сколько реплик с этой огласовкой. Динамик включает учебную озвучку. Значение зависит от контекста.','Numbers count matching lines. The speaker plays a synthesized reading. Meaning varies by context.','המספר מציין כמה משפטים נמצאו בניקוד הזה. הרמקול משמיע קריאה בקול ממוחשב. המשמעות תלויה בהקשר.'],
     hearExpression:['Слушать выражение','Play expression','השמעת הביטוי'],
     expressionFocus:['Разбери сочетание целиком','Practise this whole expression','נתחו את הביטוי בשלמותו'],
     pairOriginal:['Моя запись, затем образец','My recording, then the model','ההקלטה שלי ואחריה הדוגמה'],

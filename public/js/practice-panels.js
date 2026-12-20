@@ -226,7 +226,9 @@
     function choose(l,no=0) {
       const box=el('div','form-stack');
       const place=el('div'),goal=ru('','task');
+      const pair=link(t('withPartner'),'/together/','quiet','pair');
       const show=()=>{
+        pair.href='/together/'+l.id+'/'+(no+1);
         const s=l.scenes[no];place.replaceChildren(picture(s.art));goal.textContent=s.goal;
       };
       const select=picker('chooseScene',l.scenes.map((s,i)=>({id:i,title:s.place})),no,value=>{no=Number(value);show();});
@@ -235,7 +237,7 @@
         one.append(btn(skill,()=>begin({lesson:l.id,scene:no,skill,single:true,origin:'topic'}),'outlined',skill));
       }
       box.append(place,select,goal,btn('learn',()=>begin({lesson:l.id,scene:no,origin:'topic'}),'primary','next'),
-        el('h3','small-title',t('pickOne')),one,btn('myCoach',()=>coach(l.id,no),'quiet','chat'));
+        el('h3','small-title',t('pickOne')),one,group(btn('myCoach',()=>coach(l.id,no),'quiet','chat'),pair));
       show();dialog(l.title,box);
     }
     function topics() {
@@ -443,6 +445,7 @@
         btn('progress',()=>go('progress'),'outlined','grid'));
       const nextScene=s.origin==='chat'?(s.items[0].scene+1)%first.scenes.length:s.items[0].scene;
       const more=group(btn(s.origin==='chat'?'newChat':'myCoach',()=>coach(first.id,nextScene),'quiet','chat'),btn('undo',ctx.undo,'quiet','undo'));
+      more.append(link(t('withPartner'),'/together/'+first.id+'/'+(nextScene+1),'quiet','pair'));
       wrap.append(cap,title,rows,next,actions,more);
       const due=PracticeBridge.next(PracticeBridge.examples());
       if(due)wrap.append(link(t('savedPractice')+' · '+t(due.skill),PracticeBridge.link(due),'outlined','bookmark'));

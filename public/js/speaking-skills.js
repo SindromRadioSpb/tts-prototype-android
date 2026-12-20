@@ -57,6 +57,33 @@
     const listen=target.clip ? options(target.form,alternatives,rand) : [];
     return {read:read.length ? read : null,listen:listen.length ? listen : null,recall:!!target.meaning,use:true};
   }
+  // Keep a school's complete expression or a chosen word reading when
+  // switching videos. A blind test cannot silently switch its learning target.
+  function alternative(pool,current,n=0,{differentVideo=false,blind=false}={}) {
+    if(!current||pool.length<2)return null;
+    const i=pool.findIndex(x=>x.id===current.id);
+    if(i<0)return null;
+    const goal=targetOf(current,n);
+    let best=null,cost=Infinity;
+    for(let j=1;j<pool.length;j++){
+      const x=pool[(i+j)%pool.length];
+      if(!x.range||x.id===current.id||(differentVideo&&(!x.videoId||x.videoId===current.videoId)))continue;
+      if(!goal&&!blind&&!differentVideo)return {example:x,hit:0};
+      for(let k=0;k<x.matches.length;k++){
+        const item=targetOf(x,k);
+        if(!item||(!item.clip&&(blind||differentVideo)))continue;
+        const sameForm=goal && item.display.normalize('NFC')===goal.display.normalize('NFC');
+        const exact=sameForm&&item.meaning===goal.meaning&&item.form===goal.form;
+        const rank=(exact?0:sameForm?1:4)+(item.clip?0:8);
+        if((blind&&!exact)||(goal?.expression&&!sameForm)||(!goal?.expression&&item.expression))continue;
+        if(rank>=cost)continue;
+        if(blind&&!possible(x,k,pool,()=>0).listen)continue;
+        best={example:x,hit:k};cost=rank;
+        if(!cost)return best;
+      }
+    }
+    return best;
+  }
   function evaluate({skill,answer,heard,target,source,recorded,question,reference,confirmed}) {
     if (!target || !names.includes(skill)) return 'unavailable';
     if (skill==='read') return !target.meaning ? 'unavailable' : answer===target.meaning ? 'match' : 'different';
@@ -137,5 +164,5 @@
       candidates.find(x=>x.label==='unknown') ||
       candidates.sort((a,b)=>a.due-b.due)[0] || null;
   }
-  return {names,targetOf,possible,evaluate,record,status,recommend,history,recent,REST};
+  return {names,targetOf,possible,alternative,evaluate,record,status,recommend,history,recent,REST};
 });

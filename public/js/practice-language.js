@@ -153,7 +153,7 @@
     const scene=p.get('scene') ?? '0';
     const skill=p.get('skill') ?? '';
     if (!lesson || !/^[0-2]$/.test(scene) || !lesson.scenes[Number(scene)] ||
-        (skill && !skills.includes(skill)) || (p.has('from')&&!['chat','word'].includes(p.get('from')))) return null;
+        (skill && !skills.includes(skill)) || (p.has('from')&&!['chat','word','pair'].includes(p.get('from')))) return null;
     return {lesson:lesson.id, scene:Number(scene), skill, from:p.get('from')||'link'};
   }
   return Object.freeze({words,unpoint,normalized,highlight,options,followChoice,suppliedDetail,has,evaluate,skills,parseAssignment});

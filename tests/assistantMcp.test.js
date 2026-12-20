@@ -194,6 +194,9 @@ test('public discovery, bounded reading and role-play use the real authenticated
   const {lesson_id,scene}=found.items[0];
   const talk=await out('start_hebrew_practice',{lesson_id,scene});
   assert.equal(talk.ok,true);assert.match(talk.first_turn.partner_he,/[א-ת]/);
+  assert.equal(talk.pair.lead_url,h.base+'/together/'+lesson_id+'/'+(scene+1)+'#lead');
+  assert.equal(talk.pair.reply_url,h.base+'/together/'+lesson_id+'/'+(scene+1)+'#reply');
+  assert.notEqual(talk.pair.lead_role_ru,talk.pair.reply_role_ru);
   assert.doesNotMatch(JSON.stringify(talk.first_turn),/לִדְחוֹת/);
   const u=new URL(talk.after_conversation.independent_url);
   const task=require('../public/js/practice-language').parseAssignment(require('../public/practice/course.json'),u.hash);

@@ -333,7 +333,7 @@ async function recovery() {
     await f.p.evaluate(()=>localStorage.setItem('cloud.account_user_id','other-profile'));
     await f.p.reload();await f.visible('#lesson');
     // A public deep link still opens its requested scene, without the guest's hint or history.
-    assert.equal(await f.p.textContent('#place'),'Сок на пляже');
+    assert.equal(await f.p.textContent('#place'),'Кафе на пляже');
     assert.equal(await f.p.locator('#assistance .example').count(),0);
     assert.equal(await f.p.locator('#assistance .target').count(),0);
     assert.equal((await f.saved()).current.step.help,2);

@@ -155,13 +155,23 @@ function render(data, url) {
     .replace(/<body>\r?\n/, (tag) => tag + readable);
 }
 
+function verifiedBooks(dataDir) {
+  return [...baked.keys()].filter(id=>benyehuda(id,dataDir));
+}
+
 function sitemap(publicItems, dataDir) {
+  return formatSitemap(publicItems,verifiedBooks(dataDir));
+}
+
+function formatSitemap(publicItems,ids) {
   const urls = [ORIGIN + '/', ORIGIN + '/library.html', ORIGIN + '/mediatheque.html',
-    ...[...baked.keys()].filter((id) => benyehuda(id, dataDir)).map((id) => canonical({ corpus_work: id })),
+    ORIGIN+'/practice.html',ORIGIN+'/speaking.html',
+    ...require('./public-pairs').paths.map(p=>ORIGIN+p),
+    ...ids.filter(id=>baked.has(id)).map(id=>canonical({corpus_work:id})),
     ...(publicItems || []).filter((item) => item?.ref?.kind === 'public' && item.ref.slug && item.ref.workId)
       .map((item) => canonical({ public_corpus: item.ref.slug, public_work: item.ref.workId }))];
   return '<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' +
     [...new Set(urls)].map((url) => '<url><loc>' + escapeHtml(url) + '</loc></url>').join('') + '</urlset>';
 }
 
-module.exports = { benyehuda, published, render, sitemap, canonical, readableMarkdown, lean };
+module.exports = { benyehuda, published, render, sitemap, canonical, readableMarkdown, lean, verifiedBooks, formatSitemap };

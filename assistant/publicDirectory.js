@@ -2,7 +2,7 @@
 // Read-only navigation and bounded excerpts. This module does not receive
 // a principal, a personal catalog, a learner log, an order repo or a chat.
 const fs=require('node:fs/promises'),path=require('node:path'),crypto=require('node:crypto');
-const {course,kinds,practiceLink,exact}=require('./publicPractice');
+const {course,kinds,practiceLink,roleLinks,exact}=require('./publicPractice');
 const release=require('../db/benyehudaLearningRelease');
 const hash=text=>crypto.createHash('sha256').update(text).digest('hex');
 const clean=(value,max=154)=>Array.from(String(value||'').replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g,' ')
@@ -25,7 +25,7 @@ const authors={
   'שאול טשרניחובסקי':'шауль черниховский черниховского','אחד העם':'ахад хаам ха ам'
 };
 const categories={
-  practice:'диалог практика тренировка ситуация разговор разговорный говорить реплика роль начинающие диалоги מִשְׂחָק שיחה דיבור practice speaking',
+  practice:'вдвоём пара роли партнёр вдвоем парный вместе יחד בזוג pair partner dialogue диалог практика тренировка ситуация разговор разговорный говорить реплика роль начинающие диалоги מִשְׂחָק שיחה דיבור practice speaking',
   literature:'литература бен иегуда йехуда книги чтение почитать произведения פרויקט בן יהודה ספרות ספר literature',
   video:'видео ролик фильм медиатека посмотреть эфир каналы иврит на слух וידאו סרטון video',
   song:'песни песня музыка спеть שירים שיר song',
@@ -154,7 +154,7 @@ function createPublicDirectory({dataDir,rights,news,getIndex,editionFor=release.
     const out={material_id:row.ref,kind:row.kind,title:row.title,source:row.source,fragment_available:false};
     const link=params=>base+'/library.html?'+new URLSearchParams(params);
     if (row.kind==='practice') return {...out,lesson_id:row.lesson,scene:row.scene,goal_ru:row.goal,
-      url:practiceLink(base,row.lesson,row.scene)};
+      pair:roleLinks(base,row.lesson,row.scene),url:practiceLink(base,row.lesson,row.scene)};
     if (row.kind==='news') {
       const fresh=newsRow(await news().repo.getCard(row.work));
       if (!fresh||fresh.ref!==row.ref)return null;

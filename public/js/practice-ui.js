@@ -1,6 +1,6 @@
 (function(root){
   'use strict';
-  const {t,lang}=PracticeCopy;
+  const {t,lang}=root.PracticeCopy||root.TogetherCopy;
   const $=id=>document.getElementById(id);
   const paths={
     dictionary:'M4 5a2 2 0 0 1 2-2h13v15H6a2 2 0 0 0 0 4h13m-15-2V5m13 13v4M8 10v2m3-5v8m3-6v4',
@@ -30,6 +30,8 @@
     undo:'M4 10h11a6 6 0 0 1 0 12h-4M10 4l-6 6 6 6',
     back:'M19 12H5m7-7-7 7 7 7',
     search:'M18 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0m-2 5 5 6',
+    pair:'M9 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21v-2a6 6 0 0 1 6-5h2a6 6 0 0 1 6 5v2M16 4.5a4 4 0 0 1 0 7.4M18 14.5c2.5.8 4 2.5 4 5v1.5',
+    share:'M12 3v12M7 8l5-5 5 5M5 12H3v8h18v-8h-2',
     bookmark:'M6 3h12v18l-6-4-6 4z'
   };
   function svg(name,attrs={}) {

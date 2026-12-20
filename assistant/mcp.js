@@ -298,7 +298,7 @@ function installAssistantMcp(rawApp, { spokenSearch, spokenForms, publicDirector
   }
 
   function protocolServer(principal, bytes, base) {
-    const server = new Server({ name: 'linguistpro-assistant', version: '1.1.2' },
+    const server = new Server({ name: 'linguistpro-assistant', version: '1.2.0' },
       { instructions: Practice.guide, capabilities: { tools: { listChanged: false } }, supportedProtocolVersions: PROTOCOLS });
     server.setRequestHandler('tools/list', async () => ({ tools: TOOLS }));
     server.setRequestHandler('tools/call', async (request) => {

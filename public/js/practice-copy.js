@@ -12,6 +12,7 @@
     replyTaken:['Вы уже уточнили деталь. Собеседник отвечает.','You included the detail. Your partner replies.','הפרט כבר צוין. הנה התגובה.'],
     afterTalk:['Разбор разговора','Review conversation','סיכום השיחה'],
     savedPractice:["Проверка из аудиословаря","Audio dictionary review","חזרה מהמילון הקולי"],
+    withPartner:["Разговор вдвоём","Practise in pairs","שיחה בזוג"],
     fromChat:["Задание из чата","A task from chat","תרגיל מהצ'אט"],
     write:["Написать","Type","כתיבה"],
     compactRecord:["Записать","Record","הקלטה"],

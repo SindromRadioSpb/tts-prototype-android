@@ -120,7 +120,7 @@
       $('skillTitle').focus();
       return true;
     }
-    function exit() {
+    function exit({reveal=true}={}) {
       if (!active) return;
       active=null;
       stop();
@@ -130,8 +130,8 @@
       $('finishTest').classList.remove('primary');
       $('skillTitle').after($('finishTest'));
       $('reviewNext').hidden=true;$('reviewNext').removeAttribute('href');
-      preview();
-      if (location.hash.startsWith('#review=')) {
+      if(reveal)preview();
+      if (reveal && location.hash.startsWith('#review=')) {
         const current=state().current, n=state().occurrence;
         const slot=Number(new URLSearchParams(location.hash.slice(1)).get('slot')||0);
         const row=PracticeBridge.examples().find(x=>x.id===current.id&&(x.slot||0)===slot);

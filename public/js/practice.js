@@ -169,6 +169,7 @@
     $('sheet').dataset.mode=skill;
     $('sheet').classList.toggle('has-feedback',!!x.event);
     $('dictionary').href=x.event?learnLink(lesson):'/speaking.html';
+    $('partnerLink').href='/together/'+lesson.id+'/'+(item.scene+1);
     const saved=PracticeBridge.next(PracticeBridge.examples());
     $('fromShelf').replaceChildren();
     if(saved)$('fromShelf').append(link(t('savedPractice')+' · '+t(saved.skill),PracticeBridge.link(saved),'quiet','bookmark'));
@@ -589,16 +590,23 @@
     if(!location.hash)return false;
     const assignment=L.parseAssignment(course,location.hash);
     if (!assignment) {removeAssignment();notice(t('badLink'));return false;}
+    // Preserve the stable on-device "link" origin. A partner task is
+    // recent rehearsal, not a score or a claim about the hidden choice.
+    const paired=assignment.from==='pair';
+    if(paired)assignment.from='link';
     const old=p.current,existing=old?.items[0];
     if (old && old.pos<old.items.length&&old.origin===assignment.from&&
         existing.lesson===assignment.lesson&&existing.scene===assignment.scene&&
-        (!assignment.skill || existing.skill===assignment.skill))return false;
+        (!assignment.skill || existing.skill===assignment.skill)){
+      if(paired&&old.pos===0&&!old.step.result)p=app.expose(p,'word');
+      return false;
+    }
     if (p.paused && old && old.pos<old.items.length && !window.confirm(t('pausedConfirm'))) {
       removeAssignment();return false;
     }
     const plan=app.begin(p,{...assignment,origin:assignment.from,single:!!assignment.skill,
       pause:!!old&&old.pos<old.items.length,keepPaused:true});
-    p=assignment.from==='word'?app.expose(plan,'word'):plan;
+    p=paired||assignment.from==='word'?app.expose(plan,'word'):plan;
     return true;
   }
   function install(){
@@ -607,6 +615,7 @@
     $('prefs').onclick=()=>panels.settings();
     $('planSettings').onclick=()=>panels.settings(true);
     $('change').onclick=()=>go('topics');
+    $('partnerLink').onclick=e=>{if(!ready())e.preventDefault();};
     $('coach').onclick=()=>panels.coach(active()?.lesson.id,active()?.item.scene);
     Voice.comparePlayback({label:'pairOriginal',
       available:()=>state.shadow && !!mainClip && !!active() && !state.blocked && !$('panel').open,
@@ -640,7 +649,7 @@
     window.addEventListener('pagehide',()=>{confirm=null;feedbackDraft='';});
   }
   async function boot() {
-    const lessonFiles=['/practice/course.json?v=1070','/practice/clips.json?v=1070'];
+    const lessonFiles=['/practice/course.json?v=1073','/practice/clips.json?v=1070'];
     const fetchFile=async url=>{
       const r=await fetch(url,{credentials:'same-origin',referrerPolicy:'no-referrer'});
       if(!r.ok)throw Error('PRACTICE_RESOURCE');
