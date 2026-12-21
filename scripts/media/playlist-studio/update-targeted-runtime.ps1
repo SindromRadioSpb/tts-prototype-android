@@ -49,7 +49,7 @@ $python=Join-Path $config.venv 'Scripts\python.exe'
 if (-not (Test-Path -LiteralPath $python -PathType Leaf)) {throw 'Existing ASR Python not found.'}
 function VerifyCode([string]$dir) {
     $paths=@($files | ForEach-Object { Join-Path $dir $_ } | Where-Object {Test-Path -LiteralPath $_ -PathType Leaf})
-    & $python -B -X utf8 -c 'import pathlib,sys; [compile(pathlib.Path(p).read_bytes(),p,"exec") for p in sys.argv[1:]]' @paths
+    & $python -B -X utf8 -c 'import pathlib,sys; [compile(pathlib.Path(p).read_bytes(),p,''exec'') for p in sys.argv[1:]]' @paths
     if ($LASTEXITCODE) {throw 'Runtime compile check failed.'}
 }
 function IdleState {
