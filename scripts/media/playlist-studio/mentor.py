@@ -1,5 +1,7 @@
 """Scoped Playlists connection. Only the ASR ZIP and its source metadata leave the PC."""
 import base64
+import contextlib
+import uuid
 import asr_preflight
 import ctypes
 from ctypes import wintypes
@@ -55,7 +57,9 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 class TransferError(Exception):
-    pass
+    def __init__(self,message,*,code=None):
+        super().__init__(message)
+        self.code=code
 
 
 def send(token, method, body, meta=None):
@@ -78,7 +82,15 @@ def send(token, method, body, meta=None):
         codes={401:"Подключите ПК на сайте",403:"Проверьте доступ и синхронизацию библиотеки",
                409:"Другой архив этого источника уже загружен",413:"Превышен объём архива",
                422:"Проверьте целостность архива и источник",429:"Пауза сервера, повторите позже"}
-        raise TransferError(codes.get(err.code,"Ошибка сервера, повторите позже")) from None
+        code=None
+        if method in {"handoff","handoff-v1"} and err.code==409:
+            try:
+                detail=json.loads(err.read(8192)).get("error")
+                if detail in {"MENTOR_HANDOFF_CONFLICT","MENTOR_HANDOFF_EXPIRED"}:
+                    code=detail
+            except (OSError,ValueError,TypeError,AttributeError):
+                pass
+        raise TransferError(codes.get(err.code,"Ошибка сервера, повторите позже"),code=code) from None
     except (ValueError,OSError):
         raise TransferError("Нет связи с сервером") from None
 
@@ -174,13 +186,47 @@ def upload(token, data, item, *, completed=None, receipts=None):
     return send(token,"archive",body,meta)
 
 
+@contextlib.contextmanager
+def handoff_attempt_lock(path):
+    if folders.linked(path):
+        raise TransferError("Нельзя заблокировать локальную запись задания.")
+    with path.open("a+b") as f:
+        f.seek(0)
+        try:
+            if os.name=="nt":
+                import msvcrt
+                msvcrt.locking(f.fileno(),msvcrt.LK_NBLCK,1)
+            else:
+                import fcntl
+                fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except OSError:
+            raise TransferError("Запрос на этот состав уже выполняется.") from None
+        try:yield
+        finally:
+            if os.name=="nt":
+                f.seek(0);msvcrt.locking(f.fileno(),msvcrt.LK_UNLCK,1)
+            else:fcntl.flock(f,fcntl.LOCK_UN)
+
+
+def fresh_handoff_capability(token,key):
+    # Probe authenticated device status now; a historical advertisement is
+    # insufficient after upgrade rollback, device revocation or permission loss.
+    status=send(token,"status",dict(playlist_id=key))
+    if not isinstance(status,dict) or status.get("ok") is not True:
+        raise TransferError("Не удалось подтвердить действующий доступ к заданиям.")
+    advertised=status.get("capabilities")
+    return isinstance(advertised,dict) and advertised.get("handoff_operation_v1") is True
+
+
 def handoff_once(token,data,ids,mode):
-    """No implicit repeat POST after a lost response, process restart or uncertain save."""
-    if mode not in {"assign","course"} or not ids or len(ids)!=len(set(ids)):
+    """Explicit start/retry. Never send a replacement after an uncertain result."""
+    if (mode not in {"assign","course"} or not isinstance(ids,list) or not 0<len(ids)<=2000 or
+        not all(isinstance(x,str) and 0<len(x)<=120 for x in ids) or len(ids)!=len(set(ids))):
         raise TransferError("Неполный или повторяющийся состав задания.")
-    # Use the set of assets in the key so a reordered retry cannot create another
-    # draft. The original selection order is still sent in the authorized POST.
     key=data["playlist_id"]
+    ordered=dict(ids=list(ids),playlist_id=key,course=mode=="course")
+    # Sorted set is only the LOCAL collision key, preventing reorder from
+    # creating a new operation after timeout. The signed payload stays ordered.
     fingerprint=hashlib.sha256(json.dumps([key,mode,sorted(ids)],separators=(",",":")).encode("utf-8")).hexdigest()
     pairing=hashlib.sha256(token.encode("utf-8")).hexdigest()
     folder=directory(data)/".mentor-handoff"
@@ -190,27 +236,69 @@ def handoff_once(token,data,ids,mode):
     path=folder/(fingerprint+".json")
     if folders.linked(path):
         raise TransferError("Нельзя безопасно проверить прежнее задание.")
-    row=dict(schema_version=1,state="pending_or_unknown",pairing_sha256=pairing)
-    try:
-        with path.open("x",encoding="utf-8") as f:
-            json.dump(row,f);f.flush();os.fsync(f.fileno())
-    except FileExistsError:
-        saved=read(path,{})
-        if (isinstance(saved,dict) and saved.get("pairing_sha256")==pairing and saved.get("state")=="confirmed"
-                and re.fullmatch(r"mb_[0-9a-f]{32}",str(saved.get("batch_id")))
-                and isinstance(saved.get("confirmed_utc"),int)
-                and 0<=time.time()-saved["confirmed_utc"]<86400):
-            return saved["batch_id"]
-        raise TransferError("Запрос на этот состав уже отправлялся или не подтверждён. Проверьте задания на сайте; повтора нет.")
-    try:
-        result=send(token,"handoff",dict(ids=ids,playlist_id=key,course=mode=="course"))
-        batch=result.get("batch_id")
-        if not isinstance(batch,str) or not re.fullmatch(r"mb_[0-9a-f]{32}",batch):
-            raise TransferError("Нет подтверждения создания задания.")
-        save(path,dict(row,state="confirmed",batch_id=batch,confirmed_utc=int(time.time())))
-        return batch
-    except (OSError,TypeError,KeyError,ValueError,TransferError) as error:
-        raise TransferError("Отправку задания не удалось подтвердить. Проверьте задания на сайте; повтор отключён.") from error
+    uncertain="Запрос на этот состав уже отправлялся или не подтверждён. Проверьте задания на сайте; повтора нет."
+    with handoff_attempt_lock(path.with_suffix(".lock")):
+        initial=not path.exists()
+        if initial:
+            advertised=fresh_handoff_capability(token,key)
+            operation=("h1_"+str(int(time.time()*1000)).zfill(13)+"_"+uuid.uuid4().hex) if advertised else None
+            row=dict(schema_version=2,state="pending_or_unknown",pairing_sha256=pairing,
+                     request=ordered,operation_id=operation)
+            with path.open("x",encoding="utf-8") as f:
+                json.dump(row,f);f.flush();os.fsync(f.fileno())
+        else:
+            try:
+                if path.stat().st_size>512*1024:raise ValueError("journal")
+                row=read(path,{})
+            except (OSError,ValueError):
+                raise TransferError(uncertain) from None
+            if (not isinstance(row,dict) or row.get("pairing_sha256")!=pairing
+                or row.get("state") not in {"confirmed","pending_or_unknown"}):
+                raise TransferError(uncertain)
+            if row.get("schema_version")==1:
+                # Old uncertain requests had no server key and can never be retried.
+                if not _confirmed_handoff(row):
+                    raise TransferError(uncertain)
+                fresh_handoff_capability(token,key)  # pairing must still be authorized
+                return row["batch_id"]
+            if row.get("schema_version")!=2 or row.get("request")!=ordered:
+                raise TransferError("Изменился точный порядок или состав отправленного задания; повтор не выполнен.")
+            operation=row.get("operation_id")
+            if operation is None:
+                if not _confirmed_handoff(row):raise TransferError(uncertain)
+                fresh_handoff_capability(token,key)
+                return row["batch_id"]
+            key_match=re.fullmatch(r"h1_([0-9]{13})_[0-9a-f]{32}",operation) if isinstance(operation,str) else None
+            if not key_match or not -300000<=int(time.time()*1000)-int(key_match[1])<86400000:
+                raise TransferError("Срок безопасного повтора истёк; проверьте прежнее задание на сайте.")
+            if not fresh_handoff_capability(token,key):
+                raise TransferError("Сайт не подтвердил безопасный повтор. Проверьте прежнее задание на сайте.")
+            # A confirmed keyed draft is revalidated too (it might have been
+            # removed or its rights revoked); reuse the key, never another ID.
+        wire=dict(ordered)
+        if operation is not None:wire["operation_id"]=operation
+        try:
+            result=send(token,"handoff-v1" if operation is not None else "handoff",wire)
+            batch=result.get("batch_id")
+            if not isinstance(batch,str) or not re.fullmatch(r"mb_[0-9a-f]{32}",batch):
+                raise TransferError("Нет подтверждения создания задания.")
+            if operation is not None and (type(result.get("replayed")) is not bool or
+                (row.get("state")=="confirmed" and row.get("batch_id")!=batch)):
+                raise TransferError("Сайт не подтвердил безопасный повтор.")
+            save(path,dict(row,state="confirmed",batch_id=batch,confirmed_utc=int(time.time())))
+            return batch
+        except (OSError,AttributeError,TypeError,KeyError,ValueError,TransferError) as error:
+            code=getattr(error,"code",None)
+            if code in {"MENTOR_HANDOFF_CONFLICT","MENTOR_HANDOFF_EXPIRED"}:
+                save(path,dict(row,state="blocked",problem=code))
+                raise TransferError("Сайт отказал в повторе. Проверьте прежнее задание на сайте; новый запрос не создан.",code=code) from error
+            raise TransferError("Отправку задания не удалось подтвердить. Новый запрос автоматически не создаётся.") from error
+
+
+def _confirmed_handoff(row):
+    return (row.get("state")=="confirmed" and isinstance(row.get("batch_id"),str) and
+            bool(re.fullmatch(r"mb_[0-9a-f]{32}",row["batch_id"])) and isinstance(row.get("confirmed_utc"),int)
+            and 0<=time.time()-row["confirmed_utc"]<86400)
 
 
 def transfer_batch(token,data,items,mode,notify,*,completed=None,receipts=None):

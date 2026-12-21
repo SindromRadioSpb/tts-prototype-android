@@ -54,20 +54,25 @@ class Transfers(unittest.TestCase):
    send.assert_not_called()
  def test_handoff_lost_response_and_reordered_retry_never_send_twice(self):
   x=self.setup_case()
-  with patch.object(mentor,"send",side_effect=TimeoutError("reply lost")) as send:
+  def fake(_token,method,_body):
+   if method=="status":return {"ok":True,"items":[]}
+   raise TimeoutError("reply lost")
+  with patch.object(mentor,"send",side_effect=fake) as send:
    with self.assertRaises(mentor.TransferError):
     mentor.handoff_once("mock",x.data,["a","b"],"assign")
    with self.assertRaises(mentor.TransferError):
     mentor.handoff_once("mock",x.data,["b","a"],"assign")
-   self.assertEqual(send.call_count,1)
+   self.assertEqual([x.args[1] for x in send.call_args_list],["status","handoff"])
  def test_confirmed_handoff_reused_and_new_pairing_does_not_adopt(self):
   x=self.setup_case(); expected="mb_"+"f"*32
-  with patch.object(mentor,"send",return_value={"batch_id":expected}) as send:
+  def fake(_token,method,_body):
+   return {"ok":True,"items":[]} if method=="status" else {"batch_id":expected}
+  with patch.object(mentor,"send",side_effect=fake) as send:
    self.assertEqual(mentor.handoff_once("mock",x.data,["a","b"],"course"),expected)
-   self.assertEqual(mentor.handoff_once("mock",x.data,["b","a"],"course"),expected)
+   self.assertEqual(mentor.handoff_once("mock",x.data,["a","b"],"course"),expected)
    with self.assertRaises(mentor.TransferError):
     mentor.handoff_once("other",x.data,["a","b"],"course")
-   self.assertEqual(send.call_count,1)
+   self.assertEqual([x.args[1] for x in send.call_args_list],["status","handoff","status"])
  def test_identical_verified_copy_reuses_verified_original(self):
   x=self.setup_case(); current=json.loads(x.snapshot.read_text('utf8'));report(x.root,0,current)
   parent=x.old
