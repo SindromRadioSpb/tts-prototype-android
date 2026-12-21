@@ -137,4 +137,17 @@ class Durable(unittest.TestCase):
    with patch.object(mentor,"send",side_effect=AssertionError("must not send duplicate")):
     self.assertEqual(mentor.upload("mock",x.data,x.item,receipts=remote)["asset_id"],"exact")
     self.assertFalse(mentor.transfer_batch("mock",x.data,[x.item],"assign",lambda *_:None,receipts=remote)[2])
+ def test_safe_diagnostic_label_survives_restart_without_becoming_ready(self):
+  x=self.setup_case(); self.first_archive(x)
+  fake_id="a"*16+"-"+"b"*32
+  def runner(*_,**kw):
+   return dict(status="review_required",reason="Спорная реплика",diagnostic_id=fake_id,diagnostic_status="saved_local")
+  b=Batch(x.data);b.update();b.review_selection={VID}
+  review_selected(x.root,b.run_id,b.freeze_reviews(),x.stop,lambda *_:None,runner)
+  self.next_run(x);fresh=Batch(x.data);fresh.update()
+  self.assertNotIn(VID,fresh.ready)
+  self.assertEqual(fresh.legacy[VID][1],"Спорная реплика · Диагностика сохранена на ПК")
+  hold=json.loads(x.old.with_name(x.old.name+".legacy-hold.json").read_text('utf8'))
+  self.assertEqual(hold["diagnostic_id"],fake_id)
+  self.assertNotIn(fake_id,fresh.legacy[VID][1])
 if __name__=="__main__":unittest.main()

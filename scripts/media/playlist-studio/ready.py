@@ -220,6 +220,9 @@ def verdict_for(root,vid,records):
                     h=read_snapshot(held); all_runs={run_identity(i) for i,_ in ordered}
                     if h.get("parent_archive_sha256")==sha and h.get("run_sha256") in all_runs and isinstance(h.get("reason"),str):
                         note=h["reason"][:145]
+                        if (h.get("diagnostic_status")=="saved_local" and
+                            re.fullmatch(r"[0-9a-f]{16}-[0-9a-f]{32}",str(h.get("diagnostic_id")))):
+                            note+=" · Диагностика сохранена на ПК"
                 except (OSError,ValueError,TypeError,AttributeError):
                     pass
             ident,row=ordered[0]
@@ -425,7 +428,7 @@ class Batch:
             if ready:
                 done[vid]=(ready,row)
             else:
-                legacy[vid]=(path,self.notices.get(vid,reason))
+                legacy[vid]=(path, reason if reason and reason.endswith("Диагностика сохранена на ПК") else self.notices.get(vid,reason))
                 if path:
                     self.review_runs[vid]=ident
                     self.review_signatures[vid]=next((z[5] for z in signature if z[4]==path),None)
