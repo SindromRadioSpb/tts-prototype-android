@@ -64,10 +64,18 @@ function nativeRowProof(parent,row){
 // uncovered original speech interval or extra repeated word prevents broad
 // model-only approval. Only explicitly revised spans are exempt from this
 // original-hypothesis comparison; their independent operation gate is separate.
+// Only an exact, previously represented observation may be explained by
+// a scoped source edit. A different native word within the same interval is
+// not thereby accounted for (it may be real additional speech).
+function matchesPriorObservation(changes,s,e,text){
+ const words=tokens(text);if(!words.length)return false;
+ const same=(a,b)=>Math.abs(s-a*16)<=8&&Math.abs(e-b*16)<=8;
+ return changes.some(c=>c.kind!=='editorial'&&c.before.some(row=>(same(row.start_ms,row.end_ms)&&canonical(tokens(row.text))===canonical(words))||row.words.some(w=>same(w.start_ms,w.end_ms)&&canonical(tokens(w.word))===canonical(words))));
+}
 function auditCoreSpeech(parent,rows,changes){
- const covered=changes.flatMap(c=>[...c.before,...c.after]).map(r=>[r.start_ms*16,r.end_ms*16]),index=nativeIndex(parent);let lastCore=0;
+ const index=nativeIndex(parent);let lastCore=0;
  const sorted=rows.map(r=>({r,start:sample(r.start),end:sample(r.end),t:tokens(r.text).map(normSpell)}));
- const exempt=(s,e)=>covered.some(([a,b])=>a<e&&b>s);
+ const exempt=(s,e,text)=>matchesPriorObservation(changes,s,e,text);
  for(const w of index.windows){
   const coreStart=Number.isFinite(w.core_start)?sample(w.core_start):w.core_start_sample,coreEnd=Number.isFinite(w.core_end)?sample(w.core_end):w.core_end_sample;
   if(!int(coreStart)||!int(coreEnd)||coreStart!==lastCore||coreEnd<=coreStart||coreEnd>parent.pins.sample_count)return false;lastCore=coreEnd;
@@ -75,8 +83,8 @@ function auditCoreSpeech(parent,rows,changes){
   if(!Array.isArray(w.model_segments_absolute))return false;
   const progress=new Map();let cursor=0;
   for(const a of w.model_segments_absolute){if(!a||!clean(a.text))continue;
-   if(!Array.isArray(a.words)||!a.words.length){const s=sample(a.start),e=sample(a.end);if((s+e)/2<coreStart||(s+e)/2>=coreEnd||exempt(s,e))continue;while(cursor<sorted.length&&sorted[cursor].end<=s)cursor++;if(!sorted.slice(cursor,cursor+3).some(q=>q.start<e&&q.end>s&&canonical(tokens(a.text).map(normSpell))===canonical(q.t)))return false;continue;}
-   for(const word of a.words){const t=tokens(word.word).map(normSpell);if(!t.length)continue;const s=sample(word.start),e=sample(word.end),mid=(s+e)/2;if(mid<coreStart||mid>=coreEnd||exempt(s,e))continue;if(!int(s)||!int(e)||s>=e)return false;
+   if(!Array.isArray(a.words)||!a.words.length){const s=sample(a.start),e=sample(a.end);if((s+e)/2<coreStart||(s+e)/2>=coreEnd||exempt(s,e,a.text))continue;while(cursor<sorted.length&&sorted[cursor].end<=s)cursor++;if(!sorted.slice(cursor,cursor+3).some(q=>q.start<e&&q.end>s&&canonical(tokens(a.text).map(normSpell))===canonical(q.t)))return false;continue;}
+   for(const word of a.words){const t=tokens(word.word).map(normSpell);if(!t.length)continue;const s=sample(word.start),e=sample(word.end),mid=(s+e)/2;if(mid<coreStart||mid>=coreEnd||exempt(s,e,word.word))continue;if(!int(s)||!int(e)||s>=e)return false;
     while(cursor<sorted.length&&sorted[cursor].end<=s)cursor++;let matched=false;for(let k=cursor;k<sorted.length&&sorted[k].start<e;k++){const q=sorted[k];if(q.end<=s)continue;const from=progress.get(k)||0;for(let j=from;j<=q.t.length-t.length;j++){if(canonical(q.t.slice(j,j+t.length))===canonical(t)){progress.set(k,j+t.length);matched=true;break;}}if(matched)break;}if(!matched)return false;
    }
   }
@@ -350,4 +358,4 @@ function createCandidate(parent,e,result){
  z.addFile('manifest.json',Buffer.from(JSON.stringify(manifest)));z.getEntry('manifest.json').header.time=new Date(2000,0,1);
  return z.toBuffer();
 }
-module.exports={readParent,listRows,validateScope,project,createCandidate,digest,canonical,sha,tokens,lexicalMatch,nativeRowProof,nativeIndex,readCtc,sample,nonmaterialKinds,negationToken};
+module.exports={readParent,listRows,validateScope,project,createCandidate,digest,canonical,sha,tokens,lexicalMatch,nativeRowProof,nativeIndex,readCtc,sample,nonmaterialKinds,negationToken,matchesPriorObservation};

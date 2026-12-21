@@ -1054,3 +1054,12 @@ test('existing job model reviewer is exact editor bearer only, with scoped revie
  const p=await q.repair.preview(job.job_id,key,'owner'),confirm={expected_asr_sha256:x.meta.sha256,candidate_asr_sha256:p.new_asr_sha256,evidence_sha256:p.evidence_sha256,review_sha256:p.review_sha256,expected_revision:1,owner_token:p.owner_token};
  await q.repair.confirm(job.job_id,key,'owner',confirm);assert.equal((await q.get(job.job_id)).asr_zip_sha256,p.new_asr_sha256);assert.equal((await call('POST',reviewer.key,receipt)).data.review.repeat,true);
 });
+
+test('extra native lexical speech inside a revised row is not exempted by scope; local/absolute mismatch blocks model review',()=>{
+ const x=independentFixture(),T=require('../mediaqueue/asrTargetedRevision'),M=require('../mediaqueue/asrModelReview');
+ const make=(brokenLocal=false)=>{const z=new Zip(x.bytes),manifest=JSON.parse(z.readAsText('manifest.json')),w=JSON.parse(z.readAsText('raw/windows.jsonl'));
+  const extra={start:1.4,end:1.6,text:'לא',words:[{word:'לא',start:1.4,end:1.6}]};w.model_segments_absolute.splice(2,0,extra);w.model_segments_local.splice(2,0,brokenLocal?{...extra,words:[{word:'לא',start:1.45,end:1.6}]}:extra);
+  const data=Buffer.from(JSON.stringify(w)+'\n');z.updateFile('raw/windows.jsonl',data);manifest.files['raw/windows.jsonl']={bytes:data.length,sha256:sha(data)};z.updateFile('manifest.json',Buffer.from(JSON.stringify(manifest)));const bytes=z.toBuffer(),parent=T.readParent(bytes,x.video,x.e.source_audio_sha256),e={...structuredClone(x.e),...parent.pins};
+  return {parent,e};};
+ for(const broken of [false,true]){const {parent,e}=make(broken),q=T.project(parent,x.video,x.scope,e,{modelReview:true});assert.equal(q.full_source_coverage.verified,false);assert.equal(q.review_gate,'human_audio');const ledger=M.makeLedger(parent,q,e,sha('synthetic'));assert.ok(ledger.blockers.some(b=>b.code=== (broken?'NATIVE_WORD_INTERVAL':'SUBSTANTIVE_MISMATCH')));}
+});

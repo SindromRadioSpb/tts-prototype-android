@@ -49,19 +49,22 @@ function makeLedger(parent,projected,envelope,candidateSha){
  // a PASS, never relabelled as silence by an independent model-reviewer.
  const intervalGaps=[];let pos=0;for(const q of rowViews){if(q.s>pos)intervalGaps.push({s:pos,e:q.s,words:[],refs:[]});pos=Math.max(pos,q.e);}if(pos<parent.pins.sample_count)intervalGaps.push({s:pos,e:parent.pins.sample_count,words:[],refs:[]});
  const group=new Map();let lastCore=0;
- const changedIntervals=projected.changes.filter(c=>!c.review_required&&c.kind!=='editorial').flatMap(c=>[...c.before,...c.after]).map(r=>[r.start_ms*16,r.end_ms*16]);
- const coveredByChange=(s,e)=>changedIntervals.some(([a,b])=>a<=s&&b>=e);
+ const approvedChanges=projected.changes.filter(c=>!c.review_required&&c.kind!=='editorial');
+ const windowIds=new Set();
  for(const w of idx.windows){const a=Number.isFinite(w.core_start)?sample(w.core_start):w.core_start_sample,b=Number.isFinite(w.core_end)?sample(w.core_end):w.core_end_sample;
+  if(!Number.isSafeInteger(w.window_index)||windowIds.has(w.window_index))block('NATIVE_CORE_WINDOW_ID',String(w.window_index));windowIds.add(w.window_index);
   if(!Number.isSafeInteger(a)||!Number.isSafeInteger(b)||a!==lastCore||b<=a||b>parent.pins.sample_count){block('NATIVE_CORE_COVERAGE',`window ${w.window_index}`);continue;}lastCore=b;
   for(const g of intervalGaps)if(a<g.e&&b>g.s)g.refs.push('window:'+w.window_index);
   if(w.status!=='decoded'){if(w.selected_by_vad!==false)block('NATIVE_CORE_UNDECODED',`window ${w.window_index}`);continue;}
   if(!Array.isArray(w.model_segments_absolute)){block('NATIVE_CORE_UNDECODED',`window ${w.window_index}`);continue;}
   for(let si=0;si<w.model_segments_absolute.length;si++){
-   const s=w.model_segments_absolute[si],words=Array.isArray(s.words)&&s.words.length?s.words:[{word:s.text,start:s.start,end:s.end}];
+   const s=w.model_segments_absolute[si],local=w.model_segments_local?.[si],hasWords=Array.isArray(s.words)&&s.words.length,words=hasWords?s.words:[{word:s.text,start:s.start,end:s.end}];
+   if(!idx.byRef.has(w.window_index+':'+si)){if(T.tokens(s.text).length)block('NATIVE_SEGMENT_BINDING',`${w.window_index}:${si}`);continue;}
    for(let wi=0;wi<words.length;wi++){const z=words[wi],tt=T.tokens(z.word);if(!tt.length)continue;const ws=sample(z.start),we=sample(z.end),mid=(ws+we)/2;if(mid<a||mid>=b)continue;
-    if(!Number.isSafeInteger(ws)||!Number.isSafeInteger(we)||we<=ws){block('NATIVE_WORD_INTERVAL',`window ${w.window_index}:${si}:${wi}`);continue;}
-    if(coveredByChange(ws,we))continue;
-    const id='native:'+w.window_index+':'+si+':'+wi;
+    const l=hasWords?local?.words?.[wi]:{word:local?.text,start:local?.start,end:local?.end};
+    if(!Number.isSafeInteger(ws)||!Number.isSafeInteger(we)||we<=ws||!l||!eq(T.tokens(z.word),T.tokens(l.word))||ws!==w.context_start_sample+sample(l.start)||we!==w.context_start_sample+sample(l.end)){block('NATIVE_WORD_INTERVAL',`window ${w.window_index}:${si}:${wi}`);continue;}
+    if(T.matchesPriorObservation(approvedChanges,ws,we,z.word))continue;
+    const id='native:'+w.window_index+':'+si+(hasWords?':'+wi:'');
     const owner=rowViews.find(r=>r.s<=mid&&r.e>mid);
     if(!owner){const gap=intervalGaps.find(g=>g.s<=mid&&g.e>mid);if(gap){gap.words.push({text:clean(z.word),start_sample:ws,end_sample:we,ref:id});gap.refs.push(id);}else block('NATIVE_SPEECH_UNMAPPED',id);continue;}
     const key=owner.index+':'+w.window_index,rec=group.get(key)||{owner,a,b,tokens:[],refs:[]};rec.tokens.push(...tt);rec.refs.push(id);group.set(key,rec);
