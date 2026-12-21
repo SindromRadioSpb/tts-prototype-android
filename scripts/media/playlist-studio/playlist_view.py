@@ -60,15 +60,22 @@ class Files:
     video: Path = None
     audio: Path = None
     archive: Path = None
+    incomplete: bool = False
 
     @property
     def state(self):
         if self.archive:
             return "ready"
+        if self.incomplete:
+            return "error"
         return "saved" if self.video or self.audio else "new"
 
     @property
     def description(self):
+        if self.incomplete:
+            if self.archive:
+                return "ASR готов · загрузка не завершена"
+            return "Незавершённая загрузка · нужна проверка"
         if self.archive:
             return "Скачано · ASR готов" if self.video or self.audio else "Только ASR"
         if self.video and self.audio:
@@ -87,11 +94,27 @@ def inspect_files(root, vid):
     try:
         if not folder.is_dir() or folder.resolve().parent != root.resolve():
             return Files()
-        files = {p.name: p for p in folder.iterdir() if p.is_file() and not p.is_symlink() and p.stat().st_size}
+        # One directory enumeration only, no ffprobe or whole-file read. A
+        # zero-byte .part is also evidence of an incomplete download.
+        names = {p.name: p for p in folder.iterdir() if p.is_file() and not p.is_symlink()}
+        files = {name: p for name, p in names.items() if p.stat().st_size}
     except OSError:
         return Files()
-    video = files.get(vid + ".mp4")
-    audio = next((files[vid + "." + ext] for ext in CACHED if vid + "." + ext in files), None)
+    # Match only exact video ID + output extension + downloader companion.
+    # Ignore other IDs and incidental names like "<id>-backup.mp4.part".
+    # The archive acquisition path performs the separate duration/track check.
+    companions = set()
+    for name in names:
+        for ext in ("mp4", *CACHED):
+            final = vid + "." + ext
+            if name.casefold().startswith(final.casefold() + "."):
+                tail = name[len(final):].casefold()
+                if tail == ".ytdl" or tail == ".part" or re.fullmatch(r"\.part-frag\d+(?:\.part)?", tail):
+                    companions.add(final)
+    video_name = vid + ".mp4"
+    video = None if video_name in companions else files.get(video_name)
+    audio = next((files[vid + "." + ext] for ext in CACHED
+                  if vid + "." + ext in files and vid + "." + ext not in companions), None)
     results = (p for name,p in files.items() if re.fullmatch(re.escape(vid) + r"_ASR(?:_\d+)?\.zip", name))
     archive = next((p for p in results if valid_asr(p)), None)
-    return Files(folder, video, audio, archive)
+    return Files(folder, video, audio, archive, bool(companions))
