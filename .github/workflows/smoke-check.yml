@@ -48,6 +48,9 @@ jobs:
           python -B -m unittest discover -s tests -p 'test_*.py'
           python -B -m unittest test_home_worker_preflight
 
+      - name: Targeted ASR evidence and local submission (synthetic only)
+        working-directory: scripts/media/playlist-studio
+        run: python -B -m unittest test_targeted_revision
       - name: Playlists legacy archive and transfer contract (synthetic only)
         working-directory: scripts/media/playlist-studio
         run: python -S -B run_legacy_contract_tests.py
@@ -73,6 +76,10 @@ jobs:
           fi
           npx playwright install --with-deps chromium
 
+      - name: Targeted ASR owner queue acceptance (disposable browser)
+        env:
+          LP_CHROME_CHANNEL: chromium
+        run: node scripts/premium/targeted-asr-owner-browser-smoke.cjs
       - name: Open a private lesson before bulk sync
         # Disposable account and local OPFS. No production login or materials.
         run: node scripts/premium/o189-cold-assistant-smoke.cjs

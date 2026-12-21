@@ -11,7 +11,7 @@ function loadDatabaseModule() {
 import './mediatheque-core.js';
 import './mediatheque-editorial-core.js';
 import './mentor-library.js?v=1082';
-import './mediatheque-video-queue.js?v=1082';
+import './mediatheque-video-queue.js?v=1083';
 import './mediatheque-placement.js?v=928';
 import { readPublicationResponse } from './mediatheque-api.js?v=802';
 const C = globalThis.MediathequeCore;
