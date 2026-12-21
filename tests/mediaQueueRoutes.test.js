@@ -264,6 +264,10 @@ test('dot-task.md is public, versioned, 304 on If-None-Match', async t => {
   const r = await h.call('GET', '/api/media-queue/dot-task.md');
   assert.equal(r.status, 200); assert.match(r.headers.get('content-type'), /text\/markdown/);
   assert.match(r.raw.toString('utf8'), /Задание для dot: видео для Медиатеки/);
+  const instruction = r.raw.toString('utf8');
+  assert.match(instruction, /best available/);
+  assert.match(instruction, /Не останавливай выпуск только из-за остаточных смысловых расхождений/);
+  assert.match(instruction, /не подделывай proof/);
   const etag = r.headers.get('etag');
   assert.match(etag, /^"[a-f0-9]{12}"$/);
   assert.equal((await h.call('GET', '/api/media-queue/dot-task.md', { headers: { 'if-none-match': etag } })).status, 304);

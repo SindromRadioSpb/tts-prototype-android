@@ -38,6 +38,9 @@ test('create_material creates an order and hands it taken to this conversation',
   assert.ok(r.order && r.order.order_id, JSON.stringify(r));
   assert.equal(JSON.stringify(r.order.lines), JSON.stringify(['שָׁלוֹם עוֹלָם', 'מה שלומך']));
   assert.equal(r.instruction.version, INSTRUCTION_VERSION);
+  assert.match(r.instruction.text, /best available/);
+  assert.match(r.instruction.text, /Не откладывай доставку только из-за остаточных смысловых расхождений/);
+  assert.match(r.instruction.text, /не создавай дубликат/);
   assert.equal(r.order.options._chat, undefined, 'the duplicate key stays on the server');
   assert.equal((await repo.get('ua', r.order.order_id)).status, 'TAKEN');
 });
@@ -159,7 +162,7 @@ test('an order from the site carries no chat source', async () => {
 });
 
 test('instruction advertises the current personal order limit', () => {
-  assert.equal(INSTRUCTION_VERSION, 25);
+  assert.equal(INSTRUCTION_VERSION, 26);
   const text = fs.readFileSync(path.join(__dirname, '..', 'assistant', 'instruction.md'), 'utf8');
   assert.match(text, /create_material/);
   assert.match(text, /\[\?\]/);
