@@ -82,6 +82,7 @@ jobs:
         run: |
           node scripts/premium/targeted-asr-owner-browser-smoke.cjs
           node scripts/premium/targeted-asr-ingress-browser-smoke.cjs
+          node scripts/premium/targeted-asr-model-review-browser-smoke.cjs
       - name: Open a private lesson before bulk sync
         # Disposable account and local OPFS. No production login or materials.
         run: node scripts/premium/o189-cold-assistant-smoke.cjs
