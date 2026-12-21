@@ -58,3 +58,11 @@ test('review binds to actual ASR and exact current public version, rejects self-
  value=await service.inspectPublished(id);
  assert.notEqual(value.revision_sha256,rev); assert.equal(value.verdict,null);
 });
+
+test('legacy ASR without manifest remains readable but malformed manifest and detached targeted proof fail closed',()=>{
+ const {readSource}=require('../mediaqueue/asrEvidence');const z=new Zip();z.addFile('raw/segments.json',Buffer.from(JSON.stringify({segments:raw})));
+ assert.deepEqual(readSource(z.toBuffer()).segments,raw);
+ const malformed=new Zip(z.toBuffer());malformed.addFile('manifest.json',Buffer.from('{bad'));assert.throws(()=>readSource(malformed.toBuffer()),{code:'MEDIA_REVIEW_ASR_UNAVAILABLE'});
+ const orphan=new Zip(z.toBuffer());orphan.addFile('review.json',Buffer.from(JSON.stringify({targeted_v1:{evidence_sha256:'a'.repeat(64)}})));assert.throws(()=>readSource(orphan.toBuffer()),{code:'MEDIA_REVIEW_ASR_UNAVAILABLE'});
+ const wrong=new Zip(orphan.toBuffer());wrong.addFile('manifest.json',Buffer.from(JSON.stringify({completed:true})));assert.throws(()=>readSource(wrong.toBuffer()),{code:'MEDIA_REVIEW_ASR_UNAVAILABLE'});
+});

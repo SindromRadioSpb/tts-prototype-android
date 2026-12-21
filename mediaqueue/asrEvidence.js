@@ -21,7 +21,14 @@ function readSource(bytes,{maxSegments=12000, maxBytes=16*1024*1024}={}) {
   let zip,segments,targeted=false,editorial=[];
   try {
     zip=new Zip(bytes);
-    const manifest=JSON.parse(zip.readAsText('manifest.json'));targeted=!!manifest.targeted_v1;
+    const manifestMember=zip.getEntry('manifest.json');
+    const manifest=manifestMember?JSON.parse(manifestMember.getData().toString('utf8')):null;
+    if(manifestMember&&(!manifest||typeof manifest!=='object'||Array.isArray(manifest)))invalid();
+    targeted=!!manifest?.targeted_v1;
+    // A legacy source may have no manifest at all. A detached targeted proof
+    // is not a legacy source: fail closed rather than lose its revision rules.
+    if(!targeted&&zip.getEntry('review.json')){let review;try{review=JSON.parse(zip.readAsText('review.json'));}catch{if(manifestMember)invalid();}
+      if(review?.targeted_v1)invalid();}
     const entry=zip.getEntry('raw/segments.json');
     if(!entry || entry.header.size>maxBytes)invalid();
     segments=validatedSegments(JSON.parse(entry.getData().toString('utf8').replace(/^\uFEFF/,'')),maxSegments);
