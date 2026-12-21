@@ -293,6 +293,59 @@ class Test(unittest.TestCase):
   hit=next(x for x in r["issues"] if x["code"]=="anchored_edge_negation_disagreement")
   self.assertEqual((hit["edge"],hit["negative_source"]),("trailing","source_only"))
   self.assertEqual(r["status"],"review_required");self.assertEqual(c,[source])
+ def test_rolling_unclocked_negation_preserves_two_occurrences(self):
+  source=row([word(" לא,",163.20,163.80),word(" אנחנו",163.92,164.32),
+              word(" לא",164.32,164.56),word(" באנו",164.56,164.88)])
+  continuation=row([word(" להסתכל.",164.88,165.58)])
+  steps=[
+   "00:02:40.680 --> 00:02:44.309\nמופרע<00:02:42.360><c> ולהסתכל</c><00:02:43.239><c> לא</c><00:02:44.000><c> אנחנו</c>",
+   "00:02:44.309 --> 00:02:44.319\nמופרע ולהסתכל לא אנחנו",
+   "\n00:02:44.319 --> 00:02:48.509\nמופרע ולהסתכל לא אנחנו\nלא<00:02:44.519><c> באנו</c><00:02:44.920><c> להסתכל</c>"]
+  v=cues(*steps)
+  self.assertEqual(list(q._rolling_negation_hints(v["text"])),[("לא",164.319,164.519,"אנחנו","באנו")])
+  self.assertNotIn((164.319,"לא"),q.anchors(v["text"]))
+  def hard_neg(v):
+   return [x for x in q.analyze([source,continuation],v,166) if not x.get("advisory")
+           and 0 in x["rows"] and x["code"]=="caption_lexical_candidate"]
+  self.assertEqual(hard_neg(v),[])
+  self.assertTrue(any(x["code"]=="caption_rolling_negation_preserved" and x["advisory"]
+                      for x in q.analyze([source,continuation],v,166)))
+  for modified in (steps[-1].replace("\nלא<","\n&gt;&gt; לא<"),steps[-1].replace("מופרע ולהסתכל לא אנחנו\n",""),
+                   steps[-1].replace("\nלא<","\nכן<")):
+   self.assertEqual(list(q._rolling_negation_hints(cues(*steps[:-1],modified)["text"])),[])
+   self.assertTrue(hard_neg(cues(*steps[:-1],modified)))
+  for n,old,new in [
+   (2,"<c> באנו","<c> &gt;&gt; באנו"),    # fresh inline payload
+   (2,"\nמופרע","\n&gt;&gt; מופרע"),   # echoed payload
+   (1,"\nמופרע","\n&gt;&gt; מופרע"),   # display-only bridge
+   (0,"<c> אנחנו","<c> &gt;&gt; אנחנו"), # preceding payload
+   (2,"<c> באנו","<v Other><c> באנו"),   # semantic WebVTT tag
+   (2,"<c> באנו","<c> &#62;&#62; באנו"), # numeric entity
+  ]:
+   invalid=steps.copy();invalid[n]=invalid[n].replace(old,new,1)
+   self.assertEqual(list(q._rolling_negation_hints(cues(*invalid)["text"])),[],(n,new))
+ def test_exact_multiword_window_tail_requires_review_only_when_uncovered(self):
+  prefix=[word(" תודה",57.38,58.54,.18),word(" רבה",58.54,59.70,.92),word(" לך,",59.70,59.74,.46)]
+  tail=[word(" אדוני",59.74,62.24,.60),word(" היושב",62.24,62.74,.71),word("-ראש.",62.74,63.32,.79)]
+  source=row(prefix);source.update(source_window_index=0,source_model_segment_index=0)
+  w=self._observed(0,prefix+tail);w["context_end_sample"]=64*16000
+  other=row([word(" חובבנים.",64.08,64.98)])
+  v=cues("00:01:04.199 --> 00:01:08.350\nחובבנים<00:01:05.199><c> היי</c>")
+  def check(rows):
+   return q.run(rows,v,66,lambda *_:[],threading.Event(),lambda _:None,raw_windows=[w])
+  canonical,proof=check([source,other])
+  hits=[x for x in proof["issues"] if x["code"]=="source_tail_uncovered"]
+  self.assertEqual([(x["start"],x["end"],x["source_words"]) for x in hits],[(59.74,63.32,[w["word"] for w in tail])])
+  self.assertEqual(proof["status"],"review_required")
+  self.assertEqual(canonical,[source,other])
+  for covered in ([source,row(tail),other],[source,row(tail[:1]),row(tail[1:]),other]):
+   _,proof=check(covered)
+   self.assertFalse(any(x["code"]=="source_tail_uncovered" for x in proof["issues"]))
+  _,proof=check([source,row([word(" שלום",59.74,62.24)]),row(tail[1:]),other])
+  self.assertTrue(any(x["code"]=="source_tail_uncovered" for x in proof["issues"]))
+  changed=row(prefix);changed.update(source_window_index=0,source_model_segment_index=1)
+  _,proof=check([changed,other])
+  self.assertFalse(any(x["code"]=="source_tail_uncovered" for x in proof["issues"]))
  def test_exact_shared_engine_path_embeds_ready_evidence_without_exporting_vtt_bytes(self):
   batch_asr=load_synthetic_batch_adapter()
   from unittest.mock import patch

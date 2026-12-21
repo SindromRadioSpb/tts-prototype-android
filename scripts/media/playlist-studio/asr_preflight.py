@@ -90,6 +90,65 @@ def speaker_anchors(text):
                 group=[];complete=False
         if group:yield group,complete,True
 
+def _rolling_negation_hints(text):
+    """Return lexical hints with a cue interval, never a word timestamp."""
+    previous=None
+    def clean(x):
+        return html.unescape(re.sub(r"<[^>]*>","",x)).strip()
+    def has_marker(x):
+        # WebVTT speaker turns can occur anywhere in a payload and can be
+        # escaped. Inspect both structural tags and the decoded display text.
+        return (re.search(r"<v(?:\s|>)",html.unescape(x),re.I)
+                or re.search(r">>|\[[^\]]+\]",clean(x)))
+    for block in re.split(r"\r?\n[ \t]*\r?\n",text):
+        lines=block.lstrip("\r\n").splitlines()
+        if not lines:continue
+        cue=re.match(r"^("+STAMP+r") --> ("+STAMP+r")",lines[0])
+        if not cue:continue
+        start,end=map(seconds,cue.groups())
+        payload=[line for line in lines[1:] if line.strip()]
+        if any(has_marker(x) for x in payload):
+            previous=None
+            continue
+        if end-start<=.011:
+            # YouTube emits a 10 ms display-only echo between rolling steps.
+            if not (previous and len(payload)==1 and not INLINE.search(payload[0])
+                    and norm(clean(payload[0]))==previous[1] and abs(start-previous[0])<=.012):
+                previous=None
+            continue
+        fresh=payload[-1] if payload else ""
+        prefix=clean(INLINE.split(fresh)[0])
+        anchors_in_line=INLINE.split(fresh)
+        if (previous and len(payload)==2 and 0<=start-previous[0]<=.012
+                and not INLINE.search(payload[0]) and norm(clean(payload[0]))==previous[1]
+                and norm(prefix)==[prefix] and prefix in {"לא","אין","אינו","אינה"}
+                and len(anchors_in_line)>=3):
+            first=seconds(anchors_in_line[1])
+            right=norm(clean(anchors_in_line[2]))
+            left=previous[2]
+            if len(left)==len(right)==1 and start<first<=end and first-start<=.6:
+                yield prefix,round(start,3),round(first,3),left[0],right[0]
+        previous=None
+        if fresh:
+            previous=(end,norm(clean(fresh)),norm(clean(anchors_in_line[-1])) if len(anchors_in_line)>=3 else [])
+
+
+def _confirms_source_negation(row, source_index, token, hints):
+    words=row.get("words") or []
+    if validate_words(row) or not words or any(len(norm(w["word"]))!=1 for w in words):
+        return False
+    if not 0<source_index<len(words)-1:return False
+    before,word,after=words[source_index-1:source_index+2]
+    left,right=norm(before["word"])[0],norm(after["word"])[0]
+    matching=[x for x in hints if x[0]==token and x[3:]==(left,right)
+              and row["start"]<=x[1]<x[2]<=row["end"]
+              and word["start"]-.12<=x[1]<=word["end"]
+              and word["start"]<x[2]<=word["end"]+.10
+              and abs(after["start"]-x[2])<=.12
+              and before["end"]-.12<=x[1] and before["start"]<x[1]]
+    return len(matching)==1
+
+
 def edge_negations(row,groups):
     """Disagreements only, never an inferred negation correction."""
     negatives={"לא","אל","אינ","בלי"}
@@ -204,6 +263,7 @@ def analyze(rows,vtt,duration,raw_windows=()):
         return issues
     original=anchors(vtt["text"])
     speaker_groups=list(speaker_anchors(vtt["text"]))
+    rolling_negations=list(_rolling_negation_hints(vtt["text"]))
     for i in range(len(rows)+1):
         a=rows[i-1].get("end") if i else 0
         b=rows[i].get("start") if i<len(rows) else duration
@@ -232,6 +292,13 @@ def analyze(rows,vtt,duration,raw_windows=()):
                 internal=(x>0 and u>0 and y<len(nt) and v<len(vw))
                 fuzzy=tag=="replace" and len(left)==len(right)==1 and min(len(left[0]),len(right[0]))>=3 and difflib.SequenceMatcher(a=left[0],b=right[0]).ratio()>=.60
                 negation=set(left+right)&{"לא","אל","אינ","בלי"}
+                # A lexical hint may disprove apparent deletion, but can neither
+                # add a word nor license automatic edits or timing.
+                if (tag=="delete" and len(left)==1 and negation and
+                        _confirms_source_negation(r,x,left[0],rolling_negations)):
+                    issue("caption_rolling_negation_preserved",a,b,[i],source_word_index=x,
+                          source_words=left,advisory=True)
+                    continue
                 if (agrees>=2 and internal and (negation or tag=="replace" and 0<len(right)<=2 and 0<len(left)<=3)
                     or agrees>=1 and fuzzy):
                     issue("caption_lexical_candidate",a,b,[i],source_words=left,caption_words=right,advisory=not bool(negation))
@@ -267,6 +334,13 @@ def analyze(rows,vtt,duration,raw_windows=()):
                     repeated=any(len(norm(m["text"]))>=2 and norm(m["text"])[:2]==nt*2 for m in matches)
                     issue("source_window_truncation_candidate",a,b,[i],window_index=window.get("window_index"),advisory=not repeated)
                     break
+        for i,r in enumerate(rows):
+            extra=_uncovered_source_tail(rows,i,raw_windows)
+            if extra is not None:
+                wi,mi,tail,substantive=extra
+                issue("source_tail_uncovered",tail[0]["start"],tail[-1]["end"],[i],
+                      window_index=wi,model_segment_index=mi,
+                      source_words=[w["word"] for w in tail],advisory=not substantive)
     return issues
 
 def recoverable(candidate,a,b):
@@ -309,6 +383,55 @@ def _exact_model_source(window, index):
             or not _same_source_time(x["end"],offset+y["end"] if number(y.get("end")) else None)):
             return None
     return a
+
+def _uncovered_source_tail(rows,index,windows):
+    """Require exact source attribution; additional decoder words are review only."""
+    r=rows[index]
+    words=r.get("words") or []
+    wi,mi=r.get("source_window_index"),r.get("source_model_segment_index")
+    if not (2<=len(words)<=30 and isinstance(wi,int) and not isinstance(wi,bool)
+            and isinstance(mi,int) and not isinstance(mi,bool) and 0<=wi<len(windows) and mi>=0):
+        return None
+    w=windows[wi]
+    if not isinstance(w,dict) or w.get("window_index")!=wi:return None
+    if validate_words(r):return None
+    raw=_exact_model_source(w,mi)
+    if not raw:return None
+    observed=raw["words"]
+    def same(a,b):
+        return (norm(a["word"])==norm(b["word"])
+                and _same_source_time(a["start"],b["start"])
+                and _same_source_time(a["end"],b["end"]))
+    # Prefix starts at the source segment start, not at a repeated substring.
+    if len(observed)<=len(words) or not all(same(a,b) for a,b in zip(words,observed)):
+        return None
+    tail=observed[len(words):]
+    if not (_same_source_time(tail[0]["start"],r["end"])
+            and .25 < tail[-1]["end"]-r["end"] <= 10):
+        return None
+    uncovered=[]; wholly_uncovered=[]
+    for token in tail:
+        owners=[n for n in rows[index+1:] if number(n.get("start")) and
+                number(n.get("end")) and n["start"]<token["end"]-.001 and
+                n["end"]>token["start"]+.001]
+        # A different window can timestamp a real same occurrence slightly
+        # differently. Require actual lexical overlap, not positional matching.
+        def same_occurrence(v):
+            return norm(v["word"])==norm(token["word"]) and (
+                same(v,token) or (min(v["end"],token["end"])-max(v["start"],token["start"])
+                                 >=.55*(token["end"]-token["start"])))
+        if any(not validate_words(n) and any(same_occurrence(v) for v in n.get("words") or [])
+               for n in owners):
+            continue
+        uncovered.append(token)
+        if not owners:wholly_uncovered.append(token)
+    # A single dangling word or a conflicting overlap still merits diagnostics,
+    # but only a contiguous multiword gap from this one window is a hard hold.
+    wholly_ids={id(t) for t in wholly_uncovered}
+    substantive=any(id(a) in wholly_ids and id(b) in wholly_ids and b["start"]-a["end"]<=.30
+                    for a,b in zip(tail,tail[1:]))
+    return (wi,mi,uncovered,substantive) if uncovered else None
+
 
 def _candidate_observations(windows, start, end):
     k=int(start//15)
@@ -556,7 +679,7 @@ def run(rows,vtt,duration,decode,stop,notify,*,max_targets=6,max_seconds=60,raw_
     for i, defect in sorted(enumerate(issues),key=lambda x:(x[1].get("advisory",False),x[1]["code"]!="uncovered_caption_speech_candidate",x[0])):
         if stop.is_set() or vtt.get("state")!="ok": break
         if i in resolved:continue
-        if defect["code"] not in {"uncovered_caption_speech_candidate","low_confidence","ambiguous_source","caption_disagreement","caption_lexical_candidate","anchored_edge_negation_disagreement","source_window_truncation_candidate","row_overlap","word_invalid","word_overlap","word_text_mismatch","stitch_duplicate_candidate"}:continue
+        if defect["code"] not in {"uncovered_caption_speech_candidate","low_confidence","ambiguous_source","caption_disagreement","caption_lexical_candidate","anchored_edge_negation_disagreement","source_window_truncation_candidate","source_tail_uncovered","row_overlap","word_invalid","word_overlap","word_text_mismatch","stitch_duplicate_candidate"}:continue
         a,b=defect["start"],defect["end"]
         if defect["code"]=="uncovered_caption_speech_candidate":
             ts=[t for t,_ in defect["anchors"]]
