@@ -75,6 +75,11 @@ async function inspectArchive(bytes, options={}) {
   text.rows=table.rows.map((r,i)=>({order_index:i,hebrew_plain:r.he_plain,hebrew_niqqud:r.he_niqqud,translit:r.translit,translit_ru:r.translit_ru,russian:r.ru,
     edit_meta:{_studio_material:{schema:'material-projection-v1',imported:true,field_meta:boundedFieldMeta(r.field_meta)}}}));
   if(!text.rows.length)fail('MATERIAL_ARCHIVE_INVALID');
+  // The verified quality report may explicitly suppress word highlighting for final
+  // table row indices. It supplies no positive timing evidence, only an opt-out.
+  const rowOnly=Object.hasOwn(p.quality_report||{},'required_row_only_indices')
+    ?rowOnlyIndices(p.quality_report.required_row_only_indices,text.rows.length):[];
+  if(rowOnly.length)sourceMeta.word_timing_excluded_rows=rowOnly;
   // Ф3б: the owner's paid AI word glosses travel to public readers (owner decision 2026-10-12).
   // Bounded shape only here; every reader re-proves each row's content key before showing it.
   const glossReport=wordGlossLayerReport(p.word_gloss_ai_layer,text.rows.length),wordGloss=glossReport.layer;
@@ -82,19 +87,30 @@ async function inspectArchive(bytes, options={}) {
   // Mediatheque word sync (spec 2026-12-15): whisper's word timing of the job, aligned to each row's words (the same
   // words the gloss layer and the Reading Room's word spans count). Optional: no words → no layer, same snapshot.
   const wordTiming=options.asrWords?.length||options.recoveredWords?.size
-    ?wordTimingLayer(text.rows,passport,options.asrWords,options.recoveredWords):null;
+    ?wordTimingLayer(text.rows,passport,options.asrWords,options.recoveredWords,rowOnly):null;
   if(wordTiming)sourceMeta.word_timing=wordTiming;
   return {snapshot:{library:{texts:[text]}},packageBytes,media:options.mode==='youtube'?null:media,contentRoot:m.content_root_sha256,
     expectedMedia:{sha256:m.media.sha256,mime:m.media.mime,sizeBytes:m.media.size_bytes},
     title:text.title||p.material.text.title||'Untitled',rowCount:text.rows.length,wordGlossRows:wordGloss?wordGloss.rows.length:0,wordGlossRejected:glossReport.rejected.length,wordGlossRejectedReasons:rejectedReasons(glossReport.rejected),videoId:passport.video?.videoId||null,wordTimingRows:wordTiming?wordTiming.rows.length:0};
 }
 const rowTimingWords=row=>{const input=rowGlossInput(row);return input?input.words.map(w=>w.w):[];};
-function wordTimingLayer(rows,passport,asrWords,recoveredWords){
+function rowOnlyIndices(value,rowCount){
+  if(!Array.isArray(value)||value.length>rowCount)fail('MATERIAL_WORD_TIMING_OPT_OUT_INVALID');
+  const seen=new Set();
+  for(const index of value){
+    if(!Number.isSafeInteger(index)||index<0||index>=rowCount||seen.has(index))fail('MATERIAL_WORD_TIMING_OPT_OUT_INVALID');
+    seen.add(index);
+  }
+  return [...seen].sort((a,b)=>a-b);
+}
+function wordTimingLayer(rows,passport,asrWords,recoveredWords,rowOnly=[]){
+  const excluded=new Set(rowOnlyIndices(rowOnly,rows.length));
   // Public subtitles have a reliable line clock even when a correction changes a word.
   // Never fill an unmatched word with interpolated time or use a neighbouring word.
   const spans=RowWordTiming.spansFromEntries(passport?.timing?.entries,rows.length);
   const verified=[],words=Array.isArray(asrWords)?asrWords:[];
   for(const [i,r] of rows.entries()){
+    if(excluded.has(i))continue;
     const span=spans[i];
     if(!span)continue;
     const [start,end]=span;

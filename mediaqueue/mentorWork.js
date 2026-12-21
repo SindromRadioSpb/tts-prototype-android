@@ -79,7 +79,7 @@ function createMentorWork(d) {
       !view.rows[i].raw.some(s=>s.start<view.rows[i].end_ms && s.end>=view.rows[i].end_ms));
     if(issues.length||parsed.wordGlossRows!==parsed.rowCount||parsed.wordGlossRejected)
       throw new MediaQueueError('MATERIAL_MENTOR_INCOMPLETE',409,{missing:issues.slice(0,100).map(x=>x.i),context:parsed.wordGlossRows,rows:parsed.rowCount});
-    const timing=wordTimingLayer(rows,text.source_meta.source.audio,media.asrWordsFromZip(asr),recoveredWords);
+    const timing=wordTimingLayer(rows,text.source_meta.source.audio,media.asrWordsFromZip(asr),recoveredWords,text.source_meta.word_timing_excluded_rows);
     const quality={rows:parsed.rowCount,context:parsed.wordGlossRows,word_timing:timing?.rows.length||0,
       recovered_rows:view.rows.filter(r=>r.raw.some(s=>s.origin==='raw/windows.jsonl')).length,
       warnings:view.signals.length,accuracy_validated:false};
