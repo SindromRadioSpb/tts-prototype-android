@@ -38,7 +38,7 @@ function mountMentorRoutes(app,{service,requireUser,requireCsrf,editorAuth,owner
   app.post(api+'/start',limit,json,user((l,u,r)=>l.start(u,r.body.batch_id,r.body.rights)));
   app.post(api+'/review',limit,json,user((l,u,r)=>l.review(u,r.body.task_id,r.body.action,r.body.sha,r.body.review_token)));
   const ingress=api+'/targeted-ingress';
-  app.get(ingress,limit,user(async(l,u)=>({items:await l.targetedIngress.list(u)})));
+  app.get(ingress,limit,user(async(l,u)=>({items:await l.targetedIngress.list(u),model_reviewers:await l.targetedIngress.modelReviewers(u)})));
   app.post(ingress,limit,json,user(async(l,u,r)=>({ingress:await l.targetedIngress.request(u,r.body)})));
   app.get(ingress+'/:id',limit,user(async(l,u,r)=>({ingress:await l.targetedIngress.status(u,r.params.id)})));
   app.post(ingress+'/:id/review',limit,json,user(async(l,u,r)=>({ingress:await l.targetedIngress.review(u,r.params.id,r.body)})));
@@ -74,6 +74,19 @@ function mountMentorRoutes(app,{service,requireUser,requireCsrf,editorAuth,owner
     if(!meta || typeof meta!=='object')fail('SOURCE');
     return service().ingest(r.playlists,meta,r.body);
   }));
+  // A model reviewer is a specifically assigned editor credential, not the
+  // browser owner nor the paired device. No credentials enter the ledger.
+  const modelReviewActor=async req=>{
+    if(!req.get('authorization'))fail('DENIED',403);
+    const who=await editorAuth().resolve(req);
+    if(who?.via==='bearer')return {uid:String((await ownerActor()).id),reviewer:'editor:'+who.editor_id};
+    const p=await oauth?.verifyBearer(req,{scope:'editor'});if(!p||p.scope!=='editor')fail('DENIED',403);
+    return {uid:String(p.user_id),reviewer:'editor:'+require('../news/newsEditorAuth').connectionEditorId(p.connection_id)};
+  };
+  const modelReviewRoute=api+'/editor/targeted-review/:kind/:id';
+  const requireModelReviewer=async(req,res,next)=>{try{req.modelReviewer=await modelReviewActor(req);next();}catch(e){res.set('Cache-Control','private, no-store');res.status(e instanceof MediaQueueError?e.status:403).json({ok:false,error:e instanceof MediaQueueError?e.code:'MENTOR_DENIED'});}};
+  app.get(modelReviewRoute,limit,requireModelReviewer,wrap(async req=>{const a=req.modelReviewer;return {review:await service().targetedModelReview.get(req.params.kind,req.params.id,a.uid,a.reviewer)};}));
+  app.post(modelReviewRoute,limit,requireModelReviewer,express.json({limit:'2mb',inflate:false}),wrap(async req=>{const a=req.modelReviewer;return {review:await service().targetedModelReview.submit(req.params.kind,req.params.id,a.uid,a.reviewer,req.body)};}));
   app.get(api+'/source/:token',limit,wrap(async(req,res)=>{
     const ed=await editorAuth().resolve(req);
     let actor;
@@ -89,8 +102,9 @@ function mountMentorRoutes(app,{service,requireUser,requireCsrf,editorAuth,owner
     res.type('application/zip').attachment(asset.video_id+'_ASR.zip').send(asset.archive);
   }));
   const methods=new Set(tools(true).map(x=>x.name));
-  app.post('/api/media-queue/editor/mentor/:method',limit,json,wrap(async(req,res)=>{
-    const who=await editorAuth().resolve(req);
+  const mentorEditorBody=async(req,res,next)=>{if(req.params.method!=='mentor_model_review_submit')return json(req,res,next);try{const who=await editorAuth().resolve(req);if(!who||who.via!=='bearer')fail('DENIED',403);req.modelSubmitEditor=who;return express.json({limit:'2mb',inflate:false})(req,res,next);}catch(e){res.status(e.status||403).json({ok:false,error:e.code||'MENTOR_DENIED'});}};
+  app.post('/api/media-queue/editor/mentor/:method',limit,mentorEditorBody,wrap(async(req,res)=>{
+    const who=req.modelSubmitEditor||await editorAuth().resolve(req);
     if(!who||who.via!=='bearer')fail('DENIED',403);
     if(!methods.has(req.params.method))fail('NOT_FOUND',404);
     return call(service(),{role:'editor',target:'editor:'+who.editor_id,user_id:String((await ownerActor()).id)},req.params.method,req.body||{});

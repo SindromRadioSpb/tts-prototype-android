@@ -104,6 +104,24 @@ function fullCoverage(parent,rows,coverage,changes,editorial){
 // cannot erase a conflicting independent or primary result on that scope.
 const negationToken=t=>/^[ושכלבמ]{0,2}(?:לא|אין|אל|בלי|בלתי|אינו|אינה|אינם|אינן|אף|מעולם)$/.test(t);
 const sensitiveTokenChange=(a,b)=>a!==b&&(negationToken(a)||negationToken(b)||/\p{N}/u.test(a+b));
+const fillerToken=t=>/^(?:אה+|אמ+|המ+|ממ+|הא+|אהמ+)$/.test(t);
+const phoneticGroups=['אעה','טת','כק','חכ','סש','בו','יי','םמ','ןנ','ףפ','ךכ','ץצ'];
+const phoneticPair=(a,b)=>a===b||phoneticGroups.some(g=>g.includes(a)&&g.includes(b));
+const softLetter=c=>/[אהוי ע]/.test(c);
+function phoneticDistance(a,b){
+ let row=Array.from({length:b.length+1},(_,i)=>i===0?0:Infinity);for(let j=1;j<=b.length;j++)row[j]=row[j-1]+(softLetter(b[j-1])?1:Infinity);
+ for(let i=1;i<=a.length;i++){const next=[row[0]+(softLetter(a[i-1])?1:Infinity)];for(let j=1;j<=b.length;j++)next[j]=Math.min(row[j]+(softLetter(a[i-1])?1:Infinity),next[j-1]+(softLetter(b[j-1])?1:Infinity),row[j-1]+(a[i-1]===b[j-1]?0:phoneticPair(a[i-1],b[j-1])?1:Infinity));row=next;}
+ return row[b.length];
+}
+function nonmaterialKinds(x,y){
+ if(x.some(negationToken)||y.some(negationToken)||[...x,...y].some(t=>/\p{N}/u.test(t)))return [];
+ const all=[...x,...y],kinds=[];
+ if(all.length&&all.every(fillerToken)&&Math.max(x.length,y.length)<=2)kinds.push('minor_filler');
+ if(!x.length||!y.length||x.length>3||y.length>3||!all.every(t=>/^[א-ת]+$/.test(t)))return kinds;
+ if(x.join('')===y.join('')&&canonical(x)!==canonical(y))kinds.push('word_join');
+ if(x.length===y.length&&x.reduce((n,t,i)=>n+phoneticDistance(t,y[i]),0)<=2&&canonical(x)!==canonical(y))kinds.push('phonetic_spelling','name_representation');
+ return kinds;
+}
 function corroboratesClip(primary,refs,primaryTexts,ctcText,{allowSpacing=false}={}){
  const opts={allowSpelling:true,allowSpacing};
  return refs.some(x=>x.ctc!==undefined)&&refs.every(x=>{
@@ -176,7 +194,7 @@ function nestedRawProof(parent,keep,drop){
   const priorK=keep.words.at(-2),priorD=d.a.words.slice(0,-1).filter(x=>tokens(x.word).length).at(-1);
   return !!priorD&&canonical(tokens(priorK.word))===canonical(tokens(priorD.word))&&sample(priorK.start)===sample(priorD.start)&&Math.abs(sample(priorK.end)-sample(priorD.end))<=1600&&sample(priorD.end)<=sample(dw.start);
 }
-function project(parent,videoId,scope,e){
+function project(parent,videoId,scope,e,{modelReview=false}={}){
  validateScope(parent,scope);
  need(only(e,['schema','video_id',...Object.keys(parent.pins),'observations','operations','full_source_coverage'])&&e.schema==='lp-targeted-asr-evidence-v1'&&e.video_id===videoId&&Buffer.byteLength(JSON.stringify(e))<=2*1024*1024,'envelope');
  for(const [k,v] of Object.entries(parent.pins))need(e[k]===v,'pin '+k);
@@ -206,7 +224,7 @@ function project(parent,videoId,scope,e){
  let union=0,edge=-1;for(const [a,b] of spans.sort((a,b)=>a[0]-b[0])){union+=Math.max(0,b-Math.max(edge,a));edge=Math.max(edge,b);}need(union<=60*16000,'union duration');
  const editorial=[];const scopeSet=new Set(scope.map(s=>s.parent_row_index)),scopeCodes=new Map(scope.map(s=>[s.parent_row_index,s.issue_code])),used=new Set(),changeIds=new Set(),patch=new Map(),changes=[],usedObs=new Set(),usedRefs=new Set();let allAuto=true,independentAuto=false;
  for(const op of e.operations){
-  need(only(op,['operation_id','kind','source_rows','replacement','evidence_refs','retain_row','insert_after_row','classification','reason','display_text','word_refs'])&&typeof op.operation_id==='string'&&ID.test(op.operation_id)&&!changeIds.has(op.operation_id)&&Array.isArray(op.source_rows)&&op.source_rows.length&&op.source_rows.length<=8&&Array.isArray(op.replacement)&&op.replacement.length<=8&&Array.isArray(op.evidence_refs)&&op.evidence_refs.length&&op.evidence_refs.length<=12,'operation');changeIds.add(op.operation_id);
+  need(only(op,['operation_id','kind','source_rows','replacement','evidence_refs','retain_row','insert_after_row','classification','reason','display_text','word_refs','editorial_kind'])&&typeof op.operation_id==='string'&&ID.test(op.operation_id)&&!changeIds.has(op.operation_id)&&Array.isArray(op.source_rows)&&op.source_rows.length&&op.source_rows.length<=8&&Array.isArray(op.replacement)&&op.replacement.length<=8&&Array.isArray(op.evidence_refs)&&op.evidence_refs.length&&op.evidence_refs.length<=12,'operation');changeIds.add(op.operation_id);
   const ix=op.source_rows;need(ix.every((n,i)=>scopeSet.has(n)&&!used.has(n)&&(!i||n===ix[i-1]+1)),'operation scope');ix.forEach(n=>used.add(n));
   const codes={dedup:['duplicate'],drop:['non_speech'],insert:['omission'],replace:['lexical','timing'],merge:['segmentation'],split:['segmentation'],editorial:['lexical','segmentation']};
   need(codes[op.kind]&&ix.every(i=>codes[op.kind].includes(scopeCodes.get(i))),'operation not authorized by issue code');
@@ -215,15 +233,29 @@ function project(parent,videoId,scope,e){
   need(new Set(op.evidence_refs).size===refs.length,'duplicate evidence');
   // Evidence must cover the disputed interval (not simply a distant occurrence).
   const start=sample(before[0].start),end=sample(before.at(-1).end);need(refs.some(x=>x.o.window_start_sample<=start&&x.o.window_end_sample>=end),'evidence coverage');
-  let after=[],auto=false,display=null,displayProof=null;
+  let after=[],auto=false,display=null,displayProof=null,modelReviewEligible=false;
   const replace=()=>op.replacement.map(ref=>{need(ref&&op.evidence_refs.includes(ref.observation_id)&&int(ref.segment_index),'replacement ref');const key=ref.observation_id+':'+ref.segment_index;need(!usedRefs.has(key),'reused observation');usedRefs.add(key);const r=obs.get(ref.observation_id)?.rows[ref.segment_index];need(r,'segment reference');return r;});
   if(op.kind==='editorial'){
-   need(ix.length===1&&op.replacement.length===0&&typeof op.display_text==='string'&&clean(op.display_text)===op.display_text&&Buffer.byteLength(op.display_text)<=8000&&['spelling','spacing','lexical_observed'].includes(op.classification),'editorial shape');
+   need(ix.length===1&&op.replacement.length===0&&typeof op.display_text==='string'&&clean(op.display_text)===op.display_text&&Buffer.byteLength(op.display_text)<=8000&&(['spelling','spacing','lexical_observed'].includes(op.classification)||(modelReview&&op.classification==='editorial_model_review')),'editorial shape');
    const row=before[0],x=tokens(row.text),y=tokens(op.display_text);need(y.length&&canonical(x)!==canonical(y),'editorial change');
    const equiv=lexicalMatch(row.text,op.display_text,{allowSpelling:true,allowSpacing:true});
    if(op.classification==='spelling')need(equiv?.classification==='known_spelling','editorial spelling');
    if(op.classification==='spacing')need(equiv?.classification==='known_name_spacing','editorial spacing');
-   if(op.classification==='lexical_observed'){
+   if(op.classification==='editorial_model_review'){
+    // A separately assigned editor may reconcile a bounded nonmaterial
+    // representation; never replace canonical ASR bytes or claim human audio.
+    let left=0,right=0;while(left<x.length&&left<y.length&&x[left]===y[left])left++;while(right<x.length-left&&right<y.length-left&&x[x.length-1-right]===y[y.length-1-right])right++;
+    const bx=x.slice(left,x.length-right),by=y.slice(left,y.length-right),allowed=nonmaterialKinds(bx,by);
+    need(allowed.includes(op.editorial_kind)&&bx.length&&by.length&&nativeRowProof(parent,row),'model editorial nonmaterial scope');
+    const primary=refs.find(o=>o.ctc===undefined&&o.rows.some(q=>Math.abs(sample(q.start)-start)<=1600&&Math.abs(sample(q.end)-end)<=1600&&(canonical(tokens(q.text))===canonical(x)||canonical(tokens(q.text))===canonical(y))));
+    need(primary&&refs.some(z=>z.ctc!==undefined)&&refs.every(z=>z.o.clip_sha256===primary.o.clip_sha256&&z.o.window_start_sample===primary.o.window_start_sample&&z.o.window_end_sample===primary.o.window_end_sample),'model editorial exact clip');
+    // Phonetic proximity alone does not support an invented word. Require the
+    // full proposed corrected lexical row in an actual same-clip observation.
+    const hasExactSequence=(text,sequence)=>{const a=tokens(text);return a.some((_,i)=>canonical(a.slice(i,i+sequence.length))===canonical(sequence));};
+    const exactObserved=refs.some(z=>z.ctc!==undefined?hasExactSequence(z.ctc,y):z.rows.some(q=>Math.abs(sample(q.start)-start)<=1600&&Math.abs(sample(q.end)-end)<=1600&&canonical(tokens(q.text))===canonical(y)));
+    need(exactObserved,'model editorial corrected text unobserved');
+    displayProof='independent_editorial_review_required';modelReviewEligible=true;
+   }else if(op.classification==='lexical_observed'){
     need(x.length===y.length&&x.filter((t,i)=>t!==y[i]).length===1,'editorial lexical scope');
     const k=x.findIndex((t,i)=>t!==y[i]);let o,contextual=false;
     const knownContext=(x[k]==='אשור'&&y[k]==='אסור'&&x[k+1]==='לי'&&x[k+2]==='לאכול')||(x[k]==='קרב'&&y[k]==='קראב'&&x[k-1]==='מר');
@@ -279,8 +311,10 @@ function project(parent,videoId,scope,e){
   if(op.kind!=='insert'&&op.kind!=='dedup'&&op.kind!=='drop'&&op.kind!=='editorial')need(after.some(r=>sample(r.end)>start&&sample(r.start)<end),'disjoint replacement');
   need(display||canonical(before)!==canonical(after),'no change');
   if(independentlyMatchedReplacement(parent,before,after,op,refs,scopeSet,first,last)){auto=true;independentAuto=true;}
+  if(modelReview&&!auto&&['replace','merge','split'].includes(op.kind)&&canonical(tokens(before.map(q=>q.text).join(' ')))===canonical(tokens(after.map(q=>q.text).join(' ')))){modelReviewEligible=true;after=after.map(q=>({...q,words:[]}));}
+  if(modelReview&&display&&!auto&&op.classification!=='editorial_model_review'){modelReviewEligible=op.classification==='spelling'||op.classification==='spacing';}
   patch.set(first,{last,after});allAuto=allAuto&&auto;
-  changes.push({operation_id:op.operation_id,kind:op.kind,before:before.map((r,i)=>view(r,ix[i])),after:after.map(r=>view(r)),reason:typeof op.reason==='string'?op.reason.slice(0,240):op.kind,evidence_refs:op.evidence_refs,review_required:!auto,...(display?{display_before:display.display_before,display_after:display.display_text,row_only:true,classification:display.classification,proof_basis:display.proof_basis}:{})});
+  changes.push({operation_id:op.operation_id,kind:op.kind,before:before.map((r,i)=>view(r,ix[i])),after:after.map(r=>view(r)),reason:typeof op.reason==='string'?op.reason.slice(0,240):op.kind,evidence_refs:op.evidence_refs,review_required:!auto,model_review_eligible:!!(auto||modelReviewEligible),...(display?{display_before:display.display_before,display_after:display.display_text,row_only:true,classification:display.classification,proof_basis:display.proof_basis,editorial_kind:op.editorial_kind||null}:{})});
  }
  need(used.size===scopeSet.size&&usedObs.size===obs.size,'unused scope/evidence');
  const rows=[];for(let i=0;i<parent.rows.length;i++){const p=patch.get(i);if(p){rows.push(...p.after);i=p.last;}else rows.push(parent.rows[i]);}
@@ -316,4 +350,4 @@ function createCandidate(parent,e,result){
  z.addFile('manifest.json',Buffer.from(JSON.stringify(manifest)));z.getEntry('manifest.json').header.time=new Date(2000,0,1);
  return z.toBuffer();
 }
-module.exports={readParent,listRows,validateScope,project,createCandidate,digest,canonical,sha};
+module.exports={readParent,listRows,validateScope,project,createCandidate,digest,canonical,sha,tokens,lexicalMatch,nativeRowProof,nativeIndex,readCtc,sample,nonmaterialKinds,negationToken};

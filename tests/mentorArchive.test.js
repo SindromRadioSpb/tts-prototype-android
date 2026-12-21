@@ -11,7 +11,7 @@ const {createOrderWork}=require('../assistant/orderWork');
 const {buildMediaArchive}=require('../editor/mediaArchive');
 const {sha, rank}=require('../mediaqueue/mentorCourse');
 const {dbRun,dbGet}=require('../db/newsRepo');
-const migrations=[20,56,57,58,63,67,68,69,78,95,99,100,101,102,103,105,112,114,122,123,124,125,130,132,133,134,135,136];
+const migrations=[20,56,57,58,63,67,68,69,78,95,99,100,101,102,103,105,112,114,122,123,124,125,130,132,133,134,135,136,137];
 const name='sYd4zgR7f6w';
 const editor={user_id:'owner',role:'editor',target:'editor:ed'};
 const user={role:'user',user_id:'owner'};
@@ -45,7 +45,7 @@ async function setup(t,fixtureVideo=name,clock=null,options={}){
  const work=createOrderWork({repo:createOrdersRepo({db}),artifacts:{hasConsentVersioned:async()=>({ok:true}),put:async(u,via,data)=>{delivered.push({u,via,data});return {ok:true};}}});
  lib=createMentorLibrary({db,dataDir:dir,publication,queue,ownerActor,work,consent:async()=>true,
     ...(clock?{now:()=>clock.value}:{}),
-    targetedEnabled:options.queue?.targetedEnabled,known:async()=>({manual:{'שלום#noun':'known','עולם#noun':'learning'}}),publish:publisher.publish});
+    targetedEnabled:options.queue?.targetedEnabled,modelReviewEnabled:options.queue?.modelReviewEnabled,known:async()=>({manual:{'שלום#noun':'known','עולם#noun':'learning'}}),publish:publisher.publish});
  const token='lppl_'+'a'.repeat(64);
  await lib.link('owner',sha(token));
  const pc=await lib.device(token);
@@ -1004,4 +1004,53 @@ test('independent evidence cannot cherry-pick agreement when another referenced 
   x.e.observations[1]=ctcFixture('ctc1',`שלום ${word} תודה`,o.clip_sha256);x.e.operations[0]={operation_id:'sensitive-editorial',kind:'editorial',source_rows:[1],replacement:[],evidence_refs:['span1','ctc1'],display_text:word,classification:'lexical_observed'};delete x.e.full_source_coverage;
   assert.equal(T.project(T.readParent(x.bytes,x.video,x.e.source_audio_sha256),x.video,x.scope,x.e).review_gate,'human_audio',word);
  }
+});
+
+function modelReviewFixture(){
+ const x=targetedFixture({native:true,middle:'מר קרב'}),o=x.e.observations[0];o.window_start_sample=0;o.window_end_sample=80000;o.raw_payload_json=JSON.stringify({segments:x.rows});o.raw_sha256=sha(o.raw_payload_json);
+ const c=ctcFixture('ctc-model','שלום מר קראב טודה',o.clip_sha256);x.e.observations.push(c);x.e.full_source_coverage=[{...c,id:'coverage-model'}];x.e.operations[0]={operation_id:'edit-model',kind:'editorial',source_rows:[1],replacement:[],evidence_refs:['span1','ctc-model'],display_text:'מר קראב',classification:'editorial_model_review',editorial_kind:'name_representation'};return x;
+}
+function reviewerDecision(data,verdict='pass'){const L=data.ledger;return {request_id:'test-model-review-verdict-1',parent_sha256:data.parent_sha256,candidate_sha256:data.candidate_sha256,evidence_sha256:data.evidence_sha256,ledger_sha256:data.ledger_sha256,verdict,decisions:[...L.rows,...L.gaps,...L.mismatches,...L.operations].map(q=>({id:q.id,item_sha256:q.item_sha256,classification:q.allowed_classifications.find(k=>k!=='unresolved')||'unresolved',reason:'Synthetic fixture; explicit nonmaterial model-review test, no human audio claim',reference_ids:q.reference_ids}))};}
+test('separate bound editorial model reviewer verifies every exact ledger item, admits first ingress and never claims human listening',async t=>{
+ const x=modelReviewFixture(),h=await setup(t,x.video,null,{queue:{targetedEnabled:true,modelReviewEnabled:true},demo:[x.meta,x.bytes],noIngest:true}),i=h.lib.targetedIngress,key='first-model-review-01';
+ const req={request_id:key,device_id:h.pc.device_id,meta:{...x.meta,channel:'Synthetic'},source_rows:x.scope,reason:'Synthetic editorial review',review_mode:'editorial_model_review',reviewer_id:'editor:ed'};
+ await assert.rejects(i.request('owner',{...req,reviewer_id:'editor:*'}),{code:'MENTOR_MODEL_REVIEWER'});await i.request('owner',req);await i.uploadSource(h.pc,key,x.bytes);await i.uploadEvidence(h.pc,key,x.e);
+ const pending=await i.status('owner',key);assert.equal(pending.model_review_status,'pending');assert.equal(pending.review_status,'pending');
+ await assert.rejects(i.getModelReview(key,'owner','editor:other'),{code:'MENTOR_NOT_FOUND'});
+ const data=await i.getModelReview(key,'owner','editor:ed');assert.equal(data.ledger.blockers.length,0);assert.equal(data.ledger.counts.rows,3);assert.ok(data.ledger.counts.gaps>0);assert.ok(data.ledger.counts.mismatches>0);assert.ok(Object.keys(data.ledger.references).length>0);
+ const receipt=reviewerDecision(data);const incomplete=structuredClone(receipt);incomplete.decisions.pop();await assert.rejects(i.submitModelReview(key,'owner','editor:ed',incomplete),{code:'MENTOR_MODEL_REVIEW_INVALID'});
+ const fake=structuredClone(receipt);fake.decisions[0].reference_ids=['fake'];await assert.rejects(i.submitModelReview(key,'owner','editor:ed',fake),{code:'MENTOR_MODEL_REVIEW_INVALID'});
+ const human=structuredClone(receipt);human.human_audio_verified=true;await assert.rejects(i.submitModelReview(key,'owner','editor:ed',human),{code:'MENTOR_MODEL_REVIEW_INVALID'});
+ const reviewed=await i.submitModelReview(key,'owner','editor:ed',receipt);assert.equal(reviewed.model_review_status,'pass');assert.equal(reviewed.review.human_audio_verified,false);assert.equal(reviewed.review.full_source_model_reviewed,true);assert.equal(reviewed.review.reviewer,'editor:ed');assert.equal((await i.submitModelReview(key,'owner','editor:ed',receipt)).repeat,true);
+ const divergent=structuredClone(receipt);divergent.decisions[0].reason='Changed';await assert.rejects(i.submitModelReview(key,'owner','editor:ed',divergent),{code:'MENTOR_TARGETED_STALE'});
+ const admitted=await i.confirm('owner',key,{candidate_sha256:pending.candidate_sha256,evidence_sha256:pending.evidence_sha256,review_sha256:reviewed.review_sha256,owner_token:pending.owner_token});assert.equal(admitted.status,'admitted');assert.equal(await h.queue.nextForDot('ed'),null);
+});
+test('model-only review cannot invent unobserved lexical display or pass unresolved substantive gap/negation',()=>{
+ const T=require('../mediaqueue/asrTargetedRevision'),M=require('../mediaqueue/asrModelReview'),x=modelReviewFixture(),p=T.readParent(x.bytes,x.video,x.e.source_audio_sha256),project=T.project(p,x.video,x.scope,x.e,{modelReview:true});assert.equal(project.changes[0].model_review_eligible,true);
+ const fake=structuredClone(x.e);fake.operations[0].display_text='מר קרוב';assert.throws(()=>T.project(p,x.video,x.scope,fake,{modelReview:true}),{code:'MEDIA_ASR_TARGETED_INVALID'});
+ assert.throws(()=>T.project(p,x.video,x.scope,x.e),{code:'MEDIA_ASR_TARGETED_INVALID'});
+ const bad=structuredClone(x.e);bad.full_source_coverage[0].raw_payload_json=JSON.stringify({text:'שלום מר קראב ולא תודה'});bad.full_source_coverage[0].raw_sha256=sha(bad.full_source_coverage[0].raw_payload_json);const q=T.project(p,x.video,x.scope,bad,{modelReview:true}),ledger=M.makeLedger(p,q,bad,sha('fixture candidate'));
+ assert.ok(ledger.blockers.some(b=>b.code==='SUBSTANTIVE_MISMATCH'));const data={ledger,parent_sha256:ledger.parent_sha256,candidate_sha256:ledger.candidate_sha256,evidence_sha256:ledger.evidence_sha256,ledger_sha256:T.digest(ledger)};assert.throws(()=>M.validateReview(ledger,'editor:ed',reviewerDecision(data)),{code:'MEDIA_ASR_MODEL_REVIEW_INVALID'});const held=M.validateReview(ledger,'editor:ed',reviewerDecision(data,'hold'));assert.equal(held.verdict,'hold');assert.equal(held.human_audio_verified,false);
+});
+
+test('existing job model reviewer is exact editor bearer only, with scoped review receipt and CAS',async t=>{
+ const x=modelReviewFixture(),h=await setup(t,x.video,null,{queue:{targetedEnabled:true,modelReviewEnabled:true},demo:[x.meta,x.bytes]}),q=h.queue,plan=await h.lib.preview(user,{audience:'public',target:'editor:*'});await h.lib.start('owner',plan.batch_id,true);const job=await q.nextForDot('ed');
+ const {createRelayAuth}=require('../news/newsRelayAuth'),worker=(await createRelayAuth({db:h.db}).issue('synthetic','owner')).key_id;
+ const {createNewsEditorAuth}=require('../news/newsEditorAuth'),auth=createNewsEditorAuth({db:h.db}),reviewer=await auth.createEditor('owner','independent synthetic fixture'),other=await auth.createEditor('owner','wrong fixture');
+ const key='existing-model-review-1',request={request_id:key,mode:'targeted_v1',review_mode:'editorial_model_review',reviewer_id:'editor:'+reviewer.editor_id,expected_asr_sha256:x.meta.sha256,expected_revision:1,source_rows:x.scope,reason:'Synthetic independent editorial'};
+ await q.repair.create(job.job_id,'owner',request);const claim=await q.repair.claim(job.job_id,key,worker);const staged=await q.repair.stageTargeted(job.job_id,key,worker,claim.worker_generation,x.e);assert.equal(staged.model_review_status,'pending');
+ const express=require('express'),app=express(),{mountMentorRoutes}=require('../mediaqueue/mentorRoutes'),pass=(req,res,next)=>next();mountMentorRoutes(app,{service:()=>h.lib,requireUser:async()=>null,requireCsrf:()=>false,editorAuth:()=>auth,ownerActor:async()=>({id:'owner'}),limit:pass,uploadLimit:pass});
+ const server=await new Promise(resolve=>{const s=app.listen(0,()=>resolve(s));});t.after(()=>new Promise(r=>server.close(r)));const url='http://127.0.0.1:'+server.address().port+'/api/mentor-archive/editor/targeted-review/repair/'+key;
+ const call=async(method,token,body)=>{const r=await fetch(url,{method,headers:{...(token?{authorization:'Bearer '+token}:{}),...(body?{'content-type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});return {status:r.status,data:await r.json()};};
+ assert.equal((await call('GET',null)).status,403);assert.equal((await call('GET',h.token)).status,403);assert.equal((await call('GET',other.key)).status,404);
+ const preview=await call('GET',reviewer.key);assert.equal(preview.status,200);const data=preview.data.review;assert.equal(data.ledger.blockers.length,0);
+ const mt=require('../mediaqueue/mentorTools'),actor={role:'editor',user_id:'owner',target:'editor:'+reviewer.editor_id};assert.equal(mt.tools(false).some(x=>x.name.startsWith('mentor_model_review_')),false);assert.equal(mt.tools(true).filter(x=>x.name.startsWith('mentor_model_review_')).length,3);
+ assert.equal((await mt.call(h.lib,{role:'assistant',user_id:'owner',target:'assistant:fixture'},'mentor_model_review_assignments',{})).ok,false);
+ const assignments=await mt.call(h.lib,actor,'mentor_model_review_assignments',{});assert.equal(assignments.items.length,1);assert.equal(assignments.items[0].request_id,key);
+ const page=await mt.call(h.lib,actor,'mentor_model_review_get',{kind:'repair',request_id:key,section:'rows',offset:1,limit:1});assert.equal(page.review.items.length,1);assert.equal(page.review.items[0].id,'r:1');assert.equal(page.review.ledger_sha256,data.ledger_sha256);assert.ok(Object.keys(page.review.references).length>0);
+
+ const receipt=reviewerDecision(data),bad=structuredClone(receipt);bad.ledger_sha256='a'.repeat(64);assert.equal((await call('POST',reviewer.key,bad)).status,422);assert.equal((await call('POST',other.key,receipt)).status,404);
+ const result=await call('POST',reviewer.key,receipt);assert.equal(result.status,200);assert.equal(result.data.review.review.human_audio_verified,false);assert.equal(result.data.review.review.reviewer,'editor:'+reviewer.editor_id);
+ const p=await q.repair.preview(job.job_id,key,'owner'),confirm={expected_asr_sha256:x.meta.sha256,candidate_asr_sha256:p.new_asr_sha256,evidence_sha256:p.evidence_sha256,review_sha256:p.review_sha256,expected_revision:1,owner_token:p.owner_token};
+ await q.repair.confirm(job.job_id,key,'owner',confirm);assert.equal((await q.get(job.job_id)).asr_zip_sha256,p.new_asr_sha256);assert.equal((await call('POST',reviewer.key,receipt)).data.review.repeat,true);
 });

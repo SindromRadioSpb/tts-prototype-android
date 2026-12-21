@@ -154,7 +154,7 @@ function verifyPreflightArchive(bytes, job, preflight, manifest=inspectAsrZip(by
   return proof;
 }
 
-function createMediaQueue({ db, dataDir, now = () => Date.now(), preflightRequiredFrom = process.env.MEDIA_QUEUE_PREFLIGHT_REQUIRED_FROM || null, targetedEnabled = process.env.MEDIA_TARGETED_ASR_REPAIR_ENABLED === '1' } = {}) {
+function createMediaQueue({ db, dataDir, now = () => Date.now(), preflightRequiredFrom = process.env.MEDIA_QUEUE_PREFLIGHT_REQUIRED_FROM || null, targetedEnabled = process.env.MEDIA_TARGETED_ASR_REPAIR_ENABLED === '1', modelReviewEnabled=process.env.MEDIA_EDITORIAL_MODEL_REVIEW_ENABLED==='1' } = {}) {
   if (preflightRequiredFrom != null &&
       (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(preflightRequiredFrom) ||
        !Number.isFinite(Date.parse(preflightRequiredFrom)) ||
@@ -170,7 +170,7 @@ function createMediaQueue({ db, dataDir, now = () => Date.now(), preflightRequir
     const r = await row(jobId); if (!r) fail('MEDIA_JOB_NOT_FOUND', 404); return r;
   }
   const get = async jobId => publicJob(await row(jobId));
-  const repair = require('./asrRepair').createAsrRepair({db,asrDir,now,ErrorClass:MediaQueueError,verifyPreflightArchive,targetedEnabled});
+  const repair = require('./asrRepair').createAsrRepair({db,asrDir,now,ErrorClass:MediaQueueError,verifyPreflightArchive,targetedEnabled,modelReviewEnabled});
   const generationOf = r => String(r.dot_lease_generation || '');
   const assertDotSource = (r, input) => {
     if (r.asr_repair_count > 0 && (input?.asrSha !== r.asr_zip_sha256 ||
