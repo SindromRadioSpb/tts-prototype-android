@@ -14,11 +14,12 @@ const allowed = new Set(['manifest.json','raw/segments.json','raw/segments.jsonl
 const pct = n => Math.round(100 * n);
 const finiteSeconds = n => Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : null;
 
-function inspect(bytes, meta) {
+function inspect(bytes, meta, {allowTargeted=false}={}) {
   inspectAsrZip(bytes, { maxUnpacked: 160 * 1024 * 1024 });
   if (sha(bytes) !== meta.sha256) fail('hash');
   const z = new AdmZip(bytes), seen = new Set();
   const manifest = JSON.parse(z.readAsText('manifest.json'));
+  if (manifest.targeted_v1 && !allowTargeted) fail('targeted_owner_only');
   if (manifest.processing_profile !== 'windowed-review' || manifest.status !== 'completed' ||
       manifest.effective_transcribe_options?.language !== 'he' ||
       !/^[a-f0-9]{64}$/.test(manifest.audio?.sha256 || '') ||
@@ -50,7 +51,7 @@ function inspect(bytes, meta) {
   const metrics = { words:tokens.length, unique:freq.size, wpm:Math.round(60*tokens.length/duration),
     speech_percent:pct(covered/(duration*1000)), segments:data.segments.length, timed_words:timed.length,
     gaps:data.gaps.length, retries:retry.length, unresolved:retry.filter(a => a.status !== 'recovered').length,
-    model:String(manifest.model?.id || '').slice(0,100), language:'he', accuracy_validated:false,
+    model:manifest.targeted_v1?'targeted_revision':String(manifest.model?.id || '').slice(0,100), language:'he', accuracy_validated:false,
     asr_seconds:finiteSeconds(manifest.timings?.asr_generator_seconds), retry_seconds:finiteSeconds(meta.retry_seconds),
     total_seconds:finiteSeconds(manifest.timings?.wall_through_validation_seconds) };
   return { audio:manifest.audio.sha256, seconds:Math.max(1, Math.round(duration)), profile:manifest.processing_profile,

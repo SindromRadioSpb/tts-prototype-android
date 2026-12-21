@@ -259,32 +259,308 @@
       show(verdict,'reviewFindings') + show(review.signals || [],'reviewFlags');
   }
 
+  const TARGETED_MODE='targeted_v1';
+  const EDITORIAL_MODEL_REVIEW='editorial_model_review';
+  const modelReviewMode=item=>item?.review_mode===EDITORIAL_MODEL_REVIEW;
+  const exactReviewerId=id=>typeof id==='string'&&/^editor:[a-zA-Z0-9_-]{1,96}$/.test(id);
+  const reviewerOptions=items=>Array.isArray(items)?items.filter(x=>exactReviewerId(x?.id)):[];
+  const REVIEW_GATES=['exact_duplicate','independent_ctc','human_audio'];
+  const FULL_SOURCE_GATES=['full_source_independent_ctc','full_source_model_review'];
+  const sourceCoverageVerified=e=>e?.full_source_coverage?.verified===true&&FULL_SOURCE_GATES.includes(e.full_source_coverage.gate);
+  const ingressFullRequired=item=>item?.evidence?.whole_source_audio_review_required!==false||!(item?.standard_ready===true||sourceCoverageVerified(item?.evidence));
+  const supportedRepairMode=r=>!r?.mode||r.mode==='standard'||r.mode===TARGETED_MODE;
+  const TARGETED_ISSUES=['omission','lexical','timing','duplicate','segmentation','non_speech','other'];
+  const sha256=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
+  const revision=value=>Number.isSafeInteger(value)&&value>=0;
+  const idValue=value=>typeof value==='string'&&value.length>0&&value.length<=200;
+  const targetedState=state=>state?.targeted_enabled===true&&revision(state.current_revision)&&sha256(state.current_asr_sha256)&&!['published','withdrawn','cancelled'].includes(state.status);
+  const targetChanges=state=>Array.isArray(state?.repair?.evidence?.changes)?state.repair.evidence.changes:[];
+  const EDITORIAL_CLASSES=['spelling','spacing','lexical_observed',EDITORIAL_MODEL_REVIEW];
+  const EDITORIAL_MODEL_KINDS=['minor_filler','word_join','phonetic_spelling','name_representation'];
+  function validEditorialChange(change){
+    if(change?.kind!=='editorial')return true;
+    const before=change.before?.[0],after=change.after?.[0];
+    return change.row_only===true&&EDITORIAL_CLASSES.includes(change.classification)&&
+      (change.classification!==EDITORIAL_MODEL_REVIEW||(change.model_review_eligible===true&&EDITORIAL_MODEL_KINDS.includes(change.editorial_kind)))&&
+      change.before?.length===1&&change.after?.length===1&&before&&after&&
+      Number.isSafeInteger(before.start_ms)&&Number.isSafeInteger(before.end_ms)&&before.end_ms>before.start_ms&&
+      before.start_ms===after.start_ms&&before.end_ms===after.end_ms&&before.text===after.text&&
+      typeof change.display_before==='string'&&change.display_before===before.text&&
+      typeof change.display_after==='string'&&change.display_after.trim()&&change.display_after!==change.display_before;
+  }
+
+  function changeIds(state) {
+    const changes=targetChanges(state);
+    const ids=changes.map(c=>c?.operation_id);
+    return ids.length&&ids.every(idValue)&&new Set(ids).size===ids.length&&changes.every(c=>validEditorialChange(c)&&(c.classification!==EDITORIAL_MODEL_REVIEW||modelReviewMode(state.repair)))?ids:null;
+  }
+  function exactModelReceipt(item,receipt,ids){
+    const c=receipt?.counts,ledger=item?.evidence?.model_review_ledger,keys=['rows','gaps','mismatches','operations'],checked=receipt?.checked_item_ids,decisions=receipt?.decisions;
+    return modelReviewMode(item)&&item.model_review_status==='pass'&&exactReviewerId(item.reviewer_id)&&receipt?.reviewer===item.reviewer_id&&
+      receipt.evidence_type===EDITORIAL_MODEL_REVIEW&&receipt.human_audio_verified===false&&receipt.full_source_model_reviewed===true&&
+      sha256(receipt.ledger_sha256)&&receipt.ledger_sha256===ledger?.ledger_sha256&&Array.isArray(ledger.blockers)&&ledger.blockers.length===0&&
+      c&&keys.every(k=>Number.isSafeInteger(c[k])&&c[k]>=0&&c[k]===ledger.counts?.[k])&&c.rows>0&&c.operations===ids.length&&
+      Array.isArray(checked)&&checked.length===keys.reduce((n,k)=>n+c[k],0)&&checked.every(idValue)&&new Set(checked).size===checked.length&&
+      Array.isArray(decisions)&&decisions.length===checked.length&&new Set(decisions.map(d=>d?.id)).size===checked.length&&
+      decisions.every(d=>checked.includes(d.id)&&sha256(d.item_sha256)&&idValue(d.classification)&&d.classification!=='unresolved');
+  }
+  function verifiedRepairReceipt(state){
+    const r=state?.repair, ids=changeIds(state), receipt=r?.review, gate=r?.evidence?.review_gate;
+    return Boolean(ids&&receipt?.verdict==='pass'&&(modelReviewMode(r)?receipt.candidate_sha256===r.new_asr_sha256&&receipt.parent_sha256===r.previous_asr_sha256:receipt.candidate_asr_sha256===r.new_asr_sha256)&&receipt.evidence_sha256===r.evidence_sha256&&
+      Array.isArray(receipt.checked_change_ids)&&receipt.checked_change_ids.length===ids.length&&new Set(receipt.checked_change_ids).size===ids.length&&ids.every(id=>receipt.checked_change_ids.includes(id))&&
+      (modelReviewMode(r)?state.model_review_enabled===true&&reviewerOptions(state.model_reviewers).some(x=>x.id===r.reviewer_id)&&exactModelReceipt(r,receipt,ids):gate==='human_audio'?receipt.evidence_type==='human_audio'&&receipt.human_audio_verified===true:
+        ['exact_duplicate','independent_ctc'].includes(gate)&&receipt.evidence_type===gate&&receipt.human_audio_verified===false));
+  }
+  function targetedReady(state) {
+    const r=state?.repair;
+    return Boolean(targetedState(state)&&r?.mode===TARGETED_MODE&&r.status==='staged'&&state.can_confirm===true&&
+      r.review_status==='pass'&&REVIEW_GATES.includes(r.evidence?.review_gate)&&sha256(r.evidence_sha256)&&sha256(r.review_sha256)&&
+      sha256(r.new_asr_sha256)&&r.previous_asr_sha256===state.current_asr_sha256&&idValue(r.request_id)&&idValue(r.owner_token)&&
+      verifiedRepairReceipt(state));
+  }
+  function targetedScope(state,choices) {
+    if(!targetedState(state)||!Array.isArray(state.source_rows)||!Array.isArray(choices)||!choices.length||choices.length>6)return null;
+    const seen=new Set(), rows=[];
+    for(const item of choices) {
+      const row=state.source_rows.find(r=>r.parent_row_index===item.parent_row_index);
+      if(!row||seen.has(row.parent_row_index)||!Number.isSafeInteger(row.parent_row_index)||row.parent_row_index<0||
+        !sha256(row.before_row_sha256)||!TARGETED_ISSUES.includes(item.issue_code))return null;
+      seen.add(row.parent_row_index);rows.push({parent_row_index:row.parent_row_index,before_row_sha256:row.before_row_sha256,issue_code:item.issue_code});
+    }
+    return rows.sort((a,b)=>a.parent_row_index-b.parent_row_index);
+  }
+  // Exact snapshots, never a live query or an auto-expanded selection. The server must
+  // still check owner/lease/revision and the evidence/review hashes for every confirmation.
+  function batchEntry(state) {
+    if(!targetedReady(state))return null;
+    const request=repairMutation('confirm',state);
+    if(!request)return null;
+    return {job_id:state.job_id,title:state.title||state.video_id,request_id:state.repair.request_id,
+      change_ids:changeIds(state),path:request[0],body:request[1]};
+  }
+  function editorialChangeHtml(change,showRows,tr,esc,videoId){
+    if(change.kind!=='editorial')return '<div class="ml-vq-target-compare"><section><h5>'+tr('before')+'</h5>'+showRows(change.before)+'</section><section><h5>'+tr('after')+'</h5>'+showRows(change.after)+'</section></div>';
+    if(!validEditorialChange(change))return '<p role="alert">'+tr('editorialInvalid')+'</p>';
+    const row=change.before[0],clock=esc(targetTime(row.start_ms)+' – '+targetTime(row.end_ms));
+    const listen=VIDEO_ID.test(videoId||'')?'<a target="_blank" rel="noopener noreferrer" href="https://www.youtube.com/watch?v='+esc(videoId)+'&amp;t='+Math.floor(row.start_ms/1000)+'s">'+tr('listen')+'</a>':'';
+    return '<section class="ml-vq-target-row"><h5>'+tr('editorialClass.'+change.classification)+(change.classification===EDITORIAL_MODEL_REVIEW?' · '+tr('editorialKind.'+change.editorial_kind):'')+'</h5>'+
+      '<p>'+tr('sourceUnchanged')+' <bdi dir="ltr">'+clock+'</bdi> '+listen+'</p>'+
+      '<div class="ml-vq-target-compare"><section><h5>'+tr('displayBefore')+'</h5><p dir="auto">'+esc(change.display_before)+'</p></section>'+
+      '<section><h5>'+tr('displayAfter')+'</h5><p dir="auto">'+esc(change.display_after)+'</p></section></div>'+
+      '<p>'+tr('rowOnly')+'</p></section>';
+  }
+  function targetTime(ms) {
+    if(!Number.isSafeInteger(ms)||ms<0)return '?';
+    return Math.floor(ms/60000)+':'+String(Math.floor(ms/1000)%60).padStart(2,'0')+'.'+String(ms%1000).padStart(3,'0');
+  }
+  function modelReviewSummaryHtml(item,{t,esc}){
+    if(!modelReviewMode(item))return '';
+    const tr=(k,p)=>esc(t('videoQueue.repair.targeted.modelReview.'+k,p));
+    const reported=item.model_review_status||item.review_status||(item.status==='requested'?'requested':null), receipt=item.review,ledger=item.evidence?.model_review_ledger;
+    const ids=item.evidence?.changes?.map(c=>c.operation_id)||[];
+    const status=reported==='pass'&&!exactModelReceipt(item,receipt,ids)?'unknown':reported;
+    const counts=ledger?.counts;
+    const validCounts=counts&&['rows','gaps','mismatches','operations'].every(k=>Number.isSafeInteger(counts[k])&&counts[k]>=0);
+    return '<section class="ml-vq-target-row"><h5>'+tr('title')+'</h5><p>'+tr('notHuman')+'</p>'+
+      '<p>'+tr('reviewer')+': <bdi dir="ltr">'+esc(item.reviewer_id||'')+'</bdi></p>'+
+      '<p role="status">'+tr('status.'+(['pending','pass','hold','requested','reviewing'].includes(status)?status:'unknown'))+'</p>'+
+      (validCounts?'<p>'+tr('coverage',counts)+'</p>':'')+
+      (sha256(ledger?.ledger_sha256)?'<p>'+tr('ledgerHash')+': <bdi dir="ltr">'+esc(ledger.ledger_sha256)+'</bdi></p>':'')+
+      (Array.isArray(ledger?.blockers)&&ledger.blockers.length?'<details open><summary>'+tr('blockers',{n:ledger.blockers.length})+'</summary><pre dir="auto">'+esc(JSON.stringify(ledger.blockers,null,2))+'</pre></details>':'')+
+      (receipt?.evidence_type===EDITORIAL_MODEL_REVIEW?'<p>'+tr('changes',{n:Array.isArray(receipt.checked_change_ids)?receipt.checked_change_ids.length:0})+'</p><p>'+tr('items',{n:Array.isArray(receipt.checked_item_ids)?receipt.checked_item_ids.length:0})+'</p>':'')+'</section>';
+  }
+  function reviewerSelectorHtml(items,{t,esc},attribute){
+    const reviewers=reviewerOptions(items);
+    if(!reviewers.length)return '';
+    const tr=k=>esc(t('videoQueue.repair.targeted.modelReview.'+k));
+    return '<label>'+tr('select')+' <select '+attribute+'><option value="">'+tr('default')+'</option>'+
+      reviewers.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.label||x.id)+' · '+esc(x.id)+'</option>').join('')+'</select></label><p>'+tr('selectHint')+'</p>';
+  }
+  function targetedPanelHtml(state,{t,esc}) {
+    const r=state.repair;
+    const tr=(k,p)=>esc(t('videoQueue.repair.targeted.'+k,p));
+    const btn=(action,k)=>'<button type="button" data-vq-repair-action="'+action+'">'+tr(k)+'</button>';
+    const showRows=rows=>Array.isArray(rows)&&rows.length?rows.map(row=>'<div class="ml-vq-target-row"><bdi dir="ltr">'+esc(targetTime(row.start_ms)+' – '+targetTime(row.end_ms))+'</bdi>'+((VIDEO_ID.test(state.video_id||'')&&Number.isSafeInteger(row.start_ms)&&row.start_ms>=0)?' <a target="_blank" rel="noopener noreferrer" href="https://www.youtube.com/watch?v='+esc(state.video_id)+'&amp;t='+Math.floor(row.start_ms/1000)+'s">'+tr('listen')+'</a>':'')+'<p dir="auto">'+esc(row.text||'')+'</p>'+
+      (Array.isArray(row.words)&&row.words.length?'<details><summary>'+tr('words',{n:row.words.length})+'</summary><ul>'+row.words.map(w=>'<li><bdi dir="auto">'+esc(w.word||'')+'</bdi> <bdi dir="ltr">'+esc(targetTime(w.start_ms)+' – '+targetTime(w.end_ms))+'</bdi></li>').join('')+'</ul></details>':'<small>'+tr('noWords')+'</small>')+'</div>').join(''):'<p>'+tr('emptyRows')+'</p>';
+    if(!targetedState(state))return r?.mode===TARGETED_MODE?'<p role="status">'+tr('unavailable')+'</p>':'';
+    let html='<div class="ml-vq-targeted"><h4>'+tr('title')+'</h4><p>'+tr('note')+'</p>';
+    if(state.can_request&&Array.isArray(state.source_rows)&&state.source_rows.length) {
+      html+='<details><summary>'+tr('chooseRows',{n:state.source_rows.length})+'</summary><p>'+tr('chooseHint')+'</p><div class="ml-vq-target-scope">'+
+        state.source_rows.map(row=>Number.isSafeInteger(row.parent_row_index)&&row.parent_row_index>=0&&sha256(row.before_row_sha256)?
+          '<label class="ml-vq-target-row"><span><bdi dir="ltr">#'+esc(row.parent_row_index+1)+' · '+esc(targetTime(row.start_ms)+' – '+targetTime(row.end_ms))+'</bdi> <span dir="auto">'+esc(row.text||'')+'</span></span><select data-vq-target-row="'+esc(row.parent_row_index)+'"><option value="">'+tr('notSelected')+'</option>'+TARGETED_ISSUES.map(issue=>'<option value="'+issue+'">'+tr('issue.'+issue)+'</option>').join('')+'</select></label>':'').join('')+
+        '</div>'+reviewerSelectorHtml(state.model_review_enabled===true?state.model_reviewers:[],{t,esc},'data-vq-target-reviewer')+btn('targetRequest','request')+'</details>';
+    }
+    if(r?.mode===TARGETED_MODE) {
+      const changes=targetChanges(state), ids=changeIds(state);
+      html+='<p role="status">'+esc(t(r.status==='staged'?'videoQueue.repair.targeted.staged':'videoQueue.repair.status.'+r.status))+'</p>'+(!modelReviewMode(r)?'<p role="status">'+tr('reviewState.'+(['pending','pass','hold'].includes(r.review_status)?r.review_status:'unknown'))+'</p>':'')+
+        '<dl class="ml-vq-repair-ids"><dt>'+tr('revision')+'</dt><dd>'+esc(state.current_revision)+'</dd>'+
+        (sha256(r.evidence_sha256)?'<dt>'+tr('evidenceHash')+'</dt><dd><bdi dir="ltr">'+esc(r.evidence_sha256)+'</bdi></dd>':'')+
+        (sha256(r.review_sha256)?'<dt>'+tr('reviewHash')+'</dt><dd><bdi dir="ltr">'+esc(r.review_sha256)+'</bdi></dd>':'')+'</dl>';
+      if(changes.length) html+='<ol class="ml-vq-target-changes">'+changes.map(c=>'<li><strong dir="auto">'+esc(c.kind||'')+' · '+esc(c.operation_id||'')+'</strong><p dir="auto">'+esc(c.reason||'')+'</p>'+
+        editorialChangeHtml(c,showRows,tr,esc,state.video_id)+
+        (c.evidence_refs||c.observations?'<details><summary>'+tr('evidence')+'</summary><pre dir="auto">'+esc(JSON.stringify({refs:c.evidence_refs,observations:c.observations||(r.evidence?.observations||[]).filter(o=>Array.isArray(c.evidence_refs)&&c.evidence_refs.includes(o.id))},null,2))+'</pre></details>':'')+
+        (r.status==='staged'&&r.review_status==='pending'&&!modelReviewMode(r)&&r.evidence?.review_gate==='human_audio'&&ids?'<label><input type="checkbox" data-vq-target-checked="'+esc(c.operation_id)+'"> '+tr('checked')+'</label>':'')+'</li>').join('')+'</ol>';
+      html+=modelReviewSummaryHtml(r,{t,esc});
+      if(r.review)html+='<details><summary>'+tr('reviewHash')+'</summary><pre dir="auto">'+esc(JSON.stringify(r.review,null,2))+'</pre></details>';
+      if(r.evidence?.review_gate)html+='<p>'+tr('gate')+': '+tr('gateType.'+(REVIEW_GATES.includes(r.evidence.review_gate)?r.evidence.review_gate:'unknown'))+'</p>';
+      if(r.status==='staged'&&r.review_status==='pending'&&!modelReviewMode(r)&&r.evidence?.review_gate==='human_audio'&&ids&&sha256(r.evidence_sha256))html+='<p>'+tr('humanOnly')+'</p><label><input type="checkbox" data-vq-target-human> '+tr('humanAck')+'</label><label>'+tr('findings')+' <textarea data-vq-target-findings maxlength="500" rows="3" required></textarea></label>'+
+        '<div class="ml-actions">'+btn('targetPass','pass')+btn('targetHold','hold')+'</div>';
+      if(targetedReady(state))html+='<p>'+tr('readyHint')+'</p><div class="ml-actions">'+btn('confirm','confirm')+btn('batchAdd','batchAdd')+'</div>';
+      if(state.can_rollback===true&&r.status==='applied'&&sha256(r.previous_asr_sha256)&&r.new_asr_sha256===state.current_asr_sha256&&idValue(r.owner_token))html+='<p>'+tr('rollbackHint')+'</p>'+btn('rollback','rollback');
+    }
+    return html+'</div>';
+  }
+
+  const INGRESS='/api/mentor-archive/targeted-ingress';
+  const ingressId=v=>typeof v==='string'&&/^[a-zA-Z0-9_-]{1,96}$/.test(v);
+  const ingressRequestId=v=>ingressId(v)&&v.length>=16;
+  function ingressRegistration(value) {
+    if(typeof value!=='string'||value.length>24000)return null;
+    let x;try{x=JSON.parse(value);}catch{return null;}
+    const keys=(v,allowed)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).every(k=>allowed.includes(k));
+    const str=(v,max,min=1)=>typeof v==='string'&&v.trim().length>=min&&v.length<=max&&!/[\u0000-\u001f\u007f]/.test(v);
+    if(!keys(x,['request_id','device_id','meta','source_rows','reason','review_mode','reviewer_id'])||!ingressRequestId(x.request_id)||!ingressRequestId(x.device_id)||!str(x.reason,240))return null;
+    if(x.review_mode!==undefined||x.reviewer_id!==undefined){
+      if(x.review_mode===EDITORIAL_MODEL_REVIEW){if(!exactReviewerId(x.reviewer_id))return null;}
+      else if(![undefined,'standard'].includes(x.review_mode)||x.reviewer_id!=null)return null;
+    }
+    const m=x.meta;
+    if(!keys(m,['video_id','position','playlist_id','playlist','title','url','duration_sec','sha256','channel'])||
+      !VIDEO_ID.test(m.video_id||'')||m.url!=='https://www.youtube.com/watch?v='+m.video_id||!sha256(m.sha256)||
+      !/^[\w-]{8,96}$/.test(m.playlist_id||'')||!str(m.playlist,240,0)||!str(m.title,500)||!str(m.channel,240,0)||
+      !Number.isSafeInteger(m.position)||m.position<=0||!Number.isFinite(m.duration_sec)||m.duration_sec<=0||m.duration_sec>43200)return null;
+    const scope=x.source_rows;
+    if(!Array.isArray(scope)||!scope.length||scope.length>12)return null;
+    let previous=-1;
+    for(const row of scope){
+      if(!keys(row,['parent_row_index','before_row_sha256','issue_code'])||!Number.isSafeInteger(row.parent_row_index)||row.parent_row_index<=previous||
+        !sha256(row.before_row_sha256)||!TARGETED_ISSUES.includes(row.issue_code))return null;
+      previous=row.parent_row_index;
+    }
+    return x;
+  }
+  function ingressIds(item) {
+    const changes=item?.evidence?.changes;
+    if(!Array.isArray(changes)||!changes.length)return null;
+    const ids=changes.map(c=>c.operation_id);
+    return ids.every(ingressId)&&new Set(ids).size===ids.length&&changes.every(c=>validEditorialChange(c)&&(c.classification!==EDITORIAL_MODEL_REVIEW||modelReviewMode(item)))?ids:null;
+  }
+  function ingressReady(item){
+    const ids=ingressIds(item), gate=item?.evidence?.review_gate, review=item?.review;
+    if(!item||item.status!=='staged'||item.review_status!=='pass'||!ingressRequestId(item.request_id)||!idValue(item.owner_token)||
+      !sha256(item.candidate_sha256)||!sha256(item.evidence_sha256)||!sha256(item.review_sha256)||!ids||
+      !REVIEW_GATES.includes(gate)||review?.verdict!=='pass'||review.candidate_sha256!==item.candidate_sha256||review.evidence_sha256!==item.evidence_sha256||
+      !Array.isArray(review.checked_change_ids)||review.checked_change_ids.length!==ids.length||new Set(review.checked_change_ids).size!==ids.length||!ids.every(id=>review.checked_change_ids.includes(id)))return false;
+    if(modelReviewMode(item))return item.model_review_enabled===true&&item.model_reviewer_active===true&&review.parent_sha256===item.meta?.sha256&&exactModelReceipt(item,review,ids);
+    const fullRequired=ingressFullRequired(item);
+    if(['exact_duplicate','independent_ctc'].includes(gate)&&!fullRequired){
+      if(sourceCoverageVerified(item.evidence))return review.evidence_type===item.evidence.full_source_coverage.gate&&review.source_review_gate===item.evidence.full_source_coverage.gate&&review.human_audio_verified===false&&review.full_source_independent_verified===true;
+      return item.standard_ready===true&&review.evidence_type===gate&&review.human_audio_verified===false;
+    }
+    return review?.evidence_type==='human_audio'&&review.human_audio_verified===true&&(!fullRequired||review.full_source_audio_reviewed===true);
+  }
+  function ingressMutation(action,item,{requestId,checkedIds,human=false,full=false,findings}={}){
+    if(!ingressRequestId(item?.request_id))return null;
+    const route=INGRESS+'/'+encodeURIComponent(item.request_id);
+    if(action==='activate'&&ingressReady(item))return [route+'/confirm',{candidate_sha256:item.candidate_sha256,evidence_sha256:item.evidence_sha256,review_sha256:item.review_sha256,owner_token:item.owner_token}];
+    if(action==='cancel'&&['requested','source_stored','staged'].includes(item.status)&&idValue(item.owner_token))return [route+'/cancel',{owner_token:item.owner_token}];
+    if(['pass','hold'].includes(action)&&item.status==='staged'&&item.review_status==='pending'&&!modelReviewMode(item)&&sha256(item.candidate_sha256)&&sha256(item.evidence_sha256)&&
+       ingressRequestId(requestId)&&human===true&&typeof findings==='string'&&findings.trim()&&findings.trim().length<=500){
+      const ids=ingressIds(item), fullRequired=ingressFullRequired(item);
+      if(!ids||!Array.isArray(checkedIds)||checkedIds.length!==ids.length||new Set(checkedIds).size!==ids.length||!ids.every(id=>checkedIds.includes(id))||action==='pass'&&fullRequired&&!full)return null;
+      return [route+'/review',{request_id:requestId,candidate_sha256:item.candidate_sha256,evidence_sha256:item.evidence_sha256,
+        checked_change_ids:ids,verdict:action,evidence_type:'human_audio',findings:findings.trim(),full_source_audio_reviewed:full===true}];
+    }
+    return null;
+  }
+  function ingressDraftHref(url){
+    if(typeof url!=='string'||url.length>2000)return null;
+    try{const parsed=new URL(url,'https://linguistpro.kolosei.com');
+      return parsed.origin==='https://linguistpro.kolosei.com'&&parsed.pathname==='/mediatheque.html'&&/^mb_[a-f0-9]{32}$/.test(parsed.searchParams.get('mentor_request')||'')&&[...parsed.searchParams].length===1&&!parsed.hash?parsed.pathname+parsed.search:null;
+    }catch{return null;}
+  }
+  function ingressItemHtml(item,{t,esc}){
+    const it=(k,p)=>esc(t('videoQueue.repair.ingress.'+k,p)), tr=(k,p)=>esc(t('videoQueue.repair.targeted.'+k,p));
+    const btn=(action,key)=>'<button type="button" data-vq-ingress-action="'+action+'">'+it(key)+'</button>';
+    const m=item.meta||{}, ids=ingressIds(item), gate=item.evidence?.review_gate;
+    const fullRequired=ingressFullRequired(item);
+    const showRows=rows=>Array.isArray(rows)&&rows.length?rows.map(row=>'<div class="ml-vq-target-row"><bdi dir="ltr">'+esc(targetTime(row.start_ms)+' – '+targetTime(row.end_ms))+'</bdi>'+
+      ((VIDEO_ID.test(m.video_id||'')&&Number.isSafeInteger(row.start_ms)&&row.start_ms>=0)?' <a target="_blank" rel="noopener noreferrer" href="https://www.youtube.com/watch?v='+esc(m.video_id)+'&amp;t='+Math.floor(row.start_ms/1000)+'s">'+tr('listen')+'</a>':'')+
+      '<p dir="auto">'+esc(row.text||'')+'</p>'+(Array.isArray(row.words)&&row.words.length?'<details><summary>'+tr('words',{n:row.words.length})+'</summary><ul>'+row.words.map(w=>'<li><bdi dir="auto">'+esc(w.word||'')+'</bdi> <bdi dir="ltr">'+esc(targetTime(w.start_ms)+' – '+targetTime(w.end_ms))+'</bdi></li>').join('')+'</ul></details>':'<small>'+tr('noWords')+'</small>')+'</div>').join(''):'<p>'+tr('emptyRows')+'</p>';
+    const field=(label,v)=>v?'<dt>'+label+'</dt><dd><bdi dir="ltr">'+esc(v)+'</bdi></dd>':'';
+    let html='<h4 dir="auto">'+esc(m.title||m.video_id||item.request_id)+'</h4><p role="status">'+it('status.'+(['requested','source_stored','staged','admitted','cancelled'].includes(item.status)?item.status:'unknown'))+'</p>'+
+      '<p>'+it('inertNote')+'</p><dl class="ml-vq-repair-ids">'+field(it('requestId'),item.request_id)+field(it('device'),item.device_id)+field(it('sourceHash'),m.sha256)+field(it('candidateHash'),item.candidate_sha256)+field(tr('evidenceHash'),item.evidence_sha256)+field(tr('reviewHash'),item.review_sha256)+field(it('asset'),item.asset_id)+field(it('draft'),item.batch_id)+'</dl>';
+    if(Array.isArray(item.scope))html+='<details><summary>'+it('scope',{n:item.scope.length})+'</summary><ul>'+item.scope.map(r=>'<li><bdi dir="ltr">#'+esc(r.parent_row_index+1)+'</bdi> '+tr('issue.'+(TARGETED_ISSUES.includes(r.issue_code)?r.issue_code:'other'))+' <small dir="ltr">'+esc(r.before_row_sha256)+'</small></li>').join('')+'</ul></details>';
+    if(item.parent)html+='<details><summary>'+it('parentPins')+'</summary><pre dir="auto">'+esc(JSON.stringify(item.parent,null,2))+'</pre></details>';
+    html+=modelReviewSummaryHtml(item,{t,esc});
+    if(item.evidence){
+      html+='<p>'+it(modelReviewMode(item)&&ids&&exactModelReceipt(item,item.review,ids)?'parentEditorialReviewed':sourceCoverageVerified(item.evidence)?'parentIndependent':item.standard_ready===true?'parentReady':'parentUnverified')+'</p><p>'+tr('gate')+': '+tr('gateType.'+(REVIEW_GATES.includes(gate)?gate:'unknown'))+'</p>'+
+        (!modelReviewMode(item)?'<p role="status">'+tr('reviewState.'+(['pending','pass','hold'].includes(item.review_status)?item.review_status:'unknown'))+'</p>':'');
+      if(item.evidence.full_source_coverage)html+='<details><summary>'+it('coverage')+(sourceCoverageVerified(item.evidence)?' · '+tr('gateType.'+item.evidence.full_source_coverage.gate):'')+'</summary><pre dir="auto">'+esc(JSON.stringify(item.evidence.full_source_coverage,null,2))+'</pre></details>';
+      if(ids)html+='<ol class="ml-vq-target-changes">'+item.evidence.changes.map(c=>'<li><strong>'+esc(c.kind||'')+' · '+esc(c.operation_id)+'</strong><p dir="auto">'+esc(c.reason||'')+'</p>'+editorialChangeHtml(c,showRows,tr,esc,m.video_id)+
+        '<details><summary>'+tr('evidence')+'</summary><pre dir="auto">'+esc(JSON.stringify({refs:c.evidence_refs,observations:(item.evidence.observations||[]).filter(o=>(c.evidence_refs||[]).includes(o.id))},null,2))+'</pre></details>'+
+        (item.status==='staged'&&item.review_status==='pending'&&!modelReviewMode(item)?'<label><input type="checkbox" data-vq-ingress-checked="'+esc(c.operation_id)+'"> '+tr('checked')+'</label>':'')+'</li>').join('')+'</ol>';
+      if(item.review)html+='<details><summary>'+tr('reviewHash')+'</summary><pre dir="auto">'+esc(JSON.stringify(item.review,null,2))+'</pre></details>';
+      if(item.status==='staged'&&item.review_status==='pending'&&!modelReviewMode(item)&&ids&&sha256(item.evidence_sha256)){
+        html+='<p>'+tr('humanOnly')+'</p><label><input type="checkbox" data-vq-ingress-human> '+tr('humanAck')+'</label>'+
+          (fullRequired?'<p>'+it('fullRequired')+'</p><label><input type="checkbox" data-vq-ingress-full> '+it('fullAck')+'</label>':'')+
+          '<label>'+tr('findings')+' <textarea data-vq-ingress-findings maxlength="500" rows="3"></textarea></label><div class="ml-actions">'+btn('pass','pass')+btn('hold','hold')+'</div>';
+      }
+    }
+    if(ingressReady(item))html+='<p>'+it('activationNote')+'</p>'+btn('activate','activate')+' '+btn('select','select');
+    if(['requested','source_stored','staged'].includes(item.status)&&item.owner_token)html+=' '+btn('cancel','cancel');
+    const href=item.status==='admitted'&&ingressDraftHref(item.url);
+    if(href)html+='<p><a target="_blank" rel="noopener noreferrer" href="'+esc(href)+'">'+it('openDraft')+'</a></p>';
+    return html;
+  }
   function repairPanelHtml(state, {t,esc}) {
     const label=(k,p)=>esc(t('videoQueue.repair.'+k,p));
     const field=(k,v)=>v?'<dt>'+label(k)+'</dt><dd><bdi dir="ltr">'+esc(v)+'</bdi></dd>':'';
     const btn=(action,k)=>'<button type="button" data-vq-repair-action="'+action+'">'+label(k)+'</button>';
     const r=state.repair, status=r?.status;
+    if(!supportedRepairMode(r))return '<p role="status">'+label('targeted.unavailable')+'</p>'+btn('refresh','refresh');
     const active=['requested','staged'].includes(status);
+    const targeted=r?.mode===TARGETED_MODE;
     const old=r?.previous_asr_sha256||state.current_asr_sha256;
     const before=r?.evidence?.before, after=r?.evidence?.after;
     return '<strong dir="auto">'+esc(state.title||state.video_id)+'</strong><p>'+label('scope')+'</p><dl class="ml-vq-repair-ids">'+
       field('job',state.job_id)+field('old',old)+field('candidate',r?.new_asr_sha256)+field('request',r?.request_id)+
       field('archive',state.can_resume?state.archive_sha256:null)+'</dl>'+
-      (status?'<p role="status">'+label('status.'+status)+'</p>':'')+
+      (status&&!targeted?'<p role="status">'+label('status.'+status)+'</p>':'')+
       (r?.reason?'<p>'+label('reason')+': <span dir="auto">'+esc(r.reason)+'</span></p>':'')+
       (before&&after?'<p>'+label('compare',{old:before.segments,new:after.segments,oldGaps:before.gaps,newGaps:after.gaps})+' '+label('notVerified')+'</p>':'')+
       (status==='requested'?'<p>'+label('worker')+'</p>':'')+
       (state.can_request?'<label>'+label('reason')+' <textarea maxlength="240" rows="2" required data-vq-repair-reason></textarea></label><p>'+label('requestMeaning')+'</p>':'')+
-      (status==='staged'?'<p>'+label('confirmMeaning')+'</p>':'')+
+      (status==='staged'&&!targeted?'<p>'+label('confirmMeaning')+'</p>':'')+
       (state.can_resume?'<p>'+label('resumeMeaning')+'</p>':'')+
-      '<div class="ml-actions">'+btn('refresh','refresh')+(state.can_request?btn('request','requestButton'):'')+
-      (state.can_confirm&&status==='staged'&&r?.owner_token?btn('confirm','confirmButton'):'')+(active&&r?.owner_token?btn('cancel','cancelButton'):'')+
-      (state.can_resume?btn('resume','resumeButton'):'')+'</div>';
+      '<div class="ml-actions">'+btn('refresh','refresh')+(state.can_request?(targetedState(state)?btn('request','targeted.standardRequest'):btn('request','requestButton')):'')+
+      (state.can_confirm&&status==='staged'&&r?.owner_token&&!targeted?btn('confirm','confirmButton'):'')+(active&&r?.owner_token?btn('cancel','cancelButton'):'')+
+      (state.can_resume?btn('resume','resumeButton'):'')+'</div>'+targetedPanelHtml(state,{t,esc});
   }
 
-  function repairMutation(action,state,{requestId,reason}={}) {
+  function repairMutation(action,state,{requestId,reason,choices,checkedIds,human=false,findings,reviewerId=''}={}) {
     const job='/api/media-queue/jobs/'+encodeURIComponent(state.job_id), base=job+'/asr-repairs';
     const r=state.repair, rid=r&&base+'/'+encodeURIComponent(r.request_id);
+    if(!supportedRepairMode(r))return null;
+    if(action==='targetRequest'&&state.can_request&&requestId&&typeof reason==='string'&&reason.trim()&&reason.trim().length<=240){
+      const scope=targetedScope(state,choices);
+      if(scope){
+        if(reviewerId&&(state.model_review_enabled!==true||!exactReviewerId(reviewerId)||!reviewerOptions(state.model_reviewers).some(x=>x.id===reviewerId)))return null;
+        return [base,{request_id:requestId,expected_asr_sha256:state.current_asr_sha256,expected_revision:state.current_revision,reason:reason.trim(),mode:TARGETED_MODE,source_rows:scope,...(reviewerId?{review_mode:EDITORIAL_MODEL_REVIEW,reviewer_id:reviewerId}:{})}];
+      }
+    }
+    if(r?.mode===TARGETED_MODE){
+      if(action==='confirm'&&targetedReady(state))
+        return [rid+'/confirm',{owner_token:r.owner_token,expected_asr_sha256:r.previous_asr_sha256,candidate_asr_sha256:r.new_asr_sha256,expected_revision:state.current_revision,evidence_sha256:r.evidence_sha256,review_sha256:r.review_sha256}];
+      if(['targetPass','targetHold'].includes(action)&&targetedState(state)&&r.status==='staged'&&r.review_status==='pending'&&!modelReviewMode(r)&&r.evidence?.review_gate==='human_audio'&&sha256(r.evidence_sha256)&&sha256(r.new_asr_sha256)&&r.previous_asr_sha256===state.current_asr_sha256&&requestId&&human===true&&typeof findings==='string'&&findings.trim()&&findings.trim().length<=500){
+        const ids=changeIds(state);
+        if(ids&&Array.isArray(checkedIds)&&checkedIds.length===ids.length&&new Set(checkedIds).size===ids.length&&ids.every(id=>checkedIds.includes(id)))
+          return [rid+'/review',{request_id:requestId,expected_asr_sha256:r.previous_asr_sha256,candidate_asr_sha256:r.new_asr_sha256,evidence_sha256:r.evidence_sha256,checked_change_ids:ids,verdict:action==='targetPass'?'pass':'hold',evidence_type:'human_audio',findings:findings.trim()}];
+      }
+      if(action==='rollback'&&targetedState(state)&&state.can_rollback===true&&r.status==='applied'&&r.new_asr_sha256===state.current_asr_sha256&&sha256(r.previous_asr_sha256)&&r.owner_token&&requestId)
+        return [rid+'/rollback',{rollback_request_id:requestId,expected_current_sha256:state.current_asr_sha256,expected_revision:state.current_revision,previous_asr_sha256:r.previous_asr_sha256,owner_token:r.owner_token}];
+      if(action!=='cancel'&&action!=='resume'&&!(action==='request'&&state.can_request&&['applied','cancelled'].includes(r.status)))return null;
+    }
     if(action==='request'&&state.can_request&&requestId&&typeof reason==='string'&&reason.trim()&&reason.trim().length<=240)
       return [base,{request_id:requestId,expected_asr_sha256:state.current_asr_sha256,reason:reason.trim()}];
     if(action==='confirm'&&state.can_confirm&&r?.status==='staged'&&r.owner_token&&r.new_asr_sha256)
@@ -374,20 +650,122 @@
     const LIST = { queue: '#ml-vq-list', candidates: '#ml-vq-cands', channels: '#ml-vq-channels', corrections: '#ml-vq-corr' };
     const views = Object.fromEntries(TABS.map(name => [name, { search: '', filter: 'all', page: 0, days: 7, opened: {}, limits: {}, scroll: 0, anchor: null, ...saved?.views?.[name], matchClosed: {} }]));
     if (saved?.referenceDay !== dayKey(referenceDay)) for (const view of Object.values(views)) view.initialized = false;
-    const records = {}, painted = {}, repairPanels = new WeakMap();
+    const records = {}, painted = {}, repairPanels = new WeakMap(), repairLoads = new WeakMap();
+    const exactBatch=new Map();
+    let batchBusy=false;
+    const batchLabel=(k,p)=>esc(t('videoQueue.repair.targeted.'+k,p));
+    function paintExactBatch() {
+      const area=q('[data-vq-target-batch]');
+      if(!area)return;
+      area.hidden=!exactBatch.size;
+      area.innerHTML=exactBatch.size?'<h4>'+batchLabel('batchTitle',{n:exactBatch.size})+'</h4><p>'+batchLabel('batchNote')+'</p><ul>'+
+        [...exactBatch.values()].map(entry=>'<li><strong dir="auto">'+esc(entry.title)+'</strong> <bdi>'+esc(entry.job_id)+'</bdi><small>'+batchLabel('batchHashes')+' <bdi dir="ltr">'+esc(entry.body.expected_asr_sha256)+' → '+esc(entry.body.candidate_asr_sha256)+'</bdi></small><small>'+batchLabel('revision')+' '+esc(entry.body.expected_revision)+' · '+batchLabel('evidenceHash')+' <bdi dir="ltr">'+esc(entry.body.evidence_sha256)+'</bdi> · '+batchLabel('reviewHash')+' <bdi dir="ltr">'+esc(entry.body.review_sha256)+'</bdi></small><small>'+batchLabel('batchChanges')+' <bdi dir="ltr">'+esc(entry.change_ids.join(', '))+'</bdi></small><button type="button" data-vq-target-remove="'+esc(entry.job_id)+'"'+(batchBusy?' disabled':'')+'>'+batchLabel('remove')+'</button></li>').join('')+
+        '</ul><button type="button" data-vq-target-submit'+(batchBusy?' disabled':'')+'>'+batchLabel('batchConfirm',{n:exactBatch.size})+'</button>':'';
+    }
+    async function applyExactBatch(){
+      if(batchBusy||!exactBatch.size||stopped)return;
+      const fixed=[...exactBatch.values()];batchBusy=true;paintExactBatch();
+      let applied=0;
+      try{
+        for(const entry of fixed){
+          if(stopped)break;
+          // Re-read solely to compare to the exact owner-selected snapshot. Never replace it
+          // with a newly fetched candidate, generation, token, or new changes.
+          const {status}=await api(repairBase(entry.job_id));
+          const latest=batchEntry(status);
+          if(stopped)break;
+          if(!latest||JSON.stringify(latest)!==JSON.stringify(entry))throw Object.assign(new Error('MEDIA_ASR_REPAIR_STALE'),{code:'MEDIA_ASR_REPAIR_STALE'});
+          await api(entry.path,entry.body);
+          exactBatch.delete(entry.job_id);applied++;
+        }
+        if(!stopped)ctx.announce(t('videoQueue.repair.targeted.batchDone',{n:applied}));
+      }catch(e){
+        if(!stopped)ctx.announce(t('videoQueue.repair.targeted.batchStopped',{n:applied})+' '+ctx.errorText(e),true);
+      }finally{
+        batchBusy=false;
+        if(!stopped){paintExactBatch();await refresh(true);}
+      }
+    }
+    // Evidence-only first ingress: separate from the job queue, no auto-registration or publish.
+    const ingressItems=new Map(), ingressSelected=new Map();
+    let ingressBusy=false, pendingRegistration=null, ingressLoaded=false, ingressReqKey=null, ingressReviewers=[];
+    const il=(k,p)=>esc(t('videoQueue.repair.ingress.'+k,p));
+    function decorateIngress(item){
+      if(!modelReviewMode(item))return item;
+      const active=ingressReviewers.some(x=>x.id===item.reviewer_id)&&item.model_reviewer_active!==false;
+      return {...item,model_review_enabled:item.model_review_enabled!==false&&ingressReviewers.length>0,model_reviewer_active:active};
+    }
+    function paintIngressBatch(){
+      const area=q('[data-vq-ingress-batch]');if(!area)return;
+      area.hidden=!ingressSelected.size;
+      area.innerHTML=ingressSelected.size?'<h4>'+il('batchTitle',{n:ingressSelected.size})+'</h4><p>'+il('batchNote')+'</p><ul>'+
+        [...ingressSelected.values()].map(e=>'<li><strong dir="auto">'+esc(e.title)+'</strong><small dir="ltr">'+esc(e.id)+'</small><small>'+il('candidateHash')+' '+esc(e.request[1].candidate_sha256)+'</small><small>'+batchLabel('evidenceHash')+' '+esc(e.request[1].evidence_sha256)+'</small><small>'+batchLabel('reviewHash')+' '+esc(e.request[1].review_sha256)+'</small><small>'+batchLabel('batchChanges')+' '+esc(e.ids.join(', '))+'</small><button type="button" data-vq-ingress-remove="'+esc(e.id)+'"'+(ingressBusy?' disabled':'')+'>'+il('remove')+'</button></li>').join('')+
+        '</ul><button type="button" data-vq-ingress-submit-batch'+(ingressBusy?' disabled':'')+'>'+il('activateBatch',{n:ingressSelected.size})+'</button>':'';
+    }
+    function paintIngressItems(){
+      const area=q('[data-vq-ingress-items]');if(!area)return;
+      const expanded=new Set([...area.querySelectorAll('[data-vq-ingress-entry][open]')].map(x=>x.dataset.vqIngressEntry));
+      area.innerHTML=ingressItems.size?[...ingressItems.values()].map(item=>'<details class="ml-vq-target-row" data-vq-ingress-entry="'+esc(item.request_id)+'"'+(expanded.has(item.request_id)?' open':'')+'><summary data-vq-ingress-open><bdi dir="auto">'+esc(item.meta?.title||item.meta?.video_id||item.request_id)+'</bdi> · '+il('status.'+(['requested','source_stored','staged','admitted','cancelled'].includes(item.status)?item.status:'unknown'))+'</summary><div data-vq-ingress-detail>'+(expanded.has(item.request_id)?ingressItemHtml(item,{t,esc}):'')+'</div></details>').join(''):'<p>'+il('empty')+'</p>';
+      paintIngressBatch();
+    }
+    async function loadIngress({first=false}={}){
+      const area=q('[data-vq-first-ingress]');if(!area||stopped)return;
+      try{
+        const {items,model_reviewers}=await api(INGRESS);
+        if(stopped||!area.isConnected)return;
+        if(!Array.isArray(items))throw new Error('MENTOR_TARGETED_DISABLED');
+        ingressReviewers=reviewerOptions(model_reviewers);
+        if(!ingressLoaded){
+          area.innerHTML='<summary>'+il('title')+'</summary><p>'+il('intro')+'</p><label>'+il('paste')+' <textarea maxlength="24000" rows="5" data-vq-ingress-json dir="ltr"></textarea></label><div data-vq-ingress-reviewers></div><button type="button" data-vq-ingress-preview>'+il('preview')+'</button><div data-vq-ingress-registration hidden></div><p><button type="button" data-vq-ingress-refresh>'+il('refresh')+'</button></p><div data-vq-ingress-batch class="ml-vq-target-batch" hidden></div><div data-vq-ingress-items></div>';
+          ingressLoaded=true;
+        }
+        const reviewArea=q('[data-vq-ingress-reviewers]'),oldReviewer=q('[data-vq-ingress-reviewer]')?.value||'';
+        if(reviewArea){reviewArea.innerHTML=reviewerSelectorHtml(ingressReviewers,{t,esc},'data-vq-ingress-reviewer');const box=q('[data-vq-ingress-reviewer]');if(box&&ingressReviewers.some(x=>x.id===oldReviewer))box.value=oldReviewer;}
+        ingressItems.clear();for(const item of items)if(ingressRequestId(item.request_id))ingressItems.set(item.request_id,decorateIngress(item));
+        area.hidden=false;paintIngressItems();
+      }catch(e){
+        if(stopped)return;
+        if(first||e?.code==='MENTOR_TARGETED_DISABLED'){area.hidden=true;ingressItems.clear();ingressSelected.clear();pendingRegistration=null;}
+        else ctx.announce(ctx.errorText(e),true);
+      }
+    }
+    function ingressEntry(item){
+      const request=ingressMutation('activate',item);
+      return request?{id:item.request_id,title:item.meta?.title||item.request_id,ids:ingressIds(item),request}:null;
+    }
+    async function applyIngressBatch(){
+      if(ingressBusy||!ingressSelected.size||stopped)return;
+      ingressBusy=true;paintIngressBatch();let admitted=0;
+      try{
+        for(const entry of [...ingressSelected.values()]){
+          if(stopped)break;
+          const {ingress}=await api(INGRESS+'/'+encodeURIComponent(entry.id));
+          const current=ingressEntry(decorateIngress(ingress));
+          if(stopped)break;
+          if(!current||JSON.stringify(current)!==JSON.stringify(entry))throw new Error('MENTOR_TARGETED_STALE');
+          // This action admits an asset and handoff draft, not a queue job or a lesson.
+          await api(...entry.request);
+          admitted++;ingressSelected.delete(entry.id);
+        }
+        if(!stopped)ctx.announce(t('videoQueue.repair.ingress.batchDone',{n:admitted}));
+      }catch(e){if(!stopped)ctx.announce(t('videoQueue.repair.ingress.batchStopped',{n:admitted})+' '+ctx.errorText(e),true);}
+      finally{ingressBusy=false;if(!stopped){await loadIngress();paintIngressBatch();}}
+    }
     const repairBase = job=>'/api/media-queue/jobs/'+encodeURIComponent(job)+'/asr-repairs';
     async function loadRepair(panel,jobId,{preserveReason=false}={}) {
       const reason=preserveReason?panel.querySelector('[data-vq-repair-reason]')?.value:null;
+      const token={};repairLoads.set(panel,token);
       try {
         const {status:state}=await api(repairBase(jobId));
-        if(!panel.isConnected||panel.hidden)return;
+        if(!panel.isConnected||panel.hidden||repairLoads.get(panel)!==token)return;
+        if(state?.job_id!==jobId)throw Object.assign(new Error('MEDIA_ASR_REPAIR_STALE'),{code:'MEDIA_ASR_REPAIR_STALE'});
         const last=repairPanels.get(panel);
-        repairPanels.set(panel,{state,requestId:last?.requestId});
+        repairPanels.set(panel,{state,requestId:last?.requestId,requestKind:last?.requestKind});
         panel.innerHTML=repairPanelHtml(state,{t,esc});
         const field=panel.querySelector('[data-vq-repair-reason]');
         if(field&&reason)field.value=reason;
       } catch(e) {
-        if(panel.isConnected&&!panel.hidden) panel.textContent=ctx.errorText(e);
+        if(panel.isConnected&&!panel.hidden&&repairLoads.get(panel)===token){repairPanels.delete(panel);panel.textContent=ctx.errorText(e);}
       }
     }
     let correctionHasMore = false, loadingOlder = false;
@@ -808,23 +1186,111 @@
         if(opened){panel.textContent=t('videoQueue.repair.loading');await loadRepair(panel,repair.dataset.vqRepair);}
         return;
       }
+      const ingressOpen=event.target.closest('[data-vq-ingress-open]');
+      if(ingressOpen){
+        event.preventDefault();
+        const panel=ingressOpen.closest('[data-vq-ingress-entry]'),id=panel.dataset.vqIngressEntry,detail=panel.querySelector('[data-vq-ingress-detail]');
+        panel.open=!panel.open;if(!panel.open)return;
+        detail.textContent=t('videoQueue.repair.loading');
+        try{const {ingress}=await api(INGRESS+'/'+encodeURIComponent(id));if(ingress?.request_id!==id)throw new Error('MENTOR_TARGETED_STALE');if(stopped||!panel.isConnected||!panel.open)return;
+          const current=decorateIngress(ingress);ingressItems.set(id,current);detail.innerHTML=ingressItemHtml(current,{t,esc});
+        }catch(e){if(!stopped&&panel.isConnected){ingressItems.delete(id);detail.textContent=ctx.errorText(e);}}
+        return;
+      }
+      const ingressRemove=event.target.closest('[data-vq-ingress-remove]');
+      if(ingressRemove){if(!ingressBusy){ingressSelected.delete(ingressRemove.dataset.vqIngressRemove);paintIngressBatch();}return;}
+      if(event.target.closest('[data-vq-ingress-submit-batch]'))return applyIngressBatch();
+      if(event.target.closest('[data-vq-ingress-refresh]')){if(!ingressBusy)await loadIngress();return;}
+      if(event.target.closest('[data-vq-ingress-preview]')){
+        if(ingressBusy)return;
+        const raw=q('[data-vq-ingress-json]').value, area=q('[data-vq-ingress-registration]'),box=q('[data-vq-ingress-reviewer]');
+        let preview=ingressRegistration(raw),reviewerId=box?.value||'';
+        if(preview){
+          if(preview.reviewer_id){
+            if(!ingressReviewers.some(x=>x.id===preview.reviewer_id)||(reviewerId&&reviewerId!==preview.reviewer_id))preview=null;
+            else {reviewerId=preview.reviewer_id;if(box)box.value=reviewerId;}
+          }else if(reviewerId){
+            if(!ingressReviewers.some(x=>x.id===reviewerId))preview=null;
+            else preview={...preview,review_mode:EDITORIAL_MODEL_REVIEW,reviewer_id:reviewerId};
+          }
+        }
+        pendingRegistration=preview?{raw,body:preview,reviewerId}:null;
+        area.hidden=false;area.innerHTML=preview?'<p>'+il('registrationNote')+'</p><pre dir="ltr">'+esc(JSON.stringify(preview,null,2))+'</pre><button type="button" data-vq-ingress-register>'+il('register')+'</button>':'<p role="alert">'+il('invalid')+'</p>';
+        return;
+      }
+      if(event.target.closest('[data-vq-ingress-register]')){
+        if(ingressBusy)return;
+        if(!pendingRegistration||q('[data-vq-ingress-json]').value!==pendingRegistration.raw||(q('[data-vq-ingress-reviewer]')?.value||'')!==pendingRegistration.reviewerId){ctx.announce(t('videoQueue.repair.ingress.invalid'),true);return;}
+        ingressBusy=true;const button=event.target.closest('[data-vq-ingress-register]');button.disabled=true;
+        try{
+          const {ingress}=await api(INGRESS,pendingRegistration.body);
+          if(!ingress||ingress.request_id!==pendingRegistration.body.request_id)throw new Error('MENTOR_TARGETED_STALE');
+          pendingRegistration=null;q('[data-vq-ingress-json]').value='';q('[data-vq-ingress-registration]').hidden=true;
+          await loadIngress();ctx.announce(t('videoQueue.repair.ingress.registered',{id:ingress.request_id}));
+        }catch(e){if(!stopped)ctx.announce(ctx.errorText(e),true);}
+        finally{ingressBusy=false;button.disabled=false;}return;
+      }
+      const ingressAction=event.target.closest('[data-vq-ingress-action]');
+      if(ingressAction){
+        if(ingressBusy)return;
+        const panel=ingressAction.closest('[data-vq-ingress-entry]'),item=ingressItems.get(panel?.dataset.vqIngressEntry),action=ingressAction.dataset.vqIngressAction;
+        if(!item)return;
+        if(action==='select'){
+          const entry=ingressEntry(item);
+          if(!entry){ctx.announce(t('videoQueue.repair.ingress.invalid'),true);return;}
+          ingressSelected.set(entry.id,entry);paintIngressBatch();return;
+        }
+        const checkedIds=[...panel.querySelectorAll('[data-vq-ingress-checked]:checked')].map(x=>x.dataset.vqIngressChecked);
+        const human=panel.querySelector('[data-vq-ingress-human]')?.checked===true, full=panel.querySelector('[data-vq-ingress-full]')?.checked===true, findings=panel.querySelector('[data-vq-ingress-findings]')?.value;
+        const key=JSON.stringify([item.request_id,action,checkedIds,human,full,findings]);
+        if(!ingressReqKey||ingressReqKey.key!==key)ingressReqKey={key,id:globalThis.crypto.randomUUID()};
+        const request=ingressMutation(action,item,{requestId:ingressReqKey.id,checkedIds,human,full,findings});
+        if(!request){ctx.announce(t('videoQueue.repair.ingress.invalid'),true);return;}
+        ingressBusy=true;ingressAction.disabled=true;
+        try{
+          await api(...request);ingressReqKey=null;ingressSelected.delete(item.request_id);
+          await loadIngress();ctx.announce(t('videoQueue.repair.ingress.done.'+action));
+        }catch(e){if(!stopped)ctx.announce(ctx.errorText(e),true);}
+        finally{ingressBusy=false;ingressAction.disabled=false;paintIngressBatch();}
+        return;
+      }
+      const removeTarget=event.target.closest('[data-vq-target-remove]');
+      if(removeTarget){if(!batchBusy){exactBatch.delete(removeTarget.dataset.vqTargetRemove);paintExactBatch();}return;}
+      if(event.target.closest('[data-vq-target-submit]'))return applyExactBatch();
       const action=event.target.closest('[data-vq-repair-action]');
       if(action) {
         const panel=action.closest('.ml-vq-repair'), entry=panel&&repairPanels.get(panel);
-        if(!entry||action.disabled)return;
+        if(!entry||action.disabled||batchBusy)return;
         action.disabled=true;
         const kind=action.dataset.vqRepairAction, state=entry.state;
         try{
           if(kind==='refresh')await loadRepair(panel,state.job_id,{preserveReason:true});
           else{
             let requestId=entry.requestId;
-            if(kind==='request'&&!requestId)entry.requestId=requestId=globalThis.crypto.randomUUID();
+            if(kind==='batchAdd'){
+              const item=batchEntry(state);
+              if(!item){ctx.announce(t('videoQueue.repair.input'),true);return;}
+              exactBatch.set(item.job_id,item);paintExactBatch();
+              ctx.announce(t('videoQueue.repair.targeted.batchAdded'));
+              return;
+            }
+            // Repeated request of identical action retains ID; a different verb cannot reuse it.
+            if(['request','targetRequest','targetPass','targetHold','rollback'].includes(kind)&&(!requestId||entry.requestKind!==kind)){
+              entry.requestId=requestId=globalThis.crypto.randomUUID();entry.requestKind=kind;
+            }
             const reason=panel.querySelector('[data-vq-repair-reason]')?.value;
-            const request=repairMutation(kind,state,{requestId,reason});
+            const choices=[...panel.querySelectorAll('[data-vq-target-row]')].filter(el=>el.value).map(el=>({parent_row_index:Number(el.dataset.vqTargetRow),issue_code:el.value}));
+            const checkedIds=[...panel.querySelectorAll('[data-vq-target-checked]:checked')].map(el=>el.dataset.vqTargetChecked);
+            const human=panel.querySelector('[data-vq-target-human]')?.checked===true;
+            const findings=panel.querySelector('[data-vq-target-findings]')?.value;
+            const reviewerId=panel.querySelector('[data-vq-target-reviewer]')?.value||'';
+            const request=repairMutation(kind,state,{requestId,reason,choices,checkedIds,human,findings,reviewerId});
             if(!request){ctx.announce(t('videoQueue.repair.input'),true);return;}
             // Only the explicit button click makes a write. Showing this panel, polling, and opening a video never do.
             await api(...request);
-            ctx.announce(t('videoQueue.repair.done.'+kind));
+            const targetedDone={targetRequest:'requestedDone',targetPass:'reviewDone',targetHold:'reviewDone',rollback:'rollbackDone'};
+            ctx.announce(t(targetedDone[kind]?'videoQueue.repair.targeted.'+targetedDone[kind]:'videoQueue.repair.done.'+kind));
+            if(exactBatch.has(state.job_id)){exactBatch.delete(state.job_id);paintExactBatch();}
             if(kind==='resume'){panel.hidden=true;await refresh(true);}
             else {entry.requestId=null;await loadRepair(panel,state.job_id);}
           }
@@ -875,7 +1341,7 @@
       + `<div class="ml-vq-add"><label>${esc(t('videoQueue.url'))}<input name="url" type="url" inputmode="url" autocomplete="off" dir="ltr" placeholder="https://youtu.be/…"></label>`
       + `<button type="submit" class="ml-primary">${esc(t('videoQueue.add'))}</button></div>`
       + '<button type="button" data-pl-also hidden>' + esc(pl('preview')) + '</button><p data-pl-note role="status"></p>'
-      + '</details><div class="ml-pl" hidden></div><p class="ml-vq-pc" id="ml-vq-pc"></p><ul class="ml-vq-list" id="ml-vq-list" aria-live="polite"></ul></section>'
+      + '</details><div class="ml-pl" hidden></div><p class="ml-vq-pc" id="ml-vq-pc"></p><details class="ml-vq-targeted" data-vq-first-ingress hidden></details><div class="ml-vq-target-batch" data-vq-target-batch hidden></div><ul class="ml-vq-list" id="ml-vq-list" aria-live="polite"></ul></section>'
       + `<section data-vq-panel="candidates" hidden><details class="ml-vq-help"><summary>${esc(ui('aboutCandidates'))}</summary><p>${esc(t('videoQueue.candidatesIntro'))}</p></details><p class="ml-vq-quota" id="ml-vq-quota"></p>`
       + `<ul class="ml-vq-list" id="ml-vq-cands" aria-live="polite"></ul></section>`
       + `<section data-vq-panel="channels" hidden><details class="ml-vq-intake"><summary>${esc(t('videoQueue.channelAdd'))}</summary><p>${esc(t('videoQueue.channelsIntro'))}</p>`
@@ -937,8 +1403,9 @@
     ctx.dialog.addEventListener('close', stop, { once: true });
     timer = setInterval(refresh, POLL_MS);
     current = self;
+    if(typeof document!=='undefined')void loadIngress({first:true});
     return refresh();
   }
 
-  return { dayKey, dayLabel, calendarGroups, STATUSES, HINT_CODES, FINAL_HINT_CODES, M3_KEYS, CORR_KEYS, correctionBatchHtml, correctionRowHtml, translationReviewHtml, repairPanelHtml, repairMutation, SHARE_KEYS, sharedLink, playlistLink, runtime, sortPlaylist, syncPlaylist, playlistState, workerLineHtml, statusLabelKey, hintKey, canRetry, canCancel, canWithdraw, rowHtml, candidateRowHtml, channelRowHtml, open };
+  return { dayKey, dayLabel, calendarGroups, STATUSES, HINT_CODES, FINAL_HINT_CODES, M3_KEYS, CORR_KEYS, correctionBatchHtml, correctionRowHtml, translationReviewHtml, repairPanelHtml, repairMutation, targetedScope, targetedReady, batchEntry, targetedPanelHtml, ingressRegistration, ingressReady, ingressMutation, ingressItemHtml, ingressDraftHref, SHARE_KEYS, sharedLink, playlistLink, runtime, sortPlaylist, syncPlaylist, playlistState, workerLineHtml, statusLabelKey, hintKey, canRetry, canCancel, canWithdraw, rowHtml, candidateRowHtml, channelRowHtml, open };
 });

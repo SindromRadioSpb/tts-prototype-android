@@ -352,3 +352,184 @@ test('ASR repair panel is owner-capability gated, localised in RU/EN/HE and not 
  }
  assert.equal(new Set(seen).size,3);
 });
+
+test('targeted owner requests require capability, exact selected rows and explicit issue',()=>{
+ const sha='a'.repeat(64), state={job_id:'mj_0123456789abcdef',current_asr_sha256:sha,current_revision:0,can_request:true,targeted_enabled:true,
+   source_rows:[{parent_row_index:2,before_row_sha256:'b'.repeat(64),text:'שלום',start_ms:250,end_ms:500},{parent_row_index:0,before_row_sha256:'c'.repeat(64),text:'א',start_ms:0,end_ms:100}]};
+ const choices=[{parent_row_index:2,issue_code:'lexical'},{parent_row_index:0,issue_code:'timing'}];
+ const [url,body]=Q.repairMutation('targetRequest',state,{requestId:'request-123',reason:'Check',choices});
+ assert.equal(url,'/api/media-queue/jobs/mj_0123456789abcdef/asr-repairs');
+ assert.deepEqual(body,{request_id:'request-123',expected_asr_sha256:sha,expected_revision:0,reason:'Check',mode:'targeted_v1',source_rows:[{parent_row_index:0,before_row_sha256:'c'.repeat(64),issue_code:'timing'},{parent_row_index:2,before_row_sha256:'b'.repeat(64),issue_code:'lexical'}]});
+ for(const invalid of [[],[choices[0],choices[0]],[{parent_row_index:3,issue_code:'lexical'}],[{parent_row_index:0,issue_code:'unknown'}]])
+   assert.equal(Q.repairMutation('targetRequest',state,{requestId:'r',reason:'Check',choices:invalid}),null);
+ assert.equal(Q.repairMutation('targetRequest',{...state,targeted_enabled:false},{requestId:'r',reason:'Check',choices}),null);
+ assert.equal(Q.repairMutation('targetRequest',{...state,current_revision:undefined},{requestId:'r',reason:'Check',choices}),null);
+ assert.equal(Q.repairMutation('request',{...state,targeted_enabled:false},{requestId:'r',reason:'Check'})[1].mode,undefined);
+});
+
+function targetFixture(){
+ const parent='a'.repeat(64), candidate='b'.repeat(64), evidence='c'.repeat(64), review='d'.repeat(64);
+ return {job_id:'mj_0123456789abcdef',video_id:'01234567890',title:'<img src=x onerror=evil>',status:'asr_ready',
+  current_asr_sha256:parent,current_revision:0,targeted_enabled:true,can_confirm:true,
+  repair:{mode:'targeted_v1',status:'staged',request_id:'repair-1234567890',owner_token:'owner-token',previous_asr_sha256:parent,new_asr_sha256:candidate,
+    evidence_sha256:evidence,review_sha256:review,review_status:'pass',review:{verdict:'pass',candidate_asr_sha256:candidate,evidence_sha256:evidence,checked_change_ids:['fix-a','fix-b'],evidence_type:'human_audio',human_audio_verified:true},
+    evidence:{review_gate:'human_audio',changes:[{operation_id:'fix-a',kind:'replace',reason:'<script>evil</script>',before:[{text:'א',start_ms:100,end_ms:500,words:[]}],after:[{text:'ב',start_ms:100,end_ms:500,words:[{word:'ב',start_ms:100,end_ms:500}]}]},
+    {operation_id:'fix-b',kind:'duplicate',before:[{text:'כן',start_ms:1000,end_ms:1500}],after:[],evidence_refs:['<img src=x>']}]}}};
+}
+test('targeted preview is before/after, exact clocks, escaped metadata; review needs all items and actual listening',()=>{
+ const state=targetFixture();state.repair.review_status='pending';delete state.repair.review_sha256;
+ const esc=s=>String(s??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
+ for(const lang of ['ru','en','he']){
+  const C={window:{I18N_LOCALES:{}}};vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../public/i18n/locales/'+lang+'.js'),'utf8'),C);
+  const dict=C.window.I18N_LOCALES[lang].mediatheque.videoQueue;
+  const t=(key,p={})=>{const x=key.replace(/^videoQueue\./,'').split('.').reduce((v,k)=>v?.[k],dict);assert.equal(typeof x,'string','Missing '+lang+' '+key);return x.replace(/\{(\w+)\}/g,(_,k)=>p[k]??'');};
+  const html=Q.repairPanelHtml(state,{t,esc});
+  assert.ok(html.includes('0:00.100'));assert.ok(html.includes('data-vq-target-human'));assert.ok(html.includes(dict.repair.targeted.before));assert.ok(html.includes(dict.repair.targeted.after));
+  assert.ok(!html.includes('<script>')&&!html.includes('<img src=x')&&!html.includes('data-vq-repair-action="confirm"'));
+  const off=Q.repairPanelHtml({...state,targeted_enabled:false},{t,esc});
+  assert.ok(!off.includes('data-vq-target-human')&&!off.includes('data-vq-repair-action="confirm"'));
+ }
+ const options={requestId:'req-review',checkedIds:['fix-a','fix-b'],human:true,findings:'Checked both by listening'};
+ assert.equal(Q.repairMutation('confirm',state),null);
+ assert.equal(Q.batchEntry(state),null);
+ for(const checkedIds of [[],['fix-a'],['fix-a','fix-a'],['fix-a','extra']])
+  assert.equal(Q.repairMutation('targetPass',state,{...options,checkedIds}),null);
+ assert.equal(Q.repairMutation('targetPass',state,{...options,human:false}),null);
+ assert.equal(Q.repairMutation('targetPass',state,{...options,findings:''}),null);
+ assert.deepEqual(Q.repairMutation('targetPass',state,options)[1],{request_id:'req-review',expected_asr_sha256:'a'.repeat(64),candidate_asr_sha256:'b'.repeat(64),evidence_sha256:'c'.repeat(64),checked_change_ids:['fix-a','fix-b'],verdict:'pass',evidence_type:'human_audio',findings:options.findings});
+ assert.equal(Q.repairMutation('targetHold',state,options)[1].verdict,'hold');
+});
+test('targeted confirmation freezes exact hashes/revision and list; missing/mismatched proof never confirms; rollback only eligible applied',()=>{
+ const state=targetFixture(), entry=Q.batchEntry(state);
+ assert.deepEqual(entry.change_ids,['fix-a','fix-b']);
+ assert.deepEqual(entry.body,{owner_token:'owner-token',expected_asr_sha256:'a'.repeat(64),candidate_asr_sha256:'b'.repeat(64),expected_revision:0,evidence_sha256:'c'.repeat(64),review_sha256:'d'.repeat(64)});
+ for(const patch of [{targeted_enabled:false},{current_revision:null},{current_asr_sha256:'f'.repeat(64)},{can_confirm:false}])
+  assert.equal(Q.batchEntry({...state,...patch}),null);
+ for(const patch of [{review_status:'pending'},{review_status:'hold'},{review_sha256:null},{evidence_sha256:null},{mode:'targeted_v2'},{evidence:{changes:[]}}])
+  assert.equal(Q.batchEntry({...state,repair:{...state.repair,...patch}}),null);
+ state.current_revision=1;state.repair.evidence.changes[0].operation_id='new';
+ assert.equal(entry.body.expected_revision,0);assert.deepEqual(entry.change_ids,['fix-a','fix-b']);
+ assert.equal(Q.repairMutation('confirm',{...state,repair:{...state.repair,mode:'targeted_v2'}}),null);
+ assert.equal(Q.repairMutation('rollback',state,{requestId:'rollback'}),null);
+ state.repair.status='applied';state.current_asr_sha256=state.repair.new_asr_sha256;state.can_rollback=true;
+ assert.deepEqual(Q.repairMutation('rollback',state,{requestId:'rollback-1'})[1],{rollback_request_id:'rollback-1',expected_current_sha256:'b'.repeat(64),expected_revision:1,previous_asr_sha256:'a'.repeat(64),owner_token:'owner-token'});
+ assert.equal(Q.repairMutation('rollback',{...state,can_rollback:false},{requestId:'rollback-2'}),null);
+});
+function ingressFixture(gate='human_audio',ready=false){
+ const candidate='b'.repeat(64),evidence='c'.repeat(64),full=['full_source_independent_ctc','full_source_model_review'].includes(gate);
+ return {request_id:'first-ingress-00001',device_id:'device-test-000001',status:'staged',owner_token:'fixture-token',standard_ready:ready,
+  meta:{title:'<script>proof</script>',video_id:'01234567890',sha256:'a'.repeat(64)},candidate_sha256:candidate,evidence_sha256:evidence,
+  review_status:'pass',review_sha256:'d'.repeat(64),review:{verdict:'pass',candidate_sha256:candidate,evidence_sha256:evidence,checked_change_ids:['change1'],
+   evidence_type:gate,human_audio_verified:gate==='human_audio',full_source_audio_reviewed:gate==='human_audio',full_source_independent_verified:full,source_review_gate:full?gate:null},
+  evidence:{review_gate:full?'independent_ctc':gate,whole_source_audio_review_required:!ready&&!full,full_source_coverage:full?{verified:true,gate}:null,changes:[{kind:'replace',operation_id:'change1',before:[{text:'<img src=x>',start_ms:100,end_ms:800}],after:[{text:'שלום',start_ms:100,end_ms:800}],reason:'source fixture'}]}};
+}
+test('first ingress registration accepts exact local JSON, rejects hidden fields/credentials, unordered or duplicate scope',()=>{
+ const input={request_id:'first-ingress-00001',device_id:'device-test-000001',meta:{video_id:'01234567890',position:1,playlist_id:'PL1234567890',playlist:'Sample',title:'Test',channel:'',url:'https://www.youtube.com/watch?v=01234567890',duration_sec:30,sha256:'a'.repeat(64)},source_rows:[{parent_row_index:0,before_row_sha256:'b'.repeat(64),issue_code:'duplicate'}],reason:'Exact isolated fixture'};
+ assert.deepEqual(Q.ingressRegistration(JSON.stringify(input)),input);
+ for(const bad of [{...input,token:'not allowed'},{...input,meta:{...input.meta,path:'C:/file.zip'}},{...input,source_rows:[...input.source_rows,...input.source_rows]},{...input,source_rows:[]},{...input,request_id:'short'},{...input,meta:{...input.meta,url:'https://untrusted.test/video'}}])
+  assert.equal(Q.ingressRegistration(JSON.stringify(bad)),null);
+ assert.equal(Q.ingressRegistration('not JSON'),null);
+});
+test('first ingress full source review: structural READY is distinctly separate; exact auto and full independent receipt can admit without human listening',()=>{
+ assert.ok(Q.ingressReady(ingressFixture('exact_duplicate',true)));
+ assert.ok(Q.ingressReady(ingressFixture('independent_ctc',true)));
+ assert.ok(Q.ingressReady(ingressFixture('full_source_independent_ctc',false)));
+ assert.ok(Q.ingressReady(ingressFixture('full_source_model_review',false)));
+ assert.ok(!Q.ingressReady(ingressFixture('exact_duplicate',false)));
+ assert.ok(!Q.ingressReady(ingressFixture('independent_ctc',false)));
+ const bad=ingressFixture('full_source_independent_ctc',false);bad.review.full_source_independent_verified=false;assert.equal(Q.ingressReady(bad),false);
+ const human=ingressFixture('human_audio',false);human.review.full_source_audio_reviewed=false;assert.equal(Q.ingressReady(human),false);
+ const wrong=ingressFixture('exact_duplicate',true);wrong.review.checked_change_ids=['another'];assert.equal(Q.ingressReady(wrong),false);
+ const ready=ingressFixture('exact_duplicate',true);
+ assert.deepEqual(Q.ingressMutation('activate',ready)[1],{candidate_sha256:'b'.repeat(64),evidence_sha256:'c'.repeat(64),review_sha256:'d'.repeat(64),owner_token:'fixture-token'});
+ assert.equal(Q.ingressMutation('activate',{...ready,status:'source_stored'}),null);
+ assert.equal(Q.ingressMutation('activate',{...ready,review_status:'hold'}),null);
+ const pending=ingressFixture('human_audio',false);pending.review_status='pending';pending.review=null;pending.review_sha256=null;
+ const options={requestId:'review-ingress-00001',checkedIds:['change1'],human:true,findings:'Fixture check only',full:true};
+ assert.equal(Q.ingressMutation('pass',pending,{...options,full:false}),null);
+ assert.equal(Q.ingressMutation('pass',pending,{...options,human:false}),null);
+ assert.equal(Q.ingressMutation('pass',pending,{...options,checkedIds:[]}),null);
+ assert.equal(Q.ingressMutation('pass',pending,options)[1].full_source_audio_reviewed,true);
+ assert.equal(Q.ingressMutation('hold',pending,{...options,full:false})[1].verdict,'hold');
+});
+test('first ingress item display is translated, safe, and no unsafe draft link or premature activation',()=>{
+ const esc=s=>String(s??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
+ const state=ingressFixture('human_audio',false);state.review_status='pending';state.review=null;
+ for(const lang of ['ru','en','he']){
+  const C={window:{I18N_LOCALES:{}}};vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../public/i18n/locales/'+lang+'.js'),'utf8'),C);
+  const dict=C.window.I18N_LOCALES[lang].mediatheque.videoQueue;
+  const t=(key,p={})=>{const x=key.replace(/^videoQueue\./,'').split('.').reduce((v,k)=>v?.[k],dict);assert.equal(typeof x,'string','Missing '+lang+' '+key);return x.replace(/\{(\w+)\}/g,(_,k)=>p[k]??'');};
+  const html=Q.ingressItemHtml(state,{t,esc});
+  assert.ok(html.includes('data-vq-ingress-full')&&html.includes(dict.repair.ingress.inertNote));
+  assert.ok(!html.includes('<script>')&&!html.includes('<img src=x')&&!html.includes('data-vq-ingress-action="activate"'));
+  const auto=Q.ingressItemHtml(ingressFixture('exact_duplicate',true),{t,esc});assert.ok(auto.includes('data-vq-ingress-action="activate"')&&!auto.includes('data-vq-ingress-human'));
+ }
+ assert.equal(Q.ingressDraftHref('https://bad.example/mediatheque.html?mentor_request=mb_'+'a'.repeat(32)),null);
+ assert.equal(Q.ingressDraftHref('/mediatheque.html?mentor_request=mb_'+'a'.repeat(32)+'&evil=x'),null);
+ assert.equal(Q.ingressDraftHref('/mediatheque.html?mentor_request=mb_'+'a'.repeat(32)),'/mediatheque.html?mentor_request=mb_'+'a'.repeat(32));
+});
+
+test('row-bound editorial correction displays separate before/after and unchanged source clock, never raw word karaoke',()=>{
+ const before={text:'שלום <img src=x>',start_ms:1200,end_ms:2300,words:[{word:'שלום',start_ms:1200,end_ms:1500},{word:'<img>',start_ms:1500,end_ms:2300}]};
+ const edit={operation_id:'fix-a',kind:'editorial',classification:'lexical_observed',row_only:true,before:[before],after:[structuredClone(before)],display_before:before.text,display_after:'שלמה <script>bad</script>'};
+ const state=targetFixture();state.repair.evidence.changes=[edit];state.repair.evidence.review_gate='independent_ctc';state.repair.review.evidence_type='independent_ctc';state.repair.review.human_audio_verified=false;state.repair.review.checked_change_ids=['fix-a'];
+ const ingress=ingressFixture('independent_ctc',true);ingress.evidence.changes=[edit];ingress.review.checked_change_ids=['fix-a'];
+ assert.ok(Q.targetedReady(state));assert.ok(Q.ingressReady(ingress));
+ const esc=s=>String(s??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
+ for(const lang of ['ru','en','he']){
+  const C={window:{I18N_LOCALES:{}}};vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../public/i18n/locales/'+lang+'.js'),'utf8'),C);
+  const dict=C.window.I18N_LOCALES[lang].mediatheque.videoQueue;
+  const t=(key,p={})=>{const x=key.replace(/^videoQueue\./,'').split('.').reduce((v,k)=>v?.[k],dict);assert.equal(typeof x,'string','Missing '+lang+' '+key);return x.replace(/\{(\w+)\}/g,(_,k)=>p[k]??'');};
+  for(const html of [Q.repairPanelHtml(state,{t,esc}),Q.ingressItemHtml(ingress,{t,esc})]){
+   assert.ok(html.includes(dict.repair.targeted.sourceUnchanged)&&html.includes(dict.repair.targeted.rowOnly)&&html.includes(dict.repair.targeted.editorialClass.lexical_observed));
+   assert.ok(html.includes('0:01.200')&&html.includes('0:02.300')&&html.includes('שלמה')&&html.includes('שלום'));
+   assert.ok(!html.includes('0:01.500')&&!html.includes('<img src=x>')&&!html.includes('<script>bad</script>'));
+   assert.ok(!html.includes('data-vq-target-human')&&!html.includes('data-vq-ingress-human'));
+  }
+ }
+ for(const patch of [{row_only:false},{classification:'unknown'},{after:[{...before,end_ms:2500}]},{display_before:'changed source'},{display_after:before.text}]){
+  const malformed={...edit,...patch};
+  assert.equal(Q.targetedReady({...state,repair:{...state.repair,evidence:{...state.repair.evidence,changes:[malformed]}}}),false);
+  assert.equal(Q.ingressReady({...ingress,evidence:{...ingress.evidence,changes:[malformed]}}),false);
+ }
+});
+
+test('assigned independent editorial model review: authorizes exact reviewer only, complete immutable ledger, no human claim',()=>{
+ const state=targetFixture(),r=state.repair,counts={rows:3,gaps:1,mismatches:1,operations:2},ledger={ledger_sha256:'f'.repeat(64),counts,blockers:[]};
+ state.model_review_enabled=true;state.model_reviewers=[{id:'editor:reviewer-1',label:'Independent editor'},{id:'editor:*',label:'Wildcard'}];
+ state.can_request=true;state.source_rows=[{parent_row_index:0,before_row_sha256:'a'.repeat(64)}];
+ const options={requestId:'test-model-owner',reason:'Model review',choices:[{parent_row_index:0,issue_code:'lexical'}],reviewerId:'editor:reviewer-1'};
+ const request=Q.repairMutation('targetRequest',state,options)[1];
+ assert.equal(request.review_mode,'editorial_model_review');assert.equal(request.reviewer_id,'editor:reviewer-1');
+ assert.equal(Q.repairMutation('targetRequest',state,{...options,reviewerId:'editor:*'}),null);
+ assert.equal(Q.repairMutation('targetRequest',state,{...options,reviewerId:'editor:not-active'}),null);
+ r.review_mode='editorial_model_review';r.reviewer_id='editor:reviewer-1';r.model_review_status='pending';
+ r.evidence.review_gate='human_audio';r.evidence.model_review_ledger=ledger;r.review_status='pending';r.review=null;
+ assert.equal(Q.repairMutation('targetPass',state,{requestId:'fake-human',checkedIds:['fix-a','fix-b'],human:true,findings:'Not an actual listening claim'}),null);
+ assert.equal(Q.targetedReady(state),false);
+ r.model_review_status='pass';r.review_status='pass';r.review={verdict:'pass',reviewer:r.reviewer_id,evidence_type:'editorial_model_review',human_audio_verified:false,full_source_model_reviewed:true,
+  candidate_sha256:r.new_asr_sha256,parent_sha256:r.previous_asr_sha256,evidence_sha256:r.evidence_sha256,ledger_sha256:ledger.ledger_sha256,counts,checked_change_ids:['fix-a','fix-b'],checked_item_ids:['r1','r2','r3','g1','m1','o1','o2'],decisions:['r1','r2','r3','g1','m1','o1','o2'].map(id=>({id,item_sha256:'e'.repeat(64),classification:'confirmed_scope'}))};
+ assert.ok(Q.targetedReady(state));assert.ok(Q.batchEntry(state));
+ assert.equal(Q.targetedReady({...state,model_review_enabled:false}),false);assert.equal(Q.targetedReady({...state,model_reviewers:[]}),false);
+ for(const patch of [{reviewer:'editor:wrong'},{human_audio_verified:true},{full_source_model_reviewed:false},{ledger_sha256:'e'.repeat(64)},{checked_item_ids:['r1']},{counts:{...counts,gaps:0}},{decisions:r.review.decisions.map((d,n)=>n===0?{...d,classification:'unresolved'}:d)}])
+  assert.equal(Q.targetedReady({...state,repair:{...r,review:{...r.review,...patch}}}),false);
+ assert.equal(Q.targetedReady({...state,repair:{...r,model_review_status:'hold'}}),false);
+ assert.equal(Q.targetedReady({...state,repair:{...r,evidence:{...r.evidence,model_review_ledger:{...ledger,blockers:['unresolved']}}}}),false);
+ const i=ingressFixture('human_audio',false);
+ i.review_mode=r.review_mode;i.reviewer_id=r.reviewer_id;i.model_review_status='pass';i.model_review_enabled=true;i.model_reviewer_active=true;i.evidence.model_review_ledger={...ledger,counts:{...counts,operations:1}};
+ i.review={...r.review,candidate_sha256:i.candidate_sha256,checked_change_ids:['change1'],checked_item_ids:['r1','r2','r3','g1','m1','o1'],decisions:['r1','r2','r3','g1','m1','o1'].map(id=>({id,item_sha256:'e'.repeat(64),classification:'confirmed_scope'})),counts:i.evidence.model_review_ledger.counts};
+ assert.ok(Q.ingressReady(i));assert.equal(Q.ingressReady({...i,model_review_enabled:false}),false);assert.equal(Q.ingressReady({...i,model_reviewer_active:false}),false);
+ const pending={...i,model_review_status:'pending',review_status:'pending',review:null};
+ assert.equal(Q.ingressMutation('pass',pending,{requestId:'fake-human-pass-1',checkedIds:['change1'],human:true,full:true,findings:'Not listening'}),null);
+ assert.equal(Q.ingressMutation('activate',{...i,model_review_status:'hold'}),null);
+ const esc=s=>String(s??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
+ for(const lang of ['ru','en','he']){
+  const C={window:{I18N_LOCALES:{}}};vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../public/i18n/locales/'+lang+'.js'),'utf8'),C);
+  const dict=C.window.I18N_LOCALES[lang].mediatheque.videoQueue;
+  const t=(key,p={})=>{const x=key.replace(/^videoQueue\./,'').split('.').reduce((v,k)=>v?.[k],dict);assert.equal(typeof x,'string','Missing '+lang+' '+key);return x.replace(/\{(\w+)\}/g,(_,k)=>p[k]??'');};
+  for(const html of [Q.repairPanelHtml(state,{t,esc}),Q.ingressItemHtml(i,{t,esc}),Q.ingressItemHtml(pending,{t,esc})]){
+   assert.ok(html.includes(dict.repair.targeted.modelReview.notHuman)&&html.includes('editor:reviewer-1')&&html.includes('f'.repeat(64)));
+   assert.ok(!html.includes('data-vq-target-human')&&!html.includes('data-vq-ingress-human'));
+  }
+ }
+});

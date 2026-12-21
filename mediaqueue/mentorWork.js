@@ -60,7 +60,7 @@ function createMentorWork(d) {
     const evidence=readRaw(asr);
     let parsed;
     try { parsed=await inspectArchive(bytes,{mode:'youtube',youtubeUrl:job.url,
-      ...(job.asr_repair_count>0?{expectedAsrSha:job.asr_zip_sha256,expectedAudioSha:media.segmentsFromAsrZip(asr).audio?.sha256,verifyAsrSegments:raw=>matchesRawSegments(evidence,raw)}:{} )}); }
+      ...(job.asr_repair_count>0||evidence.targeted?{expectedAsrSha:job.asr_zip_sha256,expectedAudioSha:media.segmentsFromAsrZip(asr).audio?.sha256,verifyAsrSegments:raw=>matchesRawSegments(evidence,raw)}:{} )}); }
     catch(e) {
       const code=/^(MATERIAL_|PACKAGE_|ZIP_|MANIFEST_|CANONICAL_|PLAYBACK_)/.test(e.code||'')?e.code:'MATERIAL_ARCHIVE_INVALID';
       throw new MediaQueueError(code,400);
@@ -69,6 +69,10 @@ function createMentorWork(d) {
     const recoveredWords=new Map();
     const view=project(parsed.snapshot,evidence,recoveredWords);
     const text=parsed.snapshot.library.texts[0],rows=text.rows;
+    // Targeted editorial decisions do not rewrite the immutable raw track. The
+    // reviewed display text must appear verbatim at its original interval, and
+    // its word timing is intentionally disabled rather than transferred by position.
+    for(const q of evidence.editorial||[]){const hits=view.rows.filter(r=>r.start_ms===q.start_ms&&r.end_ms===q.end_ms&&r.he.normalize('NFC')===q.display_text.normalize('NFC'));if(hits.length!==1)fail('TARGETED_EDITORIAL_MISSING',422,{operation_id:q.operation_id});recoveredWords.set(hits[0].order_index,[]);}
     const issues=rows.map((r,i)=>({i,r})).filter(({r,i})=>!r.hebrew_plain?.trim() || !r.russian?.trim() ||
       !r.hebrew_niqqud?.trim() || !r.translit?.trim() || !r.translit_ru?.trim() ||
       !view.rows[i].raw.some(s=>s.start<=view.rows[i].start_ms && s.end>view.rows[i].start_ms) ||

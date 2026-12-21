@@ -20,7 +20,7 @@ if (-not (Test-Path -LiteralPath $wheel) -or (Get-FileHash -LiteralPath $wheel).
     if ((Get-FileHash -LiteralPath $download).Hash -ne $vlcHash) { throw 'VLC binding checksum mismatch' }
     Move-Item -LiteralPath $download -Destination $wheel -Force
 }
-$files = @('studio.py', 'archive.py', 'batch_asr.py', 'asr_preflight.py', 'audio_only_preflight.py', 'legacy_preflight.py', 'source_revision.py', 'revision_runner.py', 'home-worker-preflight.py', 'playlist_view.py', 'preview.py', 'mentor.py', 'ready.py', 'folders.py', '..\..\..\mediaqueue\playlist_catalog.py', 'README.md')
+$files = @('studio.py', 'archive.py', 'batch_asr.py', 'asr_preflight.py', 'audio_only_preflight.py', 'legacy_preflight.py', 'source_revision.py', 'revision_runner.py', 'targeted_revision.py', 'targeted_ctc.py', 'targeted_desktop.py', 'targeted_dialog.py', 'home-worker-preflight.py', 'playlist_view.py', 'preview.py', 'mentor.py', 'ready.py', 'folders.py', '..\..\..\mediaqueue\playlist_catalog.py', 'README.md')
 foreach ($file in $files) {
     $source = Join-Path $PSScriptRoot $file
     $name = Split-Path -Leaf $source
