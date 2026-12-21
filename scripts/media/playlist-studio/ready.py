@@ -369,6 +369,7 @@ def valid_result(path):
 
 class Batch:
     def __init__(self, data):
+        self.review_attempted=set()
         self.data = data
         self.root = archive.directory(data)
         self.items = {item["video_id"]: item for item in data["items"] if not item["reason"]}
@@ -399,6 +400,7 @@ class Batch:
         done,legacy,bound={},{},set()
         self.review_runs={}
         self.review_signatures={}
+        self.review_attempted=set()
         def stamp(file):
             try:
                 st=file.stat() if file.is_file() and not folders.linked(file) else None
@@ -431,6 +433,8 @@ class Batch:
                 legacy[vid]=(path, reason if reason and reason.endswith("Диагностика сохранена на ПК") else self.notices.get(vid,reason))
                 if path:
                     self.review_runs[vid]=ident
+                    if reason!="Требует проверки ASR":
+                        self.review_attempted.add(vid)
                     self.review_signatures[vid]=next((z[5] for z in signature if z[4]==path),None)
         self.rejected = len(legacy)
         changed = done != self.ready or legacy != self.legacy
@@ -631,6 +635,52 @@ def duration(seconds):
     return (f"{mins//60}:" if mins >= 60 else "") + f"{mins%60:02d}:{sec:02d}"
 
 
+SITE_TERMINAL={"published","delivered"}
+SITE_INACTIVE={None,"stored","cancelled","declined","failed_publish"}
+
+def site_states(received):
+    if not isinstance(received,dict) or not received:return set()
+    rows=received.get("revisions")
+    if not isinstance(rows,list):rows=[received]
+    return {x["status"] for x in rows if isinstance(x,dict) and isinstance(x.get("status"),str)}
+
+def site_label(received,fresh,archive_sha=None):
+    statuses=site_states(received)
+    if not statuses:
+        return "Нет записи на сайте" if fresh and not received else "Статус не подтверждён"
+    if archive_sha:
+        exact=mentor.exact_receipt(received,archive_sha)
+        if exact.get("status")=="multiple_server_revisions":
+            prefix="Другая/неясная версия"
+        else:
+            statuses={exact.get("status")} if exact.get("status") else statuses
+            prefix=""
+    else:
+        prefix=""
+    order=("published","delivered","dot_taken","asr_ready","waiting","stored")
+    state=next((st for st in order if st in statuses),sorted(statuses)[0])
+    title={"published":"Опубликовано","delivered":"Доставлено","stored":"В архиве сайта",
+           "dot_taken":"У агента"}.get(state,mentor.LABELS.get(state,"Есть запись на сайте"))
+    result=f"{prefix}: {title}" if prefix else title
+    return result if fresh else "Последнее: "+result
+
+def review_partition(visible,local,attempted,remote,fresh):
+    """Automatic selection never treats missing website information as free."""
+    initial,retry,terminal,unknown=set(),set(),set(),set()
+    for vid in visible:
+        if not local.get(vid,(None,))[0]:continue
+        states=site_states(remote.get(vid))
+        if states&SITE_TERMINAL:
+            terminal.add(vid);continue
+        if not fresh:
+            unknown.add(vid);continue
+        if vid in attempted or states-SITE_INACTIVE:
+            retry.add(vid)
+        else:
+            initial.add(vid)
+    return initial,retry,terminal,unknown
+
+
 class ReadyWindow:
     def __init__(self, win, data, token, connection=None):
         self.win, self.connection, self.token = win, connection, token
@@ -640,6 +690,8 @@ class ReadyWindow:
         self.last_update = self.last_status = 0
         self.remote = dict(connection.receipts) if connection else {}
         self.confirmed = bool(connection and connection.linked)
+        self.remote_checked_at=None
+        self.display_remote_fresh=False
         self.messages = queue.Queue()
         self.visible = []
         self.sort = "index"
@@ -650,6 +702,7 @@ class ReadyWindow:
         self.note = tk.StringVar(master=win, value="Передача ZIP не прерывает распознавание. Задание подтверждается на сайте.")
         self.count = tk.StringVar(master=win)
         self.chosen = tk.StringVar(master=win)
+        self.item_detail=tk.StringVar(master=win,value="Выберите строку, чтобы прочитать причину целиком.")
         win.title("Готовые ASR · LinguistPro")
         win.geometry("1050x675")
         win.minsize(820, 500)
@@ -667,35 +720,40 @@ class ReadyWindow:
         ttk.Entry(tools, textvariable=self.query, width=20).pack(side="left", fill="x", expand=True, padx=(0,8))
         self.pick = ttk.Button(tools, text="Выбрать без задания", command=self.select_free)
         self.pick.pack(side="left", padx=(0,7))
-        self.pick_review = ttk.Button(tools,text="Все для проверки",command=self.select_all_eligible_reviews)
-        self.pick_review.pack(side="left",padx=(0,7))
         self.clear = ttk.Button(tools, text="Снять выбор", command=self.clear_selection)
         self.clear.pack(side="left", padx=(0,7))
         self.refresh = ttk.Button(tools, text="Обновить", command=self.reload)
         self.refresh.pack(side="left", padx=(0,7))
-        self.review_button = ttk.Button(tools, text="Проверить готовые архивы", command=self.begin_review)
+        review_tools=ttk.Frame(panel)
+        review_tools.pack(fill="x",pady=(0,7))
+        self.pick_review=ttk.Button(review_tools,text="На первичную проверку",command=self.select_all_eligible_reviews)
+        self.pick_review.pack(side="left",padx=(0,7))
+        self.pick_retry=ttk.Button(review_tools,text="Выбрать на повтор",command=self.select_retries)
+        self.pick_retry.pack(side="left",padx=(0,7))
+        self.review_button = ttk.Button(review_tools, text="Проверить выбранные", command=self.begin_review)
         self.review_button.pack(side="left", padx=(0,5))
-        self.cancel_review_button = ttk.Button(tools, text="Отменить проверку", command=self.cancel_review)
+        self.cancel_review_button = ttk.Button(review_tools, text="Отменить проверку", command=self.cancel_review)
         self.cancel_review_button.pack(side="left")
         ttk.Label(panel, text="Готовые к передаче и архивы, требующие проверки, показаны вместе. Проверка ничего не отправляет.",
                   foreground="#486364").pack(anchor="w", pady=(0,5))
         table = ttk.Frame(panel)
         table.pack(fill="both",expand=True)
-        columns = ("mark","index","title","duration","status")
+        columns = ("mark","index","title","duration","status","site")
         tree = self.tree = ttk.Treeview(table, show="headings", columns=columns, height=3, selectmode="browse")
         scroll = ttk.Scrollbar(table, orient="vertical", command=tree.yview)
         scroll.pack(side="right", fill="y")
         tree.pack(fill="both", expand=True)
         tree.configure(yscrollcommand=scroll.set)
-        self.titles = dict(index="№",title="Видео",duration="Время",status="Проверка / передача")
-        for name,size in zip(columns,(44,56,380,90,280)):
-            tree.column(name,width=size,stretch=name=="title",anchor="w" if name in ("title","status") else "center")
+        self.titles = dict(index="№",title="Видео",duration="Время",status="На ПК",site="На сайте")
+        for name,size in zip(columns,(44,50,305,65,215,200)):
+            tree.column(name,width=size,stretch=name=="title",anchor="w" if name in ("title","status","site") else "center")
             if name!="mark":
-                tree.heading(name, anchor="w" if name in ("title","status") else "center",command=lambda k=name:self.sort_by(k))
+                tree.heading(name, anchor="w" if name in ("title","status","site") else "center",command=lambda k=name:self.sort_by(k))
         tree.tag_configure("picked", background="#dff3eb", foreground="#006758")
         tree.tag_configure("assigned", foreground="#607777")
         tree.tag_configure("legacy", foreground="#884f19")
-        tree.bind("<ButtonRelease-1>",lambda e:self.toggle(tree.identify_row(e.y)) if tree.identify_region(e.x,e.y)=="cell" else None)
+        tree.bind("<ButtonRelease-1>",lambda e:self.toggle(tree.identify_row(e.y)) if tree.identify_region(e.x,e.y)=="cell" and tree.identify_column(e.x)=="#1" else None)
+        tree.bind("<<TreeviewSelect>>",lambda _:self.show_detail(tree.focus()))
         tree.bind("<space>",lambda e:self.toggle(tree.focus()))
         self.query.trace_add("write",lambda *_:self.render())
         footer = ttk.Frame(panel)
@@ -708,30 +766,39 @@ class ReadyWindow:
             action.pack(side="right",padx=(6,0))
             self.actions.append(action)
         self.review_progress_label=tk.StringVar(value="")
+        ttk.Label(panel,textvariable=self.item_detail,foreground="#284f47",wraplength=820,justify="left").pack(anchor="w")
         ttk.Label(panel,textvariable=self.review_progress_label,foreground="#486364",wraplength=780,justify="left").pack(anchor="w")
         ttk.Label(panel,textvariable=self.unbound,foreground="#884f19",wraplength=780,justify="left").pack(anchor="w")
         ttk.Label(panel,textvariable=self.note,foreground="#486364",wraplength=780,justify="left").pack(anchor="w")
         self.poll()
 
+    def remote_fresh(self):
+        return (self.confirmed and not self.offline and self.remote_checked_at is not None and
+                0<=time.monotonic()-self.remote_checked_at<75)
+
     def no_task(self,vid):
-        return self.remote.get(vid,{}).get("status") in (None,"stored","cancelled","declined","failed_publish")
+        return self.remote_fresh() and not (site_states(self.remote.get(vid))-SITE_INACTIVE)
 
     def label(self,vid):
-        if vid in self.batch.legacy:
-            return self.batch.legacy[vid][1]
-        received=self.remote.get(vid,{})
-        try:
-            ready=self.batch.ready.get(vid)
-            proof=read_snapshot(asr_preflight.proof_path(ready[0])) if ready else {}
-            receipt=mentor.exact_receipt(received,proof.get("archive_sha256"))
-        except (OSError,TypeError,ValueError,AttributeError):
-            receipt={}
-        value=receipt.get("status")
-        if value=="multiple_server_revisions":
-            return "Есть другая или неоднозначная версия на сайте"
-        if value=="stored":
-            return "В архиве"
-        return mentor.LABELS.get(value, "Готов к передаче" if self.confirmed else "Готов на ПК")
+        if vid in self.batch.legacy:return self.batch.legacy[vid][1]
+        return "Готов к передаче" if vid in self.batch.ready else "Нет подтверждённого ZIP"
+
+    def site(self,vid):
+        ready=self.batch.ready.get(vid)
+        digest=None
+        if ready:
+            try:digest=read_snapshot(asr_preflight.proof_path(ready[0])).get("archive_sha256")
+            except (OSError,TypeError,ValueError,AttributeError):pass
+        return site_label(self.remote.get(vid),self.remote_fresh(),digest)
+
+    def review_groups(self):
+        return review_partition(self.visible,self.batch.legacy,self.batch.review_attempted,self.remote,self.remote_fresh())
+
+    def show_detail(self,vid):
+        if vid not in self.batch.ready and vid not in self.batch.legacy:
+            self.item_detail.set("Выберите строку, чтобы прочитать причину целиком.")
+            return
+        self.item_detail.set(f"На ПК: {self.label(vid)} · На сайте: {self.site(vid)}")
 
     def sort_by(self,key):
         self.reverse=not self.reverse if self.sort==key else False
@@ -740,21 +807,30 @@ class ReadyWindow:
 
     def counts(self):
         b=self.batch
-        self.count.set(f"Проверено на ПК: {len(b.ready)}  ·  Нужна сверка: {len(b.legacy)}" +
-                       (f"  ·  Последний запуск: {b.latest_progress[0]}/{b.latest_progress[1]} обработано" if getattr(b,"latest_progress",None) else ""))
-        self.unbound.set(f"ZIP без точной связи с отчётом: {b.unbound_count}. Не проверяем и не удаляем."
-                         if b.unbound_count else "")
+        eligible=sum(1 for vid,(path,_) in b.legacy.items() if path and not (site_states(self.remote.get(vid))&SITE_TERMINAL))
+        missing=sum(1 for path,reason in b.legacy.values() if not path and "не найден" in (reason or ""))
+        other=sum(1 for path,reason in b.legacy.values() if not path and "не найден" not in (reason or ""))
+        self.count.set(f"На ПК проверено {len(b.ready)} · Осталось локально {eligible}" +
+                       (f" · Запуск {b.latest_progress[0]}/{b.latest_progress[1]}" if getattr(b,"latest_progress",None) else ""))
+        details=[]
+        if missing:details.append(f"ZIP из отчёта не найден: {missing}.")
+        if other:details.append(f"Нужна сверка источника: {other}. Причина указана в строке.")
+        if b.unbound_count:details.append(f"ZIP вне отчёта: {b.unbound_count}. Не проверяем и не удаляем.")
+        if not self.remote_fresh():details.append("Статусы сайта не подтверждены; массовый выбор приостановлен.")
+        self.unbound.set(" ".join(details))
         secs=sum(b.items[v]["duration_sec"] or 0 for v in b.selection)
         self.chosen.set(f"К передаче {len(b.selection)}  ·  {duration(secs)}  /  На проверку {len(b.review_selection)}")
         own_review=self.review_stop is not None
         reviewing=own_review or getattr(self,"external_review_active",False)
-        allowed = not reviewing and not self.sending and not self.err and self.confirmed and not (self.connection and self.connection.syncing)
+        allowed = not reviewing and not self.sending and not self.err and self.remote_fresh() and not (self.connection and self.connection.syncing)
         for button in self.actions:
             button.configure(state="normal" if allowed and b.selection else "disabled")
         available=sum(1 for v in self.visible if v in b.ready and self.no_task(v))
         self.pick.configure(text=f"Выбрать без задания ({available})",state="normal" if allowed and available else "disabled")
-        reviewable=sum(1 for v in self.visible if b.legacy.get(v,(None,))[0])
-        self.pick_review.configure(text=f"Все для проверки ({reviewable})",state="normal" if reviewable and not reviewing and not self.sending and not self.err else "disabled")
+        initial,retry,_,_=self.review_groups()
+        review_select=not reviewing and not self.sending and not self.err
+        self.pick_review.configure(text=f"На первичную проверку ({len(initial)})",state="normal" if initial and review_select else "disabled")
+        self.pick_retry.configure(text=f"Выбрать на повтор ({len(retry)})",state="normal" if retry and review_select else "disabled")
         self.clear.configure(state="normal" if (b.selection or b.review_selection) and not self.sending and not reviewing else "disabled")
         self.review_button.configure(state="normal" if b.review_selection and not reviewing and not self.sending and not self.err else "disabled")
         self.cancel_review_button.configure(state="normal" if own_review and not self.review_stop.is_set() else "disabled")
@@ -763,8 +839,9 @@ class ReadyWindow:
         item=self.batch.items[vid]
         legacy = self.batch.legacy.get(vid)
         picked=vid in self.batch.selection or vid in self.batch.review_selection
-        mark = "☑" if picked else ("—" if legacy and not legacy[0] else "☐")
-        return dict(values=(mark,item["index"],item["title"],duration(item.get("duration_sec")),self.label(vid)),
+        terminal=bool(site_states(self.remote.get(vid))&SITE_TERMINAL)
+        mark="☑" if picked else ("—" if terminal or legacy and not legacy[0] else "☐")
+        return dict(values=(mark,item["index"],item["title"],duration(item.get("duration_sec")),self.label(vid),self.site(vid)),
                     tags=("picked" if picked else "legacy" if legacy else "assigned" if not self.no_task(vid) else "",))
 
     def render(self):
@@ -776,6 +853,7 @@ class ReadyWindow:
         def key(vid):
             item=b.items[vid]
             if self.sort=="status":return self.label(vid)
+            if self.sort=="site":return self.site(vid)
             if self.sort=="title":return natural_key(item["title"])
             if self.sort=="duration":return item.get("duration_sec") or 0
             return item["index"]
@@ -785,12 +863,20 @@ class ReadyWindow:
         tree.delete(*tree.get_children())
         for vid in self.visible:
             tree.insert("","end",iid=vid,**self.values(vid))
-        if focus and tree.exists(focus):tree.focus(focus)
+        if focus and tree.exists(focus):
+            tree.focus(focus)
+            tree.selection_set(focus)
+        self.show_detail(focus)
         tree.yview_moveto(before)
         self.counts()
 
     def toggle(self,vid):
         if not vid or self.sending or self.review_stop is not None:
+            return
+        if (site_states(self.remote.get(vid))&SITE_TERMINAL and
+            vid not in self.batch.review_selection and vid not in self.batch.selection):
+            self.show_detail(vid)
+            self.note.set("На сайте уже есть готовый материал; заново эту строку не включаем.")
             return
         if vid in self.batch.ready:
             self.batch.selection.symmetric_difference_update([vid])
@@ -803,13 +889,21 @@ class ReadyWindow:
         self.counts()
 
     def select_free(self):
-        self.batch.selection={v for v in self.visible if v in self.batch.ready and self.no_task(v)}
+        self.batch.selection.update(v for v in self.visible if v in self.batch.ready and self.no_task(v))
         self.render()
 
     def select_all_eligible_reviews(self):
         if self.sending or self.review_stop is not None:return
-        self.batch.review_selection={v for v in self.visible if self.batch.legacy.get(v,(None,))[0]}
+        self.batch.review_selection.update(self.review_groups()[0])
         self.render()
+
+    def select_retries(self):
+        if self.sending or self.review_stop is not None:return
+        batch=self.review_groups()[1]
+        if batch:
+            self.batch.review_selection.update(batch)
+            self.note.set("Выбран осознанный повтор. Статусы и задания на сайте не изменятся.")
+            self.render()
 
     def clear_selection(self):
         self.batch.selection.clear()
@@ -828,10 +922,25 @@ class ReadyWindow:
             self.note.set(str(e))
             self.render()
             return
+        chosen={entry[0] for entry in selection}
+        if any(site_states(self.remote.get(vid))&SITE_TERMINAL for vid in chosen):
+            self.note.set("Снимите отметки с опубликованных или доставленных записей. Выбор не менялся.")
+            return
+        before_dialog_fresh=self.remote_fresh()
+        retry=sum(1 for vid in chosen if vid in self.batch.review_attempted or site_states(self.remote.get(vid))-SITE_INACTIVE)
+        notice=(f" Повторная или уже в работе на сайте: {retry}." if retry else "") + (
+            " Статусы сайта не подтверждены; среди выбранных могут быть уже переданные." if not before_dialog_fresh else "")
         if not messagebox.askokcancel("Локальная проверка",
-                f"Проверить {len(selection)} выбранных архивов?\nСуществующее аудио и исходные ZIP сохранятся. "
+                f"Проверить {len(selection)} выбранных архивов?"+notice+
+                "\nСуществующее аудио и исходные ZIP сохранятся. "
                 "Может потребоваться запрос субтитров у YouTube и повторная проверка отдельных отрезков. "
                 "Материал не будет отправлен на сайт.", parent=self.win):
+            return
+        if any(site_states(self.remote.get(vid))&SITE_TERMINAL for vid in chosen):
+            self.note.set("За время подтверждения появилась отметка о публикации или доставке. Снимите выбор с этой строки.")
+            return
+        if before_dialog_fresh and not self.remote_fresh():
+            self.note.set("Связь изменилась во время подтверждения. Проверьте статус или подтвердите локальную проверку заново.")
             return
         stop = self.review_stop = threading.Event()
         root, run_id = self.batch.root, self.batch.run_id
@@ -853,7 +962,7 @@ class ReadyWindow:
             self.counts()
 
     def start(self,mode):
-        if self.sending or self.review_stop is not None or getattr(self,"external_review_active",False) or not self.confirmed or self.err or (self.connection and self.connection.syncing):
+        if self.sending or self.review_stop is not None or getattr(self,"external_review_active",False) or not self.remote_fresh() or self.err or (self.connection and self.connection.syncing):
             return
         try:
             items,completed=self.batch.freeze()
@@ -944,6 +1053,7 @@ class ReadyWindow:
             elif kind=="remote":
                 self.remote=value
                 self.confirmed=True
+                self.remote_checked_at=time.monotonic()
                 self.checking=False
                 if self.offline:
                     self.note.set("Связь восстановлена. Выберите нужные ролики.")
@@ -955,6 +1065,10 @@ class ReadyWindow:
                 self.checking=False
                 self.note.set(value+" · Проверьте подключение в Playlists и нажмите «Обновить».")
         now=time.monotonic()
+        fresh=self.remote_fresh()
+        if fresh!=self.display_remote_fresh:
+            changed=True
+            self.display_remote_fresh=fresh
         if not self.sending and self.review_stop is None and now-self.last_update>=2:
             self.last_update=now
             try:

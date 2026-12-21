@@ -75,7 +75,7 @@ def run():
              patch("urllib.request.urlopen", side_effect=prohibited):
             suite = unittest.defaultTestLoader.loadTestsFromNames(
                 ["test_ready", "test_legacy_preflight", "test_ready_legacy_integration",
-                 "test_ready_history", "test_ready_transfer_guards", "test_handoff_capability"])
+                 "test_ready_history", "test_ready_transfer_guards", "test_handoff_capability", "test_ready_site_status"])
             return unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful()
 
 
