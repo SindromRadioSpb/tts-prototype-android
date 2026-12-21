@@ -20,6 +20,9 @@ Windowed = windows.make_backend(tool.RealBackend, tool)
 
 class WarmBackend(Windowed):
     def prepare(self):
+        expected_pcm = getattr(self, "revision_expected_pcm_sha256", None)
+        if expected_pcm and asr_preflight.digest(self.job / "private/current_input_16k_f32le.pcm") != expected_pcm:
+            raise RuntimeError("Revision decoded PCM fingerprint mismatch before model preparation.")
         if self.model is None:
             return super().prepare()
         return self.versions.copy()
@@ -152,8 +155,9 @@ class WarmBackend(Windowed):
 
 
 @contextlib.contextmanager
-def gpu_batch(stop, report, *, wait_if_busy=True):
+def gpu_batch(stop, report, *, wait_if_busy=True, model_profile="full-v3"):
     """Hold the installed cross-process lock continuously until the GPU model is gone."""
+    spec = tool.model_spec_for(model_profile) if model_profile!="full-v3" else None
     lock_type = tool.RunLock
     while not stop.is_set():
         lock = lock_type(tool.APP_ROOT)
@@ -181,11 +185,12 @@ def gpu_batch(stop, report, *, wait_if_busy=True):
             return contextlib.nullcontext(lock)
         return lock_type(root)
 
-    backend = WarmBackend()
+    backend = WarmBackend() if spec is None else WarmBackend(spec)
     try:
         tool.RunLock = borrow
 
-        def recognize(source, vtt):
+        def recognize(source, vtt, *, output_parent=None, expected_pcm_sha256=None):
+            backend.revision_expected_pcm_sha256=expected_pcm_sha256
             backend.preflight_vtt, backend.preflight_stop = vtt, stop
             backend.preflight_original = None
             backend.preflight_result = None
@@ -198,7 +203,9 @@ def gpu_batch(stop, report, *, wait_if_busy=True):
                     retry["seconds"] = round(time.monotonic() - retry["start"], 3)
                 report(text)
             reused = backend.model is not None
-            result = tool.run_job(source, backend_factory=lambda: backend, announce=event)
+            output_args = {} if output_parent is None else {"output_parent": output_parent}
+            if spec is not None: output_args["model_spec"] = spec
+            result = tool.run_job(source, backend_factory=lambda: backend, announce=event, **output_args)
             if not result["completed"] or not result["archive"]:
                 backend.release()
                 raise RuntimeError((result["manifest"].get("error") or {}).get("message", "Нет полного ASR-архива"))
