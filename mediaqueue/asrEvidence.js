@@ -18,16 +18,22 @@ function validatedSegments(value, limit=12000) {
 }
 
 function readSource(bytes,{maxSegments=12000, maxBytes=16*1024*1024}={}) {
-  let zip,segments,targeted=false;
+  let zip,segments,targeted=false,editorial=[];
   try {
     zip=new Zip(bytes);
     const manifest=JSON.parse(zip.readAsText('manifest.json'));targeted=!!manifest.targeted_v1;
     const entry=zip.getEntry('raw/segments.json');
     if(!entry || entry.header.size>maxBytes)invalid();
     segments=validatedSegments(JSON.parse(entry.getData().toString('utf8').replace(/^\uFEFF/,'')),maxSegments);
+    if(targeted){const review=JSON.parse(zip.readAsText('review.json')).targeted_v1;
+      if(!review||review.evidence_sha256!==manifest.targeted_v1.evidence_sha256)invalid();
+      editorial=review.editorial_proposals||[];if(!Array.isArray(editorial)||editorial.length>60)invalid();
+      const {digest}=require('./asrTargetedRevision');
+      for(const q of editorial){if(!q||q.row_only!==true||!clean(q.display_text)||q.display_text===q.display_before||!segments.some(s=>digest(s)===q.source_row_sha256&&ms(s.start)===q.start_ms&&ms(s.end)===q.end_ms&&clean(s.text)===q.display_before))invalid();}
+    }
   } catch { invalid(); }
   let index;
-  return {segments,windowFor(start,end,text) {
+  return {segments,editorial,targeted,windowFor(start,end,text) {
     // A targeted revision has explicit canonical source changes; an editor may not
     // reintroduce a removed/replaced row through historical raw windows.
     if(targeted)return null;

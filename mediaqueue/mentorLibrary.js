@@ -294,12 +294,12 @@ function createMentorLibrary(deps) {
     if(pub){
       await fs.promises.mkdir(path.dirname(asrFile('')), {recursive:true});
       for(const item of plan.rows) {
-        const source=await get('SELECT archive,zip_sha,video_id FROM mentor_assets WHERE user_id=? AND asset_id=?',[uid,item.asset_id]);
+        const source=await get("SELECT archive,zip_sha,video_id,EXISTS(SELECT 1 FROM media_targeted_ingress i WHERE i.asset_id=mentor_assets.asset_id AND i.status='admitted') targeted FROM mentor_assets WHERE user_id=? AND asset_id=?",[uid,item.asset_id]);
         if(!source || sha(source.archive)!==source.zip_sha||source.video_id!==item.video_id)fail('SOURCE',409);
         await fs.promises.writeFile(asrFile(source.zip_sha),source.archive,{flag:'wx'}).catch(async e=>{
           if(e.code!=='EEXIST'||sha(await fs.promises.readFile(asrFile(source.zip_sha)))!==source.zip_sha)throw e;
         });
-        sources.set(item.asset_id,{sha:source.zip_sha,size:source.archive.length});
+        sources.set(item.asset_id,{sha:source.zip_sha,size:source.archive.length,targeted:source.targeted});
       }
     }
     const linked=[];
@@ -322,8 +322,8 @@ function createMentorLibrary(deps) {
               collection_title:opts.collections.find(c=>c.id===plan.collections[0])?.title||plan.createCategory?.title||
                 opts.categories.find(c=>c.id===plan.categoryTarget)?.title||null,review:plan.review,rights_at:iso(),ordinal:x.ordinal,position:x.position,course:plan.course};
             jobId='mj_'+randomBytes(8).toString('hex');
-            await run("INSERT INTO media_jobs(job_id,video_id,url,source,priority,status,attempts,created_by,created_at,updated_at,title,channel_title,duration_sec,asr_zip_sha256,asr_zip_bytes,mentor_json) VALUES(?,?,?,'owner',100,'asr_ready',0,?,?,?,?,?,?,?,?,?)",
-              [jobId,x.video_id,videoUrl(x.video_id),uid,iso(),iso(),x.title,x.channel,x.seconds,src.sha,src.size,JSON.stringify(config)]);
+            await run("INSERT INTO media_jobs(job_id,video_id,url,source,priority,status,attempts,created_by,created_at,updated_at,title,channel_title,duration_sec,asr_zip_sha256,asr_zip_bytes,mentor_json,asr_repair_count) VALUES(?,?,?,'owner',100,'asr_ready',0,?,?,?,?,?,?,?,?,?,?)",
+              [jobId,x.video_id,videoUrl(x.video_id),uid,iso(),iso(),x.title,x.channel,x.seconds,src.sha,src.size,JSON.stringify(config),src.targeted?1:0]);
           }
         } else {
           const prior=await get("SELECT task_id FROM mentor_tasks WHERE user_id=? AND asset_id=? AND audience='private' AND status NOT IN ('declined','cancelled')",[uid,x.asset_id]);

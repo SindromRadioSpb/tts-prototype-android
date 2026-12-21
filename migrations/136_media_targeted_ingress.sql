@@ -12,6 +12,7 @@ CREATE TABLE media_targeted_ingress (
  source_bytes INTEGER,
  parent_json TEXT,
  standard_ready INTEGER NOT NULL DEFAULT 0 CHECK(standard_ready IN (0,1)),
+ standard_proof_sha TEXT,
  evidence_sha TEXT,
  evidence_json TEXT,
  candidate_sha TEXT,

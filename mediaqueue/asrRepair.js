@@ -163,8 +163,8 @@ function createAsrRepair({db,asrDir,now,ErrorClass,verifyPreflightArchive,target
     if(digest===r.expected_sha||await get("SELECT 1 ok FROM media_asr_repairs WHERE job_id=? AND status='applied' AND (candidate_sha=? OR expected_sha=?)",[jobId,digest,digest]))err('REUSED');
     const reviewed=inspect(bytes,{sha256:digest,video_id:r.video_id,duration_sec:j.duration_sec},{allowTargeted:true});if(reviewed.audio!==r.audio_sha)err('SOURCE');
     await storeVerified(asrDir,filename(digest),digest,bytes);
-    const data={before:before.metrics,after:reviewed.metrics,accuracy_validated:false,changes:projected.changes,observations:projected.observations,review_gate:projected.review_gate};
-    const receipt=projected.review_gate==='exact_duplicate'?{request_id:requestId,reviewer:'server-structural-policy-v1',evidence_type:'exact_duplicate',verdict:'pass',candidate_asr_sha256:digest,evidence_sha256:projected.evidence_sha256,checked_change_ids:projected.changes.map(c=>c.operation_id),human_audio_verified:false}:null;
+    const data={before:before.metrics,after:reviewed.metrics,accuracy_validated:false,changes:projected.changes,observations:projected.observations,review_gate:projected.review_gate,full_source_coverage:projected.full_source_coverage};
+    const receipt=projected.review_gate!=='human_audio'?{request_id:requestId,reviewer:projected.review_gate==='independent_ctc'?'server-independent-ctc-policy-v1':'server-structural-policy-v1',evidence_type:projected.review_gate,verdict:'pass',candidate_asr_sha256:digest,evidence_sha256:projected.evidence_sha256,checked_change_ids:projected.changes.map(c=>c.operation_id),human_audio_verified:false}:null;
     const t=iso(),u=await run(`UPDATE media_asr_repairs SET status='staged',candidate_sha=?,candidate_bytes=?,evidence_json=?,evidence_sha=?,review_status=?,review_sha=?,review_json=?,owner_token=?,updated_at=?
       WHERE request_id=? AND mode='targeted_v1' AND status='requested' AND worker_key=? AND worker_generation=? AND worker_until>?
       AND EXISTS(SELECT 1 FROM media_jobs j WHERE j.job_id=media_asr_repairs.job_id AND j.status=media_asr_repairs.expected_status AND j.asr_zip_sha256=media_asr_repairs.expected_sha AND j.asr_repair_count=media_asr_repairs.expected_count AND j.dot_lease_until IS NULL AND j.upload_count=0)`,
@@ -172,11 +172,12 @@ function createAsrRepair({db,asrDir,now,ErrorClass,verifyPreflightArchive,target
     const final=await row(requestId);if(!u.changes&&!(final.status==='staged'&&final.evidence_sha===projected.evidence_sha256))err('STALE');return summary(final,false);
   }
   async function reviewTargeted(jobId,requestId,owner,input={}) {
-    ensureTargeted();const p=await row(requestId,owner);const {request_id:key,expected_asr_sha256:old,candidate_asr_sha256:digest,evidence_sha256:ev,checked_change_ids:ids,verdict,evidence_type,findings}=input;
+    ensureTargeted();const p=await row(requestId,owner);const {request_id:key,expected_asr_sha256:old,candidate_asr_sha256:digest,evidence_sha256:ev,checked_change_ids:ids,verdict,evidence_type,findings,full_source_audio_reviewed:full=false}=input;
     if(p.mode!=='targeted_v1'||p.job_id!==jobId||p.status!=='staged'||p.expected_sha!==old||p.candidate_sha!==digest||p.evidence_sha!==ev)err('STALE');
     if(!id(key)||!['pass','hold'].includes(verdict)||evidence_type!=='human_audio'||typeof findings!=='string'||!findings.trim()||findings.length>500||!Array.isArray(ids))err('INPUT',400);
-    const expected=JSON.parse(p.evidence_json).changes.map(c=>c.operation_id).sort();if(targeted.canonical([...ids].sort())!==targeted.canonical(expected))err('REVIEW_COVERAGE',422);
-    const receipt={request_id:key,reviewer:owner,evidence_type,verdict,candidate_asr_sha256:digest,evidence_sha256:ev,checked_change_ids:expected,findings:findings.trim(),human_audio_verified:true};const reviewSha=targeted.digest(receipt);
+    const evData=JSON.parse(p.evidence_json);if(typeof full!=='boolean'||verdict==='pass'&&evData.full_source_coverage?.reason&&evData.full_source_coverage.reason!=='not_provided'&&!evData.full_source_coverage.verified&&!full)err('REVIEW_COVERAGE',422);
+    const expected=evData.changes.map(c=>c.operation_id).sort();if(targeted.canonical([...ids].sort())!==targeted.canonical(expected))err('REVIEW_COVERAGE',422);
+    const receipt={request_id:key,reviewer:owner,evidence_type,verdict,candidate_asr_sha256:digest,evidence_sha256:ev,checked_change_ids:expected,findings:findings.trim(),human_audio_verified:true,full_source_audio_reviewed:full};const reviewSha=targeted.digest(receipt);
     if(p.review_status!=='pending'){if(p.review_sha===reviewSha)return summary(p);err('STALE');}
     await eligible(jobId,owner,p);await exactBytes(digest);
     const u=await run("UPDATE media_asr_repairs SET review_status=?,review_sha=?,review_json=?,updated_at=? WHERE request_id=? AND status='staged' AND evidence_sha=? AND candidate_sha=? AND review_status='pending'",[verdict,reviewSha,JSON.stringify(receipt),iso(),requestId,ev,digest]);
