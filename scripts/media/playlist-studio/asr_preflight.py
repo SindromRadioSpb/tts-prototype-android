@@ -712,6 +712,22 @@ def inspect_archive(path,vtt_path):
     return report
 
 
+def _numpy_proof_scalar(value):
+    """JSON accepts native numbers; decoder evidence can retain NumPy scalars."""
+    try:
+        import numpy as np
+    except ImportError:
+        np = None
+    if np is not None:
+        if isinstance(value,np.bool_):
+            return bool(value)
+        if isinstance(value,np.integer):
+            return int(value)
+        if isinstance(value,np.floating) and math.isfinite(float(value)):
+            return float(value)
+    raise TypeError("unsupported proof scalar: "+type(value).__name__)
+
+
 def commit_proof(archive_path, proof, stop):
     """Ready is never published for a cancelled fresh output; retain the ZIP/evidence."""
     path=proof_path(Path(archive_path))
@@ -724,7 +740,12 @@ def commit_proof(archive_path, proof, stop):
         with tempfile.NamedTemporaryFile(prefix=path.name+".",suffix=".pending",dir=path.parent,
                                          delete=False,encoding="utf-8",mode="w") as handle:
             tmp=Path(handle.name)
-            json.dump(proof,handle,ensure_ascii=False,indent=2)
+            try:
+                json.dump(proof,handle,ensure_ascii=False,indent=2,default=_numpy_proof_scalar,allow_nan=False)
+            except (TypeError,ValueError) as exc:
+                # archive.process handles RuntimeError per item. Preserve the
+                # original ZIP, withhold the proof, and let later items proceed.
+                raise RuntimeError("ASR preflight: cannot encode proof; source ZIP retained, transfer blocked.") from exc
             handle.flush()
         if stop.is_set():
             return False

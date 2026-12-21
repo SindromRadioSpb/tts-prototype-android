@@ -220,6 +220,42 @@ class Test(unittest.TestCase):
    self.assertEqual(archive.read_bytes(),b"engine-completed")
    self.assertFalse(q.proof_path(archive).exists())
    self.assertFalse(q.verified_archive(archive))
+ def test_fresh_batch_serializes_numpy_decoder_evidence_and_fails_closed_on_unknown(self):
+  try:import numpy as np
+  except ImportError:self.skipTest("NumPy only required in actual ASR runtime")
+  batch_asr=load_synthetic_batch_adapter()
+  from unittest.mock import patch
+  with tempfile.TemporaryDirectory() as d:
+   d=pathlib.Path(d);source=d/"abcdefghijk.m4a";source.write_bytes(b"cache audio")
+   archive=d/"abcdefghijk_ASR.zip";archive.write_bytes(b"engine validated ZIP")
+   (d/"review.json").write_text(json.dumps({"gap_retry":{"attempts":[],"recovered_words":0}}),encoding="utf-8")
+   class Lock:
+    def __init__(self,root):self.file=object()
+    def __enter__(self):return self
+    def __exit__(self,*_):pass
+   class Warm:
+    model=None
+    def release(self):pass
+   answer={"decoder_bool":np.bool_(False),"count":np.int64(4),"prob":np.float32(.875)}
+   with self.assertRaises(TypeError):json.dumps(answer)
+   results=[answer,{"unknown":object()},{"bad_float":float("nan")}]
+   def run_job(source,backend_factory,announce):
+    b=backend_factory(); b.preflight_original=[dict(text="known")]
+    b.preflight_result={"schema_version":q.VERSION,"status":"ready","unresolved_issue_indices":[],"issues":[],
+                        "two_pass_attempts":[{"passes":[{"rows":[results.pop(0)]}]}]}
+    return dict(completed=True,archive=archive,job_dir=d,manifest={"timings":{},"audio":{"sha256":q.digest(source)},"model":{},"words":1})
+   with patch.object(batch_asr.tool,"RunLock",Lock),patch.object(batch_asr,"WarmBackend",Warm),patch.object(batch_asr.tool,"run_job",run_job):
+    with batch_asr.gpu_batch(threading.Event(),lambda _:None) as recognize:
+     out=recognize(source,dict(state="missing"))
+     self.assertEqual(out["preflight_status"],"ready"); self.assertTrue(q.verified_archive(archive))
+     raw=json.loads(q.proof_path(archive).read_text(encoding="utf-8"))
+     self.assertEqual(raw["two_pass_attempts"][0]["passes"][0]["rows"][0],{"decoder_bool":False,"count":4,"prob":.875})
+     q.proof_path(archive).unlink()
+     for _ in range(2):
+      with self.assertRaisesRegex(RuntimeError,"source ZIP retained, transfer blocked"):recognize(source,dict(state="missing"))
+      self.assertFalse(q.verified_archive(archive));self.assertFalse(q.proof_path(archive).exists())
+      self.assertFalse(list(d.glob("*.pending")))
+      self.assertEqual(archive.read_bytes(),b"engine validated ZIP")
  def test_late_cancel_immediately_after_atomic_proof_commit_revokes(self):
   with tempfile.TemporaryDirectory() as d:
    z=pathlib.Path(d)/"job.zip";z.write_bytes(b"verified-base")
