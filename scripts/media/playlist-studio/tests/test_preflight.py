@@ -324,6 +324,69 @@ class Test(unittest.TestCase):
   ]:
    invalid=steps.copy();invalid[n]=invalid[n].replace(old,new,1)
    self.assertEqual(list(q._rolling_negation_hints(cues(*invalid)["text"])),[],(n,new))
+ def test_long_rolling_negative_exact_native_bridge_and_actual_words(self):
+  # Minimal T4Ug1Us4VbU real shape: native cue starts 146.280;
+  # the first clock 147.040 is inside חצופים, not the end of לא.
+  # A standalone bidi token before לעולם is part of the raw decoder row.
+  source=row([word(" \u202Bאולי",143.52,143.90),word(" כדאי",143.90,144.30),
+              word(" לקרוא",144.30,144.64),word(" למר",144.64,144.86),
+              word(" כיפרד",144.86,145.26),word(" ים.",145.26,145.50),
+              word(" \u202B",145.54,145.82),word("-לעולם",145.82,146.36),
+              word(" לא!",146.36,146.50),word(" \u202Bחצופים!",146.70,147.46),
+              word(" מה",147.56,148.22),word(" עשיתי,",148.22,148.74),
+              word(" נו?!",148.74,149.34)])
+  steps=[
+   "00:02:22.480 --> 00:02:26.270 align:start position:100%\n \nפעמים<00:02:23.480><c> אולי</c><00:02:23.920><c> כדאי</c><00:02:24.280><c> לקרוא</c><00:02:24.599><c> למרקי</c><00:02:25.040><c> פודם</c><00:02:25.840><c> לעולם</c>",
+   "00:02:26.270 --> 00:02:26.280 align:start position:100%\nפעמים אולי כדאי לקרוא למרקי פודם לעולם\n ",
+   "00:02:26.280 --> 00:02:30.509 align:start position:100%\nפעמים אולי כדאי לקרוא למרקי פודם לעולם\nלא<00:02:27.040><c> חצופים</c><00:02:28.040><c> מה</c><00:02:28.239><c> עשיתי</c><00:02:28.879><c> נו</c>"]
+  v=cues(*steps)
+  hint=("לא",146.280,147.040,"לעולמ","חצופימ",145.840)
+  self.assertEqual(list(q._rolling_negation_hints(v["text"])),[hint])
+  self.assertNotIn((146.280,"לא"),q.anchors(v["text"]))
+  def check(r,v):
+   return q.run([r],v,151,lambda *_:[],threading.Event(),lambda _:None,max_targets=0)
+  canon,proof=check(source,v)
+  self.assertEqual(canon,[source])
+  self.assertTrue(any(x["code"]=="caption_rolling_negation_preserved" and x["source_word_index"]==7
+                      for x in proof["issues"]))
+  self.assertFalse(any(x["code"]=="caption_lexical_candidate" and not x.get("advisory") for x in proof["issues"]))
+  def hard(r,v):
+   _,p=check(r,v)
+   self.assertFalse(any(x["code"]=="caption_rolling_negation_preserved" for x in p["issues"]))
+   self.assertTrue(any(x["code"]=="caption_lexical_candidate" and not x.get("advisory") for x in p["issues"]))
+  for pos,old,new in [
+   (2,"\nלא<","\n<"),                   # prefix really missing
+   (2,"\nלא<","\nכן<"),                 # prefix polarity changed
+   (2,"פעמים אולי כדאי לקרוא למרקי פודם לעולם\n",""), # no exact echo
+   (1,"פעמים אולי","אולי"),              # mismatched bridge
+   (0,"00:02:25.840","00:02:25.700"),    # left anchor outside actual word
+   (2,"00:02:27.040","00:02:27.500"),    # right anchor outside actual word
+   (2,"\nלא<","\n&gt;&gt; לא<"),        # speaker conflict
+   (2,"<c> חצופים","<v Other><c> חצופים"),
+   (1,"פעמים אולי","&gt;&gt; פעמים אולי"),
+   (0,"<c> לעולם","<c> [מוזיקה] לעולם"),
+  ]:
+   changed=steps.copy();changed[pos]=changed[pos].replace(old,new,1)
+   hard(source,cues(*changed))
+  hard(source,cues(steps[0],steps[2]))    # no 10ms bridge
+  import copy
+  invalid=copy.deepcopy(source)
+  invalid["words"][6]["word"]=" -";invalid["text"]="".join(w["word"] for w in invalid["words"])
+  hard(invalid,v)                        # not a standalone bidi marker
+  invalid=copy.deepcopy(source)
+  invalid["words"][8]["word"]=" אל";invalid["text"]="".join(w["word"] for w in invalid["words"])
+  hard(invalid,v)                        # changed source negative
+  invalid=copy.deepcopy(source)
+  invalid["words"][8]["start"]=146.53;invalid["words"][8]["end"]=146.69
+  hard(invalid,v)                        # disjoint source interval
+  self.assertFalse(q._confirms_source_negation(source,7,"לא",[hint,hint]))
+  repeated=copy.deepcopy(source)
+  repeated["words"]+= [word(" לעולם",149.34,149.50),word(" לא",149.50,149.60),word(" חצופים",149.60,149.90)]
+  repeated["end"]=149.90;repeated["text"]="".join(w["word"] for w in repeated["words"])
+  self.assertFalse(q._confirms_source_negation(repeated,7,"לא",[hint]))
+  invalid=copy.deepcopy(source);del invalid["words"][8];invalid["text"]="".join(w["word"] for w in invalid["words"])
+  anchored=steps.copy();anchored[2]=anchored[2].replace("\nלא<","\n<00:02:26.360><c>לא</c><",1)
+  hard(invalid,cues(*anchored))           # genuinely missing anchored negative
  def test_exact_multiword_window_tail_requires_review_only_when_uncovered(self):
   prefix=[word(" תודה",57.38,58.54,.18),word(" רבה",58.54,59.70,.92),word(" לך,",59.70,59.74,.46)]
   tail=[word(" אדוני",59.74,62.24,.60),word(" היושב",62.24,62.74,.71),word("-ראש.",62.74,63.32,.79)]

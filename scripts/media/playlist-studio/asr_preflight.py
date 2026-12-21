@@ -100,6 +100,11 @@ def _rolling_negation_hints(text):
         # escaped. Inspect both structural tags and the decoded display text.
         return (re.search(r"<v(?:\s|>)",html.unescape(x),re.I)
                 or re.search(r">>|\[[^\]]+\]",clean(x)))
+    # Native rolling VTT may contain a space-only placeholder immediately
+    # after the timing header, before a line with inline anchors. Treat just
+    # that placeholder as payload padding, rather than a cue separator.
+    text=re.sub(r"(?m)(^"+STAMP+r" --> "+STAMP+r"[^\r\n]*\r?\n)[ \t]+\r?\n(?=[^\r\n]*<"+STAMP+r">)",
+                r"\1",text)
     for block in re.split(r"\r?\n[ \t]*\r?\n",text):
         lines=block.lstrip("\r\n").splitlines()
         if not lines:continue
@@ -115,6 +120,9 @@ def _rolling_negation_hints(text):
             if not (previous and len(payload)==1 and not INLINE.search(payload[0])
                     and norm(clean(payload[0]))==previous[1] and abs(start-previous[0])<=.012):
                 previous=None
+            elif .009<=end-start<=.011 and abs(start-previous[0])<=.001:
+                # Record the exact bridge for the longer-prefix lexical-only case.
+                previous=(*previous[:4],end)
             continue
         fresh=payload[-1] if payload else ""
         prefix=clean(INLINE.split(fresh)[0])
@@ -126,26 +134,63 @@ def _rolling_negation_hints(text):
             first=seconds(anchors_in_line[1])
             right=norm(clean(anchors_in_line[2]))
             left=previous[2]
-            if len(left)==len(right)==1 and start<first<=end and first-start<=.6:
-                yield prefix,round(start,3),round(first,3),left[0],right[0]
+            if len(left)==len(right)==1 and start<first<=end:
+                if first-start<=.6:
+                    yield prefix,round(start,3),round(first,3),left[0],right[0]
+                elif (first-start<=.85 and previous[3] is not None
+                      and previous[4] is not None and abs(start-previous[4])<=.001
+                      and previous[3]<start):
+                    # A longer unclocked prefix is only a lexical hint with an
+                    # exact display bridge and both neighboring anchor clocks.
+                    # Do not infer the negative's time from the cue interval.
+                    yield prefix,round(start,3),round(first,3),left[0],right[0],previous[3]
         previous=None
         if fresh:
-            previous=(end,norm(clean(fresh)),norm(clean(anchors_in_line[-1])) if len(anchors_in_line)>=3 else [])
+            previous=(end,norm(clean(fresh)),norm(clean(anchors_in_line[-1])) if len(anchors_in_line)>=3 else [],
+                      round(seconds(anchors_in_line[-2]),3) if len(anchors_in_line)>=3 else None,None)
 
 
 def _confirms_source_negation(row, source_index, token, hints):
     words=row.get("words") or []
-    if validate_words(row) or not words or any(len(norm(w["word"]))!=1 for w in words):
-        return False
-    if not 0<source_index<len(words)-1:return False
-    before,word,after=words[source_index-1:source_index+2]
+    if validate_words(row) or not words:return False
+    # Map the normalized lexical index to unchanged source word objects. Only
+    # standalone bidi formatting may be skipped; other empty/multi-token words
+    # still make this evidence ambiguous. No word object is removed from output.
+    lexical=[]
+    bidi_controls="\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
+    for w in words:
+        tokens=norm(w["word"])
+        if len(tokens)==1:lexical.append(w)
+        elif not tokens and w["word"].strip() and all(c in bidi_controls for c in w["word"].strip()):
+            continue
+        else:return False
+    if not 0<source_index<len(lexical)-1:return False
+    before,word,after=lexical[source_index-1:source_index+2]
     left,right=norm(before["word"])[0],norm(after["word"])[0]
-    matching=[x for x in hints if x[0]==token and x[3:]==(left,right)
-              and row["start"]<=x[1]<x[2]<=row["end"]
-              and word["start"]-.12<=x[1]<=word["end"]
-              and word["start"]<x[2]<=word["end"]+.10
-              and abs(after["start"]-x[2])<=.12
-              and before["end"]-.12<=x[1] and before["start"]<x[1]]
+    if norm(word["word"])!=[token]:return False
+    source_tokens=[norm(w["word"])[0] for w in lexical]
+    if sum(source_tokens[j:j+3]==[left,token,right] for j in range(len(source_tokens)-2))!=1:
+        return False
+    matching=[]
+    for x in hints:
+        if not (x[0]==token and x[3:5]==(left,right)
+                and row["start"]<=x[1]<x[2]<=row["end"]):
+            continue
+        if len(x)==5:
+            if (word["start"]-.12<=x[1]<=word["end"]
+                    and word["start"]<x[2]<=word["end"]+.10
+                    and abs(after["start"]-x[2])<=.12
+                    and before["end"]-.12<=x[1] and before["start"]<x[1]):
+                matching.append(x)
+        elif (len(x)==6 and token=="לא"
+              and before["start"]<=x[5]<before["end"]
+              and after["start"]<=x[2]<after["end"]
+              and before["end"]-.12<=x[1] and word["start"]-x[1]<=.12
+              and x[5]<x[1]<=word["start"]<word["end"]<=x[2]):
+            # Long-prefix case: both actual neighbor intervals contain their
+            # own native clock, and the entire existing negative interval is
+            # inside the unclocked cue prefix. Only classify a lexical omission.
+            matching.append(x)
     return len(matching)==1
 
 
