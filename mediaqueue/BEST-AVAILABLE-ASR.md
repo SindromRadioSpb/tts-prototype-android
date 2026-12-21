@@ -1,0 +1,7 @@
+# Best-available owner admission
+
+The owner may send up to 10 held archives at a time from Playlists’ explicit “Передать с остаточными сомнениями” action. Only a completed immutable original bound to a recorded run, a matching local audio hash, and a hash-bound `review_required` receipt is eligible. The standard Ready/preflight route is unchanged. The paired device can store sources but not publish them. A separate owner browser confirmation alongside existing publication rights is mandatory for the public assignment.
+
+The SHA-bound admission declaration lives in `mentor_assets.metrics_json.admission`; the public job carries the exact original declaration plus server owner confirmation in `mentor.source_admission`. `asr_ready` denotes job eligibility, not verified ASR quality. `source_review_status` remains `review_required`, `accuracy_validated` and `human_audio_verified` remain false. No candidate ZIP, ASR revision, fabricated preflight, CTC or human receipt is created. Later repair records are separate; the admission remains historical provenance for the pinned original SHA.
+
+Editors should use the most supported available transcript, preserve the utterance order/boundaries, mark uncertainty in editorial QC only, not insert guesses or false word clocks. Matching source word timing is not independent audio verification. Server package validation and publication rights remain mandatory. Corrective ASR revisions are still possible via their existing separate flow.

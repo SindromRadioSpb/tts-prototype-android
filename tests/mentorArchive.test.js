@@ -735,7 +735,7 @@ function postHandoffInProcess(h, token, body, method="handoff-v1", oldRouter=fal
 test('device handoff idempotency: concurrent and lost-response replay returns one inert draft',async t=>{
  const clock={value:HANDOFF_TEST_NOW},h=await setup(t,name,clock);
  const cap=await postHandoffInProcess(h,h.token,{playlist_id:h.demo[0].playlist_id},"status");
- assert.deepEqual(cap.data.capabilities,{handoff_operation_v1:true});
+ assert.deepEqual(cap.data.capabilities,{handoff_operation_v1:true,best_available_v1:true});
  assert.equal(await handoffCount(h),0);assert.equal(await operationCount(h),0);
  const body={...handoffBody(h),operation_id:handoffOp(clock),course:true};
  const downgrade=await postHandoffInProcess(h,h.token,body,"handoff-v1",true);
@@ -1062,4 +1062,29 @@ test('extra native lexical speech inside a revised row is not exempted by scope;
   const data=Buffer.from(JSON.stringify(w)+'\n');z.updateFile('raw/windows.jsonl',data);manifest.files['raw/windows.jsonl']={bytes:data.length,sha256:sha(data)};z.updateFile('manifest.json',Buffer.from(JSON.stringify(manifest)));const bytes=z.toBuffer(),parent=T.readParent(bytes,x.video,x.e.source_audio_sha256),e={...structuredClone(x.e),...parent.pins};
   return {parent,e};};
  for(const broken of [false,true]){const {parent,e}=make(broken),q=T.project(parent,x.video,x.scope,e,{modelReview:true});assert.equal(q.full_source_coverage.verified,false);assert.equal(q.review_gate,'human_audio');const ledger=M.makeLedger(parent,q,e,sha('synthetic'));assert.ok(ledger.blockers.some(b=>b.code=== (broken?'NATIVE_WORD_INTERVAL':'SUBSTANTIVE_MISMATCH')));}
+});
+
+
+test('owner best available original stays immutable, requires explicit rights and separate quality confirmation',async t=>{
+ const x=targetedFixture(),h=await setup(t,x.video,null,{demo:[x.meta,x.bytes],noIngest:true});
+ const admission={mode:'best_available_v1',source_review_status:'review_required',source_zip_sha256:x.meta.sha256,hold_sha256:'a'.repeat(64),reason:'Residual ASR uncertainty'};
+ const meta={...x.meta,admission};
+ await assert.rejects(h.lib.ingest({user_id:'other'},meta,x.bytes),{code:'MENTOR_BEST_AVAILABLE_OWNER'});
+ await assert.rejects(h.lib.ingest(h.pc,{...meta,admission:{...admission,source_zip_sha256:'b'.repeat(64)}},x.bytes),{code:'MENTOR_BEST_AVAILABLE_INVALID'});
+ await assert.rejects(h.lib.ingest(h.pc,{...meta,admission:{...admission,source_review_status:'ready'}},x.bytes),{code:'MENTOR_BEST_AVAILABLE_INVALID'});
+ const [m,b]=sample('tRc41Zd8sQG');await assert.rejects(h.lib.ingest(h.pc,{...m,admission:{...admission,source_zip_sha256:m.sha256}},b),{code:'MENTOR_BAD_ARCHIVE'});
+ const a=await h.lib.ingest(h.pc,meta,x.bytes);
+ assert.equal(a.admission.human_audio_verified,false);assert.equal(a.admission.source_review_status,'review_required');assert.equal(await h.queue.nextForDot('ed'),null);
+ assert.equal((await h.lib.ingest(h.pc,meta,x.bytes)).asset_id,a.asset_id);
+ assert.equal((await h.lib.receipts(h.pc,meta.playlist_id)).items[0].admission.hold_sha256,admission.hold_sha256);
+ await assert.rejects(h.lib.ingest(h.pc,{...meta,admission:{...admission,hold_sha256:'b'.repeat(64)}},x.bytes),{code:'MENTOR_BEST_AVAILABLE_CONFLICT'});
+ const p=await h.lib.preview(user,{ids:[a.asset_id],audience:'public',target:'editor:*',new_collection:'Best available synthetic'});
+ assert.equal(p.rows[0].metrics.admission.source_review_status,'review_required');
+ await assert.rejects(h.lib.start('owner',p.batch_id,false,true),{code:'MENTOR_RIGHTS'});
+ await assert.rejects(h.lib.start('owner',p.batch_id,true),{code:'MENTOR_BEST_AVAILABLE_CONFIRM'});
+ await h.lib.start('owner',p.batch_id,true,true);
+ const job=await h.queue.nextForDot('ed');assert.equal(job.asr_zip_sha256,x.meta.sha256);assert.equal(job.asr_repair_count,0);
+ assert.equal(job.mentor.source_admission.source_review_status,'review_required');assert.equal(job.mentor.source_admission.human_audio_verified,false);assert.equal(job.mentor.source_admission.owner_confirmed_by,'owner');
+ assert.deepEqual(fs.readFileSync(path.join(h.dir,'media-queue','asr',x.meta.sha256+'.zip')),x.bytes);
+ assert.equal((await h.lib.start('owner',p.batch_id,true,true)).already,true);
 });

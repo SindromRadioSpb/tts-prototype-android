@@ -265,6 +265,7 @@
           p.course?tr('Новых в курсе ','New in course ','חדש בקורס ')+x.new_in_course:'',
           x.overlap>=50?tr('Совпадение ','Overlap ','חפיפה ')+x.overlap+'%':'',flags?tr('Флаги ASR ','ASR flags ','סימוני תמלול ')+flags:'',
           x.metrics.asr_seconds!=null?'ASR '+x.metrics.asr_seconds+' s':'',x.metrics.retry_seconds!=null?'↻ '+x.metrics.retry_seconds+' s':''].filter(Boolean).join(' · ')+'</small>'+
+          (x.metrics.admission?.mode==='best_available_v1'?'<small>'+esc(tr('ASR: остались спорные места','ASR: residual uncertainty','תמלול: נותרה אי-ודאות'))+'</small>':'')+
           (p.course && x.focus?.length?'<small>'+esc(tr('Новые слова','New words','מילים חדשות'))+' · <bdi>'+esc(x.focus.join(' · '))+'</bdi></small>':'')+
           (p.course && x.revisit?.length?'<small>'+esc(tr('Повторение','Revisit','חזרה'))+' · <bdi>'+esc(x.revisit.join(' · '))+'</bdi></small>':'')+'</div>'+
         (t?'<div>'+esc(state(t.status))+(t.url?' · '+mainLink(t.url,tr('Открыть','Open','פתיחה')):'')+
@@ -276,14 +277,18 @@
     function plan(p) {
       snapshot=p;
       const pub=p.audience==='public';
+      const best=p.rows.filter(x=>x.metrics?.admission?.mode==='best_available_v1');
       view('plan',summary(p)+'<div class="ma-scroll">'+p.rows.map(x=>entry(x,p)).join('')+
         (p.excluded.length?'<details><summary>'+esc(tr('Пропущено','Skipped','דולגו'))+' · '+p.excluded.length+'</summary>'+
           p.excluded.map(e=>'<p>'+esc(items.find(x=>x.asset_id===e.asset_id)?.title||e.asset_id)+' · '+esc(e.reason==='overlap'?tr('Повтор','Overlap','חזרה')+' '+e.overlap+'%':state(e.reason))+'</p>').join('')+'</details>':'')+'</div>'+
         (pub&&p.rows.length?'<label class="ma-check"><input type="checkbox" data-rights>'+esc(tr('Подтверждаю права на публикацию текста, перевода и скачивание учебного пакета.','I confirm rights to publish the text and translation and allow package downloads.','אני מאשר את הזכויות לפרסום הטקסט, התרגום והורדת החבילה.'))+'</label>':'')+
+        (pub&&best.length?'<p>'+esc(tr('Материалы с остаточной неопределённостью ASR: ','Sources with residual ASR uncertainty: ','חומרים עם אי-ודאות בתמלול: '))+best.length+'</p><label class="ma-check"><input type="checkbox" data-best-available>'+esc(tr('Разрешаю подготовить уроки из этих исходников, без утверждения о полном прослушивании или точности ASR.','Allow lessons from these sources without claiming human listening or full ASR accuracy.','אני מאשר הכנת שיעורים ממקורות אלו ללא טענה שההקלטה נבדקה במלואה או שהתמלול מדויק לחלוטין.'))+'</label>':'')+
         '<div class="ma-actions ma-foot">'+(editSetup?b('edit-plan',tr('Изменить задание','Edit assignment','עריכת משימה')):b('archive',name()))+(p.rows.length?b('start',send(),true):'')+'</div>');
       if(q('[data-rights]')){
         const go=q('[data-ma=start]');go.disabled=true;
-        q('[data-rights]').onchange=e=>{go.disabled=!e.target.checked;};
+        const sync=()=>{go.disabled=!q('[data-rights]').checked|| (best.length>0&&(!q('[data-best-available]')?.checked||best.length>10));};
+        q('[data-rights]').onchange=sync;
+        if(q('[data-best-available]'))q('[data-best-available]').onchange=sync;
       }
     }
     async function list(){
@@ -382,7 +387,7 @@
         if(a==='grant')return view('grant','<p>'+esc(tr('Открыть только сведения о выбранных архивах для подбора в чате. Задание не создаётся.','Share selected metadata for planning in chat. No assignment is created.','שיתוף פרטי התמלולים לתכנון בצ׳אט בלבד, ללא הזמנת שיעור.'))+'</p>'+recipients()+
           '<div class="ma-actions">'+b('share',tr('Разрешить','Share','שיתוף'),true)+b('unshare',tr('Закрыть доступ','Remove access','ביטול גישה'))+'</div>');
         if(a==='share'||a==='unshare'){await load('/grant',{ids:[...chosen],target:a==='share'?q('[data-receiver]').value:''});return reload();}
-        if(a==='start'){const out=await load('/start',{batch_id:snapshot.batch_id,rights:q('[data-rights]')?.checked===true});chosen.clear();editSetup=null;return detail(out.batch_id);}
+        if(a==='start'){const out=await load('/start',{batch_id:snapshot.batch_id,rights:q('[data-rights]')?.checked===true,best_available:q('[data-best-available]')?.checked===true});chosen.clear();editSetup=null;return detail(out.batch_id);}
         if(a==='read')return inspect(el.dataset.task);
         if(a==='approve'||a==='return'){await load('/review',{task_id:snapshot.tid,sha:snapshot.sha,review_token:snapshot.reviewToken,action:a});return detail(current);}
         if(a==='devices')return devices();

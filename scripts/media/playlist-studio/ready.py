@@ -780,6 +780,10 @@ class ReadyWindow:
         self.pick_retry.pack(side="left",padx=(0,7))
         self.review_button = ttk.Button(review_tools, text="Проверить выбранные", command=self.begin_review)
         self.review_button.pack(side="left", padx=(0,5))
+        self.pick_best_available=ttk.Button(review_tools,text="Выбрать до 10 с сомнениями",command=self.select_best_available)
+        self.pick_best_available.pack(side="left",padx=(0,5))
+        self.best_available_button=ttk.Button(review_tools,text="Передать с остаточными сомнениями",command=self.start_best_available)
+        self.best_available_button.pack(side="left",padx=(0,5))
         self.cancel_review_button = ttk.Button(review_tools, text="Отменить проверку", command=self.cancel_review)
         self.cancel_review_button.pack(side="left")
         self.revision_button=ttk.Button(review_tools,text="Ревизии ASR…",command=self.open_revisions)
@@ -1053,6 +1057,8 @@ class ReadyWindow:
         self.clear.configure(state="normal" if (b.selection or b.review_selection) and not self.sending and not reviewing else "disabled")
         self.review_button.configure(state="normal" if b.review_selection and not reviewing and not self.sending and not self.err else "disabled")
         self.cancel_review_button.configure(state="normal" if own_review and not self.review_stop.is_set() else "disabled")
+        self.pick_best_available.configure(state="normal" if allowed and any(self.best_available_candidate(v) for v in self.visible) else "disabled")
+        self.best_available_button.configure(state="normal" if allowed and 1<=len(b.review_selection)<=10 else "disabled")
         if hasattr(self,"revision_button"):
             focus=self.tree.focus()
             self.revision_button.configure(state="normal" if allowed and focus and (focus in b.ready or focus in b.legacy) and not self.remote.get(focus) else "disabled")
@@ -1183,6 +1189,55 @@ class ReadyWindow:
             self.review_stop.set()
             self.note.set("Останавливаю проверку. Исходные файлы не изменятся.")
             self.counts()
+
+    def best_available_candidate(self,vid):
+        # Automatic selection never reuses any existing remote receipt; manual
+        # retry is separate and still subject to the exact receipt guard.
+        path=self.batch.legacy.get(vid,(None,))[0]
+        return bool(path and vid in self.batch.review_attempted and self.remote_fresh()
+                    and not self.remote.get(vid) and not revisions.has_state(self.batch.root,vid)
+                    and (path.with_name(path.name+".legacy-hold.json").is_file() or asr_preflight.proof_path(path).is_file()))
+
+    def select_best_available(self):
+        if self.sending or self.review_stop is not None or getattr(self,"external_review_active",False) or not self.remote_fresh() or self.err or (self.connection and self.connection.syncing):return
+        selected=[]
+        for vid in self.visible:
+            if not self.best_available_candidate(vid):continue
+            try:
+                p=self.batch.legacy[vid][0]; digest=asr_preflight.digest(p)
+                mentor.best_available_source(self.batch.root,vid,p,digest,self.batch.review_runs[vid])
+            except (OSError,ValueError,KeyError,mentor.TransferError,revisions.RevisionError):continue
+            selected.append(vid)
+            if len(selected)==10:break
+        if not selected:
+            self.note.set("Нет доступных архивов с подтверждёнными остаточными сомнениями.");return
+        self.batch.review_selection=set(selected)
+        self.render()
+        self.note.set(f"Выбрано {len(selected)} исходников без заданий на сайте. Передача только после отдельного подтверждения.")
+
+    def start_best_available(self):
+        if self.sending or self.review_stop is not None or getattr(self,"external_review_active",False) or not self.remote_fresh() or self.err or (self.connection and self.connection.syncing):return
+        try:
+            selection=self.batch.freeze_reviews()
+            if not 1<=len(selection)<=10:raise ValueError("Выберите от 1 до 10 проверенных архивов.")
+            for vid,p,digest,ident in selection:
+                if not self.no_task(vid):raise ValueError("Одна из записей уже на сайте.")
+                mentor.best_available_source(self.batch.root,vid,p,digest,ident)
+        except (OSError,ValueError,KeyError,mentor.TransferError,revisions.RevisionError) as e:
+            self.note.set(str(e));return
+        if not messagebox.askokcancel("Передача исходников ASR",f"Передать {len(selection)} архивов с остаточной неопределённостью?\nИсходные ZIP и статусы проверки останутся неизменными. Публикацию и права нужно подтвердить отдельно на сайте.",parent=self.win):return
+        if not self.remote_fresh():return
+        self.sending=True
+        if self.connection:self.connection.syncing=True;self.connection.controls()
+        self.counts();items=tuple(self.batch.items[v] for v,_,_,_ in selection)
+        def notify(k,v):
+            if k=="stored" and self.connection:self.connection.queue.put((k,v))
+            elif k=="note":self.messages.put((k,v))
+        def work():
+            result=("Передача не завершена",None,False)
+            try:result=mentor.transfer_best_available(self.token,self.batch.data,items,selection,notify)
+            finally:self.messages.put(("sent",result))
+        threading.Thread(target=work,daemon=True).start()
 
     def start(self,mode):
         if self.sending or self.review_stop is not None or getattr(self,"external_review_active",False) or not self.remote_fresh() or self.err or (self.connection and self.connection.syncing):

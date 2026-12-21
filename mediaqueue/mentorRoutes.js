@@ -35,7 +35,7 @@ function mountMentorRoutes(app,{service,requireUser,requireCsrf,editorAuth,owner
   app.post(api+'/grant',limit,json,user((l,u,r)=>l.grant(u,r.body.ids,r.body.target)));
   app.post(api+'/preview',limit,json,user((l,u,r)=>l.preview(person(u),r.body)));
   app.post(api+'/personalize',limit,json,user((l,u,r)=>l.personalize(u,r.body.batch_id)));
-  app.post(api+'/start',limit,json,user((l,u,r)=>l.start(u,r.body.batch_id,r.body.rights)));
+  app.post(api+'/start',limit,json,user((l,u,r)=>l.start(u,r.body.batch_id,r.body.rights,r.body.best_available)));
   app.post(api+'/review',limit,json,user((l,u,r)=>l.review(u,r.body.task_id,r.body.action,r.body.sha,r.body.review_token)));
   const ingress=api+'/targeted-ingress';
   app.get(ingress,limit,user(async(l,u)=>({items:await l.targetedIngress.list(u),model_reviewers:await l.targetedIngress.modelReviewers(u)})));
@@ -58,7 +58,7 @@ function mountMentorRoutes(app,{service,requireUser,requireCsrf,editorAuth,owner
   };
   app.post(api+'/device/status',uploadLimit,desktop,json,wrap(async r=>({
     ...await service().receipts(r.playlists,r.body.playlist_id),
-    capabilities:{handoff_operation_v1:true,...(service().targetedIngress?.enabled?{targeted_ingress_v1:true}:{})},
+    capabilities:{handoff_operation_v1:true,...(await service().canBestAvailable?.(r.playlists.user_id)?{best_available_v1:true}:{}),...(service().targetedIngress?.enabled?{targeted_ingress_v1:true}:{})},
     ...(service().targetedIngress?.enabled?{device_id:r.playlists.device_id,targeted_ingress:await service().targetedIngress.deviceList(r.playlists,r.body.playlist_id)}:{}),
   })));
   app.post(api+'/device/handoff',uploadLimit,desktop,json,wrap(r=>service().handoff(r.playlists,r.body)));

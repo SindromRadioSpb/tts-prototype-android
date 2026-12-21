@@ -69,12 +69,28 @@ function createMentorLibrary(deps) {
     if(!Buffer.isBuffer(bytes) || !bytes.length)fail('BAD_ARCHIVE');
     let info;
     try{info=inspect(bytes,meta);}catch(e){if(e instanceof MediaQueueError)throw e;fail('BAD_ARCHIVE',422);}
-    const max=await owner(uid)?1024:128;
+    const isOwner=await owner(uid);
+    let admission=null;
+    if(meta.admission!==undefined){
+      const a=meta.admission;
+      if(!isOwner||!actor.device_id)fail('BEST_AVAILABLE_OWNER',403);
+      if(!a||a.mode!=='best_available_v1'||a.source_review_status!=='review_required'||
+        a.source_zip_sha256!==meta.sha256||!/^[a-f0-9]{64}$/.test(a.hold_sha256||'')||
+        typeof a.reason!=='string'||!a.reason.trim()||a.reason.length>240)fail('BEST_AVAILABLE_INVALID',422);
+      let parent;try{parent=require('./asrTargetedRevision').readParent(bytes,meta.video_id,info.audio);}catch{fail('BAD_ARCHIVE',422,'best_available_structure');}
+      if(parent.m.targeted_v1||parent.m.legacy_preflight)fail('BEST_AVAILABLE_INVALID',422);
+      admission={mode:'best_available_v1',source_review_status:'review_required',source_zip_sha256:meta.sha256,
+        hold_sha256:a.hold_sha256,reason:text(a.reason),classification:'paired_device_hold_declaration',
+        human_audio_verified:false,accuracy_validated:false};
+      info.metrics.admission=admission;
+    }
+    const max=isOwner?1024:128;
     return tx(async()=>{
       if(actor.device_id && !await get('SELECT 1 ok FROM mentor_devices WHERE device_id=? AND user_id=? AND revoked_at IS NULL AND expires_at>?',[actor.device_id,uid,iso()]))fail('PAIR',401);
-      const prev=await get('SELECT asset_id,zip_sha FROM mentor_assets WHERE user_id=? AND video_id=? AND audio_sha=?',[uid,meta.video_id,info.audio]);
+      const prev=await get('SELECT asset_id,zip_sha,metrics_json FROM mentor_assets WHERE user_id=? AND video_id=? AND audio_sha=?',[uid,meta.video_id,info.audio]);
       const asset=prev?.asset_id||id('asr');
       if(prev && prev.zip_sha!==meta.sha256)fail('REVISION_CONFLICT',409);
+      if(prev && JSON.stringify(JSON.parse(prev.metrics_json).admission||null)!==JSON.stringify(admission))fail('BEST_AVAILABLE_CONFLICT',409);
       if(!prev){
         const size=await get('SELECT SUM(bytes) n FROM mentor_assets WHERE user_id=?',[uid]);
         if((size.n||0)+bytes.length>max*1024*1024)fail('QUOTA',413);
@@ -85,7 +101,7 @@ function createMentorLibrary(deps) {
       }
       await run('INSERT INTO mentor_origins(user_id,asset_id,playlist_id,position,playlist,channel,title,device_id) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(user_id,asset_id,playlist_id) DO UPDATE SET position=excluded.position,device_id=excluded.device_id',
         [uid,asset,meta.playlist_id,meta.position,text(meta.playlist),text(meta.channel),text(meta.title,500),actor.device_id||null]);
-      return {asset_id:asset,existing:!!prev};
+      return {asset_id:asset,existing:!!prev,...(admission?{admission}:{})};
     });
   }
   async function options(uid) {
@@ -221,9 +237,9 @@ function createMentorLibrary(deps) {
     });
   }
   async function receipts(actor, playlist) {
-    const assets=await all('SELECT a.asset_id,a.video_id,a.zip_sha FROM mentor_origins o JOIN mentor_assets a ON a.asset_id=o.asset_id WHERE o.device_id=? AND o.user_id=? AND o.playlist_id=?',[actor.device_id,actor.user_id,playlist]);
+    const assets=await all('SELECT a.asset_id,a.video_id,a.zip_sha,a.metrics_json FROM mentor_origins o JOIN mentor_assets a ON a.asset_id=o.asset_id WHERE o.device_id=? AND o.user_id=? AND o.playlist_id=?',[actor.device_id,actor.user_id,playlist]);
     const tasks=await taskList(actor.user_id);
-    return {items:assets.map(a=>{const t=tasks.find(t=>t.asset_id===a.asset_id);return {...a,status:t?.status||'stored',url:t?.url||null};})};
+    return {items:assets.map(({metrics_json,...a})=>{const t=tasks.find(t=>t.asset_id===a.asset_id),admission=JSON.parse(metrics_json).admission;return {...a,...(admission?{admission}:{}),status:t?.status||'stored',url:t?.url||null};})};
   }
   async function batch(uid,bid){
     const r=await get('SELECT * FROM mentor_batches WHERE user_id=? AND batch_id=?',[uid,bid]);
@@ -278,7 +294,7 @@ function createMentorLibrary(deps) {
       new_category:p.createCategory?.title,parent_category_id:p.createCategory?.parentId,
       new_collection:p.create?.title,category_id:p.createCategory?null:(p.create?.categoryId||p.categoryTarget)});
   }
-  async function start(uid,bid,rights){
+  async function start(uid,bid,rights,bestAvailable=false){
     const plan=await batch(uid,bid);
     if(plan.kind==='active')return {batch_id:bid,already:true};
     if(plan.kind!=='proposal'||Date.parse(plan.created_at)<now()-86400000)fail('EXPIRED',409);
@@ -291,15 +307,20 @@ function createMentorLibrary(deps) {
     const result={batch_id:bid,created:0,skipped:0};
     if(!plan.rows.length || plan.rows.length>2000 || (plan.reuse_public&&!destinations.permanent(plan)))fail('SELECTION');
     const sources=new Map();
+    const admitted=plan.rows.filter(x=>x.metrics?.admission?.mode==='best_available_v1');
+    if(admitted.length&&(!pub||bestAvailable!==true||admitted.length>10))fail('BEST_AVAILABLE_CONFIRM',409);
     if(pub){
       await fs.promises.mkdir(path.dirname(asrFile('')), {recursive:true});
       for(const item of plan.rows) {
-        const source=await get("SELECT archive,zip_sha,video_id,EXISTS(SELECT 1 FROM media_targeted_ingress i WHERE i.asset_id=mentor_assets.asset_id AND i.status='admitted') targeted FROM mentor_assets WHERE user_id=? AND asset_id=?",[uid,item.asset_id]);
+        const source=await get("SELECT archive,zip_sha,video_id,metrics_json,EXISTS(SELECT 1 FROM media_targeted_ingress i WHERE i.asset_id=mentor_assets.asset_id AND i.status='admitted') targeted FROM mentor_assets WHERE user_id=? AND asset_id=?",[uid,item.asset_id]);
         if(!source || sha(source.archive)!==source.zip_sha||source.video_id!==item.video_id)fail('SOURCE',409);
         await fs.promises.writeFile(asrFile(source.zip_sha),source.archive,{flag:'wx'}).catch(async e=>{
           if(e.code!=='EEXIST'||sha(await fs.promises.readFile(asrFile(source.zip_sha)))!==source.zip_sha)throw e;
         });
-        sources.set(item.asset_id,{sha:source.zip_sha,size:source.archive.length,targeted:source.targeted});
+        const admission=JSON.parse(source.metrics_json).admission||null;
+        if(JSON.stringify(admission)!==JSON.stringify(item.metrics?.admission||null)||
+          (admission && (admission.mode!=='best_available_v1'||admission.source_zip_sha256!==source.zip_sha)))fail('SOURCE',409);
+        sources.set(item.asset_id,{sha:source.zip_sha,size:source.archive.length,targeted:source.targeted,admission});
       }
     }
     const linked=[];
@@ -320,7 +341,8 @@ function createMentorLibrary(deps) {
             const config={batch_id:bid,task_id:tid,assignee:plan.assignee,collections:plan.collections,create:plan.create,
               createCategory:plan.createCategory,categoryTarget:plan.categoryTarget,
               collection_title:opts.collections.find(c=>c.id===plan.collections[0])?.title||plan.createCategory?.title||
-                opts.categories.find(c=>c.id===plan.categoryTarget)?.title||null,review:plan.review,rights_at:iso(),ordinal:x.ordinal,position:x.position,course:plan.course};
+                opts.categories.find(c=>c.id===plan.categoryTarget)?.title||null,review:plan.review,rights_at:iso(),ordinal:x.ordinal,position:x.position,course:plan.course,
+              ...(src.admission?{source_admission:{...src.admission,owner_confirmed_at:iso(),owner_confirmed_by:uid}}:{})};
             jobId='mj_'+randomBytes(8).toString('hex');
             await run("INSERT INTO media_jobs(job_id,video_id,url,source,priority,status,attempts,created_by,created_at,updated_at,title,channel_title,duration_sec,asr_zip_sha256,asr_zip_bytes,mentor_json,asr_repair_count) VALUES(?,?,?,'owner',100,'asr_ready',0,?,?,?,?,?,?,?,?,?,?)",
               [jobId,x.video_id,videoUrl(x.video_id),uid,iso(),iso(),x.title,x.channel,x.seconds,src.sha,src.size,JSON.stringify(config),src.targeted?1:0]);
@@ -385,7 +407,7 @@ function createMentorLibrary(deps) {
       const b=await all("SELECT 'ingress' kind,request_id,NULL job_id,video_id,parent_sha parent_sha256,candidate_sha candidate_sha256,evidence_sha evidence_sha256,model_ledger_sha ledger_sha256,model_ledger_json FROM media_targeted_ingress"+common,[uid,reviewer]);
       return [...a,...b].map(({model_ledger_json,...q})=>{const l=JSON.parse(model_ledger_json);return {...q,counts:l.counts,blockers:l.blockers.length};});
     }};
-  return {targetedModelReview,link,device,revoke,ingest,options,catalog,grant,handoff,receipts,batch,preview,personalize,start,overview,detail,access,download,fromQueue,targetedIngress,
+  return {targetedModelReview,link,device,revoke,ingest,options,canBestAvailable:owner,catalog,grant,handoff,receipts,batch,preview,personalize,start,overview,detail,access,download,fromQueue,targetedIngress,
     ...require('./mentorWork').createMentorWork(api)};
 }
 module.exports={createMentorLibrary};

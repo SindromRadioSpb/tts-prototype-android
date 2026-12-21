@@ -217,6 +217,65 @@ def _upload_locked(token, data, item, *, completed=None, receipts=None):
     return send(token,"archive",body,meta)
 
 
+def best_available_source(root,vid,source,digest,ident):
+    from ready import run_graph,verdict_for,run_identity,source_audio,legacy_parent_from_manifest,local_manifest
+    import source_revision as revisions
+    if revisions.has_state(root,vid):
+        raise TransferError("Сначала разрешите выбранную ревизию ASR.")
+    _,graph=run_graph(root,{vid})
+    current=verdict_for(root,vid,graph.get(vid,{}))
+    if current[0] is not None or current[1]!=source or current[2]!=ident or asr_preflight.digest(source)!=digest:
+        raise TransferError("Исходный архив изменился или уже готов.")
+    if legacy_parent_from_manifest(local_manifest(source)) is not None or not source_audio(source,vid):
+        raise TransferError("Не подтверждён исходный аудиофайл.")
+    info=revisions.archive_info(root,vid,source,require_ready=False)
+    if info["sha256"]!=digest:raise TransferError("Контрольная сумма исходника изменилась.")
+    for p,legacy in ((source.with_name(source.name+".legacy-hold.json"),True),(asr_preflight.proof_path(source),False)):
+        if not p.is_file() or folders.linked(p) or p.stat().st_size>2_000_000:continue
+        b=p.read_bytes();h=json.loads(b)
+        match=(h.get("parent_archive_sha256")==digest and h.get("run_sha256")==run_identity(ident) and isinstance(h.get("reason"),str) and h["reason"].strip()) if legacy else (h.get("status")=="review_required" and h.get("archive_sha256")==digest)
+        if match:
+            reason=h.get("reason") or "Остались спорные места ASR по локальной проверке"
+            return dict(mode="best_available_v1",source_review_status="review_required",source_zip_sha256=digest,hold_sha256=hashlib.sha256(b).hexdigest(),reason=str(reason)[:240])
+    raise TransferError("Нет подтверждённого результата проверки с остаточными сомнениями.")
+
+
+def transfer_best_available(token,data,items,selection,notify):
+    """Explicit held-source path; preserves standard ready-only transfer unchanged."""
+    import source_revision as revisions
+    if not 1<=len(items)<=10 or len(items)!=len(selection):return "Выберите от 1 до 10 проверенных архивов.",None,False
+    key=data["playlist_id"];root=directory(data);ids=[]
+    try:
+        status=send(token,"status",{"playlist_id":key})
+        if status.get("capabilities",{}).get("best_available_v1") is not True:raise TransferError("Сервер не поддерживает передачу с остаточной неопределённостью ASR.")
+        receipts=group_receipts(status["items"])
+        byvid={v:(p,d,i) for v,p,d,i in selection}
+        if set(byvid)!={x["video_id"] for x in items}:raise TransferError("Избранные архивы не совпадают.")
+        for pos,item in enumerate(items,1):
+            vid=item["video_id"];source,digest,ident=byvid[vid];notify("note",f"Передача ASR {pos}/{len(items)}")
+            with revisions.guard(root,vid):
+                admission=best_available_source(root,vid,source,digest,ident)
+                stored=receipts.get(vid,{})
+                if stored:
+                    receipt=exact_receipt(stored,digest)
+                    if stored.get("status")!="stored" or receipt.get("zip_sha")!=digest or not receipt.get("asset_id"):
+                        raise TransferError("На сайте уже есть задание или другой архив этого видео.")
+                    if not receipt.get("admission") or any(receipt["admission"].get(k)!=admission[k] for k in ("mode","source_review_status","source_zip_sha256","hold_sha256")):
+                        raise TransferError("Сохранённый архив не соответствует режиму проверки.")
+                    asset=receipt
+                else:
+                    body=source.read_bytes()
+                    if hashlib.sha256(body).hexdigest()!=digest:raise TransferError("Исходный архив изменился.")
+                    meta=dict(video_id=vid,url=video_url(vid),title=item["title"][:500],channel=data["channel"][:200],duration_sec=item.get("duration_sec"),playlist_id=key,playlist=data["title"][:300],position=item["index"],sha256=digest,admission=admission)
+                    asset=send(token,"archive",body,meta)
+                    if not asset.get("admission") or any(asset["admission"].get(k)!=admission[k] for k in ("mode","source_review_status","source_zip_sha256","hold_sha256")) or asset["admission"].get("human_audio_verified") is not False:raise TransferError("Сервер не подтвердил отдельный режим ASR.")
+                ids.append(asset["asset_id"]);notify("stored",(key,vid,token))
+        batch_id=handoff_once(token,data,ids,"assign")
+        return f"Передано {len(ids)} исходников с остаточной неопределённостью",SITE+"/mediatheque.html?mentor_request="+batch_id,True
+    except (OSError,ValueError,TransferError,KeyError,revisions.RevisionError) as exc:
+        return f"Передано {len(ids)} из {len(items)}; {str(exc)[:145]}",None,False
+
+
 @contextlib.contextmanager
 def handoff_attempt_lock(path):
     if folders.linked(path):

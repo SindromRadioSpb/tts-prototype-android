@@ -96,3 +96,25 @@ class Transfers(unittest.TestCase):
   batch=fixture.Batch(x.data);batch.update()
   self.assertIsNone(batch.legacy[VID][0]);self.assertNotIn(VID,batch.ready)
 if __name__=="__main__":unittest.main()
+
+
+class BestAvailableTransfers(unittest.TestCase):
+ def test_explicit_hold_and_receipt_binding_without_standard_ready(self):
+  x=fixture.LegacyReviewHandoffTests();x.setUp();self.addCleanup(x.doCleanups)
+  entry=x.batch.freeze_reviews()[0]
+  vid,source,digest,ident=entry
+  self.assertFalse(asr_preflight.verified_archive(source))
+  import ready,source_revision as revisions
+  hold=source.with_name(source.name+".legacy-hold.json")
+  with patch.object(revisions,"archive_info",return_value={"sha256":digest}):
+   with self.assertRaises(mentor.TransferError):mentor.best_available_source(x.root,vid,source,digest,ident)
+   hold.write_text(json.dumps(dict(parent_archive_sha256=digest,run_sha256=ready.run_identity(ident),reason="Residual lexical uncertainty")),encoding="utf8")
+   a=mentor.best_available_source(x.root,vid,source,digest,ident);self.assertEqual(a["source_review_status"],"review_required")
+   self.assertEqual(a["hold_sha256"],asr_preflight.digest(hold));self.assertEqual(a["source_zip_sha256"],digest)
+   self.assertEqual(asr_preflight.digest(source),digest);self.assertFalse(asr_preflight.verified_archive(source))
+   with patch.object(mentor,"send",return_value={"capabilities":{},"items":[]}) as send:
+    result=mentor.transfer_best_available("test",x.data,[x.item],[entry],lambda *_:None);self.assertFalse(result[2]);self.assertEqual(send.call_count,1)
+   with patch.object(mentor,"send",return_value={"capabilities":{"best_available_v1":True},"items":[dict(video_id=vid,asset_id="stored",zip_sha=digest,status="published")]}) as send:
+    result=mentor.transfer_best_available("test",x.data,[x.item],[entry],lambda *_:None);self.assertFalse(result[2]);self.assertEqual(send.call_count,1)
+   hold.write_text(json.dumps(dict(parent_archive_sha256="b"*64,run_sha256=ready.run_identity(ident),reason="Stale")),encoding="utf8")
+   with self.assertRaises(mentor.TransferError):mentor.best_available_source(x.root,vid,source,digest,ident)
