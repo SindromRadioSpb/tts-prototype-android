@@ -100,18 +100,28 @@ function fullCoverage(parent,rows,coverage,changes,editorial){
  if(!auditCoreSpeech(parent,rows,changes))valid=false;
  return {verified:valid,gate:valid?(allExact?'full_source_independent_ctc':'full_source_model_review'):null,reviewer:'server-independent-ctc-policy-v1',findings,reason:valid?null:'source_provenance_or_lexical_disagreement'};
 }
+// Every referenced observation must agree; a single convenient CTC result
+// cannot erase a conflicting independent or primary result on that scope.
+const negationToken=t=>/^[ושכלבמ]{0,2}(?:לא|אין|אל|בלי|בלתי|אינו|אינה|אינם|אינן|אף|מעולם)$/.test(t);
+const sensitiveTokenChange=(a,b)=>a!==b&&(negationToken(a)||negationToken(b)||/\p{N}/u.test(a+b));
+function corroboratesClip(primary,refs,primaryTexts,ctcText,{allowSpacing=false}={}){
+ const opts={allowSpelling:true,allowSpacing};
+ return refs.some(x=>x.ctc!==undefined)&&refs.every(x=>{
+  if(x.o.clip_sha256!==primary.o.clip_sha256||x.o.window_start_sample!==primary.o.window_start_sample||x.o.window_end_sample!==primary.o.window_end_sample)return false;
+  if(x.ctc!==undefined)return !!lexicalMatch(ctcText,x.ctc,opts);
+  const actual=x.rows.map(q=>q.text).join(' ');return primaryTexts.some(text=>!!lexicalMatch(text,actual,opts));
+ });
+}
 function independentlyMatchedReplacement(parent,before,after,op,refs,scopeSet,first,last){
  if(op.kind!=='replace'||before.length!==1||after.length!==1||first===0||last+1>=parent.rows.length||scopeSet.has(first-1)||scopeSet.has(last+1))return false;
  const a=before[0],b=after[0],x=tokens(a.text),y=tokens(b.text);if(!x.length||x.length!==y.length||x.filter((t,i)=>t!==y[i]).length>1)return false;
- const neg=t=>/^[ושכלבמ]?(?:לא|אין|אל|בלי|בלתי|אינו|אינה|אינם|אינן|אף|מעולם)$/.test(t)||/^[ושכלבמ]{0,2}(?:לא|אין|בלי|בלתי|אינו|אינה|אינם|אינן)$/.test(t);
- if(x.some((t,i)=>t!==y[i]&&(neg(t)||neg(y[i])||/\p{N}/u.test(t+y[i]))))return false;
+ if(x.some((t,i)=>sensitiveTokenChange(t,y[i])))return false;
  if(Math.abs(sample(a.start)-sample(b.start))>8000||Math.abs(sample(a.end)-sample(b.end))>8000)return false;
  const l=parent.rows[first-1],r=parent.rows[last+1],same=(p,q)=>canonical(tokens(p.text))===canonical(tokens(q.text))&&Math.abs(sample(p.start)-sample(q.start))<=1600&&Math.abs(sample(p.end)-sample(q.end))<=1600;
  const primary=refs.find(z=>z.o.id===op.replacement[0]?.observation_id);if(!primary||primary.ctc!==undefined)return false;
  if(!primary.rows.some(z=>same(z,l))||!primary.rows.some(z=>same(z,r)))return false;
  const full=primary.rows.map(z=>z.text).join(' ');
- if(refs.some(z=>z!==primary&&z.ctc===undefined&&!(z.o.clip_sha256===primary.o.clip_sha256&&z.o.window_start_sample===primary.o.window_start_sample&&z.o.window_end_sample===primary.o.window_end_sample&&lexicalMatch(full,z.rows.map(r=>r.text).join(' '),{allowSpelling:true,allowSpacing:false}))))return false;
- return refs.some(z=>z.ctc!==undefined&&z.o.clip_sha256===primary.o.clip_sha256&&z.o.window_start_sample===primary.o.window_start_sample&&z.o.window_end_sample===primary.o.window_end_sample&&!!lexicalMatch(full,z.ctc,{allowSpelling:true,allowSpacing:false}));
+ return corroboratesClip(primary,refs,[full],full);
 }
 function readParent(bytes,videoId,audioSha){
  const z=new Zip(bytes),entries=z.getEntries(),names=new Set();let total=0;
@@ -227,22 +237,21 @@ function project(parent,videoId,scope,e){
       if(!o&&knownContext){o=refs.find(q=>q.ctc===undefined&&q.rows.some(a=>Math.abs(sample(a.start)-start)<=1600&&Math.abs(sample(a.end)-end)<=1600&&canonical(tokens(a.text))===canonical(x)));contextual=!!o;}
       need(o,'editorial row evidence');
     }
-    const neg=t=>/^[ושכלבמ]{0,2}(?:לא|אין|בלי|בלתי|אינו|אינה|אינם|אינן)$/.test(t),sensitive=neg(x[k])||neg(y[k])||/\p{N}/u.test(x[k]+y[k]);
+    const sensitive=sensitiveTokenChange(x[k],y[k]);
     // Primary full clip and independent CTC must agree (not just one token).
     const whole=o.rows.map(r=>r.text).join(' ');let expectedWhole=whole;
     if(contextual){const tt=tokens(whole),matches=[];for(let i=0;i<=tt.length-x.length;i++)if(canonical(tt.slice(i,i+x.length))===canonical(x))matches.push(i);need(matches.length===1,'ambiguous contextual phrase');tt.splice(matches[0],x.length,...y);expectedWhole=tt.join(' ');}
-    const ctc=refs.find(c=>c.ctc!==undefined&&c.o.clip_sha256===o.o.clip_sha256&&c.o.window_start_sample===o.o.window_start_sample&&c.o.window_end_sample===o.o.window_end_sample&&lexicalMatch(expectedWhole,c.ctc,{allowSpelling:true}));
-    const sameClip=refs.every(c=>c===o||c.ctc!==undefined||(c.o.clip_sha256===o.o.clip_sha256&&(lexicalMatch(whole,c.rows.map(q=>q.text).join(' '),{allowSpelling:true})||lexicalMatch(expectedWhole,c.rows.map(q=>q.text).join(' '),{allowSpelling:true}))));
+    const corroborated=corroboratesClip(o,refs,[whole,expectedWhole],expectedWhole);
     // Support the exact corrected row in the measured interval; no inferred karaoke.
     const rowObserved=o.rows.filter(q=>sample(q.start)>=start-1600&&sample(q.end)<=end+1600&&sample(q.end)>start&&sample(q.start)<end);
     const prev=parent.rows[first-1],next=parent.rows[first+1],near=(a,b)=>a&&canonical(tokens(a.text))===canonical(tokens(b.text))&&Math.abs(sample(a.start)-sample(b.start))<=1600&&Math.abs(sample(a.end)-sample(b.end))<=1600;
     displayProof=contextual?'finite_context_and_independent_ctc':'native_exact_and_independent_ctc';
-    auto=!sensitive&&!!ctc&&sameClip&&prev&&next&&!scopeSet.has(first-1)&&!scopeSet.has(first+1)&&canonical(tokens(rowObserved.map(q=>q.text).join(' ')))===canonical(contextual?x:y)&&o.rows.some(q=>near(prev,q))&&o.rows.some(q=>near(next,q));
+    auto=!sensitive&&corroborated&&prev&&next&&!scopeSet.has(first-1)&&!scopeSet.has(first+1)&&canonical(tokens(rowObserved.map(q=>q.text).join(' ')))===canonical(contextual?x:y)&&o.rows.some(q=>near(prev,q))&&o.rows.some(q=>near(next,q));
    }else{
     // Make a conventional spelling/name-spacing display correction only when
     // the original utterance is itself traceable and independent CTC agrees.
     const primary=refs.find(o=>o.ctc===undefined&&o.rows.some(q=>Math.abs(sample(q.start)-start)<=1600&&Math.abs(sample(q.end)-end)<=1600&&lexicalMatch(q.text,row.text,{allowSpacing:true})));
-    if(primary){displayProof='finite_orthography_and_independent_ctc';const whole=primary.rows.map(q=>q.text).join(' ');auto=nativeRowProof(parent,row)&&refs.some(o=>o.ctc!==undefined&&o.o.clip_sha256===primary.o.clip_sha256&&o.o.window_start_sample===primary.o.window_start_sample&&o.o.window_end_sample===primary.o.window_end_sample&&lexicalMatch(whole,o.ctc,{allowSpacing:true}));}
+    if(primary){displayProof='finite_orthography_and_independent_ctc';const whole=primary.rows.map(q=>q.text).join(' ');auto=nativeRowProof(parent,row)&&corroboratesClip(primary,refs,[whole],whole,{allowSpacing:true});}
    }
    after=[row];display={source_row:row,source_row_index:first,source_row_sha256:digest(row),start_ms:ms(row.start),end_ms:ms(row.end),display_before:clean(row.text),display_text:op.display_text,row_only:true,classification:op.classification,proof_basis:displayProof||'review_required',operation_id:op.operation_id};editorial.push(display);if(auto)independentAuto=true;
   }else if(op.kind==='dedup'){

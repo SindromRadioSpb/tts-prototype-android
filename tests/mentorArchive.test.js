@@ -987,3 +987,21 @@ test('contextual editorial exception needs exact same-clip independent text; pre
  assert.equal(T.project(T.readParent(neg.bytes,neg.video,neg.e.source_audio_sha256),neg.video,neg.scope,neg.e).review_gate,'human_audio');
  const spacing=targetedFixture({native:true,middle:'כלבים'});spacing.e.operations[0]={operation_id:'ambiguous-spacing',kind:'editorial',source_rows:[1],replacement:[],evidence_refs:['span1'],display_text:'כל בים',classification:'spacing'};assert.throws(()=>T.project(T.readParent(spacing.bytes,spacing.video,spacing.e.source_audio_sha256),spacing.video,spacing.scope,spacing.e),{code:'MEDIA_ASR_TARGETED_INVALID'});
 });
+
+test('independent evidence cannot cherry-pick agreement when another referenced CTC or primary disagrees',()=>{
+ const T=require('../mediaqueue/asrTargetedRevision');
+ for(const editorial of [false,true])for(const conflict of ['ctc','primary']){
+  const x=independentFixture({editorial}),src=structuredClone(x.e.observations[conflict==='ctc'?1:0]);src.id='conflicting-'+conflict;
+  if(conflict==='ctc')src.raw_payload_json=JSON.stringify({text:'שלום מילה אחרת תודה'});
+  else {const raw=JSON.parse(src.raw_payload_json);raw.segments[1].text='מילה אחרת';raw.segments[1].words=[{word:'מילה אחרת',start:1.2,end:2.2}];src.raw_payload_json=JSON.stringify(raw);}
+  src.raw_sha256=sha(src.raw_payload_json);x.e.observations.push(src);x.e.operations[0].evidence_refs.push(src.id);delete x.e.full_source_coverage;
+  assert.equal(T.project(T.readParent(x.bytes,x.video,x.e.source_audio_sha256),x.video,x.scope,x.e).review_gate,'human_audio',`${editorial?'editorial':'replace'} conflicting ${conflict}`);
+ }
+ // Same shared sensitive-token predicate for source replacement and editor-only
+ // display corrections, including conjunctions and prefixed negative forms.
+ for(const word of ['אל','ואל','אף','מעולם','ומעולם','שלא','ולא']){
+  const x=independentFixture(),o=x.e.observations[0],raw=JSON.parse(o.raw_payload_json);raw.segments[1].text=word;raw.segments[1].words[0].word=word;o.raw_payload_json=JSON.stringify(raw);o.raw_sha256=sha(o.raw_payload_json);
+  x.e.observations[1]=ctcFixture('ctc1',`שלום ${word} תודה`,o.clip_sha256);x.e.operations[0]={operation_id:'sensitive-editorial',kind:'editorial',source_rows:[1],replacement:[],evidence_refs:['span1','ctc1'],display_text:word,classification:'lexical_observed'};delete x.e.full_source_coverage;
+  assert.equal(T.project(T.readParent(x.bytes,x.video,x.e.source_audio_sha256),x.video,x.scope,x.e).review_gate,'human_audio',word);
+ }
+});
