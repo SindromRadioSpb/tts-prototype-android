@@ -68,7 +68,7 @@ function createMentorLibrary(deps) {
         !text(meta.title) || (meta.duration_sec!=null && (!Number.isFinite(meta.duration_sec)||meta.duration_sec<=0))) fail('SOURCE');
     if(!Buffer.isBuffer(bytes) || !bytes.length)fail('BAD_ARCHIVE');
     let info;
-    try{info=inspect(bytes,meta);}catch(e){if(e instanceof MediaQueueError)throw e;fail('BAD_ARCHIVE',422);}
+    try{info=inspect(bytes,meta,{allowVerifiedWhitespace:meta.admission?.mode==='best_available_v1'});}catch(e){if(e instanceof MediaQueueError)throw e;fail('BAD_ARCHIVE',422);}
     const isOwner=await owner(uid);
     let admission=null;
     if(meta.admission!==undefined){
@@ -77,7 +77,7 @@ function createMentorLibrary(deps) {
       if(!a||a.mode!=='best_available_v1'||a.source_review_status!=='review_required'||
         a.source_zip_sha256!==meta.sha256||!/^[a-f0-9]{64}$/.test(a.hold_sha256||'')||
         typeof a.reason!=='string'||!a.reason.trim()||a.reason.length>240)fail('BEST_AVAILABLE_INVALID',422);
-      let parent;try{parent=require('./asrTargetedRevision').readParent(bytes,meta.video_id,info.audio);}catch{fail('BAD_ARCHIVE',422,'best_available_structure');}
+      let parent;try{parent=require('./asrTargetedRevision').readParent(bytes,meta.video_id,info.audio,{allowVerifiedWhitespace:true});}catch{fail('BAD_ARCHIVE',422,'best_available_structure');}
       if(parent.m.targeted_v1||parent.m.legacy_preflight)fail('BEST_AVAILABLE_INVALID',422);
       admission={mode:'best_available_v1',source_review_status:'review_required',source_zip_sha256:meta.sha256,
         hold_sha256:a.hold_sha256,reason:text(a.reason),classification:'paired_device_hold_declaration',

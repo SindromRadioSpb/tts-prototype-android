@@ -1088,3 +1088,33 @@ test('owner best available original stays immutable, requires explicit rights an
  assert.deepEqual(fs.readFileSync(path.join(h.dir,'media-queue','asr',x.meta.sha256+'.zip')),x.bytes);
  assert.equal((await h.lib.start('owner',p.batch_id,true,true)).already,true);
 });
+
+test('paired best-available device admits verified decoder whitespace once without changing original archive',async t=>{
+ const x=targetedFixture({native:true}),z=new Zip(x.bytes),m=JSON.parse(z.readAsText('manifest.json'));
+ const data=JSON.parse(z.readAsText('raw/segments.json')),w=JSON.parse(z.readAsText('raw/windows.jsonl'));
+ const word={start:1.02,end:1.16,word:'\n',probability:.67};
+ const blank={start:word.start,end:word.end,text:'\n',words:[word],source_window_index:0,source_model_segment_index:3,
+   word_provenance:[{window_index:0,model_segment_index:3,model_word_index:0,raw_word:word}]};
+ data.segments.splice(1,0,blank);
+ const observation={start:word.start,end:word.end,text:'\n',words:[word]};
+ w.model_segments_absolute.push(observation);w.model_segments_local.push(observation);w.absolute_offset_seconds=0;
+ for(const [name,body] of Object.entries({'raw/segments.json':JSON.stringify(data),'raw/segments.jsonl':data.segments.map(JSON.stringify).join('\n')+'\n','raw/windows.jsonl':JSON.stringify(w)+'\n'})){
+  const b=Buffer.from(body);z.updateFile(name,b);m.files[name]={bytes:b.length,sha256:sha(b)};
+ }
+ m.segments=data.segments.length;z.updateFile('manifest.json',Buffer.from(JSON.stringify(m)));
+ const bytes=z.toBuffer(),base={...x.meta,sha256:sha(bytes)},h=await setup(t,x.video,null,{demo:[base,bytes],noIngest:true});
+ const meta={...base,admission:{mode:'best_available_v1',source_review_status:'review_required',source_zip_sha256:base.sha256,hold_sha256:'a'.repeat(64),reason:'Synthetic held source'}};
+ await assert.rejects(h.lib.ingest(h.pc,base,bytes),{code:'MENTOR_BAD_ARCHIVE'});
+ await assert.rejects(h.lib.ingest({user_id:'other'},meta,bytes),{code:'MENTOR_BEST_AVAILABLE_OWNER'});
+ const a=await h.lib.ingest(h.pc,meta,bytes);
+ assert.equal(a.admission.human_audio_verified,false);
+ assert.equal((await h.lib.ingest(h.pc,meta,bytes)).asset_id,a.asset_id);
+ assert.equal(await h.queue.nextForDot('ed'),null);
+ const p=await h.lib.preview(user,{ids:[a.asset_id],audience:'public',target:'editor:*',new_collection:'Synthetic held decoder whitespace'});
+ assert.equal(p.rows[0].metrics.segments,3);
+ assert.equal(p.rows[0].metrics.decoder_whitespace_rows,1);
+ await assert.rejects(h.lib.start('owner',p.batch_id,true),{code:'MENTOR_BEST_AVAILABLE_CONFIRM'});
+ await h.lib.start('owner',p.batch_id,true,true);
+ assert.deepEqual(fs.readFileSync(path.join(h.dir,'media-queue','asr',base.sha256+'.zip')),bytes);
+ assert.equal((await h.queue.nextForDot('ed')).asr_zip_sha256,base.sha256);
+});

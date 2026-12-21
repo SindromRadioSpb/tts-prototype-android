@@ -14,7 +14,7 @@ const allowed = new Set(['manifest.json','raw/segments.json','raw/segments.jsonl
 const pct = n => Math.round(100 * n);
 const finiteSeconds = n => Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : null;
 
-function inspect(bytes, meta, {allowTargeted=false}={}) {
+function inspect(bytes, meta, {allowTargeted=false,allowVerifiedWhitespace=false}={}) {
   inspectAsrZip(bytes, { maxUnpacked: 160 * 1024 * 1024 });
   if (sha(bytes) !== meta.sha256) fail('hash');
   const z = new AdmZip(bytes), seen = new Set();
@@ -37,8 +37,21 @@ function inspect(bytes, meta, {allowTargeted=false}={}) {
   if (!Number.isFinite(duration) || duration < .1 || duration > 43200 ||
       (meta.duration_sec && Math.abs(meta.duration_sec - duration) > Math.max(4, duration * .01))) fail('duration');
   const data = segmentsFromAsrZip(bytes), timed = asrWordsFromZip(bytes);
+  let omitted=[];
+  // The normal projector drops whitespace-only decoder rows. An explicitly
+  // admitted held source may retain those immutable records in its ASR ZIP,
+  // but only the already strict, hash- and native-window-bound evidence gate
+  // can account for the difference. Never relax ordinary/targeted admission.
+  if (allowVerifiedWhitespace && !manifest.targeted_v1 && data.segments.length !== manifest.segments) {
+    try {
+      const evidence=require('./asrEvidence').readSource(bytes,{maxSegments:12000,maxBytes:160*1024*1024});
+      if(evidence.segments.length===data.segments.length &&
+         evidence.segments.length+evidence.omitted.length===manifest.segments)
+        omitted=evidence.omitted;
+    } catch { fail('segments'); }
+  }
   if (data.segments.some(s => s.start_ms < 0 || s.end_ms > duration * 1000 + 150) ||
-      !data.audio || data.segments.length > 30000 || data.segments.length !== manifest.segments) fail('segments');
+      !data.audio || data.segments.length > 30000 || data.segments.length + omitted.length !== manifest.segments) fail('segments');
   const tokens = data.segments.flatMap(s => words(s.text));
   if (!tokens.length || tokens.length > 150000) fail('no_hebrew');
   const freq = new Map();
@@ -53,7 +66,7 @@ function inspect(bytes, meta, {allowTargeted=false}={}) {
     gaps:data.gaps.length, retries:retry.length, unresolved:retry.filter(a => a.status !== 'recovered').length,
     model:manifest.targeted_v1?'targeted_revision':String(manifest.model?.id || '').slice(0,100), language:'he', accuracy_validated:false,
     asr_seconds:finiteSeconds(manifest.timings?.asr_generator_seconds), retry_seconds:finiteSeconds(meta.retry_seconds),
-    total_seconds:finiteSeconds(manifest.timings?.wall_through_validation_seconds) };
+    total_seconds:finiteSeconds(manifest.timings?.wall_through_validation_seconds), ...(omitted.length?{decoder_whitespace_rows:omitted.length}:{}) };
   return { audio:manifest.audio.sha256, seconds:Math.max(1, Math.round(duration)), profile:manifest.processing_profile,
     metrics, features:{ words:[...freq], phrases:[...shingles].sort().slice(0,2048) } };
 }

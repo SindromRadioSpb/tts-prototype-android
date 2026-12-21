@@ -149,7 +149,7 @@ function independentlyMatchedReplacement(parent,before,after,op,refs,scopeSet,fi
  const full=primary.rows.map(z=>z.text).join(' ');
  return corroboratesClip(primary,refs,[full],full);
 }
-function readParent(bytes,videoId,audioSha){
+function readParent(bytes,videoId,audioSha,{allowVerifiedWhitespace=false}={}){
  const z=new Zip(bytes),entries=z.getEntries(),names=new Set();let total=0;
  for(const e of entries){need(!names.has(e.entryName)&&!e.isDirectory&&!(e.header.flags&1),'member');names.add(e.entryName);total+=e.header.size;}
  need(total<=160*1024*1024,'size');
@@ -162,7 +162,14 @@ function readParent(bytes,videoId,audioSha){
  need(Array.isArray(rows)&&rows.length===m.segments&&rows.length>0&&rows.length<=12000,'rows');
  const lines=sl.toString('utf8').trim().split(/\r?\n/).map(JSON.parse);
  need(canonical(lines)===canonical(rows),'jsonl');
- for(let i=0;i<rows.length;i++){const r=rows[i];need(r&&clean(r.text)&&Number.isFinite(r.start)&&Number.isFinite(r.end)&&r.start>=0&&ms(r.end)>ms(r.start)&&sample(r.end)<=m.pcm.samples+16&&(!i||r.start>=rows[i-1].start),'parent rows');}
+ // Used solely for best-available ingress; targeted revisions still require
+ // every parent record to contain a valid ordinary source row.
+ let omitted=new Set();
+ if(allowVerifiedWhitespace && !m.targeted_v1 && rows.some(r=>!clean(r?.text))){
+   try {omitted=new Set(require('./asrEvidence').readSource(bytes,{maxSegments:12000,maxBytes:160*1024*1024}).omitted.map(r=>r.source_index));}
+   catch {fail('parent rows');}
+ }
+ for(let i=0;i<rows.length;i++){const r=rows[i];need(r&&(clean(r.text)||omitted.has(i))&&Number.isFinite(r.start)&&Number.isFinite(r.end)&&r.start>=0&&ms(r.end)>ms(r.start)&&sample(r.end)<=m.pcm.samples+16&&(!i||r.start>=rows[i-1].start),'parent rows');}
  const pins={parent_archive_sha256:sha(bytes),source_audio_sha256:audioSha,pcm_sha256:m.pcm.sha256,sample_count:m.pcm.samples,sample_rate:16000,parent_manifest_sha256:sha(mb),parent_segments_sha256:sha(sb),parent_segments_jsonl_sha256:sha(sl),parent_windows_sha256:sha(wb)};
  return {z,m,data,rows,pins};
 }

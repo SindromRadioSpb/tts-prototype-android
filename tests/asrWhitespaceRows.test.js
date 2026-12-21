@@ -77,3 +77,36 @@ test('no whitespace exception from bare strings, punctuation, bidi, unknown lexi
  assert.throws(()=>readSource(fixture(()=>{}, {legacy:true})),{code:'MEDIA_REVIEW_ASR_UNAVAILABLE'});
  assert.throws(()=>validatedSegments([{start:1,end:1.3,text:'\n'}]),{code:'MEDIA_REVIEW_ASR_UNAVAILABLE'});
 });
+
+test('best-available ingress keeps exact verified blank raw row without loosening ordinary or targeted validation',()=>{
+ const {inspect}=require('../mediaqueue/mentorCourse');
+ const {readParent}=require('../mediaqueue/asrTargetedRevision');
+ const video_id='abcdefghijk';
+ function source(broken=false){
+  const initial=fixture((raw,blank,w,manifest)=>{
+   if(broken)w.model_segments_local[0].words[0].start=1.1;
+   const audio='a'.repeat(64);
+   Object.assign(manifest,{status:'completed',archive_name:video_id+'_ASR.zip',audio:{sha256:audio,bytes:1000,container_duration_seconds:3},effective_transcribe_options:{language:'he'}});
+   Object.assign(manifest.pcm,{belongs_to_audio_sha256:audio,channels:1,sample_format:'float32_le',bytes:192000,sha256:'b'.repeat(64)});
+  });
+  const zip=new Zip(initial),m=JSON.parse(zip.readAsText('manifest.json'));
+  for(const name of ['review.json','qc.json']){
+   const body=Buffer.from('{}');zip.addFile(name,body);m.files[name]={bytes:body.length,sha256:hash(body)};
+  }
+  zip.updateFile('manifest.json',Buffer.from(JSON.stringify(m)));
+  return zip.toBuffer();
+ }
+ const bytes=source(),meta={video_id,sha256:hash(bytes),duration_sec:3};
+ assert.throws(()=>inspect(bytes,meta),{code:'MENTOR_BAD_ARCHIVE'});
+ assert.throws(()=>readParent(bytes,video_id,'a'.repeat(64)),/parent rows/);
+ const result=inspect(bytes,meta,{allowVerifiedWhitespace:true});
+ assert.equal(result.metrics.segments,2);
+ assert.equal(result.metrics.decoder_whitespace_rows,1);
+ const parent=readParent(bytes,video_id,result.audio,{allowVerifiedWhitespace:true});
+ assert.equal(parent.rows.length,3);
+ assert.equal(parent.rows[1].text,'\n');
+ assert.equal(hash(bytes),meta.sha256);
+ const bad=source(true);
+ assert.throws(()=>inspect(bad,{...meta,sha256:hash(bad)},{allowVerifiedWhitespace:true}),{code:'MENTOR_BAD_ARCHIVE'});
+ assert.throws(()=>readParent(bad,video_id,'a'.repeat(64),{allowVerifiedWhitespace:true}),/parent rows/);
+});
