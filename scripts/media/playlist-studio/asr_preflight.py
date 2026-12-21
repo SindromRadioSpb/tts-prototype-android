@@ -339,6 +339,67 @@ def _merge_caption_agrees(cap,start,end,words,split):
     return len(used)>=3 and min(used)<split<=max(used)
 
 
+def _speaker_boundary(text,start,end):
+    """A VTT speaker change can veto, but never supplies output times."""
+    for block in re.split(r"\r?\n\r?\n",text):
+        lines=block.splitlines()
+        cue=next((i for i,line in enumerate(lines) if re.match(r"^"+STAMP+r" --> "+STAMP,line)),None)
+        if cue is None:continue
+        clocks=lines[cue].split()
+        a,b=seconds(clocks[0]),seconds(clocks[2])
+        if not max(a,start)<min(b,end):continue
+        count=0
+        for line in lines[cue+1:]:
+            decoded=html.unescape(line)
+            for m in re.finditer(r">>|<v(?:[ .\t][^>]*)?>",decoded,re.I):
+                count+=1
+                before=list(INLINE.finditer(decoded[:m.start()]))
+                after=INLINE.search(decoded[m.end():])
+                located=before[-1].group(1) if before else after.group(1) if after else None
+                if located is not None and start+.001<seconds(located)<end-.001:return True
+                if located is None and (count>1 or start+.001<a<end-.001):return True
+    return False
+
+
+def _same_speaker_caption_agrees(text,cap,groups,start,end,words,split):
+    if _speaker_boundary(text,start,end):return False
+    scoped={(t,w) for t,w in cap if start+.01<t<end-.01}
+    return any(scoped <= {(round(t,3),w) for t,w in group}
+               and _merge_caption_agrees(group,start,end,words,split)
+               for group,_,_ in groups)
+
+
+def _conflicting_original(candidate,observations,support_windows):
+    """Confident alternative observation of the same speech, not parallel voting."""
+    expected=candidate["words"]
+    for wi,_,other in observations:
+        ww=other["words"]
+        for observed in ww:
+            if not number(observed.get("probability")) or observed["probability"]<.8:continue
+            ts=norm(observed["word"])
+            if len(ts)!=1:continue
+            relevant=[]
+            for ref in expected:
+                overlap=min(ref["end"],observed["end"])-max(ref["start"],observed["start"])
+                if overlap>=.75*max(ref["end"]-ref["start"],observed["end"]-observed["start"]):
+                    relevant.append(ref)
+            if len(relevant)==1 and ts!=norm(relevant[0]["word"]):
+                return True
+        if (len(expected)>=4 and len(ww)>=2 and
+            abs(candidate["start"]-other["start"])<=.12 and abs(candidate["end"]-other["end"])<=.12
+            and all(number(w.get("probability")) and w["probability"]>=.8 for w in ww)
+            and norm(other["text"])!=norm(candidate["text"])):
+            return True
+        if (wi not in support_windows and len(ww)==len(expected)
+            and norm(other["text"])==norm(candidate["text"])
+            and all(number(w.get("probability")) and w["probability"]>=.8 for w in ww)
+            and abs(candidate["start"]-other["start"])<=.40 and abs(candidate["end"]-other["end"])<=.40
+            and any(abs(u["start"]-v["start"])>.26 or abs(u["end"]-v["end"])>.26
+                    for u,v in zip(expected,ww))):
+            return True
+    return False
+
+
 def _scoped_caption_occurrence(text,tokens,start,end):
     """One new whole caption utterance in scope, not rolling copies or word timing."""
     hits=[];previous=set()
@@ -381,7 +442,8 @@ def _proved_jittered_duplicates(rows,vtt,windows,issues):
         tokens=tuple(norm(right["text"]))
         if not _scoped_caption_occurrence(vtt["text"],tokens,rw[0]["start"]-.07,rw[-1]["end"]+.07):continue
         corroborated=set(); exact=[]
-        for wi,si,model in _candidate_observations(windows,left["start"],left["end"]):
+        observations=list(_candidate_observations(windows,left["start"],left["end"]))
+        for wi,si,model in observations:
             ww=model["words"]
             # The whole kept utterance occurs once as one contiguous source observation;
             # a different earlier use of the same word outside this event isn't counted.
@@ -395,7 +457,7 @@ def _proved_jittered_duplicates(rows,vtt,windows,issues):
                     and all(_same_source_time(u["start"],v["start"]) and _same_source_time(u["end"],v["end"])
                             for u,v in zip(lw,sequence)) and len(ww)==len(lw)):
                     exact.append((wi,si))
-        if len(corroborated)>=2 and exact:
+        if len(corroborated)>=2 and exact and not _conflicting_original(left,observations,corroborated):
             wi,si=min(exact)
             result[b]=dict(removed=b,kept=a,reason="same_sourced_event_with_boundary_jitter",
                            window_index=wi,model_segment_index=si,corroborating_windows=sorted(corroborated),
@@ -407,6 +469,7 @@ def _source_window_coalescences(rows,vtt,duration,raw_windows,issues):
     result={}
     if not raw_windows:return result
     cap=anchors(vtt["text"])
+    groups=list(speaker_anchors(vtt["text"]))
     occupied=set()
     for j in range(len(rows)-1):
         left,right=rows[j:j+2]
@@ -424,7 +487,8 @@ def _source_window_coalescences(rows,vtt,duration,raw_windows,issues):
         lo=rows[j-1]["end"] if j else 0
         hi=rows[j+2]["start"] if j+2<len(rows) else duration
         cand=[]
-        for wi,si,x in _candidate_observations(raw_windows,left["start"],right["end"]):
+        observations=list(_candidate_observations(raw_windows,left["start"],right["end"]))
+        for wi,si,x in observations:
             tw=x["words"]
             if not(len(tw)==len(original) and norm(x["text"])==raw_text and lo<=x["start"]<x["end"]<=hi and
                    all(len(norm(w.get("word","")))==1 and number(w.get("probability")) and w["probability"]>=.8 for w in tw)):
@@ -433,11 +497,12 @@ def _source_window_coalescences(rows,vtt,duration,raw_windows,issues):
                 any(abs(a["start"]-b["start"])>(.26 if i==0 else .12) or abs(a["end"]-b["end"])>.12
                     for i,(a,b) in enumerate(zip(tw,original)))):
                 continue
-            if not _merge_caption_agrees(cap,x["start"],x["end"],tw,len(lw)):continue
+            if not _same_speaker_caption_agrees(vtt["text"],cap,groups,x["start"],x["end"],tw,len(lw)):continue
             cand.append((wi,si,x))
         if len({c[0] for c in cand})<2:continue
         wi,si,chosen=min(cand,key=lambda q:
                          (abs(q[2]["start"]-left["start"])+abs(q[2]["end"]-right["end"]),q[0],q[1]))
+        if _conflicting_original(chosen,observations,{c[0] for c in cand}):continue
         w=copy.deepcopy(chosen);w.pop("tokens",None)
         w.update(id=left.get("id",j+1),source_window_index=wi,source_model_segment_index=si,
                  derived_by="preflight_exact_source_window_join",

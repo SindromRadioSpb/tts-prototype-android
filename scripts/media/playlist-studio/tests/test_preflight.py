@@ -58,6 +58,32 @@ class Test(unittest.TestCase):
   self.assertEqual(analyze(w,v)[1]["status"],"review_required")
   changed=cues("00:00:12.900 --> 00:00:15.900\n<00:00:13.150><c>עוד</c><00:00:13.660><c>ביש</c><00:00:14.400><c>שלום</c><00:00:14.960><c>שלי</c>")
   self.assertEqual(analyze(w,changed)[1]["status"],"review_required")
+  split_at=v["text"].index("<00:00:14.400>")
+  prefix,suffix=v["text"][:split_at],v["text"][split_at:]
+  first=prefix.replace("\n<00:00:13.150>","\n&gt;&gt; <00:00:13.150>")
+  for speaker_change in (
+      first+"\n&gt;&gt; "+suffix,
+      first+"\n<v second>"+suffix+"</v>",
+      prefix+"\n\n00:00:14.030 --> 00:00:15.900\n&gt;&gt; "+suffix,
+      prefix+"\n&gt;&gt; "+suffix,
+  ):
+   with self.subTest(speaker_change=speaker_change):
+    c,p=analyze([self._observed(0,exact),self._observed(1,other)],dict(v,text=speaker_change))
+    self.assertEqual(p["status"],"review_required")
+    self.assertFalse(p["source_window_repairs"])
+    self.assertEqual(c,[r0,r1])
+  import copy
+  conflict=copy.deepcopy(exact)
+  conflict[2]["word"]=" \u05dc\u05e9\u05dc"
+  accepted=[self._observed(0,exact),self._observed(1,other)]
+  c,p=analyze(accepted+[self._observed(2,conflict)],v)
+  self.assertEqual(p["status"],"review_required")
+  self.assertFalse(p["source_window_repairs"])
+  conflict[2]["probability"]=.4
+  self.assertEqual(analyze(accepted+[self._observed(2,conflict)],v)[1]["status"],"ready")
+  timing=copy.deepcopy(exact)
+  timing[1]["end"]=14.30;timing[2]["start"]=14.30
+  self.assertEqual(analyze(accepted+[self._observed(2,timing)],v)[1]["status"],"review_required")
  def test_jittered_duplicate_requires_same_observed_event_and_scoped_caption(self):
   keep=[word(" אה,",13.7,14.04),word(" השינה.",14.15,15.4)]
   other=[word(" אה,",13.7,14.02),word(" השינה.",14.60,15.4)]
