@@ -372,7 +372,7 @@ function targetFixture(){
  return {job_id:'mj_0123456789abcdef',video_id:'01234567890',title:'<img src=x onerror=evil>',status:'asr_ready',
   current_asr_sha256:parent,current_revision:0,targeted_enabled:true,can_confirm:true,
   repair:{mode:'targeted_v1',status:'staged',request_id:'repair-1234567890',owner_token:'owner-token',previous_asr_sha256:parent,new_asr_sha256:candidate,
-    evidence_sha256:evidence,review_sha256:review,review_status:'pass',
+    evidence_sha256:evidence,review_sha256:review,review_status:'pass',review:{verdict:'pass',candidate_asr_sha256:candidate,evidence_sha256:evidence,checked_change_ids:['fix-a','fix-b'],evidence_type:'human_audio',human_audio_verified:true},
     evidence:{review_gate:'human_audio',changes:[{operation_id:'fix-a',kind:'replace',reason:'<script>evil</script>',before:[{text:'א',start_ms:100,end_ms:500,words:[]}],after:[{text:'ב',start_ms:100,end_ms:500,words:[{word:'ב',start_ms:100,end_ms:500}]}]},
     {operation_id:'fix-b',kind:'duplicate',before:[{text:'כן',start_ms:1000,end_ms:1500}],after:[],evidence_refs:['<img src=x>']}]}}};
 }
@@ -414,4 +414,57 @@ test('targeted confirmation freezes exact hashes/revision and list; missing/mism
  state.repair.status='applied';state.current_asr_sha256=state.repair.new_asr_sha256;state.can_rollback=true;
  assert.deepEqual(Q.repairMutation('rollback',state,{requestId:'rollback-1'})[1],{rollback_request_id:'rollback-1',expected_current_sha256:'b'.repeat(64),expected_revision:1,previous_asr_sha256:'a'.repeat(64),owner_token:'owner-token'});
  assert.equal(Q.repairMutation('rollback',{...state,can_rollback:false},{requestId:'rollback-2'}),null);
+});
+function ingressFixture(gate='human_audio',ready=false){
+ const candidate='b'.repeat(64),evidence='c'.repeat(64),full=['full_source_independent_ctc','full_source_model_review'].includes(gate);
+ return {request_id:'first-ingress-00001',device_id:'device-test-000001',status:'staged',owner_token:'fixture-token',standard_ready:ready,
+  meta:{title:'<script>proof</script>',video_id:'01234567890',sha256:'a'.repeat(64)},candidate_sha256:candidate,evidence_sha256:evidence,
+  review_status:'pass',review_sha256:'d'.repeat(64),review:{verdict:'pass',candidate_sha256:candidate,evidence_sha256:evidence,checked_change_ids:['change1'],
+   evidence_type:gate,human_audio_verified:gate==='human_audio',full_source_audio_reviewed:gate==='human_audio',full_source_independent_verified:full,source_review_gate:full?gate:null},
+  evidence:{review_gate:full?'independent_ctc':gate,whole_source_audio_review_required:!ready&&!full,full_source_coverage:full?{verified:true,gate}:null,changes:[{kind:'replace',operation_id:'change1',before:[{text:'<img src=x>',start_ms:100,end_ms:800}],after:[{text:'שלום',start_ms:100,end_ms:800}],reason:'source fixture'}]}};
+}
+test('first ingress registration accepts exact local JSON, rejects hidden fields/credentials, unordered or duplicate scope',()=>{
+ const input={request_id:'first-ingress-00001',device_id:'device-test-000001',meta:{video_id:'01234567890',position:1,playlist_id:'PL1234567890',playlist:'Sample',title:'Test',channel:'',url:'https://www.youtube.com/watch?v=01234567890',duration_sec:30,sha256:'a'.repeat(64)},source_rows:[{parent_row_index:0,before_row_sha256:'b'.repeat(64),issue_code:'duplicate'}],reason:'Exact isolated fixture'};
+ assert.deepEqual(Q.ingressRegistration(JSON.stringify(input)),input);
+ for(const bad of [{...input,token:'not allowed'},{...input,meta:{...input.meta,path:'C:/file.zip'}},{...input,source_rows:[...input.source_rows,...input.source_rows]},{...input,source_rows:[]},{...input,request_id:'short'},{...input,meta:{...input.meta,url:'https://untrusted.test/video'}}])
+  assert.equal(Q.ingressRegistration(JSON.stringify(bad)),null);
+ assert.equal(Q.ingressRegistration('not JSON'),null);
+});
+test('first ingress full source review: structural READY is distinctly separate; exact auto and full independent receipt can admit without human listening',()=>{
+ assert.ok(Q.ingressReady(ingressFixture('exact_duplicate',true)));
+ assert.ok(Q.ingressReady(ingressFixture('independent_ctc',true)));
+ assert.ok(Q.ingressReady(ingressFixture('full_source_independent_ctc',false)));
+ assert.ok(Q.ingressReady(ingressFixture('full_source_model_review',false)));
+ assert.ok(!Q.ingressReady(ingressFixture('exact_duplicate',false)));
+ assert.ok(!Q.ingressReady(ingressFixture('independent_ctc',false)));
+ const bad=ingressFixture('full_source_independent_ctc',false);bad.review.full_source_independent_verified=false;assert.equal(Q.ingressReady(bad),false);
+ const human=ingressFixture('human_audio',false);human.review.full_source_audio_reviewed=false;assert.equal(Q.ingressReady(human),false);
+ const wrong=ingressFixture('exact_duplicate',true);wrong.review.checked_change_ids=['another'];assert.equal(Q.ingressReady(wrong),false);
+ const ready=ingressFixture('exact_duplicate',true);
+ assert.deepEqual(Q.ingressMutation('activate',ready)[1],{candidate_sha256:'b'.repeat(64),evidence_sha256:'c'.repeat(64),review_sha256:'d'.repeat(64),owner_token:'fixture-token'});
+ assert.equal(Q.ingressMutation('activate',{...ready,status:'source_stored'}),null);
+ assert.equal(Q.ingressMutation('activate',{...ready,review_status:'hold'}),null);
+ const pending=ingressFixture('human_audio',false);pending.review_status='pending';pending.review=null;pending.review_sha256=null;
+ const options={requestId:'review-ingress-00001',checkedIds:['change1'],human:true,findings:'Fixture check only',full:true};
+ assert.equal(Q.ingressMutation('pass',pending,{...options,full:false}),null);
+ assert.equal(Q.ingressMutation('pass',pending,{...options,human:false}),null);
+ assert.equal(Q.ingressMutation('pass',pending,{...options,checkedIds:[]}),null);
+ assert.equal(Q.ingressMutation('pass',pending,options)[1].full_source_audio_reviewed,true);
+ assert.equal(Q.ingressMutation('hold',pending,{...options,full:false})[1].verdict,'hold');
+});
+test('first ingress item display is translated, safe, and no unsafe draft link or premature activation',()=>{
+ const esc=s=>String(s??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
+ const state=ingressFixture('human_audio',false);state.review_status='pending';state.review=null;
+ for(const lang of ['ru','en','he']){
+  const C={window:{I18N_LOCALES:{}}};vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../public/i18n/locales/'+lang+'.js'),'utf8'),C);
+  const dict=C.window.I18N_LOCALES[lang].mediatheque.videoQueue;
+  const t=(key,p={})=>{const x=key.replace(/^videoQueue\./,'').split('.').reduce((v,k)=>v?.[k],dict);assert.equal(typeof x,'string','Missing '+lang+' '+key);return x.replace(/\{(\w+)\}/g,(_,k)=>p[k]??'');};
+  const html=Q.ingressItemHtml(state,{t,esc});
+  assert.ok(html.includes('data-vq-ingress-full')&&html.includes(dict.repair.ingress.inertNote));
+  assert.ok(!html.includes('<script>')&&!html.includes('<img src=x')&&!html.includes('data-vq-ingress-action="activate"'));
+  const auto=Q.ingressItemHtml(ingressFixture('exact_duplicate',true),{t,esc});assert.ok(auto.includes('data-vq-ingress-action="activate"')&&!auto.includes('data-vq-ingress-human'));
+ }
+ assert.equal(Q.ingressDraftHref('https://bad.example/mediatheque.html?mentor_request=mb_'+'a'.repeat(32)),null);
+ assert.equal(Q.ingressDraftHref('/mediatheque.html?mentor_request=mb_'+'a'.repeat(32)+'&evil=x'),null);
+ assert.equal(Q.ingressDraftHref('/mediatheque.html?mentor_request=mb_'+'a'.repeat(32)),'/mediatheque.html?mentor_request=mb_'+'a'.repeat(32));
 });

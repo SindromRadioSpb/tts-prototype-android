@@ -18,7 +18,7 @@ const root=path.resolve(__dirname,'../..');
    await page.addScriptTag({path:path.join(root,'public/js/mediatheque-video-queue.js')});
    await page.evaluate(async()=>{
     const sha=c=>c.repeat(64),mk=(id,ready)=>({job_id:id,video_id:'01234567890',title:'Fixture '+id,status:'asr_ready',targeted_enabled:true,current_revision:0,current_asr_sha256:sha('a'),can_request:false,can_confirm:ready,
-      repair:{mode:'targeted_v1',status:'staged',request_id:'repair-'+id,owner_token:'token-'+id,previous_asr_sha256:sha('a'),new_asr_sha256:sha('b'),evidence_sha256:sha('c'),review_sha256:ready?sha('d'):null,review_status:ready?'pass':'pending',
+      repair:{mode:'targeted_v1',status:'staged',request_id:'repair-'+id,owner_token:'token-'+id,previous_asr_sha256:sha('a'),new_asr_sha256:sha('b'),evidence_sha256:sha('c'),review_sha256:ready?sha('d'):null,review_status:ready?'pass':'pending',review:ready?{verdict:'pass',candidate_asr_sha256:sha('b'),evidence_sha256:sha('c'),checked_change_ids:['op1'],evidence_type:'exact_duplicate',human_audio_verified:false}:null,
        evidence:{review_gate:ready?'exact_duplicate':'human_audio',changes:[{operation_id:'op1',kind:'replace',reason:'proof',before:[{text:'שלום',start_ms:1000,end_ms:2000}],after:[{text:'התראות',start_ms:1000,end_ms:2000,words:[{word:'התראות',start_ms:1050,end_ms:1900}]}]}]}}});
     window.fixtures={mj_0123456789abcdef:mk('mj_0123456789abcdef',false),mj_fedcba9876543210:mk('mj_fedcba9876543210',true)};
     window.writes=[];
@@ -29,7 +29,7 @@ const root=path.resolve(__dirname,'../..');
      const id=url.match(/\/jobs\/([^/]+)/)?.[1],state=fixtures[id];if(!state)throw new Error('unexpected '+url);
      if(body===undefined)return {status:structuredClone(state)};
      writes.push({url,body});
-     if(url.endsWith('/review')){state.repair.review_status=body.verdict;state.repair.review_sha256=sha('d');state.can_confirm=body.verdict==='pass';}
+     if(url.endsWith('/review')){state.repair.review_status=body.verdict;state.repair.review_sha256=sha('d');state.can_confirm=body.verdict==='pass';state.repair.review={verdict:body.verdict,candidate_asr_sha256:sha('b'),evidence_sha256:sha('c'),checked_change_ids:body.checked_change_ids,evidence_type:'human_audio',human_audio_verified:true};}
      else if(url.endsWith('/confirm')){state.repair.status='applied';state.current_revision++;state.current_asr_sha256=sha('b');state.can_confirm=false;}
      else throw new Error('unexpected write '+url);
      return {ok:true};

@@ -427,3 +427,7 @@ body.ml-dark #ml-dialog:has(.ml-vq-tabs) .ml-dialog-header h2{color:#d9eee7;back
 .ml-vq-target-batch li { margin-block:.6rem; }
 .ml-vq-target-batch li button { margin-block-start:.3rem; }
 @media(max-width:520px){.ml-vq-target-compare{grid-template-columns:minmax(0,1fr)}}
+.ml-vq-targeted [data-vq-ingress-registration] pre { max-block-size:15rem; overflow:auto; }
+.ml-vq-targeted [data-vq-ingress-json] { display:block; inline-size:100%; box-sizing:border-box; margin-block:.4rem; }
+.ml-vq-targeted [data-vq-ingress-items] small { overflow-wrap:anywhere; }
+.ml-vq-targeted [data-vq-ingress-entry] > summary { cursor:pointer; }
