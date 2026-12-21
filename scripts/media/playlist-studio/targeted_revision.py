@@ -10,6 +10,8 @@ import gc
 import hashlib
 import json
 import math
+import subprocess
+import time
 import re
 import signal
 import sys
@@ -96,6 +98,7 @@ def bound_parent(audio, parent, video):
 
 def check_plan(plan, bound, rows):
     require(plan.get("schema") == PLAN and plan.get("binding") == bound, "plan parent/PCM binding mismatch")
+    require(plan.get("ctc",False) in (True,False) and type(plan.get("ctc",False)) is bool,"invalid CTC mode")
     scope = plan.get("source_rows")
     require(isinstance(scope, list) and 1 <= len(scope) <= 12, "invalid scope size")
     indices = []
@@ -120,16 +123,41 @@ def check_plan(plan, bound, rows):
         lo,hi = round(rows[i]["start"]*RATE),round(rows[i]["end"]*RATE)
         require(any(s["window_start_sample"] <= lo and s["window_end_sample"] >= hi for s in spans),
                 "targeted source row not covered")
+    if "coverage_spans" in plan:
+        require(plan.get("ctc") is True and plan["coverage_spans"]==coverage_spans(rows,bound["sample_count"],spans),"full coverage plan mismatch")
     return indices
 
 
-def make_plan(audio, parent, video, source_rows, *, spans=None):
+def coverage_spans(rows,sample_count,targets):
+    """Partition entire PCM at exact gap boundaries, not inside rows or targets."""
+    intervals=sorted([(max(0,round(r["start"]*RATE)),min(sample_count,round(r["end"]*RATE))) for r in rows]+
+                     [(s["window_start_sample"],s["window_end_sample"]) for s in targets])
+    edges=[0];end=0
+    for lo,hi in intervals:
+        if lo>=end and lo>0:
+            edges.extend([end,lo])
+        end=max(end,hi)
+    edges.extend([end,sample_count]);edges=sorted(set(edges))
+    result=[];lo=0
+    while lo<sample_count:
+        possible=[e for e in edges if lo<e<=lo+60*RATE]
+        require(possible,"no safe full-coverage boundary within 60 seconds")
+        hi=max(possible)
+        result.append(dict(window_start_sample=lo,window_end_sample=hi))
+        lo=hi
+    require(len(result)<=200,"full coverage too many spans")
+    return result
+
+
+def make_plan(audio, parent, video, source_rows, *, spans=None, ctc=False, full_source_ctc=False):
     bound, rows = bound_parent(audio, parent, video)
     indices = [x["parent_row_index"] for x in source_rows]
     if spans is None:
         spans = [dict(window_start_sample=lo,window_end_sample=hi)
                  for lo,hi in rr.diagnostic_spans(rows, indices, bound["sample_count"]/RATE)]
     plan = dict(schema=PLAN,binding=bound,source_rows=source_rows,spans=spans)
+    if ctc or full_source_ctc:plan["ctc"]=True
+    if full_source_ctc:plan["coverage_spans"]=coverage_spans(rows,bound["sample_count"],spans)
     check_plan(plan,bound,rows)
     return plan
 
@@ -273,6 +301,93 @@ def run_observations(audio,parent,video,plan,out,stop,notify):
             gc.collect()
 
 
+def ctc_runtime():
+    root=Path(r"F:\datasets_models\LinguistPro_ASR_experiment_20261221\gigaam")
+    return root/"venv/Scripts/python.exe",root/"weights"
+
+
+def ctc_available():
+    python,weights=ctc_runtime()
+    return python.is_file() and all((weights/name).is_file() for name in ("model.int8.onnx","tokens.txt"))
+
+
+def run_ctc_child(python,weights,pcm,plan_file,folder,stop,notify,*,coverage=False):
+    marker=folder/"STOP"
+    if marker.exists():
+        require(marker.is_file() and not marker.is_symlink(),"invalid CTC stop marker")
+        marker.unlink()
+    args=[str(python),"-B","-X","utf8",str(Path(__file__).with_name("targeted_ctc.py")),
+          "--pcm",str(pcm),"--plan",str(plan_file),"--output",str(folder),
+          "--weights",str(weights),"--stop-marker",str(marker)]
+    if coverage:args.append("--coverage")
+    proc=subprocess.Popen(args,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    last=-1
+    while proc.poll() is None:
+        if stop.is_set() and not marker.exists():marker.touch(exist_ok=True)
+        n=len(list(folder.glob("*.json")))
+        if n!=last:notify(f"Independent CTC: {n} completed clips");last=n
+        time.sleep(.2)
+    if marker.exists():marker.unlink()
+    if stop.is_set():return False
+    require(proc.returncode==0,"CTC observation failed")
+    return True
+
+
+def run_complete_observations(audio,parent,video,plan,out,stop,notify):
+    obs=run_observations(audio,parent,video,plan,out,stop,notify)
+    if obs is None or not plan.get("ctc"):
+        return obs
+    require(ctc_available(),"pinned CTC runtime unavailable")
+    from targeted_ctc import verify
+    out=Path(out)
+    folder=out/"ctc"
+    require(not folder.is_symlink(),"linked CTC output")
+    folder.mkdir(exist_ok=True)
+    pcm=rr.checked_file(out/"private/decoded.pcm")
+    expected={f"gigaam-he-ctc-{i:02d}.json" for i,_ in enumerate(plan["spans"])}
+    require(all((x.name in expected or x.name=="STOP") and x.is_file() and not x.is_symlink() for x in folder.iterdir()),
+            "unknown CTC checkpoint")
+    if not expected <= {x.name for x in folder.iterdir()}:
+        if stop.is_set():return None
+        python,weights=ctc_runtime()
+        notify("Independent CTC text-only observation (CPU)")
+        if not run_ctc_child(python,weights,pcm,out/"plan.json",folder,stop,notify):return None
+    for i,span in enumerate(plan["spans"]):
+        lo,hi=span["window_start_sample"],span["window_end_sample"]
+        with pcm.open("rb") as f:
+            f.seek(lo*4); clip=sha_bytes(f.read((hi-lo)*4))
+        o=rr.read_json(rr.checked_file(folder/f"gigaam-he-ctc-{i:02d}.json"))
+        obs.append(verify(o,span,i,clip))
+    if plan.get("coverage_spans"):
+        folder=out/"ctc-coverage"
+        require(not folder.is_symlink(),"linked coverage output")
+        folder.mkdir(exist_ok=True)
+        expected={f"gigaam-he-ctc-coverage-{i:02d}.json" for i,_ in enumerate(plan["coverage_spans"])}
+        require(all((x.name in expected or x.name=="STOP") and x.is_file() and not x.is_symlink() for x in folder.iterdir()),"unknown coverage checkpoint")
+        if not expected <= {x.name for x in folder.iterdir()}:
+            if stop.is_set():return None
+            python,weights=ctc_runtime()
+            notify("Independent full-source CTC text coverage (CPU, no word timings)")
+            if not run_ctc_child(python,weights,pcm,out/"plan.json",folder,stop,notify,coverage=True):return None
+        read_coverage(plan,out)
+    return obs
+
+
+def read_coverage(plan,out):
+    if not plan.get("coverage_spans"):return []
+    from targeted_ctc import verify
+    out=Path(out);pcm=rr.checked_file(out/"private/decoded.pcm")
+    require(rr.digest(pcm)==plan["binding"]["pcm_sha256"],"coverage PCM mismatch")
+    result=[]
+    for i,span in enumerate(plan["coverage_spans"]):
+        lo,hi=span["window_start_sample"],span["window_end_sample"]
+        with pcm.open("rb") as f:
+            f.seek(lo*4);clip=sha_bytes(f.read((hi-lo)*4))
+        o=rr.read_json(rr.checked_file(out/"ctc-coverage"/f"gigaam-he-ctc-coverage-{i:02d}.json"))
+        result.append(verify(o,span,i,clip,coverage=True))
+    return result
+
+
 def make_envelope(plan, observations, operations, out):
     # The operation list is an explicit selection, not generated from model similarity.
     # Server independently verifies exact source scope, full projection and review policy.
@@ -311,10 +426,11 @@ def make_envelope(plan, observations, operations, out):
             idx=ref.get("segment_index"); pair=(ref.get("observation_id"),idx)
             require(pair not in used_replacements,"reused measured segment")
             used_replacements.add(pair)
-            require(o and o["id"] in refs and type(idx) is int and 0<=idx<len(json.loads(o["raw_payload_json"])["segments"]),
+            require(o and o["method"] in PROFILES and o["id"] in refs and type(idx) is int and 0<=idx<len(json.loads(o["raw_payload_json"])["segments"]),
                     "invalid replacement reference")
     require(seen==scoped and used_obs==set(obs),"operation selection must reconcile complete approved scope and observations")
     envelope=dict(schema=SCHEMA,**plan["binding"],observations=observations,operations=operations)
+    if plan.get("coverage_spans"):envelope["full_source_coverage"]=read_coverage(plan,out)
     require(len(canonical(envelope).encode("utf8"))<=MAX_BYTES,"evidence exceeds policy")
     target=Path(out)/"targeted-evidence.json"
     if target.exists():
@@ -333,17 +449,19 @@ def main():
     p.add_argument("--output",type=Path,required=True)
     p.add_argument("--operations",type=Path)
     p.add_argument("--make-plan-scope",type=Path)
+    p.add_argument("--ctc",action="store_true")
+    p.add_argument("--full-source-ctc",action="store_true")
     a=p.parse_args()
     stop=threading.Event()
     for sig in (signal.SIGINT,signal.SIGTERM,getattr(signal,"SIGBREAK",None)):
         if sig is not None:signal.signal(sig,lambda *_:stop.set())
     if a.make_plan_scope:
         require(not a.plan.exists(),"plan output already exists")
-        rr.atomic_new_json(a.plan,make_plan(a.audio,a.parent,a.video_id,rr.read_json(a.make_plan_scope)))
+        rr.atomic_new_json(a.plan,make_plan(a.audio,a.parent,a.video_id,rr.read_json(a.make_plan_scope),ctc=a.ctc,full_source_ctc=a.full_source_ctc))
         print("LP_ASR_TARGETED "+json.dumps({"status":"plan_created"}))
         return
     plan=rr.read_json(a.plan)
-    obs=run_observations(a.audio,a.parent,a.video_id,plan,a.output,stop,
+    obs=run_complete_observations(a.audio,a.parent,a.video_id,plan,a.output,stop,
                          lambda m:print(m,file=sys.stderr,flush=True))
     if obs is None:
         print("LP_ASR_TARGETED "+json.dumps({"status":"cancelled" if stop.is_set() else "busy"}))
@@ -361,4 +479,3 @@ if __name__=="__main__":
     except Exception as e:
         print("Targeted ASR failed: "+(str(e) if isinstance(e,rr.RevisionError) else type(e).__name__),file=sys.stderr)
         raise SystemExit(1)
-

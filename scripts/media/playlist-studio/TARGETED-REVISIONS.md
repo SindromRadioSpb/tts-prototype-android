@@ -57,3 +57,45 @@ must not be included in git. Isolated 22IN fixture verified cross-language scope
 hashes, actual Full/Turbo native evidence and repeated sealed resume: model
 disagreement remained explicit, no human hearing claimed. The original nested
 duplicate may be resolved only by the server's strict raw proof rule.
+
+## Desktop and first-ingress evidence registration
+
+In Ready ASR select a source and open **Точечная сверка…**. Select adjacent
+numbered source rows and the reason; choose **Проверить / продолжить**. The
+separate private evidence directory uses the exact plan hash. Reopening the
+same source and selection resumes verified observations; it never changes the
+standard READY registry. The original and observed Hebrew, measured intervals
+and model identity are visible. Select exact native segment refs (not CTC text),
+or the retained source row for a deduplication proposal. **Сохранить предложение**
+seals an evidence-only envelope. It is not an approved revision.
+
+**Проверить сайт** reads the current scoped device status. With feature
+targeted_ingress_v1 enabled and no existing remote asset, the paired device ID
+and existing registrations are available. **Копировать данные регистрации**
+copies only bounded metadata, exact source hashes/row scope, stable request ID
+and device ID (never the token or local paths). On the authenticated owner
+website register the proposal; return to desktop and select that exact
+registration ID. **Передать на проверку** rechecks capability, owner registration,
+scope, original source and sealed evidence under the per-video CAS lock, then
+uploads only the original ZIP and evidence via scoped first-ingress endpoints.
+Server candidate review remains independent. Owner must explicitly admit the
+eligible result; normal rights/destination workflow is separate. Existing remote
+jobs require owner targeted repair, not first-ingress. A mixed-version server
+without the capability only permits local observations; ordinary upload is never
+a fallback.
+
+Optional CTC checkbox uses the already-installed pinned GigaAM-He CPU
+recognizer (no downloads, no GPU, exact same PCM spans) solely for independent
+native text. It cannot supply segment/word timestamps. Optional full-source
+coverage is OFF by default: if explicitly selected, partition the full PCM at
+source-row gap boundaries, never splitting a chosen target clip; max 60 seconds
+per clip, max 200. Missing safe boundaries prevent the option; server must
+reconcile all final candidate rows and lexical text. The decoder checkpoints each
+clip; stop is cooperative after current clip. A CTC result is not human hearing.
+Full coverage cannot prove exact timing or correctness on its own.
+
+The desktop implementation is staged only until CI and approved runtime install.
+Run python -m unittest test_targeted_revision test_targeted_desktop; Node worker
+bridge tests as above. A hidden Tk dialog smoke test checks actual user entrypoint
+construction. Real source/audio is never committed. Existing source/ordinary
+transfer unchanged; server route tests use mocked transport only.

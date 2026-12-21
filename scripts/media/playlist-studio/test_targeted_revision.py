@@ -41,6 +41,13 @@ class TargetedEvidenceTests(unittest.TestCase):
                       [dict(window_start_sample=-1,window_end_sample=100)]]:
             with self.assertRaises(rr.RevisionError):t.check_plan(dict(self.plan,spans=spans),self.bound,self.rows)
 
+    def test_full_coverage_gap_boundaries(self):
+        rows=[{"start":0,"end":30},{"start":39,"end":59},{"start":61,"end":70}]
+        result=t.coverage_spans(rows,80*t.RATE,[])
+        self.assertEqual(result,[{"window_start_sample":0,"window_end_sample":59*t.RATE},
+                                 {"window_start_sample":59*t.RATE,"window_end_sample":80*t.RATE}])
+        with self.assertRaises(rr.RevisionError):
+            t.coverage_spans([{"start":0,"end":61}],80*t.RATE,[])
     def test_observation_pins(self):
         for x,(name,prof) in zip(self.ob,t.PROFILES.items()):
             self.assertEqual(t.verify_observation(x,name,0,self.span),x)

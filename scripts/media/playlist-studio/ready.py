@@ -784,6 +784,8 @@ class ReadyWindow:
         self.cancel_review_button.pack(side="left")
         self.revision_button=ttk.Button(review_tools,text="Ревизии ASR…",command=self.open_revisions)
         self.revision_button.pack(side="left",padx=(8,0))
+        self.targeted_button=ttk.Button(review_tools,text="Точечная сверка…",command=self.open_targeted)
+        self.targeted_button.pack(side="left",padx=(8,0))
         ttk.Label(panel, text="Готовые к передаче и архивы, требующие проверки, показаны вместе. Проверка ничего не отправляет.",
                   foreground="#486364").pack(anchor="w", pady=(0,5))
         table = ttk.Frame(panel)
@@ -1013,6 +1015,10 @@ class ReadyWindow:
         if not state or state["status"]!="running":
             ttk.Button(bar,text="Новая ревизия",command=start_new).pack(side="right",padx=6)
 
+    def open_targeted(self):
+        from targeted_dialog import open_dialog
+        open_dialog(self)
+
     def sort_by(self,key):
         self.reverse=not self.reverse if self.sort==key else False
         self.sort=key
@@ -1050,6 +1056,7 @@ class ReadyWindow:
         if hasattr(self,"revision_button"):
             focus=self.tree.focus()
             self.revision_button.configure(state="normal" if allowed and focus and (focus in b.ready or focus in b.legacy) and not self.remote.get(focus) else "disabled")
+            self.targeted_button.configure(state="normal" if review_select and focus and (focus in b.ready or focus in b.legacy) else "disabled")
 
     def values(self,vid):
         item=self.batch.items[vid]
