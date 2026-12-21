@@ -31,7 +31,7 @@ async function backfillWordTiming({ db, repo, dataDir, actor, apply = false, log
       const snap = JSON.parse(live.snapshot_json), text = snap && snap.library && Array.isArray(snap.library.texts) ? snap.library.texts[0] : null;
       if (!text) { items.push({ ...out, status: 'not_public' }); log(items[items.length - 1]); continue; }   // purged
       const passport = text.source_meta && text.source_meta.source && text.source_meta.source.audio;
-      const layer = wordTimingLayer(text.rows || [], passport, asrWordsFromZip(bytes));
+      const layer = wordTimingLayer(text.rows || [], passport, asrWordsFromZip(bytes), undefined, text.source_meta?.word_timing_excluded_rows);
       out.rows = (text.rows || []).length; out.rowsWithWords = layer ? layer.rows.length : 0;
       if (!layer) out.status = 'no_words';
       else if (same(layer, text.source_meta.word_timing)) out.status = 'same';

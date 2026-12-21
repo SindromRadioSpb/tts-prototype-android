@@ -53,7 +53,7 @@ async function setup(t, zip = asrZip()) {
   const tools = createEditorTools({ ws, queue, dailyPublisher, now: () => clock.now, later: () => {} });
   const call = (name, args = {}) => tools.call(ACTOR, name, args);
   const { work_id } = await call('media_take_job', { job_id: job.job_id });
-  return { repo, queue, job, call, work_id, db, dir };
+  return { repo, queue, job, call, work_id, db, dir, dailyPublisher };
 }
 const textOf = async (h, m) => { const x = await h.repo.getPublicWork(m.slug, m.workId); const s = typeof x.snapshot === 'string' ? JSON.parse(x.snapshot) : (x.snapshot || x.item.snapshot); return (typeof s === 'string' ? JSON.parse(s) : s).library.texts[0]; };
 

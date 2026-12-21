@@ -20,11 +20,14 @@ test('asrWordsFromZip without words gives an empty list', () => {
   assert.deepEqual(MediaJob.asrWordsFromZip(asrZip(SEGS.map(({ words, ...s }) => s))), []);
 });
 
-async function archiveBytes() {
+async function archiveBytes(quality = null) {
   const segments = MediaJob.segmentsFromAsrZip(asrZip()).segments;
   const rows = Object.fromEntries(ROWS.map((r, i) => [segments[i].i, r]));
-  const { bytes } = await buildMediaArchive({ job: { job_id: 'job_1', video_id: VIDEO, url: 'https://youtu.be/' + VIDEO, title: 'Сюжет' }, segments, audio: null, rows, exportedAt: '2026-12-15T08:00:00.000Z' });
-  return bytes;
+  const { bytes, input } = await buildMediaArchive({ job: { job_id: 'job_1', video_id: VIDEO, url: 'https://youtu.be/' + VIDEO, title: 'Сюжет' }, segments, audio: null, rows, exportedAt: '2026-12-15T08:00:00.000Z' });
+  if(!quality)return bytes;
+  input.quality_report={...input.quality_report,...quality};
+  const files=await require('../public/js/portable-learning-package-core').buildPackageFiles(input,{mode:'snapshot',exported_at:'2026-12-15T08:00:00.000Z',app_version:'editor-connector'});
+  return Buffer.from(await require('../public/js/studio-portable-learning-package').zipFiles(files,'nodebuffer'));
 }
 
 test('inspectArchive puts word timing into source_meta for matching rows', async () => {
@@ -64,4 +67,63 @@ test('publish still works when the ASR has no word timing', async t => {
   const r = await h.call('media_publish', { work_id: h.work_id });
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal((await textOf(h, r.material)).source_meta.word_timing, undefined);
+});
+
+
+test('explicit final row-only indices suppress even exact matching words; preserve original timing and other rows',async()=>{
+  const opts={mode:'youtube',youtubeUrl:'https://youtu.be/'+VIDEO,asrWords:MediaJob.asrWordsFromZip(asrZip())};
+  const before=await MaterialArchive.inspectArchive(await archiveBytes(),opts);
+  const after=await MaterialArchive.inspectArchive(await archiveBytes({required_row_only_indices:[0]}),opts);
+  const a=after.snapshot.library.texts[0],b=before.snapshot.library.texts[0];
+  assert.deepEqual(a.source_meta.word_timing_excluded_rows,[0]);
+  assert.deepEqual(a.source_meta.word_timing.rows,b.source_meta.word_timing.rows.filter(r=>r.o!==0));
+  assert.deepEqual(a.source_meta.source.audio.timing,b.source_meta.source.audio.timing);
+  assert.deepEqual(a.rows,b.rows);assert.equal(after.wordTimingRows,1);
+  const covered=await MaterialArchive.inspectArchive(await archiveBytes({required_row_only_indices:[2,0]}),opts);
+  assert.equal(covered.wordTimingRows,0);assert.equal(covered.snapshot.library.texts[0].source_meta.word_timing,undefined);
+  assert.deepEqual(covered.snapshot.library.texts[0].source_meta.word_timing_excluded_rows,[0,2]);
+});
+
+test('row-only metadata must name existing final table rows, never ASR indices; invalid shapes fail even with no word timing',async()=>{
+  for(const bad of [[-1],[3],[0,0],['0'],[0.5],null,true,{0:true},[{order_index:0}]]){
+    await assert.rejects(async()=>MaterialArchive.inspectArchive(await archiveBytes({required_row_only_indices:bad}),{youtubeUrl:'https://youtu.be/'+VIDEO}),{code:'MATERIAL_WORD_TIMING_OPT_OUT_INVALID'});
+  }
+});
+
+test('quality report cannot grant positive timing; unrelated uncertain_rows journal and old packages do not suppress',async()=>{
+  const opts={youtubeUrl:'https://youtu.be/'+VIDEO,asrWords:MediaJob.asrWordsFromZip(asrZip())};
+  const base=await MaterialArchive.inspectArchive(await archiveBytes(),opts);
+  const fake=await MaterialArchive.inspectArchive(await archiveBytes({uncertain_rows:[0],word_timing:{schema:'row-word-timing-v1',rows:[{o:1,k:'fake',t:0,w:[1,2]}]}}),opts);
+  assert.deepEqual(fake.snapshot.library.texts[0].source_meta.word_timing,base.snapshot.library.texts[0].source_meta.word_timing);
+  assert.equal(fake.snapshot.library.texts[0].source_meta.word_timing_excluded_rows,undefined);
+  const noSource=await MaterialArchive.inspectArchive(await archiveBytes({required_row_only_indices:[0],word_timing:{schema:'row-word-timing-v1',rows:[{o:2,t:0,w:[1,2]}]}}),{youtubeUrl:'https://youtu.be/'+VIDEO});
+  assert.equal(noSource.wordTimingRows,0);
+  assert.equal(noSource.snapshot.library.texts[0].source_meta.word_timing,undefined);
+});
+
+test('row-only opt-out wins over recovered words and preserves lexical and interval validation',async()=>{
+  const bytes=await archiveBytes({required_row_only_indices:[0]});
+  const words=MediaJob.asrWordsFromZip(asrZip());
+  const recovered=new Map([[0,words.slice(0,2)],[2,[{...words[6],s:1},words[7]]]]);
+  const out=await MaterialArchive.inspectArchive(bytes,{youtubeUrl:'https://youtu.be/'+VIDEO,asrWords:words,recoveredWords:recovered});
+  assert.equal(out.wordTimingRows,0);
+});
+
+test('real queue publication persists opt-out and backfill does not reintroduce karaoke',async t=>{
+  const h=await setup(t);
+  const bytes=await archiveBytes({required_row_only_indices:[0]});
+  const result=await h.dailyPublisher.publish(h.job.job_id,'ned_1',bytes);
+  assert.equal(result.job.status,'published');
+  const text=await textOf(h,result.material);
+  assert.deepEqual(text.source_meta.word_timing_excluded_rows,[0]);
+  assert.deepEqual(text.source_meta.word_timing.rows.map(x=>x.o),[2]);
+  const backfill=await require('../publication/wordTimingBackfill').backfillWordTiming({db:h.db,repo:h.repo,dataDir:h.dir,actor:{id:'owner',role:'owner'},apply:true});
+  assert.equal(backfill.items[0].status,'same');
+  assert.deepEqual((await textOf(h,result.material)).source_meta.word_timing.rows.map(x=>x.o),[2]);
+});
+
+test('row-only report does not excuse foreign video or expected original ASR binding',async()=>{
+  const bytes=await archiveBytes({required_row_only_indices:[0]});
+  await assert.rejects(MaterialArchive.inspectArchive(bytes,{youtubeUrl:'https://youtu.be/xxxxxxxxxxx'}),{code:'MATERIAL_SOURCE_MISMATCH'});
+  await assert.rejects(MaterialArchive.inspectArchive(bytes,{youtubeUrl:'https://youtu.be/'+VIDEO,expectedAsrSha:'a'.repeat(64),expectedAudioSha:'b'.repeat(64),verifyAsrSegments:()=>true}),{code:'MATERIAL_ASR_REVISION_MISMATCH'});
 });

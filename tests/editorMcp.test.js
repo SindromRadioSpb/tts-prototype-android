@@ -93,6 +93,9 @@ test('editor_instructions returns the workflow and the current dot tasks', async
   const h = await harness(); t.after(h.close);
   const w = out(await h.call('editor_instructions', { topic: 'workflow' }));
   assert.match(w.version, /^[0-9a-f]{12}$/); assert.match(w.text, /editor_status/);
+  assert.match(w.text, /best available/);
+  assert.match(w.text, /личным заданиям mentor_private/);
+  assert.match(w.text, /Не задерживай выпуск допущенного задания/);
   assert.match(out(await h.call('editor_instructions', { topic: 'news' })).text, /^# Задание для dot/);
   assert.equal(out(await h.call('editor_instructions', { topic: 'media' })).version, 'mv1');
   assert.equal((await h.call('editor_instructions', { topic: 'x' })).body.result.isError, true);
