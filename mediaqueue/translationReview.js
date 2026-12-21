@@ -19,7 +19,7 @@ function project(snapshot, sourceEvidence, recoveredWords = null) {
   const captions = new Map((source?.segments || []).map(s => [s.caption_segment_id,s]));
   const byIndex = new Map((source?.segments || []).map(s => [Number(s.i),s]));
   const windows = validatedSegments(sourceEvidence,30000).map((s,i)=>({
-    i, start:Math.round(s.start*1000), end:Math.round(s.end*1000), text:compact(s.text)
+    i:sourceEvidence.sourceIndices?.[i]??i, start:Math.round(s.start*1000), end:Math.round(s.end*1000), text:compact(s.text)
   }));
   const signals = [];
   const result = rows.map((r, i) => {

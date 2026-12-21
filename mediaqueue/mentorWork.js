@@ -5,7 +5,7 @@ const { project } = require('./translationReview');
 const media = require('../editor/mediaJob');
 const { sha } = require('./mentorCourse');
 const destinations = require('./mentorDestination');
-const { readSource,matchesRawSegments } = require('./asrEvidence');
+const { readSource,matchesRawSegments,matchesLexicalIntervals } = require('./asrEvidence');
 const {randomUUID}=require('node:crypto');
 const fs = require('node:fs/promises');
 const fields=['he_plain','he_niqqud','translit','translit_ru','ru'];
@@ -60,7 +60,7 @@ function createMentorWork(d) {
     const evidence=readRaw(asr);
     let parsed;
     try { parsed=await inspectArchive(bytes,{mode:'youtube',youtubeUrl:job.url,
-      ...(job.asr_repair_count>0||evidence.targeted?{expectedAsrSha:job.asr_zip_sha256,expectedAudioSha:media.segmentsFromAsrZip(asr).audio?.sha256,verifyAsrSegments:raw=>matchesRawSegments(evidence,raw)}:{} )}); }
+      ...(job.asr_repair_count>0||evidence.targeted||evidence.omitted?.length?{expectedAsrSha:job.asr_zip_sha256,expectedAudioSha:media.segmentsFromAsrZip(asr).audio?.sha256,verifyAsrSegments:raw=>matchesRawSegments(evidence,raw)}:{} )}); }
     catch(e) {
       const code=/^(MATERIAL_|PACKAGE_|ZIP_|MANIFEST_|CANONICAL_|PLAYBACK_)/.test(e.code||'')?e.code:'MATERIAL_ARCHIVE_INVALID';
       throw new MediaQueueError(code,400);
@@ -68,6 +68,8 @@ function createMentorWork(d) {
     if(parsed.videoId!==job.video_id)fail('SOURCE',409);
     const recoveredWords=new Map();
     const view=project(parsed.snapshot,evidence,recoveredWords);
+    if(evidence.omitted?.length && !matchesLexicalIntervals(evidence,view.rows))
+      fail('MATERIAL_ASR_REVISION_MISMATCH',400);
     const text=parsed.snapshot.library.texts[0],rows=text.rows;
     // Targeted editorial decisions do not rewrite the immutable raw track. The
     // reviewed display text must appear verbatim at its original interval, and
@@ -82,7 +84,8 @@ function createMentorWork(d) {
     const timing=wordTimingLayer(rows,text.source_meta.source.audio,media.asrWordsFromZip(asr),recoveredWords,text.source_meta.word_timing_excluded_rows);
     const quality={rows:parsed.rowCount,context:parsed.wordGlossRows,word_timing:timing?.rows.length||0,
       recovered_rows:view.rows.filter(r=>r.raw.some(s=>s.origin==='raw/windows.jsonl')).length,
-      warnings:view.signals.length,accuracy_validated:false};
+      warnings:view.signals.length,accuracy_validated:false,
+      ...(evidence.omitted?.length?{excluded_nonlexical_source_rows:evidence.omitted}: {})};
     return {quality,rows:view.rows,signals:view.signals,recoveredWords};
   }
   async function checkPublication(job, editorId, bytes, approval, sourceBinding=null) {
