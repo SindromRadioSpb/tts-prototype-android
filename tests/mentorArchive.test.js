@@ -11,7 +11,7 @@ const {createOrderWork}=require('../assistant/orderWork');
 const {buildMediaArchive}=require('../editor/mediaArchive');
 const {sha, rank}=require('../mediaqueue/mentorCourse');
 const {dbRun,dbGet}=require('../db/newsRepo');
-const migrations=[20,56,57,58,63,67,68,69,78,99,100,101,102,103,105,112,114,122,123,124,125,130,132,133];
+const migrations=[20,56,57,58,63,67,68,69,78,99,100,101,102,103,105,112,114,122,123,124,125,130,132,133,134];
 const name='sYd4zgR7f6w';
 const editor={user_id:'owner',role:'editor',target:'editor:ed'};
 const user={role:'user',user_id:'owner'};
@@ -28,7 +28,7 @@ function sample(video_id=name,position=1,source={schema_version:1,segments},wind
  const bytes=z.toBuffer();
  return [{video_id,position,playlist_id:'PL1234567890',playlist:'Demo',title:'Test '+position,url:'https://www.youtube.com/watch?v='+video_id,duration_sec:4,sha256:sha(bytes)},bytes];
 }
-async function setup(t,fixtureVideo=name){
+async function setup(t,fixtureVideo=name,clock=null){
  const db=new sqlite3.Database(':memory:'),dir=fs.mkdtempSync(path.join(os.tmpdir(),'lp-asr-plan-'));
  t.after(async()=>{await new Promise(r=>db.close(r));fs.rmSync(dir,{recursive:true,force:true});});
  const exec=s=>new Promise((resolve,reject)=>db.exec(s,e=>e?reject(e):resolve()));
@@ -44,6 +44,7 @@ async function setup(t,fixtureVideo=name){
  const publisher=createDailyPublisher({repo:publication,queue,ownerActor,mentor:()=>lib});
  const work=createOrderWork({repo:createOrdersRepo({db}),artifacts:{hasConsentVersioned:async()=>({ok:true}),put:async(u,via,data)=>{delivered.push({u,via,data});return {ok:true};}}});
  lib=createMentorLibrary({db,dataDir:dir,publication,queue,ownerActor,work,consent:async()=>true,
+    ...(clock?{now:()=>clock.value}:{}),
     known:async()=>({manual:{'שלום#noun':'known','עולם#noun':'learning'}}),publish:publisher.publish});
  const token='lppl_'+'a'.repeat(64);
  await lib.link('owner',sha(token));
@@ -706,4 +707,128 @@ test('owner-requested repair accepts exact audio-only proof but not changed inve
  assert.equal((await h.queue.get(jid)).asr_zip_sha256,oldAsr);
  await h.queue.repair.confirm(jid,key,'owner',{owner_token:await ownerToken(h,key),expected_asr_sha256:oldAsr,candidate_asr_sha256:proof.zip_sha256});
  assert.equal((await h.queue.get(jid)).asr_zip_sha256,proof.zip_sha256);
+});
+
+const HANDOFF_TEST_NOW=Date.parse('2026-12-21T02:00:00.000Z');
+const handoffOp=(clock, digit='a')=>'h1_'+clock.value+'_'+digit.repeat(32);
+const handoffBody=h=>({ids:[h.asset.asset_id],playlist_id:h.demo[0].playlist_id,course:false});
+const handoffCount=async h=>(await dbGet(h.db,"SELECT count(*) n FROM mentor_batches WHERE kind='handoff'")).n;
+const operationCount=async h=>(await dbGet(h.db,"SELECT count(*) n FROM mentor_handoff_operations")).n;
+function postHandoffInProcess(h, token, body, method="handoff"){
+ const {mountMentorRoutes}=require('../mediaqueue/mentorRoutes');
+ let stack;
+ const app={get(){},post(route,...handlers){if(route==='/api/mentor-archive/device/'+method)stack=handlers;}};
+ const pass=(r,s,n)=>n();
+ mountMentorRoutes(app,{service:()=>h.lib,limit:pass,uploadLimit:pass});
+ assert.equal(stack.length,4);
+ // Use the real authentication and route response adapters without opening a network socket.
+ const [rate,authenticate,_alreadyParsedJson,route]=stack;
+ return new Promise((resolve,reject)=>{
+  const req={body,get:k=>k.toLowerCase()==='authorization'&&token?'Bearer '+token:null};
+  const res={statusCode:200,headersSent:false,headers:{},set(k,v){this.headers[k]=v;return this;},
+   status(n){this.statusCode=n;return this;},json(data){this.headersSent=true;resolve({status:this.statusCode,data,headers:this.headers});}};
+  const call=(fn,next)=>{try{Promise.resolve(fn(req,res,next)).catch(reject);}catch(e){reject(e);}};
+  call(rate,()=>call(authenticate,()=>call(route)));
+ });
+}
+test('device handoff idempotency: concurrent and lost-response replay returns one inert draft',async t=>{
+ const clock={value:HANDOFF_TEST_NOW},h=await setup(t,name,clock);
+ const cap=await postHandoffInProcess(h,h.token,{playlist_id:h.demo[0].playlist_id},"status");
+ assert.deepEqual(cap.data.capabilities,{handoff_operation_v1:true});
+ assert.equal(await handoffCount(h),0);assert.equal(await operationCount(h),0);
+ const body={...handoffBody(h),operation_id:handoffOp(clock),course:true};
+ const out=await Promise.all(Array.from({length:8},()=>postHandoffInProcess(h,h.token,body)));
+ assert.ok(out.every(x=>x.status===200&&x.headers['Cache-Control']==='private, no-store'&&x.data.ok));
+ assert.equal(new Set(out.map(x=>x.data.batch_id)).size,1);
+ assert.equal(out.filter(x=>x.data.replayed===false).length,1);
+ assert.equal(out.filter(x=>x.data.replayed===true).length,7);
+ // Discard the first response to model a client reissuing after a transport failure.
+ const retry=await postHandoffInProcess(h,h.token,body);
+ assert.equal(retry.data.batch_id,out[0].data.batch_id);
+ assert.equal(retry.data.url,out[0].data.url);
+ assert.equal(retry.data.replayed,true);
+ assert.equal(await handoffCount(h),1);
+ assert.equal(await operationCount(h),1);
+ assert.equal(await h.queue.nextForDot('ed'),null);
+ const draft=await h.lib.batch('owner',retry.data.batch_id);
+ assert.equal(draft.kind,'handoff');assert.deepEqual(draft.ids,body.ids);assert.equal(draft.course,true);
+});
+test('device handoff idempotency: immutable order, mode and playlist conflict for same key',async t=>{
+ const clock={value:HANDOFF_TEST_NOW},h=await setup(t,name,clock),other=await h.lib.ingest(h.pc,...sample('ER9sX-k8lJo',2));
+ const body={...handoffBody(h),ids:[h.asset.asset_id,other.asset_id],operation_id:handoffOp(clock)};
+ await h.lib.handoff(h.pc,body);
+ for(const change of [{course:true},{playlist_id:'PL0987654321'},{ids:[...body.ids].reverse()},{ids:[h.asset.asset_id]}]){
+  const out=await postHandoffInProcess(h,h.token,{...body,...change});
+  assert.equal(out.status,409);assert.equal(out.data.error,'MENTOR_HANDOFF_CONFLICT');assert.equal(out.data.batch_id,undefined);
+ }
+ assert.equal(await handoffCount(h),1);assert.equal(await operationCount(h),1);
+ const future={value:clock.value+6*60*1000};
+ for(const change of [{operation_id:'unsafe'},{operation_id:handoffOp(future)},{course:'true'},
+                      {ids:[body.ids[0],body.ids[0]]},{new_field:'not protocol v1'}]){
+  const out=await postHandoffInProcess(h,h.token,{...body,...change});
+  assert.equal(out.status,400);assert.equal(out.data.error,'MENTOR_HANDOFF_OPERATION');
+ }
+});
+test('device handoff idempotency: receipts are scoped to exact owner and device and recheck auth',async t=>{
+ const clock={value:HANDOFF_TEST_NOW},h=await setup(t,name,clock);
+ const body={...handoffBody(h),operation_id:handoffOp(clock)};
+ const old=await h.lib.handoff(h.pc,body);
+ const secondToken='lppl_'+'b'.repeat(64),otherToken='lppl_'+'c'.repeat(64);
+ await h.lib.link('owner',sha(secondToken));await h.lib.link('other',sha(otherToken));
+ const second=await h.lib.device(secondToken),other=await h.lib.device(otherToken);
+ for(const key of [secondToken,otherToken]){
+  const out=await postHandoffInProcess(h,key,body);
+  assert.equal(out.status,400);assert.equal(out.data.error,'MENTOR_SELECTION');assert.equal(out.data.batch_id,undefined);
+ }
+ await assert.rejects(h.lib.handoff({user_id:'other',device_id:h.pc.device_id},body),{code:'MENTOR_PAIR'});
+ const newOwnerAsset=await h.lib.ingest(other,...h.demo);
+ const distinct=await h.lib.handoff(other,{...body,ids:[newOwnerAsset.asset_id]});
+ assert.notEqual(distinct.batch_id,old.batch_id);
+ await assert.rejects(h.lib.batch('other',old.batch_id),{code:'MENTOR_NOT_FOUND'});
+ const allowedSecond=await h.lib.ingest(second,...sample('ER9sX-k8lJo',2));
+ const deviceDraft=await h.lib.handoff(second,{...body,ids:[allowedSecond.asset_id]});
+ assert.notEqual(deviceDraft.batch_id,old.batch_id);
+ await h.lib.revoke('owner',h.pc.device_id);
+ await assert.rejects(h.lib.handoff(h.pc,body),{code:'MENTOR_PAIR'});
+ const revoked=await postHandoffInProcess(h,h.token,body);
+ assert.equal(revoked.status,401);assert.equal(revoked.data.error,'MENTOR_PAIR');
+ const cap=await postHandoffInProcess(h,h.token,{playlist_id:body.playlist_id},"status");
+ assert.equal(cap.status,401);assert.equal(cap.data.capabilities,undefined);
+ assert.equal(await handoffCount(h),3);
+});
+test('device handoff idempotency: deleted/expired draft never recreated with the same operation ID',async t=>{
+ const clock={value:HANDOFF_TEST_NOW},h=await setup(t,name,clock);
+ const body={...handoffBody(h),operation_id:handoffOp(clock)};
+ const first=await h.lib.handoff(h.pc,body);
+ await dbRun(h.db,'DELETE FROM mentor_batches WHERE batch_id=?',[first.batch_id]);
+ assert.equal(await operationCount(h),1);
+ await assert.rejects(h.lib.handoff(h.pc,body),{code:'MENTOR_HANDOFF_EXPIRED'});
+ assert.equal(await handoffCount(h),0);
+ clock.value+=86400000;
+ const fresh=await h.lib.handoff(h.pc,{...body,operation_id:handoffOp(clock,'e')});
+ assert.notEqual(fresh.batch_id,first.batch_id);assert.equal(await operationCount(h),1);
+ const expired=await postHandoffInProcess(h,h.token,body);
+ assert.equal(expired.status,409);assert.equal(expired.data.error,'MENTOR_HANDOFF_EXPIRED');
+ assert.equal(await handoffCount(h),1);assert.equal(await operationCount(h),1);
+});
+test('device handoff idempotency migration rollback preserves old archives and omitted-key behavior',async t=>{
+ const h=await setup(t);
+ const withKey=await h.lib.handoff(h.pc,{...handoffBody(h),operation_id:handoffOp({value:Date.now()})});
+ await dbRun(h.db,fs.readFileSync(path.join(__dirname,'../migrations/down/134_mentor_handoff_idempotency.sql'),'utf8'));
+ assert.equal((await h.lib.batch('owner',withKey.batch_id)).kind,'handoff');
+ const first=await h.lib.handoff(h.pc,handoffBody(h)),second=await h.lib.handoff(h.pc,handoffBody(h));
+ assert.notEqual(first.batch_id,second.batch_id);assert.equal(first.replayed,undefined);
+ assert.equal((await h.lib.receipts(h.pc,h.demo[0].playlist_id)).items[0].asset_id,h.asset.asset_id);
+ assert.equal(await h.queue.nextForDot('ed'),null);
+});
+test('device handoff idempotency: transaction rollback never leaves an untracked draft',async t=>{
+ const clock={value:HANDOFF_TEST_NOW},h=await setup(t,name,clock);
+ await dbRun(h.db,"CREATE TRIGGER fixture_reject_receipt BEFORE INSERT ON mentor_handoff_operations BEGIN SELECT RAISE(ABORT,'fixture'); END;");
+ const body={...handoffBody(h),operation_id:handoffOp(clock)};
+ const failed=await postHandoffInProcess(h,h.token,body);
+ assert.equal(failed.status,500);assert.equal(failed.data.error,'MENTOR_INTERNAL');assert.equal(failed.data.batch_id,undefined);
+ assert.equal(await handoffCount(h),0);assert.equal(await operationCount(h),0);
+ await dbRun(h.db,'DROP TRIGGER fixture_reject_receipt');
+ const fresh=await h.lib.handoff(h.pc,body);
+ assert.equal(fresh.replayed,false);assert.equal(await handoffCount(h),1);assert.equal(await operationCount(h),1);
 });
