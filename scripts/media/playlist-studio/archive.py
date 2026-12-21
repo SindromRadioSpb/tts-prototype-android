@@ -1,10 +1,12 @@
 """Local, resumable playlist archive. No account, server or publishing capability."""
 import datetime
+import contextlib
 import asr_preflight
 from audio_only_preflight import CAPTION_INVENTORY_HOLDS, inventory_for_missing_caption
 import json
 import math
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -12,6 +14,7 @@ import sys
 import tempfile
 import time
 import zipfile
+import uuid
 
 HERE = Path(__file__).resolve().parent
 if not (HERE / "playlist_catalog.py").is_file():
@@ -63,22 +66,49 @@ class AudioFormatUnavailable(RuntimeError):
     """The requested format is absent; not a network/access error."""
 
 
+class TransientDownloadError(RuntimeError):
+    """Only an ordinary public download's retryable transport failure."""
+
+
+class DownloadPaused(RuntimeError):
+    """User requested pause; existing partial state remains available."""
+
+
+class DownloadRetryExhausted(RuntimeError):
+    """Bounded operation failed, but can resume on an explicit later run."""
+
+
 def execute(cmd, timeout):
-    result = subprocess.run(cmd, capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW,
-                            encoding="utf-8", errors="replace", timeout=timeout)
+    yt = Path(cmd[0]).name.casefold() == "yt-dlp.exe"
+    try:
+        result = subprocess.run(cmd, capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW,
+                                encoding="utf-8", errors="replace", timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        if yt:
+            raise TransientDownloadError("Истекло время ожидания загрузки") from exc
+        raise
     if result.returncode:
         error = result.stderr.strip().splitlines()
         msg = error[-1] if error else "Ошибка загрузки"
         diagnostic = result.stderr.casefold()
-        if "not a bot" in diagnostic or "http error 429" in diagnostic:
+        if "not a bot" in diagnostic or re.search(r"http (?:error|status(?: code)?)[: ]+429\b", diagnostic):
             raise BlockingIOError("YouTube временно приостановил загрузку. Повторите позже.")
         if ("private video" in diagnostic or "sign in" in diagnostic
-                or "http error 403" in diagnostic or "video unavailable" in diagnostic
+                or re.search(r"http (?:error|status(?: code)?)[: ]+(?:401|403)\b", diagnostic)
+                or "video unavailable" in diagnostic
                 or "login required" in diagnostic or "age-restricted" in diagnostic):
             raise RuntimeError("Видео недоступно без входа или удалено")
-        if (Path(cmd[0]).name.casefold() == "yt-dlp.exe"
-                and "requested format is not available" in msg.casefold()):
+        if (yt and "requested format is not available" in msg.casefold()):
             raise AudioFormatUnavailable("Отдельный запрошенный формат недоступен")
+        if yt:
+            http = re.search(r"http (?:error|status(?: code)?)[: ]+(408|502|503|504)\b", diagnostic)
+            if http:
+                raise TransientDownloadError("HTTP " + http.group(1))
+            if any(x in diagnostic for x in ("connection reset", "connection aborted",
+                    "connection was forcibly closed", "timed out", "timeout",
+                    "temporarily unavailable", "fragment not found; unable to continue",
+                    "fragment not found, unable to continue")) or ("fragment" in diagnostic and "unable to continue" in diagnostic):
+                raise TransientDownloadError("Временная ошибка соединения или фрагмента")
         if "unavailable" in msg.casefold():
             raise RuntimeError("Видео недоступно без входа или удалено")
         raise RuntimeError(msg.split("http")[0].strip()[:180] or "Не удалось получить файл")
@@ -119,7 +149,7 @@ def download_file(folder, vid, video, *, combined_audio=False, expected_duration
     if not VIDEO_ID.fullmatch(vid):
         raise ValueError("Некорректный идентификатор видео")
     # Fixed single-video URL and output path. Never run a playlist in download mode.
-    args = ["yt-dlp.exe", *FLAGS, "--encoding", "utf-8", "--no-playlist", "--no-progress", "--no-overwrites", "--abort-on-unavailable-fragments",
+    args = ["yt-dlp.exe", *FLAGS, "--encoding", "utf-8", "--no-playlist", "--no-progress", "--no-overwrites", "--abort-on-unavailable-fragments", "--continue",
             "--match-filter", ("!is_live & !is_upcoming & !post_live & availability =? public"
                                if combined_audio else "!is_live & !is_upcoming & !post_live"),
             "--ffmpeg-location", str(tool.FFMPEG.parent), "-P", str(folder), "-o", FORMAT,
@@ -131,7 +161,7 @@ def download_file(folder, vid, video, *, combined_audio=False, expected_duration
     if not output:
         raise RuntimeError("Прямой эфир или недоступная запись")
     path = Path(output.splitlines()[-1])
-    if (path.parent.resolve() != folder.resolve() or path.stem != vid or path.is_symlink()
+    if (path.parent.resolve() != folder.resolve() or path.stem != vid or not safe_regular(path)
             or (combined_audio and path.suffix != ".mp4") or not valid_file(path, video, expected_duration)):
         raise RuntimeError("Не удалось проверить дорожки, длительность или завершённость файла")
     return path
@@ -146,22 +176,161 @@ def commit_new_file(temp, final):
             temp.rename(final)
         else:
             os.link(temp, final)
+            temp.unlink()
     except FileExistsError:
         raise RuntimeError("Сохранённый файл не будет перезаписан") from None
     return final
 
 
-def download(folder, vid, video, *, combined_audio=False, expected_duration=None):
-    if not VIDEO_ID.fullmatch(vid):
-        raise ValueError("Некорректный идентификатор видео")
+def safe_regular(path):
+    return path.is_file() and not folders.linked(path) and path.stat().st_nlink == 1
+
+
+@contextlib.contextmanager
+def download_lock(folder):
+    """Kernel-held per-video lock, released even after process termination."""
+    if not folder.is_dir() or folders.linked(folder):
+        raise RuntimeError("Небезопасная папка загрузки")
+    lock = folder / ".lp-download.lock"
+    if lock.exists() and not safe_regular(lock) or folders.linked(lock):
+        raise RuntimeError("Небезопасный файл блокировки")
+    fd = os.open(lock, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+                 | getattr(os, "O_NOINHERIT", 0), 0o600)
+    with os.fdopen(fd, "r+b") as handle:
+        if not safe_regular(lock):
+            raise RuntimeError("Небезопасный файл блокировки")
+        try:
+            if os.name == "nt":
+                import msvcrt
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            raise RuntimeError("Загрузка этого видео уже выполняется") from exc
+        try:
+            yield
+        finally:
+            if os.name == "nt":
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+def stage_owner(folder, vid, route, expected_duration):
+    if not VIDEO_ID.fullmatch(vid) or route not in ("a", "v", "c"):
+        raise ValueError("Некорректный идентификатор видео или режим")
+    if expected_duration is not None and not duration_matches(float(expected_duration), expected_duration):
+        raise ValueError("Некорректная длительность видео")
+    return {"version": 1, "folder": str(folder.resolve()), "video_id": vid,
+            "url": "https://www.youtube.com/watch?v=" + vid, "route": route,
+            "selector": {"a": AUDIO, "v": VIDEO, "c": COMBINED_AUDIO}[route],
+            "expected_duration": expected_duration}
+
+
+def bound_stage(folder, vid, route, expected_duration):
+    owner = stage_owner(folder, vid, route, expected_duration)
+    stage = folder / (".download-" + vid + "-" + route)
+    marker = stage / "owner.json"
+    try:
+        stage.mkdir()
+    except FileExistsError:
+        if (not stage.is_dir() or folders.linked(stage) or stage.resolve().parent != folder.resolve()
+                or not safe_regular(marker) or read(marker) != owner):
+            raise RuntimeError("Архив возобновления не соответствует выбранному видео; файлы оставлены без изменений")
+    else:
+        temp_marker = stage / "owner.tmp"
+        with temp_marker.open("x", encoding="utf-8") as f:
+            json.dump(owner, f, ensure_ascii=False, allow_nan=False)
+            f.flush()
+            os.fsync(f.fileno())
+        commit_new_file(temp_marker, marker)
+    # Admit only exact downloader-owned names; reject unexpected links, folders,
+    # data files and hardlinks rather than risk modifying somebody else's file.
+    media_ext = r"(?:mp4|m4a|webm|opus|ogg|aac|mp3|mkv|mov|ts)"
+    candidate = re.compile(re.escape(vid) + r"(?:\.f[\w-]+)?(?:\.temp)?\." + media_ext +
+                           r"(?:\.part(?:-Frag\d+(?:\.part)?)?|\.ytdl|\.temp)?")
+    quarantined = re.compile(r"failed-[0-9a-f]{32}-" + re.escape(vid) + r"(?:\.f[\w-]+)?(?:\.temp)?\.(?:" + media_ext + r"|json)")
+    for item in stage.iterdir():
+        if not safe_regular(item) or not (item.name in ("owner.json","attempts.jsonl","verified-combined.json")
+                or candidate.fullmatch(item.name) or quarantined.fullmatch(item.name)):
+            raise RuntimeError("Неизвестный файл в папке возобновления; данные оставлены без изменений")
+    return stage
+
+
+def quarantine_final(stage, vid):
+    # Never resume an apparently complete file after a failed command. Preserve
+    # it byte-for-byte separately; genuine .part/.ytdl companions remain.
+    final = re.compile(re.escape(vid) + r"(?:\.f[\w-]+)?(?:\.temp)?\.(?:mp4|m4a|webm|opus|ogg|aac|mp3|mkv|mov|ts)")
+    for p in stage.iterdir():
+        if final.fullmatch(p.name) and p.suffix.casefold() not in (".part",".ytdl",".temp"):
+            if not safe_regular(p):
+                raise RuntimeError("Небезопасный файл в папке возобновления")
+            p.rename(stage / ("failed-" + uuid.uuid4().hex + "-" + p.name))
+
+
+def record_attempt(stage, attempts, **record):
+    record["at"] = datetime.datetime.now().isoformat(timespec="seconds")
+    log = stage / "attempts.jsonl"
+    if log.exists() and not safe_regular(log) or folders.linked(log):
+        raise RuntimeError("Небезопасный журнал загрузки")
+    with log.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(record, ensure_ascii=False) + "\n")
+        f.flush()
+        os.fsync(f.fileno())
+    if attempts is not None:
+        attempts.append(record)
+
+
+def retry_download(stage, vid, route, expected_duration, report, stop, attempts):
+    # Any step in this operation is capped at three external attempts. A new
+    # explicit user run can resume the same pinned partial bytes.
+    operation = uuid.uuid4().hex
+    if stop is not None and stop.is_set():
+        raise DownloadPaused("Загрузка приостановлена; незавершённые данные сохранены")
+    quarantine_final(stage, vid)
+    for n in range(1, 4):
+        if stop is not None and stop.is_set():
+            raise DownloadPaused("Загрузка приостановлена; незавершённые данные сохранены")
+        report(f"Загрузка: попытка {n}/3")
+        began = time.monotonic()
+        record_attempt(stage, None, operation=operation, route=route, attempt=n, status="started")
+        try:
+            path = download_file(stage, vid, route != "a", combined_audio=route == "c",
+                                 expected_duration=expected_duration)
+        except (RuntimeError, OSError, subprocess.TimeoutExpired) as exc:
+            record_attempt(stage, attempts, operation=operation, route=route, attempt=n,
+                           status="retryable" if isinstance(exc,TransientDownloadError) else "failed",
+                           reason=str(exc)[:160], seconds=round(time.monotonic()-began,3))
+            quarantine_final(stage, vid)
+            if not isinstance(exc, TransientDownloadError):
+                raise
+            if n == 3:
+                raise DownloadRetryExhausted("Три попытки загрузки не удались: " + str(exc)
+                                   + ". Данные незавершённой загрузки сохранены, если они получены; можно продолжить.") from exc
+            delay = n * 2
+            report(f"Временная ошибка: {exc}. Повтор через {delay} с (попытка {n+1}/3).")
+            if stop is not None:
+                if stop.wait(delay):
+                    raise DownloadPaused("Загрузка приостановлена; незавершённые данные сохранены")
+            else:
+                time.sleep(delay)
+        else:
+            record_attempt(stage, attempts, operation=operation, route=route, attempt=n,
+                           status="verified", seconds=round(time.monotonic()-began,3))
+            return path
+
+
+def download(folder, vid, video, *, combined_audio=False, expected_duration=None,
+             report=lambda _s: None, stop=None, attempts=None):
     if combined_audio:
-        # Caller owns the unique private staging directory.
-        return download_file(folder, vid, video, combined_audio=True,
-                             expected_duration=expected_duration)
-    # Ordinary download too: yt-dlp must never leave an unfinished final in
-    # the archive directory (especially when a fragment request fails).
-    with tempfile.TemporaryDirectory(prefix=".download-", dir=folder) as td:
-        path = download_file(Path(td), vid, video, expected_duration=expected_duration)
+        raise ValueError("Резервное видео скачивается только внутри закрытой папки")
+    route = "v" if video else "a"
+    with download_lock(folder):
+        stage = bound_stage(folder, vid, route, expected_duration)
+        path = retry_download(stage, vid, route, expected_duration, report, stop, attempts)
         return commit_new_file(path, folder / path.name)
 
 
@@ -173,42 +342,62 @@ def timed(timings, key, fn):
         timings[key] = round(time.monotonic() - start, 3)
 
 
-def download_combined_audio(folder, vid, timings, report, expected_duration=None):
-    if not VIDEO_ID.fullmatch(vid):
-        raise ValueError("Некорректный идентификатор видео")
+def download_combined_audio(folder, vid, timings, report, expected_duration=None, stop=None, attempts=None):
     final = folder / (vid + ".m4a")
     if final.exists() or final.is_symlink():
         raise RuntimeError("Сохранённое аудио не будет перезаписано")
     report("Отдельной аудиодорожки нет. Скачиваю общедоступное видео для извлечения звука…")
     try:
-        # A unique staging directory owns both the combined file and the extraction.
-        # Never expose the combined file as a saved video or replace an archived file.
-        with tempfile.TemporaryDirectory(prefix=".audio-", dir=folder) as td:
-            staging = Path(td)
-            combined = timed(timings, "audio_combined_download",
-                             lambda: download(staging, vid, True, combined_audio=True,
-                                              expected_duration=expected_duration))
-            temp = staging / (vid + ".m4a")
+        with download_lock(folder):
+            stage = bound_stage(folder, vid, "c", expected_duration)
+            combined = stage / (vid + ".mp4")
+            receipt = stage / "verified-combined.json"
+            proof = read(receipt)
+            if not (isinstance(proof,dict) and safe_regular(combined)
+                    and proof == {"file": combined.name, "sha256": tool.digest(combined)}
+                    and valid_file(combined, True, expected_duration)):
+                combined = timed(timings, "audio_combined_download",
+                    lambda: retry_download(stage, vid, "c", expected_duration, report, stop, attempts))
+                # Immutable receipt for a verified complete combined file. A
+                # stale/corrupt receipt is not reused or overwritten silently.
+                if receipt.exists():
+                    receipt.rename(stage / ("failed-" + uuid.uuid4().hex + "-" + vid + ".json"))
+                with receipt.open("x",encoding="utf-8") as f:
+                    json.dump({"file":combined.name,"sha256":tool.digest(combined)},f)
+                    f.flush()
+                    os.fsync(f.fileno())
+            else:
+                report("Использую ранее проверенное видео для извлечения звука…")
+            if stop is not None and stop.is_set():
+                raise DownloadPaused("Загрузка приостановлена; проверенное видео сохранено")
             def extract():
-                execute([str(tool.FFMPEG), "-nostdin", "-v", "error", "-n", "-i", str(combined),
-                         "-map", "0:a:0", "-c:a", "copy", "-vn", str(temp)], 300)
-                if temp.is_symlink() or not valid_file(temp, False, expected_duration):
-                    raise RuntimeError("Извлечённое аудио не прошло проверку")
-                return commit_new_file(temp, final)
+                with tempfile.TemporaryDirectory(prefix=".audio-", dir=folder) as td:
+                    temp = Path(td) / (vid + ".m4a")
+                    execute([str(tool.FFMPEG), "-nostdin", "-v", "error", "-n", "-i", str(combined),
+                             "-map", "0:a:0", "-c:a", "copy", "-vn", str(temp)], 300)
+                    if not valid_file(temp, False, expected_duration):
+                        raise RuntimeError("Извлечённое аудио не прошло проверку")
+                    result = commit_new_file(temp, final)
+                    # Only this tool-owned verified temporary AV is removed,
+                    # and only after successful atomic publication of audio.
+                    combined.unlink()
+                    receipt.unlink()
+                    return result
             return timed(timings, "audio_combined_extract", extract)
-    except BlockingIOError:
+    except (BlockingIOError, DownloadPaused, DownloadRetryExhausted):
         raise
     except (RuntimeError, subprocess.TimeoutExpired, OSError) as exc:
         raise RuntimeError("Отдельной аудиодорожки нет; резервный формат: " + str(exc)[:135]) from exc
 
 
-def acquire(folder, vid, mode, timings, report, expected_duration=None):
+def acquire(folder, vid, mode, timings, report, expected_duration=None, stop=None, attempts=None):
     video = folder / (vid + ".mp4")
     audio = next((folder / (vid + "." + ext) for ext in CACHED if (folder / (vid + "." + ext)).exists()), None)
     if mode != "audio":
         report("Проверяю видео со звуком…")
         if not video.exists():
-            video = timed(timings, "video_download", lambda: download(folder, vid, True, expected_duration=expected_duration))
+            video = timed(timings, "video_download", lambda: download(folder, vid, True, expected_duration=expected_duration, report=report,
+                                                                            stop=stop, attempts=attempts))
         elif not valid_file(video, True, expected_duration):
             raise RuntimeError("Сохранённое видео неполное или повреждено. Для восстановления нужна проверка; файл оставлен без изменений.")
         if mode == "video":
@@ -232,9 +421,10 @@ def acquire(folder, vid, mode, timings, report, expected_duration=None):
         return timed(timings, "extract_audio", extract)
     report("Скачиваю аудио…")
     try:
-        return timed(timings, "audio_download", lambda: download(folder, vid, False, expected_duration=expected_duration))
+        return timed(timings, "audio_download", lambda: download(folder, vid, False, expected_duration=expected_duration, report=report,
+                                                                            stop=stop, attempts=attempts))
     except AudioFormatUnavailable:
-        return download_combined_audio(folder, vid, timings, report, expected_duration)
+        return download_combined_audio(folder, vid, timings, report, expected_duration, stop, attempts)
 
 
 def archived(folder, source):
@@ -309,10 +499,10 @@ def process(data, ids, mode, asr, stop, notify):
                 if shutil.disk_usage(root).free < 3 * 1024**3:
                     raise OSError("Свободно менее 3 ГБ. Освободите место и продолжите.")
                 folder = folders.obtain(root, item, style)
-                info = run["results"][vid] = {"title": item["title"], "folder": folder.name, "times": {}, "status": "loading"}
+                info = run["results"][vid] = {"title": item["title"], "folder": folder.name, "times": {}, "download_attempts": [], "status": "loading"}
                 try:
                     source = acquire(folder, vid, mode, info["times"], lambda s: notify(vid, "loading", s),
-                                     item.get("duration_sec"))
+                                     item.get("duration_sec"), stop, info["download_attempts"])
                     info["source"] = source.name
                     existing = archived(folder, source) if asr else None
                     if existing:
@@ -339,6 +529,11 @@ def process(data, ids, mode, asr, stop, notify):
                         checkpoint()
                     else:
                         finish(vid, info, "done", "Скачано")
+                except DownloadPaused as exc:
+                    finish(vid, info, "pending", str(exc))
+                    return run
+                except DownloadRetryExhausted as exc:
+                    finish(vid, info, "pending", str(exc))
                 except BlockingIOError:
                     raise
                 except (RuntimeError, subprocess.TimeoutExpired) as exc:

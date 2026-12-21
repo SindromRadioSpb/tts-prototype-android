@@ -47,7 +47,8 @@ class ArchiveTests(unittest.TestCase):
             audio=folder/(ONE+".m4a")
             with patch.object(archive,"download",return_value=audio) as download:
                 self.assertEqual(archive.acquire(folder,ONE,"audio",{},lambda *_:None),audio)
-                download.assert_called_once_with(folder,ONE,False,expected_duration=None)
+                self.assertEqual(download.call_args.args,(folder,ONE,False))
+                self.assertIsNone(download.call_args.kwargs["expected_duration"])
             for exc in (RuntimeError("unavailable"),BlockingIOError("quota"),
                         RuntimeError("HTTP Error 403")):
                 with patch.object(archive,"download",side_effect=exc) as download:
@@ -122,7 +123,7 @@ class ArchiveTests(unittest.TestCase):
                 final.write_bytes(b"other process")
                 Path(cmd[-1]).write_bytes(b"new audio")
                 return ""
-            with patch.object(archive,"download",side_effect=download),patch.object(archive,"execute",side_effect=extract),patch.object(archive,"valid_file",return_value=True):
+            with patch.object(archive,"download_file",side_effect=download),patch.object(archive,"execute",side_effect=extract),patch.object(archive,"valid_file",return_value=True):
                 with self.assertRaisesRegex(RuntimeError,"не будет перезаписан"):
                     archive.acquire(folder,ONE,"audio",{},lambda *_:None)
             self.assertEqual(final.read_bytes(),b"other process")
@@ -137,7 +138,7 @@ class ArchiveTests(unittest.TestCase):
                 path=stage/(ONE+".mp4")
                 path.write_bytes(b"combined")
                 return path
-            with patch.object(archive,"download",side_effect=download),patch.object(archive,"execute",side_effect=RuntimeError("extract error")):
+            with patch.object(archive,"download_file",side_effect=download),patch.object(archive,"execute",side_effect=RuntimeError("extract error")):
                 with self.assertRaisesRegex(RuntimeError,"extract error"):
                     archive.acquire(folder,ONE,"audio",{},lambda *_:None)
             self.assertFalse((folder/(ONE+".m4a")).exists())
@@ -192,7 +193,7 @@ class ArchiveTests(unittest.TestCase):
                 self.assertEqual(archive.acquire(folder,ONE,"video",{},lambda *_:None,620),final)
                 self.assertEqual(valid.call_args.args[1:],(True,620))
             self.assertEqual(final.read_bytes(),b"new")
-            self.assertFalse(list(folder.glob(".download-*")))
+            self.assertTrue(list(folder.glob(".download-*")))
 
     def test_503_in_new_download_cannot_leave_final_or_partial(self):
         with tempfile.TemporaryDirectory() as td:
@@ -207,7 +208,7 @@ class ArchiveTests(unittest.TestCase):
                     archive.acquire(folder,ONE,"video",{},lambda *_:None,820)
                 self.assertEqual(run.call_count,1)
             self.assertFalse(final.exists())
-            self.assertFalse(list(folder.glob(".download-*")))
+            self.assertTrue(list(folder.glob(".download-*")))
 
     def test_new_download_does_not_hide_preexisting_partial(self):
         with tempfile.TemporaryDirectory() as td:
@@ -223,7 +224,7 @@ class ArchiveTests(unittest.TestCase):
                     archive.download(folder,ONE,True,expected_duration=620)
             self.assertEqual(partial.read_bytes(),b"prior partial")
             self.assertFalse(final.exists())
-            self.assertFalse(list(folder.glob(".download-*")))
+            self.assertTrue(list(folder.glob(".download-*")))
 
     def test_new_download_never_overwrites_final_arriving_concurrently(self):
         with tempfile.TemporaryDirectory() as td:
@@ -236,7 +237,177 @@ class ArchiveTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError,"не будет перезаписан"):
                     archive.download(folder,ONE,True,expected_duration=620)
             self.assertEqual(final.read_bytes(),b"existing")
-            self.assertFalse(list(folder.glob(".download-*")))
+            self.assertTrue(list(folder.glob(".download-*")))
+
+
+    def test_transient_classification_and_access_precedence(self):
+        from subprocess import CompletedProcess, TimeoutExpired
+        cmd=["yt-dlp.exe","--",video_url(ONE)]
+        for msg in ("HTTP Error 408","HTTP Error 502","HTTP Error 503","HTTP Error 504",
+                    "connection reset by peer","Read timed out","fragment 45 not found, unable to continue"):
+            with patch("archive.subprocess.run",return_value=CompletedProcess(cmd,1,"",msg)):
+                with self.assertRaises(archive.TransientDownloadError):
+                    archive.execute(cmd,10)
+        with patch("archive.subprocess.run",side_effect=TimeoutExpired(cmd,1)):
+            with self.assertRaises(archive.TransientDownloadError):
+                archive.execute(cmd,1)
+        for msg in ("HTTP Error 503\nHTTP Error 403","HTTP Error 503\nSign in",
+                    "HTTP Error 503\nHTTP Error 429","HTTP Error 503\nRequested format is not available",
+                    "Private video", "HTTP Error 404"):
+            with patch("archive.subprocess.run",return_value=CompletedProcess(cmd,1,"",msg)):
+                with self.assertRaises((RuntimeError,BlockingIOError)) as err:
+                    archive.execute(cmd,10)
+                self.assertNotIsInstance(err.exception,archive.TransientDownloadError)
+
+    def test_two_transient_failures_then_success_with_proven_partial_resume(self):
+        with tempfile.TemporaryDirectory() as td:
+            folder=Path(td); final=folder/(ONE+".mp4"); calls=[]; attempts=[]; reports=[]
+            def execute(cmd,timeout):
+                stage=Path(cmd[cmd.index("-P")+1]); calls.append(stage)
+                self.assertIn("--continue",cmd)
+                partial=stage/(final.name+".part")
+                if len(calls)==1:
+                    partial.write_bytes(b"resume bytes")
+                    (stage/final.name).write_bytes(b"failed final")
+                    raise archive.TransientDownloadError("HTTP 503")
+                self.assertEqual(partial.read_bytes(),b"resume bytes")
+                self.assertFalse((stage/final.name).exists())
+                if len(calls)==2: raise archive.TransientDownloadError("HTTP 502")
+                partial.unlink()
+                path=stage/final.name;path.write_bytes(b"complete")
+                return str(path)
+            with patch.object(archive,"execute",side_effect=execute),patch.object(archive,"valid_file",return_value=True),patch.object(archive.time,"sleep") as sleep:
+                self.assertEqual(archive.acquire(folder,ONE,"video",{},reports.append,620,None,attempts),final)
+            self.assertEqual(final.read_bytes(),b"complete")
+            self.assertEqual(len(set(calls)),1)
+            self.assertEqual([x["status"] for x in attempts],["retryable","retryable","verified"])
+            self.assertEqual([x.args[0] for x in sleep.call_args_list],[2,4])
+            self.assertEqual(next(calls[0].glob("failed-*-"+final.name)).read_bytes(),b"failed final")
+            self.assertEqual(len((calls[0]/"attempts.jsonl").read_text(encoding="utf-8").splitlines()),6)
+
+    def test_retry_exhaustion_and_explicit_next_run_resume(self):
+        with tempfile.TemporaryDirectory() as td:
+            folder=Path(td); final=folder/(ONE+".mp4"); stage=folder/(".download-"+ONE+"-v"); calls=[]
+            def execute(cmd,timeout):
+                p=Path(cmd[cmd.index("-P")+1]);calls.append(p)
+                partial=p/(final.name+".part")
+                if len(calls)==1: partial.write_bytes(b"resume")
+                else: self.assertEqual(partial.read_bytes(),b"resume")
+                if len(calls)<=3: raise archive.TransientDownloadError("HTTP 503")
+                partial.unlink();path=p/final.name;path.write_bytes(b"complete");return str(path)
+            with patch.object(archive,"execute",side_effect=execute),patch.object(archive,"valid_file",return_value=True),patch.object(archive.time,"sleep"):
+                with self.assertRaisesRegex(RuntimeError,"Три попытки"):
+                    archive.acquire(folder,ONE,"video",{},lambda *_:None,620)
+                self.assertFalse(final.exists())
+                self.assertEqual((stage/(final.name+".part")).read_bytes(),b"resume")
+                self.assertEqual(len(calls),3)
+                self.assertEqual(archive.acquire(folder,ONE,"video",{},lambda *_:None,620),final)
+            self.assertEqual(len(calls),4)
+            self.assertEqual(len(set(calls)),1)
+
+    def test_retry_pause_during_backoff_and_permanent_failure_no_retry(self):
+        with tempfile.TemporaryDirectory() as td:
+            folder=Path(td); stop=threading.Event(); seen=[]
+            def execute(cmd,timeout):
+                stage=Path(cmd[cmd.index("-P")+1]);(stage/(ONE+".mp4.part")).write_bytes(b"keep")
+                raise archive.TransientDownloadError("HTTP 503")
+            def report(message):
+                seen.append(message)
+                if "Повтор через" in message: stop.set()
+            with patch.object(archive,"execute",side_effect=execute) as run:
+                with self.assertRaises(archive.DownloadPaused):
+                    archive.acquire(folder,ONE,"video",{},report,620,stop)
+                self.assertEqual(run.call_count,1)
+            self.assertTrue((folder/(".download-"+ONE+"-v")/(ONE+".mp4.part")).is_file())
+            with patch.object(archive,"execute",side_effect=RuntimeError("HTTP 403")) as run,patch.object(archive.time,"sleep") as sleep:
+                with self.assertRaisesRegex(RuntimeError,"HTTP 403"):
+                    archive.acquire(folder,ONE,"video",{},lambda *_:None,620)
+                self.assertEqual(run.call_count,1);sleep.assert_not_called()
+
+    def test_pipeline_records_retry_exhaustion_as_resumable_pending(self):
+        with tempfile.TemporaryDirectory() as tmp,patch.object(archive,"BASE",Path(tmp)):
+            def acquire(folder,vid,*_args):
+                if vid==ONE:raise archive.DownloadRetryExhausted("Три попытки")
+                return folder/(vid+".mp4")
+            with patch.object(archive,"acquire",side_effect=acquire):
+                result=archive.process(demo(),[ONE,TWO],"video",False,threading.Event(),lambda *_:None)
+            self.assertEqual(result["results"][ONE]["status"],"pending")
+            self.assertIn("Три попытки",result["results"][ONE]["detail"])
+            self.assertEqual(result["results"][TWO]["status"],"done")
+            self.assertFalse(result["complete"])
+
+    def test_stage_binding_mismatch_corruption_and_lock_refuse(self):
+        with tempfile.TemporaryDirectory() as td:
+            folder=Path(td)
+            with archive.download_lock(folder):
+                stage=archive.bound_stage(folder,ONE,"v",620)
+                self.assertEqual(archive.bound_stage(folder,ONE,"v",620),stage)
+                with self.assertRaisesRegex(RuntimeError,"уже выполняется"):
+                    with archive.download_lock(folder):pass
+                with self.assertRaisesRegex(RuntimeError,"не соответствует"):
+                    archive.bound_stage(folder,ONE,"v",621)
+                (stage/"owner.json").write_bytes(b"invalid")
+                with self.assertRaisesRegex(RuntimeError,"не соответствует"):
+                    archive.bound_stage(folder,ONE,"v",620)
+
+
+    def test_stage_reparse_and_unknown_file_fail_closed(self):
+        with tempfile.TemporaryDirectory() as td:
+            folder=Path(td)
+            with archive.download_lock(folder):
+                stage=archive.bound_stage(folder,ONE,"v",620)
+                with patch.object(archive.folders,"linked",side_effect=lambda path:path==stage):
+                    with self.assertRaisesRegex(RuntimeError,"не соответствует"):
+                        archive.bound_stage(folder,ONE,"v",620)
+                stranger=stage/"unowned.txt";stranger.write_bytes(b"keep")
+                with self.assertRaisesRegex(RuntimeError,"Неизвестный файл"):
+                    archive.bound_stage(folder,ONE,"v",620)
+                self.assertEqual(stranger.read_bytes(),b"keep")
+
+    def test_rc_zero_but_short_or_partial_does_not_publish_or_retry(self):
+        with tempfile.TemporaryDirectory() as td:
+            folder=Path(td);final=folder/(ONE+".mp4")
+            def execute(cmd,timeout):
+                if cmd[0]=="yt-dlp.exe":
+                    stage=Path(cmd[cmd.index("-P")+1]);path=stage/final.name
+                    path.write_bytes(b"short");return str(path)
+                return json.dumps({"format":{"duration":"807.966"},"streams":[{"codec_type":"video"},{"codec_type":"audio"}]})
+            with patch.object(archive,"execute",side_effect=execute) as run,patch.object(archive.time,"sleep") as sleep:
+                with self.assertRaisesRegex(RuntimeError,"длительность"):
+                    archive.acquire(folder,ONE,"video",{},lambda *_:None,820)
+                self.assertEqual(run.call_count,2);sleep.assert_not_called()
+            self.assertFalse(final.exists())
+            stage=folder/(".download-"+ONE+"-v")
+            self.assertEqual(next(stage.glob("failed-*-"+final.name)).read_bytes(),b"short")
+
+    def test_verified_cached_final_skips_download_even_with_owned_staging(self):
+        with tempfile.TemporaryDirectory() as td:
+            folder=Path(td);path=folder/(ONE+".mp4");path.write_bytes(b"existing")
+            with archive.download_lock(folder):archive.bound_stage(folder,ONE,"v",620)
+            with patch.object(archive,"valid_file",return_value=True),patch.object(archive,"download",side_effect=AssertionError("do not duplicate")):
+                self.assertEqual(archive.acquire(folder,ONE,"video",{},lambda *_:None,620),path)
+            self.assertEqual(path.read_bytes(),b"existing")
+
+    def test_combined_extraction_failure_reuses_verified_combined_without_download(self):
+        with tempfile.TemporaryDirectory() as td:
+            folder=Path(td); final=folder/(ONE+".m4a"); downloads=[]; extracts=[]
+            def execute(cmd,timeout):
+                if cmd[0]=="yt-dlp.exe":
+                    if cmd[cmd.index("-f")+1]==archive.AUDIO:
+                        raise archive.AudioFormatUnavailable("no ba")
+                    stage=Path(cmd[cmd.index("-P")+1]);path=stage/(ONE+".mp4")
+                    downloads.append(path);path.write_bytes(b"verified combined");return str(path)
+                extracts.append(cmd)
+                if len(extracts)==1: raise RuntimeError("extraction failure")
+                Path(cmd[-1]).write_bytes(b"audio");return ""
+            with patch.object(archive,"execute",side_effect=execute),patch.object(archive,"valid_file",side_effect=lambda p,*_:p.is_file()):
+                with self.assertRaisesRegex(RuntimeError,"extraction failure"):
+                    archive.acquire(folder,ONE,"audio",{},lambda *_:None,620)
+                self.assertTrue(downloads[0].is_file())
+                self.assertEqual(archive.acquire(folder,ONE,"audio",{},lambda *_:None,620),final)
+            self.assertEqual(len(downloads),1)
+            self.assertEqual(final.read_bytes(),b"audio")
+            self.assertFalse(downloads[0].exists())
 
     def test_playlist_root_and_material_name_survive_title_and_order_changes(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(archive, "BASE", Path(tmp)):
