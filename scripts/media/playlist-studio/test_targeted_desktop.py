@@ -41,6 +41,15 @@ class DesktopTargetedTests(unittest.TestCase):
         self.assertEqual(a,d.registration_draft(playlist,item,self.plan,self.did))
         self.assertEqual(a["meta"]["position"],7);self.assertEqual(a["device_id"],self.did)
         self.assertNotIn("token",json.dumps(a))
+    def test_specific_reviewer_registration(self):
+        playlist={"playlist_id":self.pid,"title":"test","channel":"test channel"}
+        item={"video_id":self.vid,"title":"title","duration_sec":60,"index":7}
+        a=d.registration_draft(playlist,item,self.plan,self.did,reviewer_id="editor:abc123")
+        self.assertEqual(a["review_mode"],"editorial_model_review")
+        self.assertEqual(a["reviewer_id"],"editor:abc123")
+        self.assertNotEqual(a["request_id"],d.registration_draft(playlist,item,self.plan,self.did)["request_id"])
+        for reviewer in ("editor:*","editor:","any","editor:abc def"):
+            with self.assertRaises(rr.RevisionError):d.registration_draft(playlist,item,self.plan,self.did,reviewer_id=reviewer)
     def test_native_preview_exact(self):
         o={"id":"full-v3-00","method":"full-v3","window_start_sample":32000,
            "raw_payload_json":json.dumps({"segments":[{"start":.5,"end":1.5,"text":"שלום","words":[]}]})}

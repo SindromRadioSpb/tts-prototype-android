@@ -99,3 +99,31 @@ Run python -m unittest test_targeted_revision test_targeted_desktop; Node worker
 bridge tests as above. A hidden Tk dialog smoke test checks actual user entrypoint
 construction. Real source/audio is never committed. Existing source/ordinary
 transfer unchanged; server route tests use mocked transport only.
+
+## Independent editorial model review
+
+When the intended correction is a bounded display-only normalization, select
+editorial / editorial_model_review and a finite editorial_kind:
+phonetic_spelling, name_representation, word_join or minor_filler. This is a
+proposal, not a verdict. No invented lexical text is automatically accepted;
+the server verifies the exact scope and original source. Under this proposal
+the owner must register review_mode editorial_model_review and a concrete
+authenticated reviewer_id editor:ID. No wildcard, no implicit assignment.
+The desktop registration draft can carry the chosen exact ID, and stage
+requires the server registration to confirm that same named reviewer and mode.
+Desktop device key never reviews or approves a candidate. Ordinary
+classification and transfers remain unchanged.
+
+The optional repository utility targeted_review_ledger.py exports a read-only
+reference packet for an independent editor from exact original source,
+same-clip scoped primary/CTC observations, full contiguous CTC coverage and
+original native windows/retries. It binds each original row and gap to
+hashes, measured intervals and native/context evidence references. All
+resolutions start unreviewed. CTC text has no word clock; missing primary
+hypotheses are NOT silence proof. The exported packet excludes audio and PCM
+bytes. Do not submit these locally computed rows/gaps as authoritative
+server truth: the server derives its review ledger itself from the immutable
+parent and candidate. An authenticated independent editor may use the
+reference packet for analysis; only that separately scoped identity can
+answer the server ledger. No human-audio claim, candidate admission or
+publication occurs in this desktop path.

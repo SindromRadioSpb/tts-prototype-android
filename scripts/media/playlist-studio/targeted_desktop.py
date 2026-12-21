@@ -70,7 +70,7 @@ def observations_preview(observations):
     return result
 
 
-def operation(plan,observations,kind,*,replacement=(),retain_row=None,classification=None,display_text=None,word_refs=()):
+def operation(plan,observations,kind,*,replacement=(),retain_row=None,classification=None,display_text=None,word_refs=(),editorial_kind=None):
     """Construct scoped selection, not approval nor inference of timing."""
     indices=[x["parent_row_index"] for x in plan["source_rows"]]
     tr.require(all(x["method"] in tr.PROFILES and type(x["segment_index"]) is int for x in replacement),"CTC подтверждает только текст; его границы не являются таймкодами слов или реплик")
@@ -83,6 +83,7 @@ def operation(plan,observations,kind,*,replacement=(),retain_row=None,classifica
     if kind=="editorial":
         tr.require(not refs and isinstance(display_text,str) and display_text.strip(),"Выберите исправленный отображаемый текст, не замену тайминга")
         op.update(display_text=" ".join(unicodedata.normalize("NFC",display_text).split()),classification=classification,word_refs=list(word_refs))
+        if classification=="editorial_model_review":op["editorial_kind"]=editorial_kind
     return [op]
 
 
@@ -138,7 +139,7 @@ def verify_registration(reg,request_id,playlist_id,vid,plan,*,staged=False):
     return reg
 
 
-def stage_first_ingress(token,playlist_id,root,audio,parent,vid,plan,out,request_id,*,send=mentor.send,call=device_request):
+def stage_first_ingress(token,playlist_id,root,audio,parent,vid,plan,out,request_id,*,reviewer_id=None,send=mentor.send,call=device_request):
     """Explicit evidence-only transfer into an owner-created registration.
     Caller confirms registration identity in UI; fresh server capability & status
     are required immediately before any bytes leave this device.
@@ -157,6 +158,8 @@ def stage_first_ingress(token,playlist_id,root,audio,parent,vid,plan,out,request
         evidence=rr.read_json(rr.checked_file(out/"targeted-evidence.json"))
         tr.require(evidence==tr.make_envelope(plan,observations,evidence["operations"],out),"Протокол изменён")
         reg=verify_registration(call(token,request_id),request_id,playlist_id,vid,plan)
+        if reviewer_id is not None or any(op.get("classification")=="editorial_model_review" for op in evidence["operations"]):
+            tr.require(valid_reviewer(reviewer_id) and reg.get("review_mode")=="editorial_model_review" and reg.get("reviewer_id")==reviewer_id,"Нужна точная регистрация владельца с назначенным независимым редактором")
         esha=tr.object_sha(evidence)
         if reg["status"]=="staged":
             tr.require(reg.get("evidence_sha256")==esha,"На сайте другой протокол")
@@ -178,12 +181,20 @@ def stage_first_ingress(token,playlist_id,root,audio,parent,vid,plan,out,request
             tr.require(old.get("request_id")==request_id and old.get("evidence_sha256")==esha,"Чужая квитанция")
         return reg
 
-def registration_draft(data,item,plan,device_id):
+def valid_reviewer(value):
+    return isinstance(value,str) and re.fullmatch(r"editor:[A-Za-z0-9_-]{1,128}",value) is not None
+
+
+def registration_draft(data,item,plan,device_id,*,reviewer_id=None):
     # Complete source metadata for explicit owner action. No local path or PCM.
     vid=item["video_id"]
     tr.require(isinstance(device_id,str) and re.fullmatch(r"[A-Za-z0-9_-]{16,96}",device_id) is not None,"Нужен подтверждённый ID подключённого ПК")
-    request_id="ti-"+tr.object_sha({"device_id":device_id,"plan":plan})
-    return {"request_id":request_id,"device_id":device_id,"meta":{"video_id":vid,"url":"https://www.youtube.com/watch?v="+vid,
+    auth={}
+    if reviewer_id is not None:
+        tr.require(valid_reviewer(reviewer_id),"Укажите конкретный ID авторизованного редактора (editor:ID), не wildcard")
+        auth={"review_mode":"editorial_model_review","reviewer_id":reviewer_id}
+    request_id="ti-"+tr.object_sha({"device_id":device_id,"plan":plan,**auth})
+    return {"request_id":request_id,"device_id":device_id,**auth,"meta":{"video_id":vid,"url":"https://www.youtube.com/watch?v="+vid,
                     "sha256":plan["binding"]["parent_archive_sha256"],
                     "playlist_id":data["playlist_id"],"playlist":data["title"][:240],
                     "position":item["index"],

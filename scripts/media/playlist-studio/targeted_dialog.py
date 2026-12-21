@@ -78,11 +78,16 @@ def open_dialog(ready):
     ebar=ttk.Frame(editorial_frame);ebar.pack(fill="x")
     classification=tk.StringVar(value="spelling")
     ttk.Label(ebar,text="Причина исправления:").pack(side="left")
-    classbox=ttk.Combobox(ebar,textvariable=classification,values=("spelling","spacing","lexical_observed"),state="readonly",width=20)
+    classbox=ttk.Combobox(ebar,textvariable=classification,values=("spelling","spacing","lexical_observed","editorial_model_review"),state="readonly",width=20)
     classbox.pack(side="left",padx=4)
     ttk.Label(ebar,text="Для lexical_observed: точное слово или проверка всей реплики сервером").pack(side="left")
     wlist=tk.Listbox(editorial_frame,selectmode="extended",exportselection=False,height=3)
     wlist.pack(fill="x",padx=4,pady=3)
+    modelbar=ttk.Frame(editorial_frame);modelbar.pack(fill="x",padx=4,pady=3)
+    editorial_kind=tk.StringVar(value="phonetic_spelling")
+    ttk.Label(modelbar,text="Независимая модельная вычитка:").pack(side="left")
+    modelkind=ttk.Combobox(modelbar,textvariable=editorial_kind,values=("phonetic_spelling","name_representation","word_join","minor_filler"),state="readonly",width=22);modelkind.pack(side="left",padx=4)
+    reviewer=tk.StringVar(value="")
     workbar=ttk.Frame(parentframe);workbar.pack(fill="x",pady=(8,2))
     def show_editorial(*_):
         if kind.get()=="editorial":
@@ -92,6 +97,9 @@ def open_dialog(ready):
                 display.set(entry()[2][1][selected[0]]["text"].strip())
         else:editorial_frame.pack_forget()
     kind.trace_add("write",show_editorial)
+    reviewbar=ttk.Frame(parentframe);reviewbar.pack(fill="x",pady=(4,0))
+    ttk.Label(reviewbar,text="Назначенный независимый редактор (editor:ID, необязательно для обычной правки):").pack(side="left")
+    reviewerbox=ttk.Entry(reviewbar,textvariable=reviewer,width=32);reviewerbox.pack(side="left",padx=4)
     regbar=ttk.Frame(parentframe);regbar.pack(fill="x",pady=(6,2))
     ttk.Label(regbar,text="Регистрация владельца на сайте:").pack(side="left")
     request=tk.StringVar(value="")
@@ -118,10 +126,12 @@ def open_dialog(ready):
         oblist.configure(state="disabled" if busy else "normal")
         wlist.configure(state="disabled" if busy else "normal")
         classbox.configure(state="disabled" if busy else "readonly")
+        modelkind.configure(state="disabled" if busy else "readonly")
+        reviewerbox.configure(state="disabled" if busy else "normal")
         start.configure(state="disabled" if busy else "normal")
         cancel.configure(state="normal" if busy and state["stop"] is not None else "disabled")
         seal.configure(state="normal" if not busy and state["obs"] is not None else "disabled")
-        draft.configure(state="normal" if not busy and state["plan"] and state["server"] and state["server"]["eligible"] and state["server"].get("device_id") else "disabled")
+        draft.configure(state="normal" if not busy and state["plan"] and state["evidence"] and state["server"] and state["server"]["eligible"] and state["server"].get("device_id") else "disabled")
         check.configure(state="disabled" if busy or not ready.token else "normal")
         upload.configure(state="normal" if not busy and state["evidence"] and state["server"] and state["server"]["eligible"] and request.get() else "disabled")
     def begin(fn,action,*,cancellable=True):
@@ -163,13 +173,15 @@ def open_dialog(ready):
             operations=td.operation(plan,obs,kind.get(),replacement=selected,retain_row=keep,
                                     classification="no_lexical_speech" if kind.get()=="drop" else classification.get() if kind.get()=="editorial" else None,
                                     display_text=display.get() if kind.get()=="editorial" else None,
-                                    word_refs=[state["word_preview"][i] for i in wlist.curselection()] if kind.get()=="editorial" and classification.get()=="lexical_observed" else [])
+                                    word_refs=[state["word_preview"][i] for i in wlist.curselection()] if kind.get()=="editorial" and classification.get()=="lexical_observed" else [],
+                                    editorial_kind=editorial_kind.get() if kind.get()=="editorial" and classification.get()=="editorial_model_review" else None)
             begin(lambda _:td.evidence_selection(root,a,p,vid,plan,obs,operations),"seal",cancellable=False)
         except (ValueError,OSError,TypeError,KeyError) as e:messagebox.showerror("Точечная сверка",str(e),parent=dlg)
     def copy_draft():
         try:
             if not current_scope():raise ValueError("Выбор изменён. Повторите проверку.")
-            obj=td.registration_draft(ready.batch.data,ready.batch.items[vid],state["plan"],state["server"]["device_id"])
+            model_mode=state["evidence"] and any(x.get("classification")=="editorial_model_review" for x in state["evidence"]["operations"])
+            obj=td.registration_draft(ready.batch.data,ready.batch.items[vid],state["plan"],state["server"]["device_id"],reviewer_id=reviewer.get().strip() if model_mode or reviewer.get().strip() else None)
             request.set(obj["request_id"])
             dlg.clipboard_clear();dlg.clipboard_append(json.dumps(obj,ensure_ascii=False,indent=2))
             status.set("Данные исходника и строк скопированы. Создайте регистрацию владельца на сайте; никаких файлов пока не отправлено.")
@@ -185,7 +197,7 @@ def open_dialog(ready):
         if not messagebox.askyesno("Передать доказательства","Передать только ASR ZIP и протокол выбранных строк в существующую регистрацию владельца? Аудио остаётся на ПК. Урок и задание не создаются, независимая проверка остаётся обязательной.",parent=dlg):return
         status.set("Проверяю регистрацию и передаю доказательства…")
         begin(lambda _:td.stage_first_ingress(ready.token,ready.batch.data["playlist_id"],root,a,p,vid,
-            state["plan"],state["out"],rid),"upload",cancellable=False)
+            state["plan"],state["out"],rid,reviewer_id=reviewer.get().strip() or None),"upload",cancellable=False)
     def cancel_fn():
         if state["stop"]:state["stop"].set();status.set("Остановка после текущего фрагмента; сохранённые наблюдения останутся.")
     def close():

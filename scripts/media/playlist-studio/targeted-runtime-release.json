@@ -9,7 +9,7 @@
     {
       "name": "targeted_revision.py",
       "old_sha256": null,
-      "new_sha256": "84eed4867a641567c17e59bb08631e459166a5845244a75228ebe14d6ec91228"
+      "new_sha256": "cb6327bde80bb6b83fb02ac6764f46d05b02ec61e318bf5a78db30f58f2d1bc1"
     },
     {
       "name": "targeted_ctc.py",
@@ -19,12 +19,12 @@
     {
       "name": "targeted_desktop.py",
       "old_sha256": null,
-      "new_sha256": "fdfde8a00092a480b5eeae809fb944c6e2160f1cf77a5a8ca681c9e88ee76724"
+      "new_sha256": "9b9f85f78ef348f094085dcdb766832e4f693d4624321a54f0e6d9931b745e25"
     },
     {
       "name": "targeted_dialog.py",
       "old_sha256": null,
-      "new_sha256": "dd9d8a3bb349b273673a93c15fcdec95c92fe5f6ef771be0a618d5a75209e535"
+      "new_sha256": "a7498ad399a9c298f6051387741e29cf8f269de8c4e4903ae103fc346bfdb9d1"
     }
   ],
   "dependencies": [

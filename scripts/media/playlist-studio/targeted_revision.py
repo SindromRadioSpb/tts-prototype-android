@@ -416,7 +416,7 @@ def make_envelope(plan, observations, operations, out):
         require((kind=="dedup" and n==2 and k==0 and op.get("retain_row") in indices) or
                 (kind=="drop" and n==1 and k==0 and op.get("classification")=="no_lexical_speech") or
                 (kind=="insert" and n==2 and k>=1 and op.get("insert_after_row")==indices[0]) or
-                (kind=="editorial" and n==1 and k==0 and isinstance(op.get("display_text"),str) and 0<len(op["display_text"].encode("utf8"))<=8000 and " ".join(unicodedata.normalize("NFC",op["display_text"]).split())==op["display_text"] and op.get("classification") in {"spelling","spacing","lexical_observed"}) or
+                (kind=="editorial" and n==1 and k==0 and isinstance(op.get("display_text"),str) and 0<len(op["display_text"].encode("utf8"))<=8000 and " ".join(unicodedata.normalize("NFC",op["display_text"]).split())==op["display_text"] and op.get("classification") in {"spelling","spacing","lexical_observed","editorial_model_review"}) or
                 (kind=="replace" and n==1 and k==1) or
                 (kind=="merge" and n>=2 and k==1) or (kind=="split" and n==1 and k>=2),"invalid operation shape")
         require(not ("review" in op or "human_audio_verified" in op),"worker cannot issue review")
@@ -427,6 +427,10 @@ def make_envelope(plan, observations, operations, out):
             wrefs=op.get("word_refs",[])
             require(isinstance(wrefs,list) and len(wrefs)<=20,"invalid editorial word references")
             require(len(wrefs)<=1 if op["classification"]=="lexical_observed" else not wrefs,"editorial correction may use one exact observed word; otherwise server must prove row-level evidence")
+            if op["classification"]=="editorial_model_review":
+                require(op.get("editorial_kind") in {"phonetic_spelling","name_representation","word_join","minor_filler"},"bounded editorial model review classification required")
+            else:
+                require("editorial_kind" not in op,"editorial_kind requires model review classification")
             for ref in wrefs:
                 o=obs.get(ref.get("observation_id")); si=ref.get("segment_index");wi=ref.get("word_index")
                 require(o and o["method"] in PROFILES and o["id"] in refs and type(si) is int and type(wi) is int,"invalid editorial word reference")
