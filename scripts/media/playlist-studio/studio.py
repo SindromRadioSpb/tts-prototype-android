@@ -141,7 +141,7 @@ class Studio:
         self.state_filter.bind("<<ComboboxSelected>>", lambda _e: self.render())
         self.pick = button(filters, "Выбрать показанные", self.select_visible)
         self.clear = button(filters, "Снять выбор", self.unselect)
-        self.resume = button(filters, "Продолжить", self.restore)
+        self.resume = button(filters, "Восстановить выбор", self.restore)
         pane = ttk.Frame(wrap)
         pane.pack(fill="both", expand=True)
         columns = ("mark", "index", "preview", "title", "duration", "status", "folder", "cloud")
@@ -225,15 +225,16 @@ class Studio:
         self.read_state()
         self.status.set("Видео и звук остаются на этом ПК. Передача ASR не запускает публикацию.")
         if self.remaining:
-            self.status.set(f"В прошлом запуске осталось {len(self.remaining)}. «Продолжить» восстановит выбор и параметры.")
+            self.status.set(f"В прошлом запуске осталось {len(self.remaining)}. «Восстановить выбор» отметит только прерванные задания.")
 
     def read_state(self):
         root = directory(self.data)
         self.previous = read(root / "last-run.json", {})
         results = self.previous.get("results", {})
-        self.remaining = [v for v in self.previous.get("ids", []) if v in self.items and results.get(v, {}).get("status") != "done"]
+        self.remaining = [v for v in self.previous.get("ids", []) if v in self.items and results.get(v, {}).get("status") not in {"done","review","error"}]
         self.files = {v: inspect_files(root, v) for v in self.items}
-        self.steps = {v: (results.get(v, {}).get("status") if results.get(v, {}).get("status") in {"review","error"} else "pending") for v in self.remaining}
+        self.steps={v:"pending" for v in self.remaining}
+        self.steps.update({v:row["status"] for v,row in results.items() if v in self.items and row.get("status") in {"review","error"}})
         self.render()
         self.controls()
 
@@ -624,6 +625,9 @@ class Studio:
             kind, msg = self.messages.get()
             if kind == "step":
                 vid, state, detail = msg
+                if state=="fresh_asr":
+                    if not self.stop.is_set():self.mentor.new_asr(vid,detail)
+                    continue
                 if state == "asr" and "Видеокарта занята" in detail:
                     state = "busy"
                 if self.steps.get(vid) != state:
@@ -637,14 +641,12 @@ class Studio:
                 row = str(self.items[vid]["index"])
                 if self.tree.exists(row):
                     self.tree.item(row, **self.values(self.items[vid]))
-                if state == "done":
-                    self.mentor.new_asr(vid)
                 if state in ("done","error","review"):
                     self.finished.add(vid)
                     self.progress["value"] = len(self.finished)
                     self.mentor.controls()
                 if not self.stop.is_set():
-                    self.status.set(f"{len(self.finished)} из {len(self.chosen)}   ·   № {row}   ·   {detail}")
+                    self.status.set(f"Обработано {len(self.finished)} из {len(self.chosen)}   ·   № {row}   ·   {detail}")
                 continue
             self.busy = False
             if self.relocating:
@@ -661,8 +663,10 @@ class Studio:
                 continue
             if self.running:
                 self.read_state()
-                self.status.set(f"Готово {len(self.chosen)-len(self.remaining)} из {len(self.chosen)}. " +
-                                ("Остальные можно продолжить. Подробности в отчёте." if self.remaining else "Файлы в папке архива."))
+                states=[self.previous.get("results",{}).get(v,{}).get("status") for v in self.chosen]
+                ready, held, errors=(states.count(k) for k in ("done","review","error"))
+                self.status.set(f"Завершено: {ready} · нужна проверка: {held} · ошибки: {errors} · прервано: {len(self.remaining)}. "
+                                "Ошибочные задания можно выбрать вручную; архивы проверяются отдельно.")
             if kind == "error":
                 self.status.set("Ошибка. " + msg)
             elif not self.running:

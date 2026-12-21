@@ -211,7 +211,7 @@ def process(data, ids, mode, asr, stop, notify):
                     info["source"] = source.name
                     existing = archived(folder, source) if asr else None
                     if existing:
-                        info["zip"] = existing
+                        info.update(zip=existing,archive_origin="reused")
                         if asr_preflight.verified_archive(folder / existing):
                             finish(vid, info, "done", "ASR уже проверен")
                         else:
@@ -261,7 +261,11 @@ def process(data, ids, mode, asr, stop, notify):
                         elif detail["preflight_status"] != "ready" and caption_issue:
                             finish(vid, info, "review", caption_issue + " Черновое ASR сохранено; отправка недоступна.")
                         elif detail["preflight_status"] == "ready":
+                            info["archive_origin"]="new_asr"
                             finish(vid, info, "done", "ASR проверен — " + str(detail["words"]) + " слов")
+                            # Separate typed event: download/reuse may also finish as done.
+                            if not stop.is_set():
+                                notify(vid,"fresh_asr",detail["preflight_archive_sha256"])
                         else:
                             finish(vid, info, "review", "ASR сохранён; нужна проверка: " + str(detail["preflight_unresolved"]))
                     except (RuntimeError, tool.UserIssue) as exc:

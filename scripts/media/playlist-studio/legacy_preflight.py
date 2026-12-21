@@ -1,5 +1,5 @@
 """Explicitly re-review a locally pinned legacy ASR ZIP, without full ASR or upload."""
-import contextlib, datetime, json, math, re, tempfile, zipfile
+import contextlib, datetime, json, math, os, re, stat, tempfile, uuid, zipfile
 from pathlib import Path
 
 import asr_preflight
@@ -93,6 +93,10 @@ def _new_archive_name(parent,vid):
 
 def _render(work, m, rows, info, vid, parent_sha, proof, name):
     raw=work/"raw"
+    if proof.get("source_window_repairs"):
+        review=json.loads((work/"review.json").read_text(encoding="utf-8"))
+        review["preflight_v1"]["source_window_repairs"]=proof["source_window_repairs"]
+        tool.save_json(work/"review.json",review)
     with (raw/"segments.jsonl").open("x",encoding="utf-8") as f:
         for row in rows:f.write(json.dumps(row,ensure_ascii=False,allow_nan=False)+"\n")
     tool.write_views(work,rows,info)
@@ -118,8 +122,116 @@ def _render(work, m, rows, info, vid, parent_sha, proof, name):
         raise EvidenceError("Новый архив слишком большой для передачи.")
     return out
 
+# Review evidence is deliberately neither a ZIP member nor an archive sidecar.
+# A hold report is local-only, and an upload enumeration cannot see it.
+DIAGNOSTIC_MAX_BYTES = 16 * 1024 * 1024
+_HASH = re.compile(r"[0-9a-f]{64}\Z")
+
+def _digest_value(value):
+    return value if isinstance(value,str) and _HASH.fullmatch(value) else None
+
+def _local_evidence_dir():
+    home = Path(os.environ["LOCALAPPDATA"])
+    if not home.is_absolute():
+        raise OSError("LOCALAPPDATA must be absolute")
+    return home / "LinguistPro" / "Playlists" / "review-evidence"
+
+def _check_local_evidence_dir(directory):
+    # Never write through symlinks or Windows junctions under the app data root.
+    if not directory.is_absolute():
+        raise OSError("evidence directory must be absolute")
+    for path in reversed((directory, *directory.parents)):
+        if not path.exists() and not path.is_symlink():
+            continue
+        meta=path.lstat()
+        if path.is_symlink() or not stat.S_ISDIR(meta.st_mode) or getattr(meta,"st_file_attributes",0)&getattr(stat,"FILE_ATTRIBUTE_REPARSE_POINT",0):
+            raise OSError("evidence directory is not a plain local directory")
+    directory.mkdir(parents=True,exist_ok=True)
+
+def _fields(value, keys):
+    if not isinstance(value,dict):
+        return {}
+    return {k:value[k] for k in keys if k in value}
+
+def _evidence_row(row):
+    if not isinstance(row,dict):
+        return {}
+    value=_fields(row,("id","start","end","text","avg_logprob","no_speech_prob","compression_ratio","temperature"))
+    value["words"]=[_fields(w,("word","start","end","probability")) for w in row.get("words") or []]
+    origin=row.get("_preflight_origin")
+    if isinstance(origin,dict):
+        value["origin"]=_fields(origin,("sample_start","sample_end","segment_index"))
+    return value
+
+def _hold_payload(video_id,sha,manifest,vtt,proof,reason_code):
+    issues=proof.get("issues") or []
+    unresolved=set(proof.get("unresolved_issue_indices") or [])
+    attempts=proof.get("two_pass_attempts") or proof.get("attempts") or []
+    attempts_out=[]
+    attempts_by={}
+    for j,item in enumerate(attempts):
+        by=_fields(item,("issue","start","end","accepted","confirmed","repair","error_class","decision","selected_word_indices"))
+        by["attempt_id"]=j
+        by["passes"]=[]
+        for step in item.get("passes") or []:
+            v=_fields(step,("beam","lo_sample","hi_sample"))
+            v["rows"]=[_evidence_row(r) for r in step.get("rows",step.get("model_rows",[]))]
+            by["passes"].append(v)
+        attempts_out.append(by)
+        attempts_by.setdefault(item.get("issue"),[]).append(j)
+    recorded=[]
+    for i,issue in enumerate(issues):
+        val=_fields(issue,("code","rows","row","start","end","advisory","word_indices","window_index","source_words",
+                           "caption_words","anchors","reason","islands","confirmed","window_support","overlap_seconds"))
+        val["issue_id"]=i
+        val["decision"]=("unresolved" if i in unresolved else "advisory" if val.get("advisory") else "resolved")
+        val["attempt_ids"]=attempts_by.get(i,[])
+        if not val["attempt_ids"] and i in unresolved:
+            val["attempt_status"]=proof.get("untargeted_issue_reasons",{}).get(i,"no_eligible_or_budgeted_target")
+        recorded.append(val)
+    caption=_fields(vtt,("state","language"))
+    caption["sha256"]=_digest_value(vtt.get("sha256"))
+    caption["inventory_sha256"]=_digest_value((proof.get("caption") or {}).get("inventory_sha256"))
+    return {"schema":"lp-local-legacy-asr-hold-v1","status":"review_required","local_only":True,
+            "recorded_at_utc":datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            "reason_code":reason_code,"video_id":video_id,"source_archive_sha256":sha,
+            "source_audio_sha256":_digest_value((manifest.get("audio") or {}).get("sha256")),
+            "source_pcm_sha256":_digest_value((manifest.get("pcm") or {}).get("sha256")),
+            "source_raw_windows_sha256":_digest_value((manifest.get("files") or {}).get("raw/windows.jsonl",{}).get("sha256")),
+            "source_raw_segments_sha256":_digest_value((manifest.get("files") or {}).get("raw/segments.json",{}).get("sha256")),
+            "model":_fields(manifest.get("model"),("id","commit","model_bin_sha256")),
+            "caption":caption,"human_audio_verified":False,"timing_from_captions":False,
+            "counts":dict(unresolved=len(unresolved),attempted=len(attempts)),
+            "issues":recorded,"targeted_attempts":attempts_out,
+            "source_window_repairs":proof.get("source_window_repairs",[]),
+            "exact_duplicate_repairs":proof.get("exact_duplicate_repairs",[])}
+
+def _persist_hold(directory, payload):
+    directory=Path(directory)
+    _check_local_evidence_dir(directory)
+    archive_sha=payload["source_archive_sha256"]
+    if not _digest_value(archive_sha):
+        raise ValueError("invalid source fingerprint")
+    raw=json.dumps(payload,ensure_ascii=False,allow_nan=False,separators=(",",":")).encode("utf-8")
+    if len(raw)>DIAGNOSTIC_MAX_BYTES:
+        raise ValueError("review evidence exceeds safe local limit")
+    record_id=f"{archive_sha[:16]}-{uuid.uuid4().hex}"
+    final=directory/(record_id+".json")
+    tmp=None
+    try:
+        with tempfile.NamedTemporaryFile(dir=directory,prefix=".hold-",suffix=".tmp",delete=False) as out:
+            tmp=Path(out.name)
+            out.write(raw)
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(tmp,final)
+    finally:
+        if tmp is not None and tmp.exists():
+            tmp.unlink()
+    return record_id
+
 def review_legacy(archive_path, source_audio, video_id, *, source_sha256, stop, notify,
-                  yt_dlp="yt-dlp.exe", target_decode=None, _pcm_reader=_pcm, _caption_reader=None):
+                  yt_dlp="yt-dlp.exe", target_decode=None, _pcm_reader=_pcm, _caption_reader=None, _diagnostics_dir=None):
     """Return outcome for one explicitly selected ZIP; never set checkpoint or upload."""
     p=Path(archive_path);source=Path(source_audio)
     def result(status,**values):
@@ -132,6 +244,17 @@ def review_legacy(archive_path, source_audio, video_id, *, source_sha256, stop, 
         return result("review_required",reason="Не совпадает явно выбранный архив и исходная дорожка.")
     backend=None;ready=None;prepared_sha=None;published=False
     made_caption=None
+    manifest={};vtt={};proof={}
+    def hold(reason,code):
+        data=dict(reason=reason,unresolved=len(proof.get("unresolved_issue_indices") or []))
+        try:
+            target=_diagnostics_dir if _diagnostics_dir is not None else _local_evidence_dir()
+            data["diagnostic_id"]=_persist_hold(target,_hold_payload(video_id,source_sha256,manifest,vtt,proof,code))
+        except (OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError):
+            data["diagnostic_status"]="not_saved"
+        else:
+            data["diagnostic_status"]="saved_local"
+        return result("review_required",**data)
     try:
         if p.stat().st_size>SAFE_LIMIT or asr_preflight.digest(p)!=source_sha256:
             raise EvidenceError("Исходный архив изменился после выбора.")
@@ -161,7 +284,7 @@ def review_legacy(archive_path, source_audio, video_id, *, source_sha256, stop, 
                     or payload.decode("utf-8-sig")!=vtt.get("text")):
                     raise EvidenceError("Нельзя подтвердить выбранные субтитры изменения.")
             if caption_status not in {"ok","audio_only"} or caption_status in CAPTION_INVENTORY_HOLDS:
-                return result("review_required",reason="Не подтверждён источник субтитров или их отсутствие.")
+                return hold("Не подтверждён источник субтитров или их отсутствие.","caption_evidence_unconfirmed")
             notify("Читаю исходную дорожку и сверяю PCM; полного распознавания не будет.")
             pcm=_pcm_reader(source,work,manifest)
             if abs(len(pcm)/16000-duration)>1/16000:
@@ -203,11 +326,10 @@ def review_legacy(archive_path, source_audio, video_id, *, source_sha256, stop, 
                 gen,details=backend.preflight_from_original(pcm,iter(rows),dict(info or {}),decoder=decode)
                 canonical=list(gen)
             if lock_busy:return result("busy",reason="Другая задача использует ASR; исходник сохранён.")
-            proof=backend.preflight_result
+            proof=backend.preflight_result or {}
             if stop.is_set() or proof["status"]=="cancelled":return result("cancelled")
             if proof["status"]!="ready":
-                return result("review_required",reason="Остались неподтверждённые фрагменты; старый архив сохранён.",
-                              unresolved=len(proof["unresolved_issue_indices"]))
+                return hold("Остались неподтверждённые фрагменты; старый архив сохранён.", "unresolved_preflight")
             if asr_preflight.digest(p)!=source_sha256 or asr_preflight.digest(source)!=source_audio_sha:
                 raise EvidenceError("Исходный архив или звук изменились во время проверки.")
             new=_new_archive_name(p.parent,video_id)
@@ -232,12 +354,12 @@ def review_legacy(archive_path, source_audio, video_id, *, source_sha256, stop, 
     except LockBusy:
         return result("busy",reason="Другая задача использует ASR; исходник сохранён.")
     except EvidenceError as error:
-        return result("cancelled" if stop.is_set() else "review_required",reason=str(error))
+        return result("cancelled") if stop.is_set() else hold(str(error),"source_evidence_invalid")
     except (tool.UserIssue,ValueError,RuntimeError,TypeError,KeyError,AttributeError,OSError,zipfile.BadZipFile):
         if ready is not None and prepared_sha is not None:
             try:asr_preflight.revoke_fresh_proof(ready,prepared_sha)
             except OSError:pass
-        return result("cancelled" if stop.is_set() else "review_required",reason="Не удалось безопасно подтвердить архив и первичные данные.")
+        return result("cancelled") if stop.is_set() else hold("Не удалось безопасно подтвердить архив и первичные данные.","preflight_processing_error")
 
     finally:
         # Uncommitted fresh output only; never touch the pre-selected original ZIP,

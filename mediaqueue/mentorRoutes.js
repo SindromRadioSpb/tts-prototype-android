@@ -49,8 +49,14 @@ function mountMentorRoutes(app,{service,requireUser,requireCsrf,editorAuth,owner
       req.playlists=await service().device(match[1]);next();
     }catch(e){res.status(e.status||401).json({ok:false,error:e.code||'MENTOR_PAIR'});}
   };
-  app.post(api+'/device/status',uploadLimit,desktop,json,wrap(r=>service().receipts(r.playlists,r.body.playlist_id)));
+  app.post(api+'/device/status',uploadLimit,desktop,json,wrap(async r=>({
+    ...await service().receipts(r.playlists,r.body.playlist_id),
+    capabilities:{handoff_operation_v1:true},
+  })));
   app.post(api+'/device/handoff',uploadLimit,desktop,json,wrap(r=>service().handoff(r.playlists,r.body)));
+  // Old binaries do not mount this path, so a keyed retry cannot silently
+  // degrade into an unkeyed duplicate during a rolling rollback.
+  app.post(api+'/device/handoff-v1',uploadLimit,desktop,json,wrap(r=>service().handoff(r.playlists,r.body,{requireOperation:true})));
   app.post(api+'/device/archive',uploadLimit,desktop,express.raw({type:'application/zip',limit:'50mb',inflate:false}),wrap(r=>{
     let meta;try{meta=JSON.parse(Buffer.from(r.get('x-lp-archive')||'','base64url').toString('utf8'));}catch{fail('SOURCE');}
     if(!meta || typeof meta!=='object')fail('SOURCE');

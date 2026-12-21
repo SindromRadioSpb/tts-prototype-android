@@ -203,16 +203,19 @@ class LiveTransferTests(unittest.TestCase):
                 self.assertEqual(meta["video_id"],IDS[2])
                 self.assertEqual(meta["sha256"],hashlib.sha256(body).hexdigest())
                 return dict(asset_id="asr_c")
+            if method=="status":return dict(ok=True,capabilities={"handoff_operation_v1":True})
+            self.assertEqual(method,"handoff-v1")
+            self.assertRegex(body["operation_id"],r"^h1_[0-9]{13}_[0-9a-f]{32}$")
             self.assertEqual(body["ids"],["asr_a","asr_c"])
             self.assertFalse(body["course"])
-            return dict(batch_id="mb_"+"1"*32)
+            return dict(batch_id="mb_"+"1"*32,replayed=False)
         receipt={IDS[0]:dict(zip_sha=hashlib.sha256(first.read_bytes()).hexdigest(),asset_id="asr_a")}
         with patch.object(mentor,"send",send),patch.object(mentor.time,"sleep",return_value=None):
             note,url,ok=mentor.transfer_batch("test",self.data,items,"assign",lambda *_:None,
                                             completed=entries,receipts=receipt)
         self.assertTrue(ok)
         self.assertIn("mentor_request=mb_",url)
-        self.assertEqual(seen,["archive","handoff"])
+        self.assertEqual(seen,["archive","status","handoff-v1"])
 
     def test_failure_does_not_stage_partial_order(self):
         self.video(0)

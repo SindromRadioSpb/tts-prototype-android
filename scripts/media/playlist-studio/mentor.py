@@ -1,5 +1,7 @@
 """Scoped Playlists connection. Only the ASR ZIP and its source metadata leave the PC."""
 import base64
+import contextlib
+import uuid
 import asr_preflight
 import ctypes
 from ctypes import wintypes
@@ -21,6 +23,7 @@ import urllib.request
 import webbrowser
 
 from archive import BASE, directory, read, save, VIDEO_ID
+import folders
 from playlist_view import inspect_files, video_url
 
 SITE = "https://linguistpro.kolosei.com"
@@ -54,7 +57,9 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 class TransferError(Exception):
-    pass
+    def __init__(self,message,*,code=None):
+        super().__init__(message)
+        self.code=code
 
 
 def send(token, method, body, meta=None):
@@ -77,7 +82,15 @@ def send(token, method, body, meta=None):
         codes={401:"Подключите ПК на сайте",403:"Проверьте доступ и синхронизацию библиотеки",
                409:"Другой архив этого источника уже загружен",413:"Превышен объём архива",
                422:"Проверьте целостность архива и источник",429:"Пауза сервера, повторите позже"}
-        raise TransferError(codes.get(err.code,"Ошибка сервера, повторите позже")) from None
+        code=None
+        if method in {"handoff","handoff-v1"} and err.code==409:
+            try:
+                detail=json.loads(err.read(8192)).get("error")
+                if detail in {"MENTOR_HANDOFF_CONFLICT","MENTOR_HANDOFF_EXPIRED"}:
+                    code=detail
+            except (OSError,ValueError,TypeError,AttributeError):
+                pass
+        raise TransferError(codes.get(err.code,"Ошибка сервера, повторите позже"),code=code) from None
     except (ValueError,OSError):
         raise TransferError("Нет связи с сервером") from None
 
@@ -89,18 +102,54 @@ def read_token(state):
         return ""
 
 
+def group_receipts(rows):
+    """Server can return multiple asset revisions per video, in any order."""
+    by_video={}
+    for row in rows:
+        if isinstance(row,dict) and isinstance(row.get("video_id"),str) and VIDEO_ID.fullmatch(row["video_id"]):
+            by_video.setdefault(row["video_id"],[]).append(row)
+    return {vid:(values[0] if len(values)==1 else
+                 {"status":"multiple_server_revisions","revisions":sorted(values,key=lambda r:str(r.get("asset_id","")))})
+            for vid,values in by_video.items()}
+
+
+def exact_receipt(value,digest):
+    if not isinstance(value,dict):return {}
+    rows=value.get("revisions")
+    if not isinstance(rows,list):rows=[value] if value else []
+    hits=[x for x in rows if isinstance(x,dict) and x.get("zip_sha")==digest and x.get("asset_id")]
+    if len(hits)==1:return hits[0]
+    return {"status":"multiple_server_revisions"} if rows else {}
+
+
+def pending_auto_path(root, entry):
+    """Only exact freshly-approved, non-legacy and explicitly pinned automatic work."""
+    if (not isinstance(entry,dict) or not isinstance(entry.get("video_id"),str)
+        or not VIDEO_ID.fullmatch(entry["video_id"]) or entry.get("source_kind")!="first_asr" or not isinstance(entry.get("archive_sha256"),str)
+        or not re.fullmatch(r"[0-9a-f]{64}",entry["archive_sha256"])):
+        return None
+    from ready import approved_catalog_archive,local_manifest,legacy_parent_from_manifest
+    p=approved_catalog_archive(root,entry["video_id"])
+    try:
+        return p if p and legacy_parent_from_manifest(local_manifest(p)) is None and asr_preflight.digest(p)==entry["archive_sha256"] else None
+    except (OSError,ValueError,TypeError,KeyError,zipfile.BadZipFile):
+        return None
+
+
 def upload(token, data, item, *, completed=None, receipts=None):
-    from ready import approved_current_legacy, legacy_parent_from_manifest, read_snapshot
+    from ready import approved_catalog_archive, approved_current_legacy, legacy_parent_from_manifest, read_snapshot
     root=directory(data)
     vid=item["video_id"]
     if completed:
         archive, run = completed
     else:
-        archive=approved_current_legacy(root,vid) or inspect_files(root,vid).archive
+        archive=approved_catalog_archive(root,vid)
         run=read(root/"last-run.json",{}).get("results",{}).get(vid,{})
+    if run.get("auto_archive_sha256") and pending_auto_path(root,dict(video_id=vid,archive_sha256=run["auto_archive_sha256"],source_kind="first_asr"))!=archive:
+        raise TransferError("Автоотправка не связана с исходным проверенным архивом.")
     if not archive or archive.stat().st_size>50*1024*1024:
         raise TransferError("Нужен готовый архив ASR до 50 МиБ")
-    if not asr_preflight.verified_archive(archive):
+    if approved_catalog_archive(root,vid)!=archive or not asr_preflight.verified_archive(archive):
         raise TransferError("ASR не прошёл проверку или изменился. Передача остановлена.")
     body=archive.read_bytes()
     # Check the exact bytes being sent, not just the previous path contents.
@@ -108,6 +157,8 @@ def upload(token, data, item, *, completed=None, receipts=None):
     if hashlib.sha256(body).hexdigest()!=proof.get("archive_sha256"):
         raise TransferError("ASR изменился после проверки. Передача остановлена.")
     digest=hashlib.sha256(body).hexdigest()
+    if "auto_archive_sha256" in run and digest!=run["auto_archive_sha256"]:
+        raise TransferError("Содержимое ASR не совпадает с ожидаемой версией автоотправки.")
     try:
         with zipfile.ZipFile(io.BytesIO(body)) as z:
             if z.getinfo("manifest.json").file_size > 1024 * 1024:
@@ -122,9 +173,12 @@ def upload(token, data, item, *, completed=None, receipts=None):
             approved_current_legacy(root, vid, parent) != archive or
             asr_preflight.digest(archive) != digest):
             raise TransferError("Повторная проверка ASR не связана с текущим исходным архивом. Передача остановлена.")
-    receipt=(receipts or {}).get(vid,{})
-    if receipt.get("zip_sha")==digest and receipt.get("asset_id"):
-        return receipt
+    stored=(receipts or {}).get(vid,{})
+    receipt=exact_receipt(stored,digest)
+    if stored:
+        if receipt.get("zip_sha")==digest and receipt.get("asset_id"):
+            return receipt
+        raise TransferError("У этого видео уже есть другая переданная версия. Автоматическая замена отключена.")
     meta=dict(video_id=vid, url=video_url(vid),title=item["title"][:500],channel=data["channel"][:200],
               duration_sec=item.get("duration_sec"),playlist_id=data["playlist_id"],playlist=data["title"][:300],
               position=item["index"],sha256=digest,
@@ -132,15 +186,133 @@ def upload(token, data, item, *, completed=None, receipts=None):
     return send(token,"archive",body,meta)
 
 
+@contextlib.contextmanager
+def handoff_attempt_lock(path):
+    if folders.linked(path):
+        raise TransferError("Нельзя заблокировать локальную запись задания.")
+    with path.open("a+b") as f:
+        f.seek(0)
+        try:
+            if os.name=="nt":
+                import msvcrt
+                msvcrt.locking(f.fileno(),msvcrt.LK_NBLCK,1)
+            else:
+                import fcntl
+                fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except OSError:
+            raise TransferError("Запрос на этот состав уже выполняется.") from None
+        try:yield
+        finally:
+            if os.name=="nt":
+                f.seek(0);msvcrt.locking(f.fileno(),msvcrt.LK_UNLCK,1)
+            else:fcntl.flock(f,fcntl.LOCK_UN)
+
+
+def fresh_handoff_capability(token,key):
+    # Probe authenticated device status now; a historical advertisement is
+    # insufficient after upgrade rollback, device revocation or permission loss.
+    status=send(token,"status",dict(playlist_id=key))
+    if not isinstance(status,dict) or status.get("ok") is not True:
+        raise TransferError("Не удалось подтвердить действующий доступ к заданиям.")
+    advertised=status.get("capabilities")
+    return isinstance(advertised,dict) and advertised.get("handoff_operation_v1") is True
+
+
+def handoff_once(token,data,ids,mode):
+    """Explicit start/retry. Never send a replacement after an uncertain result."""
+    if (mode not in {"assign","course"} or not isinstance(ids,list) or not 0<len(ids)<=2000 or
+        not all(isinstance(x,str) and 0<len(x)<=120 for x in ids) or len(ids)!=len(set(ids))):
+        raise TransferError("Неполный или повторяющийся состав задания.")
+    key=data["playlist_id"]
+    ordered=dict(ids=list(ids),playlist_id=key,course=mode=="course")
+    # Sorted set is only the LOCAL collision key, preventing reorder from
+    # creating a new operation after timeout. The signed payload stays ordered.
+    fingerprint=hashlib.sha256(json.dumps([key,mode,sorted(ids)],separators=(",",":")).encode("utf-8")).hexdigest()
+    pairing=hashlib.sha256(token.encode("utf-8")).hexdigest()
+    folder=directory(data)/".mentor-handoff"
+    if folders.linked(folder):
+        raise TransferError("Нельзя безопасно проверить локальный журнал заданий.")
+    folder.mkdir(exist_ok=True)
+    path=folder/(fingerprint+".json")
+    if folders.linked(path):
+        raise TransferError("Нельзя безопасно проверить прежнее задание.")
+    uncertain="Запрос на этот состав уже отправлялся или не подтверждён. Проверьте задания на сайте; повтора нет."
+    with handoff_attempt_lock(path.with_suffix(".lock")):
+        initial=not path.exists()
+        if initial:
+            advertised=fresh_handoff_capability(token,key)
+            operation=("h1_"+str(int(time.time()*1000)).zfill(13)+"_"+uuid.uuid4().hex) if advertised else None
+            row=dict(schema_version=2,state="pending_or_unknown",pairing_sha256=pairing,
+                     request=ordered,operation_id=operation)
+            with path.open("x",encoding="utf-8") as f:
+                json.dump(row,f);f.flush();os.fsync(f.fileno())
+        else:
+            try:
+                if path.stat().st_size>512*1024:raise ValueError("journal")
+                row=read(path,{})
+            except (OSError,ValueError):
+                raise TransferError(uncertain) from None
+            if (not isinstance(row,dict) or row.get("pairing_sha256")!=pairing
+                or row.get("state") not in {"confirmed","pending_or_unknown"}):
+                raise TransferError(uncertain)
+            if row.get("schema_version")==1:
+                # Old uncertain requests had no server key and can never be retried.
+                if not _confirmed_handoff(row):
+                    raise TransferError(uncertain)
+                fresh_handoff_capability(token,key)  # pairing must still be authorized
+                return row["batch_id"]
+            if row.get("schema_version")!=2 or row.get("request")!=ordered:
+                raise TransferError("Изменился точный порядок или состав отправленного задания; повтор не выполнен.")
+            operation=row.get("operation_id")
+            if operation is None:
+                if not _confirmed_handoff(row):raise TransferError(uncertain)
+                fresh_handoff_capability(token,key)
+                return row["batch_id"]
+            key_match=re.fullmatch(r"h1_([0-9]{13})_[0-9a-f]{32}",operation) if isinstance(operation,str) else None
+            if not key_match or not -300000<=int(time.time()*1000)-int(key_match[1])<86400000:
+                raise TransferError("Срок безопасного повтора истёк; проверьте прежнее задание на сайте.")
+            if not fresh_handoff_capability(token,key):
+                raise TransferError("Сайт не подтвердил безопасный повтор. Проверьте прежнее задание на сайте.")
+            # A confirmed keyed draft is revalidated too (it might have been
+            # removed or its rights revoked); reuse the key, never another ID.
+        wire=dict(ordered)
+        if operation is not None:wire["operation_id"]=operation
+        try:
+            result=send(token,"handoff-v1" if operation is not None else "handoff",wire)
+            batch=result.get("batch_id")
+            if not isinstance(batch,str) or not re.fullmatch(r"mb_[0-9a-f]{32}",batch):
+                raise TransferError("Нет подтверждения создания задания.")
+            if operation is not None and (type(result.get("replayed")) is not bool or
+                (row.get("state")=="confirmed" and row.get("batch_id")!=batch)):
+                raise TransferError("Сайт не подтвердил безопасный повтор.")
+            save(path,dict(row,state="confirmed",batch_id=batch,confirmed_utc=int(time.time())))
+            return batch
+        except (OSError,AttributeError,TypeError,KeyError,ValueError,TransferError) as error:
+            code=getattr(error,"code",None)
+            if code in {"MENTOR_HANDOFF_CONFLICT","MENTOR_HANDOFF_EXPIRED"}:
+                save(path,dict(row,state="blocked",problem=code))
+                raise TransferError("Сайт отказал в повторе. Проверьте прежнее задание на сайте; новый запрос не создан.",code=code) from error
+            raise TransferError("Отправку задания не удалось подтвердить. Новый запрос автоматически не создаётся.") from error
+
+
+def _confirmed_handoff(row):
+    return (row.get("state")=="confirmed" and isinstance(row.get("batch_id"),str) and
+            bool(re.fullmatch(r"mb_[0-9a-f]{32}",row["batch_id"])) and isinstance(row.get("confirmed_utc"),int)
+            and 0<=time.time()-row["confirmed_utc"]<86400)
+
+
 def transfer_batch(token,data,items,mode,notify,*,completed=None,receipts=None):
     """Use a fixed selection and never create a partial handoff."""
     ids,errors=[],[]
     key=data["playlist_id"]
+    retake={"stored","cancelled","declined","failed_publish",None}
+    if mode!="store" and any((receipts or {}).get(item["video_id"],{}).get("status") not in retake for item in items):
+        return "У некоторых выбранных видео уже есть действующее или опубликованное задание.",None,False
     for i,item in enumerate(items,1):
         vid=item["video_id"]
         notify("note",f"Передаю ASR   {i} из {len(items)}")
         try:
-            kwargs={} if completed is None else {"completed":completed[vid],"receipts":receipts}
+            kwargs={"receipts":receipts} if completed is None else {"completed":completed[vid],"receipts":receipts}
             asset=upload(token,data,item,**kwargs)
             ids.append(asset["asset_id"])
             notify("stored",(key,vid,token))
@@ -151,10 +323,8 @@ def transfer_batch(token,data,items,mode,notify,*,completed=None,receipts=None):
     url=None
     if ids and mode!="store" and not errors:
         try:
-            receipt=send(token,"handoff",dict(ids=ids,playlist_id=key,course=mode=="course"))
-            if not re.fullmatch(r"mb_[0-9a-f]{32}",receipt.get("batch_id","")):
-                raise TransferError("Не удалось получить ссылку на состав задания")
-            url=SITE+"/mediatheque.html?mentor_request="+receipt["batch_id"]
+            batch_id=handoff_once(token,data,ids,mode)
+            url=SITE+"/mediatheque.html?mentor_request="+batch_id
         except (TransferError,ValueError,OSError) as exc:
             errors.append(str(exc)[:100])
     note=f"В архиве {len(ids)} из {len(items)}"
@@ -277,15 +447,26 @@ class Connection:
         popup.bind("<Escape>",lambda _e:popup.destroy())
         popup.grab_set()
 
-    def new_asr(self,vid):
+    def new_asr(self,vid,expected_sha):
         if self.token and self.auto.get() and self.app.asr.get() and self.app.files[vid].archive:
+            from ready import approved_catalog_archive,local_manifest,legacy_parent_from_manifest
+            root=directory(self.app.data)
+            p=approved_catalog_archive(root,vid)
+            current=read(root/"last-run.json",{}).get("results",{}).get(vid,{})
+            try:
+                if (not p or legacy_parent_from_manifest(local_manifest(p)) is not None
+                    or current.get("archive_origin")!="new_asr" or current.get("zip")!=p.name
+                    or current.get("preflight_archive_sha256")!=expected_sha or asr_preflight.digest(p)!=expected_sha):return
+                entry=dict(video_id=vid,archive_sha256=expected_sha,source_kind="first_asr")
+            except (OSError,KeyError,ValueError,TypeError,zipfile.BadZipFile):
+                return
             pending=self.state.setdefault("pending",{}).setdefault(self.key(),[])
-            if vid not in pending:
-                pending.append(vid)
+            if entry not in pending:
+                pending.append(entry)
                 save(STATE,self.state)
             self.retry_at=0
 
-    def enqueue(self,items,mode,source=None):
+    def enqueue(self,items,mode,source=None,*,completed=None):
         data=source or self.app.data
         key=data["playlist_id"]
         if not self.token or not items:
@@ -295,10 +476,11 @@ class Connection:
         self.syncing=True
         self.controls()
         token=self.token
+        remote=dict(self.receipts)
         def worker():
             note,url="Не удалось передать архивы",None
             try:
-                note,url,_=transfer_batch(token,data,items,mode,lambda k,v:self.queue.put((k,v)))
+                note,url,_=transfer_batch(token,data,items,mode,lambda k,v:self.queue.put((k,v)),receipts=remote,completed=completed)
             finally:
                 self.queue.put(("sent",(note,url)))
         threading.Thread(target=worker,daemon=True).start()
@@ -309,9 +491,11 @@ class Connection:
             if kind=="stored":
                 key,vid,token=value
                 pending=self.state.get("pending",{}).get(key,[])
-                if self.token==token and vid in pending:
-                    pending.remove(vid)
-                    save(STATE,self.state)
+                if self.token==token:
+                    rest=[e for e in pending if (e.get("video_id") if isinstance(e,dict) else e)!=vid]
+                    if len(rest)!=len(pending):
+                        self.state["pending"][key]=rest
+                        save(STATE,self.state)
             elif kind=="sent":
                 self.syncing=False
                 self.next_check=0
@@ -340,7 +524,7 @@ class Connection:
                         self.state["connected"]=True
                         save(STATE,self.state)
                     self.linked=True
-                    updated={row["video_id"]:row for row in items if VIDEO_ID.fullmatch(row.get("video_id",""))}
+                    updated=group_receipts(items)
                     if self.receipts!=updated:
                         self.receipts=updated
                         self.app.render(keep=True)
@@ -348,13 +532,19 @@ class Connection:
         if self.linked and self.auto.get() and not self.syncing and not self.app.relocating and time.monotonic()>=self.retry_at:
             self.retry_at=time.monotonic()+60
             for key,ids in self.state.get("pending",{}).items():
-                if not ids or not re.fullmatch(r"[\w-]{8,96}",key):
+                if key!=self.key() or not ids or not re.fullmatch(r"[\w-]{8,96}",key):
                     continue
                 data=read(directory({"playlist_id":key})/"playlist.json")
                 if data and data.get("playlist_id")==key:
-                    ready=[v for v in data["items"] if not v["reason"] and v["video_id"] in ids]
+                    root=directory(data)
+                    completed={}
+                    for entry in ids:
+                        p=pending_auto_path(root,entry)
+                        if p:
+                            completed[entry["video_id"]]=(p,dict(zip=p.name,auto_archive_sha256=entry["archive_sha256"]))
+                    ready=[v for v in data["items"] if not v["reason"] and v["video_id"] in completed]
                     if ready:
-                        self.enqueue(ready,"store",data)
+                        self.enqueue(ready,"store",data,completed=completed)
                         break
         if self.token and not self.connection and time.monotonic()>=self.next_check:
             key,token=self.key(),self.token

@@ -276,11 +276,251 @@ def recoverable(candidate,a,b):
             and all(number(w.get("probability")) and w["probability"]>=.8 for w in candidate["words"])
             and len(norm(candidate.get("text","")))>=2)
 
+
+def _same_source_time(a,b):
+    return number(a) and number(b) and abs(a-b)<=.001
+
+def _exact_model_source(window, index):
+    """Validate unchanged absolute/local decoder observations, not derived VTT time."""
+    if window.get("status")!="decoded" or window.get("selected_by_vad") is not True:
+        return None
+    wi=window.get("window_index")
+    lo,hi=window.get("context_start_sample"),window.get("context_end_sample")
+    if not all(isinstance(x,int) and not isinstance(x,bool) for x in (wi,lo,hi)) or not (wi>=0 and 0<=lo<hi):
+        return None
+    absolute,local=window.get("model_segments_absolute"),window.get("model_segments_local")
+    if not isinstance(absolute,list) or not isinstance(local,list) or index>=min(len(absolute),len(local)):
+        return None
+    a,b=absolute[index],local[index]
+    if not isinstance(a,dict) or not isinstance(b,dict) or not isinstance(a.get("text"),str) or norm(a["text"])!=norm(b.get("text","")):
+        return None
+    offset=lo/16000
+    if (validate_words(a) or not _same_source_time(offset,window.get("absolute_offset_seconds"))
+        or not _same_source_time(a.get("start"),offset+b["start"] if number(b.get("start")) else None)
+        or not _same_source_time(a.get("end"),offset+b["end"] if number(b.get("end")) else None)
+        or a["start"]<offset-.001 or a["end"]>hi/16000+.001):
+        return None
+    aw,bw=a.get("words"),b.get("words")
+    if not isinstance(aw,list) or not isinstance(bw,list) or not aw or len(aw)!=len(bw):
+        return None
+    for x,y in zip(aw,bw):
+        if (not isinstance(y,dict) or x.get("word")!=y.get("word") or not isinstance(x.get("word"),str)
+            or not _same_source_time(x["start"],offset+y["start"] if number(y.get("start")) else None)
+            or not _same_source_time(x["end"],offset+y["end"] if number(y.get("end")) else None)):
+            return None
+    return a
+
+def _candidate_observations(windows, start, end):
+    k=int(start//15)
+    for win in windows[max(0,k-1):k+3]:
+        if not isinstance(win,dict):continue
+        for i,s in enumerate(win.get("model_segments_absolute") or []):
+            if (not isinstance(s,dict) or not number(s.get("start")) or not number(s.get("end"))
+                or max(start,s["start"])>=min(end,s["end"])):
+                continue
+            check=_exact_model_source(win,i)
+            if check is not None:
+                yield win["window_index"],i,check
+
+def _equivalent_caption_token(left,right):
+    if left==right:return True
+    if min(len(left),len(right))<5 or abs(len(left)-len(right))!=1:return False
+    longer,shorter=(left,right) if len(left)>len(right) else (right,left)
+    return any(ch in "יו" and longer[:i]+longer[i+1:]==shorter for i,ch in enumerate(longer))
+
+def _merge_caption_agrees(cap,start,end,words,split):
+    seen=[(t,v) for t,v in cap if start+.01<t<end-.01]
+    used=[];last=-1
+    for when,token in seen:
+        hits=[i for i,w in enumerate(words) if i>last and
+              _equivalent_caption_token(token,norm(w["word"])[0]) and w["start"]-.30<=when<=w["end"]+.30]
+        if len(hits)!=1:return False
+        last=hits[0];used.append(last)
+    return len(used)>=3 and min(used)<split<=max(used)
+
+
+def _speaker_boundary(text,start,end):
+    """A VTT speaker change can veto, but never supplies output times."""
+    for block in re.split(r"\r?\n\r?\n",text):
+        lines=block.splitlines()
+        cue=next((i for i,line in enumerate(lines) if re.match(r"^"+STAMP+r" --> "+STAMP,line)),None)
+        if cue is None:continue
+        clocks=lines[cue].split()
+        a,b=seconds(clocks[0]),seconds(clocks[2])
+        if not max(a,start)<min(b,end):continue
+        count=0
+        for line in lines[cue+1:]:
+            decoded=html.unescape(line)
+            for m in re.finditer(r">>|<v(?:[ .\t][^>]*)?>",decoded,re.I):
+                count+=1
+                before=list(INLINE.finditer(decoded[:m.start()]))
+                after=INLINE.search(decoded[m.end():])
+                located=before[-1].group(1) if before else after.group(1) if after else None
+                if located is not None and start+.001<seconds(located)<end-.001:return True
+                if located is None and (count>1 or start+.001<a<end-.001):return True
+    return False
+
+
+def _same_speaker_caption_agrees(text,cap,groups,start,end,words,split):
+    if _speaker_boundary(text,start,end):return False
+    scoped={(t,w) for t,w in cap if start+.01<t<end-.01}
+    return any(scoped <= {(round(t,3),w) for t,w in group}
+               and _merge_caption_agrees(group,start,end,words,split)
+               for group,_,_ in groups)
+
+
+def _conflicting_original(candidate,observations,support_windows):
+    """Confident alternative observation of the same speech, not parallel voting."""
+    expected=candidate["words"]
+    for wi,_,other in observations:
+        ww=other["words"]
+        for observed in ww:
+            if not number(observed.get("probability")) or observed["probability"]<.8:continue
+            ts=norm(observed["word"])
+            if len(ts)!=1:continue
+            relevant=[]
+            for ref in expected:
+                overlap=min(ref["end"],observed["end"])-max(ref["start"],observed["start"])
+                if overlap>=.75*max(ref["end"]-ref["start"],observed["end"]-observed["start"]):
+                    relevant.append(ref)
+            if len(relevant)==1 and ts!=norm(relevant[0]["word"]):
+                return True
+        if (len(expected)>=4 and len(ww)>=2 and
+            abs(candidate["start"]-other["start"])<=.12 and abs(candidate["end"]-other["end"])<=.12
+            and all(number(w.get("probability")) and w["probability"]>=.8 for w in ww)
+            and norm(other["text"])!=norm(candidate["text"])):
+            return True
+        if (wi not in support_windows and len(ww)==len(expected)
+            and norm(other["text"])==norm(candidate["text"])
+            and all(number(w.get("probability")) and w["probability"]>=.8 for w in ww)
+            and abs(candidate["start"]-other["start"])<=.40 and abs(candidate["end"]-other["end"])<=.40
+            and any(abs(u["start"]-v["start"])>.26 or abs(u["end"]-v["end"])>.26
+                    for u,v in zip(expected,ww))):
+            return True
+    return False
+
+
+def _scoped_caption_occurrence(text,tokens,start,end):
+    """One new whole caption utterance in scope, not rolling copies or word timing."""
+    hits=[];previous=set()
+    for block in re.split(r"\r?\n\r?\n",text):
+        lines=block.splitlines()
+        if not lines or not re.match(r"^"+STAMP+r" --> ",lines[0]):continue
+        a=seconds(lines[0].split()[0]);current=set()
+        for source in lines[1:]:
+            line=html.unescape(re.sub(r"<[^>]*>","",source)).strip()
+            if not line or re.search(r"\[[^\]]+\]",line):continue
+            ct=tuple(norm(line))
+            if not ct:continue
+            current.add(ct)
+            if ct==tokens and ct not in previous and line.startswith(">>") and start<=a<end:
+                hits.append(a)
+        previous=current
+    return len(hits)==1
+
+def _proved_jittered_duplicates(rows,vtt,windows,issues):
+    result={}
+    candidates=[x["rows"] for x in issues if x["code"]=="stitch_duplicate_candidate" and len(x["rows"])==2]
+    for a,b in candidates:
+        left,right=rows[a],rows[b]
+        if (a in result or b in result or validate_words(left) or validate_words(right)
+            or not (number(left.get("start")) and number(right.get("start")) and
+                    left["start"]<right["start"]<left["end"] and abs(left["end"]-right["end"])<=.035)):
+            continue
+        lw,rw=left.get("words") or [],right.get("words") or []
+        if not (len(lw)>len(rw)>0):continue
+        tail=lw[-len(rw):]
+        def spoken(w): return tuple(norm(w.get("word","")))
+        def same_event(x,y):
+            joined=min(x["end"],y["end"])-max(x["start"],y["start"])
+            return (spoken(x)==spoken(y) and bool(spoken(x)) and
+                    joined>=.85*min(x["end"]-x["start"],y["end"]-y["start"]))
+        if not all(same_event(x,y) for x,y in zip(tail,rw)):continue
+        if (not _same_source_time(right["start"],rw[0]["start"]) or not _same_source_time(right["end"],rw[-1]["end"])
+            or b+1<len(rows) and left["end"]>rows[b+1]["start"]+.001
+            or a and rows[a-1]["end"]>left["start"]+.001):continue
+        tokens=tuple(norm(right["text"]))
+        if not _scoped_caption_occurrence(vtt["text"],tokens,rw[0]["start"]-.07,rw[-1]["end"]+.07):continue
+        corroborated=set(); exact=[]
+        observations=list(_candidate_observations(windows,left["start"],left["end"]))
+        for wi,si,model in observations:
+            ww=model["words"]
+            # The whole kept utterance occurs once as one contiguous source observation;
+            # a different earlier use of the same word outside this event isn't counted.
+            for ix in range(len(ww)-len(lw)+1):
+                sequence=ww[ix:ix+len(lw)]
+                if not all(same_event(u,v) for u,v in zip(lw,sequence)):continue
+                in_event=[q for q in ww if spoken(q)==spoken(rw[-1]) and max(q["start"],right["start"])<min(q["end"],right["end"])]
+                if len(in_event)!=1:continue
+                corroborated.add(wi)
+                if (_same_source_time(model["start"],left["start"]) and _same_source_time(model["end"],left["end"])
+                    and all(_same_source_time(u["start"],v["start"]) and _same_source_time(u["end"],v["end"])
+                            for u,v in zip(lw,sequence)) and len(ww)==len(lw)):
+                    exact.append((wi,si))
+        if len(corroborated)>=2 and exact and not _conflicting_original(left,observations,corroborated):
+            wi,si=min(exact)
+            result[b]=dict(removed=b,kept=a,reason="same_sourced_event_with_boundary_jitter",
+                           window_index=wi,model_segment_index=si,corroborating_windows=sorted(corroborated),
+                           caption_role="single_scoped_lexical_occurrence_only")
+    return result
+
+def _source_window_coalescences(rows,vtt,duration,raw_windows,issues):
+    """Rejoin a split with two independently stored decoder windows + VTT lexical support."""
+    result={}
+    if not raw_windows:return result
+    cap=anchors(vtt["text"])
+    groups=list(speaker_anchors(vtt["text"]))
+    occupied=set()
+    for j in range(len(rows)-1):
+        left,right=rows[j:j+2]
+        if j in occupied or j+1 in occupied or validate_words(left) or validate_words(right):continue
+        if not (.001<left["end"]-right["start"]<=.12 and
+                left["start"]<right["start"]<left["end"]<right["end"]):continue
+        if any(x.get("code")=="stitch_duplicate_candidate" and x.get("rows")==[j,j+1] for x in issues):continue
+        lw,rw=left.get("words") or [],right.get("words") or []
+        original=lw+rw
+        if len(original)<4 or not (lw and rw) or any(len(norm(w.get("word","")))!=1 for w in original):continue
+        raw_text=norm(left.get("text",""))+norm(right.get("text",""))
+        if len(raw_text)!=len(original):continue
+        # A speaker-marker or candidate touching other rows is not a proved split.
+        if any(">>" in r["text"] or re.search(r"(^|\s)[\u202a-\u202e]*[-–—]\s*",r["text"]) for r in (left,right)):continue
+        lo=rows[j-1]["end"] if j else 0
+        hi=rows[j+2]["start"] if j+2<len(rows) else duration
+        cand=[]
+        observations=list(_candidate_observations(raw_windows,left["start"],right["end"]))
+        for wi,si,x in observations:
+            tw=x["words"]
+            if not(len(tw)==len(original) and norm(x["text"])==raw_text and lo<=x["start"]<x["end"]<=hi and
+                   all(len(norm(w.get("word","")))==1 and number(w.get("probability")) and w["probability"]>=.8 for w in tw)):
+                continue
+            if (abs(x["start"]-left["start"])>.26 or abs(x["end"]-right["end"])>.15 or
+                any(abs(a["start"]-b["start"])>(.26 if i==0 else .12) or abs(a["end"]-b["end"])>.12
+                    for i,(a,b) in enumerate(zip(tw,original)))):
+                continue
+            if not _same_speaker_caption_agrees(vtt["text"],cap,groups,x["start"],x["end"],tw,len(lw)):continue
+            cand.append((wi,si,x))
+        if len({c[0] for c in cand})<2:continue
+        wi,si,chosen=min(cand,key=lambda q:
+                         (abs(q[2]["start"]-left["start"])+abs(q[2]["end"]-right["end"]),q[0],q[1]))
+        if _conflicting_original(chosen,observations,{c[0] for c in cand}):continue
+        w=copy.deepcopy(chosen);w.pop("tokens",None)
+        w.update(id=left.get("id",j+1),source_window_index=wi,source_model_segment_index=si,
+                 derived_by="preflight_exact_source_window_join",
+                 word_provenance=[dict(assignment="preflight_exact_source_window",window_index=wi,
+                   model_segment_index=si,model_word_index=z,raw_word=copy.deepcopy(q)) for z,q in enumerate(w["words"])])
+        ref=dict(rows=[j,j+1],window_index=wi,model_segment_index=si,start=w["start"],end=w["end"],
+                 corroborating_windows=sorted({c[0] for c in cand}),caption_role="lexical_only",
+                 decision="coalesced_two_splits_using_original_window")
+        result[j]=(w,ref)
+        occupied.update({j,j+1})
+    return result
+
 def run(rows,vtt,duration,decode,stop,notify,*,max_targets=6,max_seconds=60,raw_windows=()):
     issues=analyze(rows,vtt,duration,raw_windows)
     canonical=copy.deepcopy(rows)
     attempts=[]; used=0; selected=set(); resolved=set()
     exact_duplicates=[]; removed=set(); changed={}
+    source_repairs=[]; source_replacements={}; skipped_targets={}
     if vtt.get("state")=="ok" and not stop.is_set():
         def fingerprint(row):
             if validate_words(row):return []
@@ -300,7 +540,19 @@ def run(rows,vtt,duration,decode,stop,notify,*,max_targets=6,max_seconds=60,raw_
             for i,d in enumerate(issues):
                 if d["rows"]==[j-1,j] and d["code"] in {"row_overlap","stitch_duplicate_candidate"}:resolved.add(i)
                 elif d["rows"]==[discard] and d["code"] not in {"row_invalid"}:resolved.add(i)
-        canonical=[r for j,r in enumerate(canonical) if j not in removed]
+        for j,reference in _proved_jittered_duplicates(rows,vtt,raw_windows,issues).items():
+            a=reference["kept"]
+            if j in removed or a in removed:continue
+            removed.add(j);exact_duplicates.append(reference);source_repairs.append(reference)
+            for i,d in enumerate(issues):
+                if d["rows"]==[a,j] and d["code"] in {"row_overlap","stitch_duplicate_candidate"}:resolved.add(i)
+        for j,(replacement,reference) in _source_window_coalescences(rows,vtt,duration,raw_windows,issues).items():
+            if j in removed or j+1 in removed:continue
+            source_replacements[j]=replacement;removed.add(j+1);changed[j]=-1
+            source_repairs.append(reference)
+            for i,d in enumerate(issues):
+                if d["rows"]==[j,j+1] and d["code"]=="row_overlap":resolved.add(i)
+        canonical=[source_replacements.get(j,r) for j,r in enumerate(canonical) if j not in removed]
     for i, defect in sorted(enumerate(issues),key=lambda x:(x[1].get("advisory",False),x[1]["code"]!="uncovered_caption_speech_candidate",x[0])):
         if stop.is_set() or vtt.get("state")!="ok": break
         if i in resolved:continue
@@ -319,10 +571,13 @@ def run(rows,vtt,duration,decode,stop,notify,*,max_targets=6,max_seconds=60,raw_
                 a=max(a,pick[0]-.6);b=min(b,pick[-1]+1.1)
         lo,hi=max(0,a-.55),min(duration,b+.55)
         key=(round(lo,2),round(hi,2))
-        if key in selected or len(attempts)>=max_targets or not (0<hi-lo<=12 and used+hi-lo<=max_seconds): continue
+        if key in selected:
+            skipped_targets[i]="shared_interval_already_targeted";continue
+        if len(attempts)>=max_targets or not (0<hi-lo<=12 and used+hi-lo<=max_seconds):
+            skipped_targets[i]="target_budget_or_bounds";continue
         selected.add(key);used+=hi-lo
         notify(f"Контроль ASR: {lo:.2f}–{hi:.2f} с.")
-        item=dict(issue=i,start=lo,end=hi,passes=[])
+        item=dict(issue=i,start=lo,end=hi,passes=[],decision="not_evaluated")
         attempts.append(item)
         try:
             for beam in (5,3):
@@ -330,9 +585,13 @@ def run(rows,vtt,duration,decode,stop,notify,*,max_targets=6,max_seconds=60,raw_
                 item["passes"].append(dict(beam=beam,rows=decode(lo,hi,beam)))
         except Exception as e:
             item["error_class"]=type(e).__name__
-            break
-        if stop.is_set():break
-        if len(item["passes"])!=2 or defect["code"] not in {"uncovered_caption_speech_candidate","caption_lexical_candidate"}:continue
+            item["decision"]="decoder_error";break
+        if stop.is_set():
+            item["decision"]="cancelled";break
+        if len(item["passes"])!=2:
+            item["decision"]="both_passes_required";continue
+        if defect["code"] not in {"uncovered_caption_speech_candidate","caption_lexical_candidate"}:
+            item["decision"]="manual_proof_required_for_issue_type";continue
         a,b=defect["start"],defect["end"]
         j=defect["rows"][0] if defect["code"]=="caption_lexical_candidate" else None
         def scoped(v):
@@ -357,12 +616,16 @@ def run(rows,vtt,duration,decode,stop,notify,*,max_targets=6,max_seconds=60,raw_
                 if recoverable(derived,a,b):result.append(derived)
             return result
         p,q=map(scoped,item["passes"])
-        if len(p)!=1 or len(q)!=1:continue
+        if len(p)!=1 or len(q)!=1:
+            item["decision"]="not_one_eligible_bounded_candidate_per_pass";continue
         x,y=p[0],q[0]
         tx=norm(x["text"])
-        if tx!=norm(y["text"]) or len(x["words"])!=len(y["words"]):continue
-        if not all(abs(u["start"]-v["start"])<=.08 and abs(u["end"]-v["end"])<=.08 for u,v in zip(x["words"],y["words"])):continue
+        if tx!=norm(y["text"]) or len(x["words"])!=len(y["words"]):
+            item["decision"]="decoder_lexical_disagreement";continue
+        if not all(abs(u["start"]-v["start"])<=.08 and abs(u["end"]-v["end"])<=.08 for u,v in zip(x["words"],y["words"])):
+            item["decision"]="decoder_timing_disagreement";continue
         if defect["code"]=="caption_lexical_candidate":
+            item["decision"]="lexical_edit_did_not_meet_strict_constraints"
             j=defect["rows"][0]
             if j in removed or j in changed or b-a>12: continue
             old=norm(rows[j]["text"])
@@ -390,19 +653,22 @@ def run(rows,vtt,duration,decode,stop,notify,*,max_targets=6,max_seconds=60,raw_
                     and (slot+1==len(canonical) or b<=canonical[slot+1]["start"]+.001)):
                 continue
             canonical[slot]=new
-            changed[j]=i;resolved.add(i);item["accepted"]=True;item["repair"]="corroborated_single_word_substitution";item["selected_word_indices"]=[x["_preflight_word_indices"],y["_preflight_word_indices"]]
+            changed[j]=i;resolved.add(i);item["accepted"]=True;item["decision"]="accepted";item["repair"]="corroborated_single_word_substitution";item["selected_word_indices"]=[x["_preflight_word_indices"],y["_preflight_word_indices"]]
             continue
         # Captions only corroborate the lexical sequence; original observed times remain unchanged.
         av=[w for t,w in defect["anchors"] if x["start"]-.20<=t<=x["end"]+.20]
-        if av!=tx and av!=tx[1:]:continue
-        if len(defect["anchors"])!=len(av) or not baseline_valid(canonical,duration):continue
+        if av!=tx and av!=tx[1:]:
+            item["decision"]="caption_lexical_disagreement";continue
+        if len(defect["anchors"])!=len(av) or not baseline_valid(canonical,duration):
+            item["decision"]="candidate_does_not_cover_gap_or_other_overlap_remains";continue
         canonical.append(copy.deepcopy(x));canonical.sort(key=lambda r:r["start"])
         if not baseline_valid(canonical,duration):
-            canonical.remove(x);continue
-        resolved.add(i);item["accepted"]=True;item["repair"]="recovered_source_gap"
+            canonical.remove(x);item["decision"]="candidate_would_overlap";continue
+        resolved.add(i);item["accepted"]=True;item["decision"]="accepted";item["repair"]="recovered_source_gap"
     if stop.is_set():
-        canonical=copy.deepcopy(rows);resolved.clear();exact_duplicates.clear()
-        for attempt in attempts:attempt.pop("accepted",None)
+        canonical=copy.deepcopy(rows);resolved.clear();exact_duplicates.clear();source_repairs.clear()
+        for attempt in attempts:
+            if attempt.pop("accepted",None):attempt["decision"]="cancelled_not_committed"
     # Never pass an unsafe word layer, even in candidate canonical output.
     line_only=[]
     if not stop.is_set():
@@ -414,7 +680,8 @@ def run(rows,vtt,duration,decode,stop,notify,*,max_targets=6,max_seconds=60,raw_
     return canonical, dict(schema_version=VERSION,status=status,vtt={k:v for k,v in vtt.items() if k not in {"text","_raw"}},human_audio_verified=False,
                            original_rows=len(rows),canonical_rows=len(canonical),issues=issues,two_pass_attempts=attempts,
                            recovered_issue_indices=sorted(resolved),unresolved_issue_indices=[i for i in range(len(issues)) if i not in resolved and not issues[i].get("advisory")],
-                           targeted_audio_seconds=round(used,3),caption_anchor_count=len(anchors(vtt["text"])) if vtt.get("state")=="ok" else 0,caption_has_unanchored_cues=(vtt.get("state")=="ok"),line_only_rows=line_only,exact_duplicate_repairs=exact_duplicates)
+                           targeted_audio_seconds=round(used,3),caption_anchor_count=len(anchors(vtt["text"])) if vtt.get("state")=="ok" else 0,caption_has_unanchored_cues=(vtt.get("state")=="ok"),line_only_rows=line_only,exact_duplicate_repairs=exact_duplicates,
+                           source_window_repairs=source_repairs,untargeted_issue_reasons=skipped_targets)
 
 def proof_path(path):
     return path.with_name(path.name+".preflight.json")

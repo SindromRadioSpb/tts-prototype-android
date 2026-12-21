@@ -34,7 +34,8 @@ class Review(unittest.TestCase):
  def run_legacy(self,v=None,**params):
   v=v or cap("00:00:01.000 --> 00:00:06.000\n<00:00:01.100><c>שלום</c><00:00:04.360><c>עולם</c>")
   kw=dict(source_sha256=self.sha,stop=self.stop,notify=lambda *_:None,
-          _pcm_reader=lambda *_:range(96000),_caption_reader=lambda _:v)
+          _pcm_reader=lambda *_:range(96000),_caption_reader=lambda _:v,
+          _diagnostics_dir=self.root/"local-evidence")
   kw.update(params)
   with patch.object(q.tool,"run_job",side_effect=AssertionError("full ASR is prohibited")):
    return q.review_legacy(self.old,self.src,VID,**kw)
@@ -61,6 +62,35 @@ class Review(unittest.TestCase):
   r=self.run_legacy(v,target_decode=lambda a,b,k:seen.append((a,b,k)) or [])
   self.assertEqual(r["status"],"review_required");self.assertEqual(digest(self.old),self.sha)
   self.assertTrue(seen);self.assertTrue(all(b-a<12 for a,b,k in seen))
+  self.assertEqual(list(self.root.glob("*.zip")),[self.old])
+ def test_held_ab_evidence_is_atomic_local_and_does_not_leak_auxiliary_fields(self):
+  v=cap("00:00:01.000 --> 00:00:06.000\n<00:00:02.400><c>בוקר</c><00:00:03.000><c>טוב</c>")
+  def decode(a,b,beam):
+   w=row(word(" בוקר",2.35,2.70),word(" טוב" if beam==5 else " רע",2.75,3.30))
+   return [dict(w,_preflight_origin={"sample_start":int(a*16000),"sample_end":int(b*16000),
+              "segment_index":0,"secret":"never-copy-me"},private_attachment="never-copy-me")]
+  r=self.run_legacy(v,target_decode=decode)
+  self.assertEqual(r["status"],"review_required",r);self.assertEqual(r["diagnostic_status"],"saved_local")
+  reports=list((self.root/"local-evidence").glob("*"))
+  self.assertEqual(len(reports),1);self.assertEqual(reports[0].stem,r["diagnostic_id"])
+  txt=reports[0].read_text(encoding="utf-8"); report=json.loads(txt)
+  self.assertNotIn("never-copy-me",txt);self.assertNotIn(str(self.root),txt)
+  self.assertEqual(report["source_archive_sha256"],self.sha)
+  self.assertFalse(report["human_audio_verified"]);self.assertTrue(report["local_only"])
+  self.assertEqual(report["caption"]["sha256"],v["sha256"])
+  issue=next(x for x in report["issues"] if x["code"]=="uncovered_caption_speech_candidate")
+  self.assertEqual(issue["decision"],"unresolved")
+  attempt=report["targeted_attempts"][issue["attempt_ids"][0]]
+  self.assertEqual(attempt["decision"],"decoder_lexical_disagreement")
+  self.assertEqual([x["rows"][0]["text"].strip() for x in attempt["passes"]],["בוקר טוב","בוקר רע"])
+  self.assertEqual([x["rows"][0]["words"][1]["end"] for x in attempt["passes"]],[3.30,3.30])
+  self.assertEqual(digest(self.old),self.sha);self.assertEqual(list(self.root.glob("*.zip")),[self.old])
+ def test_held_diagnostics_failure_does_not_create_ready_archive(self):
+  f=self.root/"file-not-dir";f.write_text("untouched",encoding="utf-8")
+  v=cap("00:00:01.000 --> 00:00:06.000\n<00:00:02.400><c>בוקר</c><00:00:03.000><c>טוב</c>")
+  r=self.run_legacy(v,target_decode=lambda *_:[],_diagnostics_dir=f)
+  self.assertEqual(r["status"],"review_required");self.assertEqual(r["diagnostic_status"],"not_saved")
+  self.assertNotIn("diagnostic_id",r);self.assertEqual(f.read_text(encoding="utf-8"),"untouched")
   self.assertEqual(list(self.root.glob("*.zip")),[self.old])
  def test_cancel_after_file_rename_reverts_only_new(self):
   def stop_on_commit(*_):
