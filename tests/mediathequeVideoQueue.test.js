@@ -493,3 +493,43 @@ test('row-bound editorial correction displays separate before/after and unchange
   assert.equal(Q.ingressReady({...ingress,evidence:{...ingress.evidence,changes:[malformed]}}),false);
  }
 });
+
+test('assigned independent editorial model review: authorizes exact reviewer only, complete immutable ledger, no human claim',()=>{
+ const state=targetFixture(),r=state.repair,counts={rows:3,gaps:1,mismatches:1,operations:2},ledger={ledger_sha256:'f'.repeat(64),counts,blockers:[]};
+ state.model_review_enabled=true;state.model_reviewers=[{id:'editor:reviewer-1',label:'Independent editor'},{id:'editor:*',label:'Wildcard'}];
+ state.can_request=true;state.source_rows=[{parent_row_index:0,before_row_sha256:'a'.repeat(64)}];
+ const options={requestId:'test-model-owner',reason:'Model review',choices:[{parent_row_index:0,issue_code:'lexical'}],reviewerId:'editor:reviewer-1'};
+ const request=Q.repairMutation('targetRequest',state,options)[1];
+ assert.equal(request.review_mode,'editorial_model_review');assert.equal(request.reviewer_id,'editor:reviewer-1');
+ assert.equal(Q.repairMutation('targetRequest',state,{...options,reviewerId:'editor:*'}),null);
+ assert.equal(Q.repairMutation('targetRequest',state,{...options,reviewerId:'editor:not-active'}),null);
+ r.review_mode='editorial_model_review';r.reviewer_id='editor:reviewer-1';r.model_review_status='pending';
+ r.evidence.review_gate='human_audio';r.evidence.model_review_ledger=ledger;r.review_status='pending';r.review=null;
+ assert.equal(Q.repairMutation('targetPass',state,{requestId:'fake-human',checkedIds:['fix-a','fix-b'],human:true,findings:'Not an actual listening claim'}),null);
+ assert.equal(Q.targetedReady(state),false);
+ r.model_review_status='pass';r.review_status='pass';r.review={verdict:'pass',reviewer:r.reviewer_id,evidence_type:'editorial_model_review',human_audio_verified:false,full_source_model_reviewed:true,
+  candidate_sha256:r.new_asr_sha256,parent_sha256:r.previous_asr_sha256,evidence_sha256:r.evidence_sha256,ledger_sha256:ledger.ledger_sha256,counts,checked_change_ids:['fix-a','fix-b'],checked_item_ids:['r1','r2','r3','g1','m1','o1','o2'],decisions:['r1','r2','r3','g1','m1','o1','o2'].map(id=>({id,item_sha256:'e'.repeat(64),classification:'confirmed_scope'}))};
+ assert.ok(Q.targetedReady(state));assert.ok(Q.batchEntry(state));
+ assert.equal(Q.targetedReady({...state,model_review_enabled:false}),false);assert.equal(Q.targetedReady({...state,model_reviewers:[]}),false);
+ for(const patch of [{reviewer:'editor:wrong'},{human_audio_verified:true},{full_source_model_reviewed:false},{ledger_sha256:'e'.repeat(64)},{checked_item_ids:['r1']},{counts:{...counts,gaps:0}},{decisions:r.review.decisions.map((d,n)=>n===0?{...d,classification:'unresolved'}:d)}])
+  assert.equal(Q.targetedReady({...state,repair:{...r,review:{...r.review,...patch}}}),false);
+ assert.equal(Q.targetedReady({...state,repair:{...r,model_review_status:'hold'}}),false);
+ assert.equal(Q.targetedReady({...state,repair:{...r,evidence:{...r.evidence,model_review_ledger:{...ledger,blockers:['unresolved']}}}}),false);
+ const i=ingressFixture('human_audio',false);
+ i.review_mode=r.review_mode;i.reviewer_id=r.reviewer_id;i.model_review_status='pass';i.model_review_enabled=true;i.model_reviewer_active=true;i.evidence.model_review_ledger={...ledger,counts:{...counts,operations:1}};
+ i.review={...r.review,candidate_sha256:i.candidate_sha256,checked_change_ids:['change1'],checked_item_ids:['r1','r2','r3','g1','m1','o1'],decisions:['r1','r2','r3','g1','m1','o1'].map(id=>({id,item_sha256:'e'.repeat(64),classification:'confirmed_scope'})),counts:i.evidence.model_review_ledger.counts};
+ assert.ok(Q.ingressReady(i));assert.equal(Q.ingressReady({...i,model_review_enabled:false}),false);assert.equal(Q.ingressReady({...i,model_reviewer_active:false}),false);
+ const pending={...i,model_review_status:'pending',review_status:'pending',review:null};
+ assert.equal(Q.ingressMutation('pass',pending,{requestId:'fake-human-pass-1',checkedIds:['change1'],human:true,full:true,findings:'Not listening'}),null);
+ assert.equal(Q.ingressMutation('activate',{...i,model_review_status:'hold'}),null);
+ const esc=s=>String(s??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
+ for(const lang of ['ru','en','he']){
+  const C={window:{I18N_LOCALES:{}}};vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../public/i18n/locales/'+lang+'.js'),'utf8'),C);
+  const dict=C.window.I18N_LOCALES[lang].mediatheque.videoQueue;
+  const t=(key,p={})=>{const x=key.replace(/^videoQueue\./,'').split('.').reduce((v,k)=>v?.[k],dict);assert.equal(typeof x,'string','Missing '+lang+' '+key);return x.replace(/\{(\w+)\}/g,(_,k)=>p[k]??'');};
+  for(const html of [Q.repairPanelHtml(state,{t,esc}),Q.ingressItemHtml(i,{t,esc}),Q.ingressItemHtml(pending,{t,esc})]){
+   assert.ok(html.includes(dict.repair.targeted.modelReview.notHuman)&&html.includes('editor:reviewer-1')&&html.includes('f'.repeat(64)));
+   assert.ok(!html.includes('data-vq-target-human')&&!html.includes('data-vq-ingress-human'));
+  }
+ }
+});

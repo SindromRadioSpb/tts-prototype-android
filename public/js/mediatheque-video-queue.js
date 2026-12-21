@@ -260,6 +260,10 @@
   }
 
   const TARGETED_MODE='targeted_v1';
+  const EDITORIAL_MODEL_REVIEW='editorial_model_review';
+  const modelReviewMode=item=>item?.review_mode===EDITORIAL_MODEL_REVIEW;
+  const exactReviewerId=id=>typeof id==='string'&&/^editor:[a-zA-Z0-9_-]{1,96}$/.test(id);
+  const reviewerOptions=items=>Array.isArray(items)?items.filter(x=>exactReviewerId(x?.id)):[];
   const REVIEW_GATES=['exact_duplicate','independent_ctc','human_audio'];
   const FULL_SOURCE_GATES=['full_source_independent_ctc','full_source_model_review'];
   const sourceCoverageVerified=e=>e?.full_source_coverage?.verified===true&&FULL_SOURCE_GATES.includes(e.full_source_coverage.gate);
@@ -271,11 +275,13 @@
   const idValue=value=>typeof value==='string'&&value.length>0&&value.length<=200;
   const targetedState=state=>state?.targeted_enabled===true&&revision(state.current_revision)&&sha256(state.current_asr_sha256)&&!['published','withdrawn','cancelled'].includes(state.status);
   const targetChanges=state=>Array.isArray(state?.repair?.evidence?.changes)?state.repair.evidence.changes:[];
-  const EDITORIAL_CLASSES=['spelling','spacing','lexical_observed'];
+  const EDITORIAL_CLASSES=['spelling','spacing','lexical_observed',EDITORIAL_MODEL_REVIEW];
+  const EDITORIAL_MODEL_KINDS=['minor_filler','word_join','phonetic_spelling','name_representation'];
   function validEditorialChange(change){
     if(change?.kind!=='editorial')return true;
     const before=change.before?.[0],after=change.after?.[0];
     return change.row_only===true&&EDITORIAL_CLASSES.includes(change.classification)&&
+      (change.classification!==EDITORIAL_MODEL_REVIEW||(change.model_review_eligible===true&&EDITORIAL_MODEL_KINDS.includes(change.editorial_kind)))&&
       change.before?.length===1&&change.after?.length===1&&before&&after&&
       Number.isSafeInteger(before.start_ms)&&Number.isSafeInteger(before.end_ms)&&before.end_ms>before.start_ms&&
       before.start_ms===after.start_ms&&before.end_ms===after.end_ms&&before.text===after.text&&
@@ -286,13 +292,23 @@
   function changeIds(state) {
     const changes=targetChanges(state);
     const ids=changes.map(c=>c?.operation_id);
-    return ids.length&&ids.every(idValue)&&new Set(ids).size===ids.length&&changes.every(validEditorialChange)?ids:null;
+    return ids.length&&ids.every(idValue)&&new Set(ids).size===ids.length&&changes.every(c=>validEditorialChange(c)&&(c.classification!==EDITORIAL_MODEL_REVIEW||modelReviewMode(state.repair)))?ids:null;
+  }
+  function exactModelReceipt(item,receipt,ids){
+    const c=receipt?.counts,ledger=item?.evidence?.model_review_ledger,keys=['rows','gaps','mismatches','operations'],checked=receipt?.checked_item_ids,decisions=receipt?.decisions;
+    return modelReviewMode(item)&&item.model_review_status==='pass'&&exactReviewerId(item.reviewer_id)&&receipt?.reviewer===item.reviewer_id&&
+      receipt.evidence_type===EDITORIAL_MODEL_REVIEW&&receipt.human_audio_verified===false&&receipt.full_source_model_reviewed===true&&
+      sha256(receipt.ledger_sha256)&&receipt.ledger_sha256===ledger?.ledger_sha256&&Array.isArray(ledger.blockers)&&ledger.blockers.length===0&&
+      c&&keys.every(k=>Number.isSafeInteger(c[k])&&c[k]>=0&&c[k]===ledger.counts?.[k])&&c.rows>0&&c.operations===ids.length&&
+      Array.isArray(checked)&&checked.length===keys.reduce((n,k)=>n+c[k],0)&&checked.every(idValue)&&new Set(checked).size===checked.length&&
+      Array.isArray(decisions)&&decisions.length===checked.length&&new Set(decisions.map(d=>d?.id)).size===checked.length&&
+      decisions.every(d=>checked.includes(d.id)&&sha256(d.item_sha256)&&idValue(d.classification)&&d.classification!=='unresolved');
   }
   function verifiedRepairReceipt(state){
     const r=state?.repair, ids=changeIds(state), receipt=r?.review, gate=r?.evidence?.review_gate;
-    return Boolean(ids&&receipt?.verdict==='pass'&&receipt.candidate_asr_sha256===r.new_asr_sha256&&receipt.evidence_sha256===r.evidence_sha256&&
+    return Boolean(ids&&receipt?.verdict==='pass'&&(modelReviewMode(r)?receipt.candidate_sha256===r.new_asr_sha256&&receipt.parent_sha256===r.previous_asr_sha256:receipt.candidate_asr_sha256===r.new_asr_sha256)&&receipt.evidence_sha256===r.evidence_sha256&&
       Array.isArray(receipt.checked_change_ids)&&receipt.checked_change_ids.length===ids.length&&new Set(receipt.checked_change_ids).size===ids.length&&ids.every(id=>receipt.checked_change_ids.includes(id))&&
-      (gate==='human_audio'?receipt.evidence_type==='human_audio'&&receipt.human_audio_verified===true:
+      (modelReviewMode(r)?state.model_review_enabled===true&&reviewerOptions(state.model_reviewers).some(x=>x.id===r.reviewer_id)&&exactModelReceipt(r,receipt,ids):gate==='human_audio'?receipt.evidence_type==='human_audio'&&receipt.human_audio_verified===true:
         ['exact_duplicate','independent_ctc'].includes(gate)&&receipt.evidence_type===gate&&receipt.human_audio_verified===false));
   }
   function targetedReady(state) {
@@ -327,7 +343,7 @@
     if(!validEditorialChange(change))return '<p role="alert">'+tr('editorialInvalid')+'</p>';
     const row=change.before[0],clock=esc(targetTime(row.start_ms)+' – '+targetTime(row.end_ms));
     const listen=VIDEO_ID.test(videoId||'')?'<a target="_blank" rel="noopener noreferrer" href="https://www.youtube.com/watch?v='+esc(videoId)+'&amp;t='+Math.floor(row.start_ms/1000)+'s">'+tr('listen')+'</a>':'';
-    return '<section class="ml-vq-target-row"><h5>'+tr('editorialClass.'+change.classification)+'</h5>'+
+    return '<section class="ml-vq-target-row"><h5>'+tr('editorialClass.'+change.classification)+(change.classification===EDITORIAL_MODEL_REVIEW?' · '+tr('editorialKind.'+change.editorial_kind):'')+'</h5>'+
       '<p>'+tr('sourceUnchanged')+' <bdi dir="ltr">'+clock+'</bdi> '+listen+'</p>'+
       '<div class="ml-vq-target-compare"><section><h5>'+tr('displayBefore')+'</h5><p dir="auto">'+esc(change.display_before)+'</p></section>'+
       '<section><h5>'+tr('displayAfter')+'</h5><p dir="auto">'+esc(change.display_after)+'</p></section></div>'+
@@ -336,6 +352,29 @@
   function targetTime(ms) {
     if(!Number.isSafeInteger(ms)||ms<0)return '?';
     return Math.floor(ms/60000)+':'+String(Math.floor(ms/1000)%60).padStart(2,'0')+'.'+String(ms%1000).padStart(3,'0');
+  }
+  function modelReviewSummaryHtml(item,{t,esc}){
+    if(!modelReviewMode(item))return '';
+    const tr=(k,p)=>esc(t('videoQueue.repair.targeted.modelReview.'+k,p));
+    const reported=item.model_review_status||item.review_status||(item.status==='requested'?'requested':null), receipt=item.review,ledger=item.evidence?.model_review_ledger;
+    const ids=item.evidence?.changes?.map(c=>c.operation_id)||[];
+    const status=reported==='pass'&&!exactModelReceipt(item,receipt,ids)?'unknown':reported;
+    const counts=ledger?.counts;
+    const validCounts=counts&&['rows','gaps','mismatches','operations'].every(k=>Number.isSafeInteger(counts[k])&&counts[k]>=0);
+    return '<section class="ml-vq-target-row"><h5>'+tr('title')+'</h5><p>'+tr('notHuman')+'</p>'+
+      '<p>'+tr('reviewer')+': <bdi dir="ltr">'+esc(item.reviewer_id||'')+'</bdi></p>'+
+      '<p role="status">'+tr('status.'+(['pending','pass','hold','requested','reviewing'].includes(status)?status:'unknown'))+'</p>'+
+      (validCounts?'<p>'+tr('coverage',counts)+'</p>':'')+
+      (sha256(ledger?.ledger_sha256)?'<p>'+tr('ledgerHash')+': <bdi dir="ltr">'+esc(ledger.ledger_sha256)+'</bdi></p>':'')+
+      (Array.isArray(ledger?.blockers)&&ledger.blockers.length?'<details open><summary>'+tr('blockers',{n:ledger.blockers.length})+'</summary><pre dir="auto">'+esc(JSON.stringify(ledger.blockers,null,2))+'</pre></details>':'')+
+      (receipt?.evidence_type===EDITORIAL_MODEL_REVIEW?'<p>'+tr('changes',{n:Array.isArray(receipt.checked_change_ids)?receipt.checked_change_ids.length:0})+'</p><p>'+tr('items',{n:Array.isArray(receipt.checked_item_ids)?receipt.checked_item_ids.length:0})+'</p>':'')+'</section>';
+  }
+  function reviewerSelectorHtml(items,{t,esc},attribute){
+    const reviewers=reviewerOptions(items);
+    if(!reviewers.length)return '';
+    const tr=k=>esc(t('videoQueue.repair.targeted.modelReview.'+k));
+    return '<label>'+tr('select')+' <select '+attribute+'><option value="">'+tr('default')+'</option>'+
+      reviewers.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.label||x.id)+' · '+esc(x.id)+'</option>').join('')+'</select></label><p>'+tr('selectHint')+'</p>';
   }
   function targetedPanelHtml(state,{t,esc}) {
     const r=state.repair;
@@ -349,21 +388,22 @@
       html+='<details><summary>'+tr('chooseRows',{n:state.source_rows.length})+'</summary><p>'+tr('chooseHint')+'</p><div class="ml-vq-target-scope">'+
         state.source_rows.map(row=>Number.isSafeInteger(row.parent_row_index)&&row.parent_row_index>=0&&sha256(row.before_row_sha256)?
           '<label class="ml-vq-target-row"><span><bdi dir="ltr">#'+esc(row.parent_row_index+1)+' · '+esc(targetTime(row.start_ms)+' – '+targetTime(row.end_ms))+'</bdi> <span dir="auto">'+esc(row.text||'')+'</span></span><select data-vq-target-row="'+esc(row.parent_row_index)+'"><option value="">'+tr('notSelected')+'</option>'+TARGETED_ISSUES.map(issue=>'<option value="'+issue+'">'+tr('issue.'+issue)+'</option>').join('')+'</select></label>':'').join('')+
-        '</div>'+btn('targetRequest','request')+'</details>';
+        '</div>'+reviewerSelectorHtml(state.model_review_enabled===true?state.model_reviewers:[],{t,esc},'data-vq-target-reviewer')+btn('targetRequest','request')+'</details>';
     }
     if(r?.mode===TARGETED_MODE) {
       const changes=targetChanges(state), ids=changeIds(state);
-      html+='<p role="status">'+esc(t(r.status==='staged'?'videoQueue.repair.targeted.staged':'videoQueue.repair.status.'+r.status))+'</p><p role="status">'+tr('reviewState.'+(['pending','pass','hold'].includes(r.review_status)?r.review_status:'unknown'))+'</p>'+
+      html+='<p role="status">'+esc(t(r.status==='staged'?'videoQueue.repair.targeted.staged':'videoQueue.repair.status.'+r.status))+'</p>'+(!modelReviewMode(r)?'<p role="status">'+tr('reviewState.'+(['pending','pass','hold'].includes(r.review_status)?r.review_status:'unknown'))+'</p>':'')+
         '<dl class="ml-vq-repair-ids"><dt>'+tr('revision')+'</dt><dd>'+esc(state.current_revision)+'</dd>'+
         (sha256(r.evidence_sha256)?'<dt>'+tr('evidenceHash')+'</dt><dd><bdi dir="ltr">'+esc(r.evidence_sha256)+'</bdi></dd>':'')+
         (sha256(r.review_sha256)?'<dt>'+tr('reviewHash')+'</dt><dd><bdi dir="ltr">'+esc(r.review_sha256)+'</bdi></dd>':'')+'</dl>';
       if(changes.length) html+='<ol class="ml-vq-target-changes">'+changes.map(c=>'<li><strong dir="auto">'+esc(c.kind||'')+' · '+esc(c.operation_id||'')+'</strong><p dir="auto">'+esc(c.reason||'')+'</p>'+
         editorialChangeHtml(c,showRows,tr,esc,state.video_id)+
         (c.evidence_refs||c.observations?'<details><summary>'+tr('evidence')+'</summary><pre dir="auto">'+esc(JSON.stringify({refs:c.evidence_refs,observations:c.observations||(r.evidence?.observations||[]).filter(o=>Array.isArray(c.evidence_refs)&&c.evidence_refs.includes(o.id))},null,2))+'</pre></details>':'')+
-        (r.status==='staged'&&r.review_status==='pending'&&r.evidence?.review_gate==='human_audio'&&ids?'<label><input type="checkbox" data-vq-target-checked="'+esc(c.operation_id)+'"> '+tr('checked')+'</label>':'')+'</li>').join('')+'</ol>';
+        (r.status==='staged'&&r.review_status==='pending'&&!modelReviewMode(r)&&r.evidence?.review_gate==='human_audio'&&ids?'<label><input type="checkbox" data-vq-target-checked="'+esc(c.operation_id)+'"> '+tr('checked')+'</label>':'')+'</li>').join('')+'</ol>';
+      html+=modelReviewSummaryHtml(r,{t,esc});
       if(r.review)html+='<details><summary>'+tr('reviewHash')+'</summary><pre dir="auto">'+esc(JSON.stringify(r.review,null,2))+'</pre></details>';
       if(r.evidence?.review_gate)html+='<p>'+tr('gate')+': '+tr('gateType.'+(REVIEW_GATES.includes(r.evidence.review_gate)?r.evidence.review_gate:'unknown'))+'</p>';
-      if(r.status==='staged'&&r.review_status==='pending'&&r.evidence?.review_gate==='human_audio'&&ids&&sha256(r.evidence_sha256))html+='<p>'+tr('humanOnly')+'</p><label><input type="checkbox" data-vq-target-human> '+tr('humanAck')+'</label><label>'+tr('findings')+' <textarea data-vq-target-findings maxlength="500" rows="3" required></textarea></label>'+
+      if(r.status==='staged'&&r.review_status==='pending'&&!modelReviewMode(r)&&r.evidence?.review_gate==='human_audio'&&ids&&sha256(r.evidence_sha256))html+='<p>'+tr('humanOnly')+'</p><label><input type="checkbox" data-vq-target-human> '+tr('humanAck')+'</label><label>'+tr('findings')+' <textarea data-vq-target-findings maxlength="500" rows="3" required></textarea></label>'+
         '<div class="ml-actions">'+btn('targetPass','pass')+btn('targetHold','hold')+'</div>';
       if(targetedReady(state))html+='<p>'+tr('readyHint')+'</p><div class="ml-actions">'+btn('confirm','confirm')+btn('batchAdd','batchAdd')+'</div>';
       if(state.can_rollback===true&&r.status==='applied'&&sha256(r.previous_asr_sha256)&&r.new_asr_sha256===state.current_asr_sha256&&idValue(r.owner_token))html+='<p>'+tr('rollbackHint')+'</p>'+btn('rollback','rollback');
@@ -379,7 +419,11 @@
     let x;try{x=JSON.parse(value);}catch{return null;}
     const keys=(v,allowed)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).every(k=>allowed.includes(k));
     const str=(v,max,min=1)=>typeof v==='string'&&v.trim().length>=min&&v.length<=max&&!/[\u0000-\u001f\u007f]/.test(v);
-    if(!keys(x,['request_id','device_id','meta','source_rows','reason'])||!ingressRequestId(x.request_id)||!ingressRequestId(x.device_id)||!str(x.reason,240))return null;
+    if(!keys(x,['request_id','device_id','meta','source_rows','reason','review_mode','reviewer_id'])||!ingressRequestId(x.request_id)||!ingressRequestId(x.device_id)||!str(x.reason,240))return null;
+    if(x.review_mode!==undefined||x.reviewer_id!==undefined){
+      if(x.review_mode===EDITORIAL_MODEL_REVIEW){if(!exactReviewerId(x.reviewer_id))return null;}
+      else if(![undefined,'standard'].includes(x.review_mode)||x.reviewer_id!=null)return null;
+    }
     const m=x.meta;
     if(!keys(m,['video_id','position','playlist_id','playlist','title','url','duration_sec','sha256','channel'])||
       !VIDEO_ID.test(m.video_id||'')||m.url!=='https://www.youtube.com/watch?v='+m.video_id||!sha256(m.sha256)||
@@ -399,7 +443,7 @@
     const changes=item?.evidence?.changes;
     if(!Array.isArray(changes)||!changes.length)return null;
     const ids=changes.map(c=>c.operation_id);
-    return ids.every(ingressId)&&new Set(ids).size===ids.length&&changes.every(validEditorialChange)?ids:null;
+    return ids.every(ingressId)&&new Set(ids).size===ids.length&&changes.every(c=>validEditorialChange(c)&&(c.classification!==EDITORIAL_MODEL_REVIEW||modelReviewMode(item)))?ids:null;
   }
   function ingressReady(item){
     const ids=ingressIds(item), gate=item?.evidence?.review_gate, review=item?.review;
@@ -407,6 +451,7 @@
       !sha256(item.candidate_sha256)||!sha256(item.evidence_sha256)||!sha256(item.review_sha256)||!ids||
       !REVIEW_GATES.includes(gate)||review?.verdict!=='pass'||review.candidate_sha256!==item.candidate_sha256||review.evidence_sha256!==item.evidence_sha256||
       !Array.isArray(review.checked_change_ids)||review.checked_change_ids.length!==ids.length||new Set(review.checked_change_ids).size!==ids.length||!ids.every(id=>review.checked_change_ids.includes(id)))return false;
+    if(modelReviewMode(item))return item.model_review_enabled===true&&item.model_reviewer_active===true&&review.parent_sha256===item.meta?.sha256&&exactModelReceipt(item,review,ids);
     const fullRequired=ingressFullRequired(item);
     if(['exact_duplicate','independent_ctc'].includes(gate)&&!fullRequired){
       if(sourceCoverageVerified(item.evidence))return review.evidence_type===item.evidence.full_source_coverage.gate&&review.source_review_gate===item.evidence.full_source_coverage.gate&&review.human_audio_verified===false&&review.full_source_independent_verified===true;
@@ -419,7 +464,7 @@
     const route=INGRESS+'/'+encodeURIComponent(item.request_id);
     if(action==='activate'&&ingressReady(item))return [route+'/confirm',{candidate_sha256:item.candidate_sha256,evidence_sha256:item.evidence_sha256,review_sha256:item.review_sha256,owner_token:item.owner_token}];
     if(action==='cancel'&&['requested','source_stored','staged'].includes(item.status)&&idValue(item.owner_token))return [route+'/cancel',{owner_token:item.owner_token}];
-    if(['pass','hold'].includes(action)&&item.status==='staged'&&item.review_status==='pending'&&sha256(item.candidate_sha256)&&sha256(item.evidence_sha256)&&
+    if(['pass','hold'].includes(action)&&item.status==='staged'&&item.review_status==='pending'&&!modelReviewMode(item)&&sha256(item.candidate_sha256)&&sha256(item.evidence_sha256)&&
        ingressRequestId(requestId)&&human===true&&typeof findings==='string'&&findings.trim()&&findings.trim().length<=500){
       const ids=ingressIds(item), fullRequired=ingressFullRequired(item);
       if(!ids||!Array.isArray(checkedIds)||checkedIds.length!==ids.length||new Set(checkedIds).size!==ids.length||!ids.every(id=>checkedIds.includes(id))||action==='pass'&&fullRequired&&!full)return null;
@@ -447,15 +492,16 @@
       '<p>'+it('inertNote')+'</p><dl class="ml-vq-repair-ids">'+field(it('requestId'),item.request_id)+field(it('device'),item.device_id)+field(it('sourceHash'),m.sha256)+field(it('candidateHash'),item.candidate_sha256)+field(tr('evidenceHash'),item.evidence_sha256)+field(tr('reviewHash'),item.review_sha256)+field(it('asset'),item.asset_id)+field(it('draft'),item.batch_id)+'</dl>';
     if(Array.isArray(item.scope))html+='<details><summary>'+it('scope',{n:item.scope.length})+'</summary><ul>'+item.scope.map(r=>'<li><bdi dir="ltr">#'+esc(r.parent_row_index+1)+'</bdi> '+tr('issue.'+(TARGETED_ISSUES.includes(r.issue_code)?r.issue_code:'other'))+' <small dir="ltr">'+esc(r.before_row_sha256)+'</small></li>').join('')+'</ul></details>';
     if(item.parent)html+='<details><summary>'+it('parentPins')+'</summary><pre dir="auto">'+esc(JSON.stringify(item.parent,null,2))+'</pre></details>';
+    html+=modelReviewSummaryHtml(item,{t,esc});
     if(item.evidence){
-      html+='<p>'+it(sourceCoverageVerified(item.evidence)?'parentIndependent':item.standard_ready===true?'parentReady':'parentUnverified')+'</p><p>'+tr('gate')+': '+tr('gateType.'+(REVIEW_GATES.includes(gate)?gate:'unknown'))+'</p>'+
-        '<p role="status">'+tr('reviewState.'+(['pending','pass','hold'].includes(item.review_status)?item.review_status:'unknown'))+'</p>';
+      html+='<p>'+it(modelReviewMode(item)&&ids&&exactModelReceipt(item,item.review,ids)?'parentEditorialReviewed':sourceCoverageVerified(item.evidence)?'parentIndependent':item.standard_ready===true?'parentReady':'parentUnverified')+'</p><p>'+tr('gate')+': '+tr('gateType.'+(REVIEW_GATES.includes(gate)?gate:'unknown'))+'</p>'+
+        (!modelReviewMode(item)?'<p role="status">'+tr('reviewState.'+(['pending','pass','hold'].includes(item.review_status)?item.review_status:'unknown'))+'</p>':'');
       if(item.evidence.full_source_coverage)html+='<details><summary>'+it('coverage')+(sourceCoverageVerified(item.evidence)?' · '+tr('gateType.'+item.evidence.full_source_coverage.gate):'')+'</summary><pre dir="auto">'+esc(JSON.stringify(item.evidence.full_source_coverage,null,2))+'</pre></details>';
       if(ids)html+='<ol class="ml-vq-target-changes">'+item.evidence.changes.map(c=>'<li><strong>'+esc(c.kind||'')+' · '+esc(c.operation_id)+'</strong><p dir="auto">'+esc(c.reason||'')+'</p>'+editorialChangeHtml(c,showRows,tr,esc,m.video_id)+
         '<details><summary>'+tr('evidence')+'</summary><pre dir="auto">'+esc(JSON.stringify({refs:c.evidence_refs,observations:(item.evidence.observations||[]).filter(o=>(c.evidence_refs||[]).includes(o.id))},null,2))+'</pre></details>'+
-        (item.status==='staged'&&item.review_status==='pending'?'<label><input type="checkbox" data-vq-ingress-checked="'+esc(c.operation_id)+'"> '+tr('checked')+'</label>':'')+'</li>').join('')+'</ol>';
+        (item.status==='staged'&&item.review_status==='pending'&&!modelReviewMode(item)?'<label><input type="checkbox" data-vq-ingress-checked="'+esc(c.operation_id)+'"> '+tr('checked')+'</label>':'')+'</li>').join('')+'</ol>';
       if(item.review)html+='<details><summary>'+tr('reviewHash')+'</summary><pre dir="auto">'+esc(JSON.stringify(item.review,null,2))+'</pre></details>';
-      if(item.status==='staged'&&item.review_status==='pending'&&ids&&sha256(item.evidence_sha256)){
+      if(item.status==='staged'&&item.review_status==='pending'&&!modelReviewMode(item)&&ids&&sha256(item.evidence_sha256)){
         html+='<p>'+tr('humanOnly')+'</p><label><input type="checkbox" data-vq-ingress-human> '+tr('humanAck')+'</label>'+
           (fullRequired?'<p>'+it('fullRequired')+'</p><label><input type="checkbox" data-vq-ingress-full> '+it('fullAck')+'</label>':'')+
           '<label>'+tr('findings')+' <textarea data-vq-ingress-findings maxlength="500" rows="3"></textarea></label><div class="ml-actions">'+btn('pass','pass')+btn('hold','hold')+'</div>';
@@ -492,18 +538,21 @@
       (state.can_resume?btn('resume','resumeButton'):'')+'</div>'+targetedPanelHtml(state,{t,esc});
   }
 
-  function repairMutation(action,state,{requestId,reason,choices,checkedIds,human=false,findings}={}) {
+  function repairMutation(action,state,{requestId,reason,choices,checkedIds,human=false,findings,reviewerId=''}={}) {
     const job='/api/media-queue/jobs/'+encodeURIComponent(state.job_id), base=job+'/asr-repairs';
     const r=state.repair, rid=r&&base+'/'+encodeURIComponent(r.request_id);
     if(!supportedRepairMode(r))return null;
     if(action==='targetRequest'&&state.can_request&&requestId&&typeof reason==='string'&&reason.trim()&&reason.trim().length<=240){
       const scope=targetedScope(state,choices);
-      if(scope)return [base,{request_id:requestId,expected_asr_sha256:state.current_asr_sha256,expected_revision:state.current_revision,reason:reason.trim(),mode:TARGETED_MODE,source_rows:scope}];
+      if(scope){
+        if(reviewerId&&(state.model_review_enabled!==true||!exactReviewerId(reviewerId)||!reviewerOptions(state.model_reviewers).some(x=>x.id===reviewerId)))return null;
+        return [base,{request_id:requestId,expected_asr_sha256:state.current_asr_sha256,expected_revision:state.current_revision,reason:reason.trim(),mode:TARGETED_MODE,source_rows:scope,...(reviewerId?{review_mode:EDITORIAL_MODEL_REVIEW,reviewer_id:reviewerId}:{})}];
+      }
     }
     if(r?.mode===TARGETED_MODE){
       if(action==='confirm'&&targetedReady(state))
         return [rid+'/confirm',{owner_token:r.owner_token,expected_asr_sha256:r.previous_asr_sha256,candidate_asr_sha256:r.new_asr_sha256,expected_revision:state.current_revision,evidence_sha256:r.evidence_sha256,review_sha256:r.review_sha256}];
-      if(['targetPass','targetHold'].includes(action)&&targetedState(state)&&r.status==='staged'&&r.review_status==='pending'&&r.evidence?.review_gate==='human_audio'&&sha256(r.evidence_sha256)&&sha256(r.new_asr_sha256)&&r.previous_asr_sha256===state.current_asr_sha256&&requestId&&human===true&&typeof findings==='string'&&findings.trim()&&findings.trim().length<=500){
+      if(['targetPass','targetHold'].includes(action)&&targetedState(state)&&r.status==='staged'&&r.review_status==='pending'&&!modelReviewMode(r)&&r.evidence?.review_gate==='human_audio'&&sha256(r.evidence_sha256)&&sha256(r.new_asr_sha256)&&r.previous_asr_sha256===state.current_asr_sha256&&requestId&&human===true&&typeof findings==='string'&&findings.trim()&&findings.trim().length<=500){
         const ids=changeIds(state);
         if(ids&&Array.isArray(checkedIds)&&checkedIds.length===ids.length&&new Set(checkedIds).size===ids.length&&ids.every(id=>checkedIds.includes(id)))
           return [rid+'/review',{request_id:requestId,expected_asr_sha256:r.previous_asr_sha256,candidate_asr_sha256:r.new_asr_sha256,evidence_sha256:r.evidence_sha256,checked_change_ids:ids,verdict:action==='targetPass'?'pass':'hold',evidence_type:'human_audio',findings:findings.trim()}];
@@ -639,8 +688,13 @@
     }
     // Evidence-only first ingress: separate from the job queue, no auto-registration or publish.
     const ingressItems=new Map(), ingressSelected=new Map();
-    let ingressBusy=false, pendingRegistration=null, ingressLoaded=false, ingressReqKey=null;
+    let ingressBusy=false, pendingRegistration=null, ingressLoaded=false, ingressReqKey=null, ingressReviewers=[];
     const il=(k,p)=>esc(t('videoQueue.repair.ingress.'+k,p));
+    function decorateIngress(item){
+      if(!modelReviewMode(item))return item;
+      const active=ingressReviewers.some(x=>x.id===item.reviewer_id)&&item.model_reviewer_active!==false;
+      return {...item,model_review_enabled:item.model_review_enabled!==false&&ingressReviewers.length>0,model_reviewer_active:active};
+    }
     function paintIngressBatch(){
       const area=q('[data-vq-ingress-batch]');if(!area)return;
       area.hidden=!ingressSelected.size;
@@ -657,14 +711,17 @@
     async function loadIngress({first=false}={}){
       const area=q('[data-vq-first-ingress]');if(!area||stopped)return;
       try{
-        const {items}=await api(INGRESS);
+        const {items,model_reviewers}=await api(INGRESS);
         if(stopped||!area.isConnected)return;
         if(!Array.isArray(items))throw new Error('MENTOR_TARGETED_DISABLED');
+        ingressReviewers=reviewerOptions(model_reviewers);
         if(!ingressLoaded){
-          area.innerHTML='<summary>'+il('title')+'</summary><p>'+il('intro')+'</p><label>'+il('paste')+' <textarea maxlength="24000" rows="5" data-vq-ingress-json dir="ltr"></textarea></label><button type="button" data-vq-ingress-preview>'+il('preview')+'</button><div data-vq-ingress-registration hidden></div><p><button type="button" data-vq-ingress-refresh>'+il('refresh')+'</button></p><div data-vq-ingress-batch class="ml-vq-target-batch" hidden></div><div data-vq-ingress-items></div>';
+          area.innerHTML='<summary>'+il('title')+'</summary><p>'+il('intro')+'</p><label>'+il('paste')+' <textarea maxlength="24000" rows="5" data-vq-ingress-json dir="ltr"></textarea></label><div data-vq-ingress-reviewers></div><button type="button" data-vq-ingress-preview>'+il('preview')+'</button><div data-vq-ingress-registration hidden></div><p><button type="button" data-vq-ingress-refresh>'+il('refresh')+'</button></p><div data-vq-ingress-batch class="ml-vq-target-batch" hidden></div><div data-vq-ingress-items></div>';
           ingressLoaded=true;
         }
-        ingressItems.clear();for(const item of items)if(ingressRequestId(item.request_id))ingressItems.set(item.request_id,item);
+        const reviewArea=q('[data-vq-ingress-reviewers]'),oldReviewer=q('[data-vq-ingress-reviewer]')?.value||'';
+        if(reviewArea){reviewArea.innerHTML=reviewerSelectorHtml(ingressReviewers,{t,esc},'data-vq-ingress-reviewer');const box=q('[data-vq-ingress-reviewer]');if(box&&ingressReviewers.some(x=>x.id===oldReviewer))box.value=oldReviewer;}
+        ingressItems.clear();for(const item of items)if(ingressRequestId(item.request_id))ingressItems.set(item.request_id,decorateIngress(item));
         area.hidden=false;paintIngressItems();
       }catch(e){
         if(stopped)return;
@@ -683,7 +740,7 @@
         for(const entry of [...ingressSelected.values()]){
           if(stopped)break;
           const {ingress}=await api(INGRESS+'/'+encodeURIComponent(entry.id));
-          const current=ingressEntry(ingress);
+          const current=ingressEntry(decorateIngress(ingress));
           if(stopped)break;
           if(!current||JSON.stringify(current)!==JSON.stringify(entry))throw new Error('MENTOR_TARGETED_STALE');
           // This action admits an asset and handoff draft, not a queue job or a lesson.
@@ -1136,7 +1193,7 @@
         panel.open=!panel.open;if(!panel.open)return;
         detail.textContent=t('videoQueue.repair.loading');
         try{const {ingress}=await api(INGRESS+'/'+encodeURIComponent(id));if(ingress?.request_id!==id)throw new Error('MENTOR_TARGETED_STALE');if(stopped||!panel.isConnected||!panel.open)return;
-          ingressItems.set(id,ingress);detail.innerHTML=ingressItemHtml(ingress,{t,esc});
+          const current=decorateIngress(ingress);ingressItems.set(id,current);detail.innerHTML=ingressItemHtml(current,{t,esc});
         }catch(e){if(!stopped&&panel.isConnected){ingressItems.delete(id);detail.textContent=ctx.errorText(e);}}
         return;
       }
@@ -1146,14 +1203,24 @@
       if(event.target.closest('[data-vq-ingress-refresh]')){if(!ingressBusy)await loadIngress();return;}
       if(event.target.closest('[data-vq-ingress-preview]')){
         if(ingressBusy)return;
-        const raw=q('[data-vq-ingress-json]').value, preview=ingressRegistration(raw), area=q('[data-vq-ingress-registration]');
-        pendingRegistration=preview?{raw,body:preview}:null;
+        const raw=q('[data-vq-ingress-json]').value, area=q('[data-vq-ingress-registration]'),box=q('[data-vq-ingress-reviewer]');
+        let preview=ingressRegistration(raw),reviewerId=box?.value||'';
+        if(preview){
+          if(preview.reviewer_id){
+            if(!ingressReviewers.some(x=>x.id===preview.reviewer_id)||(reviewerId&&reviewerId!==preview.reviewer_id))preview=null;
+            else {reviewerId=preview.reviewer_id;if(box)box.value=reviewerId;}
+          }else if(reviewerId){
+            if(!ingressReviewers.some(x=>x.id===reviewerId))preview=null;
+            else preview={...preview,review_mode:EDITORIAL_MODEL_REVIEW,reviewer_id:reviewerId};
+          }
+        }
+        pendingRegistration=preview?{raw,body:preview,reviewerId}:null;
         area.hidden=false;area.innerHTML=preview?'<p>'+il('registrationNote')+'</p><pre dir="ltr">'+esc(JSON.stringify(preview,null,2))+'</pre><button type="button" data-vq-ingress-register>'+il('register')+'</button>':'<p role="alert">'+il('invalid')+'</p>';
         return;
       }
       if(event.target.closest('[data-vq-ingress-register]')){
         if(ingressBusy)return;
-        if(!pendingRegistration||q('[data-vq-ingress-json]').value!==pendingRegistration.raw){ctx.announce(t('videoQueue.repair.ingress.invalid'),true);return;}
+        if(!pendingRegistration||q('[data-vq-ingress-json]').value!==pendingRegistration.raw||(q('[data-vq-ingress-reviewer]')?.value||'')!==pendingRegistration.reviewerId){ctx.announce(t('videoQueue.repair.ingress.invalid'),true);return;}
         ingressBusy=true;const button=event.target.closest('[data-vq-ingress-register]');button.disabled=true;
         try{
           const {ingress}=await api(INGRESS,pendingRegistration.body);
@@ -1216,7 +1283,8 @@
             const checkedIds=[...panel.querySelectorAll('[data-vq-target-checked]:checked')].map(el=>el.dataset.vqTargetChecked);
             const human=panel.querySelector('[data-vq-target-human]')?.checked===true;
             const findings=panel.querySelector('[data-vq-target-findings]')?.value;
-            const request=repairMutation(kind,state,{requestId,reason,choices,checkedIds,human,findings});
+            const reviewerId=panel.querySelector('[data-vq-target-reviewer]')?.value||'';
+            const request=repairMutation(kind,state,{requestId,reason,choices,checkedIds,human,findings,reviewerId});
             if(!request){ctx.announce(t('videoQueue.repair.input'),true);return;}
             // Only the explicit button click makes a write. Showing this panel, polling, and opening a video never do.
             await api(...request);
