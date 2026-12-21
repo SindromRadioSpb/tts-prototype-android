@@ -54,7 +54,7 @@ class EngineFixture:
         self.job, self.event = job, event
 
 
-def run():
+def run(*, targeted=False):
     with tempfile.TemporaryDirectory() as temp:
         engine = module("asr_tool", ALLOWED=("raw/segments.json", "raw/segments.jsonl", "raw/windows.jsonl",
             "transcript.txt", "transcript.srt", "transcript.vtt", "review.json", "qc.json", "report.txt", "run.log", "README.txt"),
@@ -74,10 +74,13 @@ def run():
              patch("subprocess.Popen", side_effect=prohibited), \
              patch("urllib.request.urlopen", side_effect=prohibited):
             suite = unittest.defaultTestLoader.loadTestsFromNames(
+                ["test_targeted_revision", "test_targeted_desktop", "test_targeted_review_ledger"] if targeted else
                 ["test_ready", "test_legacy_preflight", "test_ready_legacy_integration",
                  "test_ready_history", "test_ready_transfer_guards", "test_handoff_capability", "test_ready_site_status", "test_source_revision"])
             return unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful()
 
 
 if __name__ == "__main__":
-    raise SystemExit(0 if run() else 1)
+    if sys.argv[1:] not in ([], ["--targeted"]):
+        raise SystemExit("usage: run_legacy_contract_tests.py [--targeted]")
+    raise SystemExit(0 if run(targeted=sys.argv[1:] == ["--targeted"]) else 1)
