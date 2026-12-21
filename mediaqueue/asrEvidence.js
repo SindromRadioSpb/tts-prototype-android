@@ -18,15 +18,19 @@ function validatedSegments(value, limit=12000) {
 }
 
 function readSource(bytes,{maxSegments=12000, maxBytes=16*1024*1024}={}) {
-  let zip,segments;
+  let zip,segments,targeted=false;
   try {
     zip=new Zip(bytes);
+    const manifest=JSON.parse(zip.readAsText('manifest.json'));targeted=!!manifest.targeted_v1;
     const entry=zip.getEntry('raw/segments.json');
     if(!entry || entry.header.size>maxBytes)invalid();
     segments=validatedSegments(JSON.parse(entry.getData().toString('utf8').replace(/^\uFEFF/,'')),maxSegments);
   } catch { invalid(); }
   let index;
   return {segments,windowFor(start,end,text) {
+    // A targeted revision has explicit canonical source changes; an editor may not
+    // reintroduce a removed/replaced row through historical raw windows.
+    if(targeted)return null;
     if(!index) {
       try {index=windowIndex(zip);}catch{invalid();}
     }

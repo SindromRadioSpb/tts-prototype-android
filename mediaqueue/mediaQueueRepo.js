@@ -136,6 +136,7 @@ function inspectPreflightMembers(bytes, manifest, proof, job) {
 
 
 function verifyPreflightArchive(bytes, job, preflight, manifest=inspectAsrZip(bytes), sha=crypto.createHash('sha256').update(bytes).digest('hex')) {
+  if(manifest.targeted_v1) fail('MEDIA_ASR_PREFLIGHT_INVALID',422);
   if (typeof preflight !== 'string' || preflight.length > 1024 || !/^[A-Za-z0-9_-]+$/.test(preflight))
     fail('MEDIA_ASR_PREFLIGHT_REQUIRED',409);
   let proof;
@@ -153,7 +154,7 @@ function verifyPreflightArchive(bytes, job, preflight, manifest=inspectAsrZip(by
   return proof;
 }
 
-function createMediaQueue({ db, dataDir, now = () => Date.now(), preflightRequiredFrom = process.env.MEDIA_QUEUE_PREFLIGHT_REQUIRED_FROM || null } = {}) {
+function createMediaQueue({ db, dataDir, now = () => Date.now(), preflightRequiredFrom = process.env.MEDIA_QUEUE_PREFLIGHT_REQUIRED_FROM || null, targetedEnabled = process.env.MEDIA_TARGETED_ASR_REPAIR_ENABLED === '1' } = {}) {
   if (preflightRequiredFrom != null &&
       (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(preflightRequiredFrom) ||
        !Number.isFinite(Date.parse(preflightRequiredFrom)) ||
@@ -169,7 +170,7 @@ function createMediaQueue({ db, dataDir, now = () => Date.now(), preflightRequir
     const r = await row(jobId); if (!r) fail('MEDIA_JOB_NOT_FOUND', 404); return r;
   }
   const get = async jobId => publicJob(await row(jobId));
-  const repair = require('./asrRepair').createAsrRepair({db,asrDir,now,ErrorClass:MediaQueueError,verifyPreflightArchive});
+  const repair = require('./asrRepair').createAsrRepair({db,asrDir,now,ErrorClass:MediaQueueError,verifyPreflightArchive,targetedEnabled});
   const generationOf = r => String(r.dot_lease_generation || '');
   const assertDotSource = (r, input) => {
     if (r.asr_repair_count > 0 && (input?.asrSha !== r.asr_zip_sha256 ||
@@ -346,6 +347,7 @@ function createMediaQueue({ db, dataDir, now = () => Date.now(), preflightRequir
   async function acceptAsrZip(jobId, keyId, bytes, expectedLeaseUntil = null, preflight = null) {
     const r = await leased(jobId, keyId, expectedLeaseUntil);
     const manifest = inspectAsrZip(bytes);
+    if(manifest.targeted_v1) fail('MEDIA_ASR_TARGETED_OWNER_ONLY',422);
     const sha = crypto.createHash('sha256').update(bytes).digest('hex');
     if(requiresPreflight(r)){
       if(expectedLeaseUntil==null) fail('MEDIA_ASR_PREFLIGHT_REQUIRED',409);
@@ -407,7 +409,7 @@ function createMediaQueue({ db, dataDir, now = () => Date.now(), preflightRequir
   async function nextForDot(editorId) {
     const t = iso(), target = 'editor:' + String(editorId || '');
     const scope = "(mentor_json IS NULL OR json_extract(mentor_json,'$.assignee') IN ('editor:*',?))";
-    const ready = await dbGet(db, "SELECT * FROM media_jobs WHERE status='asr_ready' AND "+scope+" ORDER BY priority DESC, created_at, rowid LIMIT 1",[target]);
+    const ready = await dbGet(db, "SELECT * FROM media_jobs WHERE status='asr_ready' AND NOT EXISTS(SELECT 1 FROM media_asr_repairs r WHERE r.job_id=media_jobs.job_id AND r.mode='targeted_v1' AND r.status IN ('requested','staged')) AND "+scope+" ORDER BY priority DESC, created_at, rowid LIMIT 1",[target]);
     if (ready) return { ...publicJob(ready), retry: false };
     const stale = await dbGet(db, `SELECT * FROM media_jobs WHERE ((status='dot_taken' AND dot_lease_until<?) OR (status='publishing' AND asr_repair_count=0 AND updated_at<?))
       AND ${scope} ORDER BY priority DESC, created_at, rowid LIMIT 1`, [t, iso(now() - STALE_PUBLISH_MS),target]);
@@ -422,7 +424,8 @@ function createMediaQueue({ db, dataDir, now = () => Date.now(), preflightRequir
     const generation = r.asr_repair_count>0 ? crypto.randomBytes(24).toString('hex') : null;
     const u = await dbRun(db, `UPDATE media_jobs SET status='dot_taken', dot_editor_id=?, dot_lease_until=?, dot_lease_generation=?, updated_at=?
       WHERE job_id=? AND status=? AND COALESCE(dot_editor_id,'')=? AND COALESCE(dot_lease_until,'')=?
-        AND COALESCE(asr_zip_sha256,'')=? AND COALESCE(dot_lease_generation,'')=?`,
+        AND COALESCE(asr_zip_sha256,'')=? AND COALESCE(dot_lease_generation,'')=?
+        AND NOT EXISTS(SELECT 1 FROM media_asr_repairs r WHERE r.job_id=media_jobs.job_id AND r.mode='targeted_v1' AND r.status IN ('requested','staged'))`,
       [ed, iso(now() + DOT_LEASE_MS), generation, t, r.job_id, r.status, r.dot_editor_id || '', r.dot_lease_until || '',r.asr_zip_sha256 || '',generationOf(r)]);
     if (u.changes !== 1) fail('MEDIA_JOB_NOT_TAKEN', 409);
     return generation ? {...publicJob(await mustRow(r.job_id)), editor_asr_binding:{asrSha:r.asr_zip_sha256,generation}} : get(r.job_id);

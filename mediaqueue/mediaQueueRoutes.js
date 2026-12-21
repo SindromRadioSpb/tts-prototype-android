@@ -70,6 +70,8 @@ function mountMediaQueueRoutes(app, { queue, relayAuth, resolveUser, readPlaylis
       try{res.json({ok:true,repair:await queue.repair.preview(q.params.id,q.params.rid,actor.id)});}catch(e){send(res,e);}
     });
     app.post(route+'/:rid/confirm',write,json,noStore,ownerAction((q,uid)=>queue.repair.confirm(q.params.id,q.params.rid,uid,q.body)));
+    app.post(route+'/:rid/review',write,json,noStore,ownerAction((q,uid)=>queue.repair.reviewTargeted(q.params.id,q.params.rid,uid,q.body)));
+    app.post(route+'/:rid/rollback',write,json,noStore,ownerAction((q,uid)=>queue.repair.rollbackTargeted(q.params.id,q.params.rid,uid,q.body)));
     app.post(route+'/:rid/cancel',write,json,noStore,ownerAction((q,uid)=>queue.repair.cancel(q.params.id,q.params.rid,uid,q.body)));
     if(dailyPublisher) app.post('/api/media-queue/jobs/:id/asr-repair-resume',write,json,noStore,async(q,res)=>{
       const actor=await ownerFor(q,res,{mutating:true}); if(!actor)return;
@@ -84,6 +86,9 @@ function mountMediaQueueRoutes(app, { queue, relayAuth, resolveUser, readPlaylis
     const repairWorker=async (q,res,next)=>{const actor=await workerFor(q,res);if(actor){q.mqRepairKey=actor.key_id;next();}};
     app.post(workerRoute+'/claim',worker,noStore,repairWorker,async (q,res)=>{
       try{res.json({ok:true,repair:await queue.repair.claim(q.params.id,q.params.rid,q.mqRepairKey)});}catch(e){send(res,e);}
+    });
+    app.put(workerRoute+'/targeted-evidence',worker,noStore,repairWorker,express.json({limit:'2mb'}),async(q,res)=>{
+      try{res.json({ok:true,repair:await queue.repair.stageTargeted(q.params.id,q.params.rid,q.mqRepairKey,q.get('x-lp-asr-repair-lease'),q.body)});}catch(e){send(res,e);}
     });
     app.put(workerRoute+'/candidate',worker,noStore,repairWorker,express.raw({type:'application/zip',limit:'50mb'}),async (q,res)=>{
       try{res.json({ok:true,repair:await queue.repair.stage(q.params.id,q.params.rid,q.mqRepairKey,q.get('x-lp-asr-repair-lease'),q.body,q.get('x-media-queue-preflight'))});}catch(e){send(res,e);}

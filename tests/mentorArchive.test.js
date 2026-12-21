@@ -11,7 +11,7 @@ const {createOrderWork}=require('../assistant/orderWork');
 const {buildMediaArchive}=require('../editor/mediaArchive');
 const {sha, rank}=require('../mediaqueue/mentorCourse');
 const {dbRun,dbGet}=require('../db/newsRepo');
-const migrations=[20,56,57,58,63,67,68,69,78,99,100,101,102,103,105,112,114,122,123,124,125,130,132,133,134];
+const migrations=[20,56,57,58,63,67,68,69,78,95,99,100,101,102,103,105,112,114,122,123,124,125,130,132,133,134,135];
 const name='sYd4zgR7f6w';
 const editor={user_id:'owner',role:'editor',target:'editor:ed'};
 const user={role:'user',user_id:'owner'};
@@ -28,7 +28,7 @@ function sample(video_id=name,position=1,source={schema_version:1,segments},wind
  const bytes=z.toBuffer();
  return [{video_id,position,playlist_id:'PL1234567890',playlist:'Demo',title:'Test '+position,url:'https://www.youtube.com/watch?v='+video_id,duration_sec:4,sha256:sha(bytes)},bytes];
 }
-async function setup(t,fixtureVideo=name,clock=null){
+async function setup(t,fixtureVideo=name,clock=null,options={}){
  const db=new sqlite3.Database(':memory:'),dir=fs.mkdtempSync(path.join(os.tmpdir(),'lp-asr-plan-'));
  t.after(async()=>{await new Promise(r=>db.close(r));fs.rmSync(dir,{recursive:true,force:true});});
  const exec=s=>new Promise((resolve,reject)=>db.exec(s,e=>e?reject(e):resolve()));
@@ -39,7 +39,7 @@ async function setup(t,fixtureVideo=name,clock=null){
  await exec("INSERT INTO news_editors(editor_id,label,key_sha256,status,created_by,created_at) VALUES('ed','dot',lower(hex(zeroblob(32))),'ACTIVE','owner','2026')");
  await exec("INSERT INTO assistant_connections(connection_id,user_id,client_id,client_name,scope,created_at) VALUES('acn_test','owner','a1','Muse','orders','2026')");
  const ownerActor=async()=>({id:'owner',role:'owner'});
- const publication=createPublicationRepo({db,dataDir:dir}),queue=createMediaQueue({db,dataDir:dir});
+ const publication=createPublicationRepo({db,dataDir:dir}),queue=createMediaQueue({db,dataDir:dir,...options.queue});
  let lib, delivered=[];
  const publisher=createDailyPublisher({repo:publication,queue,ownerActor,mentor:()=>lib});
  const work=createOrderWork({repo:createOrdersRepo({db}),artifacts:{hasConsentVersioned:async()=>({ok:true}),put:async(u,via,data)=>{delivered.push({u,via,data});return {ok:true};}}});
@@ -49,7 +49,7 @@ async function setup(t,fixtureVideo=name,clock=null){
  const token='lppl_'+'a'.repeat(64);
  await lib.link('owner',sha(token));
  const pc=await lib.device(token);
- const demo=sample(fixtureVideo);
+ const demo=options.demo||sample(fixtureVideo);
  const asset=await lib.ingest(pc,...demo);
  return {lib,queue,pc,asset,token,demo,db,dir,delivered,publication,publisher};
 }
@@ -868,4 +868,50 @@ test('device handoff idempotency: failed keyed statement leaves acknowledged leg
   assert.equal((await h.lib.batch('owner',legacy.data.batch_id)).kind,'handoff');
   assert.equal((await dbGet(h.db,"SELECT id FROM fixture_unrelated_writer")).id,'already-acknowledged');
  }finally{go();}
+});
+
+// Targeted mode fixture is synthetic, never represented as actual audio evidence.
+function targetedFixture(){
+ const video='Target00001',audio=sha(video),rows=[{start:0,end:1,text:'שלום',words:[{word:'שלום',start:0,end:1}]},{start:1.2,end:2.2,text:'עולם',words:[{word:'עולם',start:1.2,end:2.2}]},{start:3,end:4,text:'תודה',words:[{word:'תודה',start:3,end:4}]}];
+ const z=new Zip(),files={};for(const [n,b] of Object.entries({'raw/segments.json':JSON.stringify({schema_version:1,segments:rows}),'raw/segments.jsonl':rows.map(JSON.stringify).join('\n')+'\n','raw/windows.jsonl':'','qc.json':'{}','review.json':'{}'})){const v=Buffer.from(b);z.addFile(n,v);files[n]={bytes:v.length,sha256:sha(v)};}
+ z.addFile('manifest.json',Buffer.from(JSON.stringify({files,completed:true,segments:3,processing_profile:'windowed-review',status:'completed',archive_name:video+'_ASR.zip',effective_transcribe_options:{language:'he'},audio:{sha256:audio,container_duration_seconds:5,bytes:2000},pcm:{sample_rate:16000,duration_seconds:5,belongs_to_audio_sha256:audio,sha256:sha('synthetic PCM'),samples:80000,bytes:320000,channels:1,sample_format:'float32_le'}})));
+ const bytes=z.toBuffer(),T=require('../mediaqueue/asrTargetedRevision'),parent=T.readParent(bytes,video,audio),scope=[{parent_row_index:1,before_row_sha256:T.digest(rows[1]),issue_code:'lexical'}];
+ const raw=JSON.stringify({segments:[{start:.2,end:1.2,text:'חבר',words:[{word:'חבר',start:.2,end:1.2}]}]});
+ const e={schema:'lp-targeted-asr-evidence-v1',video_id:video,...parent.pins,observations:[{id:'span1',method:'full-v3',model:{id:'ivrit-ai/whisper-large-v3-ct2',commit:'e9ed4a4a98d761b0f617d668303de2c514236c66',compute:'float16'},asset_sha256:{'model.bin':'765965efd777190f76e8b337520056f00d68e48bb99b2f95d28670b2364a02ce','config.json':'806f7e8837f03fca9aedfefc226a2bf5a3eff974402962776a5b1ef574aa8afc','tokenizer.json':'6d8cbd7cd0d8d5815e478dac67b85a26bbe77c1f5e0c6d76d1ce2abc0e5f21ca','vocabulary.json':'c69260f2ab26d659b7c398f9a2b2b48ed0df16c3b47d7326782fd9cba71690c1'},clip_sha256:sha('synthetic clip'),window_start_sample:16000,window_end_sample:40000,raw_payload_json:raw,raw_sha256:sha(raw)}],operations:[{operation_id:'replace1',kind:'replace',source_rows:[1],replacement:[{observation_id:'span1',segment_index:0}],evidence_refs:['span1']}]};
+ return {video,bytes,rows,scope,e,meta:{video_id:video,position:1,playlist_id:'PL1234567890',playlist:'Demo',title:'Synthetic',url:'https://www.youtube.com/watch?v='+video,duration_sec:5,sha256:sha(bytes)}};
+}
+test('targeted source revision: immutable source, scoped worker claim, human gate, exact confirm and rollback',async t=>{
+ const x=targetedFixture(),h=await setup(t,x.video,null,{queue:{targetedEnabled:true},demo:[x.meta,x.bytes]});
+ const {queue:q}=h;const plan=await h.lib.preview(user,{audience:'public',target:'editor:*'});await h.lib.start('owner',plan.batch_id,true);const j=await q.nextForDot('ed'),jid=j.job_id;
+ const {createRelayAuth}=require('../news/newsRelayAuth'),auth=createRelayAuth({db:h.db});const worker=(await auth.issue('targeted fixture','owner')).key_id,other=(await auth.issue('wrong owner','other')).key_id;
+ const key='targeted-test-repair-1',request={request_id:key,mode:'targeted_v1',reason:'Synthetic lexical defect',expected_asr_sha256:x.meta.sha256,expected_revision:1,source_rows:x.scope};
+ const describe=await q.repair.describe(jid,'owner');assert.equal(describe.source_rows.length,3);assert.equal(describe.current_revision,1);
+ const created=await q.repair.create(jid,'owner',request);assert.equal(created.mode,'targeted_v1');assert.equal(await q.nextForDot('ed'),null);await assert.rejects(q.takeForDot(jid,'ed'),{code:'MEDIA_JOB_NOT_TAKEN'});
+ assert.deepEqual(await q.repair.create(jid,'owner',request),created);
+ await assert.rejects(q.repair.claim(jid,key,other),{code:'MEDIA_ASR_REPAIR_NOT_FOUND'});
+ const claim=await q.repair.claim(jid,key,worker);assert.equal(claim.parent.pcm_sha256,x.e.pcm_sha256);
+ const bad=structuredClone(x.e);bad.pcm_sha256='0'.repeat(64);await assert.rejects(q.repair.stageTargeted(jid,key,worker,claim.worker_generation,bad),{code:'MEDIA_ASR_TARGETED_INVALID'});
+ const staged=await q.repair.stageTargeted(jid,key,worker,claim.worker_generation,x.e);assert.equal(staged.review_status,'pending');assert.equal((await q.get(jid)).asr_zip_sha256,x.meta.sha256);
+ assert.equal((await q.repair.stageTargeted(jid,key,worker,claim.worker_generation,x.e)).new_asr_sha256,staged.new_asr_sha256);
+ const p=await q.repair.preview(jid,key,'owner'),confirm={expected_asr_sha256:x.meta.sha256,candidate_asr_sha256:p.new_asr_sha256,owner_token:p.owner_token,expected_revision:1,evidence_sha256:p.evidence_sha256,review_sha256:null};
+ await assert.rejects(q.repair.confirm(jid,key,'owner',confirm),{code:'MEDIA_ASR_REPAIR_REVIEW_REQUIRED'});
+ const review={request_id:'fixture-review-request-1',expected_asr_sha256:x.meta.sha256,candidate_asr_sha256:p.new_asr_sha256,evidence_sha256:p.evidence_sha256,checked_change_ids:['replace1'],verdict:'pass',evidence_type:'human_audio',findings:'Synthetic test of owner review, not an actual listening claim'};
+ await assert.rejects(q.repair.reviewTargeted(jid,key,'other',review),{code:'MEDIA_ASR_REPAIR_NOT_FOUND'});
+ await assert.rejects(q.repair.reviewTargeted(jid,key,'owner',{...review,checked_change_ids:[]}),{code:'MEDIA_ASR_REPAIR_REVIEW_COVERAGE'});
+ const reviewed=await q.repair.reviewTargeted(jid,key,'owner',review);assert.equal(reviewed.review_status,'pass');assert.equal((await q.repair.reviewTargeted(jid,key,'owner',review)).review_sha256,reviewed.review_sha256);
+ const applied=await q.repair.confirm(jid,key,'owner',{...confirm,review_sha256:reviewed.review_sha256});assert.equal(applied.status,'applied');assert.equal((await q.get(jid)).asr_zip_sha256,p.new_asr_sha256);
+ assert.equal((await q.repair.confirm(jid,key,'owner',{...confirm,review_sha256:reviewed.review_sha256})).repeat,true);
+ const candidate=fs.readFileSync(path.join(h.dir,'media-queue','asr',p.new_asr_sha256+'.zip')),source=require('../mediaqueue/asrEvidence').readSource(candidate);assert.equal(source.segments[1].text,'חבר');assert.deepEqual(source.segments[0],x.rows[0]);assert.deepEqual(source.segments[2],x.rows[2]);assert.equal(source.windowFor(1200,2200,'עולם'),null);
+ await assert.rejects(h.lib.ingest(h.pc,{...x.meta,sha256:sha(candidate)},candidate),{code:'MENTOR_BAD_ARCHIVE'});
+ const rb={rollback_request_id:'targeted-rollback-1',expected_current_sha256:p.new_asr_sha256,expected_revision:2,previous_asr_sha256:x.meta.sha256,owner_token:p.owner_token};
+ const undo=await q.repair.rollbackTargeted(jid,key,'owner',rb);assert.equal(undo.new_revision,3);assert.equal((await q.get(jid)).asr_zip_sha256,x.meta.sha256);assert.equal((await q.repair.rollbackTargeted(jid,key,'owner',rb)).repeat,true);
+ assert.equal((await q.repair.describe(jid,'owner')).can_rollback,false);assert.equal(sha(fs.readFileSync(path.join(h.dir,'media-queue','asr',x.meta.sha256+'.zip'))),x.meta.sha256);
+});
+test('targeted projector scope, raw hash and unreliable word timing fail closed',()=>{
+ const x=targetedFixture(),T=require('../mediaqueue/asrTargetedRevision'),parent=T.readParent(x.bytes,x.video,x.e.source_audio_sha256);
+ const result=T.project(parent,x.video,x.scope,x.e);assert.equal(result.review_gate,'human_audio');assert.equal(result.rows[1].text,'חבר');
+ assert.throws(()=>T.project(parent,x.video,[{...x.scope[0],issue_code:'non_speech'}],x.e),{code:'MEDIA_ASR_TARGETED_INVALID'});
+ const broken=structuredClone(x.e);broken.observations[0].raw_sha256='a'.repeat(64);assert.throws(()=>T.project(parent,x.video,x.scope,broken),{code:'MEDIA_ASR_TARGETED_INVALID'});
+ const noWord=structuredClone(x.e);let raw=JSON.parse(noWord.observations[0].raw_payload_json);raw.segments[0].words[0].end=raw.segments[0].words[0].start;noWord.observations[0].raw_payload_json=JSON.stringify(raw);noWord.observations[0].raw_sha256=sha(noWord.observations[0].raw_payload_json);assert.deepEqual(T.project(parent,x.video,x.scope,noWord).rows[1].words,[]);
+ const overlap=structuredClone(x.e);raw=JSON.parse(overlap.observations[0].raw_payload_json);raw.segments[0].start=-.1;overlap.observations[0].raw_payload_json=JSON.stringify(raw);overlap.observations[0].raw_sha256=sha(overlap.observations[0].raw_payload_json);assert.throws(()=>T.project(parent,x.video,x.scope,overlap),{code:'MEDIA_ASR_TARGETED_INVALID'});
 });
