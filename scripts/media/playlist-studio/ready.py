@@ -18,6 +18,7 @@ import zipfile
 import archive
 import folders
 import mentor
+import source_revision as revisions
 from playlist_view import natural_key
 
 
@@ -175,7 +176,7 @@ def archive_parent_pin(path, records):
     return sha
 
 
-def verdict_for(root,vid,records):
+def verdict_for(root,vid,records,*,_choices=None,_ignore_revision=False):
     """Resolve one exact source, never pick an arbitrary file or guess between revisions."""
     by_path={}
     for (ident,folder,name),row in records.items():
@@ -227,6 +228,36 @@ def verdict_for(root,vid,records):
                     pass
             ident,row=ordered[0]
             sources.append((path,ident,row,sha,note))
+        if _choices is not None:
+            _choices.extend(accepted)
+            included={x[1] for x in accepted}
+            for path,ident,row,sha,_ in sources:
+                if path not in included:
+                    _choices.append((path,path,ident,dict(row,revision_source_only=True),sha))
+        if not _ignore_revision and revisions.has_state(root,vid):
+            try:
+                state,_=revisions.read_state(root,vid)
+                chosen=revisions.selected(root,vid,
+                    lambda p:p in real_parents or any(p==entry[0] for entry in accepted),
+                    lambda p:any(p==entry[0] for entry in accepted))
+                if chosen:
+                    parent=revisions.from_rel(root,state["parent"]["path"])
+                    match=next((x for x in accepted if parent in x[:2]),None)
+                    if match is not None:
+                        _,path,ident,row,_=match
+                    else:
+                        match=next((x for x in sources if parent==x[0]),None)
+                        if match is None:raise revisions.RevisionError("Исходная версия не подтверждена.")
+                        path,ident,row,_,_=match
+                    known.add(chosen)
+                    return (chosen,path,ident,None,dict(row,zip=chosen.name,source_revision_sha256=state["selected_sha256"]),known)
+                status=state.get("status") if state else None
+                reason={"running":"Ревизия не завершена — передача остановлена",
+                        "candidate":"Кандидат проверен технически — подтвердите текст",
+                        "held":"Ревизия удержана — требуется сверка"}.get(status,"Ревизия требует сверки")
+                return (None,None,None,reason,None,known)
+            except (OSError,ValueError,KeyError,TypeError,AttributeError,zipfile.BadZipFile):
+                return (None,None,None,"Ревизия изменилась или не подтверждена",None,known)
         accepted_sha={asr_preflight.digest(x[0]) for x in accepted}
         if len(set(real_parents.values()))>1 or len(accepted_sha)>1:
             return (None,None,None,"Несколько разных архивов этой строки; нужна отдельная сверка",None,known)
@@ -241,6 +272,21 @@ def verdict_for(root,vid,records):
     except (OSError,AttributeError,ValueError,KeyError,TypeError,zipfile.BadZipFile):
         pass
     return (None,None,None,"Исходные данные не подтверждены",None,known)
+
+
+def revision_choices(root,vid):
+    """Only exact graph-bound ready archives, even when siblings are ambiguous."""
+    _,graph=run_graph(root,{vid})
+    choices=[]
+    if vid in graph:verdict_for(root,vid,graph[vid],_choices=choices,_ignore_revision=True)
+    unique={}
+    for x in choices:unique.setdefault(asr_preflight.digest(x[0]),x)
+    return list(unique.values())
+
+
+def revision_authorized(root,vid,path,*,candidate_only=False):
+    return any((path==entry[0] and (not candidate_only or not entry[3].get("revision_source_only")))
+               or (not candidate_only and path==entry[1]) for entry in revision_choices(root,vid))
 
 
 def approved_catalog_archive(root,vid):
@@ -424,7 +470,7 @@ class Batch:
                                   tuple(stamp(parent.parent/(vid+"."+ext)) for ext in archive.CACHED) if parent else None,
                                   derived,stamp(derived) if derived else None,stamp(asr_preflight.proof_path(derived)) if derived else None))
             cached=self.checked.get(vid)
-            if not cached or cached[0]!=signature:
+            if revisions.has_state(self.root,vid) or not cached or cached[0]!=signature:
                 self.checked[vid]=(signature,verdict_for(self.root,vid,records))
             ready,path,ident,reason,row,seen=self.checked[vid][1];bound.update(seen)
             if ready:
@@ -459,8 +505,10 @@ class Batch:
         # Never silently reduce the user's selection after a refresh.
         wanted = set(self.selection)
         prior=self.run_id
+        pinned={vid:(self.ready[vid][0],asr_preflight.digest(self.ready[vid][0])) for vid in wanted if vid in self.ready}
         self.update()
-        if (not wanted or not wanted.issubset(self.ready) or prior and prior!=self.run_id and
+        if (not wanted or not wanted.issubset(self.ready) or any(
+                pinned.get(vid)!=(self.ready[vid][0],asr_preflight.digest(self.ready[vid][0])) for vid in wanted) or prior and prior!=self.run_id and
             not any(ident==prior for ident,_,_ in recorded_runs(self.root))):
             raise ValueError("Состав изменился. Проверьте выбранные архивы.")
         items = tuple(item for vid, item in self.items.items() if vid in wanted)
@@ -734,6 +782,8 @@ class ReadyWindow:
         self.review_button.pack(side="left", padx=(0,5))
         self.cancel_review_button = ttk.Button(review_tools, text="Отменить проверку", command=self.cancel_review)
         self.cancel_review_button.pack(side="left")
+        self.revision_button=ttk.Button(review_tools,text="Ревизии ASR…",command=self.open_revisions)
+        self.revision_button.pack(side="left",padx=(8,0))
         ttk.Label(panel, text="Готовые к передаче и архивы, требующие проверки, показаны вместе. Проверка ничего не отправляет.",
                   foreground="#486364").pack(anchor="w", pady=(0,5))
         table = ttk.Frame(panel)
@@ -800,6 +850,169 @@ class ReadyWindow:
             return
         self.item_detail.set(f"На ПК: {self.label(vid)} · На сайте: {self.site(vid)}")
 
+    def open_revisions(self):
+        vid=self.tree.focus()
+        if not vid or self.sending or self.review_stop is not None:return
+        if not self.remote_fresh() or self.remote.get(vid):
+            messagebox.showinfo("Ревизии ASR","Требуется свежий статус сайта без переданного архива. Уже переданные задания исправляются только на сайте владельцем.",parent=self.win)
+            return
+        root=self.batch.root
+        try:
+            choices=revision_choices(root,vid)
+            state,token=revisions.read_state(root,vid)
+            if not choices:raise ValueError("Нет подтверждённого исходника.")
+        except (OSError,ValueError,KeyError,TypeError,zipfile.BadZipFile) as e:
+            messagebox.showerror("Ревизии ASR",str(e),parent=self.win);return
+        dlg=tk.Toplevel(self.win);dlg.title("Версии ASR — "+vid);dlg.geometry("900x640")
+        dlg.transient(self.win);dlg.grab_set()
+        frame=ttk.Frame(dlg,padding=12);frame.pack(fill="both",expand=True)
+        ttk.Label(frame,text=self.batch.items[vid]["title"],wraplength=850).pack(anchor="w")
+        ttk.Label(frame,text="Исходники не удаляются. Техническая проверка не подтверждает правильность текста на слух.",wraplength=850).pack(anchor="w")
+        ttk.Label(frame,text="Статус: "+(state["status"] if state else "нет новой ревизии")+
+                    (" — "+state.get("hold_reason","") if state and state.get("hold_reason") else ""),wraplength=850).pack(anchor="w")
+        names=[entry[0].name+" — "+asr_preflight.digest(entry[0])+(" — удержан" if entry[3].get("revision_source_only") else " — технически готов") for i,entry in enumerate(choices)]
+        option=tk.StringVar(value=names[0])
+        profile=tk.StringVar(value="full-v3")
+        ttk.Label(frame,text="Модель новой ревизии (не влияет на сохранённый оригинал)").pack(anchor="w")
+        from revision_runner import FULL_PROFILE
+        from batch_asr import tool as revision_tool
+        profiles=(FULL_PROFILE,"turbo") if callable(getattr(revision_tool,"model_spec_for",None)) else (FULL_PROFILE,)
+        ttk.Combobox(frame,textvariable=profile,values=profiles,state="readonly",width=14).pack(anchor="w")
+        ttk.Combobox(frame,textvariable=option,values=names,state="readonly",width=100).pack(fill="x",pady=8)
+        preview=tk.Text(frame,wrap="word",height=15);preview.pack(fill="both",expand=True)
+        bar=ttk.Frame(frame);bar.pack(fill="x",pady=8)
+        def auth(p):return revision_authorized(root,vid,p)
+        def ready_auth(p):return revision_authorized(root,vid,p,candidate_only=True)
+        def selected_entry():return choices[names.index(option.get())]
+        def show_rows(path):
+            with zipfile.ZipFile(path) as z:
+                data=json.loads(z.read("raw/segments.json"))
+                rows=data["segments"] if isinstance(data,dict) else data
+                return [f'{r["start"]:.2f}–{r["end"]:.2f}  {r["text"].strip()}\n' for r in rows]
+        def render_preview(*_):
+            preview.configure(state="normal");preview.delete("1.0","end")
+            try:
+                if state and state.get("candidate") and not state.get("existing"):
+                    import difflib
+                    old=revisions.from_rel(root,state["parent"]["path"])
+                    new=revisions.from_rel(root,state["candidate"]["path"])
+                    preview.insert("end","Исходник: "+state["parent"]["sha256"]+"\nКандидат: "+state["candidate"]["sha256"]+"\nМодель: "+state.get("model_profile","") + "\n\n")
+                    preview.insert("end","".join(difflib.unified_diff(show_rows(old),show_rows(new),fromfile="Исходник",tofile="Кандидат")))
+                else:
+                    preview.insert("end","".join(show_rows(selected_entry()[0])))
+            except (OSError,ValueError,KeyError,zipfile.BadZipFile,TypeError) as e:preview.insert("end",str(e))
+            preview.configure(state="disabled")
+        option.trace_add("write",render_preview);render_preview()
+        def guarded_remote():
+            if not self.remote_fresh() or self.remote.get(vid):raise ValueError("Статус сайта изменился. Обновите список.")
+        def work_attempt(d,cas):
+            dlg.destroy()
+            self.batch.selection.discard(vid);self.batch.review_selection.discard(vid)
+            self.review_stop=stop=threading.Event()
+            self.note.set("Новая локальная ревизия ASR; исходники сохранены.")
+            self.batch.checked.clear();self.counts()
+            def work():
+                try:
+                    with revisions.guard(root,vid,operation=d["operation_id"]):
+                        _,current=revisions.read_state(root,vid)
+                        if current!=cas:raise ValueError("Операция ревизии устарела.")
+                        try:
+                            from revision_runner import make_revision
+                            parent=revisions.from_rel(root,d["parent"]["path"])
+                            audio=revisions.from_rel(root,d["audio_path"])
+                            make_revision(audio,parent,vid,stop,lambda msg:self.messages.put(("note",msg)),
+                                d["model_profile"],output_dir=revisions.from_rel(root,d["output_dir"]),
+                                expected_parent_archive_sha256=d["parent"]["sha256"],
+                                vtt=parent.with_name(parent.name+".original.iw-orig.vtt") if d["parent"].get("caption_sha256") else None)
+                        except (OSError,ValueError,RuntimeError,ImportError,TypeError,KeyError):
+                            # A crashed or incomplete runner cannot authorize transfer.
+                            pass
+                        result,_=revisions.complete(root,vid,cas,auth,cancelled=stop.is_set())
+                        msg="Технический кандидат готов; откройте «Ревизии ASR» и проверьте текст." if result["status"]=="candidate" else "Ревизия удержана. Исходник сохранён."
+                except (OSError,ValueError,KeyError,TypeError) as e:msg=str(e)
+                self.messages.put(("revision_done",msg))
+            threading.Thread(target=work,daemon=True).start()
+        def start_new():
+            try:
+                guarded_remote()
+                selected=selected_entry()[0]
+                source=source_audio(selected,vid)
+                if not source:raise ValueError("Не найден исходный аудиофайл с точной контрольной суммой.")
+                if not messagebox.askyesno("Новая ревизия","Начать полное повторное распознавание выбранного исходника? До подтверждения результата передача этого видео будет заблокирована.",parent=dlg):return
+                d,cas=revisions.begin(root,vid,selected,source,token,authorized_parent=auth,reason="Нужна сверка исходного текста", expected_parent_sha=choice_hashes[names.index(option.get())],profile=profile.get())
+                work_attempt(d,cas)
+            except (OSError,ValueError,KeyError,TypeError,zipfile.BadZipFile) as e:messagebox.showerror("Ревизии ASR",str(e),parent=dlg)
+        def resume():
+            try:guarded_remote();work_attempt(state,token)
+            except (OSError,ValueError,KeyError,TypeError) as e:messagebox.showerror("Ревизии ASR",str(e),parent=dlg)
+        def confirm():
+            try:
+                guarded_remote()
+                sha=state["candidate"]["sha256"]
+                if not messagebox.askyesno("Подтвердить выбранную версию","Я сверил исправленные реплики и границы с оригинальным видео. Выбрать именно эту версию?\n"+sha,parent=dlg):return
+                revisions.confirm(root,vid,token,sha,auth)
+                dlg.destroy();self.batch.checked.clear();self.reload()
+            except (OSError,ValueError,KeyError,TypeError,zipfile.BadZipFile) as e:messagebox.showerror("Ревизии ASR",str(e),parent=dlg)
+        def choose_sibling():
+            try:
+                guarded_remote()
+                entry=selected_entry();candidate,parent=entry[:2];audio=source_audio(parent,vid)
+                if not audio:raise ValueError("Не найден точный оригинальный звук.")
+                sha=choice_hashes[names.index(option.get())]
+                if not messagebox.askyesno("Выбрать версию","Я проверил текст и границы выбранной версии по оригиналу. Выбрать именно этот SHA?\n"+sha,parent=dlg):return
+                revisions.select_existing(root,vid,token,parent,candidate,audio,auth,ready_auth,expected_candidate_sha=sha)
+                dlg.destroy();self.batch.checked.clear();self.reload()
+            except (OSError,ValueError,KeyError,TypeError,zipfile.BadZipFile) as e:messagebox.showerror("Ревизии ASR",str(e),parent=dlg)
+        previous={}
+        if state and state["status"]!="running":
+            for h in state.get("history",[]):
+                c=h.get("candidate",{})
+                if h.get("status") in {"candidate","selected"} and not h.get("existing") and c.get("sha256"):
+                    label=f'{h.get("model_profile","full-v3")} | {c["sha256"]}'
+                    previous[label]=h
+        if previous:
+            prior_choice=tk.StringVar(value=next(iter(previous)))
+            ttk.Label(frame,text="Прежние технические кандидаты (требуют явной повторной сверки)").pack(anchor="w")
+            ttk.Combobox(frame,textvariable=prior_choice,values=list(previous),state="readonly").pack(fill="x")
+            def show_prior():
+                try:
+                    h=previous[prior_choice.get()]
+                    old=revisions.from_rel(root,h["parent"]["path"]);new=revisions.from_rel(root,h["candidate"]["path"])
+                    if asr_preflight.digest(new)!=h["candidate"]["sha256"]:raise ValueError("Контрольная сумма прежней версии изменилась.")
+                    import difflib
+                    preview.configure(state="normal");preview.delete("1.0","end")
+                    preview.insert("end",prior_choice.get()+"\n"+"".join(difflib.unified_diff(show_rows(old),show_rows(new),fromfile="Исходник",tofile="Кандидат")))
+                    preview.configure(state="disabled");return True
+                except (OSError,ValueError,KeyError,zipfile.BadZipFile,TypeError) as e:messagebox.showerror("Ревизии ASR",str(e),parent=dlg);return False
+            def choose_prior():
+                try:
+                    guarded_remote()
+                    h=previous[prior_choice.get()]
+                    if not show_prior():return
+                    if not messagebox.askyesno("Повторная сверка","Я проверил текст и границы этой прежней версии по аудио. Выбрать именно этот SHA?\n"+h["candidate"]["sha256"],parent=dlg):return
+                    revisions.reselect_previous(root,vid,token,h["operation_id"],h["candidate"]["sha256"],auth)
+                    dlg.destroy();self.batch.checked.clear();self.reload()
+                except (OSError,ValueError,KeyError,zipfile.BadZipFile,TypeError) as e:messagebox.showerror("Ревизии ASR",str(e),parent=dlg)
+            ttk.Button(frame,text="Показать прежний кандидат",command=show_prior).pack(anchor="w")
+            ttk.Button(frame,text="Выбрать проверенный прежний кандидат",command=choose_prior).pack(anchor="w")
+        def preserve_prior():
+            try:
+                if not messagebox.askyesno("Сохранить исходник","Сохранить прежний архив без передачи и снять выбор новой версии?",parent=dlg):return
+                revisions.keep_prior(root,vid,token,auth)
+                dlg.destroy();self.batch.checked.clear();self.reload()
+            except (OSError,ValueError,KeyError,TypeError,zipfile.BadZipFile) as e:messagebox.showerror("Ревизии ASR",str(e),parent=dlg)
+        if state and state["status"] in {"running","candidate","selected"} and not state.get("existing"):
+            ttk.Button(bar,text="Сохранить прежний (без передачи)",command=preserve_prior).pack(side="left")
+        ttk.Button(bar,text="Открыть оригинал YouTube",command=lambda:webbrowser.open_new_tab("https://www.youtube.com/watch?v="+vid)).pack(side="left")
+        if state and state["status"]=="running":
+            ttk.Button(bar,text="Возобновить / проверить результат",command=resume).pack(side="right")
+        elif state and state["status"]=="candidate":
+            ttk.Button(bar,text="Подтвердить кандидата",command=confirm).pack(side="right")
+        elif not state and sum(not x[3].get("revision_source_only") for x in choices)>1:
+            ttk.Button(bar,text="Выбрать эту проверенную версию",command=choose_sibling).pack(side="right")
+        if not state or state["status"]!="running":
+            ttk.Button(bar,text="Новая ревизия",command=start_new).pack(side="right",padx=6)
+
     def sort_by(self,key):
         self.reverse=not self.reverse if self.sort==key else False
         self.sort=key
@@ -834,6 +1047,9 @@ class ReadyWindow:
         self.clear.configure(state="normal" if (b.selection or b.review_selection) and not self.sending and not reviewing else "disabled")
         self.review_button.configure(state="normal" if b.review_selection and not reviewing and not self.sending and not self.err else "disabled")
         self.cancel_review_button.configure(state="normal" if own_review and not self.review_stop.is_set() else "disabled")
+        if hasattr(self,"revision_button"):
+            focus=self.tree.focus()
+            self.revision_button.configure(state="normal" if allowed and focus and (focus in b.ready or focus in b.legacy) and not self.remote.get(focus) else "disabled")
 
     def values(self,vid):
         item=self.batch.items[vid]
@@ -1036,6 +1252,12 @@ class ReadyWindow:
                 self.note.set(note+(" · Подтвердите задание на сайте" if url else ""))
                 if ok:self.batch.selection.clear()
                 if url:webbrowser.open_new_tab(url)
+                self.reload()
+                changed=True
+            elif kind=="revision_done":
+                self.review_stop=None
+                self.batch.checked.clear()
+                self.note.set(value)
                 self.reload()
                 changed=True
             elif kind=="reviewed":

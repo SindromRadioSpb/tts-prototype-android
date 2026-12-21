@@ -128,6 +128,8 @@ def pending_auto_path(root, entry):
         or not VIDEO_ID.fullmatch(entry["video_id"]) or entry.get("source_kind")!="first_asr" or not isinstance(entry.get("archive_sha256"),str)
         or not re.fullmatch(r"[0-9a-f]{64}",entry["archive_sha256"])):
         return None
+    import source_revision as revisions
+    if revisions.has_state(root,entry["video_id"]):return None
     from ready import approved_catalog_archive,local_manifest,legacy_parent_from_manifest
     p=approved_catalog_archive(root,entry["video_id"])
     try:
@@ -137,6 +139,17 @@ def pending_auto_path(root, entry):
 
 
 def upload(token, data, item, *, completed=None, receipts=None):
+    # Hold the same per-video CAS lock throughout source validation and ingress.
+    # A repair cannot begin or select a different revision while bytes are sent.
+    import source_revision as revisions
+    try:
+        with revisions.guard(directory(data),item["video_id"]):
+            return _upload_locked(token,data,item,completed=completed,receipts=receipts)
+    except revisions.RevisionError as e:
+        raise TransferError(str(e)) from None
+
+
+def _upload_locked(token, data, item, *, completed=None, receipts=None):
     from ready import approved_catalog_archive, approved_current_legacy, legacy_parent_from_manifest, read_snapshot
     root=directory(data)
     vid=item["video_id"]
@@ -157,6 +170,8 @@ def upload(token, data, item, *, completed=None, receipts=None):
     if hashlib.sha256(body).hexdigest()!=proof.get("archive_sha256"):
         raise TransferError("ASR изменился после проверки. Передача остановлена.")
     digest=hashlib.sha256(body).hexdigest()
+    if "source_revision_sha256" in run and digest!=run["source_revision_sha256"]:
+        raise TransferError("Выбранная ревизия изменилась; передача остановлена.")
     if "auto_archive_sha256" in run and digest!=run["auto_archive_sha256"]:
         raise TransferError("Содержимое ASR не совпадает с ожидаемой версией автоотправки.")
     try:
@@ -174,6 +189,22 @@ def upload(token, data, item, *, completed=None, receipts=None):
             asr_preflight.digest(archive) != digest):
             raise TransferError("Повторная проверка ASR не связана с текущим исходным архивом. Передача остановлена.")
     stored=(receipts or {}).get(vid,{})
+    import source_revision as revisions
+    if revisions.has_state(root,vid):
+        # Cached UI status is not authority for a replacement. Query the
+        # scoped server status again immediately before the only upload call.
+        state,_=revisions.read_state(root,vid)
+        if not state or state.get("status")!="selected" or state.get("selected_sha256")!=digest:
+            raise TransferError("Selected source revision is stale.")
+        remote=send(token,"status",{"playlist_id":data["playlist_id"]})
+        if not isinstance(remote,dict) or remote.get("ok") is not True or not isinstance(remote.get("items"),list):
+            raise TransferError("Cannot establish current server receipt.")
+        fresh=group_receipts(remote["items"]).get(vid,{})
+        if fresh and fresh.get("status")=="multiple_server_revisions":
+            raise TransferError("Multiple remote revisions; no transfer.")
+        if stored and stored!=fresh:
+            raise TransferError("Server receipt changed; refresh required.")
+        stored=fresh
     receipt=exact_receipt(stored,digest)
     if stored:
         if receipt.get("zip_sha")==digest and receipt.get("asset_id"):
