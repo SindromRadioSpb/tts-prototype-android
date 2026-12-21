@@ -2,6 +2,8 @@
 import contextlib
 import hashlib
 import json
+import math
+import subprocess
 import tempfile
 import asr_preflight
 import os
@@ -307,20 +309,59 @@ def approved_current_legacy(root, vid, expected_parent=None):
         return None
 
 
+# Source recognition can run directly on a combined video/audio MP4. Keep
+# CACHED (audio-only download choices) unchanged, but monitor this exact input.
+SOURCE_MEDIA_EXTENSIONS = (*archive.CACHED, "mp4")
+
+
 def source_audio(source, vid):
+    """Return only the original ASR input, never a newly extracted substitute."""
     try:
-        with zipfile.ZipFile(source) as z:
-            if z.getinfo("manifest.json").file_size > 1024 * 1024:
-                return None
-            manifest = json.loads(z.read("manifest.json"))
-        expected = manifest.get("audio", {}).get("sha256")
+        source = Path(source)
+        if (not isinstance(vid, str) or not archive.VIDEO_ID.fullmatch(vid)
+                or not re.fullmatch(re.escape(vid) + r"_ASR(?:_\d+)?\.zip", source.name)
+                or folders.linked(source) or folders.linked(source.parent)):
+            return None
+        manifest = local_manifest(source)
+        audio = manifest.get("audio", {})
+        expected = audio.get("sha256")
         if not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected):
             return None
-        for ext in archive.CACHED:
+        for ext in SOURCE_MEDIA_EXTENSIONS:
             candidate = source.parent / (vid + "." + ext)
-            if candidate.is_file() and not folders.linked(candidate) and asr_preflight.digest(candidate) == expected:
-                return candidate
-    except (OSError, AttributeError, KeyError, TypeError, ValueError, zipfile.BadZipFile):
+            if (not candidate.is_file() or folders.linked(candidate)
+                    or candidate.resolve().parent != source.parent.resolve()):
+                continue
+            if ext == "mp4":
+                # Older audio-only inputs continue to follow their existing
+                # digest check. MP4 admission also requires complete decoded
+                # PCM provenance pinned to the original container and an
+                # actual audio+video stream. No extraction or file mutation.
+                pcm = manifest.get("pcm", {})
+                duration = audio.get("container_duration_seconds")
+                if (manifest.get("completed") is not True
+                        or manifest.get("generator_exhausted") is not True
+                        or manifest.get("archive_state") != "verified_and_placed"
+                        or type(audio.get("bytes")) is not int
+                        or audio["bytes"] != candidate.stat().st_size
+                        or pcm.get("belongs_to_audio_sha256") != expected
+                        or not re.fullmatch(r"[0-9a-f]{64}", str(pcm.get("sha256", "")))
+                        or pcm.get("sample_rate") != 16000
+                        or pcm.get("channels") != 1
+                        or pcm.get("sample_format") != "float32_le"
+                        or type(pcm.get("samples")) is not int or pcm["samples"] <= 0
+                        or pcm.get("bytes") != pcm["samples"] * 4
+                        or type(duration) not in (int, float)
+                        or not math.isfinite(duration) or duration <= 0
+                        or not archive.duration_matches(pcm["samples"] / 16000, duration)):
+                    continue
+            if asr_preflight.digest(candidate) != expected:
+                continue
+            if ext == "mp4" and not archive.valid_file(candidate, video=True, expected_duration=duration):
+                continue
+            return candidate
+    except (OSError, AttributeError, KeyError, TypeError, ValueError,
+            RuntimeError, subprocess.SubprocessError, zipfile.BadZipFile):
         pass
     return None
 
@@ -467,7 +508,7 @@ class Batch:
                 hold=parent.with_name(parent.name+".legacy-hold.json") if parent else None
                 signature.append((ident,folder,name,row,parent,stamp(parent) if parent else None,stamp(receipt) if receipt else None,
                                   stamp(hold) if hold else None,stamp(asr_preflight.proof_path(parent)) if parent else None,
-                                  tuple(stamp(parent.parent/(vid+"."+ext)) for ext in archive.CACHED) if parent else None,
+                                  tuple(stamp(parent.parent/(vid+"."+ext)) for ext in SOURCE_MEDIA_EXTENSIONS) if parent else None,
                                   derived,stamp(derived) if derived else None,stamp(asr_preflight.proof_path(derived)) if derived else None))
             cached=self.checked.get(vid)
             if revisions.has_state(self.root,vid) or not cached or cached[0]!=signature:
