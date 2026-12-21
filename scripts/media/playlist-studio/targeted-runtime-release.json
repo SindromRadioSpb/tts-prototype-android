@@ -1,0 +1,60 @@
+{
+  "schema": 1,
+  "records": [
+    {
+      "name": "ready.py",
+      "old_sha256": "60d8c97b05ca9fecfca27b750a6bb63a335c7680bf005e5112ade0c6fb108eca",
+      "new_sha256": "a870168f42db6fb0762f3dde9884b4c27e922334c8c0e7f91983df8d334538ae"
+    },
+    {
+      "name": "targeted_revision.py",
+      "old_sha256": null,
+      "new_sha256": "84eed4867a641567c17e59bb08631e459166a5845244a75228ebe14d6ec91228"
+    },
+    {
+      "name": "targeted_ctc.py",
+      "old_sha256": null,
+      "new_sha256": "efadb191c5cec5852b1c1bd212db2750e6dec7fe67f8fadc8a56469fcb7a1e1d"
+    },
+    {
+      "name": "targeted_desktop.py",
+      "old_sha256": null,
+      "new_sha256": "fdfde8a00092a480b5eeae809fb944c6e2160f1cf77a5a8ca681c9e88ee76724"
+    },
+    {
+      "name": "targeted_dialog.py",
+      "old_sha256": null,
+      "new_sha256": "dd9d8a3bb349b273673a93c15fcdec95c92fe5f6ef771be0a618d5a75209e535"
+    }
+  ],
+  "dependencies": [
+    {
+      "name": "source_revision.py",
+      "sha256": "037504d730cf47ea2e7315421be45121a66963a51f5bab4c3d5693d333e2b30f"
+    },
+    {
+      "name": "revision_runner.py",
+      "sha256": "9ef066a4906307322b5ea1c620d607611e0d1b4e3b7c60c0d76acdd49a2ac049"
+    },
+    {
+      "name": "batch_asr.py",
+      "sha256": "d0af6dce0ea90ef6a7e9e679595218f1632ca63050c21a203dc0d7b5c4bd7eab"
+    },
+    {
+      "name": "mentor.py",
+      "sha256": "503436e029cb85c606947eaba50d9b2be3a710c1fe495678bd665788ddc7e90a"
+    },
+    {
+      "name": "asr_preflight.py",
+      "sha256": "70c767042f72f0a2aeabddb9e4f13de9f1fb127fd57ebe99c27c674ca2419fcf"
+    },
+    {
+      "name": "audio_only_preflight.py",
+      "sha256": "c76d174da0c3e4b840a712921d6cc7162de37659125f55cfed3c4658a5789222"
+    },
+    {
+      "name": "folders.py",
+      "sha256": "e8e205b9f16357ec80f6ddf7be47c3bcd8160864c7965d87133b9b76d3063cd4"
+    }
+  ]
+}

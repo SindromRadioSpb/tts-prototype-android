@@ -12,6 +12,7 @@ import json
 import math
 import subprocess
 import time
+import unicodedata
 import re
 import signal
 import sys
@@ -395,7 +396,7 @@ def make_envelope(plan, observations, operations, out):
     scoped={x["parent_row_index"] for x in plan["source_rows"]}
     seen=set(); used_obs=set(); change_ids=set(); used_replacements=set()
     codes={x["parent_row_index"]:x["issue_code"] for x in plan["source_rows"]}
-    allowed={"dedup":{"duplicate"},"drop":{"non_speech"},"insert":{"omission"},"replace":{"lexical","timing"},"merge":{"segmentation"},"split":{"segmentation"}}
+    allowed={"dedup":{"duplicate"},"drop":{"non_speech"},"insert":{"omission"},"replace":{"lexical","timing"},"merge":{"segmentation"},"split":{"segmentation"},"editorial":{"lexical","segmentation"}}
     obs={x["id"]:x for x in observations}
     require(len(obs)==len(observations),"duplicate observations")
     for op in operations:
@@ -408,19 +409,29 @@ def make_envelope(plan, observations, operations, out):
         kind=op.get("kind"); oid=op.get("operation_id")
         require(isinstance(oid,str) and re.fullmatch(r"[a-zA-Z0-9_-]{1,96}",oid) and oid not in change_ids,"invalid operation id")
         change_ids.add(oid)
-        require(kind in allowed and all(codes[i] in allowed[kind] or codes[i]=="other" for i in indices),"operation not authorized by scope")
+        require(kind in allowed and all(codes[i] in allowed[kind] for i in indices),"operation not authorized by scope")
         replacement=op.get("replacement")
         require(isinstance(replacement,list) and len(replacement)<=8,"invalid replacement")
         n=len(indices); k=len(replacement)
         require((kind=="dedup" and n==2 and k==0 and op.get("retain_row") in indices) or
                 (kind=="drop" and n==1 and k==0 and op.get("classification")=="no_lexical_speech") or
                 (kind=="insert" and n==2 and k>=1 and op.get("insert_after_row")==indices[0]) or
+                (kind=="editorial" and n==1 and k==0 and isinstance(op.get("display_text"),str) and 0<len(op["display_text"].encode("utf8"))<=8000 and " ".join(unicodedata.normalize("NFC",op["display_text"]).split())==op["display_text"] and op.get("classification") in {"spelling","spacing","lexical_observed"}) or
                 (kind=="replace" and n==1 and k==1) or
                 (kind=="merge" and n>=2 and k==1) or (kind=="split" and n==1 and k>=2),"invalid operation shape")
         require(not ("review" in op or "human_audio_verified" in op),"worker cannot issue review")
         refs=op.get("evidence_refs",[])
         require(isinstance(refs,list) and refs and len(set(refs))==len(refs) and set(refs)<=set(obs),"invalid evidence refs")
         used_obs.update(refs)
+        if kind=="editorial":
+            wrefs=op.get("word_refs",[])
+            require(isinstance(wrefs,list) and len(wrefs)<=20,"invalid editorial word references")
+            require(len(wrefs)<=1 if op["classification"]=="lexical_observed" else not wrefs,"editorial correction may use one exact observed word; otherwise server must prove row-level evidence")
+            for ref in wrefs:
+                o=obs.get(ref.get("observation_id")); si=ref.get("segment_index");wi=ref.get("word_index")
+                require(o and o["method"] in PROFILES and o["id"] in refs and type(si) is int and type(wi) is int,"invalid editorial word reference")
+                segments=json.loads(o["raw_payload_json"])["segments"]
+                require(0<=si<len(segments) and 0<=wi<len(segments[si].get("words",[])),"invalid editorial word index")
         for ref in replacement:
             o=obs.get(ref.get("observation_id"))
             idx=ref.get("segment_index"); pair=(ref.get("observation_id"),idx)

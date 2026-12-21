@@ -62,6 +62,22 @@ class TargetedEvidenceTests(unittest.TestCase):
             with self.assertRaises(rr.RevisionError):
                 t.make_envelope(self.plan,self.ob,[dict(self.op,operation_id="different")],d)
 
+    def test_editorial_display_only(self):
+        plan=dict(self.plan,source_rows=[dict(self.scope[0],issue_code="lexical")])
+        op={"operation_id":"editorial","kind":"editorial","source_rows":[0],"replacement":[],
+            "classification":"lexical_observed","display_text":"שלום","word_refs":[{"observation_id":"full-v3-00","segment_index":0,"word_index":0}],
+            "evidence_refs":[x["id"] for x in self.ob]}
+        with tempfile.TemporaryDirectory() as d:
+            e=t.make_envelope(plan,self.ob,[op],d)
+            self.assertEqual(e["operations"][0]["replacement"],[])
+            self.assertEqual(e["operations"][0]["display_text"],"שלום")
+        with tempfile.TemporaryDirectory() as d:
+            e=t.make_envelope(plan,self.ob,[dict(op,word_refs=[])],d)
+            self.assertEqual(e["operations"][0]["word_refs"],[])
+        for bad in [dict(op,word_refs=[{"observation_id":"full-v3-00","segment_index":0,"word_index":100}]),
+                    dict(op,replacement=[{"observation_id":"full-v3-00","segment_index":0}])]:
+            with tempfile.TemporaryDirectory() as d:
+                with self.assertRaises(rr.RevisionError):t.make_envelope(plan,self.ob,[bad],d)
     def test_no_fake_review_or_ref(self):
         with tempfile.TemporaryDirectory() as d:
             for op in (dict(self.op,review={"human":True}),dict(self.op,evidence_refs=["fake"]),

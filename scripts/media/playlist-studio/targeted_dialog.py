@@ -66,28 +66,47 @@ def open_dialog(ready):
     patchbar=ttk.Frame(parentframe);patchbar.pack(fill="x")
     kind=tk.StringVar(value="dedup")
     ttk.Label(patchbar,text="Изменение:").pack(side="left")
-    kindbox=ttk.Combobox(patchbar,textvariable=kind,values=("dedup","replace","insert","merge","split","drop"),state="readonly",width=14)
+    kindbox=ttk.Combobox(patchbar,textvariable=kind,values=("dedup","replace","insert","merge","split","drop","editorial"),state="readonly",width=14)
     kindbox.pack(side="left",padx=4)
     ttk.Label(patchbar,text="Сохранить строку № при дубликате:").pack(side="left")
     retain=tk.StringVar(value="")
     ttk.Entry(patchbar,textvariable=retain,width=7).pack(side="left",padx=4)
     ttk.Label(patchbar,text="(номер из списка)").pack(side="left")
+    editorial_frame=ttk.LabelFrame(parentframe,text="Редакционный текст (оригинал и границы сохраняются; пословный слой не утверждается)")
+    display=tk.StringVar(value="")
+    ttk.Entry(editorial_frame,textvariable=display).pack(fill="x",padx=4,pady=3)
+    ebar=ttk.Frame(editorial_frame);ebar.pack(fill="x")
+    classification=tk.StringVar(value="spelling")
+    ttk.Label(ebar,text="Причина исправления:").pack(side="left")
+    classbox=ttk.Combobox(ebar,textvariable=classification,values=("spelling","spacing","lexical_observed"),state="readonly",width=20)
+    classbox.pack(side="left",padx=4)
+    ttk.Label(ebar,text="Для lexical_observed: точное слово или проверка всей реплики сервером").pack(side="left")
+    wlist=tk.Listbox(editorial_frame,selectmode="extended",exportselection=False,height=3)
+    wlist.pack(fill="x",padx=4,pady=3)
     workbar=ttk.Frame(parentframe);workbar.pack(fill="x",pady=(8,2))
+    def show_editorial(*_):
+        if kind.get()=="editorial":
+            editorial_frame.pack(fill="x",before=workbar,pady=(4,0))
+            selected=list(rows.curselection())
+            if len(selected)==1 and not display.get():
+                display.set(entry()[2][1][selected[0]]["text"].strip())
+        else:editorial_frame.pack_forget()
+    kind.trace_add("write",show_editorial)
     regbar=ttk.Frame(parentframe);regbar.pack(fill="x",pady=(6,2))
     ttk.Label(regbar,text="Регистрация владельца на сайте:").pack(side="left")
     request=tk.StringVar(value="")
     reqbox=ttk.Combobox(regbar,textvariable=request,width=38)
     reqbox.pack(side="left",padx=4)
-    state={"busy":False,"plan":None,"obs":None,"preview":[],"out":None,"evidence":None,"server":None,"stop":None}
+    state={"busy":False,"plan":None,"obs":None,"preview":[],"word_preview":[],"out":None,"evidence":None,"server":None,"stop":None}
     results=queue.Queue()
     def entry():return entries[names.index(select.get())]
     def reset(*_):
         if state["busy"]:return
-        rows.delete(0,"end");oblist.delete(0,"end")
+        rows.delete(0,"end");oblist.delete(0,"end");wlist.delete(0,"end");display.set("")
         p,a,bound=entry()
         for i,r in enumerate(bound[1],1):
             rows.insert("end",f"{i:03}  {clock(r['start'])} – {clock(r['end'])}  {r['text'].strip()}")
-        state.update(plan=None,obs=None,preview=[],out=None,evidence=None)
+        state.update(plan=None,obs=None,preview=[],word_preview=[],out=None,evidence=None)
         status.set("Выберите строки. Исходник: "+bound[0]["parent_archive_sha256"][:12]+"…")
         buttons()
     def buttons():
@@ -97,6 +116,8 @@ def open_dialog(ready):
         full_box.configure(state="disabled" if busy or not tr.ctc_available() else "normal")
         rows.configure(state="disabled" if busy else "normal")
         oblist.configure(state="disabled" if busy else "normal")
+        wlist.configure(state="disabled" if busy else "normal")
+        classbox.configure(state="disabled" if busy else "readonly")
         start.configure(state="disabled" if busy else "normal")
         cancel.configure(state="normal" if busy and state["stop"] is not None else "disabled")
         seal.configure(state="normal" if not busy and state["obs"] is not None else "disabled")
@@ -120,7 +141,8 @@ def open_dialog(ready):
             selected=list(rows.curselection())
             reason=next(k for k,v in td.LABELS.items() if v==issue.get())
             plan,_=td.build_plan(audio,parent,vid,selected,reason,ctc=ctc.get(),full_source_ctc=full_ctc.get())
-            state.update(plan=plan,obs=None,preview=[],evidence=None)
+            state.update(plan=plan,obs=None,preview=[],word_preview=[],evidence=None)
+            wlist.delete(0,"end");display.set("")
             kind.set(td.KINDS.get(reason,"replace"))
             oblist.delete(0,"end")
             status.set("Проверка выбранных фрагментов. Повтор использует сохранённые результаты точного плана.")
@@ -135,11 +157,13 @@ def open_dialog(ready):
         try:
             if not current_scope():raise ValueError("Выбор изменён. Повторите точечную сверку.")
             p,a,_=entry();plan=state["plan"];obs=state["obs"]
-            selected=[state["preview"][i] for i in oblist.curselection()]
+            selected=[state["preview"][i] for i in oblist.curselection()] if kind.get()!="editorial" else []
             keep=int(retain.get())-1 if kind.get()=="dedup" else None
             if kind.get()=="drop" and not messagebox.askyesno("Проверка неречевого участка","Вы предлагаете исключить участок как неречевой. Это лишь предложение для независимой проверки на сайте, не утверждение о прослушивании. Продолжить?",parent=dlg):return
             operations=td.operation(plan,obs,kind.get(),replacement=selected,retain_row=keep,
-                                    classification="no_lexical_speech" if kind.get()=="drop" else None)
+                                    classification="no_lexical_speech" if kind.get()=="drop" else classification.get() if kind.get()=="editorial" else None,
+                                    display_text=display.get() if kind.get()=="editorial" else None,
+                                    word_refs=[state["word_preview"][i] for i in wlist.curselection()] if kind.get()=="editorial" and classification.get()=="lexical_observed" else [])
             begin(lambda _:td.evidence_selection(root,a,p,vid,plan,obs,operations),"seal",cancellable=False)
         except (ValueError,OSError,TypeError,KeyError) as e:messagebox.showerror("Точечная сверка",str(e),parent=dlg)
     def copy_draft():
@@ -185,6 +209,12 @@ def open_dialog(ready):
                     state.update(out=out,obs=obs,preview=td.observations_preview(obs))
                     oblist.delete(0,"end")
                     for r in state["preview"]:oblist.insert("end",f"{r['observation_id']} / {r['segment_index'] if r['segment_index'] is not None else 'только текст'}  {clock(r['start'])} – {clock(r['end'])}  {r['text'].strip()}")
+                    wlist.delete(0,"end");state["word_preview"]=[]
+                    for r in state["preview"]:
+                        if r["segment_index"] is None:continue
+                        for wi,w in enumerate(r["words"]):
+                            state["word_preview"].append({"observation_id":r["observation_id"],"segment_index":r["segment_index"],"word_index":wi})
+                            wlist.insert("end",f"{r['observation_id']} / {r['segment_index']} / {wi}   {w.get('word','').strip()}")
                     status.set("Наблюдения готовы, но не проверены на слух. "+("Полная CTC-сверка текста сохранена; окончательное сопоставление на сервере. " if state["plan"].get("coverage_spans") else "")+"Выберите точные реплики/исключение или оставьте на проверку.")
             elif action=="seal":
                 state["out"],state["evidence"]=v

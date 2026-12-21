@@ -4,6 +4,7 @@ import json
 import re
 import urllib.request
 import urllib.error
+import unicodedata
 from pathlib import Path
 
 import mentor
@@ -69,7 +70,7 @@ def observations_preview(observations):
     return result
 
 
-def operation(plan,observations,kind,*,replacement=(),retain_row=None,classification=None):
+def operation(plan,observations,kind,*,replacement=(),retain_row=None,classification=None,display_text=None,word_refs=()):
     """Construct scoped selection, not approval nor inference of timing."""
     indices=[x["parent_row_index"] for x in plan["source_rows"]]
     tr.require(all(x["method"] in tr.PROFILES and type(x["segment_index"]) is int for x in replacement),"CTC подтверждает только текст; его границы не являются таймкодами слов или реплик")
@@ -79,6 +80,9 @@ def operation(plan,observations,kind,*,replacement=(),retain_row=None,classifica
     if kind=="dedup":op["retain_row"]=retain_row
     if kind=="drop":op["classification"]=classification
     if kind=="insert":op["insert_after_row"]=indices[0]
+    if kind=="editorial":
+        tr.require(not refs and isinstance(display_text,str) and display_text.strip(),"Выберите исправленный отображаемый текст, не замену тайминга")
+        op.update(display_text=" ".join(unicodedata.normalize("NFC",display_text).split()),classification=classification,word_refs=list(word_refs))
     return [op]
 
 
