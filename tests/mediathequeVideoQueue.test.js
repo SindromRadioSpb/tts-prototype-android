@@ -352,3 +352,66 @@ test('ASR repair panel is owner-capability gated, localised in RU/EN/HE and not 
  }
  assert.equal(new Set(seen).size,3);
 });
+
+test('targeted owner requests require capability, exact selected rows and explicit issue',()=>{
+ const sha='a'.repeat(64), state={job_id:'mj_0123456789abcdef',current_asr_sha256:sha,current_revision:0,can_request:true,targeted_enabled:true,
+   source_rows:[{parent_row_index:2,before_row_sha256:'b'.repeat(64),text:'שלום',start_ms:250,end_ms:500},{parent_row_index:0,before_row_sha256:'c'.repeat(64),text:'א',start_ms:0,end_ms:100}]};
+ const choices=[{parent_row_index:2,issue_code:'lexical'},{parent_row_index:0,issue_code:'timing'}];
+ const [url,body]=Q.repairMutation('targetRequest',state,{requestId:'request-123',reason:'Check',choices});
+ assert.equal(url,'/api/media-queue/jobs/mj_0123456789abcdef/asr-repairs');
+ assert.deepEqual(body,{request_id:'request-123',expected_asr_sha256:sha,expected_revision:0,reason:'Check',mode:'targeted_v1',source_rows:[{parent_row_index:0,before_row_sha256:'c'.repeat(64),issue_code:'timing'},{parent_row_index:2,before_row_sha256:'b'.repeat(64),issue_code:'lexical'}]});
+ for(const invalid of [[],[choices[0],choices[0]],[{parent_row_index:3,issue_code:'lexical'}],[{parent_row_index:0,issue_code:'unknown'}]])
+   assert.equal(Q.repairMutation('targetRequest',state,{requestId:'r',reason:'Check',choices:invalid}),null);
+ assert.equal(Q.repairMutation('targetRequest',{...state,targeted_enabled:false},{requestId:'r',reason:'Check',choices}),null);
+ assert.equal(Q.repairMutation('targetRequest',{...state,current_revision:undefined},{requestId:'r',reason:'Check',choices}),null);
+ assert.equal(Q.repairMutation('request',{...state,targeted_enabled:false},{requestId:'r',reason:'Check'})[1].mode,undefined);
+});
+
+function targetFixture(){
+ const parent='a'.repeat(64), candidate='b'.repeat(64), evidence='c'.repeat(64), review='d'.repeat(64);
+ return {job_id:'mj_0123456789abcdef',video_id:'01234567890',title:'<img src=x onerror=evil>',status:'asr_ready',
+  current_asr_sha256:parent,current_revision:0,targeted_enabled:true,can_confirm:true,
+  repair:{mode:'targeted_v1',status:'staged',request_id:'repair-1234567890',owner_token:'owner-token',previous_asr_sha256:parent,new_asr_sha256:candidate,
+    evidence_sha256:evidence,review_sha256:review,review_status:'pass',
+    evidence:{review_gate:'human_audio',changes:[{operation_id:'fix-a',kind:'replace',reason:'<script>evil</script>',before:[{text:'א',start_ms:100,end_ms:500,words:[]}],after:[{text:'ב',start_ms:100,end_ms:500,words:[{word:'ב',start_ms:100,end_ms:500}]}]},
+    {operation_id:'fix-b',kind:'duplicate',before:[{text:'כן',start_ms:1000,end_ms:1500}],after:[],evidence_refs:['<img src=x>']}]}}};
+}
+test('targeted preview is before/after, exact clocks, escaped metadata; review needs all items and actual listening',()=>{
+ const state=targetFixture();state.repair.review_status='pending';delete state.repair.review_sha256;
+ const esc=s=>String(s??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
+ for(const lang of ['ru','en','he']){
+  const C={window:{I18N_LOCALES:{}}};vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../public/i18n/locales/'+lang+'.js'),'utf8'),C);
+  const dict=C.window.I18N_LOCALES[lang].mediatheque.videoQueue;
+  const t=(key,p={})=>{const x=key.replace(/^videoQueue\./,'').split('.').reduce((v,k)=>v?.[k],dict);assert.equal(typeof x,'string','Missing '+lang+' '+key);return x.replace(/\{(\w+)\}/g,(_,k)=>p[k]??'');};
+  const html=Q.repairPanelHtml(state,{t,esc});
+  assert.ok(html.includes('0:00.100'));assert.ok(html.includes('data-vq-target-human'));assert.ok(html.includes(dict.repair.targeted.before));assert.ok(html.includes(dict.repair.targeted.after));
+  assert.ok(!html.includes('<script>')&&!html.includes('<img src=x')&&!html.includes('data-vq-repair-action="confirm"'));
+  const off=Q.repairPanelHtml({...state,targeted_enabled:false},{t,esc});
+  assert.ok(!off.includes('data-vq-target-human')&&!off.includes('data-vq-repair-action="confirm"'));
+ }
+ const options={requestId:'req-review',checkedIds:['fix-a','fix-b'],human:true,findings:'Checked both by listening'};
+ assert.equal(Q.repairMutation('confirm',state),null);
+ assert.equal(Q.batchEntry(state),null);
+ for(const checkedIds of [[],['fix-a'],['fix-a','fix-a'],['fix-a','extra']])
+  assert.equal(Q.repairMutation('targetPass',state,{...options,checkedIds}),null);
+ assert.equal(Q.repairMutation('targetPass',state,{...options,human:false}),null);
+ assert.equal(Q.repairMutation('targetPass',state,{...options,findings:''}),null);
+ assert.deepEqual(Q.repairMutation('targetPass',state,options)[1],{request_id:'req-review',expected_asr_sha256:'a'.repeat(64),candidate_asr_sha256:'b'.repeat(64),evidence_sha256:'c'.repeat(64),checked_change_ids:['fix-a','fix-b'],verdict:'pass',evidence_type:'human_audio',findings:options.findings});
+ assert.equal(Q.repairMutation('targetHold',state,options)[1].verdict,'hold');
+});
+test('targeted confirmation freezes exact hashes/revision and list; missing/mismatched proof never confirms; rollback only eligible applied',()=>{
+ const state=targetFixture(), entry=Q.batchEntry(state);
+ assert.deepEqual(entry.change_ids,['fix-a','fix-b']);
+ assert.deepEqual(entry.body,{owner_token:'owner-token',expected_asr_sha256:'a'.repeat(64),candidate_asr_sha256:'b'.repeat(64),expected_revision:0,evidence_sha256:'c'.repeat(64),review_sha256:'d'.repeat(64)});
+ for(const patch of [{targeted_enabled:false},{current_revision:null},{current_asr_sha256:'f'.repeat(64)},{can_confirm:false}])
+  assert.equal(Q.batchEntry({...state,...patch}),null);
+ for(const patch of [{review_status:'pending'},{review_status:'hold'},{review_sha256:null},{evidence_sha256:null},{mode:'targeted_v2'},{evidence:{changes:[]}}])
+  assert.equal(Q.batchEntry({...state,repair:{...state.repair,...patch}}),null);
+ state.current_revision=1;state.repair.evidence.changes[0].operation_id='new';
+ assert.equal(entry.body.expected_revision,0);assert.deepEqual(entry.change_ids,['fix-a','fix-b']);
+ assert.equal(Q.repairMutation('confirm',{...state,repair:{...state.repair,mode:'targeted_v2'}}),null);
+ assert.equal(Q.repairMutation('rollback',state,{requestId:'rollback'}),null);
+ state.repair.status='applied';state.current_asr_sha256=state.repair.new_asr_sha256;state.can_rollback=true;
+ assert.deepEqual(Q.repairMutation('rollback',state,{requestId:'rollback-1'})[1],{rollback_request_id:'rollback-1',expected_current_sha256:'b'.repeat(64),expected_revision:1,previous_asr_sha256:'a'.repeat(64),owner_token:'owner-token'});
+ assert.equal(Q.repairMutation('rollback',{...state,can_rollback:false},{requestId:'rollback-2'}),null);
+});

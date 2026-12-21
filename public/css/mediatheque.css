@@ -410,3 +410,20 @@ body.ml-dark #ml-dialog:has(.ml-vq-tabs) .ml-dialog-header h2{color:#d9eee7;back
 .ml-vq-repair-ids dt { font-weight:600; }
 .ml-vq-repair-ids dd { margin-inline-start:0; font-family:monospace; overflow-wrap:anywhere; }
 .ml-vq-repair textarea { display:block; box-sizing:border-box; inline-size:100%; margin-block:.35rem; }
+/* Targeted source revision: exact before/after and a separate confirmation tray. */
+.ml-vq-targeted,.ml-vq-target-batch { margin-block:.8rem; padding:.8rem; border:1px solid var(--border,#c7ced7); border-radius:.7rem; min-inline-size:0; }
+.ml-vq-targeted h4,.ml-vq-target-batch h4 { margin-block:0 .5rem; }
+.ml-vq-target-scope { max-block-size:17rem; overflow:auto; margin-block:.6rem; }
+.ml-vq-target-row { display:block; padding:.5rem; margin-block:.35rem; border:1px solid var(--border,#c7ced7); border-radius:.45rem; overflow-wrap:anywhere; min-inline-size:0; }
+.ml-vq-target-row select { display:block; max-inline-size:100%; margin-block-start:.35rem; }
+.ml-vq-target-changes { padding-inline-start:1.3rem; }
+.ml-vq-target-changes > li { margin-block:1rem; overflow-wrap:anywhere; }
+.ml-vq-target-compare { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.5rem; }
+.ml-vq-target-compare h5 { margin-block:.3rem; }
+.ml-vq-target-compare p { margin-block:.4rem; }
+.ml-vq-targeted pre { white-space:pre-wrap; overflow-wrap:anywhere; max-block-size:18rem; overflow:auto; }
+.ml-vq-target-batch { max-block-size:16rem; overflow:auto; }
+.ml-vq-target-batch small { display:block; overflow-wrap:anywhere; }
+.ml-vq-target-batch li { margin-block:.6rem; }
+.ml-vq-target-batch li button { margin-block-start:.3rem; }
+@media(max-width:520px){.ml-vq-target-compare{grid-template-columns:minmax(0,1fr)}}

@@ -259,32 +259,127 @@
       show(verdict,'reviewFindings') + show(review.signals || [],'reviewFlags');
   }
 
+  const TARGETED_MODE='targeted_v1';
+  const supportedRepairMode=r=>!r?.mode||r.mode==='standard'||r.mode===TARGETED_MODE;
+  const TARGETED_ISSUES=['omission','lexical','timing','duplicate','segmentation','non_speech','other'];
+  const sha256=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
+  const revision=value=>Number.isSafeInteger(value)&&value>=0;
+  const idValue=value=>typeof value==='string'&&value.length>0&&value.length<=200;
+  const targetedState=state=>state?.targeted_enabled===true&&revision(state.current_revision)&&sha256(state.current_asr_sha256)&&!['published','withdrawn','cancelled'].includes(state.status);
+  const targetChanges=state=>Array.isArray(state?.repair?.evidence?.changes)?state.repair.evidence.changes:[];
+  function changeIds(state) {
+    const changes=targetChanges(state);
+    const ids=changes.map(c=>c?.operation_id);
+    return ids.length&&ids.every(idValue)&&new Set(ids).size===ids.length?ids:null;
+  }
+  function targetedReady(state) {
+    const r=state?.repair;
+    return Boolean(targetedState(state)&&r?.mode===TARGETED_MODE&&r.status==='staged'&&state.can_confirm===true&&
+      r.review_status==='pass'&&['exact_duplicate','human_audio'].includes(r.evidence?.review_gate)&&sha256(r.evidence_sha256)&&sha256(r.review_sha256)&&
+      sha256(r.new_asr_sha256)&&r.previous_asr_sha256===state.current_asr_sha256&&idValue(r.request_id)&&idValue(r.owner_token)&&changeIds(state));
+  }
+  function targetedScope(state,choices) {
+    if(!targetedState(state)||!Array.isArray(state.source_rows)||!Array.isArray(choices)||!choices.length||choices.length>6)return null;
+    const seen=new Set(), rows=[];
+    for(const item of choices) {
+      const row=state.source_rows.find(r=>r.parent_row_index===item.parent_row_index);
+      if(!row||seen.has(row.parent_row_index)||!Number.isSafeInteger(row.parent_row_index)||row.parent_row_index<0||
+        !sha256(row.before_row_sha256)||!TARGETED_ISSUES.includes(item.issue_code))return null;
+      seen.add(row.parent_row_index);rows.push({parent_row_index:row.parent_row_index,before_row_sha256:row.before_row_sha256,issue_code:item.issue_code});
+    }
+    return rows.sort((a,b)=>a.parent_row_index-b.parent_row_index);
+  }
+  // Exact snapshots, never a live query or an auto-expanded selection. The server must
+  // still check owner/lease/revision and the evidence/review hashes for every confirmation.
+  function batchEntry(state) {
+    if(!targetedReady(state))return null;
+    const request=repairMutation('confirm',state);
+    if(!request)return null;
+    return {job_id:state.job_id,title:state.title||state.video_id,request_id:state.repair.request_id,
+      change_ids:changeIds(state),path:request[0],body:request[1]};
+  }
+  function targetTime(ms) {
+    if(!Number.isSafeInteger(ms)||ms<0)return '?';
+    return Math.floor(ms/60000)+':'+String(Math.floor(ms/1000)%60).padStart(2,'0')+'.'+String(ms%1000).padStart(3,'0');
+  }
+  function targetedPanelHtml(state,{t,esc}) {
+    const r=state.repair;
+    const tr=(k,p)=>esc(t('videoQueue.repair.targeted.'+k,p));
+    const btn=(action,k)=>'<button type="button" data-vq-repair-action="'+action+'">'+tr(k)+'</button>';
+    const showRows=rows=>Array.isArray(rows)&&rows.length?rows.map(row=>'<div class="ml-vq-target-row"><bdi dir="ltr">'+esc(targetTime(row.start_ms)+' – '+targetTime(row.end_ms))+'</bdi>'+((VIDEO_ID.test(state.video_id||'')&&Number.isSafeInteger(row.start_ms)&&row.start_ms>=0)?' <a target="_blank" rel="noopener noreferrer" href="https://www.youtube.com/watch?v='+esc(state.video_id)+'&amp;t='+Math.floor(row.start_ms/1000)+'s">'+tr('listen')+'</a>':'')+'<p dir="auto">'+esc(row.text||'')+'</p>'+
+      (Array.isArray(row.words)&&row.words.length?'<details><summary>'+tr('words',{n:row.words.length})+'</summary><ul>'+row.words.map(w=>'<li><bdi dir="auto">'+esc(w.word||'')+'</bdi> <bdi dir="ltr">'+esc(targetTime(w.start_ms)+' – '+targetTime(w.end_ms))+'</bdi></li>').join('')+'</ul></details>':'<small>'+tr('noWords')+'</small>')+'</div>').join(''):'<p>'+tr('emptyRows')+'</p>';
+    if(!targetedState(state))return r?.mode===TARGETED_MODE?'<p role="status">'+tr('unavailable')+'</p>':'';
+    let html='<div class="ml-vq-targeted"><h4>'+tr('title')+'</h4><p>'+tr('note')+'</p>';
+    if(state.can_request&&Array.isArray(state.source_rows)&&state.source_rows.length) {
+      html+='<details><summary>'+tr('chooseRows',{n:state.source_rows.length})+'</summary><p>'+tr('chooseHint')+'</p><div class="ml-vq-target-scope">'+
+        state.source_rows.map(row=>Number.isSafeInteger(row.parent_row_index)&&row.parent_row_index>=0&&sha256(row.before_row_sha256)?
+          '<label class="ml-vq-target-row"><span><bdi dir="ltr">#'+esc(row.parent_row_index+1)+' · '+esc(targetTime(row.start_ms)+' – '+targetTime(row.end_ms))+'</bdi> <span dir="auto">'+esc(row.text||'')+'</span></span><select data-vq-target-row="'+esc(row.parent_row_index)+'"><option value="">'+tr('notSelected')+'</option>'+TARGETED_ISSUES.map(issue=>'<option value="'+issue+'">'+tr('issue.'+issue)+'</option>').join('')+'</select></label>':'').join('')+
+        '</div>'+btn('targetRequest','request')+'</details>';
+    }
+    if(r?.mode===TARGETED_MODE) {
+      const changes=targetChanges(state), ids=changeIds(state);
+      html+='<p role="status">'+esc(t(r.status==='staged'?'videoQueue.repair.targeted.staged':'videoQueue.repair.status.'+r.status))+'</p><p role="status">'+tr('reviewState.'+(['pending','pass','hold'].includes(r.review_status)?r.review_status:'unknown'))+'</p>'+
+        '<dl class="ml-vq-repair-ids"><dt>'+tr('revision')+'</dt><dd>'+esc(state.current_revision)+'</dd>'+
+        (sha256(r.evidence_sha256)?'<dt>'+tr('evidenceHash')+'</dt><dd><bdi dir="ltr">'+esc(r.evidence_sha256)+'</bdi></dd>':'')+
+        (sha256(r.review_sha256)?'<dt>'+tr('reviewHash')+'</dt><dd><bdi dir="ltr">'+esc(r.review_sha256)+'</bdi></dd>':'')+'</dl>';
+      if(changes.length) html+='<ol class="ml-vq-target-changes">'+changes.map(c=>'<li><strong dir="auto">'+esc(c.kind||'')+' · '+esc(c.operation_id||'')+'</strong><p dir="auto">'+esc(c.reason||'')+'</p>'+
+        '<div class="ml-vq-target-compare"><section><h5>'+tr('before')+'</h5>'+showRows(c.before)+'</section><section><h5>'+tr('after')+'</h5>'+showRows(c.after)+'</section></div>'+
+        (c.evidence_refs||c.observations?'<details><summary>'+tr('evidence')+'</summary><pre dir="auto">'+esc(JSON.stringify({refs:c.evidence_refs,observations:c.observations},null,2))+'</pre></details>':'')+
+        (r.status==='staged'&&r.review_status==='pending'&&r.evidence?.review_gate==='human_audio'&&ids?'<label><input type="checkbox" data-vq-target-checked="'+esc(c.operation_id)+'"> '+tr('checked')+'</label>':'')+'</li>').join('')+'</ol>';
+      if(r.evidence?.review_gate)html+='<p>'+tr('gate')+': '+tr('gateType.'+(['exact_duplicate','human_audio'].includes(r.evidence.review_gate)?r.evidence.review_gate:'unknown'))+'</p>';
+      if(r.status==='staged'&&r.review_status==='pending'&&r.evidence?.review_gate==='human_audio'&&ids&&sha256(r.evidence_sha256))html+='<p>'+tr('humanOnly')+'</p><label><input type="checkbox" data-vq-target-human> '+tr('humanAck')+'</label><label>'+tr('findings')+' <textarea data-vq-target-findings maxlength="500" rows="3" required></textarea></label>'+
+        '<div class="ml-actions">'+btn('targetPass','pass')+btn('targetHold','hold')+'</div>';
+      if(targetedReady(state))html+='<p>'+tr('readyHint')+'</p><div class="ml-actions">'+btn('confirm','confirm')+btn('batchAdd','batchAdd')+'</div>';
+      if(state.can_rollback===true&&r.status==='applied'&&sha256(r.previous_asr_sha256)&&r.new_asr_sha256===state.current_asr_sha256&&idValue(r.owner_token))html+='<p>'+tr('rollbackHint')+'</p>'+btn('rollback','rollback');
+    }
+    return html+'</div>';
+  }
+
   function repairPanelHtml(state, {t,esc}) {
     const label=(k,p)=>esc(t('videoQueue.repair.'+k,p));
     const field=(k,v)=>v?'<dt>'+label(k)+'</dt><dd><bdi dir="ltr">'+esc(v)+'</bdi></dd>':'';
     const btn=(action,k)=>'<button type="button" data-vq-repair-action="'+action+'">'+label(k)+'</button>';
     const r=state.repair, status=r?.status;
+    if(!supportedRepairMode(r))return '<p role="status">'+label('targeted.unavailable')+'</p>'+btn('refresh','refresh');
     const active=['requested','staged'].includes(status);
+    const targeted=r?.mode===TARGETED_MODE;
     const old=r?.previous_asr_sha256||state.current_asr_sha256;
     const before=r?.evidence?.before, after=r?.evidence?.after;
     return '<strong dir="auto">'+esc(state.title||state.video_id)+'</strong><p>'+label('scope')+'</p><dl class="ml-vq-repair-ids">'+
       field('job',state.job_id)+field('old',old)+field('candidate',r?.new_asr_sha256)+field('request',r?.request_id)+
       field('archive',state.can_resume?state.archive_sha256:null)+'</dl>'+
-      (status?'<p role="status">'+label('status.'+status)+'</p>':'')+
+      (status&&!targeted?'<p role="status">'+label('status.'+status)+'</p>':'')+
       (r?.reason?'<p>'+label('reason')+': <span dir="auto">'+esc(r.reason)+'</span></p>':'')+
       (before&&after?'<p>'+label('compare',{old:before.segments,new:after.segments,oldGaps:before.gaps,newGaps:after.gaps})+' '+label('notVerified')+'</p>':'')+
       (status==='requested'?'<p>'+label('worker')+'</p>':'')+
       (state.can_request?'<label>'+label('reason')+' <textarea maxlength="240" rows="2" required data-vq-repair-reason></textarea></label><p>'+label('requestMeaning')+'</p>':'')+
-      (status==='staged'?'<p>'+label('confirmMeaning')+'</p>':'')+
+      (status==='staged'&&!targeted?'<p>'+label('confirmMeaning')+'</p>':'')+
       (state.can_resume?'<p>'+label('resumeMeaning')+'</p>':'')+
-      '<div class="ml-actions">'+btn('refresh','refresh')+(state.can_request?btn('request','requestButton'):'')+
-      (state.can_confirm&&status==='staged'&&r?.owner_token?btn('confirm','confirmButton'):'')+(active&&r?.owner_token?btn('cancel','cancelButton'):'')+
-      (state.can_resume?btn('resume','resumeButton'):'')+'</div>';
+      '<div class="ml-actions">'+btn('refresh','refresh')+(state.can_request?(targetedState(state)?btn('request','targeted.standardRequest'):btn('request','requestButton')):'')+
+      (state.can_confirm&&status==='staged'&&r?.owner_token&&!targeted?btn('confirm','confirmButton'):'')+(active&&r?.owner_token?btn('cancel','cancelButton'):'')+
+      (state.can_resume?btn('resume','resumeButton'):'')+'</div>'+targetedPanelHtml(state,{t,esc});
   }
 
-  function repairMutation(action,state,{requestId,reason}={}) {
+  function repairMutation(action,state,{requestId,reason,choices,checkedIds,human=false,findings}={}) {
     const job='/api/media-queue/jobs/'+encodeURIComponent(state.job_id), base=job+'/asr-repairs';
     const r=state.repair, rid=r&&base+'/'+encodeURIComponent(r.request_id);
+    if(!supportedRepairMode(r))return null;
+    if(action==='targetRequest'&&state.can_request&&requestId&&typeof reason==='string'&&reason.trim()&&reason.trim().length<=240){
+      const scope=targetedScope(state,choices);
+      if(scope)return [base,{request_id:requestId,expected_asr_sha256:state.current_asr_sha256,expected_revision:state.current_revision,reason:reason.trim(),mode:TARGETED_MODE,source_rows:scope}];
+    }
+    if(r?.mode===TARGETED_MODE){
+      if(action==='confirm'&&targetedReady(state))
+        return [rid+'/confirm',{owner_token:r.owner_token,expected_asr_sha256:r.previous_asr_sha256,candidate_asr_sha256:r.new_asr_sha256,expected_revision:state.current_revision,evidence_sha256:r.evidence_sha256,review_sha256:r.review_sha256}];
+      if(['targetPass','targetHold'].includes(action)&&targetedState(state)&&r.status==='staged'&&r.review_status==='pending'&&r.evidence?.review_gate==='human_audio'&&sha256(r.evidence_sha256)&&sha256(r.new_asr_sha256)&&r.previous_asr_sha256===state.current_asr_sha256&&requestId&&human===true&&typeof findings==='string'&&findings.trim()&&findings.trim().length<=500){
+        const ids=changeIds(state);
+        if(ids&&Array.isArray(checkedIds)&&checkedIds.length===ids.length&&new Set(checkedIds).size===ids.length&&ids.every(id=>checkedIds.includes(id)))
+          return [rid+'/review',{request_id:requestId,expected_asr_sha256:r.previous_asr_sha256,candidate_asr_sha256:r.new_asr_sha256,evidence_sha256:r.evidence_sha256,checked_change_ids:ids,verdict:action==='targetPass'?'pass':'hold',evidence_type:'human_audio',findings:findings.trim()}];
+      }
+      if(action==='rollback'&&targetedState(state)&&state.can_rollback===true&&r.status==='applied'&&r.new_asr_sha256===state.current_asr_sha256&&sha256(r.previous_asr_sha256)&&r.owner_token&&requestId)
+        return [rid+'/rollback',{rollback_request_id:requestId,expected_current_sha256:state.current_asr_sha256,expected_revision:state.current_revision,previous_asr_sha256:r.previous_asr_sha256,owner_token:r.owner_token}];
+      if(action!=='cancel'&&action!=='resume'&&!(action==='request'&&state.can_request&&['applied','cancelled'].includes(r.status)))return null;
+    }
     if(action==='request'&&state.can_request&&requestId&&typeof reason==='string'&&reason.trim()&&reason.trim().length<=240)
       return [base,{request_id:requestId,expected_asr_sha256:state.current_asr_sha256,reason:reason.trim()}];
     if(action==='confirm'&&state.can_confirm&&r?.status==='staged'&&r.owner_token&&r.new_asr_sha256)
@@ -374,20 +469,57 @@
     const LIST = { queue: '#ml-vq-list', candidates: '#ml-vq-cands', channels: '#ml-vq-channels', corrections: '#ml-vq-corr' };
     const views = Object.fromEntries(TABS.map(name => [name, { search: '', filter: 'all', page: 0, days: 7, opened: {}, limits: {}, scroll: 0, anchor: null, ...saved?.views?.[name], matchClosed: {} }]));
     if (saved?.referenceDay !== dayKey(referenceDay)) for (const view of Object.values(views)) view.initialized = false;
-    const records = {}, painted = {}, repairPanels = new WeakMap();
+    const records = {}, painted = {}, repairPanels = new WeakMap(), repairLoads = new WeakMap();
+    const exactBatch=new Map();
+    let batchBusy=false;
+    const batchLabel=(k,p)=>esc(t('videoQueue.repair.targeted.'+k,p));
+    function paintExactBatch() {
+      const area=q('[data-vq-target-batch]');
+      if(!area)return;
+      area.hidden=!exactBatch.size;
+      area.innerHTML=exactBatch.size?'<h4>'+batchLabel('batchTitle',{n:exactBatch.size})+'</h4><p>'+batchLabel('batchNote')+'</p><ul>'+
+        [...exactBatch.values()].map(entry=>'<li><strong dir="auto">'+esc(entry.title)+'</strong> <bdi>'+esc(entry.job_id)+'</bdi><small>'+batchLabel('batchHashes')+' <bdi dir="ltr">'+esc(entry.body.expected_asr_sha256)+' → '+esc(entry.body.candidate_asr_sha256)+'</bdi></small><small>'+batchLabel('revision')+' '+esc(entry.body.expected_revision)+' · '+batchLabel('evidenceHash')+' <bdi dir="ltr">'+esc(entry.body.evidence_sha256)+'</bdi> · '+batchLabel('reviewHash')+' <bdi dir="ltr">'+esc(entry.body.review_sha256)+'</bdi></small><small>'+batchLabel('batchChanges')+' <bdi dir="ltr">'+esc(entry.change_ids.join(', '))+'</bdi></small><button type="button" data-vq-target-remove="'+esc(entry.job_id)+'"'+(batchBusy?' disabled':'')+'>'+batchLabel('remove')+'</button></li>').join('')+
+        '</ul><button type="button" data-vq-target-submit'+(batchBusy?' disabled':'')+'>'+batchLabel('batchConfirm',{n:exactBatch.size})+'</button>':'';
+    }
+    async function applyExactBatch(){
+      if(batchBusy||!exactBatch.size||stopped)return;
+      const fixed=[...exactBatch.values()];batchBusy=true;paintExactBatch();
+      let applied=0;
+      try{
+        for(const entry of fixed){
+          if(stopped)break;
+          // Re-read solely to compare to the exact owner-selected snapshot. Never replace it
+          // with a newly fetched candidate, generation, token, or new changes.
+          const {status}=await api(repairBase(entry.job_id));
+          const latest=batchEntry(status);
+          if(stopped)break;
+          if(!latest||JSON.stringify(latest)!==JSON.stringify(entry))throw Object.assign(new Error('MEDIA_ASR_REPAIR_STALE'),{code:'MEDIA_ASR_REPAIR_STALE'});
+          await api(entry.path,entry.body);
+          exactBatch.delete(entry.job_id);applied++;
+        }
+        if(!stopped)ctx.announce(t('videoQueue.repair.targeted.batchDone',{n:applied}));
+      }catch(e){
+        if(!stopped)ctx.announce(t('videoQueue.repair.targeted.batchStopped',{n:applied})+' '+ctx.errorText(e),true);
+      }finally{
+        batchBusy=false;
+        if(!stopped){paintExactBatch();await refresh(true);}
+      }
+    }
     const repairBase = job=>'/api/media-queue/jobs/'+encodeURIComponent(job)+'/asr-repairs';
     async function loadRepair(panel,jobId,{preserveReason=false}={}) {
       const reason=preserveReason?panel.querySelector('[data-vq-repair-reason]')?.value:null;
+      const token={};repairLoads.set(panel,token);
       try {
         const {status:state}=await api(repairBase(jobId));
-        if(!panel.isConnected||panel.hidden)return;
+        if(!panel.isConnected||panel.hidden||repairLoads.get(panel)!==token)return;
+        if(state?.job_id!==jobId)throw Object.assign(new Error('MEDIA_ASR_REPAIR_STALE'),{code:'MEDIA_ASR_REPAIR_STALE'});
         const last=repairPanels.get(panel);
-        repairPanels.set(panel,{state,requestId:last?.requestId});
+        repairPanels.set(panel,{state,requestId:last?.requestId,requestKind:last?.requestKind});
         panel.innerHTML=repairPanelHtml(state,{t,esc});
         const field=panel.querySelector('[data-vq-repair-reason]');
         if(field&&reason)field.value=reason;
       } catch(e) {
-        if(panel.isConnected&&!panel.hidden) panel.textContent=ctx.errorText(e);
+        if(panel.isConnected&&!panel.hidden&&repairLoads.get(panel)===token){repairPanels.delete(panel);panel.textContent=ctx.errorText(e);}
       }
     }
     let correctionHasMore = false, loadingOlder = false;
@@ -808,23 +940,42 @@
         if(opened){panel.textContent=t('videoQueue.repair.loading');await loadRepair(panel,repair.dataset.vqRepair);}
         return;
       }
+      const removeTarget=event.target.closest('[data-vq-target-remove]');
+      if(removeTarget){if(!batchBusy){exactBatch.delete(removeTarget.dataset.vqTargetRemove);paintExactBatch();}return;}
+      if(event.target.closest('[data-vq-target-submit]'))return applyExactBatch();
       const action=event.target.closest('[data-vq-repair-action]');
       if(action) {
         const panel=action.closest('.ml-vq-repair'), entry=panel&&repairPanels.get(panel);
-        if(!entry||action.disabled)return;
+        if(!entry||action.disabled||batchBusy)return;
         action.disabled=true;
         const kind=action.dataset.vqRepairAction, state=entry.state;
         try{
           if(kind==='refresh')await loadRepair(panel,state.job_id,{preserveReason:true});
           else{
             let requestId=entry.requestId;
-            if(kind==='request'&&!requestId)entry.requestId=requestId=globalThis.crypto.randomUUID();
+            if(kind==='batchAdd'){
+              const item=batchEntry(state);
+              if(!item){ctx.announce(t('videoQueue.repair.input'),true);return;}
+              exactBatch.set(item.job_id,item);paintExactBatch();
+              ctx.announce(t('videoQueue.repair.targeted.batchAdded'));
+              return;
+            }
+            // Repeated request of identical action retains ID; a different verb cannot reuse it.
+            if(['request','targetRequest','targetPass','targetHold','rollback'].includes(kind)&&(!requestId||entry.requestKind!==kind)){
+              entry.requestId=requestId=globalThis.crypto.randomUUID();entry.requestKind=kind;
+            }
             const reason=panel.querySelector('[data-vq-repair-reason]')?.value;
-            const request=repairMutation(kind,state,{requestId,reason});
+            const choices=[...panel.querySelectorAll('[data-vq-target-row]')].filter(el=>el.value).map(el=>({parent_row_index:Number(el.dataset.vqTargetRow),issue_code:el.value}));
+            const checkedIds=[...panel.querySelectorAll('[data-vq-target-checked]:checked')].map(el=>el.dataset.vqTargetChecked);
+            const human=panel.querySelector('[data-vq-target-human]')?.checked===true;
+            const findings=panel.querySelector('[data-vq-target-findings]')?.value;
+            const request=repairMutation(kind,state,{requestId,reason,choices,checkedIds,human,findings});
             if(!request){ctx.announce(t('videoQueue.repair.input'),true);return;}
             // Only the explicit button click makes a write. Showing this panel, polling, and opening a video never do.
             await api(...request);
-            ctx.announce(t('videoQueue.repair.done.'+kind));
+            const targetedDone={targetRequest:'requestedDone',targetPass:'reviewDone',targetHold:'reviewDone',rollback:'rollbackDone'};
+            ctx.announce(t(targetedDone[kind]?'videoQueue.repair.targeted.'+targetedDone[kind]:'videoQueue.repair.done.'+kind));
+            if(exactBatch.has(state.job_id)){exactBatch.delete(state.job_id);paintExactBatch();}
             if(kind==='resume'){panel.hidden=true;await refresh(true);}
             else {entry.requestId=null;await loadRepair(panel,state.job_id);}
           }
@@ -875,7 +1026,7 @@
       + `<div class="ml-vq-add"><label>${esc(t('videoQueue.url'))}<input name="url" type="url" inputmode="url" autocomplete="off" dir="ltr" placeholder="https://youtu.be/…"></label>`
       + `<button type="submit" class="ml-primary">${esc(t('videoQueue.add'))}</button></div>`
       + '<button type="button" data-pl-also hidden>' + esc(pl('preview')) + '</button><p data-pl-note role="status"></p>'
-      + '</details><div class="ml-pl" hidden></div><p class="ml-vq-pc" id="ml-vq-pc"></p><ul class="ml-vq-list" id="ml-vq-list" aria-live="polite"></ul></section>'
+      + '</details><div class="ml-pl" hidden></div><p class="ml-vq-pc" id="ml-vq-pc"></p><div class="ml-vq-target-batch" data-vq-target-batch hidden></div><ul class="ml-vq-list" id="ml-vq-list" aria-live="polite"></ul></section>'
       + `<section data-vq-panel="candidates" hidden><details class="ml-vq-help"><summary>${esc(ui('aboutCandidates'))}</summary><p>${esc(t('videoQueue.candidatesIntro'))}</p></details><p class="ml-vq-quota" id="ml-vq-quota"></p>`
       + `<ul class="ml-vq-list" id="ml-vq-cands" aria-live="polite"></ul></section>`
       + `<section data-vq-panel="channels" hidden><details class="ml-vq-intake"><summary>${esc(t('videoQueue.channelAdd'))}</summary><p>${esc(t('videoQueue.channelsIntro'))}</p>`
@@ -940,5 +1091,5 @@
     return refresh();
   }
 
-  return { dayKey, dayLabel, calendarGroups, STATUSES, HINT_CODES, FINAL_HINT_CODES, M3_KEYS, CORR_KEYS, correctionBatchHtml, correctionRowHtml, translationReviewHtml, repairPanelHtml, repairMutation, SHARE_KEYS, sharedLink, playlistLink, runtime, sortPlaylist, syncPlaylist, playlistState, workerLineHtml, statusLabelKey, hintKey, canRetry, canCancel, canWithdraw, rowHtml, candidateRowHtml, channelRowHtml, open };
+  return { dayKey, dayLabel, calendarGroups, STATUSES, HINT_CODES, FINAL_HINT_CODES, M3_KEYS, CORR_KEYS, correctionBatchHtml, correctionRowHtml, translationReviewHtml, repairPanelHtml, repairMutation, targetedScope, targetedReady, batchEntry, targetedPanelHtml, SHARE_KEYS, sharedLink, playlistLink, runtime, sortPlaylist, syncPlaylist, playlistState, workerLineHtml, statusLabelKey, hintKey, canRetry, canCancel, canWithdraw, rowHtml, candidateRowHtml, channelRowHtml, open };
 });
