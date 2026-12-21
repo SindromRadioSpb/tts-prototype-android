@@ -11,7 +11,7 @@ const {createOrderWork}=require('../assistant/orderWork');
 const {buildMediaArchive}=require('../editor/mediaArchive');
 const {sha, rank}=require('../mediaqueue/mentorCourse');
 const {dbRun,dbGet}=require('../db/newsRepo');
-const migrations=[20,56,57,58,63,67,68,69,78,95,99,100,101,102,103,105,112,114,122,123,124,125,130,132,133,134,135];
+const migrations=[20,56,57,58,63,67,68,69,78,95,99,100,101,102,103,105,112,114,122,123,124,125,130,132,133,134,135,136];
 const name='sYd4zgR7f6w';
 const editor={user_id:'owner',role:'editor',target:'editor:ed'};
 const user={role:'user',user_id:'owner'};
@@ -45,12 +45,12 @@ async function setup(t,fixtureVideo=name,clock=null,options={}){
  const work=createOrderWork({repo:createOrdersRepo({db}),artifacts:{hasConsentVersioned:async()=>({ok:true}),put:async(u,via,data)=>{delivered.push({u,via,data});return {ok:true};}}});
  lib=createMentorLibrary({db,dataDir:dir,publication,queue,ownerActor,work,consent:async()=>true,
     ...(clock?{now:()=>clock.value}:{}),
-    known:async()=>({manual:{'שלום#noun':'known','עולם#noun':'learning'}}),publish:publisher.publish});
+    targetedEnabled:options.queue?.targetedEnabled,known:async()=>({manual:{'שלום#noun':'known','עולם#noun':'learning'}}),publish:publisher.publish});
  const token='lppl_'+'a'.repeat(64);
  await lib.link('owner',sha(token));
  const pc=await lib.device(token);
  const demo=options.demo||sample(fixtureVideo);
- const asset=await lib.ingest(pc,...demo);
+ const asset=options.noIngest?null:await lib.ingest(pc,...demo);
  return {lib,queue,pc,asset,token,demo,db,dir,delivered,publication,publisher};
 }
 async function submit(h,id,vid=name){
@@ -915,3 +915,27 @@ test('targeted projector scope, raw hash and unreliable word timing fail closed'
  const noWord=structuredClone(x.e);let raw=JSON.parse(noWord.observations[0].raw_payload_json);raw.segments[0].words[0].end=raw.segments[0].words[0].start;noWord.observations[0].raw_payload_json=JSON.stringify(raw);noWord.observations[0].raw_sha256=sha(noWord.observations[0].raw_payload_json);assert.deepEqual(T.project(parent,x.video,x.scope,noWord).rows[1].words,[]);
  const overlap=structuredClone(x.e);raw=JSON.parse(overlap.observations[0].raw_payload_json);raw.segments[0].start=-.1;overlap.observations[0].raw_payload_json=JSON.stringify(raw);overlap.observations[0].raw_sha256=sha(overlap.observations[0].raw_payload_json);assert.throws(()=>T.project(parent,x.video,x.scope,overlap),{code:'MEDIA_ASR_TARGETED_INVALID'});
 });
+
+test('first-ingress keeps held archive evidence-only until full-source review, then creates one inert asset and handoff',async t=>{
+ const x=targetedFixture(),h=await setup(t,x.video,null,{queue:{targetedEnabled:true},demo:[x.meta,x.bytes],noIngest:true}),i=h.lib.targetedIngress;
+ const key='targeted-ingress-01',body={request_id:key,device_id:h.pc.device_id,meta:{...x.meta,channel:'Synthetic'},source_rows:x.scope,reason:'Synthetic evidence-only'};
+ const r=await i.request('owner',body);assert.equal(r.status,'requested');assert.equal((await i.request('owner',body)).request_id,key);
+ assert.equal((await h.lib.catalog(user)).length,0);assert.equal(await h.queue.nextForDot('ed'),null);
+ await assert.rejects(i.request('owner',{...body,request_id:'targeted-ingress-02'}),{code:'MENTOR_TARGETED_CONFLICT'});
+ assert.equal((await i.deviceList(h.pc,x.meta.playlist_id)).length,1);assert.equal((await i.deviceList(h.pc,'OTHER123456')).length,0);
+ await assert.rejects(i.deviceStatus({...h.pc,device_id:'other-device'},key),{code:'MENTOR_PAIR'});
+ await assert.rejects(i.uploadSource(h.pc,key,Buffer.from('invalid')),{code:'MENTOR_TARGETED_SOURCE'});
+ let p=await i.uploadSource(h.pc,key,x.bytes);assert.equal(p.status,'source_stored');assert.equal(p.standard_ready,false);assert.equal((await i.uploadSource(h.pc,key,x.bytes)).status,'source_stored');
+ p=await i.uploadEvidence(h.pc,key,x.e);assert.equal(p.status,'staged');assert.equal(p.review_status,'pending');assert.equal((await i.uploadEvidence(h.pc,key,x.e)).candidate_sha256,p.candidate_sha256);
+ const view=await i.status('owner',key),confirm={candidate_sha256:view.candidate_sha256,evidence_sha256:view.evidence_sha256,review_sha256:null,owner_token:view.owner_token};
+ await assert.rejects(i.confirm('owner',key,confirm),{code:'MENTOR_TARGETED_STALE'});assert.equal((await h.lib.catalog(user)).length,0);assert.equal(await h.queue.nextForDot('ed'),null);
+ const review={request_id:'ingress-review-001',candidate_sha256:p.candidate_sha256,evidence_sha256:p.evidence_sha256,checked_change_ids:['replace1'],verdict:'pass',evidence_type:'human_audio',findings:'Synthetic full-source review test only',full_source_audio_reviewed:false};
+ await assert.rejects(i.review('owner',key,review),{code:'MENTOR_TARGETED_REVIEW'});p=await i.review('owner',key,{...review,full_source_audio_reviewed:true});assert.equal(p.review_status,'pass');
+ const admitted=await i.confirm('owner',key,{...confirm,review_sha256:p.review_sha256});assert.equal(admitted.status,'admitted');assert.ok(admitted.asset_id);assert.match(admitted.url,/mentor_request=/);
+ const repeated=await i.confirm('owner',key,{...confirm,review_sha256:p.review_sha256});assert.equal(repeated.asset_id,admitted.asset_id);assert.equal(repeated.batch_id,admitted.batch_id);assert.equal((await h.lib.catalog(user)).length,1);assert.equal(await h.queue.nextForDot('ed'),null);
+ // Existing owner destination+rights transaction is the sole job creation step.
+ const plan=await h.lib.preview(user,{ids:[admitted.asset_id],audience:'public',target:'editor:*',new_collection:'Targeted synthetic'});await h.lib.start('owner',plan.batch_id,true);
+ const j=await h.queue.nextForDot('ed');assert.equal(j.asr_zip_sha256,p.candidate_sha256);assert.equal(j.mentor.position,x.meta.position);assert.equal((await h.lib.start('owner',plan.batch_id,true)).already,true);
+
+});
+

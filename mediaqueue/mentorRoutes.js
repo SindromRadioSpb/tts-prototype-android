@@ -37,6 +37,13 @@ function mountMentorRoutes(app,{service,requireUser,requireCsrf,editorAuth,owner
   app.post(api+'/personalize',limit,json,user((l,u,r)=>l.personalize(u,r.body.batch_id)));
   app.post(api+'/start',limit,json,user((l,u,r)=>l.start(u,r.body.batch_id,r.body.rights)));
   app.post(api+'/review',limit,json,user((l,u,r)=>l.review(u,r.body.task_id,r.body.action,r.body.sha,r.body.review_token)));
+  const ingress=api+'/targeted-ingress';
+  app.get(ingress,limit,user(async(l,u)=>({items:await l.targetedIngress.list(u)})));
+  app.post(ingress,limit,json,user(async(l,u,r)=>({ingress:await l.targetedIngress.request(u,r.body)})));
+  app.get(ingress+'/:id',limit,user(async(l,u,r)=>({ingress:await l.targetedIngress.status(u,r.params.id)})));
+  app.post(ingress+'/:id/review',limit,json,user(async(l,u,r)=>({ingress:await l.targetedIngress.review(u,r.params.id,r.body)})));
+  app.post(ingress+'/:id/confirm',limit,json,user(async(l,u,r)=>({ingress:await l.targetedIngress.confirm(u,r.params.id,r.body)})));
+  app.post(ingress+'/:id/cancel',limit,json,user(async(l,u,r)=>({ingress:await l.targetedIngress.cancel(u,r.params.id,r.body)})));
   app.get(api+'/zip/:id',limit,user(async(l,u,r,res)=>{
     const asset=await l.download(u,r.params.id);
     res.type('application/zip').attachment(asset.video_id+'_ASR.zip').send(asset.archive);
@@ -51,12 +58,17 @@ function mountMentorRoutes(app,{service,requireUser,requireCsrf,editorAuth,owner
   };
   app.post(api+'/device/status',uploadLimit,desktop,json,wrap(async r=>({
     ...await service().receipts(r.playlists,r.body.playlist_id),
-    capabilities:{handoff_operation_v1:true},
+    capabilities:{handoff_operation_v1:true,...(service().targetedIngress?.enabled?{targeted_ingress_v1:true}:{})},
+    ...(service().targetedIngress?.enabled?{device_id:r.playlists.device_id,targeted_ingress:await service().targetedIngress.deviceList(r.playlists,r.body.playlist_id)}:{}),
   })));
   app.post(api+'/device/handoff',uploadLimit,desktop,json,wrap(r=>service().handoff(r.playlists,r.body)));
   // Old binaries do not mount this path, so a keyed retry cannot silently
   // degrade into an unkeyed duplicate during a rolling rollback.
   app.post(api+'/device/handoff-v1',uploadLimit,desktop,json,wrap(r=>service().handoff(r.playlists,r.body,{requireOperation:true})));
+  const deviceIngress=api+'/device/targeted-ingress/:id';
+  app.get(deviceIngress,uploadLimit,desktop,wrap(async r=>({ingress:await service().targetedIngress.deviceStatus(r.playlists,r.params.id)})));
+  app.put(deviceIngress+'/source',uploadLimit,desktop,express.raw({type:'application/zip',limit:'50mb',inflate:false}),wrap(async r=>({ingress:await service().targetedIngress.uploadSource(r.playlists,r.params.id,r.body,r.get('x-media-queue-preflight'))})));
+  app.put(deviceIngress+'/evidence',uploadLimit,desktop,express.json({limit:'2mb',inflate:false}),wrap(async r=>({ingress:await service().targetedIngress.uploadEvidence(r.playlists,r.params.id,r.body)})));
   app.post(api+'/device/archive',uploadLimit,desktop,express.raw({type:'application/zip',limit:'50mb',inflate:false}),wrap(r=>{
     let meta;try{meta=JSON.parse(Buffer.from(r.get('x-lp-archive')||'','base64url').toString('utf8'));}catch{fail('SOURCE');}
     if(!meta || typeof meta!=='object')fail('SOURCE');

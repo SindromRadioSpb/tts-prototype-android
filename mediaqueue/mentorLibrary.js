@@ -106,7 +106,7 @@ function createMentorLibrary(deps) {
     for(const c of connections.filter(c=>c.scope==='orders'))targets.push({id:'assistant:'+c.connection_id,name:c.display_name||c.client_name,role:'assistant'});
     targets.push({id:'assistant:*',name:'Мои наставники',role:'assistant'});
     const s=admin?(await publication.getPublicMediatheque()).structure:null;
-    return {admin,targets,...destinations.choices(s),
+    return {admin,targets,...(admin&&targetedIngress.enabled?{targeted_ingress_v1:true}:{}),...destinations.choices(s),
       devices:await all('SELECT device_id,created_at,expires_at FROM mentor_devices WHERE user_id=? AND revoked_at IS NULL AND expires_at>?',[uid,iso()])};
   }
   async function catalog(actor, q={}, features=false) {
@@ -375,7 +375,8 @@ function createMentorLibrary(deps) {
     if(!row)fail('NOT_FOUND',404);
     return row;
   }
-  return {link,device,revoke,ingest,options,catalog,grant,handoff,receipts,batch,preview,personalize,start,overview,detail,access,download,fromQueue,
+  const targetedIngress=require('./asrTargetedIngress').createTargetedIngress({...api,enabled:deps.targetedEnabled??(process.env.MEDIA_TARGETED_ASR_REPAIR_ENABLED==='1')});
+  return {link,device,revoke,ingest,options,catalog,grant,handoff,receipts,batch,preview,personalize,start,overview,detail,access,download,fromQueue,targetedIngress,
     ...require('./mentorWork').createMentorWork(api)};
 }
 module.exports={createMentorLibrary};

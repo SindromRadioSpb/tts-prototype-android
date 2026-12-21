@@ -507,4 +507,4 @@ function createMediaQueue({ db, dataDir, now = () => Date.now(), preflightRequir
     nextForDot, takeForDot, renewForDot, beginPublish, publishFailed, markPublished, dotFail, withdraw, retireCandidates };
 }
 
-module.exports = { parseYoutubeUrl, createMediaQueue, MediaQueueError, inspectAsrZip, LIMITS: { DOT_DAILY, DOT_MAX_DURATION_SEC, LEASE_MS, MAX_ATTEMPTS, OWNER_OPEN_LIMIT, ASR_ZIP_MAX, ASR_ZIP_UNPACKED_MAX, ASR_ZIP_MANIFEST_MAX, ASR_ZIP_ENTRIES_MAX } };
+module.exports = { parseYoutubeUrl, createMediaQueue, MediaQueueError, inspectAsrZip, verifyPreflightArchive, LIMITS: { DOT_DAILY, DOT_MAX_DURATION_SEC, LEASE_MS, MAX_ATTEMPTS, OWNER_OPEN_LIMIT, ASR_ZIP_MAX, ASR_ZIP_UNPACKED_MAX, ASR_ZIP_MANIFEST_MAX, ASR_ZIP_ENTRIES_MAX } };
