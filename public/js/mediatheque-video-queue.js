@@ -271,10 +271,22 @@
   const idValue=value=>typeof value==='string'&&value.length>0&&value.length<=200;
   const targetedState=state=>state?.targeted_enabled===true&&revision(state.current_revision)&&sha256(state.current_asr_sha256)&&!['published','withdrawn','cancelled'].includes(state.status);
   const targetChanges=state=>Array.isArray(state?.repair?.evidence?.changes)?state.repair.evidence.changes:[];
+  const EDITORIAL_CLASSES=['spelling','spacing','lexical_observed'];
+  function validEditorialChange(change){
+    if(change?.kind!=='editorial')return true;
+    const before=change.before?.[0],after=change.after?.[0];
+    return change.row_only===true&&EDITORIAL_CLASSES.includes(change.classification)&&
+      change.before?.length===1&&change.after?.length===1&&before&&after&&
+      Number.isSafeInteger(before.start_ms)&&Number.isSafeInteger(before.end_ms)&&before.end_ms>before.start_ms&&
+      before.start_ms===after.start_ms&&before.end_ms===after.end_ms&&before.text===after.text&&
+      typeof change.display_before==='string'&&change.display_before===before.text&&
+      typeof change.display_after==='string'&&change.display_after.trim()&&change.display_after!==change.display_before;
+  }
+
   function changeIds(state) {
     const changes=targetChanges(state);
     const ids=changes.map(c=>c?.operation_id);
-    return ids.length&&ids.every(idValue)&&new Set(ids).size===ids.length?ids:null;
+    return ids.length&&ids.every(idValue)&&new Set(ids).size===ids.length&&changes.every(validEditorialChange)?ids:null;
   }
   function verifiedRepairReceipt(state){
     const r=state?.repair, ids=changeIds(state), receipt=r?.review, gate=r?.evidence?.review_gate;
@@ -310,12 +322,16 @@
     return {job_id:state.job_id,title:state.title||state.video_id,request_id:state.repair.request_id,
       change_ids:changeIds(state),path:request[0],body:request[1]};
   }
-  function editorialChangeHtml(change,tr,esc){
-    const fmt=v=>typeof v==='string'?v:JSON.stringify(v);
-    if(change.display_before===undefined&&change.display_after===undefined&&!change.row_only)return '';
-    return '<div class="ml-vq-target-row">'+(change.row_only?'<p>'+tr('rowOnly')+'</p>':'')+
-      (change.display_before!==undefined?'<p>'+tr('displayBefore')+': <span dir="auto">'+esc(fmt(change.display_before))+'</span></p>':'')+
-      (change.display_after!==undefined?'<p>'+tr('displayAfter')+': <span dir="auto">'+esc(fmt(change.display_after))+'</span></p>':'')+'</div>';
+  function editorialChangeHtml(change,showRows,tr,esc,videoId){
+    if(change.kind!=='editorial')return '<div class="ml-vq-target-compare"><section><h5>'+tr('before')+'</h5>'+showRows(change.before)+'</section><section><h5>'+tr('after')+'</h5>'+showRows(change.after)+'</section></div>';
+    if(!validEditorialChange(change))return '<p role="alert">'+tr('editorialInvalid')+'</p>';
+    const row=change.before[0],clock=esc(targetTime(row.start_ms)+' – '+targetTime(row.end_ms));
+    const listen=VIDEO_ID.test(videoId||'')?'<a target="_blank" rel="noopener noreferrer" href="https://www.youtube.com/watch?v='+esc(videoId)+'&amp;t='+Math.floor(row.start_ms/1000)+'s">'+tr('listen')+'</a>':'';
+    return '<section class="ml-vq-target-row"><h5>'+tr('editorialClass.'+change.classification)+'</h5>'+
+      '<p>'+tr('sourceUnchanged')+' <bdi dir="ltr">'+clock+'</bdi> '+listen+'</p>'+
+      '<div class="ml-vq-target-compare"><section><h5>'+tr('displayBefore')+'</h5><p dir="auto">'+esc(change.display_before)+'</p></section>'+
+      '<section><h5>'+tr('displayAfter')+'</h5><p dir="auto">'+esc(change.display_after)+'</p></section></div>'+
+      '<p>'+tr('rowOnly')+'</p></section>';
   }
   function targetTime(ms) {
     if(!Number.isSafeInteger(ms)||ms<0)return '?';
@@ -342,7 +358,7 @@
         (sha256(r.evidence_sha256)?'<dt>'+tr('evidenceHash')+'</dt><dd><bdi dir="ltr">'+esc(r.evidence_sha256)+'</bdi></dd>':'')+
         (sha256(r.review_sha256)?'<dt>'+tr('reviewHash')+'</dt><dd><bdi dir="ltr">'+esc(r.review_sha256)+'</bdi></dd>':'')+'</dl>';
       if(changes.length) html+='<ol class="ml-vq-target-changes">'+changes.map(c=>'<li><strong dir="auto">'+esc(c.kind||'')+' · '+esc(c.operation_id||'')+'</strong><p dir="auto">'+esc(c.reason||'')+'</p>'+
-        '<div class="ml-vq-target-compare"><section><h5>'+tr('before')+'</h5>'+showRows(c.before)+'</section><section><h5>'+tr('after')+'</h5>'+showRows(c.after)+'</section></div>'+editorialChangeHtml(c,tr,esc)+
+        editorialChangeHtml(c,showRows,tr,esc,state.video_id)+
         (c.evidence_refs||c.observations?'<details><summary>'+tr('evidence')+'</summary><pre dir="auto">'+esc(JSON.stringify({refs:c.evidence_refs,observations:c.observations||(r.evidence?.observations||[]).filter(o=>Array.isArray(c.evidence_refs)&&c.evidence_refs.includes(o.id))},null,2))+'</pre></details>':'')+
         (r.status==='staged'&&r.review_status==='pending'&&r.evidence?.review_gate==='human_audio'&&ids?'<label><input type="checkbox" data-vq-target-checked="'+esc(c.operation_id)+'"> '+tr('checked')+'</label>':'')+'</li>').join('')+'</ol>';
       if(r.review)html+='<details><summary>'+tr('reviewHash')+'</summary><pre dir="auto">'+esc(JSON.stringify(r.review,null,2))+'</pre></details>';
@@ -383,7 +399,7 @@
     const changes=item?.evidence?.changes;
     if(!Array.isArray(changes)||!changes.length)return null;
     const ids=changes.map(c=>c.operation_id);
-    return ids.every(ingressId)&&new Set(ids).size===ids.length?ids:null;
+    return ids.every(ingressId)&&new Set(ids).size===ids.length&&changes.every(validEditorialChange)?ids:null;
   }
   function ingressReady(item){
     const ids=ingressIds(item), gate=item?.evidence?.review_gate, review=item?.review;
@@ -435,7 +451,7 @@
       html+='<p>'+it(sourceCoverageVerified(item.evidence)?'parentIndependent':item.standard_ready===true?'parentReady':'parentUnverified')+'</p><p>'+tr('gate')+': '+tr('gateType.'+(REVIEW_GATES.includes(gate)?gate:'unknown'))+'</p>'+
         '<p role="status">'+tr('reviewState.'+(['pending','pass','hold'].includes(item.review_status)?item.review_status:'unknown'))+'</p>';
       if(item.evidence.full_source_coverage)html+='<details><summary>'+it('coverage')+(sourceCoverageVerified(item.evidence)?' · '+tr('gateType.'+item.evidence.full_source_coverage.gate):'')+'</summary><pre dir="auto">'+esc(JSON.stringify(item.evidence.full_source_coverage,null,2))+'</pre></details>';
-      if(ids)html+='<ol class="ml-vq-target-changes">'+item.evidence.changes.map(c=>'<li><strong>'+esc(c.kind||'')+' · '+esc(c.operation_id)+'</strong><p dir="auto">'+esc(c.reason||'')+'</p><div class="ml-vq-target-compare"><section><h5>'+tr('before')+'</h5>'+showRows(c.before)+'</section><section><h5>'+tr('after')+'</h5>'+showRows(c.after)+'</section></div>'+editorialChangeHtml(c,tr,esc)+
+      if(ids)html+='<ol class="ml-vq-target-changes">'+item.evidence.changes.map(c=>'<li><strong>'+esc(c.kind||'')+' · '+esc(c.operation_id)+'</strong><p dir="auto">'+esc(c.reason||'')+'</p>'+editorialChangeHtml(c,showRows,tr,esc,m.video_id)+
         '<details><summary>'+tr('evidence')+'</summary><pre dir="auto">'+esc(JSON.stringify({refs:c.evidence_refs,observations:(item.evidence.observations||[]).filter(o=>(c.evidence_refs||[]).includes(o.id))},null,2))+'</pre></details>'+
         (item.status==='staged'&&item.review_status==='pending'?'<label><input type="checkbox" data-vq-ingress-checked="'+esc(c.operation_id)+'"> '+tr('checked')+'</label>':'')+'</li>').join('')+'</ol>';
       if(item.review)html+='<details><summary>'+tr('reviewHash')+'</summary><pre dir="auto">'+esc(JSON.stringify(item.review,null,2))+'</pre></details>';

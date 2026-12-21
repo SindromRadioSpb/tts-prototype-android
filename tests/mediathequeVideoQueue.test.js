@@ -468,3 +468,28 @@ test('first ingress item display is translated, safe, and no unsafe draft link o
  assert.equal(Q.ingressDraftHref('/mediatheque.html?mentor_request=mb_'+'a'.repeat(32)+'&evil=x'),null);
  assert.equal(Q.ingressDraftHref('/mediatheque.html?mentor_request=mb_'+'a'.repeat(32)),'/mediatheque.html?mentor_request=mb_'+'a'.repeat(32));
 });
+
+test('row-bound editorial correction displays separate before/after and unchanged source clock, never raw word karaoke',()=>{
+ const before={text:'שלום <img src=x>',start_ms:1200,end_ms:2300,words:[{word:'שלום',start_ms:1200,end_ms:1500},{word:'<img>',start_ms:1500,end_ms:2300}]};
+ const edit={operation_id:'fix-a',kind:'editorial',classification:'lexical_observed',row_only:true,before:[before],after:[structuredClone(before)],display_before:before.text,display_after:'שלמה <script>bad</script>'};
+ const state=targetFixture();state.repair.evidence.changes=[edit];state.repair.evidence.review_gate='independent_ctc';state.repair.review.evidence_type='independent_ctc';state.repair.review.human_audio_verified=false;state.repair.review.checked_change_ids=['fix-a'];
+ const ingress=ingressFixture('independent_ctc',true);ingress.evidence.changes=[edit];ingress.review.checked_change_ids=['fix-a'];
+ assert.ok(Q.targetedReady(state));assert.ok(Q.ingressReady(ingress));
+ const esc=s=>String(s??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
+ for(const lang of ['ru','en','he']){
+  const C={window:{I18N_LOCALES:{}}};vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../public/i18n/locales/'+lang+'.js'),'utf8'),C);
+  const dict=C.window.I18N_LOCALES[lang].mediatheque.videoQueue;
+  const t=(key,p={})=>{const x=key.replace(/^videoQueue\./,'').split('.').reduce((v,k)=>v?.[k],dict);assert.equal(typeof x,'string','Missing '+lang+' '+key);return x.replace(/\{(\w+)\}/g,(_,k)=>p[k]??'');};
+  for(const html of [Q.repairPanelHtml(state,{t,esc}),Q.ingressItemHtml(ingress,{t,esc})]){
+   assert.ok(html.includes(dict.repair.targeted.sourceUnchanged)&&html.includes(dict.repair.targeted.rowOnly)&&html.includes(dict.repair.targeted.editorialClass.lexical_observed));
+   assert.ok(html.includes('0:01.200')&&html.includes('0:02.300')&&html.includes('שלמה')&&html.includes('שלום'));
+   assert.ok(!html.includes('0:01.500')&&!html.includes('<img src=x>')&&!html.includes('<script>bad</script>'));
+   assert.ok(!html.includes('data-vq-target-human')&&!html.includes('data-vq-ingress-human'));
+  }
+ }
+ for(const patch of [{row_only:false},{classification:'unknown'},{after:[{...before,end_ms:2500}]},{display_before:'changed source'},{display_after:before.text}]){
+  const malformed={...edit,...patch};
+  assert.equal(Q.targetedReady({...state,repair:{...state.repair,evidence:{...state.repair.evidence,changes:[malformed]}}}),false);
+  assert.equal(Q.ingressReady({...ingress,evidence:{...ingress.evidence,changes:[malformed]}}),false);
+ }
+});
