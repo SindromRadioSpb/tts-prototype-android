@@ -54,6 +54,9 @@ function mountMentorRoutes(app,{service,requireUser,requireCsrf,editorAuth,owner
     capabilities:{handoff_operation_v1:true},
   })));
   app.post(api+'/device/handoff',uploadLimit,desktop,json,wrap(r=>service().handoff(r.playlists,r.body)));
+  // Old binaries do not mount this path, so a keyed retry cannot silently
+  // degrade into an unkeyed duplicate during a rolling rollback.
+  app.post(api+'/device/handoff-v1',uploadLimit,desktop,json,wrap(r=>service().handoff(r.playlists,r.body,{requireOperation:true})));
   app.post(api+'/device/archive',uploadLimit,desktop,express.raw({type:'application/zip',limit:'50mb',inflate:false}),wrap(r=>{
     let meta;try{meta=JSON.parse(Buffer.from(r.get('x-lp-archive')||'','base64url').toString('utf8'));}catch{fail('SOURCE');}
     if(!meta || typeof meta!=='object')fail('SOURCE');

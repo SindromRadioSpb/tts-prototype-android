@@ -714,12 +714,13 @@ const handoffOp=(clock, digit='a')=>'h1_'+clock.value+'_'+digit.repeat(32);
 const handoffBody=h=>({ids:[h.asset.asset_id],playlist_id:h.demo[0].playlist_id,course:false});
 const handoffCount=async h=>(await dbGet(h.db,"SELECT count(*) n FROM mentor_batches WHERE kind='handoff'")).n;
 const operationCount=async h=>(await dbGet(h.db,"SELECT count(*) n FROM mentor_handoff_operations")).n;
-function postHandoffInProcess(h, token, body, method="handoff"){
+function postHandoffInProcess(h, token, body, method="handoff-v1", oldRouter=false){
  const {mountMentorRoutes}=require('../mediaqueue/mentorRoutes');
  let stack;
- const app={get(){},post(route,...handlers){if(route==='/api/mentor-archive/device/'+method)stack=handlers;}};
+ const app={get(){},post(route,...handlers){if(route==='/api/mentor-archive/device/'+method&&!(oldRouter&&method==='handoff-v1'))stack=handlers;}};
  const pass=(r,s,n)=>n();
  mountMentorRoutes(app,{service:()=>h.lib,limit:pass,uploadLimit:pass});
+ if(!stack)return Promise.resolve({status:404,data:{error:"NOT_FOUND"}});
  assert.equal(stack.length,4);
  // Use the real authentication and route response adapters without opening a network socket.
  const [rate,authenticate,_alreadyParsedJson,route]=stack;
@@ -737,6 +738,11 @@ test('device handoff idempotency: concurrent and lost-response replay returns on
  assert.deepEqual(cap.data.capabilities,{handoff_operation_v1:true});
  assert.equal(await handoffCount(h),0);assert.equal(await operationCount(h),0);
  const body={...handoffBody(h),operation_id:handoffOp(clock),course:true};
+ const downgrade=await postHandoffInProcess(h,h.token,body,"handoff-v1",true);
+ assert.equal(downgrade.status,404);assert.equal(await handoffCount(h),0);
+ const missingKey=await postHandoffInProcess(h,h.token,handoffBody(h));
+ assert.equal(missingKey.status,400);assert.equal(missingKey.data.error,'MENTOR_HANDOFF_OPERATION');
+ assert.equal(await handoffCount(h),0);
  const out=await Promise.all(Array.from({length:8},()=>postHandoffInProcess(h,h.token,body)));
  assert.ok(out.every(x=>x.status===200&&x.headers['Cache-Control']==='private, no-store'&&x.data.ok));
  assert.equal(new Set(out.map(x=>x.data.batch_id)).size,1);
@@ -831,4 +837,35 @@ test('device handoff idempotency: transaction rollback never leaves an untracked
  await dbRun(h.db,'DROP TRIGGER fixture_reject_receipt');
  const fresh=await h.lib.handoff(h.pc,body);
  assert.equal(fresh.replayed,false);assert.equal(await handoffCount(h),1);assert.equal(await operationCount(h),1);
+});
+
+test('device handoff idempotency: failed keyed statement leaves acknowledged legacy draft and unrelated writer intact',async t=>{
+ const clock={value:HANDOFF_TEST_NOW},h=await setup(t,name,clock);
+ await dbRun(h.db,"CREATE TABLE fixture_unrelated_writer(id TEXT PRIMARY KEY)");
+ await dbRun(h.db,"CREATE TRIGGER fixture_reject_keyed BEFORE INSERT ON mentor_handoff_operations BEGIN SELECT RAISE(ABORT,'fixture'); END;");
+ let stopped,go;
+ const atInsert=new Promise(r=>{stopped=r;}),release=new Promise(r=>{go=r;});
+ const run0=h.db.run;
+ h.db.run=function(sql,...args){
+  if(!/INSERT INTO mentor_handoff_(?:create|operations)\b/.test(sql))return run0.call(this,sql,...args);
+  h.db.run=run0;
+  stopped();
+  release.then(()=>run0.call(this,sql,...args));
+  return this;
+ };
+ t.after(()=>{h.db.run=run0;go();});
+ const keyed=postHandoffInProcess(h,h.token,{...handoffBody(h),operation_id:handoffOp(clock)});
+ await Promise.race([atInsert,keyed.then(()=>{throw new Error('keyed insert was not intercepted');})]);
+ try{
+  const legacy=await postHandoffInProcess(h,h.token,handoffBody(h),"handoff");
+  assert.equal(legacy.status,200);
+  await dbRun(h.db,"INSERT INTO fixture_unrelated_writer(id) VALUES('already-acknowledged')");
+  go();
+  const failure=await keyed;
+  assert.equal(failure.status,500);assert.equal(failure.data.error,'MENTOR_INTERNAL');
+  assert.equal(await operationCount(h),0);
+  assert.equal(await handoffCount(h),1);
+  assert.equal((await h.lib.batch('owner',legacy.data.batch_id)).kind,'handoff');
+  assert.equal((await dbGet(h.db,"SELECT id FROM fixture_unrelated_writer")).id,'already-acknowledged');
+ }finally{go();}
 });

@@ -160,10 +160,11 @@ function createMentorLibrary(deps) {
     const available=new Set(items.map(x=>x.asset_id));
     if(data.ids.some(x=>!available.has(x)))fail('SELECTION');
   }
-  async function handoff(actor, body) {
+  async function handoff(actor, body, {requireOperation=false}={}) {
     if(!body || !Array.isArray(body.ids)||!body.ids.length||body.ids.length>2000)fail('SELECTION');
     const data={ids:[...body.ids],playlist_id:body.playlist_id,course:!!body.course};
     if(!Object.hasOwn(body,'operation_id')){
+      if(requireOperation)fail('HANDOFF_OPERATION');
       await handoffSelection(actor,data);
       return storePlan(actor.user_id,'handoff',data);
     }
@@ -177,27 +178,46 @@ function createMentorLibrary(deps) {
     const requestJson=JSON.stringify(data), requestHash=sha(requestJson), issuedAt=Number(op[1]);
     // Date-bearing IDs let us prune receipts safely: an expired key can never
     // be interpreted as a new operation after its tombstone is removed.
-    return tx(async()=>{
-      const time=now(), stamp=iso(time);
-      if(!await get('SELECT 1 ok FROM mentor_devices WHERE user_id=? AND device_id=? AND revoked_at IS NULL AND expires_at>?',
-        [actor.user_id,actor.device_id,stamp]))fail('PAIR',401);
+    // Coordinate with other explicit transaction writers, but never BEGIN or
+    // ROLLBACK on the shared connection here. One SQLite statement provisions
+    // the draft and receipt, and its DB guards apply even across connections.
+    return withTxnLock(async()=>{
+      const time=now(), stamp=iso(time), cutoff=iso(time-HANDOFF_TTL_MS);
+      const validateDevice=async()=>{
+        if(!await get('SELECT 1 ok FROM mentor_devices WHERE user_id=? AND device_id=? AND revoked_at IS NULL AND expires_at>?',
+          [actor.user_id,actor.device_id,stamp]))fail('PAIR',401);
+      };
+      const operation=()=>get(`SELECT o.request_sha256,o.batch_id,o.expires_at,b.json,b.created_at
+        FROM mentor_handoff_operations o LEFT JOIN mentor_batches b
+          ON b.user_id=o.user_id AND b.batch_id=o.batch_id AND b.kind='handoff'
+        WHERE o.user_id=? AND o.device_id=? AND o.operation_id=?`,key);
+      const exact=async(row, freshId)=>{
+        if(row.request_sha256!==requestHash)fail('HANDOFF_CONFLICT',409);
+        await handoffSelection(actor,data);
+        if(row.expires_at<=stamp || !row.batch_id || row.json!==requestJson || row.created_at<=cutoff)
+          fail('HANDOFF_EXPIRED',409);
+        return {...handoffHref(row.batch_id),replayed:row.batch_id!==freshId};
+      };
+      await validateDevice();
       if(issuedAt>time+HANDOFF_MAX_FUTURE_MS)fail('HANDOFF_OPERATION');
       if(issuedAt+HANDOFF_TTL_MS<=time)fail('HANDOFF_EXPIRED',409);
-      const prior=await get('SELECT request_sha256,batch_id,expires_at FROM mentor_handoff_operations WHERE user_id=? AND device_id=? AND operation_id=?',key);
-      if(prior && prior.request_sha256!==requestHash)fail('HANDOFF_CONFLICT',409);
+      const prior=await operation();
+      if(prior)return exact(prior,null);
       await handoffSelection(actor,data);
-      if(prior){
-        const plan=prior.batch_id && await get("SELECT json,created_at FROM mentor_batches WHERE user_id=? AND batch_id=? AND kind='handoff'",
-          [actor.user_id,prior.batch_id]);
-        if(prior.expires_at<=stamp || !plan || plan.json!==requestJson || plan.created_at<=iso(time-HANDOFF_TTL_MS))
-          fail('HANDOFF_EXPIRED',409);
-        return {...handoffHref(prior.batch_id),replayed:true};
-      }
-      await run('DELETE FROM mentor_handoff_operations WHERE expires_at<=?',[stamp]);
-      const receipt=await storePlan(actor.user_id,'handoff',data);
-      await run('INSERT INTO mentor_handoff_operations(user_id,device_id,operation_id,request_sha256,batch_id,expires_at) VALUES(?,?,?,?,?,?)',
-        [...key,requestHash,receipt.batch_id,iso(issuedAt+HANDOFF_TTL_MS)]);
-      return {...receipt,replayed:false};
+      const candidate=id('mb');
+      await run(`INSERT INTO mentor_handoff_create
+        (user_id,device_id,operation_id,request_sha256,batch_id,expires_at,created_at,request_json,plan_cutoff)
+        SELECT ?,?,?,?,?,?,?,?,?
+        WHERE EXISTS (SELECT 1 FROM mentor_devices WHERE user_id=? AND device_id=? AND revoked_at IS NULL AND expires_at>?)
+          AND NOT EXISTS (SELECT 1 FROM mentor_handoff_operations WHERE user_id=? AND device_id=? AND operation_id=?)
+          AND NOT EXISTS (SELECT 1 FROM json_each(?, '$.ids') requested WHERE NOT EXISTS
+            (SELECT 1 FROM mentor_origins WHERE user_id=? AND device_id=? AND playlist_id=? AND asset_id=requested.value))`,
+        [...key,requestHash,candidate,iso(issuedAt+HANDOFF_TTL_MS),stamp,requestJson,cutoff,
+         actor.user_id,actor.device_id,stamp,...key,requestJson,actor.user_id,actor.device_id,data.playlist_id]);
+      await validateDevice();
+      const created=await operation();
+      if(!created)fail('SELECTION');
+      return exact(created,candidate);
     });
   }
   async function receipts(actor, playlist) {
