@@ -50,7 +50,7 @@ jobs:
 
       - name: Targeted ASR evidence and local submission (synthetic only)
         working-directory: scripts/media/playlist-studio
-        run: python -B -m unittest test_targeted_revision test_targeted_desktop
+        run: python -B -m unittest test_targeted_revision test_targeted_desktop test_targeted_review_ledger
       - name: Playlists legacy archive and transfer contract (synthetic only)
         working-directory: scripts/media/playlist-studio
         run: python -S -B run_legacy_contract_tests.py
