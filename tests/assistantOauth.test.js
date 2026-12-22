@@ -430,6 +430,36 @@ test('editor scope only for known assistant redirect hosts; orders stays open to
   }
   assert.equal((await ask('https://evil.example/cb', h.RESOURCE)).status, 302);
   assert.equal((await ask('https://claude.ai.evil.example/cb', h.EDITOR)).status, 400);
+  for (const uri of [
+    'https://agent.meta.ai/',
+    'https://agent.meta.ai/api/hatch/oauth/callback/',
+    'https://agent.meta.ai/api/hatch/oauth/callback?next=https://example.com',
+    'https://agent.meta.ai:443/api/hatch/oauth/callback',
+    'https://user@agent.meta.ai/api/hatch/oauth/callback',
+    'https://agent.meta.ai.example.com/api/hatch/oauth/callback',
+  ]) {
+    const rejected = await ask(uri, h.EDITOR);
+    assert.equal(rejected.status, 400, uri);
+    assert.match(rejected.body, /invalid_redirect_uri/, uri);
+  }
+});
+
+test('exact Muse editor callback requires owner consent and a matching PKCE verifier', async (t) => {
+  const h = await harness(); t.after(h.close);
+  const uri = 'https://agent.meta.ai/api/hatch/oauth/callback';
+  const client = await h.register('Muse', [uri]);
+  const nonOwner = await h.authorize(client, { user: 'ua', scope: 'editor', resource: h.EDITOR });
+  assert.equal(new URL(nonOwner.ok.body.redirect).searchParams.get('error'), 'access_denied');
+  const owner = await h.authorize(client, { user: 'uo', scope: 'editor', resource: h.EDITOR });
+  const redirect = new URL(owner.ok.body.redirect);
+  assert.equal(redirect.origin + redirect.pathname, uri);
+  assert.ok(owner.code);
+  assert.equal((await h.token(client, owner.code, 'x'.repeat(43))).status, 400);
+  const retry = await h.authorize(client, { user: 'uo', scope: 'editor', resource: h.EDITOR });
+  const issued = await h.token(client, retry.code, retry.verifier);
+  assert.equal(issued.status, 200);
+  assert.equal((await h.who(issued.body.access_token, 'editor')).user_id, 'uo');
+  assert.equal(await h.who(issued.body.access_token, 'orders'), null);
 });
 
 // ── Ф1.2a: the chosen assistant receives orders (spec 2026-12-16 Д1) ──
