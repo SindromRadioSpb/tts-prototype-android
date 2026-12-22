@@ -15,7 +15,7 @@ const { createDailyPublisher } = require('../mediaqueue/dailyPublisher');
 
 const MIGRATIONS = ['020_identity.sql', '056_group_song_corpus_p0.sql', '057_group_corpus_audio_revisions.sql', '058_group_corpus_catalog_metadata.sql',
   '063_publication_domain.sql', '067_mediatheque_structure.sql', '068_mediatheque_material_purge.sql', '069_mediatheque_purge_sources.sql',
-  '099_media_queue.sql', '100_media_queue_publish.sql', '101_media_channels.sql', '102_media_worker_seen.sql', '103_media_daily_seen.sql', '105_publication_corrections.sql', '114_media_translation_review.sql', '132_mentor_archive.sql', '133_media_asr_repairs.sql','135_media_targeted_asr.sql','136_media_targeted_ingress.sql','137_editorial_model_review.sql'];
+  '099_media_queue.sql', '100_media_queue_publish.sql', '101_media_channels.sql', '102_media_worker_seen.sql', '103_media_daily_seen.sql', '105_publication_corrections.sql', '114_media_translation_review.sql', '132_mentor_archive.sql', '133_media_asr_repairs.sql','135_media_targeted_asr.sql','136_media_targeted_ingress.sql','137_editorial_model_review.sql','138_mentor_private_delivery.sql','139_media_translation_review_handoff.sql'];
 const exec = (db, s) => new Promise((resolve, reject) => db.exec(s, e => e ? reject(e) : resolve()));
 const VIDEO = 'sYd4zgR7f6w';
 const DAY = 24 * 3600 * 1000;
@@ -257,4 +257,41 @@ test('shadow review accepts real independent verdict for a verified draft; diffe
   assert.equal(audit.stale,false);
   assert.equal(audit.verdict,null);
   assert.equal((await daily(h)).length,1);
+});
+
+test('old draft review cannot be submitted after same-editor reassignment generation changes', async t=>{
+  const h=await setup(t), job=await takenJob(h);
+  const {createTranslationReview}=require('../mediaqueue/translationReview');
+  const {dbRun}=require('../db/newsRepo');
+  const current=await h.queue.get(job.job_id), g1='a'.repeat(48),g2='b'.repeat(48);
+  await dbRun(h.db,'UPDATE media_jobs SET dot_lease_generation=? WHERE job_id=?',[g1,job.job_id]);
+  const service=createTranslationReview({db:h.db,queue:h.queue,repo:h.repo,now:()=>new Date(h.clock.now).toISOString()});
+  const bytes=await archiveBytes('same');
+  const draft=await service.draft(job.job_id,'ed1',bytes,{asrSha:current.asr_zip_sha256,generation:g1});
+  await dbRun(h.db,'UPDATE media_jobs SET dot_lease_generation=? WHERE job_id=?',[g2,job.job_id]);
+  assert.equal((await service.get(job.job_id)).stale,true);
+  await assert.rejects(service.submit(job.job_id,'ed2',{revision_sha256:draft.revision_sha256,evidence:'asr',checked_rows:draft.rows.map(r=>r.order_index),issues:[]}),{code:'MEDIA_REVIEW_STALE'});
+  await assert.rejects(service.draft(job.job_id,'ed1',bytes,{asrSha:current.asr_zip_sha256,generation:g1}),{code:'MEDIA_REVIEW_STALE'});
+  const fresh=await service.draft(job.job_id,'ed1',bytes,{asrSha:current.asr_zip_sha256,generation:g2});
+  assert.notEqual(fresh.revision_sha256,draft.revision_sha256); assert.equal(fresh.stale,false);
+});
+
+test('uncertain commit of mentor publication remains fenced and accepts only exact retry', async t=>{
+  const h=await setup(t),job=await takenJob(h),{dbRun}=require('../db/newsRepo');
+  const b=await archiveBytes('same'),other=await archiveBytes('different');
+  await dbRun(h.db,'UPDATE media_jobs SET mentor_json=?,status=\'asr_ready\',dot_editor_id=NULL,dot_lease_until=NULL WHERE job_id=?',[JSON.stringify({assignee:'editor:*'}),job.job_id]);
+  const taken=await h.queue.takeForDot(job.job_id,'ed1'),source=taken.editor_asr_binding;
+  let failOnce=true;
+  const original=h.repo.publishMediathequeDailyAddition;
+  const repo={...h.repo,publishMediathequeDailyAddition:async(...a)=>{if(failOnce){failOnce=false;throw Error('simulated lost commit response');}return original(...a);}};
+  const pub=createDailyPublisher({repo,queue:h.queue,ownerActor:async()=>({id:'owner',role:'owner'}),mentor:()=>({checkPublication:async()=>({})}),now:()=>h.clock.now});
+  await assert.rejects(pub.publish(job.job_id,'ed1',b,null,source),{code:'MEDIA_PUBLISH_RETRY'});
+  assert.equal((await h.queue.get(job.job_id)).status,'publishing');
+  h.clock.now+=5*3600*1000;
+  assert.equal(await h.queue.nextForDot('ed2'),null);
+  await assert.rejects(h.queue.takeForDot(job.job_id,'ed2'),{code:'MEDIA_JOB_NOT_TAKEN'});
+  await assert.rejects(pub.publish(job.job_id,'ed1',other,null,source),{code:'MEDIA_JOB_STATE'});
+  const result=await pub.publish(job.job_id,'ed1',b,null,source);
+  assert.equal(result.job.status,'published'); assert.equal((await daily(h)).length,1);
+  assert.equal((await h.repo.getPublicMediatheque()).items.length,1);
 });

@@ -27,8 +27,9 @@ function mountMentorRoutes(app,{service,requireUser,requireCsrf,editorAuth,owner
   });
   const person=user_id=>({user_id,role:'user'});
   app.get(api+'/library',limit,user(async(l,u,r)=>({...await l.options(u),items:await l.catalog(person(u),r.query),...await l.overview(u)})));
-  app.get(api+'/tasks',limit,user((l,u)=>l.overview(u)));
-  app.get(api+'/batch/:id',limit,user((l,u,r)=>l.detail(u,r.params.id)));
+  app.get(api+'/tasks',limit,user(async(l,u)=>({...await l.overview(u),targets:await l.taskOptions(u)})));
+  app.post(api+'/tasks/handoff',limit,json,user((l,u,r)=>l.handoffTask(u,r.body)));
+  app.get(api+'/batch/:id',limit,user(async(l,u,r)=>({...await l.detail(u,r.params.id),targets:await l.taskOptions(u)})));
   app.post(api+'/pair',limit,json,user((l,u,r)=>l.link(u,r.body.fingerprint)));
   app.post(api+'/from-queue',limit,json,user((l,u,r)=>l.fromQueue(u,r.body?.cursor)));
   app.post(api+'/revoke',limit,json,user((l,u,r)=>l.revoke(u,r.body.device_id)));

@@ -172,14 +172,20 @@ function createMediaQueue({ db, dataDir, now = () => Date.now(), preflightRequir
   const get = async jobId => publicJob(await row(jobId));
   const repair = require('./asrRepair').createAsrRepair({db,asrDir,now,ErrorClass:MediaQueueError,verifyPreflightArchive,targetedEnabled,modelReviewEnabled});
   const generationOf = r => String(r.dot_lease_generation || '');
+  const liveLease = (r,t=iso()) => !!r.dot_lease_until && r.dot_lease_until > t;
+  const staleEditor = r => fail(r.asr_repair_count > 0 ? 'MEDIA_ASR_REPAIR_EDITOR_STALE' : 'MEDIA_MENTOR_EDITOR_STALE',409);
+  const boundMentor = r => !!r.mentor_json && !!r.dot_lease_generation;
   const assertDotSource = (r, input) => {
-    if (r.asr_repair_count > 0 && (input?.asrSha !== r.asr_zip_sha256 ||
-        !input?.generation || input.generation !== r.dot_lease_generation)) fail('MEDIA_ASR_REPAIR_EDITOR_STALE',409);
+    // A prior binding must never become valid again on a released legacy-shaped row.
+    const required = r.asr_repair_count > 0 || boundMentor(r) || (!!r.mentor_json && input != null);
+    if (required && (!input?.generation || input.generation !== r.dot_lease_generation ||
+        !r.asr_zip_sha256 || input.asrSha !== r.asr_zip_sha256)) staleEditor(r);
   };
   async function requireDotSource(jobId, editorId, input) {
     const r=await mustRow(jobId);
     assertDotSource(r,input);
-    if(r.asr_repair_count > 0 && r.dot_editor_id!==String(editorId)) fail('MEDIA_JOB_NOT_TAKEN',409);
+    if((r.asr_repair_count > 0 || r.mentor_json) && r.dot_editor_id!==String(editorId)) fail('MEDIA_JOB_NOT_TAKEN',409);
+    if(r.mentor_json && r.status==='dot_taken' && !liveLease(r)) staleEditor(r);
     return publicJob(r);
   }
   const inList = list => list.map(() => '?').join(',');
@@ -411,58 +417,83 @@ function createMediaQueue({ db, dataDir, now = () => Date.now(), preflightRequir
     const scope = "(mentor_json IS NULL OR json_extract(mentor_json,'$.assignee') IN ('editor:*',?))";
     const ready = await dbGet(db, "SELECT * FROM media_jobs WHERE status='asr_ready' AND NOT EXISTS(SELECT 1 FROM media_asr_repairs r WHERE r.job_id=media_jobs.job_id AND r.mode='targeted_v1' AND r.status IN ('requested','staged')) AND "+scope+" ORDER BY priority DESC, created_at, rowid LIMIT 1",[target]);
     if (ready) return { ...publicJob(ready), retry: false };
-    const stale = await dbGet(db, `SELECT * FROM media_jobs WHERE ((status='dot_taken' AND dot_lease_until<?) OR (status='publishing' AND asr_repair_count=0 AND updated_at<?))
+    const stale = await dbGet(db, `SELECT * FROM media_jobs WHERE ((status='dot_taken' AND dot_lease_until<=?) OR (status='publishing' AND asr_repair_count=0
+      AND (mentor_json IS NULL OR dot_lease_generation IS NULL) AND updated_at<?))
       AND ${scope} ORDER BY priority DESC, created_at, rowid LIMIT 1`, [t, iso(now() - STALE_PUBLISH_MS),target]);
     return stale ? { ...publicJob(stale), retry: true } : null;
   }
-  async function takeForDot(jobId, editorId) {
+  // Owner handoff CAS uses MAX(task.updated_at, job.updated_at). Advance that
+  // revision inside each write, independently of the wall clock used for leases.
+  const nextStamp = (...stamps) => `MAX(?,COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ',
+    MAX(${stamps.map(s=>`COALESCE(${s},'')`).join(',')}),'+0.001 seconds'),''))`;
+  const jobStamp = `CASE WHEN mentor_json IS NULL THEN ? ELSE ${nextStamp('media_jobs.updated_at',
+    "(SELECT t.updated_at FROM mentor_tasks t WHERE t.task_id=json_extract(media_jobs.mentor_json,'$.task_id') AND t.job_id=media_jobs.job_id)")} END`;
+  const taskStamp = nextStamp('mentor_tasks.updated_at',
+    '(SELECT j.updated_at FROM media_jobs j WHERE j.job_id=mentor_tasks.job_id)');
+  async function takeForDot(jobId, editorId, source=null) {
     const r = await mustRow(jobId), t = iso(), ed = String(editorId);
+    if(r.mentor_json && source!=null) {
+      assertDotSource(r,source);
+      if(r.dot_editor_id!==ed||r.status!=='dot_taken'||!liveLease(r,t)) staleEditor(r);
+    }
     if (r.mentor_json && !['editor:*','editor:'+ed].includes(JSON.parse(r.mentor_json).assignee)) fail('MEDIA_JOB_NOT_TAKEN',403);
-    const ok = r.status === 'asr_ready' || (r.status === 'dot_taken' && (r.dot_editor_id === ed || !r.dot_lease_until || r.dot_lease_until < t))
-      || (r.asr_repair_count===0 && r.status === 'publishing' && r.updated_at < iso(now() - STALE_PUBLISH_MS));
+    const ok = r.status === 'asr_ready' || (r.status === 'dot_taken' && (r.dot_editor_id === ed || !r.dot_lease_until || r.dot_lease_until <= t))
+      || (r.asr_repair_count===0 && !boundMentor(r) && r.status === 'publishing' && r.updated_at < iso(now() - STALE_PUBLISH_MS));
     if (!ok) fail('MEDIA_JOB_NOT_TAKEN', 409);
-    const generation = r.asr_repair_count>0 ? crypto.randomBytes(24).toString('hex') : null;
-    const u = await dbRun(db, `UPDATE media_jobs SET status='dot_taken', dot_editor_id=?, dot_lease_until=?, dot_lease_generation=?, updated_at=?
+    const preserveGeneration = !!r.mentor_json && r.asr_repair_count===0 && r.status==='dot_taken'
+      && r.dot_editor_id===ed && liveLease(r,t) && !!r.dot_lease_generation;
+    const generation = preserveGeneration ? r.dot_lease_generation :
+      (r.asr_repair_count>0 || r.mentor_json) ? crypto.randomBytes(24).toString('hex') : null;
+    const u = await dbRun(db, `UPDATE media_jobs SET status='dot_taken', dot_editor_id=?, dot_lease_until=?, dot_lease_generation=?, updated_at=${jobStamp}
       WHERE job_id=? AND status=? AND COALESCE(dot_editor_id,'')=? AND COALESCE(dot_lease_until,'')=?
-        AND COALESCE(asr_zip_sha256,'')=? AND COALESCE(dot_lease_generation,'')=?
+        AND COALESCE(asr_zip_sha256,'')=? AND COALESCE(dot_lease_generation,'')=? AND mentor_json IS ?
         AND NOT EXISTS(SELECT 1 FROM media_asr_repairs r WHERE r.job_id=media_jobs.job_id AND r.mode='targeted_v1' AND r.status IN ('requested','staged'))`,
-      [ed, iso(now() + DOT_LEASE_MS), generation, t, r.job_id, r.status, r.dot_editor_id || '', r.dot_lease_until || '',r.asr_zip_sha256 || '',generationOf(r)]);
+      [ed, iso(now() + DOT_LEASE_MS), generation, t, t, r.job_id, r.status, r.dot_editor_id || '', r.dot_lease_until || '',r.asr_zip_sha256 || '',generationOf(r),r.mentor_json]);
     if (u.changes !== 1) fail('MEDIA_JOB_NOT_TAKEN', 409);
-    return generation ? {...publicJob(await mustRow(r.job_id)), editor_asr_binding:{asrSha:r.asr_zip_sha256,generation}} : get(r.job_id);
+    if(!generation) return get(r.job_id);
+    const taken=await mustRow(r.job_id);
+    if(taken.status!=='dot_taken'||taken.dot_editor_id!==ed||taken.dot_lease_generation!==generation||
+      taken.asr_zip_sha256!==r.asr_zip_sha256||taken.mentor_json!==r.mentor_json) staleEditor(r);
+    return {...publicJob(taken),editor_asr_binding:{asrSha:taken.asr_zip_sha256,generation}};
   }
   // → { job, uploadNo, repeat }. The same archive sent again (dot did not see the answer) is a repeat, not a second material.
   async function renewForDot(jobId,editorId,source=null) {
     const r=await mustRow(jobId);
-    if(r.asr_repair_count===0) return takeForDot(jobId,editorId);
+    if(r.asr_repair_count===0 && !r.mentor_json) return takeForDot(jobId,editorId);
     assertDotSource(r,source);
     const t=iso();
-    const x=await dbRun(db, `UPDATE media_jobs SET dot_lease_until=?,updated_at=?
-      WHERE job_id=? AND status='dot_taken' AND dot_editor_id=? AND asr_zip_sha256=? AND dot_lease_generation=? AND dot_lease_until>?`,
-      [iso(now()+DOT_LEASE_MS),t,jobId,String(editorId),source.asrSha,source.generation,t]);
-    if(!x.changes) fail('MEDIA_ASR_REPAIR_EDITOR_STALE',409);
+    const x=await dbRun(db, `UPDATE media_jobs SET dot_lease_until=?,updated_at=${jobStamp}
+      WHERE job_id=? AND status='dot_taken' AND dot_editor_id=? AND asr_zip_sha256 IS ?
+        AND dot_lease_generation IS ? AND mentor_json IS ? AND dot_lease_until>?`,
+      [iso(now()+DOT_LEASE_MS),t,t,jobId,String(editorId),r.asr_zip_sha256,r.dot_lease_generation,r.mentor_json,t]);
+    if(!x.changes) staleEditor(r);
     return get(jobId);
   }
   async function beginPublish(jobId, editorId, archiveSha, input = null) {
     const r = await mustRow(jobId), ed = String(editorId), sha = String(archiveSha || '');
     if (!/^[a-f0-9]{64}$/.test(sha)) fail('MEDIA_INPUT_INVALID', 400, 'archive_sha256');
     assertDotSource(r,input);
+    if (r.mentor_json && r.status==='dot_taken' && !liveLease(r)) staleEditor(r);
     if ((r.status === 'publishing' || r.status === 'published') && r.archive_sha256 === sha && r.dot_editor_id === ed)
       return { job: publicJob(r), uploadNo: r.upload_count, repeat: true };
     if (r.status === 'publishing' || r.status === 'published') fail('MEDIA_JOB_STATE', 409);
     if (r.status !== 'dot_taken' || r.dot_editor_id !== ed || (r.asr_repair_count>0 && (!r.dot_lease_until || r.dot_lease_until<=iso()))) fail('MEDIA_JOB_NOT_TAKEN', 409);
-    const t=iso(), u = await dbRun(db, `UPDATE media_jobs SET status='publishing', upload_count=upload_count+1, archive_sha256=?, error_code=NULL, error_detail=NULL, updated_at=?
+    const t=iso(), u = await dbRun(db, `UPDATE media_jobs SET status='publishing', upload_count=upload_count+1, archive_sha256=?, error_code=NULL, error_detail=NULL, updated_at=${jobStamp}
       WHERE job_id=? AND status='dot_taken' AND dot_editor_id=? AND COALESCE(asr_zip_sha256,'')=?
-        AND COALESCE(dot_lease_generation,'')=? AND (asr_repair_count=0 OR dot_lease_until>?)`,
-      [sha,t,r.job_id,ed,r.asr_zip_sha256||'',generationOf(r),t]);
+        AND COALESCE(dot_lease_generation,'')=? AND mentor_json IS ?
+        AND ((asr_repair_count=0 AND mentor_json IS NULL) OR dot_lease_until>?)`,
+      [sha,t,t,r.job_id,ed,r.asr_zip_sha256||'',generationOf(r),r.mentor_json,t]);
     if (u.changes !== 1) fail('MEDIA_JOB_NOT_TAKEN', 409);
     const job = await get(r.job_id);
     return { job, uploadNo: job.upload_count, repeat: false };
   }
-  async function publishFailed(jobId, code, detail = null, input = null) {
+  async function publishFailed(jobId, code, detail = null, input = null, preservePublishing = false) {
     const r = await mustRow(jobId); assertDotSource(r,input);
-    await dbRun(db, `UPDATE media_jobs SET status=CASE WHEN asr_repair_count>0 THEN 'publishing' ELSE 'dot_taken' END, error_code=?, error_detail=?, updated_at=? WHERE job_id=? AND status='publishing'
-      AND COALESCE(asr_zip_sha256,'')=? AND COALESCE(dot_lease_generation,'')=?`,
-      [clip(code, 60), clip(detail, 300), iso(), r.job_id,r.asr_zip_sha256||'',generationOf(r)]);
+    const t=iso();
+    const u=await dbRun(db, `UPDATE media_jobs SET status=CASE WHEN asr_repair_count>0 OR ?=1 THEN 'publishing' ELSE 'dot_taken' END, error_code=?, error_detail=?, updated_at=${jobStamp} WHERE job_id=? AND status='publishing'
+      AND COALESCE(asr_zip_sha256,'')=? AND COALESCE(dot_lease_generation,'')=? AND mentor_json IS ? AND dot_editor_id IS ?`,
+      [preservePublishing===true?1:0,clip(code, 60), clip(detail, 300), t, t, r.job_id,r.asr_zip_sha256||'',generationOf(r),r.mentor_json,r.dot_editor_id]);
+    if(r.mentor_json && !u.changes) staleEditor(r);
     return get(r.job_id);
   }
   async function markPublished(jobId, { slug, workId }, transactionDb = db, input = null) {
@@ -472,10 +503,14 @@ function createMediaQueue({ db, dataDir, now = () => Date.now(), preflightRequir
     // The same result recorded twice (a resend raced the first answer) is not an error.
     if (r.status === 'published' && r.published_slug === String(slug) && r.published_work_id === String(workId)) return publicJob(r);
     if (r.status !== 'publishing') fail('MEDIA_JOB_STATE', 409);
-    const u=await dbRun(db, `UPDATE media_jobs SET status='published', published_slug=?, published_work_id=?, published_at=?, error_code=NULL, error_detail=NULL, updated_at=?
-      WHERE job_id=? AND status='publishing' AND COALESCE(asr_zip_sha256,'')=? AND COALESCE(dot_lease_generation,'')=?`,
-      [String(slug), String(workId), t, t, r.job_id,r.asr_zip_sha256||'',generationOf(r)]);
-    if(!u.changes) fail('MEDIA_ASR_REPAIR_EDITOR_STALE',409);
+    const u=await dbRun(db, `UPDATE media_jobs SET status='published', published_slug=?, published_work_id=?, published_at=?, error_code=NULL, error_detail=NULL, updated_at=${jobStamp}
+      WHERE job_id=? AND status='publishing' AND COALESCE(asr_zip_sha256,'')=? AND COALESCE(dot_lease_generation,'')=?
+      AND mentor_json IS ? AND dot_editor_id IS ?`,
+      [String(slug), String(workId), t, t, t, r.job_id,r.asr_zip_sha256||'',generationOf(r),r.mentor_json,r.dot_editor_id]);
+    if(!u.changes) {
+      if(r.mentor_json) staleEditor(r);
+      fail('MEDIA_ASR_REPAIR_EDITOR_STALE',409);
+    }
     if(r.asr_repair_count>0 && r.mentor_json) {
       const tid=JSON.parse(r.mentor_json).task_id;
       await dbRun(transactionDb,`UPDATE mentor_tasks SET review_zip=NULL,asr_review_token=NULL,asr_approved_generation=NULL
@@ -487,11 +522,66 @@ function createMediaQueue({ db, dataDir, now = () => Date.now(), preflightRequir
   async function dotFail(jobId, editorId, { reason = null, source = null } = {}) {
     const r = await mustRow(jobId); assertDotSource(r,source);
     if (r.status !== 'dot_taken' || r.dot_editor_id !== String(editorId)) fail('MEDIA_JOB_NOT_TAKEN', 409);
-    const u = await dbRun(db, `UPDATE media_jobs SET status='failed_publish', error_code='DOT_REFUSED', error_detail=?, dot_lease_until=NULL, dot_lease_generation=NULL, updated_at=?
-      WHERE job_id=? AND status='dot_taken' AND dot_editor_id=? AND COALESCE(asr_zip_sha256,'')=? AND COALESCE(dot_lease_generation,'')=?`,
-      [clip(reason, 300), iso(), r.job_id,String(editorId),r.asr_zip_sha256||'',generationOf(r)]);
-    if(!u.changes) fail('MEDIA_JOB_NOT_TAKEN',409);
+    const t=iso();
+    const u = await dbRun(db, `UPDATE media_jobs SET status='failed_publish', error_code='DOT_REFUSED', error_detail=?, dot_lease_until=NULL, dot_lease_generation=NULL, updated_at=${jobStamp}
+      WHERE job_id=? AND status='dot_taken' AND dot_editor_id=? AND COALESCE(asr_zip_sha256,'')=? AND COALESCE(dot_lease_generation,'')=?
+      AND mentor_json IS ? AND (mentor_json IS NULL OR dot_lease_until>?)`,
+      [clip(reason, 300), t, t, r.job_id,String(editorId),r.asr_zip_sha256||'',generationOf(r),r.mentor_json,t]);
+    if(!u.changes) {
+      if(r.mentor_json) staleEditor(r);
+      fail('MEDIA_JOB_NOT_TAKEN',409);
+    }
     return get(r.job_id);
+  }
+  const checkpointLive = `j.job_id=? AND j.status='dot_taken' AND j.dot_editor_id=?
+    AND j.asr_zip_sha256=? AND j.dot_lease_generation=? AND j.mentor_json IS ? AND j.dot_lease_until>?`;
+  const checkpointLimit = 8 * 1024 * 1024;
+  const checkpointParams = (r,editorId,t) => [r.job_id,String(editorId),r.asr_zip_sha256,r.dot_lease_generation,r.mentor_json,t];
+  async function checkpointTask(jobId,editorId,source) {
+    const r=await mustRow(jobId);
+    if(!r.mentor_json) return null;
+    assertDotSource(r,source);
+    if(!r.dot_lease_generation || !r.asr_zip_sha256) staleEditor(r);
+    const tid=JSON.parse(r.mentor_json).task_id;
+    const task=await dbGet(db,`SELECT t.rows_json FROM mentor_tasks t JOIN media_jobs j ON j.job_id=t.job_id
+      WHERE t.task_id=? AND t.audience='public' AND ${checkpointLive}`,[tid,...checkpointParams(r,editorId,iso())]);
+    if(!task) staleEditor(r);
+    return {r,tid,encoded:task.rows_json};
+  }
+  const checkpointRevision = encoded => crypto.createHash('sha256').update(encoded).digest('hex');
+  const checkpointValue = t => {
+    if(!t?.encoded || Buffer.byteLength(t.encoded)>checkpointLimit) return null;
+    try {
+      const value=JSON.parse(t.encoded);
+      return value?.source_sha===t.r.asr_zip_sha256 && value.rows && typeof value.rows==='object' ?
+        {...value,revision:checkpointRevision(t.encoded)} : null;
+    } catch(_) { return null; }
+  };
+  async function readMentorCheckpoint(jobId,editorId,source) {
+    return checkpointValue(await checkpointTask(jobId,editorId,source));
+  }
+  async function saveMentorCheckpoint(jobId,editorId,source,payload={}) {
+    const t=await checkpointTask(jobId,editorId,source);
+    if(!t) return null;
+    const {rows,quality,expectedRevision}=payload||{};
+    if(!rows || typeof rows!=='object' || Object.keys(rows).length>30000 ||
+      !quality || typeof quality!=='object' || Array.isArray(quality) ||
+      (expectedRevision!==undefined&&expectedRevision!==null&&
+        (typeof expectedRevision!=='string'||!/^[a-f0-9]{64}$/.test(expectedRevision))))
+      fail('MEDIA_MENTOR_CHECKPOINT_INVALID',400);
+    if(expectedRevision!==undefined && expectedRevision!==(checkpointValue(t)?.revision??null))
+      fail('MEDIA_MENTOR_CHECKPOINT_CONFLICT',409);
+    let encoded;
+    try { encoded=JSON.stringify({source_sha:t.r.asr_zip_sha256,rows,quality}); }
+    catch(_) { fail('MEDIA_MENTOR_CHECKPOINT_INVALID',400); }
+    if(Buffer.byteLength(encoded)>checkpointLimit) fail('MEDIA_MENTOR_CHECKPOINT_TOO_LARGE',413);
+    const stamp=iso();
+    const u=await dbRun(db,`UPDATE mentor_tasks SET rows_json=?,updated_at=${taskStamp}
+      WHERE task_id=? AND job_id=? AND audience='public' AND rows_json IS ?
+      AND EXISTS(SELECT 1 FROM media_jobs j WHERE ${checkpointLive})`,
+      [encoded,stamp,t.tid,jobId,t.encoded,...checkpointParams(t.r,editorId,stamp)]);
+    if(u.changes!==1) staleEditor(t.r);
+    return {...JSON.parse(encoded),revision:checkpointRevision(encoded)};
   }
   async function withdraw(jobId) {
     const r = await mustRow(jobId), t = iso();
@@ -504,7 +594,7 @@ function createMediaQueue({ db, dataDir, now = () => Date.now(), preflightRequir
     WHERE status='published' AND published_at<? ORDER BY published_at`, [String(beforeIso)]);
 
   return { repair, requireDotSource, enqueue, mentorExclusive: exclusive, playlistCapacity, enqueuePlaylist, dotQuota, workerStatus, list, get, lease, step, fail: failJob, acceptAsrZip, asrZipPath, retry, cancel,
-    nextForDot, takeForDot, renewForDot, beginPublish, publishFailed, markPublished, dotFail, withdraw, retireCandidates };
+    nextForDot, takeForDot, renewForDot, beginPublish, publishFailed, markPublished, dotFail, readMentorCheckpoint, saveMentorCheckpoint, withdraw, retireCandidates };
 }
 
 module.exports = { parseYoutubeUrl, createMediaQueue, MediaQueueError, inspectAsrZip, verifyPreflightArchive, LIMITS: { DOT_DAILY, DOT_MAX_DURATION_SEC, LEASE_MS, MAX_ATTEMPTS, OWNER_OPEN_LIMIT, ASR_ZIP_MAX, ASR_ZIP_UNPACKED_MAX, ASR_ZIP_MANIFEST_MAX, ASR_ZIP_ENTRIES_MAX } };

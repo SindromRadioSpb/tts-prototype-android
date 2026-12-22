@@ -96,15 +96,15 @@ TOOLS.push(
 );
 // Phase C (Tasks 8–9): a Mediatheque video — the ASR segments of the home PC, one table row per segment.
 TOOLS.push(
-  { name: 'media_take_job', description: 'Take a Mediatheque video into your work (without job_id: the next one, owner\'s orders first). It is held for you for 4 hours (dot will not get it). Returns work_id, the job (YouTube url, title, channel, length), how many ASR segments there are, the VAD gaps (stretches the ASR skipped — never fill them with invented text) and the technical QC flags. Read segments with media_read_segments.',
+  { name: 'media_take_job', description: 'Take a Mediatheque video into your work (without job_id: the next one, owner\'s orders first). It is held for you for 4 hours (dot will not get it). Returns work_id, the job (YouTube url, title, channel, length), how many ASR segments there are, the VAD gaps (stretches the ASR skipped — never fill them with invented text) and the technical QC flags. Read segments with media_read_segments. For a mentor handoff, only a saved draft for this exact ASR is restored; use the returned work_id for this assignment.',
     inputSchema: obj({ job_id: { type: 'string', maxLength: 80 } }) },
   { name: 'media_read_segments', description: 'Read ASR segments from..to (at most 100 at a time): i, start_ms, end_ms, the ASR text, and your row if you already wrote one.',
     inputSchema: obj({ work_id: workId, from: { type: 'integer', minimum: 0 }, to: { type: 'integer', minimum: 0 } }, ['work_id']) },
-  { name: 'media_submit_rows', description: 'Write table rows for segments from..to — exactly one item per segment, in order (at most 100): he_plain (the segment\'s Hebrew, recognition errors corrected by sense, not retold), he_niqqud (the same words), translit, translit_ru, ru (the exact translation of the line), optional en, and the «в контексте (ИИ)» words of the row as glosses [{ gloss }] — exactly one per Hebrew word of he_niqqud — with optional mwe [{ from, to, gloss }]. { drop: true } for a segment without speech (music, noise). Timing is never yours: it stays the ASR\'s. Each refused row comes back in problems with a code; the rest is saved.',
+  { name: 'media_submit_rows', description: 'Write table rows for segments from..to — exactly one item per segment, in order (at most 100): he_plain (the segment\'s Hebrew, recognition errors corrected by sense, not retold), he_niqqud (the same words), translit, translit_ru, ru (the exact translation of the line), optional en, and the «в контексте (ИИ)» words of the row as glosses [{ gloss }] — exactly one per Hebrew word of he_niqqud — with optional mwe [{ from, to, gloss }]. { drop: true } for a segment without speech (music, noise). Timing is never yours: it stays the ASR\'s. Each refused row comes back in problems with a code; the rest is saved. If you receive a checkpoint conflict, reread the current segments before retrying.',
     inputSchema: obj({ work_id: workId, from: { type: 'integer', minimum: 0 }, to: { type: 'integer', minimum: 0 }, rows: { type: 'array', maxItems: 100, items: { type: 'object' } } }, ['work_id', 'from', 'to', 'rows']) },
   { name: 'media_set_quality', description: 'The honest limitations of the lesson for its quality report: quiet speech, mixed Hebrew/Arabic, places where the ASR is doubtful (up to 30 lines, each up to 300 characters). Replaces the previous list.',
     inputSchema: obj({ work_id: workId, limitations: { type: 'array', maxItems: 30, items: { type: 'string', maxLength: 300 } } }, ['work_id', 'limitations']) },
-  { name: 'media_fail_job', description: 'Refuse a video you took when no lesson can be made of it (speech not in Hebrew, the ASR is unusable, music without speech) — with a short reason the owner will see.',
+  { name: 'media_fail_job', description: 'Refuse a video you took when no lesson can be made of it (speech not in Hebrew, the ASR is unusable, music without speech) — with a short reason the owner will see. For mentor jobs, include your current work_id.',
     inputSchema: obj({ job_id: { type: 'string', maxLength: 80 }, reason: str(300), work_id: workId }, ['job_id', 'reason']) },
 );
 TOOLS.push(
@@ -172,6 +172,50 @@ function createEditorTools(deps) {
     const seg = loadJson(path.join(dir, 'segments.json')) || {};
     return { dir, job: loadJson(path.join(dir, 'job.json')) || {}, segments: seg.segments || [], gaps: seg.gaps || [], audio: seg.audio || null,
       rows: loadJson(path.join(dir, 'rows.json')) || {}, quality: loadJson(path.join(dir, 'quality.json')) || { limitations: [] } };
+  }
+  // Serialize read/modify/write and archive creation for the same media job.
+  const mediaLocks = new Map();
+  function mediaLock(id, fn) {
+    const previous = mediaLocks.get(id) || Promise.resolve();
+    const current = previous.catch(() => {}).then(fn);
+    mediaLocks.set(id, current);
+    return current.finally(() => { if (mediaLocks.get(id) === current) mediaLocks.delete(id); });
+  }
+  function withMediaLock(actor, a, fn) {
+    const m = mediaAt(actor, a);
+    return m.fail || mediaLock(m.job.job_id, fn);
+  }
+  const isQuality = list => Array.isArray(list) && list.length <= 30
+    && list.every(x => typeof x === 'string' && x.trim() && x.length <= 300);
+  function checkpointRows(raw, total) {
+    const rows = {};
+    for (const [key, item] of Object.entries(raw || {})) {
+      const idx = Number(key);
+      if (!Number.isSafeInteger(idx) || idx < 0 || idx >= total || key !== String(idx)) continue;
+      const { row, problems } = MediaJob.checkRow(item, idx);
+      if (row && !problems.length) rows[idx] = row;
+    }
+    return rows;
+  }
+  async function refreshMediaState(actor, m) {
+    const source = m.job.editor_asr_binding;
+    if (!m.job.mentor_checkpoint) return;
+    if (!source) throw Object.assign(new Error('MEDIA_MENTOR_EDITOR_STALE'), { code: 'MEDIA_MENTOR_EDITOR_STALE', status: 409 });
+    const saved = await d.queue.readMentorCheckpoint(m.job.job_id, actor.editor_id, source);
+    const valid = saved && saved.source_sha === source.asrSha;
+    m.rows = valid ? checkpointRows(saved.rows, m.segments.length) : {};
+    m.quality = valid && isQuality(saved.quality?.limitations) ? saved.quality : { limitations: [] };
+    m.checkpointRevision = valid ? saved.revision ?? null : null;
+  }
+  function cacheMediaState(m) {
+    writeJson(path.join(m.dir, 'rows.json'), m.rows);
+    writeJson(path.join(m.dir, 'quality.json'), m.quality);
+  }
+  async function persistMediaState(actor, m) {
+    if (m.job.editor_asr_binding && m.job.mentor_checkpoint) {
+      await d.queue.saveMentorCheckpoint(m.job.job_id, actor.editor_id, m.job.editor_asr_binding,
+        { rows: m.rows, quality: m.quality, expectedRevision: m.checkpointRevision });
+    }
   }
   function mediaLeft(dir) {
     const seg = loadJson(path.join(dir, 'segments.json')) || {}, rows = loadJson(path.join(dir, 'rows.json')) || {};
@@ -330,84 +374,115 @@ function createEditorTools(deps) {
     async media_take_job(actor, a) {
       let id = a.job_id ? String(a.job_id) : null;
       if (!id) { const next = await d.queue.nextForDot(actor.editor_id); if (!next) return { ok: true, job: null, your_work: d.ws.list(actor.editor_id) }; id = next.job_id; }
-      const requested=typeof d.queue.get==='function'?await d.queue.get(id):null;
-      if(requested?.mentor && !['editor:*','editor:'+actor.editor_id].includes(requested.mentor.assignee))return err('MEDIA_JOB_NOT_TAKEN');
-      let bytes;
-      try { bytes = fs.readFileSync(await d.queue.asrZipPath(id,requested?.asr_zip_sha256)); }
-      catch (e) { if (e && e.code === 'ENOENT') return { ok: false, error: 'MEDIA_ASR_UNAVAILABLE', job_id: id }; throw e; }
-      let asr;
-      try { asr = MediaJob.segmentsFromAsrZip(bytes); }
-      catch (e) {
-        if (!(e && /^MEDIA_ASR_/.test(e.code))) throw e;
-        // The video is taken so the assistant can refuse it with media_fail_job and a reason the owner will see.
-        await d.queue.takeForDot(id, actor.editor_id);
-        return { ok: false, error: e.code, job_id: id, next: 'media_fail_job' };
-      }
-      const job = await d.queue.takeForDot(id, actor.editor_id);
-      if(job.editor_asr_binding && requested?.asr_zip_sha256!==job.editor_asr_binding.asrSha)
-        return err('MEDIA_ASR_REPAIR_EDITOR_STALE');
-      const info = { job_id: job.job_id, url: job.url, title: job.title || null, channel_title: job.channel_title || null, duration_sec: job.duration_sec || null };
-      const z = new AdmZip();
-      z.addFile('job.json', Buffer.from(JSON.stringify({ ...info, video_id: job.video_id || null, ...(job.editor_asr_binding?{editor_asr_binding:job.editor_asr_binding}:{}) })));
-      z.addFile('segments.json', Buffer.from(JSON.stringify({ segments: asr.segments, gaps: asr.gaps, audio: asr.audio })));
-      z.addFile('qc.json', Buffer.from(JSON.stringify(asr.qc || null)));
-      const { work_id, reopened } = d.ws.open(actor.editor_id, 'media', job.editor_asr_binding ? job.job_id+'-'+job.editor_asr_binding.generation : job.job_id, z.toBuffer());
-      audit('media_job_dot_taken', actor, { job_id: job.job_id });
-      const qc = asr.qc && Buffer.byteLength(JSON.stringify(asr.qc)) <= 20 * 1024 ? asr.qc : null;
-      return { ok: true, work_id, reopened, job: info, segment_count: asr.segments.length, gaps: asr.gaps.slice(0, 200), qc, left: mediaLeft(d.ws.dir(actor.editor_id, work_id)) };
+      return mediaLock(id, async () => {
+        const requested=typeof d.queue.get==='function'?await d.queue.get(id):null;
+        if(requested?.mentor && !['editor:*','editor:'+actor.editor_id].includes(requested.mentor.assignee))return err('MEDIA_JOB_NOT_TAKEN');
+        let bytes;
+        try { bytes = fs.readFileSync(await d.queue.asrZipPath(id,requested?.asr_zip_sha256)); }
+        catch (e) { if (e && e.code === 'ENOENT') return { ok: false, error: 'MEDIA_ASR_UNAVAILABLE', job_id: id }; throw e; }
+        if (requested?.mentor && crypto.createHash('sha256').update(bytes).digest('hex') !== requested.asr_zip_sha256)
+          return err('MEDIA_MENTOR_EDITOR_STALE');
+        let asr;
+        try { asr = MediaJob.segmentsFromAsrZip(bytes); }
+        catch (e) {
+          if (!(e && /^MEDIA_ASR_/.test(e.code))) throw e;
+          // The video is taken so the assistant can refuse it with media_fail_job and a reason the owner will see.
+          if (requested?.mentor) return { ok: false, error: e.code, job_id: id };
+          await d.queue.takeForDot(id, actor.editor_id);
+          return { ok: false, error: e.code, job_id: id, next: 'media_fail_job' };
+        }
+        const job = await d.queue.takeForDot(id, actor.editor_id);
+        if(job.editor_asr_binding && requested?.asr_zip_sha256!==job.editor_asr_binding.asrSha)
+          return err(job.mentor || requested?.mentor ? 'MEDIA_MENTOR_EDITOR_STALE' : 'MEDIA_ASR_REPAIR_EDITOR_STALE');
+        const info = { job_id: job.job_id, url: job.url, title: job.title || null, channel_title: job.channel_title || null, duration_sec: job.duration_sec || null };
+        const z = new AdmZip();
+        z.addFile('job.json', Buffer.from(JSON.stringify({ ...info, video_id: job.video_id || null, ...(job.editor_asr_binding?{editor_asr_binding:job.editor_asr_binding}:{}), ...(job.mentor || requested?.mentor ? {mentor_checkpoint:true} : {}) })));
+        z.addFile('segments.json', Buffer.from(JSON.stringify({ segments: asr.segments, gaps: asr.gaps, audio: asr.audio })));
+        z.addFile('qc.json', Buffer.from(JSON.stringify(asr.qc || null)));
+        const { work_id, reopened } = d.ws.open(actor.editor_id, 'media', job.editor_asr_binding ? job.job_id+'-'+job.editor_asr_binding.generation : job.job_id, z.toBuffer());
+        const workspace = mediaAt(actor, { work_id });
+        if (workspace.job.mentor_checkpoint) {
+          await refreshMediaState(actor, workspace);
+          cacheMediaState(workspace); // Only DB -> cache, never an old local snapshot -> DB.
+        }
+        audit('media_job_dot_taken', actor, { job_id: job.job_id });
+        const qc = asr.qc && Buffer.byteLength(JSON.stringify(asr.qc)) <= 20 * 1024 ? asr.qc : null;
+        return { ok: true, work_id, reopened, job: info, segment_count: asr.segments.length, gaps: asr.gaps.slice(0, 200), qc, left: mediaLeft(d.ws.dir(actor.editor_id, work_id)),
+          ...(job.editor_asr_binding ? { editor_asr_binding: job.editor_asr_binding } : {}) };
+      });
     },
     async media_read_segments(actor, a) {
-      const m = mediaAt(actor, a); if (m.fail) return m.fail;
-      const from = Math.max(0, Number.isInteger(a.from) ? a.from : 0);
-      const to = Math.min(m.segments.length - 1, Number.isInteger(a.to) ? a.to : from + 99, from + 99);
-      return { ok: true, segment_count: m.segments.length,
-        segments: m.segments.slice(from, to + 1).map(s => ({ ...s, ...(m.rows[s.i] ? { row: m.rows[s.i] } : {}) })) };
+      return withMediaLock(actor, a, async () => {
+        const m = mediaAt(actor, a); if (m.fail) return m.fail;
+        await refreshMediaState(actor, m);
+        const from = Math.max(0, Number.isInteger(a.from) ? a.from : 0);
+        const to = Math.min(m.segments.length - 1, Number.isInteger(a.to) ? a.to : from + 99, from + 99);
+        return { ok: true, segment_count: m.segments.length,
+          segments: m.segments.slice(from, to + 1).map(s => ({ ...s, ...(m.rows[s.i] ? { row: m.rows[s.i] } : {}) })) };
+      });
     },
     async media_submit_rows(actor, a) {
-      const m = mediaAt(actor, a, { write: true }); if (m.fail) return m.fail;
-      if (fs.existsSync(path.join(m.dir, '.sent'))) return err('MEDIA_PUBLISH_PENDING');
-      // Saving rows keeps the video held (4 hours from now), so a long video is not handed back to dot mid-work.
-      if(d.queue.renewForDot) await d.queue.renewForDot(m.job.job_id,actor.editor_id,m.job.editor_asr_binding);
-      else await d.queue.takeForDot(m.job.job_id,actor.editor_id);
-      const { from, to, rows } = a;
-      if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to < from || to >= m.segments.length || !Array.isArray(rows) || rows.length !== to - from + 1 || rows.length > 100)
-        return err('ROWS_RANGE_MISMATCH', { segment_count: m.segments.length, left: mediaLeft(m.dir) });
-      const problems = [];
-      rows.forEach((item, k) => { const c = MediaJob.checkRow(item, from + k); problems.push(...c.problems); if (c.row) m.rows[from + k] = c.row; });
-      writeJson(path.join(m.dir, 'rows.json'), m.rows);
-      fs.rmSync(path.join(m.dir, '.archive.zip'), { force: true });
-      d.ws.keep(actor.editor_id, a.work_id);
-      return { ok: true, problems, left: mediaLeft(m.dir) };
+      return withMediaLock(actor, a, async () => {
+        const m = mediaAt(actor, a, { write: true }); if (m.fail) return m.fail;
+        if (fs.existsSync(path.join(m.dir, '.sent'))) return err('MEDIA_PUBLISH_PENDING');
+        // Saving rows keeps the video held (4 hours from now), so a long video is not handed back to dot mid-work.
+        if(d.queue.renewForDot) await d.queue.renewForDot(m.job.job_id,actor.editor_id,m.job.editor_asr_binding);
+        else await d.queue.takeForDot(m.job.job_id,actor.editor_id);
+        const { from, to, rows } = a;
+        if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to < from || to >= m.segments.length || !Array.isArray(rows) || rows.length !== to - from + 1 || rows.length > 100)
+          return err('ROWS_RANGE_MISMATCH', { segment_count: m.segments.length, left: mediaLeft(m.dir) });
+        await refreshMediaState(actor, m);
+        const problems = [];
+        let accepted = 0;
+        rows.forEach((item, k) => {
+          const c = MediaJob.checkRow(item, from + k);
+          problems.push(...c.problems);
+          if (c.row) { m.rows[from + k] = c.row; accepted++; }
+        });
+        if (accepted) await persistMediaState(actor, m);
+        cacheMediaState(m);
+        fs.rmSync(path.join(m.dir, '.archive.zip'), { force: true });
+        d.ws.keep(actor.editor_id, a.work_id);
+        return { ok: true, problems, left: mediaLeft(m.dir) };
+      });
     },
     async media_set_quality(actor, a) {
-      const m = mediaAt(actor, a, { write: true }); if (m.fail) return m.fail;
-      if (fs.existsSync(path.join(m.dir, '.sent'))) return err('MEDIA_PUBLISH_PENDING');
-      if(d.queue.renewForDot) await d.queue.renewForDot(m.job.job_id,actor.editor_id,m.job.editor_asr_binding);
-      else await d.queue.takeForDot(m.job.job_id,actor.editor_id);
-      const list = a.limitations;
-      if (!Array.isArray(list) || list.length > 30 || !list.every(x => typeof x === 'string' && x.trim() && x.length <= 300)) return err('QUALITY_INVALID');
-      writeJson(path.join(m.dir, 'quality.json'), { limitations: list.map(x => x.trim()) });
-      fs.rmSync(path.join(m.dir, '.archive.zip'), { force: true });
-      d.ws.keep(actor.editor_id, a.work_id);
-      return { ok: true };
+      return withMediaLock(actor, a, async () => {
+        const m = mediaAt(actor, a, { write: true }); if (m.fail) return m.fail;
+        if (fs.existsSync(path.join(m.dir, '.sent'))) return err('MEDIA_PUBLISH_PENDING');
+        if(d.queue.renewForDot) await d.queue.renewForDot(m.job.job_id,actor.editor_id,m.job.editor_asr_binding);
+        else await d.queue.takeForDot(m.job.job_id,actor.editor_id);
+        const list = a.limitations;
+        if (!isQuality(list)) return err('QUALITY_INVALID');
+        await refreshMediaState(actor, m);
+        m.quality = { limitations: list.map(x => x.trim()) };
+        await persistMediaState(actor, m);
+        cacheMediaState(m);
+        fs.rmSync(path.join(m.dir, '.archive.zip'), { force: true });
+        d.ws.keep(actor.editor_id, a.work_id);
+        return { ok: true };
+      });
     },
     // mediaqueue/mediaQueueRoutes.js POST …/jobs/:id/fail
     // mediaqueue/mediaQueueRoutes.js POST …/jobs/:id/archive — one publish per folder at a time, like news_publish.
     async media_publish(actor, a) {
       const key = actor.editor_id + '/' + String(a.work_id || '');
       if (publishing.has(key)) return publishing.get(key);
-      const p = mediaPublishNow(actor, a).finally(() => publishing.delete(key));
+      const p = Promise.resolve(withMediaLock(actor, a, () => mediaPublishNow(actor, a))).finally(() => publishing.delete(key));
       publishing.set(key, p);
       return p;
     },
     async media_fail_job(actor, a) {
-      const m=a.work_id?mediaAt(actor,a):null;
-      if(m?.fail)return m.fail;
-      if(m && m.job.job_id!==String(a.job_id || ''))return err('MEDIA_JOB_NOT_TAKEN');
-      const job=await d.queue.dotFail(String(a.job_id || ''),actor.editor_id,{reason:a.reason,...(m?.job.editor_asr_binding ? {source:m.job.editor_asr_binding} : {})});
-      audit('media_job_dot_refused', actor, { job_id: job.job_id });
-      d.ws.close(actor.editor_id, 'm_' + job.job_id);
-      return { ok: true, job: { job_id: job.job_id, status: job.status } };
+      const id = String(a.job_id || '');
+      return mediaLock(id, async () => {
+        const m=a.work_id?mediaAt(actor,a):null;
+        if(m?.fail)return m.fail;
+        if(m && m.job.job_id!==id)return err('MEDIA_JOB_NOT_TAKEN');
+        const job=await d.queue.dotFail(id,actor.editor_id,{reason:a.reason,...(m?.job.editor_asr_binding ? {source:m.job.editor_asr_binding} : {})});
+        audit('media_job_dot_refused', actor, { job_id: job.job_id });
+        d.ws.close(actor.editor_id, m ? a.work_id : 'm_' + job.job_id);
+        return { ok: true, job: { job_id: job.job_id, status: job.status } };
+      });
     },
     async news_check(actor, a) {
       const dir = workDir(actor, a); if (!dir) return err('WORK_NOT_FOUND');
@@ -458,6 +533,8 @@ function createEditorTools(deps) {
   };
   async function mediaPublishNow(actor, a) {
     const m = mediaAt(actor, a); if (m.fail) return m.fail;
+    if (m.job.mentor_checkpoint && d.queue.requireDotSource)
+      await d.queue.requireDotSource(m.job.job_id, actor.editor_id, m.job.editor_asr_binding);
     const saved = fs.existsSync(receiptFile(m.dir)) ? loadJson(receiptFile(m.dir)) : null;
     if (saved) return { ok: true, already: true, ...saved };
     // The same archive for every retry (the queue knows a repeat by its bytes): built once, kept until the rows change.
@@ -468,6 +545,7 @@ function createEditorTools(deps) {
     const sentTitle = fs.existsSync(titleFile) ? fs.readFileSync(titleFile, 'utf8') : '';
     if (bytes && a.title_ru && a.title_ru !== sentTitle) return err('MEDIA_PUBLISH_PENDING', { title_ru: sentTitle || null });
     if (!bytes) {
+      await refreshMediaState(actor, m);
       const stamp = path.join(m.dir, '.exported_at');
       if (!fs.existsSync(stamp)) fs.writeFileSync(stamp, new Date(clock()).toISOString());
       try {
@@ -479,6 +557,11 @@ function createEditorTools(deps) {
         // A core refusing the archive (a segment, a hash, the package) is named, not retried as a server failure.
         if (e && typeof e.code === 'string' && /^[A-Z][A-Z0-9_]+$/.test(e.code) && !/^SQLITE_/.test(e.code)) return err('MEDIA_ARCHIVE_BUILD_FAILED', { cause: e.code });
         throw e;
+      }
+      if (m.job.mentor_checkpoint) {
+        const revision = m.checkpointRevision;
+        await refreshMediaState(actor, m);
+        if (revision !== m.checkpointRevision) return err('MEDIA_MENTOR_CHECKPOINT_CONFLICT');
       }
       fs.writeFileSync(zipFile, bytes);
       fs.writeFileSync(titleFile, a.title_ru || '');

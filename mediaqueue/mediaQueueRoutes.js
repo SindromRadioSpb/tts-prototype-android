@@ -51,7 +51,7 @@ function mountMediaQueueRoutes(app, { queue, relayAuth, resolveUser, readPlaylis
     return k;
   }
 
-  const sourceBinding = req => ({ asrSha:req.get('x-lp-asr-sha256'), generation:req.get('x-lp-asr-lease') });
+  const sourceBinding = req => { const asrSha=req.get('x-lp-asr-sha256'), generation=req.get('x-lp-asr-lease'); return asrSha||generation ? {asrSha,generation} : null; };
   // Owner consent is separate from the relay's ability to stage and never changes the job on request.
   { // Do not read the lazy queue proxy until a request; the database starts after route mounting.
     const route='/api/media-queue/jobs/:id/asr-repairs';

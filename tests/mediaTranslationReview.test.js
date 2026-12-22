@@ -33,7 +33,7 @@ test('source gaps and absent translation are visible without manufacturing text'
  assert.deepEqual(report.rows[1].raw,[]);
 });
 test('review binds to actual ASR and exact current public version, rejects self-review and stale revisions', async t=>{
- const db=await openDb(['114_media_translation_review.sql']); t.after(()=>new Promise(resolve=>db.close(resolve)));
+ const db=await openDb(['114_media_translation_review.sql','139_media_translation_review_handoff.sql']); t.after(()=>new Promise(resolve=>db.close(resolve)));
  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'lp-shadow-')); t.after(()=>fs.rm(dir,{recursive:true,force:true}));
  const file=path.join(dir,'input.zip'); const zip=new Zip();
  zip.addFile('raw/segments.json',Buffer.from(JSON.stringify({segments:raw})));

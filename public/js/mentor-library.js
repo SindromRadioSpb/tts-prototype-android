@@ -17,19 +17,19 @@
     const {esc,api,t}=ctx;
     const base='/api/mentor-archive';
     let active=true, busy=false, timer=null, screen='', model, chosen=new Set(), visible=[], snapshot=null, current=null;
-    let editSetup=null;
+    let editSetup=null, detailTasks=[], detailTargets=[], handoffChoice=null;
     let filter='', playlist='', quality='', search='', sort='playlist', status='', items=[];
     const b=(act,label,primary=false,extra='')=>'<button type="button" data-ma="'+act+'" '+(primary?'class="ml-primary" ':'')+extra+'>'+esc(label)+'</button>';
     const option=(v,label,s)=>'<option value="'+esc(String(v))+'"'+(v===s?' selected':'')+'>'+esc(String(label))+'</option>';
     const mainLink=(x,label)=>'<a href="'+esc(x)+'" target="_blank" rel="noopener noreferrer">'+esc(label)+' ↗</a>';
     const stop=()=>{active=false;clearInterval(timer);ctx.dialog.removeEventListener('close',stop);};
-    ctx.showDialog(name(),'<section class="ma-root"><nav></nav><div class="ma-error" role="alert" hidden></div><div class="ma-content"></div></section>',()=>{},stop);
+    ctx.showDialog(name(),'<section class="ma-root"><nav></nav><div class="ma-error" role="alert" tabindex="-1" hidden></div><div class="ma-content"></div></section>',()=>{},stop);
     const area=ctx.body.querySelector('.ma-root'), q=s=>area.querySelector(s), body=q('.ma-content');
     const label=(s,field)=>'<label>'+esc(s)+field+'</label>';
     const load=(p,data)=>api(base+p,data);
     const loading=()=>{body.innerHTML='<p role="status">'+esc(t('working'))+'</p>';};
     function state(x){
-      const map={stored:tr('В архиве','Stored','בארכיון'),waiting:tr('Ждёт наставника','Assigned','ממתין למנחה'),
+      const map={dot_taken:tr('В работе','In progress','בטיפול'),delivering:tr('Публикуется','Publishing','בפרסום'),stored:tr('В архиве','Stored','בארכיון'),waiting:tr('Ждёт наставника','Assigned','ממתין למנחה'),
         working:tr('В работе','In progress','בעבודה'),delivered:tr('В библиотеке','Delivered','בספרייה'),
         needs_review:tr('На проверке','Review','בבדיקה'),declined:tr('Отклонено','Declined','נדחה'),
         asr_ready:tr('Ждёт редактора','Assigned','ממתין לעורך')};
@@ -38,6 +38,9 @@
     function failure(e){
       const codes={MENTOR_CLOUD_REQUIRED:tr('Включите синхронизацию личных материалов в библиотеке.','Enable personal material sync in your library.','הפעילו סנכרון של חומרים אישיים.'),
         MENTOR_RIGHTS:tr('Для публичного размещения подтвердите права.','Confirm public release rights.','אשרו הרשאה לפרסום.'),
+        MENTOR_HANDOFF_STALE:tr('Задание изменилось. Проверьте обновлённое состояние и выберите действие заново.','The task changed. Check its current state, then choose an action again.','המשימה השתנתה. בדקו את המצב המעודכן ובחרו שוב פעולה.'),
+        MENTOR_HANDOFF_BLOCKED:tr('На этом этапе передачу выполнить нельзя.','The task cannot be reassigned at this stage.','אי אפשר להעביר את המשימה בשלב הזה.'),
+        MENTOR_DENIED:tr('У выбранного наставника нет доступа к этому типу задания.','The selected mentor is not eligible for this task.','למנחה שנבחר אין גישה לסוג המשימה הזה.'),
         MENTOR_STALE:tr('Версия изменилась. Откройте задание заново.','Reopen the updated task.','פתחו מחדש את המשימה.'),
         MENTOR_RECIPIENT:tr('Подключение изменилось. Выберите наставника заново.','Choose a connected mentor.','בחרו מנחה מחובר.'),
         MENTOR_CATEGORY:tr('Проверьте выбранную категорию.','Check the category.','בדקו את הקטגוריה.'),
@@ -51,6 +54,7 @@
       if(!active)return;
       q('.ma-error').hidden=false;
       q('.ma-error').textContent=codes[e.message]||ctx.errorText(e);
+      if(e.message?.startsWith('MENTOR_HANDOFF_'))q('.ma-error').focus();
     }
     async function run(fn,el){
       if(busy||!active)return;
@@ -63,7 +67,7 @@
     }
     function view(tab,html){
       if(!active)return;
-      screen=tab;clearInterval(timer);
+      screen=tab;handoffChoice=null;clearInterval(timer);
       const title=tab==='archive'?name():tab==='plan'?tr('Состав задания','Assignment','תכנון המשימה'):tab==='pair'?tr('Подключить Playlists','Connect Playlists','חיבור Playlists'):orders();
       ctx.dialog.querySelector('#ml-dialog-title').textContent=title;
       q('nav').innerHTML=(model?.admin?b('queue',queue()):'')+b('archive',name(),false,tab==='archive'?'aria-current="page"':'')+
@@ -257,6 +261,104 @@
         '<strong>'+p.rows.length+' / '+p.count+' · '+time(p.seconds)+'</strong> '+
         (p.course?esc(p.personalized?tr('Учтены отметки «Знаю».','Using your known words.','לפי סימוני המילים שלך.'):tr('Без отметок «Знаю». Порядок оценён по речи и тексту.','No known marks used. Order estimated from speech and text.','ללא סימוני ידע. הסדר מוערך לפי קצב וטקסט.')):'');
     }
+    const releaseLabel=()=>tr('Освободить','Release','שחרור');
+    const transferLabel=()=>tr('Передать другому наставнику','Transfer to another mentor','העברה למנחה אחר');
+    const notAssigned=()=>tr('Не назначен','Unassigned','לא שויך');
+    const dateLabel=x=>{
+      const d=new Date(x||'');
+      return Number.isFinite(+d)?d.toLocaleString(document.documentElement.lang||'ru'):'';
+    };
+    function mentorLabel(id,p,activeAgent=false){
+      if(!id)return activeAgent?tr('Нет','None','אין'):notAssigned();
+      if(id.endsWith(':*'))return id==='editor:*'?tr('Любой редактор','Any editor','כל עורך'):tr('Любой личный наставник','Any personal mentor','כל מנחה אישי');
+      return detailTargets.find(x=>x.id===id)?.name || (!activeAgent?p.recipient:'') ||
+        tr('Подключённый наставник','Connected mentor','מנחה מחובר');
+    }
+    function handoffTargets(t,p){
+      return detailTargets.filter(x=>(x.role==='editor'||p.audience==='private'&&x.role==='assistant')&&typeof x.id==='string'&&
+        x.id.startsWith(x.role+':')&&!x.id.endsWith(':*')&&x.id!==t.assignee&&x.id!==t.active_editor);
+    }
+    function mayHandoff(t){
+      return t?.can_handoff===true&&typeof t.updated_at==='string'&&!!t.updated_at&&
+        ['waiting','working','asr_ready','dot_taken'].includes(t.status)&&!t.hidden;
+    }
+    function taskDetails(t,p){
+      const field=(label,value)=>'<small>'+esc(label)+': <bdi>'+esc(String(value))+'</bdi></small>';
+      const info=field(tr('Назначен','Assigned to','שויך אל'),mentorLabel(t.assignee,p))+
+        field(tr('Сейчас работает','Active mentor','מנחה פעיל'),mentorLabel(t.active_editor,p,true))+
+        (t.lease_until?field(tr('Доступ до','Access until','גישה עד'),dateLabel(t.lease_until)):'')+
+        (t.updated_at?field(tr('Обновлено','Updated','עדכון אחרון'),dateLabel(t.updated_at)):'')+
+        (Number.isInteger(t.checkpoint_rows)?field(tr('Сохранённые строки','Saved rows','שורות שנשמרו'),t.checkpoint_rows):'');
+      if(!mayHandoff(t))return info;
+      const id='data-task="'+esc(t.task_id)+'"';
+      return info+'<div class="ma-actions">'+b('release-task',releaseLabel(),false,id)+
+        (handoffTargets(t,p).length?b('transfer-task',transferLabel(),false,id):'')+'</div>'+
+        '<div data-handoff-panel hidden></div>';
+    }
+    function closeHandoff(restore=true){
+      const old=handoffChoice;handoffChoice=null;
+      if(!old)return;
+      old.panel.hidden=true;old.panel.replaceChildren();
+      if(restore&&old.el.isConnected)old.el.focus();
+    }
+    function chooseHandoff(el,p,transfer){
+      const task=detailTasks.find(x=>x.task_id===el.dataset.task);
+      if(!p||!mayHandoff(task))return;
+      const targets=handoffTargets(task,p);
+      if(transfer&&!targets.length)return;
+      closeHandoff(false);
+      const panel=el.closest('.ma-record')?.querySelector('[data-handoff-panel]');
+      if(!panel)return;
+      handoffChoice={task,targets,panel,el,transfer};
+      panel.hidden=false;
+      const select=transfer?label(tr('Новый наставник','New mentor','מנחה חדש'),
+        '<select data-handoff-target>'+option('',tr('Выберите наставника','Choose a mentor','בחרו מנחה'),'')+
+        targets.map(x=>option(x.id,x.name)).join('')+'</select>'):'';
+      panel.innerHTML='<p>'+esc(transfer?
+        tr('Текущий наставник потеряет доступ к заданию. Новый увидит сохранённые строки.','The current mentor will lose access to the task. The new mentor will see the saved rows.','המנחה הנוכחי יאבד גישה למשימה. המנחה החדש יראה את השורות שנשמרו.'):
+        (task.assignee?.startsWith('editor:')?
+          tr('Назначение снимется. Задание сможет взять любой доступный редактор. Сохранённые строки останутся.', 'This removes the assignment. Any eligible editor can take the task. Saved rows stay in place.', 'השיוך יוסר. כל עורך מתאים יוכל לקחת את המשימה. השורות שנשמרו יישארו.'):
+          tr('Назначение снимется. Задание сможет взять любой подключённый личный наставник. Сохранённые строки останутся.', 'This removes the assignment. Any connected personal mentor can take the task. Saved rows stay in place.', 'השיוך יוסר. כל מנחה אישי מחובר יוכל לקחת את המשימה. השורות שנשמרו יישארו.')))+
+        '</p>'+select+'<div class="ma-actions">'+b('cancel-handoff',tr('Отмена','Cancel','ביטול'))+
+        b('confirm-handoff',tr('Подтвердить','Confirm','אישור'),true,transfer?'disabled':'')+'</div>';
+      const field=panel.querySelector('[data-handoff-target]');
+      if(field){
+        field.onchange=()=>{panel.querySelector('[data-ma=confirm-handoff]').disabled=!targets.some(x=>x.id===field.value);};
+        field.focus();
+      }else panel.querySelector('[data-ma=cancel-handoff]').focus();
+    }
+    async function applyHandoff(){
+      const selected=handoffChoice;
+      if(!selected||!mayHandoff(selected.task))return;
+      const target=selected.transfer?selected.panel.querySelector('[data-handoff-target]').value:null;
+      if(selected.transfer&&!selected.targets.some(x=>x.id===target))return;
+      const bid=current;
+      try {
+        await load('/tasks/handoff',{task_id:selected.task.task_id,expected_updated_at:selected.task.updated_at,target});
+      }catch(e){
+        if(['MENTOR_HANDOFF_STALE','MENTOR_HANDOFF_BLOCKED'].includes(e.message)){
+          closeHandoff(false);
+          await detail(bid,false).catch(()=>{});
+        }
+        throw e;
+      }
+      closeHandoff(false);
+      try{await detail(bid,false);}catch(e){
+        // The server confirmed the handoff. Keep stale controls unusable if the refresh failed.
+        selected.el.closest('.ma-record')?.querySelectorAll('[data-ma=release-task],[data-ma=transfer-task]')
+          .forEach(button=>{button.disabled=true;});
+        throw e;
+      }
+      if(active){
+        const msg=q('[data-handoff-result]');
+        if(msg){
+          msg.textContent=selected.transfer?tr('Задание передано.','Task transferred.','המשימה הועברה.'):
+            tr('Назначение снято.','Task released.','השיוך הוסר.');
+          msg.focus();
+        }
+      }
+    }
+    let detailPlan=null;
     function entry(x,p,t){
       const flags=x.metrics.gaps+x.metrics.unresolved;
       return '<article class="ma-record"><div><strong>'+x.ordinal+'. </strong>'+mainLink(x.url,x.title)+
@@ -270,7 +372,7 @@
           (p.course && x.revisit?.length?'<small>'+esc(tr('Повторение','Revisit','חזרה'))+' · <bdi>'+esc(x.revisit.join(' · '))+'</bdi></small>':'')+'</div>'+
         (t?'<div>'+esc(state(t.status))+(t.url?' · '+mainLink(t.url,tr('Открыть','Open','פתיחה')):'')+
           (t.status==='needs_review'?b('read',tr('Проверить','Review','בדיקה'),true,'data-task="'+t.task_id+'"'):'')+
-          (t.error||t.error_code?'<small>'+esc(t.error||t.error_code)+'</small>':'')+
+          taskDetails(t,p)+(t.error||t.error_code?'<small>'+esc(t.error||t.error_code)+'</small>':'')+
           (t.quality?'<small>'+esc(tr('Контекст','Context','הקשר'))+' '+t.quality.context+'/'+t.quality.rows+' · '+esc(tr('По словам','Word sync','סנכרון מילים'))+' '+t.quality.word_timing+'/'+t.quality.rows+'</small>':'')+
           (t.quality?.lessons?.slice(1)||[]).map((url,i)=>mainLink(url,' №'+(i+2))).join('')+'</div>':'')+'</article>';
     }
@@ -311,17 +413,20 @@
       }
       if(p.kind==='proposal')return plan(p.course && p.requested_by==='editor' && p.candidates?.length ?
         await load('/personalize',{batch_id:bid}) : p);
-      const key=JSON.stringify(p.tasks);
+      detailPlan=p;
+      detailTasks=p.tasks;
+      detailTargets=Array.isArray(p.targets)?p.targets:[];
+      const key=JSON.stringify([p.tasks,detailTargets]);
       if(refresh && snapshot===key)return;
       snapshot=key;
       const old=refresh?q('.ma-scroll')?.scrollTop:0;
       const stats=p.tasks.reduce((a,x)=>{a[x.status]=(a[x.status]||0)+1;return a;},{});
       view('detail',summary(p)+'<div class="ma-actions">'+b('orders',orders())+b('batch',tr('Обновить','Refresh','רענון'),false,'data-batch="'+bid+'"')+
         '<span>'+esc(Object.entries(stats).map(([k,n])=>state(k)+' '+n).join(' · '))+'</span></div>'+
-        '<div class="ma-scroll">'+p.rows.map(x=>entry(x,p,p.tasks.find(r=>r.asset_id===x.asset_id))).join('')+
+        '<div data-handoff-result role="status" tabindex="-1"></div><div class="ma-scroll">'+p.rows.map(x=>entry(x,p,p.tasks.find(r=>r.asset_id===x.asset_id))).join('')+
         '<details><summary>'+esc(tr('Журнал','Activity','יומן'))+'</summary>'+p.events.map(e=>'<p>'+esc(e.at.slice(0,19).replace('T',' ')+' UTC · '+e.event)+'</p>').join('')+'</details></div>');
       if(old)q('.ma-scroll').scrollTop=old;
-      timer=setInterval(()=>{if(active&&!busy&&screen==='detail')run(()=>detail(bid,true));},18000);
+      timer=setInterval(()=>{if(active&&!busy&&!handoffChoice&&screen==='detail'&&!body.contains(document.activeElement?.closest('button,input,select,summary,a')))run(()=>detail(bid,true));},18000);
     }
     async function inspect(tid){
       const r=await load('/review',{task_id:tid,action:'read'});
@@ -364,10 +469,17 @@
       if(k==='quality')quality=v;if(k==='playlist')playlist=v;if(k==='duration')filter=v;if(k==='status')status=v;if(k==='sort')sort=v;
       filterRows();
     });
-    area.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.tagName==='INPUT')e.preventDefault();});
+    area.addEventListener('keydown',e=>{
+      if(e.key==='Enter'&&e.target.tagName==='INPUT')e.preventDefault();
+      if(e.key==='Escape'&&handoffChoice&&!busy){e.preventDefault();closeHandoff();}
+    });
     area.addEventListener('click',e=>{
       const el=e.target.closest('[data-ma]');if(!el)return;
       const a=el.dataset.ma;
+      if(['release-task','transfer-task','cancel-handoff'].includes(a)){
+        if(busy||screen!=='detail')return;
+        return a==='cancel-handoff'?closeHandoff():chooseHandoff(el,detailPlan,a==='transfer-task');
+      }
       if(a==='queue'){stop();return ctx.back();}
       if(a==='pick'||a==='clear'){
         if(a==='clear')chosen.clear();else visible.forEach(x=>chosen.add(x.asset_id));
@@ -388,6 +500,7 @@
           '<div class="ma-actions">'+b('share',tr('Разрешить','Share','שיתוף'),true)+b('unshare',tr('Закрыть доступ','Remove access','ביטול גישה'))+'</div>');
         if(a==='share'||a==='unshare'){await load('/grant',{ids:[...chosen],target:a==='share'?q('[data-receiver]').value:''});return reload();}
         if(a==='start'){const out=await load('/start',{batch_id:snapshot.batch_id,rights:q('[data-rights]')?.checked===true,best_available:q('[data-best-available]')?.checked===true});chosen.clear();editSetup=null;return detail(out.batch_id);}
+        if(a==='confirm-handoff')return applyHandoff();
         if(a==='read')return inspect(el.dataset.task);
         if(a==='approve'||a==='return'){await load('/review',{task_id:snapshot.tid,sha:snapshot.sha,review_token:snapshot.reviewToken,action:a});return detail(current);}
         if(a==='devices')return devices();
