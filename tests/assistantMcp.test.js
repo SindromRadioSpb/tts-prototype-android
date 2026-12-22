@@ -92,6 +92,9 @@ test('initialize and tools/list return the personal material tools', async (t) =
     'order_status','personal_catalog_status','prepare_study_page_upload','preview_personal_catalog','read_study_guide','read_study_page','search_public_materials','read_public_fragment','start_hebrew_practice','prepare_spoken_dialogue','find_spoken_examples','search_personal_lessons','submit_correction','submit_part','undo_line_correction','start_personal_atlas','prepare_personal_atlas_image_upload','personal_atlas_draft_status','submit_personal_atlas_part','validate_personal_atlas','finish_personal_atlas'].sort();
   assert.deepEqual(list.result.tools.map(x => x.name).sort(),tools);
   assert.deepEqual([...TOOL_NAMES].sort(),tools);
+  const part = list.result.tools.find(x => x.name === 'submit_personal_atlas_part');
+  assert.deepEqual(part.annotations, { readOnlyHint: false, destructiveHint: true, openWorldHint: false });
+  assert.match(part.description, /overwrites.*private draft/);
   for (const tool of list.result.tools) { assert.ok(tool.description.length > 30, tool.name); assert.equal(tool.inputSchema.type, 'object'); }
   assert.match(list.result.tools.find(x => x.name === 'next_order').description, /first/i);
 });
