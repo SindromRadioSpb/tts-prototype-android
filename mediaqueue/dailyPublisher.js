@@ -127,8 +127,11 @@ function createDailyPublisher({ repo, queue, ownerActor, mentor = null, now = ()
       return { job: done, material: { slug, workId: target, title: item.title }, repeat: false };
     } catch (e) {
       // A copy that did not reach the public edition is dropped now, so it cannot ride along with the next job.
-      if (copiedSource && !corpusPublished) {
-        await repo.discardMediathequePendingImport(owner, { slug, sourceWorkId: copiedSource }, o('rollback')).catch(() => {});
+      let rollbackFailed = false;
+      // Once a public commit may have happened, do not release the job to another publisher.
+      const uncertainCommit = corpusPublished || ['publish-corpus','find-public-work','finalize'].includes(stage);
+      if (copiedSource && !uncertainCommit) {
+        await repo.discardMediathequePendingImport(owner, { slug, sourceWorkId: copiedSource }, o('rollback')).catch(() => { rollbackFailed = true; });
       }
       const raw = String(e && e.code || '');
       let err;
@@ -137,7 +140,7 @@ function createDailyPublisher({ repo, queue, ownerActor, mentor = null, now = ()
       else if (raw === 'MEDIA_DAILY_DRAFT_BUSY' || raw === 'MEDIA_PUBLISH_RETRY') err = new MediaQueueError(raw, 409, e.detail || null);
       else err = new MediaQueueError('MEDIA_PUBLISH_RETRY', 409, { code: raw || 'INTERNAL', stage });
       if (err.code === 'MEDIA_PUBLISH_RETRY') log(`media-queue: ${job.job_id} publish failed at ${stage}: ${raw || 'INTERNAL'} ${String(e?.message || '').slice(0, 180)}`);
-      await retryWriteContention(() => queue.publishFailed(job.job_id, err.code, err.detail ? JSON.stringify(err.detail).slice(0, 300) : null,source), wait)
+      await retryWriteContention(() => queue.publishFailed(job.job_id, err.code, err.detail ? JSON.stringify(err.detail).slice(0, 300) : null,source,!!cfg && (uncertainCommit || rollbackFailed || stage==='copy')), wait)
         .catch(failure => log(`media-queue: ${job.job_id} could not record publish failure: ${failure?.code || 'INTERNAL'}`));
       throw err;
     }

@@ -104,9 +104,7 @@ function createMentorLibrary(deps) {
       return {asset_id:asset,existing:!!prev,...(admission?{admission}:{})};
     });
   }
-  async function options(uid) {
-    await access(uid);
-    const admin=await owner(uid);
+  async function assignmentTargets(uid,admin) {
     const targets=[], connections=await all('SELECT connection_id,client_name,display_name,scope FROM assistant_connections WHERE user_id=? AND revoked_at IS NULL ORDER BY created_at DESC',[uid]);
     if(admin){
       targets.push({id:'editor:*',name:'Редакторы',role:'editor'});
@@ -121,6 +119,15 @@ function createMentorLibrary(deps) {
     }
     for(const c of connections.filter(c=>c.scope==='orders'))targets.push({id:'assistant:'+c.connection_id,name:c.display_name||c.client_name,role:'assistant'});
     targets.push({id:'assistant:*',name:'Мои наставники',role:'assistant'});
+    return targets;
+  }
+  async function taskOptions(uid){
+    await access(uid);
+    return assignmentTargets(uid,await owner(uid));
+  }
+  async function options(uid) {
+    await access(uid);
+    const admin=await owner(uid), targets=await assignmentTargets(uid,admin);
     const s=admin?(await publication.getPublicMediatheque()).structure:null;
     return {admin,targets,...(admin&&targetedIngress.enabled?{targeted_ingress_v1:true,model_review_enabled:targetedIngress.modelReviewEnabled,model_reviewers:await targetedIngress.modelReviewers(uid)}:{}),...destinations.choices(s),
       devices:await all('SELECT device_id,created_at,expires_at FROM mentor_devices WHERE user_id=? AND revoked_at IS NULL AND expires_at>?',[uid,iso()])};
@@ -158,9 +165,71 @@ function createMentorLibrary(deps) {
     const r=await run("UPDATE mentor_assets SET grant_to=? WHERE user_id=? AND asset_id IN (SELECT value FROM json_each(?))",[target||'',uid,JSON.stringify(ids)]);
     return {changed:r.changes};
   }
-  async function taskList(uid,batch=null) {
-    const rows=await all("SELECT t.task_id,t.batch_id,t.asset_id,t.assignee,t.ordinal,t.audience,t.artifact,t.job_id,t.updated_at,t.quality_json,t.error,j.error_code,COALESCE(j.status,t.status) status,j.published_slug,j.published_work_id FROM mentor_tasks t LEFT JOIN media_jobs j ON j.job_id=t.job_id WHERE t.user_id=?"+(batch?' AND t.batch_id=? ORDER BY t.ordinal':' ORDER BY t.rowid DESC LIMIT 5000'),batch?[uid,batch]:[uid]);
-    return rows.map(({quality_json,...r})=>({...r,url:urlFor(r),quality:JSON.parse(quality_json||'null')}));
+  // These guards are shared by the owner UI and the write. A public linked
+  // copy or a task with an incumbent publication/review must stay untouched.
+  const publicCanHandoff = `t.audience='public' AND j.status IN ('asr_ready','dot_taken') AND j.created_by=t.user_id
+    AND j.asr_zip_sha256 IS NOT NULL AND j.upload_count=0
+    AND json_extract(j.mentor_json,'$.task_id')=t.task_id
+    AND json_extract(j.mentor_json,'$.assignee')=t.assignee
+    AND NOT EXISTS(SELECT 1 FROM media_asr_repairs r WHERE r.job_id=j.job_id AND r.mode='targeted_v1' AND r.status IN ('requested','staged'))`;
+  const privateCanHandoff = `t.audience='private' AND t.job_id IS NULL AND t.status IN ('waiting','working')
+    AND t.artifact IS NULL AND COALESCE(json_extract(t.quality_json,'$.rows'),0)=0
+    AND COALESCE(json_array_length(t.quality_json,'$.lessons'),0)=0`;
+  const taskRevision = 'MAX(t.updated_at,COALESCE(j.updated_at,t.updated_at))';
+  async function taskList(uid,batch=null,task=null) {
+    const rows=await all(`SELECT t.task_id,t.batch_id,t.asset_id,t.assignee,t.ordinal,t.audience,t.artifact,t.job_id,
+      ${taskRevision} updated_at,t.quality_json,t.error,j.error_code,COALESCE(j.status,t.status) status,j.published_slug,j.published_work_id,
+      CASE WHEN t.audience='public' THEN 'editor:'||j.dot_editor_id ELSE t.editor END active_editor,
+      CASE WHEN t.audience='public' THEN j.dot_lease_until ELSE t.lease_until END lease_until,
+      CASE WHEN t.audience='private' THEN (SELECT count(*) FROM json_each(t.rows_json))
+        WHEN json_extract(t.rows_json,'$.source_sha')=j.asr_zip_sha256 THEN (SELECT count(*) FROM json_each(t.rows_json,'$.rows'))
+        ELSE 0 END checkpoint_rows,
+      CASE WHEN (${privateCanHandoff}) OR (${publicCanHandoff}) THEN 1 ELSE 0 END can_handoff
+      FROM mentor_tasks t LEFT JOIN media_jobs j ON j.job_id=t.job_id WHERE t.user_id=?`
+      +(task?' AND t.task_id=?':batch?' AND t.batch_id=? ORDER BY t.ordinal':' ORDER BY t.rowid DESC LIMIT 5000'),
+      task?[uid,task]:batch?[uid,batch]:[uid]);
+    const admin=rows.some(r=>r.audience==='public'&&r.can_handoff)?await owner(uid):false;
+    return rows.map(({quality_json,...r})=>({...r,url:urlFor(r),quality:JSON.parse(quality_json||'null'),
+      can_handoff:!!r.can_handoff&&(r.audience==='private'||admin)}));
+  }
+  async function handoffTask(uid,input) {
+    await access(uid);
+    const {task_id:tid,expected_updated_at:expected,target}=input||{};
+    if(typeof tid!=='string'||!tid||tid.length>96||typeof expected!=='string'||!Number.isFinite(Date.parse(expected))||
+        (target!==null&&(typeof target!=='string'||!target||target.length>120)))fail('HANDOFF_INPUT');
+    const admin=await owner(uid);
+    await queue.mentorExclusive(()=>tx(async()=>{
+      const t=await get(`SELECT t.task_id,t.batch_id,t.job_id,t.audience,t.assignee,t.updated_at task_updated,
+        j.updated_at job_updated,j.mentor_json,j.status job_status,j.dot_lease_generation,${taskRevision} revision,
+        CASE WHEN (${privateCanHandoff}) OR (${publicCanHandoff}) THEN 1 ELSE 0 END can_handoff
+        FROM mentor_tasks t LEFT JOIN media_jobs j ON j.job_id=t.job_id WHERE t.user_id=? AND t.task_id=?`,[uid,tid]);
+      if(!t)fail('NOT_FOUND',404);
+      if(t.audience==='public'&&!admin)fail('DENIED',403);
+      if(t.revision!==expected)fail('HANDOFF_STALE',409);
+      if(!t.can_handoff)fail('HANDOFF_BLOCKED',409);
+      const isPublic=t.audience==='public';
+      const role=isPublic||t.assignee.startsWith('editor:')?'editor':'assistant', assignee=target??role+':*';
+      if(!(await assignmentTargets(uid,admin)).some(x=>x.id===assignee&&(!isPublic||x.role==='editor')))fail('DENIED',403);
+      const stamp=iso(Math.max(now(),Date.parse(t.revision)+1));
+      if(t.audience==='public'){
+        const job=await run(`UPDATE media_jobs SET mentor_json=json_set(mentor_json,'$.assignee',?),status='asr_ready',
+          dot_editor_id=NULL,dot_lease_until=NULL,dot_lease_generation=NULL,updated_at=?
+          WHERE job_id=? AND created_by=? AND mentor_json IS ? AND status=? AND updated_at=? AND dot_lease_generation IS ?
+          AND upload_count=0 AND NOT EXISTS(SELECT 1 FROM media_asr_repairs r WHERE r.job_id=media_jobs.job_id AND r.mode='targeted_v1' AND r.status IN ('requested','staged'))`,
+          [assignee,stamp,t.job_id,uid,t.mentor_json,t.job_status,t.job_updated,t.dot_lease_generation]);
+        if(job.changes!==1)fail('HANDOFF_STALE',409);
+        const changed=await run(`UPDATE mentor_tasks SET assignee=?,review_zip=NULL,review_sha=NULL,asr_review_token=NULL,
+          asr_approved_generation=NULL,updated_at=? WHERE task_id=? AND user_id=? AND updated_at=?`,[assignee,stamp,tid,uid,t.task_updated]);
+        if(changed.changes!==1)fail('HANDOFF_STALE',409);
+      } else {
+        const changed=await run(`UPDATE mentor_tasks AS t SET assignee=?,status='waiting',editor=NULL,lease_until=NULL,
+          private_lease_generation=NULL,updated_at=? WHERE task_id=? AND user_id=? AND updated_at=? AND (${privateCanHandoff})`,
+          [assignee,stamp,tid,uid,t.task_updated]);
+        if(changed.changes!==1)fail('HANDOFF_STALE',409);
+      }
+      await event(uid,t.batch_id,tid,'handoff');
+    }));
+    return {task:(await taskList(uid,null,tid))[0]};
   }
   async function storePlan(uid,kind,data){
     const batch=id('mb');
@@ -407,7 +476,7 @@ function createMentorLibrary(deps) {
       const b=await all("SELECT 'ingress' kind,request_id,NULL job_id,video_id,parent_sha parent_sha256,candidate_sha candidate_sha256,evidence_sha evidence_sha256,model_ledger_sha ledger_sha256,model_ledger_json FROM media_targeted_ingress"+common,[uid,reviewer]);
       return [...a,...b].map(({model_ledger_json,...q})=>{const l=JSON.parse(model_ledger_json);return {...q,counts:l.counts,blockers:l.blockers.length};});
     }};
-  return {targetedModelReview,link,device,revoke,ingest,options,canBestAvailable:owner,catalog,grant,handoff,receipts,batch,preview,personalize,start,overview,detail,access,download,fromQueue,targetedIngress,
+  return {targetedModelReview,link,device,revoke,ingest,options,canBestAvailable:owner,catalog,grant,handoff,receipts,batch,preview,personalize,start,overview,detail,taskOptions,handoffTask,access,download,fromQueue,targetedIngress,
     ...require('./mentorWork').createMentorWork(api)};
 }
 module.exports={createMentorLibrary};

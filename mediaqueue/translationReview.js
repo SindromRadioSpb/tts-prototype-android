@@ -59,7 +59,7 @@ function createTranslationReview({db, queue, repo, now = () => new Date().toISOS
     mode:'shadow', revision_sha256:r.revision_sha256, asr_sha256:r.asr_sha256, origin:r.origin,
     updated_at:r.updated_at, rows:JSON.parse(r.rows_json), signals:JSON.parse(r.signals_json),
     verdict:r.verdict_json ? JSON.parse(r.verdict_json) : null,
-    stale: r.asr_sha256 !== job.asr_zip_sha256 || !!(r.origin === 'draft' && archive && archive !== r.archive_sha256)
+    stale: r.asr_sha256 !== job.asr_zip_sha256 || !!(r.origin === 'draft' && ((archive && archive !== r.archive_sha256) || (r.lease_generation || '') !== (job.dot_lease_generation || '')))
   });
   async function readRaw(job) {
     const bytes = await fs.readFile(await queue.asrZipPath(job.job_id,job.asr_zip_sha256)).catch(() => fail('MEDIA_REVIEW_ASR_UNAVAILABLE',409));
@@ -71,7 +71,7 @@ function createTranslationReview({db, queue, repo, now = () => new Date().toISOS
     const job = await jobRow(id);
     if (!job) fail('MEDIA_JOB_NOT_FOUND',404);
     if (!leased(job,editor)) fail('MEDIA_JOB_NOT_TAKEN',409);
-    if(job.asr_repair_count>0 && (job.asr_zip_sha256!==source?.asrSha || job.dot_lease_generation!==source?.generation)) fail('MEDIA_REVIEW_STALE',409);
+    if((job.asr_repair_count>0 || job.dot_lease_generation) && (job.asr_zip_sha256!==source?.asrSha || job.dot_lease_generation!==source?.generation)) fail('MEDIA_REVIEW_STALE',409);
     const hash = sha(bytes);
     let checked;
     try { checked = await inspectArchive(bytes,{mode:'youtube',youtubeUrl:job.url}); }
@@ -93,14 +93,15 @@ function createTranslationReview({db, queue, repo, now = () => new Date().toISOS
   }
   async function save(job, editor, origin, snapshot, raw, archiveHash, snapshotHash=null) {
     const {rows,signals} = project(snapshot, raw);
-    const data=json(rows), revision=sha(json([job.asr_zip_sha256,archiveHash,snapshotHash,data]));
+    const lease = origin==='draft' ? job.dot_lease_generation || null : null;
+    const data=json(rows), revision=sha(json([job.asr_zip_sha256,archiveHash,snapshotHash,data,...(lease?[lease]:[])]));
     if (Buffer.byteLength(data)>8*1024*1024) fail('MEDIA_REVIEW_INPUT_INVALID',413,'rows');
-    const r = await dbRun(db,`INSERT INTO media_translation_reviews(job_id,revision_sha256,asr_sha256,archive_sha256,author_id,origin,rows_json,signals_json,updated_at)
-      SELECT ?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM media_jobs WHERE job_id=? AND asr_zip_sha256=? AND status=? AND COALESCE(dot_editor_id,'')=? AND (?='published' OR dot_lease_until>=?) AND (asr_repair_count=0 OR COALESCE(dot_lease_generation,'')=?))
+    const r = await dbRun(db,`INSERT INTO media_translation_reviews(job_id,revision_sha256,asr_sha256,archive_sha256,author_id,origin,rows_json,signals_json,updated_at,lease_generation)
+      SELECT ?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM media_jobs WHERE job_id=? AND asr_zip_sha256=? AND status=? AND COALESCE(dot_editor_id,'')=? AND (?='published' OR dot_lease_until>=?) AND (?='published' OR COALESCE(dot_lease_generation,'')=?))
       ON CONFLICT(job_id) DO UPDATE SET revision_sha256=excluded.revision_sha256,asr_sha256=excluded.asr_sha256,archive_sha256=excluded.archive_sha256,
-      author_id=excluded.author_id,origin=excluded.origin,rows_json=excluded.rows_json,signals_json=excluded.signals_json,updated_at=excluded.updated_at,
+      author_id=excluded.author_id,origin=excluded.origin,rows_json=excluded.rows_json,signals_json=excluded.signals_json,updated_at=excluded.updated_at,lease_generation=excluded.lease_generation,
       verdict_json=NULL,reviewer_id=NULL WHERE media_translation_reviews.revision_sha256<>excluded.revision_sha256`,
-      [job.job_id,revision,job.asr_zip_sha256,archiveHash,editor,origin,data,json(signals),now(),job.job_id,job.asr_zip_sha256,origin==='draft'?'dot_taken':'published',editor,origin,now(),job.dot_lease_generation||'']);
+      [job.job_id,revision,job.asr_zip_sha256,archiveHash,editor,origin,data,json(signals),now(),lease,job.job_id,job.asr_zip_sha256,origin==='draft'?'dot_taken':'published',editor,origin,now(),origin,job.dot_lease_generation||'']);
     const active = await reviewRow(job.job_id);
     if (!r.changes && active?.revision_sha256 !== revision) fail('MEDIA_REVIEW_STALE',409);
     return shape(active,job);
@@ -144,8 +145,8 @@ function createTranslationReview({db, queue, repo, now = () => new Date().toISOS
     });
     const verdict={status:findings.length?'changes_requested':'reviewed',evidence:body.evidence,checked_rows:rows.length,issues:findings};
     if (r.verdict_json && r.reviewer_id===editor && r.verdict_json===json(verdict)) return current;
-    const result=await dbRun(db,'UPDATE media_translation_reviews SET verdict_json=?,reviewer_id=?,updated_at=? WHERE job_id=? AND revision_sha256=? AND verdict_json IS NULL',
-      [json(verdict),editor,now(),id,r.revision_sha256]);
+    const result=await dbRun(db,`UPDATE media_translation_reviews SET verdict_json=?,reviewer_id=?,updated_at=? WHERE job_id=? AND revision_sha256=? AND verdict_json IS NULL AND EXISTS(SELECT 1 FROM media_jobs j WHERE j.job_id=media_translation_reviews.job_id AND j.asr_zip_sha256=media_translation_reviews.asr_sha256 AND (media_translation_reviews.origin='published' AND j.status='published' OR media_translation_reviews.origin='draft' AND COALESCE(j.dot_lease_generation,'')=COALESCE(media_translation_reviews.lease_generation,'') AND j.dot_editor_id=media_translation_reviews.author_id AND (j.status IN ('publishing','published') OR j.status='dot_taken' AND j.dot_lease_until>=?)))`,
+      [json(verdict),editor,now(),id,r.revision_sha256,now()]);
     if (!result.changes) fail('MEDIA_REVIEW_VERDICT_CONFLICT',409);
     return get(id);
   }

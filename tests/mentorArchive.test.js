@@ -11,7 +11,7 @@ const {createOrderWork}=require('../assistant/orderWork');
 const {buildMediaArchive}=require('../editor/mediaArchive');
 const {sha, rank}=require('../mediaqueue/mentorCourse');
 const {dbRun,dbGet}=require('../db/newsRepo');
-const migrations=[20,56,57,58,63,67,68,69,78,95,99,100,101,102,103,105,112,114,122,123,124,125,130,132,133,134,135,136,137];
+const migrations=[20,56,57,58,63,67,68,69,78,95,99,100,101,102,103,105,112,114,122,123,124,125,130,132,133,134,135,136,137,138,139];
 const name='sYd4zgR7f6w';
 const editor={user_id:'owner',role:'editor',target:'editor:ed'};
 const user={role:'user',user_id:'owner'};
@@ -57,7 +57,7 @@ async function submit(h,id,vid=name){
  const job=await h.queue.takeForDot(id,'ed');
  const {bytes}=await buildMediaArchive({job,segments:[{i:0,start_ms:0,end_ms:3000,text:lesson.he_plain}],
   audio:{sha256:sha(vid),bytes:2000,duration_ms:4000},rows:{0:lesson},title:vid,label:'editor',exportedAt:'2026-01-01T00:00:00Z'});
- return h.publisher.publish(id,'ed',bytes);
+ return h.publisher.publish(id,'ed',bytes,null,job.editor_asr_binding);
 }
 test('uploaded ASR is inert, scoped and idempotent, including device revocation',async t=>{
  const {lib,queue,pc,asset,token,demo}=await setup(t);
@@ -82,7 +82,7 @@ test('personal timed lesson uses the learner library and has no public side effe
  await l.start('owner',p.batch_id);
  assert.equal(await h.queue.nextForDot('ed'),null);
  const {task}=await l.agent(assistant,'mentor_take_private',{});
- const a={task_id:task.task_id};
+ const a={task_id:task.task_id,lease_generation:task.lease_generation};
  await assert.rejects(l.agent(editor,'mentor_private_segments',a),{code:'MENTOR_NOT_FOUND'});
  const token=(await l.agent(assistant,'mentor_source',a)).url.split('/').at(-1);
  await assert.rejects(l.redeem(editor,token),{code:'MENTOR_NOT_FOUND'});
@@ -127,7 +127,7 @@ test('manual approval stages exact bytes privately and never publishes on a stal
  assert.equal(review.rows[0].ru,lesson.ru);
  await assert.rejects(l.review('other',tid,'approve',review.sha),{code:'MENTOR_DENIED'});
  await assert.rejects(l.review('owner',tid,'approve','bad'),{code:'MENTOR_STALE'});
- assert.ok((await l.review('owner',tid,'approve',review.sha)).url);
+ assert.ok((await l.review('owner',tid,'approve',review.sha,review.review_token)).url);
 });
 test('30-lesson course uses known words, keeps stable scores and filters repeated excerpts',()=>{
  const items=Array.from({length:37},(_,i)=>({asset_id:'a'+i,video_id:'v'+i,position:i,seconds:70,metrics:{words:20,wpm:100+i,unresolved:0},features:{words:[[i===11?'שלום':'חדש',20]],phrases:Array.from({length:8},(_,k)=>String((i===2?1:i)*100+k))}}));
@@ -295,7 +295,7 @@ test('direct category placement remains permanent and withdrawal removes only th
  assert.equal((await h.publication.getPublicMediatheque()).structure.categories.length,0);
  const tid=(await l.detail('owner',p.batch_id)).tasks[0].task_id;
  const check=await l.review('owner',tid,'read');
- await l.review('owner',tid,'approve',check.sha);
+ await l.review('owner',tid,'approve',check.sha,check.review_token);
  const second='bbbbbbbbbbb', a=await l.ingest(h.pc,...sample(second,2));
  const p2=await l.preview(user,{category_id:p.categoryTarget,ids:[a.asset_id]});
  await l.start('owner',p2.batch_id,true);
@@ -336,7 +336,7 @@ test('a restored line must match text and time in a decoded window of the origin
  const build=async (start_ms=3200,row=lesson,jobUrl=job.url)=>(await buildMediaArchive({job:{...job,url:jobUrl},segments:[
    {i:0,start_ms:0,end_ms:3000,text:lesson.he_plain},{i:1,start_ms,end_ms:3900,text:rec.text}],
    audio:{sha256:sha(vid),bytes:2000,duration_ms:4000},rows:{0:lesson,1:row},exportedAt:'2026-01-01T00:00:00Z'})).bytes;
- const attempt=buf=>h.publisher.publish(job.job_id,'ed',buf);
+ const attempt=buf=>h.publisher.publish(job.job_id,'ed',buf,null,job.editor_asr_binding);
  await assert.rejects(attempt(await build(3199)),{code:'MATERIAL_MENTOR_INCOMPLETE',status:409});
  await assert.rejects(attempt(await build(3200,{...lesson,he_plain:'בוקר טוב',he_niqqud:'בֹּקֶר טוֹב'})),{code:'MATERIAL_MENTOR_INCOMPLETE'});
  await assert.rejects(attempt(await build(3200,lesson,'https://www.youtube.com/watch?v='+name)),{code:'MATERIAL_SOURCE_MISMATCH'});
@@ -481,10 +481,10 @@ test('ASR repair is explicit, leaves original immutable, and rejects the stale s
  const h=await repairSetup(t),jid=h.job.job_id,tid=h.job.mentor.task_id;
  const key=repairKey(1);
  const old=await h.queue.takeForDot(jid,'ed');
- const issued=await h.lib.agent(editor,'mentor_source',{task_id:tid});
+ const issued=await h.lib.agent(editor,'mentor_source',{task_id:tid,lease_generation:old.editor_asr_binding.generation});
  const staleToken=issued.url.split('/').at(-1);
  await assert.rejects(h.queue.repair.create(jid,'owner',{request_id:key,expected_asr_sha256:old.asr_zip_sha256,reason:'Missing speech'}),codeError('MEDIA_ASR_REPAIR_STALE'));
- await h.queue.dotFail(jid,'ed',{reason:'repairable'});
+ await h.queue.dotFail(jid,'ed',{reason:'repairable',source:old.editor_asr_binding});
  const [,candidate]=repairedSample(repairVideo,h.src('שלום מחדש'));
  const staged=await stageRepair(h,key,candidate);
  assert.equal(staged.new_asr_sha256,sha(candidate));
@@ -536,11 +536,11 @@ test('wrong source, stale candidate, partial publisher and competing take never 
  const input={owner_token:await ownerToken(h,key),expected_asr_sha256:asr,candidate_asr_sha256:sha(candidate)};
  await assert.rejects(h.queue.repair.confirm(jid,key,'owner',{...input,candidate_asr_sha256:sha('wrong')}),codeError('MEDIA_ASR_REPAIR_STALE'));
  // A real already-started editor can win before confirmation; repair never cancels or replaces it.
- await h.queue.takeForDot(jid,'ed');
+ const taken=await h.queue.takeForDot(jid,'ed');
  await assert.rejects(h.queue.repair.confirm(jid,key,'owner',input),codeError('MEDIA_ASR_REPAIR_STALE'));
- await h.queue.beginPublish(jid,'ed',sha('different pending learning zip'));
- await h.queue.publishFailed(jid,'MEDIA_PUBLISH_RETRY');
- await h.queue.dotFail(jid,'ed',{reason:'returned with prior publication attempt'});
+ await h.queue.beginPublish(jid,'ed',sha('different pending learning zip'),taken.editor_asr_binding);
+ await h.queue.publishFailed(jid,'MEDIA_PUBLISH_RETRY',null,taken.editor_asr_binding);
+ await h.queue.dotFail(jid,'ed',{reason:'returned with prior publication attempt',source:taken.editor_asr_binding});
  await assert.rejects(h.queue.repair.confirm(jid,key,'owner',input),codeError('MEDIA_ASR_REPAIR_STALE'));
  assert.equal((await h.queue.get(jid)).asr_zip_sha256,asr);
  assert.equal((await h.queue.repair.cancel(jid,key,'owner',{owner_token:await ownerToken(h,key)})).status,'cancelled');

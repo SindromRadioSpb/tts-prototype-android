@@ -10,7 +10,7 @@ function loadDatabaseModule() {
 }
 import './mediatheque-core.js';
 import './mediatheque-editorial-core.js';
-import './mentor-library.js?v=1084';
+import './mentor-library.js?v=1085';
 import './mediatheque-video-queue.js?v=1083';
 import './mediatheque-placement.js?v=928';
 import { readPublicationResponse } from './mediatheque-api.js?v=802';
