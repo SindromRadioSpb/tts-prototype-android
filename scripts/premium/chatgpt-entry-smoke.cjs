@@ -43,7 +43,7 @@ async function check() {
       await first.focus();
       await p.keyboard.press('Enter');
       assert.equal(await first.getAttribute('aria-pressed'),'true');
-      assert.equal(await p.locator('#topics button').count(),6);
+      assert.equal(await p.locator('#topics button').count(),8);
       const samples = new Set();
       for (const button of await p.locator('#topics button').all()) {
         await button.click();
@@ -54,7 +54,18 @@ async function check() {
         assert.ok((await p.locator('#try').getAttribute('href')).startsWith('/'));
         await fits();
       }
-      assert.equal(samples.size,6);
+      assert.equal(samples.size,8);
+      const buttons = p.locator('#topics button');
+      await buttons.nth(5).click();
+      assert.equal(await p.locator('#try').getAttribute('href'),'/library.html#room=mytexts');
+      await buttons.nth(7).click();
+      assert.equal(await p.locator('#try').getAttribute('href'),'/mediatheque.html?space=personal');
+      await buttons.nth(3).click();
+      const plan=await p.locator('#request').textContent();
+      assert.doesNotMatch(plan,/плейлист|playlist|פלייליסט/i);
+      assert.match(plan,/одну тему для трёх занятий|one theme for three lessons|נושא אחד לשלושה שיעורים/);
+      assert.match(plan,/Дождись моего подтверждения|Wait for my confirmation|חכה לאישור שלי/);
+      assert.equal(await p.locator('#try').getAttribute('href'),'/practice.html#lesson=can&scene=0&from=chat');
       await p.goto(origin+'/assistant.html');
       assert.equal(await p.locator('#apPublicChat').getAttribute('href'),listing);
       await p.locator('#apPublicChat').waitFor();

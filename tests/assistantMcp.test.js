@@ -86,7 +86,12 @@ test('initialize and tools/list return the personal material tools', async (t) =
   const h = await harness(); t.after(h.close);
   const init = await h.post(h.rpc('initialize', { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: { name: 't', version: '1' } }));
   assert.equal(init.status, 200);
-  assert.match((await h.read(init)).result.instructions,/search_public_materials/);
+  const guide = (await h.read(init)).result.instructions;
+  assert.match(guide,/search_public_materials/);
+  assert.match(guide,/one theme/);
+  assert.match(guide,/continue with public materials/);
+  assert.match(guide,/only for explicit playlist requests/);
+  assert.match(guide,/ask for confirmation/);
   const list = await h.read(await h.post(h.rpc('tools/list', {})));
   const tools = ['preview_video_order','read_video_lesson','preview_video_edit','apply_video_edit','change_study_guide','create_material','create_study_chapter','decline_order','finish_order','line_correction_status','next_order','open_line_correction',
     'order_status','personal_catalog_status','prepare_study_page_upload','preview_personal_catalog','read_study_guide','read_study_page','search_public_materials','read_public_fragment','start_hebrew_practice','prepare_spoken_dialogue','find_spoken_examples','search_personal_lessons','submit_correction','submit_part','undo_line_correction','start_personal_atlas','prepare_personal_atlas_image_upload','personal_atlas_draft_status','submit_personal_atlas_part','validate_personal_atlas','finish_personal_atlas'].sort();
@@ -191,6 +196,13 @@ test('public discovery, bounded reading and role-play use the real authenticated
   const directory=createPublicDirectory({rights:()=>({assistantCatalogItems:async()=>[]})});
   const h=await harness({publicDirectory:directory});t.after(h.close);
   const out=async (name,args)=>(await h.call(name,args)).body.result.structuredContent;
+  // Three connected tasks remain available with no mentor service or shared playlists.
+  const cafe=await out('search_public_materials',{kind:'practice',query:'кафе',limit:5});
+  for (const id of ['can','without','pay']) {
+    const item=cafe.items.find(x=>x.lesson_id===id);
+    assert.ok(item?.goal_ru,id);
+    assert.ok(item.url.startsWith(h.base+'/practice.html#lesson='+id+'&'));
+  }
   const found=await out('search_public_materials',{kind:'practice',query:'перенести встречу'});
   assert.equal(found.scope,'public');
   assert.equal(found.items[0].lesson_id,'postpone');

@@ -34,7 +34,8 @@ article{background:white;border-radius:20px;overflow:hidden;box-shadow:0 12px 38
 .translation b{color:#146151}
 .translation span{border-inline-start:1px solid #a0b6ae;padding-inline-start:12px}
 .examples{border-block:1px solid #cbd8d2;padding:40px 0}
-#topics{flex-wrap:wrap;gap:6px;margin:23px 0 16px}
+.sources{max-width:76ch;margin-top:14px;color:#365958}
+#topics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));align-items:stretch;gap:9px;margin:23px 0 16px}
 #topics button{border:1px solid #b4c7c1}
 #topics [aria-pressed=true]{background:#153d40;color:white;border-color:#153d40}
 .sample{background:#e5efe9;display:grid;grid-template-columns: .9fr 1.1fr;border-radius:15px;gap:28px;padding:clamp(18px,3vw,42px);align-items:center}
@@ -56,7 +57,8 @@ footer{border-top:1px solid #cbd8d2;padding:25px 0 40px;gap:12px 24px;flex-wrap:
 .scene{aspect-ratio:3.45}
 .sentence button{font-size:clamp(23px,6.8vw,38px)}
 .examples{padding:30px 0}
-#topics button{flex:1 auto;padding:7px 11px}
+#topics{grid-template-columns:repeat(2,minmax(0,1fr))}
+#topics button{padding:7px 11px}
 }
 @media(max-width:520px){
 header{padding:12px 0}.brand{font-size:18px;gap:6px}.brand img{width:32px;height:32px}
@@ -68,6 +70,6 @@ nav a{font-size:15px;padding:0 8px}
 @media(max-width:360px){.brand{font-size:16px}nav a{padding:0 5px}.sentence button{font-size:21px}}
 
 @media(max-width:520px){
-  #topics{display:grid;grid-template-columns:repeat(3,1fr);align-items:stretch}
+  #topics{gap:6px}
   #topics button{font-size:15px;padding:7px 4px;line-height:1.2}
 }
