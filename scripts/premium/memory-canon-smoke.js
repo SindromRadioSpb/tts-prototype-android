@@ -74,6 +74,8 @@ async function ready(ms = 15000) { const s = Date.now(); while (Date.now() - s <
       out.mig055IsDictaLexicon = /CREATE TABLE IF NOT EXISTS dicta_lexicon \(/.test(String(mig.MIGRATIONS[54] || "")) && /dicta_lexicon_state/.test(String(mig.MIGRATIONS[54] || ""));
       out.mig056IsReadingQueue = /CREATE TABLE IF NOT EXISTS studio_reading_queue/.test(String(mig.MIGRATIONS[55] || ""));
       out.mig057IsTopics = /CREATE TABLE studio_topic_sections/.test(String(mig.MIGRATIONS[56] || ""));
+      out.mig058IsStructuralRows = /CREATE TABLE lp_public_structural_rows/.test(String(mig.MIGRATIONS[57] || "")) && /CREATE TABLE lp_public_archived_progress/.test(String(mig.MIGRATIONS[57] || ""));
+      out.mig058Queryable = !!(await ldb.dbQuery("SELECT COUNT(*) c FROM lp_public_structural_rows")) && !!(await ldb.dbQuery("SELECT COUNT(*) c FROM lp_public_archived_progress"));
       out.migApplied = Number((await one("SELECT MAX(version) v FROM schema_migrations")).v) || 0;
       out.rlQueryable = !!(await ldb.dbQuery("SELECT COUNT(*) c FROM review_log"));
       out.compassCacheQueryable = !!(await ldb.dbQuery("SELECT COUNT(*) c FROM room_learning_compass_cache"));
@@ -468,7 +470,9 @@ async function ready(ms = 15000) { const s = Date.now(); while (Date.now() - s <
     // placement — an insert would renumber every later migration and re-run it on live profiles.
     // 051 is appended at index 50; it adds the lexical decision overlay without
     // moving review_log, FSRS, or the word-context cache.
-    eq(res.migCount === 57, `MIGRATIONS.length ${res.migCount} != 57 — verify labels and real indexes (last = 057_studio_topic_sections)`);
+    eq(res.migCount === 58, `MIGRATIONS.length ${res.migCount} != 58 — verify labels and real indexes (last = 058_public_structural_rows)`);
+    eq(res.mig058IsStructuralRows, "058_public_structural_rows is not at index 57");
+    eq(res.mig058Queryable, "058_public_structural_rows tables not queryable");
     eq(res.mig053IsMediatheque, "053_mediatheque_personal is not at index 52");
     eq(res.mig054IsProviderIndex, "054_sentences_text_provider is not at index 53");
     eq(res.mig056IsReadingQueue, "056_studio_reading_queue is not at index 55");
