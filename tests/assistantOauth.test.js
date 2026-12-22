@@ -536,3 +536,15 @@ test('revokeForUser with a name leaves the other assistant connected', async (t)
   await h.oauth.revokeForUser('ua');
   assert.equal(await h.who(claude.token), null);
 });
+
+test('consent distinguishes the reviewer by account ID, never by display name', async () => {
+  const info = { ok: true, client_name: 'ChatGPT', redirect_host: 'chatgpt.com' };
+  for (const [id, role, label] of [['u_demo_review','learner','reviewAccount'], ['ordinary','learner','personalAccount'], ['account-owner','owner','ownerAccount']]) {
+    const { document } = await consentPage({ me: { id, role, displayName: '<em>Review</em>' }, info });
+    const profile = document.getElementById('acAccount');
+    assert.ok(profile.textContent.startsWith('assistantConsent.' + label));
+    assert.equal(profile.querySelector('em'), null);
+    assert.equal(profile.textContent.includes(id), false);
+    assert.equal(!!profile.querySelector('bdi'), id !== 'u_demo_review');
+  }
+});

@@ -29,6 +29,19 @@
       }
       return;
     }
+    var user = me.user || {};
+    var reviewer = user.id === 'u_demo_review';
+    var owner = String(user.role || '').toLowerCase() === 'owner';
+    var label = reviewer ? 'reviewAccount' : owner ? 'ownerAccount' : 'personalAccount';
+    var profile = $('acAccount');
+    if (profile) {
+      profile.textContent = t('assistantConsent.' + label);
+      if (!reviewer && user.displayName) {
+        var name = document.createElement('bdi');
+        name.textContent = user.displayName;
+        profile.append(' — ', name);
+      }
+    }
     csrf = me.csrf || '';
     var who = { client: info.client_name || info.redirect_host, host: info.redirect_host };
     // The editor connector (scope "editor") is the owner's only: anyone else sees why and can only deny in the assistant.
