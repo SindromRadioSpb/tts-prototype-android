@@ -45,6 +45,12 @@ test('room ui handles the return from google', () => {
 test('learner role is named and owner cannot see delete-account', () => {
   const js = read('public/js/library-ui.js');
   assert.match(js, /room\.groupAccess\.learnerRole/);
+  assert.match(js, /session\.user\.id === 'u_demo_review' \? tt\('assistantConsent\.reviewAccount'/);
+  assert.doesNotMatch(js, /Вы вошли через Google/);
+  for (const lang of ['ru','he','en']) {
+    const src = read('public/i18n/locales/' + lang + '.js');
+    assert.doesNotMatch(src, /learnerRole: "[^"]*Google/);
+  }
   assert.match(js, /els\.accountDelete\.hidden\s*=\s*isOwner/);
   assert.match(js, /CS\.providers\(\)/);
 });

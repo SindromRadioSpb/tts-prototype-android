@@ -5560,10 +5560,11 @@ async function _cloudRender() {
   const role = String(session.user && session.user.role || '').toLowerCase();
   const isOwner = role === 'owner';
   const roleText = isOwner ? tt('room.groupAccess.ownerRole','Вы вошли как владелец')
-    : role === 'learner' ? tt('room.groupAccess.learnerRole','Вы вошли через Google')
+    : session.user.id === 'u_demo_review' ? tt('assistantConsent.reviewAccount','LinguistPro · Тестовая учётная запись для проверки')
+    : role === 'learner' ? tt('room.groupAccess.learnerRole','Вы вошли как ученик')
     : tt('room.groupAccess.memberRole','Вы вошли как участник');
   if (els.role) { const strong = document.createElement('strong'); strong.textContent = roleText; els.role.replaceChildren(strong); }
-  // Only the owner links Google to an existing account; learners already signed in with it.
+  // Only the owner links Google to an existing account.
   if (els.googleLink) els.googleLink.hidden = !(isOwner && providers.google.enabled && !providers.google.linked);
   if (els.googleLinked) els.googleLinked.hidden = !(isOwner && providers.google.linked);
   // The owner account carries the whole site: the server refuses OWNER_DELETE_FORBIDDEN, so no button.
