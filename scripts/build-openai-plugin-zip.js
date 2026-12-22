@@ -17,7 +17,7 @@ function packageFiles(video) {
   if (video) plugin.extensions['com.openai'].review.demo_recording_url = video;
   else delete plugin.extensions['com.openai'].review.demo_recording_url;
   return {
-    'plugin.json': JSON.stringify(plugin, null, 2) + '\n',
+    'plugin.json': JSON.stringify(plugin, null, 2).replace(/[^\x00-\x7f]/g, ch => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0')) + '\n',
     'mcp.json': fs.readFileSync(path.join(ROOT, 'mcp.json')),
     'assets/logo.png': fs.readFileSync(path.join(ROOT, 'assets', 'logo.png')),
   };
@@ -27,7 +27,7 @@ async function build(video, out = path.join(ROOT, 'dist', 'linguistpro.zip'), { 
   if (draft) video = '';
   else if (!/^https:\/\/[^\s]+$/.test(String(video || '')) || video === PLACEHOLDER) throw new Error('Pass --video https://… (the demo recording reviewers can open).');
   const zip = new JSZip();
-  for (const [name, body] of Object.entries(packageFiles(video))) zip.file(name, body);
+  for (const [name, body] of Object.entries(packageFiles(video))) zip.file(name, body, { createFolders: false });
   fs.mkdirSync(path.dirname(out), { recursive: true });
   fs.writeFileSync(out, await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }));
   return out;

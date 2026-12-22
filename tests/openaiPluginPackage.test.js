@@ -37,7 +37,7 @@ test('exactly 5 positive and 3 negative cases with the required fields; tools na
   assert.equal(plugin.name, 'linguistpro');
   assert.ok(plugin.keywords.length <= 25);
   for (const lang of ['ru-RU', 'he-IL']) {
-    const tr = oa.publication.translations[lang];
+    const tr = JSON.parse(fs.readFileSync(path.join(dir, 'translations.json'), 'utf8'))[lang];
     assert.ok(tr.subtitle.length <= 30 && tr.description.length <= 4000);
   }
   for (const c of positive) {
@@ -85,6 +85,10 @@ test('a draft build leaves the video out instead of shipping the placeholder', a
   const zip = await JSZip.loadAsync(fs.readFileSync(out));
   const p = JSON.parse(await zip.file('plugin.json').async('string'));
   assert.equal('demo_recording_url' in p.extensions['com.openai'].review, false);
+  assert.equal('translations' in p.extensions['com.openai'].publication, false);
+  assert.deepEqual(p.extensions['com.openai'].interface, oa.interface);
+  assert.deepEqual(Object.keys(zip.files).sort(), ['assets/logo.png', 'mcp.json', 'plugin.json']);
+  assert.ok((await zip.file('plugin.json').async('nodebuffer')).every(byte => byte < 128));
   assert.equal(p.extensions['com.openai'].review.test_cases.positive.length, 5);
 });
 
