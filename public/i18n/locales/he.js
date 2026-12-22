@@ -6185,3 +6185,4 @@ Object.assign(window.I18N_LOCALES.he.mediatheque.videoQueue.repair.targeted, {"m
 Object.assign(window.I18N_LOCALES.he.mediatheque.videoQueue.repair.targeted.editorialClass, {"editorial_model_review":"תיקון מערכתי באמצעות מודל"});
 Object.assign(window.I18N_LOCALES.he.mediatheque.videoQueue.repair.targeted, {"editorialKind":{"minor_filler":"מילת מילוי שולית","word_join":"חיבור / הפרדת מילים","phonetic_spelling":"כתיב פונטי","name_representation":"כתיבת שם"}});
 Object.assign(window.I18N_LOCALES.he.mediatheque.videoQueue.repair.ingress, {"parentEditorialReviewed":"כל יומן המקור נבדק בידי העורך שהוקצה באמצעות מודל, לא בהאזנה אנושית."});
+window.I18N_LOCALES.he.mediatheque.videoQueue.status.owner_deleted = "נמחק על ידי הבעלים";

@@ -455,9 +455,9 @@ const PRECACHE_URLS = [
   // i18n
   "/i18n/index.js",
   "/i18n/index.js?v=999",
-  "/i18n/locales/ru.js?v=1083",
-  "/i18n/locales/en.js?v=1083",
-  "/i18n/locales/he.js?v=1083",
+  "/i18n/locales/ru.js?v=1086",
+  "/i18n/locales/en.js?v=1086",
+  "/i18n/locales/he.js?v=1086",
   // Local DB layer (OPFS + wa-sqlite WASM glue)
   "/db/wa-sqlite.mjs",
   "/db/wa-sqlite.wasm",
