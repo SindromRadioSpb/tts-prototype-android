@@ -10,14 +10,14 @@ function fakeWork(calls) {
   const answer = name => async (userId, ...a) => { calls.push([name, userId, ...a]); return name === 'nextOrder' ? { order: { order_id: 'o1', lines: ['שלום'] } } : name === 'createMaterial' ? (a[0].text === 'אין' ? { ok: false, error: 'CLOUD_CONSENT_REQUIRED' } : { ok: true, status: 'READY', order_id: 'ao_1', text_key: 'assistant:ao_1' }) : { ok: true, tool: name }; };
   return { createStudyChapter: async () => ({ok:true,text_key:'assistant:ao_guide'}), searchMaterials: async (uid, query) => { calls.push(['search', uid, query]); return { ok: true, matches: [{ title: 'Test', text_key: 'assistant:ao_test' }], more: false }; }, nextOrder: answer('nextOrder'), submitPart: answer('submitPart'), finishOrder: answer('finishOrder'), declineOrder: answer('declineOrder'), orderStatus: answer('orderStatus'), createMaterial: answer('createMaterial') };
 }
-async function harness({ receiver, spokenSearch, spokenForms, publicDirectory } = {}) {
+async function harness({ studyProfile, receiver, spokenSearch, spokenForms, publicDirectory } = {}) {
   const calls = [], events = [];
   const app = express();
   let base = '';
   installAssistantMcp(app, {
     origin: () => base,
     oauth: { ...(receiver !== undefined ? { connection: async () => (receiver ? { client_name: receiver, assistant_name: receiver } : null) } : {}), verifyBearer: async req => ({ 'Bearer tok-a': { user_id: 'ua', connection_id: 'c1', client_name: 'dot' }, 'Bearer tok-b': { user_id: 'ub', connection_id: 'c2', client_name: 'x' } })[req.get('authorization')] || null },
-    work: fakeWork(calls), spokenSearch, spokenForms, publicDirectory,
+    work: fakeWork(calls), studyProfile, spokenSearch, spokenForms, publicDirectory,
     videoEdits:Object.fromEntries(['read','preview','apply'].map(name=>[name,async (...args)=>{calls.push(['video:'+name,...args]);return {ok:true};}])),
     event: async (...a) => { events.push(a); },
   });
@@ -93,7 +93,7 @@ test('initialize and tools/list return the personal material tools', async (t) =
   assert.match(guide,/only for explicit playlist requests/);
   assert.match(guide,/ask for confirmation/);
   const list = await h.read(await h.post(h.rpc('tools/list', {})));
-  const tools = ['preview_video_order','read_video_lesson','preview_video_edit','apply_video_edit','change_study_guide','create_material','create_study_chapter','decline_order','finish_order','line_correction_status','next_order','open_line_correction',
+  const tools = ['read_study_profile','preview_video_order','read_video_lesson','preview_video_edit','apply_video_edit','change_study_guide','create_material','create_study_chapter','decline_order','finish_order','line_correction_status','next_order','open_line_correction',
     'order_status','personal_catalog_status','prepare_study_page_upload','preview_personal_catalog','read_study_guide','read_study_page','search_public_materials','read_public_fragment','start_hebrew_practice','prepare_spoken_dialogue','find_spoken_examples','search_personal_lessons','submit_correction','submit_part','undo_line_correction','start_personal_atlas','prepare_personal_atlas_image_upload','personal_atlas_draft_status','submit_personal_atlas_part','validate_personal_atlas','finish_personal_atlas'].sort();
   assert.deepEqual(list.result.tools.map(x => x.name).sort(),tools);
   assert.deepEqual([...TOOL_NAMES].sort(),tools);
@@ -259,4 +259,14 @@ test('the assistant distinguishes an annotated phrase from a word and omits inte
   const r=(await h.call('find_spoken_examples',{query:'ספר'})).body.result.structuredContent;
   assert.deepEqual(r.examples[0].words,[{form:'ספר',reading:'ספר',meaning:null,expression:{hebrew:'בית ספר',meaning:'школа'}}]);
   assert.deepEqual(h.events,[]);assert.deepEqual(h.calls,[]);
+});
+
+test('profile tool is read-only, bound to the verified connection and independent of order events',async t=>{
+  const h=await harness({studyProfile:{read:async principal=>({ok:true,connection:principal.connection_id})}});
+  t.after(h.close);
+  const list=(await h.read(await h.post(h.rpc('tools/list',{})))).result.tools;
+  assert.deepEqual(list.find(tool=>tool.name==='read_study_profile').annotations,{readOnlyHint:true,openWorldHint:false,destructiveHint:false});
+  const result=await h.call('read_study_profile',{section:'summary'},'tok-b');
+  assert.deepEqual(result.body.result.structuredContent,{ok:true,connection:'c2'});
+  assert.deepEqual(h.events,[]);
 });

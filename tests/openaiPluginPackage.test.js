@@ -33,7 +33,7 @@ test('exactly 5 positive and 3 negative cases with the required fields; tools na
   assert.equal(negative.length, 3);
   const mentor = require('../mediaqueue/mentorTools').tools(false);
   const names = new Set([...TOOLS, ...mentor].map(t => t.name));
-  assert.equal(names.size, 42);
+  assert.equal(names.size, 43);
   assert.equal(plugin.name, 'linguistpro');
   assert.ok(plugin.keywords.length <= 25);
   for (const lang of ['ru-RU', 'he-IL']) {

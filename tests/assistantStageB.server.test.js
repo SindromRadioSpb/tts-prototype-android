@@ -130,7 +130,7 @@ test('every MCP tool carries explicit annotations; only order_status is read-onl
   for (const t of TOOLS) {
     for (const k of ['readOnlyHint', 'destructiveHint', 'openWorldHint']) assert.equal(typeof t.annotations[k], 'boolean', t.name + '.' + k);
     assert.equal(t.annotations.openWorldHint, false);
-    assert.equal(t.annotations.readOnlyHint, ['preview_video_order','read_video_lesson','preview_video_edit','read_study_guide','read_study_page', 'search_public_materials','read_public_fragment','start_hebrew_practice','prepare_spoken_dialogue', 'find_spoken_examples', 'search_personal_lessons', 'order_status', 'line_correction_status', 'personal_catalog_status'].includes(t.name), t.name);
+    assert.equal(t.annotations.readOnlyHint, ['read_study_profile','preview_video_order','read_video_lesson','preview_video_edit','read_study_guide','read_study_page', 'search_public_materials','read_public_fragment','start_hebrew_practice','prepare_spoken_dialogue', 'find_spoken_examples', 'search_personal_lessons', 'order_status', 'line_correction_status', 'personal_catalog_status'].includes(t.name), t.name);
     assert.equal(t.annotations.destructiveHint, ['submit_personal_atlas_part','apply_video_edit','change_study_guide','decline_order', 'submit_correction', 'finish_order', 'undo_line_correction'].includes(t.name), t.name);
   }
   assert.doesNotMatch(TOOLS.find(t => t.name === 'submit_part').description, /optional en/);

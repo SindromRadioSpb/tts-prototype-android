@@ -48,7 +48,8 @@ async function check() {
       for (const button of await p.locator('#topics button').all()) {
         await button.click();
         await p.locator('#copy').click();
-        const prompt = await p.locator('#request').textContent();
+        const phrase = p.locator('#phrase');
+        const prompt = await p.locator('#request').textContent() + (await phrase.isVisible() ? '\n\n'+await phrase.inputValue() : '');
         assert.equal(await p.evaluate(()=>window.copied),prompt);
         samples.add(prompt);
         assert.ok((await p.locator('#try').getAttribute('href')).startsWith('/'));
@@ -60,7 +61,20 @@ async function check() {
       assert.equal(await p.locator('#try').getAttribute('href'),'/library.html#room=mytexts');
       await buttons.nth(7).click();
       assert.equal(await p.locator('#try').getAttribute('href'),'/mediatheque.html?space=personal');
+      assert.equal(await p.locator('#phrase').inputValue(),'רגע, אני כבר בא!');
+      await p.locator('#phrase').fill('איפה התחנה?');
+      await p.locator('#copy').click();
+      assert.ok((await p.evaluate(()=>window.copied)).endsWith('איפה התחנה?'));
+      await buttons.nth(5).click();
+      assert.equal(await p.locator('#phrase').inputValue(),'מחר אין לימודים.');
+      await p.locator('#phrase').fill('   ');
+      assert.equal(await p.locator('#copy').isDisabled(),true);
+      await p.locator('#restore').click();
+      assert.equal(await p.locator('#phrase').inputValue(),'מחר אין לימודים.');
+      await buttons.nth(7).click();
+      assert.equal(await p.locator('#phrase').inputValue(),'איפה התחנה?');
       await buttons.nth(3).click();
+      assert.equal(await p.locator('#personalPlan a').getAttribute('href'),'/assistant.html#mentor');
       const plan=await p.locator('#request').textContent();
       assert.doesNotMatch(plan,/плейлист|playlist|פלייליסט/i);
       assert.match(plan,/одну тему для трёх занятий|one theme for three lessons|נושא אחד לשלושה שיעורים/);

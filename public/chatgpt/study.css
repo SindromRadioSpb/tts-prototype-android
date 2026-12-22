@@ -73,3 +73,12 @@ nav a{font-size:15px;padding:0 8px}
   #topics{gap:6px}
   #topics button{font-size:15px;padding:7px 4px;line-height:1.2}
 }
+
+[hidden]{display:none!important}
+#ownSource{margin-bottom:12px}
+#ownSource label{display:block;font-size:15px;font-weight:600}
+.prompt textarea{width:100%;padding:10px;border:1px solid #66867c;border-radius:8px;color:inherit;background:#f8f7f2;font:inherit;resize:vertical}
+#phrase{font:22px/1.5 Arial,sans-serif;margin-top:6px}
+#restore{display:block;padding:0;text-decoration:underline;font-size:14px;color:#146151}
+#copy:disabled{opacity:.5;cursor:default}
+#manualCopy{min-height:150px;margin-bottom:10px}

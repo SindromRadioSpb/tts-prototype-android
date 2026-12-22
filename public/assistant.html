@@ -8,7 +8,7 @@
 <title>LinguistPro — мой ассистент</title>
 <meta name="theme-color" content="#163d44">
 <link rel="stylesheet" href="/css/app-nav.css?v=1070">
-<link rel="stylesheet" href="/css/assistant-page.css?v=1070">
+<link rel="stylesheet" href="/css/assistant-page.css?v=1092">
 </head>
 <body>
 <script src="/js/app-nav.js?v=1070"></script>
@@ -47,6 +47,14 @@
     </details>
   </section>
   <div id="apBody" hidden>
+    <details class="ap-connect" id="mentor">
+      <summary data-study="title">Что видит мой наставник</summary>
+      <p data-study="intro"></p>
+      <p class="ap-muted" data-study="limits"></p>
+      <a id="mentorCloud" href="/library.html#cloud" hidden data-study="cloud"></a>
+      <div id="mentorList"></div>
+      <p id="mentorStatus" role="status"></p>
+    </details>
     <section id="apCatalog" class="ap-connect ap-catalog" hidden aria-labelledby="apCatalogHeading">
       <h2 id="apCatalogHeading" data-i18n="assistantPage.catalogHeading">Проверить раскладку материалов</h2>
       <p id="apCatalogState" role="status" aria-live="polite"></p>
@@ -119,6 +127,7 @@
 <script src="/i18n/locales/en.js?v=1090"></script>
 <script src="/i18n/locales/he.js?v=1090"></script>
 <script src="/i18n/index.js"></script>
-<script src="/js/assistant-page.js?v=1090"></script>
+<script src="/js/assistant-page.js?v=1092"></script>
+<script src="/js/study-access.js?v=1092"></script>
 </body>
 </html>

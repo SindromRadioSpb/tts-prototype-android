@@ -210,6 +210,9 @@
     var guest = me.status === 401 || (me.status === 200 && !me.json?.user);
     show($('apSignin'), guest);
     show($('apError'), !guest && !me.json?.ok);
+    if (guest && /^#mentor(?:=[a-zA-Z0-9_-]+)?$/.test(location.hash)) {
+      $('apSignin').querySelector('a').href='/api/auth/google/start?return='+encodeURIComponent('/assistant.html'+location.hash)+'&mode=login';
+    }
     if (guest && catalogId) {
       var signin=$('apSignin').querySelector('a');
       signin.href='/api/auth/google/start?return='+encodeURIComponent('/assistant.html?catalog_plan='+catalogId)+'&mode=login';

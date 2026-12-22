@@ -14,7 +14,11 @@
     more:['Выбрать пример ↓','Try an example ↓','בחירת דוגמה ↓'],
     hint:['Нажмите на слово, чтобы увидеть перевод','Select a word to see what it means','לחצו על מילה כדי לראות את פירושה'],
     line:['Можно кофе без сахара?','Could I have coffee without sugar?','אפשר קפה בלי סוכר?'],
-    sources:['Открытые тексты и видео можно найти по теме. Для личного материала укажите название урока ассистента или пришлите нужный фрагмент.','Search public texts and videos by topic. For your own material, name an assistant lesson or share a short excerpt.','אפשר לחפש טקסטים וסרטונים ציבוריים לפי נושא. לחומר אישי ציינו שם שיעור שנוצר עם העוזר או צרפו קטע קצר.'],
+    sources:['Выберите пример, скопируйте запрос и вставьте его в ChatGPT.','Choose an example, copy the prompt and paste it into ChatGPT.','בחרו דוגמה, העתיקו את הבקשה והדביקו אותה בשיחה עם ChatGPT.'],
+    access:['Выбрать, что видит наставник','Manage mentor access','בחירת הרשאות לעוזר'],
+    reset:['Вернуть пример','Restore example','שחזור הדוגמה'],
+    message:['Сообщение','Message','הודעה'],
+    subtitle:['Реплика из видео','Line from the video','משפט מהסרטון'],
     choose:['Что хотите попробовать?','What would you like to try?','מה תרצו לנסות?'],
     copy:['Скопировать запрос','Copy prompt','העתקת הבקשה'],
     copied:['Скопировано. Вставьте в чат с LinguistPro.','Copied. Paste into your chat with LinguistPro.','הבקשה הועתקה. הדביקו אותה בשיחה עם LinguistPro.'],
@@ -65,29 +69,52 @@
       ['Study guide','A chapter about the library can include the source page, a translation and a glossary.','Make a private chapter called At the library from the attached page. Keep the page image and add a translation and glossary.','Open the sample page'],
       ['מדריך','פרק על הספרייה יכול לכלול את העמוד המקורי, תרגום ומילון ביטויים.','צור מהעמוד המצורף פרק אישי בשם ״בספרייה״. שמור את התמונה והוסף תרגום ומילון.','פתיחת עמוד לדוגמה']],
     ['/practice.html#lesson=can&scene=0&from=chat',
-      ['План занятий','Пример темы «В кафе»\n1. Попросить воду.\n2. Заказать чай без сахара.\n3. Уточнить, можно ли заплатить наличными.','Посмотри общедоступные корпуса LinguistPro и доступные тебе личные уроки, включая видеоуроки. Предложи одну тему для трёх занятий от простого к сложному. Для каждого укажи цель и ссылку на материал. Если личных уроков не найдёшь, составь план по открытым материалам. Дождись моего подтверждения.','Посмотреть пример первого занятия'],
-      ['Study plan','Sample theme — At the café\n1. Ask for water.\n2. Order tea without sugar.\n3. Ask whether you can pay in cash.','Look at public LinguistPro materials and my available personal lessons, including video lessons. Suggest one theme for three lessons, from easy to more challenging. Give a goal and a link to a resource for each lesson. If no personal lessons match, use public materials. Wait for my confirmation before starting lessons or creating materials.','Preview the first lesson'],
-      ['תוכנית לימוד','דוגמה לנושא ״בבית הקפה״\n1. לבקש מים.\n2. להזמין תה בלי סוכר.\n3. לברר אם אפשר לשלם במזומן.','בדוק את חומרי הלימוד הציבוריים של LinguistPro ואת השיעורים האישיים שזמינים לך, כולל שיעורי וידאו. הצע נושא אחד לשלושה שיעורים מהקל לקשה. לכל שיעור ציין מטרה וקישור לחומר לימוד. אם אין שיעורים אישיים מתאימים, השתמש בחומרים ציבוריים. חכה לאישור שלי לפני תחילת הלימוד או יצירת חומרים.','תצוגה מקדימה של השיעור הראשון']],
+      ['План занятий','Пример темы «В кафе»\n1. Попросить воду.\n2. Заказать чай без сахара.\n3. Уточнить, можно ли заплатить наличными.','Посмотри общедоступные корпуса LinguistPro и доступные тебе личные уроки, включая видеоуроки. Предложи одну тему для трёх занятий от простого к сложному. Для каждого укажи цель и ссылку на материал. Если личных уроков не найдёшь, составь план по открытым материалам. Учти знакомые мне слова и прогресс, если я открыл к ним доступ. Дождись моего подтверждения.','Посмотреть пример первого занятия'],
+      ['Study plan','Sample theme — At the café\n1. Ask for water.\n2. Order tea without sugar.\n3. Ask whether you can pay in cash.','Look at public LinguistPro materials and my available personal lessons, including video lessons. Suggest one theme for three lessons, from easy to more challenging. Give a goal and a link to a resource for each lesson. If no personal lessons match, use public materials. Use my known words and progress if I shared them. Wait for my confirmation before starting lessons or creating materials.','Preview the first lesson'],
+      ['תוכנית לימוד','דוגמה לנושא ״בבית הקפה״\n1. לבקש מים.\n2. להזמין תה בלי סוכר.\n3. לברר אם אפשר לשלם במזומן.','בדוק את חומרי הלימוד הציבוריים של LinguistPro ואת השיעורים האישיים שזמינים לך, כולל שיעורי וידאו. הצע נושא אחד לשלושה שיעורים מהקל לקשה. לכל שיעור ציין מטרה וקישור לחומר לימוד. אם אין שיעורים אישיים מתאימים, השתמש בחומרים ציבוריים. התחשב במילים שאני מכיר ובהתקדמות אם שיתפתי אותן. חכה לאישור שלי לפני תחילת הלימוד או יצירת חומרים.','תצוגה מקדימה של השיעור הראשון']],
     ['/library.html?corpus_work=194&public_snapshot=054740067952d1457039428d822f32047e7b032f83e25b839250f4b1850b3cf8',
       ['Открытые тексты','«Цветочный горшок» Бялика. Начните с названия עציץ פרחים и разберите две строки вместе.','Найди в LinguistPro стихотворение Бялика «עציץ פרחים». Дай ссылку и помоги понять первые две строки по-русски.','Открыть стихотворение'],
       ['Public texts','Start with the title of Bialik’s poem עציץ פרחים (A Flowerpot) and read two lines together.','Find Bialik’s poem עציץ פרחים in LinguistPro. Link to it and explain the first two lines in English.','Open the poem'],
       ['טקסטים ציבוריים','קראו את שתי השורות הראשונות של ״עציץ פרחים״ מאת חיים נחמן ביאליק.','מצא את ״עציץ פרחים״ של ביאליק ב־LinguistPro, שלח קישור והסבר את שתי השורות הראשונות ברוסית.','פתיחת השיר']],
     ['/library.html#room=mytexts',
-      ['Мои тексты','Урок, созданный с ассистентом, можно найти по названию. Из другого личного текста скопируйте в чат только нужный отрывок.','Помоги разобрать мой текст на иврите. Спроси название урока, созданного с ассистентом в LinguistPro, или попроси вставить отрывок. Если нашёл урок, дай ссылку. Разбери присланный отрывок по словам, ничего не меняя.','Открыть мои тексты'],
-      ['My texts','Search by title for a lesson made with the assistant. For other texts, paste only the passage you want to discuss.','Help me read a Hebrew text. Ask for the title of a lesson made with the LinguistPro assistant or a passage I can paste. Link to the lesson if found. Explain the passage I share word by word without changing it.','Open my texts'],
-      ['הטקסטים שלי','אפשר למצוא שיעור שנוצר עם העוזר לפי כותרת. מטקסט אחר הדביקו בשיחה רק את הקטע הרצוי.','עזור לי לקרוא בעברית. בקש את שם השיעור שיצרתי עם העוזר ב־LinguistPro או קטע שאדביק. אם מצאת את השיעור, תן לי קישור. הסבר את הקטע שאשלח מילה במילה בלי לשנות אותו.','פתיחת הטקסטים שלי']],
+      ["Мои тексты","Пример уже в поле. Оставьте сообщение из школы или вставьте свой текст на иврите.","Переведи сообщение на русский. Под каждой строкой напиши, как она читается русскими буквами, и объясни каждое слово.","Открыть мои тексты"],
+      ["My texts","Try this school message or replace it with a Hebrew text of your own.","Translate this message into English. Show how to pronounce each line and explain each word.","Find a text in my library"],
+      ["הטקסטים שלי","נסו הודעה מבית הספר או החליפו אותה בטקסט משלכם בעברית.","תרגם את ההודעה לרוסית. כתוב את ההגייה של כל שורה באותיות רוסיות והסבר כל מילה.","לבחירת טקסט מהספרייה שלי"]],
     ['/speaking.html#q=עכשיו',
       ['Открытые видео','עכשיו значит «сейчас». Послушайте слово в отрывке и ответьте на вопрос מה אתה עושה עכשיו?','Найди примеры слова עכשיו в видео LinguistPro. Подготовь диалог с тремя вопросами и пришли ссылку на упражнение.','Послушать примеры'],
       ['Public videos','עכשיו means “now”. Listen for it in a clip and answer מה אתה עושה עכשיו?','Find examples of עכשיו in Hebrew videos in LinguistPro. Give me a speaking exercise link with three questions.','Hear examples'],
       ['סרטונים ציבוריים','הקשיבו למילה ״עכשיו״ בסרטון וענו לשאלה ״מה אתה עושה עכשיו?״','מצא דוגמאות למילה עכשיו בסרטונים ב־LinguistPro ושלח קישור לתרגיל שיחה עם שלוש שאלות.','האזנה לדוגמאות']],
     ['/mediatheque.html?space=personal',
-      ['Мои видео','Пришлите ссылку из ответа ассистента на ваш видеоурок. Для другого видео вставьте несколько строк субтитров.','Помоги позаниматься по моему видео. Попроси ссылку на видеоурок, созданный с ассистентом LinguistPro, или фрагмент субтитров. Если урок недоступен, работай по присланным строкам. Объясни три выражения и задай один вопрос на иврите. Ничего не меняй.','Открыть личную медиатеку'],
-      ['My videos','Use the lesson link the assistant sent you. For another video, paste a few lines of subtitles.','Ask me for the link to a video lesson made with the LinguistPro assistant or a subtitle excerpt. If the lesson is unavailable, use the lines I share. Explain three expressions and ask one question in Hebrew. Do not edit the lesson.','Open my media library'],
-      ['הסרטונים שלי','שלחו את הקישור לשיעור הווידאו שקיבלתם מהעוזר. לסרטון אחר הדביקו כמה שורות כתוביות.','בקש קישור לשיעור וידאו שיצרתי עם העוזר של LinguistPro או קטע כתוביות. אם השיעור לא זמין, השתמש בשורות שאשלח. הסבר שלושה ביטויים ושאל שאלה אחת בעברית. אל תשנה את השיעור.','פתיחת ספריית המדיה שלי']]
+      ["Мои видео","Разберите готовую реплику или вставьте строку субтитров из своего видео.","Что значит эта реплика по-русски? Напиши, как её произнести, и покажи, как ответить на иврите.","Открыть мои видео"],
+      ["My videos","Try this line of dialogue or replace it with subtitles from your video.","What does this line mean in English? Show me how to say it and how to reply in Hebrew.","Find a video in my library"],
+      ["הסרטונים שלי","נסו את המשפט מהשיחה או החליפו אותו בשורת כתוביות מסרטון שלכם.","מה פירוש המשפט ברוסית? כתוב איך להגות אותו ותן דוגמה לתשובה בעברית.","לבחירת סרטון מהספרייה שלי"]]
   ];
+  const examples = new Map([
+    ['/library.html#room=mytexts', {label:'message', sample:'מחר אין לימודים.'}],
+    ['/mediatheque.html?space=personal', {label:'subtitle', sample:'רגע, אני כבר בא!'}]
+  ]);
+  const phrase = byId('phrase');
+  let current;
+  function changed() {
+    if (current) current.value = phrase.value;
+    byId('copy').disabled = !!current && !phrase.value.trim();
+    byId('restore').hidden = !current || phrase.value === current.sample;
+    byId('manualCopy').hidden = true;
+    byId('manualCopy').value = '';
+    byId('notice').textContent = '';
+  }
+  phrase.oninput = changed;
+  byId('restore').textContent = pick(labels.reset);
+  byId('restore').onclick = () => { phrase.value = current.sample; changed(); phrase.focus(); };
   function choose(index) {
     const [url,...versions] = topics[index];
     const [title,result,prompt,link] = pick(versions);
+    current = examples.get(url);
+    byId('personalPlan').hidden = !url.startsWith('/practice.html#');
+    byId('ownSource').hidden = !current;
+    phrase.value = current ? (current.value ?? current.sample) : '';
+    if (current) byId('phraseLabel').textContent = pick(labels[current.label]);
+    changed();
     byId('task').textContent = title;
     byId('request').textContent = prompt;
     byId('result').textContent = result;
@@ -103,18 +130,19 @@
     byId('topics').append(button);
   });
   choose(0);
+  const copyText = () => byId('request').textContent + (current ? '\n\n'+phrase.value.trim() : '');
   byId('copy').onclick = async () => {
-    const request = byId('request');
-    const prompt = request.textContent;
+    const prompt = copyText();
     try {
       await navigator.clipboard.writeText(prompt);
-      if (request.textContent === prompt) byId('notice').textContent = pick(labels.copied);
+      if (prompt === copyText()) byId('notice').textContent = pick(labels.copied);
     } catch {
-      const range = document.createRange();
-      range.selectNodeContents(request);
-      const selection = window.getSelection();
-      selection.removeAllRanges();
-      selection.addRange(range);
+      if (prompt !== copyText()) return;
+      const field = byId('manualCopy');
+      field.value = prompt;
+      field.hidden = false;
+      field.focus();
+      field.select();
       byId('notice').textContent = pick(labels.select);
     }
   };

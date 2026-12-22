@@ -15,7 +15,7 @@ const exec = (db, s) => new Promise((res, rej) => db.exec(s, e => e ? rej(e) : r
 
 async function harness({ consent = true } = {}) {
   const db = new sqlite3.Database(':memory:');
-  await exec(db, 'PRAGMA foreign_keys=ON;' + mig('020_identity.sql') + mig('122_assistant_orders.sql') + mig('123_assistant_oauth.sql') + mig('124_assistant_display_name.sql') + mig('125_assistant_connection_scope.sql') + mig('130_assistant_receiver.sql'));
+  await exec(db, 'PRAGMA foreign_keys=ON;' + mig('020_identity.sql') + mig('122_assistant_orders.sql') + mig('123_assistant_oauth.sql') + mig('124_assistant_display_name.sql') + mig('125_assistant_connection_scope.sql') + mig('130_assistant_receiver.sql') + mig('143_assistant_study_access.sql'));
   await exec(db, "INSERT INTO users(id, role) VALUES ('ua','learner'),('ub','learner')");
   const app = express();
   let base = '';
@@ -207,4 +207,78 @@ test('page with one assistant shows no choice', async () => {
   const doc = await page({ ok: true, mcp_url: 'u', open_orders: 0, orders: [],
     connection: { client_name: 'Claude', assistant_name: 'Claude' }, connections: [{ client_name: 'Claude', assistant_name: 'Claude', receiver: true }] });
   assert.equal(doc.getElementById('apAssistantsBox').hidden, true);
+});
+
+test('study access is per connection, first party only, independently revocable and expires',async t=>{
+  const h=await harness(); t.after(h.close);
+  const path='/api/me/assistant/study-access';
+  await exec(h.db, "INSERT INTO assistant_connections(connection_id,user_id,client_id,client_name,created_at,scope) VALUES ('one','ua','a','ChatGPT','2026-12-10','orders'),('two','ua','b','ChatGPT','2026-12-11','orders'),('editor','ua','c','Editor','2026-12-11','editor')");
+  const options={connection:'one',catalog:false,words:true,progress:false};
+  const change=body=>h.as('ua','POST',path,body);
+  assert.equal((await h.as(null,'GET',path)).status,401);
+  assert.equal((await h.as('ua','GET',path)).body.connections.length,2);
+  assert.equal((await h.as('ub','POST',path,options)).status,400);
+  assert.equal((await change({...options,connection:'editor'})).status,400);
+  assert.equal((await change({...options,catalog:true})).status,400);
+  const csrf=await fetch(h.base+path,{method:'POST',headers:{'x-test-user':'ua','content-type':'application/json'},body:JSON.stringify(options)});
+  assert.equal(csrf.status,403);
+  const p={user_id:'ua',connection_id:'one'};
+  let clock=Date.now();
+  const graph={manualStatusMap:async()=>({'שלום#noun':'known','לילה':'ignore','at1:private':'known','private-secret':'known'}),
+    getAgentAccessReviewAggregates:async()=>({scheduled_total:9,due_total:4,urgent_total:2,extra:'secret'})};
+  const api=require('../assistant/studyProfile').createStudyProfile({db:h.db,currentGrant:async()=>null,graph,now:()=>clock,display:async key=>key.split('#')[0]});
+  const read=(section='summary',principal=p)=>api.read(principal,{section},h.base);
+  assert.equal((await read()).error,'STUDY_ACCESS_REQUIRED');
+  assert.equal((await change(options)).status,200);
+  assert.deepEqual((await read('words')).words,['שלום']);
+  assert.equal((await read()).review,undefined);
+  assert.equal((await read('catalog')).ok,false);
+  assert.equal((await read('words',{...p,connection_id:'two'})).ok,false);
+  assert.equal((await read('words',{...p,user_id:'ub'})).ok,false);
+  assert.equal((await api.read(p,{user_id:'ub'},h.base)).error,'BAD_PROFILE_REQUEST');
+  assert.equal((await change({...options,words:false,progress:true})).status,200);
+  assert.deepEqual((await read()).review,{scheduled:9,due:4,overdue_by_day:2});
+  assert.equal((await read('words')).ok,false);
+  clock+=31*86400000;
+  assert.equal((await read()).ok,false);
+  clock=Date.now();
+  await change({...options,words:false});
+  assert.equal((await read()).ok,false);
+  await change(options);
+  graph.manualStatusMap=async()=>{await change({...options,words:false});return {'סוד':'known'};};
+  assert.equal((await read('words')).ok,false);
+  await change(options);
+  await h.as('ua','DELETE','/api/me/assistant/connection');
+  assert.equal((await read()).ok,false);
+});
+
+test('study catalog pages include media and atlases without bodies, IDs, notes or foreign artifacts',async t=>{
+  const h=await harness();t.after(h.close);
+  await exec(h.db, "INSERT INTO assistant_connections(connection_id,user_id,client_id,client_name,created_at) VALUES('one','ua','a','ChatGPT','2026-12-10');"+mig('023_learner_artifacts.sql')+mig('129_assistant_personal_atlases.sql'));
+  const {dbRun}=require('../db/newsRepo');
+  await dbRun(h.db,"INSERT INTO assistant_personal_atlases VALUES('ua','pa-1','hash','Atlas','', '{}','{}','{}',0,'2026-12-11')");
+  for(let i=0;i<16;i++){
+    const source=i===0?{audio:{video:{videoId:'abcdefghijk'}}}:i===1?{audio:{media:{mime:'audio/mpeg'}}}:{};
+    const text={title:'Lesson '+i,rows:[{he_plain:'secret'}],notes:'secret',progress:{last_row_idx:0},source_meta:{source}};
+    await dbRun(h.db,"INSERT INTO learner_artifacts(user_id,kind,artifact_key,updated_at,payload_json) VALUES (?,'text_bundle',?,'2026-12-11',?)",[i===15?'ub':'ua','secret-key-'+String(i).padStart(2,'0'),JSON.stringify({texts:[text]})]);
+  }
+  await exec(h.db,mig('050_learner_artifact_meta.sql'));
+  let grant='v1';
+  const api=require('../assistant/studyProfile').createStudyProfile({db:h.db,currentGrant:async()=>grant});
+  const options={connection:'one',catalog:true,words:false,progress:false};
+  const read=offset=>api.read({user_id:'ua',connection_id:'one'},{section:'catalog',offset},h.base);
+  await api.update('ua',options);
+  const page=await read(0);
+  assert.equal(page.items.length,12);
+  assert.deepEqual(page.items.slice(0,4).map(i=>i.kind),['atlas','video','audio','text']);
+  assert.doesNotMatch(JSON.stringify(page),/secret|last_line|finished|abcdefghijk/);
+  const last=await read(page.next_offset);
+  assert.equal(last.items.length,4);
+  assert.equal(last.next_offset,null);
+  assert.doesNotMatch(JSON.stringify(last),/Lesson 15/);
+  await api.update('ua',{...options,progress:true});
+  assert.equal((await read(0)).items[1].last_line,1);
+  grant='new-consent';
+  assert.equal((await read(0)).ok,false);
+  await exec(h.db,mig('down/143_assistant_study_access.sql'));
 });

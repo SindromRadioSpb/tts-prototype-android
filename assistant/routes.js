@@ -40,7 +40,8 @@ function install(rawApp, { db, mentor, spokenSearch, spokenForms, publicDirector
   const atlasDrafts = createAtlasDrafts({consent:atlas.currentGrant,commit:atlas.commit,
     connectionActive:async (u,id)=>!!(await get(d(), "SELECT 1 AS active FROM assistant_connections WHERE user_id=? AND connection_id=? AND scope='orders' AND revoked_at IS NULL",[u,id]))});
   oauth.onRetire(ids=>atlasDrafts.retireConnections(ids));
-  installAssistantMcp(rawApp, { mentor, spokenSearch, spokenForms, publicDirectory, origin, oauth, work, catalog, guides, videoEdits, chapterSources, atlasDrafts, cloudState, event: (orderId, userId, type, detail) => repo.event(orderId, userId, type, detail) });
+  const studyProfile = require('./studyProfile').createStudyProfile({ db, currentGrant: atlas.currentGrant });
+  installAssistantMcp(rawApp, { studyProfile, mentor, spokenSearch, spokenForms, publicDirectory, origin, oauth, work, catalog, guides, videoEdits, chapterSources, atlasDrafts, cloudState, event: (orderId, userId, type, detail) => repo.event(orderId, userId, type, detail) });
 
   const json = express.json({ limit: '256kb' });
   // a correction order carries the device's layer of the rows (≈ 0.5 MB for a 1000-row text)
@@ -148,6 +149,17 @@ function install(rawApp, { db, mentor, spokenSearch, spokenForms, publicDirector
   app.post('/api/me/assistant/catalog/:id/commit', limiter, async (req,res) => {
     const auth = await gate(req,res,{ write:true }); if (!auth) return;
     catalogReply(res, await catalog.commit(auth.user.id,req.params.id));
+  });
+
+  app.get('/api/me/assistant/study-access', limiter, async (req,res) => {
+    const auth=await gate(req,res);
+    if (auth) res.json(await studyProfile.settings(auth.user.id));
+  });
+  app.post('/api/me/assistant/study-access', limiter, json, async (req,res) => {
+    const auth=await gate(req,res,{write:true});
+    if (!auth) return;
+    const result=await studyProfile.update(auth.user.id,req.body);
+    res.status(result.ok?200:400).json(result);
   });
 
   app.get('/api/me/assistant', async (req, res) => {

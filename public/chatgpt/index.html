@@ -7,8 +7,8 @@
 <title>Иврит с ChatGPT · LinguistPro</title>
 <meta name="description" content="Разберите реплику в кафе, попробуйте диалог на иврите и создайте свой урок в LinguistPro через ChatGPT.">
 <link rel="icon" href="/chatgpt/aleph.png">
-<link rel="stylesheet" href="/chatgpt/study.css?v=1091">
-<script defer src="/chatgpt/study.js?v=1091"></script>
+<link rel="stylesheet" href="/chatgpt/study.css?v=1092">
+<script defer src="/chatgpt/study.js?v=1092"></script>
 </head>
 <body>
 <header><a class="brand" href="/" dir="ltr"><img alt="" width="42" height="42" src="/chatgpt/aleph.png">LinguistPro</a>
@@ -36,11 +36,18 @@
 </section>
 <section class="examples" id="examples">
 <h2 data-t="choose">Что хотите попробовать?</h2>
-<p class="sources" data-t="sources">Открытые тексты и видео можно найти по теме. Для личного материала укажите название урока ассистента или пришлите нужный фрагмент.</p>
+<p class="sources" data-t="sources">Выберите пример, скопируйте запрос и вставьте его в ChatGPT.</p>
 <div id="topics" role="group" aria-label="Что хотите попробовать?"></div>
 <div class="sample">
-<div><h3 id="task"></h3><p id="result"></p><a id="try"></a></div>
-<div class="prompt"><p id="request" dir="auto"></p><button id="copy" type="button" data-t="copy">Скопировать запрос</button><span id="notice" role="status"></span></div>
+<div><h3 id="task"></h3><p id="result"></p><a id="try"></a><p id="personalPlan" hidden><a href="/assistant.html#mentor" data-t="access"></a></p></div>
+<div class="prompt"><p id="request" dir="auto"></p>
+<div id="ownSource" hidden>
+  <label for="phrase" id="phraseLabel"></label>
+  <textarea id="phrase" rows="2" dir="auto" lang="he" autocomplete="off" spellcheck="false"></textarea>
+  <button type="button" id="restore"></button>
+</div>
+<textarea id="manualCopy" dir="auto" readonly hidden aria-label="ChatGPT"></textarea>
+<button id="copy" type="button" data-t="copy">Скопировать запрос</button><span id="notice" role="status"></span></div>
 </div>
 </section>
 <section class="steps"><h2 data-t="how">Как начать</h2><ol><li data-t="one"></li><li data-t="two"></li><li data-t="three"></li></ol>

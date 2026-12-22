@@ -69,3 +69,14 @@ code { overflow-wrap:anywhere }
 .ap-example p{flex:1 1 315px;margin:0;font-size:1rem;line-height:1.6}
 .ap-practice summary{min-height:44px;align-content:center;cursor:pointer}
 @media (max-width:480px){.ap-samples .ap-btn{flex:1 1 135px;font-size:.9rem}}
+
+#mentor {scroll-margin-block-start:80px}
+#mentor summary{font-size:1.18rem}
+#mentor fieldset{margin:1.3rem 0 0;padding:14px;border:1px solid var(--rule);min-inline-size:0}
+#mentor legend{font-weight:700;overflow-wrap:anywhere;max-width:100%}
+#mentor label{display:flex;align-items:center;gap:12px;min-height:46px;cursor:pointer;padding:4px 0}
+#mentor input[type=checkbox]{width:20px;height:20px;min-height:0;flex:none;accent-color:var(--action)}
+#mentor .ap-btn{margin:10px 6px 0 0;scroll-margin-block:90px}
+#mentor .ap-btn:disabled{opacity:.55;cursor:default}
+#mentor a{color:var(--action)}
+#mentor [data-target]{border:2px solid var(--action)}
