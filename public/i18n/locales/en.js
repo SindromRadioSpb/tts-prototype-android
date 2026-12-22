@@ -6176,3 +6176,4 @@ Object.assign(window.I18N_LOCALES.en.mediatheque.videoQueue.repair.targeted, {"m
 Object.assign(window.I18N_LOCALES.en.mediatheque.videoQueue.repair.targeted.editorialClass, {"editorial_model_review":"Editorial model correction"});
 Object.assign(window.I18N_LOCALES.en.mediatheque.videoQueue.repair.targeted, {"editorialKind":{"minor_filler":"Minor filler","word_join":"Word spacing / joining","phonetic_spelling":"Phonetic spelling","name_representation":"Name representation"}});
 Object.assign(window.I18N_LOCALES.en.mediatheque.videoQueue.repair.ingress, {"parentEditorialReviewed":"The complete source ledger was reviewed by the assigned editor using a model, not human listening."});
+window.I18N_LOCALES.en.mediatheque.videoQueue.status.owner_deleted = "Deleted by owner";

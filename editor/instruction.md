@@ -25,6 +25,7 @@ _Обновлено: 2026-12-20._
 | Правки опубликованных уроков Медиатеки | `media_corrections_submit`, `media_corrections_journal`, `media_corrections_rollback` | `POST /api/media-queue/editor/corrections` |
 | Кандидаты с каналов: перевод заголовков, «О чём видео», выбор | `media_candidates` → `media_candidates_submit` | «Кандидаты с каналов» |
 | Видео Медиатеки: взять, написать строки, опубликовать урок | `media_take_job` … `media_publish` (ниже) | «Цикл работы» media |
+| Новая редакция уже опубликованного обычного урока | `lesson_revision_assignments`, `lesson_revision_read`, `lesson_revision_source`, `lesson_revision_stage` | Отдельный владелец-одобренный черновик; функции появляются только после выпуска проверки совместимости |
 
 Формат тел правок, карточек и кандидатов — **тот же, что в инструкциях news и media** (поля `batch`, `targets`, `changes`, `expected`, `replacement`; `items` с `fields`; `translations`, `previews`, `picks`). Ключ повтора правки передавай полем `idempotency_key`.
 

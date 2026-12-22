@@ -9,7 +9,7 @@ import '/js/material-open.js?v=815';
 //
 // i18n globals (window.t / applyI18n / appSetLocale) come from i18n/index.js,
 // loaded before this module; <html dir> flips to rtl for Hebrew automatically.
-import * as localDbRaw from '/db/local-db.js?v=1063';
+import * as localDbRaw from '/db/local-db.js?v=1086';
 // O-020: while the canon imports in the background, its long transaction owns the DB worker, and
 // any other BEGIN fails («cannot start a transaction within a transaction» — measured: opening a
 // text then failed for good). Room writes wait for the import; reads and the import itself go
@@ -20,7 +20,7 @@ let _canonDeferred = false;
 const ROOM_DB_WRITES = new Set(['importBundle', 'rebasePublicText', 'reconcileAudioLinks', 'setProgress', 'touchOpened', 'setTextFinished',
   'clearTextFinished', 'setWordStatus', 'saveDerivedNiqqud', 'insertWordContexts', 'createNote', 'upsertAudioAsset',
   'linkSentenceAudio', 'addBookmark', 'removeBookmark', 'recordRecall', 'updateSrsSource', 'commitReviewAttempt',
-  'appendReviewLog', 'commitLearningTargetMark', 'putLearningCompassIngredients', 'putLearningCompassIngredientsBatch', 'deleteLearningCompassGroupCorpus', 'applyAssistantVideoEdit']);
+  'appendReviewLog', 'commitLearningTargetMark', 'putLearningCompassIngredients', 'putLearningCompassIngredientsBatch', 'deleteLearningCompassGroupCorpus', 'applyAssistantVideoEdit', 'applyPublicStructuralRevision']);
 const localDb = new Proxy(localDbRaw, {
   get(target, key) {
     const value = target[key];
@@ -9769,6 +9769,7 @@ async function openReader(textId, title, opts) {
   const reader = $('roomReader'), content = $('roomContent');
   if (!reader) return;
   $('roomDeviceEdition')?.remove();
+  $('readerPublicRowArchive')?.remove();
   const requestedEpoch = opts && Number(opts._readerOpenEpoch);
   const openEpoch = Number.isInteger(requestedEpoch) && requestedEpoch > 0 ? requestedEpoch : ++readerOpenEpoch;
   if (openEpoch !== readerOpenEpoch) return;
@@ -11470,6 +11471,49 @@ async function openPublicCorpusWork(slug, card, openOpts = {}) {
     const localId = got.localId;
     if (!isCurrent()) return;
     await openReader(localId, card.title, Object.assign({}, openOpts, { _readerOpenEpoch: openEpoch, linkIdentity: { public_corpus: String(slug), public_work: String(card.public_work_id) } }));
+    if (isCurrent() && readerTextId===localId && got && typeof localDb.listPublicStructuralArchive==='function') {
+      const archived=await localDb.listPublicStructuralArchive(slug,card.public_work_id).catch(()=>[]);
+      const title=$('readerTitle');
+      if(isCurrent()&&readerTextId===localId&&title&&archived.length){
+        const language=document.documentElement.lang;
+        const loc=(ru,en,he)=>({en,he})[language]||ru;
+        const details=el('details',{attrs:{id:'readerPublicRowArchive'}});
+        details.appendChild(el('summary',{text:loc('Архив строк','Archived rows','ארכיון שורות')}));
+        for(const item of archived){
+          const name=loc('Бывшие строки (только чтение)','Previous rows (read-only)','שורות קודמות (לקריאה בלבד)');
+          const button=el('button',{attrs:{type:'button'},text:name+' · '+item.row_count+' · '+String(item.created_at||'').slice(0,10)});
+          button.addEventListener('click',async()=>{
+            const data=await localDb.readPublicStructuralArchive(String(item.id),slug,card.public_work_id).catch(()=>null);
+            if(!data||!isCurrent())return;
+            const modal=el('dialog',{attrs:{'aria-label':name}});
+            modal.appendChild(el('h2',{text:name}));
+            const close=el('button',{attrs:{type:'button'},text:loc('Закрыть','Close','סגירה')});
+            close.onclick=()=>modal.close();
+            modal.appendChild(close);
+            const plain=v=>typeof v==='string'?v:Array.isArray(v)?v.map(plain).filter(Boolean).join(' '):
+              v&&typeof v==='object'?(typeof v.text==='string'?v.text:Array.isArray(v.content)?plain(v.content):''):'';
+            for(const row of data.rows){
+              const section=el('section');
+              section.appendChild(el('p',{attrs:{dir:'rtl',lang:'he'},text:row.he_plain||''}));
+              section.appendChild(el('p',{text:row.ru||''}));
+              for(const b of data.bookmarks.filter(x=>x.sentence_id===row.id)){
+                section.appendChild(el('p',{text:loc('Закладка','Bookmark','סימנייה')+(b.note?': '+b.note:'')}));
+              }
+              for(const n of data.notes.filter(x=>x.sentence_id===row.id)){
+                let content='';try{content=plain(JSON.parse(n.body_json));}catch(_){}
+                section.appendChild(el('p',{text:[n.title||loc('Заметка','Note','הערה'),content].filter(Boolean).join(': ')}));
+              }
+              modal.appendChild(section);
+            }
+            modal.addEventListener('close',()=>modal.remove(),{once:true});
+            document.body.appendChild(modal);
+            modal.showModal();
+          });
+          details.appendChild(button);
+        }
+        title.after(details);
+      }
+    }
     return isCurrent() && readerTextId === localId && readerRows.length > 0;
     }, isCurrent);
   } catch (error) {

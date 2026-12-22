@@ -601,6 +601,57 @@
     await idbPut(put);
     return res;
   }
+  // Structural projections retain the local occurrence ID. Carry learner
+  // overrides to a new content key only when the exact unpointed token sequence agrees.
+  async function rememberStructural(layer, rows, canonical, priorRows) {
+    if(!layer||layer.schema!==LAYER_SCHEMA||!Array.isArray(layer.rows))return {stored:0,rejected:1};
+    const byOrder=new Map(rows.map((r,i)=>[orderOf(r,i),r]));
+    const priorById=new Map((priorRows||[]).map(r=>[r.id,r]));
+    const todo=[], seen=new Set();
+    let rejected=0;
+    for(const e of layer.rows){
+      const row=byOrder.get(Number(e.order_index)), before=priorById.get(row?.id);
+      const p=rowPayloadFromData(row), expected=rowPayloadFromData(canonical[e.order_index]);
+      if(!p||!expected||expected.key!==e.key||!validEntry(e,p.words.length)||seen.has(p.storageKey)||
+         p.words.map(w=>w.w).join(' ')!==expected.words.map(w=>w.w).join(' ')){rejected++;continue;}
+      seen.add(p.storageKey);
+      const prev=rowPayloadFromData(before);
+      const equivalent=prev && p.words.length===prev.words.length&&p.words.every((w,i)=>w.surface===prev.words[i].surface);
+      todo.push({e,p,prev:equivalent?prev:null});
+    }
+    const store=await idb();
+    if(!store)return {stored:0,rejected:rejected+todo.length};
+    const write=[];
+    if(todo.length)await new Promise((resolve,reject)=>{
+      const tx=store.transaction('rows','readwrite'), st=tx.objectStore('rows');
+      tx.oncomplete=resolve;
+      tx.onabort=tx.onerror=()=>reject(tx.error||Error('Gloss write failed'));
+      for(const {e,p,prev} of todo){
+        const own=st.get(p.storageKey), prior=prev?st.get(prev.storageKey):null;
+        let left=prior?2:1;
+        const finished=()=>{
+          if(--left)return;
+          const val={glosses:e.glosses.map(portableGloss),mwe:(e.mwe||[]).map(m=>({from:m.from,to:m.to,gloss:m.gloss})),
+            model:String(e.model||''),at:Date.now(),imported:true};
+          const apply=mine=>{if(mine&&!mine.shared&&validEntry(mine,p.words.length))mine.glosses.forEach((g,i)=>{
+            if(g?.manual===true&&val.glosses[i])val.glosses[i]={...g,ai_gloss:val.glosses[i].ai_gloss??val.glosses[i].gloss,ai_wrong_hint:!!(val.glosses[i].ai_wrong_hint??val.glosses[i].wrong_hint)};
+          });};
+          if(prior)apply(prior.result);
+          apply(own.result);
+          st.put(val,p.storageKey);write.push([p.storageKey,val]);
+        };
+        own.onsuccess=finished;
+        if(prior)prior.onsuccess=finished;
+      }
+    });
+    const check=await idbGet(write.map(x=>x[0]));
+    let stored=0;
+    for(const [k,v] of write){
+      if(JSON.stringify(check[k])!==JSON.stringify(v)){rejected++;continue;}
+      mem.set(k,v);stored++;
+    }
+    return {stored,rejected};
+  }
   // A published layer row was taken away (dot's correction rolled back): drop the copy this device imported for those
   // rows. A row the learner corrected by hand (any manual gloss) stays. orderIndexes: rows the publication no longer has.
   async function forgetImported(orderIndexes, rows) {
@@ -651,7 +702,7 @@
     bindRows: bindRows,
     hydrateDataRows: rows => hydratePayloads((rows || []).map(rowPayloadFromData).filter(Boolean)),
     rowPayload: rowPayload, rowPayloadFromData: rowPayloadFromData, lookup: lookup, ensureDataRows: ensureDataRows, estimateDataRows: estimateDataRows, glossCard: glossCard,
-    portable: portable, remember: remember, LAYER_SCHEMA: LAYER_SCHEMA, wordAt: wordAt, wordAtData: wordAtData, setOccurrenceGloss: setOccurrenceGloss, hydrate: hydrate, ensureRows: ensureRows,
+    portable: portable, remember: remember, rememberStructural: rememberStructural, LAYER_SCHEMA: LAYER_SCHEMA, wordAt: wordAt, wordAtData: wordAtData, setOccurrenceGloss: setOccurrenceGloss, hydrate: hydrate, ensureRows: ensureRows,
     paintRow: paintRow, paintWord: paintWord, paintMount: paintMount, startLazy: startLazy, stopLazy: stopLazy,
     estimate: estimate, runWholeText: runWholeText, USD_PER_1K_WORDS: USD_PER_1K_WORDS, _mem: mem,
   };

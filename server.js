@@ -1399,8 +1399,9 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/tutor-notebook.js?v=718",
   "/js/tutor-panel.js?v=9",
   "/js/tutor-practice.js?v=2",
-  "/db/db-worker-runtime.js?v=1063",
+  "/db/db-worker-runtime.js?v=1086",
   "/db/assistant-video-edit.mjs?v=1",
+  "/db/public-structural-revision.mjs?v=1",
   "/db/material-read.js?v=1009",
   "/db/sqlite-api.js?v=1063",
   "/db/operation-lease.js?v=1063",
@@ -1455,9 +1456,10 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/dictionary-workbook.js?v=763",
   "/js/dictionary-ui.js?v=1063",
   "/css/mediatheque.css?v=1083",
-  "/js/mediatheque-ui.js?v=1085",
-  "/js/mediatheque-video-queue.js?v=1083",
-  "/js/mentor-library.js?v=1085",
+  "/js/mediatheque-ui.js?v=1086",
+  "/js/mediatheque-video-queue.js?v=1086",
+  "/js/mentor-library.js?v=1086",
+  "/js/mediatheque-lesson-revisions.js?v=1",
   "/js/mediatheque-placement.js?v=929",
   "/js/mediatheque-core.js",
   "/js/mediatheque-editorial-core.js",
@@ -1543,7 +1545,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/catalog-discovery-core.js?v=975",
   "/js/catalog-discovery-ui.js?v=971",
   "/js/benyehuda-learning-edition.js?v=731",
-  "/js/corpus-materialize.js?v=1071",
+  "/js/corpus-materialize.js?v=1086",
   "/js/work-parts.js?v=820",
   "/js/work-zip.js?v=810",
   "/js/benyehuda-learning-niqqud.js?v=734",
@@ -1573,7 +1575,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/db/fresh-media-hall-session.mjs?v=1",
   "/db/fresh-media-snapshot.mjs?v=1",
   "/db/fresh-media-receipt.mjs?v=1",
-  "/js/library-ui.js?v=1071",
+  "/js/library-ui.js?v=1086",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-prefs.js?v=920",
@@ -1619,7 +1621,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/pealim-function-links.js?v=802",
   "/js/ru-forms.js?v=739",
   "/js/word-gloss.js?v=908",
-  "/js/word-gloss-ai.js?v=1020",
+  "/js/word-gloss-ai.js?v=1086",
   "/js/atlas-context-contract.js?v=879",
   "/js/atlas-context-addressed.js?v=879",
   "/js/atlas-context-rc32-loader.js?v=879",
@@ -1632,8 +1634,8 @@ const SHELL_INTEGRITY_PATHS = [
   "/css/studio-catalog.css?v=1052",
   "/js/studio-topics.js?v=1009",
   "/js/studio-catalog.js?v=1052",
-  "/db/local-db.js?v=1063",
-  "/db/migrations.js?v=1009",
+  "/db/local-db.js?v=1086",
+  "/db/migrations.js?v=1086",
   "/db/db-worker.js",
   "/db/vfs-order.js",
   "/js/mentor-connection-core.js?v=414",
@@ -1672,9 +1674,9 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/table-niqqud-normalizer.js?v=735",
   "/js/product-telemetry.js?v=669",
   "/i18n/index.js?v=999",
-  "/i18n/locales/ru.js?v=1083",
-  "/i18n/locales/en.js?v=1083",
-  "/i18n/locales/he.js?v=1083",
+  "/i18n/locales/ru.js?v=1086",
+  "/i18n/locales/en.js?v=1086",
+  "/i18n/locales/he.js?v=1086",
 ];
 let shellIntegrityCache = null;
 function shellIntegrity() {
@@ -4948,6 +4950,21 @@ require('./mediaqueue/mentorRoutes').mountMentorRoutes(app, {
   limit:makeRateLimiter({windowMs:60000,max:100,name:'mentor-library'}),
   uploadLimit:makeRateLimiter({windowMs:60000,max:180,name:'mentor-device'})
 });
+// A separate owner-reviewed lesson revision, never a resurrection of a published
+// or deleted ASR job. Activation is gated until structural reader continuity,
+// old-client refusal and server rollback pass the release acceptance tests.
+const LESSON_STRUCTURAL_REVISION_READY = true;
+const lessonRevisionsEnabled = () => LESSON_STRUCTURAL_REVISION_READY;
+let _lessonRevisions;
+const lessonRevisions = () => _lessonRevisions || (_lessonRevisions = require('./mediaqueue/lessonRevisions').createLessonRevisionService({
+  db: require('./db/sqlite').getDb(), repo: getPublicationRepo(), queue: mediaQueue(),
+  ownerActor: mediaOwnerActor, editorTargets: uid => mentorLibrary().taskOptions(uid),
+}));
+require('./mediaqueue/lessonRevisionRoutes').mountLessonRevisionRoutes(app, {
+  service: lessonRevisions, enabled: lessonRevisionsEnabled, requireUser, requireCsrf,
+  editorAuth: () => newsStore().auth, ownerActor: mediaOwnerActor,
+  limit: makeRateLimiter({windowMs:60000,max:100,name:'lesson-revisions'}),
+});
 // «Разложить» (spec 2026-11-28): hourly, «Видео дня» keeps 5 days; unplaced materials move to «Нераспределённые».
 const sweepMediaDaily = () => mediaOwnerActor().then(owner => getPublicationRepo().sweepMediathequeDaily(owner))
   .then(r => { if (r.expired.length) console.log("[media-daily] swept", { expired: r.expired.length, unsorted: r.unsorted.length }); })
@@ -5109,6 +5126,7 @@ const editorWorkspace = () => _editorWorkspace || (_editorWorkspace = require(".
 setInterval(() => { try { editorWorkspace().sweep(); } catch (e) { console.warn("[editor-work] sweep failed:", e && e.message); } }, 3600 * 1000).unref();
 editorConnector = require("./editor/routes").installEditorConnector(app, {
   mentor: () => mentorLibrary(),
+  lessonRevisions, lessonRevisionsEnabled,
   origin: (req) => (req.hostname === "localhost" ? `http://localhost:${PORT}` : "https://linguistpro.kolosei.com"),
   oauth: assistantApi.oauth,
   editorAuth: () => newsStore().auth,
@@ -5171,6 +5189,7 @@ function publicCorpusNotFound(res, cacheControl = "public, max-age=30, must-reva
 async function publicCorpusRead(res, action) {
   try { return await action(getPublicationRepo()); }
   catch (error) {
+    if (error?.code === "CLIENT_UPGRADE_REQUIRED") return res.set("Cache-Control","no-store").status(409).json({ok:false,error:error.code});
     if (error && (error.code === "CORPUS_NOT_FOUND" || error.code === "PUBLICATION_INPUT_INVALID"
       || error.code === "PHYSICS_LEARNING_SUPPORT_NOT_FOUND"
       || error.code === "MATERIALS_PB2_LEARNING_SUPPORT_NOT_FOUND")) return publicCorpusNotFound(res);
@@ -5347,7 +5366,7 @@ app.get("/api/public-corpora/:slug/works", rlPublicCorpusRead, (req, res) => pub
 }));
 app.get("/api/public-corpora/:slug/works/:workId", rlPublicCorpusRead, (req, res) => publicCorpusRead(res, async repo => {
   const withEvidence = req.query.evidence === "1";
-  const published = await repo.getPublicWork(req.params.slug, req.params.workId, { fieldEvidence: withEvidence });
+  const published = await repo.getPublicWork(req.params.slug, req.params.workId, { fieldEvidence:withEvidence, requireClientCapability:true, structuralRowsV1:req.query.structural_rows_v1==="1", structuralFrom:typeof req.query.structural_from==="string"?req.query.structural_from:null });
   // Под одним workId публикуются новые снимки (правка карточки, повторный импорт архива):
   // неизменяем только адрес конкретного снимка, без него — ревалидация по ETag.
   const wanted = String(req.query.snapshot || "").toLowerCase();
@@ -5356,7 +5375,7 @@ app.get("/api/public-corpora/:slug/works/:workId", rlPublicCorpusRead, (req, res
     return res.status(409).json({ ok: false, error: "PUBLIC_WORK_CHANGED" });
   }
   publicCorpusEtag(res, published.item.snapshot_sha256 + (withEvidence ? "-fields-v1" : ""));
-  res.set("Cache-Control", wanted ? "public, max-age=31536000, immutable" : "public, max-age=0, must-revalidate");
+  res.set("Cache-Control", published.item.snapshot?.library?.texts?.[0]?.source_meta?.structural_rows_v1 === true ? "no-store" : wanted ? "public, max-age=31536000, immutable" : "public, max-age=0, must-revalidate");
   return res.json({ ok: true, schema_version: "public_corpus_work.1.0.0", ...published });
 }));
 function materialsPb2LearningSupportPublicReadEnabled() {
@@ -5458,7 +5477,7 @@ app.get("/api/public-corpora/:slug/assets/:assetKey", rlPublicCorpusRead, (req, 
   return res.sendFile(found.absolute_path);
 }));
 app.get("/api/public-corpora/:slug/package", rlPublicCorpusRead, (req, res) => publicCorpusRead(res, async repo => {
-  const found = await repo.getPublicPackage(req.params.slug);
+  const found = await repo.getPublicPackage(req.params.slug, {requireClientCapability:true,structuralRowsV1:req.query.structural_rows_v1==="1"});
   publicCorpusEtag(res, found.edition.package_sha256);
   res.set("Cache-Control", "public, max-age=30, must-revalidate");
   res.set("X-Publication-Package-Complete", found.edition.package_complete ? "true" : "false");

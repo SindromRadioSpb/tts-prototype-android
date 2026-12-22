@@ -21,6 +21,7 @@ const MaterialArchive = require('../publication/materialArchive');
 const RowWordTiming = require('../public/js/row-word-timing.js');
 const RowCorrections = require('../publication/rowCorrections');
 const Continuity = require('../publication/continuity');
+const Structural = require('../publication/structuralContinuity');
 
 const PERMISSIONS = Object.freeze([
   ["PUBLIC_READ", "public_read_allowed"],
@@ -493,6 +494,16 @@ function createPublicationRepo(options = {}) {
     return { ready: result.ready, blockers: result.blockers, item_count: result.item_count, included_assets: result.included_assets, asset_missing: result.asset_missing, package_complete: result.package_complete, draft_version: Number(result.draft.version) };
   }
 
+  async function enforceRevisionPublication(draft, opts) {
+    const protectedBy = await dbGet(database,`SELECT idempotency_key FROM publication_idempotency
+      WHERE operation='STAGE_VIDEO_WORK_REVISION' AND json_extract(result_json,'$.draftId')=?`,
+      [draft.draft_id]);
+    if (protectedBy && (opts.revisionStageKey !== protectedBy.idempotency_key || typeof opts.revisionCommit !== "function"))
+      fail("MATERIAL_REVISION_DRAFT_PROTECTED",409);
+    if (!protectedBy && opts.revisionCommit) fail("MATERIAL_REVISION_DRAFT_PROTECTED",409);
+  }
+
+  const beforeDeletionCommit = Symbol('beforeDeletionCommit');
   async function publish(actor, corpusId, input, opts = {}) {
     await corpusForActor(actor, corpusId);
     const expectedVersion = Number(input && input.expectedVersion);
@@ -505,6 +516,7 @@ function createPublicationRepo(options = {}) {
       const prior = await existingIdempotency(actor, "PUBLISH", key, hash);
       if (prior) return prior;
       const checked = await computeDraft(actor, corpusId, expectedVersion);
+      await enforceRevisionPublication(checked.draft,opts);
       if (!checked.ready) fail(checked.blockers[0] && checked.blockers[0].code || "RIGHTS_REVIEW_REQUIRED", 409);
       const editionNumber = Number((await dbGet(database, "SELECT COALESCE(MAX(edition_number),0)+1 n FROM published_corpus_editions WHERE corpus_id=?", [checked.corpus.corpus_id])).n);
       const editionId = id("ed_");
@@ -582,6 +594,7 @@ function createPublicationRepo(options = {}) {
         const receipt = await transaction(async () => {
           const locked = await activeDraft(actor, corpusId, expectedVersion);
           if (locked.draft.draft_id !== checked.draft.draft_id) fail("DRAFT_VERSION_CONFLICT", 409);
+          await enforceRevisionPublication(locked.draft,opts);
           const idem = await existingIdempotency(actor, "PUBLISH", key, hash);
           if (idem) return idem;
           await dbRun(database, `INSERT INTO published_corpus_editions(edition_id,corpus_id,edition_number,source_draft_id,manifest_json,manifest_sha256,item_count,asset_count,asset_missing,package_complete,package_path,package_bytes,package_sha256,published_by,published_at)
@@ -600,6 +613,8 @@ function createPublicationRepo(options = {}) {
           await dbRun(database, "UPDATE publication_drafts SET state='PUBLISHED',updated_by=?,updated_at=? WHERE draft_id=?", [actorId(actor), now(), checked.draft.draft_id]);
           await appendEvent(actor, checked.corpus.corpus_id, "PUBLISHED", { editionId, idempotencyKey: key, detail: { edition_number: editionNumber, item_count: manifestItems.length, asset_count: stagedAssets.length, asset_missing: checked.asset_missing } });
           const out = { corpus_id: checked.corpus.corpus_id, slug: checked.corpus.slug, edition_id: editionId, edition_number: editionNumber, manifest_sha256: manifestSha256, item_count: manifestItems.length, asset_count: stagedAssets.length, asset_missing: checked.asset_missing, package_complete: checked.package_complete, package_bytes: packageBytes, package_sha256: packageSha256, canonical_committed: true, cache_warm: "NOT_ATTEMPTED" };
+          if (opts.revisionCommit) await opts.revisionCommit(database, out, locked.corpus);
+          if (opts[beforeDeletionCommit]) await opts[beforeDeletionCommit]();
           await saveIdempotency(actor, "PUBLISH", key, hash, out);
           return out;
         });
@@ -826,6 +841,8 @@ function createPublicationRepo(options = {}) {
     const item = await dbGet(database, `SELECT * FROM published_corpus_edition_items WHERE edition_id=? AND public_work_id=? AND public_read_allowed=1`, [published.edition.edition_id, cleanId(workId, "CORPUS_NOT_FOUND")]);
     if (!item) fail("CORPUS_NOT_FOUND", 404);
     const snapshot = parseJson(item.snapshot_json);
+    if (options.requireClientCapability && snapshot?.library?.texts?.[0]?.source_meta?.structural_rows_v1 === true && !options.structuralRowsV1)
+      fail("CLIENT_UPGRADE_REQUIRED",409);
     const referenced = new Set();
     (function collect(value) {
       if (!value || typeof value !== "object") return;
@@ -848,7 +865,11 @@ function createPublicationRepo(options = {}) {
       if (fieldEvidenceCache.size >= 8) fieldEvidenceCache.delete(fieldEvidenceCache.keys().next().value);
       fieldEvidenceCache.set(evidenceKey, fieldEvidence);
     }
-    const continuity = await continuityFor(slug, item.public_work_id, item.snapshot_sha256);
+    let continuity = await continuityFor(slug, item.public_work_id, item.snapshot_sha256);
+    if (snapshot?.library?.texts?.[0]?.source_meta?.structural_rows_v1 === true) {
+      const structural = await Structural.structuralFor(database,{slug,workId:item.public_work_id,snapshot,snapshotHash:item.snapshot_sha256,from:options.structuralFrom});
+      if (structural) continuity={...continuity,structural_v1:structural};
+    }
     return { ...published, item: { ...item, snapshot, snapshot_json: undefined }, assets, field_evidence: fieldEvidence, ...(continuity ? { continuity } : {}) };
   }
   // Older snapshots of this lesson that differ from it only in row texts (dot corrections, card edits), newest first,
@@ -931,12 +952,16 @@ function createPublicationRepo(options = {}) {
     if (!built) fail("CORPUS_NOT_FOUND", 404);
     return built;
   }
-  async function getPublicPackage(slug) {
+  async function getPublicPackage(slug, options = {}) {
     const clean = cleanSlug(slug);
     const edition = await dbGet(database, `SELECT e.edition_id,e.corpus_id,e.manifest_json,e.package_path,e.package_bytes,e.package_sha256,e.package_complete,e.asset_missing
       FROM published_corpora c JOIN published_corpus_editions e ON e.edition_id=c.current_edition_id
      WHERE c.slug=? AND c.status='PUBLISHED'`, [clean]);
     if (!edition) fail("CORPUS_NOT_FOUND", 404);
+    if (options.requireClientCapability && !options.structuralRowsV1 &&
+        await dbGet(database,`SELECT 1 ok FROM published_corpus_edition_items WHERE edition_id=?
+          AND json_extract(snapshot_json,'$.library.texts[0].source_meta.structural_rows_v1')=1 LIMIT 1`,[edition.edition_id]))
+      fail("CLIENT_UPGRADE_REQUIRED",409);
     let found;
     try { found = await ensurePackage(edition); }
     catch (error) { if (error && error.code === "PUBLICATION_ASSET_INVALID") throw error; fail("CORPUS_NOT_FOUND", 404); }
@@ -980,7 +1005,7 @@ function createPublicationRepo(options = {}) {
       await dbRun(database, `UPDATE published_corpora SET current_edition_id=?,status=?,updated_by=?,updated_at=? WHERE corpus_id=?`, [target, target ? "PUBLISHED" : "WITHDRAWN", actorId(actor), now(), corpus.corpus_id]);
       await appendEvent(actor, corpus.corpus_id, eventType, { editionId: target || corpus.current_edition_id, idempotencyKey: key, reasonCode });
       return target ? { corpus_id: corpus.corpus_id, edition_id: target, restored: eventType === "RESTORED", rolled_back: eventType === "POINTER_ROLLED_BACK" } : { corpus_id: corpus.corpus_id, withdrawn: true };
-    }).then(async out => { await prunePackages({ apply: true, corpusId }).catch(() => {}); return out; });
+    }, opts?.beforePointerCommit).then(async out => { await prunePackages({ apply: true, corpusId }).catch(() => {}); return out; });
   }
   const withdraw = (actor, corpusId, input, opts) => pointerMutation(actor, corpusId, "WITHDRAW", "WITHDRAWN", input, opts);
   const restore = (actor, corpusId, input, opts) => pointerMutation(actor, corpusId, "RESTORE", "RESTORED", input, opts);
@@ -1420,6 +1445,7 @@ function createPublicationRepo(options = {}) {
       if (purgedSlug) {
         await dbRun(database, "UPDATE publication_corrections SET before_text=NULL,after_text=NULL,defect=NULL WHERE slug=? AND public_work_id=?", [purgedSlug, workId]);
         await dbRun(database, "DELETE FROM publication_snapshot_lineage WHERE slug=? AND public_work_id=?", [purgedSlug, workId]);
+      await Structural.purgeStructural(database,purgedSlug,workId);
       }
       const current = (await dbGet(database, "SELECT current_edition_id FROM published_corpora WHERE corpus_id=?", [corpusId])).current_edition_id;
       const editions = [...new Set(editionRows.map(r => r.edition_id))].filter(e => e !== current);
@@ -1484,17 +1510,48 @@ function createPublicationRepo(options = {}) {
       return { dropped: true };
     });
   }
+  // Mark only the exact previously linked work after the owner command has made it absent.
+  // Keep the reference as a tombstone; old jobs can never transition back to active.
+  const markDeletedMediaWork = async (actor, corpus, workId) => {
+    // Publication-only installations/fixtures do not have queue and mentor tables.
+    if (!await dbGet(database,"SELECT 1 ok FROM sqlite_master WHERE type='table' AND name='mentor_tasks'")) return;
+    const stamp = now();
+    await dbRun(database, `UPDATE media_jobs SET status='owner_deleted',error_code=NULL,error_detail=NULL,
+      dot_editor_id=NULL,dot_lease_until=NULL,dot_lease_generation=NULL,
+      updated_at=MAX(?,COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ',MAX(media_jobs.updated_at,COALESCE(
+        (SELECT MAX(t.updated_at) FROM mentor_tasks t WHERE t.job_id=media_jobs.job_id AND t.audience='public'),
+        media_jobs.updated_at)),'+0.001 seconds'),''))
+      WHERE published_slug=? AND published_work_id=? AND status IN ('published','withdrawn')
+      AND NOT EXISTS(SELECT 1 FROM published_corpora c JOIN published_corpus_edition_items ei
+        ON ei.edition_id=c.current_edition_id WHERE c.corpus_id=? AND c.status='PUBLISHED'
+        AND ei.public_work_id=? AND ei.public_read_allowed=1)`,
+      [stamp, corpus.slug, workId, corpus.corpus_id, workId]);
+    await dbRun(database, `UPDATE mentor_tasks SET status='owner_deleted',updated_at=MAX(updated_at,
+      (SELECT j.updated_at FROM media_jobs j WHERE j.job_id=mentor_tasks.job_id))
+      WHERE audience='public' AND status<>'owner_deleted' AND job_id IN (SELECT job_id FROM media_jobs
+        WHERE status='owner_deleted' AND published_slug=? AND published_work_id=?)`, [corpus.slug,workId]);
+    // Fence pointer rollback immediately if physical/history cleanup has not finished.
+    await dbRun(database, `INSERT OR IGNORE INTO published_corpus_edition_purges
+      (edition_id,public_work_id,corpus_id,purged_by,purged_at)
+      SELECT ei.edition_id,ei.public_work_id,e.corpus_id,?,? FROM published_corpus_edition_items ei
+      JOIN published_corpus_editions e ON e.edition_id=ei.edition_id
+      WHERE e.corpus_id=? AND ei.public_work_id=? AND EXISTS(SELECT 1 FROM media_jobs j
+        WHERE j.status='owner_deleted' AND j.published_slug=? AND j.published_work_id=?)`,
+      [actorId(actor),stamp,corpus.corpus_id,workId,corpus.slug,workId]);
+  };
   async function deleteOneMaterial(actor, ref, baseKey, fault) {
     const { corpus, item, workId } = await managedWork(ref);
     const k = step => (baseKey + ":" + workId + ":" + step).slice(0, 200);
     let archived = false;
+    const stampDeletion = () => markDeletedMediaWork(actor, corpus, workId);
     if (item) {
       const state = await draftState(corpus, workId);
       if (state.kind === "foreign") fail("DRAFT_VERSION_CONFLICT", 409);
       const count = Number((await dbGet(database, "SELECT COUNT(*) n FROM published_corpus_edition_items WHERE edition_id=?", [corpus.current_edition_id])).n);
       if (count === 1) {
         if (state.draft) await closeDraft(actor, state.draft, k("close-draft"));
-        await withdraw(actor, corpus.corpus_id, { reasonCode: "MATERIAL_DELETED" }, { idempotencyKey: k("withdraw") });
+        await withdraw(actor, corpus.corpus_id, { reasonCode: "MATERIAL_DELETED" },
+          { idempotencyKey: k("withdraw"), beforePointerCommit: stampDeletion });
         archived = true;
       } else {
         // Элемент черновика не удаляется: каскад на append-only факты прав его запрещает.
@@ -1503,13 +1560,15 @@ function createPublicationRepo(options = {}) {
         if (state.kind !== "without") await createRevisionDraft(actor, corpus.corpus_id, { idempotencyKey: k("draft") }, workId);
         if (fault === "draft") fail("FAULT_AFTER_DRAFT", 500);
         const draft = await activeDraftRow(corpus.corpus_id);
-        await publish(actor, corpus.corpus_id, { expectedVersion: Number(draft.version) }, { idempotencyKey: k("publish") });
+        await publish(actor, corpus.corpus_id, { expectedVersion: Number(draft.version) },
+          { idempotencyKey: k("publish"), [beforeDeletionCommit]: stampDeletion });
       }
       if (fault === "publish") fail("FAULT_AFTER_PUBLISH", 500);
     } else {
       const known = await dbGet(database, `SELECT 1 ok FROM published_corpus_edition_items ei JOIN published_corpus_editions e ON e.edition_id=ei.edition_id
         WHERE e.corpus_id=? AND ei.public_work_id=?`, [corpus.corpus_id, workId]);
       if (!known) fail("MATERIAL_NOT_FOUND", 404);
+      await serialize(() => transaction(stampDeletion));
     }
     await purgeWork(actor, corpus.corpus_id, workId, { idempotencyKey: k("purge") });
     const cleaned = await cleanupPurgedFiles(corpus.corpus_id, workId);
@@ -1548,7 +1607,7 @@ function createPublicationRepo(options = {}) {
     const r = await dbRun(database, "UPDATE publication_drafts SET state='ARCHIVED',updated_by=?,updated_at=? WHERE corpus_id=? AND state='ACTIVE'", [actorId(actor), now(), corpusId]);
     return { abandoned: r.changes > 0 };
   }
-  async function deleteMediathequeMaterials(actor, input, opts = {}) {
+  const deleteMediathequeMaterials = (actor, input, opts = {}) => mediathequeExclusive(async () => {
     mediathequeOwner(actor);
     const base = idemKey(opts.idempotencyKey), items = Array.isArray(input && input.items) ? input.items : [];
     if (!items.length || items.length > 200) fail("PUBLICATION_INPUT_INVALID", 400);
@@ -1564,7 +1623,7 @@ function createPublicationRepo(options = {}) {
       }
     }
     return out;
-  }
+  });
 
   // Меняются только присланные поля: каталог отдаёт описание усечённым, и полная перезапись
   // по предзаполненной форме молча обрезала бы его.
@@ -1770,6 +1829,188 @@ function createPublicationRepo(options = {}) {
     }
     return { draft, usable: true };
   }
+  // Same-work video revisions do not use archive content root as a new work id.
+  // Non-public, detached (hidden from the shelf), purged and local-media works
+  // fail closed. Never read or adopt an unrelated draft.
+  async function revisionLive(input) {
+    const { corpus, item, workId } = await managedWork(input);
+    if (!item || corpus.status !== "PUBLISHED" || Number(item.public_read_allowed) !== 1 ||
+        await dbGet(database, "SELECT 1 ok FROM published_corpus_edition_purges WHERE corpus_id=? AND public_work_id=?", [corpus.corpus_id, workId]))
+      fail("MATERIAL_NOT_FOUND", 404);
+    const shelf = await getPublicMediatheque();
+    const key = Mediatheque.refKey({kind:"public",slug:corpus.slug,workId,snapshotHash:item.snapshot_sha256});
+    if (![...shelf.structure.categories, ...shelf.structure.collections].some(group => group.items.includes(key)))
+      fail("MATERIAL_NOT_FOUND", 404);
+    if (!HEX64.test(String(input.expectedSnapshotHash || "")) || item.snapshot_sha256 !== input.expectedSnapshotHash)
+      fail("MATERIAL_CHANGED", 409);
+    return { corpus, item, workId };
+  }
+  async function revisionArchive(packageSha) {
+    if (!HEX64.test(String(packageSha || ""))) fail("MATERIAL_ARCHIVE_UNAVAILABLE", 409);
+    const file = sourcePath("publication-imports/packages/" + packageSha + ".zip");
+    const stat = await fs.promises.stat(file).catch(() => null);
+    if (!stat?.isFile() || stat.size > 48 * 1024 * 1024) fail("MATERIAL_ARCHIVE_UNAVAILABLE", 409);
+    const bytes = await fs.promises.readFile(file);
+    if (sha256(bytes) !== packageSha) fail("MATERIAL_ARCHIVE_UNAVAILABLE", 409);
+    return bytes;
+  }
+  async function revisionSource(input) {
+    const live = await revisionLive(input);
+    const snapshot = parseJson(live.item.snapshot_json), text = snapshot?.library?.texts?.[0];
+    const meta = text?.source_meta, pkg = meta?.publication_archive;
+    const playback = meta?.playback_source && PlaybackSource.selected(meta.playback_source);
+    if (snapshot?.library?.texts?.length !== 1 || !playback?.source || playback.source.kind !== "youtube" || meta.publication_media)
+      fail("MATERIAL_SOURCE_MISMATCH", 409);
+    const archiveBytes = await revisionArchive(pkg?.package_sha256);
+    const source = await MaterialArchive.inspectArchive(archiveBytes, { mode: "youtube", youtubeUrl: playback.source.url, fallbackTime: playback.created_at || "1970-01-01T00:00:00.000Z" });
+    if (!HEX64.test(String(source.rawSource?.captionSha || "")) || source.videoId !== playback.source.video_id ||
+        source.contentRoot !== pkg?.content_root_sha256 || source.expectedMedia?.sha256 == null)
+      fail("MATERIAL_SOURCE_MISMATCH", 409);
+    return { ...live, snapshot, text, meta, pkg, playback, source, archiveBytes };
+  }
+  async function readMediathequeRevision(actor, input) {
+    mediathequeOwner(actor);
+    const r = await revisionSource(input);
+    return { slug:r.corpus.slug, workId:r.workId, editionId:r.corpus.current_edition_id, snapshotHash:r.item.snapshot_sha256,
+      snapshot:r.snapshot, archiveBytes:r.archiveBytes, videoId:r.source.videoId, youtubeUrl:r.playback.source.url,
+      audioSha:r.source.expectedMedia.sha256, asrSha:r.source.rawSource.asrSha || null };
+  }
+  async function prepareMediathequeRevision(actor, input, bytes, evidence) {
+    mediathequeOwner(actor);
+    if (!Buffer.isBuffer(bytes) || !bytes.length || bytes.length > 48 * 1024 * 1024) fail("MATERIAL_ARCHIVE_INVALID",400);
+    const r = await revisionSource(input);
+    if (!HEX64.test(String(evidence?.asrSha || "")) || evidence.audioSha !== r.source.expectedMedia.sha256 ||
+        (r.source.rawSource.asrSha && r.source.rawSource.asrSha !== evidence.asrSha) ||
+        typeof evidence.verifyAsrSegments !== "function" || typeof evidence.validateCandidate !== "function")
+      fail("MATERIAL_ASR_REVISION_MISMATCH",409);
+    let historical, historicText;
+    if (evidence.historicalOrigin) {
+      const h = evidence.historicalOrigin;
+      if (!HEX64.test(String(h.snapshotHash || "")) || h.editionId === r.corpus.current_edition_id) fail("MATERIAL_REVISION_ORIGIN_INVALID",409);
+      historical = await dbGet(database,`SELECT ei.snapshot_json FROM published_corpus_edition_items ei
+        JOIN published_corpus_editions ed ON ed.edition_id=ei.edition_id
+        WHERE ed.corpus_id=? AND ei.edition_id=? AND ei.public_work_id=? AND ei.snapshot_sha256=? AND ei.public_read_allowed=1
+        AND NOT EXISTS(SELECT 1 FROM published_corpus_edition_purges p WHERE p.edition_id=ei.edition_id AND p.public_work_id=ei.public_work_id)`,
+        [r.corpus.corpus_id,h.editionId,r.workId,h.snapshotHash]);
+      historicText = historical && parseJson(historical.snapshot_json)?.library?.texts?.[0];
+      if (!historicText || sha256(bytes)!==historicText.source_meta?.publication_archive?.package_sha256)
+        fail("MATERIAL_REVISION_ORIGIN_INVALID",409);
+    }
+    const parsed = await MaterialArchive.inspectArchive(bytes, { mode:"youtube", youtubeUrl:r.playback.source.url,
+      fallbackTime:r.playback.created_at || "1970-01-01T00:00:00.000Z", expectedAsrSha:evidence.asrSha, expectedAudioSha:evidence.audioSha,
+      verifyAsrSegments:evidence.verifyAsrSegments, asrWords:evidence.asrWords, recoveredWords:evidence.recoveredWords, allowLegacyAsrProvenance:!!historical });
+    const newText = historicText || parsed.snapshot.library.texts[0], newMeta = newText.source_meta, selected = PlaybackSource.selected(newMeta.playback_source);
+    if (parsed.rawSource.captionSha !== r.source.rawSource.captionSha || parsed.videoId !== r.source.videoId ||
+        selected.offset_ms !== r.playback.offset_ms)
+      fail("MATERIAL_ASR_REVISION_MISMATCH",409);
+    if (parsed.rowCount > 1000 || parsed.wordGlossRows !== parsed.rowCount || parsed.wordGlossRejected ||
+        newText.rows.some(row => ["hebrew_plain","hebrew_niqqud","translit","translit_ru","russian"].some(k => !row[k]?.trim())))
+      fail("MATERIAL_MENTOR_INCOMPLETE",409);
+    if (historical) {
+      const storedFields = text => text.rows.map(row=>["hebrew_plain","hebrew_niqqud","translit","translit_ru","russian"].map(k=>row[k]));
+      if (canonicalJson(storedFields(newText))!==canonicalJson(storedFields(parsed.snapshot.library.texts[0])) ||
+          canonicalJson(newText.word_gloss_ai_layer)!==canonicalJson(parsed.snapshot.library.texts[0].word_gloss_ai_layer))
+        fail("MATERIAL_REVISION_ORIGIN_INVALID",409);
+    }
+    const candidateQuality = await evidence.validateCandidate(historical?{...parsed,snapshot:parseJson(historical.snapshot_json)}:parsed,r.snapshot);
+    if (candidateQuality === false || (candidateQuality != null && typeof candidateQuality !== "object")) fail("MATERIAL_REVISION_VALIDATION_REQUIRED",409);
+    const packageSha = sha256(parsed.packageBytes);
+    const rollbackPackages = Array.isArray(r.pkg.previous_package_sha256s) ? r.pkg.previous_package_sha256s.filter(h=>HEX64.test(String(h))) : [];
+    const meta = { ...r.meta, structural_rows_v1:true, structural_parent_sha256:r.item.snapshot_sha256, source:{...r.meta.source, audio:newMeta.source.audio}, playback_source:newMeta.playback_source,
+      publication_archive:{...newMeta.publication_archive,previous_package_sha256s:[...new Set([...rollbackPackages,r.pkg.package_sha256])].slice(-50)} };
+    if (r.meta.source?.audio?.video?.author) meta.source.audio.video.author = r.meta.source.audio.video.author;
+    for (const k of ["word_timing","word_timing_excluded_rows"]) {
+      if (Object.hasOwn(newMeta,k)) meta[k] = newMeta[k];
+      else delete meta[k];
+    }
+    const snapshot = sanitizeSnapshot({...r.snapshot,library:{...r.snapshot.library,texts:[{...r.text,source_text:newText.rows.map(row=>row.hebrew_plain).join("\n"),rows:newText.rows,
+      table_model_meta:newText.table_model_meta, word_gloss_ai_layer:newText.word_gloss_ai_layer,source_meta:meta}]}});
+    if (evidence.capturePreview) await evidence.capturePreview({before:r.snapshot,after:snapshot});
+    const snapshotJson = canonicalJson(snapshot), nextSnapshotHash = sha256(Buffer.from(snapshotJson,"utf8"));
+    const summary = { slug:r.corpus.slug, workId:r.workId, editionId:r.corpus.current_edition_id,
+      snapshotHash:r.item.snapshot_sha256, nextSnapshotHash, packageSha, beforeRows:r.text.rows.length,
+      afterRows:parsed.rowCount, quality:{...candidateQuality,rows:parsed.rowCount,context:parsed.wordGlossRows,word_timing:parsed.wordTimingRows} };
+    const previewHash = requestHash({ summary, archiveSha:sha256(bytes), asrSha:evidence.asrSha, historicalOrigin:evidence.historicalOrigin||null });
+    return { r, summary:{...summary,previewHash}, snapshot, snapshotJson, packageBytes:parsed.packageBytes };
+  }
+  async function previewMediathequeRevision(actor, input, bytes, evidence) {
+    return (await prepareMediathequeRevision(actor,input,bytes,evidence)).summary;
+  }
+  async function applyMediathequeRevision(actor, input, bytes, evidence, opts = {}) {
+    mediathequeOwner(actor);
+    const key = idemKey(opts.idempotencyKey);
+    if (!HEX64.test(String(input?.expectedPreviewHash || "")) || !Buffer.isBuffer(bytes) || bytes.length > 48 * 1024 * 1024)
+      fail("PUBLICATION_INPUT_INVALID",400);
+    const req = { slug:input.slug, workId:input.workId, expectedSnapshotHash:input.expectedSnapshotHash,
+      expectedPreviewHash:input.expectedPreviewHash, archiveSha:sha256(bytes) };
+    const hash = requestHash({...req,historicalOrigin:evidence?.historicalOrigin||null}), nestedKey = step => "video-revision:" + requestHash({actor:actorId(actor),key,step});
+    return mediathequeExclusive(async () => {
+      const existing = await existingIdempotency(actor,"VIDEO_WORK_REVISION",key,hash);
+      if (existing) {
+        await revisionLive({...input,expectedSnapshotHash:existing.snapshotHash});
+        return {...existing,repeat:true};
+      }
+      const p = await prepareMediathequeRevision(actor,input,bytes,evidence);
+      const {r,summary} = p, corpusId = r.corpus.corpus_id;
+      if (summary.previewHash !== input.expectedPreviewHash) fail("MATERIAL_CHANGED",409);
+      const lineage = await (evidence.buildContinuity || Structural.buildContinuity)({before:r.snapshot,after:p.snapshot,
+        fromSnapshotHash:summary.snapshotHash,toSnapshotHash:summary.nextSnapshotHash});
+      if (!lineage || typeof lineage.persist !== "function") fail("MATERIAL_REVISION_CONTINUITY_REQUIRED",409);
+      // Immutable archive storage; new snapshot may reference this file only after complete write.
+      const dir = sourcePath("publication-imports/packages");
+      await fs.promises.mkdir(dir,{recursive:true});
+      await fs.promises.writeFile(path.join(dir,summary.packageSha+".zip"),p.packageBytes,{flag:"wx"}).catch(error=>{if(error.code!=="EEXIST")throw error;});
+      await revisionArchive(summary.packageSha);
+      const created = await createRevisionDraft(actor,corpusId,{idempotencyKey:nestedKey("draft")});
+      try {
+        const stage = await withIdempotency(actor,"STAGE_VIDEO_WORK_REVISION",{idempotencyKey:nestedKey("stage")},req,async () => {
+        const current = await revisionLive(input);
+        if (current.corpus.current_edition_id !== summary.editionId) fail("DRAFT_VERSION_CONFLICT",409);
+        const {draft} = await activeDraft(actor,corpusId,1);
+        if (draft.draft_id !== created.draft_id || draft.based_on_edition_id !== summary.editionId) fail("DRAFT_VERSION_CONFLICT",409);
+        const target = (await dbAll(database,"SELECT * FROM publication_draft_items WHERE draft_id=?",[draft.draft_id])).find(row=>publicWorkIdOf(row)===r.workId);
+        if (!target || target.snapshot_sha256!==summary.snapshotHash) fail("DRAFT_VERSION_CONFLICT",409);
+        await dbRun(database,"UPDATE publication_draft_items SET snapshot_json=?,snapshot_sha256=? WHERE item_id=? AND snapshot_sha256=?",
+          [p.snapshotJson,summary.nextSnapshotHash,target.item_id,summary.snapshotHash]);
+        const bumped = await dbRun(database,"UPDATE publication_drafts SET version=2,updated_at=?,updated_by=? WHERE draft_id=? AND version=1",
+          [now(),actorId(actor),draft.draft_id]);
+        const staged = await dbGet(database,"SELECT snapshot_sha256 FROM publication_draft_items WHERE item_id=?",[target.item_id]);
+        if (staged?.snapshot_sha256!==summary.nextSnapshotHash || bumped.changes!==1) fail("DRAFT_VERSION_CONFLICT",409);
+        return { draftId:draft.draft_id, version:2 };
+      });
+      await publish(actor,corpusId,{expectedVersion:stage.version},{idempotencyKey:nestedKey("publish"),revisionStageKey:nestedKey("stage"),
+        revisionCommit:async(transactionDb,receipt,priorCorpus) => {
+          if (priorCorpus.status!=="PUBLISHED" || priorCorpus.current_edition_id!==summary.editionId) fail("MATERIAL_CHANGED",409);
+          const live = await revisionLive({...input,expectedSnapshotHash:summary.nextSnapshotHash});
+          if (live.corpus.current_edition_id!==receipt.edition_id) fail("MATERIAL_CHANGED",409);
+          await lineage.persist(transactionDb,{slug:summary.slug,workId:r.workId,fromSnapshotHash:summary.snapshotHash,toSnapshotHash:summary.nextSnapshotHash});
+          const out = {slug:summary.slug,workId:r.workId,editionId:receipt.edition_id,previousEditionId:summary.editionId,
+            snapshotHash:summary.nextSnapshotHash,previousSnapshotHash:summary.snapshotHash,packageSha:summary.packageSha};
+          if (opts.beforeCommit) await opts.beforeCommit(transactionDb,out);
+          await saveIdempotency(actor,"VIDEO_WORK_REVISION",key,hash,out);
+        }
+      });
+        return existingIdempotency(actor,"VIDEO_WORK_REVISION",key,hash);
+      } catch (error) {
+        // A rejected approval must not leave its draft queued for an unrelated
+        // publisher. Do not touch a draft another operation has since edited.
+        await serialize(() => transaction(async () => {
+          const draft = await activeDraftRow(corpusId);
+          if (draft?.draft_id !== created.draft_id || ![1,2].includes(Number(draft.version))) return;
+          const mine = await existingIdempotency(actor,"STAGE_VIDEO_WORK_REVISION",nestedKey("stage"),requestHash(req));
+          if (Number(draft.version)===2 && mine?.draftId!==draft.draft_id) return;
+          await dbRun(database,"UPDATE publication_drafts SET state='ARCHIVED',updated_at=?,updated_by=? WHERE draft_id=? AND state='ACTIVE' AND version=?",
+            [now(),actorId(actor),draft.draft_id,draft.version]);
+          await dbRun(database,`DELETE FROM publication_idempotency WHERE actor_user_id=? AND
+            ((operation='CREATE_REVISION_DRAFT' AND idempotency_key=?) OR (operation='STAGE_VIDEO_WORK_REVISION' AND idempotency_key=?))`,
+            [actorId(actor),nestedKey("draft"),nestedKey("stage")]);
+        })).catch(()=>{});
+        throw error;
+      }
+    });
+  }
+
+
   async function correctMediathequeRows(actor, input, opts = {}) {
     mediathequeOwner(actor);
     const base = idemKey(opts.idempotencyKey);
@@ -1954,6 +2195,7 @@ function createPublicationRepo(options = {}) {
     recordMaterialRights: (actor,corpusId,input,opts)=>applyRightsPreset(actor,corpusId,input,opts,true),
     deleteMediathequeMaterials, discardMediathequePendingImport, updateMediathequeMaterial, mediathequeMaterialArchive,
     correctMediathequeRows, rollbackCorrections, listCorrectionBatches, mediathequeExclusive,
+    readMediathequeRevision, previewMediathequeRevision, applyMediathequeRevision,
     // dot corpora (K2): a material deleted by the owner 30 days ago is erased from every edition of its volume.
     purgeDotWork: async (actor, corpusId, workId, opts) => { mediathequeOwner(actor); await purgeWork(actor, corpusId, workId, opts); return cleanupPurgedFiles(corpusId, workId); },
   };

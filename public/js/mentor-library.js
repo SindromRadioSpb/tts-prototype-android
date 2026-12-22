@@ -29,7 +29,7 @@
     const load=(p,data)=>api(base+p,data);
     const loading=()=>{body.innerHTML='<p role="status">'+esc(t('working'))+'</p>';};
     function state(x){
-      const map={dot_taken:tr('В работе','In progress','בטיפול'),delivering:tr('Публикуется','Publishing','בפרסום'),stored:tr('В архиве','Stored','בארכיון'),waiting:tr('Ждёт наставника','Assigned','ממתין למנחה'),
+      const map={owner_deleted:tr('Удалён владельцем','Deleted by owner','נמחק על ידי הבעלים'),dot_taken:tr('В работе','In progress','בטיפול'),delivering:tr('Публикуется','Publishing','בפרסום'),stored:tr('В архиве','Stored','בארכיון'),waiting:tr('Ждёт наставника','Assigned','ממתין למנחה'),
         working:tr('В работе','In progress','בעבודה'),delivered:tr('В библиотеке','Delivered','בספרייה'),
         needs_review:tr('На проверке','Review','בבדיקה'),declined:tr('Отклонено','Declined','נדחה'),
         asr_ready:tr('Ждёт редактора','Assigned','ממתין לעורך')};

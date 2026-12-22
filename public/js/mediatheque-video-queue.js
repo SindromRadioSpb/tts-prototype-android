@@ -6,7 +6,7 @@
   if (root) root.MediathequeVideoQueue = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
-  const STATUSES = ['queued', 'acquiring', 'asr', 'asr_ready', 'dot_taken', 'publishing', 'published', 'failed_acquire', 'failed_asr', 'failed_upload', 'failed_publish', 'cancelled', 'withdrawn'];
+  const STATUSES = ['queued', 'acquiring', 'asr', 'asr_ready', 'dot_taken', 'publishing', 'published', 'failed_acquire', 'failed_asr', 'failed_upload', 'failed_publish', 'cancelled', 'withdrawn', 'owner_deleted'];
   // The owner may cancel until dot has taken the job (stage M2).
   const CANCELLABLE = ['queued', 'acquiring', 'asr', 'asr_ready'];
   // The ASR ZIP stays downloadable once it exists.
@@ -60,10 +60,15 @@
   // These codes promise another try; on a failed_* job (attempts used up) the final wording is shown instead.
   const FINAL_HINT_CODES = ['ACQUIRE_FAILED', 'LEASE_EXPIRED', 'YOUTUBE_BLOCKED', 'TOOL_MISSING'];
   const POLL_MS = 15000;
-  const MARK = { queued: '⏸', acquiring: '●', asr: '●', asr_ready: '✓', dot_taken: '●', publishing: '●', published: '★', cancelled: '–', withdrawn: '–' };
+  const MARK = { queued: '⏸', acquiring: '●', asr: '●', asr_ready: '✓', dot_taken: '●', publishing: '●', published: '★', cancelled: '–', withdrawn: '–', owner_deleted: '–' };
 
   const statusLabelKey = job => job.status === 'asr' && /^ASR_PREFLIGHT_(?:RUNNING|VERIFIED)$/.test(job.step_detail || '')
     ? 'videoQueue.status.preflight' : 'videoQueue.status.' + job.status;
+  const ownerDeletedLabel = () => {
+    const lang = String(globalThis.document?.documentElement?.lang || '').toLowerCase();
+    return lang.startsWith('he') ? 'נמחק על ידי הבעלים' : lang.startsWith('en') ? 'Deleted by owner' : 'Удалён владельцем';
+  };
+  const localizedJobStatus = (job,t) => job.status==='owner_deleted' ? ownerDeletedLabel() : t(statusLabelKey(job));
   function hintKey(job) {
     if (!job.error_code) return null;
     if (PUBLISH_CODE.test(job.error_code)) return 'videoQueue.hint.PUBLISH_FAILED';
@@ -180,7 +185,7 @@
     const byDot = c.job_status && c.job_source === 'dot';
     const meta = [c.channel_title ? `<bdi>${esc(c.channel_title)}</bdi>` : null, shortDate(c.published_at) ? esc(shortDate(c.published_at)) : null].filter(Boolean).join(' · ');
     const open = !c.job_status || REQUEUE.includes(c.job_status);
-    const status = open ? '' : `<p class="ml-vq-status">${esc(t('videoQueue.status.' + c.job_status))}${byDot ? ' · ' + esc(t('videoQueue.byDot')) : ''}</p>`;
+    const status = open ? '' : `<p class="ml-vq-status">${esc(localizedJobStatus({status:c.job_status},t))}${byDot ? ' · ' + esc(t('videoQueue.byDot')) : ''}</p>`;
     const action = open ? `<div class="ml-actions"><button type="button" data-vq-cand="enqueue" data-url="${esc(url)}">${esc(t('videoQueue.add'))}</button></div>` : '';
     return `<li class="ml-vq-row" data-status="${esc(c.job_status || 'candidate')}"><div class="ml-vq-main">`
       + `<span class="ml-vq-mark" aria-hidden="true">${byDot ? '★' : open ? '' : '✓'}</span>`
@@ -273,7 +278,7 @@
   const sha256=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
   const revision=value=>Number.isSafeInteger(value)&&value>=0;
   const idValue=value=>typeof value==='string'&&value.length>0&&value.length<=200;
-  const targetedState=state=>state?.targeted_enabled===true&&revision(state.current_revision)&&sha256(state.current_asr_sha256)&&!['published','withdrawn','cancelled'].includes(state.status);
+  const targetedState=state=>state?.targeted_enabled===true&&revision(state.current_revision)&&sha256(state.current_asr_sha256)&&!['published','withdrawn','cancelled','owner_deleted'].includes(state.status);
   const targetChanges=state=>Array.isArray(state?.repair?.evidence?.changes)?state.repair.evidence.changes:[];
   const EDITORIAL_CLASSES=['spelling','spacing','lexical_observed',EDITORIAL_MODEL_REVIEW];
   const EDITORIAL_MODEL_KINDS=['minor_filler','word_join','phonetic_spelling','name_representation'];
@@ -593,10 +598,10 @@
       + `<div><a class="ml-vq-name" dir="auto" href="${esc(job.url)}" target="_blank" rel="noopener">${esc(name)}</a>`
       + (job.title_ru ? `<p class="ml-vq-tr" dir="auto">${esc(job.title_ru)}</p>` : '')
       + (meta ? `<small>${meta}</small>` : '')
-      + `<p class="ml-vq-status">${esc(job.status==='needs_review'?globalThis.LpMentor.review():t(statusLabelKey(job)))}</p>`
+      + `<p class="ml-vq-status">${esc(job.status==='needs_review'?globalThis.LpMentor.review():localizedJobStatus(job,t))}</p>`
       + (hint ? `<p class="ml-vq-hint" dir="auto">${esc(t(hint, { code: job.error_code, detail: job.error_detail || '' }))}</p>` : '')
       + (['dot_taken','publishing','published'].includes(job.status) ? `<button type="button" data-vq-review="${id}" aria-expanded="false" aria-controls="vq-review-${id}">${esc(t('videoQueue.reviewOpen'))}</button><section id="vq-review-${id}" class="ml-vq-review" hidden></section>` : '')
-      + (job.owner_asr_repair&&!['published','withdrawn','cancelled'].includes(job.status)?`<button type="button" data-vq-repair="${id}" aria-expanded="false" aria-controls="vq-repair-${id}">${esc(t('videoQueue.repair.open'))}</button><section id="vq-repair-${id}" class="ml-vq-repair ml-vq-review" hidden></section>`:'')
+      + (job.owner_asr_repair&&!['published','withdrawn','cancelled','owner_deleted'].includes(job.status)?`<button type="button" data-vq-repair="${id}" aria-expanded="false" aria-controls="vq-repair-${id}">${esc(t('videoQueue.repair.open'))}</button><section id="vq-repair-${id}" class="ml-vq-repair ml-vq-review" hidden></section>`:'')
       + `</div></div>${actions ? `<div class="ml-actions">${actions}</div>` : ''}</li>`;
   }
 
@@ -606,7 +611,7 @@
     const d = new Date(value);
     return Number.isNaN(d.getTime()) ? 'unknown' : [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
   }
-  const historyJob = row => ['published', 'cancelled', 'withdrawn'].includes(row.status);
+  const historyJob = row => ['published', 'cancelled', 'withdrawn', 'owner_deleted'].includes(row.status);
   function calendarGroups(rows, name) {
     const groups = new Map();
     for (const row of rows) {
@@ -797,7 +802,7 @@
       const status = row.status || row.job_status;
       if (String(status).startsWith('failed')) return 'attention';
       if (name === 'candidates' && (!status || REQUEUE.includes(status))) return 'ready';
-      if (['published', 'cancelled', 'withdrawn'].includes(status)) return 'archive';
+      if (['published', 'cancelled', 'withdrawn', 'owner_deleted'].includes(status)) return 'archive';
       if (status === 'asr_ready') return 'ready';
       return 'active';
     }
@@ -890,7 +895,7 @@
       const state = playlistState(x);
       const video = !x.reason && VIDEO_ID.test(x.video_id || '');
       const title = esc(x.title || pl('unavailable'));
-      const label = x.reason ? pl(x.reason) : x.job?.status==='needs_review' ? globalThis.LpMentor.review() : x.job ? t(statusLabelKey(x.job)) : pl(x.existing ? 'existing' : 'available');
+      const label = x.reason ? pl(x.reason) : x.job?.status==='needs_review' ? globalThis.LpMentor.review() : x.job ? localizedJobStatus(x.job,t) : pl(x.existing ? 'existing' : 'available');
       const archive = !x.reason && HAS_ASR.includes(x.job?.status) && /^mj_[a-f0-9]{16}$/.test(x.job.job_id);
       const link = video ? '<a dir="auto" target="_blank" rel="noopener noreferrer" href="https://www.youtube.com/watch?v=' +
         esc(x.video_id) + '" title="' + esc(pl('youtube')) + '">' + title +
@@ -1097,6 +1102,18 @@
       await refresh();
     }
     async function onClick(event) {
+      const lessonRevisions = event.target.closest('[data-vq-lesson-revisions]');
+      if (lessonRevisions) {
+        lessonRevisions.disabled = true;
+        try {
+          await import('/js/mediatheque-lesson-revisions.js?v=1');
+          if (stopped || !lessonRevisions.isConnected) return;
+          stop();
+          await globalThis.LpLessonRevisions.open({ ...ctx, back: () => open(ctx) });
+        } catch (e) { ctx.announce(ctx.errorText(e), true); }
+        finally { lessonRevisions.disabled = false; }
+        return;
+      }
       const mentorButton = event.target.closest('[data-vq-mentor]');
       if (mentorButton && globalThis.LpMentor) {
         stop();
@@ -1336,7 +1353,8 @@
     ctx.showDialog(t('videoQueue.title'),
       `<div class="ml-vq-tabs" role="tablist">${TABS.map(tabButton).join('')}` +
       (globalThis.LpMentor ? '<button type="button" data-vq-mentor="archive">'+esc(globalThis.LpMentor.name())+'</button>' +
-        '<button type="button" data-vq-mentor="orders">'+esc(globalThis.LpMentor.orders())+'</button>' : '') + '</div>'
+        '<button type="button" data-vq-mentor="orders">'+esc(globalThis.LpMentor.orders())+'</button>' : '') +
+      '<button type="button" data-vq-lesson-revisions>'+esc(({ru:'Редакции уроков', en:'Lesson revisions', he:'גרסאות שיעור'})[locale.split('-')[0]]||'Lesson revisions')+'</button></div>'
       + `<section data-vq-panel="queue"><details class="ml-vq-intake"><summary>${esc(t('videoQueue.url'))}</summary><p>${esc(t('videoQueue.intro'))}</p>`
       + `<div class="ml-vq-add"><label>${esc(t('videoQueue.url'))}<input name="url" type="url" inputmode="url" autocomplete="off" dir="ltr" placeholder="https://youtu.be/…"></label>`
       + `<button type="submit" class="ml-primary">${esc(t('videoQueue.add'))}</button></div>`

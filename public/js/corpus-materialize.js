@@ -307,11 +307,96 @@
     var response;
     var url = publicWorkUrl(slug, card.public_work_id, card.snapshot_sha256);
     if (opts.restoreEvidence) url += (url.indexOf("?") >= 0 ? "&" : "?") + "evidence=1";
-    try { response = await deps.fetch(url, { cache: opts.restoreEvidence ? "no-cache" : "force-cache" }); }
+    var structuralCapable=typeof db.applyPublicStructuralRevision === "function";
+    if (structuralCapable) {
+      url += (url.indexOf("?") >= 0 ? "&" : "?") + "structural_rows_v1=1";
+      if (!localId && typeof db.findPublicStructuralBase === "function") {
+        const prior=await db.findPublicStructuralBase(slug,card.public_work_id).catch(()=>null);
+        if (/^[a-f0-9]{64}$/.test(prior || '') && prior!==card.snapshot_sha256)url+='&structural_from='+prior;
+      }
+    }
+    try { response = await deps.fetch(url, { cache: structuralCapable ? "no-store" : opts.restoreEvidence ? "no-cache" : "force-cache" }); }
     catch (error) { if (localId) return {localId:localId,imported:false}; throw error; }
     if (!response.ok && localId) return {localId:localId,imported:false};
     if (!response.ok) throw new Error("public work " + response.status);
     var payload = expectPublicSnapshot(await response.json(), card.snapshot_sha256);
+    async function completeStructuralLayer(result, work){
+      const layer=work?.word_gloss_ai_layer;
+      const gloss=deps.WordGlossAI || (typeof window!=="undefined" ? window.WordGlossAI : null);
+      let outcome;
+      try{
+        if(!layer||typeof gloss?.rememberStructural!=='function')throw Error('PUBLIC_STRUCTURAL_GLOSS_PENDING');
+        const prior=typeof db.publicStructuralGlossPredecessors==='function'?await db.publicStructuralGlossPredecessors(result.localId):[];
+        outcome=await gloss.rememberStructural(layer,await db.getSentences(result.localId),work.sentences||work.rows,prior);
+        if(!outcome.rejected&&outcome.stored===layer.rows.length)restored.add(textKey);
+        else outcome={...outcome,pending:true};
+      }catch(_){outcome={stored:0,rejected:Math.max(1,layer?.rows?.length||0),pending:true};}
+      return {...result,wordGlossAi:outcome};
+    }
+    async function checkStructuralTiming(work){
+      const meta=work.source_meta||{}, rows=work.sentences||work.rows||[], audio=meta.source?.audio;
+      const playback=deps.PlaybackSource||globalThis.PlaybackSource, timing=deps.RowWordTiming||globalThis.RowWordTiming,
+        morph=deps.ReaderMorph||globalThis.ReaderMorph;
+      if(!audio&&!meta.playback_source&&!meta.word_timing)return;
+      const entries=playback?.safeEntries(audio,rows.length);
+      const map=audio?.timingMap;
+      if(!map||map.authority!=='studio-exact-binding'||!Array.isArray(map.row_caption_segment_ids)||
+          map.row_caption_segment_ids.length!==rows.length||
+          (audio.timing?.entries?.length&&!entries)||
+          (entries||[]).some(e=>!e.blind&&!map.row_caption_segment_ids[e.o]))throw Error('PUBLIC_STRUCTURAL_TIMING_INVALID');
+      if(meta.playback_source){
+        const active=playback?.selected(meta.playback_source);
+        if(!active||!await playback.basisMatches(audio,rows,active.timing.basis_sha256))throw Error('PUBLIC_STRUCTURAL_TIMING_INVALID');
+      }
+      if(meta.word_timing){
+        const layer=timing?.validateLayer(meta.word_timing,rows.length), spans=new Map((entries||[]).map(e=>[e.o,e]));
+        if(!layer||!morph||layer.rows.length!==meta.word_timing.rows.length)throw Error('PUBLIC_STRUCTURAL_TIMING_INVALID');
+        for(const e of layer.rows){
+          const row=rows[e.o], sp=spans.get(e.o), words=timing.rowWords(morph.words(row.he_plain||row.hebrew_plain||''),morph.words(row.he_niqqud||row.hebrew_niqqud||''));
+          const times=timing.wordsFor(layer,e.o,words);
+          if(!sp||!Number.isFinite(sp.end)||!times?.length||meta.word_timing_excluded_rows?.includes(e.o)||
+            times.some(([s,t],i)=>t<=s||s<Math.round(sp.t*100)*10||t>Math.round(sp.end*100)*10||
+              i&&(times[i-1][0]>s||times[i-1][1]>t)))throw Error('PUBLIC_STRUCTURAL_TIMING_INVALID');
+        }
+      }
+    }
+    var continuity = payload && payload.continuity;
+    const structuralHead=payload?.snapshot?.library?.texts?.[0]?.source_meta?.structural_rows_v1===true;
+    if (structuralHead || continuity && (Object.prototype.hasOwnProperty.call(continuity, 'structural_v1') ||
+        continuity.schema === 'STRUCTURAL_ROWS_V1' || continuity.kind === 'STRUCTURAL_ROWS_V1')) {
+      if (opts.isCurrent && !opts.isCurrent()) return null;
+      if (localId) {
+        const current=Adapter.prepareImportBundle(payload)?.library?.texts?.[0];
+        return current?completeStructuralLayer({localId,imported:false},current):{localId,imported:false};
+      }
+      const delta=continuity?.structural_v1;
+      if (!delta || delta.to_snapshot_sha256 !== card.snapshot_sha256 ||
+          !/^[a-f0-9]{64}$/.test(delta.from_snapshot_sha256 || '') ||
+          typeof db.applyPublicStructuralRevision !== 'function') {
+        throw Object.assign(new Error('PUBLIC_STRUCTURAL_CONTINUITY_UNAVAILABLE'), {code:'PUBLIC_STRUCTURAL_CONTINUITY_UNAVAILABLE'});
+      }
+      const fromKey=Adapter.localTextKey(slug,card.public_work_id,delta.from_snapshot_sha256);
+      const id=await localIdByKey(db,fromKey);
+      const prepared=Adapter.prepareImportBundle(payload);
+      const texts=prepared?.library?.texts || [];
+      if(texts.length!==1) throw new Error('PUBLIC_STRUCTURAL_PROJECTION');
+      const work=texts[0];
+      await checkStructuralTiming(work);
+      if (opts.isCurrent && !opts.isCurrent()) return null;
+      // No generic import fallback on a refused or failed worker transaction.
+      try {
+        const revised=await db.applyPublicStructuralRevision({id,scope:'public:'+slug+':'+card.public_work_id+':',
+          fromKey,toKey:textKey,delta,remoteRows:(work.sentences||work.rows||[]).map(r=>({
+            he_plain:r.he_plain??r.hebrew_plain??'',he_niqqud:r.he_niqqud??r.hebrew_niqqud??'',
+            ru:r.ru??r.russian??'',translit:r.translit??'',translit_ru:r.translit_ru??''
+          })),nextMeta:work.source_meta,title:work.title});
+        return completeStructuralLayer(revised,work);
+      } catch (error) {
+        const already=await localIdByKey(db,textKey);
+        if(already&&(!id||already===id))return {localId:already,imported:false,rebased:!!id};
+        throw error;
+      }
+    }
     var bundle = Adapter.prepareImportBundle(payload);
     if (opts.isCurrent && !opts.isCurrent()) return null;
     if (!localId) {

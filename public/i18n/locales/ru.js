@@ -6191,3 +6191,4 @@ Object.assign(window.I18N_LOCALES.ru.mediatheque.videoQueue.repair.targeted, {"m
 Object.assign(window.I18N_LOCALES.ru.mediatheque.videoQueue.repair.targeted.editorialClass, {"editorial_model_review":"Редакторское модельное уточнение"});
 Object.assign(window.I18N_LOCALES.ru.mediatheque.videoQueue.repair.targeted, {"editorialKind":{"minor_filler":"Несущественное междометие","word_join":"Слитное / раздельное написание","phonetic_spelling":"Фонетическое написание","name_representation":"Написание имени"}});
 Object.assign(window.I18N_LOCALES.ru.mediatheque.videoQueue.repair.ingress, {"parentEditorialReviewed":"Полный реестр исходника проверен назначенным редактором с помощью модели. Это не означает прослушивание человеком."});
+window.I18N_LOCALES.ru.mediatheque.videoQueue.status.owner_deleted = "Удалён владельцем";

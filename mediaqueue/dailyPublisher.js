@@ -55,7 +55,8 @@ function createDailyPublisher({ repo, queue, ownerActor, mentor = null, now = ()
     const begun = await queue.beginPublish(jobId, editorId, sha(archiveBytes),source);
     if (begun.repeat && begun.job.status === 'published') {
       const item = (await repo.getPublicMediatheque()).items.find(i => i.ref.slug === begun.job.published_slug && i.ref.workId === begun.job.published_work_id);
-      return { job: begun.job, material: { slug: begun.job.published_slug, workId: begun.job.published_work_id, title: item ? item.title : null }, repeat: true };
+      if (!item) throw new MediaQueueError('MEDIA_JOB_WORK_NOT_PUBLIC',409);
+      return { job: begun.job, material: { slug: begun.job.published_slug, workId: begun.job.published_work_id, title: item.title }, repeat: true };
     }
     const job = begun.job;
     const cfg = job.mentor;
