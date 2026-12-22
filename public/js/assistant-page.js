@@ -26,8 +26,9 @@
 
   function providerHelp() {
     var choice = $('apProvider').querySelector('input:checked')?.value || 'chatgpt';
-    var url = choice === 'claude' ? 'https://claude.ai/settings/connectors' : choice === 'chatgpt' ? 'https://chatgpt.com/' : '';
+    var url = choice === 'claude' ? 'https://claude.ai/settings/connectors' : choice === 'chatgpt' ? $('apPublicChat').href : '';
     if (url) $('apSettings').href = url;
+    $('apSettings').textContent = choice === 'chatgpt' ? $('apPublicChat').textContent : t('assistantPage.openProvider');
     show($('apSettings'), !!url);
     $('apProviderHelp').textContent = t('assistantPage.setup' + choice);
   }
@@ -84,6 +85,7 @@
     $('apConn').textContent = !c ? t('assistantPage.waiting')
       : c.last_seen_at ? t('assistantPage.connected', { name: c.client_name || '', min: minsAgo(c.last_seen_at) })
       : t('assistantPage.connectedNever', { name: c.client_name || '' });
+    show($('apPublicChat'), false);
     var name = c && c.client_name || '';
     if (previousConnection !== (c ? name : null)) {
       $('apSetup').open = !c;
@@ -316,6 +318,8 @@
   if (!root) return;
   let key='talk';
   const messages={
+    connect:['Подключить в ChatGPT','Connect in ChatGPT','חיבור ב־ChatGPT'],
+    tour:['Как заниматься с ChatGPT','Try a Hebrew lesson','דוגמה לשיעור עברית'],
     lead:['Открытые материалы, разговоры на иврите и ваши личные уроки','Public reading, Hebrew conversations and your own lessons','קריאה ציבורית, שיחות בעברית ושיעורים אישיים'],
     title:['Позанимайтесь прямо в чате','Practise in your chat','תרגול ישירות בצ׳אט'],
     explain:['Попросите подключённого ассистента подобрать открытый материал или сыграть роль собеседника. Выберите пример и вставьте его в чат.','Your connected assistant can suggest a public resource or act as a conversation partner. Copy an example into your chat.','העוזר המחובר יכול להציע חומר ציבורי או לשוחח איתכם. בחרו דוגמה והדביקו בצ׳אט.'],

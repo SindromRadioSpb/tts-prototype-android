@@ -19,7 +19,11 @@
 </div></header>
 <main>
 <div id="apError" hidden role="status"><span data-i18n="assistantPage.loadError"></span> <button id="apRetry" class="ap-btn" data-i18n="assistantPage.retry">Повторить</button></div>
-  <p id="apSignin" hidden><a href="/api/auth/google/start?return=%2Fassistant.html&amp;mode=login" data-i18n="assistantPage.signin">Войдите через Google, чтобы подключить ассистента</a></p>
+  <div class="ap-samples" id="apDirectory">
+    <a id="apPublicChat" href="https://chatgpt.com/plugins/plugin_asdk_app_6b1c03877ff0819196088765f24a56bc" class="ap-btn ap-primary" target="_blank" rel="noopener noreferrer" data-ap-practice="connect">Подключить в ChatGPT</a>
+    <a href="/chatgpt/" class="ap-btn" data-ap-practice="tour">Как заниматься с ChatGPT</a>
+  </div>
+  <p id="apSignin" hidden><a href="/api/auth/google/start?return=%2Fassistant.html&amp;mode=login" data-i18n="assistantPage.signin">Войти в LinguistPro для управления подключениями</a></p>
   <section class="ap-connect ap-practice" aria-labelledby="apPracticeTitle">
     <h2 id="apPracticeTitle" data-ap-practice="title">Позанимайтесь прямо в чате</h2>
     <p data-ap-practice="explain">Попросите подключённого ассистента подобрать открытый материал или сыграть роль собеседника.</p>
@@ -111,10 +115,10 @@
     </details>
   </div>
 </main>
-<script src="/i18n/locales/ru.js?v=1089"></script>
-<script src="/i18n/locales/en.js?v=1089"></script>
-<script src="/i18n/locales/he.js?v=1089"></script>
+<script src="/i18n/locales/ru.js?v=1090"></script>
+<script src="/i18n/locales/en.js?v=1090"></script>
+<script src="/i18n/locales/he.js?v=1090"></script>
 <script src="/i18n/index.js"></script>
-<script src="/js/assistant-page.js?v=1073"></script>
+<script src="/js/assistant-page.js?v=1090"></script>
 </body>
 </html>
