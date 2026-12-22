@@ -36,9 +36,12 @@ function redirectAllowed(u) {
   return url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
 }
 // Editor rights reach every reader (review I1, 2026-12-11): an editor code goes only to a known assistant's callback,
-// so a lookalike client registered by anyone cannot phish the owner into handing them out. Hosts match exactly.
+// so a lookalike client registered by anyone cannot phish the owner into handing them out.
+// Keep the Muse exception scoped to Meta's exact callback, not the whole host.
 const EDITOR_REDIRECT_HOSTS = new Set(['claude.ai', 'claude.com', 'chatgpt.com']);
+const MUSE_EDITOR_REDIRECT_URI = 'https://agent.meta.ai/api/hatch/oauth/callback';
 function editorRedirectAllowed(u) {
+  if (u === MUSE_EDITOR_REDIRECT_URI) return true;
   let url; try { url = new URL(String(u)); } catch (_) { return false; }
   if (url.protocol === 'https:') return EDITOR_REDIRECT_HOSTS.has(url.hostname);
   return url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
