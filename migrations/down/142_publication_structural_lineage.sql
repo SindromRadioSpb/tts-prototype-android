@@ -1,0 +1,1 @@
+DROP TABLE publication_structural_lineage;

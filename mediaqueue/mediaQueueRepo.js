@@ -30,7 +30,7 @@ const ASR_ZIP_MANIFEST_MAX = 1024 * 1024;
 const ASR_ZIP_ENTRIES_MAX = 2000;
 const OPEN = ['queued', 'acquiring', 'asr'];
 // A video that is open, has its ASR, is with dot or is published is not queued a second time.
-const DEDUPE = [...OPEN, 'asr_ready', 'dot_taken', 'needs_review', 'publishing', 'published'];
+const DEDUPE = [...OPEN, 'asr_ready', 'dot_taken', 'needs_review', 'publishing', 'published', 'owner_deleted'];
 const DOT_LEASE_MS = 4 * 3600 * 1000;
 // A publish that has not finished in 30 minutes died with the process: dot may take the job again.
 const STALE_PUBLISH_MS = 30 * 60 * 1000;
@@ -175,7 +175,9 @@ function createMediaQueue({ db, dataDir, now = () => Date.now(), preflightRequir
   const liveLease = (r,t=iso()) => !!r.dot_lease_until && r.dot_lease_until > t;
   const staleEditor = r => fail(r.asr_repair_count > 0 ? 'MEDIA_ASR_REPAIR_EDITOR_STALE' : 'MEDIA_MENTOR_EDITOR_STALE',409);
   const boundMentor = r => !!r.mentor_json && !!r.dot_lease_generation;
+  const rejectDeleted = r => { if (r.status==='owner_deleted') fail('MEDIA_JOB_OWNER_DELETED',409); };
   const assertDotSource = (r, input) => {
+    rejectDeleted(r);
     // A prior binding must never become valid again on a released legacy-shaped row.
     const required = r.asr_repair_count > 0 || boundMentor(r) || (!!r.mentor_json && input != null);
     if (required && (!input?.generation || input.generation !== r.dot_lease_generation ||
@@ -257,8 +259,8 @@ function createMediaQueue({ db, dataDir, now = () => Date.now(), preflightRequir
     await reclaimExpired();
     const count = Math.max(1, Math.min(500, Number(limit) || 200));
     // The calendar's current work must not disappear behind newer completed jobs.
-    const window = includeActive ? `WHERE j.status NOT IN ('published','cancelled','withdrawn') OR j.job_id IN
-      (SELECT job_id FROM media_jobs WHERE status IN ('published','cancelled','withdrawn') ORDER BY created_at DESC, rowid DESC LIMIT ?)` : '';
+    const window = includeActive ? `WHERE j.status NOT IN ('published','cancelled','withdrawn','owner_deleted') OR j.job_id IN
+      (SELECT job_id FROM media_jobs WHERE status IN ('published','cancelled','withdrawn','owner_deleted') ORDER BY created_at DESC, rowid DESC LIMIT ?)` : '';
     return (await dbAll(db, `SELECT j.*, c.title_ru FROM media_jobs j LEFT JOIN media_candidates c ON c.video_id=j.video_id
       ${window} ORDER BY j.created_at DESC, j.rowid DESC ${includeActive ? '' : 'LIMIT ?'}`, [count])).map(publicJob);
   };
@@ -375,6 +377,7 @@ function createMediaQueue({ db, dataDir, now = () => Date.now(), preflightRequir
 
   async function asrZipPath(jobId, expectedSha = null) {
     const r = await mustRow(jobId);
+    rejectDeleted(r);
     // The ZIP stays downloadable after dot took the job (and for the owner later).
     if (!r.asr_zip_sha256 || (expectedSha && r.asr_zip_sha256!==expectedSha)) fail('MEDIA_JOB_STATE', 409);
     return path.join(asrDir, r.asr_zip_sha256 + '.zip');
@@ -382,6 +385,7 @@ function createMediaQueue({ db, dataDir, now = () => Date.now(), preflightRequir
 
   async function retry(jobId) {
     const r = await mustRow(jobId);
+    rejectDeleted(r);
     if (!/^failed_/.test(r.status)) fail('MEDIA_JOB_STATE', 409);
     const dup = await dbGet(db, `SELECT job_id FROM media_jobs WHERE video_id=? AND job_id<>? AND status IN (${inList(DEDUPE)})`, [r.video_id, r.job_id, ...DEDUPE]);
     if (dup) fail('MEDIA_JOB_STATE', 409, { existing: dup.job_id });
@@ -432,6 +436,7 @@ function createMediaQueue({ db, dataDir, now = () => Date.now(), preflightRequir
     '(SELECT j.updated_at FROM media_jobs j WHERE j.job_id=mentor_tasks.job_id)');
   async function takeForDot(jobId, editorId, source=null) {
     const r = await mustRow(jobId), t = iso(), ed = String(editorId);
+    rejectDeleted(r);
     if(r.mentor_json && source!=null) {
       assertDotSource(r,source);
       if(r.dot_editor_id!==ed||r.status!=='dot_taken'||!liveLease(r,t)) staleEditor(r);
@@ -585,8 +590,11 @@ function createMediaQueue({ db, dataDir, now = () => Date.now(), preflightRequir
   }
   async function withdraw(jobId) {
     const r = await mustRow(jobId), t = iso();
+    rejectDeleted(r);
     if (r.status !== 'published') fail('MEDIA_JOB_STATE', 409);
-    await dbRun(db, "UPDATE media_jobs SET status='withdrawn', withdrawn_at=?, updated_at=? WHERE job_id=?", [t, t, r.job_id]);
+    const changed=await dbRun(db, "UPDATE media_jobs SET status='withdrawn', withdrawn_at=?, updated_at=? WHERE job_id=? AND status='published'",
+      [t, t, r.job_id]);
+    if (changed.changes!==1) fail('MEDIA_JOB_STATE',409);
     return get(r.job_id);
   }
   // dot's publications older than the cut and still shown: they leave «Видео дня» (spec §5.5, 30 days).

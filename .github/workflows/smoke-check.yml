@@ -76,6 +76,9 @@ jobs:
           fi
           npx playwright install --with-deps chromium
 
+      - name: Published lesson revision continuity (disposable OPFS)
+        run: node --test tests/publicStructuralOpfs.test.js
+
       - name: Targeted ASR owner queue acceptance (disposable browser)
         env:
           LP_CHROME_CHANNEL: chromium

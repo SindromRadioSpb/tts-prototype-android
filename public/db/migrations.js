@@ -1306,4 +1306,13 @@ export const MIGRATIONS = [
       WHERE path=NEW.old_path OR instr(path,substr(NEW.old_path,1,length(NEW.old_path)-1)||',')=1;
     INSERT OR IGNORE INTO studio_topic_sections VALUES(NEW.new_path);
   END;`,
+  `CREATE TABLE lp_public_structural_rows (
+    scope TEXT NOT NULL, stable_id TEXT NOT NULL, sentence_id TEXT NOT NULL UNIQUE REFERENCES sentences(id) ON DELETE CASCADE,
+    canon_json TEXT NOT NULL CHECK(json_valid(canon_json)), prior_json TEXT CHECK(prior_json IS NULL OR json_valid(prior_json)), archive_id TEXT REFERENCES texts(id) ON DELETE CASCADE,
+    PRIMARY KEY(scope,stable_id)
+  );
+  CREATE TABLE lp_public_archived_progress (
+    scope TEXT NOT NULL, stable_id TEXT NOT NULL, archive_id TEXT NOT NULL REFERENCES texts(id) ON DELETE CASCADE,
+    active_updated_at TEXT NOT NULL, PRIMARY KEY(scope,stable_id)
+  );`,
 ];

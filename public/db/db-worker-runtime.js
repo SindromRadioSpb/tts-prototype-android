@@ -24,7 +24,8 @@
 
 import { Factory, SQLiteError, SQLITE_OPEN_READWRITE, SQLITE_OPEN_CREATE } from './sqlite-api.js?v=1063';
 import { applyAssistantVideoEdit } from './assistant-video-edit.mjs?v=1';
-import { MIGRATIONS } from './migrations.js?v=1009';
+import { applyPublicStructuralRevision } from './public-structural-revision.mjs?v=1';
+import { MIGRATIONS } from './migrations.js?v=1086';
 import { computeVfsOrder } from './vfs-order.js';
 import { OperationLease } from './operation-lease.js?v=1063';
 import { readCommittedAtlasProgress } from './atlas-progress-snapshot.js?v=869';
@@ -358,7 +359,7 @@ self.onmessage = ({ data }) => {
     }
   }
   lease.run(async () => {
-    requestId = id; operation = ['init', 'query', 'run', 'exec', 'close', 'readMaterial', 'atlasProgressSnapshot', 'installFreshMedia', 'readFreshMedia', 'applyAssistantVideoEdit'].includes(type) ? type : 'unknown';
+    requestId = id; operation = ['init', 'query', 'run', 'exec', 'close', 'readMaterial', 'atlasProgressSnapshot', 'installFreshMedia', 'readFreshMedia', 'applyAssistantVideoEdit', 'applyPublicStructuralRevision'].includes(type) ? type : 'unknown';
     setPhase(lease.opened ? 'transaction' : 'waiting-lock');
     if (type === 'init') {
       if (preferVfs && selectedVfs && preferVfs !== selectedVfs) throw new Error('DB_PREFERRED_STORAGE_UNAVAILABLE: storage identity mismatch');
@@ -384,6 +385,11 @@ self.onmessage = ({ data }) => {
       return { freshSnapshot: ready.length ? await readFreshMediaSnapshot({
         id: data.releaseId, session: data.session, isCurrent, query: queryRows,
       }) : null };
+    }
+    if(type==='applyPublicStructuralRevision'){
+      const structural=await applyPublicStructuralRevision({request:data.request,query:queryRows,run:runSingle,exec:execMulti,inTransaction:()=>lease.inTransaction()});
+      lease.changes.record('UPDATE sentences SET order_index=order_index; UPDATE texts SET updated_at=updated_at; UPDATE bookmarks SET order_index=order_index; UPDATE text_progress SET last_row_idx=last_row_idx;');
+      return {structural};
     }
     if(type==='applyAssistantVideoEdit'){
       const videoEdit=await applyAssistantVideoEdit({request:data.request,query:queryRows,run:runSingle,exec:execMulti,inTransaction:()=>lease.inTransaction()});

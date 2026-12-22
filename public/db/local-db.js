@@ -50,7 +50,7 @@ import '../js/catalog-discovery-core.js?v=975';
 import '../js/mediatheque-core.js';
 import '../js/mediatheque-local-repository.js';
 import '../js/mediatheque-metadata.js';
-import { LEXICAL_RESOLUTION_SCHEMA_SQL } from './migrations.js?v=1009';
+import { LEXICAL_RESOLUTION_SCHEMA_SQL } from './migrations.js?v=1086';
 import { encodeBrowseCursor, decodeBrowseCursor, fingerprintBrowseFilters, normalizeBrowseFilters, ROOM_B6_LIMITS } from '../js/room-b6-core.js?v=971';
 
 const _nakdanDerived = globalThis.NakdanDerivedCore;
@@ -374,6 +374,44 @@ async function freshMediaWorkerCall(type, {id,session,receipt,isCurrent,signal})
     return result.freshSnapshot;
   } finally { signal?.removeEventListener('abort', cancel); }
 }
+export async function findPublicStructuralBase(slug, workId) {
+  const scope='public:'+slug+':'+workId+':';
+  const found=await q(`SELECT json_extract(source_meta_json,'$.public_corpus.snapshot_sha256') sha FROM texts
+    WHERE is_archived=0 AND substr(text_key,1,length(?))=? AND length(text_key)=length(?)+12
+      AND json_valid(source_meta_json) AND json_extract(source_meta_json,'$.public_corpus.slug')=?
+      AND json_extract(source_meta_json,'$.public_corpus.public_work_id')=? LIMIT 2`,[scope,scope,scope,slug,workId]);
+  return found.length===1?found[0].sha:null;
+}
+export async function listPublicStructuralArchive(slug, workId) {
+  const scope='public:'+slug+':'+workId+':';
+  return q(`SELECT t.id,t.title,t.created_at,COUNT(s.sentence_id) AS row_count
+    FROM lp_public_structural_rows s JOIN texts t ON t.id=s.archive_id
+    WHERE s.scope=? AND t.is_archived=1 AND substr(t.text_key,1,19)='public-row-archive:'
+    GROUP BY t.id,t.title,t.created_at ORDER BY t.created_at DESC,t.id`,[scope]);
+}
+export async function readPublicStructuralArchive(id, slug, workId) {
+  const scope='public:'+slug+':'+workId+':';
+  const valid=await q(`SELECT t.id FROM texts t JOIN lp_public_structural_rows a ON a.archive_id=t.id
+    WHERE t.id=? AND t.is_archived=1 AND a.scope=? LIMIT 1`,[id,scope]);
+  if(!valid.length)return null;
+  const [rows,bookmarks,notes]=await Promise.all([
+    q('SELECT id,he_plain,ru FROM sentences WHERE text_id=? ORDER BY order_index',[id]),
+    q('SELECT sentence_id,note FROM bookmarks WHERE text_id=? ORDER BY order_index',[id]),
+    q(`SELECT DISTINCT n.id,n.title,n.body_json,COALESCE(o.sentence_id,n.target_id) sentence_id
+      FROM notes_v2 n LEFT JOIN note_occurrences o ON o.note_id=n.id AND o.text_id=?
+      WHERE (n.text_id=? AND n.target_kind='sentence') OR o.sentence_id IS NOT NULL`,[id,id])
+  ]);
+  return {rows,bookmarks,notes};
+}
+export async function publicStructuralGlossPredecessors(textId) {
+  const rows=await q(`SELECT a.prior_json FROM lp_public_structural_rows a JOIN sentences s ON s.id=a.sentence_id
+    WHERE a.archive_id IS NULL AND a.prior_json IS NOT NULL AND s.text_id=?`,[textId]);
+  return rows.map(r=>JSON.parse(r.prior_json));
+}
+export async function applyPublicStructuralRevision(request) {
+  if (!_initialized || !_worker || _workerCrashed) throw new DbUnavailableError('DB_INIT_FAILED');
+  return (await _call('applyPublicStructuralRevision',undefined,undefined,{request})).structural;
+}
 export async function applyAssistantVideoEdit(request) {
   if (!_initialized || !_worker || _workerCrashed) throw new DbUnavailableError('DB_INIT_FAILED');
   return (await _call('applyAssistantVideoEdit',undefined,undefined,{request})).videoEdit;
@@ -480,7 +518,7 @@ async function _initializeLocalDB() {
 
 function _spawnWorker() {
   if (typeof _dbJournal !== 'undefined') _dbJournal.record({ phase: 'worker-module-loading', event: 'worker-created' });
-  _worker = new Worker('/db/db-worker-runtime.js?v=1063', { type: 'module' });
+  _worker = new Worker('/db/db-worker-runtime.js?v=1086', { type: 'module' });
   _worker.onmessage = ({ data }) => {
     if (data.kind === 'diagnostic-phase') { _dbJournal.record(data.snapshot); return; }
     if (data.kind === 'committed') {

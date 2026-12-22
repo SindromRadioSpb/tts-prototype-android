@@ -45,9 +45,10 @@ async function inspectArchive(bytes, options={}) {
   }
   const verified=await Portable.verifyZip(packageBytes);
   const p=verified.payload,m=verified.manifest;
+  const raw=p.caption_revisions.find(c=>c.portable_revision_id===p.raw_track.current_revision_id);
   if(options.expectedAsrSha){
-    const raw=p.caption_revisions.find(c=>c.portable_revision_id===p.raw_track.current_revision_id);
-    if(raw?.revision?.provenance?.asr_zip_sha256!==options.expectedAsrSha ||
+    if((raw?.revision?.provenance?.asr_zip_sha256!==options.expectedAsrSha &&
+        !(options.allowLegacyAsrProvenance && !raw?.revision?.provenance?.asr_zip_sha256)) ||
        !options.expectedAudioSha || m.media.sha256!==options.expectedAudioSha ||
        typeof options.verifyAsrSegments!=='function' || !options.verifyAsrSegments(raw.revision.segments))fail('MATERIAL_ASR_REVISION_MISMATCH');
   }
@@ -59,7 +60,7 @@ async function inspectArchive(bytes, options={}) {
   if(options.youtubeUrl&&!suppliedId)fail('PLAYBACK_SOURCE_INVALID');
   const selected=originalPlayback&&Playback.selected(originalPlayback);
   if(suppliedId&&selected?.source&&selected.source.video_id!==suppliedId)fail('MATERIAL_SOURCE_MISMATCH');
-  let playback=options.mode==='media'?null:originalPlayback||(suppliedId?Playback.append(null,{url:options.youtubeUrl}):null);
+  let playback=options.mode==='media'?null:originalPlayback||(suppliedId?Playback.append(null,{url:options.youtubeUrl},options.fallbackTime?{now:options.fallbackTime}:undefined):null);
   if(media&&m.media.sha256&&media.canonicalSha!==m.media.sha256)fail('MATERIAL_MEDIA_MISMATCH');
   const revision={...caption.revision,revision_id:caption.portable_revision_id,track_id:p.corrected_track.portable_track_id};
   const binding={package_id:m.roots.media_package,track_id:revision.track_id,revision_id:revision.revision_id,revision_sha256:revision.canonical_sha256,
@@ -89,7 +90,7 @@ async function inspectArchive(bytes, options={}) {
   const wordTiming=options.asrWords?.length||options.recoveredWords?.size
     ?wordTimingLayer(text.rows,passport,options.asrWords,options.recoveredWords,rowOnly):null;
   if(wordTiming)sourceMeta.word_timing=wordTiming;
-  return {snapshot:{library:{texts:[text]}},packageBytes,media:options.mode==='youtube'?null:media,contentRoot:m.content_root_sha256,
+  return {snapshot:{library:{texts:[text]}},rawSource:{captionSha:raw?.revision?.canonical_sha256,asrSha:raw?.revision?.provenance?.asr_zip_sha256},packageBytes,media:options.mode==='youtube'?null:media,contentRoot:m.content_root_sha256,
     expectedMedia:{sha256:m.media.sha256,mime:m.media.mime,sizeBytes:m.media.size_bytes},
     title:text.title||p.material.text.title||'Untitled',rowCount:text.rows.length,wordGlossRows:wordGloss?wordGloss.rows.length:0,wordGlossRejected:glossReport.rejected.length,wordGlossRejectedReasons:rejectedReasons(glossReport.rejected),videoId:passport.video?.videoId||null,wordTimingRows:wordTiming?wordTiming.rows.length:0};
 }

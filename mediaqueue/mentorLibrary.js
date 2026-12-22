@@ -18,8 +18,8 @@ const userView = r => ({asset_id:r.asset_id,video_id:r.video_id,url:videoUrl(r.v
   metrics:JSON.parse(r.metrics_json),created_at:r.created_at});
 const sqlSelect = 'SELECT a.asset_id,a.video_id,a.profile,a.seconds,a.metrics_json,a.created_at,a.grant_to,o.*';
 const sqlFrom = ' FROM mentor_assets a JOIN mentor_origins o ON o.asset_id=a.asset_id AND o.user_id=a.user_id WHERE a.user_id=?';
-const ACTIVE = "('queued','acquiring','asr','asr_ready','dot_taken','publishing','needs_review','published')";
-const urlFor = t => t.published_slug && t.published_work_id ? href(t.published_slug,t.published_work_id)
+const ACTIVE = "('queued','acquiring','asr','asr_ready','dot_taken','publishing','needs_review','published','owner_deleted')";
+const urlFor = t => t.status==='owner_deleted' ? null : t.published_slug && t.published_work_id ? href(t.published_slug,t.published_work_id)
   : t.artifact ? '/library.html?open='+encodeURIComponent(t.artifact) : null;
 
 function createMentorLibrary(deps) {
@@ -205,6 +205,7 @@ function createMentorLibrary(deps) {
         FROM mentor_tasks t LEFT JOIN media_jobs j ON j.job_id=t.job_id WHERE t.user_id=? AND t.task_id=?`,[uid,tid]);
       if(!t)fail('NOT_FOUND',404);
       if(t.audience==='public'&&!admin)fail('DENIED',403);
+      if(t.job_status==='owner_deleted')fail('HANDOFF_BLOCKED',409);
       if(t.revision!==expected)fail('HANDOFF_STALE',409);
       if(!t.can_handoff)fail('HANDOFF_BLOCKED',409);
       const isPublic=t.audience==='public';
@@ -445,7 +446,7 @@ function createMentorLibrary(deps) {
   async function fromQueue(uid,cursor=0){
     if(!await owner(uid))fail('DENIED',403);
     const rows=await all(`SELECT rowid AS seq,video_id,title,url,job_id,channel_title,duration_sec,asr_zip_sha256
-      FROM media_jobs j WHERE rowid>? AND asr_zip_sha256 IS NOT NULL AND mentor_json IS NULL
+      FROM media_jobs j WHERE rowid>? AND asr_zip_sha256 IS NOT NULL AND mentor_json IS NULL AND status<>'owner_deleted'
       AND NOT EXISTS(SELECT 1 FROM mentor_assets a WHERE a.zip_sha=j.asr_zip_sha256 AND a.user_id=?)
       ORDER BY rowid LIMIT 10`,[Number(cursor)||0,uid]);
     let count=0;
