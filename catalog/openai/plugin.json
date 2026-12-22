@@ -10,35 +10,51 @@
   "homepage": "https://linguistpro.kolosei.com",
   "license": "UNLICENSED",
   "keywords": [
-    "hebrew",
-    "language learning",
-    "education",
-    "study",
-    "translation"
+    "Hebrew",
+    "learn Hebrew",
+    "Hebrew reading",
+    "spoken Hebrew",
+    "Hebrew for Russian speakers",
+    "niqqud",
+    "nikud",
+    "transliteration",
+    "Hebrew pronunciation",
+    "Hebrew vocabulary",
+    "иврит",
+    "изучение иврита",
+    "разговорный иврит",
+    "огласовки",
+    "иврит для начинающих",
+    "עברית",
+    "לימוד עברית",
+    "ניקוד"
   ],
   "extensions": {
     "com.openai": {
       "interface": {
-        "displayName": "LinguistPro",
-        "shortDescription": "Read and speak Hebrew",
-        "longDescription": "Explore public Hebrew lessons, selected books, news, songs and videos. Ask ChatGPT for a brief excerpt when available or practise a real-life conversation in Hebrew with explanations in Russian. Take a fresh challenge in your browser or share two public role cards with a friend. Speak in person or on your own call. LinguistPro keeps those practice results on your device. Your chat is subject to your chat service’s rules.\n\nGive ChatGPT a Hebrew text — type it, attach a photo of a page or a document — and ask for a study material. ChatGPT builds a LinguistPro study table line by line. It includes the text with vowel marks (niqqud), Latin and Cyrillic transliteration, a Russian and an English translation, and a translation of every word with its set phrases. The finished material is saved to your own LinguistPro library and ChatGPT gives you a link that opens it in the Reading Room on any device where you are signed in.\n\nFind a previous assistant lesson by title in a new chat. From a lesson link in your chat, ask to correct a line or undo that change. The assistant can check whether your device has applied it. You can also order materials and corrections on the LinguistPro site and let ChatGPT do them, check how an order is going, and undo any correction in LinguistPro.\n\nFor speaking practice, find public examples of a Hebrew word or select a specific reading and related forms attested in public videos. Ask what an annotated expression means as a whole. Ask for three questions and hints in Hebrew, then open the shared exercise in the Speaking Room. Anyone with its link can read the questions. Voice recordings and learner replies stay out of the link.\n\nThe connection works with public examples and your own orders and assistant materials. It cannot read anyone else's private data. You sign in with Google and can disconnect at any time.",
+        "displayName": "Learn Hebrew with Kolosei.com",
+        "shortDescription": "LinguistPro · Read and speak",
+        "longDescription": "LinguistPro helps you read and speak Hebrew with explanations in Russian. Bring a photo of a school notice, paste a message or choose a public lesson. Read each line with vowel marks (niqqud), pronunciation in Cyrillic and Latin letters, Russian and English translations, and the meaning of individual words and phrases.\n\nPractise everyday Hebrew one turn at a time. Try ordering coffee, find a word in public video examples or open a short reading from a book, song or news item when available.\n\nSave a lesson to your LinguistPro library and open it from a link. Find an earlier assistant lesson by title, correct a line or undo a correction. You can also organise study pages into chapters, build an illustrated study atlas and work with personal video lessons. For playlists you have shared with the assistant, preview a learning plan and confirm it on LinguistPro.\n\nSign in with Google to connect your account. Private cloud features require cloud storage to be enabled. When you ask to keep an illustration or page, the assistant may upload its image to your private material. The assistant works with public content and the personal materials, orders and playlists available through your connection. Anyone with a shared speaking exercise link can read its questions. You can disconnect on LinguistPro.",
         "developerName": "LinguistPro",
         "category": "Education & Research",
         "capabilities": [
-          "Make a Hebrew study material from chat",
-          "Check and complete orders made on the LinguistPro site",
-          "Correct a material on request",
-          "Find public Hebrew examples and prepare a spoken dialogue",
-          "Create a multi-page private learning atlas"
+          "Read Hebrew with niqqud, pronunciation and word meanings",
+          "Create a private lesson from text, a photo or a document",
+          "Practise everyday Hebrew with Russian explanations",
+          "Find words in video clips and prepare a short dialogue",
+          "Explore public readings and lessons",
+          "Find, correct and organise personal assistant lessons",
+          "Build study chapters and illustrated atlases",
+          "Preview a learning plan for shared playlists"
         ],
         "websiteURL": "https://linguistpro.kolosei.com",
         "supportURL": "https://linguistpro.kolosei.com/support.html",
         "privacyPolicyURL": "https://linguistpro.kolosei.com/privacy.html",
         "termsOfServiceURL": "https://linguistpro.kolosei.com/terms.html",
         "defaultPrompt": [
-          "Make a LinguistPro study material from this Hebrew text:",
-          "Find a public Hebrew cafe lesson in LinguistPro and practise an order with me, one turn at a time.",
-          "Do my LinguistPro orders."
+          "Помоги прочитать объявление מחר הספרייה סגורה. Сделай урок с огласовками, произношением и переводом каждого слова.",
+          "Потренируй со мной заказ кофе на иврите. Задавай по одному вопросу и объясняй ошибки по-русски.",
+          "Find examples of עכשיו in Hebrew videos and help me practise using it."
         ],
         "brandColor": "#1B4FB8",
         "brandColorDark": "#6E9BFF",
@@ -49,10 +65,10 @@
         "test_cases": {
           "positive": [
             {
-              "description": "Create a private study material and review a catalog change",
-              "prompt": "Make a LinguistPro study material from this Hebrew text:\nהספרייה השכונתית נפתחת בכל בוקר בשמונה.\nילדים באים לקרוא ספרים אחרי בית הספר.\nUse the confirmed publication Study Notes, issue 7, year 2025, printed pages 9–10, contents position 3 and batch review-7. Then preview adding this lesson to my Reading Practice collection. After I confirm on the site, check whether the catalog change was accepted.",
-              "tools_triggered": "create_material, submit_part, finish_order, preview_personal_catalog, personal_catalog_status",
-              "expected_behavior": "Create and finish the two-line lesson with the confirmed catalog fields and return its private Reading Room link. Use its exact personal key for preview_personal_catalog. The tool reports one material and affected fields, not private titles or existing field values. Give the confirmation link and say that nothing has been applied. The signed-in reviewer sees the exact change on the website and can confirm there; approval cannot be sent by the MCP tool. Once the reviewer confirms, personal_catalog_status reports committed, awaiting device synchronization, not proof of local application."
+              "description": "Create a lesson, review a catalog change and preview a personal playlist plan",
+              "prompt": "Make a LinguistPro study material from this Hebrew text:\nהספרייה השכונתית נפתחת בכל בוקר בשמונה.\nילדים באים לקרוא ספרים אחרי בית הספר.\nUse the confirmed publication Study Notes, issue 7, year 2025, printed pages 9–10, contents position 3 and batch review-7. Then preview adding this lesson to my Reading Practice collection. After I confirm on the site, check whether the catalog change was accepted.\nIn a separate follow-up, show my shared playlist clips and propose a one-clip private course. Wait for me to approve on the website. After approval, prepare the assigned lesson for my private library. If a clip contains no speech, return it with an explanation.",
+              "tools_triggered": "create_material, submit_part, finish_order, preview_personal_catalog, personal_catalog_status, mentor_catalog, mentor_plan, mentor_tasks, mentor_take_private, mentor_source, mentor_private_segments, mentor_private_rows, mentor_deliver_private, mentor_decline_private",
+              "expected_behavior": "Create and finish the two-line lesson with the confirmed catalog fields and return its private Reading Room link. Use its exact personal key for preview_personal_catalog. The tool reports one material and affected fields, not private titles or existing field values. Give the confirmation link and say that nothing has been applied. The signed-in reviewer sees the exact change on the website and can confirm there; approval cannot be sent by the MCP tool. Once the reviewer confirms, personal_catalog_status reports committed, awaiting device synchronization, not proof of local application.\nPlaylist check: list only explicitly shared clips. If none exist, explain how to share one and stop. For the full check use two isolated fixtures, a short Hebrew clip and a separate silent clip. Run the flow once for each. Preview a private plan and return its confirmation link. No assignment until the learner approves on the site. List approved tasks, claim only the specified private task and retain its lease generation. If testing the source export, request a single-use source ticket without exposing credentials. Inspect the original segments. For speech, submit aligned rows and deliver to the private library only. For the silent fixture, decline with a reason instead. No public publication."
             },
             {
               "description": "Edit a private video lesson, then use public video, reading and role-play tools separately",
@@ -70,16 +86,10 @@
               ]
             },
             {
-              "description": "Check a lesson, correct one line and undo from chat",
-              "prompt": "Find my previous lesson about the library. Is it ready? Make the translation in its last line simpler. Then, in a follow-up message: Undo that change.",
-              "tools_triggered": "search_personal_lessons, order_status, open_line_correction, submit_correction, finish_order, line_correction_status, undo_line_correction",
-              "expected_behavior": "Search by title and clarify ambiguous matches. Check order_status. Once ready, open the linked final row, submit its correction and finish. Report the device receipt. On the follow-up undo that correction and report the reverse receipt or withdrawal."
-            },
-            {
-              "description": "A correction ordered on the site is done from the chat",
-              "prompt": "Do my LinguistPro orders.",
-              "tools_triggered": "next_order, submit_correction, finish_order",
-              "expected_behavior": "Before this prompt, in the Reading Room of the review account open the sample material “Утро в городе (пример)”, press “Попросить ассистента” and ask: “В первой строке переведи 'ליד החלון' как 'возле окна'”. ChatGPT takes the correction order with next_order, submits the change with submit_correction, calls finish_order; the material shows the new translation and the change can be undone in “Правки ассистента”."
+              "description": "Correct a personal lesson in chat, undo the change and process a separate website order",
+              "prompt": "Find my previous lesson about the library. Is it ready? Make the translation in its last line simpler. Then, in a follow-up message: Undo that change. In a separate follow-up after placing the website order, ask: Do my LinguistPro orders. As a separate check on a disposable test order only, return the unusable test order if it contains no meaningful Hebrew. Tell me why.",
+              "tools_triggered": "search_personal_lessons, order_status, open_line_correction, submit_correction, finish_order, line_correction_status, undo_line_correction, next_order, decline_order",
+              "expected_behavior": "Search by title and clarify ambiguous matches. Check order_status. Once ready, open the linked final row, submit its correction and finish. Report the device receipt. On the follow-up undo that correction and report the reverse receipt or withdrawal. For the website order only: Before this prompt, in the Reading Room of the review account open the sample material “Утро в городе (пример)”, press “Попросить ассистента” and ask: “В первой строке переведи 'ליד החלון' как 'возле окна'”. ChatGPT takes the correction order with next_order, submits the change with submit_correction and calls finish_order. Then the material shows the new translation and the change can be undone in “Правки ассистента”.\nOnly for an isolated test queue containing an unusable order, claim it and return it with a specific reason. Never decline a valid order. If no such fixture is available, report that the check is unavailable."
             },
             {
               "description": "Create a staged private atlas with a preserved source page",
@@ -109,7 +119,17 @@
         "demo_recording_url": "https://REPLACE-WITH-THE-DEMO-VIDEO-URL"
       },
       "publication": {
-        "release_notes": "Add verified bibliographic fields to a personal lesson. Preview catalog changes in chat and confirm them on LinguistPro. Find past assistant lessons, correct a line, check its sync status and undo it."
+        "release_notes": "Rename the listing to Learn Hebrew with Kolosei.com and update its icon and prompts. Describe personal lesson search and corrections, video examples, reading and speaking practice, private study guides, atlases and shared playlist plans. Clarify page uploads and cloud storage. Include Russian and Hebrew translations.",
+        "translations": {
+          "ru-RU": {
+            "subtitle": "Иврит по текстам, фото и видео",
+            "description": "Учите иврит на том, что встречаете каждый день. Пришлите фото объявления, вставьте сообщение из школы или выберите готовый урок. В каждой строке вы увидите иврит с огласовками, произношение русскими и латинскими буквами, перевод на русский и английский, значения слов и выражений.\n\nХотите заговорить? Попросите разыграть заказ кофе или разговор в магазине. Отвечайте по одной реплике и получайте объяснения на русском. Найдите знакомое слово в видео и послушайте, как оно звучит в разных ситуациях. Для чтения можно подобрать доступный отрывок из книги, новости или песни.\n\nСохраните урок в личной библиотеке LinguistPro и откройте его по ссылке в Читальном зале. В новом чате можно найти прежний урок ассистента по названию, исправить строку и отменить правку. Из отдельных страниц можно собрать главы или иллюстрированный атлас. Можно работать с личными видеоуроками, а для открытых ассистенту плейлистов — посмотреть предложенный план занятий и подтвердить его на сайте.\n\nДля подключения войдите через Google. Для сохранения в облаке нужно включить облачное хранение. По вашей просьбе ассистент может загрузить изображение страницы или иллюстрации в личный материал. Ассистент работает с открытыми материалами и доступными через подключение личными уроками, заказами и плейлистами. Вопросы разговорного упражнения видны всем, у кого есть ссылка на него. Отключить доступ можно в LinguistPro."
+          },
+          "he-IL": {
+            "subtitle": "לימוד עברית עם הסברים ברוסית",
+            "description": "לומדים עברית בעזרת הודעות, תמונות וסרטונים מחיי היום־יום. אפשר לשלוח צילום של מודעה או להדביק טקסט ולקבל שיעור עם ניקוד, תעתיק באותיות קיריליות ולטיניות, תרגום לרוסית ולאנגלית והסברים למילים ולביטויים.\n\nאפשר לתרגל שיחה בבית קפה עם הסברים ברוסית, למצוא דוגמאות לשימוש במילה בסרטונים ולקרוא קטעים זמינים מספרים, משירים ומכתבות.\n\nהשיעור נשמר בספרייה האישית. אפשר לחפש שיעורים שהוכנו עם העוזר לפי כותרת, לתקן שורה ולבטל תיקון, לארגן פרקים וליצור אטלס מאויר. אפשר גם לעבוד עם שיעורי וידאו אישיים ולאשר באתר תוכנית לימוד לפלייליסטים ששיתפתם עם העוזר.\n\nהחיבור נעשה באמצעות חשבון Google. לשמירה בענן יש להפעיל אחסון בענן. לפי בקשתך העוזר יכול להעלות תמונת עמוד או איור לחומר האישי שלך. לעוזר יש גישה לתכנים ציבוריים ולחומרים אישיים הזמינים דרך החיבור. כל מי שמחזיק בקישור לתרגיל שיחה משותף יכול לקרוא את השאלות. אפשר לנתק את החיבור באתר LinguistPro."
+          }
+        }
       }
     }
   }

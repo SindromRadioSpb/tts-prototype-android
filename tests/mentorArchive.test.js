@@ -1118,3 +1118,26 @@ test('paired best-available device admits verified decoder whitespace once witho
  assert.deepEqual(fs.readFileSync(path.join(h.dir,'media-queue','asr',base.sha256+'.zip')),bytes);
  assert.equal((await h.queue.nextForDot('ed')).asr_zip_sha256,base.sha256);
 });
+
+test('learner plugin sees only granted clips and cannot issue or publish tasks by previewing', async t => {
+  const h = await setup(t);
+  const { call } = require('../mediaqueue/mentorTools');
+  const run = (name, args = {}) => call(h.lib, assistant, name, args);
+  assert.equal((await run('mentor_catalog')).total, 0);
+  await h.lib.grant('owner', [h.asset.asset_id], 'assistant:*');
+  assert.equal((await run('mentor_catalog')).total, 1);
+  const plan = await run('mentor_plan', { course: true });
+  assert.equal(plan.audience, 'private');
+  const filter = { batch_id: plan.batch_id };
+  assert.equal((await run('mentor_tasks', filter)).total, 0);
+  await h.lib.start('owner', plan.batch_id);
+  assert.equal((await run('mentor_tasks', filter)).total, 1);
+  const { task } = await run('mentor_take_private', filter);
+  const req = { task_id: task.task_id, lease_generation: task.lease_generation };
+  const decline = await run('mentor_decline_private', { ...req, reason: 'Unusable test recording' });
+  assert.equal(decline.declined, true);
+  assert.equal((await run('mentor_tasks', filter)).tasks[0].status, 'declined');
+  assert.equal((await run('mentor_deliver_private', req)).ok, false);
+  assert.equal(h.delivered.length, 0);
+  assert.equal((await h.publication.getPublicMediatheque()).items.length, 0);
+});

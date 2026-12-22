@@ -27,11 +27,19 @@ test('listing fields within the limits, no MCP/Plugin in the name', () => {
   for (const k of ['logo', 'composerIcon']) assert.ok(fs.existsSync(path.join(dir, i[k])), k);
 });
 
-test('exactly 6 positive and 3 negative cases with the required fields; tools named exist', () => {
+test('exactly 5 positive and 3 negative cases with the required fields; tools named exist', () => {
   const { positive, negative } = oa.review.test_cases;
-  assert.equal(positive.length, 6);
+  assert.equal(positive.length, 5);
   assert.equal(negative.length, 3);
-  const names = new Set(TOOLS.map(t => t.name));
+  const mentor = require('../mediaqueue/mentorTools').tools(false);
+  const names = new Set([...TOOLS, ...mentor].map(t => t.name));
+  assert.equal(names.size, 42);
+  assert.equal(plugin.name, 'linguistpro');
+  assert.ok(plugin.keywords.length <= 25);
+  for (const lang of ['ru-RU', 'he-IL']) {
+    const tr = oa.publication.translations[lang];
+    assert.ok(tr.subtitle.length <= 30 && tr.description.length <= 4000);
+  }
   for (const c of positive) {
     for (const k of ['description', 'prompt', 'tools_triggered', 'expected_behavior']) assert.ok(String(c[k] || '').trim(), k);
     for (const n of c.tools_triggered.split(',').map(s => s.trim())) assert.ok(names.has(n), n);
@@ -39,8 +47,7 @@ test('exactly 6 positive and 3 negative cases with the required fields; tools na
   }
   for (const c of negative) for (const k of ['description', 'prompt']) assert.ok(String(c[k] || '').trim(), k);
   const used = new Set(positive.flatMap(c => c.tools_triggered.split(',').map(s => s.trim())));
-  // every tool but decline_order (it needs a meaningless order, which a reviewer cannot make on purpose) is exercised
-  for (const n of names) if (n !== 'decline_order') assert.ok(used.has(n), 'case covers ' + n);
+  assert.deepEqual(used, names);
 });
 
 test('attachments the cases point to exist in public/', () => {
@@ -78,7 +85,7 @@ test('a draft build leaves the video out instead of shipping the placeholder', a
   const zip = await JSZip.loadAsync(fs.readFileSync(out));
   const p = JSON.parse(await zip.file('plugin.json').async('string'));
   assert.equal('demo_recording_url' in p.extensions['com.openai'].review, false);
-  assert.equal(p.extensions['com.openai'].review.test_cases.positive.length, 6);
+  assert.equal(p.extensions['com.openai'].review.test_cases.positive.length, 5);
 });
 
 // Dashboard findings 2026-12-11: category from the dashboard list; no pricing words in the listing.
