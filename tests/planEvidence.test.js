@@ -170,7 +170,7 @@ test('server-owned step identities survive schedule changes and reordering, new 
   assert.equal(v.identities[0].section_uid,v.identities[1].section_uid);
   assert.equal(new Set(v.identities.map(x=>x.step_uid)).size,3);
   assert.equal(v.program._identity,undefined);
-  const changed=spec();changed.lessons.reverse();changed.lessons[0].task='Updated task';
+  const changed=require('../assistant/planModel').spec(v.program);changed.lessons.reverse();changed.lessons[0].task='Updated task';
   await h.plans.command('ua',{action:'edit',plan:first,program:changed});
   const edit=await h.load();
   assert.equal(edit.identities[0].step_uid,v.identities[2].step_uid);

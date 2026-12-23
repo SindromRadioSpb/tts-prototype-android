@@ -12,6 +12,7 @@ const expected=closed({id:{type:'string',pattern:M.planPattern.source},revision:
 const minutes=number(5,M.limit.maxMinutes);
 const resource=string(1200,'Only an actual LinguistPro material link supplied or retrieved with permission. Omit when unavailable.');
 const lesson=closed({
+  step_uid:{type:'string',pattern:'^step_[a-f0-9]{24}$',description:'On revision only, keep the ID from read_learning_plan for each existing session even when renaming it. Omit on new sessions.'},
   module:string(90), title:string(130), task:string(700,'A learning objective or activity, not the full source or transcript.'),
   skill:choice(Core.skills), minutes, keywords:list(8,string(50)), source:string(160,'Optional name of a reference approved by the learner.'),link:resource
 },['title','task','skill']);
@@ -36,8 +37,9 @@ const tools=[
     inputSchema:closed({minutes,offset:number(0,M.limit.lessons),view:choice(['today','program','results'])})},
   {name:'propose_learning_plan',description:'Stage an individual Hebrew study plan for the learner to review and edit on LinguistPro. Use their actual goal, availability and chosen sources. Weekdays use 0=Sunday to 6=Saturday. An empty lessons array saves a goal proposal only. To revise the active plan, set replace_remaining=true, copy expected from read_learning_plan and provide only future steps. Returns a private review link. Never activates a plan, replaces approved work or starts lessons. Only the learner can approve on the site.',
     inputSchema:closed({program,expected,replace_remaining:{type:'boolean'}},['program'])},
-  {name:'suggest_plan_materials',description:'Find up to three suitable existing materials for the current plan. Read only. Compare the goal, sample vocabulary, remaining time, prior work and the learner’s difficulty feedback. Modes are comfort, balanced and challenge. Use personal or all sources only on explicit request and with permission. No audio, files, chat messages or personal text bodies are returned. Missing estimates are not zero.',
+  {name:'suggest_plan_materials',description:'Find up to three suitable existing materials for the current plan. Read only. Compare the goal, sample vocabulary, remaining time, prior work and the learner’s difficulty feedback. Modes are comfort, balanced and challenge. Use personal or all sources only on explicit request and with permission. No audio, files, chat messages or personal text bodies are returned. When only partial counts are returned, state how many words were unresolved. Do not infer a percentage. Missing estimates are not zero.',
     inputSchema:closed({expected,minutes,mode:choice(Core.modes),sources:choice(fit.periods),kind:choice(fit.kinds),
+      cursor:string(48,'For more of the same search, use the returned next_cursor, including after an empty page.'),
       include_previous:{type:'boolean',description:'Include completed sources only if revisiting them is requested.'},
       within_time:{type:'boolean',description:'Only full materials that fit the practice time, with known media duration or estimated full reading time.'},
       query:string(100,'Optional title, author or topic requested by the learner. Filter the authorized catalogs locally.'),
@@ -102,7 +104,7 @@ function viewForChat(v,args,base){
 function createPlanTools({plans,recommendations}){
   async function call(principal,name,args,base) {
     const {user_id:user,connection_id:id}=principal;
-    const settings_url=base+'/assistant.html?plan_access=1#mentor='+encodeURIComponent(id);
+    const settings_url=base+'/assistant.html?plan_access=2#mentor='+encodeURIComponent(id);
     try {
       if(!id||!user||principal.scope!=='orders')M.fail('PLAN_ACCESS_REQUIRED',403);
       if(name==='propose_learning_plan'||name==='propose_learning_result'){

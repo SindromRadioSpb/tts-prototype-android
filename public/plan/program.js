@@ -60,6 +60,8 @@
     if(slug&&work)ref={public_corpus:slug,public_work:work};
     if(!ref)invalid();
     if(snapshot&&(book||slug)) ref.public_snapshot=snapshot;
+    const at=field('at',/^\d{1,6}$/);
+    if(at!==null&&(open||text))ref.at=String(Number(at));
     const result=room+new URLSearchParams(ref);
     if(result.length>1200)invalid();
     return result;
@@ -160,20 +162,25 @@
   }
   // Stable comparison of future items without assigning progress to a
   // different lesson just because it now occupies the same calendar slot.
+  function sameActivity(a,b){
+    return !!a&&!!b&&['skill','task','link','source'].every(k=>(a[k]||'')===(b[k]||''));
+  }
   function changeSet(before,after,completed=0){
     const metadata=['goal','profession','level','target','topics','preferences','priority_skills','minutes','mode','targets','weekdays','zone','locale','deadline'];
     const fields=metadata.filter(k=>JSON.stringify(before[k])!==JSON.stringify(after[k]));
     const body=x=>JSON.stringify([x.title,x.task,x.skill,x.keywords||[],x.minutes??null,x.module||'',x.source||'',x.link||'']);
     const past=before.lessons,future=after.lessons,matched=new Set(),pairs=new Map();
     for(let i=completed;i<future.length;i++){
-      const j=past.findIndex((x,j)=>j>=completed&&!matched.has(j)&&body(x)===body(future[i]));
+      const entry=future[i];
+      const j=past.findIndex((x,j)=>j>=completed&&!matched.has(j)&&
+        (entry.step_uid?entry.step_uid===x.step_uid:entry.step_uid!==null&&body(x)===body(entry)));
       if(j!==-1){pairs.set(i,j);matched.add(j);}
     }
     const edits=[];
     for(let i=completed;i<future.length;i++){
       const next=future[i];
       let j=pairs.get(i);
-      if(j===undefined){
+      if(j===undefined&&next.step_uid===undefined&&!past.some(x=>x.step_uid)){
         const candidates=past.map((p,k)=>k>=completed&&!matched.has(k)&&p.title===next.title&&p.module===next.module?k:-1).filter(k=>k>=0);
         if(candidates.length===1){j=candidates[0];matched.add(j);}
       }
@@ -185,5 +192,5 @@
     for(let i=completed;i<past.length;i++)if(!matched.has(i))edits.push({kind:'removedStep',from:i});
     return {fields,edits};
   }
-  return Object.freeze({lineLink,feedback,changeSet,defaults:Object.freeze(defaults),repeated,trends,materialLink,modes,levels,skills,langs,dates,today,shift,calibration,budget});
+  return Object.freeze({lineLink,feedback,changeSet,sameActivity,defaults:Object.freeze(defaults),repeated,trends,materialLink,modes,levels,skills,langs,dates,today,shift,calibration,budget});
 });

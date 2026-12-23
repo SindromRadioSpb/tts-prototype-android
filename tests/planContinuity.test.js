@@ -107,7 +107,7 @@ test('history snapshots stay private, retain at most 12 versions and restore onl
   assert.equal((await h.load()).program.goal,'Original goal');
   assert.deepEqual((await h.load()).log,v.log);
   for(let i=0;i<12;i++){
-    const before=await h.load();await p.command('ua',{action:'schedule',plan:M.snapshot(before),start:'2027-02-01'});
+    const before=await h.load();await p.command('ua',{action:'schedule',plan:M.snapshot(before),start:'2027-02-'+String(i*2+1).padStart(2,'0')});
   }
   const all=await p.dashboard('ua');assert.equal(all.versions.length,12);
   await assert.rejects(p.dashboard('ua',{version:'1'}),{code:'VERSION_MISSING'});

@@ -15,6 +15,7 @@
     progress:['Прогресс — сколько повторений запланировано и сколько пора сделать. С каталогом также видны место чтения и завершение урока.','Progress — counts of scheduled and due reviews. With catalog access this includes reading position and lesson completion.','התקדמות — מספר החזרות המתוכננות והנדרשות. בשיתוף הקטלוג יופיעו גם מיקום הקריאה וסיום השיעור.'],
     save:['Разрешить на 30 дней','Allow for 30 days','אישור ל־30 יום'],
     revoke:['Отозвать доступ','Revoke access','ביטול גישה'],
+    conflict:['Разрешения изменились или истекли. Показан актуальный выбор. Проверьте его и подтвердите заново.','Permissions changed or expired. Review the updated selection before confirming again.','ההרשאות השתנו או פג תוקפן. בדקו את הבחירה העדכנית ואשרו שוב.'],
     saved:['Выбор сохранён. Вернитесь в чат и повторите запрос.','Saved. Return to your chat and repeat your request.','נשמר. חזרו לשיחה וחזרו על הבקשה.'],
     revoked:['Дополнительный доступ закрыт.','Extra access revoked.','הגישה הנוספת בוטלה.'],
     empty:['Сначала подключите помощника.','Connect an assistant first.','חברו עוזר תחילה.'],
@@ -117,10 +118,11 @@
         if(row.allowed?.plan)group.append(make('small',t('resetDrafts')));
         async function write(remove){
           group.disabled=true;
-          const data={connection:row.id};
+          const data={connection:row.id,expected:row.expected};
           for(const [name,node] of Object.entries(fields))data[name]=!remove&&node.checked;
           try {
             const r=await fetch(endpoint,{method:'POST',headers:{'content-type':'application/json','X-LP-CSRF':me.csrf},body:JSON.stringify(data)});
+            if(r.status===409){await load(t('conflict'),row.id);status.focus();return;}
             if(!r.ok||!(await r.json()).ok) throw Error();
             await load(t(remove?'revoked':'saved'),row.id);
           } catch {status.textContent=t('error');group.disabled=false;}

@@ -15,6 +15,10 @@ dictionary({
   review_unavailable:'Не удалось проверить недавние повторения.|Recent review history is unavailable.|היסטוריית החזרות האחרונה אינה זמינה.',
   dueCount:'Слов на повторение в отрывке — {0}|Words due in this sample · {0}|מילים לחזרה בקטע · {0}',
   reviewCount:'Слов с повторными затруднениями за 7 дней — {0}|Words with recurring difficulty in 7 days · {0}|מילים שהקשו עליכם שוב בשבעת הימים האחרונים · {0}',
+  continueSearch:'Проверить следующую часть каталога|Check more of the catalog|בדיקת החלק הבא בקטלוג',
+  incompletePage:'В этой части совпадений нет. Остались непроверенные материалы.|No match on this page. More materials are available to check.|בחלק זה אין התאמה. יש עוד חומרים לבדיקה.',
+  uncounted:'Сопоставлено {0} из {1} словоупотреблений. Ещё {2} не удалось разобрать. Процент знакомости для этого отрывка не используем.|Matched {0} of {1} word occurrences. {2} were unresolved. No familiarity percentage is used for this passage.|הותאמו {0} מתוך {1} הופעות מילים. {2} לא זוהו. לא נעשה שימוש באחוז היכרות עבור הקטע הזה.',
+  matchedDetail:'Из сопоставленных в профиле знакомы {0}, отмечены новыми {1}, без отметки {2}.|Of the matched occurrences, {0} are familiar in your profile, {1} marked new and {2} unmarked.|מבין ההתאמות, {0} מוכרות לפי הפרופיל, {1} סומנו כחדשות ו־{2} ללא סימון.',
   returnTo:'Включить пройденные материалы|Include previously studied materials|כולל חומרים שכבר נלמדו',
   strictTime:'Весь материал за время основного задания|Fit the whole material into the main task|כל החומר בזמן המשימה העיקרית',
   time_filter:'Снимите ограничение времени, чтобы посмотреть отрывки и варианты с неизвестной длительностью.|Clear the time limit to include excerpts and items of unknown duration.|בטלו את הגבלת הזמן כדי לראות קטעים וחומרים שמשך הלימוד בהם לא ידוע.',
@@ -104,7 +108,9 @@ function pickCard(item,i,onChoose){
     Number.isFinite(item.familiar_min_pct)&&el('strong',{},t('coverage',item.familiar_min_pct)),
     item.sample_tokens>0&&hint(t('sample',item.sample_tokens,item.sample_lines)),
     item.assessed_tokens>0&&hint(t('counted',item.familiar_tokens,item.assessed_tokens)),
-    item.short_sample&&hint(t('shortSample')),item.limited&&hint(t(item.too_short?'tooShort':'limitedWords')),
+    item.short_sample&&hint(t('shortSample')),item.limited&&!item.partial&&hint(t(item.too_short?'tooShort':'limitedWords')),
+    item.partial&&div('note',p(t('uncounted',item.partial.matched,item.partial.total,item.partial.unresolved)),
+      hint(t('matchedDetail',item.partial.familiar,item.partial.new_occurrences,item.partial.unmarked))),
     item.minutes&&p(t(item.duration_seconds?'duration':'estimate',minutes(item.minutes))),
     el('h4',{},t('whyTitle')),
     item.topic?.hits?.length>0&&div('detailsRow',hint(t('matchWords')),text(item.topic.hits.join(' · '))),
@@ -122,8 +128,8 @@ export function picker(a,v,current,onChoose){
   const query=input('query','',{maxlength:100,type:'search'});
   const returnTo=input('include_previous','yes',{type:'checkbox'});
   const strict=input('within_time','yes',{type:'checkbox'});
-  let excluded=[],ticket=0;
-  const submit=button(t('find'),()=>lookup(false),'secondary','search');
+  let ticket=0;
+  const submit=button(t('find'),()=>lookup(),'secondary','search');
   const root=fold(t('pick'),!v&&hint(t('searchWithGoal')),hint(t('syncHint')),div('fields',field(t('sources'),sources),field(t('format'),kind)),
     field(t('lookup'),query,t('optionalQuery')),
     div('filteropts',el('label',{class:'consent'},returnTo,el('span',{},t('returnTo'))),
@@ -131,7 +137,7 @@ export function picker(a,v,current,onChoose){
     row(submit,note),result,library());
   root.className='picker';
   const reset=()=>{
-    ++ticket;excluded=[];result.replaceChildren();note.textContent='';submit.disabled=false;
+    ++ticket;result.replaceChildren();note.textContent='';submit.disabled=false;
   };
   function updateKinds(){
     for(const opt of kind.options){
@@ -143,26 +149,24 @@ export function picker(a,v,current,onChoose){
   sources.onchange=updateKinds;kind.onchange=query.oninput=returnTo.onchange=strict.onchange=reset;
   query.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();submit.click();}};
   updateKinds();
-  async function lookup(more){
+  async function lookup(cursor=null){
     const values=current();
     if(!values)return;
-    if(!more)excluded=[];
     const n=++ticket;
     result.replaceChildren();note.textContent=t('choosing');submit.disabled=true;
     try{
       const {draft,...options}=values;
-      const filters={...options,sources:sources.value,kind:kind.value,query:query.value.trim(),include_previous:returnTo.checked,within_time:strict.checked,exclude:excluded};
+      const filters={...options,sources:sources.value,kind:kind.value,query:query.value.trim(),include_previous:returnTo.checked,within_time:strict.checked,...(cursor?{cursor}:{})};
       const data=await a.request('/suggestions',draft?{draft,filters}:{plan:ref(v),filters});
       if(n!==ticket||!root.isConnected)return;
       const {items,budget,warnings}=data;
-      excluded.push(...items.map(x=>x.id));
       note.textContent=t('checked',data.evaluated);
       const nodes=[hint(t('suggestedFor',t(budget.fit.mode),budget.fit.target,minutes(budget.practice)))];
       if(warnings.length)nodes.push(hint(warnings.map(k=>t(k)).join(' ')));
       if(warnings.includes('catalog_disabled')||warnings.includes('no_profile'))nodes.push(link(t('cloud'),'/library.html#cloud','quiet',null,true));
       if(items.length)nodes.push(hint(t(v?'applyHint':'draftPick')),...items.map((x,i)=>pickCard(x,i,item=>{root.open=false;onChoose(item);})));
-      else nodes.push(info(t('noPicks')));
-      if(items.length&&excluded.length<=18)nodes.push(button(t('other'),()=>lookup(true),'quiet','sync'));
+      else nodes.push(info(t(data.next_cursor?'incompletePage':'noPicks')));
+      if(data.next_cursor)nodes.push(button(t(items.length?'other':'continueSearch'),()=>lookup(data.next_cursor),'secondary','chevron-right'));
       result.replaceChildren(...nodes);focus(result.firstElementChild);
     }catch(e){if(root.isConnected&&n===ticket){note.textContent='';a.fail(e);}}
     finally{if(n===ticket)submit.disabled=false;}

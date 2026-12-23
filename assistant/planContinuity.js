@@ -24,7 +24,7 @@ function labels(value,count,size){
   return Array.isArray(value)?M.values(value,count,size,'tags'):partial(value,(size+3)*count+100);
 }
 function cleanDraft(p){
-  object(p,[...M.goalKeys,'lessons','paste']);
+  object(p,[...M.goalKeys,'lessons','paste','restore_from']);
   if(!Array.isArray(p.lessons)||p.lessons.length>M.limit.lessons)fail('BAD_DRAFT');
   object(p.targets,Core.modes);
   if(!Array.isArray(p.weekdays)||p.weekdays.length>7)fail('BAD_DRAFT');
@@ -39,9 +39,11 @@ function cleanDraft(p){
     locale:one(p.locale,Core.langs,'locale'),zone,weekdays:p.weekdays.length?M.daysOfWeek(p.weekdays):[],
     start:p.start===''?'':M.day(p.start),deadline:p.deadline===''?'':M.day(p.deadline),
     paste:partial(p.paste??'',120000),
+    ...(p.restore_from!==undefined?{restore_from:integer(p.restore_from,1,Number.MAX_SAFE_INTEGER,'restore_from')}:{}),
     lessons:p.lessons.map(x=>{
-      object(x,M.lessonKeys);
-      return {title:partial(x.title,130),task:partial(x.task,700),skill:one(x.skill,Core.skills,'skill'),
+      object(x,[...M.lessonKeys,'step_uid']);
+      if(x.step_uid!=null&&(typeof x.step_uid!=='string'||!/^step_[a-f0-9]{24}$/.test(x.step_uid)))fail('BAD_DRAFT');
+      return {step_uid:x.step_uid??null,title:partial(x.title,130),task:partial(x.task,700),skill:one(x.skill,Core.skills,'skill'),
         module:partial(x.module??'',90),keywords:labels(x.keywords??[],8,50),minutes:incompleteNumber(x.minutes??''),
         source:partial(x.source??'',160),link:M.materialLink(x.link)};
     })
@@ -56,17 +58,20 @@ function draftBinding(x){
 }
 function createContinuity({get,run,all,now}){
   const draftBase=r=>r.plan_id?{id:r.plan_id,revision:r.base_revision}:null;
-  const stale=(r,active)=>!!r.plan_id&&!M.same(draftBase(r),M.snapshot(active));
+  const missingHistory=`(json_type(d.draft_json,'$.restore_from')='integer' AND NOT EXISTS(
+    SELECT 1 FROM learning_plan_versions v WHERE v.user_id=d.user_id AND v.plan_id=d.plan_id
+      AND v.revision=json_extract(d.draft_json,'$.restore_from'))) AS missing_history`;
+  const stale=(r,active)=>!!r.plan_id&&(!!r.missing_history||!M.same(draftBase(r),M.snapshot(active)));
   const draftInfo=(r,active)=>({...ref(r),updated:r.updated_at,base:draftBase(r),stale:stale(r,active)});
   async function drafts(user,active){
     const list=await all(`SELECT id,revision,updated_at,plan_id,base_revision,json_extract(draft_json,'$.goal') goal,
-      json_array_length(draft_json,'$.lessons') total FROM learning_plan_drafts
+      json_array_length(draft_json,'$.lessons') total,${missingHistory} FROM learning_plan_drafts d
       WHERE user_id=? ORDER BY updated_at DESC,id`,[user]);
     return list.map(r=>({...draftInfo(r,active),goal:r.goal,total:r.total}));
   }
   async function draftRow(user,id){
     if(typeof id!=='string'||!draftPattern.test(id))fail('DRAFT_MISSING',404);
-    const row=await get('SELECT * FROM learning_plan_drafts WHERE user_id=? AND id=?',[user,id]);
+    const row=await get(`SELECT d.*,${missingHistory} FROM learning_plan_drafts d WHERE d.user_id=? AND d.id=?`,[user,id]);
     if(!row)fail('DRAFT_MISSING',404);
     return row;
   }
@@ -134,9 +139,10 @@ function createContinuity({get,run,all,now}){
     const p=JSON.parse(row.program_json);
     const ids=p._identity||M.identities(plan.id,0,p);
     delete p._identity;
+    p.lessons.forEach((x,i)=>{x.step_uid=ids[i].step_uid;});
     const completed=plan.identities.slice(0,plan.log.length);
     const remaining=p.lessons.filter((x,i)=>!completed.some(c=>c.step_uid===ids[i].step_uid));
-    return {revision:row.revision,saved:row.saved_at,from:row.approved_from,program:p,
+    return {revision:row.revision,saved:row.saved_at,from:row.approved_from,program:p,identities:ids,
       remaining,completed_count:row.completed_count};
   }
   async function clearVersions(user,id){

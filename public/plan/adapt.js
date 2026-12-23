@@ -36,6 +36,6 @@ export function adapt(v,openEditor){
   update();
   return fold(t('adapt'),div('fields',field(t('transform'),mode),field(t('level'),level)),
     el('label',{class:'consent'},insert,el('span',{},t('appendLater'))),hint(t('adaptNote')),prompt,
-    row(link(t('manage'),'/assistant.html?plan_access=1#mentor','quiet','mark-mentor',true)),
+    row(link(t('manage'),'/assistant.html?plan_access=2#mentor','quiet','mark-mentor',true)),
     hint(t('addNote')),button(t('addSaved'),openEditor,'secondary','list-add'));
 }

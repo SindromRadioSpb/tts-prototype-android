@@ -22,8 +22,8 @@ dictionary({
   addSteps:'Добавить занятия|Add sessions|הוספת מפגשים',
   noLessons:'Когда будете готовы, добавьте программу самостоятельно или попросите помощника подготовить её для утверждения.|Add sessions yourself or ask your assistant to propose a program for approval.|אפשר להוסיף מפגשים בעצמכם או לבקש מהעוזר להציע תוכנית לאישור.',
   doneHint:'Все занятия пройдены. Посмотрите итоги, дополните программу или выберите следующую цель.|All sessions are complete. View your results, extend this program or choose a new goal.|השלמתם את כל המפגשים. תוכלו לצפות בתוצאות, להוסיף מפגשים או לבחור יעד חדש.',
-  missed:'Занятие было запланировано на {0}. Оно по-прежнему первое в очереди. Можно начать сейчас или перенести оставшиеся даты.|This session was scheduled for {0}. It is still next. Start now or move the remaining dates.|המפגש תוכנן ל־{0} ועדיין ראשון בתור. אפשר להתחיל עכשיו או להזיז את המועדים הבאים.',
-  early:'Запланировано на {0}. Можно начать раньше.|Scheduled for {0}. You can start early.|נקבע ל־{0}. אפשר להתחיל מוקדם יותר.',
+  missed:'Занятие было запланировано на {0} и по-прежнему первое в очереди. Можно начать сейчас или перенести оставшиеся даты.|This session was scheduled for {0}. It is still next. Start now or move the remaining dates.|המפגש תוכנן ל־{0} ועדיין ראשון בתור. אפשר להתחיל עכשיו או להזיז את המועדים הבאים.',
+  early:'Можно начать раньше запланированной даты — {0}|Scheduled for {0}. You can start early.|נקבע ל־{0}. אפשר להתחיל מוקדם יותר.',
   upcoming:'Дальше по плану|Coming up|בהמשך התוכנית',
   viewProgram:'Вся программа|View program|כל התוכנית',
   viewResults:'К результатам|View results|לתוצאות',
@@ -49,7 +49,7 @@ dictionary({
   sharingPeriod:'Доступ выдаётся на 30 дней для каждого подключения отдельно. При отзыве новые запросы блокируются. Ранее отправленные сообщения могут остаться в чатах.|Grant each connection access for 30 days. Revocation blocks future access. Older messages may remain in chats.|הגישה ניתנת בנפרד לכל חיבור ל־30 יום. ביטול חוסם גישה עתידית. הודעות קודמות עשויות להישאר בשיחות.',
   until:'до {0}|until {0}|עד {0}',
   undo:'Отменить последний итог|Undo latest result|ביטול התוצאה האחרונה',
-  undoHint:'Последний итог будет удалён и занятие вернётся в очередь. {0}|Your latest result will be removed and the session reopened. {0}|התוצאה האחרונה תימחק והמפגש יחזור לתור. {0}',
+  undoHint:'Последний итог будет удалён. Занятие вернётся в очередь. Сохранённое ранее место снова увидят помощники с доступом к плану. {0}|The latest result will be removed and the session reopened. Assistants with plan access can see the restored checkpoint. {0}|התוצאה האחרונה תימחק והמפגש יחזור לתור. עוזרים מורשים יראו את נקודת העצירה שתשוחזר. {0}',
   undoBlocked:'Чтобы отменить последний итог, сначала уберите отметку места в новом занятии.|Clear the current checkpoint before undoing the latest result.|כדי לבטל תוצאה אחרונה הסירו תחילה את נקודת העצירה הנוכחית.',
   noResults:'Здесь появятся подтверждённые итоги занятий, ваши оценки сложности и советы на следующий раз.|Your confirmed results, difficulty ratings and advice for next time will appear here.|כאן יוצגו תוצאות שאושרו, דירוגי קושי והמלצות לפעם הבאה.',
   timeSpent:'Время по вашим отметкам|Time you reported|זמן לפי הדיווח שלכם',
@@ -75,13 +75,13 @@ function openSchedule(a,v){return a.open('schedule',()=>schedule(a,v));}
 export function welcome(a,isGuest=false,url){
   const offer=new URLSearchParams(location.search).has('offer');
   return div('stack',hero(eyebrow(t('title')),heading(t('welcome'),1),
-    p(isGuest&&offer?t('openOffer'):t('intro')),
+    p(isGuest&&offer?t('openOffer'):t('intro'),'welcomeText'),
     row(isGuest?link(t('signIn'),url,'btn accent'):button(t('setGoal'),()=>newPlan(a),'accent','list-add'),
       !isGuest&&a.board.items.length>0&&button(t('planList'),()=>a.go('settings'),'ghost','settings')),
     isGuest&&hint(t('signHint'))),
     div('grid',card(icon('calendar'),heading(t('own')),p(t('ownIntro')),library()),
       card(icon('mark-mentor'),heading(t('together')),p(t('chatIntro')),
-        isGuest?link(t('mentor'),'/assistant.html?plan_access=1','quiet','mark-mentor'):chatPanel(a,null))));
+        isGuest?link(t('mentor'),'/assistant.html?plan_access=2','quiet','mark-mentor'):chatPanel(a,null))));
 }
 function proposals(a){
   const entries=a.board.offers;
@@ -98,7 +98,7 @@ export function offerPage(a){
   const o=a.board.offer;
   if(o.stale){
     const x=o.payload.program,r=o.payload.result;
-    return div('stack',heading(t('proposals'),1),info(t('stale')),x?card(profile(x),timeline(x,a.board.plan?.log.length||0,true)):
+    return div('stack',heading(t('proposals'),1),info(t('stale')),x?card(profile(x),timeline(x,o.payload.completed_count||0,true)):
       card(text(r.summary,'h2'),p([minutes(r.minutes),t(r.mode),t(r.effort),t(r.outcome)].join(' · ')),text(r.advice,'p'),text(r.revisit.join(' · '),'p')),
       row(link(t('update'),'/plan/?view=program','btn secondary',null,true),button(t('expired'),()=>a.go('today'),'primary')));
   }
@@ -113,13 +113,15 @@ function nextPanel(a,v){
   const p1=v.program,n=v.log.length,next=v.next,ck=v.checkpoint;
   const rest=p1.lessons.slice(n+1,n+4);
   return div('stack',hero(eyebrow(t('lesson',n+1)+' · '+t(next.skill)+' · '+minutes(v.budget.minutes)),
-    text(next.title,'h1'),next.task!==next.title&&text(next.task,'p'),
+    div('goalPreview',el('span',{},t('yourGoal')+' · '),text(p1.goal)),
+    text(next.title,'h1','lessonHeadline'),next.task!==next.title&&next.task.length<=120&&text(next.task,'p','briefTask'),
     row(button(t(ck?'continue':'study'),()=>a.open('study',()=>session(a,v)),'accent','play'),
       button(t('viewProgram'),()=>a.go('program'),'ghost','calendar'))),
     div('dashboard daily',div('stack',
       card(eyebrow(t('today')+' · '+date(v.today,null,true)),
+        next.task.length>120&&fold(t('fullTask'),text(next.title,'h3'),text(next.task,'p')),
         ck&&div('note',heading(t('where'),2),p(t(ck.stage)),ck.resume&&text(ck.resume,'p'),
-          hint(t('savedAt',fullDate(ck.at))),jumpLink(ck),sampleNote(ck.sample),button(t('clearPlace'),()=>clearCheckpoint(a,v),'quiet red')),
+          hint(t('savedAt',fullDate(ck.at))),jumpLink(ck),sampleNote(ck.sample,ck.measurement),button(t('clearPlace'),()=>clearCheckpoint(a,v),'quiet red')),
         v.overdue&&info(t('missed',date(next.date,null,true))),next.date>v.today&&p(t('early',date(next.date,null,true))),
         material(ck?ck.material:next.source,ck?ck.link:next.link),
         div('dayBudget',...['review','practice','check'].map(k=>div('allocation',el('strong',{},minutes(v.budget[k])),hint(t(k))))),
@@ -141,9 +143,10 @@ function today(a,v){
   if(v.state==='paused')return div('stack',heading(t('paused'),1),card(profile(v.program),hint(t('pausedHint')),activate(a,v)),lastLine(v));
   if(v.next)return div('stack',proposals(a),nextPanel(a,v));
   const done=v.state==='completed';
-  return div('stack',proposals(a),hero(eyebrow(t(v.state)),text(v.program.goal,'h1'),p(t(done?'doneHint':'noLessons')),
+  return div('stack',proposals(a),hero(eyebrow(t(v.state)),text(v.program.goal,'h1','goalHeadline'),p(t(done?'doneHint':'noLessons'),'welcomeText'),
     row(button(t('addSteps'),()=>editActive(a),'accent','list-add'),
       done?button(t('viewResults'),()=>a.go('results'),'ghost','chart'):button(t('viewProgram'),()=>a.go('program'),'ghost','calendar'))),
+    v.program.goal.length>52&&card(eyebrow(t('yourGoal')),text(v.program.goal,'p')),
     div('grid',lastLine(v)||card(heading(t('together')),hint(t('chatIntro')),chat(a,t('design'))),
       card(heading(t('myMaterials')),library(),done&&button(t('newPlan'),()=>newPlan(a),'secondary'))));
 }
@@ -218,7 +221,7 @@ function download(v){
 }
 function print(v){
   const paper=el('article',{class:'printOnly'},heading(t('title'),1),profile(v.program),
-    v.program.lessons.length>0&&timeline(v.program,v.log.length,true),
+    v.program.lessons.length>0&&timeline(v.program,v.log.length,true,true),
     v.checkpoint&&div('note',heading(t('where')),p(t(v.checkpoint.stage)),text(v.checkpoint.resume,'p'),
       material(v.checkpoint.material,v.checkpoint.link)),
     v.log.length>0&&[heading(t('results')),metrics(v),timelineStats(v),patterns(v),history(v,true)]);
@@ -239,9 +242,9 @@ function settings(a,v){
         },'quiet','pause'))))),
     draftList(a),div('grid',card(heading(t('who')),a.board.access.length>0?el('ul',{class:'grants'},a.board.access.map(x=>
       el('li',{},text(x.name),hint(t('until',fullDate(x.expires)))))):p(t('shareOff')),
-      hint(t('planSharing')),hint(t('sharingPeriod')),link(t('manage'),'/assistant.html?plan_access=1#mentor','btn secondary','mark-mentor')),
+      hint(t('planSharing')),hint(t('sharingPeriod')),link(t('manage'),'/assistant.html?plan_access=2#mentor','btn secondary','mark-mentor')),
       v&&card(heading(t('controls')),text(v.program.goal,'p'),hint(t('exportHint')),
-        row(button(t('export'),()=>download(v),'secondary','import'),button(t('print'),()=>print(v),'quiet')),
+        row(button(t('export'),()=>a.portable(v,download),'secondary','import'),button(t('print'),()=>a.portable(v,print),'quiet')),
         button(t('remove'),async()=>{
           if(await confirmAction(t('remove'),v.program.goal+' · '+t('removeHint',t('noChange')),t('remove'),true))
             a.command({action:'remove',plan:ref(v),confirm:v.id},'settings');

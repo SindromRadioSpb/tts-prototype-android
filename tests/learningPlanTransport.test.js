@@ -29,9 +29,10 @@ async function server(t){
   const srv=await new Promise(r=>{const s=app.listen(0,'127.0.0.1',()=>r(s));});
   t.after(()=>new Promise(r=>srv.close(r)));
   base='http://127.0.0.1:'+srv.address().port;
-  async function web(user='ua',body,query='',csrf='csrf-'+user,api='/api/me/learning-plan'){
+  async function web(user='ua',body,query='',csrf='csrf-'+user,api='/api/me/learning-plan',seen){
+    const audience=seen===undefined&&body&&api==='/api/me/learning-plan'?(await h.plans.recipients(user)).audience:seen;
     const r=await fetch(base+api+query,{method:body?'POST':'GET',headers:{
-      'content-type':'application/json','x-fixture':user,'x-lp-csrf':csrf},body:body?JSON.stringify(body):undefined});
+      'content-type':'application/json','x-fixture':user,'x-lp-csrf':csrf,...(audience?{'X-LP-Plan-Audience':audience}:{})},body:body?JSON.stringify(body):undefined});
     assert.match(r.headers.get('cache-control'),/no-store/);
     return {status:r.status,...await r.json()};
   }
@@ -44,7 +45,11 @@ async function server(t){
     const obj=JSON.parse(data);
     return name?obj.result.structuredContent:obj.result.tools;
   }
-  const allow=(connection,plan=true)=>web('ua',{connection,catalog:false,words:false,progress:false,plan},'','csrf-ua','/api/me/assistant/study-access');
+  const allow=async(connection,plan=true)=>{
+    const path='/api/me/assistant/study-access';
+    const {expected}=(await web('ua',null,'','csrf-ua',path)).connections.find(x=>x.id===connection);
+    return web('ua',{connection,expected,catalog:false,words:false,progress:false,plan},'','csrf-ua',path);
+  };
   return {...h,rpc,web,allow,base};
 }
 
@@ -83,7 +88,7 @@ test('four plan tools, verified bearer only, no editor crossover or order activi
     assert.equal((await h.rpc('e',name)).status,401);
     const denial=await h.rpc('a',name);
     assert.equal(denial.error,'PLAN_ACCESS_REQUIRED');
-    assert.equal(denial.settings_url,h.base+'/assistant.html?plan_access=1#mentor=a');
+    assert.equal(denial.settings_url,h.base+'/assistant.html?plan_access=2#mentor=a');
   }
   await h.allow('a');
   assert.equal((await h.rpc('a','read_learning_plan')).status,'NO_ACTIVE_PLAN');
@@ -132,4 +137,26 @@ test('new chat, new authorized assistant and plan review work end to end over HT
   assert.equal((await h.rpc('b','read_learning_plan')).error,'PLAN_ACCESS_REQUIRED');
   assert.equal((await h.rpc('a','read_learning_plan')).completed,1);
   assert.equal((await h.get('SELECT count(*) AS n FROM assistant_orders')).n,0);
+});
+
+test('old forms cannot overwrite newer study grants or publish a plan without a matching audience',async t=>{
+  const h=await server(t),path='/api/me/assistant/study-access';
+  const grant=()=>h.web('ua',null,'','csrf-ua',path);
+  const options={connection:'a',plan:true,catalog:false,words:false,progress:false};
+  const base=(await h.web()).audience;
+  await h.allow('a');
+  const visible=(await grant()).connections.find(x=>x.id==='a');
+  const write=(expected,extra={})=>h.web('ua',{...options,expected,...extra},'','csrf-ua',path);
+  const save=seen=>h.web('ua',{action:'create',current:null,program:spec()},'','csrf-ua','/api/me/learning-plan',seen);
+  for(const audience of [null,base]){
+    const r=await save(audience);
+    assert.equal(r.status,409);assert.equal(r.error,'PLAN_AUDIENCE_CHANGED');
+  }
+  assert.equal((await h.web()).active,null);
+  assert.equal((await write(visible.expected,{plan:false})).status,200);
+  assert.equal((await write(visible.expected,{words:true})).status,409);
+  assert.equal((await write(undefined)).status,409);
+  assert.equal((await h.rpc('a','read_learning_plan')).error,'PLAN_ACCESS_REQUIRED');
+  const latest=(await h.web()).audience;
+  assert.equal((await save(latest)).status,200);
 });

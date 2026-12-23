@@ -55,6 +55,12 @@ async function fits(page,name,save=true){
   await page.evaluate(async()=>{await document.fonts.ready;});
   const problems=await page.evaluate(()=>{
     const issues=[];
+    const raw=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);
+    for(let x=raw.nextNode();x;x=raw.nextNode()){
+      const wrapper=x.parentElement;
+      if(wrapper?.closest('main')&&!wrapper.closest('textarea,script,style')&&wrapper.getClientRects().length&&/^(?:null|false|true|undefined|\[object Object\])$/.test(x.data.trim()))
+        issues.push('Unexpected UI text '+x.data.trim());
+    }
     if(document.documentElement.scrollWidth>innerWidth+1)issues.push('page overflows '+document.documentElement.scrollWidth+' > '+innerWidth);
     for(const x of document.querySelectorAll('a, button, input, select, textarea')){
       if(!x.getClientRects().length||x.classList.contains('skip'))continue;
@@ -102,7 +108,7 @@ async function guest(browser,width,lang,theme){
   await page.locator('header button').click();
   assert.equal(await page.locator('html').getAttribute('data-theme'),theme?'light':'dark');
   if(browser===chrome&&lang==='ru'){
-    const back='/assistant.html?plan_access=1#mentor=Assistant1';
+    const back='/assistant.html?plan_access=2#mentor=Assistant1';
     await page.goto(base+back);
     const signup=page.locator('#apSignin a');
     await signup.waitFor();
@@ -119,7 +125,7 @@ const field=(page,name)=>page.locator('[name="'+name+'"]');
 const tab=(page,id)=>page.locator('nav [data-tab="'+id+'"]').click();
 async function grant(c,id,allow=true){
   const p=await c.newPage();
-  await p.goto(base+'/assistant.html?plan_access=1#mentor='+id);
+  await p.goto(base+'/assistant.html?plan_access=2#mentor='+id);
   const panel=p.locator('#mentor fieldset');
   await panel.waitFor();
   if(allow){
@@ -214,6 +220,8 @@ async function openOnAnotherDevice(c,chosen,alias,key){
     await table.first().waitFor({state:'visible',timeout:25000});
     assert.equal(await table.count(),4);
     assert.equal(selected,1);assert.equal(unrelated,0);
+    assert.equal(new URL(p.url()).searchParams.get('open'),alias);
+    assert.equal(new URL(p.url()).searchParams.get('at'),'1');
     const count=await p.evaluate(async k=>{
       const rows=await window.__localDB.dbQuery('SELECT id FROM texts WHERE text_key=?',[k]);
       return rows.length;
@@ -262,7 +270,7 @@ async function scenario(){
   const me=await login(c),uid=me.user.id;
   const api=base+'/api/me/learning-plan',headers={'X-LP-CSRF':me.csrf};
   const load=async()=>{const r=await c.request.get(api,{headers});assert.equal(r.status(),200);return r.json();};
-  const post=async data=>{const r=await c.request.post(api,{headers,data});assert.equal(r.status(),200);return r.json();};
+  const post=async data=>{const r=await c.request.post(api,{headers:{...headers,'X-LP-Plan-Audience':(await load()).audience},data});assert.equal(r.status(),200);return r.json();};
   assert.equal((await c.request.post(base+'/api/auth/consent',{headers,data:{key:'cloud_texts',granted:true,version:REQUIRED_CONSENT_VERSION}})).status(),200);
   if(process.env.LP_PLAN_LARGE)await fullEditor(c);
   const one=await authorize(c,base,'Assistant1'),two=await authorize(c,base,'Assistant2');
@@ -276,7 +284,9 @@ async function scenario(){
   await timing(page,'account-empty');
   await fits(page,'empty');
   await b('Поставить цель').focus();await page.keyboard.press('Enter');
+  await fits(page,'goal-start');
   await f('goal').fill('Проверка цели');
+  await page.locator('summary').filter({hasText:'Профессия, темы'}).click();
   await f('profession').fill('Engineering');
   await page.locator('[name=priority_skills][value=listening]').check();
   await page.locator('summary').filter({hasText:'Настроить знакомость'}).click();
@@ -296,6 +306,8 @@ async function scenario(){
   await page.locator('#feedback').waitFor();
   assert.equal((await load()).drafts.length,1);
   assert.equal((await load()).active,null);
+  await page.route('**/api/me/learning-plan',r=>r.fulfill({status:429,json:{ok:false}}),{times:1});
+  await b('Сохранить черновик').click();await page.locator('#feedback').filter({hasText:'через минуту'}).waitFor();
   await b('Сохранить черновик').click();
   await b('Продолжить правку').waitFor();
   assert.match(await page.locator('#status').innerText(),/уже был принят/);
@@ -325,10 +337,13 @@ async function scenario(){
   await b('Продолжить правку').click();
   assert.equal(await f('goal').inputValue(),'Проверка цели');
   await b('Проверить план').click();
+  await fits(page,'first-preview');
   // The learner changes a permission on another device after opening preview.
   const permission=async plan=>{
+    const state=await (await c.request.get(base+'/api/me/assistant/study-access')).json();
+    const expected=state.connections.find(x=>x.id===two.id).expected;
     const r=await c.request.post(base+'/api/me/assistant/study-access',{headers,
-      data:{connection:two.id,plan,catalog:false,words:false,progress:false}});
+      data:{connection:two.id,expected,plan,catalog:false,words:false,progress:false}});
     assert.equal(r.status(),200);
   };
   await permission(true);await b('Сохранить цель').click();
@@ -493,7 +508,10 @@ async function scenario(){
   assert.equal((await load()).plan.log.length,2);
   await tab(page,'results');await b('Отменить последний итог').click();
   await page.locator('dialog .danger').click();await page.getByText('1 / 3',{exact:true}).waitFor();
-  assert.equal((await load()).plan.log.length,1);
+  const restoredPoint=(await load()).plan;
+  assert.equal(restoredPoint.log.length,1);assert.equal(restoredPoint.checkpoint.line,2);
+  await tab(page,'today');await b('Убрать отметку места').click();
+  await page.locator('dialog .danger').click();await b('Начать занятие').waitFor();
   await tab(page,'program');
   const dates=page.locator('.calendarGrid button');
   assert.ok(await dates.count()>=1);
@@ -508,7 +526,8 @@ async function scenario(){
   assert.equal(await f('goal').inputValue(),'Изменения ученика');
   await b('Проверить план').click();
   const other=await one(read);
-  await post({action:'schedule',plan:other.expected,start:other.next.date});
+  const movedDay=new Date(other.next.date+'T00:00:00Z');movedDay.setUTCDate(movedDay.getUTCDate()+2);
+  await post({action:'schedule',plan:other.expected,start:movedDay.toISOString().slice(0,10)});
   await b('Сохранить изменения').click();
   await page.locator('#feedback').waitFor();assert.match(await page.locator('#feedback').innerText(),/другом окне/);
   assert.equal((await load()).plan.program.goal,updated.profile.goal);
@@ -601,6 +620,8 @@ async function scenario(){
   assert.equal(await entry.locator('[name=source]').inputValue(),'Видео проверки');
   assert.equal(await entry.locator('[name=link]').inputValue(),chosen);
   assert.equal((await load()).items.length,1);
+  await entry.locator('[name=link]').fill('/library.html?my_text=fixture');
+  await entry.getByText('Эта ссылка открывается только в исходном браузере.',{exact:false}).waitFor();
   await entry.locator('[name=link]').fill('https://example.org/');
   await b('Проверить план').click();
   assert.ok(await entry.locator('[name=link]').evaluate(x=>!x.validity.valid));
@@ -627,8 +648,18 @@ async function scenario(){
   assert.equal(JSON.stringify(await query('SELECT count(*) n FROM review_log WHERE user_id=?',[uid])),JSON.stringify(initialReviews));
   assert.equal((await query('SELECT payload_json FROM learner_artifacts WHERE user_id=? AND artifact_key=?',[uid,privateKey]))[0].payload_json,video);
   await one.close();await two.close();
+  const downloadTab=await c.newPage();
+  await downloadTab.goto(base+'/plan/?lang=ru&view=settings&inspect='+items[0].id);
+  const saveFile=btn(downloadTab,'Скачать план с итогами');
+  await saveFile.waitFor();
+  let leaked=false;
+  downloadTab.on('download',()=>{leaked=true;});
   await c.clearCookies();
-  await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+  await saveFile.click();
+  await downloadTab.getByText(/Учётная запись изменилась/).waitFor();
+  assert.equal(leaked,false);
+  assert.equal(await downloadTab.locator('main').textContent(),'');
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
   await page.getByText(/Учётная запись изменилась/).waitFor();
   assert.equal(await page.locator('main').textContent(),'');
   await c.close();

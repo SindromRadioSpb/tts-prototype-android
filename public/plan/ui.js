@@ -84,19 +84,32 @@ export function daysField(days){
   return el('fieldset',{class:'days'},el('legend',{},t('weekdays')),
     [0,1,2,3,4,5,6].map(i=>el('label',{},input('weekdays',i,{type:'checkbox',checked:days.includes(i)}),el('span',{},weekday(i)))));
 }
+export function sourceField(node){
+  const note=el('small',{role:'status'});
+  const refresh=()=>{
+    let local=false;
+    try{local=new URL(node.value,location.origin).searchParams.has('my_text');}catch{}
+    note.textContent=local?t('deviceOnlyNote'):t('sourceHint');
+    note.className=local?'deviceOnly':'';
+  };
+  node.addEventListener('input',refresh);node.addEventListener('change',refresh);refresh();
+  return el('label',{class:'field'},el('span',{},t('sourceLink')),node,note);
+}
 export function material(title,path){
   if(!path)return title?text(title,'span','source'):null;
   // Only local destinations. The server independently canonicalizes approved links.
   let safe;
   try{safe=Core.materialLink(path);}catch{return text(title||t('address'));}
-  return link(text(title||t('open')),safe,'material','bookmark',true);
+  const label=text(title||t('open'));
+  if(new URL(safe,location.origin).searchParams.has('my_text'))label.append(' · '+t('deviceOnly'));
+  return link(label,safe,'material','bookmark',true);
 }
 export function visibilityInfo(a){
   const counts=new Map();
   for(const entry of a.board.access||[])counts.set(entry.name,(counts.get(entry.name)||0)+1);
   return div('notice visibilityInfo',icon('mark-mentor'),div('grow',
     counts.size?el('strong',{},t('recipients'),' · ',[...counts].map(([name,n],i)=>[i?', ':'',text(name+(n===1?'':' × '+n))])):el('strong',{},t('onlyOwner')),
-    hint(t('planSharing')),link(t('manage'),'/assistant.html?plan_access=1#mentor','quiet',null,true)));
+    hint(t('planSharing')),link(t('manage'),'/assistant.html?plan_access=2#mentor','quiet',null,true)));
 }
 export function library(){
   return row(link(t('myMaterials'),'/?studio=materials','quiet','mark-studio',true),
@@ -187,6 +200,8 @@ dictionary({
   proposals:'Предложения помощника|Assistant proposals|הצעות העוזר',
   source:'Материал|Material|חומר לימוד',
   sourceTitle:'Название материала|Material title|שם החומר',
+  deviceOnly:'Только на этом устройстве|This device only|במכשיר הזה בלבד',
+  deviceOnlyNote:'Эта ссылка открывается только в исходном браузере. Для другого устройства выберите урок через «Подобрать материал» → «Мои материалы».|This link works only in the original browser. For another device choose Find a material → My materials.|הקישור פועל רק בדפדפן המקורי. למעבר בין מכשירים בחרו ״בחירת חומר מתאים״ ואז ״החומרים שלי״.',
   sourceLink:'Ссылка на материал в LinguistPro|LinguistPro material link|קישור לחומר ב־LinguistPro',
   pick:'Подобрать материал|Find a material|בחירת חומר מתאים',
   lessonTime:'Время на занятие, мин|Minutes per session|דקות למפגש',

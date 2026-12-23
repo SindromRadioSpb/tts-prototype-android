@@ -54,12 +54,14 @@ function materialLink(value){
   try{return Core.materialLink(value);}catch{fail('BAD_MATERIAL_LINK');}
 }
 function validateLesson(x) {
-  object(x,lessonKeys);
+  object(x,[...lessonKeys,'step_uid']);
+  if(x.step_uid!=null&&(typeof x.step_uid!=='string'||!/^step_[a-f0-9]{24}$/.test(x.step_uid)))fail('BAD_STEP_ID');
   const item={
     title:text(x.title,130,'title',true),task:text(x.task,700,'task',true),
     skill:one(x.skill,Core.skills,'skill'), keywords:values(x.keywords,8,50,'keywords'),
     source:text(x.source,160,'source'),module:text(x.module,90,'module'),link:materialLink(x.link)
   };
+  if(x.step_uid!==undefined)item.step_uid=x.step_uid;
   if(x.minutes!==undefined)item.minutes=integer(x.minutes,5,limit.maxMinutes,'minutes');
   return item;
 }
@@ -115,10 +117,10 @@ function result(input) {
 }
 function checkpoint(input) {
   object(input,['stage','minutes','mode','resume','material','link','line']);
-  const line=input.line;
-  if(line!==undefined&&!Core.lineLink(input.link,line))fail('BAD_POSITION');
+  const line=input.line,link=materialLink(input.link);
+  if(line!==undefined&&!Core.lineLink(link,line))fail('BAD_POSITION');
   return {...(line!==undefined?{line}:{}),stage:one(input.stage,stages,'stage'),resume:text(input.resume,400,'resume'),
-    material:text(input.material,180,'material'),link:materialLink(input.link),minutes:integer(input.minutes,5,limit.maxMinutes,'minutes'),
+    material:text(input.material,180,'material'),link,minutes:integer(input.minutes,5,limit.maxMinutes,'minutes'),
     mode:one(input.mode,Core.modes,'mode')};
 }
 function binding(value) {
@@ -134,41 +136,59 @@ function same(a,b) {return a===null||b===null?a===b:a.id===b.id&&a.revision===b.
 function guard(a,b){if(!same(a,b))fail('PLAN_STALE',409);}
 function spec(p) {
   return {...Object.fromEntries(goalKeys.map(k=>[k,p[k]])),
-    lessons:p.lessons.map(item=>Object.fromEntries(lessonKeys.filter(k=>item[k]!==undefined).map(k=>[k,item[k]])))};
+    lessons:p.lessons.map(item=>Object.fromEntries([...lessonKeys,'step_uid'].filter(k=>item[k]!==undefined).map(k=>[k,item[k]])))};
 }
 // The public s1/s2 IDs identify a position in a revision for the MCP
 // protocol. Course progress additionally needs a durable ID across reorders.
 // Derive IDs locally; a model cannot supply one from another learner's plan.
-function identities(planId,revision,p,previous=null) {
+function identities(planId,revision,p,previous=null,restoring=null) {
   const key=(type,...parts)=>type+'_'+createHash('sha256').update(JSON.stringify([planId,...parts])).digest('hex').slice(0,24);
   const content=x=>JSON.stringify(lessonKeys.map(k=>x[k]));
-  const prior=previous?.program.lessons||[],used=new Set(),matches=new Map();
-  const oldBody=prior.map(content),newBody=p.lessons.map(content);
-  for(let i=0;i<(previous?.log.length||0);i++){used.add(i);matches.set(i,i);}
-  for(const [i,body] of newBody.entries()){
-    if(matches.has(i))continue;
-    const index=oldBody.findIndex((b,j)=>b===body&&!used.has(j));
-    if(index>=0){used.add(index);matches.set(i,index);}
+  const existing=new Map(),reserved=new Set(),pointers=new Map();
+  // A historical ID can be referenced only by an explicit restoration of the
+  // owner's selected version. New assignments must not inherit a same-title ID.
+  for(const source of [restoring,previous]){
+    if(!source)continue;
+    source.program.lessons.forEach((step,i)=>{
+      const identity=source.identities[i];
+      existing.set(identity.step_uid,{identity,content:content(step)});
+    });
   }
   for(const [i,x] of p.lessons.entries()){
-    if(matches.has(i))continue;
-    const byTitle=r=>r.title===x.title&&r.module===x.module;
-    const before=prior.map((r,j)=>byTitle(r)&&!used.has(j)?j:-1).filter(j=>j!==-1);
-    if(before.length===1&&p.lessons.filter((r,j)=>!matches.has(j)&&byTitle(r)).length===1){
-      used.add(before[0]);matches.set(i,before[0]);
-    }
+    if(x.step_uid==null)continue;
+    if(!existing.has(x.step_uid)||reserved.has(x.step_uid))fail('BAD_STEP_ID',409);
+    reserved.add(x.step_uid);pointers.set(i,x.step_uid);
   }
   return p.lessons.map((x,i)=>{
-    const j=matches.get(i),original=previous?.identities?.[j];
-    return {step_uid:original?.step_uid||key('step',revision,i),section_uid:x.module?key('section',x.module):null,
-      step_revision:original?original.step_revision+Number(oldBody[j]!==newBody[i]):1};
+    const body=content(x);
+    let uid=pointers.get(i);
+    // Older clients only retain an ID on an exact, unambiguous content match.
+    // The current editor explicitly marks additions with null.
+    if(x.step_uid===undefined&&previous){
+      const found=previous.identities.filter(e=>!reserved.has(e.step_uid)&&existing.get(e.step_uid).content===body);
+      if(found.length===1){uid=found[0].step_uid;reserved.add(uid);}
+    }
+    const old=existing.get(uid);
+    return {step_uid:uid||key('step',revision,i),section_uid:x.module?key('section',x.module):null,
+      step_revision:old?old.identity.step_revision+Number(old.content!==body):1};
   });
+}
+function unchanged(v,p,ids){
+  return goalKeys.every(k=>k==='start'&&p.lessons.length||JSON.stringify(v.program[k])===JSON.stringify(p[k]))&&
+    p.lessons.length===v.program.lessons.length&&p.lessons.every((x,i)=>x.date===v.program.lessons[i].date&&
+      ids[i].step_uid===v.identities[i].step_uid&&ids[i].step_revision===v.identities[i].step_revision);
 }
 function makeView(row,results,now) {
   const p={profession:'',priority_skills:[],targets:{...Core.defaults},...JSON.parse(row.program_json)};
   const identity=p._identity||identities(row.id,0,p);
   delete p._identity;
-  const log=results.map(r=>({...JSON.parse(r.result_json),lesson_id:r.lesson_id,at:r.completed_at,from:r.approved_from}));
+  p.lessons.forEach((x,i)=>{x.step_uid=identity[i].step_uid;});
+  const log=results.map((r,i)=>{
+    const {_checkpoint_before,...result}=JSON.parse(r.result_json);
+    const planned=result.planned_minutes||p.lessons[i].minutes||p.minutes;
+    p.lessons[i].minutes=planned;
+    return {...result,planned_minutes:planned,lesson_id:r.lesson_id,at:r.completed_at,from:r.approved_from};
+  });
   const next=p.lessons[log.length]||null;
   const state=row.state==='paused'?'paused':!p.lessons.length?'planning':next?'active':'completed';
   const checkpoint=row.checkpoint_json?JSON.parse(row.checkpoint_json):null;
@@ -179,4 +199,4 @@ function makeView(row,results,now) {
     budget:next?Core.budget(checkpoint?.minutes||next.minutes||p.minutes,checkpoint?.mode||p.mode,log.slice(calibration_from),p.targets):null};
 }
 module.exports={Core,PlanError,fail,object,integer,one,text,values,daysOfWeek,day,program,result,checkpoint,binding,
-  materialLink,snapshot,same,guard,spec,makeView,identities,limit,planPattern,proposalPattern,effort,outcomes,stages,goalKeys,lessonKeys,resultKeys};
+  materialLink,snapshot,same,guard,spec,makeView,identities,unchanged,limit,planPattern,proposalPattern,effort,outcomes,stages,goalKeys,lessonKeys,resultKeys};

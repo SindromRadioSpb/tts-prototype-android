@@ -247,7 +247,7 @@ function createPublicDirectory({dataDir,rights,news,getIndex,editionFor=release.
   // Plan selection stays inside the same rights boundary as search + fragment.
   // The scoring callback receives public metadata only. No profile or goal is
   // interpolated into a public search URL, event, query log or feed request.
-  async function planCandidates({kind,score,topic,accept=()=>true},base) {
+  async function planCandidates({kind,score,topic,accept=()=>true,after=0},base) {
     const unavailable=[], rows=[];
     if(['any','text','literature'].includes(kind)) {
       try {rows.push(...literature());}catch {unavailable.push('literature');}
@@ -270,24 +270,29 @@ function createPublicDirectory({dataDir,rights,news,getIndex,editionFor=release.
         (a.row.segments||100)-(b.row.segments||100));
     const items=[], seen=new Set(), perKind=new Map(), entries=new Map();
     // Do not let six files from a single long series crowd out every other source.
-    let examined=0;
-    for(const {row,weight} of ordered){
-      if(items.length===12||examined>=36)break;
-      if(seen.has(row.ref))continue;
+    const first=[],later=[];
+    for(const candidate of ordered){
+      const {row,weight}=candidate;
       const n=perKind.get(row.kind)||0;
-      if(kind==='any'&&n>=4&&weight===0)continue;
-      examined++;
+      perKind.set(row.kind,n+1);
+      (kind==='any'&&n>=4&&weight===0?later:first).push(candidate);
+    }
+    const sequence=first.concat(later);
+    let index=after;
+    while(index<sequence.length&&index-after<36&&items.length<12){
+      const {row}=sequence[index++];
+      if(seen.has(row.ref))continue;
       let item;
       try {item=await card(row,base);}catch {continue;}
       if(!item||!accept(item))continue;
-      seen.add(row.ref);perKind.set(row.kind,n+1);
+      seen.add(row.ref);
       if(topic)item.planTopic=topic(row);
       items.push(item);
       if(row.key&&row.sourceAllowed)entries.set(item.material_id,row);
     }
     // These lookup handles live only for this request. The source read still
     // checks current permissions. currentPlanItems rechecks the final list.
-    return {items,unavailable,more:examined<ordered.length||ordered.length>items.length,inspect:id=>planEvidence(id,base,entries)};
+    return {items,unavailable,more:index<sequence.length,next:index<sequence.length?index:null,inspect:id=>planEvidence(id,base,entries)};
 
   }
 

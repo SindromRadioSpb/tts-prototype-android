@@ -1,6 +1,6 @@
 'use strict';
 
-const {randomUUID} = require('node:crypto');
+const {randomUUID,createHash} = require('node:crypto');
 const planMaterial=require('./planMaterial');
 const {withTxnLock}=require('../db/txnLock');
 const {dbAll,dbGet,dbRun} = require('../db/newsRepo');
@@ -37,11 +37,18 @@ function createStudyProfile({db, currentGrant, graph=require('../db/learnerGraph
     const catalog=!!row.catalog && !!row.cloud_grant && row.cloud_grant===await currentGrant(user);
     return {catalog,selection:catalog&&row.revision.startsWith(selectionVersion),words:!!row.words,progress:!!row.progress,plan:!!row.plan};
   }
+  // The stamp represents the exact consent the user saw, including an
+  // expired/revoked grant and the cloud receipt. It is not an access token.
+  function formVersion(row,cloud){
+    return createHash('sha256').update(JSON.stringify([row.connection_id,row.revision||null,
+      !!row.revision&&row.expires_ms>now(),cloud||null])).digest('hex');
+  }
   async function settings(user) {
+    const cloud=await currentGrant(user);
     const rows=await dbAll(d(), 'SELECT c.connection_id,c.client_name,c.display_name,c.created_at,c.last_seen_at,g.revision,g.cloud_grant,g.catalog,g.words,g.progress,g.plan,g.expires_ms'+from+'WHERE '+live+' ORDER BY c.created_at DESC',[user]);
-    return {ok:true,cloud:!!(await currentGrant(user)),connections:await Promise.all(rows.map(async row=>{
+    return {ok:true,cloud:!!cloud,connections:await Promise.all(rows.map(async row=>{
       const allowed=await permissions(user,row);
-      return {id:row.connection_id,client:row.client_name,name:row.display_name,created:row.created_at,lastUsed:row.last_seen_at,
+      return {id:row.connection_id,expected:formVersion(row,cloud),client:row.client_name,name:row.display_name,created:row.created_at,lastUsed:row.last_seen_at,
         allowed,expires:allowed?row.expires_ms:null};
     }))};
   }
@@ -50,26 +57,29 @@ function createStudyProfile({db, currentGrant, graph=require('../db/learnerGraph
   function update(user,body){return withTxnLock(()=>savePermissions(user,body));}
   async function savePermissions(user, body) {
     if(!body || typeof body.connection!=='string' || !body.connection || body.connection.length>180 ||
-       fields.some(k=>typeof body[k]!=='boolean') || Object.keys(body).some(k=>k!=='connection'&&k!=='selection'&&k!=='plan'&&!fields.includes(k)))
+       fields.some(k=>typeof body[k]!=='boolean') || Object.keys(body).some(k=>k!=='expected'&&k!=='connection'&&k!=='selection'&&k!=='plan'&&!fields.includes(k)))
       return {ok:false,error:'INVALID_ACCESS'};
     if(body.plan!==undefined&&typeof body.plan!=='boolean')return {ok:false,error:'INVALID_ACCESS'};
     if((body.selection!==undefined&&typeof body.selection!=='boolean')||(body.selection&&!body.catalog))return {ok:false,error:'INVALID_ACCESS'};
     const id=body.connection;
-    if(!body.plan&&!fields.some(k=>body[k])){
-      await dbRun(d(),'DELETE FROM assistant_study_access WHERE connection_id=? AND user_id=?',[id,user]);
-      return {ok:true};
-    }
-    const grant=body.catalog?await currentGrant(user):null;
-    if(body.catalog&&!grant)return {ok:false,error:'CLOUD_CONSENT_REQUIRED'};
+    const old=await dbGet(d(),'SELECT c.connection_id,g.revision,g.expires_ms'+from+'WHERE '+live+' AND c.connection_id=?',[user,id]);
+    if(!old)return {ok:false,error:'CONNECTION_UNAVAILABLE'};
+    const cloud=await currentGrant(user);
+    if(body.catalog&&!cloud)return {ok:false,error:'CLOUD_CONSENT_REQUIRED'};
+    if(typeof body.expected!=='string'||body.expected!==formVersion(old,cloud))return {ok:false,error:'STALE_ACCESS'};
+    // Keep a versioned all-off receipt. After a grant and subsequent revocation
+    // even a form opened before the first grant is obsolete.
+    const revoke=!body.plan&&!fields.some(k=>body[k]);
+    const grant=body.catalog?cloud:null;
     const result=await dbRun(d(),`INSERT INTO assistant_study_access
       (connection_id,user_id,revision,cloud_grant,catalog,words,progress,plan,expires_ms)
       SELECT c.connection_id,c.user_id,?,?,?,?,?,?,? FROM assistant_connections c
       WHERE ${live} AND c.connection_id=?
       ON CONFLICT(connection_id) DO UPDATE SET revision=excluded.revision,cloud_grant=excluded.cloud_grant,
         catalog=excluded.catalog,words=excluded.words,progress=excluded.progress,plan=excluded.plan,
-        expires_ms=excluded.expires_ms`,
-      [(body.selection?selectionVersion:'')+randomUUID(),grant,+body.catalog,+body.words,+body.progress,body.plan?1:0,now()+lifetime,user,id]);
-    return result.changes?{ok:true}:{ok:false,error:'CONNECTION_UNAVAILABLE'};
+        expires_ms=excluded.expires_ms WHERE assistant_study_access.revision IS ?`,
+      [(body.selection?selectionVersion:'')+randomUUID(),grant,+body.catalog,+body.words,+body.progress,body.plan?1:0,revoke?0:now()+lifetime,user,id,old.revision||null]);
+    return result.changes?{ok:true}:{ok:false,error:'STALE_ACCESS'};
   }
   async function active(user,id){
     const row=await dbGet(d(),'SELECT g.*'+from+'WHERE '+live+' AND c.connection_id=?',[user,id]);
@@ -112,6 +122,7 @@ function createStudyProfile({db, currentGrant, graph=require('../db/learnerGraph
         ${selection?",substr(json_extract(payload_json,'$.texts[0].topic'),1,128) AS topic":''}
         ${progress?",json_extract(payload_json,'$.texts[0].progress.last_row_idx') AS position,json_type(payload_json,'$.texts[0].progress.finished_at')='text' AS finished":''}
         FROM learner_artifacts WHERE user_id=? AND kind='text_bundle' AND artifact_key=? AND json_valid(payload_json)
+        ${selectionRows?"AND json_extract(payload_json,'$.texts[0].text_key')=artifact_key":''}
         AND coalesce(json_extract(payload_json,'$.texts[0].is_archived'),0)=0
         AND json_extract(payload_json,'$.texts[0].source_meta.public_corpus') IS NULL
         AND json_extract(payload_json,'$.texts[0].source_meta.group_corpus') IS NULL
@@ -173,7 +184,7 @@ function createStudyProfile({db, currentGrant, graph=require('../db/learnerGraph
        (args.query!==undefined&&(typeof args.query!=='string'||args.query.length>80))||
        (args.familiarity!==undefined&&typeof args.familiarity!=='boolean')||
        (section==='summary'&&offset))return {ok:false,error:'BAD_PROFILE_REQUEST'};
-    const settings_url=base+'/assistant.html?plan_access=1#mentor='+encodeURIComponent(id);
+    const settings_url=base+'/assistant.html?plan_access=2#mentor='+encodeURIComponent(id);
     const denied={ok:false,error:'STUDY_ACCESS_REQUIRED',settings_url,studio_url:base+'/?studio=materials',
       instruction:'For a personal list offer the settings link or Studio. Only use public alternatives for an open-ended plan.'};
     const grant=await active(user,id);
@@ -203,7 +214,7 @@ function createStudyProfile({db, currentGrant, graph=require('../db/learnerGraph
   }
   // Only the signed-in website or a plan tool with explicit catalog permission
   // can use this path. Fetch metadata first and project a bounded short list.
-  async function forPlan(user,{connection,base,score,medium,kind='any',locale='ru',after=0,accept=()=>true,includePrevious=false}){
+  async function forPlan(user,{connection,base,score,medium,kind='any',locale='ru',after=0,accept=()=>true,includePrevious=false,search=false}){
     const cloud=await currentGrant(user);
     const access=connection?await active(user,connection):null;
     const allowed=connection?access?.allowed:{catalog:true,selection:true,words:true,progress:true};
@@ -217,14 +228,14 @@ function createStudyProfile({db, currentGrant, graph=require('../db/learnerGraph
     const ordered=rows.map(r=>({...r,weight:score({title:cleanTitle(r.title)})})).sort((a,b)=>b.weight-a.weight);
     const items=[];
     let index=after;
-    while(index<ordered.length && items.length<10 && index<after+36) {
+    while(index<ordered.length && items.length<10 && index<after+(search?72:36)) {
       const chunk=ordered.slice(index,index+pageSize);
       const page=await catalog(user,0,allowed,base,{medium},chunk);
       items.push(...page.items.filter(item=>(includePrevious||!item.finished)&&item.title&&score(item)>=0&&accept(item)&&
         (kind==='any'||kind==='text'&&item.kind!=='video'||kind==='lesson'&&['guide','text'].includes(item.kind)||item.kind===kind)));
       index+=chunk.length;
     }
-    if(['any','atlas'].includes(kind)){
+    if(!after&&['any','atlas'].includes(kind)){
       const atlases=await dbAll(d(),`SELECT id,title_ru,title_he,created_at FROM assistant_personal_atlases
         WHERE user_id=? ORDER BY created_at DESC,id LIMIT 100`,[user]);
       for(const row of atlases){
@@ -253,7 +264,8 @@ function createStudyProfile({db, currentGrant, graph=require('../db/learnerGraph
       const text=await coverageText(user,item.internalKey);
       return text.ok?{rows:text.rows.slice(0,48),total:text.rows.length,gloss:[]}:null;
     };
-    return {items,check,live,inspect,selection:allowed.selection,more:index<ordered.length||rows.length===2000};
+    return {items,check,live,inspect,selection:allowed.selection,more:index<ordered.length||rows.length===2000,
+      next:index<ordered.length?index:null};
   }
   // Only the signed-in site may request the stored reading line for inclusion in a
   // checkpoint. No assistant operation can use this path to inspect a library.
@@ -263,23 +275,18 @@ function createStudyProfile({db, currentGrant, graph=require('../db/learnerGraph
     if(!ref||u.pathname!=='/library.html')return null;
     const cloud=await currentGrant(user);
     if(!cloud)return null;
-    const alias=planMaterial.pattern.test(ref)?await planMaterial.resolve(d(),user,ref):null;
-    const key=alias?.key||(/^assistant:ao_[0-9a-f]{24}$/.test(ref)?ref:null);
-    if(!key)return null;
-    const row=await dbGet(d(),`SELECT ingested_at,
-      json_array_length(payload_json,'$.texts[0].rows') AS total,
-      json_extract(payload_json,'$.texts[0].progress.last_row_idx') AS position
-      FROM learner_artifacts WHERE user_id=? AND kind='text_bundle' AND artifact_key=? AND json_valid(payload_json)
-      AND json_extract(payload_json,'$.texts[0].text_key')=artifact_key
-      AND coalesce(json_extract(payload_json,'$.texts[0].is_archived'),0)=0
-      AND json_extract(payload_json,'$.texts[0].source_meta.public_corpus') IS NULL
-      AND json_extract(payload_json,'$.texts[0].source_meta.group_corpus') IS NULL
-      AND json_extract(payload_json,'$.texts[0].source_meta.corpus') IS NULL`,[user,key]);
-    if(!row||alias&&alias.stamp!==row.ingested_at||!Number.isSafeInteger(row.total)||row.total<1||
+    const row=await planMaterial.details(d(),user,link,false);
+    if(!row||!Number.isSafeInteger(row.total)||row.total<1||
        !Number.isSafeInteger(row.position)||row.position<0||row.position>=row.total||row.position>=999999||
        (await currentGrant(user))!==cloud)return null;
     return {line:row.position+1,total:row.total};
   }
-  return {settings,update,read,active,forPlan,savedPosition};
+  async function details(user,link){
+    const grant=await currentGrant(user);
+    if(!grant)return null;
+    const result=await planMaterial.details(d(),user,link);
+    return grant===await currentGrant(user)?result:null;
+  }
+  return {settings,update,read,active,forPlan,savedPosition,details};
 }
 module.exports={createStudyProfile,tool};

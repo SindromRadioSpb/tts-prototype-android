@@ -9,7 +9,7 @@ const {PlanError,guard,snapshot,object,program,materialLink,fail}=require('./pla
 function mount({app,gate,limiter,selectionLimiter,json,db,origin,studyProfile,publicDirectory,guides}) {
   const recommendations=createRecommendations({publicDirectory,studyProfile});
   const measured=createEvidence({db,guides});
-  const plans=createLearningPlans({db,exercise:measured.exercise});
+  const plans=createLearningPlans({db,exercise:measured.exercise,sourceDetails:studyProfile.details});
   const planTools=createPlanTools({plans,recommendations});
   const api='/api/me/learning-plan';
   function handler(write,action){
@@ -29,7 +29,7 @@ function mount({app,gate,limiter,selectionLimiter,json,db,origin,studyProfile,pu
     };
   }
   app.get(api,limiter,handler(false,(user,req)=>plans.dashboard(user,{inspect:req.query.inspect,offer:req.query.offer,draft:req.query.draft,version:req.query.version})));
-  app.post(api,limiter,json,handler(true,(user,req)=>plans.command(user,req.body,req.get('X-LP-Operation'),req.get('X-LP-Plan-Audience'))));
+  app.post(api,limiter,json,handler(true,(user,req)=>plans.command(user,req.body,req.get('X-LP-Operation'),req.get('X-LP-Plan-Audience')??null)));
   app.get(api+'/recipients',limiter,handler(false,user=>plans.recipients(user)));
   app.get(api+'/review',limiter,handler(false,user=>measured.review(user)));
   app.post(api+'/position',limiter,json,handler(true,async(user,req)=>{

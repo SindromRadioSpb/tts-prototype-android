@@ -1,4 +1,4 @@
-import {Core,visibilityInfo,lang,localeNames,dictionary,t,el,div,p,hint,heading,eyebrow,row,card,field,area,select,input,
+import {Core,visibilityInfo,sourceField,lang,localeNames,dictionary,t,el,div,p,hint,heading,eyebrow,row,card,field,area,select,input,
   button,ref,daysField,weekday,date,minutes,material,text,library,fold,focus,confirmAction,info,fullDate} from './ui.js?v=1098';
 
 import {diffPanel} from './continuity.js?v=1098';
@@ -14,6 +14,11 @@ dictionary({
   targetOrder:'Укажите от 50 до 99%. Для комфортного чтения процент должен быть самым высоким, для вызова — самым низким.|Use 50–99%. Comfortable reading must have the highest target, challenge the lowest.|הזינו 50–99 אחוזים. בקריאה נינוחה האחוז הוא הגבוה ביותר ובאתגר הנמוך ביותר.',
   resetTargets:'Вернуть 95, 85 и 72%|Restore 95, 85 and 72%|שחזור 95, 85 ו־72 אחוזים',
   targetsDisplay:'Ориентиры знакомости|Vocabulary targets|יעדי היכרות',
+  profileMore:'Профессия, темы и навыки|Field, interests and skills|מקצוע, נושאים ומיומנויות',
+  datesMore:'Дни, срок и язык подсказок|Study days, deadline and language|ימים, תאריך יעד ושפת ההנחיות',
+  fullTask:'Задание полностью|Full task|המשימה המלאה',
+  changeNotice:'Убрать предстоящие занятия?|Remove upcoming sessions?|להסיר מפגשים עתידיים?',
+  removalCount:'Из программы уйдут занятия · {0}. Предыдущая версия останется в истории. Пройденные занятия сохранятся.|Sessions to remove · {0}. The previous version will remain in history. Completed sessions will be kept.|מפגשים שיוסרו · {0}. הגרסה הקודמת תישמר בהיסטוריה. מפגשים שהושלמו יישמרו.',
   goal:'Чего хотите достичь?|What do you want to achieve?|מה היעד שלכם?',
   goalHint:'Опишите своими словами, где и как хотите применять иврит.|In your own words, where and how would you like to use Hebrew?|כתבו במילים שלכם איפה ואיך תרצו להשתמש בעברית.',
   level:'Мой уровень|Current level|הרמה שלי',
@@ -30,7 +35,7 @@ dictionary({
   zone:'Часовой пояс|Time zone|אזור זמן',
   locale:'Язык подсказок наставника|Language for your mentor|שפת ההנחיות',
   scheduleHint:'Первое занятие попадёт на ближайший выбранный день, остальные распределятся по порядку.|The first session falls on the next selected day. The rest follow in order.|המפגש הראשון ייקבע ביום הנבחר הקרוב, והיתר לפי הסדר.',
-  pastDue:'Последнее занятие приходится на {0}. Это позже вашего срока. Можно изменить дни или оставить так.|The last session is on {0}, after your deadline. Change the days or keep this schedule.|המפגש האחרון ב־{0}, אחרי תאריך היעד. אפשר לשנות את הימים או להשאיר כך.',
+  pastDue:'Последнее занятие приходится на {0}, позже вашего срока. Можно изменить дни или оставить так.|The last session is on {0}, after your deadline. Change the days or keep this schedule.|המפגש האחרון ב־{0}, אחרי תאריך היעד. אפשר לשנות את הימים או להשאיר כך.',
   chooseDays:'Выберите хотя бы один день недели.|Choose at least one day of the week.|בחרו לפחות יום אחד בשבוע.',
   datesWrong:'Проверьте даты и часовой пояс. Занятия можно планировать до конца 2099 года.|Check the dates and time zone. Dates through 2099 are supported.|בדקו את התאריכים ואזור הזמן. ניתן לתכנן עד סוף שנת 2099.',
   future:'Предстоящие занятия|Upcoming sessions|המפגשים הבאים',
@@ -51,7 +56,7 @@ dictionary({
   keyHint:'До 8 через запятую|Up to 8, separated by commas|עד 8, מופרדות בפסיק',
   optionsLesson:'Раздел, материал и время|Section, material and time|פרק, חומר וזמן',
   optionalTime:'Оставьте пустым для обычной длительности|Leave blank for the usual duration|השאירו ריק למשך הרגיל',
-  sourceHint:'Скопируйте ссылку из адресной строки открытого урока. Можно указать только название.|Paste the address of an open lesson, or use just a title.|הדביקו את הכתובת של שיעור פתוח או ציינו שם בלבד.',
+  sourceHint:'Для перехода между устройствами выберите материал из каталога. Можно также вставить ссылку или оставить только название.|Paste the address of an open lesson, or use just a title.|הדביקו את הכתובת של שיעור פתוח או ציינו שם בלבד.',
   before:'Выше|Move up|למעלה',
   after:'Ниже|Move down|למטה',
   dropLesson:'Убрать занятие|Remove session|הסרת מפגש',
@@ -115,12 +120,12 @@ export function profile(program){
     x.targets&&hint([t('targetsDisplay'),...Core.modes.map(k=>t(k)+' '+x.targets[k]+'%')].join(' · ')),
     x.topics.length>0&&text(x.topics.join(' · '),'p'),x.preferences&&text(x.preferences,'p','hint'));
 }
-export function timeline(program,n=0,full=false){
+export function timeline(program,n=0,full=false,printMode=false){
   return el('ol',{class:'timeline'},program.lessons.map((x,i)=>
     el('li',{class:i===n?'upcoming':i<n?'studied':''},
       div('date',el('time',{datetime:x.date},date(x.date,null,true)),el('span',{},t(i<n?'alreadyDone':i===n?'next':'coming'))),
       div('grow',x.module&&text(x.module,'span','eyebrow'),text(x.title,'h3'),hint([t('lesson',i+1),t(x.skill),minutes(x.minutes||program.minutes)].join(' · ')),
-        x.task!==x.title&&text(x.task,'p'),full&&x.keywords?.length>0&&text(x.keywords.join(' · '),'p','hint'),
+        x.task!==x.title&&(!printMode&&x.task.length>145?fold(t('fullTask'),text(x.task,'p')):text(x.task,'p')),full&&x.keywords?.length>0&&text(x.keywords.join(' · '),'p','hint'),
         material(x.source,x.link)))));
 }
 export function schedule(a,v){
@@ -170,12 +175,12 @@ function lessonFields(original,onAction,setup){
     if(!title.value.trim()&&item.title.length<=130){title.value=item.title;title.setCustomValidity('');}
     const u=item.link&&new URL(item.link,location.origin);
     address.value=u?Core.materialLink(u.pathname+u.search):'';
-    name.setCustomValidity('');address.setCustomValidity('');
+    name.setCustomValidity('');address.setCustomValidity('');address.dispatchEvent(new Event('change'));
     find.root.open=false;options.open=true;setup.a.mark();focus(name);
   });
   const options=fold(t('optionsLesson'),
     div('fields',field(t('module'),module),field(t('lessonTime'),time,t('optionalTime')),
-      field(t('keywords'),keywords,t('keyHint')),field(t('sourceTitle'),name)),field(t('sourceLink'),address,t('sourceHint')));
+      field(t('keywords'),keywords,t('keyHint')),field(t('sourceTitle'),name)),sourceField(address));
   if(original.link||original.source||original.module||original.minutes||original.keywords?.length)options.open=true;
   const root=el('fieldset',{class:'lesson-fields'},number,
     div('fields',field(t('titleLesson'),title),field(t('skill'),skill)),
@@ -183,7 +188,7 @@ function lessonFields(original,onAction,setup){
   function raw(){
     const link=canonicalAddress(address);
     if(link===null)return null;
-    return {title:title.value,task:task.value,skill:skill.value,module:module.value,minutes:time.value,
+    return {step_uid:original.step_uid??null,title:title.value,task:task.value,skill:skill.value,module:module.value,minutes:time.value,
       source:name.value,link,keywords:Array.isArray(original.keywords)&&keywords.value===original.keywords.join(', ')?original.keywords:keywords.value};
   }
   function data(){
@@ -191,7 +196,7 @@ function lessonFields(original,onAction,setup){
     if(!tags)return null;
     const link=canonicalAddress(address);
     if(link===null)return null;
-    return {title:title.value.trim(),task:task.value.trim(),skill:skill.value,keywords:tags,
+    return {step_uid:original.step_uid??null,title:title.value.trim(),task:task.value.trim(),skill:skill.value,keywords:tags,
       module:module.value.trim(),source:name.value.trim(),link,...(time.value?{minutes:+time.value}:{})};
   }
   return {root,title,data,raw,snapshot:()=>({title:title.value,task:task.value,skill:skill.value,minutes:time.value,source:name.value,module:module.value,keywords:keywords.value}),chooseExisting(){
@@ -212,6 +217,7 @@ function emptyGoal(){
 export function editor(a,{edit=false,offer=null,withMaterial=false,privateDraft=null,restored=null}={}){
   const v=edit?a.board.plan:null;
   const original=privateDraft?.fields||restored?.program||offer?.payload.program||v?.program||emptyGoal();
+  const restoreFrom=edit&&(restored?.revision||privateDraft?.fields.restore_from);
   const n=v?.log.length||0;
   const locked=v?v.program.lessons.slice(0,n):[];
   const body=div('stack');
@@ -283,7 +289,7 @@ export function editor(a,{edit=false,offer=null,withMaterial=false,privateDraft=
     const first=items.map(append)[0];bulk.value='';bulkBox.open=false;update();a.mark();first.show();
   },'secondary','import'));
   if(bulk.value)bulkBox.open=true;
-  original.lessons.slice(privateDraft?0:n).forEach(append);update();
+  original.lessons.slice(privateDraft?0:n).forEach(x=>append(edit?x:{...x,step_uid:null}));update();
   if(withMaterial)requestAnimationFrame(()=>{
     if(!form.isConnected)return;
     if(n+entries.length>=90)return message('tooMany');
@@ -301,27 +307,31 @@ export function editor(a,{edit=false,offer=null,withMaterial=false,privateDraft=
       level:level.value,target:target.value,preferences:pref.value,minutes:time.value,mode:mode.value,
       topics:Array.isArray(original.topics)&&topics.value===original.topics.join(', ')?original.topics:topics.value,
       weekdays:pickDays(form),start:start.value,zone:zone.value,locale:locale.value,deadline:deadline.value,
-      paste:bulk.value,lessons};
+      paste:bulk.value,lessons,...(restoreFrom||privateDraft?.fields.restore_from?{restore_from:restoreFrom||privateDraft.fields.restore_from}:{})};
     a.command({action:'save_draft',plan:privateDraft?.base||ref(v),fields,
       ...(privateDraft&&!copy?{draft:ref(privateDraft)}:{})},'today');
   }
   const saveButton=()=>button(t('saveDraft'),()=>saveDraft(),'secondary','bookmark');
   if(privateDraft)a.copyDraft=()=>saveDraft(true);
   const close=()=>a.go(edit?'program':'today');
-  form.append(div('intro',eyebrow(offer?t('proposals'):t('title')),heading(t(offer?'adjust':edit?'edit':'setGoal'),1),
+  const more=fold(t('profileMore'),
+    div('fields',field(t('profession'),occupation,t('professionHelp')),field(t('topics'),topics,t('topicsHint'))),
+    priorities,field(t('preferences'),pref,t('preferencesHint')));
+  more.open=!!(original.profession||original.preferences||original.topics.length||original.priority_skills?.length);
+  const datesBox=fold(t('datesMore'),div('fields',field(t(n?'nextFrom':'fromDay'),start),field(t('deadline'),deadline)),
+    daysField(original.weekdays),hint(t('scheduleHint')),div('fields',field(t('zone'),zone),field(t('locale'),locale)));
+  datesBox.open=!!(edit||offer||privateDraft||original.deadline);
+  form.append(div('intro',div('spread',eyebrow(offer?t('proposals'):t('title')),button(t('cancel'),close,'quiet','close')),heading(t(offer?'adjust':edit?'edit':'setGoal'),1),
     offer&&info(t('pendingUntil',offer.client,fullDate(offer.expires)),edit&&p(t('changeRemaining'))),
     privateDraft&&info(t('draftStored',fullDate(privateDraft.updated)),privateDraft.stale&&p(t('draftDetached'))),
     restored&&info(t('restoredFrom',restored.revision))),
-    offer&&edit&&card(diffPanel(v.program,original,n,'diffOffer')),
-    card(heading(t('basics')),field(t('goal'),goal,t('goalHint')),
-      div('fields',field(t('level'),level),field(t('target'),target)),
-      div('fields',field(t('profession'),occupation,t('professionHelp')),field(t('topics'),topics,t('topicsHint'))),
-      priorities,field(t('preferences'),pref,t('preferencesHint'))),
-    card(heading(t('rhythm')),div('fields',field(t('lessonTime'),time),field(t('mode'),mode),
-      field(t(n?'nextFrom':'fromDay'),start),field(t('deadline'),deadline)),daysField(original.weekdays),hint(t('scheduleHint')),
-      div('fields',field(t('zone'),zone),field(t('locale'),locale)),custom),
+    ...(offer&&edit?[card(diffPanel(v.program,original,n,'diffOffer'))]:[]),
+    card(field(t('goal'),goal,t('goalHint')),
+      div('fields goalBasics',field(t('level'),level),field(t('target'),target)),
+      div('fields',field(t('lessonTime'),time),field(t('mode'),mode)),
+      more,datesBox,custom),
     card(heading(t('future')),hint(n?t('protected',n):t('goalExplain')),withMaterial&&hint(t('useNew')),bulkBox,container,showError,add,
-      library()),div('formActions',row(button(t('preview'),null,'primary','calendar',{type:'submit'}),!offer&&saveButton(),button(t('cancel'),close,'quiet')),!offer&&hint(t('draftHelp'))));
+      library(),!offer&&hint(t('draftHelp'))),div('formActions',row(button(t('preview'),null,'primary','calendar',{type:'submit'}),!offer&&saveButton())));
   body.append(form,preview);
   scheduleUpdate();
   form.oninput=e=>{
@@ -351,16 +361,21 @@ export function editor(a,{edit=false,offer=null,withMaterial=false,privateDraft=
       lessons:[...locked.map(strip),...future]};
     const view={...program,lessons:[...locked,...future.map((x,i)=>({...x,date:dates[i]}))]};
     const command={action:edit?'edit':'create',program,...(edit?{plan:ref(v),next_start:start.value}:{current:a.board.active}),
-      ...(offer?{offer:offer.id}:{}),...(privateDraft?{draft:ref(privateDraft)}:{})};
-    const ckLost=v?.checkpoint&&(!future[0]||Object.keys({...strip(v.next),...future[0]}).some(key=>JSON.stringify(v.next[key])!==JSON.stringify(future[0][key])));
+      ...(offer?{offer:offer.id}:{}),...(privateDraft?{draft:ref(privateDraft)}:{}),...(restoreFrom?{restore_from:restoreFrom}:{})};
+    const ckLost=v?.checkpoint&&(!Core.sameActivity(v.next,future[0])||future[0]?.step_uid!==v.next.step_uid);
     const back=()=>{form.hidden=false;preview.hidden=true;focus(form);window.scrollTo(0,0);};
-    preview.replaceChildren(div('intro',eyebrow(t('preview')),heading(t('previewTitle'),1)),
-      edit&&card(diffPanel(v.program,view,n)),
+    const removed=edit?Core.changeSet(v.program,view,n).edits.filter(x=>x.kind==='removedStep').length:0;
+    const confirm=async()=>{
+      if(removed&&!await confirmAction(t('changeNotice'),t('removalCount',removed),t('confirmEdit')))return;
+      await a.command(command,'today');
+    };
+    preview.replaceChildren(div('intro',div('spread',eyebrow(t('preview')),button(t('cancel'),close,'quiet','close')),heading(t('previewTitle'),1)),
+      ...(edit?[card(diffPanel(v.program,view,n))]:[]),
       card(profile(view),deadlineWarning(view),!edit&&a.board.active&&info(t('previousPause')),
         ckLost&&info(t('checkpointLost')),n>0&&hint(t('protected',n)),!future.length&&p(t('emptyFuture')),
-        program.lessons.length>0&&timeline(view,n,true),visibilityInfo(a),
-        row(button(t(edit?'confirmEdit':future.length?'approve':'goalOnly'),()=>a.command(command,'today'),'primary','success'),
-          button(t('back'),back,'secondary'),!offer&&saveButton(),button(t('cancel'),close,'quiet'))));
+        visibilityInfo(a),program.lessons.length>0&&timeline(view,n,true)),
+      div('formActions approveActions',row(button(t(edit?'confirmEdit':future.length?'approve':'goalOnly'),confirm,'primary','success'),
+        button(t('back'),back,'secondary'))));
     form.hidden=true;preview.hidden=false;focus(preview);window.scrollTo(0,0);
   };
   return body;

@@ -46,7 +46,7 @@ export function calendar(v){
       return div('note',badge(t(state),r?'positive':index===n?'amber':''),text(lesson.title,'h3'),
         hint([t('lesson',index+1),t(lesson.skill),minutes(lesson.minutes||p1.minutes)].join(' · ')),
         lesson.task!==lesson.title&&text(lesson.task,'p'),
-        material(r?.material||lesson.source,r?.link||lesson.link),
+        r&&(r.material||r.link)?material(r.material,r.link):material(lesson.source,lesson.link),
         r&&hint(t('recordedAt',fullDate(r.at))),r&&text(r.summary,'p'));
     }));
   }

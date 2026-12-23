@@ -87,11 +87,17 @@
     _meShared.catch(function () { _meShared = null; });
     return _meShared;
   }
+  function notifySessionChange(){
+    try {
+      var channel = new BroadcastChannel("lp-mentor-refresh");
+      channel.postMessage("session-changed"); channel.close();
+    } catch (_) {}
+  }
   async function login(secret, deviceLabel) {
     _meShared = null;
     var r = await jfetch("POST", "/api/auth/bootstrap-login", { secret: secret, deviceLabel: deviceLabel || "" });
     if (r.status !== 200 || !r.json || !r.json.ok) return { ok: false, status: r.status, error: (r.json && r.json.error) || "LOGIN_FAILED" };
-    setCsrf(r.json.csrf);
+    setCsrf(r.json.csrf);notifySessionChange();
     return { ok: true, user: r.json.user };
   }
   // Accounts for everyone: which sign-in providers the server offers, and whether the signed-in
@@ -107,7 +113,7 @@
   async function logout() {
     _meShared = null;
     try { await jfetch("POST", "/api/auth/logout"); } catch (_) {}
-    setCsrf(null);
+    setCsrf(null);notifySessionChange();
     return { ok: true };
   }
 

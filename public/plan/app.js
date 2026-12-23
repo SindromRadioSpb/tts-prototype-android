@@ -37,7 +37,7 @@ dictionary({
   removed:'План удалён|Plan deleted|התוכנית נמחקה',
   fresh:'Сверить с актуальным планом|Compare with latest plan|השוואה לתוכנית העדכנית'
 });
-const errors={PLAN_AUDIENCE_CHANGED:'permissionMoved',BAD_POSITION:'invalidPosition',DRAFT_STALE:'draftConflict',DRAFT_MISSING:'draftMissing',BAD_DRAFT:'draftInvalid',
+const errors={BAD_STEP_ID:'changed',PLAN_AUDIENCE_CHANGED:'permissionMoved',BAD_POSITION:'invalidPosition',DRAFT_STALE:'draftConflict',DRAFT_MISSING:'draftMissing',BAD_DRAFT:'draftInvalid',
   DRAFT_LIMIT:'draftLimit',VERSION_MISSING:'versionMissing',OPERATION_CONFLICT:'changed',BAD_TARGETS:'targetOrder',EXERCISE_CHANGED:'exerciseChanged',PLAN_STALE:'changed',PLAN_PAUSED:'changed',HISTORY_PROTECTED:'changed',WRONG_LESSON:'changed',
   PLAN_NOT_FOUND:'notFound',BAD_PLAN_INPUT:'incorrect',BAD_MATERIAL_LINK:'address',BAD_SCHEDULE:'datesWrong',
   OFFER_UNAVAILABLE:'unavailable',PLAN_LIMIT:'limit',PLAN_TOO_LARGE:'tooLarge',PLAN_ACCESS_CHANGED:'accessChanged',
@@ -141,13 +141,13 @@ function headers(){
     dark.setAttribute('aria-pressed',String(page.dataset.theme==='dark'));
   },'quiet','theme',{'aria-label':t('switchTheme'),title:t('switchTheme'),'aria-pressed':String(document.documentElement.dataset.theme==='dark')});
   $('header').replaceChildren(div('top',link('LinguistPro','/','brand','mark-product'),
-    link(t('mentor'),'/assistant.html?plan_access=1','backAssistant','mark-mentor'),div('options',dark,languagePicker)));
+    link(t('mentor'),'/assistant.html?plan_access=2','backAssistant','mark-mentor'),div('options',dark,languagePicker)));
   $('nav').setAttribute('aria-label',t('title'));
   $('nav').hidden=!session||!a.board;
   $('nav').replaceChildren(...Object.keys(tabs).map(id=>button(t(id),()=>a.go(id),'tab',tabs[id],
     {'aria-current':a.tab===id?'page':null,'data-tab':id})),button('',()=>a.reload(),'quiet','sync',
       {'aria-label':t('refresh'),title:t('refresh')}));
-  $('footer').replaceChildren(library(),div('actions',link(t('helpPlan'),'/support.html#'+lang+'-plan','quiet',null,true),link(t('mentor'),'/assistant.html?plan_access=1','quiet'),link(t('privacy'),'/privacy.html','quiet')));
+  $('footer').replaceChildren(library(),div('actions',link(t('helpPlan'),'/support.html#'+lang+'-plan','quiet',null,true),link(t('mentor'),'/assistant.html?plan_access=2','quiet'),link(t('privacy'),'/privacy.html','quiet')));
 }
 function screen(content,initial=false){
   clearMessage();main.replaceChildren(content);
@@ -166,7 +166,7 @@ function busy(value){
   main.setAttribute('aria-busy',String(value));
   if(value)clearMessage();
 }
-async function load(tab,{inspect,offer,draft,comparison,initial=false,after,replayed=false}={}){
+async function load(tab,{inspect,offer,draft,comparison,initial=false,after,replayed=false,unchanged=false}={}){
   const id=++version;
   const params=new URLSearchParams();
   if(offer)params.set('offer',offer);
@@ -181,7 +181,7 @@ async function load(tab,{inspect,offer,draft,comparison,initial=false,after,repl
     if(id!==version)return;
     a.board=data;a.tab=tab;lastLoaded=Date.now();
     render(initial);
-    if(after)note.textContent=t(replayed?'recoveredSave':({save_draft:'savedDraft',discard_draft:'draftRemoved',clear_versions:'versionsRemoved',finish:'recorded',checkpoint:'stopped',reject:'rejected',remove:'removed'})[after]||'saved');
+    if(after)note.textContent=t(replayed?'recoveredSave':unchanged?'noDiff':({save_draft:'savedDraft',discard_draft:'draftRemoved',clear_versions:'versionsRemoved',finish:'recorded',checkpoint:'stopped',reject:'rejected',remove:'removed'})[after]||'saved');
   }catch(e){
     if(id!==version)return;
     if(after){a.dirty=false;main.replaceChildren();a.board=null;}
@@ -206,9 +206,9 @@ async function command(data,tab){
     if(id!==version)return;
     pending=null;a.dirty=false;
     channel?.postMessage('refresh');
-    await load(tab,{after:data.action,replayed:reply.replayed});
+    await load(tab,{after:data.action,replayed:reply.replayed,unchanged:reply.unchanged});
   }catch(e){
-    if(e.code!=='UNSURE')pending=null;
+    if(!['UNSURE','RATE','PLAN_BUSY','OFFLINE'].includes(e.code))pending=null;
     if(id!==version)return;
     if(e.code==='PLAN_AUDIENCE_CHANGED'){
       try{
@@ -225,6 +225,20 @@ async function command(data,tab){
 const a={
   board:null,tab:hasTab(firstTab)?firstTab:'today',busy:false,dirty:false,panel:'main',
   screen,request,command,fail,
+  async portable(v,deliver){
+    if(a.busy||!session||document.hidden||document.body.dataset.mask)return;
+    const current=version;
+    busy(true);
+    try{
+      // Fetch the selected plan again with a session-bound header. A cached
+      // view is insufficient when another window signs out or changes accounts.
+      const state=await request('?inspect='+encodeURIComponent(v.id));
+      if(current!==version||!session||document.hidden||document.body.dataset.mask)return;
+      if(state.plan?.id!==v.id||state.plan.revision!==v.revision)throw {code:'PLAN_STALE'};
+      deliver(state.plan);
+    }catch(e){if(current===version)fail(e);}
+    finally{if(current===version)busy(false);}
+  },
   mark(){a.dirty=true;note.textContent='';},
   async discard(){return !a.dirty||await confirmAction(t('discard'),t('lost'),t('leave'),true);},
   async go(tab){
@@ -307,13 +321,43 @@ async function verify(){
     }
   }
 }
+// The action row can be taller in translated layouts. Native Tab scrolling
+// checks the viewport but has no knowledge of a sticky sibling covering it.
+function keepInputVisible(){
+  const target=document.activeElement;
+  if(!target||!main.contains(target)||target.closest('.formActions')||!target.matches('input,select,button,a,textarea,summary'))return;
+  const bar=[...main.querySelectorAll('.formActions')].find(x=>x.getClientRects().length);
+  if(!bar||getComputedStyle(bar).position!=='sticky')return;
+  const bounds=bar.getBoundingClientRect(),screen=window.visualViewport;
+  const top=(screen?.offsetTop||0)+12;
+  const bottom=Math.min(bounds.top,(screen?.offsetTop||0)+(screen?.height||window.innerHeight))-12;
+  if(bottom<=top)return;
+  const r=target.getBoundingClientRect();
+  if(r.bottom>bottom||r.top<top){
+    const usable=bottom-top;
+    const y=r.height<=usable?top+(usable-r.height)/2:top;
+    window.scrollBy({top:r.top-y,behavior:'instant'});
+  }
+}
+function focused(){
+  keepInputVisible();
+  requestAnimationFrame(()=>{keepInputVisible();requestAnimationFrame(keepInputVisible);});
+}
+main.addEventListener('focusin',focused);
+window.visualViewport?.addEventListener('resize',focused);
 window.addEventListener('beforeunload',event=>{
   if(a.dirty||a.busy&&a.board){event.preventDefault();event.returnValue=true;}
 });
+function revalidate(){
+  if(!session)return;
+  mask();if(!document.hidden)verify();
+}
+window.addEventListener('focus',revalidate);
 window.addEventListener('pagehide',mask);
 window.addEventListener('pageshow',event=>{if(event.persisted)verify();});
 document.addEventListener('visibilitychange',()=>document.hidden?mask():verify());
-if(channel)channel.onmessage=async()=>{
+if(channel)channel.onmessage=async event=>{
+  if(event.data==='session-changed')return revalidate();
   if(!session||document.hidden||a.busy)return;
   if(a.dirty||a.panel!=='main')return fail({code:'PLAN_STALE'});
   await a.reload();

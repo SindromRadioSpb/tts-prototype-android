@@ -162,7 +162,7 @@ function install(rawApp, { db, mentor, spokenSearch, spokenForms, publicDirector
     const auth=await gate(req,res,{write:true});
     if (!auth) return;
     const result=await studyProfile.update(auth.user.id,req.body);
-    res.status(result.ok?200:400).json(result);
+    res.status(result.ok?200:result.error==='STALE_ACCESS'?409:400).json(result);
   });
 
   app.get('/api/me/assistant', async (req, res) => {

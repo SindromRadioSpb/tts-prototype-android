@@ -5922,6 +5922,10 @@ function roomCloudInit() {
         headers:{'Content-Type':'application/json','X-LP-CSRF':current.csrf}, body:JSON.stringify({confirm:'DELETE'}) });
       if (!response.ok || (await response.json()).ok !== true) throw Error('delete_failed');
       deleted = true;
+      try {
+        const channel = new BroadcastChannel('lp-mentor-refresh');
+        channel.postMessage('session-changed'); channel.close();
+      } catch (_) {}
       let localRemoved = true;
       try { await window.LPTutorNotebook.local().removeAll(owner); } catch (_) { localRemoved = false; }
       roomClearSessionRole();
@@ -9896,7 +9900,17 @@ async function openReader(textId, title, opts) {
   else if (readerGroupCorpusId && roomReaderLinkIdentity?.group_work) roomReaderLinkIdentity = { group_corpus: readerGroupCorpusId, group_work: roomReaderLinkIdentity.group_work };
   else if (readerPublicCorpusSlug && readerPublicWorkId) roomReaderLinkIdentity = { public_corpus: readerPublicCorpusSlug, public_work: readerPublicWorkId };
   else if (readerCorpusWorkId) roomReaderLinkIdentity = { corpus_work: readerCorpusWorkId };
-  else if (readerIsOwnText) roomReaderLinkIdentity = { my_text: String(textId) };
+  else if (readerIsOwnText) {
+    // Preserve an authenticated plan deep link across the reader's URL
+    // replacement. A device-local text id cannot be followed on another phone.
+    const originKey = opts?.linkIdentity?.open;
+    if (/^plan:pm_[a-f0-9]{32}$/.test(originKey || '') ||
+        (/^assistant:ao_[a-f0-9]{24}$/.test(originKey || '') && originKey === readerTextKey)) {
+      roomReaderLinkIdentity = { open: originKey };
+      if (Number.isSafeInteger(opts?.scrollToOrderIndex) && opts.scrollToOrderIndex >= 0)
+        roomReaderLinkIdentity.at = String(opts.scrollToOrderIndex);
+    } else roomReaderLinkIdentity = { my_text: String(textId) };
+  }
   if (!presentationRestore && res && res.ok) roomCommitPresentation('replace');
   if (readerPublicCorpusSlug && readerPublicWorkId && !readerNewsMeta) Promise.resolve(renderReaderTaskResources(readerPublicCorpusSlug, readerPublicWorkId, openEpoch)).catch(() => {});
   if (readerPublicCorpusSlug && readerPublicWorkId && !readerNewsMeta) Promise.resolve(renderReaderTaskLearningSupport(readerPublicCorpusSlug, readerPublicWorkId, openEpoch)).catch(() => {});
@@ -18385,9 +18399,11 @@ async function boot() {
         // Ф4 «Словарь»: ?my_text=…&at=<order_index> opens the text AT a place where the word was met.
         const at = initialQuery.get('at');
         const atRow = at != null && /^\d+$/.test(at) ? Number(at) : null;
+        const key = initialQuery.get('open');
+        const linkIdentity = !initialQuery.has('my_text') && /^(?:plan:pm_[a-f0-9]{32}|assistant:ao_[a-f0-9]{24})$/.test(key || '') ? { open: key } : null;
         await openReader(row.id, row.title, atRow != null
-          ? { scrollToOrderIndex: atRow, replaceInitialHistory: true }
-          : { resume: true, replaceInitialHistory: true, returnToMediatheque: !!mediathequeReturnHref() });
+          ? { scrollToOrderIndex: atRow, replaceInitialHistory: true, linkIdentity }
+          : { resume: true, replaceInitialHistory: true, returnToMediatheque: !!mediathequeReturnHref(), linkIdentity });
         localLinkOpened = true;
         // Ф4 · Д4.4 «▶ с этого места» from the dictionary: cue the line's media ▶ (one tap plays from its start)
         if (atRow != null && initialQuery.get('play') === '1') roomCueRowReplay(atRow);

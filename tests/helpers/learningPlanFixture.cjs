@@ -31,8 +31,11 @@ async function setup(t,{before=false,graph}={}){
   let ms=Date.parse('2026-12-23T05:00:00Z'),cloud='cloud1';
   const now=()=>ms;
   const profile=createStudyProfile({db,now,currentGrant:async()=>cloud,graph});
-  const access=(connection='a',plan=true,opts={})=>profile.update(connection==='c'?'ub':'ua',
-    {connection,catalog:false,progress:false,words:false,...opts,plan});
+  const access=async(connection='a',plan=true,opts={})=>{
+    const user=connection==='c'?'ub':'ua';
+    const seen=(await profile.settings(user)).connections.find(c=>c.id===connection);
+    return profile.update(user,{connection,expected:seen?.expected,catalog:false,progress:false,words:false,...opts,plan});
+  };
   const plans=createLearningPlans({db,now});
   const create=async (p=spec(),current=null,user='ua')=> (await plans.command(user,{action:'create',program:p,current})).plan;
   const load=async (user='ua')=>(await plans.dashboard(user)).plan;

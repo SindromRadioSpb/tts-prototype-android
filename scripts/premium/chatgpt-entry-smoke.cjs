@@ -82,7 +82,7 @@ async function check() {
         }
       }
       await buttons.nth(3).click();
-      assert.equal(await p.locator('#personalPlan a').getAttribute('href'),'/assistant.html?plan_access=1#mentor');
+      assert.equal(await p.locator('#personalPlan a').getAttribute('href'),'/assistant.html?plan_access=2#mentor');
       const plan=await p.locator('#request').textContent();
       assert.doesNotMatch(plan,/плейлист|playlist|פלייליסט/i);
       assert.match(plan,/одну тему для трёх занятий|one theme for three lessons|נושא אחד לשלושה שיעורים/);

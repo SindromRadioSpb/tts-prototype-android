@@ -1,4 +1,4 @@
-import {Core,visibilityInfo,dictionary,t,el,div,p,hint,heading,eyebrow,row,card,field,area,select,input,button,ref,minutes,material,text,
+import {Core,visibilityInfo,sourceField,dictionary,t,el,div,p,hint,heading,eyebrow,row,card,field,area,select,input,button,ref,minutes,material,text,
   link,fold,focus,copyPrompt,info,fullDate,confirmAction} from './ui.js?v=1098';
 import {attemptChooser,exerciseFact,reviewLink} from './insights.js?v=1098';
 import {readingPosition} from './position.js?v=1098';
@@ -72,6 +72,8 @@ dictionary({
   sharedAfter:'Сначала сохраните место остановки и выбор материала, чтобы помощник их увидел.|Save your checkpoint and material choice first so your assistant can see them.|שמרו תחילה את נקודת העצירה ובחירת החומר כדי שהעוזר יראה אותן.',
   atStep:'Шаг {0} из 3|Step {0} of 3|שלב {0} מתוך 3',
   nextStage:'Дальше|Next step|לשלב הבא',
+  changedSource:'Материал обновлён или недоступен. Прежний расчёт не учитывается.|Material changed or became unavailable. The earlier sample is excluded.|החומר השתנה או אינו זמין. החישוב הקודם אינו נכלל.',
+  noReceipt:'Срок расчёта истёк или изменился источник. Итог сохранён без оценки знакомости.|The sample expired or the source changed. Saved without a familiarity estimate.|תוקף המדידה פג או שהמקור השתנה. נשמר ללא אומדן היכרות.',
   estimateAt:'При подборе {0} · отрывок из {1} слов|When chosen on {0} · {1} words sampled|בעת הבחירה ב־{0} · נבדקו {1} מילים',
   previous:'В прошлый раз|Last time|בפעם הקודמת',
   none:'Пока нет|None yet|עוד אין',
@@ -81,15 +83,16 @@ dictionary({
 });
 export function chat(a,prompt){
   return div('chat',a.board.access.length?hint(t('inChat')):info(p(t('shareOff')),hint(t('shareTip'))),
-    copyPrompt(prompt),row(link(t('manage'),'/assistant.html?plan_access=1#mentor','quiet','mark-mentor',true),
-      link(t('mentor'),'/assistant.html?plan_access=1','quiet',null,true)));
+    copyPrompt(prompt),row(link(t('manage'),'/assistant.html?plan_access=2#mentor','quiet','mark-mentor',true),
+      link(t('mentor'),'/assistant.html?plan_access=2','quiet',null,true)));
 }
 const steps=['review','practice','check'];
 function promptFor(minutesCount,mode){return t('chatSession',minutes(minutesCount),t(mode));}
 export function chatPanel(a,v){
   return fold(t('useChat'),chat(a,v?.next?promptFor(v.budget.minutes,v.budget.fit.mode):t(v?'design':'invite')));
 }
-export function sampleNote(sample){
+export function sampleNote(sample,state){
+  if(state)return hint(t(state==='changed_source'?'changedSource':'noReceipt'));
   if(!Number.isFinite(sample?.familiar_min_pct))return null;
   return div('note',p(t('coverage',sample.familiar_min_pct)),hint(t('estimateAt',fullDate(sample.at),sample.sample_tokens)));
 }
@@ -99,7 +102,7 @@ export function resultSummary(r){
     r.hypothesis&&div('note',eyebrow(t('hypothesis')),text(r.hypothesis,'p')),
     r.next_step&&div('note',eyebrow(t('nextStep')),text(r.next_step,'p')),r.advice&&div('note',eyebrow(t('advice')),text(r.advice,'p')),
     r.revisit?.length>0&&div('note',eyebrow(t('revisit')),text(r.revisit.join(' · '),'p')),
-    material(r.material,r.link),sampleNote(r.sample),hint([r.from?t('proposedBy',r.from):t('myself'),r.from&&t('agreed')].filter(Boolean).join(' · ')));
+    material(r.material,r.link),sampleNote(r.sample,r.measurement),hint([r.from?t('proposedBy',r.from):t('myself'),r.from&&t('agreed')].filter(Boolean).join(' · ')));
 }
 export function session(a,v,{quick=false,search=false}={}){
   const lesson=v.next,ck=v.checkpoint,last=v.log.at(-1);
@@ -216,7 +219,7 @@ export function wrap(a,v,{draft,offer,back}){
   const useCurrent=button(t('restore'),()=>{
     source.value=v.checkpoint?.material||v.next.source||'';
     address.value=v.checkpoint?.link||v.next.link||'';
-    proof.reset();a.mark();a.resultDirty=true;
+    address.dispatchEvent(new Event('change'));proof.reset();a.mark();a.resultDirty=true;
   },'quiet');
   form.append(div('intro',eyebrow(offer?t('proposals'):t('title')),heading(t('result'),1),
     text(v.next.title,'h2'),offer&&info(t('pendingUntil',offer.client,fullDate(offer.expires)))),
@@ -224,7 +227,7 @@ export function wrap(a,v,{draft,offer,back}){
       div('fields',field(t('actual'),time),field(t('mode'),mode),field(t('achievement'),outcome),field(t('effort'),effort)),
       hint(t('ratingHelp')),field(t('difficult'),difficult,t('difficultyHint')),field(t('revisit'),revisit,t('topicsHint')),
       field(t('nextStep'),nextStep),field(t('advice'),advice),hypothesis&&field(t('hypothesis'),hypothesis,t('assumption')),
-      field(t('sourceTitle'),source),field(t('sourceLink'),address),changed&&useCurrent,proof.root,
+      field(t('sourceTitle'),source),sourceField(address),changed&&useCurrent,proof.root,
       !offer&&fold(t('resultInChat'),chat(a,t('chatFinish'))),
       hint(t('resultWarning',t('noChange'))),visibilityInfo(a),
       row(button(t('complete'),null,'primary','success',{type:'submit'}),button(t('back'),back||(()=>a.go('today')),'secondary'))));
