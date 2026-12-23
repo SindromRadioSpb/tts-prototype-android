@@ -8,6 +8,7 @@
     limits:['Дополнительный доступ только для чтения. Видны данные, которые уже синхронизированы. Тексты уроков, файлы, заметки и записи голоса через эту настройку не передаются. Отзыв остановит новые запросы, но предыдущие ответы могут остаться в чате.','This extra access is read-only and limited to synced data. It excludes lesson content, files, notes and voice recordings. Revocation stops future access. Earlier replies may remain in chat.','הגישה הנוספת היא לקריאה בלבד של נתונים שסונכרנו. היא אינה כוללת תוכן שיעורים, קבצים, הערות או הקלטות. ביטול הגישה עוצר בקשות חדשות. תשובות קודמות עשויות להישאר בצ׳אט.'],
     cloud:['Для каталога включите облачное хранение','Enable cloud storage for the catalog','הפעלת אחסון בענן לשיתוף הקטלוג'],
     catalog:['Каталог — названия моих текстов, аудио, видео и атласов, объём и ссылки на уроки','Catalog — titles of my texts, audio, videos and atlases, length and lesson links','קטלוג — כותרות של טקסטים, שמע, סרטונים ואטלסים, אורך וקישורים'],
+    selection:['Подбор по автору и теме. Если также разрешены слова и прогресс, сервер сопоставит лексику материала с профилем и покажет долю знакомых слов.','Search by author and topic. With words and progress also enabled, the server compares vocabulary with your profile and shares the percentage of familiar words.','בחירה לפי מחבר ונושא. באישור שיתוף מילים והתקדמות השרת ישווה את מילות החומר לפרופיל וישתף את אחוז המילים המוכרות.'],
     words:['Слова, которые я отметил как знакомые','Words I marked as known','מילים שסימנתי כמוכרות'],
     progress:['Прогресс — сколько повторений запланировано и сколько пора сделать. С каталогом также видны место чтения и завершение урока.','Progress — counts of scheduled and due reviews. With catalog access this includes reading position and lesson completion.','התקדמות — מספר החזרות המתוכננות והנדרשות. בשיתוף הקטלוג יופיעו גם מיקום הקריאה וסיום השיעור.'],
     save:['Разрешить на 30 дней','Allow for 30 days','אישור ל־30 יום'],
@@ -95,13 +96,16 @@
         group.append(make('p',active?t('active')+' '+new Date(row.expires).toLocaleString(lang):t('off')));
         const fields={};
         const save=make('button',t('save'));
-        function changed(){save.disabled=!Object.values(fields).some(x=>x.checked);status.textContent='';}
-        for(const key of ['catalog','words','progress']){
+        function changed(){
+          fields.selection.disabled=!fields.catalog.checked;
+          if(fields.selection.disabled)fields.selection.checked=false;
+          save.disabled=!Object.values(fields).some(x=>x.checked);status.textContent='';}
+        for(const key of ['catalog','selection','words','progress']){
           const input=document.createElement('input');
           fields[key]=input;
           input.type='checkbox';
           input.name=key;
-          input.disabled=key==='catalog'&&!state.cloud;
+          input.disabled=(key==='catalog'&&!state.cloud)||(key==='selection'&&!fields.catalog.checked);
           input.checked=!input.disabled&&!!row.allowed?.[key];
           input.onchange=changed;
           const label=document.createElement('label');

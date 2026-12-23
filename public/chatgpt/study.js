@@ -15,7 +15,7 @@
     hint:['Нажмите на слово, чтобы увидеть перевод','Select a word to see what it means','לחצו על מילה כדי לראות את פירושה'],
     line:['Можно кофе без сахара?','Could I have coffee without sugar?','אפשר קפה בלי סוכר?'],
     sources:['Выберите пример, скопируйте запрос и вставьте его в ChatGPT.','Choose an example, copy the prompt and paste it into ChatGPT.','בחרו דוגמה, העתיקו את הבקשה והדביקו אותה בשיחה עם ChatGPT.'],
-    access:['Выбрать, что видит наставник','Manage mentor access','בחירת הרשאות לעוזר'],
+    access:['Настроить доступ наставника','Manage mentor access','בחירת הרשאות לעוזר'],
     reset:['Вернуть пример','Restore example','שחזור הדוגמה'],
     message:['Сообщение','Message','הודעה'],
     subtitle:['Реплика из видео','Line from the video','משפט מהסרטון'],
@@ -76,50 +76,78 @@
       ['Открытые тексты','«Цветочный горшок» Бялика. Начните с названия עציץ פרחים и разберите две строки вместе.','Найди в LinguistPro стихотворение Бялика «עציץ פרחים». Дай ссылку и помоги понять первые две строки по-русски.','Открыть стихотворение'],
       ['Public texts','Start with the title of Bialik’s poem עציץ פרחים (A Flowerpot) and read two lines together.','Find Bialik’s poem עציץ פרחים in LinguistPro. Link to it and explain the first two lines in English.','Open the poem'],
       ['טקסטים ציבוריים','קראו את שתי השורות הראשונות של ״עציץ פרחים״ מאת חיים נחמן ביאליק.','מצא את ״עציץ פרחים״ של ביאליק ב־LinguistPro, שלח קישור והסבר את שתי השורות הראשונות ברוסית.','פתיחת השיר']],
-    ['/library.html#room=mytexts',
-      ["Мои тексты","Пример уже в поле. Оставьте сообщение из школы или вставьте свой текст на иврите.","Переведи сообщение на русский. Под каждой строкой напиши, как она читается русскими буквами, и объясни каждое слово.","Открыть мои тексты"],
-      ["My texts","Try this school message or replace it with a Hebrew text of your own.","Translate this message into English. Show how to pronounce each line and explain each word.","Find a text in my library"],
-      ["הטקסטים שלי","נסו הודעה מבית הספר או החליפו אותה בטקסט משלכם בעברית.","תרגם את ההודעה לרוסית. כתוב את ההגייה של כל שורה באותיות רוסיות והסבר כל מילה.","לבחירת טקסט מהספרייה שלי"]],
+    ['/?studio=materials&study=text',
+      ['Мои тексты','Это ваши материалы без видео в Студии. Выберите текст из каталога или попросите ChatGPT найти его для вас.','', 'Выбрать текст в Студии'],
+      ['My texts','Your Studio materials without video. Choose one yourself or ask ChatGPT to find it.','','Choose a text in Studio'],
+      ['הטקסטים שלי','החומרים שלכם בסטודיו ללא וידאו. בחרו טקסט או בקשו מ־ChatGPT למצוא אחד.','','בחירת טקסט בסטודיו']],
     ['/speaking.html#q=עכשיו',
       ['Открытые видео','עכשיו значит «сейчас». Послушайте слово в отрывке и ответьте на вопрос מה אתה עושה עכשיו?','Найди примеры слова עכשיו в видео LinguistPro. Подготовь диалог с тремя вопросами и пришли ссылку на упражнение.','Послушать примеры'],
       ['Public videos','עכשיו means “now”. Listen for it in a clip and answer מה אתה עושה עכשיו?','Find examples of עכשיו in Hebrew videos in LinguistPro. Give me a speaking exercise link with three questions.','Hear examples'],
       ['סרטונים ציבוריים','הקשיבו למילה ״עכשיו״ בסרטון וענו לשאלה ״מה אתה עושה עכשיו?״','מצא דוגמאות למילה עכשיו בסרטונים ב־LinguistPro ושלח קישור לתרגיל שיחה עם שלוש שאלות.','האזנה לדוגמאות']],
-    ['/mediatheque.html?space=personal',
-      ["Мои видео","Разберите готовую реплику или вставьте строку субтитров из своего видео.","Что значит эта реплика по-русски? Напиши, как её произнести, и покажи, как ответить на иврите.","Открыть мои видео"],
-      ["My videos","Try this line of dialogue or replace it with subtitles from your video.","What does this line mean in English? Show me how to say it and how to reply in Hebrew.","Find a video in my library"],
-      ["הסרטונים שלי","נסו את המשפט מהשיחה או החליפו אותו בשורת כתוביות מסרטון שלכם.","מה פירוש המשפט ברוסית? כתוב איך להגות אותו ותן דוגמה לתשובה בעברית.","לבחירת סרטון מהספרייה שלי"]]
+    ['/?studio=materials&study=video',
+      ['Мои видео','Это ваши материалы с видео в Студии, в том числе уроки с YouTube. Выберите видео или попросите ChatGPT подобрать его.','','Выбрать видео в Студии'],
+      ['My videos','Your Studio materials with video, including YouTube lessons. Choose one or ask ChatGPT for a suggestion.','','Choose a video in Studio'],
+      ['הסרטונים שלי','חומרי הסטודיו שלכם עם וידאו, כולל שיעורי YouTube. בחרו סרטון או בקשו המלצה מ־ChatGPT.','','בחירת סרטון בסטודיו']]
   ];
-  const examples = new Map([
-    ['/library.html#room=mytexts', {label:'message', sample:'מחר אין לימודים.'}],
-    ['/mediatheque.html?space=personal', {label:'subtitle', sample:'רגע, אני כבר בא!'}]
-  ]);
-  const phrase = byId('phrase');
+  const R=window.StudyRequests, t=R.t;
+  const controls=['action','query','level','phrase'];
+  const drafts=new Map();
   let current;
-  function changed() {
-    if (current) current.value = phrase.value;
-    byId('copy').disabled = !!current && !phrase.value.trim();
-    byId('restore').hidden = !current || phrase.value === current.sample;
-    byId('manualCopy').hidden = true;
-    byId('manualCopy').value = '';
-    byId('notice').textContent = '';
+  const value=id=>byId(id).value;
+  const action=byId('action');
+  R.options(action,Object.keys(R.actions));
+  byId('actionTitle').textContent=t('Что сделать?','What would you like to do?','מה לעשות?');
+  byId('searchTitle').textContent=R.lookup();
+  byId('levelTitle').textContent=t('Уровень иврита','Hebrew level','רמת עברית');
+  byId('level').replaceChildren(...t(['Алеф','Алеф плюс','Бет','Гимел','Далет'],['Alef','Alef Plus','Bet','Gimel','Dalet'],['א','א פלוס','ב','ג','ד']).map(x=>new Option(x,x)));
+  byId('attach').textContent=t('Вставьте отрывок здесь или приложите материал в чате. Проверьте текст перед отправкой.','Paste an excerpt here or attach your material in chat. Check it before sending.','הדביקו קטע כאן או צרפו את החומר בצ׳אט. בדקו לפני השליחה.');
+  byId('try').addEventListener('click',()=>{
+    if(!current)return;
+    try{
+      sessionStorage.removeItem('lp.study.search');
+      if(action.value==='find'&&value('query').trim())sessionStorage.setItem('lp.study.search',JSON.stringify({q:value('query').trim(),time:Date.now()}));
+    }catch{}
+  });
+  function changed(){
+    byId('manualCopy').hidden=true;
+    byId('manualCopy').value='';
+    byId('notice').textContent='';
+    if(!current)return;
+    const task=action.value, video=current.endsWith('video'), create=R.creates(task);
+    byId('request').hidden=task==='find'&&!value('query').trim();
+    byId('criteria').hidden=task!=='find';
+    byId('adapt').hidden=!create;
+    byId('phraseLabel').textContent=video?t('Субтитры из видео','Video subtitles','כתוביות הסרטון'):t('Ваш текст','Your text','הטקסט שלכם');
+    byId('request').textContent=R.prompt({video,task,level:value('level'),query:task==='find'?value('query'):'',source:create?value('phrase'):''});
+    byId('try').href=current+'&task='+task+'&lang='+lang+'&level='+byId('level').selectedIndex;
+    byId('copy').disabled=task==='find'&&!value('query').trim();
+    byId('personalPlan').hidden=create;
+    drafts.set(current,controls.map(value));
   }
-  phrase.oninput = changed;
-  byId('restore').textContent = pick(labels.reset);
-  byId('restore').onclick = () => { phrase.value = current.sample; changed(); phrase.focus(); };
+  for(const id of controls)byId(id).oninput=changed;
   function choose(index) {
     const [url,...versions] = topics[index];
     const [title,result,prompt,link] = pick(versions);
-    current = examples.get(url);
+    current=url.startsWith('/?studio=')?url:null;
     byId('personalPlan').hidden = !url.startsWith('/practice.html#');
     byId('ownSource').hidden = !current;
-    phrase.value = current ? (current.value ?? current.sample) : '';
-    if (current) byId('phraseLabel').textContent = pick(labels[current.label]);
-    changed();
+    byId('alternate').hidden=!current;
+    byId('copy').disabled=false;
+    byId('request').hidden=false;
+    byId('try').classList.toggle('studio',!!current);
+    if(current){
+      const video=current.endsWith('video');
+      byId('alternate').href=video?'/mediatheque.html?space=personal':'/library.html#room=mytexts';
+      byId('alternate').textContent=video?t('Открыть Медиатеку','Open media library','פתיחת ספריית המדיה'):t('Открыть Читальный зал','Open Reading Room','פתיחת חדר הקריאה');
+      const values=drafts.get(current)||['list','',byId('level').options[1].value,''];
+      controls.forEach((id,i)=>byId(id).value=values[i]);
+    }
     byId('task').textContent = title;
     byId('request').textContent = prompt;
     byId('result').textContent = result;
     byId('try').href = url;
     byId('try').textContent = link;
+    changed();
     byId('notice').textContent = '';
     Array.from(byId('topics').children).forEach((button,i) => button.setAttribute('aria-pressed',String(i===index)));
   }
@@ -130,7 +158,7 @@
     byId('topics').append(button);
   });
   choose(0);
-  const copyText = () => byId('request').textContent + (current ? '\n\n'+phrase.value.trim() : '');
+  const copyText = () => byId('request').textContent;
   byId('copy').onclick = async () => {
     const prompt = copyText();
     try {

@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.1093";
+const CACHE_VERSION = "v3.11.1094";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -470,9 +470,11 @@ const PRECACHE_URLS = [
   "/db/AccessHandlePoolVFS.js",
   "/db/VFS.js",
   "/db/WebLocks.js",
-  "/css/studio-catalog.css?v=1052",
+  "/css/studio-catalog.css?v=1094",
   "/js/studio-topics.js?v=1009",
-  "/js/studio-catalog.js?v=1052",
+  "/js/studio-catalog.js?v=1094",
+  "/chatgpt/materials.js?v=1094",
+  "/chatgpt/studio-picker.js?v=1094",
   "/db/local-db.js?v=1086",
   "/js/nakdan-derived-core.js",
   "/db/migrations.js?v=1086",

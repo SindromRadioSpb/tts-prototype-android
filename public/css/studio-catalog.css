@@ -251,3 +251,29 @@
 .sc-personal-atlas-import p { margin:0; }
 .sc-personal-atlas-import p:empty { display:none; }
 .sc-personal-atlas-import p[data-kind="error"] { color:var(--danger,#b42318); }
+
+#scStudyOpen{display:block;margin:0 0 12px auto;border:1px solid var(--sc-line);border-radius:8px;padding:9px 16px;color:var(--sc-jade);background:var(--sc-cream);cursor:pointer}
+#scStudyOpen[hidden],#scStudy [hidden]{display:none!important}
+#scStudy{width:min(760px,95vw);max-height:90dvh;padding:0;border:1px solid var(--sc-line);border-radius:15px;background:var(--sc-paper);color:var(--sc-ink);overflow:auto;overscroll-behavior:contain}
+#scStudy::backdrop{background:rgba(12,38,36,.54)}
+#scStudy header,#scStudy .study-controls,#scStudy .study-filters,#scStudy .study-results>div{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+#scStudy header{position:sticky;top:0;background:var(--sc-paper);padding:12px 18px;border-bottom:1px solid var(--sc-line);justify-content:space-between;z-index:1}
+#scStudy h2{font-size:1.2rem;margin:0;flex:1}
+#scStudy .study-body{padding:16px 20px;font-size:16px;line-height:1.48}
+#scStudy :is(button,select,input,textarea){font:inherit;min-height:44px;padding:9px;border:1px solid var(--sc-line);border-radius:8px;background:var(--sc-paper);color:var(--sc-ink);max-width:100%}
+#scStudy :is(button,a,select){cursor:pointer}
+#scStudy button:disabled{opacity:.65;cursor:default}
+#scStudy .study-filters{align-items:end}
+#scStudy label{flex:auto;min-width:0;display:grid;gap:4px}
+#scStudy a{color:var(--sc-ink);text-decoration:underline}
+#scStudy .study-results>div{border-top:1px solid var(--sc-line);flex-wrap:nowrap}
+#scStudy .study-results button{text-align:start;flex:1;min-width:0;overflow-wrap:anywhere;border-color:transparent}
+#scStudy .study-results button[aria-pressed=true],#scStudy .study-results button:hover{background:var(--sc-wash)}
+#scStudy small,#scStudy b{display:block}
+#scStudy small{color:var(--sc-muted)}
+#scStudy .study-controls{margin-block:12px}
+#scStudy .study-controls button,#scStudy .study-filters button{background:var(--sc-jade);color:var(--sc-cream)}
+#scStudy textarea{width:100%;resize:vertical}
+#scStudy h3{overflow-wrap:anywhere}
+#scStudy :focus-visible,#scStudyOpen:focus-visible{outline:3px solid #387bc7;outline-offset:2px}
+@media(max-width:500px){#scStudy .study-body{padding:12px}#scStudy .study-filters label{width:100%}#scStudy .study-filters button{width:100%}}

@@ -48,8 +48,7 @@ async function check() {
       for (const button of await p.locator('#topics button').all()) {
         await button.click();
         await p.locator('#copy').click();
-        const phrase = p.locator('#phrase');
-        const prompt = await p.locator('#request').textContent() + (await phrase.isVisible() ? '\n\n'+await phrase.inputValue() : '');
+        const prompt=await p.locator('#request').textContent();
         assert.equal(await p.evaluate(()=>window.copied),prompt);
         samples.add(prompt);
         assert.ok((await p.locator('#try').getAttribute('href')).startsWith('/'));
@@ -57,22 +56,31 @@ async function check() {
       }
       assert.equal(samples.size,8);
       const buttons = p.locator('#topics button');
-      await buttons.nth(5).click();
-      assert.equal(await p.locator('#try').getAttribute('href'),'/library.html#room=mytexts');
-      await buttons.nth(7).click();
-      assert.equal(await p.locator('#try').getAttribute('href'),'/mediatheque.html?space=personal');
-      assert.equal(await p.locator('#phrase').inputValue(),'רגע, אני כבר בא!');
-      await p.locator('#phrase').fill('איפה התחנה?');
-      await p.locator('#copy').click();
-      assert.ok((await p.evaluate(()=>window.copied)).endsWith('איפה התחנה?'));
-      await buttons.nth(5).click();
-      assert.equal(await p.locator('#phrase').inputValue(),'מחר אין לימודים.');
-      await p.locator('#phrase').fill('   ');
-      assert.equal(await p.locator('#copy').isDisabled(),true);
-      await p.locator('#restore').click();
-      assert.equal(await p.locator('#phrase').inputValue(),'מחר אין לימודים.');
-      await buttons.nth(7).click();
-      assert.equal(await p.locator('#phrase').inputValue(),'איפה התחנה?');
+      for(const [index,kind] of [[5,'text'],[7,'video']]){
+        await buttons.nth(index).click();
+        const action=p.locator('#action');
+        assert.equal(await action.inputValue(),'list');
+        assert.ok((await p.locator('#try').getAttribute('href')).startsWith('/?studio=materials&study='+kind));
+        assert.ok(await p.locator('#alternate').isVisible());
+        await action.selectOption('find');
+        assert.equal(await p.locator('#copy').isDisabled(),true);
+        await p.locator('#query').fill('מחבר');
+        assert.ok((await p.locator('#request').textContent()).includes('מחבר'));
+        assert.ok(!(await p.locator('#try').getAttribute('href')).includes('מחבר'));
+        await action.selectOption('next');
+        assert.ok(!(await p.locator('#request').textContent()).includes('מחבר'));
+        await action.selectOption('card');
+        assert.equal(await p.locator('#phrase').inputValue(),'');
+        await p.locator('#phrase').fill('שלום '+kind);
+        for(const mode of ['card','lesson','retell']){
+          await action.selectOption(mode);
+          await p.locator('#copy').click();
+          const prompt=await p.evaluate(()=>window.copied);
+          assert.ok(prompt.endsWith('שלום '+kind));
+          assert.ok(prompt.includes(await p.locator('#level').inputValue()));
+          await fits();
+        }
+      }
       await buttons.nth(3).click();
       assert.equal(await p.locator('#personalPlan a').getAttribute('href'),'/assistant.html#mentor');
       const plan=await p.locator('#request').textContent();

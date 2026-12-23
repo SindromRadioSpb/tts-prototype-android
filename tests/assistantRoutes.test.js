@@ -259,7 +259,7 @@ test('study catalog pages include media and atlases without bodies, IDs, notes o
   await dbRun(h.db,"INSERT INTO assistant_personal_atlases VALUES('ua','pa-1','hash','Atlas','', '{}','{}','{}',0,'2026-12-11')");
   for(let i=0;i<16;i++){
     const source=i===0?{audio:{video:{videoId:'abcdefghijk'}}}:i===1?{audio:{media:{mime:'audio/mpeg'}}}:{};
-    const text={title:'Lesson '+i,rows:[{he_plain:'secret'}],notes:'secret',progress:{last_row_idx:0},source_meta:{source}};
+    const text={title:'Lesson '+i,topic:i===0?'Кофе':'Природа',rows:[{he_plain:'secret'}],notes:'secret',progress:{last_row_idx:0},source_meta:{source,bibliography:{author:i===0?'Бялик':'Рахель'}}};
     await dbRun(h.db,"INSERT INTO learner_artifacts(user_id,kind,artifact_key,updated_at,payload_json) VALUES (?,'text_bundle',?,'2026-12-11',?)",[i===15?'ub':'ua','secret-key-'+String(i).padStart(2,'0'),JSON.stringify({texts:[text]})]);
   }
   await exec(h.db,mig('050_learner_artifact_meta.sql'));
@@ -278,6 +278,37 @@ test('study catalog pages include media and atlases without bodies, IDs, notes o
   assert.doesNotMatch(JSON.stringify(last),/Lesson 15/);
   await api.update('ua',{...options,progress:true});
   assert.equal((await read(0)).items[1].last_line,1);
+  assert.doesNotMatch(JSON.stringify(await read(0)),/Бялик|Природа/);
+  assert.equal((await api.update('ua',{...options,selection:true,catalog:false})).ok,false);
+  const principal={user_id:'ua',connection_id:'one'};
+  const lookup=opts=>api.read(principal,{section:'catalog',...opts},h.base);
+  assert.equal((await lookup({query:'Бялик'})).items.length,0);
+  assert.equal((await lookup({medium:'public'})).ok,false);
+  assert.equal((await lookup({familiarity:'yes'})).ok,false);
+  assert.equal((await lookup({medium:'text'})).items.some(x=>x.kind==='video'),false);
+  await api.update('ua',{...options,selection:true});
+  const byAuthor=await lookup({medium:'video',query:'бялик',familiarity:true});
+  assert.equal(byAuthor.items.length,1);
+  assert.equal(byAuthor.items[0].topic,'Кофе');
+  assert.equal(byAuthor.comparison_enabled,false);
+  const textOnly=await lookup({medium:'text',query:'природа'});
+  assert.ok(textOnly.items.some(x=>x.kind==='audio'));
+  assert.ok(textOnly.items.every(x=>x.kind!=='video'&&x.author==='Рахель'));
+  const emptyPage=await lookup({query:'Lesson 14'});
+  assert.equal(emptyPage.items.length,0);
+  assert.equal((await lookup({query:'Lesson 14',offset:emptyPage.next_offset})).items.length,1);
+  const profile=require('../assistant/studyProfile').createStudyProfile({
+    db:h.db,currentGrant:async()=>grant,
+    graph:{getCoverageProjection:async()=>({manual:{'שלום':'known'},scheduled:[]})},
+    coverageText:async()=>({ok:true,rows:[{he:'secret'}]}),
+    calculate:async()=>({status:'AVAILABLE',rank_eligible:true,recorded_familiar_pct_lower_bound:83.8,top_unknown:['secret']})
+  });
+  await api.update('ua',{...options,selection:true,progress:true,words:true});
+  const pageWithScore=await profile.read(principal,{section:'catalog',medium:'video',familiarity:true},h.base);
+  assert.equal(pageWithScore.items[0].familiar_min_pct,83);
+  assert.doesNotMatch(JSON.stringify(pageWithScore),/secret|top_unknown/);
+  await api.update('ua',{...options,progress:true,words:true});
+  assert.equal((await lookup({familiarity:true})).comparison_enabled,false);
   grant='new-consent';
   assert.equal((await read(0)).ok,false);
   await exec(h.db,mig('down/143_assistant_study_access.sql'));

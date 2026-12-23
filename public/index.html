@@ -12527,6 +12527,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <details id="scSaved" open><summary data-i18n="catalog.savedSearches">Сохранённые запросы</summary><div></div></details>
 </aside>
 <section class="sc-main">
+<button type="button" id="scStudyOpen" hidden>Подобрать для ChatGPT</button>
 <div class="sc-resume" id="scResume" hidden></div>
 <div class="sc-find">  <input
     id="v3LibrarySearch"
@@ -12683,6 +12684,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
       <div id="scPager"></div>
 </section></div>
 <dialog id="scTopicDialog" aria-labelledby="scTopicDialogTitle"></dialog>
+<dialog id="scStudy" aria-labelledby="scStudyHeading"></dialog>
 <dialog id="scProof" aria-labelledby="scProofTitle"></dialog>
     </div>
   </div>
@@ -14068,9 +14070,9 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <script src="/js/learning-compass-core.js"></script>
 <script src="/js/text-key-scan.js?v=777"></script>
 <script src="/js/local-text-familiarity.js?v=884"></script>
-<link rel="stylesheet" href="/css/studio-catalog.css?v=1052">
+<link rel="stylesheet" href="/css/studio-catalog.css?v=1094">
 <script src="/js/studio-topics.js?v=1009"></script>
-<script src="/js/studio-catalog.js?v=1052"></script>
+<script src="/js/studio-catalog.js?v=1094"></script>
 <script src="/js/studio-library-discovery.js?v=780"></script>
 <script src="/js/portable-learning-package-repository.js?v=802"></script>
 <script src="/js/material-open.js?v=815"></script>
@@ -14211,7 +14213,7 @@ async function v3EnsureApkgExport() {
     // tests/i18n.smoke.js (Suite 10) валит сборку при расхождении.
     // Потребители: stale-tab guard транскрипции (studio-import.js), штамп
     // провенанса asr.codeVersion, source_client_version синка (cloud-sync.js).
-    window.APP_VERSION = "3.11.1093";
+    window.APP_VERSION = "3.11.1094";
 
     // ── LOCAL MODE (OPFS storage on device) ───────────────────────────────────
     // D5 kill switch: if a previous /api/client-config response stashed
@@ -27183,6 +27185,7 @@ let v3StudioCatalogDeferredText = null;
 function v3LibraryOpen() {
   const m = v3LibEl("v3LibraryModal");
   if (!m) return;
+  StudioCatalog.wireViews();
   v3StudioSetCatalogRoute(true);
   // A material the AI assistant finished may still be only in the cloud copy: fetch it (refreshes the list).
   try { if (window.AssistantStudio) window.AssistantStudio.checkDeliveries(); } catch (_) {}

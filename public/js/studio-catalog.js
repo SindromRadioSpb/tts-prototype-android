@@ -344,6 +344,28 @@ window.StudioCatalog = (() => {
       review: b.review || ''
     };
   }
+  let studyOpened=false, catalogReady=false;
+  function wireStudy(rows) {
+    const trigger=el('scStudyOpen');
+    if (!trigger || typeof window.ensureLocalDB!=='function') return;
+    const lang=window.appGetLocale?.();
+    trigger.hidden=false;
+    trigger.textContent=lang==='he'?'בחירת חומר ל־ChatGPT':lang==='en'?'Choose for ChatGPT':'Подобрать для ChatGPT';
+    const params=new URLSearchParams(location.search);
+    async function launch(options){
+      try{
+        const picker=await import('/chatgpt/studio-picker.js?v=1094');
+        await picker.open(rows,options,trigger);
+      }catch{
+        trigger.textContent=lang==='he'?'ניסיון נוסף':lang==='en'?'Try opening again':'Открыть подбор ещё раз';
+      }
+    }
+    trigger.onclick=()=>launch(new URLSearchParams());
+    if(!studyOpened&&params.get('studio')==='materials'&&['text','video'].includes(params.get('study'))){
+      studyOpened=true;
+      launch(params);
+    }
+  }
   function load(rows,sections) {
     wireDesk();
     let resume = null;
@@ -359,6 +381,7 @@ window.StudioCatalog = (() => {
       const c=row._catalog;
       c.serial=Boolean(c.number || serialNames.has(c.pubKey));
     }
+    wireStudy(rows);
     if(sections) topics.index(rows,sections);
     else {topics.reindex(rows);paintSearches();}
     if (pinned) pinned = rows.find(r=>r.id === pinned.id) || null;
@@ -384,6 +407,11 @@ window.StudioCatalog = (() => {
       }).catch(()=>{});
 
     }
+    catalogReady=true;
+    wireViews();
+  }
+  // A choice made during the first SQLite read belongs to that first render.
+  function wireViews(){
     el('scViews').onclick = e => {
       const next = e.target.closest('[data-view]');
       if (!next) return;
@@ -391,7 +419,7 @@ window.StudioCatalog = (() => {
       view = next.dataset.view;
       topics.remember(view==='topics');
       reset();
-      window.v3LibraryApplyFilter();
+      if(catalogReady)window.v3LibraryApplyFilter();
     };
   }
   function issueLabel(number,year) {
@@ -649,5 +677,5 @@ window.StudioCatalog = (() => {
     host.replaceChildren();
     bulkForm(host,rows.filter(row => ids.has(String(row.id))));
   }
-  return {load,page,compact,selection,syncDesk,closeProof,showTopics(){view='topics';topics.remember(true);}};
+  return {load,page,compact,selection,syncDesk,closeProof,wireViews,showTopics(){view='topics';topics.remember(true);}};
 })();

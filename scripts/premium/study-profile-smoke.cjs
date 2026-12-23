@@ -73,7 +73,7 @@ async function main() {
   const panel=page.locator('#mentor fieldset');
   await panel.waitFor({timeout:9000});
   assert.equal(await panel.locator('input:checked').count(),0);
-  for(const k of ['catalog','progress','words'])await panel.locator('input[name='+k+']').check();
+  for(const k of ['catalog','selection','progress','words'])await panel.locator('input[name='+k+']').check();
   await panel.locator('button.ap-primary').click();
   await panel.locator('button:not(.ap-primary)').waitFor({timeout:8000});
   const summary=await read('summary');
@@ -81,7 +81,7 @@ async function main() {
   assert.equal(summary.review.due,0);
   assert.deepEqual((await read('words')).words,['שלום']);
   const catalog=await read('catalog');
-  assert.deepEqual(catalog.items,[{title:'Private test',kind:'video',rows:1,last_line:1,finished:false}]);
+  assert.deepEqual(catalog.items,[{title:'Private test',kind:'video',rows:1,author:null,topic:null,last_line:1,finished:false}]);
   assert(!JSON.stringify(catalog).includes('secret'));
   await panel.locator('button:not(.ap-primary)').click();
   await panel.locator('button:not(.ap-primary)').waitFor({state:'detached',timeout:8000});

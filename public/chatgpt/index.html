@@ -7,8 +7,9 @@
 <title>Иврит с ChatGPT · LinguistPro</title>
 <meta name="description" content="Разберите реплику в кафе, попробуйте диалог на иврите и создайте свой урок в LinguistPro через ChatGPT.">
 <link rel="icon" href="/chatgpt/aleph.png">
-<link rel="stylesheet" href="/chatgpt/study.css?v=1092">
-<script defer src="/chatgpt/study.js?v=1092"></script>
+<link rel="stylesheet" href="/chatgpt/study.css?v=1094">
+<script defer src="/chatgpt/materials.js?v=1094"></script>
+<script defer src="/chatgpt/study.js?v=1094"></script>
 </head>
 <body>
 <header><a class="brand" href="/" dir="ltr"><img alt="" width="42" height="42" src="/chatgpt/aleph.png">LinguistPro</a>
@@ -39,13 +40,18 @@
 <p class="sources" data-t="sources">Выберите пример, скопируйте запрос и вставьте его в ChatGPT.</p>
 <div id="topics" role="group" aria-label="Что хотите попробовать?"></div>
 <div class="sample">
-<div><h3 id="task"></h3><p id="result"></p><a id="try"></a><p id="personalPlan" hidden><a href="/assistant.html#mentor" data-t="access"></a></p></div>
-<div class="prompt"><p id="request" dir="auto"></p>
+<div><h3 id="task"></h3><p id="result"></p><a id="try"></a><a id="alternate" hidden></a><p id="personalPlan" hidden><a href="/assistant.html#mentor" data-t="access"></a></p></div>
+<div class="prompt">
 <div id="ownSource" hidden>
-  <label for="phrase" id="phraseLabel"></label>
-  <textarea id="phrase" rows="2" dir="auto" lang="he" autocomplete="off" spellcheck="false"></textarea>
-  <button type="button" id="restore"></button>
+  <label><span id="actionTitle"></span><select id="action"></select></label>
+  <label id="criteria" hidden><span id="searchTitle"></span><input type="search" id="query" dir="auto" maxlength="80" autocomplete="off"></label>
+  <div id="adapt" hidden>
+    <label><span id="levelTitle"></span><select id="level"></select></label>
+    <label><span id="phraseLabel"></span><textarea id="phrase" rows="3" dir="auto" autocomplete="off" spellcheck="false"></textarea></label>
+    <p id="attach" class="hint"></p>
+  </div>
 </div>
+<p id="request" dir="auto"></p>
 <textarea id="manualCopy" dir="auto" readonly hidden aria-label="ChatGPT"></textarea>
 <button id="copy" type="button" data-t="copy">Скопировать запрос</button><span id="notice" role="status"></span></div>
 </div>
