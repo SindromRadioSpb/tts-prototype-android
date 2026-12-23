@@ -19,6 +19,7 @@ test('listing fields within the limits, no MCP/Plugin in the name', () => {
   const i = oa.interface;
   assert.ok(i.displayName.length <= 30 && i.shortDescription.length <= 30 && i.longDescription.length <= 4000 && i.developerName.length <= 80);
   assert.doesNotMatch(i.displayName, /mcp|plugin/i);
+  assert.doesNotMatch(i.longDescription, /\\[nr]/, 'Use real paragraph breaks in the listing');
   assert.match(plugin.name, /^[a-z0-9]+(-[a-z0-9]+)*$/);
   assert.ok(plugin.name.length <= 64);
   assert.ok(i.defaultPrompt.length <= 3 && i.defaultPrompt.every(p => p.length <= 128 && !p.includes('@')));
