@@ -1,12 +1,13 @@
 import {Core,lang,dictionary,t,el,div,p,hint,heading,eyebrow,row,card,badge,button,link,ref,date,fullDate,minutes,material,text,
-  library,fold,progress,info,confirmAction,icon} from './ui.js?v=1098';
-import {editor,profile,schedule,timeline,deadlineWarning} from './editor.js?v=1098';
-import {session,wrap,chat,chatPanel,resultSummary,sampleNote,clearCheckpoint} from './session.js?v=1098';
+  library,fold,progress,info,confirmAction,icon} from './ui.js?v=1100';
+import {editor,profile,schedule,timeline,deadlineWarning} from './editor.js?v=1100';
+import {session,wrap,chat,chatPanel,resultSummary,sampleNote,clearCheckpoint} from './session.js?v=1100';
 
-import {diffPanel,historyList,draftList,fromVersion} from './continuity.js?v=1098';
-import {jumpLink} from './position.js?v=1098';
-import {calendar} from './calendar.js?v=1098';
-import {reviewPanel,timelineStats,patterns} from './insights.js?v=1098';
+import {diffPanel,historyList,draftList,fromVersion} from './continuity.js?v=1100';
+import {jumpLink} from './position.js?v=1100';
+import {calendar} from './calendar.js?v=1100';
+import {reviewPanel,timelineStats,patterns} from './insights.js?v=1100';
+import {channelSelector,changeHint} from './adaptive.js?v=1100';
 
 dictionary({
   welcome:'Иврит в вашем ритме|Hebrew at your pace|עברית בקצב שלכם',
@@ -56,7 +57,7 @@ dictionary({
   self:'Самостоятельно по самооценке|Independent by self-report|עצמאית לפי דיווח עצמי',
   skills:'Практика по навыкам|Practice by skill|תרגול לפי מיומנות',
   adaptive:'Как меняется подбор|How selection adapts|איך הבחירה משתנה',
-  heldResult:'Нагрузку не повышаем по оценке «Легко», если вы попросили повторить занятие или в упражнении ещё нет верного решения.|An Easy rating does not increase difficulty if you requested a repeat or the exercise has no correct solution yet.|דירוג ״קל״ לא יעלה את הקושי אם ביקשתם חזרה או אם עדיין לא נרשם פתרון נכון.',
+  heldResult:'Оценка «Легко» не повышает нагрузку после подсказки, просьбы повторить или упражнения без верного решения.|An easy rating will not increase the load if you used a hint, asked to repeat or have no correct solution yet.|דירוג ״קל״ לא יעלה את העומס אחרי רמז, בקשה לחזרה או תרגיל שטרם נפתר נכון.',
   heldSample:'Есть оценки материалов за пределами выбранной нагрузки. Если отрывок заведомо легче и вы отметили «Легко» или наоборот, ориентир не меняется.|Some samples fell outside the target. An easy rating on an already easier sample, or a hard rating on an already harder sample, does not move the target.|חלק מהקטעים חרגו מהיעד. דירוג ״קל״ לקטע שכבר היה קל מהיעד או ״קשה״ לקטע קשה מהיעד לא ישנה אותו.',
   recentFeedback:'Почему изменился ориентир|Why the target changed|למה היעד השתנה',
   usualDay:'Распределение времени|Time breakdown|חלוקת הזמן',
@@ -191,12 +192,21 @@ function skills(v){
 }
 function calibration(a,v){
   const scores=v.log.slice(v.calibration_from);
-  return card(heading(t('adaptive')),Core.modes.map(mode=>{
-    const s=Core.calibration(mode,scores,v.program.targets),reason=Core.feedback(mode,scores);
+  return card(heading(t('adaptive')),channelSelector(v,axis=>Core.modes.map(mode=>{
+    const selected=Core.inChannel(scores,axis);
+    const s=Core.calibration(mode,selected,v.program.targets),reason=Core.feedback(mode,selected);
+    const change=Core.adjustment(mode,scores,axis);
+    const follow=Core.followThrough(mode,scores,axis);
     return div('adjust',div('spread',el('strong',{},t(mode)),badge(el('bdi',{dir:'ltr'},s.delta?s.base+'% → '+s.target+'%':s.target+'%'),'positive')),
       hint(s.samples?t('personalFit',s.samples,s.easy,s.hard):t('defaultFit')),
+      change.observations>0&&hint(t('changeFacts',change.observations,change.assisted,change.retry,change.over)),
+      changeHint(change.direction),
+      follow&&div('note',el('strong',{},t('afterSelection')),
+        p(t('afterMinutes',follow.within,follow.count)),
+        follow.rated>0&&p(t('afterRating',follow.fit,follow.rated)),
+        hint(t('afterContext',follow.adjusted))),
       reason.heldResult>0&&hint(t('heldResult')),reason.outside>0&&hint(t('heldSample')));
-  }),hint(t('rule')),v.state!=='paused'&&scores.some(x=>x.effort!=='unrated')&&
+  })),hint(t('rule')),v.state!=='paused'&&scores.length>0&&
     button(t('reset'),async()=>{
       if(await confirmAction(t('reset'),t('resetHint'),t('reset')))a.command({action:'reset_adaptation',plan:ref(v)},'results');
     },'quiet','sync'));

@@ -17,7 +17,7 @@ const accessSql=`FROM assistant_connections c JOIN assistant_study_access a
   WHERE c.user_id=? AND c.scope='orders' AND c.revoked_at IS NULL
     AND a.plan=1 AND a.expires_ms>?`;
 
-function createLearningPlans({db, now=Date.now,exercise=async()=>null,sourceDetails=null}) {
+function createLearningPlans({db, now=Date.now,exercise=async()=>null,sourceDetails=null,currentPublic=null}) {
   const d=()=>typeof db==='function'?db():db;
   const get=(sql,args)=>dbGet(d(),sql,args);
   const all=(sql,args)=>dbAll(d(),sql,args);
@@ -311,10 +311,21 @@ function createLearningPlans({db, now=Date.now,exercise=async()=>null,sourceDeta
               if(sample?.source==='personal'||item.line){
                 const observed=await materialDetails(user,item.link);
                 if(item.line&&Number.isSafeInteger(observed?.total)&&item.line>observed.total)fail('BAD_POSITION');
-                if(sample?.source==='personal'&&sample.edition!==observed?.edition)
+                if(sample?.source==='personal'&&(sample.edition!==observed?.edition||
+                    sample.adaptive_edition&&sample.adaptive_edition!==observed?.adaptiveEdition))
                   return {...item,measurement:'changed_source'};
               }
+              if(sample?.source==='public'&&sample.public_ref&&currentPublic){
+                const valid=await currentPublic(sample.public_ref,item.link).catch(()=>false);
+                if(!valid)return {...item,measurement:'changed_source'};
+              }
               if(data.sample_ref!==undefined&&!sample)return {...item,measurement:'missing_sample'};
+              if(sample?.policy_version===4&&(item.mode!==sample.mode||action==='checkpoint'&&item.minutes!==sample.minutes)){
+                // Changing today's budget invalidates the recommendation, not
+                // the verified source duration or the original observation.
+                const {portion,adjustment,...facts}=sample;
+                return {...item,sample:facts,measurement:'settings_changed'};
+              }
               return sample?{...item,sample}:item;
             };
             if(action==='checkpoint'){
@@ -329,11 +340,13 @@ function createLearningPlans({db, now=Date.now,exercise=async()=>null,sourceDeta
                   fail('EXERCISE_CHANGED',409);
                 result.exercise=verified;
               }
-              const targetPct=Core.calibration(result.mode,v.log.slice(v.calibration_from),v.program.targets).target;
+              const channel=Core.channel(v.next.skill,result.sample?.kind);
+              const targetPct=Core.calibration(result.mode,Core.inChannel(v.log.slice(v.calibration_from),channel),v.program.targets).target;
+              const sessionMinutes=v.checkpoint?.minutes||result.sample?.minutes||v.next.minutes||v.program.minutes;
               await run(`INSERT INTO learning_plan_results
                 (user_id,plan_id,lesson_id,ordinal,completed_at,approved_from,result_json) VALUES(?,?,?,?,?,?,?)`,
                 [user,key,v.next.id,v.log.length,at,from,JSON.stringify({...result,...v.identities[v.log.length],planned_minutes:v.next.minutes||v.program.minutes,
-                  _checkpoint_before:v.checkpoint,target_pct:targetPct,policy_version:3})]);
+                  _checkpoint_before:v.checkpoint,target_pct:targetPct,channel,session_minutes:sessionMinutes,policy_version:4})]);
               await change(row,'checkpoint_json=NULL');
             }
           }
@@ -364,7 +377,8 @@ function createLearningPlans({db, now=Date.now,exercise=async()=>null,sourceDeta
         if(entry.sample?.source!=='personal'){verified.push(entry);continue;}
         const source=await materialDetails(user,entry.link);
         if(!source||(source.ingested||source.edition)!==entry.sample.edition)continue;
-        verified.push({...entry,sample:{...entry.sample,edition:source.edition}});
+        verified.push({...entry,sample:{...entry.sample,edition:source.edition,
+          ...(entry.sample.policy_version===4&&source.adaptiveEdition?{adaptive_edition:source.adaptiveEdition}:{})}});
       }
       await continuity.remember(user,active,verified);
     });

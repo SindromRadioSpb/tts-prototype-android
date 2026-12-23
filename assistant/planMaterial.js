@@ -27,8 +27,9 @@ async function resolve(db,user,alias){
 function edition(value){
   return createHash('sha256').update(String(value)).digest('hex').slice(0,24);
 }
-function textEdition(data,metadata){
-  const t=JSON.parse(data).texts[0];
+function textEdition(data,metadata,context=false){
+  const payload=typeof data==='string'?JSON.parse(data):data;
+  const t=payload.texts[0];
   const lines=Array.isArray(t.rows)?t.rows:Array.isArray(t.sentences)?t.sentences:[];
   const hash=createHash('sha256');
   const source=t.source_meta||{};
@@ -40,6 +41,20 @@ function textEdition(data,metadata){
     source.study_chapter?.question,source.study_chapter?.choices,lines.length]));
   for(const line of lines)hash.update(JSON.stringify([line?.order_index,
     line?.hebrew_plain??line?.he_plain??line?.he,line?.hebrew_niqqud??line?.he_niqqud]));
+  if(context){
+    // A word decision or retimed source invalidates a *new* measurement.
+    // Old receipts continue to use the exact earlier digest. Never hash
+    // progress, free-form notes, responses or the time of the last sync.
+    const advanced=payload.notes_advanced||{};
+    hash.update(JSON.stringify([source.playback_source?.revision,source.source?.audio?.timing?.entries,
+      source.source?.captions?.timing?.entries,source.audio?.timing?.entries,source.personal_replay?.basis,
+      source.personal_replay?.revision]));
+    for(const r of Array.isArray(advanced.sentence_morph)?advanced.sentence_morph:[])
+      hash.update(JSON.stringify([r?.sentence_id,r?.model_version,r?.tokens]));
+    for(const e of Array.isArray(advanced.lexical_resolution_events)?advanced.lexical_resolution_events:[])
+      hash.update(JSON.stringify([e?.id,e?.occurrence_id,e?.source_anchor,e?.candidate_fingerprint,
+        e?.action,e?.chosen_analysis?.pealim_id,e?.chosen_analysis?.lp_pos,e?.chosen_analysis?.lemma,e?.created_at]));
+  }
   return hash.digest('hex').slice(0,24);
 }
 async function details(db,user,link,includeEdition=true){
@@ -63,7 +78,9 @@ async function details(db,user,link,includeEdition=true){
     AND json_extract(payload_json,'$.texts[0].source_meta.group_corpus') IS NULL
     AND json_extract(payload_json,'$.texts[0].source_meta.corpus') IS NULL`,[user,key]);
   if(!row||alias&&alias.stamp!==row.ingested_at)return null;
-  return {edition:includeEdition?textEdition(row.payload_json,row.media_info):null,ingested:edition(row.ingested_at),
+  const payload=includeEdition?JSON.parse(row.payload_json):null;
+  return {edition:includeEdition?textEdition(payload,row.media_info):null,
+    adaptiveEdition:includeEdition?textEdition(payload,row.media_info,true):null,ingested:edition(row.ingested_at),
     total:row.total,position:row.position};
 }
-module.exports={pattern,reference,resolve,details,edition};
+module.exports={pattern,reference,resolve,details,edition,textEdition};

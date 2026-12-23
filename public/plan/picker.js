@@ -1,4 +1,5 @@
-import {dictionary,t,el,field,select,input,div,p,text,badge,button,link,row,heading,hint,info,material,minutes,fold,library,focus,ref} from './ui.js?v=1098';
+import {Core,dictionary,t,el,field,select,input,div,p,text,badge,button,link,row,heading,hint,info,material,minutes,fold,library,focus,ref} from './ui.js?v=1100';
+import {portionBox,workloadDetails,wordLedger} from './adaptive.js?v=1100';
 dictionary({
   draftPick:'Выбранный материал появится в черновике. Чтобы включить его в программу, проверьте и утвердите план.|Your choice goes into the draft. Review and approve the plan to keep it.|החומר הנבחר יופיע בטיוטה. בדקו ואשרו את התוכנית כדי לשמור אותו.',
   searchWithGoal:'Для поиска LinguistPro учтёт введённые цель, уровень и тему занятия. Черновик останется в этой вкладке.|LinguistPro uses the goal, level and session topic you entered for this search. Your draft stays in this tab.|החיפוש ב־LinguistPro יתחשב ביעד, ברמה ובנושא המפגש שהזנתם. הטיוטה נשארת בכרטיסייה זו.',
@@ -52,7 +53,7 @@ dictionary({
   checked:'Проверено вариантов — {0}|Candidates checked · {0}|נבדקו {0} אפשרויות',
   choosing:'Сравниваю тему, длительность и знакомость слов…|Comparing topic, time and vocabulary…|בדיקת נושא, זמן ומילים מוכרות…',
   noPicks:'Подходящих вариантов пока нет. Смените формат или выберите материал в библиотеке.|No matches yet. Try another format or choose a resource in the library.|אין כרגע התאמות. אפשר לשנות סוג או לבחור חומר בספרייה.',
-  coverage:'Знакомо не менее {0}% слов в отрывке|At least {0}% familiar in the sample|לפחות {0}% מהמילים בקטע מוכרות',
+  coverage:'В профиле отмечено знакомство как минимум с {0}% слов отрывка|Recorded familiarity covers at least {0}% of this sample|בפרופיל מתועדת היכרות עם לפחות {0}% ממילות הקטע',
   sample:'В отрывке {0} слов, строк — {1}.|Sample of {0} words across {1} lines.|בקטע {0} מילים ב־{1} שורות.',
   duration:'Длительность · {0}|Duration · {0}|משך · {0}',
   estimate:'Чтение отрывка · около {0}|Reading the sample · about {0}|קריאת הקטע · כ־{0}',
@@ -95,29 +96,39 @@ function pickCard(item,i,onChoose){
   const reasons=[...(!topic?['unmatched']:[]),...item.reasons.map(k=>k==='skill'?'appropriate':k==='resume'?'resumeItem':k)];
   const list=[];
   function terms(key,items,n){
-    if(!items.length&&!(n>=0))return;
+    if(!items.length&&!(n>0))return;
     list.push(el('h4',{},t(key)+(Number.isFinite(n)?' · '+n:'')));
     if(items.length)list.push(el('ul',{class:'words'},items.map(x=>el('li',{},el('bdi',{lang:'he',dir:'rtl'},x.he),
-      x.gloss&&text(x.gloss),x.related&&badge(t('topical'),'positive')))));
+      x.gloss&&text(x.gloss),x.occurrences>1&&el('bdi',{dir:'ltr'},'×'+x.occurrences),x.related&&badge(t('topical'),'positive')))));
   }
-  for(const k of ['marked_new','unmarked','unresolved'])terms(k,(item.vocabulary||[]).filter(x=>x.status===k),item[k]);
+  for(const k of ['marked_new','unmarked','unresolved']){
+    const count=item.word_evidence?.distinct?.[k==='marked_new'?'markedNew':k];
+    terms(k,(item.vocabulary||[]).filter(x=>x.status===k),Number.isFinite(item[k])?count??item[k]:undefined);
+  }
   terms('expressions',item.expressions||[]);
+  const load=item.workload,words=item.word_evidence;
+  const open=item.link&&load?.portion.from>1?Core.lineLink(new URL(item.link,location.origin).pathname+new URL(item.link,location.origin).search,load.portion.from):null;
   return el('article',{class:'pick'},
     row(badge(t(i?'alternative':'suggest'),i?'':'positive'),hint(t(item.source)+' · '+t(kindKey(item.kind)))),
     text(item.title,'h3'),item.by&&text(item.by,'p','hint'),
+    portionBox(load?.portion,load?.direction,load?.portion_focus),
     Number.isFinite(item.familiar_min_pct)&&el('strong',{},t('coverage',item.familiar_min_pct)),
-    item.sample_tokens>0&&hint(t('sample',item.sample_tokens,item.sample_lines)),
-    item.assessed_tokens>0&&hint(t('counted',item.familiar_tokens,item.assessed_tokens)),
+    !load&&item.sample_tokens>0&&hint(t('sample',item.sample_tokens,item.sample_lines)),
+    !words&&item.assessed_tokens>0&&hint(t('counted',item.familiar_tokens,item.assessed_tokens)),
     item.short_sample&&hint(t('shortSample')),item.limited&&!item.partial&&hint(t(item.too_short?'tooShort':'limitedWords')),
-    item.partial&&div('note',p(t('uncounted',item.partial.matched,item.partial.total,item.partial.unresolved)),
-      hint(t('matchedDetail',item.partial.familiar,item.partial.new_occurrences,item.partial.unmarked))),
-    item.minutes&&p(t(item.duration_seconds?'duration':'estimate',minutes(item.minutes))),
+    item.partial&&div('note',
+      item.partial.unresolved>0&&p(t('uncounted',item.partial.matched,item.partial.total,item.partial.unresolved)),
+      item.uncertain_words&&item.partial.unresolved===0&&p(t('wordInexact')),
+      item.sparse_profile&&hint(t('wordSparse')),
+      !words&&hint(t('matchedDetail',item.partial.familiar,item.partial.new_occurrences,item.partial.unmarked))),
+    item.minutes&&(!load||item.duration_seconds)&&p(t(item.duration_seconds?'duration':'estimate',minutes(item.minutes))),
     el('h4',{},t('whyTitle')),
     item.topic?.hits?.length>0&&div('detailsRow',hint(t('matchWords')),text(item.topic.hits.join(' · '))),
     div('chips',reasons.map(k=>badge(t(k),warning.has(k)?'amber':''))),
     item.due_words>0&&hint(t('dueCount',item.due_words)),item.review_words>0&&hint(t('reviewCount',item.review_words)),
+    workloadDetails(load),wordLedger(words,item.resolution),
     list.length>0&&fold(t('vocabulary'),...list),
-    !item.link&&hint(t('privateTitle')),row(material(item.link?t('open'):'',item.link),
+    !item.link&&hint(t('privateTitle')),row(material(item.link?t('open'):'',open||item.link),
       button(t('selectOne'),()=>onChoose(item),'secondary','bookmark')));
 }
 export function picker(a,v,current,onChoose){

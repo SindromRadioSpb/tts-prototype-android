@@ -4,6 +4,7 @@
 const {createHash}=require('node:crypto');
 const {dbGet}=require('../db/newsRepo');
 const {materialLink}=require('./planModel');
+const Evidence=require('./adaptiveEvidence');
 const {fromUrl}=require('./guideWork');
 const week=7*86400000;
 const visibleKey=k=>typeof k==='string'&&!/^(?:at1|ft1|sent):/.test(k);
@@ -29,9 +30,10 @@ function createEvidence({db,guides,graph=require('../db/learnerGraphRepo'),displ
     const at=now();
     // The graph excludes ignored/dismissed and annulled failures using the
     // current word identities. Never treat a due word as a failed exercise.
-    const [projection,history]=await Promise.allSettled([
+    const [projection,history,practice]=await Promise.allSettled([
       graph.getCoverageProjection(user,{nowMs:at}),
-      graph.getRecentStruggles(user,{sinceMs:at-week,minFails:2,limit:20})
+      graph.getRecentStruggles(user,{sinceMs:at-week,minFails:2,limit:20}),
+      graph.getPlanPractice?.(user,{nowMs:at})
     ]);
     const p=projection.status==='fulfilled'?projection.value:null;
     const difficult=history.status==='fulfilled'?history.value.filter(x=>visibleKey(x.item_key)):null;
@@ -57,7 +59,17 @@ function createEvidence({db,guides,graph=require('../db/learnerGraphRepo'),displ
       return {count:keys.length,examples:words};
     }
     const out={ok:true,as_of:new Date(at).toISOString(),profile:null,struggles:null};
-    if(p)out.profile={known:await labelled(known),marked_new:await labelled(fresh),due:await labelled(due.map(x=>x.item_key))};
+    if(p){
+      out.profile={known:await labelled(known),marked_new:await labelled(fresh),due:await labelled(due.map(x=>x.item_key))};
+      const observed=practice.status==='fulfilled'?practice.value:null;
+      const prepared=Evidence.prepare({...p,plan_practice:observed?.practice});
+      if(prepared){
+        const keys=new Set([...Object.keys(p.manual),...prepared.scheduled].filter(Evidence.wordKey));
+        const summary=Evidence.summarize(Array.from(keys,key=>({key,count:1})),prepared,{total:keys.size});
+        if(summary)out.profile.activity={distinct:summary.distinct,practice:summary.practice,
+          partial:!!observed?.partial};
+      }
+    }
     if(difficult)out.struggles=(await labelled(difficult.map(x=>x.item_key))).examples;
     return out;
   }

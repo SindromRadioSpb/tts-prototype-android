@@ -313,7 +313,7 @@ async function aaGetPersonalTextWindow(userId, { text_key, from_order_index, lim
 // agent-exposed would corrupt grading provenance. AA scope + live per-connection
 // grant are enforced by productionHandlers before this method; cloud_texts v2 is
 // rechecked here on every call, as in aaGetPersonalTextWindow.
-async function aaGetPersonalCoverageText(userId, { text_key } = {}) {
+async function aaGetPersonalCoverageText(userId, { text_key, planWindow } = {}) {
   const textKey = String(text_key || "").trim();
   if (!textKey) return { ok: false, error: "BAD_ANCHOR" };
   const consent = await learnerArtifactsRepo.hasConsentVersioned(userId);
@@ -325,6 +325,13 @@ async function aaGetPersonalCoverageText(userId, { text_key } = {}) {
   const texts = payload && Array.isArray(payload.texts) ? payload.texts : null;
   const t = texts && texts.length ? (texts.find((x) => x && String(x.text_key) === textKey) || null) : null;
   if (!t) return { ok: false, error: "ARTIFACT_UNREADABLE" };
+  // Only the permission-checked plan matcher can request this internal
+  // projection. Its contents never go to MCP or the general coverage method.
+  if (planWindow) {
+    const data = await require('../assistant/adaptiveSource').project(t,{bundle:payload,
+      start:planWindow.start,includeContext:planWindow.context===true});
+    return data ? {ok:true, ...data} : {ok:false,error:'COVERAGE_TEXT_EMPTY'};
+  }
   const rows = (Array.isArray(t.rows) ? t.rows : (Array.isArray(t.sentences) ? t.sentences : []))
     .slice().sort((a, b) => Number(a.order_index) - Number(b.order_index)).map((row) => ({
       he: String(row && (row.hebrew_plain != null ? row.hebrew_plain : (row.he_plain != null ? row.he_plain : (row.he || "")))).trim(),

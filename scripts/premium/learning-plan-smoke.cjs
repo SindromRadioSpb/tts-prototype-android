@@ -339,11 +339,11 @@ async function scenario(){
   await b('Проверить план').click();
   await fits(page,'first-preview');
   // The learner changes a permission on another device after opening preview.
-  const permission=async plan=>{
+  const permission=async (plan,extra={})=>{
     const state=await (await c.request.get(base+'/api/me/assistant/study-access')).json();
     const expected=state.connections.find(x=>x.id===two.id).expected;
     const r=await c.request.post(base+'/api/me/assistant/study-access',{headers,
-      data:{connection:two.id,expected,plan,catalog:false,words:false,progress:false}});
+      data:{connection:two.id,expected,plan,catalog:false,words:false,progress:false,...extra}});
     assert.equal(r.status(),200);
   };
   await permission(true);await b('Сохранить цель').click();
@@ -436,6 +436,13 @@ async function scenario(){
   assert.equal(resume.last.from,'Assistant2');assert.equal(resume.checkpoint,null);
   await tab(page,'results');await fits(page,'results');
   await page.getByText('72% → 74%').waitFor();
+  const axis=field(page,'practice_channel');
+  const originalAxis=await axis.inputValue();
+  const anotherAxis=originalAxis==='listening'?'reading':'listening';
+  await axis.selectOption(anotherAxis);
+  assert.equal(await page.getByText('72% → 74%').count(),0);
+  await axis.selectOption(originalAxis);
+  await page.getByText('72% → 74%').waitFor();
   await b('Вернуть исходную нагрузку').click();await page.locator('dialog .primary').click();
   await page.getByText('72%',{exact:true}).waitFor();
   await tab(page,'settings');
@@ -462,17 +469,65 @@ async function scenario(){
   // The old cards and review state stay independent from learning plan state.
   const privateKey='fixture-personal-video';
   const video=JSON.stringify({texts:[{title:'Видео проверки',text_key:privateKey,
-    topic:'Проверка',rows:Array.from({length:4},()=>({he_plain:'שלום מה השעה',he_niqqud:'שָׁלוֹם מָה הַשָּׁעָה'})),
-    source_meta:{source:{audio:{video:{videoId:'abcdefghijk'}}}},progress:{last_row_idx:1}}]});
+    topic:'Проверка',rows:Array.from({length:4},(_,i)=>({order_index:i,he_plain:'שלום מה השעה',he_niqqud:'שָׁלוֹם מָה הַשָּׁעָה'})),
+    source_meta:{source:{audio:{durationSec:48,video:{videoId:'abcdefghijk'},timing:{entries:Array.from({length:4},(_,o)=>({o,t:o*10,end:o*10+8}))}}}},progress:{last_row_idx:1}}]});
   await query("INSERT INTO learner_artifacts(user_id,kind,artifact_key,updated_at,payload_json) VALUES(?,'text_bundle',?,?,?)",[uid,privateKey,baseTime,video]);
   await query("INSERT INTO learner_artifact_meta(user_id,kind,artifact_key,title,rows_count) VALUES(?,'text_bundle',?,'Видео проверки',4)",[uid,privateKey]);
-  const initialReviews=await query('SELECT count(*) n FROM review_log WHERE user_id=?',[uid]);
+  // Seed only this disposable server. No personal source or account is imported.
+  for(const [i,[word,kind,days,grade,meta]] of [
+    ['pid:3126','mark',5,null,{status:'known'}],['pid:5402','mark',5,null,{status:'new'}],
+    ['pid:3126','review',4,4,{evidence_scope:'unsupported_production'}],
+    ['pid:3126','review',1,4,{evidence_scope:'unsupported_production'}],
+    ['pid:5402','review',1,3,{evidence_scope:'context_supported'}]
+  ].entries())await query(`INSERT INTO review_log(user_id,id,item_key,kind,reviewed_at,grade,source,channel,meta_json)
+    VALUES(?,?,?,?,?,?,'fixture','reverse:typed',?)`,[uid,'qa'+i,word,kind,new Date(Date.now()-days*86400000).toISOString(),grade,JSON.stringify(meta)]);
+  const initialReviews=await query('SELECT * FROM review_log WHERE user_id=? ORDER BY id',[uid]);
   const suggestions=await one('suggest_plan_materials',{expected:(await one(read)).expected,sources:'personal'});
   assert.ok(suggestions.warnings.includes('catalog_disabled'));assert.equal(suggestions.items.length,0);
+  await permission(true,{words:true,progress:true,catalog:true,selection:true});
+  const args={expected:(await two(read)).expected,sources:'personal',kind:'video',minutes:15};
+  const choice=await two('suggest_plan_materials',args);
+  assert.equal(choice.policy_version,4);assert.equal(choice.items.length,1);
+  assert.ok(choice.items[0].workload.portion.strategy);
+  assert.doesNotMatch(JSON.stringify(choice),/pid:|word_evidence|fixture-personal-video|שלום|item_key|start_seconds|markedKnown/);
+  await permission(true);
+  assert.ok((await two('suggest_plan_materials',args)).warnings.includes('catalog_disabled'));
+  console.log('PASS live SDK adaptive selection, scoped metadata and revocation in a disposable account');
+  // The tab was opened before both changes to the receiving connection.
+  // Reload the actual audience before starting a new session.
+  await page.reload();await page.locator('nav:visible').waitFor();
   await tab(page,'today');await b('Начать занятие').click();
   await page.locator('.picker summary').first().click();await f('sources').selectOption('personal');await f('kind').selectOption('video');
   await f('query').fill('проверки');
   await b('Найти варианты').click();await b('Выбрать для занятия').first().waitFor();
+  await page.locator('.pick .loadAdvice').waitFor();
+  await page.locator('.pick summary').filter({hasText:'Как оценена нагрузка'}).click();
+  const wordTable=page.locator('.pick .wordBreakdown');
+  await page.locator('.pick summary').filter({hasText:'Что известно о словах'}).click();
+  await wordTable.waitFor();
+  assert.deepEqual(await wordTable.locator('tbody tr').first().locator('td').allTextContents(),['1','3']);
+  assert.equal(await wordTable.locator('tbody tr').count(),6);
+  await page.getByText('После перерыва от суток',{exact:false}).waitFor();
+  await page.getByText('С опорой на контекст',{exact:false}).waitFor();
+  assert.ok(!(await page.locator('.pick').first().innerText()).includes('%'));
+  await fits(page,'adaptive-results');
+  await page.locator('.pick').first().screenshot({path:path.join(out,'adaptive-card.png')});
+  for(const [browser,width,lang] of [[chrome,380,'ru'],[chrome,360,'he'],[safari,320,'en']]){
+    const mobile=await context(browser,width,lang,true);await mobile.addCookies(await c.cookies());
+    const q=await mobile.newPage();await q.goto(base+'/plan/?lang='+lang);
+    await q.locator('main .hero button.accent').first().click();
+    await q.locator('.picker summary').first().click();
+    await field(q,'sources').selectOption('personal');await field(q,'kind').selectOption('video');
+    await field(q,'query').fill('проверки');await field(q,'query').press('Enter');
+    await q.locator('.pick .loadAdvice').first().waitFor();
+    for(const summary of await q.locator('.pick summary').all())await summary.click();
+    await q.locator('.wordBreakdown').waitFor();
+    await fits(q,'adaptive-'+width+'-'+lang);
+    if(browser===chrome)await q.locator('.pick').first().screenshot({path:path.join(out,'adaptive-'+lang+'.png')});
+    await mobile.close();
+  }
+  await page.locator('.pick summary').filter({hasText:'Как оценена нагрузка'}).click();
+  await page.locator('.pick summary').filter({hasText:'Что известно о словах'}).click();
   await fits(page,'picker');
   await b('Выбрать для занятия').first().click();
   const chosen=await page.locator('.selected a.material').getAttribute('href');
@@ -491,8 +546,13 @@ async function scenario(){
   assert.equal((await load()).plan.checkpoint,null);
   await openOnAnotherDevice(c,chosen+'&at=1',alias,privateKey);
   // No profile or content permission is inferred from the checkpoint.
-  await b('Сохранить место').click();await b('Продолжить').waitFor();
+  await b('Сохранить место').click();
+  await b('Продолжить').waitFor().catch(async error=>{
+    console.log('checkpoint status',await page.locator('#feedback').innerText());throw error;
+  });
   const point=await two(read);
+  assert.ok((await load()).plan.checkpoint.sample?.portion);
+  assert.equal(point.checkpoint.sample,undefined);
   assert.equal(point.checkpoint.line,2);assert.ok(point.checkpoint.resume_url.endsWith(chosen+'&at=1'));
   assert.ok(point.checkpoint.link.endsWith(chosen));assert.ok(!JSON.stringify(point).includes(privateKey));
   assert.ok(!JSON.stringify(point).includes('השעה'));
@@ -506,7 +566,12 @@ async function scenario(){
   assert.equal(await f('summary').inputValue(),'Проверка записи');
   await b('Подтвердить итог').click();await b('Начать занятие').waitFor();
   assert.equal((await load()).plan.log.length,2);
-  await tab(page,'results');await b('Отменить последний итог').click();
+  await tab(page,'results');
+  const rated=(await load()).plan.log.at(-1);
+  await f('practice_channel').selectOption(rated.channel);
+  await page.getByText('После выбора материала',{exact:true}).waitFor();
+  await fits(page,'adaptive-follow-through');
+  await b('Отменить последний итог').click();
   await page.locator('dialog .danger').click();await page.getByText('1 / 3',{exact:true}).waitFor();
   const restoredPoint=(await load()).plan;
   assert.equal(restoredPoint.log.length,1);assert.equal(restoredPoint.checkpoint.line,2);
@@ -547,6 +612,8 @@ async function scenario(){
   await tab(page,'today');await b('Показать слова').click();
   await b('Обновить сводку').waitFor();
   await page.getByText('Отметили «Знаю»',{exact:true}).waitFor();
+  await page.locator('summary').filter({hasText:'Изучение и самостоятельные ответы'}).click();
+  await page.getByText('Самостоятельно после перерыва от суток',{exact:true}).waitFor();
   await fits(page,'word-summary');
   // Existing guide exercise fixture. Verify the real scoring route, then let the account owner
   // attach only the cumulative solved state. No raw answers or grades are trusted from chat.
@@ -645,7 +712,7 @@ async function scenario(){
   await page.locator('dialog .danger').click();await page.getByText('План удалён',{exact:true}).waitFor();await b('Сделать активным').waitFor();
   const items=(await load()).items;
   assert.equal(items.length,1);assert.equal(items[0].done,1);
-  assert.equal(JSON.stringify(await query('SELECT count(*) n FROM review_log WHERE user_id=?',[uid])),JSON.stringify(initialReviews));
+  assert.equal(JSON.stringify(await query('SELECT * FROM review_log WHERE user_id=? ORDER BY id',[uid])),JSON.stringify(initialReviews));
   assert.equal((await query('SELECT payload_json FROM learner_artifacts WHERE user_id=? AND artifact_key=?',[uid,privateKey]))[0].payload_json,video);
   await one.close();await two.close();
   const downloadTab=await c.newPage();

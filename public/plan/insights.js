@@ -1,5 +1,5 @@
 import {Core,dictionary,t,el,div,p,hint,heading,eyebrow,row,card,button,link,ref,date,fullDate,minutes,text,
-  fold,badge,progress,input,info} from './ui.js?v=1098';
+  fold,badge,progress,input,info} from './ui.js?v=1100';
 
 dictionary({
   weekly:'Занятия по неделям|Sessions by week|מפגשים לפי שבוע',
@@ -16,6 +16,11 @@ dictionary({
   reviewingNow:'Открыть повторение|Open review|פתיחת החזרות',
   knownLabel:'Отметили «Знаю»|Marked known|סומנו כידועות',
   newLabel:'Отметили новыми|Marked new|סומנו כחדשות',
+  profileStages:'Изучение и самостоятельные ответы|Study and independent recall|למידה ושליפה עצמאית',
+  profileFacts:'В расписании могут быть и уже знакомые слова. «Только в очереди» показывает слова без ручной отметки.|Scheduled words can also be marked known. Scheduled only counts words with no manual mark.|בתור החזרות עשויות להיות גם מילים מוכרות. רק בתור לחזרה פירושו שאין למילה סימון ידני.',
+  delayedLabel:'Самостоятельно после перерыва от суток|Independent recall after at least a day|שליפה עצמאית לאחר יום לפחות',
+  assistedLabel:'С опорой на подсказку или контекст|With hints or context|בעזרת רמז או הקשר',
+  recognitionLabel:'Узнавание в задании|Recognition in a task|זיהוי במשימה',
   dueLabel:'Пора повторить|Due for review|הגיע הזמן לחזרה',
   difficultLabel:'Повторные трудности за 7 дней|Recurring difficulties in 7 days|קשיים חוזרים בשבעת הימים האחרונים',
   struggledHint:'Примеры слов с двумя или более низкими оценками в повторении. Отменённые попытки не учитываются.|Examples with two or more low review ratings. Undone attempts are excluded.|דוגמאות עם שני דירוגים נמוכים ומעלה בחזרה. ניסיונות שבוטלו אינם נספרים.',
@@ -56,6 +61,15 @@ export function reviewPanel(a){
         r.examples.length>0&&examples(r.examples));
       if(x)notes.append(group('knownLabel',x.known),group('newLabel',x.marked_new),group('dueLabel',x.due));
       else notes.append(hint(t('profileError')));
+      if(x?.activity){
+        const {distinct:d,practice:r,partial}=x.activity;
+        const fact=(key,n)=>div('spread',p(t(key)),badge(String(n)));
+        notes.append(fold(t('profileStages'),div('stack',
+          fact('wordPractice',d.learning),fact('wordDue',d.needsReview),fact('wordSchedule',d.scheduleOnly),
+          hint(t('profileFacts')),r?div('note',el('strong',{},t('wordReviewTitle')),
+            fact('delayedLabel',r.delayed),fact('assistedLabel',r.assisted),fact('recognitionLabel',r.recognition),
+            hint(t('wordPracticeLimit')),partial&&hint(t('partial_history'))):hint(t('review_unavailable')))));
+      }
       if(facts.struggles?.length)notes.append(div('note',el('strong',{},t('difficultLabel')),examples(facts.struggles),hint(t('struggledHint'))));
       if(!facts.struggles)notes.append(hint(t('review_unavailable')));
       status.textContent=fullDate(facts.as_of);

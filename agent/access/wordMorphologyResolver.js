@@ -89,6 +89,9 @@ function buildIndex(dataset) {
       binyan: paradigm.binyan,
       mishkal: paradigm.mishkal,
       meaning: paradigm.meaning,
+      // Citation alternatives are only used by the plan matcher. Keep string
+      // references, never the full cells or the decompressed source.
+      past: paradigm.cells?.['PERF-3ms']?.he || '',
     });
     const add = (surface, slot, origin) => {
       if (!surface) return;
@@ -249,5 +252,20 @@ async function resolveCoverageToken({ word } = {}) {
   });
 }
 
-module.exports = { DATASET_PATH, RESOLVER_VERSION, PROVENANCE, buildIndex, resolveWordMorphology,
+// Internal candidate set. A public analysis may truncate to five entries.
+// The planner must check uniqueness against ALL candidates, never that display slice.
+async function planCandidates(word) {
+  const selected = selectCandidates(await loadIndex(),word,null);
+  const unique = new Map();
+  for (const {paradigm:p} of selected.candidates) {
+    const id=String(p.pealim_id||'');
+    if (!id || unique.has(id)) continue;
+    unique.set(id,{id,lemma:String(p.lemma||NotesAutoGen.stripNiqqud(p.lemma_niqqud)||''),
+      past:NotesAutoGen.stripNiqqud(p.past),pos:p.pos||'other',binyan:p.binyan||'',
+      item_key:NotesAutoGen.lemmaKey({pealim_id:id}),gloss_ru:p.meaning?byteSlice(p.meaning,800):null});
+  }
+  return {entries:[...unique.values()],prefix:selected.proclitic,pointed:selected.exactVocalized};
+}
+
+module.exports = { DATASET_PATH, RESOLVER_VERSION, PROVENANCE, buildIndex, resolveWordMorphology, planCandidates,
   resolveCoverageToken, _resetForTests: () => { loadPromise = null; } };

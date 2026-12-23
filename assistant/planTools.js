@@ -95,7 +95,8 @@ function viewForChat(v,args,base){
     out[view]=data.slice(offset,offset+5);
     out.next_offset=offset+5<data.length?offset+5:null;
   }
-  if(args.minutes!==undefined&&next)out.budget=Core.budget(args.minutes,v.budget.fit.mode,v.log.slice(v.calibration_from),v.program.targets);
+  if(args.minutes!==undefined&&next)out.budget=Core.budget(args.minutes,v.budget.fit.mode,v.log.slice(v.calibration_from),v.program.targets,
+    Core.channel(next.skill,v.checkpoint?.sample?.kind));
   if(v.state==='completed')out.instruction='The approved program is complete. Offer a reflection or a new goal, without overwriting it.';
   if(v.state==='planning')out.instruction='The learner saved a goal without lessons. Ask about their preferred materials, then offer a schedule for approval.';
   return out;

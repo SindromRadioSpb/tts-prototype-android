@@ -33,6 +33,7 @@ svg.icon{flex:0 0 21px;inline-size:21px;block-size:21px;fill:none;stroke:current
 :focus-visible{outline:3px solid var(--focus);outline-offset:4px}
 #content:focus,[tabindex="-1"]:focus:not(button){outline:none}
 .skip{position:fixed;z-index:10;inset-block-start:-100px;inset-inline-start:16px;padding:10px;background:var(--paper)}
+.skip:not(:focus){clip-path:inset(50%);overflow:hidden;width:1px;height:1px}
 .skip:focus{inset-block-start:8px}
 h1,h2,h3,h4,p,fieldset,legend,ul,ol,li{padding:0;margin:0}
 h1,h2,h3,h4{line-height:1.22;font-weight:650;text-wrap:pretty}
@@ -163,6 +164,24 @@ dialog p{margin-block:15px 24px}
 .assignment{gap:8px;padding-block:12px}
 .selected,.pick{border:1px solid var(--stroke);border-radius:16px;padding:18px;gap:10px}
 .pick:first-of-type{border-color:var(--sea)}
+.loadAdvice{display:grid;align-content:start;gap:6px;padding:15px 18px;border-inline-start:4px solid var(--sea);border-radius:4px 14px 14px 4px;background:var(--pale);color:var(--ink)}
+:dir(rtl) .loadAdvice{border-radius:14px 4px 4px 14px}
+.loadAdvice strong{font-size:1.12rem;line-height:1.35}
+.loadAdvice .hint{color:var(--ink)}
+.wordBreakdown{width:100%;margin-block:12px;border-collapse:collapse;font-size:.94rem;line-height:1.35;font-variant-numeric:tabular-nums}
+.wordBreakdown caption{text-align:start;padding-block-end:14px;color:var(--muted)}
+.wordBreakdown th,.wordBreakdown td{padding:9px 6px;border-block-end:1px solid var(--stroke);text-align:end;vertical-align:middle}
+.wordBreakdown th:first-child{text-align:start;width:51%;padding-inline-start:0}
+.wordBreakdown tbody th{font-weight:450}
+.wordBreakdown tfoot{font-weight:650;color:var(--deep)}
+.wordBreakdown thead{font-size:.89em;color:var(--muted)}
+.pick>details[open]>p,.pick>details[open]>.note{margin-block-start:10px}
+@media(max-width:480px){
+  .loadAdvice{padding:12px}
+  .wordBreakdown{font-size:.89rem}
+  .wordBreakdown td,.wordBreakdown th{padding-inline:3px}
+  .wordBreakdown th:first-child{width:46%}
+}
 .words{list-style:none;display:flex;flex-wrap:wrap;gap:12px}
 .words li{padding:8px 10px;background:var(--wash);border-radius:8px;display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .words [lang=he]{font-size:1.15rem;font-weight:600}

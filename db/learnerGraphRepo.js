@@ -200,6 +200,23 @@ async function getCoverageProjection(userId, { nowMs } = {}) {
   });
 }
 
+// Plan-only history. Do not add review grades to the generic assistant
+// projection. Resolve aliases and reversals for this user before aggregation.
+async function getPlanPractice(userId, { nowMs } = {}) {
+  const db = getDb();
+  if (!db || !Number.isFinite(nowMs)) throw new Error('PLAN_HISTORY_UNAVAILABLE');
+  const limit = 8192;
+  const [aliasMap,annulled,rows] = await Promise.all([
+    learnerLogRepo.aliasMap(userId), annulledIdSet(db,userId),
+    dbAll(db, `SELECT id,item_key,kind,reviewed_at,grade,channel,meta_json FROM review_log
+      WHERE user_id=? AND kind='review' AND reviewed_at>=? AND reviewed_at<=?
+      ORDER BY reviewed_at DESC,id DESC LIMIT ?`,
+      [userId,new Date(nowMs-90*86400000).toISOString(),new Date(nowMs).toISOString(),limit+1])
+  ]);
+  return {aliasMap,partial:rows.length>limit,practice:require('../assistant/adaptiveEvidence')
+    .practiceHistory(rows.slice(0,limit),{at:nowMs,aliasMap,annulled})};
+}
+
 // Weakest scheduled items (lapses-heavy, then fragile stability). NOT "weak patterns": the
 // construct-id substrate (misconception map) is CLG-P6 material (§7) — до него сервер честно
 // отдаёт слабые СЛОВА, не диагнозы.
@@ -443,5 +460,5 @@ async function getAgentContext(userId, { nowMs } = {}) {
 }
 
 module.exports = { manualStatusMap, getAgentAccessReviewAggregates, getDue, getUpcoming, getKnownWords,
-  getCoverageProjection, getWeakWords, getRecentStruggles, recentStruggleKeySet, getTodayActivity,
+  getCoverageProjection, getPlanPractice, getWeakWords, getRecentStruggles, recentStruggleKeySet, getTodayActivity,
   getActivityDelta, getAgentContext, COVERAGE_PROJECTION_VERSION };

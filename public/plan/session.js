@@ -1,10 +1,11 @@
 import {Core,visibilityInfo,sourceField,dictionary,t,el,div,p,hint,heading,eyebrow,row,card,field,area,select,input,button,ref,minutes,material,text,
-  link,fold,focus,copyPrompt,info,fullDate,confirmAction} from './ui.js?v=1098';
-import {attemptChooser,exerciseFact,reviewLink} from './insights.js?v=1098';
-import {readingPosition} from './position.js?v=1098';
-import {adapt} from './adapt.js?v=1098';
-import {splitList,ready,canonicalAddress,editor} from './editor.js?v=1098';
-import {picker} from './picker.js?v=1098';
+  link,fold,focus,copyPrompt,info,fullDate,confirmAction} from './ui.js?v=1100';
+import {attemptChooser,exerciseFact,reviewLink} from './insights.js?v=1100';
+import {readingPosition} from './position.js?v=1100';
+import {adapt} from './adapt.js?v=1100';
+import {splitList,ready,canonicalAddress,editor} from './editor.js?v=1100';
+import {picker} from './picker.js?v=1100';
+import {changeHint,portionBox} from './adaptive.js?v=1100';
 
 dictionary({
   timeOptions:'Выберите длительность занятия|Choose a session length|בחירת משך מפגש',
@@ -92,7 +93,9 @@ export function chatPanel(a,v){
   return fold(t('useChat'),chat(a,v?.next?promptFor(v.budget.minutes,v.budget.fit.mode):t(v?'design':'invite')));
 }
 export function sampleNote(sample,state){
-  if(state)return hint(t(state==='changed_source'?'changedSource':'noReceipt'));
+  if(state)return hint(t(state==='changed_source'?'changedSource':state==='settings_changed'?'measurementReset':'noReceipt'));
+  if(sample?.portion)return div('note',portionBox(sample.portion,sample.adjustment),
+    Number.isFinite(sample.familiar_min_pct)&&hint(t('coverage',sample.familiar_min_pct)));
   if(!Number.isFinite(sample?.familiar_min_pct))return null;
   return div('note',p(t('coverage',sample.familiar_min_pct)),hint(t('estimateAt',fullDate(sample.at),sample.sample_tokens)));
 }
@@ -126,6 +129,7 @@ export function session(a,v,{quick=false,search=false}={}){
   const target=div('hint');
   let stage=ck?.stage||'review';
   let sampleRef=null;
+  let recommendation=ck?.sample?{portion:ck.sample.portion,direction:ck.sample.adjustment,channel:ck.sample.channel}:null;
   let selected={material:ck?.material||lesson.source,link:ck?ck.link:lesson.link};
   const position=readingPosition(a,v);
   position.reset(selected.link,ck?.line);
@@ -134,9 +138,9 @@ export function session(a,v,{quick=false,search=false}={}){
     return {minutes:+time.value,mode:mode.value};
   }
   const chosen=picker(a,v,values,item=>{
-    sampleRef=item.sample_ref||null;
+    sampleRef=item.sample_ref||null;recommendation=item.workload||null;
     selected={material:item.title,link:item.link?new URL(item.link,location.origin).pathname+new URL(item.link,location.origin).search:''};
-    position.reset(selected.link);updateSource();a.mark();focus(sources);
+    position.reset(selected.link);updateSource();draw();a.mark();focus(sources);
   });
   function updateSource(){
     const changed=selected.material!==lesson.source||selected.link!==lesson.link;
@@ -144,16 +148,21 @@ export function session(a,v,{quick=false,search=false}={}){
     if(changed)sources.append(eyebrow(t('anotherMaterial')));
     const entry=material(selected.material,selected.link);
     if(entry)sources.append(entry);
-    if(changed)sources.append(button(t('restore'),()=>{sampleRef=null;selected={material:lesson.source,link:lesson.link};position.reset(selected.link);updateSource();a.mark();},'quiet'));
+    const advice=portionBox(recommendation?.portion,recommendation?.direction,recommendation?.portion_focus);
+    if(advice)sources.append(advice);
+    if(changed)sources.append(button(t('restore'),()=>{sampleRef=null;recommendation=null;selected={material:lesson.source,link:lesson.link};position.reset(selected.link);updateSource();draw();a.mark();},'quiet'));
     sources.hidden=!entry&&!changed;
   }
   function changeStep(k){
     stage=k;a.mark();draw();focus(detail);
   }
   function draw(){
-    const b=Core.budget(time.validity.valid?+time.value:v.budget.minutes,mode.value,v.log.slice(v.calibration_from),v.program.targets);
+    const b=Core.budget(time.validity.valid?+time.value:v.budget.minutes,mode.value,v.log.slice(v.calibration_from),v.program.targets,
+      recommendation?.channel||Core.channel(lesson.skill));
     for(const btn of times.children)btn.setAttribute('aria-pressed',String(+btn.dataset.time===+time.value));
     target.textContent=t('targetNow',b.fit.target,b.terms);
+    const change=changeHint(b.adjustment?.direction);
+    if(change&&!recommendation?.portion)target.append(change);
     if(b.review_reason)target.append(p(t(({exercise:'moreExercise',repeat:'moreRepeat',difficulty:'moreHard'})[b.review_reason])));
     stages.replaceChildren(...steps.map((k,i)=>button(div('step',el('span',{},String(i+1)),el('strong',{},t(k)),el('small',{},minutes(b[k]))),
       ()=>changeStep(k),'stage',null,{'aria-pressed':String(k===stage)})));
@@ -171,7 +180,11 @@ export function session(a,v,{quick=false,search=false}={}){
     if(stage!=='check')detail.append(button(t('nextStage'),()=>changeStep(steps[steps.indexOf(stage)+1]),'quiet','chevron-right'));
     prompt.replaceChildren(chat(a,promptFor(b.minutes,b.fit.mode)));
   }
-  function optionsChange(){a.mark();chosen.reset();draw();}
+  function optionsChange(){
+    a.mark();chosen.reset();
+    if(recommendation){recommendation=null;sampleRef=null;updateSource();sources.append(hint(t('measurementReset')));}
+    draw();
+  }
   time.oninput=mode.onchange=optionsChange;
   where.oninput=()=>a.mark();
   updateSource();draw();

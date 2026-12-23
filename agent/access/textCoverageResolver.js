@@ -114,14 +114,28 @@ async function calculate(rows, projection, { topUnknownLimit = 10, forPlan = fal
     else resolved.set(item.item_key, { ...item, freq: token.freq });
   }
 
+  return reportForResolved({resolved,projection,topUnknownLimit,forPlan,unresolvedTokens,properNameTokens,
+    tokenTotal:collected.tokenTotal});
+}
+
+// Shared scoring rules. The plan may resolve the same spelling differently at
+// two positions but still uses the production denominator and 5% guard.
+function reportForResolved({resolved,projection,topUnknownLimit,forPlan,unresolvedTokens,properNameTokens,tokenTotal}) {
   const metadata = new Map();
   for (const item of resolved.values()) metadata.set(item.item_key, item);
+  // The plan compares several snippets against one profile. Do not rebuild
+  // the full history and the 100k-entry set for every candidate. Only keys
+  // occurring in the current fragment can take part in the comparison.
+  const ready = forPlan && projection.prepared?.scheduled instanceof Set && projection.prepared.tracked>0
+    ? projection.prepared : null;
   const learnerProjection = {
     schema_version: LearningCompass.PROJECTION_SCHEMA,
     version: String(projection.version), generated_at: new Date(Number(projection.generated_at_ms) || Date.now()).toISOString(),
     state_by_key: projection.manual && typeof projection.manual === "object" ? projection.manual : {},
-    scheduled_keys: projection.scheduled.map((row) => String(row.item_key)),
-    tracked_lexeme_count: new Set(Object.keys(projection.manual || {}).concat(projection.scheduled.map((row) => String(row.item_key)))).size,
+    scheduled_keys: ready ? [...resolved.keys()].filter(k=>ready.scheduled.has(k)) :
+      projection.scheduled.map((row) => String(row.item_key)),
+    tracked_lexeme_count: ready ? ready.tracked :
+      new Set(Object.keys(projection.manual || {}).concat(projection.scheduled.map((row) => String(row.item_key)))).size,
   };
   const ingredients = {
     schema_version: LearningCompass.INGREDIENTS_SCHEMA,
@@ -129,7 +143,7 @@ async function calculate(rows, projection, { topUnknownLimit = 10, forPlan = fal
     content_sha256: null, entitlement_revision: null, resolver_version: LearningCompass.RESOLVER_VERSION,
     key_frequencies: Array.from(resolved.values()).map((item) => ({ key: item.item_key, token_count: item.freq })),
     unresolved_token_count: unresolvedTokens, proper_name_token_count: properNameTokens,
-    total_token_count: collected.tokenTotal,
+    total_token_count: tokenTotal,
   };
   const fit = LearningCompass.evaluateRecordedFamiliarityV2({ ingredients, learner_projection: learnerProjection,
     now: learnerProjection.generated_at });
@@ -158,4 +172,4 @@ async function calculate(rows, projection, { topUnknownLimit = 10, forPlan = fal
 }
 
 module.exports = { TOKENIZER_VERSION, RESOLVER_VERSION, MAX_TOKENS, MAX_TOKEN_TYPES,
-  calculate, collectTokenTypes };
+  calculate, collectTokenTypes, functionItem, reportForResolved };

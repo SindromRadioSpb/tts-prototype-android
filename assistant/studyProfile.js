@@ -27,8 +27,8 @@ const tool = {
 
 function createStudyProfile({db, currentGrant, graph=require('../db/learnerGraphRepo'),
     display=require('../db/keyingService').displayForItemKey, now=Date.now,
-    coverageText=(user,key)=>require('../db/agentSentenceRepo').aaGetPersonalCoverageText(user,{text_key:key}),
-    calculate=(rows,projection)=>require('../agent/access/textCoverageResolver').calculate(rows,projection,{topUnknownLimit:0})}) {
+    coverageText=(user,key,planWindow)=>require('../db/agentSentenceRepo').aaGetPersonalCoverageText(user,{text_key:key,planWindow}),
+    calculate=null}) {
   const d=()=>typeof db==='function'?db():db;
   const live = "c.user_id=? AND c.scope='orders' AND c.revoked_at IS NULL";
   const from = ' FROM assistant_connections c LEFT JOIN assistant_study_access g ON g.connection_id=c.connection_id AND g.user_id=c.user_id ';
@@ -151,12 +151,20 @@ function createStudyProfile({db, currentGrant, graph=require('../db/learnerGraph
         try{
           projection??=await graph.getCoverageProjection(user,{nowMs:now()});
           if(projection.scheduled.length||Object.keys(projection.manual).length){
-            const text=await coverageText(user,row.key);
+            const adaptive=!calculate&&process.env.LP_ADAPTIVE_MENTOR!=='0';
+            const text=await coverageText(user,row.key,adaptive?{context:true,start:item.last_line||1}:undefined);
             if(text.ok){
-              const fit=await calculate(text.rows,projection);
-              const pct=fit.recorded_familiar_pct_lower_bound;
-              if(fit.status==='AVAILABLE'&&fit.rank_eligible&&Number.isFinite(pct)&&pct>=0&&pct<=100)
-                item.familiar_min_pct=Math.floor(pct);
+              if(adaptive){
+                const sample=await require('./planRecommendations').analyze(text,
+                  {projection,privateItem:true,budget:{terms:0}});
+                if(Number.isFinite(sample.familiar_min_pct))item.familiar_min_pct=sample.familiar_min_pct;
+              }else{
+                const legacy=calculate||require('../agent/access/textCoverageResolver').calculate;
+                const fit=await legacy(text.rows,projection,{topUnknownLimit:0});
+                const pct=fit.recorded_familiar_pct_lower_bound;
+                if(fit.status==='AVAILABLE'&&fit.rank_eligible&&Number.isFinite(pct)&&pct>=0&&pct<=100)
+                  item.familiar_min_pct=Math.floor(pct);
+              }
             }
           }
         }catch{ /* An unavailable estimate cannot be treated as zero. */ }
@@ -259,10 +267,11 @@ function createStudyProfile({db, currentGrant, graph=require('../db/learnerGraph
       const row=await dbGet(d(),"SELECT ingested_at FROM learner_artifacts WHERE user_id=? AND kind='text_bundle' AND artifact_key=?",[user,item.internalKey]);
       return !!row&&row.ingested_at===item.stamp;
     };
-    const inspect=async item=>{
+    const inspect=async (item,options={})=>{
       if(item.kind==='atlas'||!allowed.selection||!allowed.words||!allowed.progress||!(await check())||!(await live(item)))return null;
-      const text=await coverageText(user,item.internalKey);
-      return text.ok?{rows:text.rows.slice(0,48),total:text.rows.length,gloss:[]}:null;
+      const text=await coverageText(user,item.internalKey,options);
+      return text.ok?{rows:text.rows.slice(0,48),total:text.total??text.rows.length,first:text.first||1,
+        details:text.details,gloss:text.gloss||[]}:null;
     };
     return {items,check,live,inspect,selection:allowed.selection,more:index<ordered.length||rows.length===2000,
       next:index<ordered.length?index:null};

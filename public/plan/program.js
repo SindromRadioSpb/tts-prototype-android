@@ -93,7 +93,7 @@
       if(easier)easy++;else hard++;
       // Do not make a future task harder when the learner explicitly asked
       // to repeat it or attached an exercise with no correct solution.
-      if(easier&&(r.outcome==='repeat'||r.exercise?.solved===false)){heldResult++;continue;}
+      if(easier&&(r.outcome==='repeat'||r.outcome==='hint'||r.exercise?.solved===false)){heldResult++;continue;}
       const sample=r.sample;
       // An already-easy excerpt isn't evidence that a target-level passage
       // would be easy. Never infer a new grade from a coverage estimate alone.
@@ -121,15 +121,60 @@
     const row=rows[modes.indexOf(mode)];
     return {...row,delta:row.target-row.base};
   }
-  function budget(minutes,mode,results,targets=defaults){
+  const channels=['reading','listening','response'];
+  function channel(skill,kind){
+    if(skill==='speaking'||skill==='writing')return 'response';
+    if(skill==='listening'||['video','song','audio'].includes(kind))return 'listening';
+    return 'reading';
+  }
+  function inChannel(results,focus){
+    return !focus?results:results.filter(r=>r.channel===focus);
+  }
+  function adjustment(mode,results,focus){
+    // The window contains confirmed sessions only. Use the last six in
+    // this skill and mode. Deliberately small changes, no proficiency label.
+    const rows=inChannel(results,focus).filter(r=>r.mode===mode).slice(-6);
+    let supported=0,independent=0,over=0,retry=0;
+    for(const r of rows){
+      const plan=r.session_minutes||r.sample?.minutes||r.planned_minutes;
+      if(r.outcome==='hint')supported++;
+      const again=r.outcome==='repeat'||r.exercise?.solved===false;
+      if(again)retry++;
+      const overrun=Number.isFinite(plan)&&r.minutes>=plan+Math.max(3,Math.ceil(plan*.25));
+      if(overrun)over++;
+      if(!again&&!overrun&&r.outcome==='independent'&&r.effort==='easy')independent++;
+    }
+    const reduce=rows.filter(r=>r.outcome==='repeat'||r.outcome==='hint'||r.exercise?.solved===false||r.effort==='hard').length;
+    // Avoid interpreting extra time alone as a failed lesson.
+    const direction=reduce>=2&&reduce>=independent?'support':
+      independent>=2&&!reduce&&!over?'extend':over>=2?'shorten':'steady';
+    return {focus,observations:rows.length,direction,assisted:supported,independent_easy:independent,over,retry};
+  }
+  // Evaluate only advice issued BEFORE its outcome, and only in the same
+  // channel and mode. Do not regenerate a past prediction using later data.
+  function followThrough(mode,results,focus){
+    const rows=inChannel(results,focus).filter(r=>{
+      const s=r.sample,end=Date.parse(r.at);
+      return r.mode===mode&&r.policy_version===4&&!r.measurement&&s?.policy_version===4&&s.mode===mode&&
+        s.channel===focus&&s.portion&&Number.isFinite(s.at)&&s.at<=end&&Number.isInteger(s.minutes)&&s.minutes>0;
+    }).slice(-6);
+    if(!rows.length)return null;
+    const rated=rows.filter(x=>['easy','fit','hard'].includes(x.effort));
+    return {count:rows.length,rated:rated.length,fit:rated.filter(x=>x.effort==='fit').length,
+      within:rows.filter(x=>x.minutes<=x.sample.minutes).length,
+      adjusted:rows.filter(x=>['support','shorten','extend'].includes(x.sample.adjustment)).length};
+  }
+  function budget(minutes,mode,results,targets=defaults,focus){
     const last=results.at(-1);
     const reason=last?.exercise?.solved===false?'exercise':last?.outcome==='repeat'?'repeat':
       last?.difficulties?.length&&last.effort==='hard'?'difficulty':null;
     const review=Math.max(1,Math.floor(minutes*(reason ? .30 : .20)));
     const check=Math.max(1,Math.floor(minutes*.2));
-    const fit=calibration(mode,results,targets);
+    const fit=calibration(mode,inChannel(results,focus),targets);
     const terms=Math.max(1,Math.min(10,Math.ceil(minutes/({comfort:10,balanced:6,challenge:4}[mode]))-Math.sign(fit.delta)));
-    return {minutes,review,practice:minutes-review-check,check,terms,fit,...(reason?{review_reason:reason}:{})};
+    return {minutes,review,practice:minutes-review-check,check,terms,fit,
+      ...(channels.includes(focus)?{adjustment:adjustment(mode,results,focus)}:{}),
+      ...(reason?{review_reason:reason}:{})};
   }
   // Repeated observations are self-reports. They never create a grade or a word mark.
   function repeated(log,key){
@@ -192,5 +237,6 @@
     for(let i=completed;i<past.length;i++)if(!matched.has(i))edits.push({kind:'removedStep',from:i});
     return {fields,edits};
   }
-  return Object.freeze({lineLink,feedback,changeSet,sameActivity,defaults:Object.freeze(defaults),repeated,trends,materialLink,modes,levels,skills,langs,dates,today,shift,calibration,budget});
+  return Object.freeze({lineLink,feedback,changeSet,sameActivity,defaults:Object.freeze(defaults),repeated,trends,materialLink,modes,levels,skills,langs,dates,today,shift,calibration,budget,
+    channels:Object.freeze(channels),channel,inChannel,adjustment,followThrough});
 });

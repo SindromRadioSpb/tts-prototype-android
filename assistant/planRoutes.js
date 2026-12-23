@@ -9,7 +9,12 @@ const {PlanError,guard,snapshot,object,program,materialLink,fail}=require('./pla
 function mount({app,gate,limiter,selectionLimiter,json,db,origin,studyProfile,publicDirectory,guides}) {
   const recommendations=createRecommendations({publicDirectory,studyProfile});
   const measured=createEvidence({db,guides});
-  const plans=createLearningPlans({db,exercise:measured.exercise,sourceDetails:studyProfile.details});
+  const currentPublic=async (id,link)=>{
+    const base='https://linguistpro.kolosei.com';
+    const items=await publicDirectory.currentPlanItems([{material_id:id,url:base+link,fragment_available:true}],base);
+    return items.has(id);
+  };
+  const plans=createLearningPlans({db,exercise:measured.exercise,sourceDetails:studyProfile.details,currentPublic});
   const planTools=createPlanTools({plans,recommendations});
   const api='/api/me/learning-plan';
   function handler(write,action){

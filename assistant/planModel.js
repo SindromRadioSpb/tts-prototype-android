@@ -187,7 +187,8 @@ function makeView(row,results,now) {
     const {_checkpoint_before,...result}=JSON.parse(r.result_json);
     const planned=result.planned_minutes||p.lessons[i].minutes||p.minutes;
     p.lessons[i].minutes=planned;
-    return {...result,planned_minutes:planned,lesson_id:r.lesson_id,at:r.completed_at,from:r.approved_from};
+    return {...result,channel:result.channel||Core.channel(p.lessons[i].skill,result.sample?.kind),
+      planned_minutes:planned,lesson_id:r.lesson_id,at:r.completed_at,from:r.approved_from};
   });
   const next=p.lessons[log.length]||null;
   const state=row.state==='paused'?'paused':!p.lessons.length?'planning':next?'active':'completed';
@@ -196,7 +197,8 @@ function makeView(row,results,now) {
   const calibration_from=Math.min(log.length,row.calibration_from||0);
   return {id:row.id,revision:row.revision,state,calibration_from,created:row.created_at,updated:row.updated_at,from:row.approved_from,
     today,program:p,identities:identity,log,next,checkpoint,overdue:!!next&&next.date<today,
-    budget:next?Core.budget(checkpoint?.minutes||next.minutes||p.minutes,checkpoint?.mode||p.mode,log.slice(calibration_from),p.targets):null};
+    budget:next?Core.budget(checkpoint?.minutes||next.minutes||p.minutes,checkpoint?.mode||p.mode,log.slice(calibration_from),p.targets,
+      Core.channel(next.skill,checkpoint?.sample?.kind)):null};
 }
 module.exports={Core,PlanError,fail,object,integer,one,text,values,daysOfWeek,day,program,result,checkpoint,binding,
   materialLink,snapshot,same,guard,spec,makeView,identities,unchanged,limit,planPattern,proposalPattern,effort,outcomes,stages,goalKeys,lessonKeys,resultKeys};

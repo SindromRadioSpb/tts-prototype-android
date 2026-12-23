@@ -1,4 +1,4 @@
-import {Core,dictionary,t,el,div,input,field,button,ref,link,focus} from './ui.js?v=1098';
+import {Core,dictionary,t,el,div,input,field,button,ref,link,focus} from './ui.js?v=1100';
 
 dictionary({
   rowNumber:'Строка в материале|Line in the material|שורה בחומר',

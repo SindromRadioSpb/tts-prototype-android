@@ -292,7 +292,7 @@ function createPublicDirectory({dataDir,rights,news,getIndex,editionFor=release.
     }
     // These lookup handles live only for this request. The source read still
     // checks current permissions. currentPlanItems rechecks the final list.
-    return {items,unavailable,more:index<sequence.length,next:index<sequence.length?index:null,inspect:id=>planEvidence(id,base,entries)};
+    return {items,unavailable,more:index<sequence.length,next:index<sequence.length?index:null,inspect:(id,options)=>planEvidence(id,base,entries,options)};
 
   }
 
@@ -332,7 +332,7 @@ function createPublicDirectory({dataDir,rights,news,getIndex,editionFor=release.
 
   // Only the plan ranker sees these bounded ingredients. They never flow into
   // the public fragment response or directly into assistant tools.
-  async function planEvidence(id,base,entries) {
+  async function planEvidence(id,base,entries,options={}) {
     if(typeof id!=='string'||!/^(?:book\.[0-9]{1,8}|pub)\.[0-9a-f]{32}$/.test(id))return null;
     const result=await readable(id,base,entries);
     if(!result)return null;
@@ -343,12 +343,16 @@ function createPublicDirectory({dataDir,rights,news,getIndex,editionFor=release.
       meta.youtube?.duration_seconds,meta.publication_media?.duration_seconds,
       typeof meta.publication_media?.duration_ms==='number'?meta.publication_media.duration_ms/1000:null]
       .find(n=>Number.isFinite(n)&&n>0&&n<=86400);
-    const gloss=document.word_gloss_ai_layer?.rows;
-    return {rows:rows.slice(0,48),total:rows.length,duration_seconds:sec?Math.ceil(sec):null,
-      gloss:Array.isArray(gloss)?gloss.filter(r=>r?.order_index>=0&&r.order_index<48).slice(0,48):[]};
+    const book=id.startsWith('book.');
+    const sample=await require('./adaptiveSource').project(document,{root:dataDir,start:options.start,
+      includeContext:options.context===true,
+      reference:book?{kind:'by',edition:document.text_key,work:id.split('.')[1]}:
+        {kind:'pc',edition:entries?.get(id)?.snapshot}});
+    return sample?{...sample,duration_seconds:sec?Math.ceil(sec):null}:null;
   }
   // Revalidate the short list after potentially slow morphology and permission changes.
   async function currentPlanItems(items,base) {
+    if(items.some(x=>x.material_id.startsWith('book.')))literature();
     const published=items.some(x=>x.material_id.startsWith('pub.'))?await publications():[];
     const live=new Set();
     for(const item of items){
