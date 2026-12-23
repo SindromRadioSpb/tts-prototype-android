@@ -1,0 +1,160 @@
+{
+  "release": "3.11.1100",
+  "prior": "3.11.1099",
+  "evidence": "local, aggregate, no personal data",
+  "schema": 1,
+  "policy": 4,
+  "hashes": {
+    "books": "6203428f71c0f40ef4a702ed496c4e155421a8c9ca91c2280b5bad93e1051d70",
+    "spoken": "ce76a2135af21341265654844a0dd0a0385b1985d987d9b9bfb6979007700f15",
+    "IAHLTwiki": "316cf579ce1c2d0c7ec89b39734b8928cd090045fb0831d5b7b634f042f8bf54",
+    "IAHLTknesset": "b3434dbac02463f5e8b19140a1f1b3e1d1f95ad1d1c82e4e189e1e972cf099d8",
+    "contextAndEditions": "8015d07c59f591a8ae4dafdc6252a89120983d14e129107c862feaf8b8ba4b48"
+  },
+  "reference": {
+    "n": 36,
+    "withContext": 28,
+    "eligible": 8072,
+    "oldUnresolved": 2839,
+    "newUnresolved": 2457,
+    "changedWeights": 36,
+    "differentLengths": 20,
+    "orderingReversals": 0,
+    "percentages": 0,
+    "context": 847,
+    "prefix": 660,
+    "conflict": 114,
+    "uncertain": 856,
+    "firstChoiceByMode": [
+      0,
+      13,
+      20
+    ],
+    "reductionPpCI95": [
+      3.18,
+      6.28
+    ]
+  },
+  "additional": {
+    "n": 18,
+    "withContext": 13,
+    "eligible": 5116,
+    "oldUnresolved": 1750,
+    "newUnresolved": 1459,
+    "changedWeights": 18,
+    "differentLengths": 13,
+    "orderingReversals": 0,
+    "percentages": 0,
+    "context": 601,
+    "prefix": 493,
+    "conflict": 76,
+    "uncertain": 431,
+    "firstChoiceByMode": [
+      3,
+      9,
+      0
+    ],
+    "reductionPpCI95": [
+      3.63,
+      7.79
+    ]
+  },
+  "spoken": {
+    "n": 47,
+    "withContext": 0,
+    "eligible": 278,
+    "oldUnresolved": 75,
+    "newUnresolved": 75,
+    "changedWeights": 47,
+    "differentLengths": 0,
+    "orderingReversals": 0,
+    "percentages": 3,
+    "context": 0,
+    "prefix": 0,
+    "conflict": 0,
+    "uncertain": 22,
+    "firstChoiceByMode": [
+      0,
+      15,
+      13
+    ],
+    "reductionPpCI95": [
+      0,
+      0
+    ]
+  },
+  "annotated": {
+    "total": 172,
+    "unboundRow": 24,
+    "unboundToken": 4,
+    "matched": 144,
+    "withParse": 138,
+    "beforeRight": 58,
+    "afterRight": 76,
+    "beforeWrong": 21,
+    "afterWrong": 11,
+    "newErrors": 0,
+    "lostRight": 3,
+    "newAssignments": 19,
+    "changedIdentities": 22,
+    "changedNominalSpellingDiffers": 0,
+    "rightPer100GainCI95": [
+      6.56,
+      18.18
+    ]
+  },
+  "transfer": {
+    "IAHLTwiki": {
+      "n": 6351,
+      "changed": 0,
+      "addedError": 0
+    },
+    "IAHLTknesset": {
+      "n": 4001,
+      "changed": 0,
+      "addedError": 0
+    }
+  },
+  "load": {
+    "node": "v22.22.1",
+    "platform": "win32",
+    "records": [
+      {
+        "policy": 3,
+        "cold_ms": 2109,
+        "sequential": {
+          "n": 12,
+          "median_ms": 84,
+          "p95_ms": 91,
+          "max_ms": 91
+        },
+        "concurrent_3": {
+          "n": 24,
+          "median_ms": 229,
+          "p95_ms": 240,
+          "max_ms": 240
+        },
+        "peak_rss_mb": 497,
+        "loop_p95_ms": 25
+      },
+      {
+        "policy": 4,
+        "cold_ms": 2019,
+        "sequential": {
+          "n": 12,
+          "median_ms": 72,
+          "p95_ms": 87,
+          "max_ms": 87
+        },
+        "concurrent_3": {
+          "n": 24,
+          "median_ms": 165,
+          "p95_ms": 200,
+          "max_ms": 200
+        },
+        "peak_rss_mb": 499,
+        "loop_p95_ms": 24
+      }
+    ]
+  }
+}
