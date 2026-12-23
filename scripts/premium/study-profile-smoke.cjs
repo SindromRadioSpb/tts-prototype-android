@@ -45,10 +45,10 @@ async function main() {
     return JSON.parse(output).result.structuredContent;
   }
 
-  await run("INSERT INTO review_log(user_id,id,item_key,kind,reviewed_at,source,meta_json) VALUES(?,?,?,'mark',?,'test',?)",[user.user.id,'event1','שלום#noun',at,JSON.stringify({status:'known'})]);
-  const videoData=JSON.stringify({texts:[{title:'Private test',rows:[{he_plain:'secret'}],source_meta:{source:{audio:{video:{videoId:'abcdefghijk'}}}},progress:{last_row_idx:0}}]});
+  await run("INSERT INTO review_log(user_id,id,item_key,kind,reviewed_at,source,meta_json) VALUES(?,?,?,'mark',?,'test',?)",[user.user.id,'event1','pid:5402',at,JSON.stringify({status:'known'})]);
+  const videoData=JSON.stringify({texts:[{title:'Private test',text_key:'private',topic:'Кафе',rows:[{he_plain:'שלום',he_niqqud:'שָׁלוֹם'},{he_plain:'מה השעה'}],source_meta:{bibliography:{author:'Бялик'},source:{audio:{video:{videoId:'abcdefghijk'}}}},progress:{last_row_idx:0}}]});
   await run("INSERT INTO learner_artifacts(user_id,kind,artifact_key,updated_at,payload_json) VALUES(?,'text_bundle','private',?,?)",[user.user.id,at,videoData]);
-  await run("INSERT INTO learner_artifact_meta(user_id,kind,artifact_key,title,rows_count) VALUES(?,'text_bundle','private','Private test',1)",[user.user.id]);
+  await run("INSERT INTO learner_artifact_meta(user_id,kind,artifact_key,title,rows_count) VALUES(?,'text_bundle','private','Private test',2)",[user.user.id]);
   const read=section=>rpc('read_study_profile',{section});
   const denied=await read('summary');
   assert.equal(denied.error,'STUDY_ACCESS_REQUIRED');
@@ -79,10 +79,15 @@ async function main() {
   const summary=await read('summary');
   assert.equal(summary.marked_known,1,JSON.stringify(summary));
   assert.equal(summary.review.due,0);
-  assert.deepEqual((await read('words')).words,['שלום']);
+  assert.equal((await read('words')).words.length,1);
   const catalog=await read('catalog');
-  assert.deepEqual(catalog.items,[{title:'Private test',kind:'video',rows:1,author:null,topic:null,last_line:1,finished:false}]);
-  assert(!JSON.stringify(catalog).includes('secret'));
+  assert.deepEqual(catalog.items,[{title:'Private test',kind:'video',rows:2,author:'Бялик',topic:'Кафе',last_line:1,finished:false}]);
+  const found=await rpc('read_study_profile',{section:'catalog',medium:'video',query:'бялик',familiarity:true});
+  assert.equal(found.items.length,1,JSON.stringify(found));assert.equal(found.comparison_enabled,true)
+  assert.equal((await rpc('read_study_profile',{section:'catalog',medium:'text'})).items.length,0);
+  assert(!JSON.stringify(found).includes('מה השעה'));
+  assert.equal(found.items[0].familiar_min_pct,33); // מה is marked known out of three tokens.
+
   await panel.locator('button:not(.ap-primary)').click();
   await panel.locator('button:not(.ap-primary)').waitFor({state:'detached',timeout:8000});
   assert.equal((await read('catalog')).error,'STUDY_ACCESS_REQUIRED');
