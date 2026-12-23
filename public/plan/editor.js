@@ -1,7 +1,9 @@
-import {Core,lang,localeNames,dictionary,t,el,div,p,hint,heading,eyebrow,row,card,field,area,select,input,
-  button,ref,daysField,weekday,date,minutes,material,text,library,fold,focus,confirmAction,info,fullDate} from './ui.js?v=1097';
+import {Core,visibilityInfo,lang,localeNames,dictionary,t,el,div,p,hint,heading,eyebrow,row,card,field,area,select,input,
+  button,ref,daysField,weekday,date,minutes,material,text,library,fold,focus,confirmAction,info,fullDate} from './ui.js?v=1098';
 
-import {picker} from './picker.js?v=1097';
+import {diffPanel} from './continuity.js?v=1098';
+import {agenda} from './agenda.js?v=1098';
+import {picker} from './picker.js?v=1098';
 
 dictionary({
   profession:'Профессия или сфера занятий|Occupation or field|מקצוע או תחום עיסוק',
@@ -76,6 +78,7 @@ const dayInput=(name,value,min='2000-01-01',required=true)=>input(name,value,{ty
 const pickDays=form=>new FormData(form).getAll('weekdays').map(Number);
 const strip=({id,date,...lesson})=>lesson;
 export function invalid(node,message){
+  if(!node.isConnected)node.dispatchEvent(new Event('plan-reveal',{bubbles:true}));
   for(let parent=node.parentElement;parent;parent=parent.parentElement)if(parent.tagName==='DETAILS')parent.open=true;
   node.setCustomValidity(message);node.reportValidity();focus(node);
   const fixes=node.name==='weekdays'?node.closest('fieldset'):node;
@@ -152,7 +155,7 @@ function lessonFields(original,onAction,setup){
   const task=area('task',original.task,700,2,{required:true});
   const skill=select('skill',original.skill||'reading',Core.skills);
   const module=input('module',original.module,{maxlength:90});
-  const keywords=input('keywords',original.keywords?.join(', '),{maxlength:500});
+  const keywords=input('keywords',Array.isArray(original.keywords)?original.keywords.join(', '):original.keywords,{maxlength:500});
   const time=input('lessonMinutes',original.minutes,{type:'number',min:5,max:180,inputmode:'numeric'});
   const name=input('source',original.source,{maxlength:160});
   const address=input('link',original.link,{maxlength:1200});
@@ -177,15 +180,21 @@ function lessonFields(original,onAction,setup){
   const root=el('fieldset',{class:'lesson-fields'},number,
     div('fields',field(t('titleLesson'),title),field(t('skill'),skill)),
     field(t('task'),task),find.root,options,row(up,down,drop));
+  function raw(){
+    const link=canonicalAddress(address);
+    if(link===null)return null;
+    return {title:title.value,task:task.value,skill:skill.value,module:module.value,minutes:time.value,
+      source:name.value,link,keywords:Array.isArray(original.keywords)&&keywords.value===original.keywords.join(', ')?original.keywords:keywords.value};
+  }
   function data(){
-    const tags=original.keywords&&keywords.value===original.keywords.join(', ')?original.keywords:splitList(keywords,8,50);
+    const tags=Array.isArray(original.keywords)&&keywords.value===original.keywords.join(', ')?original.keywords:splitList(keywords,8,50);
     if(!tags)return null;
     const link=canonicalAddress(address);
     if(link===null)return null;
     return {title:title.value.trim(),task:task.value.trim(),skill:skill.value,keywords:tags,
       module:module.value.trim(),source:name.value.trim(),link,...(time.value?{minutes:+time.value}:{})};
   }
-  return {root,title,data,chooseExisting(){
+  return {root,title,data,raw,snapshot:()=>({title:title.value,task:task.value,skill:skill.value,minutes:time.value,source:name.value,module:module.value,keywords:keywords.value}),chooseExisting(){
     const choices=find.root.querySelector('[name=sources]');
     choices.value='personal';choices.dispatchEvent(new Event('change'));
     find.root.open=true;focus(find.root.querySelector('[name=query]'));
@@ -200,11 +209,11 @@ function emptyGoal(){
   return {goal:'',level:'start',target:'alef',topics:[],preferences:'',minutes:30,mode:'balanced',zone,
     locale:lang,start:Core.today(zone),deadline:'',weekdays:[0,1,2,3,4,5,6],lessons:[]};
 }
-export function editor(a,{edit=false,offer=null,withMaterial=false}={}){
+export function editor(a,{edit=false,offer=null,withMaterial=false,privateDraft=null,restored=null}={}){
   const v=edit?a.board.plan:null;
-  const original=offer?.payload.program||v?.program||emptyGoal();
+  const original=privateDraft?.fields||restored?.program||offer?.payload.program||v?.program||emptyGoal();
   const n=v?.log.length||0;
-  const locked=original.lessons.slice(0,n);
+  const locked=v?v.program.lessons.slice(0,n):[];
   const body=div('stack');
   const form=el('form',{class:'stack',novalidate:true,autocomplete:'off'});
   const preview=div('stack');
@@ -231,28 +240,19 @@ export function editor(a,{edit=false,offer=null,withMaterial=false}={}){
   for(const x of targetFields)x.addEventListener('input',()=>targetFields.forEach(y=>y.setCustomValidity('')));
   const level=select('level',original.level,Core.levels);
   const target=select('target',original.target,Core.levels);
-  const topics=input('topics',original.topics.join(', '),{maxlength:640});
+  const topics=input('topics',Array.isArray(original.topics)?original.topics.join(', '):original.topics,{maxlength:640});
   const pref=area('preferences',original.preferences,360,2);
   const mode=select('mode',original.mode,Core.modes);
   const time=input('minutes',original.minutes,{type:'number',required:true,min:5,max:180,inputmode:'numeric'});
-  const first=n?original.lessons[n]?.date||[locked.at(-1).date,v.today].sort().at(-1):original.start;
+  const first=privateDraft?original.start:n?original.lessons[n]?.date||[locked.at(-1).date,v.today].sort().at(-1):original.start;
   const start=dayInput('start',first,locked.at(-1)?.date);
   const deadline=dayInput('deadline',original.deadline,'2000-01-01',false);
   const zoneList=[...new Set([original.zone,'Asia/Jerusalem','UTC',...(Intl.supportedValuesOf?.('timeZone')||[])])];
   const zone=select('zone',original.zone,zoneList,k=>k);
   const locale=select('locale',original.locale,Core.langs,k=>localeNames[k]);
-  const bulk=area('paste','',120000,5);
-  const container=div('stack');
-  const entries=[];
+  const bulk=area('paste',privateDraft?.fields.paste||'',120000,5);
   const showError=el('p',{class:'notice',role:'alert',hidden:true});
   const message=key=>{showError.textContent=t(key);showError.hidden=false;focus(showError);};
-  const update=()=>{
-    showError.hidden=true;
-    for(const [i,x] of entries.entries()){
-      x.renumber(i+n,n,n+entries.length);
-      if(container.children[i]!==x.root)container.insertBefore(x.root,container.children[i]||null);
-    }
-  };
   function draft(title){
     const chosen=goal.value.trim();
     if(!chosen&&!title){invalid(goal,t('matchedGoal'));return null;}
@@ -263,26 +263,13 @@ export function editor(a,{edit=false,offer=null,withMaterial=false}={}){
     return {mode:mode.value,minutes:+time.value,info:{goal:chosen,title,level:level.value,topics:tags,profession:occupation.value.trim(),
       priority_skills:selectedSkills(),targets}};
   }
-  function append(item){
-    const entry=lessonFields(item,async action=>{
-      const i=entries.indexOf(entry);
-      if(i<0)return;
-      if(action==='drop'){
-        if(!await confirmAction(t('dropLesson'),t('dropHint'),t('dropLesson'),true))return;
-        entry.root.remove();entries.splice(i,1);update();focus(entries[i]?.title||entries.at(-1)?.title||add);
-      }else{
-        const j=action==='up'?i-1:i+1;
-        if(!entries[j])return;
-        [entries[i],entries[j]]=[entries[j],entries[i]];
-        update();focus(entry.title);
-      }
-      a.mark();
-    },{a,draft});
-    entries.push(entry);return entry;
-  }
+  const {root:container,entries,append,update,scheduleUpdate}=agenda({a,draft,completed:n,makeFields:lessonFields,ready,
+    schedule:()=>({start:start.value,weekdays:[...form.querySelectorAll('input[name=weekdays]:checked')].map(x=>+x.value),
+      deadline:deadline.value,minutes:+time.value||original.minutes||30}),
+    onChange:()=>{showError.hidden=true;}});
   const add=button(t('add'),()=>{
     if(n+entries.length>=90)return message('tooMany');
-    const entry=append({});update();a.mark();focus(entry.title);
+    const entry=append({});update();a.mark();entry.show();
   },'secondary','list-add');
   const bulkBox=fold(t('paste'),field(t('pasteHint'),bulk),button(t('insert'),()=>{
     const lines=bulk.value.split(/\r?\n/g).map(x=>x.trim()).filter(Boolean);
@@ -293,18 +280,39 @@ export function editor(a,{edit=false,offer=null,withMaterial=false}={}){
       return {title:title.trim(),task:(rest.join(' — ')||title).trim()};
     });
     if(items.some(x=>!x.title||x.title.length>130||!x.task||x.task.length>700))return invalid(bulk,t('invalidLines'));
-    const first=items.map(append)[0];bulk.value='';bulkBox.open=false;update();a.mark();focus(first.title);
+    const first=items.map(append)[0];bulk.value='';bulkBox.open=false;update();a.mark();first.show();
   },'secondary','import'));
-  original.lessons.slice(n).forEach(append);update();
+  if(bulk.value)bulkBox.open=true;
+  original.lessons.slice(privateDraft?0:n).forEach(append);update();
   if(withMaterial)requestAnimationFrame(()=>{
     if(!form.isConnected)return;
     if(n+entries.length>=90)return message('tooMany');
     const entry=append({skill:original.priority_skills?.[0]||'reading'});
     update();a.mark();entry.chooseExisting();
   });
+  function saveDraft(copy=false){
+    if(offer)return;
+    const lessons=[];
+    for(const entry of entries){
+      const item=entry.raw();if(!item)return;lessons.push(item);
+    }
+    const targets=Object.fromEntries(Core.modes.map((k,i)=>[k,targetFields[i].value]));
+    const fields={goal:goal.value,profession:occupation.value,priority_skills:selectedSkills(),targets,
+      level:level.value,target:target.value,preferences:pref.value,minutes:time.value,mode:mode.value,
+      topics:Array.isArray(original.topics)&&topics.value===original.topics.join(', ')?original.topics:topics.value,
+      weekdays:pickDays(form),start:start.value,zone:zone.value,locale:locale.value,deadline:deadline.value,
+      paste:bulk.value,lessons};
+    a.command({action:'save_draft',plan:privateDraft?.base||ref(v),fields,
+      ...(privateDraft&&!copy?{draft:ref(privateDraft)}:{})},'today');
+  }
+  const saveButton=()=>button(t('saveDraft'),()=>saveDraft(),'secondary','bookmark');
+  if(privateDraft)a.copyDraft=()=>saveDraft(true);
   const close=()=>a.go(edit?'program':'today');
   form.append(div('intro',eyebrow(offer?t('proposals'):t('title')),heading(t(offer?'adjust':edit?'edit':'setGoal'),1),
-    offer&&info(t('pendingUntil',offer.client,fullDate(offer.expires)),edit&&p(t('changeRemaining')))),
+    offer&&info(t('pendingUntil',offer.client,fullDate(offer.expires)),edit&&p(t('changeRemaining'))),
+    privateDraft&&info(t('draftStored',fullDate(privateDraft.updated)),privateDraft.stale&&p(t('draftDetached'))),
+    restored&&info(t('restoredFrom',restored.revision))),
+    offer&&edit&&card(diffPanel(v.program,original,n,'diffOffer')),
     card(heading(t('basics')),field(t('goal'),goal,t('goalHint')),
       div('fields',field(t('level'),level),field(t('target'),target)),
       div('fields',field(t('profession'),occupation,t('professionHelp')),field(t('topics'),topics,t('topicsHint'))),
@@ -313,14 +321,18 @@ export function editor(a,{edit=false,offer=null,withMaterial=false}={}){
       field(t(n?'nextFrom':'fromDay'),start),field(t('deadline'),deadline)),daysField(original.weekdays),hint(t('scheduleHint')),
       div('fields',field(t('zone'),zone),field(t('locale'),locale)),custom),
     card(heading(t('future')),hint(n?t('protected',n):t('goalExplain')),withMaterial&&hint(t('useNew')),bulkBox,container,showError,add,
-      library()),div('formActions',row(button(t('preview'),null,'primary','calendar',{type:'submit'}),button(t('cancel'),close,'quiet'))));
+      library()),div('formActions',row(button(t('preview'),null,'primary','calendar',{type:'submit'}),!offer&&saveButton(),button(t('cancel'),close,'quiet')),!offer&&hint(t('draftHelp'))));
   body.append(form,preview);
-  form.oninput=()=>a.mark();
+  scheduleUpdate();
+  form.oninput=e=>{
+    if(['start','weekdays','deadline','minutes'].includes(e.target.name))scheduleUpdate();
+    if(!['search_steps','query','sources','kind','include_previous','within_time'].includes(e.target.name))a.mark();
+  };
   form.onsubmit=e=>{
     e.preventDefault();
     if(!ready(form))return;
     if(bulk.value.trim())return invalid(bulk,t('unusedLines'));
-    const tags=topics.value===original.topics.join(', ')?original.topics:splitList(topics,10,60);
+    const tags=Array.isArray(original.topics)&&topics.value===original.topics.join(', ')?original.topics:splitList(topics,10,60);
     if(!tags)return;
     const weekdays=pickDays(form);
     if(!weekdays.length)return invalid(form.querySelector('[name=weekdays]'),t('chooseDays'));
@@ -339,15 +351,16 @@ export function editor(a,{edit=false,offer=null,withMaterial=false}={}){
       lessons:[...locked.map(strip),...future]};
     const view={...program,lessons:[...locked,...future.map((x,i)=>({...x,date:dates[i]}))]};
     const command={action:edit?'edit':'create',program,...(edit?{plan:ref(v),next_start:start.value}:{current:a.board.active}),
-      ...(offer?{offer:offer.id}:{})};
+      ...(offer?{offer:offer.id}:{}),...(privateDraft?{draft:ref(privateDraft)}:{})};
     const ckLost=v?.checkpoint&&(!future[0]||Object.keys({...strip(v.next),...future[0]}).some(key=>JSON.stringify(v.next[key])!==JSON.stringify(future[0][key])));
     const back=()=>{form.hidden=false;preview.hidden=true;focus(form);window.scrollTo(0,0);};
     preview.replaceChildren(div('intro',eyebrow(t('preview')),heading(t('previewTitle'),1)),
+      edit&&card(diffPanel(v.program,view,n)),
       card(profile(view),deadlineWarning(view),!edit&&a.board.active&&info(t('previousPause')),
         ckLost&&info(t('checkpointLost')),n>0&&hint(t('protected',n)),!future.length&&p(t('emptyFuture')),
-        program.lessons.length>0&&timeline(view,n,true),info(t('planSharing')),
+        program.lessons.length>0&&timeline(view,n,true),visibilityInfo(a),
         row(button(t(edit?'confirmEdit':future.length?'approve':'goalOnly'),()=>a.command(command,'today'),'primary','success'),
-          button(t('back'),back,'secondary'),button(t('cancel'),close,'quiet'))));
+          button(t('back'),back,'secondary'),!offer&&saveButton(),button(t('cancel'),close,'quiet'))));
     form.hidden=true;preview.hidden=false;focus(preview);window.scrollTo(0,0);
   };
   return body;

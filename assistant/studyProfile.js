@@ -203,7 +203,7 @@ function createStudyProfile({db, currentGrant, graph=require('../db/learnerGraph
   }
   // Only the signed-in website or a plan tool with explicit catalog permission
   // can use this path. Fetch metadata first and project a bounded short list.
-  async function forPlan(user,{connection,base,score,medium,kind='any',locale='ru',after=0}){
+  async function forPlan(user,{connection,base,score,medium,kind='any',locale='ru',after=0,accept=()=>true,includePrevious=false}){
     const cloud=await currentGrant(user);
     const access=connection?await active(user,connection):null;
     const allowed=connection?access?.allowed:{catalog:true,selection:true,words:true,progress:true};
@@ -220,7 +220,7 @@ function createStudyProfile({db, currentGrant, graph=require('../db/learnerGraph
     while(index<ordered.length && items.length<10 && index<after+36) {
       const chunk=ordered.slice(index,index+pageSize);
       const page=await catalog(user,0,allowed,base,{medium},chunk);
-      items.push(...page.items.filter(item=>!item.finished&&item.title&&score(item)>=0&&
+      items.push(...page.items.filter(item=>(includePrevious||!item.finished)&&item.title&&score(item)>=0&&accept(item)&&
         (kind==='any'||kind==='text'&&item.kind!=='video'||kind==='lesson'&&['guide','text'].includes(item.kind)||item.kind===kind)));
       index+=chunk.length;
     }
@@ -232,7 +232,7 @@ function createStudyProfile({db, currentGrant, graph=require('../db/learnerGraph
         const item={kind:'atlas',title:cleanTitle((locale==='he'?row.title_he:row.title_ru)||row.title_ru||row.title_he),
           title_he:cleanTitle(row.title_he),topic:cleanTitle(row.title_ru),internalKey:row.id,stamp:row.created_at,
           url:base+'/library.html?personal_atlas='+row.id};
-        if(item.title&&score(item)>=0)items.push(item);
+        if(item.title&&score(item)>=0&&accept(item))items.push(item);
       }
     }
     const check=async()=>{
@@ -255,6 +255,31 @@ function createStudyProfile({db, currentGrant, graph=require('../db/learnerGraph
     };
     return {items,check,live,inspect,selection:allowed.selection,more:index<ordered.length||rows.length===2000};
   }
-  return {settings,update,read,active,forPlan};
+  // Only the signed-in site may request the stored reading line for inclusion in a
+  // checkpoint. No assistant operation can use this path to inspect a library.
+  async function savedPosition(user,link){
+    const u=new URL(link,'https://linguistpro.kolosei.com');
+    const ref=u.searchParams.get('open');
+    if(!ref||u.pathname!=='/library.html')return null;
+    const cloud=await currentGrant(user);
+    if(!cloud)return null;
+    const alias=planMaterial.pattern.test(ref)?await planMaterial.resolve(d(),user,ref):null;
+    const key=alias?.key||(/^assistant:ao_[0-9a-f]{24}$/.test(ref)?ref:null);
+    if(!key)return null;
+    const row=await dbGet(d(),`SELECT ingested_at,
+      json_array_length(payload_json,'$.texts[0].rows') AS total,
+      json_extract(payload_json,'$.texts[0].progress.last_row_idx') AS position
+      FROM learner_artifacts WHERE user_id=? AND kind='text_bundle' AND artifact_key=? AND json_valid(payload_json)
+      AND json_extract(payload_json,'$.texts[0].text_key')=artifact_key
+      AND coalesce(json_extract(payload_json,'$.texts[0].is_archived'),0)=0
+      AND json_extract(payload_json,'$.texts[0].source_meta.public_corpus') IS NULL
+      AND json_extract(payload_json,'$.texts[0].source_meta.group_corpus') IS NULL
+      AND json_extract(payload_json,'$.texts[0].source_meta.corpus') IS NULL`,[user,key]);
+    if(!row||alias&&alias.stamp!==row.ingested_at||!Number.isSafeInteger(row.total)||row.total<1||
+       !Number.isSafeInteger(row.position)||row.position<0||row.position>=row.total||row.position>=999999||
+       (await currentGrant(user))!==cloud)return null;
+    return {line:row.position+1,total:row.total};
+  }
+  return {settings,update,read,active,forPlan,savedPosition};
 }
 module.exports={createStudyProfile,tool};

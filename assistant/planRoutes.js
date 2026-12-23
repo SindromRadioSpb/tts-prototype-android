@@ -4,12 +4,12 @@ const {createEvidence}=require('./planEvidence');
 const {createLearningPlans}=require('./learningPlans');
 const {createRecommendations}=require('./planRecommendations');
 const {createPlanTools}=require('./planTools');
-const {PlanError,guard,snapshot,object,program,fail}=require('./planModel');
+const {PlanError,guard,snapshot,object,program,materialLink,fail}=require('./planModel');
 
 function mount({app,gate,limiter,selectionLimiter,json,db,origin,studyProfile,publicDirectory,guides}) {
   const recommendations=createRecommendations({publicDirectory,studyProfile});
   const measured=createEvidence({db,guides});
-  const plans=createLearningPlans({db,evidence:recommendations.evidence,exercise:measured.exercise});
+  const plans=createLearningPlans({db,exercise:measured.exercise});
   const planTools=createPlanTools({plans,recommendations});
   const api='/api/me/learning-plan';
   function handler(write,action){
@@ -28,9 +28,19 @@ function mount({app,gate,limiter,selectionLimiter,json,db,origin,studyProfile,pu
       }
     };
   }
-  app.get(api,limiter,handler(false,(user,req)=>plans.dashboard(user,{inspect:req.query.inspect,offer:req.query.offer})));
-  app.post(api,limiter,json,handler(true,(user,req)=>plans.command(user,req.body)));
+  app.get(api,limiter,handler(false,(user,req)=>plans.dashboard(user,{inspect:req.query.inspect,offer:req.query.offer,draft:req.query.draft,version:req.query.version})));
+  app.post(api,limiter,json,handler(true,(user,req)=>plans.command(user,req.body,req.get('X-LP-Operation'),req.get('X-LP-Plan-Audience'))));
+  app.get(api+'/recipients',limiter,handler(false,user=>plans.recipients(user)));
   app.get(api+'/review',limiter,handler(false,user=>measured.review(user)));
+  app.post(api+'/position',limiter,json,handler(true,async(user,req)=>{
+    object(req.body,['plan','link']);
+    const {plan,link}=req.body;
+    const v=await plans.ownerActive(user,plan);
+    if(!v.next)fail('WRONG_LESSON',409);
+    const point=await studyProfile.savedPosition(user,materialLink(link));
+    await plans.ownerActive(user,plan);
+    return {ok:true,position:point};
+  }));
   app.post(api+'/exercise',limiter,json,handler(true,async(user,req)=>{
     object(req.body,['plan','link']);
     const {plan,link}=req.body;
@@ -54,8 +64,10 @@ function mount({app,gate,limiter,selectionLimiter,json,db,origin,studyProfile,pu
       return recommendations.select(user,{id:'draft',revision:0,program:p,next:p.lessons[0],log:[]},filters,origin(req));
     }
     const v=await plans.ownerActive(user,plan);
-    const result=await recommendations.select(user,v,filters,origin(req));
-    guard(snapshot(v),snapshot(await plans.ownerActive(user,plan)));
+    const samples=[];
+    const result=await recommendations.select(user,v,filters,origin(req),{collect:x=>samples.push(x)});
+    if(samples.length)await plans.recordSamples(user,plan,samples);
+    else guard(snapshot(v),snapshot(await plans.ownerActive(user,plan)));
     return result;
   }));
   return {plans,planTools};

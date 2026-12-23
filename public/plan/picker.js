@@ -1,4 +1,4 @@
-import {dictionary,t,el,field,select,input,div,p,text,badge,button,link,row,heading,hint,info,material,minutes,fold,library,focus,ref} from './ui.js?v=1097';
+import {dictionary,t,el,field,select,input,div,p,text,badge,button,link,row,heading,hint,info,material,minutes,fold,library,focus,ref} from './ui.js?v=1098';
 dictionary({
   draftPick:'Выбранный материал появится в черновике. Чтобы включить его в программу, проверьте и утвердите план.|Your choice goes into the draft. Review and approve the plan to keep it.|החומר הנבחר יופיע בטיוטה. בדקו ואשרו את התוכנית כדי לשמור אותו.',
   searchWithGoal:'Для поиска LinguistPro учтёт введённые цель, уровень и тему занятия. Черновик останется в этой вкладке.|LinguistPro uses the goal, level and session topic you entered for this search. Your draft stays in this tab.|החיפוש ב־LinguistPro יתחשב ביעד, ברמה ובנושא המפגש שהזנתם. הטיוטה נשארת בכרטיסייה זו.',
@@ -15,6 +15,15 @@ dictionary({
   review_unavailable:'Не удалось проверить недавние повторения.|Recent review history is unavailable.|היסטוריית החזרות האחרונה אינה זמינה.',
   dueCount:'Слов на повторение в отрывке — {0}|Words due in this sample · {0}|מילים לחזרה בקטע · {0}',
   reviewCount:'Слов с повторными затруднениями за 7 дней — {0}|Words with recurring difficulty in 7 days · {0}|מילים שהקשו עליכם שוב בשבעת הימים האחרונים · {0}',
+  returnTo:'Включить пройденные материалы|Include previously studied materials|כולל חומרים שכבר נלמדו',
+  strictTime:'Весь материал за время основного задания|Fit the whole material into the main task|כל החומר בזמן המשימה העיקרית',
+  time_filter:'Снимите ограничение времени, чтобы посмотреть отрывки и варианты с неизвестной длительностью.|Clear the time limit to include excerpts and items of unknown duration.|בטלו את הגבלת הזמן כדי לראות קטעים וחומרים שמשך הלימוד בהם לא ידוע.',
+  counted:'По данным профиля знакомы {0} из {1} словоупотреблений в оценке.|Your profile covers {0} of {1} counted word occurrences.|לפי הפרופיל מוכרות {0} מתוך {1} הופעות מילים שנכללו בחישוב.',
+  shortSample:'Отрывок короткий. Оценка может заметно измениться на другом фрагменте.|Short sample. Another passage could give a different estimate.|הקטע קצר. קטע אחר עשוי לתת אומדן שונה.',
+  tooShort:'Для расчёта мало слов. Процент не показан.|Not enough words to estimate familiarity.|אין מספיק מילים לחישוב.',
+  limitedWords:'Слишком мало надёжных соответствий для оценки.|Too few reliable matches for a vocabulary estimate.|אין מספיק התאמות אמינות לאומדן.',
+  whyTitle:'Почему этот вариант|Why this option|למה החומר הזה',
+  matchWords:'Совпадения с целью и темами|Matches with your goal and topics|התאמות ליעד ולנושאים',
   sources:'Где искать|Where to look|איפה לחפש',
   public:'Общедоступные|Public|ציבורי',
   personal:'Мои материалы|My materials|החומרים שלי',
@@ -94,7 +103,11 @@ function pickCard(item,i,onChoose){
     text(item.title,'h3'),item.by&&text(item.by,'p','hint'),
     Number.isFinite(item.familiar_min_pct)&&el('strong',{},t('coverage',item.familiar_min_pct)),
     item.sample_tokens>0&&hint(t('sample',item.sample_tokens,item.sample_lines)),
+    item.assessed_tokens>0&&hint(t('counted',item.familiar_tokens,item.assessed_tokens)),
+    item.short_sample&&hint(t('shortSample')),item.limited&&hint(t(item.too_short?'tooShort':'limitedWords')),
     item.minutes&&p(t(item.duration_seconds?'duration':'estimate',minutes(item.minutes))),
+    el('h4',{},t('whyTitle')),
+    item.topic?.hits?.length>0&&div('detailsRow',hint(t('matchWords')),text(item.topic.hits.join(' · '))),
     div('chips',reasons.map(k=>badge(t(k),warning.has(k)?'amber':''))),
     item.due_words>0&&hint(t('dueCount',item.due_words)),item.review_words>0&&hint(t('reviewCount',item.review_words)),
     list.length>0&&fold(t('vocabulary'),...list),
@@ -107,10 +120,15 @@ export function picker(a,v,current,onChoose){
   const sources=select('sources','public',['public','personal','all']);
   const kind=select('kind','any',['any','text','video','audio','guide','atlas','literature','news','song','science','lesson'],k=>t(kindKey(k)));
   const query=input('query','',{maxlength:100,type:'search'});
+  const returnTo=input('include_previous','yes',{type:'checkbox'});
+  const strict=input('within_time','yes',{type:'checkbox'});
   let excluded=[],ticket=0;
   const submit=button(t('find'),()=>lookup(false),'secondary','search');
   const root=fold(t('pick'),!v&&hint(t('searchWithGoal')),hint(t('syncHint')),div('fields',field(t('sources'),sources),field(t('format'),kind)),
-    field(t('lookup'),query,t('optionalQuery')),row(submit,note),result,library());
+    field(t('lookup'),query,t('optionalQuery')),
+    div('filteropts',el('label',{class:'consent'},returnTo,el('span',{},t('returnTo'))),
+      el('label',{class:'consent'},strict,el('span',{},t('strictTime')))),
+    row(submit,note),result,library());
   root.className='picker';
   const reset=()=>{
     ++ticket;excluded=[];result.replaceChildren();note.textContent='';submit.disabled=false;
@@ -122,7 +140,7 @@ export function picker(a,v,current,onChoose){
     if(kind.selectedOptions[0]?.disabled)kind.value='any';
     reset();
   }
-  sources.onchange=updateKinds;kind.onchange=query.oninput=reset;
+  sources.onchange=updateKinds;kind.onchange=query.oninput=returnTo.onchange=strict.onchange=reset;
   query.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();submit.click();}};
   updateKinds();
   async function lookup(more){
@@ -133,7 +151,7 @@ export function picker(a,v,current,onChoose){
     result.replaceChildren();note.textContent=t('choosing');submit.disabled=true;
     try{
       const {draft,...options}=values;
-      const filters={...options,sources:sources.value,kind:kind.value,query:query.value.trim(),exclude:excluded};
+      const filters={...options,sources:sources.value,kind:kind.value,query:query.value.trim(),include_previous:returnTo.checked,within_time:strict.checked,exclude:excluded};
       const data=await a.request('/suggestions',draft?{draft,filters}:{plan:ref(v),filters});
       if(n!==ticket||!root.isConnected)return;
       const {items,budget,warnings}=data;

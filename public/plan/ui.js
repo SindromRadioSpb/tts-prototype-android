@@ -91,6 +91,13 @@ export function material(title,path){
   try{safe=Core.materialLink(path);}catch{return text(title||t('address'));}
   return link(text(title||t('open')),safe,'material','bookmark',true);
 }
+export function visibilityInfo(a){
+  const counts=new Map();
+  for(const entry of a.board.access||[])counts.set(entry.name,(counts.get(entry.name)||0)+1);
+  return div('notice visibilityInfo',icon('mark-mentor'),div('grow',
+    counts.size?el('strong',{},t('recipients'),' · ',[...counts].map(([name,n],i)=>[i?', ':'',text(name+(n===1?'':' × '+n))])):el('strong',{},t('onlyOwner')),
+    hint(t('planSharing')),link(t('manage'),'/assistant.html?plan_access=1#mentor','quiet',null,true)));
+}
 export function library(){
   return row(link(t('myMaterials'),'/?studio=materials','quiet','mark-studio',true),
     link(t('room'),'/library.html','quiet','mark-room',true),link(t('media'),'/mediatheque.html','quiet','play',true));
@@ -122,6 +129,9 @@ export function copyPrompt(value){
   return div('prompt',body,row(copy,note));
 }
 dictionary({
+  helpPlan:'Как пользоваться планом|Using your plan|איך משתמשים בתוכנית',
+  recipients:'План доступен сейчас|Currently shared with|גישה פעילה כעת',
+  onlyOwner:'Сейчас ваш план видите только вы.|Only you can see your plan right now.|כרגע רק אתם יכולים לראות את התוכנית.',
   title:'Мой учебный план|My learning plan|תוכנית הלימודים שלי',
   today:'Сегодня|Today|היום',
   program:'Программа|Program|תוכנית',

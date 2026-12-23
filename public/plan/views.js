@@ -1,10 +1,12 @@
 import {Core,lang,dictionary,t,el,div,p,hint,heading,eyebrow,row,card,badge,button,link,ref,date,fullDate,minutes,material,text,
-  library,fold,progress,info,confirmAction,icon} from './ui.js?v=1097';
-import {editor,profile,schedule,timeline,deadlineWarning} from './editor.js?v=1097';
-import {session,wrap,chat,chatPanel,resultSummary,sampleNote,clearCheckpoint} from './session.js?v=1097';
+  library,fold,progress,info,confirmAction,icon} from './ui.js?v=1098';
+import {editor,profile,schedule,timeline,deadlineWarning} from './editor.js?v=1098';
+import {session,wrap,chat,chatPanel,resultSummary,sampleNote,clearCheckpoint} from './session.js?v=1098';
 
-import {calendar} from './calendar.js?v=1097';
-import {reviewPanel,timelineStats,patterns} from './insights.js?v=1097';
+import {diffPanel,historyList,draftList,fromVersion} from './continuity.js?v=1098';
+import {jumpLink} from './position.js?v=1098';
+import {calendar} from './calendar.js?v=1098';
+import {reviewPanel,timelineStats,patterns} from './insights.js?v=1098';
 
 dictionary({
   welcome:'Иврит в вашем ритме|Hebrew at your pace|עברית בקצב שלכם',
@@ -40,7 +42,7 @@ dictionary({
   export:'Скачать план с итогами|Download plan and results|הורדת התוכנית והתוצאות',
   print:'Печать|Print|הדפסה',
   remove:'Удалить план|Delete plan|מחיקת התוכנית',
-  removeHint:'План, место остановки, итоги и связанные черновики будут удалены. Отменить это действие нельзя. {0}|This permanently deletes the plan, checkpoint, results and linked drafts. {0}|התוכנית, נקודת העצירה, התוצאות והטיוטות המקושרות יימחקו לצמיתות. {0}',
+  removeHint:'План, его прежние версии, место остановки, итоги и связанные черновики будут удалены. Отменить это действие нельзя. {0}|This permanently deletes the plan, older versions, checkpoint, results and linked drafts. {0}|התוכנית, הגרסאות הקודמות, נקודת העצירה, התוצאות והטיוטות המקושרות יימחקו לצמיתות. {0}',
   exportHint:'В файл JSON войдут цель, расписание, материалы по ссылкам и результаты. Храните его в безопасном месте.|The JSON file includes your goal, schedule, references and results. Keep it somewhere safe.|קובץ JSON יכלול את היעד, לוח הזמנים, קישורים ותוצאות. שמרו אותו במקום בטוח.',
   who:'Кто видит активный план|Who can see your active plan|מי רואה את התוכנית הפעילה',
   controls:'Ваши данные|Your data|הנתונים שלכם',
@@ -54,7 +56,11 @@ dictionary({
   self:'Самостоятельно по самооценке|Independent by self-report|עצמאית לפי דיווח עצמי',
   skills:'Практика по навыкам|Practice by skill|תרגול לפי מיומנות',
   adaptive:'Как меняется подбор|How selection adapts|איך הבחירה משתנה',
-  rule:'Ориентир — доля знакомых слов в отрывке. «Сложно» повышает его на 2 пункта, «Легко» снижает. Учитываются последние 6 оценок в каждом режиме, сдвиг до 6 пунктов. Это ориентиры для подбора, они не измеряют уровень языка.|The target is the share of familiar words in a sample. Hard raises it by 2 points, Easy lowers it. The last 6 ratings in each mode adjust it by up to 6 points. These are selection heuristics, not proficiency measures.|היעד הוא שיעור המילים המוכרות בקטע. דירוג קשה מעלה אותו בשתי נקודות וקל מוריד. שש ההערכות האחרונות בכל מצב משנות אותו בעד שש נקודות. זהו אומדן לבחירת חומר בלבד.',
+  heldResult:'Нагрузку не повышаем по оценке «Легко», если вы попросили повторить занятие или в упражнении ещё нет верного решения.|An Easy rating does not increase difficulty if you requested a repeat or the exercise has no correct solution yet.|דירוג ״קל״ לא יעלה את הקושי אם ביקשתם חזרה או אם עדיין לא נרשם פתרון נכון.',
+  heldSample:'Есть оценки материалов за пределами выбранной нагрузки. Если отрывок заведомо легче и вы отметили «Легко» или наоборот, ориентир не меняется.|Some samples fell outside the target. An easy rating on an already easier sample, or a hard rating on an already harder sample, does not move the target.|חלק מהקטעים חרגו מהיעד. דירוג ״קל״ לקטע שכבר היה קל מהיעד או ״קשה״ לקטע קשה מהיעד לא ישנה אותו.',
+  recentFeedback:'Почему изменился ориентир|Why the target changed|למה היעד השתנה',
+  usualDay:'Распределение времени|Time breakdown|חלוקת הזמן',
+  rule:'Ориентир — доля знакомых слов в отрывке. Обычно «Сложно» повышает его на 2 пункта, «Легко» снижает. Учитываем до 6 последних оценок в каждом режиме. Сдвиг до 6 пунктов с сохранением порядка режимов. Это ориентиры для подбора, они не измеряют уровень языка.|The target is the share of familiar words in a sample. Normally Hard raises it by 2 points and Easy lowers it. The last 6 ratings in each mode adjust it by up to 6 points. These are selection heuristics, not proficiency measures.|היעד הוא שיעור המילים המוכרות בקטע. בדרך כלל דירוג קשה מעלה אותו בשתי נקודות וקל מוריד. שש ההערכות האחרונות בכל מצב משנות אותו בעד שש נקודות. זהו אומדן לבחירת חומר בלבד.',
   personalFit:'Оценок учтено — {0} · легко {1} · сложно {2}|Ratings used · {0} · easy {1} · hard {2}|דירוגים בחישוב · {0} · קל {1} · קשה {2}',
   defaultFit:'Начальный ориентир|Starting target|יעד ראשוני',
   reset:'Вернуть исходную нагрузку|Reset difficulty targets|איפוס יעדי הקושי',
@@ -113,9 +119,11 @@ function nextPanel(a,v){
     div('dashboard daily',div('stack',
       card(eyebrow(t('today')+' · '+date(v.today,null,true)),
         ck&&div('note',heading(t('where'),2),p(t(ck.stage)),ck.resume&&text(ck.resume,'p'),
-          hint(t('savedAt',fullDate(ck.at))),sampleNote(ck.sample),button(t('clearPlace'),()=>clearCheckpoint(a,v),'quiet red')),
+          hint(t('savedAt',fullDate(ck.at))),jumpLink(ck),sampleNote(ck.sample),button(t('clearPlace'),()=>clearCheckpoint(a,v),'quiet red')),
         v.overdue&&info(t('missed',date(next.date,null,true))),next.date>v.today&&p(t('early',date(next.date,null,true))),
         material(ck?ck.material:next.source,ck?ck.link:next.link),
+        div('dayBudget',...['review','practice','check'].map(k=>div('allocation',el('strong',{},minutes(v.budget[k])),hint(t(k))))),
+        v.budget.review_reason&&hint(t(({exercise:'moreExercise',repeat:'moreRepeat',difficulty:'moreHard'})[v.budget.review_reason])),
         row(v.budget.minutes>5&&button(t('quick'),()=>a.open('study',()=>session(a,v,{quick:true})),'secondary','play'),
           button(t((ck?.link||ck?.material||next.link||next.source)?'chooseOther':'pick'),
             ()=>a.open('study',()=>session(a,v,{search:true})),'secondary','search')),
@@ -151,7 +159,7 @@ function program(a,v){
     hint([t('version',v.revision),v.from?t('proposedBy',v.from):t('myself'),t('savedAt',fullDate(v.updated))].join(' · ')),
     locked?row(activate(a,v),hint(t('pausedHint'))):row(button(t('edit'),()=>editActive(a),'primary','note'),
       v.next&&button(t('schedule'),()=>openSchedule(a,v),'secondary','calendar'),button(t('newPlan'),()=>newPlan(a),'quiet','list-add'))),
-    calendar(v),
+    a.board.versions?.length>0&&card(historyList(a,v)),calendar(v),
     !locked&&card(heading(t('addSaved')),hint(t('addNote')),
       button(t('addSaved'),()=>a.open('editor',()=>editor(a,{edit:true,withMaterial:true})),'secondary','list-add')),
     v.program.lessons.length?card(heading(t('count',v.log.length,v.program.lessons.length)),timeline(v.program,v.log.length,true)):
@@ -181,9 +189,10 @@ function skills(v){
 function calibration(a,v){
   const scores=v.log.slice(v.calibration_from);
   return card(heading(t('adaptive')),Core.modes.map(mode=>{
-    const s=Core.calibration(mode,scores,v.program.targets);
+    const s=Core.calibration(mode,scores,v.program.targets),reason=Core.feedback(mode,scores);
     return div('adjust',div('spread',el('strong',{},t(mode)),badge(el('bdi',{dir:'ltr'},s.delta?s.base+'% → '+s.target+'%':s.target+'%'),'positive')),
-      hint(s.samples?t('personalFit',s.samples,s.easy,s.hard):t('defaultFit')));
+      hint(s.samples?t('personalFit',s.samples,s.easy,s.hard):t('defaultFit')),
+      reason.heldResult>0&&hint(t('heldResult')),reason.outside>0&&hint(t('heldSample')));
   }),hint(t('rule')),v.state!=='paused'&&scores.some(x=>x.effort!=='unrated')&&
     button(t('reset'),async()=>{
       if(await confirmAction(t('reset'),t('resetHint'),t('reset')))a.command({action:'reset_adaptation',plan:ref(v)},'results');
@@ -228,7 +237,7 @@ function settings(a,v){
         item.state==='paused'?activate(a,item):button(t('pause'),async()=>{
           if(await confirmAction(t('pause'),t('needPause'),t('pause')))a.command({action:'pause',plan:ref(item)},'settings');
         },'quiet','pause'))))),
-    div('grid',card(heading(t('who')),a.board.access.length>0?el('ul',{class:'grants'},a.board.access.map(x=>
+    draftList(a),div('grid',card(heading(t('who')),a.board.access.length>0?el('ul',{class:'grants'},a.board.access.map(x=>
       el('li',{},text(x.name),hint(t('until',fullDate(x.expires)))))):p(t('shareOff')),
       hint(t('planSharing')),hint(t('sharingPeriod')),link(t('manage'),'/assistant.html?plan_access=1#mentor','btn secondary','mark-mentor')),
       v&&card(heading(t('controls')),text(v.program.goal,'p'),hint(t('exportHint')),
@@ -238,10 +247,27 @@ function settings(a,v){
             a.command({action:'remove',plan:ref(v),confirm:v.id},'settings');
         },'quiet red'))));
 }
+function comparePage(a,v,older){
+  const candidate=fromVersion(v,older);
+  return div('stack',heading(t('version',older.revision),1),hint(fullDate(older.saved)),
+    card(candidate?diffPanel(v.program,candidate,v.log.length,'compareVersion'):info(t('restoreLimit')),
+      row(candidate&&v.state!=='paused'&&button(t('restoreVersion'),()=>a.open('editor',()=>editor(a,{
+        edit:true,restored:{program:candidate,revision:older.revision}})),'primary','sync'),
+        button(t('sessionPreserved'),()=>a.go('program'),'secondary'))),
+    card(profile(older.program),timeline(older.program,older.completed_count,true)));
+}
 export function mainPage(a){
   const v=a.board.plan;
+  const draft=a.board.draft;
+  if(draft)return editor(a,{edit:!!draft.base&&!draft.stale,privateDraft:draft});
+  if(a.board.version&&v)return comparePage(a,v,a.board.version);
   if(a.tab==='settings')return settings(a,v);
-  if(a.tab==='today')return today(a,v);
+  if(a.tab==='today'){
+    if(!a.board.drafts?.length)return today(a,v);
+    const work=draftList(a);
+    if(!v)return div('stack',work,today(a,v));
+    return div('stack',fold(t('myDrafts')+' · '+a.board.drafts.length,work),today(a,v));
+  }
   if(!v)return div('stack',heading(t(a.tab),1),info(t('empty')),welcome(a));
   return a.tab==='program'?program(a,v):results(a,v);
 }

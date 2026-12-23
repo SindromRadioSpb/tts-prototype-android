@@ -1,11 +1,14 @@
-import {Core,dictionary,t,el,div,p,hint,heading,eyebrow,row,card,field,area,select,input,button,ref,minutes,material,text,
-  link,fold,focus,copyPrompt,info,fullDate,confirmAction} from './ui.js?v=1097';
-import {attemptChooser,exerciseFact,reviewLink} from './insights.js?v=1097';
-import {adapt} from './adapt.js?v=1097';
-import {splitList,ready,canonicalAddress,editor} from './editor.js?v=1097';
-import {picker} from './picker.js?v=1097';
+import {Core,visibilityInfo,dictionary,t,el,div,p,hint,heading,eyebrow,row,card,field,area,select,input,button,ref,minutes,material,text,
+  link,fold,focus,copyPrompt,info,fullDate,confirmAction} from './ui.js?v=1098';
+import {attemptChooser,exerciseFact,reviewLink} from './insights.js?v=1098';
+import {readingPosition} from './position.js?v=1098';
+import {adapt} from './adapt.js?v=1098';
+import {splitList,ready,canonicalAddress,editor} from './editor.js?v=1098';
+import {picker} from './picker.js?v=1098';
 
 dictionary({
+  timeOptions:'Выберите длительность занятия|Choose a session length|בחירת משך מפגש',
+  originalTime:'По программе|Program time|לפי התוכנית',
   quick:'У меня меньше времени|I have less time|יש לי פחות זמן',
   chooseOther:'Выбрать другое|Choose another|בחירת חומר אחר',
   difficult:'Что вызвало трудности|What was difficult|מה היה קשה',
@@ -105,19 +108,32 @@ export function session(a,v,{quick=false,search=false}={}){
   const mode=select('mode',v.budget.fit.mode,Core.modes);
   const where=area('resume',ck?.resume,400,2);
   const stages=div('stages');
+  const planned=lesson.minutes||v.program.minutes;
+  const times=div('timeChoices');
+  times.setAttribute('role','group');times.setAttribute('aria-label',t('timeOptions'));
+  for(const value of [...new Set([5,10,15,20,30,planned])].sort((a,b)=>a-b)){
+    const label=minutes(value)+(value===planned?' · '+t('originalTime'):'');
+    times.append(button(label,()=>{
+      time.value=value;optionsChange();
+    },'timeChoice',null,{'data-time':value}));
+  }
   const detail=div('assignment');
   const sources=div('selected');
   const prompt=div('stack');
   const target=div('hint');
   let stage=ck?.stage||'review';
+  let sampleRef=null;
   let selected={material:ck?.material||lesson.source,link:ck?ck.link:lesson.link};
+  const position=readingPosition(a,v);
+  position.reset(selected.link,ck?.line);
   function values(){
     if(!time.reportValidity()){focus(time);return null;}
     return {minutes:+time.value,mode:mode.value};
   }
   const chosen=picker(a,v,values,item=>{
+    sampleRef=item.sample_ref||null;
     selected={material:item.title,link:item.link?new URL(item.link,location.origin).pathname+new URL(item.link,location.origin).search:''};
-    updateSource();a.mark();focus(sources);
+    position.reset(selected.link);updateSource();a.mark();focus(sources);
   });
   function updateSource(){
     const changed=selected.material!==lesson.source||selected.link!==lesson.link;
@@ -125,7 +141,7 @@ export function session(a,v,{quick=false,search=false}={}){
     if(changed)sources.append(eyebrow(t('anotherMaterial')));
     const entry=material(selected.material,selected.link);
     if(entry)sources.append(entry);
-    if(changed)sources.append(button(t('restore'),()=>{selected={material:lesson.source,link:lesson.link};updateSource();a.mark();},'quiet'));
+    if(changed)sources.append(button(t('restore'),()=>{sampleRef=null;selected={material:lesson.source,link:lesson.link};position.reset(selected.link);updateSource();a.mark();},'quiet'));
     sources.hidden=!entry&&!changed;
   }
   function changeStep(k){
@@ -133,6 +149,7 @@ export function session(a,v,{quick=false,search=false}={}){
   }
   function draw(){
     const b=Core.budget(time.validity.valid?+time.value:v.budget.minutes,mode.value,v.log.slice(v.calibration_from),v.program.targets);
+    for(const btn of times.children)btn.setAttribute('aria-pressed',String(+btn.dataset.time===+time.value));
     target.textContent=t('targetNow',b.fit.target,b.terms);
     if(b.review_reason)target.append(p(t(({exercise:'moreExercise',repeat:'moreRepeat',difficulty:'moreHard'})[b.review_reason])));
     stages.replaceChildren(...steps.map((k,i)=>button(div('step',el('span',{},String(i+1)),el('strong',{},t(k)),el('small',{},minutes(b[k]))),
@@ -157,11 +174,12 @@ export function session(a,v,{quick=false,search=false}={}){
   updateSource();draw();
   const save=()=>{
     const params=values();if(!params)return;
-    a.command({action:'checkpoint',plan:ref(v),lesson_id:lesson.id,checkpoint:{...params,...selected,stage,resume:where.value}},'today');
+    const place=position.value();if(!place)return;
+    a.command({action:'checkpoint',plan:ref(v),lesson_id:lesson.id,checkpoint:{...params,...selected,...place,stage,resume:where.value},...(sampleRef?{sample_ref:sampleRef}:{})},'today');
   };
   const finish=()=>{
     const params=values();if(!params)return;
-    const payload={...params,...selected};
+    const payload={...params,...selected,sampleRef};
     const previous=a.dirty;
     const page=wrap(a,v,{draft:payload,back:async()=>{
       if(!a.resultDirty||await a.discard()){a.dirty=previous;a.screen(root);}
@@ -169,10 +187,10 @@ export function session(a,v,{quick=false,search=false}={}){
     a.resultDirty=false;a.screen(page);
   };
   const root=div('stack',div('intro',eyebrow(t('lesson',v.log.length+1)+' · '+t(lesson.skill)),text(lesson.title,'h1'),lesson.task!==lesson.title&&text(lesson.task,'p')),
-    card(div('fields',field(t('todayMins'),time),field(t('mode'),mode)),hint(t('singleSession')),target,stages,detail,
+    card(div('fields',field(t('todayMins'),time),field(t('mode'),mode)),times,hint(t('singleSession')),target,stages,detail,
       sources,chosen.root,adapt(v,()=>a.open('editor',()=>editor(a,{edit:true,withMaterial:true}))),
       fold(t('useChat'),hint(t('sharedAfter')),prompt)),
-    card(field(t('where'),where,t('whereHint')),hint(t('planSharing')),
+    card(position.root,field(t('where'),where,t('whereHint')),visibilityInfo(a),
       row(button(t('stopHere'),save,'secondary','bookmark'),button(t('wrapUp'),finish,'primary','success'))));
   if(search){chosen.root.open=true;requestAnimationFrame(()=>focus(chosen.root.querySelector('[name=query]')));}
   if(quick)requestAnimationFrame(()=>{if(time.isConnected){a.mark();focus(time);}});
@@ -208,7 +226,7 @@ export function wrap(a,v,{draft,offer,back}){
       field(t('nextStep'),nextStep),field(t('advice'),advice),hypothesis&&field(t('hypothesis'),hypothesis,t('assumption')),
       field(t('sourceTitle'),source),field(t('sourceLink'),address),changed&&useCurrent,proof.root,
       !offer&&fold(t('resultInChat'),chat(a,t('chatFinish'))),
-      info(t('resultWarning',t('noChange')),hint(t('planSharing'))),
+      hint(t('resultWarning',t('noChange'))),visibilityInfo(a),
       row(button(t('complete'),null,'primary','success',{type:'submit'}),button(t('back'),back||(()=>a.go('today')),'secondary'))));
   form.oninput=()=>{a.mark();a.resultDirty=true;};
   form.onsubmit=e=>{
@@ -222,7 +240,7 @@ export function wrap(a,v,{draft,offer,back}){
     const result={summary:summary.value.trim(),advice:advice.value.trim(),revisit:terms,minutes:+time.value,
       difficulties,next_step:nextStep.value.trim(),hypothesis:hypothesis?.value.trim()||'',
       mode:mode.value,outcome:outcome.value,effort:effort.value,material:source.value.trim(),link:chosen};
-    a.command({action:'finish',plan:ref(v),lesson_id:v.next.id,result,...proof.value(),...(offer?{offer:offer.id}:{})},'today');
+    a.command({action:'finish',plan:ref(v),lesson_id:v.next.id,result,...proof.value(),...(x.sampleRef&&chosen===x.link?{sample_ref:x.sampleRef}:{}),...(offer?{offer:offer.id}:{})},'today');
   };
   return form;
 }

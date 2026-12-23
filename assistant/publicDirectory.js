@@ -247,7 +247,7 @@ function createPublicDirectory({dataDir,rights,news,getIndex,editionFor=release.
   // Plan selection stays inside the same rights boundary as search + fragment.
   // The scoring callback receives public metadata only. No profile or goal is
   // interpolated into a public search URL, event, query log or feed request.
-  async function planCandidates({kind,score,topic},base) {
+  async function planCandidates({kind,score,topic,accept=()=>true},base) {
     const unavailable=[], rows=[];
     if(['any','text','literature'].includes(kind)) {
       try {rows.push(...literature());}catch {unavailable.push('literature');}
@@ -279,7 +279,7 @@ function createPublicDirectory({dataDir,rights,news,getIndex,editionFor=release.
       examined++;
       let item;
       try {item=await card(row,base);}catch {continue;}
-      if(!item)continue;
+      if(!item||!accept(item))continue;
       seen.add(row.ref);perKind.set(row.kind,n+1);
       if(topic)item.planTopic=topic(row);
       items.push(item);
@@ -287,7 +287,7 @@ function createPublicDirectory({dataDir,rights,news,getIndex,editionFor=release.
     }
     // These lookup handles live only for this request. The source read still
     // checks current permissions. currentPlanItems rechecks the final list.
-    return {items,unavailable,inspect:id=>planEvidence(id,base,entries)};
+    return {items,unavailable,more:examined<ordered.length||ordered.length>items.length,inspect:id=>planEvidence(id,base,entries)};
 
   }
 

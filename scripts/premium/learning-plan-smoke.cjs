@@ -6,7 +6,7 @@ const fs=require('node:fs');
 const os=require('node:os');
 const path=require('node:path');
 const {spawn}=require('node:child_process');
-const {randomBytes,createHash}=require('node:crypto');
+const {randomBytes}=require('node:crypto');
 const sqlite=require('sqlite3');
 const {chromium,webkit}=require('playwright');
 const {smokeServerEnv,SMOKE_SERVER_BOOTSTRAP,waitForSmokeServer,waitForSmokeHealth}=require('../smoke-server-env');
@@ -33,20 +33,7 @@ async function start(){
   db=new sqlite.Database(path.join(dataPath,'app.db'));
   await query('PRAGMA busy_timeout=5000');
 }
-async function client(user,id){
-  const token=key(),until=new Date(Date.now()+1800000).toISOString();
-  await query('INSERT INTO assistant_oauth_clients(client_id,client_name,redirect_uris_json,created_at) VALUES(?,?,?,?)',[id,id,'[]',baseTime]);
-  await query('INSERT INTO assistant_connections(connection_id,user_id,client_id,client_name,created_at,scope) VALUES(?,?,?,?,?,?)',[id,user,id,id,baseTime,'orders']);
-  await query("INSERT INTO assistant_tokens(token_sha256,connection_id,user_id,kind,expires_at) VALUES(?,?,?,'access',?)",[createHash('sha256').update(token).digest('hex'),id,user,until]);
-  return async (name,args={})=>{
-    const r=await fetch(base+'/mcp/assistant',{method:'POST',headers:{authorization:'Bearer '+token,
-      accept:'application/json, text/event-stream','content-type':'application/json','mcp-protocol-version':'2025-11-25'},
-      body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})});
-    assert.equal(r.status,200);
-    const s=await r.text(),body=s.startsWith('event:')?s.split(/\r?\n/).filter(x=>x.startsWith('data:')).at(-1).slice(5):s;
-    return JSON.parse(body).result.structuredContent;
-  };
-}
+const {authorize}=require('./mentor-client.cjs');
 async function context(browser,width,lang,dark=false){
   const c=await browser.newContext({locale:lang,viewport:{width,height:850},serviceWorkers:'block',reducedMotion:'reduce',
     ...(width<500?{hasTouch:true,isMobile:true}:{}),colorScheme:dark?'dark':'light'});
@@ -235,6 +222,41 @@ async function openOnAnotherDevice(c,chosen,alias,key){
     console.log('PASS Studio video selected by plan opened by private reference on a blank device');
   }finally{await second.close();}
 }
+// Synthetic indices exercise the editor limit without authoring course content.
+async function fullEditor(c){
+  const p=await c.newPage();
+  await p.goto(base+'/plan/?lang=ru');
+  await p.setViewportSize({width:380,height:824});
+  await btn(p,'Поставить цель').click();
+  await field(p,'goal').fill('QA');
+  await p.locator('summary').filter({hasText:'Вставить свою программу'}).click();
+  await field(p,'paste').fill(Array.from({length:90},(_,i)=>'QA-'+(i+1)).join('\n'));
+  const count=await p.evaluate(async()=>{
+    const start=performance.now();
+    document.querySelector('textarea[name=paste]').closest('details').querySelector('button').click();
+    await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done())));
+    return {ms:Math.round(performance.now()-start),nodes:document.querySelectorAll('main *').length,
+      height:document.body.scrollHeight,entries:Number(document.querySelector('[data-agenda-total]').dataset.agendaTotal)};
+  });
+  console.log('EDITOR LIMIT',JSON.stringify(count));
+  assert.equal(count.entries,90);
+  assert.ok(count.height<7200&&count.nodes<2500);
+  await fits(p,'large-editor',false);
+  const search=field(p,'search_steps');
+  await search.fill('QA-89');
+  await p.locator('.agendaToggle').click();
+  await field(p,'title').fill('');
+  await search.fill('QA-12');
+  await btn(p,'Проверить план').click();
+  assert.equal(await field(p,'title').count(),1);
+  assert.equal(await field(p,'title').inputValue(),'');
+  await field(p,'title').fill('QA-89 restored');
+  await btn(p,'Предыдущие занятия').click();
+  await btn(p,'Проверить план').click();
+  await btn(p,'Утвердить программу').waitFor();
+  assert.equal(await p.locator('.timeline li').count(),90);
+  await p.close();
+}
 async function scenario(){
   const c=await context(chrome,1366,'ru');
   const me=await login(c),uid=me.user.id;
@@ -242,7 +264,9 @@ async function scenario(){
   const load=async()=>{const r=await c.request.get(api,{headers});assert.equal(r.status(),200);return r.json();};
   const post=async data=>{const r=await c.request.post(api,{headers,data});assert.equal(r.status(),200);return r.json();};
   assert.equal((await c.request.post(base+'/api/auth/consent',{headers,data:{key:'cloud_texts',granted:true,version:REQUIRED_CONSENT_VERSION}})).status(),200);
-  const one=await client(uid,'Assistant1'),two=await client(uid,'Assistant2');
+  if(process.env.LP_PLAN_LARGE)await fullEditor(c);
+  const one=await authorize(c,base,'Assistant1'),two=await authorize(c,base,'Assistant2');
+  assert.notEqual(one.id,two.id);
   const read='read_learning_plan';
   assert.equal((await one(read)).error,'PLAN_ACCESS_REQUIRED');
   const page=await c.newPage();
@@ -262,12 +286,69 @@ async function scenario(){
   await fits(page,'custom-targets');
   await f('level').selectOption('alef_plus');await f('target').selectOption('bet');
   await f('topics').fill('Тема А, тема Б');await f('preferences').fill('Проверка предпочтений');
-  await b('Проверить план').click();await b('Сохранить цель').click();
+  // A lost acknowledgement after COMMIT must not duplicate a private draft.
+  await page.locator('summary').filter({hasText:'Вставить свою программу'}).click();
+  await f('paste').fill('Unfinished A\nUnfinished B');
+  await page.route('**/api/me/learning-plan',async route=>{
+    const response=await route.fetch();assert.equal(response.status(),200);await route.abort();
+  },{times:1});
+  await b('Сохранить черновик').click();
+  await page.locator('#feedback').waitFor();
+  assert.equal((await load()).drafts.length,1);
+  assert.equal((await load()).active,null);
+  await b('Сохранить черновик').click();
+  await b('Продолжить правку').waitFor();
+  assert.match(await page.locator('#status').innerText(),/уже был принят/);
+  assert.equal((await load()).drafts.length,1);
+  await fits(page,'private-drafts');
+  await b('Продолжить правку').click();
+  await f('goal').fill('Вторая копия');
+  const remote=await context(safari,380,'ru');
+  await remote.addCookies(await c.cookies());
+  const remotePage=await remote.newPage();
+  await remotePage.goto(base+'/plan/?lang=ru');
+  await btn(remotePage,'Продолжить правку').click();
+  assert.equal(await field(remotePage,'goal').inputValue(),'Проверка цели');
+  assert.equal(await field(remotePage,'paste').inputValue(),'Unfinished A\nUnfinished B');
+  await field(remotePage,'paste').fill('');
+  await btn(remotePage,'Сохранить черновик').click();
+  await btn(remotePage,'Продолжить правку').waitFor();await remote.close();
+  await b('Сохранить черновик').click();
+  await b('Сохранить отдельную копию').waitFor();
+  assert.equal(await f('goal').inputValue(),'Вторая копия');
+  await b('Сохранить отдельную копию').click();
+  const secondDraft=page.locator('main .listRow').filter({hasText:'Вторая копия'});
+  await secondDraft.waitFor();assert.equal((await load()).drafts.length,2);
+  await secondDraft.getByRole('button',{name:'Удалить черновик'}).click();
+  await page.locator('dialog .danger').click();await secondDraft.waitFor({state:'detached'});
+  assert.equal((await load()).drafts.length,1);
+  await b('Продолжить правку').click();
+  assert.equal(await f('goal').inputValue(),'Проверка цели');
+  await b('Проверить план').click();
+  // The learner changes a permission on another device after opening preview.
+  const permission=async plan=>{
+    const r=await c.request.post(base+'/api/me/assistant/study-access',{headers,
+      data:{connection:two.id,plan,catalog:false,words:false,progress:false}});
+    assert.equal(r.status(),200);
+  };
+  await permission(true);await b('Сохранить цель').click();
+  await page.locator('#feedback .visibilityInfo').filter({hasText:'Assistant2'}).waitFor();
+  assert.equal((await two(read)).status,'NO_ACTIVE_PLAN');
+  assert.equal((await load()).drafts.length,1);
+  await fits(page,'changed-consent');
+  await permission(false);await b('Сохранить цель').click();
+  await page.locator('#feedback .visibilityInfo').filter({hasText:'только вы'}).waitFor();
+  assert.equal((await load()).active,null);
+  await b('Сохранить цель').click();
+  console.log('PASS approval stopped on a recipient change, new audience shown, edits preserved');
+  await b('Добавить занятия').waitFor();
+  assert.equal((await load()).drafts.length,0);
+  console.log('PASS lost reply after commit, cross-device draft, concurrent edit recovery and confirmed activation');
   await b('Добавить занятия').waitFor();
   const original=(await load()).plan;assert.equal(original.state,'planning');
   assert.equal(original.program.lessons.length,0);
-  await legacyConsent(c,'Assistant1');
-  await grant(c,'Assistant1');
+  await legacyConsent(c,one.id);
+  await grant(c,one.id);
   const current=await one(read);assert.equal(current.profile.goal,'Проверка цели');
   assert.equal(current.profile.profession,'Engineering');assert.deepEqual(current.profile.priority_skills,['listening']);
   assert.equal(current.profile.targets.balanced,86);
@@ -281,6 +362,8 @@ async function scenario(){
   assert.ok(staged.review_url.startsWith('https://linguistpro.kolosei.com/plan/?offer='));
   await checkWorker(c,staged.review_url);
   await page.goto(base+'/plan/'+new URL(staged.review_url).search);
+  await page.getByText('Что предложил помощник',{exact:true}).waitFor();
+  assert.equal(await b('Сохранить черновик').count(),0);
   await f('goal').fill('Утверждённая цель <b> & עברית');
   await b('Проверить план').click();await b('Сохранить изменения').click();
   await b('Начать занятие').waitFor();
@@ -318,7 +401,7 @@ async function scenario(){
   await page.locator('.picker summary').first().click();
   await fits(page,'checkpoint');
   await b('Сохранить место').click();await b('Продолжить').waitFor();
-  await grant(c,'Assistant2');
+  await grant(c,two.id);
   const continued=await two(read,{minutes:10});
   assert.equal(continued.checkpoint.stage,'practice');assert.equal(continued.checkpoint.resume,'Место продолжения');
   assert.equal(continued.budget.minutes,10);assert.equal(continued.budget.fit.mode,'challenge');
@@ -329,6 +412,8 @@ async function scenario(){
   assert.equal(r.status,'pending');assert.equal((await load()).plan.log.length,0);
   await page.goto(base+'/plan/'+new URL(r.review_url).search);await f('summary').fill('Уточнённый итог');
   await b('Подтвердить итог').click();await b('Начать занятие').waitFor();
+  await one.restart();
+  console.log('PASS two independent MCP SDK clients, OAuth authorization screens and a fresh session after token refresh');
   const resume=await one(read);
   assert.equal(resume.next.id,'s2');assert.equal(resume.last.summary,'Уточнённый итог');
   assert.equal(resume.last.hypothesis,'Проверить гипотезу');
@@ -384,10 +469,16 @@ async function scenario(){
   assert.equal((await c.request.get(artifact,{headers:{'X-LP-Account-Scope':'other'}})).status(),409);
   const accountItem=await c.request.get(artifact,{headers:scoped});
   assert.equal(accountItem.status(),200);assert.equal((await accountItem.json()).artifact_key,privateKey);
-  await openOnAnotherDevice(c,chosen,alias,privateKey);
+  await b('Взять из Зала').click();
+  await b('Сохранить место').waitFor();
+  await page.getByRole('link',{name:'Открыть со строки 2'}).waitFor();
+  assert.equal(await f('line').inputValue(),'2');
+  assert.equal((await load()).plan.checkpoint,null);
+  await openOnAnotherDevice(c,chosen+'&at=1',alias,privateKey);
   // No profile or content permission is inferred from the checkpoint.
   await b('Сохранить место').click();await b('Продолжить').waitFor();
   const point=await two(read);
+  assert.equal(point.checkpoint.line,2);assert.ok(point.checkpoint.resume_url.endsWith(chosen+'&at=1'));
   assert.ok(point.checkpoint.link.endsWith(chosen));assert.ok(!JSON.stringify(point).includes(privateKey));
   assert.ok(!JSON.stringify(point).includes('השעה'));
   await b('Продолжить').click();await b('Подвести итог').click();
@@ -472,6 +563,28 @@ async function scenario(){
   assert.equal(await f('sources').last().inputValue(),'personal');
   await tab(page,'settings');await page.locator('dialog .danger').click();
   assert.equal((await load()).plan.program.lessons.length,3);
+  await tab(page,'program');await b('Изменить программу').click();
+  const beforeRestore=(await load()).plan;
+  await f('goal').fill('Другая версия');
+  await f('task').first().fill('Правка');
+  await b('Проверить план').click();
+  await page.getByText('Что изменится',{exact:true}).waitFor();
+  await fits(page,'program-changes');
+  await b('Сохранить изменения').click();await b('Начать занятие').waitFor();
+  await tab(page,'program');
+  await page.locator('summary').filter({hasText:'Версии программы'}).click();
+  await b('Сравнить').first().click();
+  await b('Подготовить восстановление').waitFor();
+  assert.equal((await one(read)).profile.goal,'Другая версия');
+  await fits(page,'compare-versions');
+  await b('Подготовить восстановление').click();
+  await b('Проверить план').click();await b('Сохранить изменения').click();
+  await b('Начать занятие').waitFor();const afterRestore=(await load()).plan;
+  assert.deepEqual(beforeRestore.log,afterRestore.log);
+  assert.equal(afterRestore.program.goal,beforeRestore.program.goal);
+  assert.equal(afterRestore.next.task,beforeRestore.next.task);
+  await tab(page,'settings');
+  console.log('PASS previous-version review, confirmed restore and unchanged history');
   console.log('PASS priority skills, custom targets, six adaptation requests, shorter day, vocabulary summary, exercise provenance and repeat analysis');
   await b('Новый план').click();await f('goal').fill('Проверка второй цели');
   await page.locator('details summary').filter({hasText:'Вставить свою программу'}).click();
@@ -504,7 +617,7 @@ async function scenario(){
   assert.equal(portable.tables.learning_plan_offers.length,1);
   assert.ok(!('fingerprint' in portable.tables.learning_plan_offers[0]));
   assert.ok(!('token_sha256' in portable.tables.assistant_tokens[0]));
-  await grant(c,'Assistant2',false);
+  await grant(c,two.id,false);
   assert.equal((await two(read)).error,'PLAN_ACCESS_REQUIRED');
   assert.equal((await load()).offers.length,0);
   await tab(page,'settings');await b('Удалить план').click();
@@ -513,6 +626,7 @@ async function scenario(){
   assert.equal(items.length,1);assert.equal(items[0].done,1);
   assert.equal(JSON.stringify(await query('SELECT count(*) n FROM review_log WHERE user_id=?',[uid])),JSON.stringify(initialReviews));
   assert.equal((await query('SELECT payload_json FROM learner_artifacts WHERE user_id=? AND artifact_key=?',[uid,privateKey]))[0].payload_json,video);
+  await one.close();await two.close();
   await c.clearCookies();
   await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
   await page.getByText(/Учётная запись изменилась/).waitFor();

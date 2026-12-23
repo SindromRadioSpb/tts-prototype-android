@@ -195,3 +195,14 @@ test('plan comparisons filter by metadata, check current rights and avoid rescan
   assert.equal((await d.currentPlanItems(pool.items,base)).size,0);
   assert.equal(reads,2);
 });
+
+test('material exclusions are applied before the result cap',async t=>{
+  const h=await setup(t);
+  for(let i=0;i<16;i++){await h.insert(i);await h.grant(i,'DISCOVER');}
+  const first=await h.d.planCandidates({kind:'lesson',score:()=>2},base);
+  const shown=new Set(first.items.map(x=>x.material_id));
+  const second=await h.d.planCandidates({kind:'lesson',score:()=>2,accept:x=>!shown.has(x.material_id)},base);
+  assert.equal(shown.size,12);
+  assert.equal(second.items.length,4);
+  assert.ok(second.items.every(x=>!shown.has(x.material_id)));
+});

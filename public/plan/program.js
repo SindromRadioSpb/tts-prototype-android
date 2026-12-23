@@ -64,6 +64,14 @@
     if(result.length>1200)invalid();
     return result;
   }
+  function lineLink(path,line) {
+    const safe=materialLink(path);
+    if(!safe||!Number.isSafeInteger(line)||line<1||line>999999)return null;
+    const url=new URL(safe,'https://linguistpro.kolosei.com');
+    if(url.pathname!=='/library.html'||!(url.searchParams.has('open')||url.searchParams.has('my_text')))return null;
+    url.searchParams.set('at',String(line-1));
+    return url.pathname+url.search;
+  }
   // A completed lesson keeps the day approved for it. Only the remaining sequence moves.
   function shift(program,completed,start,weekdays=program.weekdays){
     const count=program.lessons.length-completed;
@@ -74,14 +82,31 @@
   }
   // Starting preferences, not validated proficiency boundaries. Feedback affects future picks only.
   const defaults={comfort:95,balanced:85,challenge:72};
-  function rating(mode,results,targets){
+  function feedback(mode,results){
     const samples=results.filter(r=>r.mode===mode&&['easy','fit','hard'].includes(r.effort)).slice(-6);
-    const easy=samples.filter(r=>r.effort==='easy').length;
-    const hard=samples.filter(r=>r.effort==='hard').length;
-    const delta=Math.max(-6,Math.min(6,(hard-easy)*2));
+    let easy=0,hard=0,heldResult=0,heldSample=0,outside=0;
+    for(const r of samples){
+      if(r.effort==='fit')continue;
+      const easier=r.effort==='easy';
+      if(easier)easy++;else hard++;
+      // Do not make a future task harder when the learner explicitly asked
+      // to repeat it or attached an exercise with no correct solution.
+      if(easier&&(r.outcome==='repeat'||r.exercise?.solved===false)){heldResult++;continue;}
+      const sample=r.sample;
+      // An already-easy excerpt isn't evidence that a target-level passage
+      // would be easy. Never infer a new grade from a coverage estimate alone.
+      const measured=sample?.mode===mode&&sample?.assessed_tokens>=20&&Number.isFinite(sample.familiar_min_pct)&&Number.isFinite(sample.target);
+      if(measured&&((easier&&sample.familiar_min_pct>sample.target+6)||
+        (!easier&&sample.familiar_min_pct<sample.target-6))){heldSample+=easier?1:-1;outside++;}
+    }
+    return {count:samples.length,easy,hard,heldResult,heldSample,outside};
+  }
+  function rating(mode,results,targets){
+    const {count,easy,hard,heldResult,heldSample}=feedback(mode,results);
+    const delta=Math.max(-6,Math.min(6,(hard-easy+heldResult+heldSample)*2));
     const base=targets[mode]??defaults[mode];
     const target=Math.max(50,Math.min(99,base+delta));
-    return {mode,target,base,delta:target-base,samples:samples.length,easy,hard};
+    return {mode,target,base,delta:target-base,samples:count,easy,hard};
   }
   function calibration(mode,results,targets=defaults){
     const rows=modes.map(m=>rating(m,results,targets));
@@ -133,5 +158,32 @@
     }
     return [...weeks.values()].sort((a,b)=>a.start.localeCompare(b.start));
   }
-  return Object.freeze({defaults:Object.freeze(defaults),repeated,trends,materialLink,modes,levels,skills,langs,dates,today,shift,calibration,budget});
+  // Stable comparison of future items without assigning progress to a
+  // different lesson just because it now occupies the same calendar slot.
+  function changeSet(before,after,completed=0){
+    const metadata=['goal','profession','level','target','topics','preferences','priority_skills','minutes','mode','targets','weekdays','zone','locale','deadline'];
+    const fields=metadata.filter(k=>JSON.stringify(before[k])!==JSON.stringify(after[k]));
+    const body=x=>JSON.stringify([x.title,x.task,x.skill,x.keywords||[],x.minutes??null,x.module||'',x.source||'',x.link||'']);
+    const past=before.lessons,future=after.lessons,matched=new Set(),pairs=new Map();
+    for(let i=completed;i<future.length;i++){
+      const j=past.findIndex((x,j)=>j>=completed&&!matched.has(j)&&body(x)===body(future[i]));
+      if(j!==-1){pairs.set(i,j);matched.add(j);}
+    }
+    const edits=[];
+    for(let i=completed;i<future.length;i++){
+      const next=future[i];
+      let j=pairs.get(i);
+      if(j===undefined){
+        const candidates=past.map((p,k)=>k>=completed&&!matched.has(k)&&p.title===next.title&&p.module===next.module?k:-1).filter(k=>k>=0);
+        if(candidates.length===1){j=candidates[0];matched.add(j);}
+      }
+      if(j===undefined){edits.push({kind:'added',to:i});continue;}
+      const prev=past[j];
+      if(body(prev)!==body(next))edits.push({kind:'rewritten',from:j,to:i});
+      else if(i!==j||prev.date!==next.date)edits.push({kind:'rescheduled',from:j,to:i});
+    }
+    for(let i=completed;i<past.length;i++)if(!matched.has(i))edits.push({kind:'removedStep',from:i});
+    return {fields,edits};
+  }
+  return Object.freeze({lineLink,feedback,changeSet,defaults:Object.freeze(defaults),repeated,trends,materialLink,modes,levels,skills,langs,dates,today,shift,calibration,budget});
 });

@@ -1,8 +1,9 @@
-import {$,lang,keys,language,localeNames,storage,dictionary,t,el,div,p,hint,button,select,link,library,
-  focus,confirmAction} from './ui.js?v=1097';
-import {mainPage,offerPage,welcome} from './views.js?v=1097';
+import {$,visibilityInfo,lang,keys,language,localeNames,storage,dictionary,t,el,div,p,hint,button,select,link,library,
+  focus,confirmAction} from './ui.js?v=1098';
+import {mainPage,offerPage,welcome} from './views.js?v=1098';
 
 dictionary({
+  permissionMoved:'Список получателей изменился. Сверьте его перед повторным подтверждением. Введённые данные остались на экране.|The list of recipients changed. Check it before confirming again. Your edits are still on screen.|רשימת העוזרים המורשים השתנתה. בדקו אותה לפני אישור נוסף. העריכות נשמרו על המסך.',
   skip:'К плану|Skip to plan|לתוכנית',
   switchTheme:'Сменить тему|Switch theme|החלפת ערכת צבעים',
   language:'Язык|Language|שפה',
@@ -36,7 +37,8 @@ dictionary({
   removed:'План удалён|Plan deleted|התוכנית נמחקה',
   fresh:'Сверить с актуальным планом|Compare with latest plan|השוואה לתוכנית העדכנית'
 });
-const errors={BAD_TARGETS:'targetOrder',EXERCISE_CHANGED:'exerciseChanged',PLAN_STALE:'changed',PLAN_PAUSED:'changed',HISTORY_PROTECTED:'changed',WRONG_LESSON:'changed',
+const errors={PLAN_AUDIENCE_CHANGED:'permissionMoved',BAD_POSITION:'invalidPosition',DRAFT_STALE:'draftConflict',DRAFT_MISSING:'draftMissing',BAD_DRAFT:'draftInvalid',
+  DRAFT_LIMIT:'draftLimit',VERSION_MISSING:'versionMissing',OPERATION_CONFLICT:'changed',BAD_TARGETS:'targetOrder',EXERCISE_CHANGED:'exerciseChanged',PLAN_STALE:'changed',PLAN_PAUSED:'changed',HISTORY_PROTECTED:'changed',WRONG_LESSON:'changed',
   PLAN_NOT_FOUND:'notFound',BAD_PLAN_INPUT:'incorrect',BAD_MATERIAL_LINK:'address',BAD_SCHEDULE:'datesWrong',
   OFFER_UNAVAILABLE:'unavailable',PLAN_LIMIT:'limit',PLAN_TOO_LARGE:'tooLarge',PLAN_ACCESS_CHANGED:'accessChanged',
   PLAN_BUSY:'busy',SESSION:'signAgain',UNSURE:'checkSaved',SAVED:'savedRefresh',RATE:'wait'};
@@ -52,13 +54,18 @@ try{channel=new BroadcastChannel('lp-mentor-refresh');}catch{/* refresh manually
 const hasTab=x=>Object.hasOwn(tabs,x);
 const firstTab=url.searchParams.get('view');
 const offerId=url.searchParams.get('offer');
+const draftId=url.searchParams.get('draft');
+const previousVersion=url.searchParams.get('version');
 const inspectId=url.searchParams.get('inspect');
 function setLocation(){
   const here=new URL('/plan/',location.origin);
   if(url.searchParams.has('lang'))here.searchParams.set('lang',lang);
   if(a.tab!=='today')here.searchParams.set('view',a.tab);
   if(a.board?.offer)here.searchParams.set('offer',a.board.offer.id);
-  else if(a.board?.plan?.state==='paused')here.searchParams.set('inspect',a.board.plan.id);
+  else if(a.board?.draft)here.searchParams.set('draft',a.board.draft.id);
+  else if(a.board?.version){
+    here.searchParams.set('inspect',a.board.plan.id);here.searchParams.set('version',a.board.version.revision);
+  }else if(a.board?.plan?.state==='paused')here.searchParams.set('inspect',a.board.plan.id);
   history.replaceState(null,'',here.href);
 }
 function clearMessage(){
@@ -68,7 +75,11 @@ function fail(err){
   const key=errors[err.code]||'problem';
   if(key==='signAgain')return lock();
   feedback.replaceChildren(p(t(key)));
-  if(['unavailable','notFound'].includes(key))feedback.append(link(t('expired'),'/plan/','btn secondary'));
+  if(key==='draftConflict'&&a.board?.draft){
+    feedback.append(link(t('compareDraft'),'/plan/?draft='+a.board.draft.id,'btn secondary',null,true));
+    if(a.copyDraft)feedback.append(button(t('draftSeparate'),a.copyDraft,'secondary'));
+  }
+  if(['unavailable','notFound','draftMissing','versionMissing'].includes(key))feedback.append(link(t('expired'),'/plan/','btn secondary'));
   if(['changed','checkSaved'].includes(key))feedback.append(link(t('fresh'),'/plan/','btn secondary',null,true));
   if(['changed','checkSaved','savedRefresh'].includes(key))feedback.append(button(t('refresh'),()=>a.reload(),'quiet'));
   if(!session||!a.board)feedback.append(button(t('retry'),()=>location.reload(),'quiet'));
@@ -76,7 +87,7 @@ function fail(err){
 }
 function lock(){
   ++version;++authTicket;session=null;
-  a.board=null;a.dirty=false;a.busy=false;
+  a.board=null;a.dirty=false;a.busy=false;a.copyDraft=null;pending=null;
   $('confirm').close();$('confirm').replaceChildren();
   document.querySelectorAll('.printOnly').forEach(x=>x.remove());
   main.replaceChildren();main.inert=false;main.setAttribute('aria-busy','false');
@@ -84,9 +95,11 @@ function lock(){
   delete document.body.dataset.mask;
   feedback.replaceChildren(p(t('signAgain')),link(t('expired'),'/plan/','btn primary'));feedback.hidden=false;
 }
-async function get(url,payload,csrf,write=false){
+async function get(url,payload,csrf,write=false,operation){
   const headers={Accept:'application/json'};
   if(csrf)headers['X-LP-CSRF']=csrf;
+  if(operation)headers['X-LP-Operation']=operation;
+  if(write&&a.board?.audience)headers['X-LP-Plan-Audience']=a.board.audience;
   const init={headers,cache:'no-store',credentials:'same-origin',mode:'same-origin',redirect:'error'};
   if(payload){init.method='POST';headers['Content-Type']='application/json';init.body=JSON.stringify(payload);}
   const abort=new AbortController();
@@ -105,10 +118,10 @@ async function get(url,payload,csrf,write=false){
   }
   return data;
 }
-async function request(suffix='',payload){
+async function request(suffix='',payload,operation){
   const who=session;
   if(!who)throw {code:'SESSION'};
-  const response=await get(base+suffix,payload,who.csrf,!!payload&&!suffix);
+  const response=await get(base+suffix,payload,who.csrf,!!payload&&!suffix,operation);
   if(session!==who)throw {code:'SESSION'};
   return response;
 }
@@ -134,7 +147,7 @@ function headers(){
   $('nav').replaceChildren(...Object.keys(tabs).map(id=>button(t(id),()=>a.go(id),'tab',tabs[id],
     {'aria-current':a.tab===id?'page':null,'data-tab':id})),button('',()=>a.reload(),'quiet','sync',
       {'aria-label':t('refresh'),title:t('refresh')}));
-  $('footer').replaceChildren(library(),div('actions',link(t('mentor'),'/assistant.html?plan_access=1','quiet'),link(t('privacy'),'/privacy.html','quiet')));
+  $('footer').replaceChildren(library(),div('actions',link(t('helpPlan'),'/support.html#'+lang+'-plan','quiet',null,true),link(t('mentor'),'/assistant.html?plan_access=1','quiet'),link(t('privacy'),'/privacy.html','quiet')));
 }
 function screen(content,initial=false){
   clearMessage();main.replaceChildren(content);
@@ -143,7 +156,8 @@ function screen(content,initial=false){
 }
 function render(initial=false){
   a.dirty=false;
-  a.panel=a.board.offer?'offer':'main';
+  a.copyDraft=null;
+  a.panel=a.board.offer?'offer':a.board.draft?'draft':a.board.version?'version':'main';
   headers();setLocation();
   screen(a.board.offer?offerPage(a):mainPage(a),initial);
 }
@@ -152,18 +166,22 @@ function busy(value){
   main.setAttribute('aria-busy',String(value));
   if(value)clearMessage();
 }
-async function load(tab,{inspect,offer,initial=false,after}={}){
+async function load(tab,{inspect,offer,draft,comparison,initial=false,after,replayed=false}={}){
   const id=++version;
   const params=new URLSearchParams();
   if(offer)params.set('offer',offer);
-  else if(inspect)params.set('inspect',inspect);
+  else if(draft)params.set('draft',draft);
+  else{
+    if(inspect)params.set('inspect',inspect);
+    if(comparison)params.set('version',comparison);
+  }
   busy(true);note.textContent=t('loading');
   try{
     const data=await request(params.size?'?'+params:'');
     if(id!==version)return;
     a.board=data;a.tab=tab;lastLoaded=Date.now();
     render(initial);
-    if(after)note.textContent=t(({finish:'recorded',checkpoint:'stopped',reject:'rejected',remove:'removed'})[after]||'saved');
+    if(after)note.textContent=t(replayed?'recoveredSave':({save_draft:'savedDraft',discard_draft:'draftRemoved',clear_versions:'versionsRemoved',finish:'recorded',checkpoint:'stopped',reject:'rejected',remove:'removed'})[after]||'saved');
   }catch(e){
     if(id!==version)return;
     if(after){a.dirty=false;main.replaceChildren();a.board=null;}
@@ -171,17 +189,37 @@ async function load(tab,{inspect,offer,initial=false,after}={}){
     if(!e.code)console.error('Plan view failed',e.name);
   }finally{if(id===version)busy(false);}
 }
+// Retain the retry ID only in this tab and only until the change is acknowledged.
+let pending=null;
+function operationId(){
+  const bytes=crypto.getRandomValues(new Uint8Array(16));
+  return 'op_'+Array.from(bytes,x=>x.toString(16).padStart(2,'0')).join('');
+}
 async function command(data,tab){
   if(a.busy)return;
   busy(true);note.textContent=t('saving');
   const id=version;
   try{
-    await request('',data);
+    const value=JSON.stringify(data);
+    if(!pending||pending.value!==value)pending={value,op:operationId()};
+    const reply=await request('',data,pending.op);
     if(id!==version)return;
-    a.dirty=false;
+    pending=null;a.dirty=false;
     channel?.postMessage('refresh');
-    await load(tab,{after:data.action});
-  }catch(e){if(id===version)fail(e);}
+    await load(tab,{after:data.action,replayed:reply.replayed});
+  }catch(e){
+    if(e.code!=='UNSURE')pending=null;
+    if(id!==version)return;
+    if(e.code==='PLAN_AUDIENCE_CHANGED'){
+      try{
+        const data=await request('/recipients');
+        if(id!==version)return;
+        a.board.access=data.access;a.board.audience=data.audience;
+        for(const node of main.querySelectorAll('.visibilityInfo'))node.replaceWith(visibilityInfo(a));
+        fail(e);feedback.append(visibilityInfo(a));
+      }catch(readError){if(id===version)fail(readError);}
+    }else fail(e);
+  }
   finally{if(id===version)busy(false);}
 }
 const a={
@@ -191,18 +229,25 @@ const a={
   async discard(){return !a.dirty||await confirmAction(t('discard'),t('lost'),t('leave'),true);},
   async go(tab){
     if(a.busy||!await a.discard())return;
-    if(a.board.offer||!a.board||tab==='today'&&a.board.plan?.state==='paused'||Date.now()-lastLoaded>60000){
+    if(!a.board||a.board.offer||a.board.draft||a.board.version||tab==='today'&&a.board.plan?.state==='paused'||Date.now()-lastLoaded>60000){
       return load(tab,{inspect:tab!=='today'&&a.board?.plan?.state==='paused'?a.board.plan.id:null});
     }
     a.tab=tab;render();
   },
   async reload(){
     if(a.busy||!await a.discard())return;
-    return load(a.tab,{inspect:a.board?.plan?.state==='paused'?a.board.plan.id:null,offer:a.board?.offer?.id});
+    return load(a.tab,{inspect:a.board?.version||a.board?.plan?.state==='paused'?a.board.plan.id:null,
+      offer:a.board?.offer?.id,draft:a.board?.draft?.id,comparison:a.board?.version?.revision});
   },
   async open(panel,make){
     if(a.busy||!await a.discard())return;
-    a.dirty=false;a.panel=panel;screen(make());
+    a.dirty=false;a.copyDraft=null;a.panel=panel;screen(make());
+  },
+  async openDraft(id){
+    if(!a.busy&&await a.discard())return load('today',{draft:id});
+  },
+  async compareVersion(revision){
+    if(!a.busy&&await a.discard())return load('program',{inspect:a.board.plan.id,comparison:revision});
   },
   async offer(id){
     if(!a.busy&&await a.discard())return load('today',{offer:id});
@@ -225,7 +270,7 @@ async function init(){
     const me=await get('/api/auth/me');
     if(!me.user||!me.csrf)return showGuest();
     session={id:me.user.id,csrf:me.csrf};
-    await load(a.tab,{offer:offerId,inspect:inspectId,initial:true});
+    await load(a.tab,{offer:offerId,inspect:inspectId,draft:draftId,comparison:previousVersion,initial:true});
   }catch(e){
     if(e.code==='SESSION')return showGuest();
     main.replaceChildren();main.setAttribute('aria-busy','false');fail(e);

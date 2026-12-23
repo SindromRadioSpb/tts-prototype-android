@@ -144,14 +144,18 @@ test('verified sample follows its confirmed material only, never an assistant as
   const h=await setup(t);await h.access();
   const v0=await h.create(),v=await h.load(),api=create();
   const {createLearningPlans}=require('../assistant/learningPlans');
-  const plans=createLearningPlans({db:h.db,now:h.now,evidence:api.evidence});
-  const [chosen]=(await api.select('ua',v,{},origin)).items;
+  const samples=[];
+  const [chosen]=(await api.select('ua',v,{},origin,{collect:x=>samples.push(x)})).items;
+  await h.plans.recordSamples('ua',v0,samples);
+  const plans=createLearningPlans({db:h.db,now:h.now});
   const link=chosen.link.slice(origin.length);
   const data={stage:'practice',minutes:20,mode:'balanced',link,material:chosen.title};
-  assert.equal(api.evidence('ub',v,link),null);
-  assert.equal(api.evidence('ua',v,'/library.html?corpus_work=77'),null);
+  assert.equal((await h.all("SELECT * FROM learning_plan_samples WHERE user_id='ub'")).length,0);
+  assert.equal((await h.all('SELECT * FROM learning_plan_samples')).length,3);
+  assert.doesNotMatch(JSON.stringify(await h.all('SELECT * FROM learning_plan_samples')),/Work A|שלום|public_corpus|private/);
   await assert.rejects(plans.command('ua',{action:'checkpoint',plan:v0,lesson_id:'s1',checkpoint:{...data,sample:{familiar_min_pct:100}}}),{code:'BAD_PLAN_INPUT'});
-  await plans.command('ua',{action:'checkpoint',plan:v0,lesson_id:'s1',checkpoint:data});
+    assert.match(chosen.sample_ref,/^lm_[a-f0-9]{32}$/);
+  await plans.command('ua',{action:'checkpoint',plan:v0,lesson_id:'s1',checkpoint:data,sample_ref:chosen.sample_ref});
   const current=await h.load();
   assert.equal(current.checkpoint.sample.familiar_min_pct,chosen.familiar_min_pct);
   await plans.command('ua',{action:'finish',plan:snapshot(current),lesson_id:'s1',
@@ -177,4 +181,41 @@ test('a changed permission during the comparison suppresses the entire response'
   const a=create({studyProfile:{active:async()=>revoked?null:{allowed:{plan:true,words:true,progress:true},revision:'ok'}},
     calculate:async rows=>{revoked=true;return calculate(rows);}});
   await assert.rejects(a.select('ua',await h.load(),{},origin,{connection:'a'}),{code:'PLAN_ACCESS_CHANGED'});
+});
+
+test('a time filter refuses partial estimates, unknown duration and clips exceeding the main activity',async t=>{
+  const h=await setup(t);await h.create();const plan=await h.load();
+  const pool=[
+    material(1,'Partial sample',{kind:'literature'}),
+    material(2,'Video without duration'),
+    material(3,'Whole video'),
+    material(4,'Long video')];
+  const d=sources(pool,{planEvidence:async id=>{
+    const n=Number(id.split('.')[1]);
+    return {rows:[{hebrew_plain:hebrew+' '+n}],total:n===1?5:1,duration_seconds:n===3?60:n===4?1800:null};
+  }});
+  const r=await create({publicDirectory:d}).select('ua',plan,{within_time:true},origin);
+  assert.deepEqual(r.items.map(i=>i.title),['Whole video']);
+  const empty=await create({publicDirectory:d}).select('ua',plan,{within_time:true,exclude:[r.items[0].id]},origin);
+  assert.equal(empty.items.length,0);assert.ok(empty.warnings.includes('time_filter'));
+});
+test('an explicit revisit allows an already confirmed material and does not hide a different source with the same title',async t=>{
+  const h=await setup(t);await h.create();
+  const link='/library.html?public_corpus=media-test&public_work=w2';
+  await h.finish(await h.load(),outcome({link,material:'Work B'}));
+  const v=await h.load(),api=create();
+  assert.ok(!(await api.select('ua',v,{},origin)).items.some(i=>i.link===origin+link));
+  assert.ok((await api.select('ua',v,{include_previous:true},origin)).items.some(i=>i.link===origin+link));
+  const different=create({publicDirectory:sources([material(4,'Work B')])});
+  assert.equal((await different.select('ua',v,{},origin)).items.length,1);
+  for(const args of [{within_time:1},{include_previous:'true'}])await assert.rejects(api.select('ua',v,args,origin),{code:'BAD_PLAN_INPUT'});
+});
+test('lexical samples use an eligible denominator and do not report tiny numeric results',async t=>{
+  const h=await setup(t);await h.create();const v=await h.load();
+  const known=count=>create({calculate:async()=>({status:'AVAILABLE',rank_eligible:true,recorded_familiar_pct_lower_bound:75,
+    counts:{eligible_denominator:count,familiar:count*.75},top_unknown:[]})});
+  const tooFew=await known(4).select('ua',v,{},origin);
+  assert.ok(tooFew.items.every(i=>i.too_short&&i.familiar_min_pct===undefined));
+  const short=await known(8).select('ua',v,{},origin);
+  assert.ok(short.items.every(i=>i.assessed_tokens===8&&i.familiar_tokens===6&&i.short_sample));
 });

@@ -114,8 +114,10 @@ function result(input) {
   };
 }
 function checkpoint(input) {
-  object(input,['stage','minutes','mode','resume','material','link']);
-  return {stage:one(input.stage,stages,'stage'),resume:text(input.resume,400,'resume'),
+  object(input,['stage','minutes','mode','resume','material','link','line']);
+  const line=input.line;
+  if(line!==undefined&&!Core.lineLink(input.link,line))fail('BAD_POSITION');
+  return {...(line!==undefined?{line}:{}),stage:one(input.stage,stages,'stage'),resume:text(input.resume,400,'resume'),
     material:text(input.material,180,'material'),link:materialLink(input.link),minutes:integer(input.minutes,5,limit.maxMinutes,'minutes'),
     mode:one(input.mode,Core.modes,'mode')};
 }

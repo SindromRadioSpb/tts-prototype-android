@@ -3,6 +3,7 @@
 const {randomUUID,createHash}=require('node:crypto');
 const {dbGet,dbAll,dbRun}=require('../db/newsRepo');
 const {withTxnLock}=require('../db/txnLock');
+const {createContinuity}=require('./planContinuity');
 const M=require('./planModel');
 const {Core,fail,object,guard,snapshot,limit}=M;
 
@@ -16,11 +17,12 @@ const accessSql=`FROM assistant_connections c JOIN assistant_study_access a
   WHERE c.user_id=? AND c.scope='orders' AND c.revoked_at IS NULL
     AND a.plan=1 AND a.expires_ms>?`;
 
-function createLearningPlans({db, now=Date.now,evidence=()=>null,exercise=async()=>null}) {
+function createLearningPlans({db, now=Date.now,exercise=async()=>null}) {
   const d=()=>typeof db==='function'?db():db;
   const get=(sql,args)=>dbGet(d(),sql,args);
   const all=(sql,args)=>dbAll(d(),sql,args);
   const run=(sql,args)=>dbRun(d(),sql,args);
+  const continuity=createContinuity({get,all,run,now});
   const current=user=>get("SELECT * FROM learning_plans WHERE user_id=? AND state='active'",[user]);
   async function byId(user,key){
     if(typeof key!=='string'||!M.planPattern.test(key))fail('PLAN_NOT_FOUND',404);
@@ -39,7 +41,10 @@ function createLearningPlans({db, now=Date.now,evidence=()=>null,exercise=async(
     if(!row)fail('PLAN_ACCESS_REQUIRED',403);
     return row;
   }
-  const purgeExpired=()=>run('DELETE FROM learning_plan_offers WHERE expires_ms<=?',[now()]);
+  async function purgeExpired(){
+    await continuity.purge();
+    return run('DELETE FROM learning_plan_offers WHERE expires_ms<=?',[now()]);
+  }
   async function write(fn) {
     return withTxnLock(async()=>{
       await run('BEGIN IMMEDIATE');
@@ -70,7 +75,15 @@ function createLearningPlans({db, now=Date.now,evidence=()=>null,exercise=async(
     if(!o)fail('OFFER_UNAVAILABLE',404);
     return o;
   }
-  async function dashboard(user,{inspect,offer}={}) {
+  async function audience(user){
+    const rows=await all('SELECT c.client_name,c.connection_id,a.revision,a.expires_ms '+accessSql+
+      ' ORDER BY c.created_at DESC,c.connection_id',[user,now()]);
+    return {access:rows.map(x=>({name:safeName(x.client_name),expires:x.expires_ms})),
+      audience:fp([user,rows.map(x=>[x.connection_id,x.revision,x.expires_ms,x.client_name])])};
+  }
+  function recipients(user){return withTxnLock(async()=>({ok:true,...await audience(user)}));}
+  async function dashboard(user,{inspect,offer,draft,version}={}) {
+    if([offer,draft,version].filter(x=>x!==undefined).length>1||inspect&&(offer||draft))fail('BAD_PLAN_INPUT');
     return withTxnLock(async()=>{
       const active=await current(user);
       const selected=inspect?await byId(user,inspect):active;
@@ -81,9 +94,13 @@ function createLearningPlans({db, now=Date.now,evidence=()=>null,exercise=async(
       const proposals=await all(`SELECT o.id,o.kind,o.client,o.created_at,o.expires_ms,o.plan_id,o.base_revision,
         coalesce(json_extract(o.payload_json,'$.program.goal'),json_extract(o.payload_json,'$.result.summary')) AS title`+
         validOffer+' ORDER BY o.created_at DESC,o.id',[user,now()]);
-      const sharing=await all('SELECT c.client_name,a.expires_ms '+accessSql+' ORDER BY c.created_at DESC',[user,now()]);
-      return {ok:true,active:snapshot(active),plan:await view(selected),items,
-        access:sharing.map(x=>({name:safeName(x.client_name),expires:x.expires_ms})),
+      const sharing=await audience(user);
+      const plan=await view(selected);
+      if(version!==undefined&&!plan)fail('VERSION_MISSING',404);
+      return {ok:true,active:snapshot(active),plan,items,
+        drafts:await continuity.drafts(user,active),draft:draft?await continuity.draft(user,draft,active):null,
+        versions:plan?await continuity.versions(user,plan):[],version:version?await continuity.version(user,plan,version):null,
+        ...sharing,
         offers:proposals.map(x=>({id:x.id,kind:x.kind,client:x.client,title:x.title,created:x.created_at,
           expires:x.expires_ms,stale:!M.same(target(x),snapshot(active))})),
         offer:offer?detail(await offerRow(user,offer),active):null};
@@ -152,20 +169,28 @@ function createLearningPlans({db, now=Date.now,evidence=()=>null,exercise=async(
       if(p.lessons.at(-1).date>'2099-12-31')fail('BAD_SCHEDULE',400,'start');
     }
   }
-  async function command(user,data) {
+  async function command(user,data,operation,shownAudience) {
     const fields={
-      create:['current','program','offer'],edit:['plan','program','next_start','offer'],
+      create:['current','program','offer','draft'],edit:['plan','program','next_start','offer','draft'],
+      save_draft:['plan','draft','fields'],discard_draft:['draft'],clear_versions:['plan','confirm'],
       pause:['plan'],resume:['plan','current'],remove:['plan','confirm'],
-      schedule:['plan','start','weekdays'],checkpoint:['plan','lesson_id','checkpoint'],
-      finish:['plan','lesson_id','result','offer','exercise_stamp'],undo:['plan','lesson_id'],reject:['offer'],
+      schedule:['plan','start','weekdays'],checkpoint:['plan','lesson_id','checkpoint','sample_ref'],
+      finish:['plan','lesson_id','result','offer','exercise_stamp','sample_ref'],undo:['plan','lesson_id'],reject:['offer'],
       reset_adaptation:['plan'],clear_checkpoint:['plan']
     };
     if(!data||typeof data.action!=='string'||!Object.hasOwn(fields,data.action))fail('BAD_PLAN_INPUT');
     const action=data.action;
     object(data,['action',...fields[action]]);
-    return write(async()=>{
+    return write(()=>continuity.idempotent(user,operation,data,async()=>{
       const at=stamp(now());
+      if(action==='save_draft')return continuity.saveDraft(user,data);
+      if(action==='discard_draft'){
+        await continuity.removeDraft(user,data.draft);return {ok:true};
+      }
+      if(shownAudience!==undefined&&['create','edit','schedule','resume','finish','checkpoint'].includes(action)&&
+         (await audience(user)).audience!==shownAudience)fail('PLAN_AUDIENCE_CHANGED',409);
       const active=await current(user);
+      await continuity.checkActivation(user,data,active);
       const staged=data.offer!==undefined?await offerRow(user,data.offer):null;
       const from=staged?.client||'';
       if(action==='reject'){
@@ -203,9 +228,17 @@ function createLearningPlans({db, now=Date.now,evidence=()=>null,exercise=async(
         guard(ref,snapshot(row));
         const v=await view(row);
         key=row.id;
+        if(action==='clear_versions'){
+          if(data.confirm!==key)fail('CONFIRM_REMOVE');
+          await continuity.clearVersions(user,key);
+          return {ok:true,plan:snapshot(row)};
+        }
         if(action==='remove'){
           if(data.confirm!==key)fail('CONFIRM_REMOVE');
           await run('DELETE FROM learning_plan_offers WHERE user_id=? AND plan_id=?',[user,key]);
+          await continuity.clearVersions(user,key);
+          await run('DELETE FROM learning_plan_drafts WHERE user_id=? AND plan_id=?',[user,key]);
+          await run('DELETE FROM learning_plan_samples WHERE user_id=? AND plan_id=?',[user,key]);
           await run('DELETE FROM learning_plan_results WHERE user_id=? AND plan_id=?',[user,key]);
           await run('DELETE FROM learning_plans WHERE user_id=? AND id=?',[user,key]);
           return {ok:true};
@@ -228,6 +261,7 @@ function createLearningPlans({db, now=Date.now,evidence=()=>null,exercise=async(
             preserveCompleted(v,p,nextStart);
             const oldLesson=v.next,newLesson=p.lessons[v.log.length];
             const retain=oldLesson&&newLesson&&M.lessonKeys.every(k=>JSON.stringify(oldLesson[k])===JSON.stringify(newLesson[k]));
+            await continuity.keepVersion(row,action,v.log.length);
             await change(row,'program_json=?,checkpoint_json=?,approved_from=?',[JSON.stringify({...p,_identity:M.identities(v.id,v.revision+1,p,v)}),retain?row.checkpoint_json:null,from]);
           }
           if(action==='schedule'){
@@ -236,20 +270,21 @@ function createLearningPlans({db, now=Date.now,evidence=()=>null,exercise=async(
             if(v.log.length&&start<v.program.lessons[v.log.length-1].date)fail('BAD_SCHEDULE',400,'start');
             const shifted=Core.shift(v.program,v.log.length,start,M.daysOfWeek(data.weekdays??v.program.weekdays));
             if(shifted.lessons.at(-1).date>'2099-12-31')fail('BAD_SCHEDULE',400,'start');
+            await continuity.keepVersion(row,action,v.log.length);
             await change(row,'program_json=?',[JSON.stringify({...shifted,_identity:v.identities})]);
           }
           if(action==='checkpoint'||action==='finish'){
             if(!v.next||v.next.id!==data.lesson_id)fail('WRONG_LESSON',409);
-            const withSample=item=>{
-              const sample=evidence(user,row,item.link)||
+            const withSample=async item=>{
+              const sample=data.sample_ref!==undefined?await continuity.evidence(user,row,item.link,data.sample_ref):
                 (item.link&&item.link===v.checkpoint?.link?v.checkpoint.sample:null);
               return sample?{...item,sample}:item;
             };
             if(action==='checkpoint'){
-              const ck=withSample(M.checkpoint(data.checkpoint));
+              const ck=await withSample(M.checkpoint(data.checkpoint));
               await change(row,'checkpoint_json=?',[JSON.stringify({...ck,at})]);
             }else{
-              const result=withSample(M.result(data.result));
+              const result=await withSample(M.result(data.result));
               if(data.exercise_stamp!==undefined){
                 if(typeof data.exercise_stamp!=='string'||!/^[0-9a-f]{32}$/.test(data.exercise_stamp))fail('BAD_PLAN_INPUT');
                 const verified=await exercise(user,result.link);
@@ -260,7 +295,7 @@ function createLearningPlans({db, now=Date.now,evidence=()=>null,exercise=async(
               const targetPct=Core.calibration(result.mode,v.log.slice(v.calibration_from),v.program.targets).target;
               await run(`INSERT INTO learning_plan_results
                 (user_id,plan_id,lesson_id,ordinal,completed_at,approved_from,result_json) VALUES(?,?,?,?,?,?,?)`,
-                [user,key,v.next.id,v.log.length,at,from,JSON.stringify({...result,...v.identities[v.log.length],target_pct:targetPct,policy_version:2})]);
+                [user,key,v.next.id,v.log.length,at,from,JSON.stringify({...result,...v.identities[v.log.length],target_pct:targetPct,policy_version:3})]);
               await change(row,'checkpoint_json=NULL');
             }
           }
@@ -273,7 +308,18 @@ function createLearningPlans({db, now=Date.now,evidence=()=>null,exercise=async(
         }
       }
       if(staged)await run('DELETE FROM learning_plan_offers WHERE user_id=? AND id=?',[user,staged.id]);
+      if(data.draft)await continuity.removeDraft(user,data.draft);
       return {ok:true,plan:snapshot(await byId(user,key))};
+    }));
+  }
+  // The caller passes samples computed by the server, never a client-supplied
+  // score. Only store them while the active plan still matches the search.
+  async function recordSamples(user,expected,samples){
+    return write(async()=>{
+      const active=await current(user);
+      guard(M.binding(expected),snapshot(active));
+      if(!active)fail('PLAN_NOT_FOUND',404);
+      await continuity.remember(user,active,samples);
     });
   }
   async function readForAssistant(user,connection) {
@@ -292,7 +338,7 @@ function createLearningPlans({db, now=Date.now,evidence=()=>null,exercise=async(
       return view(row);
     });
   }
-  return {dashboard,command,offer,readForAssistant,ownerActive,purgeExpired};
+  return {dashboard,recipients,command,offer,readForAssistant,ownerActive,purgeExpired,recordSamples};
 }
 
 module.exports={createLearningPlans};

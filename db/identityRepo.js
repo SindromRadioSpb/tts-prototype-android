@@ -297,6 +297,11 @@ async function exportUserData(userId) {
   // Access proofs and request fingerprints aren't the learner's program or history.
   for (const row of out.tables.assistant_tokens || []) delete row.token_sha256;
   for (const row of out.tables.assistant_oauth_codes || []) { delete row.code_sha256; delete row.code_challenge; }
+  // Operation receipts and unconfirmed ranking measurements are transient
+  // implementation state, never part of the learner's portable history.
+  for (const name of ['learning_plan_receipts','learning_plan_samples']) {
+    if (out.tables[name]) out.tables[name]=[];
+  }
   if (out.tables.learning_plan_offers) {
     const now = Date.now();
     out.tables.learning_plan_offers = out.tables.learning_plan_offers.filter(row => row.expires_ms > now);
