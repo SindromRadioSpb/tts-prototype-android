@@ -182,5 +182,5 @@ dictionary({
   lessonTime:'Время на занятие, мин|Minutes per session|דקות למפגש',
   history:'История занятий|Session history|היסטוריית המפגשים',
   noChange:'Исходные материалы и отметки слов сохранятся.|Original materials and word ratings stay unchanged.|החומרים המקוריים וסימוני המילים יישמרו ללא שינוי.',
-  planSharing:'Помощники с доступом увидят активную цель, программу, выбранные материалы, место остановки и итоги. Вставляйте только то, чем готовы делиться.|Authorized assistants can see your active goal, program, material references, checkpoint and results. Only include what you want to share.|עוזרים מורשים יראו את היעד הפעיל, התוכנית, הפניות לחומרים, נקודת העצירה והתוצאות. כללו רק מידע שתרצו לשתף.'
+  planSharing:'Помощники с доступом увидят активную цель, указанные профессию и навыки, программу, ссылки на материалы, место остановки и подтверждённые итоги. Вставляйте только то, чем готовы делиться.|Authorized assistants can see your active goal, occupation and skills if supplied, program, references, checkpoint and confirmed results. Only include what you want to share.|עוזרים מורשים יראו את היעד הפעיל, המקצוע והמיומנויות שתציינו, התוכנית, הפניות לחומרים, נקודת העצירה והסיכומים שאישרתם. כללו רק מידע שתרצו לשתף.'
 });

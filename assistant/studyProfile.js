@@ -103,6 +103,7 @@ function createStudyProfile({db, currentGrant, graph=require('../db/learnerGraph
       }
       const info=await dbGet(d(),`SELECT
         ${media.projectionSql('source','model')} AS media, has_audio,
+        ${selectionRows?"json_type(source,'$.study_chapter')='object' AS is_guide,":''}
         ${selection?"substr(json_extract(source,'$.bibliography.author'),1,128) AS author,topic,":" "}
         ${progress?'position,finished':'NULL AS position,NULL AS finished'}
         FROM (SELECT json_extract(payload_json,'$.texts[0].source_meta') AS source,
@@ -121,6 +122,7 @@ function createStudyProfile({db, currentGrant, graph=require('../db/learnerGraph
       if(medium!=='all' && (medium==='video')!==(kind==='video')) continue;
       const item={title:cleanTitle(row.title),kind:kind==='text'&&info.has_audio?'audio':kind,
         rows:Number.isSafeInteger(row.rows_count)?row.rows_count:null};
+      if(selectionRows&&info.is_guide&&/^assistant:ao_[0-9a-f]{24}$/.test(row.key))item.kind='guide';
       if(selectionRows&&durationSeconds&&durationSeconds<=86400)item.duration_seconds=Math.ceil(durationSeconds);
       if(selection){
         item.author=cleanTitle(info.author)||(!/^https?:/i.test(source)&&source!=='YouTube'?cleanTitle(source):'')||null;
@@ -151,6 +153,7 @@ function createStudyProfile({db, currentGrant, graph=require('../db/learnerGraph
       // These handles are internal to the server. Never include them in MCP output.
       if(selectionRows){
         item.internalKey=row.key;item.stamp=row.stamp;
+        if(item.kind==='guide')item.url=base+'/api/study-guide/room?open='+encodeURIComponent(row.key);
         if(!item.url)item.url=base+'/library.html?open='+encodeURIComponent(planMaterial.reference(user,row.key));
       }
       items.push(item);
@@ -200,15 +203,16 @@ function createStudyProfile({db, currentGrant, graph=require('../db/learnerGraph
   }
   // Only the signed-in website or a plan tool with explicit catalog permission
   // can use this path. Fetch metadata first and project a bounded short list.
-  async function forPlan(user,{connection,base,score,medium,after=0}){
+  async function forPlan(user,{connection,base,score,medium,kind='any',locale='ru',after=0}){
     const cloud=await currentGrant(user);
     const access=connection?await active(user,connection):null;
     const allowed=connection?access?.allowed:{catalog:true,selection:true,words:true,progress:true};
     if(!cloud||!allowed?.catalog)return null;
-    const rows=await dbAll(d(),`SELECT a.artifact_key AS key, a.ingested_at AS stamp,m.title,m.rows_count
+    const rows=kind==='atlas'?[]:await dbAll(d(),`SELECT a.artifact_key AS key, a.ingested_at AS stamp,m.title,m.rows_count
       FROM learner_artifacts a LEFT JOIN learner_artifact_meta m
         ON a.user_id=m.user_id AND a.kind=m.kind AND a.artifact_key=m.artifact_key
       WHERE a.user_id=? AND a.kind='text_bundle'
+        ${kind==='guide'?"AND a.artifact_key LIKE 'assistant:ao_%'":''}
       ORDER BY a.updated_at DESC, a.artifact_key LIMIT 2000`,[user]);
     const ordered=rows.map(r=>({...r,weight:score({title:cleanTitle(r.title)})})).sort((a,b)=>b.weight-a.weight);
     const items=[];
@@ -216,8 +220,20 @@ function createStudyProfile({db, currentGrant, graph=require('../db/learnerGraph
     while(index<ordered.length && items.length<10 && index<after+36) {
       const chunk=ordered.slice(index,index+pageSize);
       const page=await catalog(user,0,allowed,base,{medium},chunk);
-      items.push(...page.items.filter(item=>!item.finished&&item.title&&score(item)>=0));
+      items.push(...page.items.filter(item=>!item.finished&&item.title&&score(item)>=0&&
+        (kind==='any'||kind==='text'&&item.kind!=='video'||kind==='lesson'&&['guide','text'].includes(item.kind)||item.kind===kind)));
       index+=chunk.length;
+    }
+    if(['any','atlas'].includes(kind)){
+      const atlases=await dbAll(d(),`SELECT id,title_ru,title_he,created_at FROM assistant_personal_atlases
+        WHERE user_id=? ORDER BY created_at DESC,id LIMIT 100`,[user]);
+      for(const row of atlases){
+        if(!/^pa-[a-f0-9]{24}$/.test(row.id))continue;
+        const item={kind:'atlas',title:cleanTitle((locale==='he'?row.title_he:row.title_ru)||row.title_ru||row.title_he),
+          title_he:cleanTitle(row.title_he),topic:cleanTitle(row.title_ru),internalKey:row.id,stamp:row.created_at,
+          url:base+'/library.html?personal_atlas='+row.id};
+        if(item.title&&score(item)>=0)items.push(item);
+      }
     }
     const check=async()=>{
       if(await currentGrant(user)!==cloud)return false;
@@ -225,11 +241,15 @@ function createStudyProfile({db, currentGrant, graph=require('../db/learnerGraph
       return true;
     };
     const live=async item=>{
+      if(item.kind==='atlas'){
+        const row=await dbGet(d(),'SELECT created_at FROM assistant_personal_atlases WHERE user_id=? AND id=?',[user,item.internalKey]);
+        return !!row&&row.created_at===item.stamp;
+      }
       const row=await dbGet(d(),"SELECT ingested_at FROM learner_artifacts WHERE user_id=? AND kind='text_bundle' AND artifact_key=?",[user,item.internalKey]);
       return !!row&&row.ingested_at===item.stamp;
     };
     const inspect=async item=>{
-      if(!allowed.selection||!allowed.words||!allowed.progress||!(await check())||!(await live(item)))return null;
+      if(item.kind==='atlas'||!allowed.selection||!allowed.words||!allowed.progress||!(await check())||!(await live(item)))return null;
       const text=await coverageText(user,item.internalKey);
       return text.ok?{rows:text.rows.slice(0,48),total:text.rows.length,gloss:[]}:null;
     };

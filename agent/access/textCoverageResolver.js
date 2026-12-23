@@ -133,6 +133,15 @@ async function calculate(rows, projection, { topUnknownLimit = 10, forPlan = fal
   };
   const fit = LearningCompass.evaluateRecordedFamiliarityV2({ ingredients, learner_projection: learnerProjection,
     now: learnerProjection.generated_at });
+  // Only the plan matcher uses these counts. Never export a key or rating.
+  let review;
+  if (forPlan && projection.plan_due instanceof Set) {
+    const keys = Array.from(resolved.keys()).filter(k => projection.manual?.[k] !== 'ignore');
+    review = { due: keys.filter(k => projection.plan_due.has(k)).length };
+    if (projection.plan_difficult instanceof Set) {
+      review.recent = keys.filter(k => projection.plan_difficult.has(k)).length;
+    }
+  }
   const topUnknown = (fit.top_unknown || []).map((row) => {
     const item = metadata.get(row.key);
     return item ? { lemma: item.lemma, freq_in_text: row.token_count,
@@ -144,6 +153,7 @@ async function calculate(rows, projection, { topUnknownLimit = 10, forPlan = fal
     recorded_familiar_pct_lower_bound: fit.recorded_familiar_pct_lower_bound,
     unresolved_uncertainty_pp: fit.unresolved_uncertainty_pp, rank_eligible: !!fit.rank_eligible,
     top_unknown: Object.freeze(topUnknown.map((row) => Object.freeze(row))),
+    ...(review ? { review: Object.freeze(review) } : {}),
   });
 }
 

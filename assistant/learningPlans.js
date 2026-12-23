@@ -16,7 +16,7 @@ const accessSql=`FROM assistant_connections c JOIN assistant_study_access a
   WHERE c.user_id=? AND c.scope='orders' AND c.revoked_at IS NULL
     AND a.plan=1 AND a.expires_ms>?`;
 
-function createLearningPlans({db, now=Date.now,evidence=()=>null}) {
+function createLearningPlans({db, now=Date.now,evidence=()=>null,exercise=async()=>null}) {
   const d=()=>typeof db==='function'?db():db;
   const get=(sql,args)=>dbGet(d(),sql,args);
   const all=(sql,args)=>dbAll(d(),sql,args);
@@ -102,13 +102,16 @@ function createLearningPlans({db, now=Date.now,evidence=()=>null}) {
         const revision=input.replace_remaining===true;
         if(revision||input.expected!==undefined)guard(M.binding(input.expected),snapshot(active));
         if(revision&&!active)fail('PLAN_NOT_FOUND',404);
-        const program=M.program(input.program,now());
+        const existing=revision?await view(active):null;
+        const program=M.program(input.program,now(),existing?.program.deadline);
         if(revision) {
-          const existing=await view(active);
+          for(const field of ['profession','priority_skills','targets']){
+            if(input.program[field]===undefined)program[field]=existing.program[field];
+          }
           const prefix=M.spec(existing.program).lessons.slice(0,existing.log.length);
           if(prefix.length+program.lessons.length>limit.lessons)fail('PLAN_TOO_LARGE',413);
           const combined={...M.spec(program),lessons:[...prefix,...M.spec(program).lessons]};
-          const proposed=M.program(combined,now());
+          const proposed=M.program(combined,now(),existing.program.deadline);
           preserveCompleted(existing,proposed,program.start);
           payload={program:proposed,revision:true};
         }else payload={program,revision:false};
@@ -154,7 +157,7 @@ function createLearningPlans({db, now=Date.now,evidence=()=>null}) {
       create:['current','program','offer'],edit:['plan','program','next_start','offer'],
       pause:['plan'],resume:['plan','current'],remove:['plan','confirm'],
       schedule:['plan','start','weekdays'],checkpoint:['plan','lesson_id','checkpoint'],
-      finish:['plan','lesson_id','result','offer'],undo:['plan','lesson_id'],reject:['offer'],
+      finish:['plan','lesson_id','result','offer','exercise_stamp'],undo:['plan','lesson_id'],reject:['offer'],
       reset_adaptation:['plan'],clear_checkpoint:['plan']
     };
     if(!data||typeof data.action!=='string'||!Object.hasOwn(fields,data.action))fail('BAD_PLAN_INPUT');
@@ -192,7 +195,7 @@ function createLearningPlans({db, now=Date.now,evidence=()=>null}) {
         if(active)await change(active,"state='paused'");
         key=id('lp');
         await run("INSERT INTO learning_plans(id,user_id,state,revision,program_json,created_at,updated_at,approved_from) VALUES(?,?,'active',1,?,?,?,?)",
-          [key,user,JSON.stringify(p),at,at,from]);
+          [key,user,JSON.stringify({...p,_identity:M.identities(key,1,p)}),at,at,from]);
       }else{
         const ref=M.binding(data.plan);
         if(!ref)fail('PLAN_NOT_FOUND',404);
@@ -217,12 +220,15 @@ function createLearningPlans({db, now=Date.now,evidence=()=>null}) {
           if(action==='reset_adaptation')await change(row,'calibration_from=?',[v.log.length]);
           if(action==='clear_checkpoint')await change(row,'checkpoint_json=NULL');
           if(action==='edit'){
-            const p=M.program(data.program,now());
+            const p=M.program(data.program,now(),v.program.deadline);
+            for(const field of ['profession','priority_skills','targets']){
+              if(data.program[field]===undefined)p[field]=v.program[field];
+            }
             const nextStart=data.next_start??v.next?.date??(v.log.at(-1)?v.program.lessons[v.log.length-1].date:p.start);
             preserveCompleted(v,p,nextStart);
             const oldLesson=v.next,newLesson=p.lessons[v.log.length];
             const retain=oldLesson&&newLesson&&M.lessonKeys.every(k=>JSON.stringify(oldLesson[k])===JSON.stringify(newLesson[k]));
-            await change(row,'program_json=?,checkpoint_json=?,approved_from=?',[JSON.stringify(p),retain?row.checkpoint_json:null,from]);
+            await change(row,'program_json=?,checkpoint_json=?,approved_from=?',[JSON.stringify({...p,_identity:M.identities(v.id,v.revision+1,p,v)}),retain?row.checkpoint_json:null,from]);
           }
           if(action==='schedule'){
             if(!v.next)fail('WRONG_LESSON',409);
@@ -230,7 +236,7 @@ function createLearningPlans({db, now=Date.now,evidence=()=>null}) {
             if(v.log.length&&start<v.program.lessons[v.log.length-1].date)fail('BAD_SCHEDULE',400,'start');
             const shifted=Core.shift(v.program,v.log.length,start,M.daysOfWeek(data.weekdays??v.program.weekdays));
             if(shifted.lessons.at(-1).date>'2099-12-31')fail('BAD_SCHEDULE',400,'start');
-            await change(row,'program_json=?',[JSON.stringify(shifted)]);
+            await change(row,'program_json=?',[JSON.stringify({...shifted,_identity:v.identities})]);
           }
           if(action==='checkpoint'||action==='finish'){
             if(!v.next||v.next.id!==data.lesson_id)fail('WRONG_LESSON',409);
@@ -244,10 +250,17 @@ function createLearningPlans({db, now=Date.now,evidence=()=>null}) {
               await change(row,'checkpoint_json=?',[JSON.stringify({...ck,at})]);
             }else{
               const result=withSample(M.result(data.result));
-              const targetPct=Core.calibration(result.mode,v.log.slice(v.calibration_from)).target;
+              if(data.exercise_stamp!==undefined){
+                if(typeof data.exercise_stamp!=='string'||!/^[0-9a-f]{32}$/.test(data.exercise_stamp))fail('BAD_PLAN_INPUT');
+                const verified=await exercise(user,result.link);
+                if(!verified||verified.stamp!==data.exercise_stamp||v.log.some(x=>x.exercise?.stamp===verified.stamp))
+                  fail('EXERCISE_CHANGED',409);
+                result.exercise=verified;
+              }
+              const targetPct=Core.calibration(result.mode,v.log.slice(v.calibration_from),v.program.targets).target;
               await run(`INSERT INTO learning_plan_results
                 (user_id,plan_id,lesson_id,ordinal,completed_at,approved_from,result_json) VALUES(?,?,?,?,?,?,?)`,
-                [user,key,v.next.id,v.log.length,at,from,JSON.stringify({...result,target_pct:targetPct,policy_version:1})]);
+                [user,key,v.next.id,v.log.length,at,from,JSON.stringify({...result,...v.identities[v.log.length],target_pct:targetPct,policy_version:2})]);
               await change(row,'checkpoint_json=NULL');
             }
           }

@@ -52,7 +52,7 @@ function install(rawApp, { db, mentor, spokenSearch, spokenForms, publicDirector
     res.set('Cache-Control', 'private, no-store');
     return auth;
   };
-  const {planTools,plans}=require('./planRoutes').mount({app,gate,limiter:planLimiter,selectionLimiter,json,db,origin,studyProfile,publicDirectory});
+  const {planTools,plans}=require('./planRoutes').mount({app,gate,limiter:planLimiter,selectionLimiter,json,db,origin,studyProfile,publicDirectory,guides});
   installAssistantMcp(rawApp, { planTools, studyProfile, mentor, spokenSearch, spokenForms, publicDirectory, origin, oauth, work, catalog, guides, videoEdits, chapterSources, atlasDrafts, cloudState, event: (orderId, userId, type, detail) => repo.event(orderId, userId, type, detail) });
 
   const atlasHeaders = (_req,res,next)=>{

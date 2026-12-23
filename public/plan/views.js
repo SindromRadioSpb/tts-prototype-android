@@ -1,7 +1,10 @@
-import {Core,dictionary,t,el,div,p,hint,heading,eyebrow,row,card,badge,button,link,ref,date,fullDate,minutes,material,text,
-  library,fold,progress,info,confirmAction,icon} from './ui.js?v=1095';
-import {editor,profile,schedule,timeline,deadlineWarning} from './editor.js?v=1095';
-import {session,wrap,chat,chatPanel,resultSummary,sampleNote,clearCheckpoint} from './session.js?v=1096';
+import {Core,lang,dictionary,t,el,div,p,hint,heading,eyebrow,row,card,badge,button,link,ref,date,fullDate,minutes,material,text,
+  library,fold,progress,info,confirmAction,icon} from './ui.js?v=1097';
+import {editor,profile,schedule,timeline,deadlineWarning} from './editor.js?v=1097';
+import {session,wrap,chat,chatPanel,resultSummary,sampleNote,clearCheckpoint} from './session.js?v=1097';
+
+import {calendar} from './calendar.js?v=1097';
+import {reviewPanel,timelineStats,patterns} from './insights.js?v=1097';
 
 dictionary({
   welcome:'Иврит в вашем ритме|Hebrew at your pace|עברית בקצב שלכם',
@@ -107,18 +110,21 @@ function nextPanel(a,v){
     text(next.title,'h1'),next.task!==next.title&&text(next.task,'p'),
     row(button(t(ck?'continue':'study'),()=>a.open('study',()=>session(a,v)),'accent','play'),
       button(t('viewProgram'),()=>a.go('program'),'ghost','calendar'))),
-    div('dashboard',div('stack',
+    div('dashboard daily',div('stack',
       card(eyebrow(t('today')+' · '+date(v.today,null,true)),
         ck&&div('note',heading(t('where'),2),p(t(ck.stage)),ck.resume&&text(ck.resume,'p'),
           hint(t('savedAt',fullDate(ck.at))),sampleNote(ck.sample),button(t('clearPlace'),()=>clearCheckpoint(a,v),'quiet red')),
         v.overdue&&info(t('missed',date(next.date,null,true))),next.date>v.today&&p(t('early',date(next.date,null,true))),
         material(ck?ck.material:next.source,ck?ck.link:next.link),
+        row(v.budget.minutes>5&&button(t('quick'),()=>a.open('study',()=>session(a,v,{quick:true})),'secondary','play'),
+          button(t((ck?.link||ck?.material||next.link||next.source)?'chooseOther':'pick'),
+            ()=>a.open('study',()=>session(a,v,{search:true})),'secondary','search')),
         row(button(t('schedule'),()=>openSchedule(a,v),'quiet','calendar'),
           button(t('wrapUp'),()=>a.open('result',()=>wrap(a,v,{draft:{minutes:v.budget.minutes,mode:v.budget.fit.mode,
             material:ck?ck.material:next.source,link:ck?ck.link:next.link}})),'quiet','success')),
-        chatPanel(a,v)),lastLine(v)),
+        chatPanel(a,v)),lastLine(v),reviewPanel(a)),
       div('stack',card(eyebrow(t('yourGoal')),text(p1.goal,'h2'),
-        hint([t(p1.level)+' → '+t(p1.target),t(v.budget.fit.mode)].join(' · ')),
+        hint([t(p1.level)+(lang==='he'?' ← ':' → ')+t(p1.target),t(v.budget.fit.mode)].join(' · ')),
         progress(n,p1.lessons.length),hint(t('count',n,p1.lessons.length)),deadlineWarning(p1)),
         rest.length>0&&card(heading(t('upcoming')),rest.map(x=>div('brief',el('time',{datetime:x.date},date(x.date)),text(x.title)))))));
 }
@@ -145,14 +151,20 @@ function program(a,v){
     hint([t('version',v.revision),v.from?t('proposedBy',v.from):t('myself'),t('savedAt',fullDate(v.updated))].join(' · ')),
     locked?row(activate(a,v),hint(t('pausedHint'))):row(button(t('edit'),()=>editActive(a),'primary','note'),
       v.next&&button(t('schedule'),()=>openSchedule(a,v),'secondary','calendar'),button(t('newPlan'),()=>newPlan(a),'quiet','list-add'))),
+    calendar(v),
+    !locked&&card(heading(t('addSaved')),hint(t('addNote')),
+      button(t('addSaved'),()=>a.open('editor',()=>editor(a,{edit:true,withMaterial:true})),'secondary','list-add')),
     v.program.lessons.length?card(heading(t('count',v.log.length,v.program.lessons.length)),timeline(v.program,v.log.length,true)):
       card(hint(t('emptyFuture')),!locked&&chatPanel(a,v)),card(heading(t('source')),library()));
 }
-function history(v){
+function history(v,printMode=false){
   return v.log.map((r,i)=>{
     const lesson=v.program.lessons[i];
-    return el('article',{class:'entry'},eyebrow(date(r.at,v.program.zone,true)+' · '+t(lesson.skill)),text(lesson.title,'h3'),
-      div('chips',[minutes(r.minutes),t(r.effort),t(r.outcome),t(r.mode)].map(s=>badge(s))),resultSummary(r));
+    const stamp=date(r.at,v.program.zone,true)+' · '+t(lesson.skill);
+    const facts=div('chips',[minutes(r.minutes),t(r.effort),t(r.outcome),t(r.mode)].map(s=>badge(s)));
+    if(printMode)return el('article',{class:'entry'},eyebrow(stamp),text(lesson.title,'h3'),facts,resultSummary(r));
+    return el('details',{class:'event',open:i===v.log.length-1},el('summary',{},
+      el('span',{class:'hint'},stamp),' · ',text(lesson.title,'bdi')),facts,resultSummary(r));
   }).reverse();
 }
 function metrics(v){
@@ -169,7 +181,7 @@ function skills(v){
 function calibration(a,v){
   const scores=v.log.slice(v.calibration_from);
   return card(heading(t('adaptive')),Core.modes.map(mode=>{
-    const s=Core.calibration(mode,scores);
+    const s=Core.calibration(mode,scores,v.program.targets);
     return div('adjust',div('spread',el('strong',{},t(mode)),badge(el('bdi',{dir:'ltr'},s.delta?s.base+'% → '+s.target+'%':s.target+'%'),'positive')),
       hint(s.samples?t('personalFit',s.samples,s.easy,s.hard):t('defaultFit')));
   }),hint(t('rule')),v.state!=='paused'&&scores.some(x=>x.effort!=='unrated')&&
@@ -184,8 +196,9 @@ function results(a,v){
       a.command({action:'undo',plan:ref(v),lesson_id:last.lesson_id},'results');
   },'quiet red'));
   return div('stack',div('intro',heading(t('results'),1),text(v.program.goal,'p')),
-    last&&metrics(v),div('dashboard',card(heading(t('history')),last?history(v):hint(t('noResults')),undo),
-      div('stack',last&&skills(v),calibration(a,v))));
+    last&&metrics(v),div('dashboard',div('stack',last&&timelineStats(v),last&&patterns(v),reviewPanel(a)),
+      div('stack',last&&skills(v),calibration(a,v))),
+    card(div('spread',heading(t('history')),undo),last?history(v):hint(t('noResults'))));
 }
 function download(v){
   const data={format:'linguistpro.learning-plan.v1',exported_at:new Date().toISOString(),plan:v};
@@ -199,7 +212,7 @@ function print(v){
     v.program.lessons.length>0&&timeline(v.program,v.log.length,true),
     v.checkpoint&&div('note',heading(t('where')),p(t(v.checkpoint.stage)),text(v.checkpoint.resume,'p'),
       material(v.checkpoint.material,v.checkpoint.link)),
-    v.log.length>0&&[heading(t('results')),metrics(v),history(v)]);
+    v.log.length>0&&[heading(t('results')),metrics(v),timelineStats(v),patterns(v),history(v,true)]);
   document.body.append(paper);
   window.addEventListener('afterprint',()=>paper.remove(),{once:true});
   window.print();

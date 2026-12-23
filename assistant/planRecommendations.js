@@ -5,7 +5,7 @@ const {rowGlossInput,rowGlossKey}=require('../publication/glossRowKey');
 const {Core,fail,one,integer,object,text,materialLink}=require('./planModel');
 const coverage=require('../agent/access/textCoverageResolver');
 const periods=['all','public','personal'];
-const kinds=['any','text','literature','news','video','song','science','lesson','audio'];
+const kinds=['any','text','literature','news','video','song','science','lesson','audio','guide','atlas'];
 const wordsPerMinute=[20,28,35,45,55,65,80,95,115];
 const take=(s,n)=>typeof s==='string'?s.replace(/[\p{Cc}\p{Cf}]/gu,' ').replace(/\s+/g,' ').trim().slice(0,n):'';
 const fold=s=>String(s||'').normalize('NFC').toLowerCase().replace(/ё/g,'е')
@@ -42,7 +42,8 @@ function subject(plan) {
   const lesson=plan.next, p=plan.program;
   const sections=[
     [lesson?.keywords||[],9],[[lesson?.source,lesson?.title,lesson?.module],7],
-    [p.topics,6],[[p.goal],4],[plan.log.at(-1)?.revisit||[],3],[[lesson?.task],2]
+    [p.topics,6],[[p.profession],5],[[p.goal],4],[plan.log.at(-1)?.difficulties||[],4],
+    [plan.log.at(-1)?.revisit||[],3],[[lesson?.task,plan.log.at(-1)?.next_step],2]
   ];
   const targets=new Map(),groups=new Map(),scores=new Map();
   for(const [items,weight] of sections)for(const item of items)for(const word of roots(item)){
@@ -80,7 +81,7 @@ function choices(a,plan){
   const minutes=integer(a.minutes??plan.budget?.minutes??plan.program.minutes,5,180,'minutes');
   const query=text(a.query,100,'query');
   if(query&&!fold(query))fail('BAD_PLAN_INPUT',400,'query');
-  return {budget:Core.budget(minutes,mode,plan.log.slice(plan.calibration_from||0)),query,kind:one(a.kind??'any',kinds,'kind'),
+  return {budget:Core.budget(minutes,mode,plan.log.slice(plan.calibration_from||0),plan.program.targets),query,kind:one(a.kind??'any',kinds,'kind'),
     sources:one(a.sources??'public',periods,'sources'),exclude:new Set(exclude)};
 }
 function metadata(item){
@@ -139,6 +140,8 @@ async function analyze(input,{projection,privateItem,match,budget,calculate}) {
   }
   if(!projection||!tokens)return info;
   const fit=await calculate(rows,projection,{forPlan:true,topUnknownLimit:20});
+  if(fit.review?.due>0)info.due_words=fit.review.due;
+  if(fit.review?.recent>0)info.review_words=fit.review.recent;
   const pct=fit.recorded_familiar_pct_lower_bound;
   if(fit.status!=='AVAILABLE'||!fit.rank_eligible||!Number.isFinite(pct)||pct<0||pct>100||tokens<5){
     info.limited=true;
@@ -184,6 +187,18 @@ function score(candidate,plan,budget){
   if(plan.next?.skill==='listening'&&['video','audio','song'].includes(c.kind)||
       plan.next?.skill==='reading'&&!['video','audio','song'].includes(c.kind)){
     weight+=6;scoreReasons.push('skill');
+  }
+  const priority=plan.program.priority_skills||[];
+  const speech=['video','song','audio'].includes(c.kind);
+  if((speech&&priority.some(s=>['listening','speaking'].includes(s)))||
+     (!speech&&priority.some(s=>['reading','writing'].includes(s)))||
+     (priority.includes('vocabulary')&&['atlas','guide'].includes(c.kind))||
+     (priority.includes('checkpoint')&&c.kind==='guide')){
+    weight+=5;scoreReasons.push('priority');
+  }
+  if(c.due_words>0){weight+=Math.min(6,c.due_words*2);scoreReasons.push('due_words');}
+  if(c.review_words>0){
+    weight+=Math.min(10,c.review_words*4);scoreReasons.push('review_words');
   }
   if(c.last_line>1){weight+=4;scoreReasons.push('resume');}
   if(c.vocabulary?.some(x=>x.related)||c.expressions?.some(x=>x.related)){weight+=5;scoreReasons.push('lexicon');}
@@ -239,10 +254,19 @@ function createRecommendations({publicDirectory,studyProfile,graph=require('../d
         if(p?.scheduled?.length||Object.keys(p?.manual||{}).length)projection=p;
       }catch{warnings.add('profile_unavailable');}
       if(!projection)warnings.add(withProfile?'no_profile':'profile_disabled');
+      else{
+        const at=now();
+        const due=projection.scheduled.filter(x=>Number.isFinite(x.due_ms)&&x.due_ms<=at&&projection.manual?.[x.item_key]!=='ignore');
+        let difficult;
+        if(graph.recentStruggleKeySet)try{
+          difficult=await graph.recentStruggleKeySet(user,{sinceMs:at-7*86400000,minFails:2});
+        }catch{warnings.add('review_unavailable');}
+        projection={...projection,plan_due:new Set(due.map(x=>x.item_key)),plan_difficult:difficult};
+      }
       const match=subject(plan);
       const measure=item=>searchMatch(query,item)?match(metadata(item)).points:-1;
       let pool=[],personal,inspectPublic;
-      if(sources!=='personal'&&kind!=='audio'){
+      if(sources!=='personal'&&!['audio','guide','atlas'].includes(kind)){
         try{
           const result=await publicDirectory.planCandidates({kind,score:measure,topic:item=>match(metadata(item))},base);
           pool.push(...result.items);
@@ -250,9 +274,9 @@ function createRecommendations({publicDirectory,studyProfile,graph=require('../d
           if(result.unavailable.length)warnings.add('partial_catalog');
         }catch{warnings.add('public_unavailable');}
       }
-      if(sources!=='public'&&['any','text','video','audio','lesson'].includes(kind)){
+      if(sources!=='public'&&['any','text','video','audio','lesson','guide','atlas'].includes(kind)){
         try{
-          personal=await studyProfile.forPlan(user,{connection,base,score:measure,medium:kind==='text'||kind==='video'?kind:'all'});
+          personal=await studyProfile.forPlan(user,{connection,base,score:measure,kind,locale:plan.program.locale,medium:kind==='text'||kind==='video'?kind:'all'});
           if(personal) {
             if(personal.more)warnings.add('partial_catalog');
             if(!personal.selection)warnings.add('selection_disabled');
@@ -260,7 +284,7 @@ function createRecommendations({publicDirectory,studyProfile,graph=require('../d
           }else warnings.add('catalog_disabled');
         }catch{warnings.add('private_unavailable');}
       }
-      if(sources==='public'&&kind==='audio')warnings.add('private_only');
+      if(sources==='public'&&['audio','guide','atlas'].includes(kind))warnings.add('private_only');
       const seen=new Set(plan.log.flatMap((r,i)=>[r.material,plan.program.lessons[i].source]).filter(Boolean).map(fold));
       const usedLinks=new Set(plan.log.flatMap((r,i)=>[r.link,plan.program.lessons[i].link]).filter(Boolean));
       const ranked=pool.filter(x=>x.title&&x.kind!=='practice'&&!x.finished&&!exclude.has(identity(plan,x)))
@@ -303,6 +327,12 @@ function createRecommendations({publicDirectory,studyProfile,graph=require('../d
       for(const {raw,pick} of checked){
         if(raw.internalKey?!(await personal.live(raw)):!validPublic.has(raw.material_id))continue;
         const {weight,...value}=pick;
+        if(connection){
+          // Review history is a local signal, not a permission to export grades.
+          delete value.due_words;delete value.review_words;
+          if(value.reasons.some(x=>['due_words','review_words'].includes(x)))
+            value.reasons=[...value.reasons.filter(x=>!['due_words','review_words'].includes(x)),'review_fit'];
+        }
         items.push(value);selected.push(raw);
         if(items.length===3)break;
       }

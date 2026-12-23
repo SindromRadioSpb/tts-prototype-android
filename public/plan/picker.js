@@ -1,4 +1,4 @@
-import {dictionary,t,el,field,select,input,div,p,text,badge,button,link,row,heading,hint,info,material,minutes,fold,library,focus,ref} from './ui.js?v=1095';
+import {dictionary,t,el,field,select,input,div,p,text,badge,button,link,row,heading,hint,info,material,minutes,fold,library,focus,ref} from './ui.js?v=1097';
 dictionary({
   draftPick:'Выбранный материал появится в черновике. Чтобы включить его в программу, проверьте и утвердите план.|Your choice goes into the draft. Review and approve the plan to keep it.|החומר הנבחר יופיע בטיוטה. בדקו ואשרו את התוכנית כדי לשמור אותו.',
   searchWithGoal:'Для поиска LinguistPro учтёт введённые цель, уровень и тему занятия. Черновик останется в этой вкладке.|LinguistPro uses the goal, level and session topic you entered for this search. Your draft stays in this tab.|החיפוש ב־LinguistPro יתחשב ביעד, ברמה ובנושא המפגש שהזנתם. הטיוטה נשארת בכרטיסייה זו.',
@@ -6,6 +6,15 @@ dictionary({
   lookup:'Название, тема или автор|Title, topic or author|שם, נושא או מחבר',
   query:'Совпадает с поиском|Matches your search|התאמה לחיפוש',
   optionalQuery:'Необязательно. Без запроса подбор опирается на вашу цель.|Optional. Leave blank to use your goal.|לא חובה. השאירו ריק כדי להתמקד ביעד שלכם.',
+  guide:'Учебные пособия|Study guides|מדריכי לימוד',
+  atlas:'Атласы|Atlases|אטלסים',
+  priority:'Ваш приоритетный навык|Priority skill|מיומנות מועדפת',
+  due_words:'Есть слова, которые пора повторить|Includes words due for review|יש מילים שמועד החזרה שלהן הגיע',
+  review_words:'Есть слова, с которыми были трудности на этой неделе|Includes words you struggled with recently|יש מילים שהקשו עליכם לאחרונה',
+  review_fit:'Подходит для повторения|Fits your review needs|מתאים לחזרה',
+  review_unavailable:'Не удалось проверить недавние повторения.|Recent review history is unavailable.|היסטוריית החזרות האחרונה אינה זמינה.',
+  dueCount:'Слов на повторение в отрывке — {0}|Words due in this sample · {0}|מילים לחזרה בקטע · {0}',
+  reviewCount:'Слов с повторными затруднениями за 7 дней — {0}|Words with recurring difficulty in 7 days · {0}|מילים שהקשו עליכם שוב בשבעת הימים האחרונים · {0}',
   sources:'Где искать|Where to look|איפה לחפש',
   public:'Общедоступные|Public|ציבורי',
   personal:'Мои материалы|My materials|החומרים שלי',
@@ -61,7 +70,7 @@ dictionary({
   public_unavailable:'Открытый каталог временно недоступен.|Public catalog temporarily unavailable.|הקטלוג הציבורי אינו זמין כרגע.',
   private_unavailable:'Ваш каталог временно недоступен.|Your catalog is temporarily unavailable.|הקטלוג שלכם אינו זמין זמנית.',
   catalog_disabled:'Для подбора из ваших материалов нужна синхронизация. Можно открыть их вручную.|Sync your library for personal selection, or open materials manually.|לבחירה אישית יש לסנכרן את הספרייה. אפשר גם לפתוח ידנית.',
-  private_only:'Для аудио выберите «Мои материалы».|Choose My materials for audio.|לשמע בחרו בחומרים שלי.',
+  private_only:'Для этого формата выберите «Мои материалы».|Choose My materials for this format.|לסוג הזה בחרו בחומרים שלי.',
   cloud:'Настройки синхронизации|Sync settings|הגדרות סנכרון',
   privateTitle:'Найдите по названию в «Моих материалах».|Find this title in My materials.|חפשו את השם בחומרים שלי.',
   applyHint:'Выбор появится в этом занятии. Чтобы вернуться к нему из чата, сохраните место остановки.|Your choice will appear in this session. Save a checkpoint to continue in chat.|הבחירה תופיע במפגש זה. שמרו את נקודת העצירה להמשך בשיחה.'
@@ -87,6 +96,7 @@ function pickCard(item,i,onChoose){
     item.sample_tokens>0&&hint(t('sample',item.sample_tokens,item.sample_lines)),
     item.minutes&&p(t(item.duration_seconds?'duration':'estimate',minutes(item.minutes))),
     div('chips',reasons.map(k=>badge(t(k),warning.has(k)?'amber':''))),
+    item.due_words>0&&hint(t('dueCount',item.due_words)),item.review_words>0&&hint(t('reviewCount',item.review_words)),
     list.length>0&&fold(t('vocabulary'),...list),
     !item.link&&hint(t('privateTitle')),row(material(item.link?t('open'):'',item.link),
       button(t('selectOne'),()=>onChoose(item),'secondary','bookmark')));
@@ -95,7 +105,7 @@ export function picker(a,v,current,onChoose){
   const result=div('stack');
   const note=el('p',{role:'status',class:'hint'});
   const sources=select('sources','public',['public','personal','all']);
-  const kind=select('kind','any',['any','text','video','audio','literature','news','song','science','lesson'],k=>t(kindKey(k)));
+  const kind=select('kind','any',['any','text','video','audio','guide','atlas','literature','news','song','science','lesson'],k=>t(kindKey(k)));
   const query=input('query','',{maxlength:100,type:'search'});
   let excluded=[],ticket=0;
   const submit=button(t('find'),()=>lookup(false),'secondary','search');
@@ -107,7 +117,7 @@ export function picker(a,v,current,onChoose){
   };
   function updateKinds(){
     for(const opt of kind.options){
-      opt.disabled=sources.value==='personal'?['news','literature','song','science'].includes(opt.value):sources.value==='public'&&opt.value==='audio';
+      opt.disabled=sources.value==='personal'?['news','literature','song','science'].includes(opt.value):sources.value==='public'&&['audio','guide','atlas'].includes(opt.value);
     }
     if(kind.selectedOptions[0]?.disabled)kind.value='any';
     reset();

@@ -1,13 +1,14 @@
 'use strict';
 // All inputs crossing the browser / assistant boundary go through the same closed contract.
 const Core = require('../public/plan/program');
+const {createHash}=require('node:crypto');
 const effort = ['easy','fit','hard','unrated'];
 const outcomes = ['independent','hint','repeat','practised'];
 const stages = ['review','practice','check'];
 const limit = { goals: 12, lessons: 90, pending: 8, programBytes: 120000, maxMinutes: 180 };
-const goalKeys = ['goal','level','target','topics','minutes','mode','weekdays','start','zone','locale','deadline','preferences'];
+const goalKeys = ['goal','profession','priority_skills','targets','level','target','topics','minutes','mode','weekdays','start','zone','locale','deadline','preferences'];
 const lessonKeys = ['title','task','skill','keywords','minutes','module','source','link'];
-const resultKeys = ['summary','advice','effort','outcome','minutes','mode','revisit','material','link'];
+const resultKeys = ['summary','advice','hypothesis','difficulties','next_step','effort','outcome','minutes','mode','revisit','material','link'];
 const planPattern = /^lp_[0-9a-f]{32}$/;
 const proposalPattern = /^lo_[0-9a-f]{32}$/;
 class PlanError extends Error {
@@ -62,13 +63,23 @@ function validateLesson(x) {
   if(x.minutes!==undefined)item.minutes=integer(x.minutes,5,limit.maxMinutes,'minutes');
   return item;
 }
-function program(input,now) {
+function targets(input){
+  if(input===undefined)return {...Core.defaults};
+  object(input,Core.modes);
+  const result=Object.fromEntries(Core.modes.map(k=>[k,integer(input[k],50,99,'targets')]));
+  if(result.comfort<=result.balanced||result.balanced<=result.challenge)fail('BAD_TARGETS');
+  return result;
+}
+function program(input,now,approvedDeadline='') {
   object(input,[...goalKeys,'lessons']);
   const zone=text(input.zone,64,'zone')||'Asia/Jerusalem';
   let localDay;
   try {localDay=Core.today(zone,now);}catch{fail('BAD_SCHEDULE',400,'zone');}
   const p={
     goal:text(input.goal,240,'goal',true),
+    profession:text(input.profession,150,'profession'),
+    priority_skills:values(input.priority_skills,6,24,'priority_skills').map(x=>one(x,Core.skills,'priority_skills')),
+    targets:targets(input.targets),
     level:one(input.level,Core.levels,'level'),target:one(input.target,Core.levels,'target'),
     topics:values(input.topics,10,60,'topics'),
     minutes:integer(input.minutes,5,limit.maxMinutes,'minutes'),
@@ -79,7 +90,7 @@ function program(input,now) {
     deadline:input.deadline?day(input.deadline):'',
     preferences:text(input.preferences,360,'preferences')
   };
-  if(p.deadline && p.deadline<p.start)fail('BAD_SCHEDULE',400,'deadline');
+  if(p.deadline && p.deadline<p.start&&p.deadline!==approvedDeadline)fail('BAD_SCHEDULE',400,'deadline');
   if(!Array.isArray(input.lessons))fail('BAD_PLAN_INPUT',400,'lessons');
   const count=integer(input.lessons.length,0,limit.lessons,'lessons');
   const dates=count?Core.dates(p.start,p.weekdays,count):[];
@@ -93,7 +104,8 @@ function result(input) {
   object(input,resultKeys);
   return {
     summary:text(input.summary,800,'summary',true),
-    advice:text(input.advice,560,'advice'),
+    advice:text(input.advice,560,'advice'),hypothesis:text(input.hypothesis,360,'hypothesis'),
+    difficulties:values(input.difficulties,8,100,'difficulties'),next_step:text(input.next_step,400,'next_step'),
     effort:one(input.effort??'unrated',effort,'effort'),
     outcome:one(input.outcome??'practised',outcomes,'outcome'),
     minutes:integer(input.minutes,1,360,'minutes'),
@@ -122,8 +134,38 @@ function spec(p) {
   return {...Object.fromEntries(goalKeys.map(k=>[k,p[k]])),
     lessons:p.lessons.map(item=>Object.fromEntries(lessonKeys.filter(k=>item[k]!==undefined).map(k=>[k,item[k]])))};
 }
+// The public s1/s2 IDs identify a position in a revision for the MCP
+// protocol. Course progress additionally needs a durable ID across reorders.
+// Derive IDs locally; a model cannot supply one from another learner's plan.
+function identities(planId,revision,p,previous=null) {
+  const key=(type,...parts)=>type+'_'+createHash('sha256').update(JSON.stringify([planId,...parts])).digest('hex').slice(0,24);
+  const content=x=>JSON.stringify(lessonKeys.map(k=>x[k]));
+  const prior=previous?.program.lessons||[],used=new Set(),matches=new Map();
+  const oldBody=prior.map(content),newBody=p.lessons.map(content);
+  for(let i=0;i<(previous?.log.length||0);i++){used.add(i);matches.set(i,i);}
+  for(const [i,body] of newBody.entries()){
+    if(matches.has(i))continue;
+    const index=oldBody.findIndex((b,j)=>b===body&&!used.has(j));
+    if(index>=0){used.add(index);matches.set(i,index);}
+  }
+  for(const [i,x] of p.lessons.entries()){
+    if(matches.has(i))continue;
+    const byTitle=r=>r.title===x.title&&r.module===x.module;
+    const before=prior.map((r,j)=>byTitle(r)&&!used.has(j)?j:-1).filter(j=>j!==-1);
+    if(before.length===1&&p.lessons.filter((r,j)=>!matches.has(j)&&byTitle(r)).length===1){
+      used.add(before[0]);matches.set(i,before[0]);
+    }
+  }
+  return p.lessons.map((x,i)=>{
+    const j=matches.get(i),original=previous?.identities?.[j];
+    return {step_uid:original?.step_uid||key('step',revision,i),section_uid:x.module?key('section',x.module):null,
+      step_revision:original?original.step_revision+Number(oldBody[j]!==newBody[i]):1};
+  });
+}
 function makeView(row,results,now) {
-  const p=JSON.parse(row.program_json);
+  const p={profession:'',priority_skills:[],targets:{...Core.defaults},...JSON.parse(row.program_json)};
+  const identity=p._identity||identities(row.id,0,p);
+  delete p._identity;
   const log=results.map(r=>({...JSON.parse(r.result_json),lesson_id:r.lesson_id,at:r.completed_at,from:r.approved_from}));
   const next=p.lessons[log.length]||null;
   const state=row.state==='paused'?'paused':!p.lessons.length?'planning':next?'active':'completed';
@@ -131,8 +173,8 @@ function makeView(row,results,now) {
   const today=Core.today(p.zone,now);
   const calibration_from=Math.min(log.length,row.calibration_from||0);
   return {id:row.id,revision:row.revision,state,calibration_from,created:row.created_at,updated:row.updated_at,from:row.approved_from,
-    today,program:p,log,next,checkpoint,overdue:!!next&&next.date<today,
-    budget:next?Core.budget(checkpoint?.minutes||next.minutes||p.minutes,checkpoint?.mode||p.mode,log.slice(calibration_from)):null};
+    today,program:p,identities:identity,log,next,checkpoint,overdue:!!next&&next.date<today,
+    budget:next?Core.budget(checkpoint?.minutes||next.minutes||p.minutes,checkpoint?.mode||p.mode,log.slice(calibration_from),p.targets):null};
 }
 module.exports={Core,PlanError,fail,object,integer,one,text,values,daysOfWeek,day,program,result,checkpoint,binding,
-  materialLink,snapshot,same,guard,spec,makeView,limit,planPattern,proposalPattern,effort,outcomes,stages,goalKeys,lessonKeys,resultKeys};
+  materialLink,snapshot,same,guard,spec,makeView,identities,limit,planPattern,proposalPattern,effort,outcomes,stages,goalKeys,lessonKeys,resultKeys};

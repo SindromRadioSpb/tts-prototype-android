@@ -1,9 +1,21 @@
 import {Core,dictionary,t,el,div,p,hint,heading,eyebrow,row,card,field,area,select,input,button,ref,minutes,material,text,
-  link,fold,focus,copyPrompt,info,fullDate,confirmAction} from './ui.js?v=1095';
-import {splitList,ready,canonicalAddress} from './editor.js?v=1095';
-import {picker} from './picker.js?v=1095';
+  link,fold,focus,copyPrompt,info,fullDate,confirmAction} from './ui.js?v=1097';
+import {attemptChooser,exerciseFact,reviewLink} from './insights.js?v=1097';
+import {adapt} from './adapt.js?v=1097';
+import {splitList,ready,canonicalAddress,editor} from './editor.js?v=1097';
+import {picker} from './picker.js?v=1097';
 
 dictionary({
+  quick:'У меня меньше времени|I have less time|יש לי פחות זמן',
+  chooseOther:'Выбрать другое|Choose another|בחירת חומר אחר',
+  difficult:'Что вызвало трудности|What was difficult|מה היה קשה',
+  difficultyHint:'Укажите до 8 затруднений через запятую.|Up to 8, separated by commas.|עד 8 קשיים, מופרדים בפסיק.',
+  nextStep:'С чего начать в следующий раз|Where to start next time|מאיפה להתחיל בפעם הבאה',
+  hypothesis:'Предположение помощника|Assistant hypothesis|השערת העוזר',
+  assumption:'Это возможное объяснение. Удалите его, если не согласны.|This is a possible explanation. Remove it if you disagree.|זה הסבר אפשרי. אם אינכם מסכימים, מחקו אותו.',
+  moreExercise:'Больше времени на повторение. В прошлом упражнении пока нет верного решения.|Extra review time because the previous exercise has no correct solution on record.|ניתנה תוספת זמן לחזרה כי לתרגיל הקודם טרם נרשם פתרון נכון.',
+  moreRepeat:'Больше времени на повторение по вашей просьбе.|More review time as you requested.|יותר זמן לחזרה לפי בקשתכם.',
+  moreHard:'Больше времени на повторение с учётом последней трудности.|More review time for the difficulty you reported.|יותר זמן לחזרה בגלל הקושי שציינתם.',
   study:'Начать занятие|Start session|התחלת מפגש',
   continue:'Продолжить|Continue|המשך',
   useChat:'Заниматься в чате|Study in chat|לימוד בשיחה',
@@ -79,13 +91,17 @@ export function sampleNote(sample){
   return div('note',p(t('coverage',sample.familiar_min_pct)),hint(t('estimateAt',fullDate(sample.at),sample.sample_tokens)));
 }
 export function resultSummary(r){
-  return div('summary',text(r.summary,'p'),r.advice&&div('note',eyebrow(t('advice')),text(r.advice,'p')),
+  return div('summary',text(r.summary,'p'),exerciseFact(r.exercise),
+    r.difficulties?.length>0&&div('note',eyebrow(t('difficult')),text(r.difficulties.join(' · '),'p')),
+    r.hypothesis&&div('note',eyebrow(t('hypothesis')),text(r.hypothesis,'p')),
+    r.next_step&&div('note',eyebrow(t('nextStep')),text(r.next_step,'p')),r.advice&&div('note',eyebrow(t('advice')),text(r.advice,'p')),
     r.revisit?.length>0&&div('note',eyebrow(t('revisit')),text(r.revisit.join(' · '),'p')),
     material(r.material,r.link),sampleNote(r.sample),hint([r.from?t('proposedBy',r.from):t('myself'),r.from&&t('agreed')].filter(Boolean).join(' · ')));
 }
-export function session(a,v){
+export function session(a,v,{quick=false,search=false}={}){
   const lesson=v.next,ck=v.checkpoint,last=v.log.at(-1);
-  const time=input('minutes',v.budget.minutes,{type:'number',min:5,max:180,inputmode:'numeric',required:true});
+  const shorter=Math.max(5,Math.min(15,Math.floor(v.budget.minutes/2)));
+  const time=input('minutes',quick?shorter:v.budget.minutes,{type:'number',min:5,max:180,inputmode:'numeric',required:true});
   const mode=select('mode',v.budget.fit.mode,Core.modes);
   const where=area('resume',ck?.resume,400,2);
   const stages=div('stages');
@@ -110,22 +126,24 @@ export function session(a,v){
     const entry=material(selected.material,selected.link);
     if(entry)sources.append(entry);
     if(changed)sources.append(button(t('restore'),()=>{selected={material:lesson.source,link:lesson.link};updateSource();a.mark();},'quiet'));
-    if(entry)sources.append(fold(t('adapt'),hint(t('sharedAfter')),chat(a,t('chatAdjust'))));
     sources.hidden=!entry&&!changed;
   }
   function changeStep(k){
     stage=k;a.mark();draw();focus(detail);
   }
   function draw(){
-    const b=Core.budget(time.validity.valid?+time.value:v.budget.minutes,mode.value,v.log.slice(v.calibration_from));
+    const b=Core.budget(time.validity.valid?+time.value:v.budget.minutes,mode.value,v.log.slice(v.calibration_from),v.program.targets);
     target.textContent=t('targetNow',b.fit.target,b.terms);
+    if(b.review_reason)target.append(p(t(({exercise:'moreExercise',repeat:'moreRepeat',difficulty:'moreHard'})[b.review_reason])));
     stages.replaceChildren(...steps.map((k,i)=>button(div('step',el('span',{},String(i+1)),el('strong',{},t(k)),el('small',{},minutes(b[k]))),
       ()=>changeStep(k),'stage',null,{'aria-pressed':String(k===stage)})));
     detail.replaceChildren(eyebrow(t('atStep',steps.indexOf(stage)+1)),heading(t(stage),3));
     if(stage==='review'){
       detail.append(p(t(last?'reviewHelp':'reviewFirst')));
       if(last?.revisit.length)detail.append(text(last.revisit.join(' · '),'p'));
+      if(last?.next_step)detail.append(text(last.next_step,'p'));
       if(last?.advice)detail.append(text(last.advice,'p'));
+      detail.append(reviewLink());
     }else{
       detail.append(text(lesson.task,'p'));
       if(stage==='check')detail.append(p(t('checkHelp')));
@@ -152,9 +170,12 @@ export function session(a,v){
   };
   const root=div('stack',div('intro',eyebrow(t('lesson',v.log.length+1)+' · '+t(lesson.skill)),text(lesson.title,'h1'),lesson.task!==lesson.title&&text(lesson.task,'p')),
     card(div('fields',field(t('todayMins'),time),field(t('mode'),mode)),hint(t('singleSession')),target,stages,detail,
-      sources,chosen.root,fold(t('useChat'),hint(t('sharedAfter')),prompt)),
+      sources,chosen.root,adapt(v,()=>a.open('editor',()=>editor(a,{edit:true,withMaterial:true}))),
+      fold(t('useChat'),hint(t('sharedAfter')),prompt)),
     card(field(t('where'),where,t('whereHint')),hint(t('planSharing')),
       row(button(t('stopHere'),save,'secondary','bookmark'),button(t('wrapUp'),finish,'primary','success'))));
+  if(search){chosen.root.open=true;requestAnimationFrame(()=>focus(chosen.root.querySelector('[name=query]')));}
+  if(quick)requestAnimationFrame(()=>{if(time.isConnected){a.mark();focus(time);}});
   return root;
 }
 export function wrap(a,v,{draft,offer,back}){
@@ -166,21 +187,26 @@ export function wrap(a,v,{draft,offer,back}){
   const effort=select('effort',x.effort||'unrated',['unrated','easy','fit','hard']);
   const outcome=select('outcome',x.outcome||'practised',['practised','independent','hint','repeat']);
   const advice=area('advice',x.advice,560,2);
+  const nextStep=area('next_step',x.next_step,400,2);
+  const hypothesis=offer&&x.hypothesis?area('hypothesis',x.hypothesis,360,2):null;
+  const difficult=input('difficulties',x.difficulties?.join(', '),{maxlength:830});
   const revisit=input('revisit',x.revisit?.join(', '),{maxlength:850});
   const source=input('material',x.material,{maxlength:180});
   const address=input('link',x.link,{maxlength:1200});
+  const proof=attemptChooser(a,v,address);
   const changed=offer&&(v.checkpoint?.link||v.next.link)&&!(x.link||x.material);
   const useCurrent=button(t('restore'),()=>{
     source.value=v.checkpoint?.material||v.next.source||'';
     address.value=v.checkpoint?.link||v.next.link||'';
-    a.mark();a.resultDirty=true;
+    proof.reset();a.mark();a.resultDirty=true;
   },'quiet');
   form.append(div('intro',eyebrow(offer?t('proposals'):t('title')),heading(t('result'),1),
     text(v.next.title,'h2'),offer&&info(t('pendingUntil',offer.client,fullDate(offer.expires)))),
     card(field(t('summary'),summary),
       div('fields',field(t('actual'),time),field(t('mode'),mode),field(t('achievement'),outcome),field(t('effort'),effort)),
-      hint(t('ratingHelp')),field(t('revisit'),revisit,t('topicsHint')),field(t('advice'),advice),
-      field(t('sourceTitle'),source),field(t('sourceLink'),address),changed&&useCurrent,
+      hint(t('ratingHelp')),field(t('difficult'),difficult,t('difficultyHint')),field(t('revisit'),revisit,t('topicsHint')),
+      field(t('nextStep'),nextStep),field(t('advice'),advice),hypothesis&&field(t('hypothesis'),hypothesis,t('assumption')),
+      field(t('sourceTitle'),source),field(t('sourceLink'),address),changed&&useCurrent,proof.root,
       !offer&&fold(t('resultInChat'),chat(a,t('chatFinish'))),
       info(t('resultWarning',t('noChange')),hint(t('planSharing'))),
       row(button(t('complete'),null,'primary','success',{type:'submit'}),button(t('back'),back||(()=>a.go('today')),'secondary'))));
@@ -191,9 +217,12 @@ export function wrap(a,v,{draft,offer,back}){
     if(!terms)return;
     const chosen=canonicalAddress(address);
     if(chosen===null)return;
+    const difficulties=x.difficulties&&difficult.value===x.difficulties.join(', ')?x.difficulties:splitList(difficult,8,100);
+    if(!difficulties)return;
     const result={summary:summary.value.trim(),advice:advice.value.trim(),revisit:terms,minutes:+time.value,
+      difficulties,next_step:nextStep.value.trim(),hypothesis:hypothesis?.value.trim()||'',
       mode:mode.value,outcome:outcome.value,effort:effort.value,material:source.value.trim(),link:chosen};
-    a.command({action:'finish',plan:ref(v),lesson_id:v.next.id,result,...(offer?{offer:offer.id}:{})},'today');
+    a.command({action:'finish',plan:ref(v),lesson_id:v.next.id,result,...proof.value(),...(offer?{offer:offer.id}:{})},'today');
   };
   return form;
 }

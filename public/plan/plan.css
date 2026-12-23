@@ -285,3 +285,57 @@ dialog p{margin-block:15px 24px}
   .hero p{color:var(--ink)}
   .wrap{width:100%}
 }
+
+.priorities{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.priorities label,.consent{display:flex;align-items:center;gap:10px;border-radius:12px;cursor:pointer;min-height:44px}
+.priorities label{padding:8px 12px;background:var(--wash);border:1px solid transparent}
+.priorities label:has(:checked){border-color:var(--sea);color:var(--sea);background:var(--pale)}
+.priorities input,.consent input{margin:0;flex:0 0 20px;min-height:20px;height:20px;width:20px;accent-color:var(--sea)}
+.consent{align-items:flex-start;padding-block:10px}
+.consent input{margin-block-start:.2em}
+.fields.targets{grid-template-columns:repeat(3,minmax(0,1fr))}
+.targets label input{margin-block-start:auto}
+.weekly{display:flex;flex-direction:column;gap:7px}
+.weekly+.weekly{padding-block-start:12px;border-block-start:1px solid var(--stroke)}
+.patterns{list-style:none}
+.patterns li{display:flex;gap:6px 16px;align-items:baseline;justify-content:space-between;flex-wrap:wrap;padding-block:10px}
+.patterns li+li{border-block-start:1px solid var(--stroke)}
+.stack:empty,.stack:not(:has(>*:not([hidden]))){display:none}
+@media(max-width:620px){.fields.targets{grid-template-columns:1fr}.priorities label{flex:1 1 128px}}
+
+.calLayout{display:grid;align-items:start;gap:var(--size);grid-template-columns:minmax(265px,1fr) minmax(0,1fr)}
+.monthNav{display:flex;gap:12px;align-items:center;justify-content:space-between}
+.monthNav select{text-transform:capitalize;text-align:center;font-weight:600}
+.calendarGrid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;font-variant-numeric:tabular-nums}
+.calendarGrid .day,.weekday{display:grid;place-items:center;text-align:center;min-block-size:42px;border-radius:10px;font-size:.94rem}
+.calendarGrid span.day,.weekday{color:var(--muted)}
+.calendarGrid .weekday{font-size:.85rem;min-block-size:24px;font-weight:610}
+.calendarGrid button{font-weight:610;position:relative;border:1px solid transparent}
+.calendarGrid button::after{content:'';position:absolute;bottom:3px;width:8px;height:2px;border-radius:8px;background:currentColor}
+.calendarGrid button[aria-pressed=true]{border-color:currentColor;box-shadow:0 0 0 2px var(--paper),0 0 0 4px var(--sea)}
+.calendarGrid button:focus-visible{outline:3px dashed var(--focus);outline-offset:5px}
+.calendar .next{background:var(--warm);color:var(--amber)}
+.calendar .coming{background:var(--wash);color:var(--ink)}
+.calendar .alreadyDone{background:var(--pale);color:var(--sea)}
+.calendarNotes{display:flex;flex-direction:column;gap:14px;background:var(--wash);border-radius:16px;padding:20px}
+.legend{display:flex;gap:6px;flex-wrap:wrap;font-size:.79rem}
+.legend span{padding:4px 8px;border-radius:8px}
+.event[open]{padding-block-end:18px}
+.event .summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(285px,100%),1fr));gap:18px}
+.event .summary>p:first-child,.event .summary>.hint:last-child{grid-column:1/-1}
+.event summary{font-size:1.05rem}
+:dir(rtl) .monthNav button .icon{transform:scaleX(-1)}
+@media(max-width:860px){
+  .daily>.stack{display:contents}
+  .daily>.stack:nth-child(1)>.panel:first-child{order:-3}
+  .daily>.stack:nth-child(2)>.panel:first-child{order:-2}
+  .daily>.stack:nth-child(2)>.panel:nth-child(2){order:-1}
+}
+@media(max-width:720px){
+  .calLayout{grid-template-columns:1fr}
+  .calendarGrid{gap:6px 4px}
+  .calendarGrid .day{font-size:.88rem;min-block-size:37px}
+  .calendarNotes{padding:16px}
+  .monthNav{gap:4px}
+  .monthNav select{font-size:.94rem;padding-inline:5px}
+}

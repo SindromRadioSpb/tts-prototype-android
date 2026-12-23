@@ -1,9 +1,17 @@
 import {Core,lang,localeNames,dictionary,t,el,div,p,hint,heading,eyebrow,row,card,field,area,select,input,
-  button,ref,daysField,weekday,date,minutes,material,text,library,fold,focus,confirmAction,info,fullDate} from './ui.js?v=1095';
+  button,ref,daysField,weekday,date,minutes,material,text,library,fold,focus,confirmAction,info,fullDate} from './ui.js?v=1097';
 
-import {picker} from './picker.js?v=1095';
+import {picker} from './picker.js?v=1097';
 
 dictionary({
+  profession:'Профессия или сфера занятий|Occupation or field|מקצוע או תחום עיסוק',
+  professionHelp:'Необязательно. Учитывается при поиске материалов.|Optional. Used to find relevant materials.|לא חובה. משמש לבחירת חומרים מתאימים.',
+  priorities:'Какие навыки важнее всего?|Which skills matter most?|מהן המיומנויות החשובות ביותר?',
+  customTargets:'Настроить знакомость слов|Set familiarity targets|הגדרת יעדי היכרות עם מילים',
+  adjustHelp:'Можно изменить начальную долю знакомых слов в процентах. Чем она выше, тем легче читать. Оставьте исходные значения, если только начинаете.|Adjust the starting percentage of familiar vocabulary. Higher means easier reading. If unsure, keep the defaults.|אפשר לשנות את אחוז המילים המוכרות ההתחלתי. אחוז גבוה מאפשר קריאה קלה יותר. אפשר להשאיר את ערכי הבסיס.',
+  targetOrder:'Укажите от 50 до 99%. Для комфортного чтения процент должен быть самым высоким, для вызова — самым низким.|Use 50–99%. Comfortable reading must have the highest target, challenge the lowest.|הזינו 50–99 אחוזים. בקריאה נינוחה האחוז הוא הגבוה ביותר ובאתגר הנמוך ביותר.',
+  resetTargets:'Вернуть 95, 85 и 72%|Restore 95, 85 and 72%|שחזור 95, 85 ו־72 אחוזים',
+  targetsDisplay:'Ориентиры знакомости|Vocabulary targets|יעדי היכרות',
   goal:'Чего хотите достичь?|What do you want to achieve?|מה היעד שלכם?',
   goalHint:'Опишите своими словами, где и как хотите применять иврит.|In your own words, where and how would you like to use Hebrew?|כתבו במילים שלכם איפה ואיך תרצו להשתמש בעברית.',
   level:'Мой уровень|Current level|הרמה שלי',
@@ -97,9 +105,11 @@ export function deadlineWarning(program){
 export function profile(program){
   const x=program;
   return div('profile',text(x.goal,'h2'),
-    p([t(x.level)+' → '+t(x.target),minutes(x.minutes),t(x.mode)].join(' · ')),
+    p([t(x.level)+(lang==='he'?' ← ':' → ')+t(x.target),minutes(x.minutes),t(x.mode)].join(' · ')),
     hint([x.weekdays.map(weekday).join(', '),x.zone,localeNames[x.locale]].join(' · ')),
     x.deadline&&p(t('deadline')+' · '+date(x.deadline,null,true),'hint'),
+    x.profession&&text(x.profession,'p'),x.priority_skills?.length>0&&p(x.priority_skills.map(k=>t(k)).join(' · ')),
+    x.targets&&hint([t('targetsDisplay'),...Core.modes.map(k=>t(k)+' '+x.targets[k]+'%')].join(' · ')),
     x.topics.length>0&&text(x.topics.join(' · '),'p'),x.preferences&&text(x.preferences,'p','hint'));
 }
 export function timeline(program,n=0,full=false){
@@ -154,6 +164,7 @@ function lessonFields(original,onAction,setup){
     return {mode:base.mode,minutes:time.value?+time.value:base.minutes,draft:{...base.info,skill:skill.value,keywords:tags}};
   },item=>{
     name.value=item.title;
+    if(!title.value.trim()&&item.title.length<=130){title.value=item.title;title.setCustomValidity('');}
     const u=item.link&&new URL(item.link,location.origin);
     address.value=u?Core.materialLink(u.pathname+u.search):'';
     name.setCustomValidity('');address.setCustomValidity('');
@@ -174,7 +185,11 @@ function lessonFields(original,onAction,setup){
     return {title:title.value.trim(),task:task.value.trim(),skill:skill.value,keywords:tags,
       module:module.value.trim(),source:name.value.trim(),link,...(time.value?{minutes:+time.value}:{})};
   }
-  return {root,title,data,renumber(i,locked,total){
+  return {root,title,data,chooseExisting(){
+    const choices=find.root.querySelector('[name=sources]');
+    choices.value='personal';choices.dispatchEvent(new Event('change'));
+    find.root.open=true;focus(find.root.querySelector('[name=query]'));
+  },renumber(i,locked,total){
     number.textContent=t('lesson',i+1);
     up.disabled=i===locked;down.disabled=i===total-1;
     for(const b of [up,down,drop])b.setAttribute('aria-label',b.textContent+' · '+number.textContent);
@@ -185,7 +200,7 @@ function emptyGoal(){
   return {goal:'',level:'start',target:'alef',topics:[],preferences:'',minutes:30,mode:'balanced',zone,
     locale:lang,start:Core.today(zone),deadline:'',weekdays:[0,1,2,3,4,5,6],lessons:[]};
 }
-export function editor(a,{edit=false,offer=null}={}){
+export function editor(a,{edit=false,offer=null,withMaterial=false}={}){
   const v=edit?a.board.plan:null;
   const original=offer?.payload.program||v?.program||emptyGoal();
   const n=v?.log.length||0;
@@ -195,6 +210,25 @@ export function editor(a,{edit=false,offer=null}={}){
   const preview=div('stack');
   preview.hidden=true;
   const goal=area('goal',original.goal,240,2,{required:true});
+  const occupation=input('profession',original.profession,{maxlength:150});
+  const priorities=el('fieldset',{class:'priorities'},el('legend',{},t('priorities')),
+    Core.skills.map(k=>el('label',{},input('priority_skills',k,{type:'checkbox',checked:original.priority_skills?.includes(k)}),el('span',{},t(k)))));
+  const selectedSkills=()=>new FormData(form).getAll('priority_skills');
+  const targetFields=Core.modes.map(k=>input('target_'+k,original.targets?.[k]??Core.defaults[k],
+    {min:50,max:99,required:true,type:'number',inputmode:'numeric'}));
+  const custom=fold(t('customTargets'),hint(t('adjustHelp')),
+    div('fields targets',targetFields.map((x,i)=>field(t(Core.modes[i])+' (%)',x))),
+    button(t('resetTargets'),()=>{
+      targetFields.forEach((x,i)=>{x.value=Core.defaults[Core.modes[i]];x.setCustomValidity('');});a.mark();
+    },'quiet','sync'));
+  function configured(){
+    const x=Object.fromEntries(Core.modes.map((k,i)=>[k,+targetFields[i].value]));
+    if(targetFields.some(n=>!n.validity.valid)||!(x.comfort>x.balanced&&x.balanced>x.challenge)){
+      invalid(targetFields[1],t('targetOrder'));return null;
+    }
+    return x;
+  }
+  for(const x of targetFields)x.addEventListener('input',()=>targetFields.forEach(y=>y.setCustomValidity('')));
   const level=select('level',original.level,Core.levels);
   const target=select('target',original.target,Core.levels);
   const topics=input('topics',original.topics.join(', '),{maxlength:640});
@@ -225,7 +259,9 @@ export function editor(a,{edit=false,offer=null}={}){
     if(!time.reportValidity())return null;
     const tags=splitList(topics,10,60);
     if(!tags)return null;
-    return {mode:mode.value,minutes:+time.value,info:{goal:chosen,title,level:level.value,topics:tags}};
+    const targets=configured();if(!targets)return null;
+    return {mode:mode.value,minutes:+time.value,info:{goal:chosen,title,level:level.value,topics:tags,profession:occupation.value.trim(),
+      priority_skills:selectedSkills(),targets}};
   }
   function append(item){
     const entry=lessonFields(item,async action=>{
@@ -260,16 +296,23 @@ export function editor(a,{edit=false,offer=null}={}){
     const first=items.map(append)[0];bulk.value='';bulkBox.open=false;update();a.mark();focus(first.title);
   },'secondary','import'));
   original.lessons.slice(n).forEach(append);update();
+  if(withMaterial)requestAnimationFrame(()=>{
+    if(!form.isConnected)return;
+    if(n+entries.length>=90)return message('tooMany');
+    const entry=append({skill:original.priority_skills?.[0]||'reading'});
+    update();a.mark();entry.chooseExisting();
+  });
   const close=()=>a.go(edit?'program':'today');
   form.append(div('intro',eyebrow(offer?t('proposals'):t('title')),heading(t(offer?'adjust':edit?'edit':'setGoal'),1),
     offer&&info(t('pendingUntil',offer.client,fullDate(offer.expires)),edit&&p(t('changeRemaining')))),
     card(heading(t('basics')),field(t('goal'),goal,t('goalHint')),
       div('fields',field(t('level'),level),field(t('target'),target)),
-      field(t('topics'),topics,t('topicsHint')),field(t('preferences'),pref,t('preferencesHint'))),
+      div('fields',field(t('profession'),occupation,t('professionHelp')),field(t('topics'),topics,t('topicsHint'))),
+      priorities,field(t('preferences'),pref,t('preferencesHint'))),
     card(heading(t('rhythm')),div('fields',field(t('lessonTime'),time),field(t('mode'),mode),
       field(t(n?'nextFrom':'fromDay'),start),field(t('deadline'),deadline)),daysField(original.weekdays),hint(t('scheduleHint')),
-      div('fields',field(t('zone'),zone),field(t('locale'),locale))),
-    card(heading(t('future')),hint(n?t('protected',n):t('goalExplain')),bulkBox,container,showError,add,
+      div('fields',field(t('zone'),zone),field(t('locale'),locale)),custom),
+    card(heading(t('future')),hint(n?t('protected',n):t('goalExplain')),withMaterial&&hint(t('useNew')),bulkBox,container,showError,add,
       library()),div('formActions',row(button(t('preview'),null,'primary','calendar',{type:'submit'}),button(t('cancel'),close,'quiet'))));
   body.append(form,preview);
   form.oninput=()=>a.mark();
@@ -288,8 +331,10 @@ export function editor(a,{edit=false,offer=null}={}){
     let dates;
     try{dates=Core.dates(start.value,weekdays,Math.max(1,future.length));}catch{return invalid(start,t('datesWrong'));}
     const first=n?v.program.start:start.value;
-    if(deadline.value&&deadline.value<first||dates.at(-1)>'2099-12-31')return invalid(deadline,t('datesWrong'));
-    const program={goal:goal.value.trim(),level:level.value,target:target.value,topics:tags,preferences:pref.value.trim(),
+    if(dates.at(-1)>'2099-12-31')return invalid(start,t('datesWrong'));
+    if(deadline.value&&deadline.value<first&&deadline.value!==v?.program.deadline)return invalid(deadline,t('datesWrong'));
+    const targets=configured();if(!targets)return;
+    const program={goal:goal.value.trim(),profession:occupation.value.trim(),priority_skills:selectedSkills(),targets,level:level.value,target:target.value,topics:tags,preferences:pref.value.trim(),
       minutes:+time.value,mode:mode.value,start:first,deadline:deadline.value,weekdays,zone:zone.value,locale:locale.value,
       lessons:[...locked.map(strip),...future]};
     const view={...program,lessons:[...locked,...future.map((x,i)=>({...x,date:dates[i]}))]};

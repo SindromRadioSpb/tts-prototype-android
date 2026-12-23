@@ -93,6 +93,14 @@ async function fits(page,name,save=true){
   assert.equal(await page.locator('header').evaluate(x=>getComputedStyle(x).backgroundColor==='rgba(0, 0, 0, 0)'),false);
   if(save&&page.context().browser()===chrome)await page.screenshot({path:path.join(out,name+'.png'),fullPage:true,caret:'initial'});
 }
+async function timing(page,label){
+  const data=await page.evaluate(async()=>{
+    await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done())));
+    const first=performance.getEntriesByType('navigation')[0];
+    return {response_ms:Math.round(first.responseStart),action_visible_ms:Math.round(performance.now())};
+  });
+  console.log('TIMING',label,JSON.stringify(data));
+}
 async function guest(browser,width,lang,theme){
   const c=await context(browser,width,lang,theme);
   const page=await c.newPage();
@@ -102,6 +110,7 @@ async function guest(browser,width,lang,theme){
   const auth=page.locator('a[href^="/api/auth/google/start"]');
   await auth.waitFor();assert.match(await auth.getAttribute('href'),/return=%2Fplan%2F/);
   assert.equal(await page.locator('html').getAttribute('dir'),lang==='he'?'rtl':'ltr');
+  await timing(page,'guest-'+width+'-'+lang);
   await fits(page,'guest-'+width+'-'+lang);
   await page.locator('header button').click();
   assert.equal(await page.locator('html').getAttribute('data-theme'),theme?'light':'dark');
@@ -240,9 +249,17 @@ async function scenario(){
   const b=name=>btn(page,name),f=name=>field(page,name);
   await page.goto(base+'/plan/?lang=ru');
   await b('Поставить цель').waitFor();
+  await timing(page,'account-empty');
   await fits(page,'empty');
   await b('Поставить цель').focus();await page.keyboard.press('Enter');
   await f('goal').fill('Проверка цели');
+  await f('profession').fill('Engineering');
+  await page.locator('[name=priority_skills][value=listening]').check();
+  await page.locator('summary').filter({hasText:'Настроить знакомость'}).click();
+  await f('target_comfort').fill('80');await b('Проверить план').click();
+  assert.equal(await f('target_balanced').evaluate(x=>x.validity.valid),false);
+  await f('target_comfort').fill('96');await f('target_balanced').fill('86');
+  await fits(page,'custom-targets');
   await f('level').selectOption('alef_plus');await f('target').selectOption('bet');
   await f('topics').fill('Тема А, тема Б');await f('preferences').fill('Проверка предпочтений');
   await b('Проверить план').click();await b('Сохранить цель').click();
@@ -252,6 +269,8 @@ async function scenario(){
   await legacyConsent(c,'Assistant1');
   await grant(c,'Assistant1');
   const current=await one(read);assert.equal(current.profile.goal,'Проверка цели');
+  assert.equal(current.profile.profession,'Engineering');assert.deepEqual(current.profile.priority_skills,['listening']);
+  assert.equal(current.profile.targets.balanced,86);
   assert.equal((await two(read)).error,'PLAN_ACCESS_REQUIRED');
   const start=new Date(Date.now()-4*86400000).toISOString().slice(0,10);
   const program={...current.profile,start,lessons:[1,2,3].map(i=>({
@@ -278,6 +297,19 @@ async function scenario(){
   assert.equal(moved.completed,0);
   await b('Начать занятие').click();
   await f('minutes').fill('15');await f('mode').selectOption('challenge');
+  const adapt=page.locator('details').filter({has:f('adapt_action')});
+  await adapt.locator('summary').click();
+  const prompts=new Set();
+  for(const action of ['simple','retell','terms','bilingual','drills','separateLesson']){
+    await f('adapt_action').selectOption(action);await f('adapt_level').selectOption('bet');
+    const prompt=await adapt.locator('textarea').inputValue();
+    assert.ok(prompt.includes('Бет')&&prompt.includes('Оригинал оставь без изменений'));
+    assert.ok(!prompt.includes('Утверждённая цель'));prompts.add(prompt);
+  }
+  assert.equal(prompts.size,6);
+  await f('appendAfter').check();
+  assert.match(await adapt.locator('textarea').inputValue(),/Сохрани все оставшиеся занятия/);
+  await fits(page,'adapt-choices');await adapt.locator('summary').click();
   await page.locator('.stages button').nth(1).click();
   await f('resume').fill('Место продолжения');
   await page.locator('.picker summary').first().click();
@@ -292,12 +324,15 @@ async function scenario(){
   assert.equal(continued.budget.minutes,10);assert.equal(continued.budget.fit.mode,'challenge');
   assert.equal((await one('read_study_profile',{section:'summary'})).error,'STUDY_ACCESS_REQUIRED');
   const result={summary:'Итог проверки',minutes:11,mode:'challenge',effort:'hard',outcome:'hint',advice:'Рекомендация',revisit:['повторение']};
+  Object.assign(result,{difficulties:['Общая трудность'],next_step:'Место продолжения',hypothesis:'Проверить гипотезу'});
   const r=await two('propose_learning_result',{expected:continued.expected,lesson_id:'s1',result});
   assert.equal(r.status,'pending');assert.equal((await load()).plan.log.length,0);
   await page.goto(base+'/plan/'+new URL(r.review_url).search);await f('summary').fill('Уточнённый итог');
   await b('Подтвердить итог').click();await b('Начать занятие').waitFor();
   const resume=await one(read);
   assert.equal(resume.next.id,'s2');assert.equal(resume.last.summary,'Уточнённый итог');
+  assert.equal(resume.last.hypothesis,'Проверить гипотезу');
+  assert.equal(resume.last.next_step,'Место продолжения');
   assert.equal(resume.last.from,'Assistant2');assert.equal(resume.checkpoint,null);
   await tab(page,'results');await fits(page,'results');
   await page.getByText('72% → 74%').waitFor();
@@ -368,7 +403,15 @@ async function scenario(){
   await tab(page,'results');await b('Отменить последний итог').click();
   await page.locator('dialog .danger').click();await page.getByText('1 / 3',{exact:true}).waitFor();
   assert.equal((await load()).plan.log.length,1);
-  await tab(page,'program');await b('Изменить программу').click();
+  await tab(page,'program');
+  const dates=page.locator('.calendarGrid button');
+  assert.ok(await dates.count()>=1);
+  await dates.first().focus();await page.keyboard.press('End');
+  assert.equal(await dates.last().getAttribute('aria-pressed'),'true');
+  await b('К ближайшему занятию').click();
+  assert.equal(await page.locator('.calendarGrid button.next').getAttribute('aria-pressed'),'true');
+  await fits(page,'calendar');
+  await b('Изменить программу').click();
   await f('goal').fill('Изменения ученика');
   await tab(page,'today');await page.locator('dialog .secondary').click();
   assert.equal(await f('goal').inputValue(),'Изменения ученика');
@@ -386,8 +429,52 @@ async function scenario(){
   await b('Сделать активным').waitFor();assert.equal((await two(read)).status,'NO_ACTIVE_PLAN');
   await b('Сделать активным').click();await page.locator('dialog .primary').click();
   await b('Начать занятие').waitFor();assert.equal((await one(read)).next.id,'s2');
-  await tab(page,'settings');await b('Новый план').click();await f('goal').fill('Проверка второй цели');
-  await page.locator('details summary').first().click();
+  await b('У меня меньше времени').click();
+  await page.waitForFunction(()=>document.activeElement?.name==='minutes');
+  assert.equal(await f('minutes').inputValue(),'15');
+  await tab(page,'today');await page.locator('dialog .danger').click();
+  await b('Подобрать материал').click();assert.ok(await f('query').isVisible());
+  await tab(page,'today');await b('Показать слова').click();
+  await b('Обновить сводку').waitFor();
+  await page.getByText('Отметили «Знаю»',{exact:true}).waitFor();
+  await fits(page,'word-summary');
+  // Existing guide exercise fixture. Verify the real scoring route, then let the account owner
+  // attach only the cumulative solved state. No raw answers or grades are trusted from chat.
+  const gkey='assistant:ao_'+'3'.repeat(24);
+  const chapter={title:'Fixture guide',source_name:'fixture',page:1,source_he:'אב',translation:'X',goal:'X',
+    explanation:'X',example:'X',question:'Fixture Q1',choices:['choice-1','choice-2'],correct:2,feedback:'X'};
+  await query("INSERT INTO learner_artifacts(user_id,artifact_key,updated_at,payload_json) VALUES(?,?,?,?)",
+    [uid,gkey,baseTime,JSON.stringify({texts:[{text_key:gkey,title:chapter.title,source_meta:{study_chapter:chapter},rows:[]}]})]);
+  await query("INSERT INTO learner_artifact_meta(user_id,artifact_key,title) VALUES(?,?,?)",[uid,gkey,chapter.title]);
+  const route=base+'/api/me/assistant/guides/'+encodeURIComponent(gkey);
+  const exercise=(await (await c.request.get(route)).json()).exercise;
+  assert.ok(exercise);
+  assert.equal((await c.request.post(route+'/attempt',{headers,data:{exercise,choice:1}})).status(),200);
+  await b('Подобрать материал').click();
+  await f('sources').selectOption('personal');await f('kind').selectOption('guide');
+  await b('Найти варианты').click();await b('Выбрать для занятия').click();
+  await b('Подвести итог').click();await f('summary').fill('Итог проверки');await f('minutes').fill('12');
+  await f('difficulties').fill('Общая трудность');
+  await b('Проверить упражнение в пособии').click();
+  await f('attachVerified').waitFor();assert.equal(await f('attachVerified').isChecked(),false);
+  await f('attachVerified').check();await fits(page,'exercise-verified');
+  await b('Подтвердить итог').click();await b('Начать занятие').waitFor();
+  const record=await one(read);
+  assert.equal(record.last.exercise.solved,false);assert.equal(record.budget.review_reason,'exercise');
+  assert.equal(record.recurring[0].count,2);assert.equal(record.last.exercise.stamp,undefined);
+  assert.doesNotMatch(JSON.stringify(record),/choice-1|choice-2|Fixture Q1/);
+  await tab(page,'results');await page.getByText('Повторяющиеся трудности',{exact:true}).waitFor();
+  await fits(page,'analysis');
+  await b('Отменить последний итог').click();await page.locator('dialog .danger').click();
+  await page.getByText('1 / 3',{exact:true}).waitFor();
+  await tab(page,'program');await b('Включить готовый материал в программу').click();
+  await f('query').last().waitFor();
+  assert.equal(await f('sources').last().inputValue(),'personal');
+  await tab(page,'settings');await page.locator('dialog .danger').click();
+  assert.equal((await load()).plan.program.lessons.length,3);
+  console.log('PASS priority skills, custom targets, six adaptation requests, shorter day, vocabulary summary, exercise provenance and repeat analysis');
+  await b('Новый план').click();await f('goal').fill('Проверка второй цели');
+  await page.locator('details summary').filter({hasText:'Вставить свою программу'}).click();
   await f('paste').fill('A — A1\nB — B2');
   await b('Добавить строки').click();
   await b('Ниже · Занятие 1').click();

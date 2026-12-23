@@ -1,6 +1,6 @@
 import {$,lang,keys,language,localeNames,storage,dictionary,t,el,div,p,hint,button,select,link,library,
-  focus,confirmAction} from './ui.js?v=1095';
-import {mainPage,offerPage,welcome} from './views.js?v=1096';
+  focus,confirmAction} from './ui.js?v=1097';
+import {mainPage,offerPage,welcome} from './views.js?v=1097';
 
 dictionary({
   skip:'К плану|Skip to plan|לתוכנית',
@@ -36,7 +36,7 @@ dictionary({
   removed:'План удалён|Plan deleted|התוכנית נמחקה',
   fresh:'Сверить с актуальным планом|Compare with latest plan|השוואה לתוכנית העדכנית'
 });
-const errors={PLAN_STALE:'changed',PLAN_PAUSED:'changed',HISTORY_PROTECTED:'changed',WRONG_LESSON:'changed',
+const errors={BAD_TARGETS:'targetOrder',EXERCISE_CHANGED:'exerciseChanged',PLAN_STALE:'changed',PLAN_PAUSED:'changed',HISTORY_PROTECTED:'changed',WRONG_LESSON:'changed',
   PLAN_NOT_FOUND:'notFound',BAD_PLAN_INPUT:'incorrect',BAD_MATERIAL_LINK:'address',BAD_SCHEDULE:'datesWrong',
   OFFER_UNAVAILABLE:'unavailable',PLAN_LIMIT:'limit',PLAN_TOO_LARGE:'tooLarge',PLAN_ACCESS_CHANGED:'accessChanged',
   PLAN_BUSY:'busy',SESSION:'signAgain',UNSURE:'checkSaved',SAVED:'savedRefresh',RATE:'wait'};

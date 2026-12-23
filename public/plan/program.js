@@ -74,20 +74,64 @@
   }
   // Starting preferences, not validated proficiency boundaries. Feedback affects future picks only.
   const defaults={comfort:95,balanced:85,challenge:72};
-  function calibration(mode,results){
+  function rating(mode,results,targets){
     const samples=results.filter(r=>r.mode===mode&&['easy','fit','hard'].includes(r.effort)).slice(-6);
     const easy=samples.filter(r=>r.effort==='easy').length;
     const hard=samples.filter(r=>r.effort==='hard').length;
     const delta=Math.max(-6,Math.min(6,(hard-easy)*2));
-    const target=Math.max(60,Math.min(99,defaults[mode]+delta));
-    return {mode,target,base:defaults[mode],delta:target-defaults[mode],samples:samples.length,easy,hard};
+    const base=targets[mode]??defaults[mode];
+    const target=Math.max(50,Math.min(99,base+delta));
+    return {mode,target,base,delta:target-base,samples:samples.length,easy,hard};
   }
-  function budget(minutes,mode,results){
-    const review=Math.max(1,Math.floor(minutes*.2));
+  function calibration(mode,results,targets=defaults){
+    const rows=modes.map(m=>rating(m,results,targets));
+    // Preserve the order even with adjacent custom targets. Resolve overlaps
+    // by narrowing the adjustment, never by moving a mode away from its base.
+    const [comfort,balanced,challenge]=rows;
+    balanced.target=Math.max(challenge.base+1,Math.min(comfort.base-1,balanced.target));
+    comfort.target=Math.max(comfort.target,balanced.target+1);
+    challenge.target=Math.min(challenge.target,balanced.target-1);
+    const row=rows[modes.indexOf(mode)];
+    return {...row,delta:row.target-row.base};
+  }
+  function budget(minutes,mode,results,targets=defaults){
+    const last=results.at(-1);
+    const reason=last?.exercise?.solved===false?'exercise':last?.outcome==='repeat'?'repeat':
+      last?.difficulties?.length&&last.effort==='hard'?'difficulty':null;
+    const review=Math.max(1,Math.floor(minutes*(reason ? .30 : .20)));
     const check=Math.max(1,Math.floor(minutes*.2));
-    const fit=calibration(mode,results);
+    const fit=calibration(mode,results,targets);
     const terms=Math.max(1,Math.min(10,Math.ceil(minutes/({comfort:10,balanced:6,challenge:4}[mode]))-Math.sign(fit.delta)));
-    return {minutes,review,practice:minutes-review-check,check,terms,fit};
+    return {minutes,review,practice:minutes-review-check,check,terms,fit,...(reason?{review_reason:reason}:{})};
   }
-  return Object.freeze({materialLink,modes,levels,skills,langs,dates,today,shift,calibration,budget});
+  // Repeated observations are self-reports. They never create a grade or a word mark.
+  function repeated(log,key){
+    const seen=new Map();
+    for(const row of log){
+      const once=new Set();
+      for(const s of row[key]||[]){
+        const label=s.normalize('NFC').trim().toLowerCase().replace(/[\u0591-\u05bd\u05bf-\u05c7]/gu,'').replace(/\s+/gu,' ');
+        if(!label||once.has(label))continue;
+        once.add(label);
+        const item=seen.get(label)||{term:s,count:0};
+        item.count++;item.at=row.at;
+        seen.set(label,item);
+      }
+    }
+    return [...seen.values()].sort((a,b)=>b.count-a.count||String(b.at).localeCompare(String(a.at)));
+  }
+  function trends(log,zone){
+    const weeks=new Map();
+    for(const {minutes,at,effort} of log){
+      const local=today(zone,Date.parse(at));
+      const date=new Date(local+'T00:00:00Z');
+      date.setUTCDate(date.getUTCDate()-date.getUTCDay());
+      const start=date.toISOString().slice(0,10);
+      const week=weeks.get(start)||{start,count:0,minutes:0,hard:0};
+      week.count++;week.minutes+=minutes;if(effort==='hard')week.hard++;
+      weeks.set(start,week);
+    }
+    return [...weeks.values()].sort((a,b)=>a.start.localeCompare(b.start));
+  }
+  return Object.freeze({defaults:Object.freeze(defaults),repeated,trends,materialLink,modes,levels,skills,langs,dates,today,shift,calibration,budget});
 });

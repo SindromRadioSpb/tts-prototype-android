@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.1096";
+const CACHE_VERSION = "v3.11.1097";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -474,14 +474,17 @@ const PRECACHE_URLS = [
   "/js/studio-topics.js?v=1009",
   "/js/studio-catalog.js?v=1094",
   "/plan/index.html",
-  "/plan/program.js?v=1095",
-  "/plan/ui.js?v=1095",
-  "/plan/views.js?v=1096",
-  "/plan/editor.js?v=1095",
-  "/plan/picker.js?v=1095",
-  "/plan/session.js?v=1096",
-  "/plan/app.js?v=1096",
-  "/plan/plan.css?v=1095",
+  "/plan/program.js?v=1097",
+  "/plan/ui.js?v=1097",
+  "/plan/views.js?v=1097",
+  "/plan/calendar.js?v=1097",
+  "/plan/adapt.js?v=1097",
+  "/plan/insights.js?v=1097",
+  "/plan/editor.js?v=1097",
+  "/plan/picker.js?v=1097",
+  "/plan/session.js?v=1097",
+  "/plan/app.js?v=1097",
+  "/plan/plan.css?v=1097",
   "/chatgpt/materials.js?v=1094",
   "/chatgpt/studio-picker.js?v=1094",
   "/db/local-db.js?v=1086",
