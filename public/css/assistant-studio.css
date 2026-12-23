@@ -11,6 +11,13 @@
 .lp-assistant-body { display: grid; gap: 12px; padding: 16px 18px 20px; }
 .lp-assistant-body p { margin: 0; line-height: 1.45; }
 .lp-assistant-steps { margin: 0; padding-inline-start: 22px; display: grid; gap: 6px; }
+.lp-connect-guide:not([hidden]) { display:grid; gap:14px; }
+.lp-connect-guide[hidden] { display:none; }
+.lp-connect-guide a.lp-assistant-link { max-width:100%; box-sizing:border-box; padding-block:8px; min-height:44px; white-space:normal; color:#fff; background:#146151; }
+.lp-connect-guide a.lp-assistant-link:hover { background:#103c36; }
+.lp-connect-links { display:flex; flex-wrap:wrap; gap:0 18px; }
+.lp-connect-links a { display:inline-flex; align-items:center; min-height:44px; text-underline-offset:3px; color:inherit; }
+.lp-assistant-manual summary { cursor:pointer; padding-block:9px; }
 .lp-assistant-copy { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-width: 0; }
 .lp-assistant-copy button, .lp-assistant-name button, .lp-assistant-list li button, .lp-assistant-send, .lp-assistant-off { flex: 0 0 auto; width: auto; }
 .lp-assistant-copy code { flex: 1 1 240px; min-width: 0; word-break: break-all; overflow-wrap: anywhere; padding: 8px 10px; border-radius: 8px;

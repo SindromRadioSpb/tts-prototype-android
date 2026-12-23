@@ -15,6 +15,32 @@ const mcp = JSON.parse(fs.readFileSync(path.join(dir, 'mcp.json'), 'utf8'));
 const oa = plugin.extensions['com.openai'];
 const HOST = 'https://linguistpro.kolosei.com';
 
+test('learner guide tracks exactly the public tool set and the reviewed listing in all three languages', () => {
+  const context = {window:{}};
+  require('node:vm').runInNewContext(fs.readFileSync(path.join(dir,'../../public/chatgpt/directory.js'),'utf8'),context);
+  const directory = context.window.LinguistProDirectory;
+  assert.equal(directory.version,plugin.version);
+  const expected = [...TOOLS,...require('../mediaqueue/mentorTools').tools(false)].map(t=>t.name).sort();
+  const inventory = [];
+  const translated = row => {
+    assert.equal(row.length,3);
+    for(const title of row)assert.ok(typeof title==='string' && title.trim());
+  };
+  for(const group of directory.groups){
+    translated(group.title); translated(group.note);
+    for(const [name,...translations] of group.tools){inventory.push(name); translated(translations);}
+  }
+  assert.deepEqual(inventory.sort(),expected);
+  const publicDir=path.join(dir,'../../public');
+  const url='https://chatgpt.com/plugins/plugin_asdk_app_6b1c03877ff0819196088765f24a56bc';
+  for(const file of ['chatgpt/index.html','assistant.html','support.html','js/assistant-studio.js']){
+    const html=fs.readFileSync(path.join(publicDir,file),'utf8');
+    assert.ok(html.includes(url),file);
+    if(file.endsWith('.html'))assert.ok(html.includes(oa.interface.displayName),file);
+  }
+  assert.deepEqual(fs.readFileSync(path.join(publicDir,'chatgpt/aleph.png')),fs.readFileSync(path.join(dir,oa.interface.logo)));
+});
+
 test('listing fields within the limits, no MCP/Plugin in the name', () => {
   const i = oa.interface;
   assert.ok(i.displayName.length <= 30 && i.shortDescription.length <= 30 && i.longDescription.length <= 4000 && i.developerName.length <= 80);

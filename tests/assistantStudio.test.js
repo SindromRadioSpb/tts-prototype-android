@@ -179,6 +179,23 @@ test('a failed order whose text is gone offers no retry; a refused retry says wh
   assert.match(dlg.querySelector('.lp-assistant-msg').textContent, /assistantPage\.error\.ORDER_STATE/);
 });
 
+test('Studio connects through the public listing, with manual MCP details opt-in and no scheduled task', async () => {
+  const { A, document }=boot({ 'GET /api/me/assistant':st({connection:null}) });
+  await A.load();
+  A.openConnect();
+  const dlg=document.querySelector('.lp-assistant-connect');
+  const card=dlg.querySelector('.lp-connect-guide a');
+  assert.equal(card.getAttribute('href'),'https://chatgpt.com/plugins/plugin_asdk_app_6b1c03877ff0819196088765f24a56bc');
+  assert.equal(card.getAttribute('rel'),'noopener noreferrer');
+  assert.equal(dlg.querySelector('.lp-connect-guide').hidden,false);
+  assert.equal(dlg.querySelector('details').hasAttribute('open'),false);
+  assert.equal(dlg.querySelector('details code').textContent,'https://lp.test/mcp/assistant');
+  assert.equal(dlg.querySelectorAll('.lp-assistant-copy').length,1);
+  assert.ok(dlg.querySelector('a[href="/assistant.html"]'));
+  assert.ok(dlg.querySelector('a[href="/chatgpt/#tools"]'));
+  assert.doesNotMatch(dlg.textContent,/schedulePhrase|scheduleLead/);
+});
+
 test('rename failure is shown, not swallowed', async () => {
   const { A, document } = boot({ 'GET /api/me/assistant': st(), 'GET /api/auth/me': me,
     'PATCH /api/me/assistant/connection': { status: 400, json: { ok: false, error: 'NAME_REQUIRED' } } });

@@ -5,21 +5,24 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>Иврит с ChatGPT · LinguistPro</title>
-<meta name="description" content="Разберите реплику в кафе, попробуйте диалог на иврите и создайте свой урок в LinguistPro через ChatGPT.">
+<meta name="description" content="Изучение иврита с ChatGPT и LinguistPro. Плагин Learn Hebrew with Kolosei.com поможет составить учебный план, подобрать тексты и видео и продолжить с места остановки.">
 <link rel="icon" href="/chatgpt/aleph.png">
-<link rel="stylesheet" href="/chatgpt/study.css?v=1094">
+<link rel="stylesheet" href="/chatgpt/study.css?v=1099">
 <script defer src="/chatgpt/materials.js?v=1094"></script>
-<script defer src="/chatgpt/study.js?v=1095"></script>
+<script defer src="/chatgpt/directory.js?v=1099"></script>
+<script defer src="/chatgpt/study.js?v=1099"></script>
 </head>
 <body>
 <header><a class="brand" href="/" dir="ltr"><img alt="" width="42" height="42" src="/chatgpt/aleph.png">LinguistPro</a>
 <nav aria-label="Language" dir="ltr"><a lang="ru" href="?lang=ru">Рус</a><a lang="en" href="?lang=en">EN</a><a lang="he" href="?lang=he">עברית</a></nav></header>
 <main>
 <section class="intro">
-<div><h1 data-t="title">Иврит с ChatGPT</h1>
+<div><div class="plugin-name"><bdi lang="en" dir="ltr">Learn Hebrew with Kolosei.com</bdi></div>
+<h1 data-t="title">Иврит с ChatGPT</h1>
 <p data-t="lead">Начните с заказа в кафе. Разберите фразу по словам, а затем попросите ChatGPT сыграть роль бариста.</p>
 <a class="action" href="https://chatgpt.com/plugins/plugin_asdk_app_6b1c03877ff0819196088765f24a56bc" target="_blank" rel="noopener noreferrer" data-t="connect">Подключить в ChatGPT</a>
 <a class="more" href="#examples" data-t="more">Выбрать пример ↓</a>
+<div class="guide-links"><a id="resume" href="?lang=ru&amp;plan=resume#examples" data-t="resume">Продолжить по плану</a><a id="guideLink" href="#tools" data-t="guideLink">Возможности плагина</a></div>
 </div>
 <article>
 <div class="scene"></div>
@@ -42,6 +45,14 @@
 <div class="sample">
 <div><h3 id="task"></h3><p id="result"></p><a id="try"></a><a id="alternate" hidden></a><p id="personalPlan" hidden><a href="/assistant.html?plan_access=2#mentor" data-t="access"></a></p></div>
 <div class="prompt">
+<div id="planOptions" hidden>
+  <label><span data-t="purpose"></span><select id="planAction"></select></label>
+  <div id="planPace" hidden>
+    <label><span data-t="duration"></span><select id="planMinutes"></select></label>
+    <label id="loadChoice"><span data-t="load"></span><select id="planMode"></select></label>
+    <label id="scopeChoice"><span data-t="scope"></span><select id="planScope"></select></label>
+  </div>
+</div>
 <div id="ownSource" hidden>
   <label><span id="actionTitle"></span><select id="action"></select></label>
   <label id="criteria" hidden><span id="searchTitle"></span><input type="search" id="query" dir="auto" maxlength="80" autocomplete="off"></label>
@@ -51,10 +62,20 @@
     <p id="attach" class="hint"></p>
   </div>
 </div>
-<p id="request" dir="auto"></p>
+<p id="request" dir="auto" tabindex="0"></p>
 <textarea id="manualCopy" dir="auto" readonly hidden aria-label="ChatGPT"></textarea>
 <button id="copy" type="button" data-t="copy">Скопировать запрос</button><span id="notice" role="status"></span></div>
 </div>
+</section>
+<section class="guide" id="tools" aria-labelledby="guideTitle" hidden>
+  <div>
+    <h2 id="guideTitle" data-t="guideLink"></h2>
+    <p class="byline"><bdi lang="en" dir="ltr">Learn Hebrew with Kolosei.com</bdi> · <bdi dir="ltr" id="release"></bdi></p>
+    <p id="guideIntro"></p>
+    <a href="/assistant.html?plan_access=2#mentor" data-t="access"></a>
+    <label class="technical"><input type="checkbox" id="technical"><span data-t="technical"></span></label>
+  </div>
+  <div id="groups"></div>
 </section>
 <section class="steps"><h2 data-t="how">Как начать</h2><ol><li data-t="one"></li><li data-t="two"></li><li data-t="three"></li></ol>
 <a class="action" href="https://chatgpt.com/plugins/plugin_asdk_app_6b1c03877ff0819196088765f24a56bc" target="_blank" rel="noopener noreferrer" data-t="open">Открыть плагин в ChatGPT</a>

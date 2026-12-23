@@ -80,7 +80,32 @@ nav a{font-size:15px;padding:0 8px}
 #ownSource:not([hidden]){border-bottom:1px solid #cbd8d2;margin-bottom:16px}
 #alternate:not([hidden]){display:block;margin-top:14px}
 #ownSource .hint{margin:0 0 16px}
-#request{overflow-wrap:anywhere;max-height:16rem;overflow:auto}
+#request{overflow-wrap:anywhere}
+#ownSource:not([hidden]) ~ #request{max-height:16rem;overflow:auto}
 #try.studio{display:inline-block;text-decoration:none;font-weight:600;border:1px solid #146151;border-radius:8px;padding:11px 15px}
 #copy:disabled{opacity:.5;cursor:default}
 #manualCopy{min-height:150px;margin-bottom:10px}
+.plugin-name,.byline{color:#146151;font-size:16px;font-weight:600}
+.plugin-name{margin-bottom:12px}
+.guide-links{display:flex;gap:4px 20px;flex-wrap:wrap;margin-top:12px;font-size:15px}
+.guide-links a,.guide a{display:inline-flex;min-height:40px;align-items:center}
+#planOptions label{display:grid;gap:5px;min-width:0;font-size:15px;font-weight:600;margin-bottom:12px}
+#planPace{display:grid;grid-template-columns:1fr 1.5fr;gap:0 12px}
+#planPace label:first-child:has(+[hidden]),#scopeChoice{grid-column:1/-1}
+#planOptions{border-bottom:1px solid #cbd8d2;margin-bottom:16px}
+.guide{display:grid;grid-template-columns:minmax(0, .85fr) minmax(0,1.15fr);gap:6%;border-bottom:1px solid #cbd8d2;padding:42px 0}
+.guide p{margin:14px 0}
+.guide .technical{display:flex;gap:8px;align-items:center;min-height:44px;font-size:15px;cursor:pointer}
+.technical input{width:20px;height:20px;accent-color:#146151;margin:0;flex-shrink:0}
+#groups details{border-top:1px solid #c2d4cd}
+#groups details:last-child{border-bottom:1px solid #c2d4cd}
+#groups summary{padding:14px 0;cursor:pointer;font-weight:600}
+#groups summary::marker{color:#146151}
+#groups details[open] summary{color:#146151}
+#groups p{font-size:16px;color:#365958;margin:0}
+#groups ul{margin:12px 0 20px;padding-inline-start:21px}
+#groups li{padding-inline-start:1px;margin:8px 0}
+#groups code{display:none;font:14px/1.5 monospace;color:#365958;overflow-wrap:anywhere;text-align:match-parent}
+#groups.with-names code{display:block}
+@media(max-width:1040px){#planPace{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:800px){.guide{grid-template-columns:minmax(0,1fr);gap:18px;padding:28px 0}.guide-links{gap:0 16px}}

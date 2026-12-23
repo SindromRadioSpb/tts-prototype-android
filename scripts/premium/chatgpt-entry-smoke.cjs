@@ -15,7 +15,7 @@ async function check() {
   let browser;
   try {
     browser = await chromium.launch({channel:process.env.CHROME_CHANNEL || 'chrome'});
-    for (const [lang,width] of [['ru',1440],['ru',390],['he',360],['en',320]]) {
+    for (const [lang,width] of [['ru',1440],['ru',380],['he',360],['en',320]]) {
       const p = await browser.newPage({viewport:{width,height:900},serviceWorkers:'block',locale:lang});
       p.setDefaultTimeout(8000);
       const errors = [];
@@ -88,8 +88,53 @@ async function check() {
       assert.match(plan,/одну тему для трёх занятий|one theme for three lessons|נושא אחד לשלושה שיעורים/);
       assert.match(plan,/Дождись моего подтверждения|Wait for my confirmation|חכה לאישור שלי/);
       assert.equal(await p.locator('#try').getAttribute('href'),'/plan/?lang='+lang);
+      assert.equal(await p.locator('#release').textContent(),'1.4.0');
+      assert.equal(await p.locator('#groups details').count(),8);
+      assert.equal(await p.locator('#groups code').count(),47);
+      await p.locator('#resume').click();
+      assert.equal(await p.locator('#planAction').inputValue(),'resume');
+      await p.selectOption('#planMinutes','15');
+      await p.click('#copy');
+      assert.match(await p.evaluate(()=>window.copied),/15/);
+      await p.selectOption('#planAction','find');
+      assert.equal(await p.locator('#planScope').inputValue(),'public');
+      await p.selectOption('#planScope','personal');
+      const recommendations=new Set();
+      for(const mode of ['comfort','balanced','challenge']){
+        await p.selectOption('#planMode',mode);
+        await p.click('#copy');
+        const copied=await p.evaluate(()=>window.copied);
+        assert.ok(copied.includes('15'));
+        for (const id of ['planMode','planScope']) assert.ok(copied.toLowerCase().includes((await p.locator('#'+id+' option:checked').textContent()).toLowerCase()));
+        recommendations.add(copied);
+        await fits();
+      }
+      assert.equal(recommendations.size,3);
+      await p.locator('.sample').screenshot({path:path.join(out,lang+width+'-find.png')});
+      await p.selectOption('#planAction','finish');
+      assert.equal(await p.locator('#planPace').isVisible(),false);
+      assert.match(await p.locator('#request').textContent(),/подтверждения|confirm|לאישור/);
+      await buttons.first().click();
+      assert.equal(await p.locator('#planOptions').isVisible(),false);
+      assert.equal(await p.locator('#personalPlan').isVisible(),false);
+      await p.goto(origin+'/chatgpt/?lang='+lang+'&plan=resume#examples');
+      assert.equal(await p.locator('#planAction').inputValue(),'resume');
+      await p.locator('#guideLink').click();
+      await p.locator('#groups summary').first().focus();
+      await p.keyboard.press('Enter');
+      assert.equal(await p.locator('#groups details[open] li').count(),4);
+      assert.equal(await p.locator('#groups code:visible').count(),0);
+      await p.locator('#technical').check();
+      assert.equal(await p.locator('#groups code:visible').count(),4);
+      for (const summary of (await p.locator('#groups summary').all()).slice(1)) await summary.click();
+      assert.equal(await p.locator('#groups code:visible').count(),47);
+      await fits();
       await p.goto(origin+'/assistant.html');
       assert.equal(await p.locator('#apPublicChat').getAttribute('href'),listing);
+      assert.equal(await p.locator('#apDirectory strong').textContent(),'Learn Hebrew with Kolosei.com');
+      await p.click('[data-ap-sample="resume"]');
+      await p.click('#apExampleCopy');
+      assert.match(await p.evaluate(()=>window.copied),/20/);
       await p.locator('#apPublicChat').waitFor();
       assert.equal(await p.locator('.ap-plan a').getAttribute('href'),'/plan/');
       assert.equal(await p.locator('#apPlan').textContent(),{ru:'Мой учебный план',en:'My learning plan',he:'תוכנית הלימודים שלי'}[lang]);
@@ -97,10 +142,14 @@ async function check() {
       await p.reload();
       await p.locator('#apSettings').waitFor();
       assert.equal(await p.locator('#apSettings').getAttribute('href'),listing);
+      assert.match(await p.locator('#apProviderHelp').textContent(),/Learn Hebrew with Kolosei\.com/);
       await p.locator('[value=claude]').check();
       assert.equal(await p.locator('#apSettings').getAttribute('href'),'https://claude.ai/settings/connectors');
       await p.locator('[value=other]').check();
       assert.equal(await p.locator('#apSettings').isVisible(),false);
+      await p.goto(origin+'/support.html');
+      assert.equal(await p.locator('a[href="'+listing+'"]').count(),2);
+      assert.equal(await p.locator('a[href$="#tools"]').count(),2);
       assert.deepEqual(errors,[]);
       console.log('PASS',lang,width);
       await p.close();

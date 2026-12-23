@@ -12,26 +12,33 @@ button{background:#155c51;color:white;cursor:pointer;padding:12px 18px}button:fo
 </style>
 <main>
 <h1>Первый урок в ChatGPT</h1>
+<p><a href="https://chatgpt.com/plugins/plugin_asdk_app_6b1c03877ff0819196088765f24a56bc">Learn Hebrew with Kolosei.com</a> · 1.4.0 · опубликовано 23 декабря 2026 года</p>
 <p>Предложите пяти ученикам открыть <a href="https://linguistpro.kolosei.com/chatgpt/?lang=ru">пример</a>, подключить плагин и сделать личный урок из <a href="https://linguistpro.kolosei.com/review/sample-photo.png">фото</a>. Запустите таймер при переходе в каталог и остановите, когда ученик откроет первую понятную строку в Читальном зале.</p>
 <p>Без имён, содержимого чатов и адресов учеников. Значения остаются в этой вкладке до закрытия. Скачайте результат до выхода. Оставляйте неизвестные значения пустыми.</p>
 <section><table><thead><tr><th>Попытка</th><th>Устройство</th><th>Последний шаг</th><th>Секунды до урока</th><th>Вернулся на следующий день</th></tr></thead><tbody id="runs"></tbody></table></section>
 <output id="result" aria-live="polite"></output>
 <h2>Видимость в каталоге</h2>
-<p>23 декабря 2026 года, ChatGPT на русском, профиль с двумя личными подключениями. Позиция публичной карточки среди загруженных результатов. Новую выборку снимайте на 7-й и 30-й день после обновления карточки. Введите 0, если плагин не найден. Отдельно повторите в новом профиле.</p>
-<section><table><thead><tr><th>Запрос</th><th>23 декабря</th><th>День 7</th><th>День 30</th></tr></thead><tbody id="rank"></tbody></table></section>
+<p>Позиция публичной карточки среди загруженных результатов в русскоязычном профиле издателя с двумя личными подключениями. Введите 0, если карточки нет. При отсутствии замера оставьте поле пустым. Для другого профиля сохраните отдельный отчёт.</p>
+<label>Профиль для новых замеров <select id="profile"><option value="unknown">Не указан</option><option value="publisher">Издатель</option><option value="clean">Без личных плагинов</option></select></label>
+<section><table><thead><tr><th>Запрос</th><th>До выпуска</th><th>23.12.2026 · 1.4.0</th><th>30.12.2026 · 7 дней</th><th>22.01.2027 · 30 дней</th></tr></thead><tbody id="rank"></tbody></table></section>
 <h2>Панель издателя</h2>
-<p>Зафиксируйте один период из <a href="https://platform.openai.com/plugins/manage/plugin_asdk_app_6b1c03877ff0819196088765f24a56bc/usage">аналитики OpenAI</a>. Удержание указывайте лишь для завершённой когорты.</p>
+<p>Укажите период, фактически доступный в <a href="https://platform.openai.com/plugins/manage/plugin_asdk_app_6b1c03877ff0819196088765f24a56bc/usage">аналитике OpenAI</a>. При запуске отчёт заканчивался 21 декабря. Удержание указывайте лишь для завершённой когорты. Если данных нет, не ставьте ноль.</p>
 <div id="metrics"></div>
 <button id="save">Скачать результаты JSON</button>
 </main>
 <script>
 const runs=document.getElementById('runs'), rank=document.getElementById('rank');
 const baseline=[["Hebrew",43,38],["learn Hebrew",9,9],["Hebrew study",11,10],["иврит",1,0],["עברית",10,0],["LinguistPro",3,1]];
+const launch=[["Hebrew",47,2],["learn Hebrew",14,1],["Hebrew study",16,15],["иврит",2,1],["עברית",9,4],["LinguistPro",3,3],["изучение иврита",0,0]];
 const select=(name,items)=>'<select aria-label="'+name+'"><option value="">—</option>'+items.map(x=>'<option>'+x+'</option>').join('')+'</select>';
 for(let i=1;i<=5;i++){
   runs.insertAdjacentHTML('beforeend','<tr><th>'+i+'</th><td>'+select('Устройство '+i,['ПК','iPhone','Android','Другое'])+'</td><td>'+select('Последний шаг '+i,['Каталог','Вход','Подключение','Запрос','Ссылка','Урок открыт'])+'</td><td><input type="number" min="1" disabled aria-label="Секунды '+i+'"></td><td>'+select('Возврат '+i,['Да','Нет'])+'</td></tr>');
 }
-for(const [q,n,p] of baseline)rank.insertAdjacentHTML('beforeend','<tr><th>'+q+'</th><td>'+(p||'Нет')+' / '+n+'</td>'+[7,30].map(d=>'<td><input type="number" min="0" aria-label="'+q+' день '+d+'"></td>').join('')+'</tr>');
+const place=row=>!row?'Нет замера':!row[1]?'Пустая выдача':(row[2]||'Нет')+' / '+row[1];
+for(const row of launch){
+ const q=row[0];
+ rank.insertAdjacentHTML('beforeend','<tr><th>'+q+'</th><td>'+place(baseline.find(item=>item[0]===q))+'</td><td>'+place(row)+'</td>'+[7,30].map(d=>'<td><input type="number" min="0" aria-label="'+q+' день '+d+'"></td>').join('')+'</tr>');
+}
 for(const [label,type] of [['Начало','date'],['Конец','date'],['Установки','number'],['Первое использование, %','percent'],['Активные за неделю','number'],['Удержание, %','percent'],['Ошибки, %','percent'],['Задержка P95, мс','number']]){
  const field=document.createElement('input');field.type=type==='percent'?'number':type;
  if(type!=='date')field.min='0';
@@ -52,7 +59,7 @@ function summary(){
 document.addEventListener('input',summary);summary();
 document.getElementById('save').onclick=()=>{
  if([...document.querySelectorAll('input')].some(i=>!i.reportValidity()))return;
- const data={pilot:summary(),baseline,measurements:Object.fromEntries([...document.querySelectorAll('#rank input,#metrics input')].map(i=>[i.getAttribute('aria-label')||i.parentNode.textContent,i.value||null]))};
+ const data={version:'1.4.0',published:'2026-12-23',profile:document.getElementById('profile').value,pilot:summary(),baseline,launch,measurements:Object.fromEntries([...document.querySelectorAll('#rank input,#metrics input')].map(i=>[i.getAttribute('aria-label')||i.parentNode.textContent,i.value||null]))};
  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));a.download='linguistpro-pilot.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1500);
 };
 </script></html>

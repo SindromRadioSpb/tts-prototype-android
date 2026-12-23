@@ -12,6 +12,13 @@
     lead:['Начните с заказа в кафе. Разберите фразу по словам, а затем попросите ChatGPT сыграть роль бариста.','Start with a café order. Explore the words, then ask ChatGPT to play the barista.','מתחילים בהזמנה בבית קפה. בוחרים מילה כדי להבין אותה ואז מבקשים מ־ChatGPT לשחק את תפקיד הבריסטה.'],
     connect:['Подключить в ChatGPT','Connect in ChatGPT','חיבור ב־ChatGPT'],
     more:['Выбрать пример ↓','Try an example ↓','בחירת דוגמה ↓'],
+    resume:['Продолжить по плану','Resume my plan','המשך לפי התוכנית'],
+    guideLink:['Возможности плагина','What the plugin can do','מה אפשר לעשות עם התוסף'],
+    technical:['Показать названия инструментов','Show tool identifiers','הצגת שמות הכלים'],
+    purpose:['Что вы хотите сделать?','What would you like to do?','מה תרצו לעשות?'],
+    duration:['Время на занятие','Study time','זמן ללימוד'],
+    load:['Нагрузка','Difficulty','רמת קושי'],
+    scope:['Где искать','Where to look','היכן לחפש'],
     hint:['Нажмите на слово, чтобы увидеть перевод','Select a word to see what it means','לחצו על מילה כדי לראות את פירושה'],
     line:['Можно кофе без сахара?','Could I have coffee without sugar?','אפשר קפה בלי סוכר?'],
     sources:['Выберите пример, скопируйте запрос и вставьте его в ChatGPT.','Choose an example, copy the prompt and paste it into ChatGPT.','בחרו דוגמה, העתיקו את הבקשה והדביקו אותה בשיחה עם ChatGPT.'],
@@ -21,12 +28,12 @@
     subtitle:['Реплика из видео','Line from the video','משפט מהסרטון'],
     choose:['Что хотите попробовать?','What would you like to try?','מה תרצו לנסות?'],
     copy:['Скопировать запрос','Copy prompt','העתקת הבקשה'],
-    copied:['Скопировано. Вставьте в чат с LinguistPro.','Copied. Paste into your chat with LinguistPro.','הבקשה הועתקה. הדביקו אותה בשיחה עם LinguistPro.'],
+    copied:['Скопировано. Вставьте в чат с Learn Hebrew with Kolosei.com.','Copied. Paste into a chat with Learn Hebrew with Kolosei.com.','הבקשה הועתקה. הדביקו אותה בשיחה עם Learn Hebrew with Kolosei.com.'],
     select:['Скопируйте выделенный текст вручную.','Copy the selected text manually.','העתיקו את הטקסט המסומן.'],
     how:['Как начать','Getting started','איך מתחילים'],
-    one:['Скопируйте пример и откройте карточку LinguistPro в ChatGPT. Выберите «Подключить».','Copy a prompt, open LinguistPro in ChatGPT and select Connect.','העתיקו בקשה, פתחו את LinguistPro ב־ChatGPT ובחרו בחיבור.'],
+    one:['Скопируйте запрос. Откройте Learn Hebrew with Kolosei.com в ChatGPT и нажмите «Подключить».','Copy a prompt. Open Learn Hebrew with Kolosei.com in ChatGPT and select Connect.','העתיקו בקשה. פתחו את Learn Hebrew with Kolosei.com ב־ChatGPT ובחרו בחיבור.'],
     two:['Войдите в LinguistPro через Google. Проверьте аккаунт и разрешите доступ, если согласны с условиями.','Sign in to LinguistPro with Google. Check your account and review what you are sharing before allowing access.','היכנסו ל־LinguistPro דרך Google. בדקו את החשבון ואת ההרשאות לפני מתן גישה.'],
-    three:['В чате выберите LinguistPro и вставьте запрос. Для урока по фото приложите изображение. Готовый урок откройте по ссылке из ответа.','Choose LinguistPro in chat and paste your prompt. Attach the image for a photo lesson. Follow the link in the reply to open a saved lesson.','בחרו ב־LinguistPro בשיחה והדביקו את הבקשה. לשיעור מתמונה צרפו צילום. פתחו את השיעור השמור בקישור שבתשובה.'],
+    three:['Выберите подключённый плагин в чате и вставьте запрос. Для урока по фото приложите снимок. План и итоги утверждайте по ссылке на сайте.','Choose the connected plugin in chat and paste the prompt. Attach the picture for a photo lesson. Follow the link to review plans and lesson summaries on the site.','בחרו בתוסף המחובר בשיחה והדביקו את הבקשה. לשיעור מתמונה צרפו צילום. פתחו את הקישור כדי לאשר תוכניות וסיכומים באתר.'],
     open:['Открыть плагин в ChatGPT','Open plugin in ChatGPT','פתיחת התוסף ב־ChatGPT'],
     privacy:['Для примеров на этой странице вход не нужен. Личные уроки требуют облачного хранения. Перед отправкой фото скройте имена и личные данные.','You can try these examples without signing in. Private lessons require cloud storage. Hide personal details before sharing a photo.','הדוגמאות כאן זמינות ללא כניסה. שיעורים אישיים דורשים אחסון בענן. הסתירו פרטים אישיים לפני שיתוף צילום.'],
     account:['Мой ИИ-ассистент','My AI assistant','העוזר שלי'],
@@ -36,8 +43,13 @@
   document.documentElement.dir = lang === 'he' ? 'rtl' : 'ltr';
   byId('topics').setAttribute('aria-label',pick(labels.choose));
   document.title = pick(labels.title) + ' · LinguistPro';
-  document.querySelector('meta[name=description]').content = pick(labels.lead);
+  document.querySelector('meta[name=description]').content = pick([
+    'Изучение иврита с ChatGPT и LinguistPro. Плагин Learn Hebrew with Kolosei.com поможет составить учебный план, подобрать тексты и видео и продолжить с места остановки.',
+    'Learn Hebrew with Kolosei.com in ChatGPT. Make a study plan, choose texts and videos, and resume where you left off with LinguistPro.',
+    'לימוד עברית עם Learn Hebrew with Kolosei.com ב־ChatGPT. תכננו שיעורים, בחרו טקסטים וסרטונים והמשיכו מאותה נקודה עם LinguistPro.'
+  ]);
   document.querySelector('nav a[lang="'+lang+'"]').setAttribute('aria-current','page');
+  byId('resume').href='?lang='+lang+'&plan=resume#examples';
   document.querySelectorAll('[data-t]').forEach(el => el.textContent = pick(labels[el.dataset.t]));
   const words = [
     [['эфша́р','efshár','efshár'], ['можно','may I have','האם ניתן']],
@@ -90,6 +102,85 @@
       ['הסרטונים שלי','חומרי הסטודיו שלכם עם וידאו, כולל שיעורי YouTube. בחרו סרטון או בקשו המלצה מ־ChatGPT.','','בחירת סרטון בסטודיו']]
   ];
   const R=window.StudyRequests, t=R.t;
+  const planIndex=topics.findIndex(([url])=>url.startsWith('/plan/'));
+  const planActions={
+    create:['Составить план','Make a plan','יצירת תוכנית'],
+    resume:labels.resume,
+    find:['Подобрать материал','Find study material','התאמת חומר לימוד'],
+    finish:['Подвести итог занятия','Review a session','סיכום שיעור']
+  };
+  const modes={
+    comfort:['Комфортное чтение','Comfortable reading','קריאה נינוחה'],
+    balanced:['Оптимальная нагрузка','Balanced practice','עומס מאוזן'],
+    challenge:['Вызов','Challenge','אתגר']
+  };
+  const sources={
+    public:['Открытые материалы','Public materials','חומרים ציבוריים'],
+    personal:['Только мои материалы','My materials only','רק החומרים שלי'],
+    all:['Открытые и мои материалы','Public and personal materials','חומרים ציבוריים ואישיים']
+  };
+  function options(id, entries) {
+    for(const [key,names] of Object.entries(entries))byId(id).add(new Option(pick(names),key));
+  }
+  options('planAction',planActions);
+  options('planMode',modes);
+  options('planScope',sources);
+  byId('planMode').value='balanced';
+  for(const n of [5,10,15,20,30,45,60,90])byId('planMinutes').add(new Option(n+t(' мин',' min',' דקות'),String(n)));
+  byId('planMinutes').value='20';
+  const planAccess=t('Если для этого нужен доступ, дай ссылку на настройки.','If you need access, link me to the settings.','אם נדרשת הרשאה, שלח קישור להגדרות.');
+  function updatePlan(){
+    const task=byId('planAction').value;
+    const minutes=byId('planMinutes').value;
+    const scope=pick(sources[byId('planScope').value]),mode=pick(modes[byId('planMode').value]);
+    const [,result,first]=pick(topics[planIndex].slice(1));
+    let intro=result, prompt=first;
+    byId('planPace').hidden=!['resume','find'].includes(task);
+    byId('loadChoice').hidden=byId('scopeChoice').hidden=task!=='find';
+    if(task==='resume'){
+      intro=t('В новом чате наставник увидит ваш активный план, сохранённое место и подтверждённые итоги, если вы разрешили доступ.','With your permission, a new chat can pick up your active plan, saved place and confirmed results.','באישורכם אפשר להמשיך בשיחה חדשה לפי התוכנית הפעילה, נקודת העצירה והתוצאות שאישרתם.');
+      prompt=t('Продолжим обучение. Посмотри мой активный план в LinguistPro, последнее подтверждённое занятие и место остановки. Сегодня у меня '+minutes+' мин. Предложи следующий шаг. Если плана нет, спроси о моей цели.',
+        'Let’s continue. Check my active LinguistPro plan, last confirmed session and saved place. I have '+minutes+' minutes today. Suggest the next step. If there is no plan, ask about my goal.',
+        'נמשיך ללמוד. בדוק את התוכנית הפעילה שלי ב־LinguistPro, את השיעור האחרון שאישרתי ואת נקודת העצירה. יש לי היום '+minutes+' דקות. הצע את הצעד הבא. אם אין תוכנית, שאל על המטרה שלי.');
+    }else if(task==='find'){
+      intro=t('Выберите время и нагрузку. Для подбора по своим материалам разрешите доступ к каталогу. Знакомые слова и прогресс открываются отдельно.',
+        'Choose a duration and difficulty. Share your catalog to include personal items. Word knowledge and progress have separate permissions.',
+        'בחרו זמן ורמת קושי. לשימוש בחומרים אישיים שתפו את הקטלוג. למילים מוכרות ולהתקדמות יש הרשאות נפרדות.');
+      prompt=t('У меня '+minutes+' минут. Подбери материал по цели моего плана в LinguistPro в режиме «'+mode+'». Используй '+scope.toLowerCase()+'. Объясни выбор. Если данные о знакомых словах неполные, не выводи процент. Подожди, пока я выберу материал.',
+        'I have '+minutes+' minutes. Suggest material for my LinguistPro goal using “'+mode+'”. Limit the search to “'+scope+'”. Explain your suggestion. With incomplete vocabulary data, omit percentages. Wait for my choice.',
+        'התאם חומר למטרה שלי ב־LinguistPro לתרגול של '+minutes+' דקות. רמת הקושי היא ״'+mode+'״. המקורות שבחרתי הם ״'+scope+'״. הסבר את ההמלצה. אם חסרים נתוני מילים, אל תציג אחוזים. חכה לבחירתי.');
+    }else if(task==='finish'){
+      intro=t('Попросите об этом в конце занятия. Проверьте итог на сайте. Занятие завершится после вашего подтверждения.','Ask at the end of the session. Review the result on the site. Only your confirmation completes the session.','בקשו זאת בסוף השיעור. בדקו את הסיכום באתר. השיעור יסתיים רק לאחר אישורכם.');
+      prompt=t('Помоги подвести итог занятия по моему активному плану в LinguistPro. Спроси, сколько времени я занимался, что получилось и насколько было сложно. Предложи, что повторить. Дай ссылку для подтверждения итога на сайте.',
+        'Help me review my session in the active LinguistPro plan. Ask how long I studied, what went well and how difficult it was. Suggest what to review. Link me to the site to confirm the result.',
+        'עזור לי לסכם את השיעור בתוכנית הפעילה שלי ב־LinguistPro. שאל כמה זמן למדתי, מה הצלחתי לעשות ומה הייתה רמת הקושי. הצע על מה לחזור ושלח קישור לאישור הסיכום באתר.');
+    }
+    byId('result').textContent=intro;
+    byId('request').textContent=prompt+' '+planAccess;
+  }
+  function renderTools(){
+    const catalog=window.LinguistProDirectory;
+    if(!catalog){byId('guideLink').hidden=true;return;}
+    const count=catalog.groups.reduce((n,g)=>n+g.tools.length,0);
+    byId('release').textContent=catalog.version;
+    byId('guideIntro').textContent=t('В плагине '+count+' инструментов. Попросите о помощи своими словами. ChatGPT сам выберет нужное действие.','The plugin has '+count+' tools. Ask in your own words and ChatGPT will choose the right one.','בתוסף '+count+' כלים. כתבו מה אתם רוצים לעשות ו־ChatGPT יבחר את הכלי המתאים.');
+    for(const group of catalog.groups){
+      const section=document.createElement('details'),summary=document.createElement('summary');
+      const note=document.createElement('p'), list=document.createElement('ul');
+      summary.textContent=pick(group.title);
+      note.textContent=pick(group.note);
+      for(const [id,...names] of group.tools){
+        const row=document.createElement('li'),code=document.createElement('code');
+        code.dir='ltr';code.textContent=id;
+        row.append(pick(names),code);list.append(row);
+      }
+      section.append(summary,note,list);byId('groups').append(section);
+    }
+    const toggle=()=>byId('groups').classList.toggle('with-names',byId('technical').checked);
+    byId('technical').onchange=toggle;toggle();
+    byId('tools').hidden=false;
+  }
+  renderTools();
   const controls=['action','query','level','phrase'];
   const drafts=new Map();
   let current;
@@ -112,6 +203,7 @@
     byId('manualCopy').hidden=true;
     byId('manualCopy').value='';
     byId('notice').textContent='';
+    if(!byId('planOptions').hidden){updatePlan();return;}
     if(!current)return;
     const task=action.value, video=current.endsWith('video'), create=R.creates(task);
     byId('request').hidden=task==='find'&&!value('query').trim();
@@ -124,12 +216,12 @@
     byId('personalPlan').hidden=create;
     drafts.set(current,controls.map(value));
   }
-  for(const id of controls)byId(id).oninput=changed;
+  for(const id of [...controls,'planAction','planMinutes','planMode','planScope'])byId(id).oninput=changed;
   function choose(index) {
     const [url,...versions] = topics[index];
     const [title,result,prompt,link] = pick(versions);
     current=url.startsWith('/?studio=')?url:null;
-    byId('personalPlan').hidden = !url.startsWith('/plan/');
+    byId('planOptions').hidden=byId('personalPlan').hidden = index!==planIndex;
     byId('ownSource').hidden = !current;
     byId('alternate').hidden=!current;
     byId('copy').disabled=false;
@@ -157,7 +249,20 @@
     button.onclick = () => choose(index);
     byId('topics').append(button);
   });
-  choose(0);
+  function startPlan(task){
+    byId('planAction').value=task;
+    choose(planIndex);
+  }
+  const initial=params.get('plan');
+  if(Object.hasOwn(planActions,initial)) startPlan(initial);
+  else choose(0);
+  byId('resume').onclick=event=>{
+    if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
+    event.preventDefault();
+    startPlan('resume');
+    byId('planAction').focus({preventScroll:true});
+    byId('examples').scrollIntoView({block:'start'});
+  };
   const copyText = () => byId('request').textContent;
   byId('copy').onclick = async () => {
     const prompt = copyText();

@@ -162,8 +162,15 @@
     var row = el('div', { class: 'lp-assistant-copy' });
     row.appendChild(el('code', null, value));
     var b = el('button', { type: 'button', class: 'btn-secondary' }, label);
-    b.addEventListener('click', function () {
-      try { navigator.clipboard.writeText(value); b.textContent = t('assistantPage.copied'); } catch (_) {}
+    b.addEventListener('click', async function () {
+      try { await navigator.clipboard.writeText(value); b.textContent = t('assistantPage.copied'); }
+      catch (_) {
+        var range = document.createRange();
+        range.selectNodeContents(row.querySelector('code'));
+        var selection = window.getSelection();
+        if (selection) { selection.removeAllRanges(); selection.addRange(range); }
+        b.textContent = t('assistantStudio.copyManual');
+      }
     });
     row.appendChild(b);
     return row;
@@ -183,10 +190,20 @@
     var s = state || {};
     var steps = el('ol', { class: 'lp-assistant-steps' });
     ['step1', 'step2', 'step3'].forEach(function (k) { steps.appendChild(el('li', null, t('assistantStudio.' + k))); });
-    v.body.appendChild(steps);
-    v.body.appendChild(copyRow(t('assistantPage.copy'), s.mcpUrl || ''));
-    v.body.appendChild(el('p', null, t('assistantStudio.scheduleLead')));
-    v.body.appendChild(copyRow(t('assistantPage.copy'), t('assistantStudio.schedulePhrase')));
+    var setup = el('div', { class: 'lp-connect-guide' });
+    setup.appendChild(steps);
+    setup.appendChild(el('a', { class: 'btn-success lp-assistant-link', target: '_blank', rel: 'noopener noreferrer',
+      href: 'https://chatgpt.com/plugins/plugin_asdk_app_6b1c03877ff0819196088765f24a56bc' }, t('assistantStudio.connectChatGPT')));
+    v.body.appendChild(setup);
+    var links = el('div', { class: 'lp-connect-links' });
+    links.appendChild(el('a', { href: '/chatgpt/#tools', target: '_blank', rel: 'noopener noreferrer' }, t('assistantStudio.tools')));
+    links.appendChild(el('a', { href: '/assistant.html', target: '_blank', rel: 'noopener noreferrer' }, t('assistantStudio.connections')));
+    v.body.appendChild(links);
+    var manual = el('details', { class: 'lp-assistant-manual' });
+    manual.appendChild(el('summary', null, t('assistantPage.manual')));
+    if (s.mcpUrl) manual.appendChild(copyRow(t('assistantPage.copy'), s.mcpUrl));
+    manual.hidden = !s.mcpUrl;
+    v.body.appendChild(manual);
     var status = el('p', { class: 'lp-assistant-status', role: 'status' }, seenText(s));
     v.body.appendChild(status);
     var nameRow = el('div', { class: 'lp-assistant-name' });
@@ -201,6 +218,7 @@
     function paint() {
       status.textContent = seenText(state);
       var c = state && state.connection;
+      show(setup, !c);
       show(nameRow, !!c); show(off, !!c);
       if (c && document.activeElement !== input) input.value = c.assistant_name || c.client_name || '';
     }

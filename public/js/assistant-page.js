@@ -323,6 +323,9 @@
   const messages={
     connect:['Подключить в ChatGPT','Connect in ChatGPT','חיבור ב־ChatGPT'],
     tour:['Как заниматься с ChatGPT','Try a Hebrew lesson','דוגמה לשיעור עברית'],
+    tools:['Возможности плагина','What the plugin can do','מה אפשר לעשות עם התוסף'],
+    resumeTitle:['Продолжить по плану','Resume my plan','המשך לפי התוכנית'],
+    resume:['Продолжим обучение в LinguistPro. Посмотри мой активный план, последний подтверждённый итог и место остановки. Сегодня у меня 20 минут. Если плана нет, спроси о моей цели. Если нужен доступ, дай ссылку на настройки.','Let’s continue with LinguistPro. Check my active plan, last confirmed result and saved place. I have 20 minutes. If I have no plan, ask about my goal. If you need access, link me to the settings.','נמשיך ללמוד עם LinguistPro. בדוק את התוכנית הפעילה שלי, את הסיכום האחרון שאישרתי ואת נקודת העצירה. יש לי 20 דקות. אם אין תוכנית, שאל על היעד שלי. אם נדרשת הרשאה, שלח קישור להגדרות.'],
     lead:['Открытые материалы, разговоры на иврите и ваши личные уроки','Public reading, Hebrew conversations and your own lessons','קריאה ציבורית, שיחות בעברית ושיעורים אישיים'],
     title:['Позанимайтесь прямо в чате','Practise in your chat','תרגול ישירות בצ׳אט'],
     explain:['Попросите подключённого ассистента подобрать открытый материал или сыграть роль собеседника. Выберите пример и вставьте его в чат.','Your connected assistant can suggest a public resource or act as a conversation partner. Copy an example into your chat.','העוזר המחובר יכול להציע חומר ציבורי או לשוחח איתכם. בחרו דוגמה והדביקו בצ׳אט.'],
@@ -340,7 +343,7 @@
     practice:['В Разговорный зал','Start speaking','לחדר השיחה'],
     dictionary:['Аудиословарь','Audio dictionary','מילון קולי'],
     how:['Как это работает','How it works','איך זה עובד'],
-    refresh:['Для занятий на сайте подключение не требуется. Если помощник не видит открытых материалов, обновите список инструментов LinguistPro в настройках вашего чата. В ChatGPT откройте настройки приложения и нажмите «Обновить инструменты».','You can practise here without connecting a chat. If the assistant cannot find public lessons, refresh your LinguistPro tools in your chat settings. In ChatGPT, open the app settings and choose Refresh tools.','אפשר לתרגל באתר גם בלי חיבור. אם העוזר לא מוצא חומר ציבורי, רעננו את כלי LinguistPro בהגדרות הצ׳אט. ב־ChatGPT פתחו את הגדרות היישום ובחרו ברענון הכלים.'],
+    refresh:['В ChatGPT выберите Learn Hebrew with Kolosei.com. Для продолжения откройте «Что видит мой наставник» и разрешите этому подключению доступ к плану. На сайте можно заниматься самостоятельно.','In ChatGPT, choose Learn Hebrew with Kolosei.com. To resume, use the mentor settings to share the plan with that connection. You can also study here on your own.','בחרו ב־Learn Hebrew with Kolosei.com ב־ChatGPT. כדי להמשיך, אפשרו לחיבור הזה גישה לתוכנית בהגדרות המורה. אפשר גם ללמוד באתר באופן עצמאי.'],
     privacy:['В Разговорном зале результаты сохраняются в этом браузере. Чат хранится по правилам вашего ассистента. При работе с личными заказами действуют отдельные настройки облачного хранения LinguistPro.','Speaking room results stay in this browser. Your assistant’s own service governs chat retention. Personal orders use separate LinguistPro cloud settings.','תוצאות חדר השיחה נשמרות בדפדפן הזה. השיחות כפופות למדיניות העוזר. להזמנות אישיות יש הגדרות ענן נפרדות ב־LinguistPro.']
   };
   const text=k=>messages[k][Math.max(0,['ru','en','he'].indexOf(window.appGetLocale?.()||document.documentElement.lang))];
