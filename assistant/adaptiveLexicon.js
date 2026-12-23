@@ -27,8 +27,12 @@ function contextByOffset(terms,tokens){
   const out=[];
   for(let i=0;i<terms.length;i++){
     const token=tokens[i],word=letters(terms[i].surface);
-    if(!token||typeof token.word!=='string'||!word||word!==letters(token.word))return [];
-    if(typeof token.lemma!=='string'||token.lemma.length>96||typeof token.posDicta!=='string')return [];
+    if(!token||typeof token.word!=='string'||token.word.length>150||!word||word!==letters(token.word))return [];
+    if(typeof token.lemma!=='string'||token.lemma.length>96||typeof token.posDicta!=='string'||token.posDicta.length>40)return [];
+    if(token.niqqud!=null&&(typeof token.niqqud!=='string'||token.niqqud.length>150))return [];
+    if(token.prefix!=null&&(typeof token.prefix!=='string'||token.prefix.length>32))return [];
+    if(token.lemmas!=null&&(!Array.isArray(token.lemmas)||token.lemmas.length>20||
+       token.lemmas.some(s=>typeof s!=='string'||s.length>96)))return [];
     out.push(token);
   }
   return out;
@@ -153,14 +157,69 @@ function safeForm(t){
     (t.niqqud||'').length<=150&&compatible(t.surface,t.niqqud);
 }
 
-async function identify(t,token,cache){
-  const surface=Reader.stripNiqqud(t.surface),reading=t.niqqud||'';
-  if(!safeForm(t))return {miss:'alignment'};
-  const gate=Reader.functionGate(surface);
-  if(gate.isFunc){
-    if(gate.pos==='propernoun')return {name:true};
-    return {item:coverage.functionItem(surface,gate)};
+const lexicalPos=p=>p==='noun'||p==='verb'||p==='adjective';
+async function marksDisagree(item,surface,cache,profile){
+  if(!profile)return false;
+  const state=key=>evidence.state(profile,evidence.effective(profile.aliases,key));
+  const explicit=s=>['markedKnown','markedNew','learning','needsReview'].includes(s);
+  const reference=state(item.item_key);
+  if(!explicit(reference))return false;
+  const bare=await lookup(surface,cache);
+  return !bare.prefix&&bare.entries.some(x=>{
+    if(x.item_key===item.item_key||!lexicalPos(x.pos))return false;
+    const other=state(x.item_key);
+    return explicit(other)&&other!==reference;
+  });
+}
+async function closedClass(surface,reading,token,gate,cache,profile){
+  const item=coverage.functionItem(surface,gate);
+  if(gate.pos==='numeral')return {item};
+  // Different explicit marks cannot decide which meaning the author intended.
+  // An unmarked alternative or an entry in the schedule is not a contradiction.
+  if(!hasVowels(reading)&&!supportedReading(token,surface,reading)&&
+     await marksDisagree(item,surface,cache,profile))return {miss:'conflict'};
+  const cue=token&&lexicalPos(token.posDicta)&&token.lemma&&hasVowels(token.niqqud)&&
+    compatible(surface,token.niqqud);
+  // A bare lookup is shared with the reader. Do not let it collapse different
+  // observed readings (e.g. שם = there, name, or put) into the function key.
+  if(cue&&!supportedReading(token,surface,reading))return {miss:'conflict'};
+  if(!cue&&(!hasVowels(reading)||!item.item_key.startsWith('pid:')))return {item};
+  if(cue&&token.prefix){
+    const stem=await stemAt(token,surface,reading,cache);
+    if(stem&&lexicalPos(stem.pos))return {item:stem,context:true,split:true};
   }
+  const exact=await lookup(cue?token.niqqud:reading,cache);
+  if(!exact.pointed||exact.prefix)return cue?{miss:'conflict'}:{item};
+  if(cue){
+    const winner=forContext(exact,token,surface,reading);
+    if(winner)return {item:winner,context:true};
+    if(exact.entries.some(x=>lexicalPos(x.pos)))return {miss:'conflict'};
+    return {item};
+  }
+  // Without a contextual noun/verb reading require both an attested function
+  // paradigm on the same spelling AND a unique distinct, exactly pointed form.
+  // Do not reinterpret an object marker just because the dictionary has a noun.
+  if(exact.entries.length!==1||!lexicalPos(exact.entries[0].pos)||
+    exact.entries[0].item_key===item.item_key)return {item};
+  const bare=await lookup(surface,cache);
+  if(bare.prefix||!bare.entries.some(x=>x.item_key===exact.entries[0].item_key)||
+    !bare.entries.some(x=>x.item_key===item.item_key&&
+    ['adverb','conjunction','preposition','particle'].includes(x.pos)))return {item};
+  if(hasVowels(token?.niqqud)&&compatible(surface,token.niqqud))return {miss:'conflict'};
+  return {item:exact.entries[0]};
+}
+
+async function identify(t,token,cache,profile){
+  const surface=Reader.stripNiqqud(t.surface),reading=t.niqqud||(hasVowels(t.surface)?t.surface:'');
+  if(!safeForm(t))return {miss:'alignment'};
+  if(hasVowels(t.surface)&&hasVowels(t.niqqud)&&vowel(t.niqqud)!==vowel(t.surface))return {miss:'conflict'};
+  const gate=Reader.functionGate(surface);
+  if(gate.isFunc&&gate.pos==='propernoun')return {name:true};
+  // Names may look exactly like a common dictionary word, even with vowels.
+  // Keep a disagreement in the denominator without borrowing a learner mark.
+  if(token?.posDicta==='propernoun'&&token.lemma&&supportedReading(token,surface,reading))
+    return {miss:'conflict'};
+  if(gate.isFunc)return closedClass(surface,reading,token,gate,cache,profile);
   const spelling=reading||surface;
   const data=await lookup(spelling,cache);
   const contextual=forContext(data,token,surface,reading);
@@ -208,7 +267,7 @@ async function calculate(rows,projection,{details=[],topUnknownLimit=20}={}){
       total++;
       const unit=positions?.get(offset);
       const manual=positions?await decision(d,offset,unit,row):null;
-      const hit=manual||await identify(t,context[offset],cache);
+      const hit=manual||await identify(t,context[offset],cache,prepared);
       if(hit.name){names++;line.push({state:'name'});if(manual)provenance.confirmed++;continue;}
       const key=hit.item&&evidence.effective(prepared.aliases,hit.item.item_key);
       if(!key||!evidence.wordKey(key)||hit.manualKey&&evidence.state(prepared,key)==='unmarked'){

@@ -124,10 +124,77 @@ test('personal occurrence choice is source-, word-, row- and version-bound and n
   assert.equal(assigned.split.unresolved,1);
   assert.equal((await check([manual])).split.unresolved,2);
 });
+test('the same spelling with different attested vowels cannot inherit the adverb mark',async()=>{
+  const row={he:'שם שם שם',he_niqqud:'שֵׁם שָׁם שָׂם'};
+  const p=projection({'pid:3193':'known','pid:3194':'new','pid:45':'weak'});
+  const keys=['pid:3194','pid:3193','pid:45'];
+  const tokens=['noun','adverb','verb'].map((posDicta,i)=>({
+    word:'שם',posDicta,lemma:'שם',niqqud:row.he_niqqud.split(' ')[i]
+  }));
+  for(const [r,details] of [[row,[]],[row,[{tokens}]],[{he:row.he},[{tokens}]],
+    [{he:row.he_niqqud},[]],[{he_niqqud:row.he_niqqud},[]]]){
+    const result=await L.calculate([r],p,{details});
+    assert.deepEqual(result.units[0].map(x=>x.key),keys);
+    assert.equal(result.split.distinct_count,3);
+    assert.equal(result.split.occurrences.markedKnown,1);
+    assert.equal(result.split.occurrences.markedNew,1);
+    assert.equal(result.split.occurrences.needsReview,1);
+  }
+  const inverse=await L.calculate([row],projection({'pid:3193':'new','pid:3194':'known'}));
+  assert.deepEqual(inverse.units[0].map(x=>x.state),['markedKnown','markedNew','unmarked']);
+});
+test('divergent manual marks cannot pick the meaning of a bare closed-class homograph',async()=>{
+  const row={he:'שם ספר'};
+  const p=projection({'pid:3193':'known','pid:3194':'new','pid:6104':'known'});
+  const conflict=await L.calculate([row],p);
+  assert.equal(conflict.units[0][0].state,'unresolved');
+  assert.equal(conflict.provenance.conflict,1);
+  const agree=await L.calculate([row],projection({'pid:3193':'known','pid:3194':'known'}));
+  assert.equal(agree.units[0][0].state,'markedKnown');
+  const adverb={word:'שם',posDicta:'adverb',lemma:'שם',niqqud:'שָׁם'};
+  const repeated=await L.calculate([{he:'שם שם'}],p,{details:[{tokens:[adverb,
+    {...adverb,posDicta:'noun',niqqud:'שֵׁם'}]}]});
+  assert.deepEqual(repeated.units[0].map(x=>x.state),['markedKnown','markedNew']);
+  const ignored=await L.calculate([row],projection({'pid:3193':'ignore','pid:3194':'new'}));
+  assert.equal(ignored.units[0][0].state,'ignore');
+});
+test('a proper name cannot inherit a common meaning and a conflicting reading cannot override a mark',async()=>{
+  const noun={word:'שם',posDicta:'noun',lemma:'שם',niqqud:'שֵׁם'};
+  const clash=await L.identify({surface:'שם',niqqud:'שָׁם'},noun,new Map());
+  assert.equal(clash.miss,'conflict');
+  const adverb={word:'שם',posDicta:'adverb',lemma:'שם',niqqud:'שָׁם'};
+  assert.equal((await L.identify({surface:'שם',niqqud:'שֵׁם'},adverb,new Map())).miss,'conflict');
+  assert.equal((await L.identify({surface:'שֵׁם',niqqud:'שָׁם'},null,new Map())).miss,'conflict');
+  const name={word:'שחר',posDicta:'propernoun',lemma:'שחר',niqqud:'שַׁחַר'};
+  const guarded=await L.identify({surface:'שחר',niqqud:'שַׁחַר'},name,new Map());
+  assert.equal(guarded.miss,'conflict');
+  const ordinary=await L.identify({surface:'שחר',niqqud:'שַׁחַר'},{...name,posDicta:'noun'},new Map());
+  assert.equal(ordinary.item?.item_key,'pid:4116');
+});
+test('pronouns keep their function key and an ambiguous verb stays unresolved',async()=>{
+  const particle=await L.identify({surface:'את',niqqud:'אֶת'},
+    {word:'את',lemma:'את',posDicta:'preposition',niqqud:'אֶת'},new Map());
+  assert.equal(particle.item?.item_key,'את#particle');
+  const ambiguous=await L.identify({surface:'שבו',niqqud:'שָׁבוּ'},
+    {word:'שבו',lemma:'שבי',posDicta:'verb',niqqud:'שָׁבוּ'},new Map());
+  assert.equal(ambiguous.miss,'conflict');
+  const actualVerb=await L.identify({surface:'עלה',niqqud:'עָלָה'},
+    {word:'עלה',lemma:'עלה',posDicta:'verb',niqqud:'עָלָה'},new Map());
+  assert.equal(actualVerb.item?.item_key,'pid:26');
+  const locative=await L.identify({surface:'במקום',niqqud:'בְּמָקוֹם'},
+    {word:'במקום',lemma:'מקום',prefix:'ב',posDicta:'noun',niqqud:'בְּמָקוֹם'},new Map());
+  assert.equal(locative.item?.item_key,'pid:3727');
+  assert.equal(locative.split,true);
+  const escaped=await L.identify({surface:'במקום',niqqud:'בִּמְקוֹם'},
+    {word:'במקום',lemma:'במקום',posDicta:'preposition',niqqud:'בִּמְקוֹם'},new Map());
+  assert.equal(escaped.item?.item_key,'במקום#particle');
+});
 test('source and token alignment guards preserve plene spelling and reject wrong row, wrong word and truncated parse',async()=>{
   assert.equal(L.compatible('חרישי','חֵרִשִׁי'),true);
   assert.equal(L.compatible('שלום','סֵפֶר'),false);
   const year={word:'שנה',lemma:'שנה',posDicta:'noun',niqqud:'שָׁנָה'};
+  for(const invalid of [{niqqud:{}},{niqqud:'ש'.repeat(151)},{prefix:[]},{lemmas:['שנה',null]}])
+    assert.deepEqual(L.contextByOffset([{surface:'שנה'}],[{...year,...invalid}]),[]);
   assert.deepEqual(L.contextByOffset([{surface:'שלום'}],[year]),[]);
   assert.deepEqual(L.contextByOffset([{surface:'שנה'},{surface:'שנה'}],[year]),[]);
   const hit=await L.identify({surface:'שנה',niqqud:''},year,new Map());
