@@ -1,0 +1,686 @@
+{
+  "measurement": {
+    "schema": 1,
+    "resolver": "recorded-familiarity-v2+word-morphology-resolver-v1",
+    "hashes": {
+      "books": "6203428f71c0f40ef4a702ed496c4e155421a8c9ca91c2280b5bad93e1051d70",
+      "spoken": "ce76a2135af21341265654844a0dd0a0385b1985d987d9b9bfb6979007700f15",
+      "IAHLTwiki": "316cf579ce1c2d0c7ec89b39734b8928cd090045fb0831d5b7b634f042f8bf54",
+      "IAHLTknesset": "b3434dbac02463f5e8b19140a1f1b3e1d1f95ad1d1c82e4e189e1e972cf099d8",
+      "reader": "dfd6e61adc4bcc4aaf1c990e076b77aa44b9f9cf58c90c6f1f05e21cc0a802bb"
+    },
+    "samples": {
+      "reference": {
+        "units": 12,
+        "eligible": 1800,
+        "unresolved": 636,
+        "withoutVowels": 809,
+        "plainDenominator": 1800,
+        "shown": 0,
+        "tooShort": 0,
+        "modeChanged": 0,
+        "routes": {
+          "unconfirmedVowels": 149,
+          "ambiguous": 315,
+          "pointed": 432,
+          "missing": 321,
+          "function": 389,
+          "prefix": 148,
+          "name": 30,
+          "unpointed": 46
+        },
+        "comparison": {
+          "same": 867,
+          "neither": 502,
+          "planOnly": 91,
+          "roomOnly": 134,
+          "different": 206
+        },
+        "divergence": {
+          "functionFallback": 193,
+          "differentPid": 13
+        },
+        "unresolvedRange": [
+          26.42,
+          51.72
+        ]
+      },
+      "comparison": {
+        "units": 24,
+        "eligible": 6272,
+        "unresolved": 2203,
+        "withoutVowels": 2755,
+        "plainDenominator": 6272,
+        "shown": 0,
+        "tooShort": 0,
+        "modeChanged": 0,
+        "routes": {
+          "function": 1469,
+          "pointed": 1414,
+          "ambiguous": 1245,
+          "unconfirmedVowels": 384,
+          "prefix": 630,
+          "missing": 958,
+          "unpointed": 172,
+          "name": 64
+        },
+        "comparison": {
+          "different": 725,
+          "same": 2969,
+          "neither": 1728,
+          "roomOnly": 475,
+          "planOnly": 375
+        },
+        "divergence": {
+          "functionFallback": 696,
+          "differentPid": 29
+        },
+        "unresolvedRange": [
+          19.67,
+          45.43
+        ]
+      },
+      "spoken": {
+        "units": 47,
+        "eligible": 278,
+        "unresolved": 75,
+        "withoutVowels": 126,
+        "plainDenominator": 278,
+        "shown": 8,
+        "tooShort": 0,
+        "modeChanged": 5,
+        "routes": {
+          "function": 71,
+          "pointed": 108,
+          "ambiguous": 44,
+          "prefix": 16,
+          "missing": 31,
+          "name": 3,
+          "unconfirmedVowels": 6,
+          "unpointed": 2
+        },
+        "comparison": {
+          "same": 152,
+          "planOnly": 21,
+          "different": 30,
+          "neither": 64,
+          "roomOnly": 11
+        },
+        "divergence": {
+          "functionFallback": 27,
+          "differentPid": 3
+        },
+        "unresolvedRange": [
+          0,
+          83.33
+        ]
+      }
+    },
+    "checks": {
+      "owner": {
+        "baseline": {
+          "n": 172,
+          "abstain": 69,
+          "assigned": 97,
+          "disagree": 31,
+          "excludedNames": 6,
+          "nonNamesExcluded": 3,
+          "nominalCompared": 25,
+          "nominalSpellingDiffers": 2
+        },
+        "guarded": {
+          "n": 172,
+          "abstain": 105,
+          "excludedNames": 6,
+          "nonNamesExcluded": 3,
+          "assigned": 61,
+          "disagree": 8,
+          "nominalCompared": 15
+        },
+        "byStratum": {
+          "collision": {
+            "baseline": {
+              "n": 1,
+              "abstain": 1
+            },
+            "guarded": {
+              "n": 1,
+              "abstain": 1
+            }
+          },
+          "tail": {
+            "baseline": {
+              "n": 68,
+              "assigned": 54,
+              "disagree": 24,
+              "abstain": 10,
+              "excludedNames": 4,
+              "nonNamesExcluded": 2,
+              "nominalCompared": 7
+            },
+            "guarded": {
+              "n": 68,
+              "abstain": 30,
+              "excludedNames": 4,
+              "nonNamesExcluded": 2,
+              "assigned": 34,
+              "disagree": 7,
+              "nominalCompared": 4
+            }
+          },
+          "hedged": {
+            "baseline": {
+              "n": 49,
+              "abstain": 42,
+              "assigned": 6,
+              "disagree": 5,
+              "excludedNames": 1,
+              "nonNamesExcluded": 1
+            },
+            "guarded": {
+              "n": 49,
+              "abstain": 48,
+              "excludedNames": 1,
+              "nonNamesExcluded": 1
+            }
+          },
+          "control": {
+            "baseline": {
+              "n": 36,
+              "assigned": 27,
+              "nominalCompared": 17,
+              "nominalSpellingDiffers": 1,
+              "disagree": 2,
+              "abstain": 9
+            },
+            "guarded": {
+              "n": 36,
+              "abstain": 18,
+              "assigned": 18,
+              "disagree": 1,
+              "nominalCompared": 11
+            }
+          },
+          "fill": {
+            "baseline": {
+              "n": 18,
+              "assigned": 10,
+              "abstain": 7,
+              "excludedNames": 1,
+              "nominalCompared": 1,
+              "nominalSpellingDiffers": 1
+            },
+            "guarded": {
+              "n": 18,
+              "assigned": 9,
+              "abstain": 8,
+              "excludedNames": 1
+            }
+          }
+        },
+        "byRoute": {
+          "ambiguous": {
+            "n": 59,
+            "abstain": 59
+          },
+          "unconfirmedVowels": {
+            "n": 14,
+            "assigned": 14,
+            "disagree": 12,
+            "nominalCompared": 1,
+            "nominalSpellingDiffers": 1
+          },
+          "missing": {
+            "n": 10,
+            "abstain": 10
+          },
+          "name": {
+            "n": 6,
+            "excludedNames": 6,
+            "nonNamesExcluded": 3
+          },
+          "pointed": {
+            "n": 42,
+            "assigned": 42,
+            "disagree": 8,
+            "nominalCompared": 15
+          },
+          "function": {
+            "n": 19,
+            "assigned": 19
+          },
+          "prefix": {
+            "n": 22,
+            "assigned": 22,
+            "disagree": 11,
+            "nominalCompared": 9,
+            "nominalSpellingDiffers": 1
+          }
+        }
+      },
+      "proclitics": {
+        "missing": {
+          "prefix": 85,
+          "noPrefix": 20
+        },
+        "name": {
+          "prefix": 6,
+          "noPrefix": 6
+        },
+        "prefix": {
+          "prefix": 11,
+          "noPrefix": 1
+        },
+        "ambiguous": {
+          "prefix": 44,
+          "noPrefix": 11
+        },
+        "pointed": {
+          "noPrefix": 30,
+          "prefix": 15
+        },
+        "unconfirmedVowels": {
+          "noPrefix": 3,
+          "prefix": 84
+        },
+        "function": {
+          "noPrefix": 10,
+          "prefix": 6
+        }
+      },
+      "IAHLTwiki": {
+        "baseline": {
+          "n": 6351,
+          "assigned": 3251,
+          "nominalCompared": 1088,
+          "abstain": 2967,
+          "disagree": 660,
+          "nominalSpellingDiffers": 88,
+          "excludedNames": 133,
+          "nonNamesExcluded": 7
+        },
+        "guarded": {
+          "n": 6351,
+          "abstain": 3691,
+          "assigned": 2527,
+          "nominalCompared": 649,
+          "disagree": 522,
+          "excludedNames": 133,
+          "nominalSpellingDiffers": 77,
+          "nonNamesExcluded": 7
+        },
+        "byStratum": {
+          "segmented": {
+            "baseline": {
+              "n": 2539,
+              "assigned": 1106,
+              "nominalCompared": 541,
+              "abstain": 1390,
+              "disagree": 297,
+              "nominalSpellingDiffers": 56,
+              "excludedNames": 43,
+              "nonNamesExcluded": 2
+            },
+            "guarded": {
+              "n": 2539,
+              "abstain": 2083,
+              "assigned": 413,
+              "nominalCompared": 103,
+              "excludedNames": 43,
+              "disagree": 178,
+              "nominalSpellingDiffers": 46,
+              "nonNamesExcluded": 2
+            }
+          },
+          "single": {
+            "baseline": {
+              "n": 3812,
+              "abstain": 1577,
+              "assigned": 2145,
+              "nominalCompared": 547,
+              "disagree": 363,
+              "excludedNames": 90,
+              "nominalSpellingDiffers": 32,
+              "nonNamesExcluded": 5
+            },
+            "guarded": {
+              "n": 3812,
+              "abstain": 1608,
+              "assigned": 2114,
+              "nominalCompared": 546,
+              "disagree": 344,
+              "excludedNames": 90,
+              "nominalSpellingDiffers": 31,
+              "nonNamesExcluded": 5
+            }
+          }
+        },
+        "byRoute": {
+          "prefix": {
+            "n": 724,
+            "assigned": 724,
+            "nominalCompared": 439,
+            "disagree": 138,
+            "nominalSpellingDiffers": 11
+          },
+          "missing": {
+            "n": 1254,
+            "abstain": 1254
+          },
+          "function": {
+            "n": 1043,
+            "assigned": 1043,
+            "disagree": 60
+          },
+          "unpointed": {
+            "n": 1484,
+            "assigned": 1484,
+            "nominalCompared": 649,
+            "disagree": 462,
+            "nominalSpellingDiffers": 77
+          },
+          "ambiguous": {
+            "n": 1713,
+            "abstain": 1713
+          },
+          "name": {
+            "n": 133,
+            "excludedNames": 133,
+            "nonNamesExcluded": 7
+          }
+        },
+        "dropped": {
+          "nonHebrewOrCompound": 1586,
+          "unclearHead": 12
+        }
+      },
+      "IAHLTknesset": {
+        "baseline": {
+          "n": 4001,
+          "assigned": 2474,
+          "nominalCompared": 416,
+          "abstain": 1488,
+          "excludedNames": 39,
+          "disagree": 391,
+          "nominalSpellingDiffers": 21,
+          "nonNamesExcluded": 3
+        },
+        "guarded": {
+          "n": 4001,
+          "assigned": 2101,
+          "nominalCompared": 250,
+          "abstain": 1861,
+          "excludedNames": 39,
+          "disagree": 310,
+          "nominalSpellingDiffers": 17,
+          "nonNamesExcluded": 3
+        },
+        "byStratum": {
+          "segmented": {
+            "baseline": {
+              "n": 1451,
+              "assigned": 699,
+              "nominalCompared": 194,
+              "abstain": 746,
+              "disagree": 171,
+              "excludedNames": 6,
+              "nominalSpellingDiffers": 11
+            },
+            "guarded": {
+              "n": 1451,
+              "assigned": 341,
+              "nominalCompared": 30,
+              "abstain": 1104,
+              "disagree": 99,
+              "excludedNames": 6,
+              "nominalSpellingDiffers": 9
+            }
+          },
+          "single": {
+            "baseline": {
+              "n": 2550,
+              "assigned": 1775,
+              "nominalCompared": 222,
+              "abstain": 742,
+              "excludedNames": 33,
+              "disagree": 220,
+              "nominalSpellingDiffers": 10,
+              "nonNamesExcluded": 3
+            },
+            "guarded": {
+              "n": 2550,
+              "assigned": 1760,
+              "nominalCompared": 220,
+              "abstain": 757,
+              "excludedNames": 33,
+              "disagree": 211,
+              "nominalSpellingDiffers": 8,
+              "nonNamesExcluded": 3
+            }
+          }
+        },
+        "byRoute": {
+          "unpointed": {
+            "n": 900,
+            "assigned": 900,
+            "nominalCompared": 250,
+            "disagree": 233,
+            "nominalSpellingDiffers": 17
+          },
+          "ambiguous": {
+            "n": 1058,
+            "abstain": 1058
+          },
+          "name": {
+            "n": 39,
+            "excludedNames": 39,
+            "nonNamesExcluded": 3
+          },
+          "function": {
+            "n": 1201,
+            "assigned": 1201,
+            "disagree": 77
+          },
+          "missing": {
+            "n": 430,
+            "abstain": 430
+          },
+          "prefix": {
+            "n": 373,
+            "assigned": 373,
+            "nominalCompared": 166,
+            "disagree": 81,
+            "nominalSpellingDiffers": 4
+          }
+        },
+        "dropped": {
+          "nonHebrewOrCompound": 782,
+          "unclearHead": 0
+        }
+      }
+    },
+    "contrast": {
+      "known": {
+        "eligible": 20,
+        "familiar": 20,
+        "recorded": 100,
+        "observed": {
+          "markedKnown": 20,
+          "learning": 0,
+          "needsReview": 0,
+          "scheduleOnly": 0,
+          "markedNew": 0,
+          "unmarked": 0
+        }
+      },
+      "learning": {
+        "eligible": 20,
+        "familiar": 20,
+        "recorded": 100,
+        "observed": {
+          "markedKnown": 0,
+          "learning": 20,
+          "needsReview": 0,
+          "scheduleOnly": 0,
+          "markedNew": 0,
+          "unmarked": 0
+        }
+      },
+      "weak": {
+        "eligible": 20,
+        "familiar": 20,
+        "recorded": 100,
+        "observed": {
+          "markedKnown": 0,
+          "learning": 0,
+          "needsReview": 20,
+          "scheduleOnly": 0,
+          "markedNew": 0,
+          "unmarked": 0
+        }
+      },
+      "stale": {
+        "eligible": 20,
+        "familiar": 20,
+        "recorded": 100,
+        "observed": {
+          "markedKnown": 0,
+          "learning": 0,
+          "needsReview": 20,
+          "scheduleOnly": 0,
+          "markedNew": 0,
+          "unmarked": 0
+        }
+      },
+      "scheduledOnly": {
+        "eligible": 20,
+        "familiar": 20,
+        "recorded": 100,
+        "observed": {
+          "markedKnown": 0,
+          "learning": 0,
+          "needsReview": 0,
+          "scheduleOnly": 20,
+          "markedNew": 0,
+          "unmarked": 0
+        }
+      },
+      "new": {
+        "eligible": 20,
+        "familiar": 0,
+        "recorded": 0,
+        "observed": {
+          "markedKnown": 0,
+          "learning": 0,
+          "needsReview": 0,
+          "scheduleOnly": 0,
+          "markedNew": 20,
+          "unmarked": 0
+        }
+      },
+      "ignore": {
+        "eligible": null,
+        "familiar": null,
+        "recorded": null,
+        "observed": null
+      },
+      "untracked": {
+        "eligible": 20,
+        "familiar": 0,
+        "recorded": 0,
+        "observed": {
+          "markedKnown": 0,
+          "learning": 0,
+          "needsReview": 0,
+          "scheduleOnly": 0,
+          "markedNew": 0,
+          "unmarked": 20
+        }
+      }
+    }
+  },
+  "reader": {
+    "distinctPairs": 5206,
+    "results": {
+      "reference": {
+        "comparisons": {
+          "n": 1800,
+          "readerAssigned": 1800,
+          "agreesPlan": 829,
+          "agreesRoom": 632,
+          "recoverable": 80,
+          "recoverableStrict": 44
+        },
+        "conflicts": {
+          "plan": 199,
+          "other": 1,
+          "room": 6
+        },
+        "functionConflicts": {
+          "plan": 189,
+          "room": 4
+        }
+      },
+      "comparison": {
+        "comparisons": {
+          "n": 6272,
+          "readerAssigned": 6272,
+          "agreesPlan": 2879,
+          "agreesRoom": 2137,
+          "recoverable": 269,
+          "recoverableStrict": 148
+        },
+        "conflicts": {
+          "plan": 700,
+          "room": 19,
+          "other": 6
+        },
+        "functionConflicts": {
+          "plan": 684,
+          "room": 12
+        }
+      },
+      "spoken": {
+        "comparisons": {
+          "n": 278,
+          "readerAssigned": 278,
+          "agreesPlan": 164,
+          "agreesRoom": 124,
+          "recoverable": 5,
+          "recoverableStrict": 3
+        },
+        "conflicts": {
+          "plan": 28,
+          "room": 2
+        },
+        "functionConflicts": {
+          "plan": 26,
+          "room": 1
+        }
+      }
+    },
+    "recovered": {
+      "owner": {
+        "missed": 69,
+        "agree": 7,
+        "disagreePos": 0,
+        "agreeStrict": 3,
+        "disagreeStrictPos": 0
+      },
+      "IAHLTwiki": {
+        "missed": 2967,
+        "agree": 57,
+        "disagreePos": 31,
+        "agreeStrict": 0,
+        "disagreeStrictPos": 0
+      },
+      "IAHLTknesset": {
+        "missed": 1488,
+        "agree": 72,
+        "disagreePos": 41,
+        "agreeStrict": 0,
+        "disagreeStrictPos": 0
+      }
+    }
+  }
+}
