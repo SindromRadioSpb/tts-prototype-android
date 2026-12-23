@@ -1,0 +1,37 @@
+{
+  "dictabert-joint": {
+    "files": {
+      "BertForJointParsing.py": "57ae72aed5748f39c6e6fe52e61e380dd9e7edec385b12ecab7c36e947027e48",
+      "BertForMorphTagging.py": "a5542893c4d67746310e29742ec5dfc5d69b04b3ae9b712f7d6a241116206eed",
+      "BertForPrefixMarking.py": "0995c3c001589ce3a69d0fd7212c2ed8d79a59aa94d6085e549629a97bffa422",
+      "BertForSyntaxParsing.py": "a3e16f380668192fa9424f65e02c71887912ba66ed5577b81e1abf7c303cb287"
+    },
+    "license": "CC BY 4.0",
+    "revision": "c119de75b7115e746cf21df9a0c06758935d74ad"
+  },
+  "dictabert-large-char-menaked": {
+    "files": {
+      "BertForDiacritization.py": "f9889b5b9759e96a6b4846ffe11c500f9e150225f3d45f370c1244c7ec4e128a",
+      "config.json": "296542de4279f3c252a9566bc78b5182162c5677bfdc26a50cfbb230c7d9f5f0",
+      "model.safetensors": "c2927643c61f408c7d5ff1652b605b322ed896fa07ded344bd508a02b76bf50e",
+      "special_tokens_map.json": "5d5b662e421ea9fac075174bb0688ee0d9431699900b90662acd44b2a350503a",
+      "tokenizer.json": "8e62e3b46c924e14fc32c749ef8944c311411ce9c4dc01c5b606953a169140ba",
+      "tokenizer_config.json": "d742c6b550860659466c889e0983fe808e29c49511f8442f915c4c511859ff92",
+      "vocab.txt": "a0da54b6930c826ba75e41c256181cd53164ab4fd4bfeedca06f75d8d75f9209"
+    },
+    "license": "CC BY 4.0",
+    "revision": "d311fbf7c403e50b040440e4859ac78064d025d0"
+  },
+  "dictabert-parse": {
+    "files": {
+      "config.json": "5343a4a69d241eefda71ddf2823ee25750fb61fa8ee2b0e72f30ba0a6051557b",
+      "model.safetensors": "7e2653b37a8f6ca942d42e0674b94bea5da5e7541ba5b4d847af2c6425a31921",
+      "special_tokens_map.json": "5d5b662e421ea9fac075174bb0688ee0d9431699900b90662acd44b2a350503a",
+      "tokenizer.json": "4e520fd9025a2fd5f2dce1d04df5922954c8ff050cc3e67d4bc54a7347eccb32",
+      "tokenizer_config.json": "53fde6fe26f7b0f5c9e9e6cdaa549888b35266fb08dc8a57b60e385d4f860eb7",
+      "vocab.txt": "0fb90bfa35244d26f0065d1fcd0b5becc3da3d44d616a7e2aacaf6320b9fa2d0"
+    },
+    "license": "CC BY 4.0",
+    "revision": "37f4d6fd556766f15e955fe5bd0f16942b46853e"
+  }
+}

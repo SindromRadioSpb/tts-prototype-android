@@ -1,0 +1,10 @@
+{
+  "test": {
+    "IAHLTwiki": "316cf579ce1c2d0c7ec89b39734b8928cd090045fb0831d5b7b634f042f8bf54",
+    "IAHLTknesset": "b3434dbac02463f5e8b19140a1f1b3e1d1f95ad1d1c82e4e189e1e972cf099d8"
+  },
+  "dev": {
+    "IAHLTwiki": "4a62d658cc0a2bcfb741ae68676d99b8e07abc989b24e9cfe3f6dc7b9625e55b",
+    "IAHLTknesset": "3236a7a1eb06730122ba5f9de6048d3ab960284b007ad8e5cc204acc99697d10"
+  }
+}

@@ -1,0 +1,762 @@
+{
+  "schema": 1,
+  "baseline": "3.11.1099",
+  "interim": "3.11.1100",
+  "release": "3.11.1101",
+  "policy": 4,
+  "lexiconBlob": "0b236339bacf25da84ffd34c4cba03ece1d3134f",
+  "evidence": "Local aggregates only. Tagged inputs in the context test come from two offline models, not the on-site Nakdan provider.",
+  "application": {
+    "schema": 1,
+    "policy": 4,
+    "hashes": {
+      "books": "6203428f71c0f40ef4a702ed496c4e155421a8c9ca91c2280b5bad93e1051d70",
+      "spoken": "ce76a2135af21341265654844a0dd0a0385b1985d987d9b9bfb6979007700f15",
+      "IAHLTwiki": "316cf579ce1c2d0c7ec89b39734b8928cd090045fb0831d5b7b634f042f8bf54",
+      "IAHLTknesset": "b3434dbac02463f5e8b19140a1f1b3e1d1f95ad1d1c82e4e189e1e972cf099d8",
+      "contextAndEditions": "8015d07c59f591a8ae4dafdc6252a89120983d14e129107c862feaf8b8ba4b48"
+    },
+    "reference": {
+      "n": 36,
+      "withContext": 28,
+      "eligible": 8072,
+      "oldUnresolved": 2839,
+      "newUnresolved": 2472,
+      "changedWeights": 36,
+      "differentLengths": 20,
+      "orderingReversals": 0,
+      "percentages": 0,
+      "context": 856,
+      "prefix": 661,
+      "conflict": 155,
+      "uncertain": 856,
+      "firstChoiceByMode": [
+        0,
+        13,
+        20
+      ],
+      "reductionPpCI95": [
+        3.04,
+        6.05
+      ]
+    },
+    "additional": {
+      "n": 18,
+      "withContext": 13,
+      "eligible": 5116,
+      "oldUnresolved": 1750,
+      "newUnresolved": 1471,
+      "changedWeights": 18,
+      "differentLengths": 13,
+      "orderingReversals": 0,
+      "percentages": 0,
+      "context": 616,
+      "prefix": 493,
+      "conflict": 111,
+      "uncertain": 431,
+      "firstChoiceByMode": [
+        3,
+        9,
+        0
+      ],
+      "reductionPpCI95": [
+        3.47,
+        7.51
+      ]
+    },
+    "spoken": {
+      "n": 47,
+      "withContext": 0,
+      "eligible": 278,
+      "oldUnresolved": 75,
+      "newUnresolved": 75,
+      "changedWeights": 47,
+      "differentLengths": 0,
+      "orderingReversals": 0,
+      "percentages": 3,
+      "context": 0,
+      "prefix": 0,
+      "conflict": 0,
+      "uncertain": 22,
+      "firstChoiceByMode": [
+        0,
+        15,
+        13
+      ],
+      "reductionPpCI95": [
+        0,
+        0
+      ]
+    },
+    "annotated": {
+      "total": 172,
+      "unboundRow": 24,
+      "unboundToken": 4,
+      "matched": 144,
+      "withParse": 138,
+      "beforeRight": 58,
+      "afterRight": 76,
+      "beforeWrong": 21,
+      "afterWrong": 11,
+      "newErrors": 0,
+      "lostRight": 3,
+      "newAssignments": 19,
+      "changedIdentities": 22,
+      "changedNominalSpellingDiffers": 0,
+      "rightPer100GainCI95": [
+        6.56,
+        18.18
+      ]
+    },
+    "transfer": {
+      "IAHLTwiki": {
+        "n": 6351,
+        "changed": 0,
+        "addedError": 0
+      },
+      "IAHLTknesset": {
+        "n": 4001,
+        "changed": 0,
+        "addedError": 0
+      }
+    },
+    "load": {
+      "node": "v22.22.1",
+      "platform": "win32",
+      "records": [
+        {
+          "policy": 3,
+          "cold_ms": 1898,
+          "sequential": {
+            "n": 12,
+            "median_ms": 76,
+            "p95_ms": 86,
+            "max_ms": 86
+          },
+          "concurrent_3": {
+            "n": 24,
+            "median_ms": 234,
+            "p95_ms": 255,
+            "max_ms": 255
+          },
+          "peak_rss_mb": 496,
+          "loop_p95_ms": 25
+        },
+        {
+          "policy": 4,
+          "cold_ms": 1909,
+          "sequential": {
+            "n": 12,
+            "median_ms": 63,
+            "p95_ms": 84,
+            "max_ms": 84
+          },
+          "concurrent_3": {
+            "n": 24,
+            "median_ms": 171,
+            "p95_ms": 188,
+            "max_ms": 188
+          },
+          "peak_rss_mb": 500,
+          "loop_p95_ms": 24
+        }
+      ]
+    }
+  },
+  "preFix": {
+    "split": "test",
+    "models": "53fc9653c0fea1c0d4a1117238d02841e2b324b7ea2848068c39d386c0536086",
+    "IAHLTwiki": {
+      "source": "316cf579ce1c2d0c7ec89b39734b8928cd090045fb0831d5b7b634f042f8bf54",
+      "parseHash": "00c4d2f2089851becae08262576cd19f03e08dd2f3e1c7d1eee55b1534e1afba",
+      "sentences": 393,
+      "eligible": 6351,
+      "excluded": {
+        "span": 7
+      },
+      "alignedSentences": 386,
+      "comparable": 6218,
+      "documents": 7,
+      "originalText": {
+        "newNameMismatches": 18,
+        "n": 6218,
+        "before": {
+          "match": 2521,
+          "mismatch": 644,
+          "withheld": 3053,
+          "knownMismatch": 505,
+          "nominalExact": 966,
+          "nominalSpellingDiffers": 87
+        },
+        "after": {
+          "match": 3335,
+          "mismatch": 486,
+          "withheld": 2397,
+          "knownMismatch": 357,
+          "nominalExact": 1689,
+          "nominalSpellingDiffers": 80
+        },
+        "newMatches": 826,
+        "newMismatches": 23,
+        "lostMatches": 12,
+        "removedMismatches": 181,
+        "changed": 959,
+        "context": 1322,
+        "split": 847,
+        "addedKnownMismatch": 22,
+        "removedKnownMismatch": 170,
+        "deltaPp95ByDocument": {
+          "match": [
+            11.88,
+            14.35
+          ],
+          "mismatch": [
+            -2.87,
+            -2.31
+          ],
+          "knownMismatch": [
+            -2.64,
+            -2.22
+          ]
+        }
+      },
+      "samePredictedVowels": {
+        "newNameMismatches": 18,
+        "n": 6218,
+        "before": {
+          "match": 2890,
+          "mismatch": 737,
+          "withheld": 2591,
+          "knownMismatch": 596,
+          "nominalExact": 1201,
+          "nominalSpellingDiffers": 94
+        },
+        "after": {
+          "match": 3466,
+          "mismatch": 408,
+          "withheld": 2344,
+          "knownMismatch": 327,
+          "nominalExact": 1726,
+          "nominalSpellingDiffers": 80
+        },
+        "newMatches": 599,
+        "newMismatches": 23,
+        "lostMatches": 23,
+        "removedMismatches": 352,
+        "changed": 909,
+        "context": 1171,
+        "split": 838,
+        "addedKnownMismatch": 21,
+        "removedKnownMismatch": 290,
+        "deltaPp95ByDocument": {
+          "match": [
+            8.82,
+            9.74
+          ],
+          "mismatch": [
+            -6.06,
+            -4.91
+          ],
+          "knownMismatch": [
+            -4.91,
+            -3.99
+          ]
+        }
+      }
+    },
+    "IAHLTknesset": {
+      "source": "b3434dbac02463f5e8b19140a1f1b3e1d1f95ad1d1c82e4e189e1e972cf099d8",
+      "parseHash": "20d9344196c57dd150c8ace07809e9a83a0dd8596261408462d26a42fecb146a",
+      "sentences": 268,
+      "eligible": 4001,
+      "excluded": {},
+      "alignedSentences": 268,
+      "comparable": 4001,
+      "documents": 11,
+      "originalText": {
+        "newNameMismatches": 14,
+        "n": 4001,
+        "before": {
+          "match": 2083,
+          "mismatch": 391,
+          "withheld": 1527,
+          "knownMismatch": 296,
+          "nominalExact": 395,
+          "nominalSpellingDiffers": 21
+        },
+        "after": {
+          "match": 2602,
+          "mismatch": 321,
+          "withheld": 1078,
+          "knownMismatch": 231,
+          "nominalExact": 827,
+          "nominalSpellingDiffers": 27
+        },
+        "newMatches": 527,
+        "newMismatches": 16,
+        "lostMatches": 8,
+        "removedMismatches": 86,
+        "changed": 604,
+        "context": 775,
+        "split": 506,
+        "addedKnownMismatch": 16,
+        "removedKnownMismatch": 81,
+        "deltaPp95ByDocument": {
+          "match": [
+            11.83,
+            13.63
+          ],
+          "mismatch": [
+            -2.3,
+            -1.39
+          ],
+          "knownMismatch": [
+            -2.26,
+            -1.3
+          ]
+        }
+      },
+      "samePredictedVowels": {
+        "newNameMismatches": 13,
+        "n": 4001,
+        "before": {
+          "match": 2354,
+          "mismatch": 433,
+          "withheld": 1214,
+          "knownMismatch": 336,
+          "nominalExact": 525,
+          "nominalSpellingDiffers": 24
+        },
+        "after": {
+          "match": 2720,
+          "mismatch": 316,
+          "withheld": 965,
+          "knownMismatch": 228,
+          "nominalExact": 845,
+          "nominalSpellingDiffers": 24
+        },
+        "newMatches": 376,
+        "newMismatches": 15,
+        "lostMatches": 10,
+        "removedMismatches": 132,
+        "changed": 498,
+        "context": 663,
+        "split": 501,
+        "addedKnownMismatch": 14,
+        "removedKnownMismatch": 122,
+        "deltaPp95ByDocument": {
+          "match": [
+            7.98,
+            10.16
+          ],
+          "mismatch": [
+            -3.52,
+            -2.18
+          ],
+          "knownMismatch": [
+            -3.34,
+            -2.01
+          ]
+        }
+      }
+    }
+  },
+  "inspection": {
+    "split": "test",
+    "models": "53fc9653c0fea1c0d4a1117238d02841e2b324b7ea2848068c39d386c0536086",
+    "IAHLTwiki": {
+      "source": "316cf579ce1c2d0c7ec89b39734b8928cd090045fb0831d5b7b634f042f8bf54",
+      "parseHash": "00c4d2f2089851becae08262576cd19f03e08dd2f3e1c7d1eee55b1534e1afba",
+      "sentences": 393,
+      "eligible": 6351,
+      "excluded": {
+        "span": 7
+      },
+      "alignedSentences": 386,
+      "comparable": 6218,
+      "documents": 7,
+      "originalText": {
+        "newNameMismatches": 18,
+        "n": 6218,
+        "before": {
+          "match": 2521,
+          "mismatch": 644,
+          "withheld": 3053,
+          "knownMismatch": 505,
+          "nominalExact": 966,
+          "nominalSpellingDiffers": 87
+        },
+        "after": {
+          "match": 3347,
+          "mismatch": 402,
+          "withheld": 2469,
+          "knownMismatch": 311,
+          "nominalExact": 1700,
+          "nominalSpellingDiffers": 80
+        },
+        "newMatches": 839,
+        "newMismatches": 23,
+        "lostMatches": 13,
+        "removedMismatches": 265,
+        "changed": 1044,
+        "context": 1335,
+        "split": 849,
+        "addedKnownMismatch": 22,
+        "removedKnownMismatch": 216,
+        "deltaPp95ByDocument": {
+          "match": [
+            12.17,
+            14.53
+          ],
+          "mismatch": [
+            -4.67,
+            -3.3
+          ],
+          "knownMismatch": [
+            -3.61,
+            -2.74
+          ]
+        }
+      },
+      "samePredictedVowels": {
+        "newNameMismatches": 18,
+        "n": 6218,
+        "before": {
+          "match": 2890,
+          "mismatch": 737,
+          "withheld": 2591,
+          "knownMismatch": 596,
+          "nominalExact": 1201,
+          "nominalSpellingDiffers": 94
+        },
+        "after": {
+          "match": 3478,
+          "mismatch": 302,
+          "withheld": 2438,
+          "knownMismatch": 254,
+          "nominalExact": 1737,
+          "nominalSpellingDiffers": 80
+        },
+        "newMatches": 612,
+        "newMismatches": 23,
+        "lostMatches": 24,
+        "removedMismatches": 458,
+        "changed": 1016,
+        "context": 1184,
+        "split": 840,
+        "addedKnownMismatch": 21,
+        "removedKnownMismatch": 363,
+        "deltaPp95ByDocument": {
+          "match": [
+            9.08,
+            9.86
+          ],
+          "mismatch": [
+            -8.26,
+            -5.98
+          ],
+          "knownMismatch": [
+            -6.46,
+            -4.55
+          ]
+        }
+      }
+    },
+    "IAHLTknesset": {
+      "source": "b3434dbac02463f5e8b19140a1f1b3e1d1f95ad1d1c82e4e189e1e972cf099d8",
+      "parseHash": "20d9344196c57dd150c8ace07809e9a83a0dd8596261408462d26a42fecb146a",
+      "sentences": 268,
+      "eligible": 4001,
+      "excluded": {},
+      "alignedSentences": 268,
+      "comparable": 4001,
+      "documents": 11,
+      "originalText": {
+        "newNameMismatches": 14,
+        "n": 4001,
+        "before": {
+          "match": 2083,
+          "mismatch": 391,
+          "withheld": 1527,
+          "knownMismatch": 296,
+          "nominalExact": 395,
+          "nominalSpellingDiffers": 21
+        },
+        "after": {
+          "match": 2610,
+          "mismatch": 250,
+          "withheld": 1141,
+          "knownMismatch": 214,
+          "nominalExact": 837,
+          "nominalSpellingDiffers": 27
+        },
+        "newMatches": 537,
+        "newMismatches": 16,
+        "lostMatches": 10,
+        "removedMismatches": 157,
+        "changed": 677,
+        "context": 785,
+        "split": 507,
+        "addedKnownMismatch": 16,
+        "removedKnownMismatch": 98,
+        "deltaPp95ByDocument": {
+          "match": [
+            12.01,
+            13.87
+          ],
+          "mismatch": [
+            -4.31,
+            -3.01
+          ],
+          "knownMismatch": [
+            -3,
+            -1.63
+          ]
+        }
+      },
+      "samePredictedVowels": {
+        "newNameMismatches": 13,
+        "n": 4001,
+        "before": {
+          "match": 2354,
+          "mismatch": 433,
+          "withheld": 1214,
+          "knownMismatch": 336,
+          "nominalExact": 525,
+          "nominalSpellingDiffers": 24
+        },
+        "after": {
+          "match": 2728,
+          "mismatch": 235,
+          "withheld": 1038,
+          "knownMismatch": 201,
+          "nominalExact": 855,
+          "nominalSpellingDiffers": 24
+        },
+        "newMatches": 386,
+        "newMismatches": 15,
+        "lostMatches": 12,
+        "removedMismatches": 213,
+        "changed": 581,
+        "context": 673,
+        "split": 502,
+        "addedKnownMismatch": 14,
+        "removedKnownMismatch": 149,
+        "deltaPp95ByDocument": {
+          "match": [
+            8.26,
+            10.25
+          ],
+          "mismatch": [
+            -5.71,
+            -3.93
+          ],
+          "knownMismatch": [
+            -4.2,
+            -2.51
+          ]
+        }
+      }
+    }
+  },
+  "heldOut": {
+    "split": "dev",
+    "models": "53fc9653c0fea1c0d4a1117238d02841e2b324b7ea2848068c39d386c0536086",
+    "IAHLTwiki": {
+      "source": "4a62d658cc0a2bcfb741ae68676d99b8e07abc989b24e9cfe3f6dc7b9625e55b",
+      "parseHash": "5819634f606c6f911690acb82c4e55b019e542ec8239f8e78d81275baf92ed8a",
+      "sentences": 348,
+      "eligible": 5680,
+      "excluded": {
+        "token": 2
+      },
+      "alignedSentences": 346,
+      "comparable": 5644,
+      "documents": 7,
+      "originalText": {
+        "newNameMismatches": 16,
+        "n": 5644,
+        "before": {
+          "match": 2463,
+          "mismatch": 504,
+          "withheld": 2677,
+          "knownMismatch": 388,
+          "nominalExact": 1007,
+          "nominalSpellingDiffers": 79
+        },
+        "after": {
+          "match": 3183,
+          "mismatch": 308,
+          "withheld": 2153,
+          "knownMismatch": 242,
+          "nominalExact": 1669,
+          "nominalSpellingDiffers": 74
+        },
+        "newMatches": 750,
+        "newMismatches": 20,
+        "lostMatches": 30,
+        "removedMismatches": 216,
+        "changed": 962,
+        "context": 1248,
+        "split": 771,
+        "addedKnownMismatch": 19,
+        "removedKnownMismatch": 165,
+        "deltaPp95ByDocument": {
+          "match": [
+            10.86,
+            15.36
+          ],
+          "mismatch": [
+            -4.53,
+            -2.47
+          ],
+          "knownMismatch": [
+            -3.29,
+            -1.93
+          ]
+        }
+      },
+      "samePredictedVowels": {
+        "newNameMismatches": 10,
+        "n": 5644,
+        "before": {
+          "match": 2815,
+          "mismatch": 554,
+          "withheld": 2275,
+          "knownMismatch": 437,
+          "nominalExact": 1235,
+          "nominalSpellingDiffers": 94
+        },
+        "after": {
+          "match": 3283,
+          "mismatch": 256,
+          "withheld": 2105,
+          "knownMismatch": 206,
+          "nominalExact": 1691,
+          "nominalSpellingDiffers": 74
+        },
+        "newMatches": 505,
+        "newMismatches": 14,
+        "lostMatches": 37,
+        "removedMismatches": 312,
+        "changed": 811,
+        "context": 1109,
+        "split": 766,
+        "addedKnownMismatch": 13,
+        "removedKnownMismatch": 244,
+        "deltaPp95ByDocument": {
+          "match": [
+            6.99,
+            10.24
+          ],
+          "mismatch": [
+            -6.44,
+            -4.15
+          ],
+          "knownMismatch": [
+            -4.83,
+            -3.23
+          ]
+        }
+      }
+    },
+    "IAHLTknesset": {
+      "source": "3236a7a1eb06730122ba5f9de6048d3ab960284b007ad8e5cc204acc99697d10",
+      "parseHash": "7860f1751dde1e4c7c86d5c52fa67d01f69994a6cb8cf7fd33243c346f0b15e1",
+      "sentences": 253,
+      "eligible": 4039,
+      "excluded": {
+        "overlap": 1
+      },
+      "alignedSentences": 252,
+      "comparable": 4037,
+      "documents": 8,
+      "originalText": {
+        "newNameMismatches": 6,
+        "n": 4037,
+        "before": {
+          "match": 2134,
+          "mismatch": 308,
+          "withheld": 1595,
+          "knownMismatch": 220,
+          "nominalExact": 444,
+          "nominalSpellingDiffers": 35
+        },
+        "after": {
+          "match": 2644,
+          "mismatch": 192,
+          "withheld": 1201,
+          "knownMismatch": 166,
+          "nominalExact": 875,
+          "nominalSpellingDiffers": 39
+        },
+        "newMatches": 517,
+        "newMismatches": 9,
+        "lostMatches": 7,
+        "removedMismatches": 125,
+        "changed": 625,
+        "context": 782,
+        "split": 490,
+        "addedKnownMismatch": 9,
+        "removedKnownMismatch": 63,
+        "deltaPp95ByDocument": {
+          "match": [
+            11.96,
+            13.32
+          ],
+          "mismatch": [
+            -4.14,
+            -2.05
+          ],
+          "knownMismatch": [
+            -2.13,
+            -1.09
+          ]
+        }
+      },
+      "samePredictedVowels": {
+        "newNameMismatches": 6,
+        "n": 4037,
+        "before": {
+          "match": 2435,
+          "mismatch": 354,
+          "withheld": 1248,
+          "knownMismatch": 261,
+          "nominalExact": 592,
+          "nominalSpellingDiffers": 52
+        },
+        "after": {
+          "match": 2782,
+          "mismatch": 164,
+          "withheld": 1091,
+          "knownMismatch": 138,
+          "nominalExact": 896,
+          "nominalSpellingDiffers": 47
+        },
+        "newMatches": 356,
+        "newMismatches": 7,
+        "lostMatches": 9,
+        "removedMismatches": 197,
+        "changed": 535,
+        "context": 663,
+        "split": 482,
+        "addedKnownMismatch": 7,
+        "removedKnownMismatch": 130,
+        "deltaPp95ByDocument": {
+          "match": [
+            7.25,
+            9.55
+          ],
+          "mismatch": [
+            -6.08,
+            -3.84
+          ],
+          "knownMismatch": [
+            -4.08,
+            -2.61
+          ]
+        }
+      }
+    }
+  }
+}
