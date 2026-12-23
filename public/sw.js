@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.1094";
+const CACHE_VERSION = "v3.11.1095";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -192,7 +192,7 @@ const PRECACHE_URLS = [
   "/db/fresh-media-hall-session.mjs?v=1",
   "/db/fresh-media-snapshot.mjs?v=1",
   "/db/fresh-media-receipt.mjs?v=1",
-  "/js/library-ui.js?v=1089",
+  "/js/library-ui.js?v=1095",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-reader.js?v=912",
@@ -279,7 +279,7 @@ const PRECACHE_URLS = [
   "/js/train-queue.js?v=461",
   "/js/retention-report.js?v=461",
   // CLG-P3 — Cloud Sync engine (dormant until explicit login+sync)
-  "/js/cloud-sync.js?v=1062",
+  "/js/cloud-sync.js?v=1095",
   "/js/personal-corrections.js?v=1040",
   "/js/assistant-studio.js?v=1034",
   "/css/assistant-studio.css?v=986",
@@ -455,9 +455,9 @@ const PRECACHE_URLS = [
   // i18n
   "/i18n/index.js",
   "/i18n/index.js?v=999",
-  "/i18n/locales/ru.js?v=1090",
-  "/i18n/locales/en.js?v=1090",
-  "/i18n/locales/he.js?v=1090",
+  "/i18n/locales/ru.js?v=1095",
+  "/i18n/locales/en.js?v=1095",
+  "/i18n/locales/he.js?v=1095",
   // Local DB layer (OPFS + wa-sqlite WASM glue)
   "/db/wa-sqlite.mjs",
   "/db/wa-sqlite.wasm",
@@ -473,6 +473,15 @@ const PRECACHE_URLS = [
   "/css/studio-catalog.css?v=1094",
   "/js/studio-topics.js?v=1009",
   "/js/studio-catalog.js?v=1094",
+  "/plan/index.html",
+  "/plan/program.js?v=1095",
+  "/plan/ui.js?v=1095",
+  "/plan/views.js?v=1095",
+  "/plan/editor.js?v=1095",
+  "/plan/picker.js?v=1095",
+  "/plan/session.js?v=1095",
+  "/plan/app.js?v=1095",
+  "/plan/plan.css?v=1095",
   "/chatgpt/materials.js?v=1094",
   "/chatgpt/studio-picker.js?v=1094",
   "/db/local-db.js?v=1086",
@@ -646,6 +655,20 @@ self.addEventListener("fetch", (event) => {
   // fresh consent shell with stale JS/CSS: that can leave newly introduced
   // controls visible but inert during a one-time OAuth ceremony.
   if (url.pathname === "/agent-access.html" || url.pathname === "/js/agent-access.js" || url.pathname === "/css/agent-access.css") return;
+
+  // Permission changes must use the current form. Never store a draft link or
+  // a learner-scoped reference as a CacheStorage key. The anonymous static
+  // HTML can show an offline message. Private API calls stay network-only.
+  if (url.pathname === '/assistant.html' || url.pathname === '/js/study-access.js') return;
+  if (url.pathname === '/plan/' || url.pathname === '/plan/index.html') {
+    event.respondWith(fetch('/plan/index.html', { cache: 'no-cache' })
+      .catch(async () => (await caches.open(PRECACHE)).match('/plan/index.html')));
+    return;
+  }
+  if (url.pathname === '/library.html' && /^plan:pm_/.test(url.searchParams.get('open') || '')) {
+    event.respondWith(fetch(req).catch(async () => (await caches.open(PRECACHE)).match('/library.html')));
+    return;
+  }
 
   // Product Pulse is an owner-only operational shell. Never let CacheStorage
   // bypass the server-side auth boundary or serve an old contract after deploy.

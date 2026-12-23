@@ -1,0 +1,285 @@
+'use strict';
+
+const {randomUUID,createHash}=require('node:crypto');
+const {dbGet,dbAll,dbRun}=require('../db/newsRepo');
+const {withTxnLock}=require('../db/txnLock');
+const M=require('./planModel');
+const {Core,fail,object,guard,snapshot,limit}=M;
+
+const id=prefix=>prefix+'_'+randomUUID().replaceAll('-','');
+const stamp=ms=>new Date(ms).toISOString();
+const fp=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const offerLifetime=7*86400000;
+const safeName=s=>String(s||'Assistant').replace(/[\p{Cc}\p{Cf}]/gu,' ').trim().slice(0,96)||'Assistant';
+const accessSql=`FROM assistant_connections c JOIN assistant_study_access a
+  ON a.user_id=c.user_id AND a.connection_id=c.connection_id
+  WHERE c.user_id=? AND c.scope='orders' AND c.revoked_at IS NULL
+    AND a.plan=1 AND a.expires_ms>?`;
+
+function createLearningPlans({db, now=Date.now,evidence=()=>null}) {
+  const d=()=>typeof db==='function'?db():db;
+  const get=(sql,args)=>dbGet(d(),sql,args);
+  const all=(sql,args)=>dbAll(d(),sql,args);
+  const run=(sql,args)=>dbRun(d(),sql,args);
+  const current=user=>get("SELECT * FROM learning_plans WHERE user_id=? AND state='active'",[user]);
+  async function byId(user,key){
+    if(typeof key!=='string'||!M.planPattern.test(key))fail('PLAN_NOT_FOUND',404);
+    const row=await get('SELECT * FROM learning_plans WHERE user_id=? AND id=?',[user,key]);
+    if(!row)fail('PLAN_NOT_FOUND',404);
+    return row;
+  }
+  async function view(row){
+    if(!row)return null;
+    const results=await all('SELECT * FROM learning_plan_results WHERE user_id=? AND plan_id=? ORDER BY ordinal',[row.user_id,row.id]);
+    return M.makeView(row,results,now());
+  }
+  async function grant(user,connection){
+    if(!user||!connection)fail('PLAN_ACCESS_REQUIRED',403);
+    const row=await get('SELECT a.revision,a.expires_ms,c.client_name '+accessSql+' AND c.connection_id=?',[user,now(),connection]);
+    if(!row)fail('PLAN_ACCESS_REQUIRED',403);
+    return row;
+  }
+  const purgeExpired=()=>run('DELETE FROM learning_plan_offers WHERE expires_ms<=?',[now()]);
+  async function write(fn) {
+    return withTxnLock(async()=>{
+      await run('BEGIN IMMEDIATE');
+      try {
+        await purgeExpired();
+        const result=await fn();
+        await run('COMMIT');
+        return result;
+      } catch(e) {
+        await run('ROLLBACK').catch(()=>{});
+        throw e;
+      }
+    });
+  }
+  function target(o){return o.plan_id?{id:o.plan_id,revision:o.base_revision}:null;}
+  function detail(o,active){
+    return {id:o.id,kind:o.kind,client:o.client,created:o.created_at,expires:o.expires_ms,
+      expected:target(o),stale:!M.same(target(o),snapshot(active)),payload:JSON.parse(o.payload_json)};
+  }
+  const validOffer=` FROM learning_plan_offers o
+    JOIN assistant_connections c ON c.user_id=o.user_id AND c.connection_id=o.connection_id
+    JOIN assistant_study_access a ON a.user_id=o.user_id AND a.connection_id=o.connection_id
+    WHERE o.user_id=? AND c.scope='orders' AND c.revoked_at IS NULL AND a.plan=1
+    AND a.revision=o.grant_revision AND min(o.expires_ms,a.expires_ms)>?`;
+  async function offerRow(user,offerId) {
+    if(typeof offerId!=='string'||!M.proposalPattern.test(offerId))fail('OFFER_UNAVAILABLE',404);
+    const o=await get('SELECT o.*'+validOffer+' AND o.id=?',[user,now(),offerId]);
+    if(!o)fail('OFFER_UNAVAILABLE',404);
+    return o;
+  }
+  async function dashboard(user,{inspect,offer}={}) {
+    return withTxnLock(async()=>{
+      const active=await current(user);
+      const selected=inspect?await byId(user,inspect):active;
+      const items=await all(`SELECT id,revision,state,updated_at,json_extract(program_json,'$.goal') AS goal,
+          json_array_length(program_json,'$.lessons') AS total,
+          (SELECT count(*) FROM learning_plan_results r WHERE r.user_id=p.user_id AND r.plan_id=p.id) AS done
+        FROM learning_plans p WHERE user_id=? ORDER BY state ASC,updated_at DESC,id`,[user]);
+      const proposals=await all(`SELECT o.id,o.kind,o.client,o.created_at,o.expires_ms,o.plan_id,o.base_revision,
+        coalesce(json_extract(o.payload_json,'$.program.goal'),json_extract(o.payload_json,'$.result.summary')) AS title`+
+        validOffer+' ORDER BY o.created_at DESC,o.id',[user,now()]);
+      const sharing=await all('SELECT c.client_name,a.expires_ms '+accessSql+' ORDER BY c.created_at DESC',[user,now()]);
+      return {ok:true,active:snapshot(active),plan:await view(selected),items,
+        access:sharing.map(x=>({name:safeName(x.client_name),expires:x.expires_ms})),
+        offers:proposals.map(x=>({id:x.id,kind:x.kind,client:x.client,title:x.title,created:x.created_at,
+          expires:x.expires_ms,stale:!M.same(target(x),snapshot(active))})),
+        offer:offer?detail(await offerRow(user,offer),active):null};
+    });
+  }
+  async function offer(user,connection,kind,input) {
+    // Rechecking the authenticated connection under the write lock prevents a late
+    // proposal from being accepted after the learner has revoked the grant.
+    return write(async()=>{
+      const access=await grant(user,connection);
+      const active=await current(user);
+      let payload;
+      if(kind==='program'){
+        object(input,['program','replace_remaining','expected']);
+        if(input.replace_remaining!==undefined&&typeof input.replace_remaining!=='boolean')fail('BAD_PLAN_INPUT');
+        const revision=input.replace_remaining===true;
+        if(revision||input.expected!==undefined)guard(M.binding(input.expected),snapshot(active));
+        if(revision&&!active)fail('PLAN_NOT_FOUND',404);
+        const program=M.program(input.program,now());
+        if(revision) {
+          const existing=await view(active);
+          const prefix=M.spec(existing.program).lessons.slice(0,existing.log.length);
+          if(prefix.length+program.lessons.length>limit.lessons)fail('PLAN_TOO_LARGE',413);
+          const combined={...M.spec(program),lessons:[...prefix,...M.spec(program).lessons]};
+          const proposed=M.program(combined,now());
+          preserveCompleted(existing,proposed,program.start);
+          payload={program:proposed,revision:true};
+        }else payload={program,revision:false};
+      }else if(kind==='result'){
+        object(input,['expected','lesson_id','result']);
+        guard(M.binding(input.expected),snapshot(active));
+        const plan=await view(active);
+        if(!plan?.next||plan.next.id!==input.lesson_id)fail('WRONG_LESSON',409);
+        payload={lesson_id:plan.next.id,result:M.result(input.result)};
+      }else fail('BAD_PLAN_INPUT');
+      const fingerprint=fp([kind,snapshot(active),payload]);
+      const prior=await get('SELECT id,expires_ms FROM learning_plan_offers WHERE user_id=? AND connection_id=? AND grant_revision=? AND fingerprint=?',
+        [user,connection,access.revision,fingerprint]);
+      if(prior)return {id:prior.id,expires:prior.expires_ms,reused:true};
+      const {n}=await get('SELECT count(*) n FROM learning_plan_offers WHERE user_id=?',[user]);
+      if(n>=limit.pending)fail('TOO_MANY_PROPOSALS',429);
+      const key=id('lo'),expires=Math.min(now()+offerLifetime,access.expires_ms);
+      await run(`INSERT INTO learning_plan_offers
+        (id,user_id,connection_id,grant_revision,kind,client,plan_id,base_revision,fingerprint,payload_json,created_at,expires_ms)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,[key,user,connection,access.revision,kind,safeName(access.client_name),
+        active?.id??null,active?.revision??null,fingerprint,JSON.stringify(payload),stamp(now()),expires]);
+      return {id:key,expires,reused:false};
+    });
+  }
+  function preserveCompleted(plan,p,nextStart){
+    const n=plan.log.length;
+    if(n>p.lessons.length)fail('HISTORY_PROTECTED',409);
+    for(let i=0;i<n;i++){
+      const a=plan.program.lessons[i],b=p.lessons[i];
+      if(M.lessonKeys.some(k=>JSON.stringify(a[k])!==JSON.stringify(b[k])))fail('HISTORY_PROTECTED',409);
+      p.lessons[i]=a;
+    }
+    if(n)p.start=plan.program.start;
+    if(nextStart&&p.lessons.length>n){
+      const start=M.day(nextStart);
+      if(n&&start<plan.program.lessons[n-1].date)fail('BAD_SCHEDULE',400,'start');
+      Object.assign(p,Core.shift(p,n,start));
+      if(p.lessons.at(-1).date>'2099-12-31')fail('BAD_SCHEDULE',400,'start');
+    }
+  }
+  async function command(user,data) {
+    const fields={
+      create:['current','program','offer'],edit:['plan','program','next_start','offer'],
+      pause:['plan'],resume:['plan','current'],remove:['plan','confirm'],
+      schedule:['plan','start','weekdays'],checkpoint:['plan','lesson_id','checkpoint'],
+      finish:['plan','lesson_id','result','offer'],undo:['plan','lesson_id'],reject:['offer'],
+      reset_adaptation:['plan'],clear_checkpoint:['plan']
+    };
+    if(!data||typeof data.action!=='string'||!Object.hasOwn(fields,data.action))fail('BAD_PLAN_INPUT');
+    const action=data.action;
+    object(data,['action',...fields[action]]);
+    return write(async()=>{
+      const at=stamp(now());
+      const active=await current(user);
+      const staged=data.offer!==undefined?await offerRow(user,data.offer):null;
+      const from=staged?.client||'';
+      if(action==='reject'){
+        if(!staged)fail('OFFER_UNAVAILABLE',404);
+        await run('DELETE FROM learning_plan_offers WHERE user_id=? AND id=?',[user,staged.id]);
+        return {ok:true};
+      }
+      if(staged){
+        guard(target(staged),snapshot(active));
+        const payload=JSON.parse(staged.payload_json);
+        const required=staged.kind==='program'?(payload.revision?'edit':'create'):'finish';
+        if(action!==required)fail('OFFER_MISMATCH',409);
+        if(required!=='create')guard(M.binding(data.plan),snapshot(active));
+        if(required==='finish'&&payload.lesson_id!==data.lesson_id)fail('WRONG_LESSON',409);
+      }
+      if(action==='create'||action==='resume')guard(M.binding(data.current),snapshot(active));
+      const change=async (row,clause,values=[])=>{
+        const r=await run('UPDATE learning_plans SET revision=revision+1,updated_at=?,'+clause+' WHERE id=? AND user_id=? AND revision=?',
+          [at,...values,row.id,user,row.revision]);
+        if(!r.changes)fail('PLAN_STALE',409);
+      };
+      let key;
+      if(action==='create'){
+        const p=M.program(data.program,now());
+        const {n}=await get('SELECT count(*) AS n FROM learning_plans WHERE user_id=?',[user]);
+        if(n>=limit.goals)fail('PLAN_LIMIT',409);
+        if(active)await change(active,"state='paused'");
+        key=id('lp');
+        await run("INSERT INTO learning_plans(id,user_id,state,revision,program_json,created_at,updated_at,approved_from) VALUES(?,?,'active',1,?,?,?,?)",
+          [key,user,JSON.stringify(p),at,at,from]);
+      }else{
+        const ref=M.binding(data.plan);
+        if(!ref)fail('PLAN_NOT_FOUND',404);
+        const row=await byId(user,ref.id);
+        guard(ref,snapshot(row));
+        const v=await view(row);
+        key=row.id;
+        if(action==='remove'){
+          if(data.confirm!==key)fail('CONFIRM_REMOVE');
+          await run('DELETE FROM learning_plan_offers WHERE user_id=? AND plan_id=?',[user,key]);
+          await run('DELETE FROM learning_plan_results WHERE user_id=? AND plan_id=?',[user,key]);
+          await run('DELETE FROM learning_plans WHERE user_id=? AND id=?',[user,key]);
+          return {ok:true};
+        }
+        if(action==='resume'){
+          if(row.state!=='paused')fail('PLAN_STALE',409);
+          if(active)await change(active,"state='paused'");
+          await change(row,"state='active'");
+        }else{
+          if(row.state!=='active')fail('PLAN_PAUSED',409);
+          if(action==='pause')await change(row,"state='paused'");
+          if(action==='reset_adaptation')await change(row,'calibration_from=?',[v.log.length]);
+          if(action==='clear_checkpoint')await change(row,'checkpoint_json=NULL');
+          if(action==='edit'){
+            const p=M.program(data.program,now());
+            const nextStart=data.next_start??v.next?.date??(v.log.at(-1)?v.program.lessons[v.log.length-1].date:p.start);
+            preserveCompleted(v,p,nextStart);
+            const oldLesson=v.next,newLesson=p.lessons[v.log.length];
+            const retain=oldLesson&&newLesson&&M.lessonKeys.every(k=>JSON.stringify(oldLesson[k])===JSON.stringify(newLesson[k]));
+            await change(row,'program_json=?,checkpoint_json=?,approved_from=?',[JSON.stringify(p),retain?row.checkpoint_json:null,from]);
+          }
+          if(action==='schedule'){
+            if(!v.next)fail('WRONG_LESSON',409);
+            const start=M.day(data.start);
+            if(v.log.length&&start<v.program.lessons[v.log.length-1].date)fail('BAD_SCHEDULE',400,'start');
+            const shifted=Core.shift(v.program,v.log.length,start,M.daysOfWeek(data.weekdays??v.program.weekdays));
+            if(shifted.lessons.at(-1).date>'2099-12-31')fail('BAD_SCHEDULE',400,'start');
+            await change(row,'program_json=?',[JSON.stringify(shifted)]);
+          }
+          if(action==='checkpoint'||action==='finish'){
+            if(!v.next||v.next.id!==data.lesson_id)fail('WRONG_LESSON',409);
+            const withSample=item=>{
+              const sample=evidence(user,row,item.link)||
+                (item.link&&item.link===v.checkpoint?.link?v.checkpoint.sample:null);
+              return sample?{...item,sample}:item;
+            };
+            if(action==='checkpoint'){
+              const ck=withSample(M.checkpoint(data.checkpoint));
+              await change(row,'checkpoint_json=?',[JSON.stringify({...ck,at})]);
+            }else{
+              const result=withSample(M.result(data.result));
+              const targetPct=Core.calibration(result.mode,v.log.slice(v.calibration_from)).target;
+              await run(`INSERT INTO learning_plan_results
+                (user_id,plan_id,lesson_id,ordinal,completed_at,approved_from,result_json) VALUES(?,?,?,?,?,?,?)`,
+                [user,key,v.next.id,v.log.length,at,from,JSON.stringify({...result,target_pct:targetPct,policy_version:1})]);
+              await change(row,'checkpoint_json=NULL');
+            }
+          }
+          if(action==='undo'){
+            const last=v.log.at(-1);
+            if(!last||last.lesson_id!==data.lesson_id||v.checkpoint)fail('WRONG_LESSON',409);
+            await run('DELETE FROM learning_plan_results WHERE user_id=? AND plan_id=? AND lesson_id=?',[user,key,last.lesson_id]);
+            await change(row,'checkpoint_json=NULL,calibration_from=min(calibration_from,?)',[v.log.length-1]);
+          }
+        }
+      }
+      if(staged)await run('DELETE FROM learning_plan_offers WHERE user_id=? AND id=?',[user,staged.id]);
+      return {ok:true,plan:snapshot(await byId(user,key))};
+    });
+  }
+  async function readForAssistant(user,connection) {
+    return withTxnLock(async()=>{
+      const permission=await grant(user,connection);
+      const plan=await view(await current(user));
+      if((await grant(user,connection)).revision!==permission.revision)fail('PLAN_ACCESS_REQUIRED',403);
+      return {plan,permission};
+    });
+  }
+  async function ownerActive(user,expected){
+    return withTxnLock(async()=>{
+      const row=await current(user);
+      guard(M.binding(expected),snapshot(row));
+      if(!row)fail('PLAN_NOT_FOUND',404);
+      return view(row);
+    });
+  }
+  return {dashboard,command,offer,readForAssistant,ownerActive,purgeExpired};
+}
+
+module.exports={createLearningPlans};

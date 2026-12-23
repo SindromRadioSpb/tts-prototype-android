@@ -5051,11 +5051,11 @@ function noticeWordGlossOutcome(outcome) {
 // The link an assistant gives after a chat order (/library.html?open=assistant:…): the material may not be on this device yet.
 function roomAssistantLinkPlan(key, state) {
   if (state && state.local) return 'open';
-  if (!/^assistant:/.test(String(key || ''))) return 'none';
+  if (!/^(?:assistant:|plan:pm_[0-9a-f]{32}$)/.test(String(key || ''))) return 'none';
   return state && state.signedIn ? 'sync' : 'signin';
 }
 // Keep boot watchers from starting a bulk sync before this deep link gets its direct read.
-let roomAssistantColdBoot = /^assistant:ao_[0-9a-f]{24}$/.test(new URLSearchParams(location.search).get('open') || '') &&
+let roomAssistantColdBoot = /^(?:assistant:ao_[0-9a-f]{24}|plan:pm_[0-9a-f]{32})$/.test(new URLSearchParams(location.search).get('open') || '') &&
   !new URLSearchParams(location.search).has('my_text');
 async function roomAssistantLinkOpen(key) {
   const CS = window.CloudSync;
@@ -5075,6 +5075,8 @@ async function roomAssistantLinkOpen(key) {
     error = got.error;
     if (got.ok) {
       if (!roomCloudAccountBinding(session.user.id, false).ok) return null;
+      // A plan reference resolves only through this account. Preserve local edits and progress.
+      if (got.textKey) key = got.textKey;
       const result = await localDb.importBundle(got.payload, { mode: 'skip' });
       const row = (await localDb.dbQuery('SELECT id, title FROM texts WHERE text_key = ? LIMIT 1', [key]))[0] || null;
       if (row) return row;
@@ -18371,6 +18373,7 @@ async function boot() {
         !['corpus_work', 'public_corpus', 'group_corpus'].some(key => initialQuery.has(key))) {
       let row = initialQuery.has('my_text')
         ? await localDb.getTextByIdLite(initialQuery.get('my_text'))
+        : /^plan:pm_/.test(initialQuery.get('open')) ? null
         : (await localDb.dbQuery('SELECT id, title FROM texts WHERE text_key = ? LIMIT 1', [initialQuery.get('open')]))[0];
       // an assistant's link to a material that has not reached this device yet
       try {
@@ -18545,7 +18548,7 @@ async function boot() {
     // (honest no-op; the Studio only links texts it just listed from the same OPFS).
     try {
       const openKey = initialQuery.get('open');
-      if (openKey && !localLinkOpened) {
+      if (openKey && !localLinkOpened && !/^plan:pm_/.test(openKey)) {
         const rows = await localDb.dbQuery('SELECT id, title FROM texts WHERE text_key = ? LIMIT 1', [String(openKey)]);
         if (rows && rows[0]) openReader(rows[0].id, rows[0].title, { resume: true, replaceInitialHistory: true });
       }

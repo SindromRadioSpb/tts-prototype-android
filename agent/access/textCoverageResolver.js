@@ -72,7 +72,7 @@ function functionItem(surface, gate) {
   };
 }
 
-async function calculate(rows, projection, { topUnknownLimit = 10 } = {}) {
+async function calculate(rows, projection, { topUnknownLimit = 10, forPlan = false } = {}) {
   const collected = collectTokenTypes(rows);
   if (!collected.ok) return Object.freeze({
     status: collected.reason === "NO_HEBREW_TOKENS" ? "UNSUPPORTED" : "UNAVAILABLE",
@@ -136,6 +136,7 @@ async function calculate(rows, projection, { topUnknownLimit = 10 } = {}) {
   const topUnknown = (fit.top_unknown || []).map((row) => {
     const item = metadata.get(row.key);
     return item ? { lemma: item.lemma, freq_in_text: row.token_count,
+      ...(forPlan ? { knowledge: projection.manual?.[row.key] === 'new' ? 'marked_new' : 'unmarked' } : {}),
       ...(item.gloss_ru ? { gloss_ru: String(item.gloss_ru).slice(0, 400) } : {}) } : null;
   }).filter(Boolean).slice(0, topUnknownLimit);
   return Object.freeze({

@@ -1,0 +1,276 @@
+import {$,lang,keys,language,localeNames,storage,dictionary,t,el,div,p,hint,button,select,link,library,
+  focus,confirmAction} from './ui.js?v=1095';
+import {mainPage,offerPage,welcome} from './views.js?v=1095';
+
+dictionary({
+  skip:'К плану|Skip to plan|לתוכנית',
+  switchTheme:'Сменить тему|Switch theme|החלפת ערכת צבעים',
+  language:'Язык|Language|שפה',
+  privacy:'Конфиденциальность|Privacy|פרטיות',
+  refresh:'Обновить|Refresh|רענון',
+  retry:'Повторить|Try again|ניסיון נוסף',
+  discard:'Выйти без сохранения?|Leave without saving?|לצאת ללא שמירה?',
+  lost:'Изменения на этом экране ещё не сохранены.|Your changes on this screen have not been saved.|השינויים במסך זה עדיין לא נשמרו.',
+  leave:'Выйти|Leave|יציאה',
+  saving:'Сохраняю…|Saving…|מתבצעת שמירה…',
+  saved:'Сохранено|Saved|נשמר',
+  loading:'Открываю план…|Opening your plan…|טעינת התוכנית…',
+  verify:'Подтверждаю вход…|Checking your account…|בדיקת חשבון…',
+  checkSaved:'Не удалось подтвердить сохранение. Откройте актуальную версию перед повтором.|Could not confirm the save. Check the current plan before trying again.|לא ניתן לאמת את השמירה. בדקו את התוכנית העדכנית לפני ניסיון נוסף.',
+  savedRefresh:'Изменение принято. Обновите страницу, чтобы увидеть результат.|Saved. Refresh to see your changes.|השינוי נשמר. רעננו את העמוד להצגת התוצאה.',
+  problem:'Не удалось загрузить данные. Проверьте подключение и повторите.|Could not load the data. Check your connection and retry.|טעינת הנתונים נכשלה. בדקו את החיבור ונסו שוב.',
+  changed:'План изменился в другом окне. Сверьте обе версии. Текст на этом экране пока сохранён только во вкладке.|The plan changed in another window. Compare both versions. Your edits are only in this tab.|התוכנית השתנתה בחלון אחר. השוו בין הגרסאות. העריכות שמורות כרגע רק בכרטיסייה זו.',
+  unavailable:'Предложение недоступно. Возможно, оно уже принято, отклонено или срок доступа истёк.|Proposal unavailable. It may have been accepted, declined or expired.|ההצעה אינה זמינה. ייתכן שכבר אושרה, נדחתה או שפג תוקפה.',
+  signAgain:'Учётная запись изменилась или вход истёк. Откройте план заново.|Account changed or sign-in expired. Open the plan again.|החשבון השתנה או שהחיבור פג. פתחו שוב את התוכנית.',
+  notFound:'План больше недоступен.|The plan is no longer available.|התוכנית אינה זמינה עוד.',
+  address:'Проверьте ссылку. Вставьте адрес открытого урока LinguistPro или оставьте только название материала.|Check the link. Paste the address of an open LinguistPro lesson or keep only the title.|בדקו את הקישור. הדביקו כתובת שיעור פתוח ב־LinguistPro או השאירו רק שם.',
+  tooLarge:'Программа слишком большая. Разделите её на несколько планов.|Program too large. Split it into smaller plans.|התוכנית גדולה מדי. פצלו אותה לתוכניות קטנות יותר.',
+  limit:'У вас уже 12 планов. Можно дополнить один из них.|You already have 12 plans. You can extend an existing one.|יש לכם כבר 12 תוכניות. אפשר להרחיב תוכנית קיימת.',
+  incorrect:'Проверьте заполненные поля. Уберите лишние символы и повторите.|Check your input, remove extra characters and try again.|בדקו את השדות, הסירו תווים מיותרים ונסו שוב.',
+  wait:'Слишком много запросов. Повторите через минуту.|Too many requests. Try again in a minute.|יותר מדי בקשות. נסו שוב בעוד דקה.',
+  busy:'Подбор ещё выполняется. Повторите чуть позже.|Selection is still running. Try again shortly.|הבחירה עדיין מתבצעת. נסו שוב בעוד רגע.',
+  accessChanged:'Доступ к материалам изменился. Проверьте настройки.|Material access changed. Check your settings.|הגישה לחומרים השתנתה. בדקו את ההגדרות.',
+  recorded:'Итог записан. Следующий шаг обновлён.|Result saved. Your next step has been updated.|התוצאה נשמרה. הצעד הבא עודכן.',
+  stopped:'Место остановки сохранено. Можно продолжить здесь или в подключённом чате.|Checkpoint saved. Continue here or in your connected chat.|נקודת העצירה נשמרה. אפשר להמשיך כאן או בשיחה מחוברת.',
+  rejected:'Черновик отклонён|Draft declined|הטיוטה נדחתה',
+  removed:'План удалён|Plan deleted|התוכנית נמחקה',
+  fresh:'Сверить с актуальным планом|Compare with latest plan|השוואה לתוכנית העדכנית'
+});
+const errors={PLAN_STALE:'changed',PLAN_PAUSED:'changed',HISTORY_PROTECTED:'changed',WRONG_LESSON:'changed',
+  PLAN_NOT_FOUND:'notFound',BAD_PLAN_INPUT:'incorrect',BAD_MATERIAL_LINK:'address',BAD_SCHEDULE:'datesWrong',
+  OFFER_UNAVAILABLE:'unavailable',PLAN_LIMIT:'limit',PLAN_TOO_LARGE:'tooLarge',PLAN_ACCESS_CHANGED:'accessChanged',
+  PLAN_BUSY:'busy',SESSION:'signAgain',UNSURE:'checkSaved',SAVED:'savedRefresh',RATE:'wait'};
+const tabs={today:'play',program:'calendar',results:'chart',settings:'settings'};
+const base='/api/me/learning-plan';
+const url=new URL(location.href);
+const main=$('content'),note=$('status'),feedback=$('feedback');
+const preferDark=matchMedia('(prefers-color-scheme: dark)').matches;
+document.documentElement.dataset.theme=storage.get('lp.plan.theme')==='dark'||
+  (!storage.get('lp.plan.theme')&&preferDark)?'dark':'light';
+let session=null,version=0,authTicket=0,channel,lastLoaded=0;
+try{channel=new BroadcastChannel('lp-mentor-refresh');}catch{/* refresh manually */}
+const hasTab=x=>Object.hasOwn(tabs,x);
+const firstTab=url.searchParams.get('view');
+const offerId=url.searchParams.get('offer');
+const inspectId=url.searchParams.get('inspect');
+function setLocation(){
+  const here=new URL('/plan/',location.origin);
+  if(url.searchParams.has('lang'))here.searchParams.set('lang',lang);
+  if(a.tab!=='today')here.searchParams.set('view',a.tab);
+  if(a.board?.offer)here.searchParams.set('offer',a.board.offer.id);
+  else if(a.board?.plan?.state==='paused')here.searchParams.set('inspect',a.board.plan.id);
+  history.replaceState(null,'',here.href);
+}
+function clearMessage(){
+  feedback.hidden=true;feedback.replaceChildren();note.textContent='';
+}
+function fail(err){
+  const key=errors[err.code]||'problem';
+  if(key==='signAgain')return lock();
+  feedback.replaceChildren(p(t(key)));
+  if(['unavailable','notFound'].includes(key))feedback.append(link(t('expired'),'/plan/','btn secondary'));
+  if(['changed','checkSaved'].includes(key))feedback.append(link(t('fresh'),'/plan/','btn secondary',null,true));
+  if(['changed','checkSaved','savedRefresh'].includes(key))feedback.append(button(t('refresh'),()=>a.reload(),'quiet'));
+  if(!session||!a.board)feedback.append(button(t('retry'),()=>location.reload(),'quiet'));
+  feedback.hidden=false;note.textContent='';focus(feedback);
+}
+function lock(){
+  ++version;++authTicket;session=null;
+  a.board=null;a.dirty=false;a.busy=false;
+  $('confirm').close();$('confirm').replaceChildren();
+  document.querySelectorAll('.printOnly').forEach(x=>x.remove());
+  main.replaceChildren();main.inert=false;main.setAttribute('aria-busy','false');
+  clearMessage();headers();
+  delete document.body.dataset.mask;
+  feedback.replaceChildren(p(t('signAgain')),link(t('expired'),'/plan/','btn primary'));feedback.hidden=false;
+}
+async function get(url,payload,csrf,write=false){
+  const headers={Accept:'application/json'};
+  if(csrf)headers['X-LP-CSRF']=csrf;
+  const init={headers,cache:'no-store',credentials:'same-origin',mode:'same-origin',redirect:'error'};
+  if(payload){init.method='POST';headers['Content-Type']='application/json';init.body=JSON.stringify(payload);}
+  const abort=new AbortController();
+  const timer=setTimeout(()=>abort.abort(),35000);
+  let res,data;
+  try{
+    res=await fetch(url,{...init,signal:abort.signal});
+    data=await res.json().catch(()=>null);
+  }catch{throw {code:write?'UNSURE':'OFFLINE'};}
+  finally{clearTimeout(timer);}
+  if(res.status===401||res.status===403&&!data?.error?.startsWith?.('PLAN_'))throw {code:'SESSION'};
+  if(!res.ok||!data?.ok){
+    if(res.status===429&&data?.error!=='PLAN_BUSY')throw {code:'RATE'};
+    if(res.status===413)throw {code:'PLAN_TOO_LARGE'};
+    throw {code:errors[data?.error]?data.error:write?'UNSURE':'OFFLINE'};
+  }
+  return data;
+}
+async function request(suffix='',payload){
+  const who=session;
+  if(!who)throw {code:'SESSION'};
+  const response=await get(base+suffix,payload,who.csrf,!!payload&&!suffix);
+  if(session!==who)throw {code:'SESSION'};
+  return response;
+}
+function headers(){
+  $('skip').textContent=t('skip');
+  const languagePicker=select('lang',lang,keys,k=>localeNames[k],async e=>{
+    if(a.busy||!await a.discard()){e.target.value=lang;return;}
+    const next=e.target.value;
+    a.dirty=false;storage.put('app.locale',next);
+    const here=new URL(location.href);here.searchParams.set('lang',next);location.replace(here.href);
+  });
+  languagePicker.setAttribute('aria-label',t('language'));
+  const dark=button('',()=>{
+    const page=document.documentElement;
+    page.dataset.theme=page.dataset.theme==='dark'?'light':'dark';
+    storage.put('lp.plan.theme',page.dataset.theme);
+    dark.setAttribute('aria-pressed',String(page.dataset.theme==='dark'));
+  },'quiet','theme',{'aria-label':t('switchTheme'),title:t('switchTheme'),'aria-pressed':String(document.documentElement.dataset.theme==='dark')});
+  $('header').replaceChildren(div('top',link('LinguistPro','/','brand','mark-product'),
+    link(t('mentor'),'/assistant.html','backAssistant','mark-mentor'),div('options',dark,languagePicker)));
+  $('nav').setAttribute('aria-label',t('title'));
+  $('nav').hidden=!session||!a.board;
+  $('nav').replaceChildren(...Object.keys(tabs).map(id=>button(t(id),()=>a.go(id),'tab',tabs[id],
+    {'aria-current':a.tab===id?'page':null,'data-tab':id})),button('',()=>a.reload(),'quiet','sync',
+      {'aria-label':t('refresh'),title:t('refresh')}));
+  $('footer').replaceChildren(library(),div('actions',link(t('mentor'),'/assistant.html','quiet'),link(t('privacy'),'/privacy.html','quiet')));
+}
+function screen(content,initial=false){
+  clearMessage();main.replaceChildren(content);
+  main.setAttribute('aria-busy','false');
+  if(!initial){focus(main,false);window.scrollTo(0,0);}
+}
+function render(initial=false){
+  a.dirty=false;
+  a.panel=a.board.offer?'offer':'main';
+  headers();setLocation();
+  screen(a.board.offer?offerPage(a):mainPage(a),initial);
+}
+function busy(value){
+  a.busy=value;main.inert=value;$('nav').inert=value;
+  main.setAttribute('aria-busy',String(value));
+  if(value)clearMessage();
+}
+async function load(tab,{inspect,offer,initial=false,after}={}){
+  const id=++version;
+  const params=new URLSearchParams();
+  if(offer)params.set('offer',offer);
+  else if(inspect)params.set('inspect',inspect);
+  busy(true);note.textContent=t('loading');
+  try{
+    const data=await request(params.size?'?'+params:'');
+    if(id!==version)return;
+    a.board=data;a.tab=tab;lastLoaded=Date.now();
+    render(initial);
+    if(after)note.textContent=t(({finish:'recorded',checkpoint:'stopped',reject:'rejected',remove:'removed'})[after]||'saved');
+  }catch(e){
+    if(id!==version)return;
+    if(after){a.dirty=false;main.replaceChildren();a.board=null;}
+    fail(after&&e.code!=='SESSION'?{code:'SAVED'}:e);
+    if(!e.code)console.error('Plan view failed',e.name);
+  }finally{if(id===version)busy(false);}
+}
+async function command(data,tab){
+  if(a.busy)return;
+  busy(true);note.textContent=t('saving');
+  const id=version;
+  try{
+    await request('',data);
+    if(id!==version)return;
+    a.dirty=false;
+    channel?.postMessage('refresh');
+    await load(tab,{after:data.action});
+  }catch(e){if(id===version)fail(e);}
+  finally{if(id===version)busy(false);}
+}
+const a={
+  board:null,tab:hasTab(firstTab)?firstTab:'today',busy:false,dirty:false,panel:'main',
+  screen,request,command,fail,
+  mark(){a.dirty=true;note.textContent='';},
+  async discard(){return !a.dirty||await confirmAction(t('discard'),t('lost'),t('leave'),true);},
+  async go(tab){
+    if(a.busy||!await a.discard())return;
+    if(a.board.offer||!a.board||tab==='today'&&a.board.plan?.state==='paused'||Date.now()-lastLoaded>60000){
+      return load(tab,{inspect:tab!=='today'&&a.board?.plan?.state==='paused'?a.board.plan.id:null});
+    }
+    a.tab=tab;render();
+  },
+  async reload(){
+    if(a.busy||!await a.discard())return;
+    return load(a.tab,{inspect:a.board?.plan?.state==='paused'?a.board.plan.id:null,offer:a.board?.offer?.id});
+  },
+  async open(panel,make){
+    if(a.busy||!await a.discard())return;
+    a.dirty=false;a.panel=panel;screen(make());
+  },
+  async offer(id){
+    if(!a.busy&&await a.discard())return load('today',{offer:id});
+  },
+  async inspect(item){
+    if(!a.busy&&await a.discard())return load('program',{inspect:item.id});
+  }
+};
+function showGuest(){
+  main.setAttribute('aria-busy','false');
+  const back=new URL('/plan/',location.origin);
+  back.searchParams.set('lang',lang);
+  if(/^lo_[a-f0-9]{32}$/.test(offerId))back.searchParams.set('offer',offerId);
+  const url='/api/auth/google/start?return='+encodeURIComponent(back.pathname+back.search)+'&mode=login';
+  screen(welcome(a,true,url),true);
+}
+async function init(){
+  language(lang);headers();note.textContent=t('loading');
+  try{
+    const me=await get('/api/auth/me');
+    if(!me.user||!me.csrf)return showGuest();
+    session={id:me.user.id,csrf:me.csrf};
+    await load(a.tab,{offer:offerId,inspect:inspectId,initial:true});
+  }catch(e){
+    if(e.code==='SESSION')return showGuest();
+    main.replaceChildren();main.setAttribute('aria-busy','false');fail(e);
+    if(!e.code)console.error('Could not display plan',e.name);
+  }
+}
+// A tab restored from the background must re-check the account before revealing private content.
+function mask(){
+  if(!session)return;
+  ++authTicket;document.body.dataset.mask='true';$('confirm').close();
+}
+async function verify(){
+  if(!session||document.hidden)return;
+  const n=++authTicket;
+  if(document.body.dataset.mask)note.textContent=t('verify');
+  try{
+    const me=await get('/api/auth/me');
+    if(n!==authTicket||document.hidden)return;
+    if(me.user?.id!==session?.id||!me.csrf)return lock();
+    session.csrf=me.csrf;
+    if(document.body.dataset.mask){
+      delete document.body.dataset.mask;
+      if(note.textContent===t('verify'))note.textContent='';
+      if(feedback.dataset.verify){delete feedback.dataset.verify;clearMessage();}
+    }
+    if(!a.dirty&&!a.busy&&a.panel==='main'&&Date.now()-lastLoaded>25000)await a.reload();
+  }catch(e){
+    if(n!==authTicket)return;
+    if(e.code==='SESSION')return lock();
+    note.textContent='';
+    if(document.body.dataset.mask){
+      feedback.dataset.verify='true';
+      feedback.replaceChildren(p(t('problem')),button(t('retry'),verify,'secondary'));feedback.hidden=false;
+    }
+  }
+}
+window.addEventListener('beforeunload',event=>{
+  if(a.dirty||a.busy&&a.board){event.preventDefault();event.returnValue=true;}
+});
+window.addEventListener('pagehide',mask);
+window.addEventListener('pageshow',event=>{if(event.persisted)verify();});
+document.addEventListener('visibilitychange',()=>document.hidden?mask():verify());
+if(channel)channel.onmessage=async()=>{
+  if(!session||document.hidden||a.busy)return;
+  if(a.dirty||a.panel!=='main')return fail({code:'PLAN_STALE'});
+  await a.reload();
+};
+init();

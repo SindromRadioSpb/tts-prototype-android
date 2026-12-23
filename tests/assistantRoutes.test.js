@@ -15,7 +15,7 @@ const exec = (db, s) => new Promise((res, rej) => db.exec(s, e => e ? rej(e) : r
 
 async function harness({ consent = true } = {}) {
   const db = new sqlite3.Database(':memory:');
-  await exec(db, 'PRAGMA foreign_keys=ON;' + mig('020_identity.sql') + mig('122_assistant_orders.sql') + mig('123_assistant_oauth.sql') + mig('124_assistant_display_name.sql') + mig('125_assistant_connection_scope.sql') + mig('130_assistant_receiver.sql') + mig('143_assistant_study_access.sql'));
+  await exec(db, 'PRAGMA foreign_keys=ON;' + mig('020_identity.sql') + mig('122_assistant_orders.sql') + mig('123_assistant_oauth.sql') + mig('124_assistant_display_name.sql') + mig('125_assistant_connection_scope.sql') + mig('130_assistant_receiver.sql') + mig('143_assistant_study_access.sql') + mig('144_learning_plans.sql'));
   await exec(db, "INSERT INTO users(id, role) VALUES ('ua','learner'),('ub','learner')");
   const app = express();
   let base = '';
@@ -311,5 +311,5 @@ test('study catalog pages include media and atlases without bodies, IDs, notes o
   assert.equal((await lookup({familiarity:true})).comparison_enabled,false);
   grant='new-consent';
   assert.equal((await read(0)).ok,false);
-  await exec(h.db,mig('down/143_assistant_study_access.sql'));
+  await exec(h.db,mig('down/144_learning_plans.sql') + mig('down/143_assistant_study_access.sql'));
 });

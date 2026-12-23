@@ -3180,6 +3180,9 @@ window.I18N_LOCALES.en = {
     mentor: {
       btn: "Mentor",
       title: "Mentor",
+      plan: "My learning plan",
+      planIntro: "Save your goal and program. Continue here or pick up your next session in a new chat.",
+      openPlan: "Open plan",
       needCloud: "The mentor needs a cloud account.",
       needCloudHint: "Open ☁ in the header, sign in and sync — your daily plan, explanation history and weak spots will appear here.",
       histTitle: "Explanation history",

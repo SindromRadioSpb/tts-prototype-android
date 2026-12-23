@@ -6,6 +6,7 @@
 // reaches only its own user's orders and is never an app session. One active connection per person.
 const crypto = require('node:crypto');
 const express = require('express');
+const { withTxnLock } = require('../db/txnLock');
 
 const REQUEST_TTL_MS = 10 * 60 * 1000;
 const CODE_TTL_MS = 2 * 60 * 1000;
@@ -78,8 +79,12 @@ function createAssistantOAuth({ db, now = () => new Date().toISOString() }) {
     }
     const at = now();
     const ids = (await all(d(), 'SELECT connection_id FROM assistant_connections WHERE user_id=? AND revoked_at IS NULL', [userId])).map(r => r.connection_id);
-    await run(d(), 'UPDATE assistant_connections SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL', [at, userId]);
-    await run(d(), 'DELETE FROM assistant_tokens WHERE user_id=?', [userId]);
+    // Revocation also drops the connection's pending plan drafts. It must
+    // never become part of another request's transaction on this connection.
+    await withTxnLock(async () => {
+      await run(d(), 'UPDATE assistant_connections SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL', [at, userId]);
+      await run(d(), 'DELETE FROM assistant_tokens WHERE user_id=?', [userId]);
+    });
     if (ids.length) await told(ids);
   }
 
@@ -89,8 +94,10 @@ function createAssistantOAuth({ db, now = () => new Date().toISOString() }) {
   async function retire(ids) {
     if (!ids.length) return;
     const at = now(), q = ids.map(() => '?').join(',');
-    await run(d(), `UPDATE assistant_connections SET revoked_at=? WHERE connection_id IN (${q}) AND revoked_at IS NULL`, [at, ...ids]);
-    await run(d(), `DELETE FROM assistant_tokens WHERE connection_id IN (${q})`, ids);
+    await withTxnLock(async () => {
+      await run(d(), `UPDATE assistant_connections SET revoked_at=? WHERE connection_id IN (${q}) AND revoked_at IS NULL`, [at, ...ids]);
+      await run(d(), `DELETE FROM assistant_tokens WHERE connection_id IN (${q})`, ids);
+    });
     await told(ids);
   }
   // The limit of live connections counts within one scope: editor connections never push out the person's own.

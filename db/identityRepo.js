@@ -294,6 +294,14 @@ async function exportUserData(userId) {
   // never export another user's data or secrets: strip session token hashes (defense in depth —
   // hashes are already non-reversible, but they have no business in a user export)
   if (out.tables.user_sessions) for (const s of out.tables.user_sessions) { delete s.token_hash; delete s.csrf_token; }
+  // Access proofs and request fingerprints aren't the learner's program or history.
+  for (const row of out.tables.assistant_tokens || []) delete row.token_sha256;
+  for (const row of out.tables.assistant_oauth_codes || []) { delete row.code_sha256; delete row.code_challenge; }
+  if (out.tables.learning_plan_offers) {
+    const now = Date.now();
+    out.tables.learning_plan_offers = out.tables.learning_plan_offers.filter(row => row.expires_ms > now);
+    for (const row of out.tables.learning_plan_offers) { delete row.grant_revision; delete row.fingerprint; }
+  }
   // CLG-P7.1a: pairing-token hashes get the same treatment (secret hashes have no place in export)
   if (out.tables.channel_pairing_tokens) for (const t of out.tables.channel_pairing_tokens) { delete t.token_hash; }
   // CLG-P8.5: reading-handoff tokens — тот же принцип

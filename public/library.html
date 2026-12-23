@@ -1895,6 +1895,9 @@
     #roomMentorView[hidden] { display: none; }
     #roomMentorView { max-width: 640px; margin-inline: auto; padding: 0 12px 24px; }
     #roomMentorView button { width: auto; }
+    .room-plan-link { display:flex; align-items:center; justify-content:center; min-height:48px; margin:12px 0 20px;
+      padding:9px 14px; background:#116353; color:#fff; font-weight:600; border-radius:12px; text-decoration:none; }
+    .room-plan-link:hover { background:#074b40; text-decoration:underline; }
     #roomLessonView[hidden] { display: none; }
     #roomLessonView { width: min(1440px,100%); margin-inline: auto; padding: 0 18px 32px; box-sizing: border-box; }
     #roomLessonView button { width: auto; }
@@ -3498,6 +3501,7 @@ body.room-study #roomReader:has(#readerPersonalChapter:not([hidden])) #roomReade
     <button id="mentorBack" class="reader-back" type="button" data-i18n="room.reader.back">← Полки</button>
     <h2 class="reader-title"><span data-room-icon="lp-mark-mentor" aria-hidden="true"><span class="room-icon-fallback" aria-hidden="true">🤖</span></span><span data-i18n="room.mentor.title">Наставник</span></h2>
   </div>
+  <a class="room-plan-link" href="/plan/" data-i18n="room.mentor.plan">Мой учебный план</a>
   <div id="roomMentorMount"></div>
 </section>
 
@@ -3544,7 +3548,7 @@ body.room-study #roomReader:has(#readerPersonalChapter:not([hidden])) #roomReade
       <a href="/db-diagnostics.html" target="_blank" rel="noopener" data-i18n="dashboard.secDiag">Диагностика системы</a>
       <a href="/privacy.html" target="_blank" rel="noopener" data-i18n="room.cloud.privacyLink">Конфиденциальность</a>
       <a href="/terms.html" target="_blank" rel="noopener" data-i18n="room.cloud.termsLink">Условия</a>
-      <button class="room-footer-version" id="roomFooterVersion" type="button" data-i18n-title="room.footer.about" title="О Зале">v3.11.1094</button>
+      <button class="room-footer-version" id="roomFooterVersion" type="button" data-i18n-title="room.footer.about" title="О Зале">v3.11.1095</button>
     </p>
   </div>
 </div>
@@ -3734,8 +3738,8 @@ body.room-study #roomReader:has(#readerPersonalChapter:not([hidden])) #roomReade
      до TTL 30 мин), завершение — только явной кнопкой с подтверждением. -->
 
 <!-- i18n: locales BEFORE core (sets <html dir> for Hebrew) -->
-    <script src="/i18n/locales/ru.js?v=1090"></script>
-    <script id="lpOptionalLocales" data-en="/i18n/locales/en.js?v=1090" data-he="/i18n/locales/he.js?v=1090">
+    <script src="/i18n/locales/ru.js?v=1095"></script>
+    <script id="lpOptionalLocales" data-en="/i18n/locales/en.js?v=1095" data-he="/i18n/locales/he.js?v=1095">
   // Existing callers translate synchronously during boot. Insert the saved language
   // at this parser position so it is ready before those callers execute.
   try {
@@ -3778,7 +3782,7 @@ body.room-study #roomReader:has(#readerPersonalChapter:not([hidden])) #roomReade
 <!-- CLG-P3 — Cloud Sync engine (dormant until explicit login+sync; local-first Tier 1 untouched) -->
     <script src="/js/assistant-studio.js?v=1034"></script>
     <script src="/js/assistant-translation.js?v=1041"></script>
-<script src="/js/cloud-sync.js?v=1062"></script>
+<script src="/js/cloud-sync.js?v=1095"></script>
     <script src="/js/personal-corrections.js?v=1040"></script>
     <script src="/js/dot-corpora-owner.js?v=946"></script>
     <!-- CLG-P9 — «Дом наставника»: API-only модуль (скелет Mini App P8); данные только из cloud API,
@@ -3927,7 +3931,7 @@ body.room-study #roomReader:has(#readerPersonalChapter:not([hidden])) #roomReade
 <script src="/js/news-reader.js?v=912"></script>
 <script src="/js/news-local-sweep.js?v=885"></script>
 <script src="/js/yael-room-entry.js?v=1" defer></script>
-<script type="module" src="/js/library-ui.js?v=1089"></script>
+<script type="module" src="/js/library-ui.js?v=1095"></script>
 <script src="/js/tutor-client.js?v=2"></script>
 <script src="/js/tutor-practice.js?v=2"></script>
 <script src="/js/tutor-notebook.js?v=718"></script>

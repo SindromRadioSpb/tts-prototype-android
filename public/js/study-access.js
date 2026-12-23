@@ -3,9 +3,11 @@
   const el=id=>document.getElementById(id);
   const box=el('mentor'), list=el('mentorList'), status=el('mentorStatus');
   const labels={
+    plan:['Мой учебный план — активная цель, программа, ссылки на выбранные материалы, место остановки и итоги. Помощник сможет предложить изменения и новый итог. Вы сами решаете, что сохранить.','My learning plan — active goal, program, selected material links, checkpoint and results. Your assistant can propose changes and a result. You decide what to save.','תוכנית הלימודים שלי — יעד פעיל, תוכנית, קישורי חומרי לימוד נבחרים, נקודת עצירה ותוצאות. העוזר יוכל להציע שינויים וסיכום. אתם מחליטים מה יישמר.'],
+    resetDrafts:['При изменении или отзыве доступа черновики этого помощника будут удалены. Утверждённый план и итоги сохранятся.','Changing or revoking access deletes pending drafts from this connection. Your approved plan and results stay saved.','שינוי או ביטול הרשאה ימחקו את הטיוטות של החיבור הזה. התוכנית והתוצאות שאושרו יישמרו.'],
     title:['Что видит мой наставник','What my mentor can see','מה המורה האישי יכול לראות'],
     intro:['Чтобы получать план под свой уровень, выберите данные для помощника. Разрешение действует 30 дней во всех чатах этого подключения. Без разрешения он по-прежнему может предложить открытые материалы.','Choose what to share for a personal study plan. Access lasts 30 days across all chats using this connection. You can use public resources without sharing.','בחרו מה לשתף עם העוזר למשך 30 יום בכל השיחות בחיבור הזה. אפשר ללמוד מחומרים ציבוריים גם ללא שיתוף.'],
-    limits:['Дополнительный доступ только для чтения. Видны данные, которые уже синхронизированы. Тексты уроков, файлы, заметки и записи голоса через эту настройку не передаются. Отзыв остановит новые запросы, но предыдущие ответы могут остаться в чате.','This extra access is read-only and limited to synced data. It excludes lesson content, files, notes and voice recordings. Revocation stops future access. Earlier replies may remain in chat.','הגישה הנוספת היא לקריאה בלבד של נתונים שסונכרנו. היא אינה כוללת תוכן שיעורים, קבצים, הערות או הקלטות. ביטול הגישה עוצר בקשות חדשות. תשובות קודמות עשויות להישאר בצ׳אט.'],
+    limits:['Доступ к плану и доступ к вашему каталогу выдаются отдельно. Сведения о материалах и прогрессе доступны только для чтения после синхронизации. Тексты уроков, файлы, заметки и записи голоса через эту настройку не передаются. Отзыв остановит новые запросы, но предыдущие ответы могут остаться в чате.','Plan and catalog permissions are separate. Synced catalog and progress data are read-only. It excludes lesson content, files, notes and voice recordings. Revocation stops future access. Earlier replies may remain in chat.','הרשאות התוכנית והקטלוג נפרדות. נתוני הקטלוג וההתקדמות שסונכרנו הם לקריאה בלבד. היא אינה כוללת תוכן שיעורים, קבצים, הערות או הקלטות. ביטול הגישה עוצר בקשות חדשות. תשובות קודמות עשויות להישאר בצ׳אט.'],
     cloud:['Для каталога включите облачное хранение','Enable cloud storage for the catalog','הפעלת אחסון בענן לשיתוף הקטלוג'],
     catalog:['Каталог — названия моих текстов, аудио, видео и атласов, объём и ссылки на уроки','Catalog — titles of my texts, audio, videos and atlases, length and lesson links','קטלוג — כותרות של טקסטים, שמע, סרטונים ואטלסים, אורך וקישורים'],
     selection:['Подбор по автору и теме. Если также разрешены слова и прогресс, сервер сопоставит лексику материала с профилем и покажет долю знакомых слов.','Search by author and topic. With words and progress also enabled, the server compares vocabulary with your profile and shares the percentage of familiar words.','בחירה לפי מחבר ונושא. באישור שיתוף מילים והתקדמות השרת ישווה את מילות החומר לפרופיל וישתף את אחוז המילים המוכרות.'],
@@ -13,7 +15,7 @@
     progress:['Прогресс — сколько повторений запланировано и сколько пора сделать. С каталогом также видны место чтения и завершение урока.','Progress — counts of scheduled and due reviews. With catalog access this includes reading position and lesson completion.','התקדמות — מספר החזרות המתוכננות והנדרשות. בשיתוף הקטלוג יופיעו גם מיקום הקריאה וסיום השיעור.'],
     save:['Разрешить на 30 дней','Allow for 30 days','אישור ל־30 יום'],
     revoke:['Отозвать доступ','Revoke access','ביטול גישה'],
-    saved:['Выбор сохранён. Вернитесь в чат и попросите составить план ещё раз.','Saved. Return to your chat and ask for a plan again.','נשמר. חזרו לצ׳אט ובקשו תוכנית מחדש.'],
+    saved:['Выбор сохранён. Вернитесь в чат и повторите запрос.','Saved. Return to your chat and repeat your request.','נשמר. חזרו לשיחה וחזרו על הבקשה.'],
     revoked:['Дополнительный доступ закрыт.','Extra access revoked.','הגישה הנוספת בוטלה.'],
     empty:['Сначала подключите помощника.','Connect an assistant first.','חברו עוזר תחילה.'],
     error:['Не удалось проверить доступ. Обновите страницу.','Could not verify access. Reload the page.','לא ניתן לאמת גישה. רעננו את הדף.'],
@@ -100,7 +102,7 @@
           fields.selection.disabled=!fields.catalog.checked;
           if(fields.selection.disabled)fields.selection.checked=false;
           save.disabled=!Object.values(fields).some(x=>x.checked);status.textContent='';}
-        for(const key of ['catalog','selection','words','progress']){
+        for(const key of ['plan','catalog','selection','words','progress']){
           const input=document.createElement('input');
           fields[key]=input;
           input.type='checkbox';
@@ -112,6 +114,7 @@
           label.append(input,make('span',t(key)));
           group.append(label);
         }
+        if(row.allowed?.plan)group.append(make('small',t('resetDrafts')));
         async function write(remove){
           group.disabled=true;
           const data={connection:row.id};

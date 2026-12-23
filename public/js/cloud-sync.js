@@ -490,7 +490,8 @@
   // Cold assistant deep links need one private artifact, not an account-wide sync.
   // The existing server route enforces the authenticated owner and current consent.
   async function fetchAssistantMaterial(key, session) {
-    if (!/^assistant:ao_[0-9a-f]{24}$/.test(String(key || ""))) return { ok: false, error: "NOT_FOUND" };
+    const fromPlan = /^plan:pm_[0-9a-f]{32}$/.test(String(key || ""));
+    if (!fromPlan && !/^assistant:ao_[0-9a-f]{24}$/.test(String(key || ""))) return { ok: false, error: "NOT_FOUND" };
     if (!session?.user?.id) return { ok: false, error: "UNAUTHENTICATED" };
     const grant = session.consents?.cloud_texts;
     if (grant?.granted !== true || String(grant.version || "") !== CLOUD_TEXTS_CONSENT_VERSION)
@@ -498,18 +499,23 @@
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 15000);
     try {
-      const got = await jfetch("GET", "/api/learner/artifacts/get?key=" + encodeURIComponent(key) + "&catalog=1",
-        undefined, { signal: controller.signal, cache: "no-store" });
+      const got = await jfetch("GET", "/api/learner/artifacts/get?" + (fromPlan ? "plan_ref=" : "key=") + encodeURIComponent(key) + "&catalog=1",
+        undefined, { signal: controller.signal, cache: "no-store", accountScope: session.user.id });
       if (got.status === 404) return { ok: false, error: "NOT_FOUND" };
       if (got.status !== 200 || !got.json?.ok) return { ok: false, error: "ARTIFACT_HTTP_" + got.status };
       const payload = got.json.payload;
       const texts = payload?.library?.texts || payload?.texts;
+      if (fromPlan) {
+        if (got.accountScope !== session.user.id || typeof got.json.artifact_key !== "string" || !got.json.artifact_key)
+          return { ok: false, error: "ARTIFACT_ACCOUNT_CHANGED" };
+        key = got.json.artifact_key;
+      }
       if (got.json.artifact_key !== key || !Array.isArray(texts) || texts.length !== 1 ||
           String(texts[0]?.text_key || texts[0]?.text?.text_key || "") !== key)
         return { ok: false, error: "ARTIFACT_KEY_MISMATCH" };
       // The server's assistant payload has exactly one text; import only that subset,
       // so ancillary bundle fields never reconcile canon or mutate other materials.
-      return { ok: true, payload: { texts, audio_assets: payload.library?.audio_assets || payload.audio_assets || [] } };
+      return { ok: true, ...(fromPlan ? { textKey: key } : {}), payload: { texts, audio_assets: payload.library?.audio_assets || payload.audio_assets || [] } };
     } catch (e) {
       return { ok: false, error: controller.signal.aborted ? "ARTIFACT_TIMEOUT" : "ARTIFACT_NETWORK_FAILED" };
     } finally { clearTimeout(timer); }

@@ -34,9 +34,17 @@ test('exactly 5 positive and 3 negative cases with the required fields; tools na
   assert.equal(negative.length, 3);
   const mentor = require('../mediaqueue/mentorTools').tools(false);
   const names = new Set([...TOOLS, ...mentor].map(t => t.name));
-  assert.equal(names.size, 43);
+  assert.equal(names.size, 47);
   assert.equal(plugin.name, 'linguistpro');
   assert.ok(plugin.keywords.length <= 25);
+  assert.ok(oa.review.prompts.length>0&&oa.review.prompts.length<=20);
+  assert.ok(oa.review.prompts.every(p=>p.trim().length>0&&p.length<=4000));
+  assert.ok(oa.publication.release_notes.trim());
+  assert.equal(oa.interface.websiteURL,HOST+'/chatgpt/');
+  const program=positive.find(c=>c.tools_triggered.includes('read_learning_plan'));
+  assert.match(program.expected_behavior,/before approving|after website confirmation/i);
+  for(const tool of ['read_learning_plan','propose_learning_plan','suggest_plan_materials','propose_learning_result'])
+    assert.ok(program.tools_triggered.includes(tool));
   for (const lang of ['ru-RU', 'he-IL']) {
     const tr = JSON.parse(fs.readFileSync(path.join(dir, 'translations.json'), 'utf8'))[lang];
     assert.ok(tr.subtitle.length <= 30 && tr.description.length <= 4000);

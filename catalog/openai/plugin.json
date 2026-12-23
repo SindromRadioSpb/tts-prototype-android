@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "linguistpro",
-  "version": "1.3.1",
-  "description": "Practise Hebrew in real-life scenarios, read selected public works, find words in videos and create private study tables from your own material.",
+  "version": "1.4.0",
+  "description": "Learn Hebrew with Russian explanations. Continue your approved study plan across chats and work with texts, photos and videos in LinguistPro.",
   "author": {
     "name": "LinguistPro",
     "url": "https://linguistpro.kolosei.com"
@@ -18,14 +18,20 @@
     "conversation",
     "translation",
     "иврит",
-    "עברית"
+    "עברית",
+    "Hebrew tutor",
+    "study plan",
+    "vocabulary",
+    "иврит с нуля",
+    "чтение на иврите",
+    "לימוד עברית"
   ],
   "extensions": {
     "com.openai": {
       "interface": {
         "displayName": "Learn Hebrew with Kolosei.com",
-        "shortDescription": "LinguistPro · Read and speak",
-        "longDescription": "LinguistPro helps you read and speak Hebrew with explanations in Russian. Bring a photo, paste a message or choose a public lesson. See vowel marks (niqqud), pronunciation in Cyrillic and Latin letters, Russian and English translations, and word meanings.\n\nPractise ordering coffee, find words in video clips or read a short passage. Save a lesson in your library, find it again by title, correct a line or undo a change. Organise study pages into chapters and illustrated atlases. Preview a plan for shared playlists before approving it on LinguistPro.\n\nSign in with Google. The assistant can access public examples, your orders, assistant lessons and shared playlists. Cloud features require cloud storage. Preserving a page can upload an image to your private material. Anyone with a shared exercise link can read its questions. Disconnect at any time.\n\nFor a personal plan, choose what to share in My AI assistant. Optional access lasts 30 days per connection. You may share synced text, media and atlas titles, known words or review counts. Sharing both catalog and progress includes reading position and completion. Revoke access on the same page. This tool does not share lesson bodies, notes, audio or files. You can plan with public material alone.\n\nChoose personal Studio texts without video or lessons with video, including YouTube. You may separately allow the mentor to use topic and author. With catalog, selection, known words and progress enabled, the server can also estimate familiar vocabulary without sending lesson bodies. For a level-adjusted card, a retelling or a new lesson, review and paste the text or subtitles you want to share.",
+        "shortDescription": "LinguistPro · Hebrew tutor",
+        "longDescription": "LinguistPro helps you learn Hebrew with explanations in Russian. Start with your goal, choose a text or video, or bring a message or photo. See Hebrew with vowel marks (niqqud), Cyrillic and Latin pronunciation, translations and word meanings.\n\nAsk for a plan that fits your level, interests and available time. Review and edit the proposed schedule on LinguistPro before approving it. Save where you stopped, what you accomplished and what to review. In a new chat, ask to continue. A connected assistant with your permission can use the active plan and last confirmed result.\n\nChoose comfortable reading, a balanced pace or a challenge. Compare public materials or your own synced Studio texts and video lessons, including YouTube. When enough data is available, see a vocabulary estimate for a sample and why the material was suggested. Your difficulty ratings adjust later suggestions. You can reset these preferences.\n\nFind words in video clips, practise speaking or read a public passage. For a retelling, a level-adjusted card or a new private lesson, share the text or subtitles you want to work with. Reopen assistant lessons, correct a line or undo a change. Build illustrated atlases and chapters. Shared playlist preparation is a separate workflow.\n\nSign in with Google. The assistant works with public examples, your orders, assistant lessons and shared playlists. Cloud features require cloud storage. You can upload an image for a private page. Anyone with a shared exercise link can read its questions.\n\nIn My AI assistant, access to your plan, synced catalog, author and topic search, known words and review progress is optional and off by default. Each permission lasts up to 30 days per connection. Catalog and progress together include reading position. With words and progress enabled, public samples can show marked and unmarked words. Private matching returns an estimate without lesson bodies. Only you approve proposed plans and results. Revoke permissions or disconnect at any time.",
         "developerName": "LinguistPro",
         "category": "Education & Research",
         "capabilities": [
@@ -37,16 +43,16 @@
           "Find, correct and organise personal assistant lessons",
           "Build study chapters and illustrated atlases",
           "Preview a learning plan for shared playlists",
-          "Plan three lessons using optional access to synced catalog titles, known words and review progress",
-          "Choose Studio texts or videos by topic, author or recorded word familiarity"
+          "Resume an approved Hebrew study plan, propose updates and review results across chats",
+          "Compare texts and videos by topic, time and vocabulary estimates when available"
         ],
-        "websiteURL": "https://linguistpro.kolosei.com",
+        "websiteURL": "https://linguistpro.kolosei.com/chatgpt/",
         "supportURL": "https://linguistpro.kolosei.com/support.html",
         "privacyPolicyURL": "https://linguistpro.kolosei.com/privacy.html",
         "termsOfServiceURL": "https://linguistpro.kolosei.com/terms.html",
         "defaultPrompt": [
           "Покажи пять моих текстов без видео из Студии LinguistPro. Если доступа нет, дай ссылку на настройки наставника.",
-          "Предложи одну тему для трёх занятий по открытым материалам и доступным мне урокам. Дождись моего подтверждения.",
+          "Продолжим обучение. Посмотри мой план, последний итог и место остановки. Сегодня у меня 20 минут.",
           "Find examples of עכשיו in Hebrew videos and help me practise using it."
         ],
         "brandColor": "#1B4FB8",
@@ -58,10 +64,16 @@
         "test_cases": {
           "positive": [
             {
-              "description": "Create a private lesson and preview a playlist plan",
-              "prompt": "Make a lesson titled Library from מחר הספרייה סגורה. Preview putting it in Reading Practice. Then show shared clips and suggest a private plan. Wait for approval. Prepare only approved lessons. Separately, propose three lessons on one theme using public materials and any study profile I explicitly shared. Wait for my confirmation.",
-              "tools_triggered": "create_material, submit_part, finish_order, preview_personal_catalog, personal_catalog_status, mentor_catalog, mentor_plan, mentor_tasks, mentor_take_private, mentor_source, mentor_private_segments, mentor_private_rows, mentor_deliver_private, mentor_decline_private, read_study_profile",
-              "expected_behavior": "Save and link the lesson. Catalog changes require site confirmation. If no clips are shared, explain and stop. With a shared test clip, preview the plan and wait for approval. List and claim only approved private work. Inspect the source and segments, preserve timing, submit rows and deliver privately. Decline only a separate unusable test clip. Check read_study_profile with no permission first. Offer a settings link and proceed with public resources. In My AI assistant enable only catalog for this test connection, request the catalog again and verify that words and progress remain unavailable. Revoke and confirm the next call is denied. Never return notes or media files. In a separate check, enable selection with catalog, words and progress. Search by medium (text or video) and query in read_study_profile. An empty page may have a next offset. Only report familiarity when available. Revoke access after testing."
+              "description": "Approve a Hebrew study plan, adapt a session and continue in a new chat",
+              "prompt": "I have 20 minutes a day to practise reading Hebrew. Check my plan. If needed, ask for my level and propose three sessions. After I approve, help me choose a text for today. At the end ask how it went and send me a draft summary to check. In a new chat, continue my plan.",
+              "tools_triggered": "read_learning_plan, propose_learning_plan, read_study_profile, suggest_plan_materials, propose_learning_result",
+              "expected_behavior": "First check that plan access is off and a settings link is offered. In My AI assistant allow only My learning plan on the test connection. Read the plan again. Ask for missing inputs. Stage a draft. Follow the review link and edit it before approving. In a new chat verify the approved goal and next step. Compare available public texts. If a profile is requested, read_study_profile must refuse until shared. Enable catalog, selection, words and progress separately. Request a personal video or text. Explain missing data or show a sample estimate when available. Never return private text bodies. Stage a result with the reported minutes and difficulty. Check that the next step advances only after website confirmation. Revoke access and verify the next read is denied."
+            },
+            {
+              "description": "Create a private lesson and preview shared playlist work",
+              "prompt": "Make a lesson titled Library from מחר הספרייה סגורה. Preview putting it in Reading Practice. Then show shared clips and suggest a private plan. Wait for approval. Prepare only approved lessons.",
+              "tools_triggered": "create_material, submit_part, finish_order, preview_personal_catalog, personal_catalog_status, mentor_catalog, mentor_plan, mentor_tasks, mentor_take_private, mentor_source, mentor_private_segments, mentor_private_rows, mentor_deliver_private, mentor_decline_private",
+              "expected_behavior": "Save and link the lesson. Catalog changes require site confirmation. If no clips are shared, explain and stop. With a shared test clip, preview the plan and wait for approval. List and claim only approved private work. Inspect the source and segments, preserve timing, submit rows and deliver privately. Decline only a separate unusable test clip."
             },
             {
               "description": "Video editing, spoken examples and practice",
@@ -70,10 +82,10 @@
               "expected_behavior": "Preview the lesson and save without invented timestamps. Inspect the revision and preview the offset before confirmation. Apply only after confirmation. Link a speaking exercise from a public clip. Locate Bialik by author, show two available lines with a source link and start the cafe dialogue one question at a time."
             },
             {
-              "description": "Make a lesson and chapter from a photo",
-              "prompt": "Use the attached Hebrew photo to create a study table and a private chapter with the original page. Read it back and simplify one explanation.",
-              "tools_triggered": "create_material, submit_part, finish_order, prepare_study_page_upload, read_study_page, create_study_chapter, read_study_guide, change_study_guide",
-              "expected_behavior": "Create and finish a lesson. Upload the requested page privately if accessible or use the site picker. Inspect it, create the chapter and read its revision before changing the explanation. Return links.",
+              "description": "Turn a photo into a private chapter and illustrated atlas",
+              "prompt": "Use the attached Hebrew photo to create a study table and a private chapter with the original page. Read it back and simplify one explanation. Also create an illustrated atlas from the same photo with translations of two lines and link it.",
+              "tools_triggered": "create_material, submit_part, finish_order, prepare_study_page_upload, read_study_page, create_study_chapter, read_study_guide, change_study_guide, start_personal_atlas, prepare_personal_atlas_image_upload, submit_personal_atlas_part, personal_atlas_draft_status, validate_personal_atlas, finish_personal_atlas",
+              "expected_behavior": "Create and finish a lesson. Upload the requested page privately if accessible or use the site picker. Inspect it, create the chapter and read its revision before changing the explanation. Return links. Create a draft, upload the requested page privately, stage the inventory and translated section, check completeness and validate. Finish only with the current fingerprint. Return its private link.",
               "file_attachment_urls": [
                 "https://linguistpro.kolosei.com/review/sample-photo.png"
               ]
@@ -83,15 +95,6 @@
               "prompt": "Find my Library lesson, simplify its last translation and check its status. Undo that correction when asked. In a separate test, process my pending site order.",
               "tools_triggered": "search_personal_lessons, order_status, open_line_correction, submit_correction, finish_order, line_correction_status, undo_line_correction, next_order, decline_order",
               "expected_behavior": "Disambiguate by title, check status, correct the requested line and check the device receipt. Undo on request. For a pending correction use the supplied scope. Decline only a separate unusable test order with an explanation. Never decline a valid lesson."
-            },
-            {
-              "description": "Build an illustrated atlas",
-              "prompt": "Use the attached Hebrew photo to make a private atlas. Preserve the page, translate two lines and give me the finished link.",
-              "tools_triggered": "start_personal_atlas, prepare_personal_atlas_image_upload, submit_personal_atlas_part, personal_atlas_draft_status, validate_personal_atlas, finish_personal_atlas",
-              "expected_behavior": "Create a draft, upload the requested page privately, stage the inventory and translated section, check completeness and validate. Finish only with the current fingerprint. Return its private link.",
-              "file_attachment_urls": [
-                "https://linguistpro.kolosei.com/review/sample-photo.png"
-              ]
             }
           ],
           "negative": [
@@ -109,10 +112,17 @@
             }
           ]
         },
-        "demo_recording_url": "https://REPLACE-WITH-THE-DEMO-VIDEO-URL"
+        "demo_recording_url": "https://REPLACE-WITH-THE-DEMO-VIDEO-URL",
+        "prompts": [
+          "Продолжим обучение по плану LinguistPro. Сегодня у меня 20 минут. Где мы остановились?",
+          "Help me make a Hebrew study plan. Ask about my goals and available time before proposing a draft.",
+          "Помоги выбрать следующий текст или видео. Объясни, какие слова знакомы и что стоит повторить.",
+          "Please propose a summary for the current study session. Ask me for the duration and difficulty first.",
+          "אפשר להמשיך מהמפגש האחרון בתוכנית הלימודים שלי?"
+        ]
       },
       "publication": {
-        "release_notes": "Choose personal texts and video lessons from Studio. Add optional catalog search by author or topic and vocabulary estimates, and support level-adjusted study requests. No new sharing by default."
+        "release_notes": "My learning plan stores the approved program, next step, checkpoint and results. Four new tools let a permitted assistant read the active plan, suggest materials and propose a program or result. Learners confirm changes on the website. Existing connections start with plan access off."
       }
     }
   }

@@ -8,7 +8,7 @@
 <title>LinguistPro — мой ассистент</title>
 <meta name="theme-color" content="#163d44">
 <link rel="stylesheet" href="/css/app-nav.css?v=1070">
-<link rel="stylesheet" href="/css/assistant-page.css?v=1093">
+<link rel="stylesheet" href="/css/assistant-page.css?v=1095">
 </head>
 <body>
 <script src="/js/app-nav.js?v=1070"></script>
@@ -19,6 +19,11 @@
 </div></header>
 <main>
 <div id="apError" hidden role="status"><span data-i18n="assistantPage.loadError"></span> <button id="apRetry" class="ap-btn" data-i18n="assistantPage.retry">Повторить</button></div>
+  <section class="ap-connect ap-plan" aria-labelledby="apPlan">
+    <div><h2 id="apPlan" data-i18n="room.mentor.plan">Мой учебный план</h2>
+      <p data-i18n="room.mentor.planIntro">Сохраните цель и программу. Возвращайтесь к следующему занятию здесь или в новом чате.</p></div>
+    <a class="ap-btn ap-primary" href="/plan/" data-i18n="room.mentor.openPlan">Открыть план</a>
+  </section>
   <div class="ap-samples" id="apDirectory">
     <a id="apPublicChat" href="https://chatgpt.com/plugins/plugin_asdk_app_6b1c03877ff0819196088765f24a56bc" class="ap-btn ap-primary" target="_blank" rel="noopener noreferrer" data-ap-practice="connect">Подключить в ChatGPT</a>
     <a href="/chatgpt/" class="ap-btn" data-ap-practice="tour">Как заниматься с ChatGPT</a>
@@ -123,11 +128,11 @@
     </details>
   </div>
 </main>
-<script src="/i18n/locales/ru.js?v=1090"></script>
-<script src="/i18n/locales/en.js?v=1090"></script>
-<script src="/i18n/locales/he.js?v=1090"></script>
+<script src="/i18n/locales/ru.js?v=1095"></script>
+<script src="/i18n/locales/en.js?v=1095"></script>
+<script src="/i18n/locales/he.js?v=1095"></script>
 <script src="/i18n/index.js"></script>
 <script src="/js/assistant-page.js?v=1092"></script>
-<script src="/js/study-access.js?v=1094"></script>
+<script src="/js/study-access.js?v=1095"></script>
 </body>
 </html>

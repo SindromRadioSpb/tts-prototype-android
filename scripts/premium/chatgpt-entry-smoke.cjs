@@ -87,10 +87,12 @@ async function check() {
       assert.doesNotMatch(plan,/плейлист|playlist|פלייליסט/i);
       assert.match(plan,/одну тему для трёх занятий|one theme for three lessons|נושא אחד לשלושה שיעורים/);
       assert.match(plan,/Дождись моего подтверждения|Wait for my confirmation|חכה לאישור שלי/);
-      assert.equal(await p.locator('#try').getAttribute('href'),'/practice.html#lesson=can&scene=0&from=chat');
+      assert.equal(await p.locator('#try').getAttribute('href'),'/plan/?lang='+lang);
       await p.goto(origin+'/assistant.html');
       assert.equal(await p.locator('#apPublicChat').getAttribute('href'),listing);
       await p.locator('#apPublicChat').waitFor();
+      assert.equal(await p.locator('.ap-plan a').getAttribute('href'),'/plan/');
+      assert.equal(await p.locator('#apPlan').textContent(),{ru:'Мой учебный план',en:'My learning plan',he:'תוכנית הלימודים שלי'}[lang]);
       signed=true;
       await p.reload();
       await p.locator('#apSettings').waitFor();

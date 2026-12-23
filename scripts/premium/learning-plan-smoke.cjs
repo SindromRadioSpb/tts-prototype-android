@@ -1,0 +1,445 @@
+'use strict';
+// Real Express + disposable SQLite + two OAuth clients. The optional --public check
+// fetches only the public shell as a guest. It never signs in to a real account.
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const os=require('node:os');
+const path=require('node:path');
+const {spawn}=require('node:child_process');
+const {randomBytes,createHash}=require('node:crypto');
+const sqlite=require('sqlite3');
+const {chromium,webkit}=require('playwright');
+const {smokeServerEnv,SMOKE_SERVER_BOOTSTRAP,waitForSmokeServer,waitForSmokeHealth}=require('../smoke-server-env');
+const {REQUIRED_CONSENT_VERSION}=require('../../db/learnerArtifactsRepo');
+const root=path.resolve(__dirname,'../..');
+const target=process.argv.includes('--public');
+const out=path.join(root,'.tmp','mentor',target?'served':'isolated');
+fs.mkdirSync(out,{recursive:true});
+const baseTime=new Date().toISOString();
+const key=()=>randomBytes(24).toString('hex');
+let server,db,chrome,safari,safariHost,base,log='',dataPath,secret;
+const errors=[];
+const query=(sql,args=[])=>new Promise((resolve,reject)=>db.all(sql,args,(e,r)=>e?reject(e):resolve(r)));
+async function start(){
+  if(target){base='https://linguistpro.kolosei.com';return;}
+  dataPath=fs.mkdtempSync(path.join(os.tmpdir(),'lp-plan-flow-'));
+  secret=key();
+  const env={...smokeServerEnv(dataPath,0),AUTH_BOOTSTRAP_SECRET:secret,TTS_ENABLED:'false'};
+  if(process.env.NODE_PATH)env.NODE_PATH=process.env.NODE_PATH;
+  server=spawn(process.execPath,['-e',SMOKE_SERVER_BOOTSTRAP],{cwd:root,env,stdio:['ignore','ignore','pipe','ipc'],windowsHide:true});
+  server.stderr.on('data',chunk=>{log=(log+chunk).slice(-1800);});
+  base='http://127.0.0.1:'+await waitForSmokeServer(server,45000);
+  await waitForSmokeHealth(base,{timeoutMs:65000});
+  db=new sqlite.Database(path.join(dataPath,'app.db'));
+  await query('PRAGMA busy_timeout=5000');
+}
+async function client(user,id){
+  const token=key(),until=new Date(Date.now()+1800000).toISOString();
+  await query('INSERT INTO assistant_oauth_clients(client_id,client_name,redirect_uris_json,created_at) VALUES(?,?,?,?)',[id,id,'[]',baseTime]);
+  await query('INSERT INTO assistant_connections(connection_id,user_id,client_id,client_name,created_at,scope) VALUES(?,?,?,?,?,?)',[id,user,id,id,baseTime,'orders']);
+  await query("INSERT INTO assistant_tokens(token_sha256,connection_id,user_id,kind,expires_at) VALUES(?,?,?,'access',?)",[createHash('sha256').update(token).digest('hex'),id,user,until]);
+  return async (name,args={})=>{
+    const r=await fetch(base+'/mcp/assistant',{method:'POST',headers:{authorization:'Bearer '+token,
+      accept:'application/json, text/event-stream','content-type':'application/json','mcp-protocol-version':'2025-11-25'},
+      body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})});
+    assert.equal(r.status,200);
+    const s=await r.text(),body=s.startsWith('event:')?s.split(/\r?\n/).filter(x=>x.startsWith('data:')).at(-1).slice(5):s;
+    return JSON.parse(body).result.structuredContent;
+  };
+}
+async function context(browser,width,lang,dark=false){
+  const c=await browser.newContext({locale:lang,viewport:{width,height:850},serviceWorkers:'block',reducedMotion:'reduce',
+    ...(width<500?{hasTouch:true,isMobile:true}:{}),colorScheme:dark?'dark':'light'});
+  await c.route('**/*',route=>{
+    const r=route.request();
+    if(!r.url().startsWith(base+'/')||target&&r.method()!=='GET'){
+      errors.push('unexpected request '+r.method()+' '+new URL(r.url()).origin);return route.abort();
+    }
+    return route.continue();
+  });
+  c.on('page',page=>{
+    page.setDefaultTimeout(target?20000:9500);
+    page.on('pageerror',e=>errors.push(e.stack||e.message));
+    page.on('console',m=>{if(m.type()==='error'&&!/401|403|409|404|429|ERR_FAILED|Fetch API cannot load/.test(m.text()))errors.push(m.text().slice(0,260));});
+  });
+  return c;
+}
+async function fits(page,name,save=true){
+  await page.evaluate(async()=>{await document.fonts.ready;});
+  const problems=await page.evaluate(()=>{
+    const issues=[];
+    if(document.documentElement.scrollWidth>innerWidth+1)issues.push('page overflows '+document.documentElement.scrollWidth+' > '+innerWidth);
+    for(const x of document.querySelectorAll('a, button, input, select, textarea')){
+      if(!x.getClientRects().length||x.classList.contains('skip'))continue;
+      const r=x.getBoundingClientRect();
+      if(r.right>innerWidth+2||r.left< -2)issues.push('outside '+x.outerHTML.slice(0,130));
+      if(!x.matches('input,select,textarea')&&x.scrollWidth>x.clientWidth+3)issues.push('overflow '+x.outerHTML.slice(0,100));
+      if(!x.getAttribute('aria-label')&&!x.textContent.trim()&&!x.labels?.length)issues.push('unnamed '+x.tagName);
+    }
+    return issues;
+  });
+  assert.deepEqual(problems,[],name+' '+JSON.stringify(problems));
+  if(process.env.LP_PLAN_AXE&&!target&&page.context().browser()===chrome){
+    if(!await page.evaluate(()=>!!window.axe))await page.evaluate(fs.readFileSync(process.env.LP_PLAN_AXE,'utf8'));
+    const issues=await page.evaluate(async()=>{
+      const audit=await window.axe.run(document,{runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']}});
+      return audit.violations.map(x=>[x.id,x.nodes.slice(0,6).map(y=>y.target.join(' '))]);
+    });
+    if(issues.length)errors.push({name,issues});
+    console.log('axe',name,issues.length);
+  }
+  // WebKit's full-page screenshot helper injects its own inline stylesheet.
+  // Check real layout there without injecting anything into our strict-CSP page.
+  assert.equal(await page.locator('header').evaluate(x=>getComputedStyle(x).backgroundColor==='rgba(0, 0, 0, 0)'),false);
+  if(save&&page.context().browser()===chrome)await page.screenshot({path:path.join(out,name+'.png'),fullPage:true,caret:'initial'});
+}
+async function guest(browser,width,lang,theme){
+  const c=await context(browser,width,lang,theme);
+  const page=await c.newPage();
+  const r=await page.goto(base+'/plan/?lang='+lang);
+  assert.equal(r.status(),200);
+  assert.ok(r.headers()['content-security-policy']?.includes("frame-ancestors 'none'"));
+  const auth=page.locator('a[href^="/api/auth/google/start"]');
+  await auth.waitFor();assert.match(await auth.getAttribute('href'),/return=%2Fplan%2F/);
+  assert.equal(await page.locator('html').getAttribute('dir'),lang==='he'?'rtl':'ltr');
+  await fits(page,'guest-'+width+'-'+lang);
+  await page.locator('header button').click();
+  assert.equal(await page.locator('html').getAttribute('data-theme'),theme?'light':'dark');
+  await c.close();
+}
+async function login(c){
+  const r=await c.request.post(base+'/api/auth/bootstrap-login',{data:{secret}});
+  assert.equal(r.status(),200);return r.json();
+}
+const btn=(page,name)=>page.getByRole('button',{name,exact:true});
+const field=(page,name)=>page.locator('[name="'+name+'"]');
+const tab=(page,id)=>page.locator('nav [data-tab="'+id+'"]').click();
+async function grant(c,id,allow=true){
+  const p=await c.newPage();
+  await p.goto(base+'/assistant.html#mentor='+id);
+  const panel=p.locator('#mentor fieldset');
+  await panel.waitFor();
+  if(allow){
+    assert.equal(await panel.locator('input:checked').count(),0);
+    await panel.locator('[name=plan]').check();
+    await panel.locator('.ap-primary').click();
+    await panel.locator('button:not(.ap-primary)').waitFor();
+    assert.equal(await panel.locator('input:checked').count(),1);
+  }else{
+    await panel.locator('button:not(.ap-primary)').click();
+    await panel.locator('button:not(.ap-primary)').waitFor({state:'detached'});
+  }
+  await p.close();
+}
+async function checkWorker(c,offerUrl){
+  const profile=await chrome.newContext({locale:'ru-RU',serviceWorkers:'allow'});
+  await profile.addCookies(await c.cookies());
+  try{
+    const p=await profile.newPage();
+    p.on('pageerror',e=>errors.push(e.message));
+    await p.goto(base+'/plan/?lang=ru');
+    await p.evaluate(async()=>{await navigator.serviceWorker.register('/sw.js');});
+    await p.waitForFunction(()=>navigator.serviceWorker.controller?.state==='activated',null,{timeout:65000});
+    const draft=base+'/plan/'+new URL(offerUrl).search;
+    await p.goto(draft);
+    await p.locator('[name=goal]').waitFor({timeout:15000});
+    const state=await p.evaluate(async()=>{
+      const key='plan:pm_'+'1'.repeat(32);
+      const html=await fetch('/library.html?open='+encodeURIComponent(key));
+      await html.text();
+      const stored=await Promise.all((await caches.keys()).map(async name=>(await (await caches.open(name)).keys()).map(x=>x.url)));
+      const urls=stored.flat().map(u=>new URL(u));
+      return {controlled:!!navigator.serviceWorker.controller,html:html.status,
+        plan:urls.some(u=>u.pathname==='/plan/index.html'),sensitive:urls.filter(u=>u.searchParams.has('offer')||
+           u.searchParams.has('inspect')||u.searchParams.get('open')===key||u.pathname.startsWith('/api/me/learning-plan')).length};
+    });
+    assert.deepEqual(state,{controlled:true,html:200,plan:true,sensitive:0});
+    await profile.setOffline(true);
+    await p.goto(draft,{waitUntil:'domcontentloaded'});
+    await p.locator('#feedback').waitFor({timeout:12000});
+    assert.equal(await p.locator('[name=goal]').count(),0);
+    console.log('PASS service worker, no proposal or material reference cache, offline shell does not restore private data');
+  }finally{await profile.close();}
+}
+async function openOnAnotherDevice(c,chosen,alias,key){
+  // Blank device state, only the disposable login is shared. Block every
+  // external request and ensure no bulk import is required for this link.
+  const second=await chrome.newContext({locale:'ru-RU',serviceWorkers:'block',viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+  await second.addCookies(await c.cookies());
+  let selected=0,unrelated=0;
+  await second.route('**/*',async route=>{
+    const r=route.request(),url=new URL(r.url());
+    if(url.origin!==base)return route.abort();
+    if(url.pathname==='/api/learner/artifacts/get'){
+      if(url.searchParams.get('plan_ref')===alias){selected++;return route.continue();}
+      unrelated++;return route.fulfill({status:404,json:{ok:false}});
+    }
+    if(url.pathname.startsWith('/api/learner/')&&r.method()!=='GET')return route.fulfill({status:403,json:{ok:false}});
+    return route.continue();
+  });
+  try{
+    const p=await second.newPage();
+    p.on('pageerror',e=>errors.push(e.message));
+    await p.goto(base+chosen,{waitUntil:'domcontentloaded'});
+    const table=p.locator('#roomReaderTable tbody tr[data-row-idx]');
+    await table.first().waitFor({state:'visible',timeout:25000});
+    assert.equal(await table.count(),4);
+    assert.equal(selected,1);assert.equal(unrelated,0);
+    const count=await p.evaluate(async k=>{
+      const rows=await window.__localDB.dbQuery('SELECT id FROM texts WHERE text_key=?',[k]);
+      return rows.length;
+    },key);
+    assert.equal(count,1);
+    console.log('PASS Studio video selected by plan opened by private reference on a blank device');
+  }finally{await second.close();}
+}
+async function scenario(){
+  const c=await context(chrome,1366,'ru');
+  const me=await login(c),uid=me.user.id;
+  const api=base+'/api/me/learning-plan',headers={'X-LP-CSRF':me.csrf};
+  const load=async()=>{const r=await c.request.get(api,{headers});assert.equal(r.status(),200);return r.json();};
+  const post=async data=>{const r=await c.request.post(api,{headers,data});assert.equal(r.status(),200);return r.json();};
+  assert.equal((await c.request.post(base+'/api/auth/consent',{headers,data:{key:'cloud_texts',granted:true,version:REQUIRED_CONSENT_VERSION}})).status(),200);
+  const one=await client(uid,'Assistant1'),two=await client(uid,'Assistant2');
+  const read='read_learning_plan';
+  assert.equal((await one(read)).error,'PLAN_ACCESS_REQUIRED');
+  const page=await c.newPage();
+  const b=name=>btn(page,name),f=name=>field(page,name);
+  await page.goto(base+'/plan/?lang=ru');
+  await b('Поставить цель').waitFor();
+  await fits(page,'empty');
+  await b('Поставить цель').focus();await page.keyboard.press('Enter');
+  await f('goal').fill('Проверка цели');
+  await f('level').selectOption('alef_plus');await f('target').selectOption('bet');
+  await f('topics').fill('Тема А, тема Б');await f('preferences').fill('Проверка предпочтений');
+  await b('Проверить план').click();await b('Сохранить цель').click();
+  await b('Добавить занятия').waitFor();
+  const original=(await load()).plan;assert.equal(original.state,'planning');
+  assert.equal(original.program.lessons.length,0);
+  await grant(c,'Assistant1');
+  const current=await one(read);assert.equal(current.profile.goal,'Проверка цели');
+  assert.equal((await two(read)).error,'PLAN_ACCESS_REQUIRED');
+  const start=new Date(Date.now()-4*86400000).toISOString().slice(0,10);
+  const program={...current.profile,start,lessons:[1,2,3].map(i=>({
+    title:'Проверка №'+i,task:'Шаг '+i,skill:'reading',module:'Раздел A',keywords:['Проверка']
+  }))};
+  const staged=await one('propose_learning_plan',{program,expected:current.expected,replace_remaining:true});
+  assert.equal(staged.status,'pending');assert.equal((await load()).plan.revision,original.revision);
+  assert.ok(staged.review_url.startsWith('https://linguistpro.kolosei.com/plan/?offer='));
+  await checkWorker(c,staged.review_url);
+  await page.goto(base+'/plan/'+new URL(staged.review_url).search);
+  await f('goal').fill('Утверждённая цель <b> & עברית');
+  await b('Проверить план').click();await b('Сохранить изменения').click();
+  await b('Начать занятие').waitFor();
+  assert.equal(await page.locator('main b').count(),0);
+  const updated=await one(read);
+  assert.equal(updated.completed,0);assert.equal(updated.overdue,true);
+  assert.equal(updated.profile.goal,'Утверждённая цель <b> & עברית');
+  await fits(page,'today');
+  await b('Перенести занятия').click();
+  await b('Проверить даты').click();
+  await b('Сохранить даты').click();
+  await b('Начать занятие').waitFor();
+  const moved=await one(read);assert.equal(moved.overdue,false);
+  assert.equal(moved.completed,0);
+  await b('Начать занятие').click();
+  await f('minutes').fill('15');await f('mode').selectOption('challenge');
+  await page.locator('.stages button').nth(1).click();
+  await f('resume').fill('Место продолжения');
+  await page.locator('.picker summary').first().click();
+  await f('sources').selectOption('personal');
+  await b('Найти варианты').click();await page.getByText('Подходящих вариантов пока нет.',{exact:false}).waitFor();
+  await page.locator('.picker summary').first().click();
+  await fits(page,'checkpoint');
+  await b('Сохранить место').click();await b('Продолжить').waitFor();
+  await grant(c,'Assistant2');
+  const continued=await two(read,{minutes:10});
+  assert.equal(continued.checkpoint.stage,'practice');assert.equal(continued.checkpoint.resume,'Место продолжения');
+  assert.equal(continued.budget.minutes,10);assert.equal(continued.budget.fit.mode,'challenge');
+  assert.equal((await one('read_study_profile',{section:'summary'})).error,'STUDY_ACCESS_REQUIRED');
+  const result={summary:'Итог проверки',minutes:11,mode:'challenge',effort:'hard',outcome:'hint',advice:'Рекомендация',revisit:['повторение']};
+  const r=await two('propose_learning_result',{expected:continued.expected,lesson_id:'s1',result});
+  assert.equal(r.status,'pending');assert.equal((await load()).plan.log.length,0);
+  await page.goto(base+'/plan/'+new URL(r.review_url).search);await f('summary').fill('Уточнённый итог');
+  await b('Подтвердить итог').click();await b('Начать занятие').waitFor();
+  const resume=await one(read);
+  assert.equal(resume.next.id,'s2');assert.equal(resume.last.summary,'Уточнённый итог');
+  assert.equal(resume.last.from,'Assistant2');assert.equal(resume.checkpoint,null);
+  await tab(page,'results');await fits(page,'results');
+  await page.getByText('72% → 74%').waitFor();
+  await b('Вернуть исходную нагрузку').click();await page.locator('dialog .primary').click();
+  await page.getByText('72%',{exact:true}).waitFor();
+  await tab(page,'settings');
+  const [download]=await Promise.all([page.waitForEvent('download'),b('Скачать план с итогами').click()]);
+  const exported=JSON.parse(fs.readFileSync(await download.path(),'utf8'));
+  assert.equal(exported.plan.log[0].summary,'Уточнённый итог');assert.ok(!JSON.stringify(exported).includes(me.csrf));
+  await fits(page,'settings');
+  // Check cross-engine, small screen editing and merge boundaries.
+  for(const [browser,width,lang] of [[safari,390,'ru'],[chrome,320,'ru'],[chrome,360,'he'],[safari,320,'en']]){
+    const small=await context(browser,width,lang,true);
+    await small.addCookies(await c.cookies());
+    const mobile=await small.newPage();
+    await mobile.goto(base+'/plan/?lang='+lang);
+    await mobile.locator('nav:visible').waitFor();
+    await fits(mobile,'today-'+width+'-'+lang);
+    await tab(mobile,'results');await fits(mobile,'results-'+width+'-'+lang);
+    await tab(mobile,'program');await fits(mobile,'program-'+width+'-'+lang);
+    await mobile.locator('main .primary').first().click();
+    await field(mobile,'goal').waitFor();
+    assert.equal(await field(mobile,'title').count(),2);
+    await fits(mobile,'form-'+width+'-'+lang);
+    await small.close();
+  }
+  // The old cards and review state stay independent from learning plan state.
+  const privateKey='fixture-personal-video';
+  const video=JSON.stringify({texts:[{title:'Видео проверки',text_key:privateKey,
+    topic:'Проверка',rows:Array.from({length:4},()=>({he_plain:'שלום מה השעה',he_niqqud:'שָׁלוֹם מָה הַשָּׁעָה'})),
+    source_meta:{source:{audio:{video:{videoId:'abcdefghijk'}}}},progress:{last_row_idx:1}}]});
+  await query("INSERT INTO learner_artifacts(user_id,kind,artifact_key,updated_at,payload_json) VALUES(?,'text_bundle',?,?,?)",[uid,privateKey,baseTime,video]);
+  await query("INSERT INTO learner_artifact_meta(user_id,kind,artifact_key,title,rows_count) VALUES(?,'text_bundle',?,'Видео проверки',4)",[uid,privateKey]);
+  const initialReviews=await query('SELECT count(*) n FROM review_log WHERE user_id=?',[uid]);
+  const suggestions=await one('suggest_plan_materials',{expected:(await one(read)).expected,sources:'personal'});
+  assert.ok(suggestions.warnings.includes('catalog_disabled'));assert.equal(suggestions.items.length,0);
+  await tab(page,'today');await b('Начать занятие').click();
+  await page.locator('.picker summary').first().click();await f('sources').selectOption('personal');await f('kind').selectOption('video');
+  await f('query').fill('проверки');
+  await b('Найти варианты').click();await b('Выбрать для занятия').first().waitFor();
+  await fits(page,'picker');
+  await b('Выбрать для занятия').first().click();
+  const chosen=await page.locator('.selected a.material').getAttribute('href');
+  const alias=new URL(chosen,base).searchParams.get('open');
+  assert.match(alias,/^plan:pm_[0-9a-f]{32}$/);assert.ok(!chosen.includes(privateKey));
+  const artifact=base+'/api/learner/artifacts/get?plan_ref='+encodeURIComponent(alias)+'&catalog=1';
+  const scoped={'X-LP-Account-Scope':uid};
+  assert.equal((await c.request.get(artifact)).status(),400);
+  assert.equal((await c.request.get(artifact,{headers:{'X-LP-Account-Scope':'other'}})).status(),409);
+  const accountItem=await c.request.get(artifact,{headers:scoped});
+  assert.equal(accountItem.status(),200);assert.equal((await accountItem.json()).artifact_key,privateKey);
+  await openOnAnotherDevice(c,chosen,alias,privateKey);
+  // No profile or content permission is inferred from the checkpoint.
+  await b('Сохранить место').click();await b('Продолжить').waitFor();
+  const point=await two(read);
+  assert.ok(point.checkpoint.link.endsWith(chosen));assert.ok(!JSON.stringify(point).includes(privateKey));
+  assert.ok(!JSON.stringify(point).includes('השעה'));
+  await b('Продолжить').click();await b('Подвести итог').click();
+  await f('summary').fill('Проверка записи');await f('minutes').fill('9');await f('effort').selectOption('easy');
+  // Network failure must not claim an outcome. Repeating a successful response cannot duplicate a result.
+  await page.route('**/api/me/learning-plan',route=>route.abort(),{times:1});
+  await b('Подтвердить итог').click();await page.locator('#feedback').waitFor();
+  assert.match(await page.locator('#feedback').innerText(),/подтвердить сохранение/);
+  assert.equal((await load()).plan.log.length,1);
+  assert.equal(await f('summary').inputValue(),'Проверка записи');
+  await b('Подтвердить итог').click();await b('Начать занятие').waitFor();
+  assert.equal((await load()).plan.log.length,2);
+  await tab(page,'results');await b('Отменить последний итог').click();
+  await page.locator('dialog .danger').click();await page.getByText('1 / 3',{exact:true}).waitFor();
+  assert.equal((await load()).plan.log.length,1);
+  await tab(page,'program');await b('Изменить программу').click();
+  await f('goal').fill('Изменения ученика');
+  await tab(page,'today');await page.locator('dialog .secondary').click();
+  assert.equal(await f('goal').inputValue(),'Изменения ученика');
+  await b('Проверить план').click();
+  const other=await one(read);
+  await post({action:'schedule',plan:other.expected,start:other.next.date});
+  await b('Сохранить изменения').click();
+  await page.locator('#feedback').waitFor();assert.match(await page.locator('#feedback').innerText(),/другом окне/);
+  assert.equal((await load()).plan.program.goal,updated.profile.goal);
+  await tab(page,'today');await page.locator('dialog .danger').click();
+  await b('Начать занятие').waitFor();
+  // An external write invalidates the stale draft. Explicit refresh gets the current state.
+  await b('Обновить').click();await page.locator('main[aria-busy=false]').waitFor();
+  await tab(page,'settings');await b('Поставить на паузу').click();await page.locator('dialog .primary').click();
+  await b('Сделать активным').waitFor();assert.equal((await two(read)).status,'NO_ACTIVE_PLAN');
+  await b('Сделать активным').click();await page.locator('dialog .primary').click();
+  await b('Начать занятие').waitFor();assert.equal((await one(read)).next.id,'s2');
+  await tab(page,'settings');await b('Новый план').click();await f('goal').fill('Проверка второй цели');
+  await page.locator('details summary').first().click();
+  await f('paste').fill('A — A1\nB — B2');
+  await b('Добавить строки').click();
+  await b('Ниже · Занятие 1').click();
+  assert.equal(await f('title').first().inputValue(),'B');
+  const entry=page.locator('.lesson-fields').first();
+  await entry.locator('.picker summary').first().click();
+  await entry.locator('[name=sources]').selectOption('personal');
+  await entry.locator('[name=query]').fill('проверки');
+  await entry.getByText('Найти варианты',{exact:true}).click();
+  await entry.getByText('Выбрать для занятия',{exact:true}).first().click();
+  assert.equal(await entry.locator('[name=source]').inputValue(),'Видео проверки');
+  assert.equal(await entry.locator('[name=link]').inputValue(),chosen);
+  assert.equal((await load()).items.length,1);
+  await entry.locator('[name=link]').fill('https://example.org/');
+  await b('Проверить план').click();
+  assert.ok(await entry.locator('[name=link]').evaluate(x=>!x.validity.valid));
+  await entry.locator('[name=link]').fill(chosen);
+  await b('Проверить план').click();await b('Утвердить программу').click();
+  await b('Начать занятие').waitFor();
+  const changed=await two(read);
+  assert.equal(changed.profile.goal,'Проверка второй цели');assert.equal(changed.next.task,'B2');
+  assert.ok(changed.next.link.endsWith(chosen));
+  const pending=await two('propose_learning_result',{expected:changed.expected,lesson_id:changed.next.id,result});
+  assert.equal(pending.status,'pending');
+  const portable=await (await c.request.get(base+'/api/account/export')).json();
+  assert.equal(portable.tables.learning_plans.length,2);assert.equal(portable.tables.learning_plan_results.length,1);
+  assert.equal(portable.tables.learning_plan_offers.length,1);
+  assert.ok(!('fingerprint' in portable.tables.learning_plan_offers[0]));
+  assert.ok(!('token_sha256' in portable.tables.assistant_tokens[0]));
+  await grant(c,'Assistant2',false);
+  assert.equal((await two(read)).error,'PLAN_ACCESS_REQUIRED');
+  assert.equal((await load()).offers.length,0);
+  await tab(page,'settings');await b('Удалить план').click();
+  await page.locator('dialog .danger').click();await page.getByText('План удалён',{exact:true}).waitFor();await b('Сделать активным').waitFor();
+  const items=(await load()).items;
+  assert.equal(items.length,1);assert.equal(items[0].done,1);
+  assert.equal(JSON.stringify(await query('SELECT count(*) n FROM review_log WHERE user_id=?',[uid])),JSON.stringify(initialReviews));
+  assert.equal((await query('SELECT payload_json FROM learner_artifacts WHERE user_id=? AND artifact_key=?',[uid,privateKey]))[0].payload_json,video);
+  await c.clearCookies();
+  await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+  await page.getByText(/Учётная запись изменилась/).waitFor();
+  assert.equal(await page.locator('main').textContent(),'');
+  await c.close();
+  console.log('PASS session expiry, reset, offline submit, CAS, export, paused plans, deletion, revocation, source and review-log preservation');
+}
+async function main(){
+  await start();
+  chrome=await chromium.launch({channel:'chrome',headless:true});
+  // Separate WebKit host so a Windows pipe held by an exited helper cannot
+  // keep the runner alive after the browser itself and all contexts close.
+  safariHost=await webkit.launchServer({headless:true});
+  safari=await webkit.connect(safariHost.wsEndpoint());
+  for(const [browser,width,lang,dark] of [[chrome,1280,'ru',false],[chrome,360,'he',true],[safari,390,'ru',true],[safari,320,'en',false]]){
+    await guest(browser,width,lang,dark);
+  }
+  console.log('PASS guest, language, theme, CSP, no overflow, Chromium and WebKit');
+  if(!target)await scenario();
+  assert.deepEqual(errors,[]);
+  console.log('PASS '+(target?'served guest shell only':'two assistants and a disposable account'));
+}
+main().catch(e=>{console.error(e,errors,log);process.exitCode=1;}).finally(async()=>{
+  if(db)await new Promise(resolve=>db.close(resolve));
+  if(process.env.LP_PLAN_DIAG)console.log('DB closed');
+  if(server&&server.exitCode===null){
+    const exit=new Promise(resolve=>server.once('exit',resolve));server.kill();await exit;
+  }
+  if(process.env.LP_PLAN_DIAG)console.log('Server stopped');
+  if(dataPath&&path.dirname(dataPath)===path.resolve(os.tmpdir())&&path.basename(dataPath).startsWith('lp-plan-flow-')){
+    fs.rmSync(dataPath,{recursive:true,force:true,maxRetries:3});
+  }
+  if(process.env.LP_PLAN_DIAG)console.log('Temporary DB removed');
+  const shut=async (browser,name)=>{
+    if(!browser)return;
+    await browser.close();
+    if(process.env.LP_PLAN_DIAG)console.log(name+' closed');
+  };
+  await Promise.all([shut(chrome,'Chrome'),shut(safari,'WebKit')]);
+  if(safariHost){
+    const proc=safariHost.process();
+    const exited=new Promise(r=>proc.once('exit',r));
+    const finished=safariHost.close();
+    if(proc.exitCode===null&&proc.signalCode===null)await Promise.race([exited,finished]);
+    if(process.env.LP_PLAN_DIAG)console.log('WebKit host stopped',proc.exitCode,proc.signalCode);
+    if(process.platform==='win32'&&proc.exitCode===0){
+      for(const stream of proc.stdio)stream?.destroy?.();
+    }
+    await finished;
+  }
+});

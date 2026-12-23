@@ -172,3 +172,26 @@ test('latest news can include a previous edition after midnight, explicit dates 
   assert.equal((await d.search({kind:'lesson',day:'2026-12-19'},base)).ok,false);
   assert.equal(calls.length,2);
 });
+
+test('plan comparisons filter by metadata, check current rights and avoid rescanning the catalog for every sample',async t=>{
+  const f=await setup(t);
+  await f.sql("UPDATE published_corpora SET slug='media-fixture'");
+  for(let i=0;i<3;i++){await f.insert(i);await f.grant(i,'DISCOVER');await f.grant(i,'SOURCE_TEXT');}
+  const rights=f.options.rights();
+  let reads=0;
+  const d=createPublicDirectory({...f.options,rights:()=>({...rights,assistantCatalogItems:async()=>{
+    reads++;return rights.assistantCatalogItems();
+  }})});
+  const pool=await d.planCandidates({kind:'video',score:item=>item.work==='work-2'?-1:0},base);
+  assert.equal(pool.items.length,2);
+  assert.equal(reads,1);
+  for(const item of pool.items){
+    const evidence=await pool.inspect(item.material_id);
+    assert.equal(evidence.duration_seconds,8);
+    assert.equal(evidence.rows.length,4);
+  }
+  assert.equal(reads,1);
+  await f.grant(1,'SOURCE_TEXT',0);await f.grant(0,'DISCOVER',0);
+  assert.equal((await d.currentPlanItems(pool.items,base)).size,0);
+  assert.equal(reads,2);
+});

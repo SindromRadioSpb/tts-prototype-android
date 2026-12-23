@@ -1,0 +1,180 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {setup,spec,outcome}=require('./helpers/learningPlanFixture.cjs');
+const {Core,snapshot}=require('../assistant/planModel');
+const {subject,analyze,createRecommendations,score}=require('../assistant/planRecommendations');
+const {rowGlossKey}=require('../publication/glossRowKey');
+const origin='https://test.example';
+const material=(n,title,extra={})=>({material_id:'pub.'+String(n).padStart(32,'0'),
+  title,source:'Fixture',kind:'video',fragment_available:true,
+  url:origin+'/library.html?public_corpus=media-test&public_work=w'+n,...extra});
+const items=[material(1,'Work A'),material(2,'Work B'),material(3,'Work C')];
+const graph={getCoverageProjection:async()=>({manual:{'שלום#noun':'known'},scheduled:[],version:'fixture'})};
+const hebrew='אחת שתיים שלוש ארבע חמש שש שבע שמונה תשע עשר';
+function sources(candidates=items,options={}){
+  const d={
+    planCandidates:async({kind,score})=>({items:candidates.filter(x=>kind==='any'||kind===x.kind).sort((a,b)=>score(b)-score(a)),unavailable:[]}),
+    planEvidence:async id=>{
+      const n=Number(id.split('.')[1]);
+      return {rows:[{hebrew_plain:hebrew+' '+n}],total:5,duration_seconds:235,gloss:[]};
+    },
+    currentPlanItems:async rows=>new Set(rows.map(x=>x.material_id)),
+    ...options
+  };
+  return d;
+}
+const calculate=async rows=>({status:'AVAILABLE',recorded_familiar_pct_lower_bound:({1:95,2:85,3:72,4:85})[rows[0].he.at(-1)],
+  rank_eligible:true,counts:{explicit_new:1,untracked:1,unresolved:0},
+  top_unknown:[{lemma:'שלום',gloss_ru:'привет',knowledge:'unmarked'},{lemma:'עבודה',gloss_ru:'работа',knowledge:'marked_new'}]});
+const create=(opts={})=>createRecommendations({publicDirectory:sources(),graph,calculate,...opts});
+test('mode and time affect order without inventing a proficiency result',async t=>{
+  const h=await setup(t);await h.create();
+  const plan=await h.load(), api=create();
+  for(const [mode,name,target] of [['comfort','Work A',95],['balanced','Work B',85],['challenge','Work C',72]]){
+    const r=await api.select('ua',plan,{mode,minutes:20},origin);
+    assert.equal(r.items.length,3);
+    assert.equal(r.items[0].title,name);
+    assert.equal(r.items[0].familiar_min_pct,target);
+    assert.equal(r.items[0].duration_seconds,235);
+    assert.equal(r.items[0].minutes,4);
+    assert.equal(r.items[0].sample_lines,1);
+    assert.equal(r.items[0].total_lines,5);
+    assert.equal(r.items[0].marked_new,1);
+    assert.equal(r.items[0].unmarked,1);
+    assert.equal(r.items[0].vocabulary[0].he,'עבודה');
+    assert.equal(r.items[0].vocabulary[0].related,true);
+    assert.ok(r.items[0].reasons.includes('near_target'));
+    assert.ok(!JSON.stringify(r).includes(hebrew));
+    const more=await api.select('ua',plan,{mode,exclude:[r.items[0].id]},origin);
+    assert.equal(more.items.length,2);
+    assert.notEqual(more.items[0].title,name);
+  }
+  assert.deepEqual(await h.load(),plan);
+  assert.equal((await api.select('ua',plan,{minutes:5},origin)).items[0].reasons.includes('time_tight'),true);
+  const tooLong=score({topic:{points:5},duration_seconds:1900,kind:'video'},plan,plan.budget);
+  assert.ok(tooLong.reasons.includes('excerpt_only'));
+  for(const input of [{mode:'guess'},{minutes:0},{kind:'practice'},{notes:'private'},{exclude:['id']}])
+    await assert.rejects(api.select('ua',plan,input,origin),{code:'BAD_PLAN_INPUT'});
+});
+test('missing and uncertain word profiles remain distinct from measured zero',async t=>{
+  const h=await setup(t);await h.create();
+  const plan=await h.load();
+  const empty=create({graph:{getCoverageProjection:async()=>({manual:{},scheduled:[]})}});
+  const report=await empty.select('ua',plan,{},origin);
+  assert.ok(report.warnings.includes('no_profile'));
+  assert.ok(report.items.every(x=>x.familiar_min_pct===undefined&&x.reasons.includes('no_estimate')));
+  const uncertain=create({calculate:async()=>({status:'AVAILABLE_LIMITED',rank_eligible:false,recorded_familiar_pct_lower_bound:0})});
+  assert.ok((await uncertain.select('ua',plan,{},origin)).items.every(x=>x.limited&&!('familiar_min_pct'in x)));
+  const zero=create({calculate:async()=>({status:'AVAILABLE',rank_eligible:true,recorded_familiar_pct_lower_bound:0})});
+  assert.ok((await zero.select('ua',plan,{},origin)).items.every(x=>x.familiar_min_pct===0));
+});
+test('feedback is bounded by mode, recent entries and learner-reported difficulty',()=>{
+  const logs=Array.from({length:8},()=>outcome({effort:'easy'}));
+  assert.deepEqual(Core.calibration('balanced',logs),{mode:'balanced',samples:6,base:85,delta:-6,target:79,easy:6,hard:0});
+  assert.equal(Core.calibration('comfort',logs).samples,0);
+  logs.push(...Array.from({length:6},()=>outcome({effort:'hard'})));
+  assert.equal(Core.calibration('balanced',logs).target,91);
+  assert.equal(Core.calibration('balanced',[outcome({effort:'unrated'})]).target,85);
+  for(const duration of [5,10,17,90,180]){
+    const b=Core.budget(duration,'comfort',logs);
+    assert.equal(b.review+b.practice+b.check,duration);
+    assert.ok(Math.min(b.review,b.practice,b.check,b.terms)>0);
+  }
+});
+test('topics, recent material, title and synonyms change the short list',async t=>{
+  const h=await setup(t);
+  await h.create(spec({goal:'Собеседование инженера',topics:[]}));
+  const v=await h.load(),lookup=subject(v);
+  assert.ok(lookup('ראיון עם מהנדס').points>lookup('Фильм').points);
+  const d=sources([material(3,'Unrelated'),material(2,'סרט אחר'),material(4,'An engineering interview'),material(1,'Past')]);
+  const p=create({publicDirectory:d});
+  const r=await p.select('ua',v,{},origin);
+  assert.equal(r.items[0].title,'An engineering interview');
+  await h.finish(v,outcome({material:'An engineering interview'}));
+  const next=await p.select('ua',await h.load(),{},origin);
+  assert.ok(!next.items.some(x=>x.title==='An engineering interview'));
+  assert.notEqual(snapshot(v).revision,(await h.load()).revision);
+});
+test('private content, personal word lists and stale rights do not escape during selection',async t=>{
+  const h=await setup(t);
+  await h.create();
+  const v=await h.load();
+  const row={title:'Work D',internalKey:'secret-key',kind:'video',stamp:'secret',duration_seconds:80};
+  const personal={items:[row],selection:true,inspect:async()=>({rows:[{he:hebrew+' 1'}],total:1,gloss:[]}),live:async()=>true,check:async()=>true};
+  let calls=0;
+  const profile={active:async()=>({revision:'grant',allowed:{plan:true,words:true,progress:true}}),forPlan:async()=>{calls++;return personal;}};
+  const p=create({studyProfile:profile,publicDirectory:sources(items,{currentPlanItems:async()=>new Set()})});
+  assert.equal((await p.select('ua',v,{},origin,{connection:'a'})).items.length,0);
+  assert.equal(calls,0);
+  const r=await p.select('ua',v,{sources:'all'},origin,{connection:'a'});
+  assert.equal(r.items.length,1);
+  assert.equal(r.items[0].source,'personal');
+  assert.equal(r.items[0].familiar_min_pct,95);
+  assert.doesNotMatch(JSON.stringify(r),/secret|שלום|עבודה|אחת|internalKey|stamp/);
+  personal.live=async()=>false;
+  assert.equal((await p.select('ua',v,{sources:'personal'},origin)).items.length,0);
+  personal.check=async()=>false;
+  await assert.rejects(p.select('ua',v,{sources:'all'},origin),{code:'PLAN_ACCESS_CHANGED'});
+});
+test('concurrency is bounded and a failed recommendation releases the lock',async t=>{
+  const h=await setup(t);await h.create();const plan=await h.load();
+  let unblock; const gate=new Promise(r=>{unblock=r;});
+  const p=create({calculate:async()=>{await gate;throw Error('unavailable');}});
+  const running=p.select('ua',plan,{},origin);
+  await assert.rejects(p.select('ua',plan,{},origin),{code:'PLAN_BUSY'});
+  unblock();
+  assert.ok((await running).warnings.includes('partial_analysis'));
+  assert.equal((await p.select('ua',plan,{},origin)).items.length,3);
+});
+test('only aligned expression annotations can be shown; no free text or personal phrases leak',async()=>{
+  const line={hebrew_plain:hebrew,russian:'untrusted'};
+  const entry={order_index:0,key:rowGlossKey(line),mwe:[{from:0,to:1,gloss:'pair'},{from:0,to:777,gloss:'bad'}]};
+  const options={projection:null,privateItem:false,match:()=>({points:0}),budget:{terms:5},calculate};
+  const r=await analyze({rows:[line],total:1,gloss:[entry]},options);
+  assert.equal(r.expressions.length,1);
+  assert.equal(r.expressions[0].he,'אחת שתיים');
+  assert.doesNotMatch(JSON.stringify(r),/untrusted|bad/);
+  assert.equal((await analyze({rows:[line],total:1,gloss:[{...entry,key:'old'}]},options)).expressions.length,0);
+  assert.ok(!('expressions'in await analyze({rows:[line],total:1,gloss:[entry]},{...options,privateItem:true})));
+});
+
+
+test('verified sample follows its confirmed material only, never an assistant assertion',async t=>{
+  const h=await setup(t);await h.access();
+  const v0=await h.create(),v=await h.load(),api=create();
+  const {createLearningPlans}=require('../assistant/learningPlans');
+  const plans=createLearningPlans({db:h.db,now:h.now,evidence:api.evidence});
+  const [chosen]=(await api.select('ua',v,{},origin)).items;
+  const link=chosen.link.slice(origin.length);
+  const data={stage:'practice',minutes:20,mode:'balanced',link,material:chosen.title};
+  assert.equal(api.evidence('ub',v,link),null);
+  assert.equal(api.evidence('ua',v,'/library.html?corpus_work=77'),null);
+  await assert.rejects(plans.command('ua',{action:'checkpoint',plan:v0,lesson_id:'s1',checkpoint:{...data,sample:{familiar_min_pct:100}}}),{code:'BAD_PLAN_INPUT'});
+  await plans.command('ua',{action:'checkpoint',plan:v0,lesson_id:'s1',checkpoint:data});
+  const current=await h.load();
+  assert.equal(current.checkpoint.sample.familiar_min_pct,chosen.familiar_min_pct);
+  await plans.command('ua',{action:'finish',plan:snapshot(current),lesson_id:'s1',
+    result:outcome({material:chosen.title,link})});
+  const saved=await h.load();
+  assert.equal(saved.log[0].sample.familiar_min_pct,85);
+  assert.ok(!JSON.stringify(saved.log).includes('שלום מה'));
+  const chat=require('../assistant/planTools').viewForChat(saved,{view:'results'},origin);
+  assert.equal(chat.results[0].sample,undefined);assert.equal(chat.last.sample,undefined);
+});
+test('when timing permits, a topic match beats unrelated vocabulary coverage',async t=>{
+  const h=await setup(t);
+  await h.create(spec({goal:'Проверка оборудования',topics:['Транспорт']}));
+  const v=await h.load();
+  const d=sources([material(2,'Unrelated'),material(3,'תחבורה')]);
+  const r=await create({publicDirectory:d}).select('ua',v,{},origin);
+  assert.equal(r.items[0].title,'תחבורה');
+  await assert.rejects(create().select('ua',v,{query:' '.repeat(110)},origin),{code:'BAD_PLAN_INPUT'});
+});
+test('a changed permission during the comparison suppresses the entire response',async t=>{
+  const h=await setup(t);await h.create();
+  let revoked=false;
+  const a=create({studyProfile:{active:async()=>revoked?null:{allowed:{plan:true,words:true,progress:true},revision:'ok'}},
+    calculate:async rows=>{revoked=true;return calculate(rows);}});
+  await assert.rejects(a.select('ua',await h.load(),{},origin,{connection:'a'}),{code:'PLAN_ACCESS_CHANGED'});
+});

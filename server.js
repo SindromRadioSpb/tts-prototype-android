@@ -347,6 +347,7 @@ app.use((req, res, next) => {
   const isStudyVideoShell = req.path === '/study-video.html';
   const isStudyFullShell = ['/study-studio.html','/study-library.html'].includes(req.path);
   const isNewsShell = req.path === '/news.html';
+  const isPlanShell = ['/plan','/plan/','/plan/index.html'].includes(req.path);
   if (isNewsShell) {
     // News feed: no SQLite/OPFS on this screen. Outlet photos are shown as link previews loaded
     // from the outlet's own site; COEP require-corp would block them (news CDNs send no CORP).
@@ -361,6 +362,11 @@ app.use((req, res, next) => {
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("X-Frame-Options", "DENY");
     res.setHeader("Referrer-Policy", "no-referrer");
+  } else if (isPlanShell) {
+    res.setHeader('Content-Security-Policy', "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+    res.setHeader('Cross-Origin-Opener-Policy','same-origin');
+    res.setHeader('Cache-Control','no-cache');
+    res.setHeader('X-Frame-Options','DENY');
   } else if (isStudyFullShell) {
     // Same application and same AccessHandlePool database; ordinary YouTube embeds
     // for browsers without credentialless iframes. No alternate storage backend.
@@ -397,11 +403,11 @@ app.use((req, res, next) => {
   }
   res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   res.setHeader("X-Content-Type-Options", "nosniff");
-  res.setHeader("Referrer-Policy", isPracticeShell ? "no-referrer" : "strict-origin-when-cross-origin");
+  res.setHeader("Referrer-Policy", isPracticeShell || isPlanShell ? "no-referrer" : "strict-origin-when-cross-origin");
   res.setHeader("Permissions-Policy", isSpeakingShell || isPracticeShell ? "camera=(), microphone=(self), geolocation=(), browsing-topics=()" : isPronunciationShell
     ? "camera=(), microphone=(self), geolocation=(), browsing-topics=(), local-network-access=(self), local-network=(self), loopback-network=(self)"
     : "camera=(), microphone=(), geolocation=(), browsing-topics=()");
-  if (CSP_REPORT_ONLY_ENABLED && !isPracticeShell && !isSpeakingShell && !isMiniappShell && !isAgentAccessShell && !isPronunciationShell) {
+  if (CSP_REPORT_ONLY_ENABLED && !isPlanShell && !isPracticeShell && !isSpeakingShell && !isMiniappShell && !isAgentAccessShell && !isPronunciationShell) {
     // Modern Reporting API endpoint (Chrome) + classic report-uri (all browsers).
     // The miniapp shell is excluded: it carries its own ENFORCED CSP above, and the
     // report-only frame-ancestors 'self' would spam violation reports from Telegram Web.
@@ -1390,7 +1396,7 @@ app.use("/mockups", express.static(path.join(__dirname, "mockups")));
 // activates a new shell cache, so a mixed release fails closed and retries.
 const SHELL_INTEGRITY_PATHS = [
   "/tutor-connect.html",
-  "/js/cloud-sync.js?v=1062",
+  "/js/cloud-sync.js?v=1095",
   "/js/personal-corrections.js?v=1040",
   "/js/dot-corpora-owner.js?v=946",
   "/css/tutor-connect.css?v=1",
@@ -1575,7 +1581,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/db/fresh-media-hall-session.mjs?v=1",
   "/db/fresh-media-snapshot.mjs?v=1",
   "/db/fresh-media-receipt.mjs?v=1",
-  "/js/library-ui.js?v=1089",
+  "/js/library-ui.js?v=1095",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-prefs.js?v=920",
@@ -1634,6 +1640,15 @@ const SHELL_INTEGRITY_PATHS = [
   "/css/studio-catalog.css?v=1094",
   "/js/studio-topics.js?v=1009",
   "/js/studio-catalog.js?v=1094",
+  "/plan/index.html",
+  "/plan/program.js?v=1095",
+  "/plan/ui.js?v=1095",
+  "/plan/views.js?v=1095",
+  "/plan/editor.js?v=1095",
+  "/plan/picker.js?v=1095",
+  "/plan/session.js?v=1095",
+  "/plan/app.js?v=1095",
+  "/plan/plan.css?v=1095",
   "/chatgpt/materials.js?v=1094",
   "/chatgpt/studio-picker.js?v=1094",
   "/db/local-db.js?v=1086",
@@ -1676,9 +1691,9 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/table-niqqud-normalizer.js?v=735",
   "/js/product-telemetry.js?v=669",
   "/i18n/index.js?v=999",
-  "/i18n/locales/ru.js?v=1090",
-  "/i18n/locales/en.js?v=1090",
-  "/i18n/locales/he.js?v=1090",
+  "/i18n/locales/ru.js?v=1095",
+  "/i18n/locales/en.js?v=1095",
+  "/i18n/locales/he.js?v=1095",
 ];
 let shellIntegrityCache = null;
 function shellIntegrity() {
@@ -3034,6 +3049,8 @@ const assistantApi = require("./assistant/routes").install(app, {
   // Corrections ordered from the assistant go through the person's journal of personal corrections (applied on the device).
   corrections: (userId) => personalCorrections().forUser(userId),
   limiter: makeRateLimiter({ windowMs: 60_000, max: 30, name: "assistant-oauth" }),
+  planLimiter: makeRateLimiter({ windowMs: 60_000, max: 120, name: "personal-learning-plan" }),
+  selectionLimiter: makeRateLimiter({ windowMs: 60_000, max: 12, name: "plan-selection" }),
   atlasReadLimiter: makeRateLimiter({ windowMs: 60_000, max: 160, name: "personal-atlas-read" }),
   atlasWriteLimiter: makeRateLimiter({ windowMs: 60_000, max: 120, name: "personal-atlas-upload" }),
 });
@@ -4504,6 +4521,7 @@ async function opsSweepTick() {
       const devices = await identityRepo.purgeOrphanDevices();
       const ch = await agentChallengeRepo.pruneOld();
       await handoffRepo.pruneOld();
+      await assistantApi.plans.purgeExpired();  // Drop unchecked proposals, never approved history.
       await agentProposalsRepo.pruneOld();   // AA3-3c: expire PENDING + retention bounds (proposalPolicy)
       const cp0Purged = await cp0ObservationRepo.purgeExpired();
       const memoryPurged = await learnerMemoryRepo.expireAndPurge();
@@ -4654,8 +4672,16 @@ app.get("/api/learner/artifacts/get", rlLearnerArtifacts, async (req, res) => {
   try {
     const kind = String(req.query.kind || learnerArtifactsRepo.KIND);
     if (!learnerArtifactsRepo.KINDS.has(kind)) return res.status(400).json({ ok: false, error: "BAD_KIND" });
-    const row = await learnerArtifactsRepo.get(auth.user.id, req.query.key || "", kind);
-    if (!row) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
+    let key = req.query.key || "", matched;
+    if (req.query.plan_ref !== undefined) {
+      if (key || kind !== learnerArtifactsRepo.KIND || !req.get('X-LP-Account-Scope') || req.query.catalog !== '1')
+        return res.status(400).json({ ok: false, error: "BAD_KEY" });
+      matched = await require('./assistant/planMaterial').resolve(require('./db/sqlite').getDb(), auth.user.id, req.query.plan_ref);
+      if (!matched) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
+      key = matched.key;
+    }
+    const row = await learnerArtifactsRepo.get(auth.user.id, key, kind);
+    if (!row || (matched && row.ingested_at !== matched.stamp)) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
     // Raw-passthrough (§6.3, критика F2-9): payload_json валидирован на PUT — не тратим
     // event-loop 1.5-vCPU контейнера на JSON.parse+re-stringify многомегабайтного блоба.
     // O-088: сжатый state_bundle отдаётся как есть только заявившему ?enc=gzip; старой вкладке — распакованным.
