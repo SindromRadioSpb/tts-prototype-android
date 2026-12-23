@@ -66,8 +66,8 @@ dictionary({
 });
 export function chat(a,prompt){
   return div('chat',a.board.access.length?hint(t('inChat')):info(p(t('shareOff')),hint(t('shareTip'))),
-    copyPrompt(prompt),row(link(t('manage'),'/assistant.html#mentor','quiet','mark-mentor',true),
-      link(t('mentor'),'/assistant.html','quiet',null,true)));
+    copyPrompt(prompt),row(link(t('manage'),'/assistant.html?plan_access=1#mentor','quiet','mark-mentor',true),
+      link(t('mentor'),'/assistant.html?plan_access=1','quiet',null,true)));
 }
 const steps=['review','practice','check'];
 function promptFor(minutesCount,mode){return t('chatSession',minutes(minutesCount),t(mode));}

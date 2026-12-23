@@ -1,6 +1,6 @@
 import {$,lang,keys,language,localeNames,storage,dictionary,t,el,div,p,hint,button,select,link,library,
   focus,confirmAction} from './ui.js?v=1095';
-import {mainPage,offerPage,welcome} from './views.js?v=1095';
+import {mainPage,offerPage,welcome} from './views.js?v=1096';
 
 dictionary({
   skip:'К плану|Skip to plan|לתוכנית',
@@ -128,13 +128,13 @@ function headers(){
     dark.setAttribute('aria-pressed',String(page.dataset.theme==='dark'));
   },'quiet','theme',{'aria-label':t('switchTheme'),title:t('switchTheme'),'aria-pressed':String(document.documentElement.dataset.theme==='dark')});
   $('header').replaceChildren(div('top',link('LinguistPro','/','brand','mark-product'),
-    link(t('mentor'),'/assistant.html','backAssistant','mark-mentor'),div('options',dark,languagePicker)));
+    link(t('mentor'),'/assistant.html?plan_access=1','backAssistant','mark-mentor'),div('options',dark,languagePicker)));
   $('nav').setAttribute('aria-label',t('title'));
   $('nav').hidden=!session||!a.board;
   $('nav').replaceChildren(...Object.keys(tabs).map(id=>button(t(id),()=>a.go(id),'tab',tabs[id],
     {'aria-current':a.tab===id?'page':null,'data-tab':id})),button('',()=>a.reload(),'quiet','sync',
       {'aria-label':t('refresh'),title:t('refresh')}));
-  $('footer').replaceChildren(library(),div('actions',link(t('mentor'),'/assistant.html','quiet'),link(t('privacy'),'/privacy.html','quiet')));
+  $('footer').replaceChildren(library(),div('actions',link(t('mentor'),'/assistant.html?plan_access=1','quiet'),link(t('privacy'),'/privacy.html','quiet')));
 }
 function screen(content,initial=false){
   clearMessage();main.replaceChildren(content);

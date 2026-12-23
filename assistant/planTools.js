@@ -87,7 +87,7 @@ function viewForChat(v,args,base){
 function createPlanTools({plans,recommendations}){
   async function call(principal,name,args,base) {
     const {user_id:user,connection_id:id}=principal;
-    const settings_url=base+'/assistant.html#mentor='+encodeURIComponent(id);
+    const settings_url=base+'/assistant.html?plan_access=1#mentor='+encodeURIComponent(id);
     try {
       if(!id||!user||principal.scope!=='orders')M.fail('PLAN_ACCESS_REQUIRED',403);
       if(name==='propose_learning_plan'||name==='propose_learning_result'){

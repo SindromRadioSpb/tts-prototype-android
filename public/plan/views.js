@@ -1,7 +1,7 @@
 import {Core,dictionary,t,el,div,p,hint,heading,eyebrow,row,card,badge,button,link,ref,date,fullDate,minutes,material,text,
   library,fold,progress,info,confirmAction,icon} from './ui.js?v=1095';
 import {editor,profile,schedule,timeline,deadlineWarning} from './editor.js?v=1095';
-import {session,wrap,chat,chatPanel,resultSummary,sampleNote,clearCheckpoint} from './session.js?v=1095';
+import {session,wrap,chat,chatPanel,resultSummary,sampleNote,clearCheckpoint} from './session.js?v=1096';
 
 dictionary({
   welcome:'Иврит в вашем ритме|Hebrew at your pace|עברית בקצב שלכם',
@@ -72,7 +72,7 @@ export function welcome(a,isGuest=false,url){
     isGuest&&hint(t('signHint'))),
     div('grid',card(icon('calendar'),heading(t('own')),p(t('ownIntro')),library()),
       card(icon('mark-mentor'),heading(t('together')),p(t('chatIntro')),
-        isGuest?link(t('mentor'),'/assistant.html','quiet','mark-mentor'):chatPanel(a,null))));
+        isGuest?link(t('mentor'),'/assistant.html?plan_access=1','quiet','mark-mentor'):chatPanel(a,null))));
 }
 function proposals(a){
   const entries=a.board.offers;
@@ -217,7 +217,7 @@ function settings(a,v){
         },'quiet','pause'))))),
     div('grid',card(heading(t('who')),a.board.access.length>0?el('ul',{class:'grants'},a.board.access.map(x=>
       el('li',{},text(x.name),hint(t('until',fullDate(x.expires)))))):p(t('shareOff')),
-      hint(t('planSharing')),hint(t('sharingPeriod')),link(t('manage'),'/assistant.html#mentor','btn secondary','mark-mentor')),
+      hint(t('planSharing')),hint(t('sharingPeriod')),link(t('manage'),'/assistant.html?plan_access=1#mentor','btn secondary','mark-mentor')),
       v&&card(heading(t('controls')),text(v.program.goal,'p'),hint(t('exportHint')),
         row(button(t('export'),()=>download(v),'secondary','import'),button(t('print'),()=>print(v),'quiet')),
         button(t('remove'),async()=>{

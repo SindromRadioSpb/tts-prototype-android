@@ -105,6 +105,13 @@ async function guest(browser,width,lang,theme){
   await fits(page,'guest-'+width+'-'+lang);
   await page.locator('header button').click();
   assert.equal(await page.locator('html').getAttribute('data-theme'),theme?'light':'dark');
+  if(browser===chrome&&lang==='ru'){
+    const back='/assistant.html?plan_access=1#mentor=Assistant1';
+    await page.goto(base+back);
+    const signup=page.locator('#apSignin a');
+    await signup.waitFor();
+    assert.equal(new URL(await signup.getAttribute('href'),base).searchParams.get('return'),back);
+  }
   await c.close();
 }
 async function login(c){
@@ -116,7 +123,7 @@ const field=(page,name)=>page.locator('[name="'+name+'"]');
 const tab=(page,id)=>page.locator('nav [data-tab="'+id+'"]').click();
 async function grant(c,id,allow=true){
   const p=await c.newPage();
-  await p.goto(base+'/assistant.html#mentor='+id);
+  await p.goto(base+'/assistant.html?plan_access=1#mentor='+id);
   const panel=p.locator('#mentor fieldset');
   await panel.waitFor();
   if(allow){
@@ -130,6 +137,32 @@ async function grant(c,id,allow=true){
     await panel.locator('button:not(.ap-primary)').waitFor({state:'detached'});
   }
   await p.close();
+}
+async function legacyConsent(c,id){
+  // Reproduce the previous navigation cache: hash fragments never reach CacheStorage.
+  // This isolated origin has a stale /assistant.html, but has never seen the plan-specific URL.
+  const worker=[
+      "self.addEventListener('install', e=>e.waitUntil(caches.open('legacy').then(c=>c.put('/assistant.html',new Response('old grant form',{headers:{'content-type':'text/html'}})))));",
+      "self.addEventListener('activate', e=>e.waitUntil(self.clients.claim()));",
+      "self.addEventListener('fetch', e=>{if(e.request.mode==='navigate')e.respondWith(caches.match(e.request).then(hit=>hit||fetch(e.request)));});"
+    ].join('\n');
+  const profile=await chrome.newContext({locale:'ru-RU',serviceWorkers:'allow'});
+  await profile.addCookies(await c.cookies());
+  try{
+    await profile.route(base+'/legacy-scope.js',route=>route.fulfill({contentType:'application/javascript',body:worker}));
+    const p=await profile.newPage();
+    await p.goto(base+'/plan/?lang=ru&view=settings');
+    await p.evaluate(()=>navigator.serviceWorker.register('/legacy-scope.js').then(()=>true));
+    await p.waitForFunction(()=>navigator.serviceWorker.controller?.state==='activated',null,{timeout:15000});
+    const go=p.getByRole('link',{name:'Настроить доступ',exact:true});
+    await go.waitFor();
+    const address=await go.getAttribute('href');
+    await p.goto(base+'/assistant.html#mentor');
+    assert.equal(await p.locator('body').innerText(),'old grant form');
+    await p.goto(base+address+'='+id);
+    await p.locator('#mentor[open] fieldset[data-target] input[name=plan]').waitFor({state:'visible',timeout:5000});
+    console.log('PASS a stale pre-plan worker still reaches the current permission form on first click');
+  }finally{await profile.close();}
 }
 async function checkWorker(c,offerUrl){
   const profile=await chrome.newContext({locale:'ru-RU',serviceWorkers:'allow'});
@@ -216,6 +249,7 @@ async function scenario(){
   await b('Добавить занятия').waitFor();
   const original=(await load()).plan;assert.equal(original.state,'planning');
   assert.equal(original.program.lessons.length,0);
+  await legacyConsent(c,'Assistant1');
   await grant(c,'Assistant1');
   const current=await one(read);assert.equal(current.profile.goal,'Проверка цели');
   assert.equal((await two(read)).error,'PLAN_ACCESS_REQUIRED');

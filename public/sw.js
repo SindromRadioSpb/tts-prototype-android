@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.1095";
+const CACHE_VERSION = "v3.11.1096";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -476,11 +476,11 @@ const PRECACHE_URLS = [
   "/plan/index.html",
   "/plan/program.js?v=1095",
   "/plan/ui.js?v=1095",
-  "/plan/views.js?v=1095",
+  "/plan/views.js?v=1096",
   "/plan/editor.js?v=1095",
   "/plan/picker.js?v=1095",
-  "/plan/session.js?v=1095",
-  "/plan/app.js?v=1095",
+  "/plan/session.js?v=1096",
+  "/plan/app.js?v=1096",
   "/plan/plan.css?v=1095",
   "/chatgpt/materials.js?v=1094",
   "/chatgpt/studio-picker.js?v=1094",

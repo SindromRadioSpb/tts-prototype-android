@@ -211,7 +211,7 @@
     show($('apSignin'), guest);
     show($('apError'), !guest && !me.json?.ok);
     if (guest && /^#mentor(?:=[a-zA-Z0-9_-]+)?$/.test(location.hash)) {
-      $('apSignin').querySelector('a').href='/api/auth/google/start?return='+encodeURIComponent('/assistant.html'+location.hash)+'&mode=login';
+      $('apSignin').querySelector('a').href='/api/auth/google/start?return='+encodeURIComponent('/assistant.html?plan_access=1'+location.hash)+'&mode=login';
     }
     if (guest && catalogId) {
       var signin=$('apSignin').querySelector('a');

@@ -170,7 +170,7 @@ function createStudyProfile({db, currentGrant, graph=require('../db/learnerGraph
        (args.query!==undefined&&(typeof args.query!=='string'||args.query.length>80))||
        (args.familiarity!==undefined&&typeof args.familiarity!=='boolean')||
        (section==='summary'&&offset))return {ok:false,error:'BAD_PROFILE_REQUEST'};
-    const settings_url=base+'/assistant.html#mentor='+encodeURIComponent(id);
+    const settings_url=base+'/assistant.html?plan_access=1#mentor='+encodeURIComponent(id);
     const denied={ok:false,error:'STUDY_ACCESS_REQUIRED',settings_url,studio_url:base+'/?studio=materials',
       instruction:'For a personal list offer the settings link or Studio. Only use public alternatives for an open-ended plan.'};
     const grant=await active(user,id);
