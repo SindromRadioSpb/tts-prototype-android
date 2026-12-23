@@ -27,10 +27,10 @@ function createStudyProfile({db, currentGrant, graph=require('../db/learnerGraph
     return {catalog,words:!!row.words,progress:!!row.progress};
   }
   async function settings(user) {
-    const rows=await dbAll(d(), 'SELECT c.connection_id,c.client_name,c.display_name,c.created_at,g.revision,g.cloud_grant,g.catalog,g.words,g.progress,g.expires_ms'+from+'WHERE '+live+' ORDER BY c.created_at DESC',[user]);
+    const rows=await dbAll(d(), 'SELECT c.connection_id,c.client_name,c.display_name,c.created_at,c.last_seen_at,g.revision,g.cloud_grant,g.catalog,g.words,g.progress,g.expires_ms'+from+'WHERE '+live+' ORDER BY c.created_at DESC',[user]);
     return {ok:true,cloud:!!(await currentGrant(user)),connections:await Promise.all(rows.map(async row=>{
       const allowed=await permissions(user,row);
-      return {id:row.connection_id,client:row.client_name,name:row.display_name,created:row.created_at,
+      return {id:row.connection_id,client:row.client_name,name:row.display_name,created:row.created_at,lastUsed:row.last_seen_at,
         allowed,expires:allowed?row.expires_ms:null};
     }))};
   }

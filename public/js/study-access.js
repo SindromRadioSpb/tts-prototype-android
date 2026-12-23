@@ -19,6 +19,12 @@
     active:['Разрешено до','Allowed until','גישה עד'],
     off:['Дополнительный доступ выключен','Extra access off','הגישה הנוספת כבויה'],
     missing:['Это подключение уже недоступно. Запросите новую ссылку в чате.','This connection is unavailable. Ask for a new link in chat.','החיבור אינו זמין. בקשו קישור חדש בצ׳אט.'],
+    last:['Последний запрос','Last request','בקשה אחרונה'],
+    created:['Подключено','Connected','מועד החיבור'],
+    never:['Запросов пока не было','No requests yet','עדיין אין בקשות'],
+    other:['Другие подключения','Other connections','חיבורים נוספים'],
+    on:['Доступ разрешён','Access granted','הגישה אושרה'],
+    separate:['Каждое подключение получает доступ отдельно. Сначала показано то, которым пользовались последним.','Permissions apply separately to each connection. The most recently used one appears first.','לכל חיבור יש הרשאות נפרדות. החיבור שהיה בשימוש לאחרונה מוצג ראשון.'],
     target:['Для всех чатов этого подключения','For all chats using this connection','לכל השיחות בחיבור הזה']
   };
   const lang=document.documentElement.lang;
@@ -28,7 +34,7 @@
   const target=()=>location.hash.startsWith('#mentor=')?location.hash.slice(8):'';
   const make=(tag,text)=>{const node=document.createElement(tag);node.textContent=text;return node;};
   let generation=0;
-  async function load(note='') {
+  async function load(note='',updated='') {
     const ticket=++generation;
     list.replaceChildren();
     status.textContent='';
@@ -45,12 +51,47 @@
       const selected=target();
       const rows=state.connections.filter(row=>!selected||row.id===selected);
       status.textContent=rows.length?note:t(selected?'missing':'empty');
+      const date=value=>new Date(value).toLocaleString(lang,{dateStyle:'short',timeStyle:'short'});
+      const last=row=>row.lastUsed?t('last')+' · '+date(row.lastUsed):t('never');
+      const hasAccess=row=>row.allowed&&Object.values(row.allowed).some(Boolean);
+      const groups=new Map();
       for(const row of rows){
+        if(!groups.has(row.client))groups.set(row.client,[]);
+        groups.get(row.client).push(row);
+      }
+      for(const [client,connections] of groups){
+        connections.sort((a,b)=>(Date.parse(b.lastUsed)||0)-(Date.parse(a.lastUsed)||0) ||
+          Date.parse(b.created)-Date.parse(a.created));
+        const [primary,...others]=connections;
+        const title=[primary.name,client].filter((v,i,a)=>v&&a.indexOf(v)===i).join(' · ');
+        if(selected){list.append(form(primary,title));continue;}
+        const provider=document.createElement('details');
+        provider.className='study-provider';
+        provider.open=connections.some(r=>r.id===updated);
+        const header=make('summary',title);
+        const count=connections.filter(hasAccess).length;
+        const badge=count?t('on')+(connections.length>1?' ('+count+'/'+connections.length+')':''):t('off');
+        header.append(make('small',last(primary)+' · '+badge));
+        provider.append(header);
+        if(others.length)provider.append(make('p',t('separate')));
+        provider.append(form(primary));
+        if(others.length){
+          const history=document.createElement('details');
+          history.className='study-others';
+          history.open=others.some(r=>r.id===updated);
+          const grants=others.filter(hasAccess).length;
+          history.append(make('summary',t('other')+' ('+others.length+')'+(grants?' · '+t('on')+' ('+grants+')':'')));
+          for(const row of others)history.append(form(row));
+          provider.append(history);
+        }
+        list.append(provider);
+      }
+      function form(row,title){
         const group=document.createElement('fieldset');
-        const title=[row.name,row.client].filter((v,i,a)=>v&&a.indexOf(v)===i).join(' · ');
-        group.append(make('legend',title+' · '+new Date(row.created).toLocaleString(lang)));
+        group.append(make('legend',title||t('created')+' · '+date(row.created)));
+        group.append(make('small',last(row)));
         if(selected){group.dataset.target='';group.append(make('b',t('target')));}
-        const active=row.allowed&&Object.values(row.allowed).some(Boolean);
+        const active=hasAccess(row);
         group.append(make('p',active?t('active')+' '+new Date(row.expires).toLocaleString(lang):t('off')));
         const fields={};
         const save=make('button',t('save'));
@@ -74,7 +115,7 @@
           try {
             const r=await fetch(endpoint,{method:'POST',headers:{'content-type':'application/json','X-LP-CSRF':me.csrf},body:JSON.stringify(data)});
             if(!r.ok||!(await r.json()).ok) throw Error();
-            await load(t(remove?'revoked':'saved'));
+            await load(t(remove?'revoked':'saved'),row.id);
           } catch {status.textContent=t('error');group.disabled=false;}
         }
         save.type='button';save.className='ap-btn ap-primary';save.disabled=!active;
@@ -85,7 +126,7 @@
           revoke.type='button';revoke.className='ap-btn';revoke.onclick=()=>write(true);
           group.append(revoke);
         }
-        list.append(group);
+        return group;
       }
     }catch{if(ticket===generation)status.textContent=t('error');}
   }

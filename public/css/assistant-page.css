@@ -80,3 +80,10 @@ code { overflow-wrap:anywhere }
 #mentor .ap-btn:disabled{opacity:.55;cursor:default}
 #mentor a{color:var(--action)}
 #mentor [data-target]{border:2px solid var(--action)}
+
+.study-provider{border-block-start:1px solid var(--rule);padding-block:5px}
+.study-provider summary{overflow-wrap:anywhere}
+.study-provider small{display:block;font:400 .89rem/1.5 system-ui;color:var(--muted)}
+.study-provider summary small{margin-inline-start:1.45rem;margin-top:3px}
+#mentor .study-others summary{font-size:1rem;margin-top:8px}
+#mentor .study-provider fieldset{margin-top:10px}
