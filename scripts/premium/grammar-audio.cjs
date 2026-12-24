@@ -8,9 +8,10 @@ const fs=require('node:fs');
 const path=require('node:path');
 const A=require('../../assistant/grammarAudio');
 const {map}=require('../../assistant/mentorLessons');
+const Chapters=require('../../assistant/grammarChapters');
 const MAX_CHARS=20000;
 async function main(){
-  const texts=A.texts(map.topics),wanted=new Map(texts.map(s=>[A.file(s),A.spoken(s)]));
+  const texts=A.texts(map.topics,[...Chapters.chapters.values()].flatMap(Chapters.texts)),wanted=new Map(texts.map(s=>[A.file(s),A.spoken(s)]));
   fs.mkdirSync(A.dir,{recursive:true});
   const have=new Set(fs.readdirSync(A.dir));
   const missing=[...wanted].filter(([f])=>!have.has(f)),unused=[...have].filter(f=>!wanted.has(f));

@@ -9,6 +9,7 @@ const {createSessionFacts,memory}=require('./studyJournal');
 const Lessons=require('./mentorLessons');
 const Grammar=require('./grammarTopics');
 const Audio=require('./grammarAudio');
+const Chapters=require('./grammarChapters');
 const {limit:limits,integer,PlanError,guard,snapshot,object,program,materialLink,fail}=require('./planModel');
 
 function mount({app,gate,limiter,selectionLimiter,json,db,origin,studyProfile,publicDirectory,guides}) {
@@ -61,23 +62,52 @@ function mount({app,gate,limiter,selectionLimiter,json,db,origin,studyProfile,pu
     fail('PRACTICE_NOT_FOUND',404);
   }));
   // The grammar pages are open to everyone and hold no learner data.
-  const said=he=>({he,audio:Audio.url(he)});
+  const said=he=>({he,plain:Chapters.spell(he),audio:Audio.url(he)});
+  // An answer without vowel marks is right in the full spelling too.
+  const asked=k=>!k.answer?k:({...k,plain:[k.answer,...(k.also||[])].map(Chapters.full),audio:Chapters.voiced(k.answer)?Audio.url(k.answer):null});
   const contents=Lessons.map.topics.map(t=>({id:t.id,level:t.level,title:t.title_ru,title_he:t.title_he,find:Grammar.words(t.id),
-    lesson:Lessons.lessons.some(l=>l.grammar.includes(t.id))}));
+    lesson:Lessons.lessons.some(l=>l.grammar.includes(t.id)),parts:Chapters.chapters.get(t.id)?.parts.length||0}));
+  const chapterOf=id=>{
+    const c=Chapters.chapters.get(id);
+    return c?{intro:c.intro_ru,parts:c.parts.map(s=>({id:s.id,title:s.title_ru,title_he:s.title_he,goal:s.goal_ru}))}:undefined;
+  };
+  const forms=v=>Object.entries(v.cells).map(([cell,he])=>({cell,label:Grammar.label(cell),he,plain:Chapters.spell(he)}));
+  const listen=he=>'/speaking.html#'+new URLSearchParams({q:he.normalize('NFD').replace(/[\u0591-\u05c7]/g,'')});
+  // «прошедшее, я» → «я» when the whole table is about one tense.
+  const short=(label,rows)=>new Set(rows.map(r=>r.split('-')[0])).size===1?label.replace(/^[^,]+, /,''):label;
+  const block=(c,b)=>b.examples?{examples:b.examples.map(x=>({...x,...said(x.he)}))}:
+    b.forms?.by==='verb'?{forms:{caption:b.forms.caption_ru,columns:b.forms.rows.map(r=>({label:Grammar.label(r)})),
+      rows:b.forms.verbs.map(v=>({word:c.verbs[v].word,cells:b.forms.rows.map(r=>said(c.verbs[v].cells[r]))}))}}:
+    b.forms?{forms:{caption:b.forms.caption_ru,columns:b.forms.verbs.map(v=>({word:c.verbs[v].word,meaning:c.verbs[v].meaning_ru})),
+      rows:b.forms.rows.map((r,i,all)=>({label:short(Grammar.label(r),all),cells:b.forms.verbs.map(v=>said(c.verbs[v].cells[r]))}))}}:
+    b.verbs?{verbs:{title:b.verbs.title_ru,items:b.verbs.items.map(([v,meaning])=>({...said(c.verbs[v].word),meaning,listen:listen(Chapters.full(c.verbs[v].word))}))}}:
+    b.trainer?{trainer:{cells:b.trainer.cells,verbs:Object.values(c.verbs).map(v=>({word:v.word,meaning:v.meaning_ru,forms:forms(v)}))}}:b;
+  const parts=new Map([...Chapters.chapters.values()].flatMap(c=>c.parts.map((s,i)=>{
+    const t=contents.find(x=>x.id===c.id),near=x=>x?{id:x.id,title:x.title_ru,title_he:x.title_he}:null;
+    return [c.id+'#'+s.id,{ok:true,topic:{id:t.id,title:t.title,title_he:t.title_he,level:t.level},
+      part:{...near(s),goal:s.goal_ru,number:i+1,of:c.parts.length,previous:near(c.parts[i-1]),next:near(c.parts[i+1]),body:s.body.map(b=>block(c,b)),
+        tasks:s.tasks.map(k=>{
+          const {verb,cell,part:from,conjugate,sort,hear,answers,...x}=Chapters.task(c,k);
+          if(conjugate)return {ask_ru:x.ask_ru,grid:conjugate.cells.map((r,i,all)=>({label:short(Grammar.label(r),all),...said(answers[i])})),forms:forms(c.verbs[verb])};
+          if(sort)return {...x,groups:sort.groups,items:sort.items.map(([he,group])=>({...said(he),group}))};
+          if(hear)return {...asked(x),hear:Audio.url(hear)};
+          return {...asked(x),...(from?{from:near(c.parts.find(p=>p.id===from))}:{}),...(verb?{forms:forms(c.verbs[verb])}:{})};
+        })}}];
+  })));
   const pages=new Map(Lessons.map.topics.map((t,i)=>{
     const card=Grammar.read({id:t.id}),near=x=>x&&{id:x.id,title:x.title,title_he:x.title_he};
     return [t.id,{ok:true,topic:{...card.topic,number:i+1,of:contents.length,
       requires:t.requires.map(id=>near(contents.find(x=>x.id===id))),previous:near(contents[i-1])||null,next:near(contents[i+1])||null,
       examples:t.examples.map(x=>({...x,...said(x.he)})),
       forms:card.topic.forms.map(f=>({...f,table:Object.entries(f.table).map(([label,he])=>({label,...said(he)}))})),
-      tasks:t.tasks.map(k=>({...k,audio:Audio.url(k.answer)})),
+      tasks:t.tasks.map(asked),chapter:chapterOf(t.id),
       lessons:Lessons.lessons.filter(l=>l.grammar.includes(t.id)).map(ready),sources:card.sources}}];
   }));
   app.get('/api/grammar',limiter,(req,res)=>{
-    const {topic}=req.query;
+    const {topic,part}=req.query;
     res.set('Cache-Control','public, max-age=300');
     if(topic===undefined)return res.json({ok:true,topics:contents});
-    const page=typeof topic==='string'&&pages.get(topic);
+    const page=typeof topic==='string'&&(part===undefined?pages.get(topic):typeof part==='string'&&parts.get(topic+'#'+part));
     return page?res.json(page):res.status(404).json({ok:false,error:'GRAMMAR_TOPIC_NOT_FOUND'});
   });
   // The learner's own marks for these pages, from confirmed sessions only.

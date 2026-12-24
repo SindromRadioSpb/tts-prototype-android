@@ -22,3 +22,46 @@ table.forms td .play{vertical-align:middle;margin-inline-start:4px}
 .pager>.after{grid-column:2;text-align:end}
 @media(max-width:560px){.formActions .hint{display:none}.pager{grid-template-columns:1fr}.pager>.after{grid-column:1;text-align:start}}
 @media(prefers-reduced-motion:reduce){.topicCard{transition:none}}
+.parts{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,310px),1fr));gap:12px}
+.parts .topicCard{height:100%}
+.parts .topicCard>.hint{grid-column:2}
+.chapterBody{gap:18px}
+.wide{overflow-x:auto;max-width:100%;border:1px solid var(--stroke);border-radius:14px}
+.forms.matrix{font-size:.98rem}
+.forms.matrix caption{padding:12px 14px 4px}
+.forms.matrix caption:empty{padding:0}
+.forms.matrix :is(th,td){padding:9px 14px;vertical-align:middle}
+.forms.matrix thead th{color:var(--muted);font-size:.86rem;vertical-align:bottom}
+.forms.matrix thead .hebrew{font-size:1.1rem;color:var(--ink);white-space:nowrap}
+.forms.matrix tbody tr:last-child :is(th,td){border-block-end:0}
+.forms.matrix tbody th{color:var(--ink)}
+.forms.matrix td{white-space:normal;font-size:1.02rem;line-height:1.55;min-width:104px}
+.formCell{display:inline-flex;align-items:center;gap:2px;font-size:1.16rem;white-space:nowrap}
+.forms bdi[lang=he],.chapterBody bdi[lang=he],.option bdi[lang=he]{font-family:NotoHeb,system-ui,sans-serif;font-size:1.12em}
+.unpointed,.plain .pointed{display:none}
+.plain .unpointed{display:inline}
+.verbList{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,290px),1fr));gap:14px 20px;margin-block-start:14px}
+.verbList .sentence{align-items:start}
+.hearIt{font-size:.9rem}
+.choices{display:flex;flex-wrap:wrap;gap:10px}
+.option{text-align:start;white-space:normal}
+.option:disabled{opacity:1;cursor:default}
+.option.good{border-color:var(--sea);background:var(--pale)}
+.option.bad{border-color:var(--amber);background:var(--warm)}
+@media(max-width:560px){.forms.matrix :is(th,td){padding:8px 7px}.forms.matrix td{min-width:0}.formCell{font-size:1.08rem}}
+.forms.matrix :is(th,td){overflow-wrap:normal;word-break:normal}
+.forms.matrix tbody th{position:sticky;inset-inline-start:0;background:var(--paper);min-width:54px}
+.play.sayForm{inline-size:auto;block-size:auto;min-block-size:40px;padding:2px 6px;margin:0;border-radius:9px;border-color:transparent;background:none;color:var(--ink)}
+.play.sayForm:hover,.play.sayForm[aria-pressed=true]{background:var(--pale)}
+.gridTask{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:10px 22px}
+.gridTask label{display:grid;grid-template-columns:58px minmax(0,1fr) minmax(76px,auto);gap:10px;align-items:center}
+.gridTask input[data-ok=true]{border-color:var(--sea);background:var(--pale)}
+.gridTask input[data-ok=false]{border-color:var(--amber);background:var(--warm)}
+.gridNote{font-size:.84rem;color:var(--muted);max-width:120px}
+.sorting{display:grid;gap:8px}
+.sortRow{display:grid;grid-template-columns:minmax(110px,220px) minmax(0,1fr);gap:8px 16px;align-items:center;border-block-end:1px solid var(--stroke);padding-block-end:8px}
+.sortRow .choices{gap:6px}
+.sortRow .option{border:1px solid var(--stroke);border-radius:10px;padding:7px 12px;min-height:40px}
+.sortRow .option[aria-pressed=true]{border-color:var(--sea);background:var(--pale)}
+.sortRow .option.bad{border-color:var(--amber);background:var(--warm)}
+@media(max-width:560px){.sortRow{grid-template-columns:1fr}}

@@ -1,5 +1,5 @@
-import {t,dictionary,lang,el,div,p,hint,heading,eyebrow,row,card,badge,button,link,text,minutes,info,input,fold} from './ui.js?v=1110';
-import {journalForm} from './journal.js?v=1110';
+import {t,dictionary,lang,el,div,p,hint,heading,eyebrow,row,card,badge,button,link,text,minutes,info,input,fold} from './ui.js?v=1111';
+import {journalForm} from './journal.js?v=1111';
 
 // A session on the site itself: one next step, a drill or a ready lesson, and a confirmed summary.
 dictionary({
@@ -51,6 +51,10 @@ dictionary({
   forMan:'мужчине|to a man|לגבר',
   forWoman:'женщине|to a woman|לאישה',
   topicDone:'Тренировка темы «{0}». Верно {1} из {2}.|Practised “{0}”. {1} of {2} correct.|תרגול הנושא ״{0}״. נכונות {1} מתוך {2}.',
+  wrongForm:'Это другая форма: {0}. Попробуйте ещё раз.|This is another form: {0}. Try again.|זו צורה אחרת: {0}. נסו שוב.',
+  chooseOne:'Выберите ответ|Choose an answer|בחרו תשובה',
+  sortAll:'Сначала выберите ответ для каждого слова.|Choose an answer for every word first.|בחרו קודם תשובה לכל מילה.',
+  notRight:'Неверно|Not correct|לא נכון',
   topicRead:'Разбор темы «{0}».|Studied “{0}”.|לימוד הנושא ״{0}״.',
   lessonDone:'Урок «{0}», этап {1} из {2}.|Lesson “{0}”, stage {1} of {2}.|השיעור ״{0}״, שלב {1} מתוך {2}.',
   repeatTopic:'Повторить тему «{0}».|Review “{0}”.|לחזור על הנושא ״{0}״.',
@@ -58,7 +62,7 @@ dictionary({
   practiceGone:'Такой темы или урока нет.|This topic or lesson does not exist.|הנושא או השיעור אינו קיים.'
 });
 // Russian study text with Hebrew words inside: each Hebrew run is isolated (a gap to fill belongs to it), so lists and punctuation keep their order.
-export const ru=(s,tag='p',cls='')=>el(tag,{lang:'ru',dir:'ltr',class:cls},String(s).split(/([\u05d0-\u05ea][\u0591-\u05f4]*(?:(?: _+ |[ -])?[\u05d0-\u05ea][\u0591-\u05f4]*)*)/)
+export const ru=(s,tag='p',cls='')=>el(tag,{lang:'ru',dir:'ltr',class:cls},String(s).split(/((?:\u05be[\u0591-\u05c7]*)?[\u05d0-\u05ea][\u0591-\u05f4]*(?:(?: _+ |[ -])?[\u05d0-\u05ea][\u0591-\u05f4]*)*)/)
   .map((x,i)=>i%2?el('bdi',{lang:'he',dir:'rtl'},x):x));
 // Grammar topics have their own pages, open without an account.
 export const topicHref=id=>{
@@ -122,12 +126,79 @@ export function sessionPanel(a,{plan=false}={}){
 
 export const plain=s=>String(s).normalize('NFKD').replace(/[\u0591-\u05bd\u05bf-\u05c7\u0300-\u036f]/g,'').replace(/[\u05be-]/g,' ')
   .replace(/[^\p{L}\p{N}\s]/gu,'').replace(/\s+/g,' ').trim().toLowerCase();
+// The learner types without vowel marks. Both spellings of each word are right: דברתי and דיברתי.
+export function same(mine,he,spelled){
+  const a=mine.split(' '),b=plain(he).split(' '),c=spelled?plain(spelled).split(' '):b;
+  return a.length===b.length&&a.every((w,i)=>w===b[i]||w===c[i]);
+}
+// A choice settles at the first answer: the explanation follows either way.
+export function choice(a,{ask,options,answer,note,extra,before},done){
+  const feedback=div('stack feedback');feedback.setAttribute('role','status');
+  // The right answer has no usual place.
+  options=options.map(o=>[Math.random(),o]).sort((x,y)=>x[0]-y[0]).map(x=>x[1]);
+  const list=options.map(o=>{
+    const b=el('button',{type:'button',class:'btn secondary option',onclick:()=>{
+      if(list[0].disabled)return;
+      const ok=o===answer;
+      list.forEach((x,i)=>{x.disabled=true;if(options[i]===answer)x.classList.add('good');});
+      if(!ok)b.classList.add('bad');
+      feedback.replaceChildren(badge(t(ok?'right':'notRight'),ok?'positive':'amber'),note?ru(note):'',extra?.()||'');
+      a.mark();done({ok,ask});
+    }},ru(o,'span'));
+    return b;
+  });
+  return div('exercise',ru(ask,'p','ask'),before,el('div',{class:'choices',role:'group','aria-label':t('chooseOne')},list),feedback);
+}
+// The whole tense at once. Every wrong cell can be corrected, the mark counts the first check.
+export function grid(a,{ask,cells,forms=[]},done){
+  const feedback=div('stack feedback');feedback.setAttribute('role','status');
+  let first=true,closed=false;
+  const lines=cells.map(c=>({c,box:input('answer','',{'aria-label':c.label,maxlength:40,autocapitalize:'off',spellcheck:'false'}),out:el('span',{class:'gridNote'})}));
+  const strip=s=>plain(s).replace(/^(אני|אתה|את|הוא|היא|אנחנו|אתם|אתן|הם|הן) /,'');
+  const finish=ok=>{closed=true;tools.remove();a.mark();done({ok,ask});};
+  function test(){
+    let good=0;
+    for(const x of lines){
+      const mine=strip(x.box.value),ok=!!mine&&same(mine,x.c.he,x.c.plain);
+      const near=!ok&&mine&&forms.find(f=>same(mine,f.he,f.plain));
+      x.box.dataset.ok=String(ok);x.box.setAttribute('aria-invalid',String(!ok));
+      x.out.replaceChildren(ok?hebrew(x.c.he,'span'):near?near.label:'');
+      if(ok)good++;
+    }
+    feedback.replaceChildren(badge(good+' / '+lines.length,good===lines.length?'positive':'amber'));
+    if(good===lines.length)finish(first);
+    first=false;
+  }
+  function show(){for(const x of lines){x.box.readOnly=true;x.out.replaceChildren(hebrew(x.c.he,'span'));}finish(false);}
+  const tools=div('actions',button(t('testAnswer'),test,'secondary'),button(t('showAnswer'),show,'quiet'));
+  for(const x of lines)x.box.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing&&!closed){e.preventDefault();test();}};
+  return div('exercise',ru(ask,'p','ask'),div('gridTask',lines.map(x=>el('label',{},el('span',{},x.c.label),x.box,x.out))),tools,feedback);
+}
+// Words to put in columns: each word gets its own answer, all are checked together.
+export function sorting(a,{ask,groups,items,note},done){
+  const feedback=div('stack feedback');feedback.setAttribute('role','status');
+  const picks=items.map(()=>null);
+  const rows=items.map((x,i)=>{
+    const buttons=groups.map((g,n)=>el('button',{type:'button',class:'btn quiet option','aria-pressed':'false',onclick:()=>{
+      if(tools.isConnected){picks[i]=n;buttons.forEach((b,k)=>b.setAttribute('aria-pressed',String(k===n)));}
+    }},ru(g,'span')));
+    return {node:el('div',{class:'sortRow',role:'group'},hebrew(x.he,'span'),div('choices',buttons)),buttons};
+  });
+  const tools=div('actions',button(t('testAnswer'),()=>{
+    if(picks.includes(null))return feedback.replaceChildren(p(t('sortAll')));
+    let good=0;
+    rows.forEach((r,i)=>r.buttons.forEach((b,n)=>{b.disabled=true;if(n===items[i].group){b.classList.add('good');if(picks[i]===n)good++;}else if(picks[i]===n)b.classList.add('bad');}));
+    feedback.replaceChildren(badge(good+' / '+items.length,good===items.length?'positive':'amber'),note?ru(note):'');
+    tools.remove();a.mark();done({ok:good===items.length,ask});
+  },'secondary'));
+  return div('exercise',ru(ask,'p','ask'),div('sorting',rows.map(r=>r.node)),tools,feedback);
+}
 // One exercise. An exact match is marked by the page, anything else by the learner after seeing the sample.
-export function exercise(a,{ask,he,answers,hints=[],errors={},note,extra},done){
+export function exercise(a,{ask,he,answers,accepted=[],spelled=[],forms=[],hints=[],errors={},note,extra},done){
   const answer=input('answer','',{'aria-label':t('yourAnswer'),placeholder:t('yourAnswer'),maxlength:300,autocapitalize:'off',spellcheck:'false'});
   const feedback=div('stack feedback');feedback.setAttribute('role','status');
   const tools=div('actions');
-  let hinted=0,peeked=false,closed=false;
+  let hinted=0,peeked=false,closed=false,missed=false;
   const settle=ok=>{
     if(closed)return;
     closed=true;answer.readOnly=true;tools.remove();a.mark();
@@ -145,12 +216,15 @@ export function exercise(a,{ask,he,answers,hints=[],errors={},note,extra},done){
     if(closed||tools.hidden)return;
     const mine=plain(answer.value);
     if(!mine)return answer.focus();
-    if(answers.some(x=>plain(x)===mine)){
+    if([...answers,...accepted].some((x,i)=>same(mine,x,spelled[i]))){
       feedback.replaceChildren(badge(t('right'),'positive'),...samples(),note?ru(note,'p','hint'):'');
-      return settle(hinted===0);
+      return settle(hinted===0&&!missed);
     }
     const known=Object.entries(errors).find(([x])=>plain(x)===mine);
     if(known)return feedback.replaceChildren(ru(known[1]));
+    // A form of the same verb in another person or tense: the learner knows the verb, so the page says which form it is.
+    const near=forms.filter(f=>same(mine.replace(/^(אני|אתה|את|הוא|היא|אנחנו|אתם|אתן|הם|הן) /,''),f.he,f.plain));
+    if(near.length){missed=true;return feedback.replaceChildren(p(t('wrongForm',near.map(f=>f.label).join('; '))));}
     reveal();
   }
   const clue=hints.length>0&&button(t('getHint'),()=>{

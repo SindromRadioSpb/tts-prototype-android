@@ -64,7 +64,8 @@ async function fits(page,name,save=true){
     if(document.documentElement.scrollWidth>innerWidth+1)issues.push('page overflows '+document.documentElement.scrollWidth+' > '+innerWidth);
     for(const x of document.querySelectorAll('a, button, input, select, textarea')){
       if(!x.getClientRects().length||x.classList.contains('skip'))continue;
-      const r=x.getBoundingClientRect();
+      // A wide table scrolls inside its own box, so the box has to fit, not every cell.
+      const r=(x.closest('.wide')||x).getBoundingClientRect();
       if(r.right>innerWidth+2||r.left< -2)issues.push('outside '+x.outerHTML.slice(0,130));
       if(!x.matches('input,select,textarea')&&x.scrollWidth>x.clientWidth+3)issues.push('overflow '+x.outerHTML.slice(0,100));
       if(!x.getAttribute('aria-label')&&!x.textContent.trim()&&!x.labels?.length)issues.push('unnamed '+x.tagName);
@@ -288,6 +289,44 @@ async function fullEditor(c){
   await btn(p,'Утвердить программу').waitFor();
   assert.equal(await p.locator('.timeline li').count(),90);
   await p.close();
+}
+async function chapterSession(){
+  const open=await context(safari,390,'ru'),g=await open.newPage();
+  // A full chapter: its parts, every kind of exercise and the summary of one part.
+  const piel=base+'/grammar/?lang=ru&topic=grammar:hebrew.binyan.piel';
+  await g.goto(piel);await g.locator('.parts .topicCard').first().waitFor();await fits(g,'grammar-chapter');
+  for(const id of await g.locator('.parts .topicCard').evaluateAll(l=>l.map(x=>new URL(x.href).searchParams.get('part')))){
+    await g.goto(piel+'&part='+id);await g.locator('h1').waitFor();await fits(g,'grammar-part-'+id);
+  }
+  await g.goto(piel+'&part=regular');
+  const part=name=>g.locator('.exercise').filter({hasText:name}).first();
+  const lines=['חיפשתי','חיפשת','חפשת','חיפש','חיפשו','חיפשנו','חיפשתם','חיפשו'],cell=n=>part('Проспрягайте לְחַפֵּשׂ').locator('input').nth(n);
+  for(const [i,x] of lines.entries())await cell(i).fill(x);
+  await part('Проспрягайте לְחַפֵּשׂ').getByRole('button',{name:'Проверить'}).click();
+  await part('Проспрягайте לְחַפֵּשׂ').getByText('7 / 8').waitFor();
+  assert.equal(await cell(4).getAttribute('aria-invalid'),'true');
+  await cell(4).fill('היא חיפשה');await g.keyboard.press('Enter');await part('Проспрягайте לְחַפֵּשׂ').getByText('8 / 8').waitFor();
+  await part('Я заплатил').locator('input').fill('שילמנו');await g.keyboard.press('Enter');
+  await part('Я заплатил').getByText('Это другая форма: прошедшее, мы.',{exact:false}).waitFor();
+  await part('Я заплатил').locator('input').fill('אני שלמתי');await g.keyboard.press('Enter');await part('Я заплатил').getByText('Верно',{exact:true}).waitFor();
+  await part('Кто это сказал').getByRole('button',{name:'мужчина'}).click();await part('Кто это сказал').getByText('Неверно',{exact:true}).waitFor();
+  await g.getByRole('button',{name:'Без огласовок'}).click();assert.ok(await g.locator('.unpointed').first().isVisible());
+  // WebKit for Windows does not report media requests, so a form is played in Chrome.
+  const loud=await context(chrome,390,'ru'),h=await loud.newPage();await h.goto(piel+'&part=regular');
+  const form=h.waitForResponse(r=>r.url().includes('/data/grammar/he-v1-'));
+  await h.locator('.sayForm').first().click();assert.ok([200,206].includes((await form).status()));
+  await h.locator('.sayForm[aria-pressed=true]').waitFor();await loud.close();
+  await g.getByRole('button',{name:'Закончить и сохранить'}).click();
+  await g.locator('a[href^="/api/auth/google/start"]').waitFor();
+  await g.goto(piel+'&part=signs');
+  const sort=part('Распределите');
+  for(const [i,x] of ['пиэль','ифиль','пааль','итпаэль','пиэль','итпаэль','пааль','ифиль'].entries())await sort.locator('.sortRow').nth(i).getByRole('button',{name:x}).click();
+  await sort.getByRole('button',{name:'Проверить'}).click();await sort.getByText('8 / 8').waitFor();
+  await g.goto(piel+'&part=verbs');await g.getByRole('button',{name:'Начать подход'}).click();
+  await g.getByRole('button',{name:'Показать ответ'}).click();await g.getByRole('button',{name:'Дальше'}).click();await g.getByText('2 / 10').waitFor();
+  await g.goto(piel+'&part=none');await g.locator('.parts').waitFor();
+  await open.close();
+  console.log('PASS a full grammar chapter on a phone');
 }
 // A learner who studies on the site: no plan, no assistant.
 async function siteSession(){
@@ -907,8 +946,9 @@ async function main(){
   }
   console.log('PASS guest, language, theme, CSP, no overflow, Chromium and WebKit');
   const only=process.env.LP_PLAN_ONLY;
-  if(!target&&only!=='main')await siteSession();
-  if(!target&&only!=='site')await scenario();
+  if(!target&&(!only||only==='chapter'))await chapterSession();
+  if(!target&&(!only||only==='site'))await siteSession();
+  if(!target&&(!only||only==='main'))await scenario();
   assert.deepEqual(errors,[]);
   console.log('PASS '+(target?'served guest shell only':'two assistants and a disposable account'));
 }

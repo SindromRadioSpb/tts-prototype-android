@@ -12,8 +12,8 @@ const speakable=s=>/^[\u0591-\u05f4 .,!?\-–—…״׳]+$/u.test(clean(s))&&/[�
 const spoken=s=>clean(s).replace(/כ(\u05bc?)\u05b8(\u05bc?)ל(?![\u05b0-\u05bc\u05c7א-ת])/gu,'כ\u05b9$1$2ל').normalize('NFC');
 const file=s=>'he-v1-'+createHash('sha256').update(VOICE+'\n'+spoken(s)).digest('hex').slice(0,24)+'.mp3';
 // Everything a grammar page can say aloud.
-function texts(topics){
-  const all=new Set();
+function texts(topics,chapters=[]){
+  const all=new Set(chapters.filter(speakable).map(clean));
   for(const t of topics)for(const s of [...t.examples.map(x=>x.he),...t.tasks.map(x=>x.answer),...t.forms.flatMap(f=>Object.values(f.cells))])if(speakable(s))all.add(clean(s));
   return [...all];
 }
