@@ -1,5 +1,5 @@
-import {Core,dictionary,t,el,field,select,input,div,p,text,badge,button,link,row,heading,hint,info,material,minutes,fold,library,focus,ref} from './ui.js?v=1100';
-import {portionBox,workloadDetails,wordLedger} from './adaptive.js?v=1100';
+import {Core,dictionary,t,el,field,select,input,div,p,text,badge,button,link,row,heading,hint,info,material,minutes,fold,library,focus,ref} from './ui.js?v=1102';
+import {portionBox,workloadDetails,wordLedger} from './adaptive.js?v=1102';
 dictionary({
   draftPick:'Выбранный материал появится в черновике. Чтобы включить его в программу, проверьте и утвердите план.|Your choice goes into the draft. Review and approve the plan to keep it.|החומר הנבחר יופיע בטיוטה. בדקו ואשרו את התוכנית כדי לשמור אותו.',
   searchWithGoal:'Для поиска LinguistPro учтёт введённые цель, уровень и тему занятия. Черновик останется в этой вкладке.|LinguistPro uses the goal, level and session topic you entered for this search. Your draft stays in this tab.|החיפוש ב־LinguistPro יתחשב ביעד, ברמה ובנושא המפגש שהזנתם. הטיוטה נשארת בכרטיסייה זו.',
@@ -119,14 +119,14 @@ function pickCard(item,i,onChoose){
     item.partial&&div('note',
       item.partial.unresolved>0&&p(t('uncounted',item.partial.matched,item.partial.total,item.partial.unresolved)),
       item.uncertain_words&&item.partial.unresolved===0&&p(t('wordInexact')),
-      item.sparse_profile&&hint(t('wordSparse')),
+      item.sparse_profile&&hint(t(words?'wordFew':'wordSparse')),
       !words&&hint(t('matchedDetail',item.partial.familiar,item.partial.new_occurrences,item.partial.unmarked))),
     item.minutes&&(!load||item.duration_seconds)&&p(t(item.duration_seconds?'duration':'estimate',minutes(item.minutes))),
     el('h4',{},t('whyTitle')),
     item.topic?.hits?.length>0&&div('detailsRow',hint(t('matchWords')),text(item.topic.hits.join(' · '))),
     div('chips',reasons.map(k=>badge(t(k),warning.has(k)?'amber':''))),
     item.due_words>0&&hint(t('dueCount',item.due_words)),item.review_words>0&&hint(t('reviewCount',item.review_words)),
-    workloadDetails(load),wordLedger(words,item.resolution),
+    workloadDetails(load),wordLedger(words,item.resolution,item.sparse_profile),
     list.length>0&&fold(t('vocabulary'),...list),
     !item.link&&hint(t('privateTitle')),row(material(item.link?t('open'):'',open||item.link),
       button(t('selectOne'),()=>onChoose(item),'secondary','bookmark')));

@@ -1,13 +1,13 @@
 import {Core,lang,dictionary,t,el,div,p,hint,heading,eyebrow,row,card,badge,button,link,ref,date,fullDate,minutes,material,text,
-  library,fold,progress,info,confirmAction,icon} from './ui.js?v=1100';
-import {editor,profile,schedule,timeline,deadlineWarning} from './editor.js?v=1100';
-import {session,wrap,chat,chatPanel,resultSummary,sampleNote,clearCheckpoint} from './session.js?v=1100';
+  library,fold,progress,info,confirmAction,icon} from './ui.js?v=1102';
+import {editor,profile,schedule,timeline,deadlineWarning} from './editor.js?v=1102';
+import {session,wrap,chat,chatPanel,resultSummary,sampleNote,clearCheckpoint} from './session.js?v=1102';
 
-import {diffPanel,historyList,draftList,fromVersion} from './continuity.js?v=1100';
-import {jumpLink} from './position.js?v=1100';
-import {calendar} from './calendar.js?v=1100';
-import {reviewPanel,timelineStats,patterns} from './insights.js?v=1100';
-import {channelSelector,changeHint} from './adaptive.js?v=1100';
+import {diffPanel,historyList,draftList,fromVersion} from './continuity.js?v=1102';
+import {jumpLink} from './position.js?v=1102';
+import {calendar} from './calendar.js?v=1102';
+import {reviewPanel,timelineStats,patterns} from './insights.js?v=1102';
+import {channelSelector,changeHint} from './adaptive.js?v=1102';
 
 dictionary({
   welcome:'Иврит в вашем ритме|Hebrew at your pace|עברית בקצב שלכם',

@@ -1,4 +1,4 @@
-import {Core,dictionary,t,el,div,hint,text,button,input,field,minutes,date,focus,confirmAction} from './ui.js?v=1100';
+import {Core,dictionary,t,el,div,hint,text,button,input,field,minutes,date,focus,confirmAction} from './ui.js?v=1102';
 
 dictionary({
   searchSteps:'Найти занятие в программе|Find a session in the program|חיפוש מפגש בתוכנית',

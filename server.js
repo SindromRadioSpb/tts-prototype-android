@@ -348,6 +348,7 @@ app.use((req, res, next) => {
   const isStudyFullShell = ['/study-studio.html','/study-library.html'].includes(req.path);
   const isNewsShell = req.path === '/news.html';
   const isPlanShell = ['/plan','/plan/','/plan/index.html'].includes(req.path);
+  const isSupportPage = req.path === '/support.html';
   if (isNewsShell) {
     // News feed: no SQLite/OPFS on this screen. Outlet photos are shown as link previews loaded
     // from the outlet's own site; COEP require-corp would block them (news CDNs send no CORP).
@@ -367,6 +368,13 @@ app.use((req, res, next) => {
     res.setHeader('Cross-Origin-Opener-Policy','same-origin');
     res.setHeader('Cache-Control','no-cache');
     res.setHeader('X-Frame-Options','DENY');
+  } else if (isSupportPage) {
+    // The static study guide requires only its own stylesheet, no scripts.
+    res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'self'; form-action 'none'");
+    res.setHeader('Cross-Origin-Opener-Policy','same-origin');
+    res.setHeader('Cross-Origin-Embedder-Policy','require-corp');
+    res.setHeader('Cache-Control','no-cache');
+    res.setHeader('X-Frame-Options','SAMEORIGIN');
   } else if (isStudyFullShell) {
     // Same application and same AccessHandlePool database; ordinary YouTube embeds
     // for browsers without credentialless iframes. No alternate storage backend.
@@ -403,11 +411,11 @@ app.use((req, res, next) => {
   }
   res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   res.setHeader("X-Content-Type-Options", "nosniff");
-  res.setHeader("Referrer-Policy", isPracticeShell || isPlanShell ? "no-referrer" : "strict-origin-when-cross-origin");
+  res.setHeader("Referrer-Policy", isPracticeShell || isPlanShell || isSupportPage ? "no-referrer" : "strict-origin-when-cross-origin");
   res.setHeader("Permissions-Policy", isSpeakingShell || isPracticeShell ? "camera=(), microphone=(self), geolocation=(), browsing-topics=()" : isPronunciationShell
     ? "camera=(), microphone=(self), geolocation=(), browsing-topics=(), local-network-access=(self), local-network=(self), loopback-network=(self)"
     : "camera=(), microphone=(), geolocation=(), browsing-topics=()");
-  if (CSP_REPORT_ONLY_ENABLED && !isPlanShell && !isPracticeShell && !isSpeakingShell && !isMiniappShell && !isAgentAccessShell && !isPronunciationShell) {
+  if (CSP_REPORT_ONLY_ENABLED && !isPlanShell && !isSupportPage && !isPracticeShell && !isSpeakingShell && !isMiniappShell && !isAgentAccessShell && !isPronunciationShell) {
     // Modern Reporting API endpoint (Chrome) + classic report-uri (all browsers).
     // The miniapp shell is excluded: it carries its own ENFORCED CSP above, and the
     // report-only frame-ancestors 'self' would spam violation reports from Telegram Web.
@@ -1641,21 +1649,21 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/studio-topics.js?v=1009",
   "/js/studio-catalog.js?v=1094",
   "/plan/index.html",
-  "/plan/program.js?v=1100",
-  "/plan/ui.js?v=1100",
-  "/plan/views.js?v=1100",
-  "/plan/continuity.js?v=1100",
-  "/plan/agenda.js?v=1100",
-  "/plan/position.js?v=1100",
-  "/plan/calendar.js?v=1100",
-  "/plan/adapt.js?v=1100",
-  "/plan/insights.js?v=1100",
-  "/plan/editor.js?v=1100",
-  "/plan/adaptive.js?v=1100",
-  "/plan/picker.js?v=1100",
-  "/plan/session.js?v=1100",
-  "/plan/app.js?v=1100",
-  "/plan/plan.css?v=1100",
+  "/plan/program.js?v=1102",
+  "/plan/ui.js?v=1102",
+  "/plan/views.js?v=1102",
+  "/plan/continuity.js?v=1102",
+  "/plan/agenda.js?v=1102",
+  "/plan/position.js?v=1102",
+  "/plan/calendar.js?v=1102",
+  "/plan/adapt.js?v=1102",
+  "/plan/insights.js?v=1102",
+  "/plan/editor.js?v=1102",
+  "/plan/adaptive.js?v=1102",
+  "/plan/picker.js?v=1102",
+  "/plan/session.js?v=1102",
+  "/plan/app.js?v=1102",
+  "/plan/plan.css?v=1102",
   "/chatgpt/materials.js?v=1094",
   "/chatgpt/studio-picker.js?v=1094",
   "/db/local-db.js?v=1086",

@@ -83,7 +83,8 @@ async function fits(page,name,save=true){
   }
   // WebKit's full-page screenshot helper injects its own inline stylesheet.
   // Check real layout there without injecting anything into our strict-CSP page.
-  assert.equal(await page.locator('header').evaluate(x=>getComputedStyle(x).backgroundColor==='rgba(0, 0, 0, 0)'),false);
+  if(!name.startsWith('support-'))
+    assert.equal(await page.locator('header').evaluate(x=>getComputedStyle(x).backgroundColor==='rgba(0, 0, 0, 0)'),false);
   if(save&&page.context().browser()===chrome)await page.screenshot({path:path.join(out,name+'.png'),fullPage:true,caret:'initial'});
 }
 async function timing(page,label){
@@ -105,6 +106,19 @@ async function guest(browser,width,lang,theme){
   assert.equal(await page.locator('html').getAttribute('dir'),lang==='he'?'rtl':'ltr');
   await timing(page,'guest-'+width+'-'+lang);
   await fits(page,'guest-'+width+'-'+lang);
+  if(!target){
+    // Detached local components only. An incomplete reason summary from a
+    // different server version must never mislead the reader.
+    const lists=await page.evaluate(async()=>{
+      const entry=new URL(document.querySelector('script[type="module"]').src);
+      const api=await import(new URL('adaptive.js'+entry.search,entry).href);
+      const data={distinct:{},occurrences:{},distinct_count:0,matched:0,unresolved:7};
+      const reasons={ambiguous:1,missing:2,alignment:3,conflict:1};
+      return [reasons,{...reasons,conflict:2},{...reasons,alignment:-2},{missing:7},null]
+        .map(origin=>Array.from(api.wordLedger(data,origin).querySelectorAll('dd'),node=>node.textContent));
+    });
+    assert.deepEqual(lists,[['1','2','1','3'],[],[],[],[]]);
+  }
   await page.locator('header button').click();
   assert.equal(await page.locator('html').getAttribute('data-theme'),theme?'light':'dark');
   if(browser===chrome&&lang==='ru'){
@@ -114,6 +128,16 @@ async function guest(browser,width,lang,theme){
     await signup.waitFor();
     assert.equal(new URL(await signup.getAttribute('href'),base).searchParams.get('return'),back);
   }
+  const help=await page.goto(base+'/support.html#'+lang+'-adaptive');
+  assert.equal(help.status(),200);
+  assert.ok(help.headers()['content-security-policy']?.includes("default-src 'none'"));
+  assert.equal(help.headers()['referrer-policy'],'no-referrer');
+  const example=page.locator('section[lang="'+lang+'"] #'+lang+'-adaptive + .readings');
+  await example.waitFor();
+  assert.equal(await example.evaluate(x=>getComputedStyle(x).borderInlineStartWidth),'4px');
+  assert.equal(await example.evaluate(x=>getComputedStyle(x).direction),lang==='he'?'rtl':'ltr');
+  assert.deepEqual(await example.locator('bdi').allTextContents(),['שֵׁם','שָׁם']);
+  await fits(page,'support-'+width+'-'+lang,false);
   await c.close();
 }
 async function login(c){
@@ -469,13 +493,14 @@ async function scenario(){
   // The old cards and review state stay independent from learning plan state.
   const privateKey='fixture-personal-video';
   const video=JSON.stringify({texts:[{title:'Видео проверки',text_key:privateKey,
-    topic:'Проверка',rows:Array.from({length:4},(_,i)=>({order_index:i,he_plain:'שלום מה השעה',he_niqqud:'שָׁלוֹם מָה הַשָּׁעָה'})),
+    topic:'Проверка',rows:Array.from({length:4},(_,i)=>({order_index:i,he_plain:'שלום מה השעה שם',he_niqqud:'שָׁלוֹם מָה הַשָּׁעָה שם'})),
     source_meta:{source:{audio:{durationSec:48,video:{videoId:'abcdefghijk'},timing:{entries:Array.from({length:4},(_,o)=>({o,t:o*10,end:o*10+8}))}}}},progress:{last_row_idx:1}}]});
   await query("INSERT INTO learner_artifacts(user_id,kind,artifact_key,updated_at,payload_json) VALUES(?,'text_bundle',?,?,?)",[uid,privateKey,baseTime,video]);
   await query("INSERT INTO learner_artifact_meta(user_id,kind,artifact_key,title,rows_count) VALUES(?,'text_bundle',?,'Видео проверки',4)",[uid,privateKey]);
   // Seed only this disposable server. No personal source or account is imported.
   for(const [i,[word,kind,days,grade,meta]] of [
     ['pid:3126','mark',5,null,{status:'known'}],['pid:5402','mark',5,null,{status:'new'}],
+    ['pid:3193','mark',5,null,{status:'known'}],['pid:3194','mark',5,null,{status:'new'}],
     ['pid:3126','review',4,4,{evidence_scope:'unsupported_production'}],
     ['pid:3126','review',1,4,{evidence_scope:'unsupported_production'}],
     ['pid:5402','review',1,3,{evidence_scope:'context_supported'}]
@@ -489,7 +514,7 @@ async function scenario(){
   const choice=await two('suggest_plan_materials',args);
   assert.equal(choice.policy_version,4);assert.equal(choice.items.length,1);
   assert.ok(choice.items[0].workload.portion.strategy);
-  assert.doesNotMatch(JSON.stringify(choice),/pid:|word_evidence|fixture-personal-video|שלום|item_key|start_seconds|markedKnown/);
+  assert.doesNotMatch(JSON.stringify(choice),/pid:|word_evidence|"resolution"|fixture-personal-video|שלום|item_key|start_seconds|markedKnown/);
   await permission(true);
   assert.ok((await two('suggest_plan_materials',args)).warnings.includes('catalog_disabled'));
   console.log('PASS live SDK adaptive selection, scoped metadata and revocation in a disposable account');
@@ -507,6 +532,8 @@ async function scenario(){
   await wordTable.waitFor();
   assert.deepEqual(await wordTable.locator('tbody tr').first().locator('td').allTextContents(),['1','3']);
   assert.equal(await wordTable.locator('tbody tr').count(),6);
+  assert.deepEqual(await page.locator('.pick .wordGaps dd').allTextContents(),['3']);
+  assert.match(await page.locator('.pick .wordGaps dt').innerText(),/уточнить разбор/);
   await page.getByText('После перерыва от суток',{exact:false}).waitFor();
   await page.getByText('С опорой на контекст',{exact:false}).waitFor();
   assert.ok(!(await page.locator('.pick').first().innerText()).includes('%'));
@@ -522,6 +549,15 @@ async function scenario(){
     await q.locator('.pick .loadAdvice').first().waitFor();
     for(const summary of await q.locator('.pick summary').all())await summary.click();
     await q.locator('.wordBreakdown').waitFor();
+    const help=q.locator('.pick .gapHelp');
+    if(lang==='he')assert.equal(await q.locator('.pick .loadAdvice strong').first().innerText(),'משורה 2 עד שורה 4');
+    assert.equal(await help.getAttribute('href'),'/support.html#'+lang+'-adaptive');
+    assert.equal(await help.getAttribute('rel'),'noopener noreferrer');
+    assert.deepEqual(await q.locator('.pick .wordGaps dd').allTextContents(),['3']);
+    const [guide]=await Promise.all([mobile.waitForEvent('page'),help.click()]);
+    await guide.waitForURL(base+'/support.html#'+lang+'-adaptive');
+    await guide.locator('#'+lang+'-adaptive + .readings').waitFor();
+    await guide.close();
     await fits(q,'adaptive-'+width+'-'+lang);
     if(browser===chrome)await q.locator('.pick').first().screenshot({path:path.join(out,'adaptive-'+lang+'.png')});
     await mobile.close();

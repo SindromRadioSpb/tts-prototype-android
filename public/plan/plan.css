@@ -175,6 +175,13 @@ dialog p{margin-block:15px 24px}
 .wordBreakdown tbody th{font-weight:450}
 .wordBreakdown tfoot{font-weight:650;color:var(--deep)}
 .wordBreakdown thead{font-size:.89em;color:var(--muted)}
+.wordGaps{margin-block:14px;padding:14px 16px;border-radius:12px;background:var(--wash);font-variant-numeric:tabular-nums}
+.gapTotal,.wordGaps dl{display:grid;grid-template-columns:minmax(0,1fr) max-content;gap:5px 12px;font-size:.92rem}
+.gapTotal strong,.gapTotal bdi{font-weight:650}
+.wordGaps dl{padding-block-start:9px;border-block-start:1px solid var(--stroke);margin:9px 0 0}
+.wordGaps dd{margin:0;text-align:end}
+.wordGaps p.hint{margin-block-start:10px}
+.gapHelp{display:inline-flex;align-items:center;min-height:44px;line-height:1.36;text-underline-offset:3px;font-weight:600;font-size:.91rem;margin-block:4px -6px}
 .pick>details[open]>p,.pick>details[open]>.note{margin-block-start:10px}
 @media(max-width:480px){
   .loadAdvice{padding:12px}

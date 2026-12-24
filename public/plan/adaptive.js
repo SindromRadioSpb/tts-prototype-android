@@ -1,10 +1,10 @@
-import {Core,dictionary,t,el,div,p,eyebrow,hint,fold,select,field} from './ui.js?v=1100';
+import {Core,dictionary,t,el,div,p,eyebrow,hint,fold,select,field,link,lang} from './ui.js?v=1102';
 
 // Only aggregate evidence returned for this plan is rendered. A match is not
 // a test result, and the training evidence below is a separate, overlapping axis.
 dictionary({
   loadSection:'С чего начать|Where to start|מאיפה להתחיל',
-  loadLines:'Строки {0}–{1}|Lines {0}–{1}|שורות {0}–{1}',
+  loadLines:'Строки {0}–{1}|Lines {0}–{1}|משורה {0} עד שורה {1}',
   loadOne:'Строка {0}|Line {0}|שורה {0}',
   loadAll:'Весь материал|Full material|כל החומר',
   loadLimit:'Начните с части строки {0}, примерно до {1} слов.|Start with part of line {0}, up to about {1} words.|התחילו בחלק משורה {0}, עד כ־{1} מילים.',
@@ -20,7 +20,7 @@ dictionary({
   loadUnknownClock:'Для этого фрагмента нет точных границ по времени. Ориентируйтесь на строки.|Exact timing is unavailable for this passage. Follow the line numbers.|אין תזמון מדויק לקטע הזה. היעזרו במספרי השורות.',
   loadPartial:'Оценка относится к отрывку. На весь материал может потребоваться больше времени.|This estimate covers the passage. The full material may take longer.|האומדן מתייחס לקטע בלבד. החומר כולו עשוי לדרוש יותר זמן.',
   loadDetail:'Как оценена нагрузка|How the workload was estimated|כיצד הוערך העומס',
-  loadScope:'В расчёте строки {0}–{1}. Слов — {2}, из них повторных употреблений той же формы — {3}.|Lines {0}–{1} contain {2} words, including {3} repeated occurrences of the same written form.|בשורות {0}–{1} יש {2} מילים, מתוכן {3} חזרות על אותה צורה כתובה.',
+  loadScope:'{0}. Слов с учётом повторов — {1}. Повторов той же формы — {2}.|{0}. Total words · {1}. Repeated occurrences of the same written form · {2}.|{0}. מספר המילים כולל חזרות · {1}. חזרות על אותה צורה כתובה · {2}.',
   loadPhrase:'Слов в самой длинной фразе между знаками препинания — {0}. Слов-связок — {1}.|The longest stretch between punctuation marks has {0} words. Connectives · {1}.|ביחידה הארוכה ביותר בין סימני הפיסוק יש {0} מילים. מילות קישור · {1}.',
   loadDensity:'Плотность субтитров — около {0} слов в минуту с учётом пауз. Скорость произношения по ним не определяем.|About {0} caption words per minute, including pauses. This does not measure speech rate.|צפיפות הכתוביות היא כ־{0} מילים בדקה, כולל הפסקות. זה אינו מדד לקצב הדיבור.',
   loadCluster:'Подряд встречается {0} слов с отметкой «Новое» или «Повторить». Разберите их отдельно.|There are {0} consecutive words marked new or needing review. Take them together.|יש רצף של {0} מילים חדשות או מילים לחזרה. תרגלו אותן יחד.',
@@ -37,9 +37,16 @@ dictionary({
   wordNew:'Отмечено новым|Marked new|סומנו כחדשות',
   wordNone:'Без отметки|Unmarked|ללא סימון',
   wordTotal:'Сопоставлено|Matched|הותאמו',
-  wordLeft:'Не удалось сопоставить ещё {0} употреблений. Это не значит, что слова вам незнакомы.|Another {0} occurrences could not be matched. You may already know these words.|עוד {0} מופעים לא הותאמו. ייתכן שהמילים כבר מוכרות לכם.',
+  wordLeft:'Употреблений без надёжного разбора|Unresolved occurrences|מופעים ללא ניתוח ודאי',
+  wordGapAmbiguous:'Возможны разные разборы|Several possible readings|יש כמה ניתוחים אפשריים',
+  wordGapMissing:'Нет совпадения в словаре|No dictionary match|לא נמצאה התאמה במילון',
+  wordGapConflict:'Нужно уточнить разбор или отметки|The reading or marks need clarification|יש לברר את הניתוח או את הסימונים',
+  wordGapAlignment:'Не удалось сопоставить написание и чтение|Spelling and reading could not be aligned|לא ניתן להתאים בין הכתיב לקריאה',
+  wordGapNote:'Возможно, вы знаете эти слова. Мы оставили их без оценки.|You may know these words. We left them out of the estimate.|ייתכן שהמילים מוכרות לכם. הן לא נכללו בהערכה.',
+  wordGapHelp:'Как учитываются разные значения слов|How different meanings affect the estimate|כיצד משמעויות שונות משפיעות על ההערכה',
   wordContext:'Уточнено по контексту — {0}. По сохранённому выбору для этой строки — {1}.|Refined with context · {0}. From a saved choice for this location · {1}.|הובהרו לפי ההקשר · {0}. לפי בחירה שנשמרה למיקום הזה · {1}.',
-  wordCare:'У {0} употреблений разбор предварительный.|{0} occurrences have a tentative analysis.|ל־{0} מופעים יש ניתוח משוער.',
+  wordCare:'Предварительных совпадений в таблице — {0}.|Tentative matches in the table · {0}.|מופעים בטבלה עם ניתוח משוער · {0}.',
+  wordFew:'Пока мало отметок «Знаю» и «Новое». Для подбора учитываем тему, время и длину фраз.|There are too few Known and New marks. Topic, time and phrase length still guide the choice.|עדיין אין מספיק מילים שסומנו כמוכרות או כחדשות. הבחירה מתחשבת בנושא, בזמן ובאורך המשפטים.',
   wordSparse:'Для процента нужны отметки «Знаю» или «Новое» минимум для двух разных слов и больше чем для половины слов и их употреблений. Учитываем время, тему и длину фраз.|An estimate needs known or new marks on two or more distinct words and a majority of both words and occurrences. Time, topic and phrase length still count.|לאומדן נדרשות לפחות שתי מילים שונות שסומנו כמוכרות או חדשות וכן רוב של המילים ושל המופעים. הזמן, הנושא ואורך המשפטים עדיין נלקחים בחשבון.',
   wordReviewTitle:'Практика за последние 90 дней|Practice in the last 90 days|תרגול ב־90 הימים האחרונים',
   wordDelayed:'После перерыва от суток самостоятельно воспроизведено слов — {0}.|Distinct words recalled independently after a gap of at least a day · {0}.|מספר המילים שהקלדתם עצמאית אחרי יום לפחות · {0}.',
@@ -90,14 +97,30 @@ export function portionBox(portion,direction,focus){
 export function workloadDetails(load){
   const f=load?.facts;
   if(!f)return null;
-  return fold(t('loadDetail'),p(t('loadScope',f.from,f.to,f.words,f.repeated_forms)),
+  const range=f.from===f.to?t('loadOne',f.from):t('loadLines',f.from,f.to);
+  return fold(t('loadDetail'),p(t('loadScope',range,f.words,f.repeated_forms)),
     p(t('loadPhrase',f.longest_phrase,f.connectors)),
     f.caption_words_per_minute>0&&p(t('loadDensity',f.caption_words_per_minute)),
     f.focus?.longest_cluster>=3&&p(t('loadCluster',f.focus.longest_cluster)),
     load.estimatedMinutes>0&&load.portion.read_minutes!==load.estimatedMinutes&&hint(t('loadAllTime',load.estimatedMinutes)),
     load.portion.span!=='full'&&hint(t('loadPartial')),hint(t('loadHelp')));
 }
-export function wordLedger(data,origin){
+const gapReasons={ambiguous:'wordGapAmbiguous',missing:'wordGapMissing',
+  conflict:'wordGapConflict',alignment:'wordGapAlignment'};
+function unresolvedWords(total,origin){
+  if(!Number.isSafeInteger(total)||total<=0)return null;
+  const groups=Object.entries(gapReasons).map(([key,label])=>[label,origin?.[key]]);
+  // Older responses may provide the total only. Don't infer a reason from the remainder.
+  const complete=groups.every(([,n])=>Number.isSafeInteger(n)&&n>=0&&n<=total)&&
+    groups.reduce((sum,[,n])=>sum+n,0)===total;
+  return div('wordGaps',
+    div('gapTotal',el('strong',{},t('wordLeft')),el('bdi',{},total)),
+    complete&&el('dl',{},groups.filter(([,n])=>n>0).map(([label,n])=>[
+      el('dt',{},t(label)),el('dd',{},n)])),
+    hint(t('wordGapNote')),
+    link(t('wordGapHelp'),'/support.html#'+lang+'-adaptive','gapHelp',null,true));
+}
+export function wordLedger(data,origin,sparse){
   if(!data)return null;
   const {distinct,occurrences,practice}=data;
   const row=(label,d,n)=>el('tr',{},el('th',{scope:'row'},label),el('td',{},d),el('td',{},n));
@@ -106,9 +129,10 @@ export function wordLedger(data,origin){
     el('tbody',{},Object.entries(states).map(([key,label])=>row(t(label),distinct[key],occurrences[key]))),
     el('tfoot',{},row(t('wordTotal'),data.distinct_count,data.matched)));
   const learning=practice&&(practice.delayed+practice.assisted+practice.recognition)>0;
-  return fold(t('wordLedger'),tbl,data.unresolved>0&&hint(t('wordLeft',data.unresolved)),
+  return fold(t('wordLedger'),tbl,unresolvedWords(data.unresolved,origin),
     (origin?.context||origin?.confirmed)?hint(t('wordContext',origin.context,origin.confirmed)):null,
     origin?.uncertain>0&&hint(t('wordCare',origin.uncertain)),
+    sparse&&hint(t('wordSparse')),
     learning&&div('note',el('strong',{},t('wordReviewTitle')),
       practice.delayed>0&&p(t('wordDelayed',practice.delayed)),
       (practice.assisted>0||practice.recognition>0)&&p(t('wordCued',practice.assisted,practice.recognition))),

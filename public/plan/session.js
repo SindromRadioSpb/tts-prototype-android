@@ -1,11 +1,11 @@
 import {Core,visibilityInfo,sourceField,dictionary,t,el,div,p,hint,heading,eyebrow,row,card,field,area,select,input,button,ref,minutes,material,text,
-  link,fold,focus,copyPrompt,info,fullDate,confirmAction} from './ui.js?v=1100';
-import {attemptChooser,exerciseFact,reviewLink} from './insights.js?v=1100';
-import {readingPosition} from './position.js?v=1100';
-import {adapt} from './adapt.js?v=1100';
-import {splitList,ready,canonicalAddress,editor} from './editor.js?v=1100';
-import {picker} from './picker.js?v=1100';
-import {changeHint,portionBox} from './adaptive.js?v=1100';
+  link,fold,focus,copyPrompt,info,fullDate,confirmAction} from './ui.js?v=1102';
+import {attemptChooser,exerciseFact,reviewLink} from './insights.js?v=1102';
+import {readingPosition} from './position.js?v=1102';
+import {adapt} from './adapt.js?v=1102';
+import {splitList,ready,canonicalAddress,editor} from './editor.js?v=1102';
+import {picker} from './picker.js?v=1102';
+import {changeHint,portionBox} from './adaptive.js?v=1102';
 
 dictionary({
   timeOptions:'Выберите длительность занятия|Choose a session length|בחירת משך מפגש',
