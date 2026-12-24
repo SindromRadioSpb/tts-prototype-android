@@ -1559,7 +1559,9 @@
           "answer": "בֵּית הַקָּפֶה"
         }
       ],
-      "lessons": [],
+      "lessons": [
+        "alef-plus-birthday-plan"
+      ],
       "sources": [
         {
           "kind": "textbook",

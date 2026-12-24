@@ -62,7 +62,7 @@ test('every lesson is complete, traceable and its verb tables match the conjugat
 
 test('one-word answers of every lesson are known forms, and learners see vowels',()=>{
   const all=new Set();
-  for(const p of paradigms.values())for(const c of Object.values(p.cells))if(c?.he)all.add(c.he.normalize('NFC'));
+  for(const p of paradigms.values())for(const c of Object.values(p.cells))if(c?.he)all.add(c.he.normalize('NFC').replace(/־$/,'')); // construct forms end with a maqaf
   // Inflected prepositions come from their chapter.
   for(const c of require('../assistant/grammarChapters').chapters.values())for(const w of Object.values(c.own||{}))for(const he of [w.word,...Object.values(w.cells)])all.add(he.normalize('NFC'));
   for(const l of Lessons.lessons){

@@ -1,15 +1,15 @@
 import {Core,lang,dictionary,t,el,div,p,hint,heading,eyebrow,row,card,badge,button,link,ref,date,fullDate,minutes,material,text,
-  library,fold,progress,info,confirmAction,icon} from './ui.js?v=1118';
-import {editor,profile,schedule,timeline,deadlineWarning} from './editor.js?v=1118';
-import {session,wrap,chat,chatPanel,resultSummary,sampleNote,clearCheckpoint} from './session.js?v=1118';
+  library,fold,progress,info,confirmAction,icon} from './ui.js?v=1119';
+import {editor,profile,schedule,timeline,deadlineWarning} from './editor.js?v=1119';
+import {session,wrap,chat,chatPanel,resultSummary,sampleNote,clearCheckpoint} from './session.js?v=1119';
 
-import {diffPanel,historyList,draftList,fromVersion} from './continuity.js?v=1118';
-import {jumpLink} from './position.js?v=1118';
-import {journalCard,journalOffer} from './journal.js?v=1118';
-import {sessionPanel} from './today.js?v=1118';
-import {calendar} from './calendar.js?v=1118';
-import {reviewPanel,timelineStats,patterns} from './insights.js?v=1118';
-import {channelSelector,changeHint} from './adaptive.js?v=1118';
+import {diffPanel,historyList,draftList,fromVersion} from './continuity.js?v=1119';
+import {jumpLink} from './position.js?v=1119';
+import {journalCard,journalOffer} from './journal.js?v=1119';
+import {sessionPanel} from './today.js?v=1119';
+import {calendar} from './calendar.js?v=1119';
+import {reviewPanel,timelineStats,patterns} from './insights.js?v=1119';
+import {channelSelector,changeHint} from './adaptive.js?v=1119';
 
 dictionary({
   welcome:'Иврит в вашем ритме|Hebrew at your pace|עברית בקצב שלכם',
