@@ -10,6 +10,7 @@ const Lessons=require('./mentorLessons');
 const Grammar=require('./grammarTopics');
 const Audio=require('./grammarAudio');
 const Chapters=require('./grammarChapters');
+const {createGrammarReports}=require('./grammarReports');
 const {limit:limits,integer,PlanError,guard,snapshot,object,program,materialLink,fail}=require('./planModel');
 
 function mount({app,gate,limiter,selectionLimiter,json,db,origin,studyProfile,publicDirectory,guides}) {
@@ -69,7 +70,7 @@ function mount({app,gate,limiter,selectionLimiter,json,db,origin,studyProfile,pu
     lesson:Lessons.lessons.some(l=>l.grammar.includes(t.id)),parts:Chapters.chapters.get(t.id)?.parts.length||0}));
   const chapterOf=id=>{
     const c=Chapters.chapters.get(id);
-    return c?{intro:c.intro_ru,parts:c.parts.map(s=>({id:s.id,title:s.title_ru,title_he:s.title_he,goal:s.goal_ru}))}:undefined;
+    return c?{intro:c.intro_ru,parts:c.parts.map(s=>({id:s.id,level:s.level,title:s.title_ru,title_he:s.title_he,goal:s.goal_ru}))}:undefined;
   };
   const forms=v=>Object.entries(v.cells).map(([cell,he])=>({cell,label:Grammar.label(cell),he,plain:Chapters.spell(he)}));
   const listen=he=>'/speaking.html#'+new URLSearchParams({q:he.normalize('NFD').replace(/[\u0591-\u05c7]/g,'')});
@@ -88,7 +89,7 @@ function mount({app,gate,limiter,selectionLimiter,json,db,origin,studyProfile,pu
       part:{...near(s),goal:s.goal_ru,number:i+1,of:c.parts.length,previous:near(c.parts[i-1]),next:near(c.parts[i+1]),body:s.body.map(b=>block(c,b)),
         tasks:s.tasks.map(k=>{
           const {verb,cell,part:from,conjugate,sort,hear,answers,...x}=Chapters.task(c,k);
-          if(conjugate)return {ask_ru:x.ask_ru,grid:conjugate.cells.map((r,i,all)=>({label:short(Grammar.label(r),all),...said(answers[i])})),forms:forms(c.verbs[verb])};
+          if(conjugate)return {ask_ru:x.ask_ru,grid:conjugate.cells.map((r,i,all)=>({label:short(Grammar.label(r),all),...said(answers[i]),...(r==='PERF-2mp'?{also:answers[i].replace(/ם$/,'ן')}:{})})),forms:forms(c.verbs[verb])};
           if(sort)return {...x,groups:sort.groups,items:sort.items.map(([he,group])=>({...said(he),group}))};
           if(hear)return {...asked(x),hear:Audio.url(hear)};
           return {...asked(x),...(from?{from:near(c.parts.find(p=>p.id===from))}:{}),...(verb?{forms:forms(c.verbs[verb])}:{})};
@@ -109,6 +110,12 @@ function mount({app,gate,limiter,selectionLimiter,json,db,origin,studyProfile,pu
     if(topic===undefined)return res.json({ok:true,topics:contents});
     const page=typeof topic==='string'&&(part===undefined?pages.get(topic):typeof part==='string'&&parts.get(topic+'#'+part));
     return page?res.json(page):res.status(404).json({ok:false,error:'GRAMMAR_TOPIC_NOT_FOUND'});
+  });
+  const reports=createGrammarReports({db,known:(topic,part)=>part?parts.has(topic+'#'+part):pages.has(topic)});
+  app.post('/api/grammar/reports',selectionLimiter,json,async(req,res)=>{
+    res.set('Cache-Control','no-store');
+    const out=await reports(req.body);
+    return res.status(out.ok?200:out.error==='REPORTS_FULL'?429:400).json(out);
   });
   // The learner's own marks for these pages, from confirmed sessions only.
   app.get(api+'/topics',limiter,handler(false,async user=>{

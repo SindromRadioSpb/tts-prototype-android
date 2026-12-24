@@ -58,3 +58,19 @@ test('a tutor reads a chapter part by part',()=>{
   }
   assert.equal(Grammar.read({id:'grammar:hebrew.article.ha#signs'}).error,'GRAMMAR_PART_NOT_FOUND');
 });
+test('a note about a mistake is stored without a sender, only for a known page and within the daily limit',async()=>{
+  const {createGrammarReports,LIMIT}=require('../assistant/grammarReports'),{Database}=require('sqlite3');
+  const fs=require('node:fs'),path=require('node:path'),db=new Database(':memory:');
+  await new Promise((ok,no)=>db.exec(fs.readFileSync(path.join(__dirname,'../migrations/149_grammar_reports.sql'),'utf8'),e=>e?no(e):ok()));
+  const all=sql=>new Promise((ok,no)=>db.all(sql,(e,r)=>e?no(e):ok(r)));
+  const send=createGrammarReports({db,known:(t,p)=>t==='a'&&['','b'].includes(p),now:()=>Date.UTC(2026,11,24)});
+  assert.deepEqual(await send({topic:'a',part:'b',text:' Здесь\nошибка '}),{ok:true});
+  assert.deepEqual(await send({topic:'a',part:'b',text:'Здесь ошибка'}),{ok:true});
+  assert.deepEqual(await all('SELECT day,topic,part,text FROM grammar_reports'),[{day:'2026-12-24',topic:'a',part:'b',text:'Здесь ошибка'}]);
+  for(const bad of [null,{},{topic:'x',text:'ошибка'},{topic:'a',part:'c',text:'ошибка'},{topic:'a',text:'  '},{topic:'a',text:'я'.repeat(LIMIT.text+1)},{topic:'a',text:5}])
+    assert.equal((await send(bad)).error,'BAD_REPORT');
+  await Promise.all(Array.from({length:LIMIT.perDay+20},(_,i)=>send({topic:'a',text:'ошибка '+i})));
+  assert.equal((await all('SELECT COUNT(*) n FROM grammar_reports'))[0].n,LIMIT.perDay);
+  assert.equal((await send({topic:'a',text:'ещё одна'})).error,'REPORTS_FULL');
+  await new Promise(r=>db.close(r));
+});

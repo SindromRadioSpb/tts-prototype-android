@@ -44,7 +44,7 @@ function told(c,k){
   if(k.sort)return {ask_ru:k.ask_ru,groups:k.sort.groups,items:k.sort.items.map(i=>i[0]),answers:Object.fromEntries(k.sort.items.map(([he,g])=>[he,k.sort.groups[g]])),note_ru:k.note_ru};
   return x;
 }
-const partLine=(c,s)=>({id:c.id+'#'+s.id,title:s.title_ru,goal:s.goal_ru});
+const partLine=(c,s)=>({id:c.id+'#'+s.id,level:s.level,title:s.title_ru,goal:s.goal_ru});
 function part(c,s){
   const at=c.parts.indexOf(s),next=c.parts[at+1];
   const body=s.body.flatMap(b=>b.forms?[{table:b.forms.caption_ru,verbs:b.forms.verbs.map(v=>({word:c.verbs[v].word,meaning:c.verbs[v].meaning_ru,forms:Object.fromEntries(b.forms.rows.map(r=>[label(r),c.verbs[v].cells[r]]))}))}]:
@@ -71,7 +71,7 @@ function card(t){
       'Ответы из coach_only не показывай до попытки. answer и also — образцы: равноценный верный ответ тоже засчитывай. Формы бери из таблиц. Свои примеры давай на эту же тему и называй своими. '+
       'Если ошибка связана с темой из requires, сначала вернись к ней.'+
       (ready.length?' Если ученик просит урок, сразу начни урок из ready_lessons: правило объясняется внутри него. В остальных случаях предложи его, когда нужно больше практики.':'')+
-      (chapters.has(t.id)?' Для подробного разбора или исключений прочитай нужную часть из chapter_parts этим же инструментом: передай её id.':'')+
+      (chapters.has(t.id)?' Тема разобрана по частям: chapter_parts. Каждую читай этим же инструментом по её id. Для урока возьми две-три части под цель, ошибки и время ученика (например, форму, предлог и рассказ), прочитай их и соедини в одно занятие. Не иди по главе подряд и не бери части выше уровня ученика без его просьбы.':'')+
       ' page_url — эта тема на сайте, с озвучкой примеров и заданиями: дай ссылку, если ученик хочет послушать или повторить сам.'};
 }
 function read(args={}){

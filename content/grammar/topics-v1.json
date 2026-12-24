@@ -2014,7 +2014,9 @@
           "answer": "אֲדַבֵּר אִתּוֹ."
         }
       ],
-      "lessons": [],
+      "lessons": [
+        "bet-technician-did-not-come"
+      ],
       "sources": [
         {
           "kind": "textbook",

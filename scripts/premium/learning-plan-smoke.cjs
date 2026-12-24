@@ -324,6 +324,11 @@ async function chapterSession(){
   await sort.getByRole('button',{name:'Проверить'}).click();await sort.getByText('8 / 8').waitFor();
   await g.goto(piel+'&part=verbs');await g.getByRole('button',{name:'Начать подход'}).click();
   await g.getByRole('button',{name:'Показать ответ'}).click();await g.getByRole('button',{name:'Дальше'}).click();await g.getByText('2 / 10').waitFor();
+  await g.locator('summary').filter({hasText:'Заметили ошибку?'}).click();
+  await g.locator('.report').getByRole('button',{name:'Отправить'}).click();await g.getByText('Напишите хотя бы пару слов.').waitFor();
+  await g.locator('.report textarea').fill('Проверка: опечатка');await g.locator('.report').getByRole('button',{name:'Отправить'}).click();
+  await g.getByText('Спасибо, сообщение получено.').waitFor();
+  assert.deepEqual((await query('SELECT topic,part,text FROM grammar_reports')).map(x=>Object.values(x)),[['grammar:hebrew.binyan.piel','verbs','Проверка: опечатка']]);
   await g.goto(piel+'&part=none');await g.locator('.parts').waitFor();
   await open.close();
   console.log('PASS a full grammar chapter on a phone');

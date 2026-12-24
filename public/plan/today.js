@@ -1,5 +1,5 @@
-import {t,dictionary,lang,el,div,p,hint,heading,eyebrow,row,card,badge,button,link,text,minutes,info,input,fold} from './ui.js?v=1111';
-import {journalForm} from './journal.js?v=1111';
+import {t,dictionary,lang,el,div,p,hint,heading,eyebrow,row,card,badge,button,link,text,minutes,info,input,fold} from './ui.js?v=1112';
+import {journalForm} from './journal.js?v=1112';
 
 // A session on the site itself: one next step, a drill or a ready lesson, and a confirmed summary.
 dictionary({
@@ -159,7 +159,7 @@ export function grid(a,{ask,cells,forms=[]},done){
   function test(){
     let good=0;
     for(const x of lines){
-      const mine=strip(x.box.value),ok=!!mine&&same(mine,x.c.he,x.c.plain);
+      const mine=strip(x.box.value),ok=!!mine&&same(mine,x.c.he,x.c.plain,x.c.also);
       const near=!ok&&mine&&forms.find(f=>same(mine,f.he,f.plain));
       x.box.dataset.ok=String(ok);x.box.setAttribute('aria-invalid',String(!ok));
       x.out.replaceChildren(ok?hebrew(x.c.he,'span'):near?near.label:'');

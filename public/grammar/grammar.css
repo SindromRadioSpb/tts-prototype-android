@@ -65,3 +65,5 @@ table.forms td .play{vertical-align:middle;margin-inline-start:4px}
 .sortRow .option[aria-pressed=true]{border-color:var(--sea);background:var(--pale)}
 .sortRow .option.bad{border-color:var(--amber);background:var(--warm)}
 @media(max-width:560px){.sortRow{grid-template-columns:1fr}}
+
+.report textarea{width:100%;min-height:84px}

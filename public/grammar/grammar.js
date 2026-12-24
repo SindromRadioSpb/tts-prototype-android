@@ -1,6 +1,6 @@
 import {$,t,dictionary,lang,keys,language,localeNames,storage,el,div,p,hint,heading,eyebrow,row,card,badge,button,link,text,input,
-  select,fold,info,icon,date} from '/plan/ui.js?v=1111';
-import {exercise,choice,grid,sorting,table,mistakes,ru,hebrew,plain,topicHref} from '/plan/today.js?v=1111';
+  select,fold,info,icon,date} from '/plan/ui.js?v=1112';
+import {exercise,choice,grid,sorting,table,mistakes,ru,hebrew,plain,topicHref} from '/plan/today.js?v=1112';
 
 // Grammar of the Reading room: the same cards a tutor uses, open to everyone.
 // Marks of a signed-in learner come from confirmed sessions; answers leave this page only as a summary to confirm.
@@ -36,6 +36,13 @@ dictionary({
   toChapter:'К главе|To the chapter|אל הפרק',
   taskSound:'Запись к заданию|Recording for the exercise|הקלטה לתרגיל',
   tapForm:'Нажмите на форму, чтобы её послушать.|Tap a form to hear it.|לחצו על צורה כדי לשמוע אותה.',
+  reportTitle:'Заметили ошибку?|Found a mistake?|מצאתם טעות?',
+  reportWhat:'Что неверно или непонятно|What is wrong or unclear|מה שגוי או לא ברור',
+  reportHint:'Напишите, что неверно или непонятно. Сообщение придёт без вашего имени.|Write what is wrong or unclear. The message comes without your name.|כתבו מה שגוי או לא ברור. ההודעה נשלחת בלי שמכם.',
+  reportSend:'Отправить|Send|שליחה',
+  reportSent:'Спасибо, сообщение получено.|Thank you, the message has arrived.|תודה, ההודעה התקבלה.',
+  reportShort:'Напишите хотя бы пару слов.|Write at least a few words.|כתבו לפחות כמה מילים.',
+  reportFailed:'Не удалось отправить. Попробуйте позже.|Could not send. Try again later.|השליחה נכשלה. נסו שוב מאוחר יותר.',
   noMarks:'Без огласовок|Without vowel marks|בלי ניקוד',
   inSpeech:'В речи|In speech|בדיבור',
   hearIt:'Примеры из видео|Examples from videos|דוגמאות מסרטונים',
@@ -226,6 +233,7 @@ function partPage({topic,part:x}){
     card(x.body.some(b=>b.forms||b.verbs)&&row(toggle),body,el('p',{class:'hint',id:'soundNote',role:'status'},(x.body.some(b=>b.forms)?t('tapForm')+' ':'')+t('voiceNote'))),
     run&&trainer(run.trainer),
     x.tasks.length>0&&card(heading(t('exercises')),hint(t('niqqudFree')),x.tasks.map((k,i)=>taskOf(k,m=>{answers.set(i,m);remember();})),score),
+    reportBox(topic.id,x.id),
     el('nav',{class:'pager','aria-label':t('chapter')},near(x.previous,'before','beforeTopic',x.previous&&partHref(topic.id,x.previous.id)),near(x.next,'after','afterTopic',x.next&&partHref(topic.id,x.next.id))),
     div('formActions',row(button(t('finishSession'),save,'primary','success'),hint(t('wayToSave')))));
 }
@@ -234,8 +242,23 @@ function chapterList(x){
   return card(heading(t('chapter')),ru(x.chapter.intro),el('ol',{class:'parts'},x.chapter.parts.map((s,i)=>{
     const state=known[x.id+'#'+s.id];
     return el('li',{},el('a',{class:'topicCard',href:partHref(x.id,s.id)},el('span',{class:'number','aria-hidden':'true'},String(i+1)),el('span',{class:'name'},title(s)),
-      ru(s.goal,'span','hint'),state&&el('span',{class:'chips'},badge(t(state==='ok'?'markOk':'markAgain'),state==='ok'?'positive':'amber'))));
+      ru(s.goal,'span','hint'),el('span',{class:'chips'},badge(t(s.level)),state&&badge(t(state==='ok'?'markOk':'markAgain'),state==='ok'?'positive':'amber'))));
   })));
+}
+// Anyone may point at a mistake. Only the words and the page are sent.
+function reportBox(topic,part){
+  const box=el('textarea',{maxlength:600,rows:3,'aria-label':t('reportWhat')}),state=el('p',{class:'hint',role:'status'});
+  const send=button(t('reportSend'),async()=>{
+    if(box.value.trim().length<3){state.textContent=t('reportShort');box.focus();return;}
+    send.disabled=true;state.textContent='';
+    try{
+      const r=await fetch('/api/grammar/reports',{method:'POST',credentials:'omit',headers:{'Content-Type':'application/json'},body:JSON.stringify({topic,...(part?{part}:{}),text:box.value.trim()})});
+      if(!r.ok)throw new Error(String(r.status));
+      box.value='';state.textContent=t('reportSent');
+    }catch{state.textContent=t('reportFailed');}
+    send.disabled=false;
+  },'secondary');
+  return fold(t('reportTitle'),div('stack report',hint(t('reportHint')),box,row(send),state));
 }
 function toJournal(result){
   // The confirmation lives with the journal, on the plan page. This tab only carries the draft there.
@@ -271,6 +294,7 @@ function topicPage(x){
     x.lessons.length>0&&card(heading(t('readyLessons')),x.lessons.map(l=>div('listRow',div('grow',title(l),text(l.goal,'p','hint')),
       link(t('begin'),'/plan/?ready='+encodeURIComponent(l.id),'btn secondary')))),
     el('nav',{class:'pager','aria-label':t('grammar')},near(x.previous,'before','beforeTopic',x.previous&&topicHref(x.previous.id)),near(x.next,'after','afterTopic',x.next&&topicHref(x.next.id))),
+    reportBox(x.id),
     x.sources.length>0&&hint(t('basedOn',x.sources.join('; '))),
     div('formActions',row(button(t('finishSession'),save,'primary','success'),hint(t('wayToSave')))));
   redraw();

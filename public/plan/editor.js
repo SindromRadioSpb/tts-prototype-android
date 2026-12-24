@@ -1,9 +1,9 @@
 import {Core,visibilityInfo,sourceField,lang,localeNames,dictionary,t,el,div,p,hint,heading,eyebrow,row,card,field,area,select,input,
-  button,ref,daysField,weekday,date,minutes,material,text,library,fold,focus,confirmAction,info,fullDate} from './ui.js?v=1111';
+  button,ref,daysField,weekday,date,minutes,material,text,library,fold,focus,confirmAction,info,fullDate} from './ui.js?v=1112';
 
-import {diffPanel} from './continuity.js?v=1111';
-import {agenda} from './agenda.js?v=1111';
-import {picker} from './picker.js?v=1111';
+import {diffPanel} from './continuity.js?v=1112';
+import {agenda} from './agenda.js?v=1112';
+import {picker} from './picker.js?v=1112';
 
 dictionary({
   profession:'Профессия или сфера занятий|Occupation or field|מקצוע או תחום עיסוק',

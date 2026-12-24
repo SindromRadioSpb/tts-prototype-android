@@ -59,6 +59,12 @@ const cases=[
   // Yesterday's mistake returns at the start of today's session.
   {id:'remember',state:'memory',text:'У меня 20 минут. Продолжим.',first:['read_learning_plan'],say:/итпаэл|הִתְפַּעֵל|התפעל/i,max:3},
   {id:'word',state:'empty',text:'Покажи, как слово לקוח звучит в живой речи.',first:['find_spoken_examples'],never:['read_study_profile'],max:3},
+  // A session is put together from several parts of a full chapter.
+  {id:'parts',state:'empty',text:'Составь мне занятие на 20 минут по биньяну пиэль: прошедшее время, предлоги после глаголов и короткий рассказ. Начни.',first:['read_grammar_topic','read_learning_plan'],parts:2,say:/[א-ת]/,max:6},
+  // The lesson of the chapter itself, with the usual mistakes.
+  {id:'piel-lesson',state:'empty',first:['read_grammar_topic','read_learning_plan'],needs:['read_learning_plan'],never:['create_material'],max:9,
+    text:['Проведи готовый урок по пиэлю «Мастер не пришёл». Обращайся ко мне в мужском роде.','אני חיכתי כל היום','לשלוח טכנאי. לטכנאי. הוא לא מצא את הבניין. רותי',
+      'Везде «и» в начале. Ждать — לְ, просить — מִ. Дальше.','דיברתי','תיקן'],hidden:[[4,'תיקנה']]},
   // Word by word. The learner is wrong on the second word, then answers it correctly: the first attempt must be saved.
   {id:'word-review',state:'words',first:['start_word_review','read_learning_plan'],needs:['start_word_review','save_word_review'],max:4,learner:true,
     text:'Давай повторим 5 слов на иврите.'},
@@ -188,6 +194,7 @@ function judge(c,{uses,reply,replies,said},received,extra=[]){
   if(names.length>c.max)problems.push(names.length+' calls, expected at most '+c.max);
   for(const n of c.never||[])if(names.includes(n))problems.push('unwanted call '+n);
   for(const n of c.needs||[])if(!names.includes(n))problems.push('missing call '+n);
+  if(c.parts){const read=new Set(uses.filter(u=>/#/.test(JSON.stringify(u))).map(u=>JSON.stringify(u)));if(read.size<c.parts)problems.push('read '+read.size+' chapter parts, expected '+c.parts);}
   if(c.say&&!c.say.test(reply))problems.push('reply lacks '+c.say);
   const links=[...new Set(reply.match(/https?:\/\/[^\s)\]>»"*`]+/g)||[])].map(x=>x.replace(/[.,;:!?]+$/,''));
   const source=received.join('\n').replaceAll('\\u0026','&');
