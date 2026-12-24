@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.1107";
+const CACHE_VERSION = "v3.11.1108";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -192,7 +192,7 @@ const PRECACHE_URLS = [
   "/db/fresh-media-hall-session.mjs?v=1",
   "/db/fresh-media-snapshot.mjs?v=1",
   "/db/fresh-media-receipt.mjs?v=1",
-  "/js/library-ui.js?v=1098",
+  "/js/library-ui.js?v=1108",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-reader.js?v=912",
@@ -288,7 +288,8 @@ const PRECACHE_URLS = [
   "/js/public-corpus-adapter.js?v=935",
   // CLG-P9 — «Дом наставника»: API-only модуль (данные из cloud API, действия через host-adapter)
   "/js/mentor-connection-core.js?v=414",
-  "/js/mentor-home.js?v=414",
+  "/js/mentor-home.js?v=1108",
+  "/js/mentor-today.js?v=1108",
   "/js/lesson-artifact.js",
   // BRR-P1-011 — Reading-Room light morphology-on-tap (reuses the three loaders above;
   // the 3.3 MB Pealim dataset itself stays lazy via the inflection runtime cache).
@@ -470,26 +471,27 @@ const PRECACHE_URLS = [
   "/db/AccessHandlePoolVFS.js",
   "/db/VFS.js",
   "/db/WebLocks.js",
-  "/css/studio-catalog.css?v=1094",
+  "/css/studio-catalog.css?v=1108",
   "/js/studio-topics.js?v=1009",
-  "/js/studio-catalog.js?v=1094",
+  "/js/studio-catalog.js?v=1108",
   "/plan/index.html",
-  "/plan/program.js?v=1107",
-  "/plan/ui.js?v=1107",
-  "/plan/views.js?v=1107",
-  "/plan/journal.js?v=1107",
-  "/plan/continuity.js?v=1107",
-  "/plan/agenda.js?v=1107",
-  "/plan/position.js?v=1107",
-  "/plan/calendar.js?v=1107",
-  "/plan/adapt.js?v=1107",
-  "/plan/insights.js?v=1107",
-  "/plan/editor.js?v=1107",
-  "/plan/adaptive.js?v=1107",
-  "/plan/picker.js?v=1107",
-  "/plan/session.js?v=1107",
-  "/plan/app.js?v=1107",
-  "/plan/plan.css?v=1107",
+  "/plan/program.js?v=1108",
+  "/plan/ui.js?v=1108",
+  "/plan/views.js?v=1108",
+  "/plan/journal.js?v=1108",
+  "/plan/today.js?v=1108",
+  "/plan/continuity.js?v=1108",
+  "/plan/agenda.js?v=1108",
+  "/plan/position.js?v=1108",
+  "/plan/calendar.js?v=1108",
+  "/plan/adapt.js?v=1108",
+  "/plan/insights.js?v=1108",
+  "/plan/editor.js?v=1108",
+  "/plan/adaptive.js?v=1108",
+  "/plan/picker.js?v=1108",
+  "/plan/session.js?v=1108",
+  "/plan/app.js?v=1108",
+  "/plan/plan.css?v=1108",
   "/chatgpt/materials.js?v=1094",
   "/chatgpt/studio-picker.js?v=1094",
   "/db/local-db.js?v=1086",

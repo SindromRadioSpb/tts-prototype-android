@@ -1,6 +1,7 @@
 import {$,visibilityInfo,lang,keys,language,localeNames,storage,dictionary,t,el,div,p,hint,button,select,link,library,
-  focus,confirmAction} from './ui.js?v=1107';
-import {mainPage,offerPage,welcome} from './views.js?v=1107';
+  focus,confirmAction} from './ui.js?v=1108';
+import {mainPage,offerPage,welcome} from './views.js?v=1108';
+import {openPractice} from './today.js?v=1108';
 
 dictionary({
   permissionMoved:'Список получателей изменился. Сверьте его перед повторным подтверждением. Введённые данные остались на экране.|The list of recipients changed. Check it before confirming again. Your edits are still on screen.|רשימת העוזרים המורשים השתנתה. בדקו אותה לפני אישור נוסף. העריכות נשמרו על המסך.',
@@ -39,7 +40,7 @@ dictionary({
   removed:'План удалён|Plan deleted|התוכנית נמחקה',
   fresh:'Сверить с актуальным планом|Compare with latest plan|השוואה לתוכנית העדכנית'
 });
-const errors={ENTRY_NOT_FOUND:'changed',BAD_STEP_ID:'changed',PLAN_AUDIENCE_CHANGED:'permissionMoved',BAD_POSITION:'invalidPosition',DRAFT_STALE:'draftConflict',DRAFT_MISSING:'draftMissing',BAD_DRAFT:'draftInvalid',
+const errors={ENTRY_NOT_FOUND:'changed',BAD_STEP_ID:'changed',PLAN_AUDIENCE_CHANGED:'permissionMoved',BAD_POSITION:'invalidPosition',DRAFT_STALE:'draftConflict',DRAFT_MISSING:'draftMissing',BAD_DRAFT:'draftInvalid',PRACTICE_NOT_FOUND:'practiceGone',
   DRAFT_LIMIT:'draftLimit',VERSION_MISSING:'versionMissing',OPERATION_CONFLICT:'changed',BAD_TARGETS:'targetOrder',EXERCISE_CHANGED:'exerciseChanged',PLAN_STALE:'changed',PLAN_PAUSED:'changed',HISTORY_PROTECTED:'changed',WRONG_LESSON:'changed',
   PLAN_NOT_FOUND:'notFound',BAD_PLAN_INPUT:'incorrect',BAD_MATERIAL_LINK:'address',BAD_SCHEDULE:'datesWrong',
   OFFER_UNAVAILABLE:'unavailable',PLAN_LIMIT:'limit',PLAN_TOO_LARGE:'tooLarge',PLAN_ACCESS_CHANGED:'accessChanged',
@@ -59,6 +60,10 @@ const offerId=url.searchParams.get('offer');
 const draftId=url.searchParams.get('draft');
 const previousVersion=url.searchParams.get('version');
 const inspectId=url.searchParams.get('inspect');
+// A link from a start screen or a refreshed practice page.
+const topicId=url.searchParams.get('topic'),readyId=url.searchParams.get('ready');
+const wanted=/^[a-z0-9:.-]{1,80}$/.test(topicId||'')?{topic:topicId==='all'?undefined:topicId}:
+  /^[a-z0-9-]{1,80}$/.test(readyId||'')?{lesson:readyId,from:Number(url.searchParams.get('stage'))||1}:null;
 function setLocation(){
   const here=new URL('/plan/',location.origin);
   if(url.searchParams.has('lang'))here.searchParams.set('lang',lang);
@@ -256,7 +261,7 @@ const a={
       offer:a.board?.offer?.id,draft:a.board?.draft?.id,comparison:a.board?.version?.revision});
   },
   async open(panel,make){
-    if(a.busy||!await a.discard())return;
+    if(a.busy||!await a.discard())return false;
     a.dirty=false;a.copyDraft=null;a.panel=panel;screen(make());
   },
   async openDraft(id){
@@ -277,6 +282,7 @@ function showGuest(){
   const back=new URL('/plan/',location.origin);
   back.searchParams.set('lang',lang);
   if(/^lo_[a-f0-9]{32}$/.test(offerId))back.searchParams.set('offer',offerId);
+  else if(wanted)for(const k of ['topic','ready','stage'])if(url.searchParams.has(k))back.searchParams.set(k,url.searchParams.get(k));
   const url='/api/auth/google/start?return='+encodeURIComponent(back.pathname+back.search)+'&mode=login';
   screen(welcome(a,true,url),true);
 }
@@ -287,6 +293,7 @@ async function init(){
     if(!me.user||!me.csrf)return showGuest();
     session={id:me.user.id,csrf:me.csrf};
     await load(a.tab,{offer:offerId,inspect:inspectId,draft:draftId,comparison:previousVersion,initial:true});
+    if(wanted&&a.board&&!offerId&&!draftId)await openPractice(a,wanted);
   }catch(e){
     if(e.code==='SESSION')return showGuest();
     main.replaceChildren();main.setAttribute('aria-busy','false');fail(e);

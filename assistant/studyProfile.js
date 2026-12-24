@@ -319,12 +319,37 @@ function createStudyProfile({db, currentGrant, graph=require('../db/learnerGraph
       link:!r.own?'':/^assistant:ao_[a-f0-9]{24}$/.test(r.key)?'/library.html?open='+encodeURIComponent(r.key):
         '/library.html?open='+encodeURIComponent(planMaterial.reference(user,r.key))}));
   }
+  // The learner's own latest text that was started and not finished.
+  async function unfinished(user){
+    const cloud=await currentGrant(user);
+    if(!cloud)return null;
+    const row=await dbGet(d(),`SELECT key,title,total,position FROM (
+      SELECT a.artifact_key AS key,m.title,m.rows_count AS total,
+        json_extract(payload_json,'$.texts[0].progress.last_row_idx') AS position,
+        json_extract(payload_json,'$.texts[0].progress.finished_at') AS finished,
+        json_extract(payload_json,'$.texts[0].progress.updated_at') AS read_at,
+        coalesce(json_extract(payload_json,'$.texts[0].is_archived'),0) AS archived,
+        json_extract(payload_json,'$.texts[0].text_key')=a.artifact_key
+          AND json_extract(payload_json,'$.texts[0].source_meta.public_corpus') IS NULL
+          AND json_extract(payload_json,'$.texts[0].source_meta.group_corpus') IS NULL
+          AND json_extract(payload_json,'$.texts[0].source_meta.corpus') IS NULL AS own
+      FROM learner_artifacts a LEFT JOIN learner_artifact_meta m
+        ON a.user_id=m.user_id AND a.kind=m.kind AND a.artifact_key=m.artifact_key
+      WHERE a.user_id=? AND a.kind='text_bundle' AND json_valid(payload_json)
+      ORDER BY a.updated_at DESC LIMIT 30)
+      WHERE own AND NOT archived AND finished IS NULL AND position>0 AND (total IS NULL OR position+1<total)
+      ORDER BY read_at DESC LIMIT 1`,[user]);
+    if(!row||await currentGrant(user)!==cloud)return null;
+    return {title:cleanTitle(row.title)||'—',line:row.position+1,rows:row.total||null,
+      link:'/library.html?open='+encodeURIComponent(/^assistant:ao_[a-f0-9]{24}$/.test(row.key)?row.key:planMaterial.reference(user,row.key))};
+  }
+  const due=async user=>(await graph.getAgentAccessReviewAggregates(user,{nowMs:now()})).due_total;
   async function details(user,link){
     const grant=await currentGrant(user);
     if(!grant)return null;
     const result=await planMaterial.details(d(),user,link);
     return grant===await currentGrant(user)?result:null;
   }
-  return {settings,update,read,active,forPlan,savedPosition,details,recent};
+  return {settings,update,read,active,forPlan,savedPosition,details,recent,unfinished,due};
 }
 module.exports={createStudyProfile,tool};

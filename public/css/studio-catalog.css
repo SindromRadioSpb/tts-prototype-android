@@ -50,6 +50,13 @@
   background:var(--sc-jade);color:var(--sc-cream);border-radius:3px 12px 12px 3px;
   box-shadow:0 3px 0 -1px #d4b97d,0 6px 0 -3px #899c8c;margin:0 0 19px;
 }
+.sc-today a {box-sizing:border-box;display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 12px;min-height:44px;padding:11px 16px;margin:0 0 12px;
+  border:1px solid var(--sc-line);border-radius:10px;background:var(--sc-wash);color:var(--sc-ink);text-decoration:none;}
+.sc-today a::after {content:"→";margin-inline-start:auto;color:var(--sc-muted);}
+[dir=rtl] .sc-today a::after {content:"←";}
+.sc-today a:hover {border-color:var(--sc-muted);}
+.sc-today strong {font-size:15px;font-weight:650;}
+.sc-today span {font-size:13px;color:var(--sc-muted);overflow-wrap:anywhere;}
 .sc-kicker,.sc-position {font-size:13px;line-height:1.4;color:#e2e9d7;}
 .sc-resume strong {grid-column:1; font-family:Georgia,'Times New Roman',serif;font-size:clamp(22px,2.4vw,34px);font-weight:500;line-height:1.12;overflow-wrap:anywhere;}
 .sc-position {grid-column:1;}

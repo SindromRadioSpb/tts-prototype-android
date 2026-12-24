@@ -1,5 +1,5 @@
 import {dictionary,t,el,div,p,hint,heading,eyebrow,row,card,badge,field,area,input,button,text,minutes,material,info,date,
-  fullDate,visibilityInfo,confirmAction} from './ui.js?v=1107';
+  fullDate,visibilityInfo,confirmAction} from './ui.js?v=1108';
 
 // Confirmed sessions and what the server saw during them. Also used for a plan step.
 dictionary({
@@ -21,6 +21,7 @@ dictionary({
   forget:'Удалить запись|Delete entry|מחיקת הרשומה',
   forgetHint:'Запись исчезнет из дневника, и наставник перестанет её учитывать. Оценки слов сохранятся.|The entry leaves your journal and your tutor stops using it. Word ratings stay.|הרשומה תימחק והמורה לא יתחשב בה. דירוגי המילים יישמרו.',
   timeOptional:'Минут занимались, если помните|Minutes, if you remember|דקות, אם זכור לכם',
+  dontSave:'Не сохранять|Don’t save|לא לשמור',
   moreSessions:'Ранние занятия|Earlier sessions|מפגשים קודמים'
 });
 const hebrew=w=>el('bdi',{class:'badge',lang:'he',dir:'rtl'},w);
@@ -61,25 +62,27 @@ export function reviewBlock(offer){
       ...(facts?{facts:keep.checked}:{})};
   }};
 }
-export function journalOffer(a){
-  const offer=a.board.offer,x=offer.payload.result;
+export const journalOffer=a=>journalForm(a,a.board.offer);
+// offer is an assistant's draft, or only a payload when the learner studied on the site.
+export function journalForm(a,offer){
+  const x=offer.payload.result;
   const form=el('form',{class:'stack',novalidate:true});
   const summary=area('summary',x.summary,800,3,{required:true});
   const next=area('next_step',x.next_step,400,2);
   const time=input('minutes',x.minutes,{type:'number',min:1,max:360,inputmode:'numeric'});
   const review=reviewBlock(offer);
-  form.append(div('intro',eyebrow(t('proposals')),heading(t('journalTitle'),1),p(t('journalHint'))),
+  form.append(div('intro',offer.id&&eyebrow(t('proposals')),heading(t('journalTitle'),1),p(t('journalHint'))),
     card(field(t('summary'),summary),field(t('nextStep'),next),review.root,field(t('timeOptional'),time),visibilityInfo(a),
       div('formActions',row(button(t('complete'),null,'primary','success',{type:'submit'}),
-        button(t('reject'),async()=>{
+        offer.id?button(t('reject'),async()=>{
           if(await confirmAction(t('reject'),t('dropOffer'),t('reject'),true))a.command({action:'reject',offer:offer.id},'today');
-        },'quiet red'))),hint(t('pendingUntil',offer.client,fullDate(offer.expires)))));
+        },'quiet red'):button(t('dontSave'),()=>a.go('today'),'quiet'))),offer.id&&hint(t('pendingUntil',offer.client,fullDate(offer.expires)))));
   form.oninput=()=>a.mark();
   form.onsubmit=e=>{
     e.preventDefault();
     if(!form.reportValidity())return;
     const picked=review.value(),{topics:_topics,ready_lesson:_lesson,minutes:_minutes,...rest}=x;
-    a.command({action:'record',offer:offer.id,...(picked.facts===undefined?{}:{facts:picked.facts}),
+    a.command({action:'record',...(offer.id?{offer:offer.id}:{}),...(picked.facts===undefined?{}:{facts:picked.facts}),
       entry:{...rest,summary:summary.value.trim(),next_step:next.value.trim(),...picked.result,...(time.value?{minutes:+time.value}:{})}},'results');
   };
   return form;

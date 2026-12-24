@@ -94,7 +94,6 @@ test('the learner decides about facts and topics, and a browser cannot supply fa
   const draft=await h.call('propose_learning_result',{result:h.result});
   const offer=draft.review_url.split('offer=')[1];
   await assert.rejects(h.plans.command('ua',{action:'record',offer,entry:{summary:'x',facts:{words:{}}}}),{code:'BAD_PLAN_INPUT'});
-  await assert.rejects(h.plans.command('ua',{action:'record',entry:{summary:'x'}}),{code:'OFFER_UNAVAILABLE'});
   await assert.rejects(h.plans.command('ua',{action:'finish',offer,plan:null,lesson_id:'s1',result:outcome()}),{code:'OFFER_MISMATCH'});
   await h.plans.command('ua',{action:'record',offer,facts:false,entry:{summary:'Коротко'}});
   const [entry]=(await h.plans.dashboard('ua')).journal;
@@ -168,4 +167,44 @@ test('only known topics, statuses and lesson stages are accepted',()=>{
   for(const bad of [{topics:[{id:'grammar:hebrew.unknown',status:'ok'}]},{topics:[{id:FUTURE,status:'100%'}]},{topics:[{id:FUTURE,status:'ok'},{id:FUTURE,status:'again'}]},
     {ready_lesson:{id:'none',stage:1}},{ready_lesson:{id:lesson.id,stage:99}},{score:5}])
     assert.throws(()=>M.entry({summary:'x',...bad}),{code:'BAD_PLAN_INPUT'});
+});
+
+test('the site offers the same next step without any connection permission',async t=>{
+  const h=await world(t);
+  const today=createToday({studyProfile:h.profile});
+  const site=async(user='ua',extra={})=>{const {plan,journal}=await h.plans.ownerState(user);return today.site({user,plan,memory:memory(plan,journal,h.now()),...extra});};
+  let r=await site();
+  assert.equal(r.warm_up,null);assert.equal(r.last,null);
+  assert.deepEqual([r.items[0].kind,r.items[0].level_unknown],['lesson',true]);
+  await h.read('ua','k1','Письмо',12);await h.read('ub','k3','Чужое',9);await h.read('ua','k2','Книга',3,{corpus:true});await h.read('ua','k4','Готово',9,{finished:true});
+  r=await site();
+  assert.deepEqual([r.items[0].kind,r.items[0].title,r.items[0].line,r.items[0].rows],['text','Письмо',12,40]);
+  assert.match(r.items[0].link,/^\/library\.html\?open=/);
+  // The start screens of the Room and the Studio do not read the library.
+  assert.equal((await site('ua',{brief:true})).items[0].kind,'lesson');
+  await h.create();
+  assert.deepEqual((await site()).items.map(x=>x.kind),['step','text','lesson']);
+  h.cloud(null);
+  assert.deepEqual((await site()).items.map(x=>x.kind),['step','lesson','topic']);
+});
+
+test('a session without a chat is recorded with server facts and card answers of the site',async t=>{
+  const h=await world(t);
+  const log=(id,key,grade,extra={})=>h.run('INSERT INTO review_log(user_id,id,item_key,kind,reviewed_at,grade,source,channel,meta_json) VALUES(?,?,?,?,?,?,?,?,?)',
+    [extra.user||'ua',id,key,extra.kind||'review',new Date(h.now()+(extra.after||0)).toISOString(),grade,extra.source||'room-due-queue','read:mc',JSON.stringify(extra.meta||{})]);
+  const facts=createSessionFacts({db:h.db,studyProfile:h.profile,now:h.now,display:async k=>({w1:'סֵפֶר',w2:'בַּיִת',w3:'עִיר',w4:'זָר'})[k]||'at'});
+  await log('r1','w1',1);await log('r2','w1',3,{after:5});
+  await log('r3','w2',2);await log('r4','w3',3);await log('r5','',null,{kind:'annul',meta:{annul_of:'r4'},after:9});
+  await log('r6','w4',3,{user:'ub'});await log('r7','at1:x',3);await log('r8','w4',3,{source:'agent:chat'});
+  assert.deepEqual((await facts('ua')).words,{recalled:['סֵפֶר'],again:['בַּיִת']});
+  const plans=createLearningPlans({db:h.db,now:h.now,sessionFacts:facts});
+  const entry={summary:'Тренировка темы',topics:[{id:FUTURE,status:'ok'}]};
+  assert.equal((await plans.command('ua',{action:'record',entry,facts:true})).ok,true);
+  const [own]=(await plans.dashboard('ua')).journal;
+  assert.equal(own.from,'');assert.deepEqual(own.facts.words.again,['בַּיִת']);
+  // The browser cannot send facts of its own, and an unknown draft is refused.
+  await assert.rejects(plans.command('ua',{action:'record',entry:{...entry,facts:{}}}),{code:'BAD_PLAN_INPUT'});
+  await plans.command('ua',{action:'record',entry,facts:{words:{}}});
+  assert.equal((await plans.dashboard('ua')).journal.filter(x=>x.facts).length,1);
+  await assert.rejects(plans.command('ua',{action:'record',entry,offer:'lo_'+'0'.repeat(32)}),{code:'OFFER_UNAVAILABLE'});
 });

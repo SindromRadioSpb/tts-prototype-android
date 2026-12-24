@@ -5,8 +5,10 @@ const {createLearningPlans}=require('./learningPlans');
 const {createRecommendations}=require('./planRecommendations');
 const {createPlanTools}=require('./planTools');
 const {createToday}=require('./todaySession');
-const {createSessionFacts}=require('./studyJournal');
-const {PlanError,guard,snapshot,object,program,materialLink,fail}=require('./planModel');
+const {createSessionFacts,memory}=require('./studyJournal');
+const Lessons=require('./mentorLessons');
+const Grammar=require('./grammarTopics');
+const {limit:limits,integer,PlanError,guard,snapshot,object,program,materialLink,fail}=require('./planModel');
 
 function mount({app,gate,limiter,selectionLimiter,json,db,origin,studyProfile,publicDirectory,guides}) {
   const recommendations=createRecommendations({publicDirectory,studyProfile});
@@ -18,7 +20,8 @@ function mount({app,gate,limiter,selectionLimiter,json,db,origin,studyProfile,pu
   };
   const plans=createLearningPlans({db,exercise:measured.exercise,sourceDetails:studyProfile.details,currentPublic,
     sessionFacts:createSessionFacts({db,studyProfile})});
-  const planTools=createPlanTools({plans,recommendations,today:createToday({studyProfile})});
+  const today=createToday({studyProfile});
+  const planTools=createPlanTools({plans,recommendations,today});
   const api='/api/me/learning-plan';
   function handler(write,action){
     return async(req,res)=>{
@@ -38,6 +41,27 @@ function mount({app,gate,limiter,selectionLimiter,json,db,origin,studyProfile,pu
   }
   app.get(api,limiter,handler(false,(user,req)=>plans.dashboard(user,{inspect:req.query.inspect,offer:req.query.offer,draft:req.query.draft,version:req.query.version})));
   app.post(api,limiter,json,handler(true,(user,req)=>plans.command(user,req.body,req.get('X-LP-Operation'),req.get('X-LP-Plan-Audience')??null)));
+  app.get(api+'/today',limiter,handler(false,async(user,req)=>{
+    const {minutes}=req.query;
+    const time=minutes===undefined?undefined:integer(Number(minutes),5,limits.maxMinutes,'minutes');
+    const {plan,journal}=await plans.ownerState(user);
+    return {ok:true,...await today.site({user,plan,minutes:time,memory:memory(plan,journal,Date.now()),brief:req.query.brief==='1'})};
+  }));
+  // Public study content for a session without a chat: the same cards and lessons that assistants use.
+  app.get(api+'/practice',limiter,handler(false,async(_user,req)=>{
+    const {topic,lesson}=req.query;
+    if(lesson!==undefined){
+      const found=Lessons.lessons.find(l=>l.id===lesson);
+      if(!found)fail('PRACTICE_NOT_FOUND',404);
+      const {id,level,title,title_he,goal,grammar,stages}=found;
+      return {ok:true,lesson:{id,level,title,title_he,goal,stages,grammar:grammar.map(Lessons.topic)}};
+    }
+    if(topic===undefined)return {ok:true,topics:Lessons.map.topics.map(({id,level,title_ru,title_he})=>({id,level,title:title_ru,title_he}))};
+    const card=typeof topic==='string'&&topic.length<=80?Grammar.read({id:topic}):null;
+    if(!card?.ok||!card.topic)fail('PRACTICE_NOT_FOUND',404);
+    return {ok:true,topic:{...card.topic,tasks:card.coach_only.tasks}};
+  }));
+  app.get(api+'/facts',limiter,handler(false,async user=>({ok:true,facts:await plans.facts(user)})));
   app.get(api+'/recipients',limiter,handler(false,user=>plans.recipients(user)));
   app.get(api+'/review',limiter,handler(false,user=>measured.review(user)));
   app.post(api+'/position',limiter,json,handler(true,async(user,req)=>{

@@ -9,7 +9,7 @@ const {snapshot}=require('../../assistant/planModel');
 
 const mig=f=>fs.readFileSync(path.join(__dirname,'../../migrations',f+'.sql'),'utf8');
 const exec=(db,sql)=>new Promise((resolve,reject)=>db.exec(sql,e=>e?reject(e):resolve()));
-const migrations=['020_identity','023_learner_artifacts','050_learner_artifact_meta','122_assistant_orders','123_assistant_oauth',
+const migrations=['020_identity','021_cloud_event_log','023_learner_artifacts','050_learner_artifact_meta','122_assistant_orders','123_assistant_oauth',
   '124_assistant_display_name','125_assistant_connection_scope','129_assistant_personal_atlases','130_assistant_receiver','143_assistant_study_access'];
 const spec=(changes={})=>({goal:'Fixture goal',level:'alef_plus',target:'bet',minutes:30,weekdays:[1,3,5],start:'2026-12-23',
   topics:['work','reading'],preferences:'short answers',mode:'balanced',lessons:[1,2,3].map(n=>({

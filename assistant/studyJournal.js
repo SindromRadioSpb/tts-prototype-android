@@ -10,11 +10,27 @@ const statuses=['ok','again'];
 const time=at=>Date.parse(at)||0;
 
 // Facts of one session. Everything belongs to the learner and is shown to them first.
-function createSessionFacts({db,studyProfile,now=Date.now}){
+function createSessionFacts({db,studyProfile,now=Date.now,display=require('../db/keyingService').displayForItemKey}){
   const d=()=>typeof db==='function'?db():db;
+  // Answers on the cards of the site. The chat review is read from its own table, with the words as they were shown.
+  async function cards(user,since){
+    const rows=await dbAll(d(),`SELECT item_key,grade FROM review_log r WHERE user_id=? AND kind='review' AND grade IS NOT NULL
+        AND reviewed_at>=? AND source<>'agent:chat' AND item_key NOT GLOB 'at1:*' AND item_key NOT GLOB 'ft1:*' AND item_key NOT GLOB 'sent:*'
+        AND NOT EXISTS(SELECT 1 FROM review_log a WHERE a.user_id=r.user_id AND a.kind='annul' AND a.reviewed_at>=?
+          AND json_extract(a.meta_json,'$.annul_of')=r.id)
+      ORDER BY reviewed_at DESC,id DESC LIMIT 200`,[user,new Date(since).toISOString(),new Date(since).toISOString()]);
+    const last=new Map();
+    for(const r of rows)if(!last.has(r.item_key))last.set(r.item_key,r.grade>2);
+    const out=[];
+    for(const [key,ok] of [...last].slice(0,40)){
+      const word=await Promise.resolve(display(key)).catch(()=>null);
+      if(typeof word==='string'&&word.length<=80&&/^[\u0591-\u05f4 '"-]+$/u.test(word)&&/[א-ת]/u.test(word))out.push([word,ok]);
+    }
+    return out;
+  }
   async function words(user,since){
     const rows=await dbAll(d(),'SELECT tasks_json,results_json FROM assistant_word_reviews WHERE user_id=? AND created_ms>=? ORDER BY created_ms',[user,since]);
-    const last=new Map();
+    const last=new Map(await cards(user,since).catch(()=>[]));
     for(const row of rows){
       const tasks=JSON.parse(row.tasks_json);
       for(const [n,r] of Object.entries(JSON.parse(row.results_json))){
@@ -62,7 +78,7 @@ function warmUp(all,now){
   const due=all.filter(t=>dueAt(t)<=now);
   const t=due.find(x=>x.status==='again')||due.sort((a,b)=>dueAt(a)-dueAt(b))[0];
   if(!t)return null;
-  return {topic:t.title,...(t.mistake?{mistake:t.mistake}:{}),last:t.at.slice(0,10),
+  return {topic:t.title,again:t.status==='again',...(t.mistake?{mistake:t.mistake}:{}),last:t.at.slice(0,10),
     reason:t.status==='again'?'В прошлый раз здесь были ошибки.':'Тему проходили давно, стоит проверить, помнится ли она.',
     start:{tool:'read_grammar_topic',arguments:{id:t.id}}};
 }

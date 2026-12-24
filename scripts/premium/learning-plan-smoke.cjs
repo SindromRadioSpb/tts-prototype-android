@@ -47,7 +47,7 @@ async function context(browser,width,lang,dark=false){
   c.on('page',page=>{
     page.setDefaultTimeout(target?20000:9500);
     page.on('pageerror',e=>errors.push(e.stack||e.message));
-    page.on('console',m=>{if(m.type()==='error'&&!/401|403|409|404|429|ERR_FAILED|Fetch API cannot load/.test(m.text()))errors.push(m.text().slice(0,260));});
+    page.on('console',m=>{if(m.type()==='error'&&!/401|403|409|404|410|429|ERR_FAILED|Fetch API cannot load/.test(m.text()))errors.push(m.text().slice(0,260)+' '+(m.location().url||'').slice(0,120));});
   });
   return c;
 }
@@ -289,6 +289,70 @@ async function fullEditor(c){
   assert.equal(await p.locator('.timeline li').count(),90);
   await p.close();
 }
+// A learner who studies on the site: no plan, no assistant.
+async function siteSession(){
+  const c=await context(chrome,1280,'ru');
+  await login(c);
+  const page=await c.newPage(),b=name=>btn(page,name);
+  await page.goto(base+'/plan/?lang=ru');
+  await page.locator('.hero').getByText('Завтрашняя встреча',{exact:false}).waitFor();
+  await fits(page,'site-today');
+  await page.locator('.session .listRow').filter({hasText:'Все темы грамматики'}).getByRole('button').click();
+  await page.getByText('Итпаэль',{exact:false}).first().waitFor();await fits(page,'site-topics');
+  await page.goto(base+'/plan/?lang=ru&topic=grammar:hebrew.binyan.hitpael');
+  const task=n=>page.locator('.exercise').nth(n);
+  await task(0).locator('input').fill('היא התקשרה');await page.keyboard.press('Enter');
+  await task(0).getByText('Верно',{exact:true}).waitFor();
+  await task(1).locator('input').fill('אני מצטער');await task(1).getByRole('button',{name:'Проверить'}).click();
+  await task(1).getByRole('button',{name:'Была ошибка'}).click();
+  await task(2).getByRole('button',{name:'Показать ответ'}).click();
+  await task(2).getByText('Отмечено: повторить').waitFor();
+  await page.locator('details summary').filter({hasText:'Таблицы форм'}).click();
+  await fits(page,'site-topic');
+  await b('Закончить и сохранить').click();
+  await page.locator('main form').waitFor();
+  assert.match(await field(page,'summary').inputValue(),/Верно 1 из 3/);
+  await fits(page,'site-journal');
+  await b('Подтвердить итог').click();await page.getByText('Занятие записано.',{exact:false}).waitFor();
+  await page.goto(base+'/plan/?lang=ru');
+  await page.locator('.hero').getByText('В прошлый раз здесь были ошибки.').waitFor();
+  await fits(page,'site-warmup');
+  // The start screens name the same step.
+  await page.goto(base+'/library.html');
+  const line=page.locator('.learning-home-action[href="/plan/"]');
+  await line.getByText('Повторить: Итпаэль',{exact:false}).waitFor({timeout:30000});
+  await page.screenshot({path:path.join(out,'site-room.png')});
+  await page.goto(base+'/?studio=materials');
+  await page.locator('#scToday a').getByText('Повторить: Итпаэль',{exact:false}).waitFor({timeout:30000});
+  await page.getByText('Добро пожаловать в LinguistPro').waitFor();await page.keyboard.press('Escape');
+  await page.screenshot({path:path.join(out,'site-studio.png')});
+  console.log('STUDIO LINE',await page.locator('#scToday a').evaluate(x=>[x.getBoundingClientRect().height,getComputedStyle(x).padding,...[...x.children].map(y=>y.getBoundingClientRect().height)].join(' ')));
+  for(const [browser,width,lang] of [[chrome,320,'ru'],[safari,390,'he'],[chrome,360,'en']]){
+    const small=await context(browser,width,lang,true);await small.addCookies(await c.cookies());
+    const s=await small.newPage();
+    await s.goto(base+'/plan/?lang='+lang);await s.locator('.session .timeChoice[aria-pressed=true]').waitFor();await fits(s,'site-today-'+width);
+    await s.goto(base+'/plan/?lang='+lang+'&topic=grammar:hebrew.binyan.hitpael');await s.locator('.exercise').first().waitFor();await fits(s,'site-topic-'+width);
+    await s.goto(base+'/plan/?lang='+lang+'&ready=bet-tomorrow-meeting');
+    for(let stage=1;stage<=6;stage++){
+      await s.locator('.eyebrow').filter({hasText:new RegExp(stage+'.*6')}).waitFor();
+      await s.locator('main').evaluate(m=>m.querySelectorAll('details').forEach(d=>{d.open=true;}));
+      await fits(s,'site-lesson-'+width+'-'+stage);
+      if(stage<6)await s.locator('.formActions .btn').first().click();
+    }
+    await small.close();
+  }
+  await page.goto(base+'/plan/?lang=ru&ready=bet-tomorrow-meeting&stage=3');
+  await b('Следующий этап').click();await b('Закончить и сохранить').click();
+  await page.locator('main form').waitFor();await b('Подтвердить итог').click();
+  await page.getByText('Занятие записано.',{exact:false}).waitFor();
+  await page.goto(base+'/plan/?lang=ru');
+  await page.getByText('Вы остановились перед этапом 5 из 6.').waitFor();
+  const {journal}=await (await c.request.get(base+'/api/me/learning-plan')).json();
+  assert.equal(journal.length,2);assert.equal(journal[0].from,'');assert.equal(journal[1].topics[0].status,'again');
+  await c.close();
+  await query('DELETE FROM learning_journal');
+  console.log('PASS a session without a plan or an assistant, and the same step in the Room and the Studio');
+}
 async function scenario(){
   const c=await context(chrome,1366,'ru');
   const me=await login(c),uid=me.user.id;
@@ -301,10 +365,12 @@ async function scenario(){
   assert.notEqual(one.id,two.id);
   const read='read_learning_plan';
   assert.equal((await one(read)).error,'PLAN_ACCESS_REQUIRED');
-  const page=await c.newPage();
+  const page=await c.newPage(),statuses=[];
+  c.on('response',r=>{if(r.url().includes('/api/me/learning-plan')){statuses.push(r.status());if(r.status()===429)console.log('429 after',statuses.length,r.url().slice(base.length,base.length+70));}});
   const b=name=>btn(page,name),f=name=>field(page,name);
   await page.goto(base+'/plan/?lang=ru');
   await b('Поставить цель').waitFor();
+  await page.locator('.session[aria-busy=false]').waitFor();
   await timing(page,'account-empty');
   await fits(page,'empty');
   await b('Поставить цель').focus();await page.keyboard.press('Enter');
@@ -542,7 +608,7 @@ async function scenario(){
   for(const [browser,width,lang] of [[chrome,380,'ru'],[chrome,360,'he'],[safari,320,'en']]){
     const mobile=await context(browser,width,lang,true);await mobile.addCookies(await c.cookies());
     const q=await mobile.newPage();await q.goto(base+'/plan/?lang='+lang);
-    await q.locator('main .hero button.accent').first().click();
+    await q.locator('main .hero button.accent').first().click().catch(async e=>{console.log('PAGE',await q.locator('body').innerText());throw e;});
     await q.locator('.picker summary').first().click();
     await field(q,'sources').selectOption('personal');await field(q,'kind').selectOption('video');
     await field(q,'query').fill('проверки');await field(q,'query').press('Enter');
@@ -806,7 +872,9 @@ async function main(){
     await guest(browser,width,lang,dark);
   }
   console.log('PASS guest, language, theme, CSP, no overflow, Chromium and WebKit');
-  if(!target)await scenario();
+  const only=process.env.LP_PLAN_ONLY;
+  if(!target&&only!=='main')await siteSession();
+  if(!target&&only!=='site')await scenario();
   assert.deepEqual(errors,[]);
   console.log('PASS '+(target?'served guest shell only':'two assistants and a disposable account'));
 }

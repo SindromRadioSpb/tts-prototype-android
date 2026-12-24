@@ -130,15 +130,23 @@ function createLearningPlans({db, now=Date.now,exercise=async()=>null,sourceDeta
         offer:pending};
     });
   }
+  async function ownerState(user){
+    return withTxnLock(async()=>({plan:await view(await current(user)),journal:await journal(user)}));
+  }
+  // What the server saw since the previous confirmed session.
+  async function facts(user){
+    const {plan,journal:own}=await ownerState(user);
+    const past=Journal.history(plan,own);
+    return Journal.withStart(await sessionFacts(user,{after:past[0]?.at}).catch(()=>null),past);
+  }
   async function offer(user,connection,kind,input) {
     // Rechecking the authenticated connection under the write lock prevents a late
     // proposal from being accepted after the learner has revoked the grant.
     // Facts are read before the lock. They only reach the learner's own review page.
-    let facts=null;
+    let seen=null;
     if(kind==='result'){
       await grant(user,connection);
-      const past=Journal.history(await view(await current(user)),await journal(user));
-      facts=Journal.withStart(await sessionFacts(user,{after:past[0]?.at}).catch(()=>null),past);
+      seen=await facts(user);
     }
     return write(async()=>{
       const access=await grant(user,connection);
@@ -179,10 +187,10 @@ function createLearningPlans({db, now=Date.now,exercise=async()=>null,sourceDeta
       }else fail('BAD_PLAN_INPUT');
       const base=payload.journal?null:snapshot(active);
       const fingerprint=fp([kind,base,payload]);
-      if(facts)payload.facts=facts;
+      if(seen)payload.facts=seen;
       const prior=await get('SELECT id,expires_ms FROM learning_plan_offers WHERE user_id=? AND connection_id=? AND grant_revision=? AND fingerprint=?',
         [user,connection,access.revision,fingerprint]);
-      if(prior&&facts)await run('UPDATE learning_plan_offers SET payload_json=? WHERE id=?',[JSON.stringify(payload),prior.id]);
+      if(prior&&seen)await run('UPDATE learning_plan_offers SET payload_json=? WHERE id=?',[JSON.stringify(payload),prior.id]);
       if(prior)return {id:prior.id,expires:prior.expires_ms,reused:true};
       // A corrected summary replaces the earlier draft of the same session.
       if(payload.journal)await run("DELETE FROM learning_plan_offers WHERE user_id=? AND connection_id=? AND json_extract(payload_json,'$.journal')=1",[user,connection]);
@@ -226,6 +234,8 @@ function createLearningPlans({db, now=Date.now,exercise=async()=>null,sourceDeta
     if(!data||typeof data.action!=='string'||!Object.hasOwn(fields,data.action))fail('BAD_PLAN_INPUT');
     const action=data.action;
     object(data,['action',...fields[action]]);
+    // A session without a chat has no draft, so its facts are read here, before the lock.
+    const seen=action==='record'&&data.offer===undefined&&data.facts===true?await facts(user):null;
     return write(()=>continuity.idempotent(user,operation,data,async()=>{
       const at=stamp(now());
       if(action==='save_draft')return continuity.saveDraft(user,data);
@@ -251,13 +261,11 @@ function createLearningPlans({db, now=Date.now,exercise=async()=>null,sourceDeta
         return {ok:true};
       }
       if(action==='record'){
-        // For now a session is recorded only from an assistant's draft.
-        if(!staged)fail('OFFER_UNAVAILABLE',404);
-        if(!JSON.parse(staged.payload_json).journal)fail('OFFER_MISMATCH',409);
-        const entry=M.entry(data.entry),facts=factsOf();
+        if(staged&&!JSON.parse(staged.payload_json).journal)fail('OFFER_MISMATCH',409);
+        const entry=M.entry(data.entry),facts=staged?factsOf():seen;
         await run('INSERT INTO learning_journal(id,user_id,completed_at,approved_from,entry_json) VALUES(?,?,?,?,?)',
           [id('lj'),user,at,from,JSON.stringify({...entry,...(facts?{facts}:{})})]);
-        await run('DELETE FROM learning_plan_offers WHERE user_id=? AND id=?',[user,staged.id]);
+        if(staged)await run('DELETE FROM learning_plan_offers WHERE user_id=? AND id=?',[user,staged.id]);
         await run(`DELETE FROM learning_journal WHERE user_id=? AND id IN
           (SELECT id FROM learning_journal WHERE user_id=? ORDER BY completed_at DESC,id LIMIT -1 OFFSET ?)`,[user,user,limit.journal]);
         return {ok:true};
@@ -444,7 +452,7 @@ function createLearningPlans({db, now=Date.now,exercise=async()=>null,sourceDeta
       return view(row);
     });
   }
-  return {dashboard,recipients,command,offer,readForAssistant,ownerActive,purgeExpired,recordSamples};
+  return {dashboard,ownerState,facts,recipients,command,offer,readForAssistant,ownerActive,purgeExpired,recordSamples};
 }
 
 module.exports={createLearningPlans};

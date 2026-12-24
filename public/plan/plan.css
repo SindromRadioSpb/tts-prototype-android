@@ -459,3 +459,22 @@ dialog p{margin-block:15px 24px}
 }
 
 .deviceOnly{background:var(--warm);color:var(--amber);border-radius:10px;padding:9px 12px}
+
+.session[aria-busy=true]{min-height:120px;opacity:.6}
+.hebrew{font-family:NotoHeb,system-ui,sans-serif;font-size:1.28rem;line-height:1.7;align-self:flex-start;justify-self:start}
+.pair{display:grid;gap:2px}
+.reading .hebrew{justify-self:stretch}
+.reading{display:grid;gap:8px;padding:16px 18px;border-radius:14px;background:var(--wash)}
+.exercise{display:grid;gap:10px;border-block-start:1px solid var(--stroke);padding-block-start:18px}
+.exercise .ask{font-weight:560}
+.exercise input{font-size:1.12rem}
+.exercise input[readonly]{background:var(--wash)}
+.feedback{gap:8px}
+.feedback:empty{display:none}
+.feedback .badge{align-self:flex-start}
+.tables{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:20px;margin-block-start:14px;align-items:start}
+.forms{border-collapse:collapse;width:100%;font-size:.95rem}
+.forms caption{text-align:start;font-weight:600;padding-block-end:6px}
+.forms :is(th,td){border-block-end:1px solid var(--stroke);padding:6px 4px;font-weight:400;text-align:start}
+.forms th{color:var(--muted)}
+.forms td{font-family:NotoHeb,system-ui,sans-serif;font-size:1.1rem;white-space:nowrap}

@@ -1,14 +1,15 @@
 import {Core,lang,dictionary,t,el,div,p,hint,heading,eyebrow,row,card,badge,button,link,ref,date,fullDate,minutes,material,text,
-  library,fold,progress,info,confirmAction,icon} from './ui.js?v=1107';
-import {editor,profile,schedule,timeline,deadlineWarning} from './editor.js?v=1107';
-import {session,wrap,chat,chatPanel,resultSummary,sampleNote,clearCheckpoint} from './session.js?v=1107';
+  library,fold,progress,info,confirmAction,icon} from './ui.js?v=1108';
+import {editor,profile,schedule,timeline,deadlineWarning} from './editor.js?v=1108';
+import {session,wrap,chat,chatPanel,resultSummary,sampleNote,clearCheckpoint} from './session.js?v=1108';
 
-import {diffPanel,historyList,draftList,fromVersion} from './continuity.js?v=1107';
-import {jumpLink} from './position.js?v=1107';
-import {journalCard,journalOffer} from './journal.js?v=1107';
-import {calendar} from './calendar.js?v=1107';
-import {reviewPanel,timelineStats,patterns} from './insights.js?v=1107';
-import {channelSelector,changeHint} from './adaptive.js?v=1107';
+import {diffPanel,historyList,draftList,fromVersion} from './continuity.js?v=1108';
+import {jumpLink} from './position.js?v=1108';
+import {journalCard,journalOffer} from './journal.js?v=1108';
+import {sessionPanel} from './today.js?v=1108';
+import {calendar} from './calendar.js?v=1108';
+import {reviewPanel,timelineStats,patterns} from './insights.js?v=1108';
+import {channelSelector,changeHint} from './adaptive.js?v=1108';
 
 dictionary({
   welcome:'Иврит в вашем ритме|Hebrew at your pace|עברית בקצב שלכם',
@@ -85,6 +86,13 @@ export function welcome(a,isGuest=false,url){
       card(icon('mark-mentor'),heading(t('together')),p(t('chatIntro')),
         isGuest?link(t('mentor'),'/assistant.html?plan_access=2','quiet','mark-mentor'):chatPanel(a,null))));
 }
+// Below the session of a learner without a program: a goal is useful but not required.
+function goalInvite(a){
+  return div('stack',card(heading(t('welcome')),p(t('intro')),row(button(t('setGoal'),()=>newPlan(a),'secondary','list-add'),
+    a.board.items.length>0&&button(t('planList'),()=>a.go('settings'),'quiet','settings'))),
+    div('grid',card(icon('calendar'),heading(t('own')),p(t('ownIntro')),library()),
+      card(icon('mark-mentor'),heading(t('together')),p(t('chatIntro')),chatPanel(a,null))));
+}
 function proposals(a){
   const entries=a.board.offers;
   if(!entries.length)return null;
@@ -135,21 +143,22 @@ function nextPanel(a,v){
         row(button(t('schedule'),()=>openSchedule(a,v),'quiet','calendar'),
           button(t('wrapUp'),()=>a.open('result',()=>wrap(a,v,{draft:{minutes:v.budget.minutes,mode:v.budget.fit.mode,
             material:ck?ck.material:next.source,link:ck?ck.link:next.link}})),'quiet','success')),
-        chatPanel(a,v)),lastLine(v),journalCard(a,1),reviewPanel(a)),
+        chatPanel(a,v)),sessionPanel(a,{plan:true}),lastLine(v),journalCard(a,1),reviewPanel(a)),
       div('stack',card(eyebrow(t('yourGoal')),text(p1.goal,'h2'),
         hint([t(p1.level)+(lang==='he'?' ← ':' → ')+t(p1.target),t(v.budget.fit.mode)].join(' · ')),
         progress(n,p1.lessons.length),hint(t('count',n,p1.lessons.length)),deadlineWarning(p1)),
         rest.length>0&&card(heading(t('upcoming')),rest.map(x=>div('brief',el('time',{datetime:x.date},date(x.date)),text(x.title)))))));
 }
 function today(a,v){
-  if(!v)return div('stack',proposals(a),journalCard(a,3),welcome(a));
+  if(!v)return div('stack',proposals(a),sessionPanel(a),journalCard(a,3),goalInvite(a));
   if(v.state==='paused')return div('stack',heading(t('paused'),1),card(profile(v.program),hint(t('pausedHint')),activate(a,v)),lastLine(v));
   if(v.next)return div('stack',proposals(a),nextPanel(a,v));
+  // A finished or empty program does not stop studying.
   const done=v.state==='completed';
   return div('stack',proposals(a),hero(eyebrow(t(v.state)),text(v.program.goal,'h1','goalHeadline'),p(t(done?'doneHint':'noLessons'),'welcomeText'),
     row(button(t('addSteps'),()=>editActive(a),'accent','list-add'),
       done?button(t('viewResults'),()=>a.go('results'),'ghost','chart'):button(t('viewProgram'),()=>a.go('program'),'ghost','calendar'))),
-    v.program.goal.length>52&&card(eyebrow(t('yourGoal')),text(v.program.goal,'p')),
+    sessionPanel(a),v.program.goal.length>52&&card(eyebrow(t('yourGoal')),text(v.program.goal,'p')),
     div('grid',lastLine(v)||card(heading(t('together')),hint(t('chatIntro')),chat(a,t('design'))),
       card(heading(t('myMaterials')),library(),done&&button(t('newPlan'),()=>newPlan(a),'secondary'))));
 }

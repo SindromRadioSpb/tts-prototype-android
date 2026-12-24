@@ -366,8 +366,25 @@ window.StudioCatalog = (() => {
       launch(params);
     }
   }
+  // One line above the reading bookmark: today's session of a signed-in learner.
+  function paintToday() {
+    const line = window.MentorToday, host = el('scToday');
+    if (!line || !host) return;
+    const paint = () => {
+      const x = line.peek();
+      host.hidden = !x;
+      if (!x) return host.replaceChildren();
+      const a = node('a'), meta = node('span',x.meta);
+      a.href = x.href;
+      a.append(node('strong',x.title),meta);
+      host.replaceChildren(a);
+    };
+    paint();
+    line.load().then(paint);
+  }
   function load(rows,sections) {
     wireDesk();
+    paintToday();
     let resume = null;
     serialNames.clear();
     for (const r of rows) {

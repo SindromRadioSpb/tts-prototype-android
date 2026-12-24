@@ -12528,6 +12528,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 </aside>
 <section class="sc-main">
 <button type="button" id="scStudyOpen" hidden>Подобрать для ChatGPT</button>
+<div class="sc-today" id="scToday" hidden></div>
 <div class="sc-resume" id="scResume" hidden></div>
 <div class="sc-find">  <input
     id="v3LibrarySearch"
@@ -14070,9 +14071,10 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <script src="/js/learning-compass-core.js"></script>
 <script src="/js/text-key-scan.js?v=777"></script>
 <script src="/js/local-text-familiarity.js?v=884"></script>
-<link rel="stylesheet" href="/css/studio-catalog.css?v=1094">
+<link rel="stylesheet" href="/css/studio-catalog.css?v=1108">
 <script src="/js/studio-topics.js?v=1009"></script>
-<script src="/js/studio-catalog.js?v=1094"></script>
+<script src="/js/mentor-today.js?v=1108"></script>
+<script src="/js/studio-catalog.js?v=1108"></script>
 <script src="/js/studio-library-discovery.js?v=780"></script>
 <script src="/js/portable-learning-package-repository.js?v=802"></script>
 <script src="/js/material-open.js?v=815"></script>
@@ -14213,7 +14215,7 @@ async function v3EnsureApkgExport() {
     // tests/i18n.smoke.js (Suite 10) валит сборку при расхождении.
     // Потребители: stale-tab guard транскрипции (studio-import.js), штамп
     // провенанса asr.codeVersion, source_client_version синка (cloud-sync.js).
-    window.APP_VERSION = "3.11.1107";
+    window.APP_VERSION = "3.11.1108";
 
     // ── LOCAL MODE (OPFS storage on device) ───────────────────────────────────
     // D5 kill switch: if a previous /api/client-config response stashed

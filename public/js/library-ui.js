@@ -16000,6 +16000,17 @@ function learningHomeToday(readyCards) {
   head.appendChild(el('p', { class: 'learning-home-section-note', text: tt('room.home.todayNote', 'Небольшой следующий шаг') }));
   section.appendChild(head);
   const actions = el('div', { class: 'learning-home-actions' });
+  // The session itself is one tap away. A guest has no line here.
+  const session = window.MentorToday && window.MentorToday.peek();
+  if (session) {
+    const go = el('a', { class: 'learning-home-action', attrs: { href: session.href, 'data-focus-key': 'room-mentor-session' } });
+    go.appendChild(roomIcon('lp-mark-mentor', '✦', 'learning-home-action-icon'));
+    const copy = el('span', { class: 'learning-home-action-copy' });
+    copy.appendChild(el('span', { class: 'learning-home-action-title', text: session.title }));
+    copy.appendChild(el('span', { class: 'learning-home-action-meta', text: session.meta }));
+    go.appendChild(copy);
+    actions.appendChild(go);
+  }
   const dueNow = (_dueCounts && _dueCounts.dueNow) || 0;
   if (dueNow > 0) {
     const due = el('button', { class: 'learning-home-action room-vf1-focus', attrs: { type: 'button', 'data-learning-due': '', 'data-focus-key': 'room-due-review' } });
@@ -16379,6 +16390,15 @@ async function renderCorpusHub(token) {
     if (today) learningHomeSwap(today, learningHomeToday(ready));
     _paintDueCTA();
   });
+  if (window.MentorToday) {
+    const shown = window.MentorToday.peek()?.meta;
+    window.MentorToday.load().then(() => {
+      if (!stillHome() || window.MentorToday.peek()?.meta === shown) return;
+      const today = wrap.querySelector('.learning-home-today');
+      if (today) learningHomeSwap(today, learningHomeToday(ready));
+      _paintDueCTA();
+    });
+  }
   // Not awaited: boot (history commit, deep links, cloud sync) continues after the first paint.
   picksLoad.then((picks) => paintLearningHomePicks(wrap, stillHome, picks, continueRow, ready, readyCards));
 }
