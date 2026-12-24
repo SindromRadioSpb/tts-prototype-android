@@ -997,7 +997,9 @@
           "answer": "דִּירָה אַחַת"
         }
       ],
-      "lessons": [],
+      "lessons": [
+        "alef-plus-doctor-appointment"
+      ],
       "sources": [
         {
           "kind": "textbook",
@@ -1062,7 +1064,9 @@
           "answer": "четверг"
         }
       ],
-      "lessons": [],
+      "lessons": [
+        "alef-plus-doctor-appointment"
+      ],
       "sources": [
         {
           "kind": "textbook",
