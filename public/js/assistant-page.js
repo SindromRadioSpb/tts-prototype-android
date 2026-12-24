@@ -86,6 +86,9 @@
       : c.last_seen_at ? t('assistantPage.connected', { name: c.client_name || '', min: minsAgo(c.last_seen_at) })
       : t('assistantPage.connectedNever', { name: c.client_name || '' });
     show($('apPublicChat'), false);
+    show($('apDirectory'), false);
+    show($('apState'), true);
+    show($('apConnectNow'), !c);
     var name = c && c.client_name || '';
     if (previousConnection !== (c ? name : null)) {
       $('apSetup').open = !c;
@@ -93,12 +96,13 @@
     }
     providerHelp();
     renderAssistants(state.connections || []);
-    show($('apFirst'), !!c);
     var chat = /claude/i.test(name) ? 'https://claude.ai/new' : /chatgpt|openai|^dot$/i.test(name) ? 'https://chatgpt.com/' : '';
     if (chat) $('apChat').href = chat;
     show($('apChat'), !!chat);
-    show($('apManage'), !!c);
-    show($('apDisconnect'), !!c);
+    var single = !!c && (state.connections || []).length < 2;
+    show($('apManage'), single);
+    show($('apDisconnect'), single);
+    $('apOnly').textContent = c ? (c.assistant_name || name) : '';
     var stale = !!c && state.open_orders > 0 && (!c.last_seen_at || Date.now() - Date.parse(c.last_seen_at) > HINT_AFTER_MS);
     show($('apHint'), stale);
     show($('apCloudOff'), state.cloud !== true);
@@ -141,10 +145,39 @@
     });
   }
 
+  // The page answers three questions in three tabs: what to ask, who has access, what was ordered.
+  var TABS = { chat: 'Chat', access: 'Access', orders: 'Orders' }, currentTab = 'chat', connected = null;
+  function tabOfHash() { return /^#mentor/.test(location.hash || '') ? 'access' : location.hash === '#guide-source' ? 'orders' : ''; }
+  function openTab(id, focus) {
+    currentTab = id;
+    Object.keys(TABS).forEach(function (k) {
+      var on = k === id, tab = $('apTab' + TABS[k]);
+      tab.setAttribute('aria-selected', String(on));
+      tab.tabIndex = on ? 0 : -1;
+      show($('apPanel' + TABS[k]), on);
+      if (on && focus) tab.focus();
+    });
+    if (id === 'access') $('mentor').open = true;
+    if (id === 'chat') accessNote(connected);
+  }
+  // Nothing is said about access when it cannot be read: the settings tab reports its own errors.
+  async function accessNote(connection) {
+    var note = $('apAccessNote');
+    if (!connection) return show(note, false);
+    var r = await req('GET', '/api/me/assistant/study-access');
+    var rows = r.json && r.json.connections;
+    if (!Array.isArray(rows)) return show(note, false);
+    var mine = rows.filter(function (x) { return x.client === connection.client_name; });
+    var open = mine.filter(function (x) { return x.allowed && Object.values(x.allowed).some(Boolean); });
+    note.querySelector('span').textContent = window.AssistantPractice ? window.AssistantPractice.access(open.length ? Math.max.apply(null, open.map(function (x) { return Number(x.expires); })) : 0) : '';
+    show(note.querySelector('button'), !open.length);
+    show(note, mine.length > 0);
+  }
+
   async function refresh() {
     var r = await req('GET', '/api/me/assistant');
     show($('apError'), !r.json?.ok);
-    if (r.json && r.json.ok) { render(r.json); show($('apBody'), true); }
+    if (r.json && r.json.ok) { render(r.json); show($('apBody'), true); show($('apTabs'), true); connected = r.json.connection; openTab(currentTab); }
     return r;
   }
 
@@ -310,55 +343,82 @@
     } catch { if(selection===sourceSelection && request===upload) out.textContent=t('personalChapter.failed'); }
   });
   if (location.hash === '#guide-source' && $('guide-source')) $('guide-source').open=true;
+  currentTab = tabOfHash() || currentTab;
+  Object.keys(TABS).forEach(function (id, i, ids) {
+    var tab = $('apTab' + TABS[id]);
+    tab.addEventListener('click', function () { openTab(id); });
+    tab.addEventListener('keydown', function (e) {
+      var step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+      if (!step) return;
+      if (document.documentElement.dir === 'rtl') step = -step;
+      e.preventDefault(); openTab(ids[(i + step + ids.length) % ids.length], true);
+    });
+  });
+  document.querySelectorAll('[data-ap-open]').forEach(function (b) { b.addEventListener('click', function () {
+    openTab(b.getAttribute('data-ap-open'), true);
+    if (b.id === 'apConnectNow') $('apSetup').open = true;
+  }); });
+  window.addEventListener?.('hashchange', function () { var id = tabOfHash(); if (id && !$('apTabs').hidden) openTab(id); });
   var ready = load();
   setInterval(function () { if (csrf && document.visibilityState !== 'hidden') refresh(); }, 30000);
-  window.AssistantPage = { ready: ready, refresh: refresh, render: render };
+  window.AssistantPage = { ready: ready, refresh: refresh, render: render, open: openTab };
 })();
 
 (function(){
   'use strict';
   const root=document.querySelector('.ap-practice');
   if (!root) return;
-  let key='talk';
+  let key='resume';
   const messages={
     connect:['Подключить в ChatGPT','Connect in ChatGPT','חיבור ב־ChatGPT'],
     tour:['Как заниматься с ChatGPT','Try a Hebrew lesson','דוגמה לשיעור עברית'],
     tools:['Возможности плагина','What the plugin can do','מה אפשר לעשות עם התוסף'],
-    resumeTitle:['Продолжить по плану','Resume my plan','המשך לפי התוכנית'],
+    resumeTitle:['Продолжить занятия','Resume studying','להמשיך ללמוד'],
     resume:['Продолжим обучение в LinguistPro. Посмотри мой активный план, последний подтверждённый итог и место остановки. Сегодня у меня 20 минут. Если плана нет, спроси о моей цели. Если нужен доступ, дай ссылку на настройки.','Let’s continue with LinguistPro. Check my active plan, last confirmed result and saved place. I have 20 minutes. If I have no plan, ask about my goal. If you need access, link me to the settings.','נמשיך ללמוד עם LinguistPro. בדוק את התוכנית הפעילה שלי, את הסיכום האחרון שאישרתי ואת נקודת העצירה. יש לי 20 דקות. אם אין תוכנית, שאל על היעד שלי. אם נדרשת הרשאה, שלח קישור להגדרות.'],
-    lead:['Открытые материалы, разговоры на иврите и ваши личные уроки','Public reading, Hebrew conversations and your own lessons','קריאה ציבורית, שיחות בעברית ושיעורים אישיים'],
-    title:['Позанимайтесь прямо в чате','Practise in your chat','תרגול ישירות בצ׳אט'],
-    explain:['Попросите подключённого ассистента подобрать открытый материал или сыграть роль собеседника. Выберите пример и вставьте его в чат.','Your connected assistant can suggest a public resource or act as a conversation partner. Copy an example into your chat.','העוזר המחובר יכול להציע חומר ציבורי או לשוחח איתכם. בחרו דוגמה והדביקו בצ׳אט.'],
+    lead:['Наставник в вашем чате: занятия, доступ и заказы','A tutor in your chat: lessons, access and orders','מורה בצ׳אט שלכם: שיעורים, גישה והזמנות'],
+    sections:['Разделы обучения','Study sections','אזורי הלימוד'],
+    navToday:['Сегодня','Today','היום'], navLessons:['Уроки','Lessons','שיעורים'], navGrammar:['Грамматика','Grammar','דקדוק'], navPlan:['План','Plan','תוכנית'], navAssistant:['Ассистент','Assistant','עוזר'],
+    tabChat:['Занятия в чате','Study in a chat','לימוד בצ׳אט'], tabAccess:['Подключения и доступ','Connections and access','חיבורים וגישה'], tabOrders:['Заказы и файлы','Orders and files','הזמנות וקבצים'],
+    accessOn:['Наставник видит ваш план и прогресс до','Your tutor can see what you allowed until','המורה רואה את מה שאישרתם עד'],
+    accessOff:['Наставник пока не видит ваш план и прогресс.','Your tutor cannot see your plan and progress yet.','המורה עדיין לא רואה את התוכנית וההתקדמות שלכם.'],
+    openAccess:['Открыть доступ','Give access','פתיחת גישה'],
+    lessonTitle:['Готовый урок','Ready lesson','שיעור מוכן'],
+    lesson:['Проведи со мной готовый урок из LinguistPro по моему уровню. Если уровень неизвестен, спроси. Веди по этапам и давай подсказки до ответа.','Teach me a ready LinguistPro lesson at my level. Ask if you do not know my level. Go stage by stage and give hints before answers.','העבר לי שיעור מוכן מ־LinguistPro לפי הרמה שלי. אם הרמה לא ידועה, שאל. התקדם שלב אחר שלב ותן רמזים לפני התשובות.'],
+    photoTitle:['Урок из фото или текста','Lesson from a photo or text','שיעור מתמונה או מטקסט'],
+    photo:['Сделай из этого личный урок в LinguistPro с переводом.','Turn this into a personal LinguistPro lesson with a translation.','הפוך את זה לשיעור אישי ב־LinguistPro עם תרגום.'],
+    title:['Что попросить в чате','What to ask in the chat','מה לבקש בצ׳אט'],
+    explain:['Выберите занятие, скопируйте просьбу и вставьте её в чат.','Choose an activity, copy the request and paste it into your chat.','בחרו פעילות, העתיקו את הבקשה והדביקו אותה בצ׳אט.'],
     readTitle:['Найти рассказ','Find a story','חיפוש סיפור'],
     talkTitle:['Разыграть диалог','Role-play','תרגול שיחה'],
     wordTitle:['Примеры из видео','Video examples','דוגמאות מווידאו'],
     read:['Подбери в открытой библиотеке LinguistPro короткий рассказ на иврите. Пришли ссылку и разбери со мной первые две строки.','Find a short Hebrew story in LinguistPro’s public library, link it and help me read the first two lines.','מצא סיפור קצר בעברית בספרייה הציבורית של LinguistPro, צרף קישור וקרא איתי את שתי השורות הראשונות.'],
     talk:['Найди в LinguistPro ситуацию, где нужно перенести встречу. Разыграй её со мной на иврите по одной реплике. В конце дай ссылку на новую ситуацию для самостоятельной проверки.','Find a LinguistPro situation for rescheduling a meeting. Practise in Hebrew one turn at a time. Finish with a link to try a new situation on my own.','מצא ב־LinguistPro מצב של דחיית פגישה. תרגל איתי שיחה בעברית, משפט אחד בכל פעם. בסוף שלח קישור לבדיקה עצמאית במצב חדש.'],
     word:['Найди в открытых видео LinguistPro два примера со словом שלום. Дай ссылки на реплики и задай мне один вопрос на иврите.','Find two examples of שלום in public LinguistPro videos. Give me links and ask one question in Hebrew.','מצא שתי דוגמאות של המילה שלום בסרטונים ציבוריים ב־LinguistPro. צרף קישורים ושאל אותי שאלה אחת בעברית.'],
+    go:['Скопировать и открыть чат','Copy and open the chat','העתקה ופתיחת הצ׳אט'],
     copy:['Скопировать','Copy','העתקה'], copied:['Вставьте текст в чат.','Paste the text into your chat.','הדביקו את הטקסט בצ׳אט.'],
     manual:['Скопируйте выделенный текст.','Copy the selected text.','העתיקו את הטקסט המסומן.'],
     pairTitle:['Диалог вдвоём','Partner activity','תרגול בזוג'],
     pair:['Найди в LinguistPro диалог в кафе для двоих. Дай две ссылки на разные роли. Я буду гостем, а мой друг — бариста. Пока не показывай ответы.','Find a café conversation for two in LinguistPro. Give us links for the two roles. I am the guest and my friend is the barista. Hide model answers for now.','חפש ב־LinguistPro שיחה בבית קפה לשניים. תן שני קישורים לתפקידים השונים. אני האורח והחבר שלי הבריסטה. אל תגלה תשובות עדיין.'],
-    together:['Иврит вдвоём','Hebrew in pairs','עברית בזוג'],
-    practice:['В Разговорный зал','Start speaking','לחדר השיחה'],
-    dictionary:['Аудиословарь','Audio dictionary','מילון קולי'],
     how:['Как это работает','How it works','איך זה עובד'],
-    refresh:['В ChatGPT выберите Learn Hebrew with Kolosei.com. Для продолжения откройте «Что видит мой наставник» и разрешите этому подключению доступ к плану. На сайте можно заниматься самостоятельно.','In ChatGPT, choose Learn Hebrew with Kolosei.com. To resume, use the mentor settings to share the plan with that connection. You can also study here on your own.','בחרו ב־Learn Hebrew with Kolosei.com ב־ChatGPT. כדי להמשיך, אפשרו לחיבור הזה גישה לתוכנית בהגדרות המורה. אפשר גם ללמוד באתר באופן עצמאי.'],
+    refresh:['В ChatGPT выберите Learn Hebrew with Kolosei.com. Для продолжения откройте здесь вкладку «Подключения и доступ» и нажмите «Разрешить всё». На сайте можно заниматься самостоятельно.','In ChatGPT, choose Learn Hebrew with Kolosei.com. To resume, open Connections and access here and press Allow all. You can also study here on your own.','בחרו ב־Learn Hebrew with Kolosei.com ב־ChatGPT. כדי להמשיך, אפשרו לחיבור הזה גישה לתוכנית בהגדרות המורה. אפשר גם ללמוד באתר באופן עצמאי.'],
     privacy:['В Разговорном зале результаты сохраняются в этом браузере. Чат хранится по правилам вашего ассистента. При работе с личными заказами действуют отдельные настройки облачного хранения LinguistPro.','Speaking room results stay in this browser. Your assistant’s own service governs chat retention. Personal orders use separate LinguistPro cloud settings.','תוצאות חדר השיחה נשמרות בדפדפן הזה. השיחות כפופות למדיניות העוזר. להזמנות אישיות יש הגדרות ענן נפרדות ב־LinguistPro.']
   };
   const text=k=>messages[k][Math.max(0,['ru','en','he'].indexOf(window.appGetLocale?.()||document.documentElement.lang))];
   function render(){
     document.querySelectorAll('[data-ap-practice]').forEach(x=>x.textContent=text(x.dataset.apPractice));
+    document.querySelectorAll('[data-ap-label]').forEach(x=>x.setAttribute('aria-label',text(x.dataset.apLabel)));
     root.querySelectorAll('[data-ap-sample]').forEach(x=>x.setAttribute('aria-pressed',String(x.dataset.apSample===key)));
     document.getElementById('apExample').textContent=text(key);
     document.getElementById('apExampleNote').textContent='';
   }
   root.querySelectorAll('[data-ap-sample]').forEach(x=>x.onclick=()=>{key=x.dataset.apSample;render();});
+  document.getElementById('apChat').addEventListener('click',()=>{navigator.clipboard?.writeText(text(key)).catch(()=>{});document.getElementById('apExampleNote').textContent=text('copied');});
   document.getElementById('apExampleCopy').onclick=async()=>{
     const example=document.getElementById('apExample'), note=document.getElementById('apExampleNote');
     try {await navigator.clipboard.writeText(example.textContent);note.textContent=text('copied');}
     catch {const r=document.createRange();r.selectNodeContents(example);const s=getSelection();s.removeAllRanges();s.addRange(r);note.textContent=text('manual');}
   };
   document.addEventListener('i18n:changed',render);
+  window.AssistantPractice={access:until=>until?text('accessOn')+' '+new Date(until).toLocaleDateString(window.appGetLocale?.()||undefined,{day:'numeric',month:'long'})+'.':text('accessOff')};
   render();
 })();

@@ -88,9 +88,33 @@ code { overflow-wrap:anywhere }
 #mentor .study-others summary{font-size:1rem;margin-top:8px}
 #mentor .study-provider fieldset{margin-top:10px}
 
-.ap-plan{display:flex;align-items:center;gap:14px 30px;flex-wrap:wrap;margin-bottom:16px;border-inline-start:4px solid var(--action)}
-.ap-plan>div{flex:1 1 330px}
-.ap-plan h2{font-size:1.3rem;margin:0}
-.ap-plan p{margin:.45em 0 0}
-.ap-plan a{flex:0 1 auto}
-@media(max-width:540px){.ap-plan a{flex:1 1 100%}}
+
+.ap-sections{display:flex;gap:4px clamp(12px,3vw,32px);flex-wrap:wrap;border-block-end:1px solid var(--rule);margin-block-end:20px}
+.ap-sections a{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:8px 2px;color:var(--muted);text-decoration:none;font-weight:600;border-block-end:3px solid transparent}
+.ap-sections a[aria-current]{color:var(--action);border-block-end-color:var(--action)}
+.ap-sections a:hover{color:var(--action)}
+.ap-tabs{display:flex;flex-wrap:wrap;gap:8px;margin-block-end:18px}
+.ap-tabs button{min-height:44px;padding:8px 16px;border-radius:999px;border:1px solid var(--rule);background:var(--sheet);color:var(--ink);font:600 15px/1.3 system-ui;cursor:pointer}
+.ap-tabs button[aria-selected=true]{background:var(--action);border-color:var(--action);color:var(--action-text)}
+#apState{padding-block:16px}
+#apState p{margin:0}
+#apState p+p,#apState p+.ap-btn{margin-block-start:10px}
+#apState #apConn{font-size:16px;color:var(--ink);font-weight:600}
+.ap-link{border:0;background:none;padding:10px 0;min-height:44px;color:var(--action);font:inherit;font-weight:600;text-decoration:underline;text-underline-offset:.2em;cursor:pointer}
+.ap-example>p{flex:1 1 100%}
+.ap-samples>.ap-btn{justify-content:center;text-align:center}
+#apChat[hidden]+#apExampleCopy{background:var(--action);color:var(--action-text)}
+#apAssistants{list-style:none;margin:0;padding:0}
+#apAssistants li,#apManage{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 0;border-block-end:1px solid var(--rule)}
+#apAssistants li>:nth-child(2),#apManage>:first-child{flex:1 1 auto}
+#mentor .study-will{margin:12px 0 4px;font-weight:600}
+#mentor .study-seen{margin:0 0 8px;padding-inline-start:22px}
+#mentor .study-seen li{margin-block:6px}
+#mentor .study-seen li::marker{content:'✓  ';color:var(--action)}
+#mentor fieldset details summary{font-size:1rem}
+@media(max-width:599px){
+  .ap-sections{display:grid;grid-template-columns:repeat(5,auto);gap:2px}
+  .ap-sections a{font-size:clamp(11px,3.1vw,14px);padding:8px 0;letter-spacing:-.02em}
+  .ap-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+  .ap-tabs button{padding:6px 6px;font-size:14px;border-radius:12px}
+}

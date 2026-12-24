@@ -1,6 +1,6 @@
 import {$,t,dictionary,lang,keys,language,localeNames,storage,el,div,p,hint,heading,eyebrow,row,card,badge,button,link,text,input,
-  select,fold,info,icon,date} from '/plan/ui.js?v=1121';
-import {exercise,choice,grid,sorting,table,mistakes,ru,hebrew,plain,topicHref} from '/plan/today.js?v=1121';
+  select,fold,info,icon,date,sections} from '/plan/ui.js?v=1122';
+import {exercise,choice,grid,sorting,table,mistakes,ru,hebrew,plain,topicHref} from '/plan/today.js?v=1122';
 
 // Grammar of the Reading room: the same cards a tutor uses, open to everyone.
 // Marks of a signed-in learner come from confirmed sessions; answers leave this page only as a summary to confirm.
@@ -26,7 +26,7 @@ dictionary({
   afterTopic:'Следующая|Next|הבא',
   chapter:'Глава по частям|The chapter in parts|הפרק לפי חלקים',
   inShort:'Коротко|In short|בקצרה',
-  fullChapter:'Полная глава|Full chapter|פרק מלא',
+  partCount:'Глава, частей: {0}|Chapter, parts: {0}|פרק, חלקים: {0}',
   partOf:'Часть {0} из {1}|Part {0} of {1}|חלק {0} מתוך {1}',
   partDone:'Верно {0} из {1}|{0} of {1} correct|{0} מתוך {1} נכונות',
   partSummary:'Глава «{0}», часть «{1}». Верно {2} из {3}.|Chapter “{0}”, part “{1}”. {2} of {3} correct.|הפרק ״{0}״, החלק ״{1}״. נכונות {2} מתוך {3}.',
@@ -86,8 +86,9 @@ function chrome(){
     dark.setAttribute('aria-pressed',String(page.dataset.theme==='dark'));
   },'quiet','theme',{'aria-label':t('themeButton'),title:t('themeButton'),'aria-pressed':String(page.dataset.theme==='dark')});
   $('header').replaceChildren(div('top',link('LinguistPro','/','brand','mark-product'),link(t('room'),'/library.html','backAssistant','mark-room'),div('options',dark,picker)));
-  $('footer').replaceChildren(row(link(t('room'),'/library.html','quiet','mark-room'),link(t('title'),'/plan/','quiet','calendar')),
-    row(link(t('mentor'),'/assistant.html','quiet'),link(t('privacyLink'),'/privacy.html','quiet')));
+  $('nav').setAttribute('aria-label',t('sections'));$('nav').replaceChildren(...sections('grammar'));
+  $('footer').replaceChildren(row(link(t('room'),'/library.html','quiet','mark-room')),
+    row(link(t('privacyLink'),'/privacy.html','quiet')));
 }
 async function get(url,csrf){
   const r=await fetch(url,{credentials:'same-origin',headers:csrf?{'X-LP-CSRF':csrf}:{}});
@@ -132,7 +133,8 @@ function listPage(topics){
   const field=input('q',here.searchParams.get('q')||'',{type:'search','aria-label':t('findTopic'),placeholder:t('findExample'),maxlength:60});
   const cardOf=(x,i)=>el('a',{class:'topicCard',href:topicHref(x.id)},el('span',{class:'number','aria-hidden':'true'},String(i+1)),
     el('span',{class:'name'},title(x)),lang!=='he'&&el('span',{class:'hebrewName',lang:'he',dir:'rtl'},x.title_he),
-    (marks.has(x.id)||x.lesson||x.parts>0)&&el('span',{class:'chips'},status(marks.get(x.id)),x.parts>0&&badge(t('fullChapter'),'positive'),x.lesson&&badge(t('hasLesson'))));
+    (marks.has(x.id)||x.lesson||x.parts>0)&&el('span',{class:'chips'},status(marks.get(x.id)),
+      (x.parts>0||x.lesson)&&el('span',{class:'hint'},[x.parts>0&&t('partCount',x.parts),x.lesson&&t('hasLesson')].filter(Boolean).join(' · '))));
   function draw(){
     const words=plain(field.value).replace(/ё/g,'е').split(' ').filter(Boolean);
     // Beginnings of words: «будущ» finds «Будущее время», and a final letter typed differently is forgiven.

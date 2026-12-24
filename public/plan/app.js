@@ -1,7 +1,7 @@
 import {$,visibilityInfo,lang,keys,language,localeNames,storage,dictionary,t,el,div,p,hint,button,select,link,library,
-  focus,confirmAction} from './ui.js?v=1121';
-import {mainPage,offerPage,welcome} from './views.js?v=1121';
-import {openPractice,finishTopic} from './today.js?v=1121';
+  focus,confirmAction,sections} from './ui.js?v=1122';
+import {mainPage,offerPage,welcome} from './views.js?v=1122';
+import {openPractice,finishTopic} from './today.js?v=1122';
 
 dictionary({
   permissionMoved:'Список получателей изменился. Сверьте его перед повторным подтверждением. Введённые данные остались на экране.|The list of recipients changed. Check it before confirming again. Your edits are still on screen.|רשימת העוזרים המורשים השתנתה. בדקו אותה לפני אישור נוסף. העריכות נשמרו על המסך.',
@@ -45,7 +45,9 @@ const errors={ENTRY_NOT_FOUND:'changed',BAD_STEP_ID:'changed',PLAN_AUDIENCE_CHAN
   PLAN_NOT_FOUND:'notFound',BAD_PLAN_INPUT:'incorrect',BAD_MATERIAL_LINK:'address',BAD_SCHEDULE:'datesWrong',
   OFFER_UNAVAILABLE:'unavailable',PLAN_LIMIT:'limit',PLAN_TOO_LARGE:'tooLarge',PLAN_ACCESS_CHANGED:'accessChanged',
   PLAN_BUSY:'busy',SESSION:'signAgain',UNSURE:'checkSaved',SAVED:'savedRefresh',RATE:'wait'};
-const tabs={today:'play',program:'calendar',results:'chart',settings:'settings'};
+// The plan keeps its results and settings inside: the row of sections stays short.
+const tabs={today:'play',lessons:'mark-room',program:'calendar',results:'chart',settings:'settings'};
+const inPlan=['program','results','settings'];
 const base='/api/me/learning-plan';
 const url=new URL(location.href);
 const main=$('content'),note=$('status'),feedback=$('feedback');
@@ -155,13 +157,14 @@ function headers(){
     dark.setAttribute('aria-pressed',String(page.dataset.theme==='dark'));
   },'quiet','theme',{'aria-label':t('switchTheme'),title:t('switchTheme'),'aria-pressed':String(document.documentElement.dataset.theme==='dark')});
   $('header').replaceChildren(div('top',link('LinguistPro','/','brand','mark-product'),
-    link(t('mentor'),'/assistant.html?plan_access=2','backAssistant','mark-mentor'),div('options',dark,languagePicker)));
-  $('nav').setAttribute('aria-label',t('title'));
+    link(t('room'),'/library.html','backAssistant','mark-room'),div('options',dark,languagePicker)));
+  $('nav').setAttribute('aria-label',t('sections'));
   $('nav').hidden=!session||!a.board;
-  $('nav').replaceChildren(...Object.keys(tabs).map(id=>button(t(id),()=>a.go(id),'tab',tabs[id],
-    {'aria-current':a.tab===id?'page':null,'data-tab':id})),button('',()=>a.reload(),'quiet','sync',
-      {'aria-label':t('refresh'),title:t('refresh')}));
-  $('footer').replaceChildren(library(),div('actions',link(t('helpPlan'),'/support.html#'+lang+'-plan','quiet',null,true),link(t('mentor'),'/assistant.html?plan_access=2','quiet'),link(t('privacy'),'/privacy.html','quiet')));
+  $('nav').replaceChildren(...sections(inPlan.includes(a.tab)?'program':a.tab,id=>a.go(id)));
+  $('subnav').setAttribute('aria-label',t('title'));
+  $('subnav').hidden=$('nav').hidden||!inPlan.includes(a.tab);
+  $('subnav').replaceChildren(...inPlan.map(id=>button(t(id),()=>a.go(id),'timeChoice',tabs[id],{'aria-current':a.tab===id?'page':null,'data-view':id})));
+  $('footer').replaceChildren(library(),div('actions',link(t('helpPlan'),'/support.html#'+lang+'-plan','quiet',null,true),link(t('privacy'),'/privacy.html','quiet')));
 }
 function screen(content,initial=false){
   clearMessage();main.replaceChildren(content);
@@ -176,7 +179,7 @@ function render(initial=false){
   screen(a.board.offer?offerPage(a):mainPage(a),initial);
 }
 function busy(value){
-  a.busy=value;main.inert=value;$('nav').inert=value;
+  a.busy=value;main.inert=value;$('nav').inert=value;$('subnav').inert=value;
   main.setAttribute('aria-busy',String(value));
   if(value)clearMessage();
 }

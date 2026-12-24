@@ -88,9 +88,9 @@ async function check() {
       assert.match(plan,/одну тему для трёх занятий|one theme for three lessons|נושא אחד לשלושה שיעורים/);
       assert.match(plan,/Дождись моего подтверждения|Wait for my confirmation|חכה לאישור שלי/);
       assert.equal(await p.locator('#try').getAttribute('href'),'/plan/?lang='+lang);
-      assert.equal(await p.locator('#release').textContent(),'1.4.0');
-      assert.equal(await p.locator('#groups details').count(),8);
-      assert.equal(await p.locator('#groups code').count(),47);
+      assert.equal(await p.locator('#release').textContent(),'1.5.0');
+      assert.equal(await p.locator('#groups details').count(),await p.evaluate(()=>LinguistProDirectory.groups.length));
+      assert.equal(await p.locator('#groups code').count(),await p.evaluate(()=>LinguistProDirectory.groups.reduce((n,g)=>n+g.tools.length,0)));
       await p.locator('#resume').click();
       assert.equal(await p.locator('#planAction').inputValue(),'resume');
       await p.selectOption('#planMinutes','15');
@@ -127,7 +127,7 @@ async function check() {
       await p.locator('#technical').check();
       assert.equal(await p.locator('#groups code:visible').count(),4);
       for (const summary of (await p.locator('#groups summary').all()).slice(1)) await summary.click();
-      assert.equal(await p.locator('#groups code:visible').count(),47);
+      assert.equal(await p.locator('#groups code:visible').count(),await p.evaluate(()=>LinguistProDirectory.groups.reduce((n,g)=>n+g.tools.length,0)));
       await fits();
       await p.goto(origin+'/assistant.html');
       assert.equal(await p.locator('#apPublicChat').getAttribute('href'),listing);
@@ -136,10 +136,11 @@ async function check() {
       await p.click('#apExampleCopy');
       assert.match(await p.evaluate(()=>window.copied),/20/);
       await p.locator('#apPublicChat').waitFor();
-      assert.equal(await p.locator('.ap-plan a').getAttribute('href'),'/plan/');
-      assert.equal(await p.locator('#apPlan').textContent(),{ru:'Мой учебный план',en:'My learning plan',he:'תוכנית הלימודים שלי'}[lang]);
+      assert.equal(await p.locator('#apPlan').getAttribute('href'),'/plan/?view=program');
+      assert.equal(await p.locator('#apPlan').textContent(),{ru:'План',en:'Plan',he:'תוכנית'}[lang]);
       signed=true;
       await p.reload();
+      await p.locator('#apConnectNow').click();
       await p.locator('#apSettings').waitFor();
       assert.equal(await p.locator('#apSettings').getAttribute('href'),listing);
       assert.match(await p.locator('#apProviderHelp').textContent(),/Learn Hebrew with Kolosei\.com/);

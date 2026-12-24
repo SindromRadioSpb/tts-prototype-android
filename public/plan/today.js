@@ -1,5 +1,5 @@
-import {t,dictionary,lang,el,div,p,hint,heading,eyebrow,row,card,badge,button,link,text,minutes,info,input,fold} from './ui.js?v=1121';
-import {journalForm} from './journal.js?v=1121';
+import {t,dictionary,lang,el,div,p,hint,heading,copyPrompt,eyebrow,row,card,badge,button,link,text,minutes,info,input,fold} from './ui.js?v=1122';
+import {journalForm} from './journal.js?v=1122';
 
 // A session on the site itself: one next step, a drill or a ready lesson, and a confirmed summary.
 dictionary({
@@ -7,6 +7,14 @@ dictionary({
   sessionFailed:'Не удалось подобрать занятие.|Could not prepare a session.|לא ניתן להכין את המפגש.',
   tryAgain:'Попробовать ещё раз|Try again|ניסיון נוסף',
   readyLessons:'Готовые уроки|Ready lessons|שיעורים מוכנים',
+  timeToday:'Сколько у вас времени сегодня|How much time do you have today|כמה זמן יש לכם היום',
+  lessonsAbout:'Каждый урок — ситуация, правило, задания и разговор. Занимайтесь здесь или с ассистентом в чате.|Each lesson has a situation, a rule, exercises and a conversation. Study here or with your assistant in a chat.|בכל שיעור מצב, כלל, תרגילים ושיחה. אפשר ללמוד כאן או עם העוזר בצ׳אט.',
+  startedLesson:'Начатый урок|In progress|שיעור שהתחלתם',
+  goOn:'Продолжить|Continue|המשך',
+  passed:'Пройден|Done|הושלם',
+  once:'Пройти ещё раз|Repeat|לחזור על השיעור',
+  lessonInChat:'Пройти в чате|Study in a chat|ללמוד בצ׳אט',
+  chatLesson:'Проведи готовый урок «{0}» из LinguistPro.|Teach me the ready LinguistPro lesson “{0}”.|העבר לי את השיעור המוכן ״{0}״ מ־LinguistPro.',
   openIt:'Открыть|Open|פתיחה',
   begin:'Начать|Start|התחלה',
   whyAgain:'В прошлый раз здесь были ошибки.|You made mistakes here last time.|בפעם הקודמת היו כאן טעויות.',
@@ -21,8 +29,6 @@ dictionary({
   warmupTitle:'Разминка перед занятием|Warm-up before the session|חימום לפני המפגש',
   repeatWords:'Повторить слова|Review words|חזרה על מילים',
   repeatWordsHint:'В Читальном зале, в разделе «Сегодня».|In the Reading room, under Today.|באולם הקריאה, תחת ״היום״.',
-  allTopics:'Все темы грамматики|All grammar topics|כל נושאי הדקדוק',
-  topicsAbout:'Темы от алефа до бет, в порядке изучения.|Topics from alef to bet, in study order.|נושאים מאלף עד בית, לפי סדר הלימוד.',
   russianContent:'Объяснения и задания пока на русском языке.|Explanations and exercises are in Russian for now.|ההסברים והתרגילים בינתיים ברוסית.',
   examples:'Примеры|Examples|דוגמאות',
   usualMistakes:'Частые ошибки|Usual mistakes|טעויות נפוצות',
@@ -102,11 +108,11 @@ export function sessionPanel(a,{plan=false}={}){
     }
     if(!root.isConnected)return;
     root.setAttribute('aria-busy','false');
-    const warm=data.warm_up,topicsLink=link(t('allTopics'),topicHref(),'btn quiet');
+    const warm=data.warm_up;
     const warmWhy=warm&&t(warm.again?'whyAgain':'whyCheck');
     if(plan){
       root.replaceChildren(...(warm?[card(eyebrow(t('warmupTitle')),el('h2',{},title(warm)),hint(warmWhy),warm.mistake&&text(warm.mistake,'p'),
-        row(link(t('begin'),topicHref(warm.id),'btn secondary','play'),topicsLink))]:[card(row(topicsLink),hint(t('topicsAbout')))]));
+        row(link(t('begin'),topicHref(warm.id),'btn secondary','play')))]:[]));
       return;
     }
     const lead=warm||data.items[0],others=data.items.filter(x=>x!==lead);
@@ -115,12 +121,39 @@ export function sessionPanel(a,{plan=false}={}){
       lead?div('hero',div('visual'),div('heroBody',eyebrow(t('sessionToday')+' · '+minutes(data.minutes)),
         el('h1',{class:'lessonHeadline'},title(lead)),p(warm?warmWhy:why(lead),'briefTask'),
         row(warm?link(t('begin'),topicHref(warm.id),'btn accent','play'):starter(a,lead,'accent')))):null,
-      card(choices,others.length>0&&heading(t('alsoToday')),others.map(x=>option(a,x)),
-        data.due>0&&div('listRow',div('grow',text(t('repeatWords')),hint(t('repeatWordsHint'))),link(t('openIt'),'/library.html','btn secondary',null,true)),
-        div('listRow',div('grow',text(t('allTopics')),hint(t('topicsAbout'))),link(t('openIt'),topicHref(),'btn secondary'))));
+      card(hint(t('timeToday')),choices,others.length>0&&heading(t('alsoToday')),others.map(x=>option(a,x)),
+        data.due>0&&div('listRow',div('grow',text(t('repeatWords')),hint(t('repeatWordsHint'))),link(t('openIt'),'/library.html#review','btn secondary',null,true))));
     if(focusTime)root.querySelector('.timeChoice[aria-pressed=true]')?.focus();
   }
   queueMicrotask(()=>load());
+  return root;
+}
+
+// Every ready lesson, by level. The one in progress comes first.
+export function lessonsPage(a){
+  const root=div('stack');
+  const act=x=>div('actions',button(t(x.state==='open'?'goOn':x.state==='done'?'once':'begin'),()=>openPractice(a,{lesson:x.id,from:x.from}),x.state==='open'?'primary':'secondary','play'));
+  const one=x=>div('panel lessonCard',div('chips',hint([minutes(x.minutes),lang==='he'&&x.topic.title_he||x.topic.title].join(' · ')),x.state==='done'&&badge(t('passed'),'positive')),
+    el('h3',{},title(x)),lang!=='he'&&el('p',{class:'lessonHe',lang:'he',dir:'rtl'},x.title_he),text(x.goal,'p'),
+    x.state==='open'&&hint(t('whyFrom',x.from,x.of)),act(x),fold(t('lessonInChat'),copyPrompt(t('chatLesson',x.title))));
+  async function load(){
+    root.setAttribute('aria-busy','true');
+    let list;
+    try{list=(await a.request('/lessons')).lessons;}
+    catch(e){
+      if(!root.isConnected)return;
+      root.setAttribute('aria-busy','false');
+      if(e.code==='SESSION')return a.fail(e);
+      return root.replaceChildren(card(p(t('sessionFailed')),row(button(t('tryAgain'),load,'secondary'))));
+    }
+    if(!root.isConnected)return;
+    root.setAttribute('aria-busy','false');
+    const open=list.filter(x=>x.state==='open'),rest=list.filter(x=>x.state!=='open');
+    root.replaceChildren(div('intro',heading(t('lessons'),1),p(t('lessonsAbout')),lang!=='ru'&&info(t('russianContent'))),
+      open.length?div('stack',heading(t('startedLesson')),div('lessonGrid',open.map(one))):'',
+      ...[...new Set(rest.map(x=>x.level))].map(level=>div('stack',heading(t(level)),div('lessonGrid',rest.filter(x=>x.level===level).map(one)))));
+  }
+  queueMicrotask(load);
   return root;
 }
 
@@ -257,7 +290,7 @@ export async function openPractice(a,{lesson,from=1}){
   const opened=await a.open('practice',()=>lessonPage(a,data.lesson,from,started));
   if(opened!==false)address({ready:lesson,stage:from});
 }
-const top=(a,...nodes)=>div('intro',row(button(t('back'),()=>a.go('today'),'quiet')),...nodes,lang!=='ru'&&info(t('russianContent')));
+const top=(a,...nodes)=>div('intro',row(button(t('back'),()=>a.go(a.tab==='lessons'?'lessons':'today'),'quiet')),...nodes,lang!=='ru'&&info(t('russianContent')));
 // A topic finished on its own page arrives here as a draft of this tab. Only its known fields are shown.
 export async function finishTopic(a){
   let draft=null;

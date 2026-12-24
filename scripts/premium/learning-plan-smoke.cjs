@@ -147,15 +147,22 @@ async function login(c){
 }
 const btn=(page,name)=>page.getByRole('button',{name,exact:true});
 const field=(page,name)=>page.locator('[name="'+name+'"]');
-const tab=(page,id)=>page.locator('nav [data-tab="'+id+'"]').click();
+// Results and settings are inside the plan section.
+const tab=async(page,id)=>{
+  const inner=page.locator('#subnav [data-view="'+id+'"]');
+  if(['results','settings'].includes(id)&&!await inner.isVisible())await page.locator('nav [data-tab="program"]').click();
+  await (['results','settings'].includes(id)?inner:page.locator('nav [data-tab="'+id+'"]')).click();
+};
 async function grant(c,id,allow=true){
   const p=await c.newPage();
   await p.goto(base+'/assistant.html?plan_access=2#mentor='+id);
   const panel=p.locator('#mentor fieldset');
   await panel.waitFor();
   if(allow){
-    assert.equal(await panel.locator('input:checked').count(),0);
-    await panel.locator('[name=plan]').check();
+    // Everything is chosen in advance. This scenario shares the plan only.
+    assert.equal(await panel.locator('input[name=plan]').isChecked(),true);
+    await panel.locator('details > summary').click();
+    for(const x of await panel.locator('input:not([name=plan])').all())if(await x.isEnabled())await x.uncheck();
     await panel.locator('.ap-primary').click();
     await panel.locator('button:not(.ap-primary)').waitFor();
     assert.equal(await panel.locator('input:checked').count(),1);
@@ -187,7 +194,7 @@ async function legacyConsent(c,id){
     await p.goto(base+'/assistant.html#mentor');
     assert.equal(await p.locator('body').innerText(),'old grant form');
     await p.goto(base+address+'='+id);
-    await p.locator('#mentor[open] fieldset[data-target] input[name=plan]').waitFor({state:'visible',timeout:5000});
+    await p.locator('#mentor[open] fieldset[data-target] .study-seen li').first().waitFor({state:'visible',timeout:5000});
     console.log('PASS a stale pre-plan worker still reaches the current permission form on first click');
   }finally{await profile.close();}
 }
@@ -351,7 +358,10 @@ async function siteSession(){
   await page.goto(base+'/plan/?lang=ru');
   await page.locator('.hero').getByText('Завтрашняя встреча',{exact:false}).waitFor();
   await fits(page,'site-today');
-  await page.locator('.session .listRow').filter({hasText:'Все темы грамматики'}).getByRole('link').click();
+  await page.locator('nav [data-tab=lessons]').click();
+  await page.locator('.lessonCard').nth(13).waitFor();await fits(page,'site-lessons');
+  await page.goto(base+'/plan/?lang=ru');await page.locator('.hero').waitFor();
+  await page.locator('nav [data-tab=grammar]').click();
   await page.waitForURL(/\/grammar\//);
   await page.locator('.topicCard').filter({hasText:'Итпаэль'}).waitFor();await fits(page,'grammar-list');
   await page.locator('[name=q]').fill('будущее время');
@@ -411,6 +421,7 @@ async function siteSession(){
     const small=await context(browser,width,lang,true);await small.addCookies(await c.cookies());
     const s=await small.newPage();
     await s.goto(base+'/plan/?lang='+lang);await s.locator('.session .timeChoice[aria-pressed=true]').waitFor();await fits(s,'site-today-'+width);
+    await s.goto(base+'/plan/?view=lessons&lang='+lang);await s.locator('.lessonCard').first().waitFor();await fits(s,'site-lessons-'+width);
     await s.goto(base+'/grammar/?lang='+lang+'&topic=grammar:hebrew.binyan.hitpael');await s.locator('.exercise').first().waitFor();
     await s.locator('.badge.amber').first().waitFor();await s.locator('details').first().evaluate(d=>{d.open=true;});await fits(s,'grammar-topic-'+width);
     await s.goto(base+'/grammar/?lang='+lang);await s.locator('.topicCard .badge.amber').waitFor();await fits(s,'grammar-list-'+width);
@@ -788,8 +799,8 @@ async function scenario(){
   assert.equal((await load()).plan.program.goal,updated.profile.goal);
   await tab(page,'today');await page.locator('dialog .danger').click();
   await b('Начать занятие').waitFor();
-  // An external write invalidates the stale draft. Explicit refresh gets the current state.
-  await b('Обновить').click();await page.locator('main[aria-busy=false]').waitFor();
+  // An external write invalidates the stale draft. A page refresh gets the current state.
+  await page.reload();await b('Начать занятие').waitFor();
   await tab(page,'settings');await b('Поставить на паузу').click();await page.locator('dialog .primary').click();
   await b('Сделать активным').waitFor();assert.equal((await two(read)).status,'NO_ACTIVE_PLAN');
   await b('Сделать активным').click();await page.locator('dialog .primary').click();

@@ -22,7 +22,7 @@
 html{font-family:Golos,NotoHeb,system-ui,sans-serif;line-height:1.52;scroll-padding-block:24px;overflow-wrap:anywhere}
 html:lang(he){font-family:NotoHeb,Golos,system-ui,sans-serif}
 body{margin:0;background:var(--base);color:var(--ink)}
-body[data-mask] :is(main,footer,nav,.printOnly,#feedback:not([data-verify])){visibility:hidden!important}
+body[data-mask] :is(main,footer,nav,.subnav,.printOnly,#feedback:not([data-verify])){visibility:hidden!important}
 a{color:var(--sea);text-decoration-thickness:1px;text-underline-offset:.22em}
 a,button,summary,label,select{-webkit-tap-highlight-color:transparent;touch-action:manipulation}
 button,input,textarea,select{font:inherit;color:inherit}
@@ -59,7 +59,15 @@ header{background:var(--paper);border-block-end:1px solid var(--stroke)}
 nav{display:flex;align-items:stretch;gap:clamp(12px,3vw,36px);border-block-end:1px solid var(--stroke);margin-block-start:13px}
 nav .tab{border-radius:0;color:var(--muted);min-height:54px;display:flex;align-items:center;justify-content:center;gap:9px;padding:11px 2px 14px;font-weight:550;border-block-end:3px solid transparent;font-size:.98rem}
 nav .tab[aria-current]{color:var(--sea);border-block-end-color:var(--sea)}
-nav .quiet{margin-inline-start:auto}
+nav a.tab{color:var(--muted);text-decoration:none}
+.subnav{display:flex;flex-wrap:wrap;gap:8px;margin-block-start:18px}
+.subnav[hidden]{display:none}
+.subnav .timeChoice[aria-current]{background:var(--pale);color:var(--sea);border-color:var(--sea)}
+.lessonGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr));gap:var(--gap)}
+.lessonCard{display:flex;flex-direction:column;gap:10px}
+.lessonCard>.chips{justify-content:space-between}
+.lessonCard>.actions{margin-block-start:auto}
+.lessonHe{font-family:NotoHeb,system-ui,sans-serif;color:var(--muted);font-size:1.12rem;align-self:flex-start}
 main{margin-block:clamp(20px,3.4vw,42px);min-height:50vh}
 #feedback:not([hidden]),#status:not(:empty){padding:14px 18px;display:flex;align-items:center;gap:14px;flex-wrap:wrap;background:var(--pale);border-radius:14px;margin-block-start:14px}
 #feedback:not([hidden]){background:var(--errbg);color:var(--error)}
@@ -233,9 +241,8 @@ dialog p{margin-block:15px 24px}
   .top{min-height:62px}
   .brand{font-size:1.07rem}
   .options select{max-width:116px}
-  nav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr)) 34px;gap:3px;margin-block-start:8px}
+  nav{display:grid;grid-template-columns:repeat(5,auto);gap:3px;margin-block-start:8px}
   nav .tab{display:flex;flex-direction:column;font-size:.82rem;padding:6px 0 10px;font-weight:550;gap:5px;text-align:center}
-  nav .quiet{padding-inline:1px;min-width:0!important;margin:0}
   .fields{grid-template-columns:1fr}
   .hero{min-height:0;flex-direction:column;align-items:stretch;border-radius:20px}
   .heroBody{width:100%;padding:4px 23px 26px;gap:12px}
@@ -264,9 +271,7 @@ dialog p{margin-block:15px 24px}
   footer .actions{gap:1px 12px}
 }
 @media(max-width:490px){
-  nav{grid-template-columns:repeat(4,minmax(0,1fr));position:relative}
-  nav .quiet{position:absolute;inset-block-start:-62px;inset-inline-end:154px;width:34px}
-  nav .tab.btn{font-size:clamp(.76rem,3.2vw,.87rem);padding-inline:0;letter-spacing:-.02em}
+  nav .tab.btn{font-size:clamp(.68rem,2.95vw,.84rem);padding-inline:0;letter-spacing:-.02em}
   .options select{max-width:98px;padding-inline:8px}
   .options{gap:0}
   .brand{gap:7px}
@@ -283,9 +288,7 @@ dialog p{margin-block:15px 24px}
 }
 @media(max-width:380px){
   :root{--gutter:12px;--size:16px}
-  nav{grid-template-columns:1fr 1fr;gap:2px 6px}
-  nav .tab.btn{flex-direction:row;min-height:44px;padding:5px 0;font-size:.86rem;justify-content:flex-start;gap:7px}
-  nav .quiet{inset-inline-end:141px}
+  nav{gap:1px}
   .top{gap:5px}
   .brand{font-size:.99rem;gap:4px}
   .brand svg.icon{width:28px;height:28px;flex-basis:28px}
@@ -305,7 +308,7 @@ dialog p{margin-block:15px 24px}
   body>:not(.printOnly){display:none!important}
   .printOnly{display:block!important}
   .printOnly>*+*{margin-block-start:1em}
-  header,nav,footer,button,.btn,.actions,.visual,#status,#feedback{display:none!important}
+  header,nav,.subnav,footer,button,.btn,.actions,.visual,#status,#feedback{display:none!important}
   .entry,.timeline li,.metric{break-inside:avoid}
   .hero{color:var(--ink);background:none}
   .hero p{color:var(--ink)}

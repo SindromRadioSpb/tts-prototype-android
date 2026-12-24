@@ -58,35 +58,60 @@ async function main() {
   const provider=page.locator('#mentor .study-provider');
   await provider.waitFor();
   assert.equal(await provider.count(),1);
-  await provider.locator(':scope > summary').click();
+  // One assistant: its settings are already open, everything is chosen and nothing is shared yet.
+  assert.equal(await provider.getAttribute('open'),'');
+  const pick=async(box,keys)=>{
+    await box.locator('details > summary').click();
+    for(const k of ['plan','review','catalog','selection','words','progress']){
+      const x=box.locator('input[name='+k+']');
+      if(await x.isEnabled())await x.setChecked(keys.includes(k));
+    }
+  };
+  assert.equal(await provider.locator(':scope > fieldset input:checked').count(),6);
   assert.equal(await provider.locator('fieldset:visible').count(),1);
   assert.equal(await provider.locator('fieldset').count(),2);
-  await provider.locator(':scope > fieldset input[name=words]').check();
+  await pick(provider.locator(':scope > fieldset'),['words']);
   await provider.locator(':scope > fieldset button.ap-primary').click();
   await provider.locator(':scope > fieldset button:not(.ap-primary)').waitFor();
   assert.equal((await read('summary')).allowed.words,true);
-  assert.equal(await provider.locator('.study-others input:checked').count(),0);
+  assert.equal(await provider.locator('.study-others fieldset button.ap-primary').count(),1);
+  assert.equal(await provider.locator('.study-others fieldset button:not(.ap-primary)').count(),0);
   await provider.locator(':scope > fieldset button:not(.ap-primary)').click();
   await provider.locator(':scope > fieldset button:not(.ap-primary)').waitFor({state:'detached'});
   await page.goto('about:blank');
   await page.goto(base+'/assistant.html#mentor=fixture');
   const panel=page.locator('#mentor fieldset');
   await panel.waitFor({timeout:9000});
-  assert.equal(await panel.locator('input:checked').count(),0);
-  for(const k of ['catalog','selection','progress','words'])await panel.locator('input[name='+k+']').check();
+  await pick(panel,['catalog','selection','progress','words']);
   await panel.locator('button.ap-primary').click();
   await panel.locator('button:not(.ap-primary)').waitFor({timeout:8000});
+  if(process.env.SHOTS){
+    // The three tabs of the assistant page, for a look by eye.
+    for(const [w,dark] of [[1280,false],[380,false],[380,true]]){
+      const v=await context.newPage();await v.setViewportSize({width:w,height:860});await v.emulateMedia({colorScheme:dark?'dark':'light'});
+      await v.goto(base+'/assistant.html');await v.locator('#apTabs').waitFor();
+      for(const tab of ['Chat','Access','Orders']){
+        await v.locator('#apTab'+tab).click();if(tab==='Access')await v.locator('#mentorList fieldset').first().waitFor({state:'attached'});
+        await v.waitForTimeout(250);
+        assert.ok(await v.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'overflow '+w+' '+tab);
+        await v.screenshot({path:process.env.SHOTS+'/as-'+w+(dark?'d':'')+'-'+tab+'.png',fullPage:true});
+      }
+      await v.close();
+    }
+  }
   const summary=await read('summary');
   assert.equal(summary.marked_known,1,JSON.stringify(summary));
   assert.equal(summary.review.due,0);
   assert.equal((await read('words')).words.length,1);
   const catalog=await read('catalog');
+  // The link is a plan reference with a fresh number.
+  for(const x of catalog.items){assert.match(x.url,/\/library\.html\?open=plan%3Apm_[a-f0-9]{32}$/);delete x.url;}
   assert.deepEqual(catalog.items,[{title:'Private test',kind:'video',rows:2,author:'Бялик',topic:'Кафе',last_line:1,finished:false}]);
   const found=await rpc('read_study_profile',{section:'catalog',medium:'video',query:'бялик',familiarity:true});
   assert.equal(found.items.length,1,JSON.stringify(found));assert.equal(found.comparison_enabled,true)
   assert.equal((await rpc('read_study_profile',{section:'catalog',medium:'text'})).items.length,0);
   assert(!JSON.stringify(found).includes('מה השעה'));
-  assert.equal(found.items[0].familiar_min_pct,33); // מה is marked known out of three tokens.
+  assert.equal(found.items[0].familiar_min_pct,null); // Three words are too few for an honest share.
 
   await panel.locator('button:not(.ap-primary)').click();
   await panel.locator('button:not(.ap-primary)').waitFor({state:'detached',timeout:8000});

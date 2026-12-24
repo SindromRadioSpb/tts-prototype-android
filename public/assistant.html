@@ -8,7 +8,7 @@
 <title>LinguistPro — мой ассистент</title>
 <meta name="theme-color" content="#163d44">
 <link rel="stylesheet" href="/css/app-nav.css?v=1070">
-<link rel="stylesheet" href="/css/assistant-page.css?v=1095">
+<link rel="stylesheet" href="/css/assistant-page.css?v=1122">
 </head>
 <body>
 <script src="/js/app-nav.js?v=1070"></script>
@@ -18,53 +18,14 @@
   <p data-ap-practice="lead">Открытые материалы, разговоры на иврите и ваши личные уроки</p>
 </div></header>
 <main>
+<nav class="ap-sections" aria-label="Разделы обучения" data-ap-label="sections">
+  <a href="/plan/" data-ap-practice="navToday">Сегодня</a>
+  <a href="/plan/?view=lessons" data-ap-practice="navLessons">Уроки</a>
+  <a href="/grammar/" data-ap-practice="navGrammar">Грамматика</a>
+  <a id="apPlan" href="/plan/?view=program" data-ap-practice="navPlan">План</a>
+  <a href="/assistant.html" aria-current="page" data-ap-practice="navAssistant">Ассистент</a>
+</nav>
 <div id="apError" hidden role="status"><span data-i18n="assistantPage.loadError"></span> <button id="apRetry" class="ap-btn" data-i18n="assistantPage.retry">Повторить</button></div>
-  <section class="ap-connect ap-plan" aria-labelledby="apPlan">
-    <div><h2 id="apPlan" data-i18n="room.mentor.plan">Мой учебный план</h2>
-      <p data-i18n="room.mentor.planIntro">Сохраните цель и программу. Возвращайтесь к следующему занятию здесь или в новом чате.</p></div>
-    <a class="ap-btn ap-primary" href="/plan/" data-i18n="room.mentor.openPlan">Открыть план</a>
-  </section>
-  <div id="apDirectory">
-    <strong lang="en" dir="ltr">Learn Hebrew with Kolosei.com</strong>
-    <div class="ap-samples">
-    <a id="apPublicChat" href="https://chatgpt.com/plugins/plugin_asdk_app_6b1c03877ff0819196088765f24a56bc" class="ap-btn ap-primary" target="_blank" rel="noopener noreferrer" data-ap-practice="connect">Подключить в ChatGPT</a>
-    <a href="/chatgpt/" class="ap-btn" data-ap-practice="tour">Как заниматься с ChatGPT</a>
-    <a href="/chatgpt/#tools" class="ap-btn" data-ap-practice="tools">Возможности плагина</a>
-    </div>
-  </div>
-  <p id="apSignin" hidden><a href="/api/auth/google/start?return=%2Fassistant.html&amp;mode=login" data-i18n="assistantPage.signin">Войти в LinguistPro для управления подключениями</a></p>
-  <section class="ap-connect ap-practice" aria-labelledby="apPracticeTitle">
-    <h2 id="apPracticeTitle" data-ap-practice="title">Позанимайтесь прямо в чате</h2>
-    <p data-ap-practice="explain">Попросите подключённого ассистента подобрать открытый материал или сыграть роль собеседника.</p>
-    <div class="ap-samples">
-      <button type="button" class="ap-btn" data-ap-sample="resume" data-ap-practice="resumeTitle">Продолжить по плану</button>
-      <button type="button" class="ap-btn" data-ap-sample="read" data-ap-practice="readTitle">Найти рассказ</button>
-      <button type="button" class="ap-btn" data-ap-sample="talk" data-ap-practice="talkTitle">Разыграть диалог</button>
-      <button type="button" class="ap-btn" data-ap-sample="word" data-ap-practice="wordTitle">Примеры из видео</button>
-      <button type="button" class="ap-btn" data-ap-sample="pair" data-ap-practice="pairTitle">Диалог вдвоём</button>
-    </div>
-    <div class="ap-example"><p id="apExample" dir="auto"></p>
-      <button id="apExampleCopy" class="ap-btn" data-ap-practice="copy" type="button">Скопировать</button></div>
-    <span role="status" id="apExampleNote" class="ap-muted"></span>
-    <div class="ap-samples">
-      <a class="ap-btn ap-primary" href="/practice.html" data-ap-practice="practice">В Разговорный зал</a>
-      <a class="ap-btn" href="/speaking.html" data-ap-practice="dictionary">Аудиословарь</a>
-      <a class="ap-btn" href="/together/" data-ap-practice="together">Иврит вдвоём</a>
-    </div>
-    <details><summary data-ap-practice="how">Как это работает</summary>
-      <p data-ap-practice="refresh"></p>
-      <p data-ap-practice="privacy" class="ap-muted"></p>
-    </details>
-  </section>
-  <div id="apBody" hidden>
-    <details class="ap-connect" id="mentor">
-      <summary data-study="title">Что видит мой наставник</summary>
-      <p data-study="intro"></p>
-      <p class="ap-muted" data-study="limits"></p>
-      <a id="mentorCloud" href="/library.html#cloud" hidden data-study="cloud"></a>
-      <div id="mentorList"></div>
-      <p id="mentorStatus" tabindex="-1" role="status"></p>
-    </details>
     <section id="apCatalog" class="ap-connect ap-catalog" hidden aria-labelledby="apCatalogHeading">
       <h2 id="apCatalogHeading" data-i18n="assistantPage.catalogHeading">Проверить раскладку материалов</h2>
       <p id="apCatalogState" role="status" aria-live="polite"></p>
@@ -77,14 +38,66 @@
       <button id="apCatalogApply" class="ap-btn ap-primary" type="button" hidden data-i18n="assistantPage.catalogApply">Подтвердить раскладку</button>
       <a id="apCatalogStudio" class="ap-btn" href="/index.html?catalog_sync=1" hidden data-i18n="assistantPage.catalogStudio">Открыть Студию для синхронизации</a>
     </section>
+<div id="apTabs" class="ap-tabs" role="tablist" hidden>
+  <button type="button" role="tab" id="apTabChat" aria-controls="apPanelChat" aria-selected="true" data-ap-practice="tabChat">Занятия в чате</button>
+  <button type="button" role="tab" id="apTabAccess" aria-controls="apPanelAccess" aria-selected="false" tabindex="-1" data-ap-practice="tabAccess">Подключения и доступ</button>
+  <button type="button" role="tab" id="apTabOrders" aria-controls="apPanelOrders" aria-selected="false" tabindex="-1" data-ap-practice="tabOrders">Заказы и файлы</button>
+</div>
+<div id="apPanelChat" aria-labelledby="apTabChat">
+  <section class="ap-connect" id="apState" hidden>
+    <p id="apConn" role="status"></p>
+    <p id="apAccessNote" hidden><span></span> <button type="button" class="ap-link" data-ap-open="access" data-ap-practice="openAccess">Открыть доступ</button></p>
+    <p id="apHint" class="ap-warn" hidden data-i18n="assistantPage.hint">Ассистент давно не заходил. Напишите ему в чат: «проверь заказы».</p>
+    <button type="button" id="apConnectNow" class="ap-btn ap-primary" data-ap-open="access" hidden data-i18n="assistantPage.choose">Подключить помощника</button>
+  </section>
+  <section id="apDirectory" class="ap-connect">
+    <strong lang="en" dir="ltr">Learn Hebrew with Kolosei.com</strong>
+    <div class="ap-samples">
+      <a id="apPublicChat" href="https://chatgpt.com/plugins/plugin_asdk_app_6b1c03877ff0819196088765f24a56bc" class="ap-btn ap-primary" target="_blank" rel="noopener noreferrer" data-ap-practice="connect">Подключить в ChatGPT</a>
+    </div>
+    <p id="apSignin" hidden><a href="/api/auth/google/start?return=%2Fassistant.html&amp;mode=login" data-i18n="assistantPage.signin">Войти в LinguistPro для управления подключениями</a></p>
+  </section>
+  <section class="ap-connect ap-practice" aria-labelledby="apPracticeTitle">
+    <h2 id="apPracticeTitle" data-ap-practice="title">Что попросить в чате</h2>
+    <p data-ap-practice="explain">Выберите занятие, скопируйте просьбу и вставьте её в чат.</p>
+    <div class="ap-samples">
+      <button type="button" class="ap-btn" data-ap-sample="resume" data-ap-practice="resumeTitle">Продолжить занятия</button>
+      <button type="button" class="ap-btn" data-ap-sample="lesson" data-ap-practice="lessonTitle">Готовый урок</button>
+      <button type="button" class="ap-btn" data-ap-sample="talk" data-ap-practice="talkTitle">Разыграть диалог</button>
+      <button type="button" class="ap-btn" data-ap-sample="read" data-ap-practice="readTitle">Найти рассказ</button>
+      <button type="button" class="ap-btn" data-ap-sample="word" data-ap-practice="wordTitle">Примеры из видео</button>
+      <button type="button" class="ap-btn" data-ap-sample="photo" data-ap-practice="photoTitle">Урок из фото или текста</button>
+      <button type="button" class="ap-btn" data-ap-sample="pair" data-ap-practice="pairTitle">Диалог вдвоём</button>
+    </div>
+    <div class="ap-example"><p id="apExample" dir="auto"></p>
+      <div class="ap-samples"><a class="ap-btn ap-primary" id="apChat" hidden target="_blank" rel="noopener noreferrer" data-ap-practice="go">Скопировать и открыть чат</a>
+      <button id="apExampleCopy" class="ap-btn" data-ap-practice="copy" type="button">Скопировать</button></div></div>
+    <span role="status" id="apExampleNote" class="ap-muted"></span>
+    <details><summary data-ap-practice="how">Как это работает</summary>
+      <p data-ap-practice="refresh"></p>
+      <p data-ap-practice="privacy" class="ap-muted"></p>
+      <p><a href="/chatgpt/" data-ap-practice="tour">Как заниматься с ChatGPT</a> · <a href="/chatgpt/#tools" data-ap-practice="tools">Возможности плагина</a></p>
+    </details>
+  </section>
+</div>
+<div id="apBody" hidden>
+  <div id="apPanelAccess" aria-labelledby="apTabAccess" hidden>
+    <details class="ap-connect" id="mentor">
+      <summary data-study="title">Что видит мой наставник</summary>
+      <p data-study="intro"></p>
+      <a id="mentorCloud" href="/library.html#cloud" hidden data-study="cloud"></a>
+      <div id="mentorList"></div>
+      <p id="mentorStatus" tabindex="-1" role="status"></p>
+      <details><summary data-study="more">Подробнее о доступе</summary><p class="ap-muted" data-study="limits"></p></details>
+    </details>
     <section class="ap-connect">
-      <h2 data-i18n="assistantPage.connectTitle">Подключение</h2>
-      <p id="apConn" role="status"></p>
+      <h2 data-i18n="assistantPage.receiver.title">Подключённые помощники</h2>
       <div id="apAssistantsBox" hidden>
-        <h3 data-i18n="assistantPage.receiver.title">Подключённые помощники</h3>
         <ul id="apAssistants"></ul>
         <p id="apAssistantsMsg" role="status" class="ap-muted"></p>
       </div>
+      <div id="apManage" hidden><span id="apOnly"></span>
+      <button id="apDisconnect" type="button" class="ap-btn" hidden data-i18n="assistantPage.disconnect">Отключить</button></div>
       <details id="apSetup">
         <summary data-i18n="assistantPage.choose">Подключить помощника</summary>
         <fieldset id="apProvider">
@@ -98,24 +111,14 @@
         <details><summary data-i18n="assistantPage.manual">Адрес для ручного подключения</summary>
         <div class="ap-url"><code id="apMcpUrl"></code><button id="apCopy" type="button" class="ap-btn" data-i18n="assistantPage.copy">Скопировать</button></div></details>
       </details>
-      <div id="apFirst" hidden>
-        <h3 data-i18n="assistantPage.ask">Попросите в чате</h3>
-        <p data-i18n="assistantPage.first">Отправьте помощнику фото или текст и попросите: «Сделай из этого личный урок в LinguistPro с переводом».</p>
-        <a class="ap-btn ap-primary" id="apChat" hidden target="_blank" rel="noopener noreferrer" data-i18n="assistantPage.openChat">Открыть чат</a>
-      </div>
-      <p id="apHint" class="ap-warn" hidden data-i18n="assistantPage.hint">Ассистент давно не заходил. Напишите ему в чат: «проверь заказы».</p>
-      <details id="apManage" hidden><summary data-i18n="assistantPage.manage">Управление подключением</summary>
-      <button id="apDisconnect" type="button" class="ap-btn" hidden data-i18n="assistantPage.disconnect">Отключить</button></details>
     </section>
-    <details class="ap-drawer" id="guide-source">
-      <summary data-i18n="personalChapter.attach">Страница для пособия</summary>
-      <p data-i18n="personalChapter.how">Выберите изображение страницы и отправьте код помощнику. Код действует 30 минут.</p>
-      <input id="apChapterImage" type="file" accept="application/pdf,.pdf,image/png,image/jpeg,image/webp" aria-label="PDF / PNG / JPEG / WebP">
-      <div id="apPdfControls" hidden><label><span data-i18n="personalChapter.page">Страница</span> <input id="apPdfPage" required type="number" min="1" step="1" value="1"></label> / <span id="apPdfCount"></span>
-        <button id="apPdfUse" class="ap-btn" type="button" data-i18n="personalChapter.usePage">Добавить страницу</button></div>
-      <output id="apChapterRef" role="status"></output>
-      <button type="button" id="apChapterCopy" class="ap-btn" data-i18n="personalChapter.copy" hidden>Скопировать просьбу</button>
-    </details>
+  </div>
+  <div id="apPanelOrders" aria-labelledby="apTabOrders" hidden>
+    <section class="ap-connect">
+      <h2 data-i18n="assistantPage.ordersTitle">Мои заказы</h2>
+      <p id="apEmpty" class="ap-muted" hidden data-i18n="assistantPage.empty">Заказов пока нет.</p>
+      <ul id="apOrders"></ul>
+    </section>
     <details class="ap-drawer">
       <summary data-i18n="assistantPage.orderTitle">Заказ по тексту</summary>
       <p class="ap-muted" data-i18n="assistantPage.privacy">Текст уйдёт вашему ассистенту (например, в ваш ChatGPT — OpenAI). Готовый материал появится в «Моих материалах».</p>
@@ -126,18 +129,23 @@
         <div><button type="submit" class="ap-btn ap-primary" data-i18n="assistantPage.order">Заказать у ассистента</button> <span id="apFormMsg" class="ap-muted"></span></div>
       </form>
     </details>
-    <details class="ap-drawer">
-      <summary data-i18n="assistantPage.ordersTitle">Мои заказы</summary>
-      <p id="apEmpty" class="ap-muted" hidden data-i18n="assistantPage.empty">Заказов пока нет.</p>
-      <ul id="apOrders"></ul>
+    <details class="ap-drawer" id="guide-source">
+      <summary data-i18n="personalChapter.attach">Страница для пособия</summary>
+      <p data-i18n="personalChapter.how">Выберите изображение страницы и отправьте код помощнику. Код действует 30 минут.</p>
+      <input id="apChapterImage" type="file" accept="application/pdf,.pdf,image/png,image/jpeg,image/webp" aria-label="PDF / PNG / JPEG / WebP">
+      <div id="apPdfControls" hidden><label><span data-i18n="personalChapter.page">Страница</span> <input id="apPdfPage" required type="number" min="1" step="1" value="1"></label> / <span id="apPdfCount"></span>
+        <button id="apPdfUse" class="ap-btn" type="button" data-i18n="personalChapter.usePage">Добавить страницу</button></div>
+      <output id="apChapterRef" role="status"></output>
+      <button type="button" id="apChapterCopy" class="ap-btn" data-i18n="personalChapter.copy" hidden>Скопировать просьбу</button>
     </details>
   </div>
+</div>
 </main>
 <script src="/i18n/locales/ru.js?v=1099"></script>
 <script src="/i18n/locales/en.js?v=1099"></script>
 <script src="/i18n/locales/he.js?v=1099"></script>
 <script src="/i18n/index.js"></script>
-<script src="/js/assistant-page.js?v=1099"></script>
-<script src="/js/study-access.js?v=1105"></script>
+<script src="/js/assistant-page.js?v=1122"></script>
+<script src="/js/study-access.js?v=1122"></script>
 </body>
 </html>

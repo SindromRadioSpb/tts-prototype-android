@@ -1,15 +1,15 @@
 import {Core,lang,dictionary,t,el,div,p,hint,heading,eyebrow,row,card,badge,button,link,ref,date,fullDate,minutes,material,text,
-  library,fold,progress,info,confirmAction,icon} from './ui.js?v=1121';
-import {editor,profile,schedule,timeline,deadlineWarning} from './editor.js?v=1121';
-import {session,wrap,chat,chatPanel,resultSummary,sampleNote,clearCheckpoint} from './session.js?v=1121';
+  library,fold,progress,info,confirmAction,icon} from './ui.js?v=1122';
+import {editor,profile,schedule,timeline,deadlineWarning} from './editor.js?v=1122';
+import {session,wrap,chat,chatPanel,resultSummary,sampleNote,clearCheckpoint} from './session.js?v=1122';
 
-import {diffPanel,historyList,draftList,fromVersion} from './continuity.js?v=1121';
-import {jumpLink} from './position.js?v=1121';
-import {journalCard,journalOffer} from './journal.js?v=1121';
-import {sessionPanel} from './today.js?v=1121';
-import {calendar} from './calendar.js?v=1121';
-import {reviewPanel,timelineStats,patterns} from './insights.js?v=1121';
-import {channelSelector,changeHint} from './adaptive.js?v=1121';
+import {diffPanel,historyList,draftList,fromVersion} from './continuity.js?v=1122';
+import {jumpLink} from './position.js?v=1122';
+import {journalCard,journalOffer} from './journal.js?v=1122';
+import {sessionPanel,lessonsPage} from './today.js?v=1122';
+import {calendar} from './calendar.js?v=1122';
+import {reviewPanel,timelineStats,patterns} from './insights.js?v=1122';
+import {channelSelector,changeHint} from './adaptive.js?v=1122';
 
 dictionary({
   welcome:'Иврит в вашем ритме|Hebrew at your pace|עברית בקצב שלכם',
@@ -88,10 +88,8 @@ export function welcome(a,isGuest=false,url){
 }
 // Below the session of a learner without a program: a goal is useful but not required.
 function goalInvite(a){
-  return div('stack',card(heading(t('welcome')),p(t('intro')),row(button(t('setGoal'),()=>newPlan(a),'secondary','list-add'),
-    a.board.items.length>0&&button(t('planList'),()=>a.go('settings'),'quiet','settings'))),
-    div('grid',card(icon('calendar'),heading(t('own')),p(t('ownIntro')),library()),
-      card(icon('mark-mentor'),heading(t('together')),p(t('chatIntro')),chatPanel(a,null))));
+  return card(heading(t('welcome')),p(t('intro')),row(button(t('setGoal'),()=>newPlan(a),'secondary','list-add'),
+    a.board.items.length>0&&button(t('planList'),()=>a.go('settings'),'quiet','settings')),chatPanel(a,null));
 }
 function proposals(a){
   const entries=a.board.offers;
@@ -286,6 +284,7 @@ export function mainPage(a){
   if(draft)return editor(a,{edit:!!draft.base&&!draft.stale,privateDraft:draft});
   if(a.board.version&&v)return comparePage(a,v,a.board.version);
   if(a.tab==='settings')return settings(a,v);
+  if(a.tab==='lessons')return lessonsPage(a);
   if(a.tab==='today'){
     if(!a.board.drafts?.length)return today(a,v);
     const work=draftList(a);

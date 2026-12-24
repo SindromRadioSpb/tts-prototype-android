@@ -145,6 +145,11 @@ dictionary({
   helpPlan:'Как пользоваться планом|Using your plan|איך משתמשים בתוכנית',
   recipients:'План доступен сейчас|Currently shared with|גישה פעילה כעת',
   onlyOwner:'Сейчас ваш план видите только вы.|Only you can see your plan right now.|כרגע רק אתם יכולים לראות את התוכנית.',
+  lessons:'Уроки|Lessons|שיעורים',
+  grammarTab:'Грамматика|Grammar|דקדוק',
+  planTab:'План|Plan|תוכנית',
+  assistantTab:'Ассистент|Assistant|עוזר',
+  sections:'Разделы обучения|Study sections|אזורי הלימוד',
   title:'Мой учебный план|My learning plan|תוכנית הלימודים שלי',
   today:'Сегодня|Today|היום',
   program:'Программа|Program|תוכנית',
@@ -210,3 +215,14 @@ dictionary({
   noChange:'Исходные материалы и отметки слов сохранятся.|Original materials and word ratings stay unchanged.|החומרים המקוריים וסימוני המילים יישמרו ללא שינוי.',
   planSharing:'Помощники с доступом увидят активную цель, указанные профессию и навыки, программу, ссылки на материалы, место остановки и подтверждённые итоги. Вставляйте только то, чем готовы делиться.|Authorized assistants can see your active goal, occupation and skills if supplied, program, references, checkpoint and confirmed results. Only include what you want to share.|עוזרים מורשים יראו את היעד הפעיל, המקצוע והמיומנויות שתציינו, התוכנית, הפניות לחומרים, נקודת העצירה והסיכומים שאישרתם. כללו רק מידע שתרצו לשתף.'
 });
+// One row of sections on every study page: the plan, the grammar and (as static markup) the assistant page.
+// go opens a section without a page load where the current page can do it.
+export function sections(current,go){
+  const here=new URL(location.href),q=here.searchParams.has('lang')?'lang='+lang:'';
+  const to=(path,view)=>{const x=[view&&'view='+view,q].filter(Boolean).join('&');return path+(x?'?'+x:'');};
+  return [['today','today','play',to('/plan/')],['lessons','lessons','mark-room',to('/plan/','lessons')],['grammar','grammarTab','note',to('/grammar/')],
+    ['program','planTab','calendar',to('/plan/','program')],['assistant','assistantTab','mark-mentor','/assistant.html?plan_access=2']].map(([id,label,symbol,href])=>{
+    const mine={'aria-current':current===id?'page':null,'data-tab':id};
+    return go&&!['grammar','assistant'].includes(id)?button(t(label),()=>go(id),'tab',symbol,mine):el('a',{class:'btn tab',href,...mine},icon(symbol),el('span',{},t(label)));
+  });
+}

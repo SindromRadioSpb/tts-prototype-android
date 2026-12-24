@@ -62,6 +62,16 @@ function mount({app,gate,limiter,selectionLimiter,json,db,origin,studyProfile,pu
     }
     fail('PRACTICE_NOT_FOUND',404);
   }));
+  // The whole list with the learner's own place in it. Levels go from the simplest, inside a level the usual order holds.
+  const LEVELS=['alef','alef_plus','bet','bet_plus'];
+  app.get(api+'/lessons',limiter,handler(false,async user=>{
+    const {plan,journal}=await plans.ownerState(user);
+    const {done,open}=memory(plan,journal,Date.now()).lessons;
+    return {ok:true,lessons:[...Lessons.lessons].sort((x,y)=>LEVELS.indexOf(x.level)-LEVELS.indexOf(y.level)).map(l=>{
+      const topic=Lessons.map.topics.find(x=>x.id===l.grammar[0]),state=open?.id===l.id?'open':done.includes(l.id)?'done':null;
+      return {...ready(l),minutes:Lessons.total(l),topic:{id:topic.id,title:topic.title_ru,title_he:topic.title_he},state,from:state==='open'?open.next:1,of:l.stages.length};
+    })};
+  }));
   // The grammar pages are open to everyone and hold no learner data.
   const said=he=>({he,plain:Chapters.spell(he),audio:Audio.url(he)});
   // An answer without vowel marks is right in the full spelling too.
