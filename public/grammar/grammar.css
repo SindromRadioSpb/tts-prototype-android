@@ -1,0 +1,24 @@
+/* The grammar pages. Everything common comes from /plan/plan.css. */
+.finder{max-width:560px}
+.topics{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,310px),1fr));gap:12px}
+.topicCard{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 14px;align-content:start;padding:16px 18px;border:1px solid var(--stroke);border-radius:16px;background:var(--paper);color:var(--ink);text-decoration:none;transition:border-color var(--ease)}
+.topicCard:hover{border-color:var(--sea)}
+.topicCard>.number{grid-row:span 3;min-width:30px;color:var(--sea);font-weight:700;font-variant-numeric:tabular-nums}
+.topicCard>.name{font-weight:600;line-height:1.35}
+.topicCard>.hebrewName{color:var(--muted);font-family:NotoHeb,system-ui,sans-serif;justify-self:start}
+.topicCard>.chips{grid-column:2;margin-block-start:4px}
+.titleHe{align-self:flex-start;font-size:1.3rem;color:var(--muted)}
+.sentence{display:grid;grid-template-columns:44px minmax(0,1fr);gap:4px 12px;align-items:center}
+.sentence>.pair{min-width:0}
+.play{display:inline-flex;align-items:center;justify-content:center;inline-size:44px;block-size:44px;border-radius:50%;color:var(--sea);border:1px solid var(--stroke);background:var(--paper)}
+.play:hover,.play[aria-pressed=true]{background:var(--pale);border-color:var(--sea)}
+.play.quietPlay{border-color:transparent;background:none;inline-size:40px;block-size:40px}
+.play.quietPlay:hover,.play.quietPlay[aria-pressed=true]{background:var(--pale)}
+table.forms td .play{vertical-align:middle;margin-inline-start:4px}
+.tables{grid-template-columns:repeat(auto-fill,minmax(min(100%,270px),1fr))}
+.pager{border:0;margin:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.pager>a{display:flex;flex-direction:column;gap:4px;padding:14px 18px;border:1px solid var(--stroke);border-radius:16px;text-decoration:none;color:var(--ink);background:var(--paper)}
+.pager>a:hover{border-color:var(--sea)}
+.pager>.after{grid-column:2;text-align:end}
+@media(max-width:560px){.formActions .hint{display:none}.pager{grid-template-columns:1fr}.pager>.after{grid-column:1;text-align:start}}
+@media(prefers-reduced-motion:reduce){.topicCard{transition:none}}

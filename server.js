@@ -347,7 +347,7 @@ app.use((req, res, next) => {
   const isStudyVideoShell = req.path === '/study-video.html';
   const isStudyFullShell = ['/study-studio.html','/study-library.html'].includes(req.path);
   const isNewsShell = req.path === '/news.html';
-  const isPlanShell = ['/plan','/plan/','/plan/index.html'].includes(req.path);
+  const isPlanShell = ['/plan','/plan/','/plan/index.html','/grammar','/grammar/','/grammar/index.html'].includes(req.path);
   const isSupportPage = req.path === '/support.html';
   if (isNewsShell) {
     // News feed: no SQLite/OPFS on this screen. Outlet photos are shown as link previews loaded
@@ -1589,7 +1589,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/db/fresh-media-hall-session.mjs?v=1",
   "/db/fresh-media-snapshot.mjs?v=1",
   "/db/fresh-media-receipt.mjs?v=1",
-  "/js/library-ui.js?v=1108",
+  "/js/library-ui.js?v=1110",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-prefs.js?v=920",
@@ -1649,23 +1649,26 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/studio-topics.js?v=1009",
   "/js/studio-catalog.js?v=1108",
   "/plan/index.html",
-  "/plan/program.js?v=1109",
-  "/plan/ui.js?v=1109",
-  "/plan/views.js?v=1109",
-  "/plan/journal.js?v=1109",
-  "/plan/today.js?v=1109",
-  "/plan/continuity.js?v=1109",
-  "/plan/agenda.js?v=1109",
-  "/plan/position.js?v=1109",
-  "/plan/calendar.js?v=1109",
-  "/plan/adapt.js?v=1109",
-  "/plan/insights.js?v=1109",
-  "/plan/editor.js?v=1109",
-  "/plan/adaptive.js?v=1109",
-  "/plan/picker.js?v=1109",
-  "/plan/session.js?v=1109",
-  "/plan/app.js?v=1109",
-  "/plan/plan.css?v=1109",
+  "/plan/program.js?v=1110",
+  "/plan/ui.js?v=1110",
+  "/plan/views.js?v=1110",
+  "/plan/journal.js?v=1110",
+  "/plan/today.js?v=1110",
+  "/plan/continuity.js?v=1110",
+  "/plan/agenda.js?v=1110",
+  "/plan/position.js?v=1110",
+  "/plan/calendar.js?v=1110",
+  "/plan/adapt.js?v=1110",
+  "/plan/insights.js?v=1110",
+  "/plan/editor.js?v=1110",
+  "/plan/adaptive.js?v=1110",
+  "/plan/picker.js?v=1110",
+  "/plan/session.js?v=1110",
+  "/plan/app.js?v=1110",
+  "/plan/plan.css?v=1110",
+  "/grammar/index.html",
+  "/grammar/grammar.js?v=1110",
+  "/grammar/grammar.css?v=1110",
   "/chatgpt/materials.js?v=1094",
   "/chatgpt/studio-picker.js?v=1094",
   "/db/local-db.js?v=1086",

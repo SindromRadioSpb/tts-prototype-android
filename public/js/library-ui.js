@@ -1208,6 +1208,7 @@ function roomCorpusIconSpec(corpus) {
   const id = String(corpus && corpus.id || '');
   if (id === 'benyehuda') return { symbol: 'lp-mark-room', fallback: corpus.icon || '◇' };
   if (id === 'mytexts') return { symbol: 'lp-mark-studio', fallback: corpus.icon || '📖' };
+  if (id === 'grammar') return { symbol: 'lp-icon-note', fallback: corpus.icon };
   if (id.startsWith('group:')) return { symbol: 'lp-icon-audio', fallback: corpus.icon || '♪' };
   return { symbol: 'lp-mark-room', fallback: corpus && corpus.icon || '◇' };
 }
@@ -10603,6 +10604,16 @@ function corpusTrainerHref(id) {
   const pub = publicCorpora.find(item => item && String(item.slug) === slug);
   return pub && pub.dot_corpus && pub.dot_corpus.interactive_entry === 'yael' ? '/yael' : null;
 }
+// Grammar opens on its own page: it is study content, not a shelf of texts.
+function grammarCorpus() {
+  const lang = String(document.documentElement.lang || 'ru').slice(0, 2).toLowerCase();
+  const [title, desc] = {
+    ru: ['Грамматика', 'Темы от алефа до бет: правило, озвученные примеры, задания'],
+    en: ['Grammar', 'Topics from alef to bet: a rule, spoken examples, exercises'],
+    he: ['דקדוק', 'נושאים מאלף עד בית: כלל, דוגמאות מוקלטות, תרגילים'],
+  }[lang] || ['Грамматика', 'Темы от алефа до бет: правило, озвученные примеры, задания'];
+  return { id: 'grammar', icon: 'א', interactiveHref: '/grammar/', title: { key: '', fb: title }, desc: { key: '', fb: desc } };
+}
 function dotInteractiveDescription() {
   const lang = String(document.documentElement.lang || 'ru').slice(0, 2).toLowerCase();
   const labels = {
@@ -16024,6 +16035,13 @@ function learningHomeToday(readyCards) {
     due.addEventListener('click', () => startDueReview());
     actions.appendChild(due);
   }
+  const grammar = grammarCorpus();
+  const rules = el('a', { class: 'learning-home-action', attrs: { href: grammar.interactiveHref, 'data-focus-key': 'room-grammar' } });
+  rules.appendChild(roomIcon('lp-icon-note', grammar.icon, 'learning-home-action-icon'));
+  const rulesCopy = el('span', { class: 'learning-home-action-copy' });
+  rulesCopy.appendChild(el('span', { class: 'learning-home-action-title', text: grammar.title.fb }));
+  rulesCopy.appendChild(el('span', { class: 'learning-home-action-meta', text: grammar.desc.fb }));
+  rules.appendChild(rulesCopy); actions.appendChild(rules);
   const shortCard = (readyCards || []).filter((card) => Number.isFinite(Number(card.segments)) && Number(card.segments) > 0)
     .sort((a, b) => Number(a.segments) - Number(b.segments))[0];
   if (shortCard) {
@@ -16320,6 +16338,7 @@ async function renderCorpusHub(token) {
     } else if (corpus.id === 'mytexts' && ownCount != null) count = ownCount + ' ' + tt('room.hub.textsN', 'текст(ов)');
     list.appendChild(learningHomeCorpusEntry(corpus, count));
   }
+  list.appendChild(learningHomeCorpusEntry(grammarCorpus(), ''));
   for (const published of publicCorpora) {
     if (published.dot_corpus) continue;   // dot corpora: one shelf per corpus, by category, below
     const corpus = {

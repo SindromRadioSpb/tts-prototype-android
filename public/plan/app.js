@@ -1,7 +1,7 @@
 import {$,visibilityInfo,lang,keys,language,localeNames,storage,dictionary,t,el,div,p,hint,button,select,link,library,
-  focus,confirmAction} from './ui.js?v=1109';
-import {mainPage,offerPage,welcome} from './views.js?v=1109';
-import {openPractice} from './today.js?v=1109';
+  focus,confirmAction} from './ui.js?v=1110';
+import {mainPage,offerPage,welcome} from './views.js?v=1110';
+import {openPractice,finishTopic} from './today.js?v=1110';
 
 dictionary({
   permissionMoved:'Список получателей изменился. Сверьте его перед повторным подтверждением. Введённые данные остались на экране.|The list of recipients changed. Check it before confirming again. Your edits are still on screen.|רשימת העוזרים המורשים השתנתה. בדקו אותה לפני אישור נוסף. העריכות נשמרו על המסך.',
@@ -62,8 +62,15 @@ const previousVersion=url.searchParams.get('version');
 const inspectId=url.searchParams.get('inspect');
 // A link from a start screen or a refreshed practice page.
 const topicId=url.searchParams.get('topic'),readyId=url.searchParams.get('ready');
-const wanted=/^[a-z0-9:.-]{1,80}$/.test(topicId||'')?{topic:topicId==='all'?undefined:topicId}:
-  /^[a-z0-9-]{1,80}$/.test(readyId||'')?{lesson:readyId,from:Number(url.searchParams.get('stage'))||1}:null;
+if(/^[a-z0-9:.-]{1,80}$/.test(topicId||'')){
+  // Earlier links to a topic lead to its page.
+  const page=new URL('/grammar/',location.origin);
+  if(topicId!=='all')page.searchParams.set('topic',topicId);
+  if(url.searchParams.has('lang'))page.searchParams.set('lang',lang);
+  location.replace(page.href);
+}
+const finished=url.searchParams.get('finish')==='1';
+const wanted=/^[a-z0-9-]{1,80}$/.test(readyId||'')?{lesson:readyId,from:Number(url.searchParams.get('stage'))||1}:null;
 function setLocation(){
   const here=new URL('/plan/',location.origin);
   if(url.searchParams.has('lang'))here.searchParams.set('lang',lang);
@@ -282,9 +289,9 @@ function showGuest(){
   const back=new URL('/plan/',location.origin);
   back.searchParams.set('lang',lang);
   if(/^lo_[a-f0-9]{32}$/.test(offerId))back.searchParams.set('offer',offerId);
-  else if(wanted)for(const k of ['topic','ready','stage'])if(url.searchParams.has(k))back.searchParams.set(k,url.searchParams.get(k));
-  const url='/api/auth/google/start?return='+encodeURIComponent(back.pathname+back.search)+'&mode=login';
-  screen(welcome(a,true,url),true);
+  else for(const k of ['ready','stage','finish'])if(url.searchParams.has(k))back.searchParams.set(k,url.searchParams.get(k));
+  const signIn='/api/auth/google/start?return='+encodeURIComponent(back.pathname+back.search)+'&mode=login';
+  screen(welcome(a,true,signIn),true);
 }
 async function init(){
   language(lang);headers();note.textContent=t('loading');
@@ -293,7 +300,10 @@ async function init(){
     if(!me.user||!me.csrf)return showGuest();
     session={id:me.user.id,csrf:me.csrf};
     await load(a.tab,{offer:offerId,inspect:inspectId,draft:draftId,comparison:previousVersion,initial:true});
-    if(wanted&&a.board&&!offerId&&!draftId)await openPractice(a,wanted);
+    if(a.board&&!offerId&&!draftId){
+      if(finished)await finishTopic(a);
+      else if(wanted)await openPractice(a,wanted);
+    }
   }catch(e){
     if(e.code==='SESSION')return showGuest();
     main.replaceChildren();main.setAttribute('aria-busy','false');fail(e);

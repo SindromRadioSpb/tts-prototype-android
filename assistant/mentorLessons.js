@@ -18,6 +18,9 @@ function topic(id){
   return {id:t.id,level:t.level,title:t.title_ru,rule:t.rule_ru,
     requires:t.requires.map(k=>({id:k,title:topics.get(k).title_ru}))};
 }
+// The same for every lesson, so it is not repeated in the lesson files.
+const COMMON=['До первой попытки скажи о теме не больше двух фраз, даже если ученик просил объяснить: правило разбирается на своём этапе. Не перечисляй заранее слова и формы, которые нужны в ответах.',
+  'Проверяй каждое слово ответа по буквам. Похожие по звучанию буквы (ח–כ–ה, ט–ת, א–ע, ק–כ, ב–ו, ס–ש) ученики путают чаще всего. Назови каждую такую ошибку одной фразой, даже если она не по теме урока. Если они повторяются, добавь в итог тему grammar:hebrew.spelling.same-sound.'];
 const total=l=>l.stages.reduce((n,s)=>n+s.minutes,0);
 function summary(l){
   return {id:l.id,title:l.title,title_he:l.title_he,level:l.level,goal:l.goal,minutes:total(l),
@@ -38,7 +41,7 @@ function stage(l,offset){
   if(!s)return null;
   return {lesson_id:l.id,version:l.version,title:l.title,offset,of:l.stages.length,
     stage:{id:s.id,title:s.title,minutes:s.minutes},learner:s.learner,coach_only:s.coach_only,
-    ...(offset===1?{coach_rules:l.coach_rules,grammar:l.grammar.map(topic)}:{}),
+    ...(offset===1?{coach_rules:[...l.coach_rules,...COMMON],grammar:l.grammar.map(topic)}:{}),
     next_offset:offset<l.stages.length?offset+1:null};
 }
 // A bet lesson is offered to a learner who is near this level, after the lessons of the learner's own level.

@@ -38,6 +38,22 @@ test('a learner’s own words for a topic find its card',()=>{
   assert.equal(r.topic.tasks,undefined);assert.ok(r.coach_only.tasks.length>=3);
   assert.ok(!Grammar.find('предлоги').some(t=>/nominal/.test(t.id)));
 });
+test('every sentence and form of a grammar page has its own recording, and nothing is left over',()=>{
+  const A=require('../assistant/grammarAudio');
+  const texts=A.texts(map.topics),files=fs.readdirSync(A.dir);
+  assert.ok(texts.length>400);
+  assert.deepEqual(texts.filter(s=>!A.url(s)),[],'record with scripts/premium/grammar-audio.cjs');
+  const used=new Set(texts.map(A.file));
+  assert.deepEqual(files.filter(f=>!used.has(f)),[]);
+  assert.equal(A.url('какой-то мальчик'),null);assert.equal(A.url('שָׁלוֹם לְכֻלָּם'),null);
+  for(const t of map.topics)for(const e of t.examples)assert.ok(A.url(e.he),t.id+' '+e.he);
+});
+test('a card links to its page and starts a lesson when one is asked for',()=>{
+  const r=Grammar.read({query:'итпаэль'});
+  assert.equal(r.page_url,'https://linguistpro.kolosei.com/grammar/?topic='+r.topic.id);
+  assert.match(r.instruction,/просит урок, сразу начни/);
+  assert.equal(Grammar.read({query:'похожие буквы'}).topic.id,'grammar:hebrew.spelling.same-sound');
+});
 test('unknown topics are stated, and bad input is refused',()=>{
   assert.match(Grammar.read({query:'квантовая физика'}).instruction,/no checked card/);
   assert.equal(Grammar.read({id:'grammar:hebrew.none'}).error,'GRAMMAR_TOPIC_NOT_FOUND');

@@ -1,5 +1,5 @@
-import {t,dictionary,lang,el,div,p,hint,heading,eyebrow,row,card,badge,button,link,text,minutes,info,input,fold} from './ui.js?v=1109';
-import {journalForm} from './journal.js?v=1109';
+import {t,dictionary,lang,el,div,p,hint,heading,eyebrow,row,card,badge,button,link,text,minutes,info,input,fold} from './ui.js?v=1110';
+import {journalForm} from './journal.js?v=1110';
 
 // A session on the site itself: one next step, a drill or a ready lesson, and a confirmed summary.
 dictionary({
@@ -22,7 +22,7 @@ dictionary({
   repeatWords:'Повторить слова|Review words|חזרה על מילים',
   repeatWordsHint:'В Читальном зале, в разделе «Сегодня».|In the Reading room, under Today.|באולם הקריאה, תחת ״היום״.',
   allTopics:'Все темы грамматики|All grammar topics|כל נושאי הדקדוק',
-  topicsAbout:'32 темы от алефа до бет, в порядке изучения.|32 topics from alef to bet, in study order.|32 נושאים מאלף עד בית, לפי סדר הלימוד.',
+  topicsAbout:'Темы от алефа до бет, в порядке изучения.|Topics from alef to bet, in study order.|נושאים מאלף עד בית, לפי סדר הלימוד.',
   russianContent:'Объяснения и задания пока на русском языке.|Explanations and exercises are in Russian for now.|ההסברים והתרגילים בינתיים ברוסית.',
   examples:'Примеры|Examples|דוגמאות',
   usualMistakes:'Частые ошибки|Usual mistakes|טעויות נפוצות',
@@ -57,20 +57,28 @@ dictionary({
   goOnLesson:'Продолжить урок с этапа {0}.|Continue the lesson from stage {0}.|להמשיך את השיעור משלב {0}.',
   practiceGone:'Такой темы или урока нет.|This topic or lesson does not exist.|הנושא או השיעור אינו קיים.'
 });
-// Russian study text with Hebrew words inside: each Hebrew run is isolated, so lists and punctuation keep their order.
-const ru=(s,tag='p',cls='')=>el(tag,{lang:'ru',dir:'ltr',class:cls},String(s).split(/([\u05d0-\u05ea][\u0591-\u05f4]*(?:[ -]?[\u05d0-\u05ea][\u0591-\u05f4]*)*)/)
+// Russian study text with Hebrew words inside: each Hebrew run is isolated (a gap to fill belongs to it), so lists and punctuation keep their order.
+export const ru=(s,tag='p',cls='')=>el(tag,{lang:'ru',dir:'ltr',class:cls},String(s).split(/([\u05d0-\u05ea][\u0591-\u05f4]*(?:(?: _+ |[ -])?[\u05d0-\u05ea][\u0591-\u05f4]*)*)/)
   .map((x,i)=>i%2?el('bdi',{lang:'he',dir:'rtl'},x):x));
+// Grammar topics have their own pages, open without an account.
+export const topicHref=id=>{
+  const q=new URLSearchParams();
+  if(id)q.set('topic',id);
+  if(new URL(location.href).searchParams.has('lang'))q.set('lang',lang);
+  return '/grammar/'+(q.size?'?'+q:'');
+};
 const title=x=>text(lang==='he'&&x.title_he||x.title);
 const name=x=>lang==='he'&&x.title_he||x.title;
-const hebrew=(s,tag='p')=>el(tag,{lang:'he',dir:'rtl',class:'hebrew'},s);
+export const hebrew=(s,tag='p')=>el(tag,{lang:'he',dir:'rtl',class:'hebrew'},s);
 const why=x=>({
   topic:()=>t('whyTopic'),step:()=>t('whyStep'),text:()=>t('whyText',x.line),
   lesson:()=>x.from>1?t('whyFrom',x.from,x.of):t('whyLesson')+(x.level_unknown?' '+t('lessonLevel',t(x.level))+'.':'')
 })[x.kind]();
 function starter(a,x,cls){
   if(x.kind==='text')return link(t('open'),x.link,'btn '+cls,null,true);
+  if(x.kind==='topic')return link(t('begin'),topicHref(x.id),'btn '+cls);
   if(x.kind==='step')return button(t('begin'),()=>a.go('today'),cls);
-  return button(t('begin'),()=>openPractice(a,x.kind==='lesson'?{lesson:x.id,from:x.from}:{topic:x.id}),cls);
+  return button(t('begin'),()=>openPractice(a,{lesson:x.id,from:x.from}),cls);
 }
 const option=(a,x)=>div('listRow',div('grow',title(x),hint(why(x))),starter(a,x,'secondary'));
 
@@ -90,11 +98,11 @@ export function sessionPanel(a,{plan=false}={}){
     }
     if(!root.isConnected)return;
     root.setAttribute('aria-busy','false');
-    const warm=data.warm_up,topicsLink=button(t('allTopics'),()=>openPractice(a,{}),'quiet');
+    const warm=data.warm_up,topicsLink=link(t('allTopics'),topicHref(),'btn quiet');
     const warmWhy=warm&&t(warm.again?'whyAgain':'whyCheck');
     if(plan){
       root.replaceChildren(...(warm?[card(eyebrow(t('warmupTitle')),el('h2',{},title(warm)),hint(warmWhy),warm.mistake&&text(warm.mistake,'p'),
-        row(button(t('begin'),()=>openPractice(a,{topic:warm.id}),'secondary','play'),topicsLink))]:[card(row(topicsLink),hint(t('topicsAbout')))]));
+        row(link(t('begin'),topicHref(warm.id),'btn secondary','play'),topicsLink))]:[card(row(topicsLink),hint(t('topicsAbout')))]));
       return;
     }
     const lead=warm||data.items[0],others=data.items.filter(x=>x!==lead);
@@ -102,20 +110,20 @@ export function sessionPanel(a,{plan=false}={}){
     root.replaceChildren(
       lead?div('hero',div('visual'),div('heroBody',eyebrow(t('sessionToday')+' · '+minutes(data.minutes)),
         el('h1',{class:'lessonHeadline'},title(lead)),p(warm?warmWhy:why(lead),'briefTask'),
-        row(warm?button(t('begin'),()=>openPractice(a,{topic:warm.id}),'accent','play'):starter(a,lead,'accent')))):null,
+        row(warm?link(t('begin'),topicHref(warm.id),'btn accent','play'):starter(a,lead,'accent')))):null,
       card(choices,others.length>0&&heading(t('alsoToday')),others.map(x=>option(a,x)),
         data.due>0&&div('listRow',div('grow',text(t('repeatWords')),hint(t('repeatWordsHint'))),link(t('openIt'),'/library.html','btn secondary',null,true)),
-        div('listRow',div('grow',text(t('allTopics')),hint(t('topicsAbout'))),button(t('openIt'),()=>openPractice(a,{}),'secondary'))));
+        div('listRow',div('grow',text(t('allTopics')),hint(t('topicsAbout'))),link(t('openIt'),topicHref(),'btn secondary'))));
     if(focusTime)root.querySelector('.timeChoice[aria-pressed=true]')?.focus();
   }
   queueMicrotask(()=>load());
   return root;
 }
 
-const plain=s=>String(s).normalize('NFKD').replace(/[\u0591-\u05bd\u05bf-\u05c7\u0300-\u036f]/g,'').replace(/[\u05be-]/g,' ')
+export const plain=s=>String(s).normalize('NFKD').replace(/[\u0591-\u05bd\u05bf-\u05c7\u0300-\u036f]/g,'').replace(/[\u05be-]/g,' ')
   .replace(/[^\p{L}\p{N}\s]/gu,'').replace(/\s+/g,' ').trim().toLowerCase();
 // One exercise. An exact match is marked by the page, anything else by the learner after seeing the sample.
-function exercise(a,{ask,he,answers,hints=[],errors={},note},done){
+export function exercise(a,{ask,he,answers,hints=[],errors={},note,extra},done){
   const answer=input('answer','',{'aria-label':t('yourAnswer'),placeholder:t('yourAnswer'),maxlength:300,autocapitalize:'off',spellcheck:'false'});
   const feedback=div('stack feedback');feedback.setAttribute('role','status');
   const tools=div('actions');
@@ -125,7 +133,7 @@ function exercise(a,{ask,he,answers,hints=[],errors={},note},done){
     closed=true;answer.readOnly=true;tools.remove();a.mark();
     done({ok,ask:ask||he});
   };
-  const samples=()=>answers.map(x=>/[א-ת]/.test(x)?hebrew(x):text(x,'p'));
+  const samples=()=>[...answers.map(x=>/[א-ת]/.test(x)?hebrew(x):text(x,'p')),extra?.()||''];
   function reveal(){
     const verdict=row(button(t('mineRight'),()=>{verdict.replaceWith(badge(t('right'),'positive'));settle(!peeked);},'secondary'),
       button(t('mineWrong'),()=>{verdict.replaceWith(badge(t('marked'),'amber'));settle(false);},'quiet'));
@@ -153,11 +161,11 @@ function exercise(a,{ask,he,answers,hints=[],errors={},note},done){
   answer.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();test();}};
   return div('exercise',ask&&ru(ask,'p','ask'),he&&hebrew(he),answer,tools,feedback);
 }
-function table(caption,cells,labels=x=>x){
+export function table(caption,cells,labels=x=>x){
   return el('table',{class:'forms'},el('caption',{},caption),el('tbody',{},Object.entries(cells).map(([k,v])=>
     el('tr',{},el('th',{scope:'row',dir:'auto'},labels(k)),el('td',{lang:'he',dir:'rtl'},v)))));
 }
-const mistakes=list=>list.map(x=>div('note',el('p',{lang:'he',dir:'rtl',class:'hebrew'},el('s',{},x.wrong),' ',el('strong',{},x.right)),
+export const mistakes=list=>list.map(x=>div('note',el('p',{lang:'he',dir:'rtl',class:'hebrew'},el('s',{},x.wrong),' ',el('strong',{},x.right)),
   ru(x.why_ru||x.why,'p','hint')));
 
 const address=params=>{
@@ -166,21 +174,23 @@ const address=params=>{
   for(const [k,v] of Object.entries(params))here.searchParams.set(k,v);
   history.replaceState(null,'',here.href);
 };
-export async function openPractice(a,{topic,lesson,from=1}){
+export async function openPractice(a,{lesson,from=1}){
   if(a.busy)return;
   let data;
-  try{data=await a.request('/practice'+(topic?'?topic='+encodeURIComponent(topic):lesson?'?lesson='+encodeURIComponent(lesson):''));}
+  try{data=await a.request('/practice?lesson='+encodeURIComponent(lesson));}
   catch(e){return a.fail(e);}
   const started=Date.now();
-  const opened=await a.open('practice',()=>data.topic?topicPage(a,data.topic,started):data.lesson?lessonPage(a,data.lesson,from,started):topicList(a,data.topics,data.lessons));
-  if(opened!==false)address(topic?{topic}:lesson?{ready:lesson,stage:from}:{topic:'all'});
+  const opened=await a.open('practice',()=>lessonPage(a,data.lesson,from,started));
+  if(opened!==false)address({ready:lesson,stage:from});
 }
 const top=(a,...nodes)=>div('intro',row(button(t('back'),()=>a.go('today'),'quiet')),...nodes,lang!=='ru'&&info(t('russianContent')));
-const lessonRow=(a,x)=>div('listRow',div('grow',title(x),hint(t('lessonLevel',t(x.level)))),button(t('begin'),()=>openPractice(a,{lesson:x.id}),'secondary',null,{'aria-label':t('begin')+' · '+name(x)}));
-function topicList(a,topics,lessons){
-  const levels=[...new Set(topics.map(x=>x.level))];
-  return div('stack',top(a,heading(t('allTopics'),1),hint(t('topicsAbout'))),card(heading(t('readyLessons')),lessons.map(x=>lessonRow(a,x))),levels.map(level=>card(heading(t(level)),
-    topics.filter(x=>x.level===level).map(x=>div('listRow',div('grow',title(x)),button(t('openIt'),()=>openPractice(a,{topic:x.id}),'secondary',null,{'aria-label':t('openIt')+' · '+name(x)}))))));
+// A topic finished on its own page arrives here as a draft of this tab. Only its known fields are shown.
+export async function finishTopic(a){
+  let draft=null;
+  try{draft=JSON.parse(sessionStorage.getItem('lp.study.result'));sessionStorage.removeItem('lp.study.result');}catch{/* nothing to confirm */}
+  const r=draft?.result;
+  if(!r||typeof r.summary!=='string'||!Array.isArray(r.topics)||!(Date.now()-draft.at<6*3600000))return;
+  await finish(a,r,Date.now());
 }
 async function finish(a,result,started){
   let facts=null;
@@ -190,22 +200,6 @@ async function finish(a,result,started){
   a.open('result',()=>journalForm(a,{payload:{result:{...result,...(spent>0&&spent<=180?{minutes:spent}:{})},facts}}));
 }
 const short=(s,max)=>s.length>max?s.slice(0,max-1)+'…':s;
-function topicPage(a,x,started){
-  const marks=new Map();
-  const save=()=>{
-    const all=[...marks.values()],good=all.filter(m=>m.ok).length,bad=all.find(m=>!m.ok);
-    const ok=all.length===x.tasks.length&&!bad;
-    finish(a,{summary:all.length?t('topicDone',name(x),good,all.length):t('topicRead',name(x)),next_step:all.length&&!ok?t('repeatTopic',name(x)):'',
-      topics:all.length?[{id:x.id,title:x.title,title_he:x.title_he,status:ok?'ok':'again',...(bad?{mistake:short(bad.ask,160)}:{})}]:[]},started);
-  };
-  return div('stack',top(a,eyebrow(t('lessonLevel',t(x.level))),el('h1',{},title(x))),
-    card(ru(x.rule),heading(t('examples'),2),x.examples.map(e=>div('pair',hebrew(e.he),text(e.ru,'p','hint'))),
-      x.mistakes.length>0&&[heading(t('usualMistakes'),2),mistakes(x.mistakes)],
-      x.forms.length>0&&fold(t('formTables'),div('tables',x.forms.map(f=>table(el('span',{},el('bdi',{lang:'he',dir:'rtl'},f.word),' · ',text(f.meaning)),f.table))))),
-    card(heading(t('exercises')),hint(t('niqqudFree')),x.tasks.map((k,i)=>exercise(a,{ask:k.ask_ru,answers:[k.answer,...(k.also||[])]},m=>marks.set(i,m)))),
-    x.lessons.length>0&&card(heading(t('readyLessons')),x.lessons.map(l=>lessonRow(a,l))),
-    div('formActions',row(button(t('finishSession'),save,'primary','success'))));
-}
 function lessonPage(a,x,from,started){
   const root=div('stack'),marks=new Map();
   let at=Math.min(Math.max(1,Math.trunc(+from)||1),x.stages.length),reached=at;

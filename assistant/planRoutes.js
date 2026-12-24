@@ -8,6 +8,7 @@ const {createToday}=require('./todaySession');
 const {createSessionFacts,memory}=require('./studyJournal');
 const Lessons=require('./mentorLessons');
 const Grammar=require('./grammarTopics');
+const Audio=require('./grammarAudio');
 const {limit:limits,integer,PlanError,guard,snapshot,object,program,materialLink,fail}=require('./planModel');
 
 function mount({app,gate,limiter,selectionLimiter,json,db,origin,studyProfile,publicDirectory,guides}) {
@@ -50,19 +51,39 @@ function mount({app,gate,limiter,selectionLimiter,json,db,origin,studyProfile,pu
   const ready=({id,level,title,title_he,goal})=>({id,level,title,title_he,goal});
   // Public study content for a session without a chat: the same cards and lessons that assistants use.
   app.get(api+'/practice',limiter,handler(false,async(_user,req)=>{
-    const {topic,lesson}=req.query;
+    const {lesson}=req.query;
     if(lesson!==undefined){
       const found=Lessons.lessons.find(l=>l.id===lesson);
       if(!found)fail('PRACTICE_NOT_FOUND',404);
       const {id,level,title,title_he,goal,grammar,stages}=found;
       return {ok:true,lesson:{id,level,title,title_he,goal,stages,grammar:grammar.map(Lessons.topic)}};
     }
-    if(topic===undefined)return {ok:true,topics:Lessons.map.topics.map(({id,level,title_ru,title_he})=>({id,level,title:title_ru,title_he})),
-      lessons:Lessons.lessons.map(ready)};
-    const card=typeof topic==='string'&&topic.length<=80?Grammar.read({id:topic}):null;
-    if(!card?.ok||!card.topic)fail('PRACTICE_NOT_FOUND',404);
-    return {ok:true,topic:{...card.topic,tasks:card.coach_only.tasks,
-      lessons:Lessons.lessons.filter(l=>l.grammar.includes(topic)).map(ready)}};
+    fail('PRACTICE_NOT_FOUND',404);
+  }));
+  // The grammar pages are open to everyone and hold no learner data.
+  const said=he=>({he,audio:Audio.url(he)});
+  const contents=Lessons.map.topics.map(t=>({id:t.id,level:t.level,title:t.title_ru,title_he:t.title_he,find:Grammar.words(t.id),
+    lesson:Lessons.lessons.some(l=>l.grammar.includes(t.id))}));
+  const pages=new Map(Lessons.map.topics.map((t,i)=>{
+    const card=Grammar.read({id:t.id}),near=x=>x&&{id:x.id,title:x.title,title_he:x.title_he};
+    return [t.id,{ok:true,topic:{...card.topic,number:i+1,of:contents.length,
+      requires:t.requires.map(id=>near(contents.find(x=>x.id===id))),previous:near(contents[i-1])||null,next:near(contents[i+1])||null,
+      examples:t.examples.map(x=>({...x,...said(x.he)})),
+      forms:card.topic.forms.map(f=>({...f,table:Object.entries(f.table).map(([label,he])=>({label,...said(he)}))})),
+      tasks:t.tasks.map(k=>({...k,audio:Audio.url(k.answer)})),
+      lessons:Lessons.lessons.filter(l=>l.grammar.includes(t.id)).map(ready),sources:card.sources}}];
+  }));
+  app.get('/api/grammar',limiter,(req,res)=>{
+    const {topic}=req.query;
+    res.set('Cache-Control','public, max-age=300');
+    if(topic===undefined)return res.json({ok:true,topics:contents});
+    const page=typeof topic==='string'&&pages.get(topic);
+    return page?res.json(page):res.status(404).json({ok:false,error:'GRAMMAR_TOPIC_NOT_FOUND'});
+  });
+  // The learner's own marks for these pages, from confirmed sessions only.
+  app.get(api+'/topics',limiter,handler(false,async user=>{
+    const {plan,journal}=await plans.ownerState(user);
+    return {ok:true,marks:memory(plan,journal,Date.now()).topics.map(({id,status,at,mistake})=>({id,status,at,...(mistake?{mistake}:{})}))};
   }));
   app.get(api+'/facts',limiter,handler(false,async user=>({ok:true,facts:await plans.facts(user)})));
   app.get(api+'/recipients',limiter,handler(false,user=>plans.recipients(user)));

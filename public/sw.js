@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.1109";
+const CACHE_VERSION = "v3.11.1110";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -192,7 +192,7 @@ const PRECACHE_URLS = [
   "/db/fresh-media-hall-session.mjs?v=1",
   "/db/fresh-media-snapshot.mjs?v=1",
   "/db/fresh-media-receipt.mjs?v=1",
-  "/js/library-ui.js?v=1108",
+  "/js/library-ui.js?v=1110",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-reader.js?v=912",
@@ -475,23 +475,26 @@ const PRECACHE_URLS = [
   "/js/studio-topics.js?v=1009",
   "/js/studio-catalog.js?v=1108",
   "/plan/index.html",
-  "/plan/program.js?v=1109",
-  "/plan/ui.js?v=1109",
-  "/plan/views.js?v=1109",
-  "/plan/journal.js?v=1109",
-  "/plan/today.js?v=1109",
-  "/plan/continuity.js?v=1109",
-  "/plan/agenda.js?v=1109",
-  "/plan/position.js?v=1109",
-  "/plan/calendar.js?v=1109",
-  "/plan/adapt.js?v=1109",
-  "/plan/insights.js?v=1109",
-  "/plan/editor.js?v=1109",
-  "/plan/adaptive.js?v=1109",
-  "/plan/picker.js?v=1109",
-  "/plan/session.js?v=1109",
-  "/plan/app.js?v=1109",
-  "/plan/plan.css?v=1109",
+  "/plan/program.js?v=1110",
+  "/plan/ui.js?v=1110",
+  "/plan/views.js?v=1110",
+  "/plan/journal.js?v=1110",
+  "/plan/today.js?v=1110",
+  "/plan/continuity.js?v=1110",
+  "/plan/agenda.js?v=1110",
+  "/plan/position.js?v=1110",
+  "/plan/calendar.js?v=1110",
+  "/plan/adapt.js?v=1110",
+  "/plan/insights.js?v=1110",
+  "/plan/editor.js?v=1110",
+  "/plan/adaptive.js?v=1110",
+  "/plan/picker.js?v=1110",
+  "/plan/session.js?v=1110",
+  "/plan/app.js?v=1110",
+  "/plan/plan.css?v=1110",
+  "/grammar/index.html",
+  "/grammar/grammar.js?v=1110",
+  "/grammar/grammar.css?v=1110",
   "/chatgpt/materials.js?v=1094",
   "/chatgpt/studio-picker.js?v=1094",
   "/db/local-db.js?v=1086",
@@ -675,6 +678,13 @@ self.addEventListener("fetch", (event) => {
       .catch(async () => (await caches.open(PRECACHE)).match('/plan/index.html')));
     return;
   }
+  if (url.pathname === '/grammar/' || url.pathname === '/grammar/index.html') {
+    event.respondWith(fetch('/grammar/index.html', { cache: 'no-cache' })
+      .catch(async () => (await caches.open(PRECACHE)).match('/grammar/index.html')));
+    return;
+  }
+  // Short recordings with permanent names. Safari asks for byte ranges, which CacheStorage cannot answer.
+  if (url.pathname.startsWith('/data/grammar/')) return;
   if (url.pathname === '/library.html' && /^plan:pm_/.test(url.searchParams.get('open') || '')) {
     event.respondWith(fetch(req).catch(async () => (await caches.open(PRECACHE)).match('/library.html')));
     return;

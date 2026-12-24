@@ -21,7 +21,8 @@ const plain=s=>String(s||'').normalize('NFD').replace(/[\u0591-\u05c7]/g,'').toL
 // Everyday names of the topics that their titles do not contain.
 const NAMES={'construct.smichut':'смихут сочетание существительных','object-marker.et':'эт прямое дополнение винительный','possession.shel':'притяжательные местоимения мой твой','existence.yesh-ein':'у меня есть еш эйн',
   'preposition.inflected-singular':'местоименные суффиксы предлоги со мной мне меня','preposition.inflected-plural':'местоименные суффиксы предлоги обо мне ко мне','binyan.piel':'пиель','binyan.hifil':'хифиль hифиль','binyan.hitpael':'хитпаэль hитпаэль возвратные глаголы','binyan.nifal':'нифъаль',
-  'binyan.overview':'пааль пуаль уфаль','imperative.requests':'повелительное наклонение императив','infinitive.after-modal':'инфинитив','clause.she':'придаточные союзы','comparison.degrees':'сравнение степени','reflexive.atzmi':'возвратные местоимения','demonstrative.ze-zot-ele':'указательные местоимения'};
+  'binyan.overview':'пааль пуаль уфаль','imperative.requests':'повелительное наклонение императив','infinitive.after-modal':'инфинитив','clause.she':'придаточные союзы','comparison.degrees':'сравнение степени','spelling.same-sound':'орфография правописание омофоны похожие буквы ошибки письме перепутал',
+  'reflexive.atzmi':'возвратные местоимения','demonstrative.ze-zot-ele':'указательные местоимения'};
 const texts=new Map(map.topics.map(t=>[t.id,plain(t.title_ru+' '+t.title_he+' '+(NAMES[t.id.replace('grammar:hebrew.','')]||''))]));
 // Word beginnings are enough: Russian endings differ between a question and a title.
 function find(query){
@@ -31,11 +32,12 @@ function find(query){
   const best=Math.max(0,...scored.map(x=>x.n));
   return scored.filter(x=>x.n===best).map(x=>x.t);
 }
+const SITE='https://linguistpro.kolosei.com';
 const line=t=>({id:t.id,level:t.level,title:t.title_ru});
 function card(t){
   const ready=lessons.filter(l=>l.grammar.includes(t.id)).map(l=>({title:l.title,level:l.level,start:{tool:'read_learning_plan',arguments:{lesson:l.id,offset:1}}}));
   const book=s=>map.references[s.ref].title_ru+', с. '+s.pages;
-  return {ok:true,topic:{...line(t),title_he:t.title_he,rule:t.rule_ru,
+  return {ok:true,page_url:SITE+'/grammar/?topic='+t.id,topic:{...line(t),title_he:t.title_he,rule:t.rule_ru,
     forms:t.forms.map(f=>({word:f.word,meaning:f.meaning_ru,table:Object.fromEntries(Object.entries(f.cells).map(([k,he])=>[label(k),he]))})),
     examples:t.examples,mistakes:t.mistakes,requires:t.requires.map(id=>line(topics.get(id))),
     next:map.topics.filter(x=>x.requires.includes(t.id)).map(line)},
@@ -43,7 +45,9 @@ function card(t){
     sources:t.sources.filter(s=>s.kind==='textbook').map(book),
     instruction:'Не пересказывай карточку целиком. Начни с одного примера и спроси, что ученик замечает, затем дай правило одной-двумя фразами и задания по одному. '+
       'Ответы из coach_only не показывай до попытки. answer и also — образцы: равноценный верный ответ тоже засчитывай. Формы бери из таблиц. Свои примеры давай на эту же тему и называй своими. '+
-      'Если ошибка связана с темой из requires, сначала вернись к ней.'+(ready.length?' Если ученику нужно больше практики, предложи урок из ready_lessons.':'')};
+      'Если ошибка связана с темой из requires, сначала вернись к ней.'+
+      (ready.length?' Если ученик просит урок, сразу начни урок из ready_lessons: правило объясняется внутри него. В остальных случаях предложи его, когда нужно больше практики.':'')+
+      ' page_url — эта тема на сайте, с озвучкой примеров и заданиями: дай ссылку, если ученик хочет послушать или повторить сам.'};
 }
 function read(args={}){
   if(!args||typeof args!=='object'||Array.isArray(args)||Object.keys(args).some(k=>!['id','query'].includes(k)||typeof args[k]!=='string'||args[k].length>80))return {ok:false,error:'BAD_GRAMMAR_REQUEST'};
@@ -59,4 +63,4 @@ function read(args={}){
   }
   return {ok:true,topics:map.topics.map(line),instruction:'Topics are in study order. Read one with its id.'};
 }
-module.exports={tool,read,find,label};
+module.exports={tool,read,find,label,words:id=>texts.get(id)};

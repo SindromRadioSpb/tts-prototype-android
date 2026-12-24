@@ -297,9 +297,15 @@ async function siteSession(){
   await page.goto(base+'/plan/?lang=ru');
   await page.locator('.hero').getByText('Завтрашняя встреча',{exact:false}).waitFor();
   await fits(page,'site-today');
-  await page.locator('.session .listRow').filter({hasText:'Все темы грамматики'}).getByRole('button').click();
-  await page.getByText('Итпаэль',{exact:false}).first().waitFor();await fits(page,'site-topics');
-  await page.goto(base+'/plan/?lang=ru&topic=grammar:hebrew.binyan.hitpael');
+  await page.locator('.session .listRow').filter({hasText:'Все темы грамматики'}).getByRole('link').click();
+  await page.waitForURL(/\/grammar\//);
+  await page.locator('.topicCard').filter({hasText:'Итпаэль'}).waitFor();await fits(page,'grammar-list');
+  await page.locator('[name=q]').fill('будущее время');
+  assert.equal(await page.locator('.topicCard').count(),1);
+  await page.locator('[name=q]').fill('квант');await page.getByText('Такой темы пока нет.').waitFor();
+  const old=await page.goto(base+'/plan/?lang=ru&topic=grammar:hebrew.spelling.same-sound');assert.equal(old.status(),200);
+  await page.waitForURL(/\/grammar\/\?topic=.*same-sound/);await page.locator('.sentence').first().waitFor();await fits(page,'grammar-letters');
+  await page.goto(base+'/grammar/?lang=ru&topic=grammar:hebrew.binyan.hitpael');
   const task=n=>page.locator('.exercise').nth(n);
   await task(0).locator('input').fill('היא התקשרה');await page.keyboard.press('Enter');
   await task(0).getByText('Верно',{exact:true}).waitFor();
@@ -308,8 +314,16 @@ async function siteSession(){
   await task(2).getByRole('button',{name:'Показать ответ'}).click();
   await task(2).getByText('Отмечено: повторить').waitFor();
   await page.locator('details summary').filter({hasText:'Таблицы форм'}).click();
-  await fits(page,'site-topic');
-  await b('Закончить и сохранить').click();
+  await fits(page,'grammar-topic');
+  // The recording really plays: a file, a type the browser accepts and a policy that lets it through.
+  const heard=page.waitForResponse(r=>r.url().includes('/data/grammar/he-v1-'));
+  await page.locator('.sentence .play').first().click();
+  assert.ok([200,206].includes((await heard).status()));
+  await page.locator('.sentence .play[aria-pressed=true]').first().waitFor();
+  await page.locator('.sentence .play[aria-pressed=false]').first().waitFor();
+  await page.waitForFunction(()=>!document.querySelector('.play[aria-pressed=true]'),null,{timeout:15000});
+  assert.equal(await page.locator('.play[data-failed]').count(),0);
+  await b('Закончить и сохранить').click();await page.waitForURL(/\/plan\//);
   await page.locator('main form').waitFor();
   assert.match(await field(page,'summary').inputValue(),/Верно 1 из 3/);
   await fits(page,'site-journal');
@@ -317,8 +331,20 @@ async function siteSession(){
   await page.goto(base+'/plan/?lang=ru');
   await page.locator('.hero').getByText('В прошлый раз здесь были ошибки.').waitFor();
   await fits(page,'site-warmup');
+  // A guest reads the same pages and has no marks.
+  const open=await context(safari,390,'ru'),g=await open.newPage();
+  await g.goto(base+'/grammar/?lang=ru');await g.locator('.topicCard').first().waitFor();
+  assert.equal(await g.locator('.badge.amber').count(),0);
+  await g.locator('.topicCard').filter({hasText:'Итпаэль'}).click();
+  await g.locator('.exercise').nth(0).locator('input').fill('היא התקשרה');await g.keyboard.press('Enter');
+  await g.getByText('Верно',{exact:true}).waitFor();await fits(g,'grammar-guest');
+  await g.getByRole('button',{name:'Закончить и сохранить'}).click();
+  assert.match(await g.locator('a[href^="/api/auth/google/start"]').getAttribute('href'),/finish%3D1/);
+  await open.close();
   // The start screens name the same step.
   await page.goto(base+'/library.html');
+  await page.locator('.learning-corpus-entry[href="/grammar/"]').waitFor({timeout:30000});
+  await page.locator('.learning-home-action[href="/grammar/"]').waitFor();
   const line=page.locator('.learning-home-action[href="/plan/"]');
   await line.getByText('Повторить: Итпаэль',{exact:false}).waitFor({timeout:30000});
   await page.screenshot({path:path.join(out,'site-room.png')});
@@ -331,7 +357,9 @@ async function siteSession(){
     const small=await context(browser,width,lang,true);await small.addCookies(await c.cookies());
     const s=await small.newPage();
     await s.goto(base+'/plan/?lang='+lang);await s.locator('.session .timeChoice[aria-pressed=true]').waitFor();await fits(s,'site-today-'+width);
-    await s.goto(base+'/plan/?lang='+lang+'&topic=grammar:hebrew.binyan.hitpael');await s.locator('.exercise').first().waitFor();await fits(s,'site-topic-'+width);
+    await s.goto(base+'/grammar/?lang='+lang+'&topic=grammar:hebrew.binyan.hitpael');await s.locator('.exercise').first().waitFor();
+    await s.locator('.badge.amber').first().waitFor();await s.locator('details').first().evaluate(d=>{d.open=true;});await fits(s,'grammar-topic-'+width);
+    await s.goto(base+'/grammar/?lang='+lang);await s.locator('.topicCard .badge.amber').waitFor();await fits(s,'grammar-list-'+width);
     await s.goto(base+'/plan/?lang='+lang+'&ready=bet-tomorrow-meeting');
     for(let stage=1;stage<=6;stage++){
       await s.locator('.eyebrow').filter({hasText:new RegExp(stage+'.*6')}).waitFor();
