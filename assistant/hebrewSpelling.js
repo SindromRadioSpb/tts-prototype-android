@@ -30,12 +30,12 @@ function word(w){
     const consonant=(x.c==='ו'&&!mater[i]&&(x.m||letter(next)))||(x.c==='י'&&x.m.length>0);
     const beside=before&&mater[i-1]||next&&mater[i+1]; // טיול, קיוו
     out+=x.c;
-    if(consonant&&!being&&!(i>0&&joined(i))&&!(x.c==='י'&&next?.c==='י'&&!next.m)&&i>0&&letter(next)&&!beside&&!out.endsWith(x.c+x.c))out+=x.c;
+    if(consonant&&!being&&!(x.c==='י'&&has(before,QUBUTS))&&!(i>0&&joined(i))&&!(x.c==='י'&&next?.c==='י'&&!next.m)&&i>0&&letter(next)&&!beside&&!out.endsWith(x.c+x.c))out+=x.c;
     if(!letter(next))return;
     const agid=i===0&&x.c==='ה'&&has(next,DAGESH)&&/[\u05b4\u05b7]/.test(next.m); // הגיד, הגעתי
-    if(has(x,HIRIK)&&!agid&&next.c!=='י'&&(has(next,DAGESH)||VOWEL.test(next.m)))out+='י';
+    if(has(x,HIRIK)&&!agid&&next.c!=='י'&&(has(next,DAGESH)||VOWEL.test(next.m)||mater[i+2]&&!has(next,'\u05b0')))out+='י';
     // בֵּרֵךְ, תֵּאֵר: the lengthened vowel of piel is still written with a yod.
-    if(i===0&&!descend&&has(x,TSERE)&&/[רא]/.test(next.c)&&(has(next,TSERE)||has(next,'\u05b7')||has(next,'\u05b0')||has(next,'\u05b2')||mater[i+2])&&a.length>2)out+='י';
+    if(i===0&&!descend&&x.c!=='ה'&&has(x,TSERE)&&/[רא]/.test(next.c)&&(has(next,TSERE)||has(next,'\u05b7')||has(next,'\u05b0')||has(next,'\u05b2')||mater[i+2])&&a.length>2)out+='י';
     if(has(x,QUBUTS)||has(x,HOLAM)&&!mater[i]&&next.c!=='ו'&&!(next.c==='ה'&&!letter(a[i+2]))&&(next.c!=='א'||!letter(a[i+2])&&i>0)&&x.c!=='ו')out+='ו';
   });
   return out.replace(MARKS,'');

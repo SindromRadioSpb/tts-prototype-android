@@ -415,7 +415,7 @@
       "id": "grammar:hebrew.present.agreement",
       "level": "alef",
       "title_ru": "Настоящее время: четыре формы",
-      "title_he": "זְמַן הוֹוֶה",
+      "title_he": "זְמַן הֹוֶה",
       "requires": [
         "grammar:hebrew.pronoun.nominal-sentence",
         "grammar:hebrew.noun.gender-number"
@@ -1145,7 +1145,7 @@
       "id": "grammar:hebrew.past.person-suffixes",
       "level": "alef_plus",
       "title_ru": "Прошедшее время: лицо видно по окончанию",
-      "title_he": "זְמַן עָבַר",
+      "title_he": "זְמַן עָבָר",
       "requires": [
         "grammar:hebrew.present.agreement"
       ],
@@ -2266,7 +2266,9 @@
           "answer": "הֵם יַזְמִינוּ אוֹתָנוּ."
         }
       ],
-      "lessons": [],
+      "lessons": [
+        "bet-surprise-party"
+      ],
       "sources": [
         {
           "kind": "textbook",
