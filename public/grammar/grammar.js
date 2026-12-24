@@ -1,6 +1,6 @@
 import {$,t,dictionary,lang,keys,language,localeNames,storage,el,div,p,hint,heading,eyebrow,row,card,badge,button,link,text,input,
-  select,fold,info,icon,date,sections} from '/plan/ui.js?v=1122';
-import {exercise,choice,grid,sorting,table,mistakes,ru,hebrew,plain,topicHref} from '/plan/today.js?v=1122';
+  select,fold,info,icon,date,sections} from '/plan/ui.js?v=1123';
+import {exercise,choice,grid,sorting,table,mistakes,ru,hebrew,plain,topicHref} from '/plan/today.js?v=1123';
 
 // Grammar of the Reading room: the same cards a tutor uses, open to everyone.
 // Marks of a signed-in learner come from confirmed sessions; answers leave this page only as a summary to confirm.
@@ -85,9 +85,9 @@ function chrome(){
     storage.put('lp.plan.theme',page.dataset.theme);
     dark.setAttribute('aria-pressed',String(page.dataset.theme==='dark'));
   },'quiet','theme',{'aria-label':t('themeButton'),title:t('themeButton'),'aria-pressed':String(page.dataset.theme==='dark')});
-  $('header').replaceChildren(div('top',link('LinguistPro','/','brand','mark-product'),link(t('room'),'/library.html','backAssistant','mark-room'),div('options',dark,picker)));
+  $('header').replaceChildren(div('top',link('LinguistPro','/','brand','mark-product'),link(t('room'),'/library.html','backAssistant','mark-room'),link(t('assistantTab'),'/assistant.html?plan_access=2','backAssistant next','mark-mentor'),div('options',dark,picker)));
   $('nav').setAttribute('aria-label',t('sections'));$('nav').replaceChildren(...sections('grammar'));
-  $('footer').replaceChildren(row(link(t('room'),'/library.html','quiet','mark-room')),
+  $('footer').replaceChildren(row(link(t('room'),'/library.html','quiet','mark-room'),link(t('assistantTab'),'/assistant.html?plan_access=2','quiet','mark-mentor')),
     row(link(t('privacyLink'),'/privacy.html','quiet')));
 }
 async function get(url,csrf){

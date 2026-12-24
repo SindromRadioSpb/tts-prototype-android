@@ -1,15 +1,15 @@
 import {Core,lang,dictionary,t,el,div,p,hint,heading,eyebrow,row,card,badge,button,link,ref,date,fullDate,minutes,material,text,
-  library,fold,progress,info,confirmAction,icon} from './ui.js?v=1122';
-import {editor,profile,schedule,timeline,deadlineWarning} from './editor.js?v=1122';
-import {session,wrap,chat,chatPanel,resultSummary,sampleNote,clearCheckpoint} from './session.js?v=1122';
+  library,fold,progress,info,confirmAction,icon} from './ui.js?v=1123';
+import {editor,profile,schedule,timeline,deadlineWarning} from './editor.js?v=1123';
+import {session,wrap,chat,chatPanel,resultSummary,sampleNote,clearCheckpoint} from './session.js?v=1123';
 
-import {diffPanel,historyList,draftList,fromVersion} from './continuity.js?v=1122';
-import {jumpLink} from './position.js?v=1122';
-import {journalCard,journalOffer} from './journal.js?v=1122';
-import {sessionPanel,lessonsPage} from './today.js?v=1122';
-import {calendar} from './calendar.js?v=1122';
-import {reviewPanel,timelineStats,patterns} from './insights.js?v=1122';
-import {channelSelector,changeHint} from './adaptive.js?v=1122';
+import {diffPanel,historyList,draftList,fromVersion} from './continuity.js?v=1123';
+import {jumpLink} from './position.js?v=1123';
+import {journalCard,journalOffer} from './journal.js?v=1123';
+import {sessionPanel,lessonsPage} from './today.js?v=1123';
+import {calendar} from './calendar.js?v=1123';
+import {reviewPanel,timelineStats,patterns} from './insights.js?v=1123';
+import {channelSelector,changeHint} from './adaptive.js?v=1123';
 
 dictionary({
   welcome:'Иврит в вашем ритме|Hebrew at your pace|עברית בקצב שלכם',
@@ -49,7 +49,8 @@ dictionary({
   exportHint:'В файл JSON войдут цель, расписание, материалы по ссылкам и результаты. Храните его в безопасном месте.|The JSON file includes your goal, schedule, references and results. Keep it somewhere safe.|קובץ JSON יכלול את היעד, לוח הזמנים, קישורים ותוצאות. שמרו אותו במקום בטוח.',
   who:'Кто видит активный план|Who can see your active plan|מי רואה את התוכנית הפעילה',
   controls:'Ваши данные|Your data|הנתונים שלכם',
-  sharingPeriod:'Доступ выдаётся на 30 дней для каждого подключения отдельно. При отзыве новые запросы блокируются. Ранее отправленные сообщения могут остаться в чатах.|Grant each connection access for 30 days. Revocation blocks future access. Older messages may remain in chats.|הגישה ניתנת בנפרד לכל חיבור ל־30 יום. ביטול חוסם גישה עתידית. הודעות קודמות עשויות להישאר בשיחות.',
+  sharingPeriod:'Доступ выдаётся каждому подключению отдельно и действует, пока вы его не отзовёте. При отзыве новые запросы блокируются. Ранее отправленные сообщения могут остаться в чатах.|Access is given to each connection separately and lasts until you revoke it. Revocation blocks future access. Older messages may remain in chats.|הגישה ניתנת בנפרד לכל חיבור ובתוקף עד שתבטלו אותה. ביטול חוסם גישה עתידית. הודעות קודמות עשויות להישאר בשיחות.',
+  noEnd:'пока вы не отзовёте|until you revoke it|עד שתבטלו',
   until:'до {0}|until {0}|עד {0}',
   undo:'Отменить последний итог|Undo latest result|ביטול התוצאה האחרונה',
   undoHint:'Последний итог будет удалён. Занятие вернётся в очередь. Сохранённое ранее место снова увидят помощники с доступом к плану. {0}|The latest result will be removed and the session reopened. Assistants with plan access can see the restored checkpoint. {0}|התוצאה האחרונה תימחק והמפגש יחזור לתור. עוזרים מורשים יראו את נקודת העצירה שתשוחזר. {0}',
@@ -260,7 +261,7 @@ function settings(a,v){
           if(await confirmAction(t('pause'),t('needPause'),t('pause')))a.command({action:'pause',plan:ref(item)},'settings');
         },'quiet','pause'))))),
     draftList(a),div('grid',card(heading(t('who')),a.board.access.length>0?el('ul',{class:'grants'},a.board.access.map(x=>
-      el('li',{},text(x.name),hint(t('until',fullDate(x.expires)))))):p(t('shareOff')),
+      el('li',{},text(x.name),hint(x.expires?t('until',fullDate(x.expires)):t('noEnd'))))):p(t('shareOff')),
       hint(t('planSharing')),hint(t('sharingPeriod')),link(t('manage'),'/assistant.html?plan_access=2#mentor','btn secondary','mark-mentor')),
       v&&card(heading(t('controls')),text(v.program.goal,'p'),hint(t('exportHint')),
         row(button(t('export'),()=>a.portable(v,download),'secondary','import'),button(t('print'),()=>a.portable(v,print),'quiet')),

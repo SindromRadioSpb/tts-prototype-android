@@ -7,24 +7,17 @@
 <meta name="robots" content="noindex, nofollow">
 <title>LinguistPro — мой ассистент</title>
 <meta name="theme-color" content="#163d44">
-<link rel="stylesheet" href="/css/app-nav.css?v=1070">
-<link rel="stylesheet" href="/css/assistant-page.css?v=1122">
+<link rel="stylesheet" href="/css/app-nav.css?v=1123">
+<link rel="stylesheet" href="/css/assistant-page.css?v=1123">
 </head>
 <body>
-<script src="/js/app-nav.js?v=1070"></script>
+<script src="/js/app-nav.js?v=1123"></script>
 <header class="ap-hero"><div class="ap-hero-inner">
 
   <h1 data-i18n="assistantPage.title">Мой ИИ-ассистент</h1>
   <p data-ap-practice="lead">Открытые материалы, разговоры на иврите и ваши личные уроки</p>
 </div></header>
 <main>
-<nav class="ap-sections" aria-label="Разделы обучения" data-ap-label="sections">
-  <a href="/plan/" data-ap-practice="navToday">Сегодня</a>
-  <a href="/plan/?view=lessons" data-ap-practice="navLessons">Уроки</a>
-  <a href="/grammar/" data-ap-practice="navGrammar">Грамматика</a>
-  <a id="apPlan" href="/plan/?view=program" data-ap-practice="navPlan">План</a>
-  <a href="/assistant.html" aria-current="page" data-ap-practice="navAssistant">Ассистент</a>
-</nav>
 <div id="apError" hidden role="status"><span data-i18n="assistantPage.loadError"></span> <button id="apRetry" class="ap-btn" data-i18n="assistantPage.retry">Повторить</button></div>
     <section id="apCatalog" class="ap-connect ap-catalog" hidden aria-labelledby="apCatalogHeading">
       <h2 id="apCatalogHeading" data-i18n="assistantPage.catalogHeading">Проверить раскладку материалов</h2>
@@ -73,6 +66,7 @@
       <div class="ap-samples"><a class="ap-btn ap-primary" id="apChat" hidden target="_blank" rel="noopener noreferrer" data-ap-practice="go">Скопировать и открыть чат</a>
       <button id="apExampleCopy" class="ap-btn" data-ap-practice="copy" type="button">Скопировать</button></div></div>
     <span role="status" id="apExampleNote" class="ap-muted"></span>
+    <p class="ap-muted"><span data-ap-practice="learnHint">Готовые уроки, грамматика и ваш план — в разделе</span> <a id="apPlan" href="/plan/" data-ap-practice="learn">«Обучение»</a>.</p>
     <details><summary data-ap-practice="how">Как это работает</summary>
       <p data-ap-practice="refresh"></p>
       <p data-ap-practice="privacy" class="ap-muted"></p>
@@ -145,7 +139,8 @@
 <script src="/i18n/locales/en.js?v=1099"></script>
 <script src="/i18n/locales/he.js?v=1099"></script>
 <script src="/i18n/index.js"></script>
-<script src="/js/assistant-page.js?v=1122"></script>
-<script src="/js/study-access.js?v=1122"></script>
+<script src="/js/assistant-page.js?v=1123"></script>
+<script src="/js/study-items.js?v=1123"></script>
+<script src="/js/study-access.js?v=1123"></script>
 </body>
 </html>

@@ -116,6 +116,26 @@ async function main() {
   await panel.locator('button:not(.ap-primary)').click();
   await panel.locator('button:not(.ap-primary)').waitFor({state:'detached',timeout:8000});
   assert.equal((await read('catalog')).error,'STUDY_ACCESS_REQUIRED');
+  // A new connection: the choice is on the same screen, one press gives both.
+  const back=base+'/support.html';
+  const made=await (await fetch(base+'/assistant-oauth/register',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({client_name:'New helper',redirect_uris:[back]})})).json();
+  const start=base+'/assistant-oauth/authorize?'+new URLSearchParams({response_type:'code',client_id:made.client_id,redirect_uri:back,state:'s',scope:'orders',
+    code_challenge:createHash('sha256').update('v').digest('base64url'),code_challenge_method:'S256'});
+  for(const width of [1280,360]){
+    await page.setViewportSize({width,height:860});await page.goto(start);await page.locator('#acStudy li').nth(5).waitFor();
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    if(process.env.SHOTS)await page.screenshot({path:process.env.SHOTS+'/consent-'+width+'.png',fullPage:true});
+  }
+  if(process.env.SHOTS)for(const [name,where] of [['room','/library.html'],['studio','/'],['news','/news.html']])for(const [width,lang] of [[1440,'ru'],[1280,'ru'],[1190,'ru'],[1100,'ru'],[768,'ru'],[380,'ru'],[360,'he'],[320,'en']]){
+    // The site navigation with its new «Обучение» section.
+    const v=await context.newPage();await v.setViewportSize({width,height:700});
+    await v.addInitScript(l=>localStorage.setItem('app.locale',l),lang);await v.goto(base+where);await v.locator('nav.lp-app-nav').waitFor();await v.waitForTimeout(500);
+    assert.ok(await v.locator('nav.lp-app-nav').evaluate(n=>[...n.children].every(x=>{const r=x.getBoundingClientRect();return !r.width||r.left>=-1&&r.right<=innerWidth+1;})),'navigation is cut at '+width+' '+where);
+    await v.screenshot({path:process.env.SHOTS+'/nav-'+name+'-'+width+'.png',clip:{x:0,y:0,width,height:width<600?330:110}});await v.close();
+  }
+  await page.locator('#acAllow').click();await page.waitForURL(/support\.html\?code=/);
+  const fresh=(await (await context.request.get(base+'/api/me/assistant/study-access')).json()).connections.find(x=>x.client==='New helper');
+  assert.equal(Object.values(fresh.allowed).filter(Boolean).length,6);assert.equal(fresh.expires,null);
   console.log('PASS isolated real server, test bearer, grant UI, video catalog, known word, progress, revoke');
 }
 main().catch(e=>{console.error(e,log);process.exitCode=1;}).finally(async()=>{

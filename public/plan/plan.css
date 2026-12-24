@@ -110,6 +110,7 @@ footer .quiet{font-size:.88rem;color:var(--muted)}
 .ghost{color:#fff;background:#0e3d40aa;border-color:#91b2aa}
 .quiet,.backAssistant{background:transparent;color:var(--sea);padding:9px 6px}
 .backAssistant{padding-inline-start:22px;border-radius:0}
+.backAssistant.next{border:0;padding-inline-start:0}
 .quiet:has(>svg:only-child){min-width:44px}
 .material{color:var(--sea);background:var(--pale);justify-content:flex-start;flex-wrap:nowrap;text-align:start;align-self:flex-start}
 .material bdi{overflow-wrap:anywhere}
@@ -241,7 +242,7 @@ dialog p{margin-block:15px 24px}
   .top{min-height:62px}
   .brand{font-size:1.07rem}
   .options select{max-width:116px}
-  nav{display:grid;grid-template-columns:repeat(5,auto);gap:3px;margin-block-start:8px}
+  nav{display:grid;grid-template-columns:repeat(4,auto);gap:3px;margin-block-start:8px}
   nav .tab{display:flex;flex-direction:column;font-size:.82rem;padding:6px 0 10px;font-weight:550;gap:5px;text-align:center}
   .fields{grid-template-columns:1fr}
   .hero{min-height:0;flex-direction:column;align-items:stretch;border-radius:20px}

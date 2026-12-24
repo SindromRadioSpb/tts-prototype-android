@@ -106,7 +106,9 @@ test('reject, revoke, grant rotation and expiration invalidate drafts', async t=
   await h.run("UPDATE assistant_connections SET revoked_at='now' WHERE connection_id='a'");
   await assert.rejects(p.dashboard('ua',{offer:revoked.id}),{code:'OFFER_UNAVAILABLE'});
   assert.equal((await h.all('SELECT * FROM learning_plan_offers')).length,0);
-  await h.access('b');h.advance(30*day);
+  await h.access('b');h.advance(400*day);
+  assert.ok(await p.readForAssistant('ua','b'),'access has no end date');
+  await h.run("UPDATE assistant_study_access SET expires_ms=1 WHERE connection_id='b'");
   await assert.rejects(p.readForAssistant('ua','b'),{code:'PLAN_ACCESS_REQUIRED'});
 });
 test('stale draft, concurrent submissions, completed rows, undo and bounded schedule movement',async t=>{

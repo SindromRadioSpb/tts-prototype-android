@@ -209,7 +209,7 @@ test('page with one assistant shows no choice', async () => {
   assert.equal(doc.getElementById('apAssistantsBox').hidden, true);
 });
 
-test('study access is per connection, first party only, independently revocable and expires',async t=>{
+test('study access is per connection, first party only, independently revocable and has no end date',async t=>{
   const h=await harness(); t.after(h.close);
   const path='/api/me/assistant/study-access';
   await exec(h.db, "INSERT INTO assistant_connections(connection_id,user_id,client_id,client_name,created_at,scope) VALUES ('one','ua','a','ChatGPT','2026-12-10','orders'),('two','ua','b','ChatGPT','2026-12-11','orders'),('editor','ua','c','Editor','2026-12-11','editor')");
@@ -242,7 +242,11 @@ test('study access is per connection, first party only, independently revocable 
   assert.equal((await change({...options,words:false,progress:true})).status,200);
   assert.deepEqual((await read()).review,{scheduled:9,due:4,overdue_by_day:2});
   assert.equal((await read('words')).ok,false);
-  clock+=31*86400000;
+  clock+=400*86400000;
+  assert.equal((await read()).ok,true);
+  assert.equal((await h.as('ua','GET',path)).body.connections.find(x=>x.id==='one').expires,null);
+  // A grant given for 30 days before keeps its own end.
+  await exec(h.db,'UPDATE assistant_study_access SET expires_ms='+(clock-1));
   assert.equal((await read()).ok,false);
   clock=Date.now();
   await change({...options,words:false});

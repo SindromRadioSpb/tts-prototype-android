@@ -5,6 +5,7 @@ const {dbGet,dbAll,dbRun}=require('../db/newsRepo');
 const {withTxnLock}=require('../db/txnLock');
 const {createContinuity}=require('./planContinuity');
 const Journal=require('./studyJournal');
+const {endDate}=require('./studyProfile');
 const M=require('./planModel');
 const {Core,fail,object,guard,snapshot,limit}=M;
 
@@ -86,7 +87,7 @@ function createLearningPlans({db, now=Date.now,exercise=async()=>null,sourceDeta
   async function audience(user){
     const rows=await all('SELECT c.client_name,c.connection_id,a.revision,a.expires_ms '+accessSql+
       ' ORDER BY c.created_at DESC,c.connection_id',[user,now()]);
-    return {access:rows.map(x=>({name:safeName(x.client_name),expires:x.expires_ms})),
+    return {access:rows.map(x=>({name:safeName(x.client_name),expires:endDate(x.expires_ms)})),
       audience:fp([user,rows.map(x=>[x.connection_id,x.revision,x.expires_ms,x.client_name])])};
   }
   function recipients(user){return withTxnLock(async()=>({ok:true,...await audience(user)}));}

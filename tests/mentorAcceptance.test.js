@@ -25,7 +25,8 @@ test('access grant, expiry, cloud version, revocation and a new grant all invali
   await assert.rejects(h.plans.readForAssistant('ua','a'),{code:'PLAN_ACCESS_REQUIRED'});
   await change(await current(),true);
   const expiring=await current();
-  h.advance(31*day);
+  // Only a grant given for 30 days before the open-ended ones can still run out.
+  await h.run("UPDATE assistant_study_access SET expires_ms=1 WHERE connection_id='a'");
   assert.equal((await change(expiring,true)).error,'STALE_ACCESS');
   await assert.rejects(h.plans.readForAssistant('ua','a'),{code:'PLAN_ACCESS_REQUIRED'});
   const oldCloud=await current();

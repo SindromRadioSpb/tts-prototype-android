@@ -28,6 +28,10 @@ async function authorize(context,base,name) {
     await page.goto(base+'/assistant-oauth/authorize?'+params);
     await page.locator('#acAllow').waitFor();
     assert.ok((await page.locator('#acClient').textContent()).includes(name));
+    // Study data is offered here too. These scenarios start without it: the learner takes every item off.
+    await page.locator('#acStudy summary').click();
+    for(const x of await page.locator('#acStudy input').all())if(await x.isEnabled())await x.uncheck();
+    assert.equal(await page.locator('#acStudy li').count(),0);
     const done=page.waitForURL(redirect+'**');
     await page.locator('#acAllow').click();
     await done;

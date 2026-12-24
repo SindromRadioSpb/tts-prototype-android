@@ -27,7 +27,7 @@ function install(rawApp, { db, mentor, spokenSearch, spokenForms, publicDirector
     assistantName: async userId => { const c = await oauth.connection(userId); return c ? c.assistant_name : ''; },
     ...(corrections ? { corrections } : {}) });
 
-  oauth.install(rawApp, { origin, requireUser, requireCsrf, limiter });
+  oauth.install(rawApp, { origin, requireUser, requireCsrf, limiter, grantStudy: (...a) => studyProfile.grantNew(...a) });
   const catalog = createCatalogWork({ db, artifacts });
   const guides = require('./guideWork').createGuideWork({ db, artifacts, cloudState });
   const videoEdits = require('./videoEditWork').createVideoEditWork({artifacts,

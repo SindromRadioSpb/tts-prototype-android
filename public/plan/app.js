@@ -1,7 +1,7 @@
 import {$,visibilityInfo,lang,keys,language,localeNames,storage,dictionary,t,el,div,p,hint,button,select,link,library,
-  focus,confirmAction,sections} from './ui.js?v=1122';
-import {mainPage,offerPage,welcome} from './views.js?v=1122';
-import {openPractice,finishTopic} from './today.js?v=1122';
+  focus,confirmAction,sections} from './ui.js?v=1123';
+import {mainPage,offerPage,welcome} from './views.js?v=1123';
+import {openPractice,finishTopic} from './today.js?v=1123';
 
 dictionary({
   permissionMoved:'Список получателей изменился. Сверьте его перед повторным подтверждением. Введённые данные остались на экране.|The list of recipients changed. Check it before confirming again. Your edits are still on screen.|רשימת העוזרים המורשים השתנתה. בדקו אותה לפני אישור נוסף. העריכות נשמרו על המסך.',
@@ -157,14 +157,14 @@ function headers(){
     dark.setAttribute('aria-pressed',String(page.dataset.theme==='dark'));
   },'quiet','theme',{'aria-label':t('switchTheme'),title:t('switchTheme'),'aria-pressed':String(document.documentElement.dataset.theme==='dark')});
   $('header').replaceChildren(div('top',link('LinguistPro','/','brand','mark-product'),
-    link(t('room'),'/library.html','backAssistant','mark-room'),div('options',dark,languagePicker)));
+    link(t('room'),'/library.html','backAssistant','mark-room'),link(t('assistantTab'),'/assistant.html?plan_access=2','backAssistant next','mark-mentor'),div('options',dark,languagePicker)));
   $('nav').setAttribute('aria-label',t('sections'));
   $('nav').hidden=!session||!a.board;
   $('nav').replaceChildren(...sections(inPlan.includes(a.tab)?'program':a.tab,id=>a.go(id)));
   $('subnav').setAttribute('aria-label',t('title'));
   $('subnav').hidden=$('nav').hidden||!inPlan.includes(a.tab);
   $('subnav').replaceChildren(...inPlan.map(id=>button(t(id),()=>a.go(id),'timeChoice',tabs[id],{'aria-current':a.tab===id?'page':null,'data-view':id})));
-  $('footer').replaceChildren(library(),div('actions',link(t('helpPlan'),'/support.html#'+lang+'-plan','quiet',null,true),link(t('privacy'),'/privacy.html','quiet')));
+  $('footer').replaceChildren(library(),div('actions',link(t('helpPlan'),'/support.html#'+lang+'-plan','quiet',null,true),link(t('assistantTab'),'/assistant.html?plan_access=2','quiet'),link(t('privacy'),'/privacy.html','quiet')));
 }
 function screen(content,initial=false){
   clearMessage();main.replaceChildren(content);

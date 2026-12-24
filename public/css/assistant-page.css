@@ -113,8 +113,6 @@ code { overflow-wrap:anywhere }
 #mentor .study-seen li::marker{content:'✓  ';color:var(--action)}
 #mentor fieldset details summary{font-size:1rem}
 @media(max-width:599px){
-  .ap-sections{display:grid;grid-template-columns:repeat(5,auto);gap:2px}
-  .ap-sections a{font-size:clamp(11px,3.1vw,14px);padding:8px 0;letter-spacing:-.02em}
   .ap-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
   .ap-tabs button{padding:6px 6px;font-size:14px;border-radius:12px}
 }

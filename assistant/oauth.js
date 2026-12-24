@@ -171,7 +171,7 @@ function createAssistantOAuth({ db, now = () => new Date().toISOString() }) {
     return { user_id: r.user_id, connection_id: r.connection_id, client_name: r.client_name, scope: r.scope };
   }
 
-  function install(rawApp, { origin, requireUser, requireCsrf, limiter = (req, res, next) => next() }) {
+  function install(rawApp, { origin, requireUser, requireCsrf, limiter = (req, res, next) => next(), grantStudy = null }) {
     const app = require('./safeRoutes').safeRoutes(rawApp, () => ({ error: 'server_error' }));
     const json = express.json({ limit: '16kb' });
     const form = express.urlencoded({ extended: false, limit: '16kb' });
@@ -241,7 +241,8 @@ function createAssistantOAuth({ db, now = () => new Date().toISOString() }) {
       const r = await pending(req.params.id);
       res.set('Cache-Control', 'no-store');
       if (!r) return res.status(404).json({ ok: false, error: 'REQUEST_EXPIRED' });
-      res.json({ ok: true, client_name: r.client_name, redirect_host: new URL(r.redirect_uri).host, scope: r.scope || SCOPE });
+      res.json({ ok: true, client_name: r.client_name, redirect_host: new URL(r.redirect_uri).host, scope: r.scope || SCOPE,
+        known: editorRedirectAllowed(r.redirect_uri) });
     });
     app.post('/assistant-oauth/request/:id/:decision(approve|deny)', json, async (req, res) => {
       const auth = await requireUser(req, res, 'account'); if (!auth) return;
@@ -260,6 +261,11 @@ function createAssistantOAuth({ db, now = () => new Date().toISOString() }) {
       const keptName = (live.find(c => c.display_name) || {}).display_name || null;
       await run(d(), 'INSERT INTO assistant_connections(connection_id,user_id,client_id,client_name,display_name,scope,created_at) VALUES(?,?,?,?,?,?,?)',
         [conn.connection_id, conn.user_id, r.client_id, r.client_name, scope === SCOPE ? keptName : null, scope, now()]);
+      // Study access chosen on the same screen. A failure leaves the connection without it: the assistant page shows and fixes that.
+      if (grantStudy && scope === SCOPE && req.body && req.body.study) {
+        try { await grantStudy(conn.user_id, conn.connection_id, req.body.study); }
+        catch (e) { console.warn('[assistant] study access at connection failed:', e.message); }
+      }
       const code = rnd();
       await run(d(), `INSERT INTO assistant_oauth_codes(code_sha256,request_id,client_id,redirect_uri,code_challenge,user_id,connection_id,expires_at) VALUES(?,?,?,?,?,?,?,?)`,
         [sha(code), r.id, r.client_id, r.redirect_uri, r.code_challenge, conn.user_id, conn.connection_id, later(now(), CODE_TTL_MS)]);

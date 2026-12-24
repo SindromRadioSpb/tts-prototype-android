@@ -136,8 +136,8 @@ async function check() {
       await p.click('#apExampleCopy');
       assert.match(await p.evaluate(()=>window.copied),/20/);
       await p.locator('#apPublicChat').waitFor();
-      assert.equal(await p.locator('#apPlan').getAttribute('href'),'/plan/?view=program');
-      assert.equal(await p.locator('#apPlan').textContent(),{ru:'План',en:'Plan',he:'תוכנית'}[lang]);
+      assert.equal(await p.locator('#apPlan').getAttribute('href'),'/plan/');
+      assert.equal(await p.locator('#apPlan').textContent(),{ru:'«Обучение»',en:'Learning',he:'״לימוד״'}[lang]);
       signed=true;
       await p.reload();
       await p.locator('#apConnectNow').click();

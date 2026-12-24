@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.1122";
+const CACHE_VERSION = "v3.11.1123";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -192,7 +192,7 @@ const PRECACHE_URLS = [
   "/db/fresh-media-hall-session.mjs?v=1",
   "/db/fresh-media-snapshot.mjs?v=1",
   "/db/fresh-media-receipt.mjs?v=1",
-  "/js/library-ui.js?v=1122",
+  "/js/library-ui.js?v=1123",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-reader.js?v=912",
@@ -412,13 +412,13 @@ const PRECACHE_URLS = [
   "/js/world-engine.js?v=908",
   "/js/world-render.js?v=856",
   "/css/world-skin.css?v=908",
-  "/js/app-nav.js?v=1070",
+  "/js/app-nav.js?v=1123",
   // «Гуашь» look (3.11.898): the stylesheet and the one-breath canvas; paintings are fetched on demand
   "/css/lp-gouache.css?v=969",
   "/js/lp-gouache.js?v=907",
   "/js/app-footer.js?v=669",
   "/js/original-title.js?v=657",
-  "/css/app-nav.css?v=1070",
+  "/css/app-nav.css?v=1123",
   "/js/media-host.js?v=1031",
   // Studio Ingest W2-S5a — captions ingest (parser core + YouTube player adapter).
   "/js/captions-parse.js?v=796",
@@ -475,26 +475,26 @@ const PRECACHE_URLS = [
   "/js/studio-topics.js?v=1009",
   "/js/studio-catalog.js?v=1108",
   "/plan/index.html",
-  "/plan/program.js?v=1122",
-  "/plan/ui.js?v=1122",
-  "/plan/views.js?v=1122",
-  "/plan/journal.js?v=1122",
-  "/plan/today.js?v=1122",
-  "/plan/continuity.js?v=1122",
-  "/plan/agenda.js?v=1122",
-  "/plan/position.js?v=1122",
-  "/plan/calendar.js?v=1122",
-  "/plan/adapt.js?v=1122",
-  "/plan/insights.js?v=1122",
-  "/plan/editor.js?v=1122",
-  "/plan/adaptive.js?v=1122",
-  "/plan/picker.js?v=1122",
-  "/plan/session.js?v=1122",
-  "/plan/app.js?v=1122",
-  "/plan/plan.css?v=1122",
+  "/plan/program.js?v=1123",
+  "/plan/ui.js?v=1123",
+  "/plan/views.js?v=1123",
+  "/plan/journal.js?v=1123",
+  "/plan/today.js?v=1123",
+  "/plan/continuity.js?v=1123",
+  "/plan/agenda.js?v=1123",
+  "/plan/position.js?v=1123",
+  "/plan/calendar.js?v=1123",
+  "/plan/adapt.js?v=1123",
+  "/plan/insights.js?v=1123",
+  "/plan/editor.js?v=1123",
+  "/plan/adaptive.js?v=1123",
+  "/plan/picker.js?v=1123",
+  "/plan/session.js?v=1123",
+  "/plan/app.js?v=1123",
+  "/plan/plan.css?v=1123",
   "/grammar/index.html",
-  "/grammar/grammar.js?v=1122",
-  "/grammar/grammar.css?v=1122",
+  "/grammar/grammar.js?v=1123",
+  "/grammar/grammar.css?v=1123",
   "/chatgpt/materials.js?v=1094",
   "/chatgpt/studio-picker.js?v=1094",
   "/db/local-db.js?v=1086",
@@ -672,7 +672,7 @@ self.addEventListener("fetch", (event) => {
   // Permission changes must use the current form. Never store a draft link or
   // a learner-scoped reference as a CacheStorage key. The anonymous static
   // HTML can show an offline message. Private API calls stay network-only.
-  if (url.pathname === '/assistant.html' || url.pathname === '/js/study-access.js') return;
+  if (url.pathname === '/assistant.html' || url.pathname === '/js/study-access.js' || url.pathname === '/js/study-items.js') return;
   if (url.pathname === '/plan/' || url.pathname === '/plan/index.html') {
     event.respondWith(fetch('/plan/index.html', { cache: 'no-cache' })
       .catch(async () => (await caches.open(PRECACHE)).match('/plan/index.html')));

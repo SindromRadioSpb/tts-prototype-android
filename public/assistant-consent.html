@@ -18,6 +18,12 @@ ul{margin:0 0 14px;padding-inline-start:20px}
 .ac-btn{display:inline-flex;align-items:center;justify-content:center;min-height:46px;padding:0 20px;border-radius:10px;border:1px solid #1B4FB8;font:inherit;font-weight:600;cursor:pointer;text-decoration:none}
 .ac-primary{background:#1B4FB8;color:#fff}
 .ac-secondary{background:#fff;color:#1B4FB8}
+.ac-study{border-top:1px solid #e3e6ea;padding-top:14px;margin-bottom:14px}
+.ac-study h2{font-size:17px;margin:0 0 8px}
+.ac-study li{margin-block:6px}
+.ac-study summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:#1B4FB8;font-weight:600}
+.ac-study label{display:flex;align-items:center;gap:10px;min-height:44px}
+.ac-study input{width:20px;height:20px;flex:none}
 .ac-review-row{margin:14px 0 0}
 .ac-review{color:#5b6573;font-size:14px}
 [hidden]{display:none!important}
@@ -38,6 +44,7 @@ ul{margin:0 0 14px;padding-inline-start:20px}
       <li id="acCan" data-i18n="assistantConsent.can">Сможет выполнять заказы, находить по названию и исправлять уроки ассистента, читать и менять личные видеоуроки и главы. По вашей просьбе сохранит изображения страниц в пособии или атласе. Для занятий доступны плейлисты, которыми вы с ним поделились, и подтверждённые задания.</li>
       <li id="acCannot" data-i18n="assistantConsent.cannot">Подключение не даёт права публиковать уроки для всех, менять настройки или читать чужие личные материалы.</li>
     </ul>
+    <section id="acStudy" class="ac-study" hidden></section>
     <p class="ac-muted" data-i18n="assistantConsent.revoke">Отключить можно в любой момент — на странице ассистента LinguistPro или в самом ассистенте.</p>
     <div class="ac-row">
       <button id="acAllow" type="button" class="ac-btn ac-primary" data-i18n="assistantConsent.allow">Разрешить</button>
@@ -49,6 +56,7 @@ ul{margin:0 0 14px;padding-inline-start:20px}
 <script src="/i18n/locales/en.js?v=1099"></script>
 <script src="/i18n/locales/he.js?v=1099"></script>
 <script src="/i18n/index.js"></script>
-<script src="/js/assistant-consent.js?v=1088"></script>
+<script src="/js/study-items.js?v=1123"></script>
+<script src="/js/assistant-consent.js?v=1123"></script>
 </body>
 </html>

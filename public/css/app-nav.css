@@ -144,16 +144,15 @@ body.theme-dark .lp-footer-chip, body.ml-dark .lp-footer-chip { background: #052
 .lp-app-about .lp-about-close { min-height: 44px; padding: 0 18px; border-radius: 8px; border: 1px solid currentColor; background: transparent; color: inherit; font: inherit; cursor: pointer; }
 
 .lp-assistant-shortcut, .lp-quick-links { display: none; }
-html body .lp-app-nav [data-nav-id="practice"]::before { display: none; }
-html body .lp-app-nav [data-nav-id="practice"] svg { display: block; }
-html .lp-app-nav [data-nav-id="assistant"]::before { display: none; }
-html .lp-app-nav [data-nav-id="assistant"] svg { display: block; }
+/* These three have no painted glyph in the «Гуашь» look: they keep the icon of the shared sprite. */
+.lp-app-nav :is([data-nav-id="practice"], [data-nav-id="learn"], [data-nav-id="assistant"])::before { display: none !important; }
+.lp-app-nav :is([data-nav-id="practice"], [data-nav-id="learn"], [data-nav-id="assistant"]) svg { display: block !important; }
 @media (min-width:600px) and (max-width:1280px) {
   html body nav.lp-app-nav { justify-content: safe center; overflow-x: auto; }
   html body nav.lp-app-nav .lp-app-nav-item { padding-inline: 8px; flex-shrink: 0; }
 }
 @media (max-width:599px) {
-  html body .lp-app-nav [data-nav-id="assistant"], html body .lp-app-nav [data-nav-id="practice"] { display: none; }
+  html body .lp-app-nav [data-nav-id="assistant"], html body .lp-app-nav [data-nav-id="practice"], html body .lp-app-nav [data-nav-id="learn"] { display: none; }
   body:not(.room-reading):not(.room-study) > .lp-quick-links {
     display:flex; gap:7px; margin:6px 10px 4px; justify-content:flex-end; position:relative;
   }
@@ -163,6 +162,7 @@ html .lp-app-nav [data-nav-id="assistant"] svg { display: block; }
     background:#163d44; color:white; text-decoration:none; font:600 14px/1.2 system-ui;
   }
   .lp-quick-links a.lp-practice-shortcut {background:#1b50b6}
+  .lp-quick-links a.lp-learn-shortcut {background:#0d6a55}
   .lp-quick-links svg {width:19px;height:19px}
 }
 @media (max-width:365px) {
@@ -192,7 +192,7 @@ html .lp-app-nav [data-nav-id="assistant"] svg { display: block; }
   html body nav.lp-app-nav .lp-app-nav-item { min-width:0; padding-inline:1px; }
   html body nav.lp-app-nav .lp-app-nav-label { font-size:clamp(10px,2.9vw,11.5px); line-height:1.22; letter-spacing:-.02em; }
 }
-@media (min-width:600px) and (max-width:1050px) {
+@media (min-width:600px) and (max-width:1180px) {
   html body nav.lp-app-nav .lp-app-nav-item .lp-nav-wide { display:none; }
   html body nav.lp-app-nav .lp-app-nav-item .lp-nav-narrow { display:inline; }
   html body nav.lp-app-nav .lp-app-nav-item {
@@ -202,4 +202,16 @@ html .lp-app-nav [data-nav-id="assistant"] svg { display: block; }
   html body nav.lp-app-nav .lp-app-nav-item.lp-app-nav-account { margin-inline-start:0; padding-inline:5px; }
   html body nav.lp-app-nav .lp-app-nav-account .lp-app-nav-label-long { display:none }
   html body nav.lp-app-nav .lp-app-nav-account .lp-app-nav-label-short { display:inline }
+}
+/* Ten places in one row: a laptop gets the short names and tighter gaps. */
+@media (min-width:1181px) and (max-width:1420px) {
+  html body nav.lp-app-nav .lp-app-nav-item .lp-nav-wide { display:none; }
+  html body nav.lp-app-nav .lp-app-nav-item .lp-nav-narrow { display:inline; }
+  html body nav.lp-app-nav .lp-app-nav-item { padding-inline:9px; gap:6px; flex-shrink:0; }
+  html body nav.lp-app-nav .lp-app-nav-account .lp-app-nav-label-long { display:none }
+  html body nav.lp-app-nav .lp-app-nav-account .lp-app-nav-label-short { display:inline }
+}
+/* Icon above the name: the brush stroke of the current section goes under the word, not through it. */
+@media (min-width:600px) and (max-width:1180px) {
+  html body nav.lp-app-nav .lp-app-nav-item[aria-current="page"]::after { top:auto !important; bottom:0 !important; height:4px !important; }
 }

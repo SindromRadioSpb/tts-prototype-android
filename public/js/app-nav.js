@@ -8,6 +8,7 @@
     { id: "room", href: "/library.html", icon: "lp-mark-room", key: "appNav.room", fallback: "Зал" },
     { id: "mediatheque", href: "/mediatheque.html", icon: "lp-icon-play", key: "appNav.mediatheque", fallback: "Медиатека" },
     { id: "practice", href: "/practice.html", icon: "lp-icon-audio", key: "appNav.practice", fallback: "Разговоры" },
+    { id: "learn", href: "/plan/", icon: "lp-icon-calendar", key: "", fallback: "Обучение" },
     { id: "news", href: "/news.html", icon: "lp-icon-note", key: "appNav.news", fallback: "Новости" },
     { id: "studio", href: "/", icon: "lp-mark-studio", key: "appNav.studio", fallback: "Студия" },
     { id: "assistant", href: "/assistant.html", icon: "lp-icon-sparkle", key: "assistantStudio.provider", fallback: "ИИ-ассистент" },
@@ -51,6 +52,7 @@
     if (p === "/mediatheque.html") return "mediatheque";
     if (p === "/assistant.html") return "assistant";
     if (p === "/practice.html") return "practice";
+    if (p === "/plan/" || p === "/grammar/") return "learn";
     if (p === "/news.html") return "news";
     if (p === "/dictionary.html") return "dictionary";
     if (p === "/library.html" || p === "/study-library.html") return loc.hash === "#review" ? "review" : "room";
@@ -136,6 +138,12 @@
     return lang === "en" ? "Speaking" : lang === "he" ? "שיחה" : "Разговоры";
   }
 
+  function learnName() {
+    var lang = document.documentElement.lang;
+    try { lang = window.appGetLocale ? window.appGetLocale() : localStorage.getItem('app.locale') || lang; } catch (_) {}
+    return lang === "en" ? "Learning" : lang === "he" ? "לימוד" : "Обучение";
+  }
+
   // On small screens keep the existing bottom controls at their original
   // tap size. Join the two shortcuts above the content, outside the reader.
   function mobileLinks() {
@@ -149,10 +157,16 @@
       speaking.innerHTML = '<svg class="lp-app-nav-icon" aria-hidden="true"><use href="' +
         SPRITE + '#lp-icon-audio"></use></svg><span></span>';
       source.before(group);
-      group.append(speaking,source);
+      var learning = speaking.cloneNode(true);
+      learning.href = '/plan/';
+      learning.className = 'lp-practice-shortcut lp-learn-shortcut';
+      learning.querySelector('use').setAttribute('href', SPRITE + '#lp-icon-calendar');
+      group.append(learning,speaking,source);
     }
-    var text = document.querySelector('.lp-practice-shortcut span');
+    var text = document.querySelector('.lp-practice-shortcut:not(.lp-learn-shortcut) span');
     if (text) text.textContent = practiceName();
+    var learn = document.querySelector('.lp-learn-shortcut span');
+    if (learn) learn.textContent = learnName();
   }
 
   function compactLabel(it) {
@@ -167,7 +181,7 @@
     nav.setAttribute("aria-label", label("appNav.label", "Разделы"));
     nav.innerHTML = ITEMS.map(function (it) {
       var short = compactLabel(it);
-      var text = (it.id === "practice" ? practiceName() : label(it.key, it.fallback)).replace(/[<>&]/g, "");
+      var text = (it.id === "practice" ? practiceName() : it.id === "learn" ? learnName() : label(it.key, it.fallback)).replace(/[<>&]/g, "");
       return '<a class="lp-app-nav-item" data-nav-id="' + it.id + '" href="' + it.href + '"' +
         (it.id === cur ? ' aria-current="page"' : "") + ">" +
         '<svg class="lp-app-nav-icon" aria-hidden="true" focusable="false"><use href="' + SPRITE + "#" + it.icon + '"></use></svg>' +

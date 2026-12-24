@@ -25,7 +25,9 @@ async function harness() {
   const oauth = createAssistantOAuth({ db, now: clock.now });
   const app = express();
   let base = '';
+  const study = {};
   oauth.install(app, {
+    grantStudy: async (...a) => study.grant && study.grant(...a),
     origin: () => base,
     requireUser: async (req, res) => {
       const id = req.get('x-test-user');
@@ -56,7 +58,7 @@ async function harness() {
   }
   const token = (client, code, verifier) => form('/assistant-oauth/token', { grant_type: 'authorization_code', code, code_verifier: verifier, client_id: client.client_id, redirect_uri: client.redirect_uris[0] });
   const who = (tok, scope) => j('/probe' + (scope ? '?scope=' + scope : ''), { headers: { authorization: 'Bearer ' + tok } }).then(r => r.body.who);
-  return { db, base, RESOURCE, EDITOR: base + '/mcp/editor', clock, oauth, j, post, form, register, authorize, token, who, close: () => new Promise(r => server.close(r)) };
+  return { study, db, base, RESOURCE, EDITOR: base + '/mcp/editor', clock, oauth, j, post, form, register, authorize, token, who, close: () => new Promise(r => server.close(r)) };
 }
 
 test('discovery documents name the resource and S256', async (t) => {
@@ -217,26 +219,27 @@ test('approve without a session is 401, without CSRF 403; request info tells the
   assert.equal((await h.post('/assistant-oauth/request/' + id + '/approve', {})).status, 401);
   assert.equal((await h.post('/assistant-oauth/request/' + id + '/approve', {}, { 'x-test-user': 'ua' })).status, 403);
   const info = await h.j('/assistant-oauth/request/' + id);
-  assert.deepEqual(info.body, { ok: true, client_name: 'ChatGPT', redirect_host: 'chatgpt.com', scope: 'orders' });
+  assert.deepEqual(info.body, { ok: true, client_name: 'ChatGPT', redirect_host: 'chatgpt.com', scope: 'orders', known: true });
   const deny = await h.post('/assistant-oauth/request/' + id + '/deny', {}, { 'x-test-user': 'ua', 'X-LP-CSRF': 'csrf-ua' });
   assert.equal(new URL(deny.body.redirect).searchParams.get('error'), 'access_denied');
   h.clock.add(11 * 60 * 1000);
   assert.equal((await h.j('/assistant-oauth/request/' + id)).status, 404);
 });
 
-async function consentPage({ me, info, demo = false }) {
+async function consentPage({ me, info, demo = false, study = false }) {
   const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'assistant-consent.html'), 'utf8').replace(/<script[\s\S]*?<\/script>/g, '');
   const { window, document } = parseHTML(html);
   const calls = [];
   const ctx = { window, document, location: { search: '?i=req1', pathname: '/assistant-consent.html', href: '', replace: u => { calls.push(['replace', u]); } }, console,
     t: (k, p) => k + (p ? ' ' + JSON.stringify(p) : ''), URLSearchParams, encodeURIComponent, setTimeout,
-    fetch: async (u, opt = {}) => { calls.push([opt.method || 'GET', u]);
+    fetch: async (u, opt = {}) => { calls.push([opt.method || 'GET', u, opt.body && JSON.parse(opt.body)]);
+      if (u === '/api/me/assistant/study-access') return { ok: study, status: 200, json: async () => ({ ok: true, cloud: true, connections: [] }) };
       if (u === '/api/auth/me') return { ok: !!me, status: me ? 200 : 401, json: async () => (me ? { ok: true, user: me, csrf: 'c1' } : { ok: false }) };
       if (u === '/api/auth/providers') return { ok: true, status: 200, json: async () => ({ ok: true, google: { enabled: true }, demo: { enabled: demo } }) };
       if (u === '/assistant-oauth/request/req1') return { ok: true, status: 200, json: async () => info };
       return { ok: true, status: 200, json: async () => ({ ok: true, redirect: 'https://chatgpt.com/cb?code=1' }) }; } };
   ctx.window.location = ctx.location; ctx.window.t = ctx.t;
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'assistant-consent.js'), 'utf8'), ctx);
+  for (const f of ['study-items.js', 'assistant-consent.js']) vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'public', 'js', f), 'utf8'), ctx);
   await ctx.window.AssistantConsent.ready;
   return { document, calls, ctx };
 }
@@ -547,4 +550,49 @@ test('consent distinguishes the reviewer by account ID, never by display name', 
     assert.equal(profile.textContent.includes(id), false);
     assert.equal(!!profile.querySelector('bdi'), id !== 'u_demo_review');
   }
+});
+
+test('study access chosen on the connection screen reaches the new connection only', async (t) => {
+  const h = await harness(); t.after(h.close);
+  for (const f of ['143_assistant_study_access', '144_learning_plans', '145_learning_plan_continuity', '147_word_review']) await exec(h.db, mig(f + '.sql'));
+  let cloud = null;
+  const study = require('../assistant/studyProfile').createStudyProfile({ db: h.db, currentGrant: async () => cloud });
+  h.study.grant = study.grantNew;
+  const client = await h.register();
+  const approve = async body => {
+    const qs = new URLSearchParams({ response_type: 'code', client_id: client.client_id, redirect_uri: REDIRECT, state: 's', code_challenge: b64u(crypto.createHash('sha256').update('v').digest()), code_challenge_method: 'S256', resource: h.RESOURCE, scope: 'orders' });
+    const a = await h.j('/assistant-oauth/authorize?' + qs);
+    const id = new URL(a.headers.get('location'), h.base).searchParams.get('i');
+    assert.equal((await h.j('/assistant-oauth/request/' + id)).body.known, true);
+    assert.equal((await h.post('/assistant-oauth/request/' + id + '/approve', body, { 'x-test-user': 'ua', 'X-LP-CSRF': 'csrf-ua' })).status, 200);
+    return (await study.settings('ua')).connections;
+  };
+  const everything = { plan: true, review: true, catalog: true, selection: true, words: true, progress: true };
+  let rows = await approve({});
+  assert.equal(rows.length, 1); assert.equal(rows[0].allowed, null, 'a screen without the choice gives nothing');
+  rows = await approve({ study: everything });
+  assert.deepEqual(rows.map(r => r.allowed), [{ catalog: false, selection: false, words: true, progress: true, plan: true, review: true }], 'no catalog without cloud storage');
+  assert.equal(rows[0].expires, null, 'no end date');
+  cloud = 'receipt';
+  rows = await approve({ study: everything });
+  assert.deepEqual(rows[0].allowed, everything);
+  rows = await approve({ study: { plan: 'yes', words: true } });
+  assert.deepEqual(rows[0].allowed, { catalog: false, selection: false, words: true, progress: false, plan: false, review: false });
+});
+
+test('the connection screen preselects study data for a known assistant only and sends the choice', async () => {
+  const info = { ok: true, client_name: 'ChatGPT', redirect_host: 'chatgpt.com', scope: 'orders' };
+  const sent = async (known, decision) => {
+    const { document, calls, ctx } = await consentPage({ me: { id: 'ua', role: 'learner' }, info: { ...info, known }, study: true });
+    const names = [...document.querySelectorAll('#acStudy .study-seen li')].length;
+    await ctx.window.AssistantConsent.decide(decision);
+    return { names, body: calls.find(c => c[0] === 'POST')[2] };
+  };
+  const yes = await sent(true, 'approve');
+  assert.equal(yes.names, 6);
+  assert.equal(Object.values(yes.body.study).every(Boolean), true);
+  const unknown = await sent(false, 'approve');
+  assert.equal(unknown.names, 0);
+  assert.equal(Object.values(unknown.body.study).some(Boolean), false);
+  assert.equal((await sent(true, 'deny')).body.study, undefined);
 });

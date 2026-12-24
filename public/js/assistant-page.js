@@ -169,7 +169,7 @@
     if (!Array.isArray(rows)) return show(note, false);
     var mine = rows.filter(function (x) { return x.client === connection.client_name; });
     var open = mine.filter(function (x) { return x.allowed && Object.values(x.allowed).some(Boolean); });
-    note.querySelector('span').textContent = window.AssistantPractice ? window.AssistantPractice.access(open.length ? Math.max.apply(null, open.map(function (x) { return Number(x.expires); })) : 0) : '';
+    note.querySelector('span').textContent = window.AssistantPractice ? window.AssistantPractice.access(open) : '';
     show(note.querySelector('button'), !open.length);
     show(note, mine.length > 0);
   }
@@ -376,8 +376,8 @@
     resumeTitle:['Продолжить занятия','Resume studying','להמשיך ללמוד'],
     resume:['Продолжим обучение в LinguistPro. Посмотри мой активный план, последний подтверждённый итог и место остановки. Сегодня у меня 20 минут. Если плана нет, спроси о моей цели. Если нужен доступ, дай ссылку на настройки.','Let’s continue with LinguistPro. Check my active plan, last confirmed result and saved place. I have 20 minutes. If I have no plan, ask about my goal. If you need access, link me to the settings.','נמשיך ללמוד עם LinguistPro. בדוק את התוכנית הפעילה שלי, את הסיכום האחרון שאישרתי ואת נקודת העצירה. יש לי 20 דקות. אם אין תוכנית, שאל על היעד שלי. אם נדרשת הרשאה, שלח קישור להגדרות.'],
     lead:['Наставник в вашем чате: занятия, доступ и заказы','A tutor in your chat: lessons, access and orders','מורה בצ׳אט שלכם: שיעורים, גישה והזמנות'],
-    sections:['Разделы обучения','Study sections','אזורי הלימוד'],
-    navToday:['Сегодня','Today','היום'], navLessons:['Уроки','Lessons','שיעורים'], navGrammar:['Грамматика','Grammar','דקדוק'], navPlan:['План','Plan','תוכנית'], navAssistant:['Ассистент','Assistant','עוזר'],
+    learnHint:['Готовые уроки, грамматика и ваш план — в разделе','Ready lessons, grammar and your plan are in','שיעורים מוכנים, דקדוק והתוכנית שלכם נמצאים באזור'], learn:['«Обучение»','Learning','״לימוד״'],
+    accessOpen:['Наставник видит ваш план и прогресс.','Your tutor can see what you allowed.','המורה רואה את מה שאישרתם.'],
     tabChat:['Занятия в чате','Study in a chat','לימוד בצ׳אט'], tabAccess:['Подключения и доступ','Connections and access','חיבורים וגישה'], tabOrders:['Заказы и файлы','Orders and files','הזמנות וקבצים'],
     accessOn:['Наставник видит ваш план и прогресс до','Your tutor can see what you allowed until','המורה רואה את מה שאישרתם עד'],
     accessOff:['Наставник пока не видит ваш план и прогресс.','Your tutor cannot see your plan and progress yet.','המורה עדיין לא רואה את התוכנית וההתקדמות שלכם.'],
@@ -406,7 +406,6 @@
   const text=k=>messages[k][Math.max(0,['ru','en','he'].indexOf(window.appGetLocale?.()||document.documentElement.lang))];
   function render(){
     document.querySelectorAll('[data-ap-practice]').forEach(x=>x.textContent=text(x.dataset.apPractice));
-    document.querySelectorAll('[data-ap-label]').forEach(x=>x.setAttribute('aria-label',text(x.dataset.apLabel)));
     root.querySelectorAll('[data-ap-sample]').forEach(x=>x.setAttribute('aria-pressed',String(x.dataset.apSample===key)));
     document.getElementById('apExample').textContent=text(key);
     document.getElementById('apExampleNote').textContent='';
@@ -419,6 +418,6 @@
     catch {const r=document.createRange();r.selectNodeContents(example);const s=getSelection();s.removeAllRanges();s.addRange(r);note.textContent=text('manual');}
   };
   document.addEventListener('i18n:changed',render);
-  window.AssistantPractice={access:until=>until?text('accessOn')+' '+new Date(until).toLocaleDateString(window.appGetLocale?.()||undefined,{day:'numeric',month:'long'})+'.':text('accessOff')};
+  window.AssistantPractice={access:open=>open.length&&open.some(x=>!x.expires)?text('accessOpen'):open.length?text('accessOn')+' '+new Date(Math.max(...open.map(x=>x.expires))).toLocaleDateString(window.appGetLocale?.()||undefined,{day:'numeric',month:'long'})+'.':text('accessOff')};
   render();
 })();

@@ -10,7 +10,9 @@ const fields = ['catalog','words','progress'];
 // Only a new affirmative selection can issue a v2 catalog receipt.
 const selectionVersion = 'studio-selection-v2:';
 const fold = value => String(value || '').normalize('NFKD').replace(/[\u0591-\u05bd\u05bf-\u05c7]/g,'').toLowerCase().replace(/ё/g,'е').trim();
-const lifetime = 30 * 86400000;
+// Access lasts until the learner revokes it (owner, 2026-12-25). Older grants keep their own end date.
+const FOREVER = Date.UTC(9999,11,31);
+const endDate = ms => ms>=FOREVER?null:ms;
 const pageSize = 12;
 const cleanTitle = x => typeof x === 'string' ? x.replace(/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/g,' ').trim().slice(0,128) : '';
 const tool = {
@@ -49,7 +51,7 @@ function createStudyProfile({db, currentGrant, graph=require('../db/learnerGraph
     return {ok:true,cloud:!!cloud,connections:await Promise.all(rows.map(async row=>{
       const allowed=await permissions(user,row);
       return {id:row.connection_id,expected:formVersion(row,cloud),client:row.client_name,name:row.display_name,created:row.created_at,lastUsed:row.last_seen_at,
-        allowed,expires:allowed?row.expires_ms:null};
+        allowed,expires:allowed?endDate(row.expires_ms):null};
     }))};
   }
   // A concurrent proposal may roll back. Keep permission changes and their
@@ -78,8 +80,17 @@ function createStudyProfile({db, currentGrant, graph=require('../db/learnerGraph
       ON CONFLICT(connection_id) DO UPDATE SET revision=excluded.revision,cloud_grant=excluded.cloud_grant,
         catalog=excluded.catalog,words=excluded.words,progress=excluded.progress,plan=excluded.plan,review=excluded.review,
         expires_ms=excluded.expires_ms WHERE assistant_study_access.revision IS ?`,
-      [(body.selection?selectionVersion:'')+randomUUID(),grant,+body.catalog,+body.words,+body.progress,body.plan?1:0,body.review?1:0,revoke?0:now()+lifetime,user,id,old.revision||null]);
+      [(body.selection?selectionVersion:'')+randomUUID(),grant,+body.catalog,+body.words,+body.progress,body.plan?1:0,body.review?1:0,revoke?0:FOREVER,user,id,old.revision||null]);
     return result.changes?{ok:true}:{ok:false,error:'STALE_ACCESS'};
+  }
+  // The connection screen gives access in the same step. The catalog still needs the learner's cloud storage.
+  async function grantNew(user,id,wanted){
+    const w=wanted&&typeof wanted==='object'?wanted:{},cloud=await currentGrant(user);
+    const row=await dbGet(d(),'SELECT c.connection_id,g.revision,g.expires_ms'+from+'WHERE '+live+' AND c.connection_id=?',[user,id]);
+    if(!row||!['plan','review',...fields].some(k=>w[k]===true))return {ok:true,skipped:true};
+    const catalog=w.catalog===true&&!!cloud;
+    return update(user,{connection:id,expected:formVersion(row,cloud),plan:w.plan===true,review:w.review===true,
+      catalog,selection:catalog&&w.selection===true,words:w.words===true,progress:w.progress===true});
   }
   async function active(user,id){
     const row=await dbGet(d(),'SELECT g.*'+from+'WHERE '+live+' AND c.connection_id=?',[user,id]);
@@ -350,6 +361,6 @@ function createStudyProfile({db, currentGrant, graph=require('../db/learnerGraph
     const result=await planMaterial.details(d(),user,link);
     return grant===await currentGrant(user)?result:null;
   }
-  return {settings,update,read,active,forPlan,savedPosition,details,recent,unfinished,due};
+  return {grantNew,settings,update,read,active,forPlan,savedPosition,details,recent,unfinished,due};
 }
-module.exports={createStudyProfile,tool};
+module.exports={endDate,createStudyProfile,tool};
