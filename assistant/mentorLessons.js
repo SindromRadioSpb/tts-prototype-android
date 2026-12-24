@@ -25,10 +25,10 @@ function summary(l){
     stages:l.stages.map((s,i)=>({offset:i+1,title:s.title,minutes:s.minutes}))};
 }
 // How far a session of this length gets. At least the warm-up always fits.
-function reach(l,minutes){
-  let used=0,last=0;
-  for(const s of l.stages){
-    if(last&&used+s.minutes>minutes)break;
+function reach(l,minutes,from=1){
+  let used=0,last=from-1;
+  for(const s of l.stages.slice(from-1)){
+    if(used&&used+s.minutes>minutes)break;
     used+=s.minutes;last++;
   }
   return {until_offset:last,minutes:used,complete:last===l.stages.length};
@@ -43,7 +43,8 @@ function stage(l,offset){
 }
 // A bet lesson is offered to a learner who is near this level. An unknown level is not a level.
 const near={bet:['alef_plus','bet','bet_plus']};
-function choose({level,done=[]}={}){
-  return lessons.find(l=>(!level||(near[l.level]||[l.level]).includes(level))&&!done.includes(l.title))||null;
+function choose({level,done=[],open}={}){
+  if(open)return lessons.find(l=>l.id===open);
+  return lessons.find(l=>(!level||(near[l.level]||[l.level]).includes(level))&&!done.includes(l.id))||null;
 }
 module.exports={lessons,topics,map,summary,reach,stage,choose,topic,total};

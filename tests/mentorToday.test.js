@@ -121,7 +121,7 @@ test('an assigned plan step stays first, level and completed lessons are respect
   assert.equal(r.session.alternatives[0].level_unknown,undefined);
   assert.equal((await h.call({view:'program'})).session,undefined);
   assert.equal(Lessons.choose({level:'alef'}),null);
-  assert.equal(Lessons.choose({level:'bet',done:[Lessons.lessons[0].title]}),null);
+  assert.equal(Lessons.choose({level:'bet',done:[Lessons.lessons[0].id]}),null);
 });
 
 test('without permission the lesson is open, the plan and the library are not',async t=>{

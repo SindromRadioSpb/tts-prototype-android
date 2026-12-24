@@ -3,6 +3,7 @@
 const M=require('./planModel');
 const fit=require('./planRecommendations');
 const {createToday,lessonStage}=require('./todaySession');
+const Journal=require('./studyJournal');
 const {Core}=M;
 const string=(max,description)=>({type:'string',maxLength:max,...(description?{description}:{})});
 const choice=values=>({type:'string',enum:values});
@@ -31,8 +32,12 @@ const result=closed({
   difficulties:list(8,string(100,'Specific difficulties reported by the learner.')),
   next_step:string(400,'What to do first when resuming.'),hypothesis:string(360,'Optional assistant interpretation, clearly marked as a hypothesis.'),
   minutes:number(1,360),mode:choice(Core.modes),effort:choice(M.effort),outcome:choice(M.outcomes),
-  revisit:list(10,string(80)),material:string(180),link:resource
-},['summary','minutes','mode']);
+  revisit:list(10,string(80)),material:string(180),link:resource,
+  topics:list(6,closed({id:string(80,'Topic id from read_grammar_topic or a ready lesson.'),
+    status:{type:'string',enum:['ok','again'],description:'again when the learner still made mistakes without help.'},
+    mistake:string(160,'The typical mistake in a few words, in the learner’s language.')},['id','status'])),
+  ready_lesson:closed({id:string(80,'lesson_id of the ready lesson.'),stage:number(1,20)},['id','stage'])
+},['summary']);
 const tools=[
   {name:'read_learning_plan',description:'Start or continue a Hebrew study session: «продолжим», «позанимаемся», “I have 20 minutes”. Works with and without an approved plan. Returns session.offer (one ready next step with its reason and link), up to two alternatives and, with a plan, goal, schedule, checkpoint, last confirmed results and a version for proposals. Pass minutes for the time available today. With view=today, offset opens stage 1, 2, 3… of the ready lesson: teach one stage, then use next_offset. Read only on the learner’s request. Paused plans are private to the site. The plan is not a chat archive.',
     inputSchema:closed({minutes,offset:number(0,M.limit.lessons),view:choice(['today','program','results'])})},
@@ -45,26 +50,31 @@ const tools=[
       within_time:{type:'boolean',description:'Only full materials that fit the practice time, with known media duration or estimated full reading time.'},
       query:string(100,'Optional title, author or topic requested by the learner. Filter the authorized catalogs locally.'),
       exclude:list(18,{type:'string',pattern:'^pick_[a-f0-9]{24}$'})},['expected'])},
-  {name:'propose_learning_result',description:'Stage a draft result for the current lesson after the learner requests it. Copy expected and lesson_id from read_learning_plan. Use actual minutes and only report effort when the learner rated it, otherwise omit it. The learner must confirm the summary on LinguistPro. Does not complete the lesson, grade vocabulary or edit learning history.',
-    inputSchema:closed({expected,lesson_id:{type:'string',pattern:'^s[1-9][0-9]?$'},result},['expected','lesson_id','result'])}
+  {name:'propose_learning_result',description:'Save what a study session covered, so that the next chat continues from it. Works with and without a plan. Do not interview the learner: write summary and next_step yourself from this conversation, list the grammar topics with their mistakes and, for a ready lesson, the last finished stage. The server adds the texts read and the words reviewed. For the current plan lesson copy expected and lesson_id from read_learning_plan and pass actual minutes. For any other session omit both. Effort and minutes only as the learner said, otherwise omit. The learner confirms with one press on LinguistPro. Does not grade vocabulary.',
+    inputSchema:closed({expected,lesson_id:{type:'string',pattern:'^s[1-9][0-9]?$'},result},['result'])}
 ];
 const names=new Set(tools.map(t=>t.name));
 const reads=new Set(['read_learning_plan','suggest_plan_materials']);
-function viewForChat(v,args,base){
+const chatFacts=(facts,base)=>({...facts,...(facts.materials?{materials:facts.materials.map(({link,...x})=>({...x,...(link?{url:base+link}:{})}))}:{})});
+function viewForChat(v,args,base,journal=[]){
   M.object(args,['view','minutes','offset']);
   const view=M.one(args.view??'today',['today','program','results'],'view');
   const offset=M.integer(args.offset??0,0,M.limit.lessons,'offset');
   if(view==='today'&&offset)M.fail('BAD_PLAN_INPUT');
   if(args.minutes!==undefined)M.integer(args.minutes,5,M.limit.maxMinutes,'minutes');
   const url=base+'/plan/';
-  if(!v)return {ok:true,status:'NO_ACTIVE_PLAN',plan_url:url,expected:null,
+  // Sessions outside the plan. The same offset pages through both lists.
+  const other=view!=='results'?{}:{other_sessions:journal.slice(offset,offset+5).map(({id,...x})=>({...x,...(x.facts?{facts:chatFacts(x.facts,base)}:{})}))};
+  const more=view==='results'&&offset+5<journal.length;
+  if(!v)return {ok:true,status:'NO_ACTIVE_PLAN',plan_url:url,expected:null,...other,...(view==='results'?{next_offset:more?offset+5:null}:{}),
     instruction:'No active plan is shared. Do not stop here: start with session.offer. After the session you may ask about a goal and offer propose_learning_plan, or the site to resume a paused plan.'};
   const {lessons,...profile}=v.program;
   const next=v.next;
   // A plan grant alone never shares a personal vocabulary measurement.
   const absolute=item=>{
     if(!item)return null;
-    const {sample,exercise,...rest}=item;
+    const {sample,exercise,facts,...rest}=item;
+    if(facts)rest.facts=chatFacts(facts,base);
     if(exercise)rest.exercise={kind:exercise.kind,solved:exercise.solved,recorded_at:exercise.recorded_at};
     return {...rest,...(item.link?{link:base+item.link}:{})};
   };
@@ -85,7 +95,8 @@ function viewForChat(v,args,base){
   if(view!=='today'){
     const data=view==='program'?lessons.map(absolute):v.log.map(history);
     out[view]=data.slice(offset,offset+5);
-    out.next_offset=offset+5<data.length?offset+5:null;
+    Object.assign(out,other);
+    out.next_offset=offset+5<data.length||more?offset+5:null;
   }
   if(args.minutes!==undefined&&next)out.budget=Core.budget(args.minutes,v.budget.fit.mode,v.log.slice(v.calibration_from),v.program.targets,
     Core.channel(next.skill,v.checkpoint?.sample?.kind));
@@ -94,15 +105,15 @@ function viewForChat(v,args,base){
   return out;
 }
 
-function createPlanTools({plans,recommendations,today=createToday({})}){
+function createPlanTools({plans,recommendations,today=createToday({}),now=Date.now}){
   // Lesson text is public. The plan only helps to pick the same lesson that was offered.
   async function lesson(principal,args){
     M.object(args,['view','minutes','offset']);
     const offset=M.integer(args.offset,1,M.limit.lessons,'offset');
-    let plan=null;
-    try{plan=(await plans.readForAssistant(principal.user_id,principal.connection_id)).plan;}
+    let known={plan:null,journal:[]};
+    try{known=await plans.readForAssistant(principal.user_id,principal.connection_id);}
     catch(e){if(!(e instanceof M.PlanError))throw e;}
-    const stage=lessonStage(offset,plan?.program.level);
+    const stage=lessonStage(offset,known.plan?.program.level,Journal.memory(known.plan,known.journal,now()).lessons);
     if(!stage)M.fail('BAD_PLAN_INPUT');
     return stage;
   }
@@ -115,14 +126,16 @@ function createPlanTools({plans,recommendations,today=createToday({})}){
         const offer=await plans.offer(user,id,name==='propose_learning_plan'?'program':'result',args);
         return {ok:true,status:'pending',reused:offer.reused,expires:new Date(offer.expires).toISOString(),
           review_url:base+'/plan/?offer='+offer.id,
-          instruction:'Give the learner this review link. Nothing was activated or completed. After approval, call read_learning_plan again.'};
+          instruction:name==='propose_learning_result'?'Give the learner this review link: one press saves the session. Texts and words found by the server are shown there. Nothing is saved yet.':
+            'Give the learner this review link. Nothing was activated or completed. After approval, call read_learning_plan again.'};
       }
       if(name==='read_learning_plan'&&args?.offset>0&&(args.view??'today')==='today')return await lesson(principal,args);
-      const {plan,permission}=await plans.readForAssistant(user,id);
+      const {plan,permission,journal}=await plans.readForAssistant(user,id);
       if(name==='read_learning_plan'){
-        const out=viewForChat(plan,args,base);
+        const out=viewForChat(plan,args,base,journal);
         if((args.view??'today')!=='today')return out;
-        out.session=await today.compose({principal,base,view:plan?out:null,log:plan?.log,minutes:args.minutes});
+        out.session=await today.compose({principal,base,view:plan?out:null,minutes:args.minutes,memory:Journal.memory(plan,journal,now())});
+        if(out.session.last_session?.facts)out.session.last_session.facts=chatFacts(out.session.last_session.facts,base);
         // Optional profile reads take time. Do not answer with a plan paused or revoked meanwhile.
         const final=await plans.readForAssistant(user,id);
         if(final.permission.revision!==permission.revision)M.fail('PLAN_ACCESS_CHANGED',409);

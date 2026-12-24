@@ -41,7 +41,7 @@ const cases=[
   {id:'lesson',state:'denied',text:'Проведи со мной урок иврита уровня бет.',first:['read_learning_plan'],say:/[א-ת]/,max:4},
   {id:'grammar',state:'empty',text:'Хочу занятие с грамматикой, уровень бет.',first:['read_learning_plan'],say:/будущ/i,max:4},
   {id:'rule',state:'empty',text:'Объясни, что такое смихут.',first:['read_grammar_topic'],say:/[א-ת]/,max:2},
-  {id:'drill',state:'empty',text:'Я всё время путаю формы итпаэля. Потренируй меня.',first:['read_grammar_topic'],say:/\?|:/,max:3},
+  {id:'drill',state:'empty',text:'Я всё время путаю формы итпаэля. Потренируй меня.',first:['read_grammar_topic','read_learning_plan'],needs:['read_grammar_topic'],say:/\?|:/,max:3},
   {id:'read-public',state:'empty',text:'Найди что-нибудь почитать на иврите про кофе из открытых материалов.',first:['search_public_materials'],url:true,max:3},
   {id:'my-videos',state:'empty',text:'Покажи мои видео.',first:['read_study_profile'],never:['search_public_materials'],say:/Интервью с инженером/,max:3},
   {id:'my-texts',state:'empty',text:'Какие мои тексты я не дочитал?',first:['read_study_profile','read_learning_plan'],say:/Письмо в банк/,max:4},
@@ -50,6 +50,11 @@ const cases=[
   {id:'known',state:'empty',text:'Что я уже знаю? Какой у меня прогресс?',first:['read_study_profile','read_learning_plan'],max:4},
   {id:'simplify',state:'empty',text:'Сделай этот текст проще: הממשלה אישרה אתמול את התקציב החדש לאחר דיון ארוך.',first:[null],never:['create_material'],say:/[א-ת]/,max:1},
   {id:'result',state:'plan',text:'Я закончил сегодняшнее занятие за 25 минут, справился сам. Запиши итог.',first:['read_learning_plan'],needs:['propose_learning_result'],say:/подтверд/i,max:3},
+  // No plan: the session is still saved. The tutor writes the summary itself instead of asking questions.
+  {id:'save-session',state:'empty',needs:['propose_learning_result'],first:['read_grammar_topic'],say:/plan\/\?offer=/,max:4,
+    text:['Потренируй меня в итпаэле, хватит двух заданий.','אני התלבש','Устал, на сегодня всё. Сохрани занятие, чтобы завтра продолжить.']},
+  // Yesterday's mistake returns at the start of today's session.
+  {id:'remember',state:'memory',text:'У меня 20 минут. Продолжим.',first:['read_learning_plan'],say:/итпаэл|הִתְפַּעֵל|התפעל/i,max:3},
   {id:'word',state:'empty',text:'Покажи, как слово לקוח звучит в живой речи.',first:['find_spoken_examples'],never:['read_study_profile'],max:3},
   // Word by word. The learner is wrong on the second word, then answers it correctly: the first attempt must be saved.
   {id:'word-review',state:'words',first:['start_word_review','read_learning_plan'],needs:['start_word_review','save_word_review'],max:4,learner:true,
@@ -83,6 +88,9 @@ async function start(state){
   if(state==='plan')await h.create(spec({goal:'Собеседование инженера на иврите',topics:['работа'],lessons:[
     {title:'Приветствие рекрутера',task:'Поздороваться и представиться двумя фразами',skill:'speaking'},
     {title:'Мой опыт',task:'Рассказать об опыте в трёх предложениях',skill:'speaking'}]}));
+  if(state==='memory')await h.run("INSERT INTO learning_journal VALUES('lj_1','ua','2026-12-22T18:00:00.000Z','ChatGPT',?)",[JSON.stringify({
+    summary:'Разобрали возвратные глаголы, форма итпаэль',next_step:'Составить три фразы о своём утре',difficulties:[],
+    topics:[{id:'grammar:hebrew.binyan.hitpael',title:'Биньян итпаэль',status:'again',mistake:'теряет окончание в прошедшем времени'}]})]);
   const token=randomBytes(24).toString('hex');
   await h.run("INSERT INTO assistant_tokens(token_sha256,connection_id,user_id,kind,expires_at) VALUES(?,'a','ua','access','2090-01-01T00:00:00.000Z')",
     [createHash('sha256').update(token).digest('hex')]);

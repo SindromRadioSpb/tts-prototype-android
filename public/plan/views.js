@@ -1,13 +1,14 @@
 import {Core,lang,dictionary,t,el,div,p,hint,heading,eyebrow,row,card,badge,button,link,ref,date,fullDate,minutes,material,text,
-  library,fold,progress,info,confirmAction,icon} from './ui.js?v=1102';
-import {editor,profile,schedule,timeline,deadlineWarning} from './editor.js?v=1102';
-import {session,wrap,chat,chatPanel,resultSummary,sampleNote,clearCheckpoint} from './session.js?v=1102';
+  library,fold,progress,info,confirmAction,icon} from './ui.js?v=1107';
+import {editor,profile,schedule,timeline,deadlineWarning} from './editor.js?v=1107';
+import {session,wrap,chat,chatPanel,resultSummary,sampleNote,clearCheckpoint} from './session.js?v=1107';
 
-import {diffPanel,historyList,draftList,fromVersion} from './continuity.js?v=1102';
-import {jumpLink} from './position.js?v=1102';
-import {calendar} from './calendar.js?v=1102';
-import {reviewPanel,timelineStats,patterns} from './insights.js?v=1102';
-import {channelSelector,changeHint} from './adaptive.js?v=1102';
+import {diffPanel,historyList,draftList,fromVersion} from './continuity.js?v=1107';
+import {jumpLink} from './position.js?v=1107';
+import {journalCard,journalOffer} from './journal.js?v=1107';
+import {calendar} from './calendar.js?v=1107';
+import {reviewPanel,timelineStats,patterns} from './insights.js?v=1107';
+import {channelSelector,changeHint} from './adaptive.js?v=1107';
 
 dictionary({
   welcome:'Иврит в вашем ритме|Hebrew at your pace|עברית בקצב שלכם',
@@ -97,6 +98,7 @@ function proposals(a){
 }
 export function offerPage(a){
   const o=a.board.offer;
+  if(o.payload.journal)return journalOffer(a);
   if(o.stale){
     const x=o.payload.program,r=o.payload.result;
     return div('stack',heading(t('proposals'),1),info(t('stale')),x?card(profile(x),timeline(x,o.payload.completed_count||0,true)):
@@ -133,14 +135,14 @@ function nextPanel(a,v){
         row(button(t('schedule'),()=>openSchedule(a,v),'quiet','calendar'),
           button(t('wrapUp'),()=>a.open('result',()=>wrap(a,v,{draft:{minutes:v.budget.minutes,mode:v.budget.fit.mode,
             material:ck?ck.material:next.source,link:ck?ck.link:next.link}})),'quiet','success')),
-        chatPanel(a,v)),lastLine(v),reviewPanel(a)),
+        chatPanel(a,v)),lastLine(v),journalCard(a,1),reviewPanel(a)),
       div('stack',card(eyebrow(t('yourGoal')),text(p1.goal,'h2'),
         hint([t(p1.level)+(lang==='he'?' ← ':' → ')+t(p1.target),t(v.budget.fit.mode)].join(' · ')),
         progress(n,p1.lessons.length),hint(t('count',n,p1.lessons.length)),deadlineWarning(p1)),
         rest.length>0&&card(heading(t('upcoming')),rest.map(x=>div('brief',el('time',{datetime:x.date},date(x.date)),text(x.title)))))));
 }
 function today(a,v){
-  if(!v)return div('stack',proposals(a),welcome(a));
+  if(!v)return div('stack',proposals(a),journalCard(a,3),welcome(a));
   if(v.state==='paused')return div('stack',heading(t('paused'),1),card(profile(v.program),hint(t('pausedHint')),activate(a,v)),lastLine(v));
   if(v.next)return div('stack',proposals(a),nextPanel(a,v));
   const done=v.state==='completed';
@@ -220,7 +222,7 @@ function results(a,v){
   return div('stack',div('intro',heading(t('results'),1),text(v.program.goal,'p')),
     last&&metrics(v),div('dashboard',div('stack',last&&timelineStats(v),last&&patterns(v),reviewPanel(a)),
       div('stack',last&&skills(v),calibration(a,v))),
-    card(div('spread',heading(t('history')),undo),last?history(v):hint(t('noResults'))));
+    (last||!a.board.journal?.length)&&card(div('spread',heading(t('history')),undo),last?history(v):hint(t('noResults'))),journalCard(a));
 }
 function download(v){
   const data={format:'linguistpro.learning-plan.v1',exported_at:new Date().toISOString(),plan:v};
@@ -281,6 +283,7 @@ export function mainPage(a){
     if(!v)return div('stack',work,today(a,v));
     return div('stack',fold(t('myDrafts')+' · '+a.board.drafts.length,work),today(a,v));
   }
-  if(!v)return div('stack',heading(t(a.tab),1),info(t('empty')),welcome(a));
+  if(!v)return a.tab==='results'&&a.board.journal?.length?div('stack',heading(t('results'),1),journalCard(a)):
+    div('stack',heading(t(a.tab),1),info(t('empty')),welcome(a));
   return a.tab==='program'?program(a,v):results(a,v);
 }

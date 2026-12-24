@@ -193,6 +193,7 @@ dictionary({
   goalOnly:'Сохранить цель|Save goal|שמירת היעד',
   schedule:'Перенести занятия|Reschedule|שינוי מועדי הלימוד',
   mode:'Нагрузка|Difficulty|רמת הקושי',
+  keepFacts:'Сохранить это в дневнике|Keep this in the journal|לשמור ביומן',
   adjust:'Проверить и изменить|Review and edit|בדיקה ועריכה',
   lesson:'Занятие {0}|Session {0}|מפגש {0}',
   back:'Назад|Back|חזרה',

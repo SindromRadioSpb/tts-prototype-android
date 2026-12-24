@@ -5,6 +5,7 @@ const {createLearningPlans}=require('./learningPlans');
 const {createRecommendations}=require('./planRecommendations');
 const {createPlanTools}=require('./planTools');
 const {createToday}=require('./todaySession');
+const {createSessionFacts}=require('./studyJournal');
 const {PlanError,guard,snapshot,object,program,materialLink,fail}=require('./planModel');
 
 function mount({app,gate,limiter,selectionLimiter,json,db,origin,studyProfile,publicDirectory,guides}) {
@@ -15,7 +16,8 @@ function mount({app,gate,limiter,selectionLimiter,json,db,origin,studyProfile,pu
     const items=await publicDirectory.currentPlanItems([{material_id:id,url:base+link,fragment_available:true}],base);
     return items.has(id);
   };
-  const plans=createLearningPlans({db,exercise:measured.exercise,sourceDetails:studyProfile.details,currentPublic});
+  const plans=createLearningPlans({db,exercise:measured.exercise,sourceDetails:studyProfile.details,currentPublic,
+    sessionFacts:createSessionFacts({db,studyProfile})});
   const planTools=createPlanTools({plans,recommendations,today:createToday({studyProfile})});
   const api='/api/me/learning-plan';
   function handler(write,action){

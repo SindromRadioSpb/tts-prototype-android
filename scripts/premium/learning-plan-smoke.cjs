@@ -734,11 +734,35 @@ async function scenario(){
   const changed=await two(read);
   assert.equal(changed.profile.goal,'Проверка второй цели');assert.equal(changed.next.task,'B2');
   assert.ok(changed.next.link.endsWith(chosen));
+  // A session beside the plan: the server adds words, the learner confirms with one press.
+  await query('INSERT INTO assistant_word_reviews(id,user_id,connection_id,created_ms,tasks_json,results_json) VALUES(?,?,?,?,?,?)',
+    ['wr_fixture',uid,two.id,Date.now(),JSON.stringify([{he:'ספר',shown:'סֵפֶר'},{he:'לקוח',shown:'לָקוֹחַ'}]),'{"1":{"recorded":true,"correct":true},"2":{"recorded":true,"correct":false}}']);
+  const topic='grammar:hebrew.binyan.hitpael';
+  const free=await two('propose_learning_result',{result:{summary:'Разобрали итпаэль на пяти глаголах',next_step:'Диалог на почте',
+    topics:[{id:topic,status:'again',mistake:'переставляет ת и ש'}],ready_lesson:{id:'bet-tomorrow-meeting',stage:3}}});
+  assert.equal(free.status,'pending');
+  const freePath='/plan/'+new URL(free.review_url).search;
+  for(const [browser,width,lang] of [[chrome,320,'ru'],[safari,390,'he'],[chrome,360,'en']]){
+    const small=await context(browser,width,lang,true);await small.addCookies(await c.cookies());
+    const s=await small.newPage();await s.goto(base+freePath+'&lang='+lang);
+    await s.locator('main form').waitFor();await fits(s,'journal-offer-'+width);
+    await small.close();
+  }
+  await page.goto(base+freePath);await b('Подтвердить итог').waitFor();await fits(page,'journal-offer');
+  await page.getByText('לָקוֹחַ').waitFor();
+  await b('Подтвердить итог').click();await page.getByText('Занятие записано.',{exact:false}).waitFor();
+  await page.getByText('Дневник занятий').waitFor();await fits(page,'journal');
+  const memory=(await two(read)).session;
+  assert.equal(memory.last_session.next_step,'Диалог на почте');
+  assert.deepEqual(memory.last_session.facts.words,{recalled:['סֵפֶר'],again:['לָקוֹחַ']});
+  assert.equal(memory.warm_up.start.arguments.id,topic);
+  assert.equal((await load()).plan.log.length,0);
+  console.log('PASS free session draft, one-press journal entry and memory in the next session');
   const pending=await two('propose_learning_result',{expected:changed.expected,lesson_id:changed.next.id,result});
   assert.equal(pending.status,'pending');
   const portable=await (await c.request.get(base+'/api/account/export')).json();
   assert.equal(portable.tables.learning_plans.length,2);assert.equal(portable.tables.learning_plan_results.length,1);
-  assert.equal(portable.tables.learning_plan_offers.length,1);
+  assert.equal(portable.tables.learning_plan_offers.length,1);assert.equal(portable.tables.learning_journal.length,1);
   assert.ok(!('fingerprint' in portable.tables.learning_plan_offers[0]));
   assert.ok(!('token_sha256' in portable.tables.assistant_tokens[0]));
   await grant(c,two.id,false);
@@ -750,6 +774,9 @@ async function scenario(){
   assert.equal(items.length,1);assert.equal(items[0].done,1);
   assert.equal(JSON.stringify(await query('SELECT * FROM review_log WHERE user_id=? ORDER BY id',[uid])),JSON.stringify(initialReviews));
   assert.equal((await query('SELECT payload_json FROM learner_artifacts WHERE user_id=? AND artifact_key=?',[uid,privateKey]))[0].payload_json,video);
+  await tab(page,'results');await b('Удалить запись').click();
+  await page.locator('dialog .danger').click();await page.getByText('Запись удалена.').waitFor();
+  assert.equal((await load()).journal.length,0);
   await one.close();await two.close();
   const downloadTab=await c.newPage();
   await downloadTab.goto(base+'/plan/?lang=ru&view=settings&inspect='+items[0].id);

@@ -1,11 +1,12 @@
 import {Core,visibilityInfo,sourceField,dictionary,t,el,div,p,hint,heading,eyebrow,row,card,field,area,select,input,button,ref,minutes,material,text,
-  link,fold,focus,copyPrompt,info,fullDate,confirmAction} from './ui.js?v=1102';
-import {attemptChooser,exerciseFact,reviewLink} from './insights.js?v=1102';
-import {readingPosition} from './position.js?v=1102';
-import {adapt} from './adapt.js?v=1102';
-import {splitList,ready,canonicalAddress,editor} from './editor.js?v=1102';
-import {picker} from './picker.js?v=1102';
-import {changeHint,portionBox} from './adaptive.js?v=1102';
+  link,fold,focus,copyPrompt,info,fullDate,confirmAction} from './ui.js?v=1107';
+import {attemptChooser,exerciseFact,reviewLink} from './insights.js?v=1107';
+import {readingPosition} from './position.js?v=1107';
+import {adapt} from './adapt.js?v=1107';
+import {splitList,ready,canonicalAddress,editor} from './editor.js?v=1107';
+import {picker} from './picker.js?v=1107';
+import {factsBlock,topicsBlock,reviewBlock} from './journal.js?v=1107';
+import {changeHint,portionBox} from './adaptive.js?v=1107';
 
 dictionary({
   timeOptions:'Выберите длительность занятия|Choose a session length|בחירת משך מפגש',
@@ -100,7 +101,7 @@ export function sampleNote(sample,state){
   return div('note',p(t('coverage',sample.familiar_min_pct)),hint(t('estimateAt',fullDate(sample.at),sample.sample_tokens)));
 }
 export function resultSummary(r){
-  return div('summary',text(r.summary,'p'),exerciseFact(r.exercise),
+  return div('summary',text(r.summary,'p'),topicsBlock(r.topics,r.ready_lesson),factsBlock(r.facts),exerciseFact(r.exercise),
     r.difficulties?.length>0&&div('note',eyebrow(t('difficult')),text(r.difficulties.join(' · '),'p')),
     r.hypothesis&&div('note',eyebrow(t('hypothesis')),text(r.hypothesis,'p')),
     r.next_step&&div('note',eyebrow(t('nextStep')),text(r.next_step,'p')),r.advice&&div('note',eyebrow(t('advice')),text(r.advice,'p')),
@@ -228,6 +229,7 @@ export function wrap(a,v,{draft,offer,back}){
   const source=input('material',x.material,{maxlength:180});
   const address=input('link',x.link,{maxlength:1200});
   const proof=attemptChooser(a,v,address);
+  const review=offer?reviewBlock(offer):null;
   const changed=offer&&(v.checkpoint?.link||v.next.link)&&!(x.link||x.material);
   const useCurrent=button(t('restore'),()=>{
     source.value=v.checkpoint?.material||v.next.source||'';
@@ -236,7 +238,7 @@ export function wrap(a,v,{draft,offer,back}){
   },'quiet');
   form.append(div('intro',eyebrow(offer?t('proposals'):t('title')),heading(t('result'),1),
     text(v.next.title,'h2'),offer&&info(t('pendingUntil',offer.client,fullDate(offer.expires)))),
-    card(field(t('summary'),summary),
+    card(field(t('summary'),summary),review?.root,
       div('fields',field(t('actual'),time),field(t('mode'),mode),field(t('achievement'),outcome),field(t('effort'),effort)),
       hint(t('ratingHelp')),field(t('difficult'),difficult,t('difficultyHint')),field(t('revisit'),revisit,t('topicsHint')),
       field(t('nextStep'),nextStep),field(t('advice'),advice),hypothesis&&field(t('hypothesis'),hypothesis,t('assumption')),
@@ -256,7 +258,10 @@ export function wrap(a,v,{draft,offer,back}){
     const result={summary:summary.value.trim(),advice:advice.value.trim(),revisit:terms,minutes:+time.value,
       difficulties,next_step:nextStep.value.trim(),hypothesis:hypothesis?.value.trim()||'',
       mode:mode.value,outcome:outcome.value,effort:effort.value,material:source.value.trim(),link:chosen};
-    a.command({action:'finish',plan:ref(v),lesson_id:v.next.id,result,...proof.value(),...(x.sampleRef&&chosen===x.link?{sample_ref:x.sampleRef}:{}),...(offer?{offer:offer.id}:{})},'today');
+    const picked=review?.value();
+    Object.assign(result,picked?.result);
+    a.command({action:'finish',plan:ref(v),lesson_id:v.next.id,result,...proof.value(),...(x.sampleRef&&chosen===x.link?{sample_ref:x.sampleRef}:{}),...(offer?{offer:offer.id}:{}),
+      ...(picked?.facts===undefined?{}:{facts:picked.facts})},'today');
   };
   return form;
 }

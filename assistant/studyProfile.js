@@ -293,12 +293,38 @@ function createStudyProfile({db, currentGrant, graph=require('../db/learnerGraph
        (await currentGrant(user))!==cloud)return null;
     return {line:row.position+1,total:row.total};
   }
+  // Texts read since a moment, for the learner's own session summary. Only synced reading marks count.
+  async function recent(user,sinceMs){
+    const cloud=await currentGrant(user);
+    if(!cloud)return [];
+    const since=new Date(sinceMs).toISOString();
+    // The arrival time narrows the scan before any JSON is opened.
+    const rows=await dbAll(d(),`SELECT key,title,total,position,finished,own FROM (
+      SELECT a.artifact_key AS key,m.title,m.rows_count AS total,
+        json_extract(payload_json,'$.texts[0].progress.last_row_idx') AS position,
+        json_extract(payload_json,'$.texts[0].progress.finished_at') AS finished,
+        json_extract(payload_json,'$.texts[0].progress.updated_at') AS read_at,
+        json_extract(payload_json,'$.texts[0].text_key')=a.artifact_key
+          AND json_extract(payload_json,'$.texts[0].source_meta.public_corpus') IS NULL
+          AND json_extract(payload_json,'$.texts[0].source_meta.group_corpus') IS NULL
+          AND json_extract(payload_json,'$.texts[0].source_meta.corpus') IS NULL AS own
+      FROM learner_artifacts a LEFT JOIN learner_artifact_meta m
+        ON a.user_id=m.user_id AND a.kind=m.kind AND a.artifact_key=m.artifact_key
+      WHERE a.user_id=? AND a.kind='text_bundle' AND julianday(a.ingested_at)>=julianday(?) AND json_valid(payload_json)
+      ORDER BY a.ingested_at DESC LIMIT 60)
+      WHERE read_at>=? AND (position>0 OR finished>=?) ORDER BY read_at DESC LIMIT 5`,[user,since,since,since]);
+    if(await currentGrant(user)!==cloud)return [];
+    return rows.map(r=>({title:cleanTitle(r.title)||'—',line:Number.isSafeInteger(r.position)?r.position+1:null,rows:r.total||null,
+      finished:!!r.finished&&r.finished>=since,
+      link:!r.own?'':/^assistant:ao_[a-f0-9]{24}$/.test(r.key)?'/library.html?open='+encodeURIComponent(r.key):
+        '/library.html?open='+encodeURIComponent(planMaterial.reference(user,r.key))}));
+  }
   async function details(user,link){
     const grant=await currentGrant(user);
     if(!grant)return null;
     const result=await planMaterial.details(d(),user,link);
     return grant===await currentGrant(user)?result:null;
   }
-  return {settings,update,read,active,forPlan,savedPosition,details};
+  return {settings,update,read,active,forPlan,savedPosition,details,recent};
 }
 module.exports={createStudyProfile,tool};

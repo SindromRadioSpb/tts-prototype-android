@@ -1,6 +1,6 @@
 import {$,visibilityInfo,lang,keys,language,localeNames,storage,dictionary,t,el,div,p,hint,button,select,link,library,
-  focus,confirmAction} from './ui.js?v=1102';
-import {mainPage,offerPage,welcome} from './views.js?v=1102';
+  focus,confirmAction} from './ui.js?v=1107';
+import {mainPage,offerPage,welcome} from './views.js?v=1107';
 
 dictionary({
   permissionMoved:'Список получателей изменился. Сверьте его перед повторным подтверждением. Введённые данные остались на экране.|The list of recipients changed. Check it before confirming again. Your edits are still on screen.|רשימת העוזרים המורשים השתנתה. בדקו אותה לפני אישור נוסף. העריכות נשמרו על המסך.',
@@ -32,12 +32,14 @@ dictionary({
   busy:'Подбор ещё выполняется. Повторите чуть позже.|Selection is still running. Try again shortly.|הבחירה עדיין מתבצעת. נסו שוב בעוד רגע.',
   accessChanged:'Доступ к материалам изменился. Проверьте настройки.|Material access changed. Check your settings.|הגישה לחומרים השתנתה. בדקו את ההגדרות.',
   recorded:'Итог записан. Следующий шаг обновлён.|Result saved. Your next step has been updated.|התוצאה נשמרה. הצעד הבא עודכן.',
+  sessionSaved:'Занятие записано. Наставник продолжит с этого места.|Session saved. Your tutor will continue from here.|המפגש נשמר. המורה ימשיך מכאן.',
+  sessionForgotten:'Запись удалена.|Entry deleted.|הרשומה נמחקה.',
   stopped:'Место остановки сохранено. Можно продолжить здесь или в подключённом чате.|Checkpoint saved. Continue here or in your connected chat.|נקודת העצירה נשמרה. אפשר להמשיך כאן או בשיחה מחוברת.',
   rejected:'Черновик отклонён|Draft declined|הטיוטה נדחתה',
   removed:'План удалён|Plan deleted|התוכנית נמחקה',
   fresh:'Сверить с актуальным планом|Compare with latest plan|השוואה לתוכנית העדכנית'
 });
-const errors={BAD_STEP_ID:'changed',PLAN_AUDIENCE_CHANGED:'permissionMoved',BAD_POSITION:'invalidPosition',DRAFT_STALE:'draftConflict',DRAFT_MISSING:'draftMissing',BAD_DRAFT:'draftInvalid',
+const errors={ENTRY_NOT_FOUND:'changed',BAD_STEP_ID:'changed',PLAN_AUDIENCE_CHANGED:'permissionMoved',BAD_POSITION:'invalidPosition',DRAFT_STALE:'draftConflict',DRAFT_MISSING:'draftMissing',BAD_DRAFT:'draftInvalid',
   DRAFT_LIMIT:'draftLimit',VERSION_MISSING:'versionMissing',OPERATION_CONFLICT:'changed',BAD_TARGETS:'targetOrder',EXERCISE_CHANGED:'exerciseChanged',PLAN_STALE:'changed',PLAN_PAUSED:'changed',HISTORY_PROTECTED:'changed',WRONG_LESSON:'changed',
   PLAN_NOT_FOUND:'notFound',BAD_PLAN_INPUT:'incorrect',BAD_MATERIAL_LINK:'address',BAD_SCHEDULE:'datesWrong',
   OFFER_UNAVAILABLE:'unavailable',PLAN_LIMIT:'limit',PLAN_TOO_LARGE:'tooLarge',PLAN_ACCESS_CHANGED:'accessChanged',
@@ -181,7 +183,7 @@ async function load(tab,{inspect,offer,draft,comparison,initial=false,after,repl
     if(id!==version)return;
     a.board=data;a.tab=tab;lastLoaded=Date.now();
     render(initial);
-    if(after)note.textContent=t(replayed?'recoveredSave':unchanged?'noDiff':({save_draft:'savedDraft',discard_draft:'draftRemoved',clear_versions:'versionsRemoved',finish:'recorded',checkpoint:'stopped',reject:'rejected',remove:'removed'})[after]||'saved');
+    if(after)note.textContent=t(replayed?'recoveredSave':unchanged?'noDiff':({save_draft:'savedDraft',discard_draft:'draftRemoved',clear_versions:'versionsRemoved',finish:'recorded',record:'sessionSaved',forget:'sessionForgotten',checkpoint:'stopped',reject:'rejected',remove:'removed'})[after]||'saved');
   }catch(e){
     if(id!==version)return;
     if(after){a.dirty=false;main.replaceChildren();a.board=null;}

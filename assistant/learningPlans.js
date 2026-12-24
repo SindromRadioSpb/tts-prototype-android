@@ -4,6 +4,7 @@ const {randomUUID,createHash}=require('node:crypto');
 const {dbGet,dbAll,dbRun}=require('../db/newsRepo');
 const {withTxnLock}=require('../db/txnLock');
 const {createContinuity}=require('./planContinuity');
+const Journal=require('./studyJournal');
 const M=require('./planModel');
 const {Core,fail,object,guard,snapshot,limit}=M;
 
@@ -17,7 +18,7 @@ const accessSql=`FROM assistant_connections c JOIN assistant_study_access a
   WHERE c.user_id=? AND c.scope='orders' AND c.revoked_at IS NULL
     AND a.plan=1 AND a.expires_ms>?`;
 
-function createLearningPlans({db, now=Date.now,exercise=async()=>null,sourceDetails=null,currentPublic=null}) {
+function createLearningPlans({db, now=Date.now,exercise=async()=>null,sourceDetails=null,currentPublic=null,sessionFacts=async()=>null}) {
   const d=()=>typeof db==='function'?db():db;
   const get=(sql,args)=>dbGet(d(),sql,args);
   const all=(sql,args)=>dbAll(d(),sql,args);
@@ -35,6 +36,11 @@ function createLearningPlans({db, now=Date.now,exercise=async()=>null,sourceDeta
     if(!row)return null;
     const results=await all('SELECT * FROM learning_plan_results WHERE user_id=? AND plan_id=? ORDER BY ordinal',[row.user_id,row.id]);
     return M.makeView(row,results,now());
+  }
+  // Sessions without a plan step, newest first.
+  async function journal(user,count=60){
+    const rows=await all('SELECT * FROM learning_journal WHERE user_id=? ORDER BY completed_at DESC,id LIMIT ?',[user,count]);
+    return rows.map(r=>({...JSON.parse(r.entry_json),id:r.id,at:r.completed_at,from:r.approved_from}));
   }
   async function grant(user,connection){
     if(!user||!connection)fail('PLAN_ACCESS_REQUIRED',403);
@@ -62,8 +68,9 @@ function createLearningPlans({db, now=Date.now,exercise=async()=>null,sourceDeta
   }
   function target(o){return o.plan_id?{id:o.plan_id,revision:o.base_revision}:null;}
   function detail(o,active){
+    const payload=JSON.parse(o.payload_json);
     return {id:o.id,kind:o.kind,client:o.client,created:o.created_at,expires:o.expires_ms,
-      expected:target(o),stale:!M.same(target(o),snapshot(active)),payload:JSON.parse(o.payload_json)};
+      expected:target(o),stale:!payload.journal&&!M.same(target(o),snapshot(active)),payload};
   }
   const validOffer=` FROM learning_plan_offers o
     JOIN assistant_connections c ON c.user_id=o.user_id AND c.connection_id=o.connection_id
@@ -104,7 +111,7 @@ function createLearningPlans({db, now=Date.now,exercise=async()=>null,sourceDeta
           (SELECT count(*) FROM learning_plan_results r WHERE r.user_id=p.user_id AND r.plan_id=p.id) AS done
         FROM learning_plans p WHERE user_id=? ORDER BY state ASC,updated_at DESC,id`,[user]);
       const proposals=await all(`SELECT o.id,o.kind,o.client,o.created_at,o.expires_ms,o.plan_id,o.base_revision,
-        coalesce(json_extract(o.payload_json,'$.program.goal'),json_extract(o.payload_json,'$.result.summary')) AS title`+
+        json_extract(o.payload_json,'$.journal') AS journal,coalesce(json_extract(o.payload_json,'$.program.goal'),json_extract(o.payload_json,'$.result.summary')) AS title`+
         validOffer+' ORDER BY o.created_at DESC,o.id',[user,now()]);
       const sharing=await audience(user);
       const plan=await view(selected);
@@ -117,15 +124,22 @@ function createLearningPlans({db, now=Date.now,exercise=async()=>null,sourceDeta
       return {ok:true,active:snapshot(active),plan,items,
         drafts:await continuity.drafts(user,active),draft:draft?await continuity.draft(user,draft,active):null,
         versions:plan?await continuity.versions(user,plan):[],version:version?await continuity.version(user,plan,version):null,
-        ...sharing,
+        ...sharing,journal:await journal(user),
         offers:proposals.map(x=>({id:x.id,kind:x.kind,client:x.client,title:x.title,created:x.created_at,
-          expires:x.expires_ms,stale:!M.same(target(x),snapshot(active))})),
+          expires:x.expires_ms,stale:!x.journal&&!M.same(target(x),snapshot(active))})),
         offer:pending};
     });
   }
   async function offer(user,connection,kind,input) {
     // Rechecking the authenticated connection under the write lock prevents a late
     // proposal from being accepted after the learner has revoked the grant.
+    // Facts are read before the lock. They only reach the learner's own review page.
+    let facts=null;
+    if(kind==='result'){
+      await grant(user,connection);
+      const past=Journal.history(await view(await current(user)),await journal(user));
+      facts=Journal.withStart(await sessionFacts(user,{after:past[0]?.at}).catch(()=>null),past);
+    }
     return write(async()=>{
       const access=await grant(user,connection);
       const active=await current(user);
@@ -155,22 +169,30 @@ function createLearningPlans({db, now=Date.now,exercise=async()=>null,sourceDeta
         }
       }else if(kind==='result'){
         object(input,['expected','lesson_id','result']);
+        if(input.expected==null&&input.lesson_id===undefined)payload={journal:true,result:M.entry(input.result)};
+        else{
         guard(M.binding(input.expected),snapshot(active));
         const plan=await view(active);
         if(!plan?.next||plan.next.id!==input.lesson_id)fail('WRONG_LESSON',409);
-        payload={lesson_id:plan.next.id,result:M.result(input.result)};
+        payload={lesson_id:plan.next.id,result:M.result({...input.result,mode:input.result?.mode??plan.program.mode})};
+        }
       }else fail('BAD_PLAN_INPUT');
-      const fingerprint=fp([kind,snapshot(active),payload]);
+      const base=payload.journal?null:snapshot(active);
+      const fingerprint=fp([kind,base,payload]);
+      if(facts)payload.facts=facts;
       const prior=await get('SELECT id,expires_ms FROM learning_plan_offers WHERE user_id=? AND connection_id=? AND grant_revision=? AND fingerprint=?',
         [user,connection,access.revision,fingerprint]);
+      if(prior&&facts)await run('UPDATE learning_plan_offers SET payload_json=? WHERE id=?',[JSON.stringify(payload),prior.id]);
       if(prior)return {id:prior.id,expires:prior.expires_ms,reused:true};
+      // A corrected summary replaces the earlier draft of the same session.
+      if(payload.journal)await run("DELETE FROM learning_plan_offers WHERE user_id=? AND connection_id=? AND json_extract(payload_json,'$.journal')=1",[user,connection]);
       const {n}=await get('SELECT count(*) n FROM learning_plan_offers WHERE user_id=?',[user]);
       if(n>=limit.pending)fail('TOO_MANY_PROPOSALS',429);
       const key=id('lo'),expires=Math.min(now()+offerLifetime,access.expires_ms);
       await run(`INSERT INTO learning_plan_offers
         (id,user_id,connection_id,grant_revision,kind,client,plan_id,base_revision,fingerprint,payload_json,created_at,expires_ms)
         VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,[key,user,connection,access.revision,kind,safeName(access.client_name),
-        active?.id??null,active?.revision??null,fingerprint,JSON.stringify(payload),stamp(now()),expires]);
+        base?.id??null,base?.revision??null,fingerprint,JSON.stringify(payload),stamp(now()),expires]);
       return {id:key,expires,reused:false};
     });
   }
@@ -197,7 +219,8 @@ function createLearningPlans({db, now=Date.now,exercise=async()=>null,sourceDeta
       save_draft:['plan','draft','fields'],discard_draft:['draft'],clear_versions:['plan','confirm'],
       pause:['plan'],resume:['plan','current'],remove:['plan','confirm'],
       schedule:['plan','start','weekdays'],checkpoint:['plan','lesson_id','checkpoint','sample_ref'],
-      finish:['plan','lesson_id','result','offer','exercise_stamp','sample_ref'],undo:['plan','lesson_id'],reject:['offer'],
+      finish:['plan','lesson_id','result','offer','exercise_stamp','sample_ref','facts'],undo:['plan','lesson_id'],reject:['offer'],
+      record:['entry','offer','facts'],forget:['entry'],
       reset_adaptation:['plan'],clear_checkpoint:['plan']
     };
     if(!data||typeof data.action!=='string'||!Object.hasOwn(fields,data.action))fail('BAD_PLAN_INPUT');
@@ -209,7 +232,7 @@ function createLearningPlans({db, now=Date.now,exercise=async()=>null,sourceDeta
       if(action==='discard_draft'){
         await continuity.removeDraft(user,data.draft);return {ok:true};
       }
-      if(shownAudience!==undefined&&['create','edit','schedule','resume','finish','checkpoint','undo'].includes(action)&&
+      if(shownAudience!==undefined&&['create','edit','schedule','resume','finish','checkpoint','undo','record'].includes(action)&&
          (await audience(user)).audience!==shownAudience)fail('PLAN_AUDIENCE_CHANGED',409);
       const active=await current(user);
       await continuity.checkActivation(user,data,active);
@@ -220,7 +243,27 @@ function createLearningPlans({db, now=Date.now,exercise=async()=>null,sourceDeta
         await run('DELETE FROM learning_plan_offers WHERE user_id=? AND id=?',[user,staged.id]);
         return {ok:true};
       }
+      const factsOf=()=>data.facts===true&&staged?JSON.parse(staged.payload_json).facts:undefined;
+      if(action==='forget'){
+        if(typeof data.entry!=='string'||!M.entryPattern.test(data.entry))fail('BAD_PLAN_INPUT');
+        const removed=await run('DELETE FROM learning_journal WHERE user_id=? AND id=?',[user,data.entry]);
+        if(!removed.changes)fail('ENTRY_NOT_FOUND',404);
+        return {ok:true};
+      }
+      if(action==='record'){
+        // For now a session is recorded only from an assistant's draft.
+        if(!staged)fail('OFFER_UNAVAILABLE',404);
+        if(!JSON.parse(staged.payload_json).journal)fail('OFFER_MISMATCH',409);
+        const entry=M.entry(data.entry),facts=factsOf();
+        await run('INSERT INTO learning_journal(id,user_id,completed_at,approved_from,entry_json) VALUES(?,?,?,?,?)',
+          [id('lj'),user,at,from,JSON.stringify({...entry,...(facts?{facts}:{})})]);
+        await run('DELETE FROM learning_plan_offers WHERE user_id=? AND id=?',[user,staged.id]);
+        await run(`DELETE FROM learning_journal WHERE user_id=? AND id IN
+          (SELECT id FROM learning_journal WHERE user_id=? ORDER BY completed_at DESC,id LIMIT -1 OFFSET ?)`,[user,user,limit.journal]);
+        return {ok:true};
+      }
       if(staged){
+        if(JSON.parse(staged.payload_json).journal)fail('OFFER_MISMATCH',409);
         guard(target(staged),snapshot(active));
         const payload=JSON.parse(staged.payload_json);
         const required=staged.kind==='program'?(payload.revision?'edit':'create'):'finish';
@@ -340,6 +383,8 @@ function createLearningPlans({db, now=Date.now,exercise=async()=>null,sourceDeta
                   fail('EXERCISE_CHANGED',409);
                 result.exercise=verified;
               }
+              const facts=factsOf();
+              if(facts)result.facts=facts;
               const channel=Core.channel(v.next.skill,result.sample?.kind);
               const targetPct=Core.calibration(result.mode,Core.inChannel(v.log.slice(v.calibration_from),channel),v.program.targets).target;
               const sessionMinutes=v.checkpoint?.minutes||result.sample?.minutes||v.next.minutes||v.program.minutes;
@@ -388,7 +433,7 @@ function createLearningPlans({db, now=Date.now,exercise=async()=>null,sourceDeta
       const permission=await grant(user,connection);
       const plan=await view(await current(user));
       if((await grant(user,connection)).revision!==permission.revision)fail('PLAN_ACCESS_REQUIRED',403);
-      return {plan,permission};
+      return {plan,permission,journal:await journal(user)};
     });
   }
   async function ownerActive(user,expected){

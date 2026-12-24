@@ -1,16 +1,18 @@
 'use strict';
 // All inputs crossing the browser / assistant boundary go through the same closed contract.
 const Core = require('../public/plan/program');
+const Lessons=require('./mentorLessons');
 const {createHash}=require('node:crypto');
 const effort = ['easy','fit','hard','unrated'];
 const outcomes = ['independent','hint','repeat','practised'];
 const stages = ['review','practice','check'];
-const limit = { goals: 12, lessons: 90, pending: 8, programBytes: 120000, maxMinutes: 180 };
+const limit = { goals: 12, lessons: 90, pending: 8, journal: 1000, programBytes: 120000, maxMinutes: 180 };
 const goalKeys = ['goal','profession','priority_skills','targets','level','target','topics','minutes','mode','weekdays','start','zone','locale','deadline','preferences'];
 const lessonKeys = ['title','task','skill','keywords','minutes','module','source','link'];
-const resultKeys = ['summary','advice','hypothesis','difficulties','next_step','effort','outcome','minutes','mode','revisit','material','link'];
+const resultKeys = ['summary','advice','hypothesis','difficulties','next_step','effort','outcome','minutes','mode','revisit','material','link','topics','ready_lesson'];
 const planPattern = /^lp_[0-9a-f]{32}$/;
 const proposalPattern = /^lo_[0-9a-f]{32}$/;
+const entryPattern = /^lj_[0-9a-f]{32}$/;
 class PlanError extends Error {
   constructor(code, status=400, field) {
     super(code);this.code=code;this.status=status;this.field=field;
@@ -102,6 +104,35 @@ function program(input,now,approvedDeadline='') {
   if(Buffer.byteLength(JSON.stringify(p))>limit.programBytes)fail('PLAN_TOO_LARGE',413);
   return p;
 }
+// Topics come from the grammar map with their permanent ids. The status is the tutor's observation
+// that the learner confirms, not a score.
+function topics(input){
+  if(input===undefined)return {};
+  if(!Array.isArray(input)||input.length>6)fail('BAD_PLAN_INPUT',400,'topics');
+  const list=input.map(x=>{
+    object(x,['id','status','mistake']);
+    const t=Lessons.topics.get(x.id);
+    if(!t)fail('BAD_PLAN_INPUT',400,'topics');
+    const mistake=text(x.mistake,160,'mistake');
+    return {id:t.id,title:t.title_ru,title_he:t.title_he,status:one(x.status,['ok','again'],'status'),...(mistake?{mistake}:{})};
+  });
+  if(new Set(list.map(x=>x.id)).size!==list.length)fail('BAD_PLAN_INPUT',400,'topics');
+  return list.length?{topics:list}:{};
+}
+function readyLesson(input){
+  if(input===undefined)return {};
+  object(input,['id','stage']);
+  const l=Lessons.lessons.find(x=>x.id===input.id);
+  if(!l)fail('BAD_PLAN_INPUT',400,'ready_lesson');
+  return {ready_lesson:{id:l.id,title:l.title,stage:integer(input.stage,1,l.stages.length,'ready_lesson'),of:l.stages.length}};
+}
+// A session outside a plan step. Time is optional because nobody may have measured it.
+function entry(input){
+  object(input,resultKeys);
+  const {minutes,...rest}=result({...input,minutes:input.minutes??1,mode:input.mode??'balanced'});
+  delete rest.mode;
+  return {...rest,...(input.minutes!==undefined?{minutes}:{})};
+}
 function result(input) {
   object(input,resultKeys);
   return {
@@ -112,7 +143,8 @@ function result(input) {
     outcome:one(input.outcome??'practised',outcomes,'outcome'),
     minutes:integer(input.minutes,1,360,'minutes'),
     mode:one(input.mode,Core.modes,'mode'),
-    revisit:values(input.revisit,10,80,'revisit'),material:text(input.material,180,'material'),link:materialLink(input.link)
+    revisit:values(input.revisit,10,80,'revisit'),material:text(input.material,180,'material'),link:materialLink(input.link),
+    ...topics(input.topics),...readyLesson(input.ready_lesson)
   };
 }
 function checkpoint(input) {
@@ -200,5 +232,5 @@ function makeView(row,results,now) {
     budget:next?Core.budget(checkpoint?.minutes||next.minutes||p.minutes,checkpoint?.mode||p.mode,log.slice(calibration_from),p.targets,
       Core.channel(next.skill,checkpoint?.sample?.kind)):null};
 }
-module.exports={Core,PlanError,fail,object,integer,one,text,values,daysOfWeek,day,program,result,checkpoint,binding,
+module.exports={Core,PlanError,fail,object,integer,one,text,values,daysOfWeek,day,program,result,entry,entryPattern,checkpoint,binding,
   materialLink,snapshot,same,guard,spec,makeView,identities,unchanged,limit,planPattern,proposalPattern,effort,outcomes,stages,goalKeys,lessonKeys,resultKeys};
