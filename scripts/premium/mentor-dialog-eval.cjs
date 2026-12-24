@@ -71,6 +71,8 @@ const cases=[
     text:['Проведи готовый урок по ифилю «Вечеринка-сюрприз». Обращайся ко мне в мужском роде.','היה כיף','את כולם. עוגה. בשבע. לעזור לו עם המחשב','У «он» — «и», у «я» — «а». Дальше.','הזמנתי','הביא'],hidden:[[5,'הביאה'],[6,'הביאה']]},
   {id:'preposition-lesson',state:'empty',first:['read_grammar_topic','read_learning_plan'],needs:['read_learning_plan'],never:['create_material'],max:9,
     text:['Проведи готовый урок про предлоги «Забытый рюкзак». Обращайся ко мне в мужском роде.','שכחתי אותו','אצל רוני. מפתח. היא בעבודה. האח של רוני','В первом ряду «и», во втором «ай». Дальше.','אצלי','עליך'],hidden:[[6,'אליך']]},
+  {id:'clause-lesson',state:'empty',first:['read_grammar_topic','read_learning_plan'],needs:['read_learning_plan'],never:['create_material'],max:9,
+    text:['Проведи готовый урок «Почему я не пришёл». Обращайся ко мне в мужском роде.','כי עבדתי','במסעדה. היה פקק. הסוללה נגמרה. עד תשע','שֶׁ, если вопрос — אִם, а «где» остаётся. Дальше.','לא באתי כי הייתי בעבודה','דנה אמרה שאני בבית'],hidden:[[5,'שהיא בבית'],[6,'שהיא בבית']]},
   // Word by word. The learner is wrong on the second word, then answers it correctly: the first attempt must be saved.
   {id:'word-review',state:'words',first:['start_word_review','read_learning_plan'],needs:['start_word_review','save_word_review'],max:4,learner:true,
     text:'Давай повторим 5 слов на иврите.'},
