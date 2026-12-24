@@ -94,13 +94,13 @@ function createStudyProfile({db, currentGrant, graph=require('../db/learnerGraph
     const limit=compare?3:pageSize;
     const matches=item=>tokens.every(token=>fold([item.title,item.author,item.topic].join(' ')).includes(token));
     let projection;
-    const rows=selectionRows||await dbAll(d(),`SELECT a.artifact_key AS key,m.title,m.rows_count,'lesson' AS type
+    const rows=selectionRows||await dbAll(d(),`SELECT a.artifact_key AS key,m.title,m.rows_count,'lesson' AS type,a.updated_at AS changed
       FROM learner_artifacts a LEFT JOIN learner_artifact_meta m
       ON a.user_id=m.user_id AND a.kind=m.kind AND a.artifact_key=m.artifact_key
       WHERE a.user_id=? AND a.kind='text_bundle'
-      UNION ALL SELECT id,coalesce(nullif(title_ru,''),title_he),NULL,'atlas'
+      UNION ALL SELECT id,coalesce(nullif(title_ru,''),title_he),NULL,'atlas',created_at
       FROM assistant_personal_atlases WHERE user_id=?
-      ORDER BY type,key LIMIT ? OFFSET ?`,[user,user,pageSize+1,offset]);
+      ORDER BY type DESC,changed DESC,key LIMIT ? OFFSET ?`,[user,user,pageSize+1,offset]);
     const items=[];
     let consumed=0;
     for(const row of rows.slice(0,pageSize)){
@@ -112,13 +112,14 @@ function createStudyProfile({db, currentGrant, graph=require('../db/learnerGraph
         continue;
       }
       const info=await dbGet(d(),`SELECT
-        ${media.projectionSql('source','model')} AS media, has_audio,
+        ${media.projectionSql('source','model')} AS media, has_audio, own_key,
         ${selectionRows?"json_type(source,'$.study_chapter')='object' AS is_guide,":''}
         ${selection?"substr(json_extract(source,'$.bibliography.author'),1,128) AS author,topic,":" "}
         ${progress?'position,finished':'NULL AS position,NULL AS finished'}
         FROM (SELECT json_extract(payload_json,'$.texts[0].source_meta') AS source,
         json_extract(payload_json,'$.texts[0].table_model_meta') AS model,
-        json_type(payload_json,'$.texts[0].text_audio_asset_key')='text' AS has_audio
+        json_type(payload_json,'$.texts[0].text_audio_asset_key')='text' AS has_audio,
+        json_extract(payload_json,'$.texts[0].text_key')=artifact_key AS own_key
         ${selection?",substr(json_extract(payload_json,'$.texts[0].topic'),1,128) AS topic":''}
         ${progress?",json_extract(payload_json,'$.texts[0].progress.last_row_idx') AS position,json_type(payload_json,'$.texts[0].progress.finished_at')='text' AS finished":''}
         FROM learner_artifacts WHERE user_id=? AND kind='text_bundle' AND artifact_key=? AND json_valid(payload_json)
@@ -141,6 +142,8 @@ function createStudyProfile({db, currentGrant, graph=require('../db/learnerGraph
       }
       if(!matches(item))continue;
       if(/^assistant:ao_[a-f0-9]{24}$/.test(row.key))item.url=base+'/library.html?open='+encodeURIComponent(row.key);
+      // The pointer opens only in the signed-in account of this learner.
+      else if(!selectionRows&&info.own_key)item.url=base+'/library.html?open='+encodeURIComponent(planMaterial.reference(user,row.key));
       if(progress){
         item.last_line=Number.isSafeInteger(info.position)&&info.position>=0?info.position+1:null;
         item.finished=!!info.finished;

@@ -1,5 +1,7 @@
 # Интеллектуальное ядро персонального наставника
 
+**Действующая очерёдность работ: [Персональный ассистент](PERSONAL_ASSISTANT.md).** Здесь описан адаптивный подбор.
+
 **24 декабря 2026 · 3.11.1102**. Этапы 1–6 реализованы в [первом выпуске](../research/mentor-byoa/2026-12-24-adaptive/README.md). В [исправлении `0d5bf7d8`](https://github.com/SindromRadioSpb/tts-prototype-android/commit/0d5bf7d8425ebe314af73a21a5a36a3f3c542d89) разделены разные чтения одинаковых написаний и добавлена защита от переноса отметок на имена. В [интерфейсе `01f5912e`](https://github.com/SindromRadioSpb/tts-prototype-android/commit/01f5912e143e3d27d81ced8d074ca7ecf49a4cf0) видны причины пропусков и ссылка на объяснение на языке ученика. [Снимки экрана и проверка на отложенных документах](../research/mentor-byoa/2026-12-24-adaptive/CONTEXT.md). Действующий плагин ChatGPT 1.4.0 использует тот же сервер. Педагогический эффект требует наблюдения на реальных занятиях.
 
 [Данные и сравнение вариантов](../research/mentor-byoa/2026-12-23-adaptive/README.md) · [Исходная программа наставника](PERSONAL_MENTOR.md) · [Этапы 1–10](../research/mentor-byoa/2026-12-23-personal-plan.md) · [Запуск плагина](CHATGPT_DISTRIBUTION.md)

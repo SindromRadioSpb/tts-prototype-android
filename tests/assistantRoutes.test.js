@@ -274,14 +274,17 @@ test('study catalog pages include media and atlases without bodies, IDs, notes o
   await updatePermissions(options);
   const page=await read(0);
   assert.equal(page.items.length,12);
-  assert.deepEqual(page.items.slice(0,4).map(i=>i.kind),['atlas','video','audio','text']);
+  assert.deepEqual(page.items.slice(0,4).map(i=>i.kind),['video','audio','text','text']);
+  // These payloads carry no text_key, so a link could not be opened and none is offered.
+  assert.ok(page.items.every(i=>i.url===undefined));
   assert.doesNotMatch(JSON.stringify(page),/secret|last_line|finished|abcdefghijk/);
   const last=await read(page.next_offset);
   assert.equal(last.items.length,4);
   assert.equal(last.next_offset,null);
   assert.doesNotMatch(JSON.stringify(last),/Lesson 15/);
+  assert.equal(last.items.at(-1).kind,'atlas');
   await updatePermissions({...options,progress:true});
-  assert.equal((await read(0)).items[1].last_line,1);
+  assert.equal((await read(0)).items[0].last_line,1);
   assert.doesNotMatch(JSON.stringify(await read(0)),/Бялик|Природа/);
   assert.equal((await updatePermissions({...options,selection:true,catalog:false})).ok,false);
   const principal={user_id:'ua',connection_id:'one'};

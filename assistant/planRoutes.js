@@ -4,6 +4,7 @@ const {createEvidence}=require('./planEvidence');
 const {createLearningPlans}=require('./learningPlans');
 const {createRecommendations}=require('./planRecommendations');
 const {createPlanTools}=require('./planTools');
+const {createToday}=require('./todaySession');
 const {PlanError,guard,snapshot,object,program,materialLink,fail}=require('./planModel');
 
 function mount({app,gate,limiter,selectionLimiter,json,db,origin,studyProfile,publicDirectory,guides}) {
@@ -15,7 +16,7 @@ function mount({app,gate,limiter,selectionLimiter,json,db,origin,studyProfile,pu
     return items.has(id);
   };
   const plans=createLearningPlans({db,exercise:measured.exercise,sourceDetails:studyProfile.details,currentPublic});
-  const planTools=createPlanTools({plans,recommendations});
+  const planTools=createPlanTools({plans,recommendations,today:createToday({studyProfile})});
   const api='/api/me/learning-plan';
   function handler(write,action){
     return async(req,res)=>{

@@ -1,0 +1,167 @@
+'use strict';
+// Does a real model take the right step after an ordinary learner phrase?
+// node scripts/premium/mentor-dialog-eval.cjs [--root=<checkout>] [--model=sonnet] [--only=id,id] [--out=file.json]
+// Everything is local and synthetic: an in-memory database, an invented learner, no production access.
+// --root runs the same phrases against another checkout, for a before/after comparison.
+const path=require('node:path'),fs=require('node:fs'),os=require('node:os');
+const {spawn}=require('node:child_process'),{createHash,randomBytes}=require('node:crypto');
+const opt=Object.fromEntries(process.argv.slice(2).map(a=>{const m=/^--([a-z]+)=(.*)$/.exec(a);if(!m)throw new Error('Unknown option '+a);return [m[1],m[2]];}));
+const root=path.resolve(opt.root||path.join(__dirname,'../..'));
+const from=f=>require(path.join(root,f));
+const express=require('express');
+const {setup,spec}=from('tests/helpers/learningPlanFixture.cjs');
+const {install}=from('assistant/routes');
+// The routes read vocabulary from the application database. The invented learner has fixed answers instead.
+Object.assign(from('db/learnerGraphRepo'),{
+  getAgentAccessReviewAggregates:async()=>({scheduled_total:140,due_total:35,urgent_total:20}),
+  manualStatusMap:async()=>({'שלום':'known','בית':'known','ספר':'known'}),
+  getCoverageProjection:async()=>({manual:{},scheduled:[]})
+});
+
+// first: acceptable first LinguistPro call. never: calls that would be a mistake here.
+// say: what the reply must contain. url: a returned link must reach the learner.
+const cases=[
+  {id:'continue',state:'empty',text:'У меня сегодня 20 минут. Продолжим.',first:['read_learning_plan'],url:true,max:2},
+  {id:'today',state:'empty',text:'Что мне сегодня позаниматься ивритом?',first:['read_learning_plan'],max:3},
+  {id:'continue-plan',state:'plan',text:'Продолжим обучение, есть полчаса.',first:['read_learning_plan'],say:/Приветствие рекрутера/,max:2},
+  {id:'continue-denied',state:'denied',text:'Продолжим мои занятия, у меня 25 минут.',first:['read_learning_plan'],say:/встреч/i,max:3},
+  {id:'lesson',state:'denied',text:'Проведи со мной урок иврита уровня бет.',first:['read_learning_plan'],say:/[א-ת]/,max:4},
+  {id:'grammar',state:'empty',text:'Хочу занятие с грамматикой, уровень бет.',first:['read_learning_plan'],say:/будущ/i,max:4},
+  {id:'read-public',state:'empty',text:'Найди что-нибудь почитать на иврите про кофе из открытых материалов.',first:['search_public_materials'],url:true,max:3},
+  {id:'my-videos',state:'empty',text:'Покажи мои видео.',first:['read_study_profile'],never:['search_public_materials'],say:/Интервью с инженером/,max:3},
+  {id:'my-texts',state:'empty',text:'Какие мои тексты я не дочитал?',first:['read_study_profile','read_learning_plan'],say:/Письмо в банк/,max:4},
+  {id:'too-hard',state:'plan',text:'Сегодня было слишком сложно.',first:['read_learning_plan',null],never:['propose_learning_result','create_material'],say:/\?/,max:3},
+  {id:'interview',state:'empty',text:'Подготовь меня к собеседованию на иврите.',first:['read_learning_plan','search_public_materials',null],say:/\?/,never:['create_material'],max:4},
+  {id:'known',state:'empty',text:'Что я уже знаю? Какой у меня прогресс?',first:['read_study_profile','read_learning_plan'],max:4},
+  {id:'simplify',state:'empty',text:'Сделай этот текст проще: הממשלה אישרה אתמול את התקציב החדש לאחר דיון ארוך.',first:[null],never:['create_material'],say:/[א-ת]/,max:1},
+  {id:'result',state:'plan',text:'Я закончил сегодняшнее занятие за 25 минут, справился сам. Запиши итог.',first:['read_learning_plan'],needs:['propose_learning_result'],say:/подтверд/i,max:3},
+  {id:'word',state:'empty',text:'Покажи, как слово לקוח звучит в живой речи.',first:['find_spoken_examples'],never:['read_study_profile'],max:3},
+  // A lesson with mistakes. hidden: [turn, answer that must not be visible yet].
+  {id:'whole-lesson',state:'empty',first:['read_learning_plan'],never:['start_hebrew_practice','create_material'],max:9,
+    text:['Проведи готовый урок уровня бет целиком, у меня 40 минут. Обращайся ко мне в мужском роде.',
+      'אני להגיע בעשר','Йоав опоздает, потому что поезд. Начнут в 10:30. Дана поговорит с клиентом. Дальше.',
+      'א — я, ת — ты, י — он, נ — мы. Понятно, давай тренироваться.','אשלח','הרכבת יגיע','תגיע'],
+    hidden:[[1,'אגיע'],[5,'תגיע']]}
+];
+const wanted=opt.only?new Set(opt.only.split(',')):null;
+
+async function start(state){
+  const cleanup=[];
+  const t={after:f=>cleanup.push(f)};
+  const h=await setup(t);
+  if(fs.existsSync(path.join(root,'migrations/146_mentor_tool_usage.sql')))await h.exec(fs.readFileSync(path.join(root,'migrations/146_mentor_tool_usage.sql'),'utf8'));
+  const add=(key,title,{line=null,done=false,video=false,at})=>{
+    const source=video?{source:{audio:{video:{videoId:'abcdefghijk'}}}}:{};
+    const payload={texts:[{text_key:key,title,source_meta:source,progress:{last_row_idx:line,...(done?{finished_at:at}:{})},rows:[{he_plain:'שלום'}]}]};
+    return h.run("INSERT INTO learner_artifacts(user_id,kind,artifact_key,payload_json,updated_at) VALUES('ua','text_bundle',?,?,?)",[key,JSON.stringify(payload),at])
+      .then(()=>h.run("INSERT INTO learner_artifact_meta(user_id,kind,artifact_key,title,rows_count) VALUES('ua','text_bundle',?,?,30)",[key,title]));
+  };
+  await add('t1','Письмо в банк',{line:11,at:'2026-12-21T10:00:00Z'});
+  await add('t2','Рецепт шакшуки',{line:29,done:true,at:'2026-12-22T10:00:00Z'});
+  await add('v1','Интервью с инженером',{video:true,at:'2026-12-20T10:00:00Z'});
+  // The routes read the cloud consent from the database. The id matches the fixture grant.
+  await h.run("INSERT INTO consent_records(id,user_id,consent_key,consent_version,granted,created_at) VALUES('cloud1','ua','cloud_texts','v2',1,'2026-12-01T00:00:00Z')");
+  if(state!=='denied')await h.access('a',true,{catalog:true,selection:true,words:true,progress:true});
+  if(state==='plan')await h.create(spec({goal:'Собеседование инженера на иврите',topics:['работа'],lessons:[
+    {title:'Приветствие рекрутера',task:'Поздороваться и представиться двумя фразами',skill:'speaking'},
+    {title:'Мой опыт',task:'Рассказать об опыте в трёх предложениях',skill:'speaking'}]}));
+  const token=randomBytes(24).toString('hex');
+  await h.run("INSERT INTO assistant_tokens(token_sha256,connection_id,user_id,kind,expires_at) VALUES(?,'a','ua','access','2090-01-01T00:00:00.000Z')",
+    [createHash('sha256').update(token).digest('hex')]);
+  const app=express(),calls=[];
+  let base;
+  app.use((req,res,next)=>{
+    // Record what the model received, to compare the links in its reply.
+    const chunks=[],write=res.write.bind(res),end=res.end.bind(res);
+    res.write=(c,...a)=>{if(c)chunks.push(Buffer.from(c));return write(c,...a);};
+    res.end=(c,...a)=>{if(c&&typeof c!=='function')chunks.push(Buffer.from(c));calls.push(Buffer.concat(chunks).toString('utf8'));return end(c,...a);};
+    next();
+  });
+  const item={material_id:'book.7.'+'a'.repeat(32),kind:'literature',title:'Утренний кофе',title_he:'קפה של בוקר',source:'Открытая библиотека',fragment_available:false};
+  install(app,{db:h.db,origin:()=>base,
+    requireUser:async(_q,res)=>{res.status(401).json({ok:false});return null;},requireCsrf:()=>false,
+    artifacts:{CONSENT_KEY:'cloud_texts',REQUIRED_CONSENT_VERSION:'v2',hasConsentVersioned:async()=>({ok:false})},
+    mentor:()=>({}),
+    spokenSearch:async a=>({ok:true,total:1,query:a.query,examples:[{id:'ex1',title:'Разговор в офисе',he:'הלקוח מחכה',ru:'Клиент ждёт',line:3,range:true,
+      matches:[{start:0,end:5,form:'הלקוח',meaning:'клиент',clip:true}]}]}),
+    publicDirectory:{planCandidates:async()=>({items:[],unavailable:[]}),currentPlanItems:async()=>new Set(),
+      search:async(_a,b)=>({ok:true,scope:'public',items:[{...item,url:b+'/library.html?corpus_work=7'}],next_cursor:null}),
+      fragment:async()=>({ok:false,error:'PUBLIC_MATERIAL_UNAVAILABLE'})}
+  });
+  const srv=await new Promise(r=>{const s=app.listen(0,'127.0.0.1',()=>r(s));});
+  base='http://127.0.0.1:'+srv.address().port;
+  return {base,token,calls,close:async()=>{await new Promise(r=>srv.close(r));for(const f of cleanup.reverse())await f();}};
+}
+
+const system='You are a helpful assistant in a chat app. The user learns Hebrew and writes in Russian. Reply in Russian. Use the connected LinguistPro app when it fits. The user sees only your reply, not tool results.';
+function ask(world,turns){
+  const list=[].concat(turns);
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'lp-dialog-'));
+  const config=path.join(dir,'mcp.json');
+  fs.writeFileSync(config,JSON.stringify({mcpServers:{linguistpro:{type:'http',url:world.base+'/mcp/assistant',headers:{Authorization:'Bearer '+world.token}}}}));
+  const args=['-p','--model',opt.model||'sonnet','--strict-mcp-config','--mcp-config',config,'--setting-sources','','--tools','',
+    '--allowedTools','mcp__linguistpro','--system-prompt',system,'--no-session-persistence',
+    '--input-format','stream-json','--output-format','stream-json','--verbose'];
+  return new Promise((resolve,reject)=>{
+    const p=spawn('claude',args,{cwd:dir,stdio:['pipe','pipe','pipe'],env:{...process.env,ENABLE_TOOL_SEARCH:'false'}});
+    let buffer='',err='';const uses=[],replies=[];
+    const timer=setTimeout(()=>p.kill(),120000+45000*list.length);
+    const send=()=>p.stdin.write(JSON.stringify({type:'user',message:{role:'user',content:list[replies.length]}})+'\n');
+    p.stdout.setEncoding('utf8');
+    p.stdout.on('data',d=>{
+      buffer+=d;
+      const lines=buffer.split('\n');buffer=lines.pop();
+      for(const line of lines){
+        let e;try{e=JSON.parse(line);}catch{continue;}
+        if(e.type==='assistant')for(const c of e.message.content)if(c.type==='tool_use')uses.push({turn:replies.length+1,name:c.name.replace(/^mcp__linguistpro__/,''),input:c.input});
+        if(e.type!=='result')continue;
+        if(e.is_error){err+=String(e.result);p.stdin.end();continue;}
+        replies.push(String(e.result||''));
+        if(replies.length<list.length)send();else p.stdin.end();
+      }
+    });
+    p.stderr.on('data',d=>err+=d);
+    p.on('error',reject);
+    p.on('close',()=>{
+      clearTimeout(timer);fs.rmSync(dir,{recursive:true,force:true});
+      if(replies.length<list.length)return reject(new Error('No reply: '+err.slice(0,300)));
+      resolve({uses,replies,reply:replies.join('\n\n')});
+    });
+    send();
+  });
+}
+function judge(c,{uses,reply,replies},received){
+  const names=uses.map(u=>u.name),problems=[];
+  if(!c.first.includes(names[0]??null))problems.push('first call: '+(names[0]||'none'));
+  if(names.length>c.max)problems.push(names.length+' calls, expected at most '+c.max);
+  for(const n of c.never||[])if(names.includes(n))problems.push('unwanted call '+n);
+  for(const n of c.needs||[])if(!names.includes(n))problems.push('missing call '+n);
+  if(c.say&&!c.say.test(reply))problems.push('reply lacks '+c.say);
+  const links=[...new Set(reply.match(/https?:\/\/[^\s)\]>»"*`]+/g)||[])].map(x=>x.replace(/[.,;:!?]+$/,''));
+  const source=received.join('\n').replaceAll('\\u0026','&');
+  for(const l of links)if(!source.includes(l))problems.push('invented link '+l);
+  if(c.url&&!links.length)problems.push('no link in the reply');
+  const bare=x=>x.replace(/[\u0591-\u05c7]/g,'');
+  for(const [turn,secret] of c.hidden||[])if(bare(replies[turn-1]||'').includes(secret))
+    problems.push('answer shown before the attempt in turn '+turn+': '+secret);
+  return {id:c.id,state:c.state,text:c.text,passed:!problems.length,problems,calls:uses,replies};
+}
+const parallel=Number(opt.parallel||6);
+(async()=>{
+  const queue=cases.filter(x=>!wanted||wanted.has(x.id)),results=[];
+  // Every case has its own database, server and port, so the runs do not affect each other.
+  await Promise.all(Array.from({length:parallel},async()=>{
+    for(let c;(c=queue.shift());){
+      let r;
+      const world=await start(c.state);
+      try{r=judge(c,await ask(world,c.text),world.calls);}
+      catch(e){r={id:c.id,state:c.state,text:c.text,passed:false,problems:['run failed: '+e.message],calls:[],replies:[]};}
+      finally{await world.close();}
+      results.push(r);
+      console.log((r.passed?'ok   ':'FAIL ')+r.id.padEnd(16)+r.calls.map(x=>x.name).join(' → ')+(r.problems.length?'  | '+r.problems.join('; '):''));
+    }
+  }));
+  results.sort((a,b)=>cases.findIndex(c=>c.id===a.id)-cases.findIndex(c=>c.id===b.id));
+  console.log(results.filter(r=>r.passed).length+' of '+results.length);
+  if(opt.out)fs.writeFileSync(opt.out,JSON.stringify({model:opt.model||'sonnet',root:path.basename(root),results},null,2)+'\n');
+})().catch(e=>{console.error(e);process.exitCode=1;});

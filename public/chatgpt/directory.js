@@ -6,7 +6,7 @@
       title:['Учебный план и результаты','Study plan and results','תוכנית לימוד ותוצאות'],
       note:['Доступ к плану включается отдельно. Предложения наставника вступают в силу после вашего подтверждения на сайте.','Share your plan separately. Changes proposed by the tutor take effect after you confirm them on the site.','הגישה לתוכנית דורשת הרשאה נפרדת. הצעות המורה נכנסות לתוקף רק לאחר אישורכם באתר.'],
       tools:[
-        ['read_learning_plan','Продолжить с места остановки в новом чате','Resume where you left off in a new chat','להמשיך מאותה נקודה בשיחה חדשה'],
+        ['read_learning_plan','Начать занятие на сегодня или продолжить с места остановки. План не обязателен','Start today’s session or resume where you left off. A plan is optional','להתחיל שיעור להיום או להמשיך מאותה נקודה. אין חובה בתוכנית'],
         ['propose_learning_plan','Предложить программу или изменить будущие занятия','Propose a program or revise upcoming sessions','להציע תוכנית או לעדכן שיעורים עתידיים'],
         ['suggest_plan_materials','Подобрать материал по цели, времени и нагрузке','Match materials to your goal, time and difficulty','להתאים חומר ליעד, לזמן ולרמת הקושי'],
         ['propose_learning_result','Подвести итог занятия и предложить следующий шаг','Draft a lesson summary and the next step','להציע סיכום שיעור וצעד הבא']
