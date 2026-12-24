@@ -156,6 +156,15 @@ test('a failed review count does not hide the stopping place',async()=>{
   assert.equal(s.offer.kind,'continue_material');assert.equal(s.review,undefined);
 });
 
+test('a material read to its last line is not offered again',async()=>{
+  const done={title:'До конца',kind:'video',last_line:1000,rows:1000,finished:false,url:base+'/done'};
+  const half={title:'Середина',kind:'text',last_line:5,rows:9,finished:false,url:base+'/half'};
+  const run=items=>createToday({studyProfile:{read:async(_p,a)=>a.section==='summary'?{ok:false}:
+    {ok:true,allowed:{catalog:true,progress:true},items,next_offset:null}}}).compose({principal:{},base,view:null,minutes:20});
+  assert.equal((await run([done,half])).offer.title,'Середина');
+  assert.equal((await run([done])).offer.kind,'lesson');
+});
+
 test('usage keeps daily totals only and survives odd error values',async t=>{
   const h=await setup(t);
   await h.exec(mig('146_mentor_tool_usage'));

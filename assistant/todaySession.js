@@ -28,7 +28,8 @@ function createToday({studyProfile}){
       const page=await studyProfile.read(principal,{section:'catalog',offset},base);
       if(!page?.ok||!page.allowed?.progress)break;
       // The first line is where every opened text starts. It is not a stopping place.
-      const item=page.items.find(x=>x.url&&!x.finished&&x.last_line>1);
+      // The last line leaves nothing to continue, even when the text was never marked as finished.
+      const item=page.items.find(x=>x.url&&!x.finished&&x.last_line>1&&!(x.rows&&x.last_line>=x.rows));
       if(item){
         out.unfinished={kind:'continue_material',title:item.title,material_kind:item.kind,line:item.last_line,rows:item.rows,url:item.url,
           reason:'Вы остановились на строке '+item.last_line+(item.rows?' из '+item.rows:'')+'.'};
