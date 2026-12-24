@@ -2525,7 +2525,9 @@
           "answer": "אֲנִי רוֹצֶה לְהִפָּגֵשׁ."
         }
       ],
-      "lessons": [],
+      "lessons": [
+        "bet-stuck-in-the-lift"
+      ],
       "sources": [
         {
           "kind": "textbook",

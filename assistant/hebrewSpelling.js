@@ -9,7 +9,7 @@ const DAGESH='\u05bc',HIRIK='\u05b4',TSERE='\u05b5',HOLAM='\u05b9',QUBUTS='\u05b
 const KNOWN={'עַכְשָׁו':'עכשיו','שֵׁנָה':'שינה','מִשָּׁם':'משם','מִמֶּנּוּ':'ממנו','מִמֶּנִּי':'ממני','מִמְּךָ':'ממך','מִמֵּךְ':'ממך','מִמֶּנָּה':'ממנה','בַּיִת':'בית','בַּיְתָה':'ביתה','הָיְתָה':'הייתה','מַיִם':'מים',
   // Prepositions: the closing «ай» is written with two yods, the letter מ in front of a word gets none.
   'עָלַי':'עליי','אֵלַי':'אליי','לְפָנַי':'לפניי','אַחֲרַי':'אחריי','בִּלְעָדַי':'בלעדיי','סְפָרַי':'ספריי','מִכֶּם':'מכם','מִכֶּן':'מכן','מִתַּחַת':'מתחת','מֵאֲחוֹרֵי':'מאחורי','מִמִּי':'ממי','מִמִּשְׂרָד':'ממשרד','מִשְּׁמוֹנֶה':'משמונה',
-  'רוּסְיָה':'רוסיה','מֵרוּסְיָה':'מרוסיה','מֵאֵילַת':'מאילת','מֵאוֹדֶסָה':'מאודסה','יְרוּשָׁלַיִם':'ירושלים','ירוּשָׁלַיִם':'ירושלים','לַיְלָה':'לילה','לַּיְלָה':'לילה','דֹּאַר':'דואר','לֵהָנוֹת':'ליהנות','מִפְּנֵי':'מפני','מִכֵּיוָן':'מכיוון','קַיִץ':'קיץ','קַּיִץ':'קיץ'};
+  'רוּסְיָה':'רוסיה','מֵרוּסְיָה':'מרוסיה','מֵאֵילַת':'מאילת','מֵאוֹדֶסָה':'מאודסה','יְרוּשָׁלַיִם':'ירושלים','ירוּשָׁלַיִם':'ירושלים','לַיְלָה':'לילה','לַּיְלָה':'לילה','דֹּאַר':'דואר','לֵהָנוֹת':'ליהנות','מִפְּנֵי':'מפני','מִכֵּיוָן':'מכיוון','קַיִץ':'קיץ','קַּיִץ':'קיץ','טֶלֶוִיזְיָה':'טלוויזיה','טֶּלֶוִיזְיָה':'טלוויזיה','תָּכְנִית':'תוכנית'};
 const BASE=new Map(Object.entries(KNOWN).map(([k,v])=>[k.normalize('NFD'),v]));
 // שֶׁ, כְּשֶׁ, וְשֶׁ are glued to a word that keeps its own spelling: כשהגעתי, שלא.
 const JOINED=/^(?:ו\u05b0)?(?:כ\u05b0\u05bc?)?ש\u05b6\u05bc?\u05c1(?=[א-ת])/;
@@ -29,10 +29,13 @@ function word(w){
   // The verb "to be" keeps one yod where the general rule would double it: היה, הייתי, אהיה.
   const being=/^[ושל]*[אתינ]?הי(ה|ו|י|ית[יםן]?|ינו|ות)$/.test(plain);
   // The article and ל, ב, כ before a word with י: הילדים, לים.
-  const joined=i=>a[i].c==='י'&&/^ו?[הלבכש]$/.test(a.slice(0,i).map(x=>x.c).join(''))&&(a[i-1].c==='ש'?has(a[i-1],'\u05b6'):/[\u05b7\u05b8]/.test(a[i-1].m));
+  const joined=i=>a[i].c==='י'&&(i===1&&a[0].c==='ו'||/^ו?[הלבכש]$/.test(a.slice(0,i).map(x=>x.c).join(''))&&(a[i-1].c==='ש'?has(a[i-1],'\u05b6'):/[\u05b7\u05b8]/.test(a[i-1].m)));
   // אֵרֵד, תֵּרֵד: the vowel of a future prefix is not written, unlike that of בֵּרֵךְ.
   const descend=/^[אתינ]רד[יו]?$/.test(plain);
   const nearby=/^ליד(י|ך|ו|ה|נו|כ[םן]|[םן])?$/.test(plain); // לְיַד, לְיָדוֹ
+  // Nifal before a guttural or ר: להירדם, ייעלם, תיראה. The «I» form has no yod: ארדם.
+  const at=a[0]?.c==='ל'&&has(a[0],'\u05b0')?1:0;
+  const lengthened=/[היתנ]/.test(a[at]?.c||'')&&(!at||a[at].c==='ה')&&has(a[at],TSERE)&&/[אהחער]/.test(a[at+1]?.c||'')&&has(a[at+1],'\u05b8')&&letter(a[at+2]);
   a.forEach((x,i)=>{
     const next=a[i+1],before=a[i-1];
     const consonant=(x.c==='ו'&&!mater[i]&&(x.m||letter(next)))||(x.c==='י'&&x.m.length>0);
@@ -40,6 +43,7 @@ function word(w){
     out+=x.c;
     if(consonant&&!being&&!nearby&&!(x.c==='י'&&has(before,QUBUTS))&&!(i>0&&joined(i))&&!(x.c==='י'&&next?.c==='י'&&!next.m)&&i>0&&letter(next)&&!beside&&!out.endsWith(x.c+x.c))out+=x.c;
     if(!letter(next))return;
+    if(lengthened&&i===at){out+='י';return;}
     const agid=i===0&&x.c==='ה'&&has(next,DAGESH)&&/[\u05b4\u05b7]/.test(next.m); // הגיד, הגעתי
     if(has(x,HIRIK)&&!agid&&next.c!=='י'&&(has(next,DAGESH)||VOWEL.test(next.m)||mater[i+2]&&!has(next,'\u05b0')))out+='י';
     // בֵּרֵךְ, תֵּאֵר: the lengthened vowel of piel is still written with a yod.
