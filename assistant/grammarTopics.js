@@ -22,7 +22,7 @@ const plain=s=>String(s||'').normalize('NFD').replace(/[\u0591-\u05c7]/g,'').toL
 // Everyday names of the topics that their titles do not contain.
 const NAMES={'construct.smichut':'смихут сочетание существительных','object-marker.et':'эт прямое дополнение винительный','possession.shel':'притяжательные местоимения мой твой','existence.yesh-ein':'у меня есть еш эйн',
   'preposition.inflected-singular':'местоименные суффиксы предлоги со мной мне меня','preposition.inflected-plural':'местоименные суффиксы предлоги обо мне ко мне','binyan.piel':'пиель','binyan.hifil':'хифиль hифиль','binyan.hitpael':'хитпаэль hитпаэль возвратные глаголы','binyan.nifal':'нифъаль',
-  'binyan.overview':'пааль пуаль уфаль','imperative.requests':'повелительное наклонение императив','infinitive.after-modal':'инфинитив','clause.she':'придаточные союзы','comparison.degrees':'сравнение степени','spelling.same-sound':'орфография правописание омофоны похожие буквы ошибки письме перепутал',
+  'binyan.paal':'паал пеаль каль kal типы корней гизрот','binyan.overview':'пуаль уфаль','imperative.requests':'повелительное наклонение императив','infinitive.after-modal':'инфинитив','clause.she':'придаточные союзы','comparison.degrees':'сравнение степени','spelling.same-sound':'орфография правописание омофоны похожие буквы ошибки письме перепутал',
   'reflexive.atzmi':'возвратные местоимения','demonstrative.ze-zot-ele':'указательные местоимения'};
 const texts=new Map(map.topics.map(t=>[t.id,plain(t.title_ru+' '+t.title_he+' '+(NAMES[t.id.replace('grammar:hebrew.','')]||''))]));
 // Word beginnings are enough: Russian endings differ between a question and a title.

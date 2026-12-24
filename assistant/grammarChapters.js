@@ -13,7 +13,9 @@ function task(c,k){
   if(k.conjugate){const v=c.verbs[k.conjugate.verb];return {...k,verb:k.conjugate.verb,answers:k.conjugate.cells.map(x=>v.cells[x])};}
   if(!k.form)return {...k};
   const [id,cell]=k.form,v=c.verbs[id],{form,...rest}=k;
-  const he=v.cells[cell],women=/^PERF-2mp$/.test(cell)?[he.replace(/ם$/,'ן')]:[];
+  const he=v.cells[cell],women=/^PERF-2mp$/.test(cell)?[he.replace(/ם$/,'ן')]:
+    // «Мы», «они» do not tell men from women unless the question says so.
+    cell==='AP-mp'&&!/мужчин/.test(k.ask_ru)&&v.cells['AP-fp']?[v.cells['AP-fp'],...said('AP-fp',v.cells['AP-fp'])]:[];
   return {...rest,answer:he,also:[...said(cell,he),...women],verb:id,cell};
 }
 // Everything of a chapter that has a recording: sentences, table forms, answers in Hebrew with vowel marks.

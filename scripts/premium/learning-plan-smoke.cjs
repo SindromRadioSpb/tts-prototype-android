@@ -298,6 +298,14 @@ async function chapterSession(){
   for(const id of await g.locator('.parts .topicCard').evaluateAll(l=>l.map(x=>new URL(x.href).searchParams.get('part')))){
     await g.goto(piel+'&part='+id);await g.locator('h1').waitFor();await fits(g,'grammar-part-'+id);
   }
+  const paal=base+'/grammar/?lang=ru&topic=grammar:hebrew.binyan.paal';
+  await g.goto(paal);await g.locator('.parts .topicCard').first().waitFor();await fits(g,'grammar-paal');
+  for(const id of await g.locator('.parts .topicCard').evaluateAll(l=>l.map(x=>new URL(x.href).searchParams.get('part')))){
+    await g.goto(paal+'&part='+id);await g.locator('h1').waitFor();await fits(g,'grammar-paal-'+id);
+  }
+  await g.goto(paal+'&part=present');
+  const they=g.locator('.exercise').filter({hasText:'Они спрашивают'}).first();
+  await they.locator('input').fill('הן שואלות');await g.keyboard.press('Enter');await they.getByText('Верно',{exact:true}).waitFor();
   await g.goto(piel+'&part=regular');
   const part=name=>g.locator('.exercise').filter({hasText:name}).first();
   const lines=['חיפשתי','חיפשת','חפשת','חיפש','חיפשו','חיפשנו','חיפשתם','חיפשו'],cell=n=>part('Проспрягайте לְחַפֵּשׂ').locator('input').nth(n);

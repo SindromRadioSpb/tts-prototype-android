@@ -21,7 +21,7 @@ function fill(c){
     const p=paradigms.get(id);
     if(!p)throw Error('NO_SUCH_VERB '+id);
     const meaning=c.meanings?.[id]||c.parts.flatMap(s=>s.body.flatMap(b=>b.verbs?.items||[])).find(([v])=>v===id)?.[1]||p.meaning;
-    return [id,{word:p.cells['INF-L'].he.normalize('NFC'),meaning_ru:meaning,binyan:p.binyan,cells:Object.fromEntries(Object.entries(p.cells).filter(([k])=>taught(k)).map(([k,v])=>[k,(c.corrections?.[id]?.[k]||v.he).normalize('NFC')]))}];
+    return [id,{word:(c.words?.[id]||p.cells['INF-L'].he).normalize('NFC'),meaning_ru:meaning,binyan:p.binyan,cells:Object.fromEntries(Object.entries(p.cells).filter(([k])=>taught(k)).map(([k,v])=>[k,(c.corrections?.[id]?.[k]||v.he).normalize('NFC')]))}];
   }));
   return c;
 }

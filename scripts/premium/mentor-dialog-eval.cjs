@@ -65,6 +65,8 @@ const cases=[
   {id:'piel-lesson',state:'empty',first:['read_grammar_topic','read_learning_plan'],needs:['read_learning_plan'],never:['create_material'],max:9,
     text:['Проведи готовый урок по пиэлю «Мастер не пришёл». Обращайся ко мне в мужском роде.','אני חיכתי כל היום','לשלוח טכנאי. לטכנאי. הוא לא מצא את הבניין. רותי',
       'Везде «и» в начале. Ждать — לְ, просить — מִ. Дальше.','דיברתי','תיקן'],hidden:[[4,'תיקנה']]},
+  {id:'paal-lesson',state:'empty',first:['read_grammar_topic','read_learning_plan'],needs:['read_learning_plan'],never:['create_material'],max:9,
+    text:['Проведи готовый урок по паалю «Едем на север». Обращайся ко мне в мужском роде.','בשבע','בשבע. דני. מים ופירות. בבית קפה','Пропадает первая буква корня: י, ה, נ, ל. Дальше.','נצא','אני ייקח'],hidden:[[5,'תיסע']]},
   // Word by word. The learner is wrong on the second word, then answers it correctly: the first attempt must be saved.
   {id:'word-review',state:'words',first:['start_word_review','read_learning_plan'],needs:['start_word_review','save_word_review'],max:4,learner:true,
     text:'Давай повторим 5 слов на иврите.'},

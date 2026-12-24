@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.1112";
+const CACHE_VERSION = "v3.11.1113";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -192,7 +192,7 @@ const PRECACHE_URLS = [
   "/db/fresh-media-hall-session.mjs?v=1",
   "/db/fresh-media-snapshot.mjs?v=1",
   "/db/fresh-media-receipt.mjs?v=1",
-  "/js/library-ui.js?v=1112",
+  "/js/library-ui.js?v=1113",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-reader.js?v=912",
@@ -475,26 +475,26 @@ const PRECACHE_URLS = [
   "/js/studio-topics.js?v=1009",
   "/js/studio-catalog.js?v=1108",
   "/plan/index.html",
-  "/plan/program.js?v=1112",
-  "/plan/ui.js?v=1112",
-  "/plan/views.js?v=1112",
-  "/plan/journal.js?v=1112",
-  "/plan/today.js?v=1112",
-  "/plan/continuity.js?v=1112",
-  "/plan/agenda.js?v=1112",
-  "/plan/position.js?v=1112",
-  "/plan/calendar.js?v=1112",
-  "/plan/adapt.js?v=1112",
-  "/plan/insights.js?v=1112",
-  "/plan/editor.js?v=1112",
-  "/plan/adaptive.js?v=1112",
-  "/plan/picker.js?v=1112",
-  "/plan/session.js?v=1112",
-  "/plan/app.js?v=1112",
-  "/plan/plan.css?v=1112",
+  "/plan/program.js?v=1113",
+  "/plan/ui.js?v=1113",
+  "/plan/views.js?v=1113",
+  "/plan/journal.js?v=1113",
+  "/plan/today.js?v=1113",
+  "/plan/continuity.js?v=1113",
+  "/plan/agenda.js?v=1113",
+  "/plan/position.js?v=1113",
+  "/plan/calendar.js?v=1113",
+  "/plan/adapt.js?v=1113",
+  "/plan/insights.js?v=1113",
+  "/plan/editor.js?v=1113",
+  "/plan/adaptive.js?v=1113",
+  "/plan/picker.js?v=1113",
+  "/plan/session.js?v=1113",
+  "/plan/app.js?v=1113",
+  "/plan/plan.css?v=1113",
   "/grammar/index.html",
-  "/grammar/grammar.js?v=1112",
-  "/grammar/grammar.css?v=1112",
+  "/grammar/grammar.js?v=1113",
+  "/grammar/grammar.css?v=1113",
   "/chatgpt/materials.js?v=1094",
   "/chatgpt/studio-picker.js?v=1094",
   "/db/local-db.js?v=1086",

@@ -5,22 +5,38 @@ const VOWEL=/[\u05b1-\u05bb\u05c7]/,MARKS=/[\u0591-\u05bd\u05bf-\u05c7]/g;
 const split=w=>(w.normalize('NFD').match(/[א-ת][\u0591-\u05bd\u05bf-\u05c7]*|[^א-ת]/g)||[]).map(x=>({c:x[0],m:x.slice(1)}));
 const has=(x,mark)=>!!x&&x.m.includes(mark);
 const DAGESH='\u05bc',HIRIK='\u05b4',TSERE='\u05b5',HOLAM='\u05b9',QUBUTS='\u05bb';
+// Common words the rules below do not cover, with the letters in front of them.
+const KNOWN={'עַכְשָׁו':'עכשיו','שֵׁנָה':'שינה','מִשָּׁם':'משם','מִמֶּנּוּ':'ממנו','מִמֶּנִּי':'ממני','מִמְּךָ':'ממך','מִמֵּךְ':'ממך','מִמֶּנָּה':'ממנה','בַּיִת':'בית','בַּיְתָה':'ביתה','הָיְתָה':'הייתה','מַיִם':'מים'};
+const BASE=new Map(Object.entries(KNOWN).map(([k,v])=>[k.normalize('NFD'),v]));
 function word(w){
+  const parts=w.normalize('NFD').match(/[א-ת][\u05b0-\u05c7]*|[^]/g)||[],end=parts.findIndex(x=>!/[א-ת]/.test(x)),stop=end<0?parts.length:end;
+  for(const n of [0,1,2]){
+    const front=parts.slice(0,n).join('').replace(MARKS,''),hit=BASE.get(parts.slice(n,stop).join(''));
+    if(hit&&/^[הבלכושמ]*$/.test(front))return front+hit+parts.slice(stop).join('');
+  }
   const a=split(w),letter=x=>x&&/[א-ת]/.test(x.c);
   const mater=a.map((x,i)=>x.c==='ו'&&(has(x,HOLAM)&&!VOWEL.test(a[i-1]?.m||'')&&i>0&&!has(a[i-1],'\u05b0')
     ||has(x,DAGESH)&&!VOWEL.test(x.m)&&!has(x,'\u05b0')&&i>0&&!VOWEL.test(a[i-1].m)&&!has(a[i-1],'\u05b0')));
   let out='';
+  const plain=a.map(x=>x.c).join('');
+  // The verb "to be" keeps one yod where the general rule would double it: היה, הייתי, אהיה.
+  const being=/^[ושל]*[אתינ]?הי(ה|ו|י|ית[יםן]?|ינו|ות)$/.test(plain);
+  // The article and ל, ב, כ before a word with י: הילדים, לים.
+  const joined=i=>a[i].c==='י'&&/^ו?[הלבכש]$/.test(a.slice(0,i).map(x=>x.c).join(''))&&(a[i-1].c==='ש'?has(a[i-1],'\u05b6'):/[\u05b7\u05b8]/.test(a[i-1].m));
+  // אֵרֵד, תֵּרֵד: the vowel of a future prefix is not written, unlike that of בֵּרֵךְ.
+  const descend=/^[אתינ]רד[יו]?$/.test(plain);
   a.forEach((x,i)=>{
     const next=a[i+1],before=a[i-1];
     const consonant=(x.c==='ו'&&!mater[i]&&(x.m||letter(next)))||(x.c==='י'&&x.m.length>0);
     const beside=before&&mater[i-1]||next&&mater[i+1]; // טיול, קיוו
     out+=x.c;
-    if(consonant&&i>0&&letter(next)&&!beside&&!out.endsWith(x.c+x.c))out+=x.c;
+    if(consonant&&!being&&!(i>0&&joined(i))&&!(x.c==='י'&&next?.c==='י'&&!next.m)&&i>0&&letter(next)&&!beside&&!out.endsWith(x.c+x.c))out+=x.c;
     if(!letter(next))return;
-    if(has(x,HIRIK)&&next.c!=='י'&&(has(next,DAGESH)||VOWEL.test(next.m)))out+='י';
+    const agid=i===0&&x.c==='ה'&&has(next,DAGESH)&&/[\u05b4\u05b7]/.test(next.m); // הגיד, הגעתי
+    if(has(x,HIRIK)&&!agid&&next.c!=='י'&&(has(next,DAGESH)||VOWEL.test(next.m)))out+='י';
     // בֵּרֵךְ, תֵּאֵר: the lengthened vowel of piel is still written with a yod.
-    if(i===0&&has(x,TSERE)&&/[רא]/.test(next.c)&&(has(next,TSERE)||has(next,'\u05b7')||has(next,'\u05b0')||has(next,'\u05b2')||mater[i+2])&&a.length>2)out+='י';
-    if(has(x,QUBUTS)||has(x,HOLAM)&&!mater[i]&&next.c!=='ו'&&next.c!=='א'&&x.c!=='ו')out+='ו';
+    if(i===0&&!descend&&has(x,TSERE)&&/[רא]/.test(next.c)&&(has(next,TSERE)||has(next,'\u05b7')||has(next,'\u05b0')||has(next,'\u05b2')||mater[i+2])&&a.length>2)out+='י';
+    if(has(x,QUBUTS)||has(x,HOLAM)&&!mater[i]&&next.c!=='ו'&&!(next.c==='ה'&&!letter(a[i+2]))&&(next.c!=='א'||!letter(a[i+2])&&i>0)&&x.c!=='ו')out+='ו';
   });
   return out.replace(MARKS,'');
 }
