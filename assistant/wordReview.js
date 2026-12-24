@@ -30,6 +30,12 @@ const names=new Set(tools.map(t=>t.name));
 const letters=s=>normalizeHebrew(String(s||'')).replace(/[^א-ת\s]/g,' ').trim().replace(/\s+/g,' ');
 const words=s=>String(s||'').toLowerCase().replace(/ё/g,'е').replace(/\([^)]*\)/g,' ').split(/[,;/]/)
   .map(x=>x.replace(/[^a-zа-я0-9\- ]/g,' ').replace(/\s+/g,' ').trim()).filter(Boolean);
+// What the learner sees: no emoji, no vulgar senses, at most two senses of three words or phrases.
+const COARSE=/вульг|\(груб|полов(ой|ого|ое|ая|ые) (акт|член|сношен|желез)|совокупл|спарива|экскрем|дерьм|изнасил|проститу|мочиться|пенис|влагалищ/i;
+const RARE=/\((библ|архаич|арам|уст|редко|лит|поэтич|Талмуд)/i;
+const tidy=gloss=>String(gloss||'').replace(/[\p{Extended_Pictographic}\u{1f3fb}-\u{1f3ff}\ufe0f\u200d]/gu,'').split(';')
+  .map(s=>s.trim().replace(/\s+/g,' ')).filter(s=>s&&!COARSE.test(s)).slice(0,2)
+  .map(s=>s.includes('(')?s:s.split(',').slice(0,3).join(',')).join('; ');
 const verb=gloss=>/(ть|ться|ти|тись|чь)$/.test((words(gloss)[0]||'').split(' ')[0]);
 function shuffle(list){for(let i=list.length-1;i>0;i--){const j=randomInt(i+1);[list[i],list[j]]=[list[j],list[i]];}return list;}
 // The number of an option, or an answer that names exactly one of them.
@@ -82,32 +88,39 @@ function createWordReview({db,studyProfile,now=Date.now,graph=require('../db/lea
       const g=await keying.glossForItemKey(row.item_key).catch(()=>null);
       const he=g?.decisive?await keying.displayForItemKey(row.item_key):null;
       const form=letters(he);
-      if(!form||form.length<2||he===row.item_key||g.gloss.length>90||used.has(form))return null;
+      const gloss=tidy(g?.gloss);
+      if(!form||form.length<2||he===row.item_key||!gloss||gloss.length>90||used.has(form))return null;
       used.add(form);
       // Shown with vowels when the dictionary has them. The answer is still graded against he.
-      const shown=/[\u05b0-\u05bc]/.test(he)?he:await keying.niqqudForSense(g.sense_id).catch(()=>null)||he;
-      return {key:row.item_key,he,shown,gloss:g.gloss,sense:g.sense_id,strict:g.strictSafe,row,near:text.forms.has(form)||text.forms.has(letters(shown))};
+      const info=await keying.senseInfo(g.sense_id).catch(()=>null);
+      const shown=/[\u05b0-\u05bc]/.test(he)?he:info?.niqqud||he;
+      return {key:row.item_key,he,shown,gloss,sense:g.sense_id,pos:info?.pos||null,strict:g.strictSafe,rare:RARE.test(gloss),row,near:text.forms.has(form)||text.forms.has(letters(shown))};
     }
     for(const row of due){const c=await card(row);if(c)found.push(c);}
-    // Text words first, then words that slip away, then words practised before, then new ones.
-    const rank=c=>c.near?0:c.row.lapses>0?1:c.row.reps>0?2:3;
+    // Text words first, then words that slip away, then words practised before, then new ones. Bookish words wait.
+    const strong=c=>c.strict&&(c.row.reps>1||c.row.stability>=7)&&!(c.row.lapses>2);
+    const rank=c=>c.near?0:c.rare?4:c.row.lapses>0?1:c.row.reps>0?2:3;
     const slipping=Math.ceil(count/3),order=[];
-    const groups=[0,1,2,3].map(r=>found.filter(c=>rank(c)===r));
-    order.push(...groups[0].slice(0,Math.ceil(count/2)),...groups[1].slice(0,slipping),...groups[2],...groups[3],
-      ...groups[1].slice(slipping),...groups[0].slice(Math.ceil(count/2)));
+    const groups=[0,1,2,3,4].map(r=>found.filter(c=>rank(c)===r));
+    order.push(...groups[0].slice(0,Math.ceil(count/2)),...groups[1].slice(0,slipping));
+    // A third of the session is recall, when there are words known well enough for it.
+    const recall=order.filter(strong).length;
+    order.push(...found.filter(c=>strong(c)&&!c.rare&&!order.includes(c)).slice(0,Math.max(0,slipping-recall)));
+    order.push(...groups.flat().filter(c=>!order.includes(c)));
     const tasks=[];
     for(const c of order){
       if(tasks.length===count)break;
-      const strong=c.strict&&(c.row.reps>1||c.row.stability>=7)&&!(c.row.lapses>2);
       const others=shuffle(found.filter(x=>x!==c&&!words(x.gloss).some(s=>words(c.gloss).includes(s))));
-      others.sort((a,b)=>(verb(b.gloss)===verb(c.gloss))-(verb(a.gloss)===verb(c.gloss)));
+      // The same part of speech, so that grammar alone does not give the answer away.
+      const fit=x=>2*(!!x.pos&&x.pos===c.pos)+(verb(x.gloss)===verb(c.gloss));
+      others.sort((a,b)=>fit(b)-fit(a));
       const wrong=[];
       for(const x of others){
         if(wrong.length===3)break;
         if(!wrong.some(w=>words(w).some(s=>words(x.gloss).includes(s))))wrong.push(x.gloss);
       }
       const task={key:c.key,he:c.he,shown:c.shown,gloss:c.gloss,sense:c.sense,...(c.near?{near:true}:{})};
-      if(strong)tasks.push({...task,kind:'recall'});
+      if(strong(c))tasks.push({...task,kind:'recall'});
       else if(wrong.length===3){
         const options=shuffle([c.gloss,...wrong]);
         tasks.push({...task,kind:'choose',options,correct:options.indexOf(c.gloss)});

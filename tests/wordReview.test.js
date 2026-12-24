@@ -14,7 +14,7 @@ const vocabulary=[['לָקוֹחַ','клиент',true],['הוֹדָעָה','с
   ['מִסְמָךְ','документ'],['רַכֶּבֶת','поезд'],['תַּחֲנָה','станция, остановка'],['חוֹלֶה','больной'],['לִשְׁלֹחַ','отправлять, посылать'],['דִּבּוּר','речь',true]];
 const keying={
   glossForItemKey:async k=>{const v=vocabulary[Number(k.slice(4))];return v?{sense_id:k.slice(4),gloss:v[1],decisive:true,strictSafe:!!v[2]}:null;},
-  niqqudForSense:async()=>null,
+  senseInfo:async()=>null,
   displayForItemKey:async k=>vocabulary[Number(k.slice(4))]?.[0]||k
 };
 async function setup(t){
@@ -77,7 +77,10 @@ test('the server grades first attempts, moves the schedule and never records twi
   assert.equal(rows.length,5);
   const grade=n=>rows.find(x=>x.item_key===key(n)).grade;
   const key=n=>'pid:'+vocabulary.findIndex(v=>v[0]===saved.results.find(x=>x.n===n).word);
-  assert.equal(grade(recall.n),3);assert.equal(grade(pick[0].n),3);assert.equal(grade(pick[1].n),1);assert.equal(grade(pick[2].n),1);assert.equal(grade(pick[3].n),2);
+  assert.equal(grade(recall.n),3);
+  // The last review was over a month ago: a correct choice may be a guess.
+  assert.equal(grade(pick[0].n),2);assert.equal(JSON.parse(rows.find(x=>x.item_key===key(pick[0].n)).meta_json).raw_grade,3);
+  assert.equal(grade(pick[1].n),1);assert.equal(grade(pick[2].n),1);assert.equal(grade(pick[3].n),2);
   assert.ok(rows.every(x=>x.source==='agent:chat'&&/^(reverse|read):as$/.test(x.channel)));
   assert.doesNotMatch(JSON.stringify(rows),/שולחן/);
   assert.ok(Date.parse((await h.projection.getProjection('ua',key(pick[0].n))).due)>Date.now());
@@ -122,6 +125,23 @@ test('malformed answers are refused as a whole',async t=>{
     assert.equal((await h.call('save_word_review',{review_id:r.review_id,answers})).error,'BAD_REVIEW_ANSWERS');
   assert.equal((await h.call('save_word_review',{review_id:r.review_id,answers:[{n:9,answer:'1'}]})).error,'REVIEW_NOT_FOUND');
   assert.equal((await h.call('start_word_review',{count:40})).error,'BAD_REVIEW_REQUEST');
+});
+
+test('meanings are shown without emoji and vulgar senses, and the options share a part of speech',async t=>{
+  const words=[['כּוֹתֶרֶת','венец, диадема; головка (полового члена)','noun'],['כֶּלֶב','🐕 собака, пес','noun'],['קָקִי','💩 кал, экскременты (вульг.); дрянь, дерьмо (грубо)','noun'],
+    ['גֶּשֶׁם','дождь','noun'],['עֵץ','дерево','noun'],['שֻׁלְחָן','стол','noun'],['נוּ','ну! (разг.)','interjection'],['אֵיזֶה','какой','pronoun']];
+  const kept=[keying.glossForItemKey,keying.displayForItemKey,keying.senseInfo];
+  t.after(()=>{[keying.glossForItemKey,keying.displayForItemKey,keying.senseInfo]=kept;});
+  const at=k=>words[Number(k.slice(4))];
+  keying.glossForItemKey=async k=>at(k)?{sense_id:k.slice(4),gloss:at(k)[1],decisive:true,strictSafe:false}:null;
+  keying.displayForItemKey=async k=>at(k)?.[0]||k;
+  keying.senseInfo=async id=>({niqqud:null,pos:words[id][2]});
+  const h=await setup(t);await h.access();
+  const r=await h.call('start_word_review',{count:15}),text=JSON.stringify(r);
+  assert.doesNotMatch(text,/\p{Extended_Pictographic}|вульг|полов|экскр|дерьм/u);
+  assert.match(text,/венец, диадема/);
+  for(const w of r.words.filter(w=>/собака|дождь|дерево|стол|венец/.test(w.coach_only.answer)))
+    assert.doesNotMatch(w.options.join(),/ну!|какой/);
 });
 
 test('a choice is understood by number or by one meaning only',()=>{

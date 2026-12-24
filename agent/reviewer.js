@@ -325,6 +325,9 @@ async function recordAssigned(ctx, t) {
   const p = verdict.provenance;
   if (verdict.gradable !== true || p.reason === "ktiv-candidate") return { ok: true, recorded: false, reason: p.reason };
   const helped = !!t.hint && verdict.correct;
+  // One of four can be guessed. After a long gap a lucky choice would push the word months away, so it counts as Hard.
+  const last = Math.max(0, ...rows.filter((r) => r.kind === "review" || r.kind === "skip").map((r) => Date.parse(r.reviewed_at) || 0));
+  const guessable = !recall && verdict.correct && last > 0 && Date.parse(t.reviewedAt) - last >= 30 * 86400000;
   const meta = {
     keyer_version: LC.KEYER_VERSION, grader: "deterministic",
     policy_version: p.policy_version, normalizer_version: p.normalizer_version, resolver_version: p.resolver_version,
@@ -336,11 +339,12 @@ async function recordAssigned(ctx, t) {
   if (verdict.policy && verdict.policy.applied) { meta.raw_grade = 1; meta.grade_policy = verdict.policy.grade_policy; }
   if (t.hint) meta.hint_kind = "chat";
   // A correct answer after help is a harder recall: Hard, not Good.
-  if (helped) meta.raw_grade = verdict.grade;
+  if (helped || guessable) meta.raw_grade = verdict.grade;
+  if (guessable) meta.grade_policy = "choice-after-gap";
   if (t.senseId) meta.sense_id = String(t.senseId);
   const row = {
     id: null, item_key: t.itemKey, kind: verdict.decision === "skip" ? "skip" : "review", reviewed_at: t.reviewedAt,
-    grade: helped ? 2 : verdict.grade, source: "agent:chat", channel, meta_json: JSON.stringify(meta),
+    grade: helped || guessable ? 2 : verdict.grade, source: "agent:chat", channel, meta_json: JSON.stringify(meta),
   };
   row.id = LC.reviewId(row);
   const w = await _ingestOne(ctx, "agentrev:" + t.attemptId, row, t.itemKey);
