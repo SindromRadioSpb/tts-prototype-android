@@ -3,7 +3,7 @@
 Проект: [docs/superpowers/specs/2026-12-11-openai-catalog-prep-design.md](../../docs/superpowers/specs/2026-12-11-openai-catalog-prep-design.md).
 **Опубликована 1.4.0 · 23 декабря 2026** · [Learn Hebrew with Kolosei.com](https://chatgpt.com/plugins/plugin_asdk_app_6b1c03877ff0819196088765f24a56bc) · [План распространения](../../docs/planning/CHATGPT_DISTRIBUTION.md). Сохранены идентификатор linguistpro, адрес сервера и OAuth. [Правила обновлений OpenAI](https://developers.openai.com/plugins/deploy/submission).
 
-**Подготовлена 1.5.0**: повторение слов (`start_word_review`, `save_word_review`, `undo_word_review`), 50 инструментов. Не подана.
+**Подготовлена 1.5.0**: повторение слов (`start_word_review`, `save_word_review`, `undo_word_review`) и карточки грамматики (`read_grammar_topic`), 51 инструмент. Не подана.
 
 ## Память и проверка версии 1.4.0
 
@@ -35,7 +35,7 @@
 
 ## Обновление опубликованного плагина
 
-1. В Plugins → LinguistPro → MCP проверить подключение и Rescan. Сверить доступность каждого инструмента. Ожидается 41 инструмент assistant/mcp.js и 9 из mediaqueue/mentorTools.js при tools(false). Права редактора не добавлять. Сканирование может обновить публичные инструменты до выпуска новой карточки.
+1. В Plugins → LinguistPro → MCP проверить подключение и Rescan. Сверить доступность каждого инструмента. Ожидаются 42 инструмента assistant/mcp.js и 9 из mediaqueue/mentorTools.js при tools(false). Права редактора не добавлять. Сканирование может обновить публичные инструменты до выпуска новой карточки.
 2. Запустить node --test tests/openaiPluginPackage.test.js tests/assistantMcp.test.js tests/mentorArchive.test.js tests/mentorHandoffPrivate.test.js. Эти тесты проверяют контракт и изолированные сценарии. Для живого теста нужны отдельные учебные данные. Никогда не отклонять настоящие заказы ради проверки. При отсутствии плейлиста проверить пустой список и сообщение о необходимости открыть доступ.
 3. Для загрузки черновика без записи использовать node scripts/build-openai-plugin-zip.js --draft. Для подачи приложить доступную проверяющему запись. В существующей карточке выбрать Upload new version, проверить название, значок, русские примеры, замечания, импорт материалов и доступность инструментов. Переводы хранятся в translations.json вне ZIP. В версии 1.2.0 они находились в publication.translations. У одобренной 1.2.0 публикация вернула HTTP 400 Invalid plugin bundle без указания поля. В 1.2.1 сокращены описания и примеры, а JSON использует экранирование Unicode, как в 1.0.1. Причина ошибки 1.2.0 неизвестна.
 4. Перед отправкой сверить фактическое поведение с обещаниями в карточке. Не заявлять недоступные функции. После одобрения опубликовать пакет на прежней странице и проверить подключение нового пользователя.

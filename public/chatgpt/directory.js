@@ -13,9 +13,10 @@
       ]
     },
     {
-      title:['Повторение слов','Word review','חזרה על מילים'],
+      title:['Слова и грамматика','Words and grammar','מילים ודקדוק'],
       note:['Повторение включается отдельно. Ответы оценивает сервер, и они меняют ваше расписание повторений.','Turn on word review separately. The server grades your answers, and they change your review schedule.','את החזרה על מילים מפעילים בנפרד. השרת בודק את התשובות, והן משנות את לוח החזרות שלכם.'],
       tools:[
+        ['read_grammar_topic','Объяснить правило по проверенной карточке: формы, примеры, задания','Explain a rule from a checked card with forms, examples and tasks','להסביר כלל מתוך כרטיס בדוק: צורות, דוגמאות ותרגילים'],
         ['start_word_review','Повторить 5–15 слов, которым пора напомнить о себе','Review 5–15 words that are due','לחזור על 5–15 מילים שהגיע זמנן'],
         ['save_word_review','Записать первые ответы в журнал повторений','Record your first answers in the review log','לרשום את התשובות הראשונות ביומן החזרות'],
         ['undo_word_review','Отменить запись в течение суток','Undo recorded answers within 24 hours','לבטל את הרישום בתוך 24 שעות']

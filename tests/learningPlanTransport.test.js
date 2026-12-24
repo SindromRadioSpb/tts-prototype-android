@@ -80,7 +80,7 @@ test('HTTP session, CSRF, cross-account guards, closed command schema and privat
 test('four plan tools, verified bearer only, no editor crossover or order activity',async t=>{
   const h=await server(t);
   const list=await h.rpc('a');
-  assert.equal(list.length,50);
+  assert.equal(list.length,51);
   for(const name of ['read_learning_plan','propose_learning_plan','suggest_plan_materials','propose_learning_result']){
     const item=list.find(x=>x.name===name);
     assert.deepEqual(item.annotations,{readOnlyHint:!name.startsWith('propose'),destructiveHint:false,openWorldHint:false});

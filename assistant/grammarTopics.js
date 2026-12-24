@@ -1,0 +1,61 @@
+'use strict';
+// Topic cards for a tutor in a chat: the rule, checked forms, examples, usual mistakes and short tasks.
+// The content is public and the same for everyone. No learner data enters this module.
+const {map,topics}=require('./mentorLessons');
+
+const tool={name:'read_grammar_topic',description:'Read a checked Hebrew grammar card (alef to bet): rule in Russian, inflection tables, examples, usual mistakes and short tasks. Use it when the learner asks about grammar, repeats a mistake or wants to drill a rule. Call without arguments for the list of topics in study order.',
+  inputSchema:{type:'object',additionalProperties:false,properties:{
+    id:{type:'string',maxLength:80,description:'Topic id, for example from a lesson.'},
+    query:{type:'string',maxLength:80,description:'Topic in Russian or Hebrew: «будущее время», «смихут», «итпаэль».'}}}};
+const PERSON={'1s':'я','2ms':'ты (м)','2fs':'ты (ж)','3ms':'он','3fs':'она','1p':'мы','2mp':'вы','2fp':'вы (ж)','3p':'они','3mp':'они','3fp':'они (ж)'};
+const GENDER={ms:'м. ед.',fs:'ж. ед.',mp:'м. мн.',fp:'ж. мн.'};
+const NAMED={'INF-L':'неопределённая форма',s:'ед. число',p:'мн. число',sc:'ед. число в сочетании',pc:'мн. число в сочетании'};
+function label(cell){
+  if(NAMED[cell])return NAMED[cell];
+  if(cell.endsWith('-a'))return GENDER[cell.slice(0,-2)];
+  const [kind,who]=cell.split('-');
+  if(kind==='AP')return 'настоящее, '+GENDER[who];
+  return {PERF:'прошедшее',IMPF:'будущее',IMP:'повелительная'}[kind]+', '+PERSON[who];
+}
+const plain=s=>String(s||'').normalize('NFD').replace(/[\u0591-\u05c7]/g,'').toLowerCase().normalize('NFC').replace(/ё/g,'е');
+// Everyday names of the topics that their titles do not contain.
+const NAMES={'construct.smichut':'смихут сочетание существительных','object-marker.et':'эт прямое дополнение винительный','possession.shel':'притяжательные местоимения мой твой','existence.yesh-ein':'у меня есть еш эйн',
+  'preposition.inflected-singular':'местоименные суффиксы предлоги со мной мне меня','preposition.inflected-plural':'местоименные суффиксы предлоги обо мне ко мне','binyan.piel':'пиель','binyan.hifil':'хифиль hифиль','binyan.hitpael':'хитпаэль hитпаэль возвратные глаголы','binyan.nifal':'нифъаль',
+  'binyan.overview':'пааль пуаль уфаль','imperative.requests':'повелительное наклонение императив','infinitive.after-modal':'инфинитив','clause.she':'придаточные союзы','comparison.degrees':'сравнение степени','reflexive.atzmi':'возвратные местоимения','demonstrative.ze-zot-ele':'указательные местоимения'};
+const texts=new Map(map.topics.map(t=>[t.id,plain(t.title_ru+' '+t.title_he+' '+(NAMES[t.id.replace('grammar:hebrew.','')]||''))]));
+// Word beginnings are enough: Russian endings differ between a question and a title.
+function find(query){
+  const words=plain(query).split(/[^а-яa-z\u05d0-\u05ea]+/).filter(w=>w.length>1).map(w=>/[а-я]/.test(w)&&w.length>5?w.slice(0,w.length>8?-2:-1):w);
+  if(!words.length)return [];
+  const scored=map.topics.map(t=>({t,n:words.filter(w=>texts.get(t.id).split(/[^а-яa-z\u05d0-\u05ea]+/).some(x=>x.startsWith(w))).length})).filter(x=>x.n);
+  const best=Math.max(0,...scored.map(x=>x.n));
+  return scored.filter(x=>x.n===best).map(x=>x.t);
+}
+const line=t=>({id:t.id,level:t.level,title:t.title_ru});
+function card(t){
+  const book=s=>map.references[s.ref].title_ru+', с. '+s.pages;
+  return {ok:true,topic:{...line(t),title_he:t.title_he,rule:t.rule_ru,
+    forms:t.forms.map(f=>({word:f.word,meaning:f.meaning_ru,table:Object.fromEntries(Object.entries(f.cells).map(([k,he])=>[label(k),he]))})),
+    examples:t.examples,mistakes:t.mistakes,requires:t.requires.map(id=>line(topics.get(id))),
+    next:map.topics.filter(x=>x.requires.includes(t.id)).map(line)},
+    coach_only:{tasks:t.tasks},
+    sources:t.sources.filter(s=>s.kind==='textbook').map(book),
+    instruction:'Не пересказывай карточку целиком. Начни с одного примера и спроси, что ученик замечает, затем дай правило одной-двумя фразами и задания по одному. '+
+      'Ответы из coach_only не показывай до попытки. answer и also — образцы: равноценный верный ответ тоже засчитывай. Формы бери из таблиц. Свои примеры давай на эту же тему и называй своими. '+
+      'Если ошибка связана с темой из requires, сначала вернись к ней.'};
+}
+function read(args={}){
+  if(!args||typeof args!=='object'||Array.isArray(args)||Object.keys(args).some(k=>!['id','query'].includes(k)||typeof args[k]!=='string'||args[k].length>80))return {ok:false,error:'BAD_GRAMMAR_REQUEST'};
+  if(args.id){
+    const t=topics.get(args.id);
+    return t?card(t):{ok:false,error:'GRAMMAR_TOPIC_NOT_FOUND',topics:map.topics.map(line)};
+  }
+  if(args.query){
+    const hits=find(args.query);
+    if(hits.length===1)return card(hits[0]);
+    if(hits.length)return {ok:true,topics:hits.map(line),instruction:'Pick the topic that fits the question and call again with its id.'};
+    return {ok:true,topics:map.topics.map(line),instruction:'No card has this name. Pick a listed topic if one fits. Otherwise explain it yourself and say that this explanation is yours and has no checked card.'};
+  }
+  return {ok:true,topics:map.topics.map(line),instruction:'Topics are in study order. Read one with its id.'};
+}
+module.exports={tool,read,find,label};
