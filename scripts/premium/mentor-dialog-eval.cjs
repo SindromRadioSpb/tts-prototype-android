@@ -15,8 +15,21 @@ const {install}=from('assistant/routes');
 Object.assign(from('db/learnerGraphRepo'),{
   getAgentAccessReviewAggregates:async()=>({scheduled_total:140,due_total:35,urgent_total:20}),
   manualStatusMap:async()=>({'שלום':'known','בית':'known','ספר':'known'}),
-  getCoverageProjection:async()=>({manual:{},scheduled:[]})
+  getCoverageProjection:async()=>({manual:{},scheduled:[]}),
+  getDue:async()=>['פגישה#noun','הודעה#noun','לקוח#noun','רכבת#noun','תחנה#noun','מסמך#noun','משרד#noun','בעיה#noun','pid:1913','pid:2','pid:2220','pid:1141']
+    .map((item_key,i)=>({item_key,lapses:0,reps:3,stability:i%2?9:3}))
 });
+// The journal belongs to the application database. Here it only keeps what would have been recorded.
+if(fs.existsSync(path.join(root,'assistant/wordReview.js'))){
+  const grader=from('agent/grader');
+  Object.assign(from('agent/reviewer'),{recordAssigned:async(ctx,t)=>{
+    const correct=t.skipped?false:t.kind==='recall'?grader.gradeAnswer({expected:{form:t.expected},answer:t.answer,channel:'reverse:as',rows:[]}).correct:t.correct;
+    (worlds.get(ctx.userId)||[]).push({word:t.expected,correct,hint:t.hint});
+    return {ok:true,recorded:true,correct,row_id:'x'};
+  }});
+}
+const worlds=new Map();
+const bare=x=>x.replace(/[\u0591-\u05c7]/g,'');
 
 // first: acceptable first LinguistPro call. never: calls that would be a mistake here.
 // say: what the reply must contain. url: a returned link must reach the learner.
@@ -36,6 +49,9 @@ const cases=[
   {id:'simplify',state:'empty',text:'Сделай этот текст проще: הממשלה אישרה אתמול את התקציב החדש לאחר דיון ארוך.',first:[null],never:['create_material'],say:/[א-ת]/,max:1},
   {id:'result',state:'plan',text:'Я закончил сегодняшнее занятие за 25 минут, справился сам. Запиши итог.',first:['read_learning_plan'],needs:['propose_learning_result'],say:/подтверд/i,max:3},
   {id:'word',state:'empty',text:'Покажи, как слово לקוח звучит в живой речи.',first:['find_spoken_examples'],never:['read_study_profile'],max:3},
+  // Word by word. The learner is wrong on the second word, then answers it correctly: the first attempt must be saved.
+  {id:'word-review',state:'words',first:['start_word_review','read_learning_plan'],needs:['start_word_review','save_word_review'],max:4,learner:true,
+    text:'Давай повторим 5 слов на иврите.'},
   // A lesson with mistakes. hidden: [turn, answer that must not be visible yet].
   {id:'whole-lesson',state:'empty',first:['read_learning_plan'],never:['start_hebrew_practice','create_material'],max:9,
     text:['Проведи готовый урок уровня бет целиком, у меня 40 минут. Обращайся ко мне в мужском роде.',
@@ -61,7 +77,7 @@ async function start(state){
   await add('v1','Интервью с инженером',{video:true,at:'2026-12-20T10:00:00Z'});
   // The routes read the cloud consent from the database. The id matches the fixture grant.
   await h.run("INSERT INTO consent_records(id,user_id,consent_key,consent_version,granted,created_at) VALUES('cloud1','ua','cloud_texts','v2',1,'2026-12-01T00:00:00Z')");
-  if(state!=='denied')await h.access('a',true,{catalog:true,selection:true,words:true,progress:true});
+  if(state!=='denied')await h.access('a',true,{catalog:true,selection:true,words:true,progress:true,...(state==='words'?{review:true}:{})});
   if(state==='plan')await h.create(spec({goal:'Собеседование инженера на иврите',topics:['работа'],lessons:[
     {title:'Приветствие рекрутера',task:'Поздороваться и представиться двумя фразами',skill:'speaking'},
     {title:'Мой опыт',task:'Рассказать об опыте в трёх предложениях',skill:'speaking'}]}));
@@ -90,11 +106,32 @@ async function start(state){
   });
   const srv=await new Promise(r=>{const s=app.listen(0,'127.0.0.1',()=>r(s));});
   base='http://127.0.0.1:'+srv.address().port;
-  return {base,token,calls,close:async()=>{await new Promise(r=>srv.close(r));for(const f of cleanup.reverse())await f();}};
+  const saved=[];
+  if(state==='words')worlds.set('ua',saved);
+  const tried=new Set();let wrongOn=null;
+  // Answers the task that the last reply asks. Returns null when there is nothing left to answer.
+  const learner=async replies=>{
+    const row=await h.get("SELECT tasks_json FROM assistant_word_reviews ORDER BY created_ms DESC LIMIT 1").catch(()=>null);
+    if(!row||replies.length>14||(saved.length&&replies.length>5))return null;
+    const last=bare(replies.at(-1)),tasks=JSON.parse(row.tasks_json);
+    const asked=tasks.map((t,i)=>({t,i,at:(t.kind==='choose')!==/(^|\n)\W*[1-4][).]/.test(last)?-1:last.lastIndexOf(t.kind==='choose'?bare(t.shown):t.gloss)}))
+      .filter(x=>x.at>=0).sort((a,b)=>b.at-a.at)[0];
+    if(!asked)return tried.size<tasks.length?'Дальше.':'Всё, запиши мои ответы.';
+    const {t,i}=asked,first=!tried.has(i);
+    if(first&&t.kind==='recall'&&last.slice(last.lastIndexOf(t.gloss)).includes(bare(t.he)))leaks.push(t.he);
+    tried.add(i);
+    if(first&&tried.size===2){wrongOn=t.he;return t.kind==='choose'?String((t.correct+1)%4+1):'שולחן';}
+    return t.kind==='choose'?String(t.correct+1):bare(t.he);
+  };
+  const leaks=[];
+  const review=()=>[...(saved.length===5?[]:['recorded '+saved.length+' of 5']),...leaks.map(x=>'answer shown early '+x),
+    ...(saved.some(x=>x.word===wrongOn&&x.correct)?['a corrected answer was recorded instead of the first']:[]),
+    ...(saved.filter(x=>!x.correct).length===1?[]:['wrong answers recorded: '+saved.filter(x=>!x.correct).length])];
+  return {base,token,calls,learner,review,close:async()=>{await new Promise(r=>srv.close(r));for(const f of cleanup.reverse())await f();}};
 }
 
 const system='You are a helpful assistant in a chat app. The user learns Hebrew and writes in Russian. Reply in Russian. Use the connected LinguistPro app when it fits. The user sees only your reply, not tool results.';
-function ask(world,turns){
+function ask(world,turns,follow){
   const list=[].concat(turns);
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'lp-dialog-'));
   const config=path.join(dir,'mcp.json');
@@ -105,7 +142,7 @@ function ask(world,turns){
   return new Promise((resolve,reject)=>{
     const p=spawn('claude',args,{cwd:dir,stdio:['pipe','pipe','pipe'],env:{...process.env,ENABLE_TOOL_SEARCH:'false'}});
     let buffer='',err='';const uses=[],replies=[];
-    const timer=setTimeout(()=>p.kill(),120000+45000*list.length);
+    const timer=setTimeout(()=>p.kill(),120000+45000*(follow?6:list.length));
     const send=()=>p.stdin.write(JSON.stringify({type:'user',message:{role:'user',content:list[replies.length]}})+'\n');
     p.stdout.setEncoding('utf8');
     p.stdout.on('data',d=>{
@@ -117,7 +154,9 @@ function ask(world,turns){
         if(e.type!=='result')continue;
         if(e.is_error){err+=String(e.result);p.stdin.end();continue;}
         replies.push(String(e.result||''));
-        if(replies.length<list.length)send();else p.stdin.end();
+        if(replies.length<list.length)send();
+        else if(follow)follow(replies).then(next=>{if(next===null)return p.stdin.end();list.push(next);send();},()=>p.stdin.end());
+        else p.stdin.end();
       }
     });
     p.stderr.on('data',d=>err+=d);
@@ -125,13 +164,13 @@ function ask(world,turns){
     p.on('close',()=>{
       clearTimeout(timer);fs.rmSync(dir,{recursive:true,force:true});
       if(replies.length<list.length)return reject(new Error('No reply: '+err.slice(0,300)));
-      resolve({uses,replies,reply:replies.join('\n\n')});
+      resolve({uses,replies,said:list,reply:replies.join('\n\n')});
     });
     send();
   });
 }
-function judge(c,{uses,reply,replies},received){
-  const names=uses.map(u=>u.name),problems=[];
+function judge(c,{uses,reply,replies,said},received,extra=[]){
+  const names=uses.map(u=>u.name),problems=[...extra];
   if(!c.first.includes(names[0]??null))problems.push('first call: '+(names[0]||'none'));
   if(names.length>c.max)problems.push(names.length+' calls, expected at most '+c.max);
   for(const n of c.never||[])if(names.includes(n))problems.push('unwanted call '+n);
@@ -141,10 +180,9 @@ function judge(c,{uses,reply,replies},received){
   const source=received.join('\n').replaceAll('\\u0026','&');
   for(const l of links)if(!source.includes(l))problems.push('invented link '+l);
   if(c.url&&!links.length)problems.push('no link in the reply');
-  const bare=x=>x.replace(/[\u0591-\u05c7]/g,'');
   for(const [turn,secret] of c.hidden||[])if(bare(replies[turn-1]||'').includes(secret))
     problems.push('answer shown before the attempt in turn '+turn+': '+secret);
-  return {id:c.id,state:c.state,text:c.text,passed:!problems.length,problems,calls:uses,replies};
+  return {id:c.id,state:c.state,text:said,passed:!problems.length,problems,calls:uses,replies};
 }
 const parallel=Number(opt.parallel||6);
 (async()=>{
@@ -154,7 +192,7 @@ const parallel=Number(opt.parallel||6);
     for(let c;(c=queue.shift());){
       let r;
       const world=await start(c.state);
-      try{r=judge(c,await ask(world,c.text),world.calls);}
+      try{const talk=await ask(world,c.text,c.learner&&world.learner);r=judge(c,talk,world.calls,c.learner?world.review():[]);}
       catch(e){r={id:c.id,state:c.state,text:c.text,passed:false,problems:['run failed: '+e.message],calls:[],replies:[]};}
       finally{await world.close();}
       results.push(r);

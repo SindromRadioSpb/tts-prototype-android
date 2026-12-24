@@ -214,7 +214,18 @@ function decideBinary(correct, channel, input, skipped) {
   };
 }
 
+// Recognition: the learner picked one of the shown meanings. The caller compares the choice with
+// its own stored key, the grade comes from the same policy as a typed answer.
+function gradeChoice(input) {
+  const correct = !!(input && input.correct);
+  const d = decideBinary(correct, input.channel, input);
+  return { decision: correct ? "correct" : "wrong", gradable: true, correct, grade: d.grade, policy: d,
+    provenance: { policy_version: GRADER_VERSION, normalizer_version: NORMALIZER_VERSION, resolver_version: RESOLVER_VERSION,
+      expected_form_id: input.itemKey, matched_variant: null, decision: correct ? "correct" : "wrong", reason: "choice" } };
+}
+
 module.exports = {
+  gradeChoice,
   GRADER_VERSION, NORMALIZER_VERSION, RESOLVER_VERSION,
   gradeAnswer, normalizeAnswer, acceptedSkeletons, stripProclitic, withinLev1, isKtivCandidate,
 };

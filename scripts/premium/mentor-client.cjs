@@ -52,7 +52,7 @@ async function authorize(context,base,name) {
       await session.connect(transport);
       const result=await session.listTools();
       const names=new Set(result.tools.map(x=>x.name));
-      assert.equal(names.size,47);
+      assert.equal(names.size,50);
       for(const k of ['read_learning_plan','propose_learning_plan','propose_learning_result','suggest_plan_materials'])assert.ok(names.has(k));
       assert.ok(session.getInstructions()?.includes('read_learning_plan'));
     }

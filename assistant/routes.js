@@ -53,7 +53,8 @@ function install(rawApp, { db, mentor, spokenSearch, spokenForms, publicDirector
     return auth;
   };
   const {planTools,plans}=require('./planRoutes').mount({app,gate,limiter:planLimiter,selectionLimiter,json,db,origin,studyProfile,publicDirectory,guides});
-  installAssistantMcp(rawApp, { planTools, studyProfile, mentor, spokenSearch, spokenForms, publicDirectory, origin, oauth, work, catalog, guides, videoEdits, chapterSources, atlasDrafts, cloudState, usage: require('./toolUsage').createToolUsage({ db }), event: (orderId, userId, type, detail) => repo.event(orderId, userId, type, detail) });
+  const wordReview=require('./wordReview').createWordReview({db,studyProfile});
+  installAssistantMcp(rawApp, { wordReview, planTools, studyProfile, mentor, spokenSearch, spokenForms, publicDirectory, origin, oauth, work, catalog, guides, videoEdits, chapterSources, atlasDrafts, cloudState, usage: require('./toolUsage').createToolUsage({ db }), event: (orderId, userId, type, detail) => repo.event(orderId, userId, type, detail) });
 
   const atlasHeaders = (_req,res,next)=>{
     res.set({'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin','X-Robots-Tag':'noindex, nofollow'});

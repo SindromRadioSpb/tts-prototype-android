@@ -13,6 +13,15 @@
       ]
     },
     {
+      title:['Повторение слов','Word review','חזרה על מילים'],
+      note:['Повторение включается отдельно. Ответы оценивает сервер, и они меняют ваше расписание повторений.','Turn on word review separately. The server grades your answers, and they change your review schedule.','את החזרה על מילים מפעילים בנפרד. השרת בודק את התשובות, והן משנות את לוח החזרות שלכם.'],
+      tools:[
+        ['start_word_review','Повторить 5–15 слов, которым пора напомнить о себе','Review 5–15 words that are due','לחזור על 5–15 מילים שהגיע זמנן'],
+        ['save_word_review','Записать первые ответы в журнал повторений','Record your first answers in the review log','לרשום את התשובות הראשונות ביומן החזרות'],
+        ['undo_word_review','Отменить запись в течение суток','Undo recorded answers within 24 hours','לבטל את הרישום בתוך 24 שעות']
+      ]
+    },
+    {
       title:['Мои материалы и прогресс','My materials and progress','החומרים וההתקדמות שלי'],
       note:['Вы выбираете, какие данные открыть. В списке Студии видны синхронизированные материалы. Для разбора текста можно прислать отрывок.','Choose what to share. The Studio list includes synced items. Share a passage for a close reading.','בחרו מה לשתף. רשימת הסטודיו כוללת חומרים שסונכרנו. אפשר לשלוח קטע כדי לנתח אותו.'],
       tools:[
@@ -98,5 +107,5 @@
       ]
     }
   ];
-  window.LinguistProDirectory = {version:'1.4.0',groups};
+  window.LinguistProDirectory = {version:'1.5.0',groups};
 })();

@@ -310,6 +310,44 @@ async function _grade(ctx, a) {
   };
 }
 
+// A word asked in the learner's own assistant chat (assistant/wordReview.js). The task comes from the
+// server's stored review, never from a tool argument: item, expected form and the chosen option are
+// resolved there. It has its own table, so it neither uses nor blocks the one open challenge of the bot.
+async function recordAssigned(ctx, t) {
+  const rows = await learnerLogRepo.itemRows(ctx.userId, t.itemKey);
+  if (!rows.length || t.itemKey.indexOf("sent:") === 0) return err("UNKNOWN_ITEM");
+  const recall = t.kind === "recall";
+  const channel = recall ? "reverse:as" : "read:as";
+  const prevState = projectionToPrevState(await learnerProjectionRepo.getProjection(ctx.userId, t.itemKey));
+  const verdict = recall || t.skipped
+    ? grader.gradeAnswer({ expected: { form: t.expected, item_key: t.itemKey }, answer: t.answer, channel, prevState, rows, skipped: t.skipped })
+    : grader.gradeChoice({ correct: t.correct, itemKey: t.itemKey, channel, prevState, rows });
+  const p = verdict.provenance;
+  if (verdict.gradable !== true || p.reason === "ktiv-candidate") return { ok: true, recorded: false, reason: p.reason };
+  const helped = !!t.hint && verdict.correct;
+  const meta = {
+    keyer_version: LC.KEYER_VERSION, grader: "deterministic",
+    policy_version: p.policy_version, normalizer_version: p.normalizer_version, resolver_version: p.resolver_version,
+    expected_form_id: p.expected_form_id, decision: verdict.decision, reason: p.reason,
+    evidence_scope: t.hint ? "context_supported" : (recall ? "lexeme" : "recognition"),
+    input_mode: recall ? "chat" : "chat_mc",
+  };
+  if (p.matched_variant) meta.matched_variant = p.matched_variant;
+  if (verdict.policy && verdict.policy.applied) { meta.raw_grade = 1; meta.grade_policy = verdict.policy.grade_policy; }
+  if (t.hint) meta.hint_kind = "chat";
+  // A correct answer after help is a harder recall: Hard, not Good.
+  if (helped) meta.raw_grade = verdict.grade;
+  if (t.senseId) meta.sense_id = String(t.senseId);
+  const row = {
+    id: null, item_key: t.itemKey, kind: verdict.decision === "skip" ? "skip" : "review", reviewed_at: t.reviewedAt,
+    grade: helped ? 2 : verdict.grade, source: "agent:chat", channel, meta_json: JSON.stringify(meta),
+  };
+  row.id = LC.reviewId(row);
+  const w = await _ingestOne(ctx, "agentrev:" + t.attemptId, row, t.itemKey);
+  if (w.fail) return w.fail;
+  return { ok: true, recorded: true, correct: verdict.correct, grade: row.grade, row_id: row.id };
+}
+
 async function _annul(ctx, a) {
   const annulOf = String(a.annul_of || "").trim();
   if (!annulOf) return err("ANNUL_TARGET_NOT_FOUND");
@@ -342,4 +380,4 @@ async function _annul(ctx, a) {
   };
 }
 
-module.exports = { record, flagOn, projectionToPrevState, MAX_ANSWER_CHARS, ANNUL_WINDOW_MS };
+module.exports = { record, recordAssigned, flagOn, projectionToPrevState, MAX_ANSWER_CHARS, ANNUL_WINDOW_MS };

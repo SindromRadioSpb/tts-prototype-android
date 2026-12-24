@@ -4,6 +4,7 @@
   const box=el('mentor'), list=el('mentorList'), status=el('mentorStatus');
   const labels={
     plan:['Мой учебный план — активная цель, указанная профессия, навыки, программа, ссылки на материалы, место остановки и подтверждённые итоги, включая прикреплённые вами результаты упражнений. Помощник сможет предложить изменения и новый итог. Вы сами решаете, что сохранить.','My learning plan — active goal, occupation if supplied, priorities, program, material links, checkpoint and confirmed results, including exercise records you attach. Your assistant can propose changes and a result. You decide what to save.','תוכנית הלימודים שלי — יעד פעיל, מקצוע אם צוין, מיומנויות, תוכנית, קישורים, נקודת עצירה וסיכומים שאושרו, כולל תוצאות תרגילים שצירפתם. העוזר יוכל להציע שינויים וסיכום. אתם מחליטים מה יישמר.'],
+    review:['Повторение слов в чате — помощник получает до 15 ваших слов на повторение с переводом, спрашивает их и передаёт ответы. Оценивает сервер. Результат меняет ваше расписание повторений. Запись можно отменить в течение суток.','Word review in chat — your assistant gets up to 15 of your due words with meanings, asks them and passes on your answers. The server grades them. Results change your review schedule. You can undo them within 24 hours.','חזרה על מילים בצ׳אט — העוזר מקבל עד 15 מילים שלכם לחזרה עם תרגום, שואל ומעביר את התשובות. השרת בודק אותן. התוצאות משנות את לוח החזרות שלכם. אפשר לבטל בתוך 24 שעות.'],
     resetDrafts:['При изменении или отзыве доступа черновики этого помощника будут удалены. Утверждённый план и итоги сохранятся.','Changing or revoking access deletes pending drafts from this connection. Your approved plan and results stay saved.','שינוי או ביטול הרשאה ימחקו את הטיוטות של החיבור הזה. התוכנית והתוצאות שאושרו יישמרו.'],
     title:['Что видит мой наставник','What my mentor can see','מה המורה האישי יכול לראות'],
     intro:['Чтобы получать план под свой уровень, выберите данные для помощника. Разрешение действует 30 дней во всех чатах этого подключения. Без разрешения он по-прежнему может предложить открытые материалы.','Choose what to share for a personal study plan. Access lasts 30 days across all chats using this connection. You can use public resources without sharing.','בחרו מה לשתף עם העוזר למשך 30 יום בכל השיחות בחיבור הזה. אפשר ללמוד מחומרים ציבוריים גם ללא שיתוף.'],
@@ -103,7 +104,7 @@
           fields.selection.disabled=!fields.catalog.checked;
           if(fields.selection.disabled)fields.selection.checked=false;
           save.disabled=!Object.values(fields).some(x=>x.checked);status.textContent='';}
-        for(const key of ['plan','catalog','selection','words','progress']){
+        for(const key of ['plan','review','catalog','selection','words','progress']){
           const input=document.createElement('input');
           fields[key]=input;
           input.type='checkbox';

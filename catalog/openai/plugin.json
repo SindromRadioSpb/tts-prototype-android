@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "linguistpro",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Learn Hebrew with Russian explanations. Continue your approved study plan across chats and work with texts, photos and videos in LinguistPro.",
   "author": {
     "name": "LinguistPro",
@@ -65,8 +65,8 @@
           "positive": [
             {
               "description": "Approve a Hebrew study plan, adapt a session and continue in a new chat",
-              "prompt": "I have 20 minutes a day to practise reading Hebrew. Check my plan. If needed, ask for my level and propose three sessions. After I approve, help me choose a text for today. At the end ask how it went and send me a draft summary to check. In a new chat, continue my plan.",
-              "tools_triggered": "read_learning_plan, propose_learning_plan, read_study_profile, suggest_plan_materials, propose_learning_result",
+              "prompt": "I have 20 minutes a day to practise reading Hebrew. Check my plan. If needed, ask for my level and propose three sessions. After I approve, help me choose a text for today. At the end ask how it went and send me a draft summary to check. In a new chat, continue my plan, review my due words and undo the last answer.",
+              "tools_triggered": "read_learning_plan, propose_learning_plan, read_study_profile, suggest_plan_materials, propose_learning_result, start_word_review, save_word_review, undo_word_review",
               "expected_behavior": "First check that plan access is off and a settings link is offered. In My AI assistant allow only My learning plan on the test connection. Read the plan again. Ask for missing inputs. Stage a draft. Follow the review link and edit it before approving. In a new chat verify the approved goal, field, priority skills and next step. Compare available public texts. If a profile is requested, read_study_profile must refuse until shared. Enable catalog, selection, words and progress separately. Request a personal video or text. Explain missing data or show a sample estimate when available. Never return private text bodies. Keep assistant hypotheses separate from verified exercise status and learner feedback. Stage a result with the reported minutes and difficulty. Check that the next step advances only after website confirmation. Revoke access and verify the next read is denied."
             },
             {
@@ -122,7 +122,7 @@
         ]
       },
       "publication": {
-        "release_notes": "Resume approved Hebrew learning plans across chats. Compare proposed changes, see weekly results, revisit materials and choose a study load. Keep private drafts and restore earlier program versions on LinguistPro. Existing connections start with plan access off."
+        "release_notes": "Start a session in one sentence, with or without a plan. Learn with a ready grammar lesson. Review due words in chat: the server grades first attempts and you can undo them. Word review starts off. Resume approved Hebrew learning plans across chats. Compare proposed changes, see weekly results, revisit materials and choose a study load. Keep private drafts and restore earlier program versions on LinguistPro. Existing connections start with plan access off."
       }
     }
   }

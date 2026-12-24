@@ -35,7 +35,7 @@ function createStudyProfile({db, currentGrant, graph=require('../db/learnerGraph
   async function permissions(user, row) {
     if (!row || !row.revision || row.expires_ms<=now()) return null;
     const catalog=!!row.catalog && !!row.cloud_grant && row.cloud_grant===await currentGrant(user);
-    return {catalog,selection:catalog&&row.revision.startsWith(selectionVersion),words:!!row.words,progress:!!row.progress,plan:!!row.plan};
+    return {catalog,selection:catalog&&row.revision.startsWith(selectionVersion),words:!!row.words,progress:!!row.progress,plan:!!row.plan,review:!!row.review};
   }
   // The stamp represents the exact consent the user saw, including an
   // expired/revoked grant and the cloud receipt. It is not an access token.
@@ -45,7 +45,7 @@ function createStudyProfile({db, currentGrant, graph=require('../db/learnerGraph
   }
   async function settings(user) {
     const cloud=await currentGrant(user);
-    const rows=await dbAll(d(), 'SELECT c.connection_id,c.client_name,c.display_name,c.created_at,c.last_seen_at,g.revision,g.cloud_grant,g.catalog,g.words,g.progress,g.plan,g.expires_ms'+from+'WHERE '+live+' ORDER BY c.created_at DESC',[user]);
+    const rows=await dbAll(d(), 'SELECT c.connection_id,c.client_name,c.display_name,c.created_at,c.last_seen_at,g.revision,g.cloud_grant,g.catalog,g.words,g.progress,g.plan,g.review,g.expires_ms'+from+'WHERE '+live+' ORDER BY c.created_at DESC',[user]);
     return {ok:true,cloud:!!cloud,connections:await Promise.all(rows.map(async row=>{
       const allowed=await permissions(user,row);
       return {id:row.connection_id,expected:formVersion(row,cloud),client:row.client_name,name:row.display_name,created:row.created_at,lastUsed:row.last_seen_at,
@@ -57,9 +57,9 @@ function createStudyProfile({db, currentGrant, graph=require('../db/learnerGraph
   function update(user,body){return withTxnLock(()=>savePermissions(user,body));}
   async function savePermissions(user, body) {
     if(!body || typeof body.connection!=='string' || !body.connection || body.connection.length>180 ||
-       fields.some(k=>typeof body[k]!=='boolean') || Object.keys(body).some(k=>k!=='expected'&&k!=='connection'&&k!=='selection'&&k!=='plan'&&!fields.includes(k)))
+       fields.some(k=>typeof body[k]!=='boolean') || Object.keys(body).some(k=>k!=='expected'&&k!=='connection'&&k!=='selection'&&k!=='plan'&&k!=='review'&&!fields.includes(k)))
       return {ok:false,error:'INVALID_ACCESS'};
-    if(body.plan!==undefined&&typeof body.plan!=='boolean')return {ok:false,error:'INVALID_ACCESS'};
+    if(['plan','review'].some(k=>body[k]!==undefined&&typeof body[k]!=='boolean'))return {ok:false,error:'INVALID_ACCESS'};
     if((body.selection!==undefined&&typeof body.selection!=='boolean')||(body.selection&&!body.catalog))return {ok:false,error:'INVALID_ACCESS'};
     const id=body.connection;
     const old=await dbGet(d(),'SELECT c.connection_id,g.revision,g.expires_ms'+from+'WHERE '+live+' AND c.connection_id=?',[user,id]);
@@ -69,22 +69,22 @@ function createStudyProfile({db, currentGrant, graph=require('../db/learnerGraph
     if(typeof body.expected!=='string'||body.expected!==formVersion(old,cloud))return {ok:false,error:'STALE_ACCESS'};
     // Keep a versioned all-off receipt. After a grant and subsequent revocation
     // even a form opened before the first grant is obsolete.
-    const revoke=!body.plan&&!fields.some(k=>body[k]);
+    const revoke=!body.plan&&!body.review&&!fields.some(k=>body[k]);
     const grant=body.catalog?cloud:null;
     const result=await dbRun(d(),`INSERT INTO assistant_study_access
-      (connection_id,user_id,revision,cloud_grant,catalog,words,progress,plan,expires_ms)
-      SELECT c.connection_id,c.user_id,?,?,?,?,?,?,? FROM assistant_connections c
+      (connection_id,user_id,revision,cloud_grant,catalog,words,progress,plan,review,expires_ms)
+      SELECT c.connection_id,c.user_id,?,?,?,?,?,?,?,? FROM assistant_connections c
       WHERE ${live} AND c.connection_id=?
       ON CONFLICT(connection_id) DO UPDATE SET revision=excluded.revision,cloud_grant=excluded.cloud_grant,
-        catalog=excluded.catalog,words=excluded.words,progress=excluded.progress,plan=excluded.plan,
+        catalog=excluded.catalog,words=excluded.words,progress=excluded.progress,plan=excluded.plan,review=excluded.review,
         expires_ms=excluded.expires_ms WHERE assistant_study_access.revision IS ?`,
-      [(body.selection?selectionVersion:'')+randomUUID(),grant,+body.catalog,+body.words,+body.progress,body.plan?1:0,revoke?0:now()+lifetime,user,id,old.revision||null]);
+      [(body.selection?selectionVersion:'')+randomUUID(),grant,+body.catalog,+body.words,+body.progress,body.plan?1:0,body.review?1:0,revoke?0:now()+lifetime,user,id,old.revision||null]);
     return result.changes?{ok:true}:{ok:false,error:'STALE_ACCESS'};
   }
   async function active(user,id){
     const row=await dbGet(d(),'SELECT g.*'+from+'WHERE '+live+' AND c.connection_id=?',[user,id]);
     const allowed=await permissions(user,row);
-    return allowed&&(allowed.plan||fields.some(k=>allowed[k]))?{allowed,revision:row.revision,expires:row.expires_ms}:null;
+    return allowed&&(allowed.plan||allowed.review||fields.some(k=>allowed[k]))?{allowed,revision:row.revision,expires:row.expires_ms}:null;
   }
   // Page through metadata first. Extract media and reading fields for this page only.
   async function catalog(user,offset,allowed,base,{medium='all',query='',familiarity=false},selectionRows) {

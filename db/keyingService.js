@@ -276,6 +276,17 @@ async function clozeFormsForItemKey(itemKey) {
 // expected написание), pid } | null. Диктуем СЛОВАРНУЮ форму (лемму). Требуем: decisive (один pid),
 // lemma_niqqud есть, vocalized-лемма ГЛОБАЛЬНО однозначна по огласовке (_vocFormIndex → один pid) —
 // иначе звук неоднозначен по написанию (омофон/омограф) → мис-спеллинг = ложный lapse (критика уточнит).
+// The dictionary's own vocalized lemma for one sense, for display only. Grading keeps displayForItemKey.
+let _lemmaNiqqud = null;
+async function niqqudForSense(senseId) {
+  const b = await ensureLoaded();
+  if (!_lemmaNiqqud || _lemmaNiqqud.ds !== b.ds) {
+    _lemmaNiqqud = { ds: b.ds, map: new Map() };
+    for (const p of ((b.ds && b.ds.paradigms) || [])) if (p && p.lemma_niqqud) _lemmaNiqqud.map.set(String(p.pealim_id), _normVoc(p.lemma_niqqud));
+  }
+  return _lemmaNiqqud.map.get(String(senseId)) || null;
+}
+
 async function dictateFormForItemKey(itemKey) {
   const g = await glossForItemKey(itemKey);
   if (!g || !g.sense_id || !g.decisive) return null;
@@ -495,4 +506,4 @@ function status() {
   };
 }
 
-module.exports = { resolveWord, resolveWords, ensureLoaded, unloadNow, status, displayForItemKey, glossForItemKey, clozeFormsForItemKey, dictateFormForItemKey, MAX_WORDS, RESOLVER_ID };
+module.exports = { resolveWord, resolveWords, ensureLoaded, unloadNow, status, displayForItemKey, glossForItemKey, clozeFormsForItemKey, niqqudForSense, dictateFormForItemKey, MAX_WORDS, RESOLVER_ID };

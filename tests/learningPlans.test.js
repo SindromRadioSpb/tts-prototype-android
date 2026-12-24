@@ -8,10 +8,11 @@ const day=86400000;
 test('the migration never opts an existing connection into a plan, and is reversible',async t=>{
   const h=await setup(t,{before:true});
   await h.run("INSERT INTO assistant_study_access VALUES('a','ua','old',NULL,0,1,0,?)",[h.now()+day]);
-  await h.exec(mig('144_learning_plans'));
+  await h.exec(mig('144_learning_plans')+mig('147_word_review'));
   await assert.rejects(h.plans.readForAssistant('ua','a'),{code:'PLAN_ACCESS_REQUIRED'});
   assert.equal((await h.profile.settings('ua')).connections.find(c=>c.id==='a').allowed.words,true);
-  await h.exec(mig('down/144_learning_plans'));
+  assert.equal((await h.get('SELECT * FROM assistant_study_access')).review,0);
+  await h.exec(mig('down/147_word_review')+mig('down/144_learning_plans'));
   assert.equal((await h.get('SELECT * FROM assistant_study_access')).words,1);
   assert.deepEqual(await h.all('PRAGMA foreign_key_check'),[]);
   await h.exec(mig('144_learning_plans'));

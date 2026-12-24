@@ -93,7 +93,7 @@ test('initialize and tools/list return the personal material tools', async (t) =
   assert.match(guide,/only for explicit playlist requests/);
   assert.match(guide,/ask for confirmation/);
   const list = await h.read(await h.post(h.rpc('tools/list', {})));
-  const tools = ['read_study_profile','read_learning_plan','propose_learning_plan','suggest_plan_materials','propose_learning_result','preview_video_order','read_video_lesson','preview_video_edit','apply_video_edit','change_study_guide','create_material','create_study_chapter','decline_order','finish_order','line_correction_status','next_order','open_line_correction',
+  const tools = ['start_word_review','save_word_review','undo_word_review','read_study_profile','read_learning_plan','propose_learning_plan','suggest_plan_materials','propose_learning_result','preview_video_order','read_video_lesson','preview_video_edit','apply_video_edit','change_study_guide','create_material','create_study_chapter','decline_order','finish_order','line_correction_status','next_order','open_line_correction',
     'order_status','personal_catalog_status','prepare_study_page_upload','preview_personal_catalog','read_study_guide','read_study_page','search_public_materials','read_public_fragment','start_hebrew_practice','prepare_spoken_dialogue','find_spoken_examples','search_personal_lessons','submit_correction','submit_part','undo_line_correction','start_personal_atlas','prepare_personal_atlas_image_upload','personal_atlas_draft_status','submit_personal_atlas_part','validate_personal_atlas','finish_personal_atlas'].sort();
   assert.deepEqual(list.result.tools.map(x => x.name).sort(),tools);
   assert.deepEqual([...TOOL_NAMES].sort(),tools);
