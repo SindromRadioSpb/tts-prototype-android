@@ -339,6 +339,12 @@ async function siteSession(){
       await fits(s,'site-lesson-'+width+'-'+stage);
       if(stage<6)await s.locator('.formActions .btn').first().click();
     }
+    for(const lesson of width===320?['alef-plus-weekend','bet-sorry-i-mixed-up','bet-two-apartments']:[])for(const stage of [2,3,5]){
+      await s.goto(base+'/plan/?lang='+lang+'&ready='+lesson+'&stage='+stage);
+      await s.locator('.eyebrow').filter({hasText:new RegExp(stage+'.*6')}).waitFor();
+      await s.locator('main').evaluate(m=>m.querySelectorAll('details').forEach(d=>{d.open=true;}));
+      await fits(s,lesson+'-'+stage);
+    }
     await small.close();
   }
   await page.goto(base+'/plan/?lang=ru&ready=bet-tomorrow-meeting&stage=3');

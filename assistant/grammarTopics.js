@@ -1,7 +1,7 @@
 'use strict';
 // Topic cards for a tutor in a chat: the rule, checked forms, examples, usual mistakes and short tasks.
 // The content is public and the same for everyone. No learner data enters this module.
-const {map,topics}=require('./mentorLessons');
+const {map,topics,lessons}=require('./mentorLessons');
 
 const tool={name:'read_grammar_topic',description:'Read a checked Hebrew grammar card (alef to bet): rule in Russian, inflection tables, examples, usual mistakes and short tasks. Use it when the learner asks about grammar, repeats a mistake or wants to drill a rule. Call without arguments for the list of topics in study order.',
   inputSchema:{type:'object',additionalProperties:false,properties:{
@@ -33,16 +33,17 @@ function find(query){
 }
 const line=t=>({id:t.id,level:t.level,title:t.title_ru});
 function card(t){
+  const ready=lessons.filter(l=>l.grammar.includes(t.id)).map(l=>({title:l.title,level:l.level,start:{tool:'read_learning_plan',arguments:{lesson:l.id,offset:1}}}));
   const book=s=>map.references[s.ref].title_ru+', с. '+s.pages;
   return {ok:true,topic:{...line(t),title_he:t.title_he,rule:t.rule_ru,
     forms:t.forms.map(f=>({word:f.word,meaning:f.meaning_ru,table:Object.fromEntries(Object.entries(f.cells).map(([k,he])=>[label(k),he]))})),
     examples:t.examples,mistakes:t.mistakes,requires:t.requires.map(id=>line(topics.get(id))),
     next:map.topics.filter(x=>x.requires.includes(t.id)).map(line)},
-    coach_only:{tasks:t.tasks},
+    ...(ready.length?{ready_lessons:ready}:{}),coach_only:{tasks:t.tasks},
     sources:t.sources.filter(s=>s.kind==='textbook').map(book),
     instruction:'Не пересказывай карточку целиком. Начни с одного примера и спроси, что ученик замечает, затем дай правило одной-двумя фразами и задания по одному. '+
       'Ответы из coach_only не показывай до попытки. answer и also — образцы: равноценный верный ответ тоже засчитывай. Формы бери из таблиц. Свои примеры давай на эту же тему и называй своими. '+
-      'Если ошибка связана с темой из requires, сначала вернись к ней.'};
+      'Если ошибка связана с темой из requires, сначала вернись к ней.'+(ready.length?' Если ученику нужно больше практики, предложи урок из ready_lessons.':'')};
 }
 function read(args={}){
   if(!args||typeof args!=='object'||Array.isArray(args)||Object.keys(args).some(k=>!['id','query'].includes(k)||typeof args[k]!=='string'||args[k].length>80))return {ok:false,error:'BAD_GRAMMAR_REQUEST'};

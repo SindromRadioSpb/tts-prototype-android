@@ -137,8 +137,8 @@ test('a plan lesson keeps its topics and facts, a session beside the plan does n
 
 test('an unfinished ready lesson continues from the next stage, a finished one gives way to a new topic',async t=>{
   const h=await world(t);await h.access('a',true);
-  const save=async stage=>{h.advance(60000);await h.confirm(await h.call('propose_learning_result',{result:{summary:'Урок',
-    ready_lesson:{id:lesson.id,stage},topics:lesson.grammar.map(id=>({id,status:'ok'}))}}));};
+  const save=async (stage,id=lesson.id)=>{h.advance(60000);await h.confirm(await h.call('propose_learning_result',{result:{summary:'Урок',
+    ready_lesson:{id,stage},topics:lesson.grammar.map(id=>({id,status:'ok'}))}}));};
   await save(3);
   let r=await h.call('read_learning_plan',{minutes:10});
   assert.deepEqual(r.session.offer.start.arguments,{offset:4});
@@ -147,6 +147,9 @@ test('an unfinished ready lesson continues from the next stage, a finished one g
   assert.equal((await h.call('read_learning_plan',{offset:4})).lesson.lesson_id,lesson.id);
   assert.equal(r.session.warm_up,undefined);
   await save(lesson.stages.length);
+  r=await h.call('read_learning_plan');
+  assert.equal(r.session.offer.kind,'lesson');assert.notEqual(r.session.offer.id,lesson.id);
+  for(const l of Lessons.lessons)if(l!==lesson)await save(l.stages.length,l.id);
   r=await h.call('read_learning_plan');
   assert.equal(r.session.offer.kind,'grammar_topic');
   assert.ok(Lessons.topics.has(r.session.offer.id)&&!lesson.grammar.includes(r.session.offer.id));

@@ -1,11 +1,12 @@
-import {t,dictionary,lang,el,div,p,hint,heading,eyebrow,row,card,badge,button,link,text,minutes,info,input,fold} from './ui.js?v=1108';
-import {journalForm} from './journal.js?v=1108';
+import {t,dictionary,lang,el,div,p,hint,heading,eyebrow,row,card,badge,button,link,text,minutes,info,input,fold} from './ui.js?v=1109';
+import {journalForm} from './journal.js?v=1109';
 
 // A session on the site itself: one next step, a drill or a ready lesson, and a confirmed summary.
 dictionary({
   sessionToday:'Занятие на сегодня|Today’s session|המפגש להיום',
   sessionFailed:'Не удалось подобрать занятие.|Could not prepare a session.|לא ניתן להכין את המפגש.',
   tryAgain:'Попробовать ещё раз|Try again|ניסיון נוסף',
+  readyLessons:'Готовые уроки|Ready lessons|שיעורים מוכנים',
   openIt:'Открыть|Open|פתיחה',
   begin:'Начать|Start|התחלה',
   whyAgain:'В прошлый раз здесь были ошибки.|You made mistakes here last time.|בפעם הקודמת היו כאן טעויות.',
@@ -171,13 +172,14 @@ export async function openPractice(a,{topic,lesson,from=1}){
   try{data=await a.request('/practice'+(topic?'?topic='+encodeURIComponent(topic):lesson?'?lesson='+encodeURIComponent(lesson):''));}
   catch(e){return a.fail(e);}
   const started=Date.now();
-  const opened=await a.open('practice',()=>data.topic?topicPage(a,data.topic,started):data.lesson?lessonPage(a,data.lesson,from,started):topicList(a,data.topics));
+  const opened=await a.open('practice',()=>data.topic?topicPage(a,data.topic,started):data.lesson?lessonPage(a,data.lesson,from,started):topicList(a,data.topics,data.lessons));
   if(opened!==false)address(topic?{topic}:lesson?{ready:lesson,stage:from}:{topic:'all'});
 }
 const top=(a,...nodes)=>div('intro',row(button(t('back'),()=>a.go('today'),'quiet')),...nodes,lang!=='ru'&&info(t('russianContent')));
-function topicList(a,topics){
+const lessonRow=(a,x)=>div('listRow',div('grow',title(x),hint(t('lessonLevel',t(x.level)))),button(t('begin'),()=>openPractice(a,{lesson:x.id}),'secondary',null,{'aria-label':t('begin')+' · '+name(x)}));
+function topicList(a,topics,lessons){
   const levels=[...new Set(topics.map(x=>x.level))];
-  return div('stack',top(a,heading(t('allTopics'),1),hint(t('topicsAbout'))),levels.map(level=>card(heading(t(level)),
+  return div('stack',top(a,heading(t('allTopics'),1),hint(t('topicsAbout'))),card(heading(t('readyLessons')),lessons.map(x=>lessonRow(a,x))),levels.map(level=>card(heading(t(level)),
     topics.filter(x=>x.level===level).map(x=>div('listRow',div('grow',title(x)),button(t('openIt'),()=>openPractice(a,{topic:x.id}),'secondary',null,{'aria-label':t('openIt')+' · '+name(x)}))))));
 }
 async function finish(a,result,started){
@@ -201,6 +203,7 @@ function topicPage(a,x,started){
       x.mistakes.length>0&&[heading(t('usualMistakes'),2),mistakes(x.mistakes)],
       x.forms.length>0&&fold(t('formTables'),div('tables',x.forms.map(f=>table(el('span',{},el('bdi',{lang:'he',dir:'rtl'},f.word),' · ',text(f.meaning)),f.table))))),
     card(heading(t('exercises')),hint(t('niqqudFree')),x.tasks.map((k,i)=>exercise(a,{ask:k.ask_ru,answers:[k.answer,...(k.also||[])]},m=>marks.set(i,m)))),
+    x.lessons.length>0&&card(heading(t('readyLessons')),x.lessons.map(l=>lessonRow(a,l))),
     div('formActions',row(button(t('finishSession'),save,'primary','success'))));
 }
 function lessonPage(a,x,from,started){

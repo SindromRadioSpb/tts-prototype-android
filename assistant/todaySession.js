@@ -5,12 +5,13 @@
 const Lessons=require('./mentorLessons');
 const fallback=20;
 const scan=3;
+const LEVEL={alef:'алеф',alef_plus:'алеф+',bet:'бет',bet_plus:'бет+'};
 
 function lessonOffer(lesson,minutes,level,from=1){
   const fit=Lessons.reach(lesson,minutes,from);
   return {kind:'lesson',...Lessons.summary(lesson),today:fit,
     reason:from>1?'Вы остановились перед этапом '+from+' из '+lesson.stages.length+'.':level?'Урок по уровню вашей программы. Тема — '+Lessons.topic(lesson.grammar[0]).title+'.':
-      'Готовый урок уровня бет. Ваш уровень пока неизвестен, поэтому сначала уточните, подходит ли он.',
+      'Готовый урок уровня '+LEVEL[lesson.level]+'. Ваш уровень пока неизвестен, поэтому сначала уточните, подходит ли он.',
     ...(level||from>1?{}:{level_unknown:true}),
     start:{tool:'read_learning_plan',arguments:{offset:from}}};
 }
@@ -94,12 +95,13 @@ function createToday({studyProfile}){
   }
   return {compose,site};
 }
-function lessonStage(offset,level,lessons={}){
-  const lesson=Lessons.choose({level,done:lessons.done,open:lessons.open?.id})||Lessons.choose({level})||Lessons.lessons[0];
-  const s=Lessons.stage(lesson,offset);
+// A lesson named by the learner wins. Otherwise it is the one that was offered.
+function lessonStage(offset,level,lessons={},id){
+  const lesson=id?Lessons.lessons.find(l=>l.id===id):Lessons.choose({level,done:lessons.done,open:lessons.open?.id})||Lessons.choose({level})||Lessons.lessons[0];
+  const s=lesson&&Lessons.stage(lesson,offset);
   if(!s)return null;
   return {ok:true,status:'LESSON',lesson:s,
-    instruction:s.next_offset?'Проведи только этот этап. Не показывай coach_only до попытки. Затем вызови read_learning_plan с offset='+s.next_offset+'.':
+    instruction:s.next_offset?'Проведи только этот этап. Не показывай coach_only до попытки. Затем вызови read_learning_plan с offset='+s.next_offset+(id?' и lesson='+id:'')+'.':
       'Последний этап. Подведи итог по wrap_up. Затем предложи сохранить занятие и вызови propose_learning_result: в ready_lesson укажи lesson_id и номер последнего пройденного этапа, '+
       'в topics — темы урока, в mistake — характерную ошибку. Итог составь сам. План для этого не нужен.'};
 }

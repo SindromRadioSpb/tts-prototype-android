@@ -47,6 +47,7 @@ function mount({app,gate,limiter,selectionLimiter,json,db,origin,studyProfile,pu
     const {plan,journal}=await plans.ownerState(user);
     return {ok:true,...await today.site({user,plan,minutes:time,memory:memory(plan,journal,Date.now()),brief:req.query.brief==='1'})};
   }));
+  const ready=({id,level,title,title_he,goal})=>({id,level,title,title_he,goal});
   // Public study content for a session without a chat: the same cards and lessons that assistants use.
   app.get(api+'/practice',limiter,handler(false,async(_user,req)=>{
     const {topic,lesson}=req.query;
@@ -56,10 +57,12 @@ function mount({app,gate,limiter,selectionLimiter,json,db,origin,studyProfile,pu
       const {id,level,title,title_he,goal,grammar,stages}=found;
       return {ok:true,lesson:{id,level,title,title_he,goal,stages,grammar:grammar.map(Lessons.topic)}};
     }
-    if(topic===undefined)return {ok:true,topics:Lessons.map.topics.map(({id,level,title_ru,title_he})=>({id,level,title:title_ru,title_he}))};
+    if(topic===undefined)return {ok:true,topics:Lessons.map.topics.map(({id,level,title_ru,title_he})=>({id,level,title:title_ru,title_he})),
+      lessons:Lessons.lessons.map(ready)};
     const card=typeof topic==='string'&&topic.length<=80?Grammar.read({id:topic}):null;
     if(!card?.ok||!card.topic)fail('PRACTICE_NOT_FOUND',404);
-    return {ok:true,topic:{...card.topic,tasks:card.coach_only.tasks}};
+    return {ok:true,topic:{...card.topic,tasks:card.coach_only.tasks,
+      lessons:Lessons.lessons.filter(l=>l.grammar.includes(topic)).map(ready)}};
   }));
   app.get(api+'/facts',limiter,handler(false,async user=>({ok:true,facts:await plans.facts(user)})));
   app.get(api+'/recipients',limiter,handler(false,user=>plans.recipients(user)));

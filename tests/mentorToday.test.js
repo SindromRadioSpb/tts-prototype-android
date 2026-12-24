@@ -60,6 +60,21 @@ test('every lesson is complete, traceable and its verb tables match the conjugat
   }
 });
 
+test('one-word verb answers of every lesson are dictionary forms, and learners see vowels',()=>{
+  const all=new Set();
+  for(const p of paradigms.values())for(const c of Object.values(p.cells))if(c?.he)all.add(c.he.normalize('NFC'));
+  for(const l of Lessons.lessons){
+    const by=Object.fromEntries(l.stages.map(s=>[s.id,s]));
+    for(const [id,a] of Object.entries(by.guided.coach_only.answers)){
+      const he=a.accept[0].normalize('NFC');
+      if(!he.includes(' ')&&he!=='מִמֶּנִּי')assert.ok(all.has(he),l.id+' '+id+' '+he);
+      for(const e of Object.keys(a.errors||{}))assert.ok(!a.accept.some(x=>letters(x)===letters(e)),l.id+' '+e);
+    }
+    const seen=[...by.warmup.learner.he.map(x=>x.he),...by.reading.learner.text,...by.reading.learner.questions.map(x=>x.he)];
+    for(const line of seen)for(const w of line.split(/[^\u0591-\u05f2]+/))if(letters(w).length>2)assert.match(w,/[\u05b0-\u05bc]/,l.id+' '+w);
+    assert.equal(by.reading.learner.text.length,by.reading.coach_only.translation.length,l.id);
+  }
+});
 test('single-verb answers of the lesson are attested future forms',()=>{
   const all=new Set();
   for(const p of paradigms.values())if(p.pos==='verb')for(const [k,c] of Object.entries(p.cells))if(k.startsWith('IMPF'))all.add(c.he.normalize('NFC'));
@@ -121,7 +136,11 @@ test('an assigned plan step stays first, level and completed lessons are respect
   assert.equal(r.session.alternatives[0].level_unknown,undefined);
   assert.equal((await h.call({view:'program'})).session,undefined);
   assert.equal(Lessons.choose({level:'alef'}),null);
-  assert.equal(Lessons.choose({level:'bet',done:[Lessons.lessons[0].id]}),null);
+  assert.equal(Lessons.choose({level:'bet',done:Lessons.lessons.map(l=>l.id)}),null);
+  assert.equal(Lessons.choose({}).id,'bet-tomorrow-meeting');
+  assert.equal(Lessons.choose({level:'alef_plus'}).level,'alef_plus');
+  assert.equal(Lessons.choose({level:'alef_plus',done:['alef-plus-weekend']}).level,'bet');
+  assert.equal(Lessons.choose({level:'bet',done:['bet-tomorrow-meeting']}).id,'bet-sorry-i-mixed-up');
 });
 
 test('without permission the lesson is open, the plan and the library are not',async t=>{
@@ -145,6 +164,11 @@ test('a session follows all lesson stages and rejects a wrong position',async t=
   assert.equal((await h.call({offset:seen.length+1})).error,'BAD_PLAN_INPUT');
   assert.equal((await h.call({offset:1,extra:true})).error,'BAD_PLAN_INPUT');
   assert.equal(lessonStage(99),null);
+  // A lesson chosen from a grammar card stays chosen on the next stage.
+  const card=require('../assistant/grammarTopics').read({id:'grammar:hebrew.binyan.hitpael'});
+  const chosen=await h.call(card.ready_lessons[0].start.arguments);
+  assert.equal(chosen.lesson.lesson_id,'bet-sorry-i-mixed-up');assert.match(chosen.instruction,/offset=2 и lesson=bet-sorry-i-mixed-up/);
+  assert.equal((await h.call({lesson:'none'})).error,'BAD_PLAN_INPUT');
 });
 
 test('a failed review count does not hide the stopping place',async()=>{

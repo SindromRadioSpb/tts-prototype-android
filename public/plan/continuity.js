@@ -1,5 +1,5 @@
 import {Core,dictionary,t,el,div,card,row,text,hint,p,badge,button,fold,heading,eyebrow,ref,minutes,weekday,
-  date,fullDate,material,confirmAction,info} from './ui.js?v=1108';
+  date,fullDate,material,confirmAction,info} from './ui.js?v=1109';
 
 dictionary({
   myDraft:'Личный черновик|Private draft|טיוטה אישית',

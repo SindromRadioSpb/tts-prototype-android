@@ -8,7 +8,7 @@ const read=f=>JSON.parse(fs.readFileSync(f,'utf8'));
 const map=read(path.join(root,'grammar','topics-v1.json'));
 const topics=new Map(map.topics.map(t=>[t.id,t]));
 const dir=path.join(root,'mentor-lessons');
-const lessons=fs.readdirSync(dir).filter(f=>f.endsWith('.json')).sort().map(f=>read(path.join(dir,f)));
+const lessons=fs.readdirSync(dir).filter(f=>f.endsWith('.json')).sort().map(f=>read(path.join(dir,f))).sort((a,b)=>a.order-b.order);
 
 // A topic reaches the chat with its permanent id, so that a confirmed result and
 // a later lesson refer to the same rule. Sources state what was and was not checked.
@@ -41,10 +41,12 @@ function stage(l,offset){
     ...(offset===1?{coach_rules:l.coach_rules,grammar:l.grammar.map(topic)}:{}),
     next_offset:offset<l.stages.length?offset+1:null};
 }
-// A bet lesson is offered to a learner who is near this level. An unknown level is not a level.
+// A bet lesson is offered to a learner who is near this level, after the lessons of the learner's own level.
+// An unknown level is not a level: the common order applies.
 const near={bet:['alef_plus','bet','bet_plus']};
 function choose({level,done=[],open}={}){
   if(open)return lessons.find(l=>l.id===open);
-  return lessons.find(l=>(!level||(near[l.level]||[l.level]).includes(level))&&!done.includes(l.id))||null;
+  const left=lessons.filter(l=>(!level||(near[l.level]||[l.level]).includes(level))&&!done.includes(l.id));
+  return left.find(l=>l.level===level)||left[0]||null;
 }
 module.exports={lessons,topics,map,summary,reach,stage,choose,topic,total};

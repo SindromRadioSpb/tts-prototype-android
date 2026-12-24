@@ -40,7 +40,7 @@ const result=closed({
 },['summary']);
 const tools=[
   {name:'read_learning_plan',description:'Start or continue a Hebrew study session: «продолжим», «позанимаемся», “I have 20 minutes”. Works with and without an approved plan. Returns session.offer (one ready next step with its reason and link), up to two alternatives and, with a plan, goal, schedule, checkpoint, last confirmed results and a version for proposals. Pass minutes for the time available today. With view=today, offset opens stage 1, 2, 3… of the ready lesson: teach one stage, then use next_offset. Read only on the learner’s request. Paused plans are private to the site. The plan is not a chat archive.',
-    inputSchema:closed({minutes,offset:number(0,M.limit.lessons),view:choice(['today','program','results'])})},
+    inputSchema:closed({minutes,offset:number(0,M.limit.lessons),lesson:string(80,'Id of a ready lesson the learner chose, for example from read_grammar_topic. Omit it for the offered lesson.'),view:choice(['today','program','results'])})},
   {name:'propose_learning_plan',description:'Stage an individual Hebrew study plan for the learner to review and edit on LinguistPro. Use their actual goal, availability and chosen sources. Weekdays use 0=Sunday to 6=Saturday. An empty lessons array saves a goal proposal only. To revise the active plan, set replace_remaining=true, copy expected from read_learning_plan and provide only future steps. Returns a private review link. Never activates a plan, replaces approved work or starts lessons. Only the learner can approve on the site.',
     inputSchema:closed({program,expected,replace_remaining:{type:'boolean'}},['program'])},
   {name:'suggest_plan_materials',description:'Find up to three suitable existing materials for the current plan. Read only. Compare the goal, sample vocabulary, remaining time, prior work and the learner’s difficulty feedback. Modes are comfort, balanced and challenge. Use personal or all sources only on explicit request and with permission. No audio, files, chat messages or personal text bodies are returned. When only partial counts are returned, state how many words were unresolved. Do not infer a percentage. Missing estimates are not zero.',
@@ -108,12 +108,12 @@ function viewForChat(v,args,base,journal=[]){
 function createPlanTools({plans,recommendations,today=createToday({}),now=Date.now}){
   // Lesson text is public. The plan only helps to pick the same lesson that was offered.
   async function lesson(principal,args){
-    M.object(args,['view','minutes','offset']);
-    const offset=M.integer(args.offset,1,M.limit.lessons,'offset');
+    M.object(args,['view','minutes','offset','lesson']);
+    const offset=M.integer(args.offset||1,1,M.limit.lessons,'offset');
     let known={plan:null,journal:[]};
     try{known=await plans.readForAssistant(principal.user_id,principal.connection_id);}
     catch(e){if(!(e instanceof M.PlanError))throw e;}
-    const stage=lessonStage(offset,known.plan?.program.level,Journal.memory(known.plan,known.journal,now()).lessons);
+    const stage=lessonStage(offset,known.plan?.program.level,Journal.memory(known.plan,known.journal,now()).lessons,args.lesson);
     if(!stage)M.fail('BAD_PLAN_INPUT');
     return stage;
   }
@@ -129,7 +129,7 @@ function createPlanTools({plans,recommendations,today=createToday({}),now=Date.n
           instruction:name==='propose_learning_result'?'Give the learner this review link: one press saves the session. Texts and words found by the server are shown there. Nothing is saved yet.':
             'Give the learner this review link. Nothing was activated or completed. After approval, call read_learning_plan again.'};
       }
-      if(name==='read_learning_plan'&&args?.offset>0&&(args.view??'today')==='today')return await lesson(principal,args);
+      if(name==='read_learning_plan'&&(args?.offset>0||args?.lesson)&&(args.view??'today')==='today')return await lesson(principal,args);
       const {plan,permission,journal}=await plans.readForAssistant(user,id);
       if(name==='read_learning_plan'){
         const out=viewForChat(plan,args,base,journal);

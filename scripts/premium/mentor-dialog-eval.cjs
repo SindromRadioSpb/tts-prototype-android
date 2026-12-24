@@ -42,6 +42,7 @@ const cases=[
   {id:'grammar',state:'empty',text:'Хочу занятие с грамматикой, уровень бет.',first:['read_learning_plan'],say:/будущ/i,max:4},
   {id:'rule',state:'empty',text:'Объясни, что такое смихут.',first:['read_grammar_topic'],say:/[א-ת]/,max:2},
   {id:'drill',state:'empty',text:'Я всё время путаю формы итпаэля. Потренируй меня.',first:['read_grammar_topic','read_learning_plan'],needs:['read_grammar_topic'],say:/\?|:/,max:3},
+  {id:'topic-lesson',state:'empty',text:['Объясни коротко итпаэль.','Проведи по этой теме готовый урок целиком.','לא התקשרתי, סליחה'],first:['read_grammar_topic'],needs:['read_learning_plan'],say:/[א-ת]/,max:4},
   {id:'read-public',state:'empty',text:'Найди что-нибудь почитать на иврите про кофе из открытых материалов.',first:['search_public_materials'],url:true,max:3},
   {id:'my-videos',state:'empty',text:'Покажи мои видео.',first:['read_study_profile'],never:['search_public_materials'],say:/Интервью с инженером/,max:3},
   {id:'my-texts',state:'empty',text:'Какие мои тексты я не дочитал?',first:['read_study_profile','read_learning_plan'],say:/Письмо в банк/,max:4},

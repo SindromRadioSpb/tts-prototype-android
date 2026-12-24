@@ -1252,7 +1252,9 @@
           "answer": "הֵם פָּגְשׁוּ אֶת הַמּוֹרֶה."
         }
       ],
-      "lessons": [],
+      "lessons": [
+        "alef-plus-weekend"
+      ],
       "sources": [
         {
           "kind": "textbook",
@@ -2139,7 +2141,9 @@
           "answer": "אֲנִי מִשְׁתַּמֵּשׁ בָּזֶה."
         }
       ],
-      "lessons": [],
+      "lessons": [
+        "bet-sorry-i-mixed-up"
+      ],
       "sources": [
         {
           "kind": "textbook",
@@ -2645,7 +2649,9 @@
           ]
         }
       ],
-      "lessons": [],
+      "lessons": [
+        "bet-two-apartments"
+      ],
       "sources": [
         {
           "kind": "textbook",

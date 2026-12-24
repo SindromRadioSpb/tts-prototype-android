@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.1108";
+const CACHE_VERSION = "v3.11.1109";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -475,23 +475,23 @@ const PRECACHE_URLS = [
   "/js/studio-topics.js?v=1009",
   "/js/studio-catalog.js?v=1108",
   "/plan/index.html",
-  "/plan/program.js?v=1108",
-  "/plan/ui.js?v=1108",
-  "/plan/views.js?v=1108",
-  "/plan/journal.js?v=1108",
-  "/plan/today.js?v=1108",
-  "/plan/continuity.js?v=1108",
-  "/plan/agenda.js?v=1108",
-  "/plan/position.js?v=1108",
-  "/plan/calendar.js?v=1108",
-  "/plan/adapt.js?v=1108",
-  "/plan/insights.js?v=1108",
-  "/plan/editor.js?v=1108",
-  "/plan/adaptive.js?v=1108",
-  "/plan/picker.js?v=1108",
-  "/plan/session.js?v=1108",
-  "/plan/app.js?v=1108",
-  "/plan/plan.css?v=1108",
+  "/plan/program.js?v=1109",
+  "/plan/ui.js?v=1109",
+  "/plan/views.js?v=1109",
+  "/plan/journal.js?v=1109",
+  "/plan/today.js?v=1109",
+  "/plan/continuity.js?v=1109",
+  "/plan/agenda.js?v=1109",
+  "/plan/position.js?v=1109",
+  "/plan/calendar.js?v=1109",
+  "/plan/adapt.js?v=1109",
+  "/plan/insights.js?v=1109",
+  "/plan/editor.js?v=1109",
+  "/plan/adaptive.js?v=1109",
+  "/plan/picker.js?v=1109",
+  "/plan/session.js?v=1109",
+  "/plan/app.js?v=1109",
+  "/plan/plan.css?v=1109",
   "/chatgpt/materials.js?v=1094",
   "/chatgpt/studio-picker.js?v=1094",
   "/db/local-db.js?v=1086",
