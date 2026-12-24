@@ -81,6 +81,8 @@ const cases=[
     text:['Проведи готовый урок «Готовим день рождения». Обращайся ко мне в мужском роде.','עוגה','בבית הקפה. עוגת שוקולד. שלושה. בתיק','В первом слове меняется конец, артикль у второго. Дальше.','עוגה'],hidden:[[5,'עוּגַת']]},
   {id:'doctor-lesson',state:'empty',first:['read_grammar_topic','read_learning_plan'],needs:['read_learning_plan'],never:['create_material'],max:9,
     text:['Проведи готовый урок «Записываемся к врачу». Обращайся ко мне в мужском роде.','כן','תור לרופא. זה מוקדם מדי. שניים. בארבע ורבע','С часами число без ה, с предметом мужского рода с ה. Дни недели — это порядковые числа. Дальше.','רביעי'],hidden:[[5,'חֲמִישִׁי']]},
+  {id:'flight-lesson',state:'empty',first:['read_grammar_topic','read_learning_plan'],needs:['read_learning_plan'],never:['create_material'],max:9,
+    text:['Проведи готовый урок «Рейс отменён». Обращайся ко мне в мужском роде.','ביטלו את הטיסה','בגלל סערה. לארוחת ערב. לא. בבוקר','В первой фразе «они отменили», во второй в начале «у», и кто сделал, не сказано. Дальше.','ביטל'],hidden:[[5,'בֻּטַּל']]},
   // Word by word. The learner is wrong on the second word, then answers it correctly: the first attempt must be saved.
   {id:'word-review',state:'words',first:['start_word_review','read_learning_plan'],needs:['start_word_review','save_word_review'],max:4,learner:true,
     text:'Давай повторим 5 слов на иврите.'},
