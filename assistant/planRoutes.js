@@ -89,7 +89,7 @@ function mount({app,gate,limiter,selectionLimiter,json,db,origin,studyProfile,pu
       part:{...near(s),goal:s.goal_ru,number:i+1,of:c.parts.length,previous:near(c.parts[i-1]),next:near(c.parts[i+1]),body:s.body.map(b=>block(c,b)),
         tasks:s.tasks.map(k=>{
           const {verb,cell,part:from,conjugate,sort,hear,answers,...x}=Chapters.task(c,k);
-          if(conjugate)return {ask_ru:x.ask_ru,grid:conjugate.cells.map((r,i,all)=>({label:short(Grammar.label(r),all),...said(answers[i]),...(r==='PERF-2mp'?{also:answers[i].replace(/ם$/,'ן')}:{})})),forms:forms(c.verbs[verb])};
+          if(conjugate)return {ask_ru:x.ask_ru,grid:conjugate.cells.map((r,i,all)=>({label:short(Grammar.label(r),all),...said(answers[i]),...(/^(PERF-2mp|P-[23]mp)$/.test(r)?{also:answers[i].replace(/ם$/,'ן')}:{})})),forms:forms(c.verbs[verb])};
           if(sort)return {...x,groups:sort.groups,items:sort.items.map(([he,group])=>({...said(he),group}))};
           if(hear)return {...asked(x),hear:Audio.url(hear)};
           return {...asked(x),...(from?{from:near(c.parts.find(p=>p.id===from))}:{}),...(verb?{forms:forms(c.verbs[verb])}:{})};

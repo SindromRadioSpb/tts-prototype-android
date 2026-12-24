@@ -14,10 +14,12 @@ function ids(c){
     for(const b of s.body){b.forms?.verbs.forEach(v=>out.add(v));b.verbs?.items.forEach(([v])=>out.add(v));}
     for(const k of s.tasks){if(k.form)out.add(k.form[0]);if(k.conjugate)out.add(k.conjugate.verb);}
   }
-  return [...out].sort((a,b)=>a-b);
+  return [...out].sort((a,b)=>a-b||(a<b?-1:a>b?1:0));
 }
 function fill(c){
   c.verbs=Object.fromEntries(ids(c).map(id=>{
+    // Words that the dictionary does not inflect (prepositions) carry their forms in the chapter itself.
+    if(c.own?.[id])return [id,structuredClone(c.own[id])];
     const p=paradigms.get(id);
     if(!p)throw Error('NO_SUCH_VERB '+id);
     const meaning=c.meanings?.[id]||c.parts.flatMap(s=>s.body.flatMap(b=>b.verbs?.items||[])).find(([v])=>v===id)?.[1]||p.meaning;

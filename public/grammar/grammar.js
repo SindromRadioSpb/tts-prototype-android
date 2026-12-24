@@ -1,6 +1,6 @@
 import {$,t,dictionary,lang,keys,language,localeNames,storage,el,div,p,hint,heading,eyebrow,row,card,badge,button,link,text,input,
-  select,fold,info,icon,date} from '/plan/ui.js?v=1114';
-import {exercise,choice,grid,sorting,table,mistakes,ru,hebrew,plain,topicHref} from '/plan/today.js?v=1114';
+  select,fold,info,icon,date} from '/plan/ui.js?v=1115';
+import {exercise,choice,grid,sorting,table,mistakes,ru,hebrew,plain,topicHref} from '/plan/today.js?v=1115';
 
 // Grammar of the Reading room: the same cards a tutor uses, open to everyone.
 // Marks of a signed-in learner come from confirmed sessions; answers leave this page only as a summary to confirm.
@@ -47,7 +47,7 @@ dictionary({
   inSpeech:'В речи|In speech|בדיבור',
   hearIt:'Примеры из видео|Examples from videos|דוגמאות מסרטונים',
   trainer:'Тренажёр форм|Form trainer|אימון צורות',
-  trainerAbout:'Десять случайных форм из глаголов этой главы. Подходы можно повторять без ограничений.|Ten random forms of the verbs in this chapter. Repeat as often as you like.|עשר צורות אקראיות מהפעלים בפרק. אפשר לחזור ללא הגבלה.',
+  trainerAbout:'Десять случайных форм из этой главы. Подходы можно повторять без ограничений.|Ten random forms from this chapter. Repeat as often as you like.|עשר צורות אקראיות מהפרק. אפשר לחזור ללא הגבלה.',
   startTrainer:'Начать подход|Start a round|להתחיל סבב',
   moreTrainer:'Ещё подход|Another round|עוד סבב',
   nextForm:'Дальше|Next|הבא',

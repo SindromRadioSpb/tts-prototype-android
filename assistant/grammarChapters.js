@@ -8,12 +8,12 @@ const chapters=new Map((fs.existsSync(dir)?fs.readdirSync(dir):[]).filter(f=>f.e
 const PRONOUN={'1s':['אֲנִי'],'2ms':['אַתָּה'],'2fs':['אַתְּ'],'3ms':['הוּא'],'3fs':['הִיא'],'1p':['אֲנַחְנוּ'],'2mp':['אַתֶּם','אַתֶּן'],'3p':['הֵם','הֵן'],'3mp':['הֵם','הֵן'],
   ms:['אֲנִי','אַתָּה','הוּא'],fs:['אֲנִי','אַתְּ','הִיא'],mp:['אֲנַחְנוּ','אַתֶּם','הֵם'],fp:['אֲנַחְנוּ','אַתֶּן','הֵן']};
 // A form may be given with its pronoun. A command has none.
-const said=(cell,he)=>/^(IMP|INF)-/.test(cell)?[]:(PRONOUN[cell.split('-')[1]]||[]).map(w=>w+' '+he);
+const said=(cell,he)=>/^(IMP|INF|P)-/.test(cell)?[]:(PRONOUN[cell.split('-')[1]]||[]).map(w=>w+' '+he);
 function task(c,k){
   if(k.conjugate){const v=c.verbs[k.conjugate.verb];return {...k,verb:k.conjugate.verb,answers:k.conjugate.cells.map(x=>v.cells[x])};}
   if(!k.form)return {...k};
   const [id,cell]=k.form,v=c.verbs[id],{form,...rest}=k;
-  const he=v.cells[cell],women=/^PERF-2mp$/.test(cell)?[he.replace(/ם$/,'ן')]:
+  const he=v.cells[cell],women=/^(PERF-2mp|P-[23]mp)$/.test(cell)?[he.replace(/ם$/,'ן')]:
     // «Мы», «они» do not tell men from women unless the question says so.
     cell==='AP-mp'&&!/мужчин/.test(k.ask_ru)&&v.cells['AP-fp']?[v.cells['AP-fp'],...said('AP-fp',v.cells['AP-fp'])]:[];
   return {...rest,answer:he,also:[...said(cell,he),...women],verb:id,cell};

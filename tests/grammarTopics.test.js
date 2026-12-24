@@ -61,3 +61,9 @@ test('unknown topics are stated, and bad input is refused',()=>{
   assert.equal(Grammar.read().topics.length,map.topics.length);
   for(const bad of [{x:'1'},{query:5},[]])assert.equal(Grammar.read(bad).error,'BAD_GRAMMAR_REQUEST');
 });
+test('a list of topics names their ready lessons',()=>{
+  const r=Grammar.read({query:'предлоги'}),own=r.topics.find(t=>t.id==='grammar:hebrew.preposition.system');
+  assert.deepEqual(own.ready_lessons.map(l=>l.lesson),['bet-forgotten-backpack']);
+  assert.match(r.instruction,/read_learning_plan/);
+  assert.ok(!r.topics.some(t=>t.ready_lessons&&!t.ready_lessons.length));
+});

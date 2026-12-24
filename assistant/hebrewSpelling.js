@@ -6,7 +6,10 @@ const split=w=>(w.normalize('NFD').match(/[א-ת][\u0591-\u05bd\u05bf-\u05c7]*|[
 const has=(x,mark)=>!!x&&x.m.includes(mark);
 const DAGESH='\u05bc',HIRIK='\u05b4',TSERE='\u05b5',HOLAM='\u05b9',QUBUTS='\u05bb';
 // Common words the rules below do not cover, with the letters in front of them.
-const KNOWN={'עַכְשָׁו':'עכשיו','שֵׁנָה':'שינה','מִשָּׁם':'משם','מִמֶּנּוּ':'ממנו','מִמֶּנִּי':'ממני','מִמְּךָ':'ממך','מִמֵּךְ':'ממך','מִמֶּנָּה':'ממנה','בַּיִת':'בית','בַּיְתָה':'ביתה','הָיְתָה':'הייתה','מַיִם':'מים'};
+const KNOWN={'עַכְשָׁו':'עכשיו','שֵׁנָה':'שינה','מִשָּׁם':'משם','מִמֶּנּוּ':'ממנו','מִמֶּנִּי':'ממני','מִמְּךָ':'ממך','מִמֵּךְ':'ממך','מִמֶּנָּה':'ממנה','בַּיִת':'בית','בַּיְתָה':'ביתה','הָיְתָה':'הייתה','מַיִם':'מים',
+  // Prepositions: the closing «ай» is written with two yods, the letter מ in front of a word gets none.
+  'עָלַי':'עליי','אֵלַי':'אליי','לְפָנַי':'לפניי','אַחֲרַי':'אחריי','בִּלְעָדַי':'בלעדיי','סְפָרַי':'ספריי','מִכֶּם':'מכם','מִכֶּן':'מכן','מִתַּחַת':'מתחת','מֵאֲחוֹרֵי':'מאחורי','מִמִּי':'ממי','מִמִּשְׂרָד':'ממשרד','מִשְּׁמוֹנֶה':'משמונה',
+  'רוּסְיָה':'רוסיה','מֵרוּסְיָה':'מרוסיה','מֵאֵילַת':'מאילת','מֵאוֹדֶסָה':'מאודסה','יְרוּשָׁלַיִם':'ירושלים','ירוּשָׁלַיִם':'ירושלים','לַיְלָה':'לילה','לַּיְלָה':'לילה','דֹּאַר':'דואר','לֵהָנוֹת':'ליהנות'};
 const BASE=new Map(Object.entries(KNOWN).map(([k,v])=>[k.normalize('NFD'),v]));
 function word(w){
   const parts=w.normalize('NFD').match(/[א-ת][\u05b0-\u05c7]*|[^]/g)||[],end=parts.findIndex(x=>!/[א-ת]/.test(x)),stop=end<0?parts.length:end;
@@ -25,12 +28,13 @@ function word(w){
   const joined=i=>a[i].c==='י'&&/^ו?[הלבכש]$/.test(a.slice(0,i).map(x=>x.c).join(''))&&(a[i-1].c==='ש'?has(a[i-1],'\u05b6'):/[\u05b7\u05b8]/.test(a[i-1].m));
   // אֵרֵד, תֵּרֵד: the vowel of a future prefix is not written, unlike that of בֵּרֵךְ.
   const descend=/^[אתינ]רד[יו]?$/.test(plain);
+  const nearby=/^ליד(י|ך|ו|ה|נו|כ[םן]|[םן])?$/.test(plain); // לְיַד, לְיָדוֹ
   a.forEach((x,i)=>{
     const next=a[i+1],before=a[i-1];
     const consonant=(x.c==='ו'&&!mater[i]&&(x.m||letter(next)))||(x.c==='י'&&x.m.length>0);
     const beside=before&&mater[i-1]||next&&mater[i+1]; // טיול, קיוו
     out+=x.c;
-    if(consonant&&!being&&!(x.c==='י'&&has(before,QUBUTS))&&!(i>0&&joined(i))&&!(x.c==='י'&&next?.c==='י'&&!next.m)&&i>0&&letter(next)&&!beside&&!out.endsWith(x.c+x.c))out+=x.c;
+    if(consonant&&!being&&!nearby&&!(x.c==='י'&&has(before,QUBUTS))&&!(i>0&&joined(i))&&!(x.c==='י'&&next?.c==='י'&&!next.m)&&i>0&&letter(next)&&!beside&&!out.endsWith(x.c+x.c))out+=x.c;
     if(!letter(next))return;
     const agid=i===0&&x.c==='ה'&&has(next,DAGESH)&&/[\u05b4\u05b7]/.test(next.m); // הגיד, הגעתי
     if(has(x,HIRIK)&&!agid&&next.c!=='י'&&(has(next,DAGESH)||VOWEL.test(next.m)||mater[i+2]&&!has(next,'\u05b0')))out+='י';

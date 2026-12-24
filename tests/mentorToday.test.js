@@ -60,14 +60,16 @@ test('every lesson is complete, traceable and its verb tables match the conjugat
   }
 });
 
-test('one-word verb answers of every lesson are dictionary forms, and learners see vowels',()=>{
+test('one-word answers of every lesson are known forms, and learners see vowels',()=>{
   const all=new Set();
   for(const p of paradigms.values())for(const c of Object.values(p.cells))if(c?.he)all.add(c.he.normalize('NFC'));
+  // Inflected prepositions come from their chapter.
+  for(const c of require('../assistant/grammarChapters').chapters.values())for(const w of Object.values(c.own||{}))for(const he of Object.values(w.cells))all.add(he.normalize('NFC'));
   for(const l of Lessons.lessons){
     const by=Object.fromEntries(l.stages.map(s=>[s.id,s]));
     for(const [id,a] of Object.entries(by.guided.coach_only.answers)){
       const he=a.accept[0].normalize('NFC');
-      if(!he.includes(' ')&&he!=='מִמֶּנִּי')assert.ok(all.has(he),l.id+' '+id+' '+he);
+      if(!he.includes(' '))assert.ok(all.has(he),l.id+' '+id+' '+he);
       for(const e of Object.keys(a.errors||{}))assert.ok(!a.accept.some(x=>letters(x)===letters(e)),l.id+' '+e);
     }
     const seen=[...by.warmup.learner.he.map(x=>x.he),...by.reading.learner.text,...by.reading.learner.questions.map(x=>x.he)];

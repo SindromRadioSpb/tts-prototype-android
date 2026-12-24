@@ -15,13 +15,14 @@ function label(cell){
   if(NAMED[cell])return NAMED[cell];
   if(cell.endsWith('-a'))return GENDER[cell.slice(0,-2)];
   const [kind,who]=cell.split('-');
+  if(kind==='P')return PERSON[who];
   if(kind==='AP')return 'настоящее, '+GENDER[who];
   return {PERF:'прошедшее',IMPF:'будущее',IMP:'повелительная'}[kind]+', '+PERSON[who];
 }
 const plain=s=>String(s||'').normalize('NFD').replace(/[\u0591-\u05c7]/g,'').toLowerCase().normalize('NFC').replace(/ё/g,'е');
 // Everyday names of the topics that their titles do not contain.
 const NAMES={'construct.smichut':'смихут сочетание существительных','object-marker.et':'эт прямое дополнение винительный','possession.shel':'притяжательные местоимения мой твой','existence.yesh-ein':'у меня есть еш эйн',
-  'preposition.inflected-singular':'местоименные суффиксы предлоги со мной мне меня','preposition.inflected-plural':'местоименные суффиксы предлоги обо мне ко мне','binyan.piel':'пиель','binyan.hifil':'хифиль hифиль','binyan.hitpael':'хитпаэль hитпаэль возвратные глаголы','binyan.nifal':'нифъаль',
+  'preposition.inflected-singular':'местоименные суффиксы предлоги со мной мне меня','preposition.inflected-plural':'местоименные суффиксы предлоги обо мне ко мне','preposition.system':'управление глаголов для меня из-за без у кого между','binyan.piel':'пиель','binyan.hifil':'хифиль hифиль','binyan.hitpael':'хитпаэль hитпаэль возвратные глаголы','binyan.nifal':'нифъаль',
   'binyan.paal':'паал пеаль каль kal типы корней гизрот','binyan.overview':'пуаль уфаль','imperative.requests':'повелительное наклонение императив','infinitive.after-modal':'инфинитив','clause.she':'придаточные союзы','comparison.degrees':'сравнение степени','spelling.same-sound':'орфография правописание омофоны похожие буквы ошибки письме перепутал',
   'reflexive.atzmi':'возвратные местоимения','demonstrative.ze-zot-ele':'указательные местоимения'};
 const texts=new Map(map.topics.map(t=>[t.id,plain(t.title_ru+' '+t.title_he+' '+(NAMES[t.id.replace('grammar:hebrew.','')]||''))]));
@@ -35,6 +36,9 @@ function find(query){
 }
 const SITE='https://linguistpro.kolosei.com';
 const line=t=>({id:t.id,level:t.level,title:t.title_ru});
+// In a list the ready lessons are visible at once: a tutor does not open the topics one by one to find a named lesson.
+const listed=t=>{const own=lessons.filter(l=>l.grammar.includes(t.id));return {...line(t),...(own.length?{ready_lessons:own.map(l=>({lesson:l.id,title:l.title}))}:{})};};
+const OPEN=' If the learner asked for a ready lesson listed here, open it at once: read_learning_plan with its lesson id and offset 1.';
 // A part of a full chapter is read with the topic id and the part name: grammar:hebrew.binyan.piel#regular.
 // A chat has no recordings and no columns: such tasks are given in words.
 function told(c,k){
@@ -87,9 +91,9 @@ function read(args={}){
   if(args.query){
     const hits=find(args.query);
     if(hits.length===1)return card(hits[0]);
-    if(hits.length)return {ok:true,topics:hits.map(line),instruction:'Pick the topic that fits the question and call again with its id.'};
-    return {ok:true,topics:map.topics.map(line),instruction:'No card has this name. Pick a listed topic if one fits. Otherwise explain it yourself and say that this explanation is yours and has no checked card.'};
+    if(hits.length)return {ok:true,topics:hits.map(listed),instruction:'Pick the topic that fits the question and call again with its id.'+OPEN};
+    return {ok:true,topics:map.topics.map(listed),instruction:'No card has this name. Pick a listed topic if one fits. Otherwise explain it yourself and say that this explanation is yours and has no checked card.'+OPEN};
   }
-  return {ok:true,topics:map.topics.map(line),instruction:'Topics are in study order. Read one with its id.'};
+  return {ok:true,topics:map.topics.map(listed),instruction:'Topics are in study order. Read one with its id.'+OPEN};
 }
 module.exports={tool,read,find,label,words:id=>texts.get(id)};
