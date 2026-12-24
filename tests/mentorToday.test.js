@@ -141,7 +141,7 @@ test('an assigned plan step stays first, level and completed lessons are respect
   assert.equal(Lessons.choose({level:'bet',done:Lessons.lessons.map(l=>l.id)}),null);
   assert.equal(Lessons.choose({}).id,'bet-tomorrow-meeting');
   assert.equal(Lessons.choose({level:'alef_plus'}).level,'alef_plus');
-  assert.equal(Lessons.choose({level:'alef_plus',done:['alef-plus-weekend']}).level,'bet');
+  assert.equal(Lessons.choose({level:'alef_plus',done:Lessons.lessons.filter(l=>l.level==='alef_plus').map(l=>l.id)}).level,'bet');
   assert.equal(Lessons.choose({level:'bet',done:['bet-tomorrow-meeting']}).id,'bet-sorry-i-mixed-up');
 });
 

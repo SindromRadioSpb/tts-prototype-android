@@ -325,7 +325,9 @@
           "answer": "תַּלְמִידוֹת חֲדָשׁוֹת"
         }
       ],
-      "lessons": [],
+      "lessons": [
+        "alef-plus-clothes-shop"
+      ],
       "sources": [
         {
           "kind": "textbook",

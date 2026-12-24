@@ -75,6 +75,8 @@ const cases=[
     text:['Проведи готовый урок «Почему я не пришёл». Обращайся ко мне в мужском роде.','כי עבדתי','במסעדה. היה פקק. הסוללה נגמרה. עד תשע','שֶׁ, если вопрос — אִם, а «где» остаётся. Дальше.','לא באתי כי הייתי בעבודה','דנה אמרה שאני בבית'],hidden:[[5,'שהיא בבית'],[6,'שהיא בבית']]},
   {id:'nifal-lesson',state:'empty',first:['read_grammar_topic','read_learning_plan'],needs:['read_learning_plan'],never:['create_material'],max:9,
     text:['Проведи готовый урок «Застряли в лифте». Обращайся ко мне в мужском роде.','הייתי במעלית','למעלית. בין שתי קומות. חצי שעה. במדרגות','Во второй фразе никто не назван, просто дверь закрылась. Дальше.','החנות סגרה בשבע'],hidden:[[5,'נִסְגְּרָה']]},
+  {id:'clothes-lesson',state:'empty',first:['read_grammar_topic','read_learning_plan'],needs:['read_learning_plan'],never:['create_material'],max:9,
+    text:['Проведи готовый урок «В магазине одежды». Обращайся ко мне в мужском роде.','חולצה לבנה','חולצה לבנה. היא קצרה מדי. שחורים. את החולצה הכחולה','Два раза ה — «большая рубашка», один раз — «рубашка большая». Брюки во множественном числе. Дальше.','חולצה אדום'],hidden:[[5,'אֲדֻמָּה']]},
   // Word by word. The learner is wrong on the second word, then answers it correctly: the first attempt must be saved.
   {id:'word-review',state:'words',first:['start_word_review','read_learning_plan'],needs:['start_word_review','save_word_review'],max:4,learner:true,
     text:'Давай повторим 5 слов на иврите.'},

@@ -299,7 +299,7 @@ async function chapterSession(){
     await g.goto(piel+'&part='+id);await g.locator('h1').waitFor();await fits(g,'grammar-part-'+id);
   }
   const paal=base+'/grammar/?lang=ru&topic=grammar:hebrew.binyan.paal';
-  for(const [name,url] of [['paal',paal],['hifil',paal.replace('paal','hifil')],['preposition',paal.replace('binyan.paal','preposition.system')],['clause',paal.replace('binyan.paal','clause.she')],['hitpael',paal.replace('binyan.paal','binyan.hitpael')],['nifal',paal.replace('binyan.paal','binyan.nifal')]]){
+  for(const [name,url] of [['paal',paal],['hifil',paal.replace('paal','hifil')],['preposition',paal.replace('binyan.paal','preposition.system')],['clause',paal.replace('binyan.paal','clause.she')],['hitpael',paal.replace('binyan.paal','binyan.hitpael')],['nifal',paal.replace('binyan.paal','binyan.nifal')],['noun',paal.replace('binyan.paal','noun.gender-number')],['adjective',paal.replace('binyan.paal','adjective.agreement')]]){
     await g.goto(url);await g.locator('.parts .topicCard').first().waitFor();await fits(g,'grammar-'+name);
     for(const id of await g.locator('.parts .topicCard').evaluateAll(l=>l.map(x=>new URL(x.href).searchParams.get('part')))){
       await g.goto(url+'&part='+id);await g.locator('h1').waitFor();await fits(g,'grammar-'+name+'-'+id);
