@@ -51,6 +51,23 @@ function physicsDiscoverable(itemAlias = "i") {
       AND COALESCE(${latestPhysicsAllowed("AGENT_READ")},0)=1)`;
 }
 
+// Owner's decision of 2026-12-25: the personal assistant may find and read every public video.
+// Video shelves are republished with every new video, so a permission pinned to an edition is
+// lost the same day. For media-* shelves the default is therefore "yes", and the latest explicit
+// fact about the same video in ANY edition of the shelf wins, so a refusal survives republishing.
+// Only the assistant's own directory uses this rule. The agent interface keeps strict facts.
+const VIDEO_FACTS = `video_facts AS MATERIALIZED (
+  SELECT pe.corpus_id, pi.public_work_id, f.use_class, f.allowed, MAX(f.fact_seq) AS seq
+    FROM published_corpus_agent_rights_facts f
+    JOIN published_corpus_editions pe ON pe.edition_id=f.edition_id
+    JOIN published_corpora pc ON pc.corpus_id=pe.corpus_id AND pc.slug GLOB 'media-*'
+    JOIN published_corpus_edition_items pi ON pi.edition_id=f.edition_id AND pi.edition_item_id=f.target_id
+   WHERE f.target_kind='EDITION_ITEM' GROUP BY pe.corpus_id, pi.public_work_id, f.use_class)`;
+function videoAllowed(useClass) {
+  return `(CASE WHEN c.slug GLOB 'media-*' THEN COALESCE((SELECT vf.allowed FROM video_facts vf
+    WHERE vf.corpus_id=c.corpus_id AND vf.public_work_id=i.public_work_id AND vf.use_class='${useClass}'),1) END)`;
+}
+
 function createPublicationAgentRightsRepo(options = {}) {
   const db = options.db || getDb();
   const now = options.now || (() => new Date().toISOString());
@@ -158,13 +175,13 @@ function createPublicationAgentRightsRepo(options = {}) {
   // directory. The public MCP response is always a small filtered page.
   // Keep the physics grant and latest explicit revocations authoritative.
   async function assistantCatalogItems() {
-    return all(db, `SELECT c.slug,c.title corpus_title,e.edition_id,i.edition_item_id,
+    return all(db, `WITH ${VIDEO_FACTS} SELECT c.slug,c.title corpus_title,e.edition_id,i.edition_item_id,
         i.snapshot_sha256,i.public_work_id,i.title,i.creator,i.position_no,e.published_at,
-        COALESCE(${latestAllowed("i", "'EDITION_ITEM'", "i.edition_item_id", "SOURCE_TEXT")},0) source_allowed
+        COALESCE(${videoAllowed("SOURCE_TEXT")},${latestAllowed("i", "'EDITION_ITEM'", "i.edition_item_id", "SOURCE_TEXT")},0) source_allowed
       FROM published_corpora c JOIN published_corpus_editions e ON e.edition_id=c.current_edition_id
       JOIN published_corpus_edition_items i ON i.edition_id=e.edition_id
       WHERE c.status='PUBLISHED' AND i.public_read_allowed=1
-        AND COALESCE(${latestAllowed("i", "'EDITION_ITEM'", "i.edition_item_id", "DISCOVER")},${physicsDiscoverable("i")})=1
+        AND COALESCE(${videoAllowed("DISCOVER")},${latestAllowed("i", "'EDITION_ITEM'", "i.edition_item_id", "DISCOVER")},${physicsDiscoverable("i")})=1
         AND (c.slug NOT GLOB 'dot-*' OR EXISTS (
           SELECT 1 FROM dot_corpus_volumes v JOIN dot_corpora dc ON v.corpus_id=dc.corpus_id
             JOIN dot_corpus_materials dm ON dm.corpus_id=dc.corpus_id AND dm.volume_no=v.volume_no
@@ -183,13 +200,14 @@ function createPublicationAgentRightsRepo(options = {}) {
        AND (COALESCE(${latestAllowed("i", "'EDITION_ITEM'", "i.edition_item_id", "DISCOVER")},0)=1 OR ${physicsDiscoverable("i")})`, [text(slug, 80, SLUG), text(editionId, 160, ID), text(editionItemId, 160, ID)]);
   }
 
-  async function getTextReadableItem({ slug, editionId, editionItemId }) {
-    return get(db, `SELECT c.corpus_id,c.slug,c.title corpus_title,e.edition_id,e.edition_number,e.manifest_sha256,
+  // assistant: true is the personal assistant's directory with its rule for public videos.
+  async function getTextReadableItem({ slug, editionId, editionItemId, assistant = false }) {
+    return get(db, `${assistant ? `WITH ${VIDEO_FACTS} ` : ""}SELECT c.corpus_id,c.slug,c.title corpus_title,e.edition_id,e.edition_number,e.manifest_sha256,
       i.edition_item_id,i.public_work_id,i.position_no,i.title,i.creator,i.snapshot_json,i.snapshot_sha256
       FROM published_corpora c JOIN published_corpus_editions e ON e.edition_id=c.current_edition_id
       JOIN published_corpus_edition_items i ON i.edition_id=e.edition_id
      WHERE c.slug=? AND c.status='PUBLISHED' AND e.edition_id=? AND i.edition_item_id=? AND i.public_read_allowed=1
-       AND COALESCE(${latestAllowed("i", "'EDITION_ITEM'", "i.edition_item_id", "SOURCE_TEXT")},0)=1`, [text(slug, 80, SLUG), text(editionId, 160, ID), text(editionItemId, 160, ID)]);
+       AND COALESCE(${assistant ? `${videoAllowed("SOURCE_TEXT")},` : ""}${latestAllowed("i", "'EDITION_ITEM'", "i.edition_item_id", "SOURCE_TEXT")},0)=1`, [text(slug, 80, SLUG), text(editionId, 160, ID), text(editionItemId, 160, ID)]);
   }
 
   async function getDerivativeReadableItem({ slug, editionId, editionItemId }) {

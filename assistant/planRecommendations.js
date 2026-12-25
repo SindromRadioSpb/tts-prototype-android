@@ -415,8 +415,8 @@ function createRecommendations({publicDirectory,studyProfile,videoExcerpts,graph
         const options={start:adaptive&&!args.within_time?start:1,context:adaptive&&!!projection};
         let info={};
         try{
-          const source=privateItem?await personal.inspect(raw,options):
-            raw.fragment_available?await (inspectPublic?inspectPublic(raw.material_id,options):publicDirectory.planEvidence(raw.material_id,base,null,options)):null;
+          const inspect=o=>inspectPublic?inspectPublic(raw.material_id,o):publicDirectory.planEvidence(raw.material_id,base,null,o);
+          let source=privateItem?await personal.inspect(raw,options):raw.fragment_available?await inspect(options):null;
           if(raw.fragment_available&&!source)continue;
           const measure=()=>analyze(source,{projection,privateItem,match,budget:itemBudget,calculate,
             adaptive:adaptive?{level:plan.program.level,kind:raw.kind,duration:raw.duration_seconds}:null});
@@ -430,13 +430,20 @@ function createRecommendations({publicDirectory,studyProfile,videoExcerpts,graph
               info=preview;
             }
           }
-          if(!info.sample_tokens)info=await measure();
-          // A public video gives no text to this program. Its clock still shows which piece fits today.
-          if(videoExcerpts&&!args.within_time&&!privateItem&&raw.kind==='video'&&!info.workload&&link){
+          // A video longer than today's practice: offer the piece that fits and measure the words of
+          // that piece, not of the opening lines. A saved place in a readable video is continued instead.
+          let excerpt=null;
+          const whole=source?.duration_seconds>0&&source.duration_seconds<=budget.practice*60;
+          if(videoExcerpts&&!args.within_time&&!privateItem&&raw.kind==='video'&&!whole&&!(source&&options.start>1)&&link){
             const snapshot=new URL(link).searchParams.get('public_snapshot');
             const found=snapshot&&await videoExcerpts.find({minutes:itemBudget.minutes,level:plan.program.level,limit:1,works:[snapshot]});
-            if(found?.items?.length){const {title,source:_,...piece}=found.items[0];info={...info,excerpt:piece};}
+            if(found?.items?.length){
+              const {title,source:_,...piece}=found.items[0];excerpt=piece;
+              if(source&&piece.from_line>1)source=await inspect({...options,start:piece.from_line})||source;
+            }
           }
+          if(!info.sample_tokens)info=await measure();
+          if(excerpt){delete info.workload;info.excerpt=excerpt;}
           if(info.analysis_missing){warnings.add('partial_analysis');delete info.analysis_missing;}
         }catch{warnings.add('partial_analysis');}
         const item={id,title:take(raw.title,160),kind:raw.kind,source:privateItem?'personal':'public',

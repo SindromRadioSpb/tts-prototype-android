@@ -1,7 +1,7 @@
 'use strict';
 // A piece of a public video for today's minutes and level. The same answer serves the chat,
-// the plan and the site. It carries a place and measurements, never the transcript: most
-// videos give no permission to quote their text to an assistant.
+// the plan and the site. It carries a place and measurements, not the lines themselves: the
+// assistant reads those with read_public_fragment, which checks the permission every time.
 const {LEVELS,pace,clipSeconds}=require('../db/speechPassages');
 const FIELDS=['kind','query','minutes','level','limit','cursor'];
 const clean=(s,n)=>String(s??'').normalize('NFC').replace(/[\p{Cc}\p{Cf}]/gu,' ').replace(/\s+/g,' ').trim().slice(0,n);
@@ -15,14 +15,21 @@ const view=x=>({title:clean(x.title,160),source:clean(x.creator,100),path:path(x
   words_per_minute:x.speed,pace:pace(x.speed),common_words_pct:x.common,...(x.said===undefined?{}:{topic_lines:x.said})});
 const bad={ok:false,error:'BAD_EXCERPT_REQUEST'};
 
-function createVideoExcerpts(passages){
+const listen='Lead it like this: 1) one thing to listen for; 2) the learner watches once without reading the lines; 3) tells the gist in any language; ';
+const WITH_TEXT='Before you start, read lines from_line to to_line: read_public_fragment with material_id, line=from_line, count up to 20, then next_line until to_line. '+
+  'Use only what these lines say. The captions were recognized automatically: if a word does not fit, say so and trust the sound. Do not paste the transcript or reveal the content before the first viewing. '+
+  listen+'4) check the gist against the lines with one or two questions; 5) explain up to five useful words or phrases, quoting only the line where each occurs, and let the learner watch again; 6) the learner retells in two or three Hebrew sentences and you give one correction. ';
+const WITHOUT_TEXT='An item without material_id has no transcript for you: never retell, quote or guess what is said. '+
+  listen+'4) watches again with the lines and sends you the ones that stayed unclear; 5) retells in two or three Hebrew sentences. ';
+
+function createVideoExcerpts(passages,refs){
   async function find({minutes,level='alef_plus',query='',limit=3,skip=0,works}={}){
     if(!Number.isInteger(minutes)||minutes<5||minutes>180||!LEVELS.includes(level))return bad;
     let r;
     try{r=await passages({seconds:clipSeconds(minutes),level,query,limit,skip,...(works?{works}:{})});}
     catch{return {ok:false,error:'EXCERPTS_UNAVAILABLE'};}
     if(!r?.ok)return r?.error==='BAD_PASSAGE_REQUEST'?bad:{ok:false,error:'EXCERPTS_UNAVAILABLE'};
-    return {ok:true,minutes,level,total:r.total,items:r.items.map(view),next:skip+limit<r.total&&r.items.length===limit?skip+limit:null};
+    return {ok:true,minutes,level,total:r.total,items:r.items.map(view),clips:r.items.map(({slug,work,snapshot})=>({slug,work,snapshot})),next:skip+limit<r.total&&r.items.length===limit?skip+limit:null};
   }
   // search_public_materials with minutes. The fields are the ones the tool already has, plus two.
   async function tool(a,base){
@@ -31,11 +38,12 @@ function createVideoExcerpts(passages){
       return {...bad,hint:'minutes works for videos: use it with kind=video and, if needed, query, level, limit, cursor.'};
     const r=await find({minutes:a.minutes,level:a.level,query:a.query,limit:a.limit,skip:Number(a.cursor?.slice(5)||0)});
     if(!r.ok)return r;
+    let ids=[];
+    try{ids=refs?await refs(r.clips):[];}catch{/* The place and the link are still useful. */}
     return {ok:true,scope:'public',minutes:r.minutes,level:r.level,...(a.level===undefined?{level_assumed:true}:{}),
-      items:r.items.map(({path:p,...x})=>({kind:'video_excerpt',...x,url:base+p})),next_cursor:r.next===null?null:'clip.'+r.next,
+      items:r.items.map(({path:p,...x},i)=>({kind:'video_excerpt',...(ids[i]?{material_id:ids[i]}:{}),...x,url:base+p})),next_cursor:r.next===null?null:'clip.'+r.next,
       instruction:r.items.length?'Offer the first item in one sentence: title, length, pace. Give its url unchanged: it opens the video at this place and stops at the end. '+
-        'You have no transcript, so never retell, quote or guess what is said. Lead it like this: 1) one thing to listen for; 2) the learner watches once without reading the lines; 3) tells the gist in any language; '+
-        '4) watches again with the lines and sends you the ones that stayed unclear; 5) retells in two or three Hebrew sentences. Explain unclear words with find_spoken_examples. '+
+        (r.items.every((_,i)=>ids[i])?WITH_TEXT:ids.some(Boolean)?WITH_TEXT+WITHOUT_TEXT:WITHOUT_TEXT)+'Other examples of a word: find_spoken_examples. '+
         'Too hard: a lower level or fewer minutes. Another video: next_cursor. pace and common_words_pct compare clips inside this library and do not certify a level.'+
         (a.level===undefined?' The level was assumed: ask whether the first clip is comfortable.':''):
         'No public video mentions this topic. Say so and offer the same time without a topic, or a simpler word for it.'};

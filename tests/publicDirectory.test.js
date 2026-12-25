@@ -15,6 +15,7 @@ async function setup(t) {
   await f.sql('CREATE TABLE dot_corpora(corpus_id TEXT,status TEXT)');
   await f.sql('CREATE TABLE dot_corpus_volumes(corpus_id TEXT,volume_no INTEGER,pub_slug TEXT)');
   await f.sql('CREATE TABLE dot_corpus_materials(corpus_id TEXT,volume_no INTEGER,public_work_id TEXT,status TEXT)');
+  await f.sql("ALTER TABLE published_corpus_editions ADD COLUMN corpus_id TEXT DEFAULT 'cid'");
   const grant=(n,kind,ok=1)=>f.sql("INSERT INTO published_corpus_agent_rights_facts(allowed,edition_id,target_kind,target_id,use_class) VALUES(?,'e','EDITION_ITEM',?,?)",[ok,'item-'+n,kind]);
   const rights=createPublicationAgentRightsRepo({db:f.db});
   const options={dataDir:f.dir,localDir:f.dir,rights:()=>rights,getIndex:()=>({version:1,ready:[]})};
@@ -177,6 +178,32 @@ test('latest news can include a previous edition after midnight, explicit dates 
   assert.equal((await d.search({kind:'news',day:'2026-02-30'},base)).ok,false);
   assert.equal((await d.search({kind:'lesson',day:'2026-12-19'},base)).ok,false);
   assert.equal(calls.length,2);
+});
+
+test('every public video is listed and readable, up to 20 lines at once. A refusal survives a new edition of the shelf',async t=>{
+  const f=await setup(t);
+  await f.sql("UPDATE published_corpora SET slug='media-fixture'");
+  const {hash}=await f.insert(1,require('./helpers/publicSearchFixture.cjs').publication(1,30));await f.insert(2);
+  const list=async()=>(await f.d.search({kind:'video'},base)).items;
+  assert.deepEqual((await list()).map(x=>x.fragment_available),[true,true]);
+  const id=(await list()).find(x=>x.url.includes('work-1&')).material_id;
+  const lines=await f.d.fragment({material_id:id,line:5,count:20},base);
+  assert.deepEqual([lines.lines.length,lines.next_line],[20,25]);
+  assert.equal((await f.d.fragment({material_id:id,count:21},base)).ok,false);
+  assert.deepEqual(await f.d.videoRefs([{slug:'media-fixture',work:'work-1',snapshot:hash},{slug:'media-fixture',work:'work-1',snapshot:'0'.repeat(64)}]),[id,null]);
+  // The separate agent interface still needs an explicit permission.
+  const key={slug:'media-fixture',editionId:'e',editionItemId:'item-1'},rights=f.options.rights();
+  assert.equal(await rights.getTextReadableItem(key),null);
+  assert.ok(await rights.getTextReadableItem({...key,assistant:true}));
+  // The text of one video is refused, another is hidden, then the shelf gets a new edition.
+  await f.grant(1,'SOURCE_TEXT',0);await f.grant(2,'DISCOVER',0);
+  await f.sql("INSERT INTO published_corpus_editions VALUES ('e2','2026-12-02',?,2,2,0,0,1,'cid')",['b'.repeat(64)]);
+  await f.sql("INSERT INTO published_corpus_edition_items SELECT edition_item_id||'-new','e2',public_work_id,snapshot_sha256,title,creator,position_no,1,1,1,snapshot_json,NULL,NULL,0,0,0,1 FROM published_corpus_edition_items WHERE edition_id='e'");
+  await f.sql("UPDATE published_corpora SET current_edition_id='e2'");
+  assert.deepEqual((await list()).map(x=>x.fragment_available),[false]);
+  assert.equal(await rights.getTextReadableItem({slug:'media-fixture',editionId:'e2',editionItemId:'item-1-new',assistant:true}),null);
+  await f.sql("INSERT INTO published_corpus_agent_rights_facts(allowed,edition_id,target_kind,target_id,use_class) VALUES(1,'e2','EDITION_ITEM','item-1-new','SOURCE_TEXT')");
+  assert.deepEqual((await list()).map(x=>x.fragment_available),[true]);
 });
 
 test('plan comparisons filter by metadata, check current rights and avoid rescanning the catalog for every sample',async t=>{

@@ -52,7 +52,7 @@ function install(rawApp, { db, mentor, spokenSearch, spokenForms, videoPassages,
     res.set('Cache-Control', 'private, no-store');
     return auth;
   };
-  const videoExcerpts = videoPassages ? require('./videoExcerpts').createVideoExcerpts(videoPassages) : null;
+  const videoExcerpts = videoPassages ? require('./videoExcerpts').createVideoExcerpts(videoPassages,publicDirectory?.videoRefs) : null;
   const {planTools,plans}=require('./planRoutes').mount({videoExcerpts,spokenForms,app,gate,limiter:planLimiter,selectionLimiter,json,db,origin,studyProfile,publicDirectory,guides});
   const wordReview=require('./wordReview').createWordReview({db,studyProfile});
   installAssistantMcp(rawApp, { videoExcerpts, wordReview, planTools, studyProfile, mentor, spokenSearch, spokenForms, publicDirectory, origin, oauth, work, catalog, guides, videoEdits, chapterSources, atlasDrafts, cloudState, usage: require('./toolUsage').createToolUsage({ db }), event: (orderId, userId, type, detail) => repo.event(orderId, userId, type, detail) });

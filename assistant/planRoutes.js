@@ -143,7 +143,7 @@ function mount({app,gate,limiter,selectionLimiter,json,db,origin,studyProfile,pu
     res.set('Cache-Control','no-store');
     const good=[minutes,q,skip].every(x=>typeof x==='string')&&/^\d{1,3}$/.test(minutes)&&/^\d{1,3}$/.test(skip);
     const out=!good?{ok:false,error:'BAD_EXCERPT_REQUEST'}:!videoExcerpts?{ok:false,error:'EXCERPTS_UNAVAILABLE'}:
-      await videoExcerpts.find({minutes:Number(minutes),level,query:q,skip:Number(skip)});
+      (({clips,...rest})=>rest)(await videoExcerpts.find({minutes:Number(minutes),level,query:q,skip:Number(skip)}));
     return res.status(out.ok?200:out.error==='BAD_EXCERPT_REQUEST'?400:503).json(out);
   });
   const reports=createGrammarReports({db,known:(topic,part)=>part?parts.has(topic+'#'+part):pages.has(topic)});

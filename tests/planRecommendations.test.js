@@ -237,3 +237,21 @@ test('a long video without permission to quote it is offered as an excerpt for t
   const down=create({publicDirectory:sources([long]),videoExcerpts:{find:async()=>({ok:false})}});
   assert.ok((await down.select('ua',plan,{minutes:20},origin)).items[0].reasons.includes('excerpt_only'));
 });
+
+test('a long readable video keeps its excerpt, and its words are measured in that excerpt, not in the opening lines',async t=>{
+  const h=await setup(t);await h.create();const plan=await h.load();
+  const snap='a'.repeat(64),starts=[];
+  const film=material(1,'Work A',{url:origin+'/library.html?public_corpus=media-test&public_work=w1&public_snapshot='+snap});
+  const evidence=seconds=>async(id,_base,_entries,o)=>{starts.push(o?.start);
+    return {rows:[{hebrew_plain:hebrew+(o?.start===5?' 2':' 1')}],first:o?.start||1,total:400,duration_seconds:seconds,gloss:[]};};
+  let asked=0;
+  const videoExcerpts={find:async()=>{asked++;return {ok:true,items:[{title:'x',source:'y',path:'/library.html?public_corpus=media-test&public_work=w1&public_snapshot='+snap+'&at=4&to=9',
+    from_line:5,to_line:10,start:'1:00',end:'4:00',seconds:180}]};}};
+  const {items:[x]}=await create({publicDirectory:sources([film],{planEvidence:evidence(2400)}),videoExcerpts}).select('ua',plan,{minutes:20},origin);
+  assert.deepEqual(starts,[1,5]);
+  assert.equal(x.familiar_min_pct,85);assert.equal(x.workload,undefined);
+  assert.match(x.link,/&at=4&to=9$/);assert.ok(x.reasons.includes('excerpt_ready'));
+  // A clip that fits today is taken whole.
+  const {items:[y]}=await create({publicDirectory:sources([film],{planEvidence:evidence(200)}),videoExcerpts}).select('ua',plan,{minutes:20},origin);
+  assert.equal(asked,1);assert.equal(y.excerpt,undefined);assert.ok(y.reasons.includes('fits'));
+});

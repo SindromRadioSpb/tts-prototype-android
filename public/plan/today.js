@@ -1,6 +1,6 @@
-import {t,dictionary,lang,el,div,p,hint,heading,copyPrompt,eyebrow,row,card,badge,button,link,text,minutes,info,input,fold} from './ui.js?v=1129';
-import {journalForm} from './journal.js?v=1129';
-import {clipCard} from './excerpt.js?v=1129';
+import {t,dictionary,lang,el,div,p,hint,heading,copyPrompt,eyebrow,row,card,badge,button,link,text,minutes,info,input,fold} from './ui.js?v=1130';
+import {journalForm} from './journal.js?v=1130';
+import {clipCard} from './excerpt.js?v=1130';
 
 // A session on the site itself: one next step, a drill or a ready lesson, and a confirmed summary.
 dictionary({

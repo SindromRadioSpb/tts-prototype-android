@@ -62,7 +62,7 @@ test('the public index measures videos once, answers without text and drops with
   assert.equal((await ask()).total,0);
 });
 
-test('the chat gets a place, a link and no transcript; its link opens the same lines',async()=>{
+test('the chat gets a place, a link and, when allowed, a handle for the lines; the link opens the same lines',async()=>{
   const asked=[],x={slug:'media-a',work:'w1',snapshot:'a'.repeat(64),title:'Заголовок',creator:'כאן',from:10,to:25,start:725000,end:860000,words:200,speed:90,common:80};
   const e=createVideoExcerpts(async o=>{asked.push(o);return {ok:true,total:4,items:[x]};});
   const r=await e.tool({kind:'video',minutes:20,level:'bet',limit:1},'https://site.test');
@@ -75,6 +75,14 @@ test('the chat gets a place, a link and no transcript; its link opens the same l
   assert.equal((await e.tool({minutes:20},'x')).level_assumed,true);
   for(const bad of [{kind:'text',minutes:20},{minutes:20,topic:'x'},{minutes:3},{minutes:20,cursor:'zzz'},{cursor:'clip.2'}])
     assert.equal((await e.tool(bad,'x')).error,'BAD_EXCERPT_REQUEST');
+  assert.equal(r.items[0].material_id,undefined);assert.match(r.instruction,/no transcript for you/);assert.equal(r.clips,undefined);
+  const seen=[],open=createVideoExcerpts(async()=>({ok:true,total:1,items:[x]}),async clips=>{seen.push(clips);return ['pub.'+'b'.repeat(32)];});
+  const readable=await open.tool({minutes:20,level:'bet'},'https://site.test');
+  assert.deepEqual(seen,[[{slug:'media-a',work:'w1',snapshot:'a'.repeat(64)}]]);
+  assert.equal(readable.items[0].material_id,'pub.'+'b'.repeat(32));
+  assert.match(readable.instruction,/read_public_fragment/);assert.doesNotMatch(readable.instruction,/no transcript for you/);
+  const closed=createVideoExcerpts(async()=>({ok:true,total:1,items:[x]}),async()=>{throw Error('db');});
+  assert.equal((await closed.tool({minutes:20},'https://site.test')).items[0].material_id,undefined);
   const down=createVideoExcerpts(async()=>{throw Error('worker');});
   assert.equal((await down.find({minutes:20})).error,'EXCERPTS_UNAVAILABLE');
 });
