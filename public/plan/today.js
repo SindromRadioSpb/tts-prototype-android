@@ -1,5 +1,6 @@
-import {t,dictionary,lang,el,div,p,hint,heading,copyPrompt,eyebrow,row,card,badge,button,link,text,minutes,info,input,fold} from './ui.js?v=1127';
-import {journalForm} from './journal.js?v=1127';
+import {t,dictionary,lang,el,div,p,hint,heading,copyPrompt,eyebrow,row,card,badge,button,link,text,minutes,info,input,fold} from './ui.js?v=1128';
+import {journalForm} from './journal.js?v=1128';
+import {clipCard} from './excerpt.js?v=1128';
 
 // A session on the site itself: one next step, a drill or a ready lesson, and a confirmed summary.
 dictionary({
@@ -125,7 +126,8 @@ export function sessionPanel(a,{plan=false}={}){
         el('h1',{class:'lessonHeadline'},title(lead)),p(warm?warmWhy:why(lead),'briefTask'),
         row(warm?link(t('begin'),topicHref(warm.id),'btn accent','play'):starter(a,lead,'accent')))):null,
       card(hint(t('timeToday')),choices,others.length>0&&heading(t('alsoToday')),others.map(x=>option(a,x)),
-        data.due>0&&div('listRow',div('grow',text(t('repeatWords')),hint(t('repeatWordsHint'))),link(t('openIt'),'/library.html#review','btn secondary',null,true))));
+        data.due>0&&div('listRow',div('grow',text(t('repeatWords')),hint(t('repeatWordsHint'))),link(t('openIt'),'/library.html#review','btn secondary',null,true))),
+      clipCard({minutes:data.minutes,level:a.board?.plan?.program.level}));
     if(focusTime)root.querySelector('.timeChoice[aria-pressed=true]')?.focus();
   }
   queueMicrotask(()=>load());

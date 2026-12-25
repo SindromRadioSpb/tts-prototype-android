@@ -132,6 +132,11 @@
       else if (Math.abs(t - run.t0) > 0.5) run.engaged = true;
       if (!run.engaged) { if (cur === run) scheduleLoop(run); return; }
     }
+    // An excerpt stops once at its own end, however the learner moved inside it. Going on after that is their choice.
+    if (run.part) {
+      if (t >= run.part.end) { if (run.part.inside && t < run.part.end + 2) { try { run.audioEl.pause(); } catch (_) {} } run.part.inside = false; }
+      else run.part.inside = t >= run.part.start - 1;
+    }
     if (run.stopAtT != null && t >= run.stopAtT) { try { run.audioEl.pause(); } catch (_) {} run.stopAtT = null; }
     var range = run.seeking ? null : activeSegmentRange(run.entries, run.rowCount, t);
     var idx = range ? range.idx : -1;
@@ -299,9 +304,23 @@
     try { cur.audioEl.currentTime = t / 1000; syncCurrent(true); } catch (_) {}
   }
 
+  function rowEnd(entries, rowIdx) {
+    var k = segIdxForRow(entries, Number(rowIdx)), end = k < 0 ? NaN : Number(entries[k].end);
+    if (k >= 0 && !(end > Number(entries[k].t))) end = k + 1 < entries.length ? Number(entries[k + 1].t) : NaN;
+    return Number.isFinite(end) ? end : null;
+  }
+  // The lines of an excerpt the page was opened with. Returns whether this media has a clock for them.
+  function setPart(fromRow, toRow) {
+    if (!cur) return false;
+    var k = cur.entries && fromRow != null ? segIdxForRow(cur.entries, Number(fromRow)) : -1;
+    var start = k < 0 ? NaN : Number(cur.entries[k].t), end = k < 0 ? null : rowEnd(cur.entries, toRow);
+    cur.part = end != null && end > start ? { start: start, end: end, inside: false } : null;
+    return !!cur.part;
+  }
+
   // YouTube seeks are asynchronous. Arm the segment end only after the adapter confirms
   // its clock reached the target; a newer command or teardown invalidates this request.
-  async function playSegment(rowIdx) {
+  async function playSegment(rowIdx, toRow) {
     if (!cur || !cur.entries) return;
     var k = segIdxForRow(cur.entries, Number(rowIdx));
     if (k < 0) return;
@@ -314,6 +333,7 @@
       var stopAt = Number.isFinite(exactEnd) && exactEnd > Number(cur.entries[k].t)
         ? exactEnd
         : (k + 1 < cur.entries.length ? Number(cur.entries[k + 1].t) : null);
+      if (toRow != null) stopAt = rowEnd(cur.entries, toRow);
       run.stopAtT = null;
       if (typeof run.audioEl.seekAndWait === 'function') {
         run.seeking = true; run.audioEl.pause(); syncCurrent();
@@ -357,7 +377,7 @@
   if (typeof document.addEventListener === "function") document.addEventListener("click", onWordTap, true);
 
   var API = { activeSegmentRange: activeSegmentRange, bind: bind, start: start, stop: stop, pause: pause, isActive: isActive,
-              restoreRow: restoreRow, seekToRow: seekToRow, seekToMs: seekToMs, playSegment: playSegment, syncCurrent: syncCurrent, getAudioEl: getAudioEl,
+              restoreRow: restoreRow, seekToRow: seekToRow, seekToMs: seekToMs, playSegment: playSegment, setPart: setPart, syncCurrent: syncCurrent, getAudioEl: getAudioEl,
               _ensureRun: ensureRun };
   window.StudioMediaKaraoke = API;
   if (typeof module !== "undefined" && module.exports) module.exports = API;

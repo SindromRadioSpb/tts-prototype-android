@@ -71,6 +71,9 @@
     if(slug&&work)ref={public_corpus:slug,public_work:work};
     if(!ref)invalid();
     if(snapshot&&(book||slug)) ref.public_snapshot=snapshot;
+    // A piece of a public video keeps both of its ends.
+    const from=field('at',/^\d{1,6}$/),to=field('to',/^\d{1,6}$/);
+    if(slug&&from&&to&&+to>=+from){ref.at=from;ref.to=to;}
     const at=field('at',/^\d{1,6}$/);
     if(at!==null&&(open||text))ref.at=String(Number(at));
     const result=room+new URLSearchParams(ref);

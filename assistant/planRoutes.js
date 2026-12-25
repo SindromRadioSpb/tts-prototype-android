@@ -14,8 +14,8 @@ const {createGrammarReports}=require('./grammarReports');
 const Course=require('./grammarCourse');
 const {limit:limits,integer,PlanError,guard,snapshot,object,program,materialLink,fail}=require('./planModel');
 
-function mount({app,gate,limiter,selectionLimiter,json,db,origin,studyProfile,publicDirectory,guides}) {
-  const recommendations=createRecommendations({publicDirectory,studyProfile});
+function mount({app,gate,limiter,selectionLimiter,json,db,origin,studyProfile,publicDirectory,guides,videoExcerpts,spokenForms}) {
+  const recommendations=createRecommendations({publicDirectory,studyProfile,videoExcerpts});
   const measured=createEvidence({db,guides});
   const currentPublic=async (id,link)=>{
     const base='https://linguistpro.kolosei.com';
@@ -24,7 +24,7 @@ function mount({app,gate,limiter,selectionLimiter,json,db,origin,studyProfile,pu
   };
   const plans=createLearningPlans({db,exercise:measured.exercise,sourceDetails:studyProfile.details,currentPublic,
     sessionFacts:createSessionFacts({db,studyProfile})});
-  const today=createToday({studyProfile});
+  const today=createToday({studyProfile,spokenForms});
   const planTools=createPlanTools({plans,recommendations,today});
   const api='/api/me/learning-plan';
   function handler(write,action){
@@ -136,6 +136,15 @@ function mount({app,gate,limiter,selectionLimiter,json,db,origin,studyProfile,pu
     if(topic===undefined)return res.json({ok:true,topics:contents});
     const page=typeof topic==='string'&&(part===undefined?pages.get(topic):typeof part==='string'&&parts.get(topic+'#'+part));
     return page?res.json(page):res.status(404).json({ok:false,error:'GRAMMAR_TOPIC_NOT_FOUND'});
+  });
+  // A piece of a public video for the time and level at hand. Open to everyone, like the video itself.
+  app.get('/api/video-excerpts',limiter,async(req,res)=>{
+    const {minutes,level,q='',skip='0'}=req.query;
+    res.set('Cache-Control','no-store');
+    const good=[minutes,q,skip].every(x=>typeof x==='string')&&/^\d{1,3}$/.test(minutes)&&/^\d{1,3}$/.test(skip);
+    const out=!good?{ok:false,error:'BAD_EXCERPT_REQUEST'}:!videoExcerpts?{ok:false,error:'EXCERPTS_UNAVAILABLE'}:
+      await videoExcerpts.find({minutes:Number(minutes),level,query:q,skip:Number(skip)});
+    return res.status(out.ok?200:out.error==='BAD_EXCERPT_REQUEST'?400:503).json(out);
   });
   const reports=createGrammarReports({db,known:(topic,part)=>part?parts.has(topic+'#'+part):pages.has(topic)});
   app.post('/api/grammar/reports',selectionLimiter,json,async(req,res)=>{

@@ -219,3 +219,21 @@ test('lexical samples use an eligible denominator and do not report tiny numeric
   const short=await known(8).select('ua',v,{},origin);
   assert.ok(short.items.every(i=>i.assessed_tokens===8&&i.familiar_tokens===6&&i.short_sample));
 });
+
+test('a long video without permission to quote it is offered as an excerpt for today, never as a whole or with its text',async t=>{
+  const h=await setup(t);await h.create();const plan=await h.load();
+  const snap='a'.repeat(64);
+  const long=material(1,'Work A',{fragment_available:false,duration_seconds:2400,url:origin+'/library.html?public_corpus=media-test&public_work=w1&public_snapshot='+snap});
+  const asked=[];
+  const videoExcerpts={find:async o=>{asked.push(o);return {ok:true,items:[{title:'x',source:'y',path:'/library.html?public_corpus=media-test&public_work=w1&public_snapshot='+snap+'&at=4&to=9',
+    from_line:5,to_line:10,start:'1:00',end:'4:00',seconds:180,pace:'slow',words_per_minute:90,common_words_pct:80}]};}};
+  const api=create({publicDirectory:sources([long]),videoExcerpts});
+  const {items:[x]}=await api.select('ua',plan,{minutes:20},origin);
+  assert.deepEqual(asked,[{minutes:20,level:plan.program.level,limit:1,works:[snap]}]);
+  assert.match(x.link,/&at=4&to=9$/);assert.equal(x.excerpt.path,undefined);assert.equal(x.excerpt.start,'1:00');
+  assert.equal(x.minutes,3);assert.ok(x.reasons.includes('excerpt_ready'));assert.ok(!x.reasons.includes('excerpt_only'));
+  assert.equal((await api.select('ua',plan,{minutes:20,within_time:true},origin)).items.length,0);
+  assert.equal(Core.materialLink(new URL(x.link).pathname+new URL(x.link).search),new URL(x.link).pathname+new URL(x.link).search);
+  const down=create({publicDirectory:sources([long]),videoExcerpts:{find:async()=>({ok:false})}});
+  assert.ok((await down.select('ua',plan,{minutes:20},origin)).items[0].reasons.includes('excerpt_only'));
+});

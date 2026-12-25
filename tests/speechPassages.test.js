@@ -1,0 +1,86 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const P=require('../db/speechPassages');
+const {createVideoExcerpts}=require('../assistant/videoExcerpts');
+const {fixture,publication}=require('./helpers/publicSearchFixture.cjs');
+const Program=require('../public/plan/program');
+
+const view=(rows)=>({count:rows.length,at:i=>rows[i]});
+const line=(i,text,{len=4,step=4}={})=>({p:text.replace(/[.?]/g,'').split(' '),plain:text,range:[i*step*1000,(i*step+len)*1000]});
+const easy='אני לא יודע מה זה.',hard='אני לא יודע אבל הפרוטוקול מסורבל.';
+
+test('a line survives packing, and a line without a clock or clean Hebrew is not offered',()=>{
+  const rows=P.unpack(P.pack(view([line(0,easy),{p:['שלום'],plain:'שלום',range:null},line(2,'[לא ברור]')])));
+  assert.deepEqual([rows[0].s,rows[0].e,rows[0].w,rows[0].end],[0,4000,5,true]);
+  assert.equal(rows[0].c,5);
+  assert.equal(rows[1].e,0);
+  assert.equal(rows[2].bad,true);
+});
+
+test('an excerpt starts after a finished sentence, ends with one and keeps to the time',()=>{
+  const rows=P.unpack(P.pack(view(Array.from({length:60},(_,i)=>line(i,i%3===2?easy:easy.slice(0,-1))))));
+  const found=P.windows(rows,60);
+  assert.ok(found.length>5);
+  for(const w of found){
+    assert.equal(w.from%3,0);assert.equal(w.to%3,2);
+    assert.ok(w.end-w.start>=36000&&w.end-w.start<=75000);
+  }
+});
+
+test('a lower level gets the easier video, and the topic narrows the choice',()=>{
+  const doc=(n,text,step)=>({item:{slug:'s'+n,public_work_id:'w'+n,published_at:''},rows:P.unpack(P.pack(view(Array.from({length:30},(_,i)=>line(i,text,{len:step,step})))))});
+  const docs=[doc(1,hard,2),doc(2,easy,4)];
+  const first=(level,extra={})=>P.choose(docs,{seconds:50,level,limit:1,...extra}).items[0].item.slug;
+  assert.equal(first('alef'),'s2');
+  assert.equal(first('vav'),'s1');
+  docs[0].hits=[3];docs[1].hits=null;
+  const only=P.choose(docs,{seconds:50,level:'alef',limit:3,topic:true});
+  assert.deepEqual(only.items.map(x=>x.item.slug),['s1']);
+});
+
+test('the public index measures videos once, answers without text and drops withdrawn ones',async t=>{
+  const f=await fixture();t.after(f.dispose);
+  for(let i=0;i<3;i++)await f.insert(i,publication(i,40));
+  const {repo,index}=f.open(),search=repo.searchSpokenExamples;
+  await search.prepare();
+  const ask=(o={})=>search.passages({seconds:40,level:'alef',limit:3,...o});
+  const r=await ask();
+  assert.equal(r.ok,true);assert.equal(r.measured,3);assert.equal(r.items.length,3);
+  assert.doesNotMatch(JSON.stringify(r),/שלום|Привет|UNLISTED/);
+  assert.ok(r.items.every(x=>x.to>x.from&&x.end>x.start));
+  assert.deepEqual((await ask({limit:1,skip:1})).items[0],r.items[1]);
+  assert.equal((await ask({query:'Хайфа'})).total,3);
+  assert.equal((await ask({query:'חיפה'})).total,3);
+  assert.equal((await ask({query:'крокодил'})).total,0);
+  assert.equal((await ask({works:[r.items[2].snapshot]})).items[0].work,r.items[2].work);
+  for(const bad of [{seconds:5},{level:'x'},{query:'!!!'},{limit:50},{works:['x']}])assert.equal((await ask(bad)).ok,false);
+  const reads=(await index.stats()).reads;
+  await ask();assert.equal((await index.stats()).reads,reads);
+  await f.sql('UPDATE published_corpus_edition_items SET public_stream_allowed=0');
+  assert.equal((await ask()).total,0);
+  await f.sql('UPDATE published_corpus_edition_items SET public_stream_allowed=1,public_read_allowed=0');
+  assert.equal((await ask()).total,0);
+});
+
+test('the chat gets a place, a link and no transcript; its link opens the same lines',async()=>{
+  const asked=[],x={slug:'media-a',work:'w1',snapshot:'a'.repeat(64),title:'Заголовок',creator:'כאן',from:10,to:25,start:725000,end:860000,words:200,speed:90,common:80};
+  const e=createVideoExcerpts(async o=>{asked.push(o);return {ok:true,total:4,items:[x]};});
+  const r=await e.tool({kind:'video',minutes:20,level:'bet',limit:1},'https://site.test');
+  assert.equal(asked[0].seconds,240);
+  assert.deepEqual([r.items[0].start,r.items[0].end,r.items[0].from_line,r.items[0].to_line,r.items[0].pace],['12:05','14:20',11,26,'slow']);
+  assert.equal(r.next_cursor,'clip.1');assert.equal(r.level_assumed,undefined);
+  const link=Program.materialLink(new URL(r.items[0].url).pathname+new URL(r.items[0].url).search);
+  assert.match(link,/at=10&to=25$/);
+  await e.tool({minutes:20,cursor:'clip.1'},'https://site.test');assert.equal(asked[1].skip,1);
+  assert.equal((await e.tool({minutes:20},'x')).level_assumed,true);
+  for(const bad of [{kind:'text',minutes:20},{minutes:20,topic:'x'},{minutes:3},{minutes:20,cursor:'zzz'},{cursor:'clip.2'}])
+    assert.equal((await e.tool(bad,'x')).error,'BAD_EXCERPT_REQUEST');
+  const down=createVideoExcerpts(async()=>{throw Error('worker');});
+  assert.equal((await down.find({minutes:20})).error,'EXCERPTS_UNAVAILABLE');
+});
+
+test('a link keeps both ends of an excerpt or neither',()=>{
+  const base='/library.html?public_corpus=media-a&public_work=w1&public_snapshot='+'a'.repeat(64);
+  assert.match(Program.materialLink(base+'&at=3&to=9'),/&at=3&to=9$/);
+  for(const x of ['&at=3','&to=9','&at=9&to=3'])assert.doesNotMatch(Program.materialLink(base+x),/at=|to=/);
+});

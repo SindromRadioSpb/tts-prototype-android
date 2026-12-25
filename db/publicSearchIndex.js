@@ -3,6 +3,7 @@
 const path=require('node:path');
 const {Worker}=require('node:worker_threads');
 const {keyOf,queryTerms}=require('./spokenExamples');
+const {LEVELS}=require('./speechPassages');
 
 async function withCurrentPublication(catalog, retrieve) {
   const grants=list=>list.map(item=>keyOf(item)+'/'+item.public_stream_allowed).join('|');
@@ -14,6 +15,16 @@ async function withCurrentPublication(catalog, retrieve) {
     items=fresh;
   }
   return {ok:false,error:'CATALOG_CHANGED'};
+}
+
+// A topic is up to four plain words. Russian words are matched by their stem, Hebrew ones with attached letters.
+function topicTerms(query) {
+  const words=String(query||'').normalize('NFC').toLowerCase().replace(/ё/g,'е').replace(/[\u0591-\u05c7]/g,'').match(/[а-я]{3,}|[א-ת]{2,}/gu)||[];
+  return words.slice(0,4).map(w=>{
+    if (/^[א-ת]/.test(w)) return {title:w,ranges:['',...'והבלמשכ'].map(p=>[p+w,p+w+'\u0000'])};
+    const stem=w.length<5 ? w : w.replace(/(?:иями|ями|ами|ого|его|ему|ому|ыми|ими|ой|ей|ий|ый|ая|яя|ое|ее|ые|ие|ую|юю|ов|ев|ам|ям|ах|ях|ом|ем|а|я|о|е|у|ю|ы|и|ь)$/u,'');
+    return {title:stem,ranges:[[stem,stem+'\uffff']]};
+  });
 }
 
 // The worker runs the same public catalog reader on its own read-only connection.
@@ -77,6 +88,15 @@ function createPublicSearchIndex({filename, dataDir, maxHotBytes=24*1024*1024, m
       if(!Array.isArray(queries)||!queries.length||queries.length>56||
           queries.some(q=>typeof q!=='string'||!require('./spokenWordKeys').word.test(q)))return Promise.resolve([]);
       return call('forms',{queries});
+    };
+    // Which part of which video fits the time and the level. Positions and counts, never the transcript.
+    search.passages=async ({seconds,level='alef_plus',query='',limit=3,skip=0,works}={})=>{
+      const topic=topicTerms(query);
+      if (!Number.isInteger(seconds) || seconds<20 || seconds>600 || !LEVELS.includes(level) || typeof query!=='string' || query.length>100 ||
+          (query.trim() && !topic.length) || !Number.isInteger(limit) || limit<1 || limit>12 || !Number.isInteger(skip) || skip<0 || skip>600 ||
+          (works!==undefined && (!Array.isArray(works) || works.length>40 || works.some(x=>!/^[0-9a-f]{64}$/.test(x)))))
+        return {ok:false,error:'BAD_PASSAGE_REQUEST'};
+      return call('passages',{topic:topic.map(t=>t.ranges),titles:topic.map(t=>t.title),works,options:{seconds,level,limit,skip}});
     };
     search.prepare=prepare;
     return search;

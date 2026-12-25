@@ -10,6 +10,7 @@ const Keys=require('./spokenWordKeys');
 const {withCurrentPublication}=require('./publicSearchIndex');
 const {createMediathequeCatalogReader}=require('./mediathequeCatalogReader');
 const {projection,indexOfRows,selectRows,example}=require('./spokenExamples');
+const Passages=require('./speechPassages');
 const source=new DatabaseSync(workerData.filename,{readOnly:true});
 source.exec('PRAGMA query_only=ON; PRAGMA busy_timeout=2500; PRAGMA cache_size=-4096;');
 const byId=source.prepare(`SELECT ei.snapshot_json FROM published_corpus_edition_items ei JOIN published_corpora c
@@ -38,6 +39,9 @@ function openCache(filename) {
       ) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS lexical (
         doc INTEGER PRIMARY KEY REFERENCES documents(doc) ON DELETE CASCADE
+      );
+      CREATE TABLE IF NOT EXISTS pace (
+        doc INTEGER PRIMARY KEY REFERENCES documents(doc) ON DELETE CASCADE, lines BLOB NOT NULL
       );`);
     return db;
   } catch (e) {db.close();throw e;}
@@ -66,9 +70,13 @@ try {
   parentPort.postMessage({warning:'temporary-index'});
 }
 const get=index.prepare(`SELECT doc,metadata,ready,
-  EXISTS(SELECT 1 FROM lexical l WHERE l.doc=documents.doc) AS layered
+  EXISTS(SELECT 1 FROM lexical l WHERE l.doc=documents.doc) AS layered,
+  EXISTS(SELECT 1 FROM pace p WHERE p.doc=documents.doc) AS paced
   FROM documents WHERE digest=?`);
 const layered=index.prepare('INSERT INTO lexical(doc) VALUES(?)');
+const addPace=index.prepare('INSERT OR IGNORE INTO pace(doc,lines) VALUES(?,?)');
+const paceOf=index.prepare('SELECT lines FROM pace WHERE doc=?');
+const termsFrom=index.prepare('SELECT hits FROM terms WHERE doc=? AND term>=? AND term<?');
 const readingQuery=index.prepare(`SELECT doc,term,length(hits)/6 AS n FROM terms
   WHERE doc IN (SELECT doc FROM lexical) AND term>=? AND term<?`);
 const add=index.prepare('INSERT INTO documents(digest,metadata) VALUES (?,?) ON CONFLICT(digest) DO UPDATE SET metadata=excluded.metadata');
@@ -178,9 +186,11 @@ function pruneRevoked() {
 async function build(item) {
   const hash=item.snapshot_sha256;
   const old=get.get(hash);
-  if (old?.ready===1 && old.layered) return;
+  if (old?.ready===1 && old.layered && old.paced) return;
   const view=await viewFor(item,false);
   if (!view || !old) return;
+  if (!old.paced) addPace.run(old.doc,Passages.pack(view));
+  if (old.ready===1 && old.layered) return;
   const {postings,rank}=await indexOfRows(view,{pack:false,layerOnly:!!old.ready});
   index.exec('BEGIN IMMEDIATE');
   try {
@@ -249,6 +259,48 @@ async function inventory(items,{queries}) {
   }
   return variants.sort((a,b)=>b.lines-a.lines||a.reading.localeCompare(b.reading,'he'));
 }
+// Lines of one document that mention the topic. Every topic word has to occur somewhere in it.
+function mentions(doc,topic) {
+  const found=new Set();
+  for (const variants of topic) {
+    let any=false;
+    for (const [from,to] of variants) for (const {hits} of termsFrom.all(doc,from,to)) {
+      const bytes=Buffer.from(hits.buffer,hits.byteOffset,hits.byteLength);
+      for (let i=0;i<bytes.length;i+=6) found.add(bytes.readUInt32LE(i));
+      any=true;
+    }
+    if (!any) return null;
+  }
+  return [...found];
+}
+let measuredAt=0;
+async function passages({items,topic,titles,works,options}) {
+  const paced=()=>new Map(index.prepare('SELECT digest,p.doc FROM documents JOIN pace p ON p.doc=documents.doc').all().map(x=>[x.digest,x.doc]));
+  let ready=paced();
+  // The first fill reads every publication once. Meanwhile the videos already measured are offered.
+  // A publication that cannot be read stays unmeasured and is not read again on every request.
+  if (items.some(it=>!ready.has(it.snapshot_sha256)) && (!ready.size || Date.now()-measuredAt>600000)) {
+    measuredAt=Date.now();
+    const job=prepare(items);
+    if (ready.size) job.catch(()=>parentPort.postMessage({warning:'search-build'}));
+    else {await job;ready=paced();}
+  }
+  const wanted=works && new Set(works), docs=[];
+  for (const item of items) {
+    const doc=ready.get(item.snapshot_sha256);
+    if (doc==null || item.public_stream_allowed!==1 || (wanted && !wanted.has(item.snapshot_sha256))) continue;
+    const name=String(item.title+' '+(item.creator||'')).toLowerCase().replace(/ё/g,'е');
+    const titled=topic.length>0 && titles.every(t=>name.includes(t));
+    const hits=topic.length ? mentions(doc,topic) : null;
+    if (topic.length && !hits && !titled) continue;
+    const {lines}=paceOf.get(doc);
+    docs.push({item,titled,hits,rows:Passages.unpack(Buffer.from(lines.buffer,lines.byteOffset,lines.byteLength))});
+  }
+  const {total,items:found}=Passages.choose(docs,{...options,topic:topic.length>0});
+  return {ok:true,total,available:items.length,measured:items.filter(it=>ready.has(it.snapshot_sha256)).length,
+    items:found.map(({item,from,to,start,end,words,speed,common,said})=>({slug:item.slug,work:item.public_work_id,snapshot:item.snapshot_sha256,
+      title:item.title,creator:item.creator,from,to,start,end,words,speed,common,...(topic.length?{said}:{})}))};
+}
 async function search({items,terms,options}) {
   const extra=terms.some(Keys.isExtra);
   let ready=readyMap(extra);
@@ -306,6 +358,7 @@ parentPort.on('message',async ({id,op,payload})=>{
       const ready=readyMap();value=items.filter(it=>ready.has(it.snapshot_sha256)).length;}
     else if (op==='forms') value=await withCurrentPublication(current,items=>inventory(items,payload));
     else if (op==='search') value=await withCurrentPublication(current,items=>search({...payload,items}));
+    else if (op==='passages') value=await withCurrentPublication(current,items=>passages({...payload,items}));
     else if (op==='stats') value={...stats,retainedBytes,retained:retained.size,rowBytes,rows:hotRows.size};
     else if (op==='close') {if(running)await running;index.close();source.close();}
     else throw new Error('BAD_OPERATION');

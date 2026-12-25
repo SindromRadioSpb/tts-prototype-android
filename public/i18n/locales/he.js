@@ -3472,6 +3472,7 @@ window.I18N_LOCALES.he = {
       changedRestart: "הספרייה השתנתה; הרשימה עודכנה מהעמוד הראשון",
     },
     // Room media player (spec 2026-08-04)
+    excerpt: { label: "קטע וידאו", play: "צפייה בקטע", again: "צפייה חוזרת", whole: "כל הסרטון" },
     media: {
       openInStudio: "פתיחה בסטודיו ↗",
       cueNoTiming: "לשורה הזו אין סימון זמן במדיה — פתחו את הנגן ומצאו את המקום ידנית.",

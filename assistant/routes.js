@@ -14,7 +14,7 @@ const STATUS_HTTP = { CORRECTIONS_RATE_LIMIT: 429, OPEN_ORDERS_LIMIT: 409, ORDER
 const get = (db, sql, p = []) => new Promise((res, rej) => db.get(sql, p, (e, r) => e ? rej(e) : res(r)));
 
 // corrections(userId) → that person's journal of personal corrections (lib/personalCorrections forUser).
-function install(rawApp, { db, mentor, spokenSearch, spokenForms, publicDirectory, origin, requireUser, requireCsrf, artifacts, corrections, limiter = (req, res, next) => next(), atlasReadLimiter = limiter, atlasWriteLimiter = limiter, planLimiter = limiter, selectionLimiter = limiter }) {
+function install(rawApp, { db, mentor, spokenSearch, spokenForms, videoPassages, publicDirectory, origin, requireUser, requireCsrf, artifacts, corrections, limiter = (req, res, next) => next(), atlasReadLimiter = limiter, atlasWriteLimiter = limiter, planLimiter = limiter, selectionLimiter = limiter }) {
   const app = require('./safeRoutes').safeRoutes(rawApp);
   const d = () => (typeof db === 'function' ? db() : db);
   // 'on' | 'reconsent' (an old consent map: the device's sync is paused) | 'off'
@@ -52,9 +52,10 @@ function install(rawApp, { db, mentor, spokenSearch, spokenForms, publicDirector
     res.set('Cache-Control', 'private, no-store');
     return auth;
   };
-  const {planTools,plans}=require('./planRoutes').mount({app,gate,limiter:planLimiter,selectionLimiter,json,db,origin,studyProfile,publicDirectory,guides});
+  const videoExcerpts = videoPassages ? require('./videoExcerpts').createVideoExcerpts(videoPassages) : null;
+  const {planTools,plans}=require('./planRoutes').mount({videoExcerpts,spokenForms,app,gate,limiter:planLimiter,selectionLimiter,json,db,origin,studyProfile,publicDirectory,guides});
   const wordReview=require('./wordReview').createWordReview({db,studyProfile});
-  installAssistantMcp(rawApp, { wordReview, planTools, studyProfile, mentor, spokenSearch, spokenForms, publicDirectory, origin, oauth, work, catalog, guides, videoEdits, chapterSources, atlasDrafts, cloudState, usage: require('./toolUsage').createToolUsage({ db }), event: (orderId, userId, type, detail) => repo.event(orderId, userId, type, detail) });
+  installAssistantMcp(rawApp, { videoExcerpts, wordReview, planTools, studyProfile, mentor, spokenSearch, spokenForms, publicDirectory, origin, oauth, work, catalog, guides, videoEdits, chapterSources, atlasDrafts, cloudState, usage: require('./toolUsage').createToolUsage({ db }), event: (orderId, userId, type, detail) => repo.event(orderId, userId, type, detail) });
 
   const atlasHeaders = (_req,res,next)=>{
     res.set({'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin','X-Robots-Tag':'noindex, nofollow'});

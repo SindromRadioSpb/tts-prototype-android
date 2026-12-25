@@ -812,7 +812,7 @@ function roomStateUrl(state) {
   const url = new URL(location.href);
   // Reader identity belongs in the request URL. A fragment describes only the
   // transient presentation and cannot distinguish works to a crawler or recipient.
-  for (const key of ['corpus_work', 'part', 'public_corpus', 'public_work', 'public_snapshot', 'group_corpus', 'group_work', 'my_text', 'open', 'at', 'news']) url.searchParams.delete(key);
+  for (const key of ['corpus_work', 'part', 'public_corpus', 'public_work', 'public_snapshot', 'group_corpus', 'group_work', 'my_text', 'open', 'at', 'to', 'play', 'news']) url.searchParams.delete(key);
   if (state.surface === 'reader' && roomReaderLinkIdentity) {
     for (const [key, value] of Object.entries(roomReaderLinkIdentity)) url.searchParams.set(key, value);
   }
@@ -6947,6 +6947,7 @@ function roomMediaTeardown() {
   roomMediaLifecycle().reset();
   roomMediaAudio = null;
   roomMediaWordsForRow = null;
+  $('roomExcerpt')?.remove();
   if (roomTvRequested) roomTvSync();
   for (const id of ['roomMediaBar', 'roomMediaYtMount', 'roomMediaStudioLink']) { const n = $(id); if (n) n.hidden = true; }
   roomPlaybackSettings.replaceChildren(); roomAidsRefreshIfOpen();
@@ -7028,6 +7029,7 @@ async function roomMediaSetup(textRow, textId) {
   roomMediaAudio = audio;
   const bar = $('roomMediaBar'); if (!bar) return;
   bar.hidden = false;
+  roomExcerptStrip();
   roomMediaWireOnce();
   if (roomTvRequested) {
     roomTvSync();
@@ -7108,6 +7110,44 @@ function roomMediaRefresh() {
     roomMediaApplyLayout();   // стейдж определился → включить/выключить скролл-окно таблицы
   }).catch(() => {});
 }
+// A piece of a video chosen for the learner's time. The strip plays it and the player stops at its end.
+// Opening a page never starts sound by itself: one tap does.
+let roomExcerpt = null;
+const roomExcerptHere = () => !!roomExcerpt && String(readerTextId) === roomExcerpt.textId;
+function roomExcerptStrip() {
+  const bar = $('roomMediaBar'), audio = roomMediaAudio;
+  $('roomExcerpt')?.remove();
+  if (!bar || !audio || !roomExcerptHere()) return;
+  const { from, to } = roomExcerpt, entries = audio.timing?.entries || [];
+  const first = entries.find(e => e.o === from), last = entries.find(e => e.o === to);
+  if (!first || !last) return;
+  const clock = s => { s = Math.floor(s); const two = n => String(n).padStart(2, '0'), h = Math.floor(s / 3600);
+    return (h ? h + ':' + two(Math.floor(s / 60) % 60) : Math.floor(s / 60)) + ':' + two(s % 60); };
+  const strip = el('div', { attrs: { id: 'roomExcerpt', role: 'group', 'aria-label': tt('room.excerpt.label', 'Отрывок видео') } });
+  const time = el('bdi', { attrs: { dir: 'ltr' }, text: clock(first.t) + '–' + clock(Number(last.end) || last.t) });
+  const label = el('span');
+  label.append(el('span', { class: 'room-excerpt-name', text: tt('room.excerpt.label', 'Отрывок видео') + ' · ' }), time);
+  const play = el('button', { class: 'reader-aids-toggle', attrs: { type: 'button' }, text: '▶ ' + tt('room.excerpt.play', 'Смотреть отрывок') });
+  play.addEventListener('click', async () => {
+    play.disabled = true;
+    try {
+      const blob = await roomMediaResolverInst()?.resolve(audio);
+      if (roomMediaAudio !== audio) return;
+      if (blob) { if (roomMediaStageInst()?.ensure(audio, blob)) await window.StudioMediaKaraoke.playSegment(from, to); }
+      else if (await roomMediaEnsureYoutubeStage(audio) && roomMediaAudio === audio)
+        await StudyVideoSourceUI.replayRow(from, $('roomMediaBarNote'), () => roomMediaAudio === audio, to);
+      if (roomMediaAudio === audio) window.StudioMediaKaraoke.setPart(from, to);
+    } finally { play.disabled = false; play.textContent = '▶ ' + tt('room.excerpt.again', 'Отрывок ещё раз'); }
+  });
+  const all = el('button', { class: 'reader-aids-toggle', attrs: { type: 'button' }, text: tt('room.excerpt.whole', 'Всё видео') });
+  all.addEventListener('click', () => {
+    roomExcerpt = null; window.StudioMediaKaraoke.setPart(null, null); strip.remove();
+    if (roomReaderLinkIdentity?.public_work) { delete roomReaderLinkIdentity.at; delete roomReaderLinkIdentity.to; roomCommitPresentation('replace'); }
+  });
+  strip.append(label, play, all);
+  bar.prepend(strip);
+  window.scrollTo(0, 0);   // the jump to the first line went to the page; the video belongs in sight, the line in the table's own window
+}
 function roomMediaAugment() {
   const mount = $('roomReaderTable');
   const table = mount && mount.querySelector('#proTable');
@@ -7150,8 +7190,9 @@ async function roomMediaEnsureYoutubeStage(audio) {
       } });
     if (!adapter || !isCurrent()) return null;
     StudioMediaKaraoke.bind({ media: adapter, entries: audio.timing ? audio.timing.entries : null,
-      initialRow: _sessionLastRow, rowCount: readerRows.length, onRangeChange: roomMediaFollowRange, stopOtherAudio: roomMediaStopOthers,
+      initialRow: roomExcerptHere() ? roomExcerpt.from : _sessionLastRow, rowCount: readerRows.length, onRangeChange: roomMediaFollowRange, stopOtherAudio: roomMediaStopOthers,
       wordsForRow: roomMediaWordsForRow });
+    if (roomExcerptHere()) StudioMediaKaraoke.setPart(roomExcerpt.from, roomExcerpt.to);
     roomMediaApplyLayout();
     return adapter;
   } catch (error) {
@@ -9796,6 +9837,7 @@ async function openReader(textId, title, opts) {
     try { touchOpenedPromise = Promise.resolve(localDb.touchOpened(textId)).catch(() => false); } catch (_) {}
   }
   _roomReaderPresentationReadOnly = presentationRestore;
+  if (!presentationRestore) roomExcerpt = opts && opts.excerpt ? { ...opts.excerpt, textId: String(textId) } : null;
   roomReaderLinkIdentity = opts && opts.linkIdentity || null;
   if (!presentationRestore) roomCommitPresentation(opts && opts.replaceInitialHistory ? 'replace' : 'push', { surface: 'reader', anchor: { itemId: String(textId == null ? '' : textId), rowIndex: 0 } });
   const back = $('readerBack'); if (back) { back.disabled = false; delete back.dataset.busy; back.removeAttribute('aria-disabled'); }
@@ -9899,7 +9941,8 @@ async function openReader(textId, title, opts) {
   const readerNewsMeta = renderReaderNewsSource(res && res.ok ? res.text : null, openEpoch);
   if (readerNewsMeta && readerPublicWorkId) roomReaderLinkIdentity = { news: readerPublicWorkId };
   else if (readerGroupCorpusId && roomReaderLinkIdentity?.group_work) roomReaderLinkIdentity = { group_corpus: readerGroupCorpusId, group_work: roomReaderLinkIdentity.group_work };
-  else if (readerPublicCorpusSlug && readerPublicWorkId) roomReaderLinkIdentity = { public_corpus: readerPublicCorpusSlug, public_work: readerPublicWorkId };
+  else if (readerPublicCorpusSlug && readerPublicWorkId) roomReaderLinkIdentity = { public_corpus: readerPublicCorpusSlug, public_work: readerPublicWorkId,
+    ...(roomExcerptHere() ? { at: String(roomExcerpt.from), to: String(roomExcerpt.to) } : {}) };
   else if (readerCorpusWorkId) roomReaderLinkIdentity = { corpus_work: readerCorpusWorkId };
   else if (readerIsOwnText) {
     // Preserve an authenticated plan deep link across the reader's URL
@@ -11724,7 +11767,10 @@ async function openInitialPublicMaterial(query, initialPresentation, earlyCatalo
     if (!catalog) throw new Error('PUBLIC_WORK_UNAVAILABLE');
     const card = catalog.items.find(item => String(item.public_work_id) === String(workId));
     if (!card || (query.get('public_snapshot') && query.get('public_snapshot') !== card.snapshot_sha256)) throw new Error('PUBLIC_WORK_UNAVAILABLE');
-    const opened = await openPublicCorpusWork(slug, card, { resume: true, replaceInitialHistory: true,
+    // ?at=…&to=… is a piece of this video: the lines are bound to the published edition named in the link.
+    const [from, to] = ['at', 'to'].map(key => /^\d{1,6}$/.test(query.get(key) || '') ? Number(query.get(key)) : null);
+    const place = from == null ? { resume: true } : { scrollToOrderIndex: from, ...(to != null && to >= from ? { excerpt: { from, to } } : {}) };
+    const opened = await openPublicCorpusWork(slug, card, { ...place, replaceInitialHistory: true,
       returnToMediatheque: !!mediathequeReturnHref(), fetchWork: earlyCatalogs?.fetchWork, _readerOpenEpoch: epoch, isCurrent });
     if (!isCurrent()) return true;
     if (!opened) throw new Error('PUBLIC_WORK_OPEN_FAILED');

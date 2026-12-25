@@ -357,6 +357,23 @@ async function siteSession(){
   const page=await c.newPage(),b=name=>btn(page,name);
   await page.goto(base+'/plan/?lang=ru');
   await page.locator('.hero').getByText('Завтрашняя встреча',{exact:false}).waitFor();
+  // The disposable library holds no videos, so the answer is empty and the card stays away.
+  const empty=await page.evaluate(()=>fetch('/api/video-excerpts?minutes=20&level=alef').then(r=>r.json()));
+  assert.deepEqual([empty.ok,empty.total,empty.items],[true,0,[]]);
+  assert.equal((await page.request.get(base+'/api/video-excerpts?minutes=2')).status(),400);
+  await page.locator('.clip').waitFor({state:'hidden'});
+  const clip=n=>({title:'Беседа '+n,source:'כאן',path:'/library.html?public_corpus=media-a&public_work=w'+n+'&public_snapshot='+'a'.repeat(64)+'&at=10&to=25',
+    from_line:11,to_line:26,start:'12:05',end:'14:20',seconds:135,words_per_minute:90,pace:'slow',common_words_pct:81,topic_lines:n});
+  await page.route('**/api/video-excerpts?*',r=>{const q=new URL(r.request().url()).searchParams,n=Number(q.get('skip'));
+    return r.fulfill({json:q.get('q')==='крокодил'?{ok:true,total:0,items:[],next:null}:{ok:true,total:2,items:[clip(n+1)],next:null}});});
+  await page.reload();
+  await page.locator('.clip').getByText('Беседа 1').waitFor();
+  assert.match(await page.locator('.clip a.accent').getAttribute('href'),/at=10&to=25$/);
+  await b('Другой отрывок').click();await page.locator('.clip').getByText('Беседа 2').waitFor();
+  assert.equal(await b('Другой отрывок').count(),0);
+  await page.locator('.clip summary').click();await page.locator('.clip input').fill('крокодил');await b('Подобрать').click();
+  await page.locator('.clip').getByText('Видео с такой темой нет.',{exact:false}).waitFor();
+  await page.locator('.clip input').fill('');await b('Подобрать').click();await page.locator('.clip').getByText('Беседа 1').waitFor();
   await fits(page,'site-today');
   await page.locator('nav [data-tab=lessons]').click();
   await page.locator('.lessonCard').nth(13).waitFor();await fits(page,'site-lessons');

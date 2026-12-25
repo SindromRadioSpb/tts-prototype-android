@@ -211,3 +211,17 @@ test('a session without a chat is recorded with server facts and card answers of
   assert.equal((await plans.dashboard('ua')).journal.filter(x=>x.facts).length,1);
   await assert.rejects(plans.command('ua',{action:'record',entry,offer:'lo_'+'0'.repeat(32)}),{code:'OFFER_UNAVAILABLE'});
 });
+
+test('a word that failed last time brings the words written like it, and a slow dictionary does not hold the session',async()=>{
+  const last={summary:'x',facts:{words:{recalled:[],again:['סֵפֶר','בַּיִת']}},topics:[{id:'t',title:'t',status:'again',mistake:'спутал סַפָּר и סֵפֶר'}]};
+  const asked=[];
+  const forms={ספר:[{lemma:'סֵפֶר',meaning:'книга',reading:'סֵפֶר'},{lemma:'סַפָּר',meaning:'парикмахер',reading:'סַפָּר'}],בית:[{lemma:'בַּיִת',meaning:'дом',reading:'בַּיִת'}]};
+  const compose=(spokenForms,l=last)=>createToday({spokenForms}).compose({principal:{},base:'https://x.test',view:null,minutes:20,memory:{last:l,lessons:{done:[],open:null}}});
+  const s=await compose(async w=>{asked.push(w);return {ok:true,families:forms[w]};});
+  assert.deepEqual(asked,['ספר','בית']);
+  assert.deepEqual(s.look_alikes.map(x=>[x.written,x.words.map(w=>w.meaning)]),[['ספר',['книга','парикмахер']]]);
+  assert.match(s.instruction,/look_alikes/);
+  assert.equal((await compose(async()=>{throw Error('x');})).look_alikes,undefined);
+  assert.equal((await compose(()=>new Promise(()=>{}))).look_alikes,undefined);
+  assert.equal((await compose(async()=>assert.fail('nothing to ask'),null)).look_alikes,undefined);
+});

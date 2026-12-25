@@ -140,7 +140,7 @@ function readBody(req, max = MAX_BODY_BYTES) {
   });
 }
 
-function installAssistantMcp(rawApp, { wordReview, planTools, studyProfile, mentor, spokenSearch, spokenForms, publicDirectory, origin, oauth, work, catalog, guides, videoEdits, chapterSources, atlasDrafts, cloudState, usage = async () => {}, event = async () => {} }) {
+function installAssistantMcp(rawApp, { videoExcerpts, wordReview, planTools, studyProfile, mentor, spokenSearch, spokenForms, publicDirectory, origin, oauth, work, catalog, guides, videoEdits, chapterSources, atlasDrafts, cloudState, usage = async () => {}, event = async () => {} }) {
   const app = require('./safeRoutes').safeRoutes(rawApp, () => ({ jsonrpc: '2.0', error: { code: -32603, message: 'Internal error.' }, id: null }));
   const challenge = req => `Bearer resource_metadata="${origin(req)}${PR_PATH}"`;
 
@@ -228,6 +228,9 @@ function installAssistantMcp(rawApp, { wordReview, planTools, studyProfile, ment
           ...(p.plan_id ? { confirmation_url: base + '/assistant.html?catalog_plan=' + encodeURIComponent(p.plan_id) } : {}) };
       }
       case 'search_public_materials':
+        if (a.minutes !== undefined || /^clip\./.test(String(a.cursor || '')))
+          return videoExcerpts ? videoExcerpts.tool(a,base) : {ok:false,error:'EXCERPTS_UNAVAILABLE'};
+        delete a.level; // Only a piece of a video is fitted to a level.
         return publicDirectory ? publicDirectory.search(a,base) : {ok:false,error:'SEARCH_UNAVAILABLE'};
       case 'read_public_fragment':
         return publicDirectory ? publicDirectory.fragment(a,base) : {ok:false,error:'PUBLIC_MATERIAL_UNAVAILABLE'};

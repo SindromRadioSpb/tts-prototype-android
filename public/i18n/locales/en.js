@@ -3462,6 +3462,7 @@ window.I18N_LOCALES.en = {
       changedRestart: "The library changed; the list restarted from the first page",
     },
     // Room media player (spec 2026-08-04); other bar strings reuse studio.media.*
+    excerpt: { label: "Video excerpt", play: "Watch the excerpt", again: "Watch it again", whole: "Whole video" },
     media: {
       openInStudio: "Open in Studio ↗",
       cueNoTiming: "This line has no time mark in the media — open the player and find the place by hand.",

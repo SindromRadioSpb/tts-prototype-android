@@ -68,8 +68,8 @@
   }
   function playerError(node,error){if(!node)return;node.dataset.youtubeError=String(error.ytCode || error || '');node.textContent=[101,150].includes(Number(error.ytCode || error))?playerText[locale()].denied:playerText[locale()].failed;}
   function watchPlayer(adapter,node,audio){adapter.addEventListener('error',e=>playerError(node,e));adapter.addEventListener('blocked',()=>{node.textContent=playerText[locale()].blocked;});adapter.addEventListener('play',()=>{delete node.dataset.youtubeError;node.textContent=playbackNote(audio);});}
-  async function replayRow(index,node,stillActive){
-    const result=await StudioMediaKaraoke.playSegment(index);
+  async function replayRow(index,node,stillActive,toRow){
+    const result=await StudioMediaKaraoke.playSegment(index,toRow);
     if(stillActive && !stillActive())return;
     if(result && !result.ok && result.reason!=='YT_SEEK_CANCELLED')playerError(node,{ytCode:result.reason});
   }

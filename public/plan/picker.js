@@ -1,5 +1,6 @@
-import {Core,dictionary,t,el,field,select,input,div,p,text,badge,button,link,row,heading,hint,info,material,minutes,fold,library,focus,ref} from './ui.js?v=1127';
-import {portionBox,workloadDetails,wordLedger} from './adaptive.js?v=1127';
+import {Core,dictionary,t,el,field,select,input,div,p,text,badge,button,link,row,heading,hint,info,material,minutes,fold,library,focus,ref} from './ui.js?v=1128';
+import {portionBox,workloadDetails,wordLedger} from './adaptive.js?v=1128';
+import {clipLine} from './excerpt.js?v=1128';
 dictionary({
   draftPick:'Выбранный материал появится в черновике. Чтобы включить его в программу, проверьте и утвердите план.|Your choice goes into the draft. Review and approve the plan to keep it.|החומר הנבחר יופיע בטיוטה. בדקו ואשרו את התוכנית כדי לשמור אותו.',
   searchWithGoal:'Для поиска LinguistPro учтёт введённые цель, уровень и тему занятия. Черновик останется в этой вкладке.|LinguistPro uses the goal, level and session topic you entered for this search. Your draft stays in this tab.|החיפוש ב־LinguistPro יתחשב ביעד, ברמה ובנושא המפגש שהזנתם. הטיוטה נשארת בכרטיסייה זו.',
@@ -68,6 +69,7 @@ dictionary({
   lighter:'Легче выбранного режима|Easier than requested|קל ממה שנבחר',
   harder:'Сложнее выбранного режима|Harder than requested|קשה ממה שנבחר',
   no_estimate:'Знакомость пока не оценена|Familiarity not available|אין עדיין אומדן היכרות',
+  excerpt_ready:'Отрывок подобран под ваше время|Excerpt fitted to your time|הקטע מותאם לזמן שלכם',
   excerpt_only:'За это время лучше взять отрывок|Use an excerpt for this session|בזמן הנתון עדיף ללמוד קטע',
   fits:'Укладывается во время задания|Fits the main task time|מתאים לזמן המשימה',
   time_tight:'Понадобится часть времени на повторение|May cut into review time|עשוי לקחת חלק מזמן החזרה',
@@ -111,6 +113,7 @@ function pickCard(item,i,onChoose){
   return el('article',{class:'pick'},
     row(badge(t(i?'alternative':'suggest'),i?'':'positive'),hint(t(item.source)+' · '+t(kindKey(item.kind)))),
     text(item.title,'h3'),item.by&&text(item.by,'p','hint'),
+    item.excerpt&&clipLine(item.excerpt),
     portionBox(load?.portion,load?.direction,load?.portion_focus),
     Number.isFinite(item.familiar_min_pct)&&el('strong',{},t('coverage',item.familiar_min_pct)),
     !load&&item.sample_tokens>0&&hint(t('sample',item.sample_tokens,item.sample_lines)),
@@ -121,7 +124,7 @@ function pickCard(item,i,onChoose){
       item.uncertain_words&&item.partial.unresolved===0&&p(t('wordInexact')),
       item.sparse_profile&&hint(t(words?'wordFew':'wordSparse')),
       !words&&hint(t('matchedDetail',item.partial.familiar,item.partial.new_occurrences,item.partial.unmarked))),
-    item.minutes&&(!load||item.duration_seconds)&&p(t(item.duration_seconds?'duration':'estimate',minutes(item.minutes))),
+    item.minutes&&!item.excerpt&&(!load||item.duration_seconds)&&p(t(item.duration_seconds?'duration':'estimate',minutes(item.minutes))),
     el('h4',{},t('whyTitle')),
     item.topic?.hits?.length>0&&div('detailsRow',hint(t('matchWords')),text(item.topic.hits.join(' · '))),
     div('chips',reasons.map(k=>badge(t(k),warning.has(k)?'amber':''))),

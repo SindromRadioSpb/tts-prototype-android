@@ -251,6 +251,30 @@ test("playSegment(): a 1:N mapped row replays the exact cue and stops at its exp
   }
 });
 
+test("an excerpt plays to the end of its last line and stops there again after the learner moved inside it", async () => {
+  installBrowserMocks();
+  try {
+    var frame; global.window.requestAnimationFrame = function (fn) { frame = fn; return 1; };
+    var mod = freshModule(), adapter = makeFakeAudioEl();
+    var entries = [{ o: 0, t: 0, end: 4 }, { o: 1, t: 5, end: 9 }, { o: 2, t: 10, end: 14 }, { o: 3, t: 15, end: 19 }];
+    var run = mod._ensureRun(adapter, entries, 4);
+    assert.equal(mod.setPart(1, 2), true);
+    await mod.playSegment(1, 2);
+    assert.equal(adapter.currentTime, 5);
+    assert.equal(run.stopAtT, 14);
+    mod.seekToMs(11000);
+    assert.equal(run.stopAtT, null);
+    run.listeners.play(); frame(); adapter.currentTime = 14.1; frame();
+    assert.equal(adapter.paused, true, "the end of the excerpt still holds after a seek");
+    adapter.play(); run.listeners.play(); adapter.currentTime = 14.6; frame();
+    assert.equal(adapter.paused, false, "going on after the excerpt is allowed");
+    assert.equal(mod.setPart(1, 9), true, "a line without its own mark belongs to the last cue");
+    assert.equal(mod.setPart(null, null), false);
+  } finally {
+    uninstallBrowserMocks();
+  }
+});
+
 // Room media player (spec 2026-08-04): взаимоисключение параметризовано — Зал не имеет
 // window.v3StopRowAudio, его хук передаётся опцией; Студия без опции работает как раньше.
 test("stopOtherAudio hook: used when provided (fresh bind AND playSegment), window fallback otherwise", async () => {

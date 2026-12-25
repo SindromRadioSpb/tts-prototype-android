@@ -42,6 +42,12 @@ test('assistant public catalog requires discovery and checks current text rights
   assert.equal(got.lines[0].line,2);
   assert.match(got.lines[0].hebrew,/תודה/);
   assert.equal(got.next_line,4);
+  assert.equal(got.simplify,undefined);
+  const easier=await f.d.fragment({material_id:b.material_id,line:2,count:2,level:'alef'},base);
+  assert.deepEqual(easier.lines,got.lines);
+  assert.deepEqual([easier.simplify.level,easier.simplify.lines.map(x=>x.line)],['alef',[2,3]]);
+  assert.match(easier.instruction,/simplified version, not the original/);
+  assert.equal((await f.d.fragment({material_id:b.material_id,level:'vav'},base)).ok,false);
   assert.doesNotMatch(JSON.stringify(got),/UNLISTED_SOURCE|source_meta|gloss|audio|asset_key|order_id/);
   await f.grant(1,'SOURCE_TEXT',0);
   assert.equal((await read(b.material_id)).ok,false);

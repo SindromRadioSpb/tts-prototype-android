@@ -247,7 +247,9 @@ function score(candidate,plan,budget){
   if(c.duration_seconds>0)minutes=Math.ceil(c.duration_seconds/60);
   else if(c.sample_tokens>0&&!Workload.media(c.kind))
     minutes=c.workload?.estimatedMinutes||Math.max(1,Math.ceil(c.sample_tokens/Workload.wordsPerMinute(plan.program.level)));
-  if(minutes!==null){
+  // Two viewings and a retelling of the piece are planned to fill the practice time.
+  if(c.excerpt){weight+=8;scoreReasons.push('excerpt_ready');minutes=Math.max(1,Math.round(c.excerpt.seconds/60));}
+  else if(minutes!==null){
     if(minutes>budget.minutes){weight-=40;scoreReasons.push('excerpt_only');}
     else if(minutes<=budget.practice){weight+=8;scoreReasons.push('fits');}
     else {weight-=3;scoreReasons.push('time_tight');}
@@ -285,7 +287,7 @@ function safeLink(item,base) {
     return base+materialLink(u.pathname+u.search);
   }catch{return null;}
 }
-function createRecommendations({publicDirectory,studyProfile,graph=require('../db/learnerGraphRepo'),
+function createRecommendations({publicDirectory,studyProfile,videoExcerpts,graph=require('../db/learnerGraphRepo'),
     adaptive=process.env.LP_ADAPTIVE_MENTOR!=='0',calculate=adaptive?Lexicon.calculate:coverage.calculate,now=Date.now}) {
   const busy=new Set();
   function record(item,raw,base,collect,budget){
@@ -342,7 +344,7 @@ function createRecommendations({publicDirectory,studyProfile,graph=require('../d
       // would repeatedly compare the same first page and miss other matches.
       const prior=new Set(),priorTitles=new Set();
       const comparable=(path,dropEdition=false)=>{
-        const u=new URL(path,base);u.searchParams.delete('at');
+        const u=new URL(path,base);u.searchParams.delete('at');u.searchParams.delete('to');
         if(dropEdition)u.searchParams.delete('public_snapshot');
         return u.pathname+u.search;
       };
@@ -429,11 +431,18 @@ function createRecommendations({publicDirectory,studyProfile,graph=require('../d
             }
           }
           if(!info.sample_tokens)info=await measure();
+          // A public video gives no text to this program. Its clock still shows which piece fits today.
+          if(videoExcerpts&&!args.within_time&&!privateItem&&raw.kind==='video'&&!info.workload&&link){
+            const snapshot=new URL(link).searchParams.get('public_snapshot');
+            const found=snapshot&&await videoExcerpts.find({minutes:itemBudget.minutes,level:plan.program.level,limit:1,works:[snapshot]});
+            if(found?.items?.length){const {title,source:_,...piece}=found.items[0];info={...info,excerpt:piece};}
+          }
           if(info.analysis_missing){warnings.add('partial_analysis');delete info.analysis_missing;}
         }catch{warnings.add('partial_analysis');}
         const item={id,title:take(raw.title,160),kind:raw.kind,source:privateItem?'personal':'public',
           by:take(raw.author||raw.source,160),topic,link,rows:raw.rows??raw.segments??null,
           duration_seconds:raw.duration_seconds??null,last_line:raw.last_line??null,...info};
+        if(item.excerpt){item.link=base+item.excerpt.path;delete item.excerpt.path;}
         const pick=score(item,plan,itemBudget);
         if(query)pick.reasons.unshift('query');
         checked.push({raw,pick,itemBudget});
