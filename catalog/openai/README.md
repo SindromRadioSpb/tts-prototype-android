@@ -3,7 +3,7 @@
 Проект: [docs/superpowers/specs/2026-12-11-openai-catalog-prep-design.md](../../docs/superpowers/specs/2026-12-11-openai-catalog-prep-design.md).
 **Опубликована 1.4.0 · 23 декабря 2026** · [Learn Hebrew with Kolosei.com](https://chatgpt.com/plugins/plugin_asdk_app_6b1c03877ff0819196088765f24a56bc) · [План распространения](../../docs/planning/CHATGPT_DISTRIBUTION.md). Сохранены идентификатор linguistpro, адрес сервера и OAuth. [Правила обновлений OpenAI](https://developers.openai.com/plugins/deploy/submission).
 
-**Подготовлена 1.5.0**: повторение слов (`start_word_review`, `save_word_review`, `undo_word_review`) и карточки грамматики (`read_grammar_topic`), 51 инструмент, готовые уроки и программа «Вся грамматика». Тексты приведены к правилам доступа 3.11.1123: выбор на экране подключения, без срока. Файл собран 25 декабря 2026, подаёт владелец.
+**Подготовлена 1.5.0**: повторение слов (`start_word_review`, `save_word_review`, `undo_word_review`) и карточки грамматики (`read_grammar_topic`), 51 инструмент, готовые уроки и программа «Вся грамматика». Тексты приведены к правилам доступа 3.11.1123: выбор на экране подключения, без срока. Файл собран 25 декабря 2026, в тот же день владелец сообщил о публикации.
 
 ## Память и проверка версии 1.4.0
 
