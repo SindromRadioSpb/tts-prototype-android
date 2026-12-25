@@ -45,6 +45,12 @@ test('confirmed sessions are not planned again',()=>{
   const {stages,next}=Course.course({rows});
   assert.equal(stages[0].done,stages[0].total);assert.deepEqual(stages[0].steps,[]);assert.equal(next,'alef_plus');
 });
+test('someone who already reads starts with grammar, and reading is not counted as done',()=>{
+  const all=Course.course({minutes:30}),short=Course.course({minutes:30,reads:true}),links=c=>c.stages.flatMap(s=>s.steps.map(x=>x.link||''));
+  assert.ok(links(all).some(l=>l.includes('reading.vowels'))&&links(all).some(l=>l.includes('reading.stress')));
+  assert.ok(!links(short).some(l=>/reading\.(vowels|stress)/.test(l))&&links(short).some(l=>l.includes('spelling.full')));
+  assert.deepEqual(short.stages.map(s=>[s.total,s.done]),all.stages.map(s=>[s.total,s.done]));
+});
 test('links of the course are kept, look-alikes are refused',()=>{
   assert.equal(M.materialLink(base+'/grammar/?lang=ru&topic=grammar:hebrew.article.ha'),'/grammar/?topic=grammar%3Ahebrew.article.ha');
   assert.equal(M.materialLink('/plan/?ready=bet-two-apartments&stage=4'),'/plan/?ready=bet-two-apartments');

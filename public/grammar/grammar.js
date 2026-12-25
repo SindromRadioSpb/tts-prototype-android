@@ -1,6 +1,6 @@
 import {$,t,dictionary,lang,keys,language,localeNames,storage,el,div,p,hint,heading,eyebrow,row,card,badge,button,link,text,input,
-  select,fold,info,icon,date,sections} from '/plan/ui.js?v=1125';
-import {exercise,choice,grid,sorting,table,mistakes,ru,hebrew,plain,topicHref} from '/plan/today.js?v=1125';
+  select,fold,info,icon,date,sections} from '/plan/ui.js?v=1126';
+import {exercise,choice,grid,sorting,table,mistakes,ru,hebrew,plain,topicHref} from '/plan/today.js?v=1126';
 
 // Grammar of the Reading room: the same cards a tutor uses, open to everyone.
 // Marks of a signed-in learner come from confirmed sessions; answers leave this page only as a summary to confirm.

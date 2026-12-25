@@ -1,9 +1,9 @@
 # LinguistPro: пакет для каталога плагинов ChatGPT
 
 Проект: [docs/superpowers/specs/2026-12-11-openai-catalog-prep-design.md](../../docs/superpowers/specs/2026-12-11-openai-catalog-prep-design.md).
-**Опубликована 1.4.0 · 23 декабря 2026** · [Learn Hebrew with Kolosei.com](https://chatgpt.com/plugins/plugin_asdk_app_6b1c03877ff0819196088765f24a56bc) · [План распространения](../../docs/planning/CHATGPT_DISTRIBUTION.md). Сохранены идентификатор linguistpro, адрес сервера и OAuth. [Правила обновлений OpenAI](https://developers.openai.com/plugins/deploy/submission).
+**Опубликована 1.5.0 · 25 декабря 2026** · [Learn Hebrew with Kolosei.com](https://chatgpt.com/plugins/plugin_asdk_app_6b1c03877ff0819196088765f24a56bc) · [План распространения](../../docs/planning/CHATGPT_DISTRIBUTION.md). Сохранены идентификатор linguistpro, адрес сервера и OAuth. [Правила обновлений OpenAI](https://developers.openai.com/plugins/deploy/submission).
 
-**Подготовлена 1.5.0**: повторение слов (`start_word_review`, `save_word_review`, `undo_word_review`) и карточки грамматики (`read_grammar_topic`), 51 инструмент, готовые уроки и программа «Вся грамматика». Тексты приведены к правилам доступа 3.11.1123: выбор на экране подключения, без срока. Файл собран 25 декабря 2026, в тот же день владелец сообщил о публикации.
+**Что вошло в 1.5.0**: повторение слов (`start_word_review`, `save_word_review`, `undo_word_review`) и карточки грамматики (`read_grammar_topic`), 51 инструмент, готовые уроки и программа «Вся грамматика». Тексты приведены к правилам доступа 3.11.1123: выбор на экране подключения, без срока. Карточка сверена 25 декабря 2026: версия 1.5.0, 51 действующий инструмент, открытых замечаний нет. Описание на карточке английское: по [справке OpenAI](https://developers.openai.com/plugins/deploy/submission) загруженные переводы пока не меняют текст в каталоге, новая подача ради этого не нужна.
 
 ## Память и проверка версии 1.4.0
 

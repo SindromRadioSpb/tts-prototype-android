@@ -83,17 +83,20 @@ function steps(stage,minutes,done){
   check();
   return out;
 }
+// Someone who already reads with vowel marks need not start from the letters. It is not a result, so nothing is counted as done.
+const READING=new Set(['grammar:hebrew.reading.vowels','grammar:hebrew.reading.stress']);
 // Every stage with its size and progress, and the program of the chosen one.
-function course({rows=[],from='alef',minutes=30}={}){
+function course({rows=[],from='alef',minutes=30,reads=false}={}){
   const done=covered(rows),first=rank(from);
+  const known=reads?new Set([...done,...STAGES.flatMap((_,i)=>stageUnits(i)).filter(u=>READING.has(u.split('#')[0]))]):done;
   const stages=STAGES.map((id,i)=>{
-    const all=stageUnits(i),passed=all.filter(u=>done.has(u)).length,list=steps(i,minutes,done);
+    const all=stageUnits(i),passed=all.filter(u=>done.has(u)).length,list=steps(i,minutes,known);
     return {id,title:NAMES[id],total:all.length,done:passed,steps:passed===all.length?[]:list};
   });
   return {stages,next:stages.find((s,i)=>i>=first&&s.steps.length)?.id||null};
 }
-function program({rows,stage,minutes,weekdays,zone,locale,start:day,now}){
-  const s=course({rows,minutes}).stages.find(x=>x.id===stage);
+function program({rows,stage,minutes,reads,weekdays,zone,locale,start:day,now}){
+  const s=course({rows,minutes,reads}).stages.find(x=>x.id===stage);
   if(!s?.steps.length)return null;
   const input={goal:'Вся грамматика иврита. Этап '+s.title,level:s.id,target:STAGES[rank(s.id)+1]||'bet_plus',topics:['грамматика'],minutes,mode:'balanced',weekdays,zone,locale,
     start:day||Core.today(zone,now),lessons:s.steps.slice(0,LIMIT)};

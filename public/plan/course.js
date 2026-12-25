@@ -1,12 +1,12 @@
-import {Core,lang,dictionary,t,el,div,p,hint,heading,row,card,badge,button,daysField,weekday,minutes,date,text,progress,fold,info,confirmAction} from './ui.js?v=1125';
-import {timeline} from './editor.js?v=1125';
+import {Core,lang,dictionary,t,el,div,input,p,hint,heading,row,card,badge,button,daysField,weekday,minutes,date,text,progress,fold,info,confirmAction} from './ui.js?v=1126';
+import {timeline} from './editor.js?v=1126';
 
 dictionary({
   course:'Вся грамматика|All grammar|כל הדקדוק',
   courseAbout:'Готовая программа от первых тем до уровня бет. Каждое занятие — правило с заданиями или готовый урок, каждые несколько занятий — проверка. Состав тем сверен с пособием Лерера.|A ready program from the first topics to level Bet. Each session is a rule with exercises or a ready lesson, with a check every few sessions. The topics were checked against Lerer’s textbook.|תוכנית מוכנה מהנושאים הראשונים ועד רמה ב׳. בכל מפגש כלל עם תרגילים או שיעור מוכן, ובכל כמה מפגשים בדיקה. הנושאים נבדקו מול ספרו של לרר.',
   courseGoes:'Пройденное берём из подтверждённых итогов, повторно оно в план не попадёт.|What you have completed comes from your confirmed results and is not planned again.|מה שכבר למדתם נלקח מהסיכומים שאישרתם ולא ייכנס שוב לתוכנית.',
-  courseSoon:'Этих тем в программе пока нет: чтение и огласовки, ударение, наречия, дроби, союзы, корень слова, сокращения.|Not in the program yet: reading and vowel marks, stress, adverbs, fractions, conjunctions, word roots, abbreviations.|הנושאים האלה עדיין לא בתוכנית: קריאה וניקוד, הטעמה, תארי פועל, שברים, מילות חיבור, שורש המילה, קיצורים.',
   courseStage:'С какого этапа начать|Where to start|מאיזה שלב להתחיל',
+  courseReads:'С огласовками уже читаю, начать сразу с грамматики|I already read with vowel marks, start with grammar|אני כבר קורא עם ניקוד, להתחיל מהדקדוק',
   courseMinutes:'Время одного занятия|Time per session|משך כל מפגש',
   courseTotal:'Пройдено {0} из {1}|{0} of {1} completed|הושלמו {0} מתוך {1}',
   courseSessions:'Занятий · {0}|Sessions · {0}|מפגשים · {0}',
@@ -29,6 +29,7 @@ export function coursePage(a){
   const zone=Intl.DateTimeFormat().resolvedOptions().timeZone||'Asia/Jerusalem';
   const set={stage:null,minutes:30},days=daysField([0,1,2,3,4]);
   const times=div('timeChoices',[15,30,45,60].map(n=>button(minutes(n),()=>{set.minutes=n;load();},'timeChoice',null,{'data-minutes':n})));
+  const reads=input('reads','yes',{type:'checkbox'});
   result.setAttribute('role','status');
   let turn=0;
   const chosen=()=>[...days.querySelectorAll('input:checked')].map(x=>Number(x.value));
@@ -37,7 +38,7 @@ export function coursePage(a){
     root.setAttribute('aria-busy','true');
     let data;
     try{
-      const ask=stage=>a.request('/course?'+new URLSearchParams({minutes:set.minutes,...(stage?{stage,weekdays:weekdays.join(),zone,locale:lang}:{})}));
+      const ask=stage=>a.request('/course?'+new URLSearchParams({minutes:set.minutes,...(reads.checked?{reads:'1'}:{}),...(stage?{stage,weekdays:weekdays.join(),zone,locale:lang}:{})}));
       if(!weekdays.length)data=await ask();
       else{
         if(!set.stage){
@@ -81,8 +82,9 @@ export function coursePage(a){
     a.command({action:'create',current:a.board.active,program:{...x,lessons:x.lessons.map(({id,date:_date,...lesson})=>lesson)}},'today');
   }
   days.addEventListener('change',load);
-  root.append(div('intro',heading(t('course'),1),p(t('courseAbout')),hint(t('courseGoes')),hint(t('courseSoon'))),
-    div('stack',heading(t('courseStage')),stages),card(heading(t('courseMinutes')),times,days),result);
+  reads.addEventListener('change',load);
+  root.append(div('intro',heading(t('course'),1),p(t('courseAbout')),hint(t('courseGoes'))),
+    div('stack',heading(t('courseStage')),stages),card(heading(t('courseMinutes')),times,days,el('label',{class:'consent'},reads,el('span',{},t('courseReads')))),result);
   queueMicrotask(load);
   return root;
 }

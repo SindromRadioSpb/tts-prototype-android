@@ -75,17 +75,17 @@ function mount({app,gate,limiter,selectionLimiter,json,db,origin,studyProfile,pu
   }));
   // The whole grammar as a plan: its stages with the learner's progress, and the program of one stage to approve.
   app.get(api+'/course',limiter,handler(false,async(user,req)=>{
-    const {stage,minutes='30',from,weekdays,zone,locale,start}=req.query;
+    const {stage,minutes='30',from,weekdays,zone,locale,start}=req.query,reads=req.query.reads==='1';
     const time=integer(Number(minutes),5,limits.maxMinutes,'minutes'),rows=await plans.passed(user);
     if(from!==undefined&&!Course.STAGES.includes(from))fail('BAD_PLAN_INPUT',400,'from');
-    const {stages,next}=Course.course({rows,from,minutes:time});
+    const {stages,next}=Course.course({rows,from,minutes:time,reads});
     const {plan}=await plans.ownerState(user);
     const running=plan?.next&&plan.program.lessons.some(x=>Course.units(x.link).length)?plan.program.level:null;
     const out={ok:true,topics:Lessons.map.topics.length,next,running,stages:stages.map(({steps,...x})=>({...x,sessions:steps.length}))};
     if(stage===undefined)return out;
     if(!Course.STAGES.includes(stage))fail('BAD_PLAN_INPUT',400,'stage');
     const days=weekdays===undefined?undefined:String(weekdays).split(',').map(Number);
-    const made=Course.program({rows,stage,minutes:time,weekdays:days,zone,locale,start,now:Date.now()});
+    const made=Course.program({rows,stage,minutes:time,reads,weekdays:days,zone,locale,start,now:Date.now()});
     return {...out,program:made?program(made.program,Date.now()):null,left:made?.left||0};
   }));
   // The grammar pages are open to everyone and hold no learner data.
