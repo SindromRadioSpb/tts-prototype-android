@@ -80,9 +80,9 @@ export const ref=v=>v?{id:v.id,revision:v.revision}:null;
 export function progress(n,max){
   return el('progress',{value:n,max,'aria-label':t('count',n,max)},n+'/'+max);
 }
-export function daysField(days){
-  return el('fieldset',{class:'days'},el('legend',{},t('weekdays')),
-    [0,1,2,3,4,5,6].map(i=>el('label',{},input('weekdays',i,{type:'checkbox',checked:days.includes(i)}),el('span',{},weekday(i)))));
+export function daysField(days,name='weekdays',title=t('weekdays')){
+  return el('fieldset',{class:'days'},el('legend',{},title),
+    [0,1,2,3,4,5,6].map(i=>el('label',{},input(name,i,{type:'checkbox',checked:days.includes(i)}),el('span',{},weekday(i)))));
 }
 export function sourceField(node){
   const note=el('small',{role:'status'});

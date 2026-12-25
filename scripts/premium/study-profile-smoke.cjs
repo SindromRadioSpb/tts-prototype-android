@@ -41,7 +41,7 @@ async function main() {
       accept:'application/json, text/event-stream','content-type':'application/json','mcp-protocol-version':'2025-11-25'},
       body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})});
     assert.equal(r.status,200);
-    const body=await r.text(), output=body.startsWith('event:')?body.split(/\r?\n/).filter(x=>x.startsWith('data:')).at(-1).slice(5):body;
+    const body=await r.text(), output=body.split(/\r?\n/).filter(x=>x.startsWith('data:')).at(-1)?.slice(5)??body; // A slow answer starts with a keepalive comment.
     return JSON.parse(output).result.structuredContent;
   }
 

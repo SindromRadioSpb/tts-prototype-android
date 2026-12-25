@@ -41,7 +41,7 @@ test('a learner’s own words for a topic find its card',()=>{
 test('every sentence and form of a grammar page has its own recording, and nothing is left over',()=>{
   const A=require('../assistant/grammarAudio');
   const C=require('../assistant/grammarChapters');
-  const texts=A.texts(map.topics,[...C.chapters.values()].flatMap(C.texts)),files=fs.readdirSync(A.dir);
+  const texts=A.texts(map.topics,[...[...C.chapters.values()].flatMap(C.texts),...require('../assistant/lifeProgram').texts()]),files=fs.readdirSync(A.dir);
   assert.ok(texts.length>400);
   assert.deepEqual(texts.filter(s=>!A.url(s)),[],'record with scripts/premium/grammar-audio.cjs');
   const used=new Set(texts.map(A.file));

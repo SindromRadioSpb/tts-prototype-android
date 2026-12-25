@@ -1,6 +1,6 @@
 # Персональный ассистент: с чего начать следующую сессию
 
-Состояние на 25 декабря 2026, версия на сайте **3.11.1133**. Канон решений — [PERSONAL_ASSISTANT.md](PERSONAL_ASSISTANT.md). Ошибки и уроки — [PERSONAL_ASSISTANT_LESSONS.md](PERSONAL_ASSISTANT_LESSONS.md).
+Состояние на 26 декабря 2026, версия на сайте **3.11.1134**. Канон решений — [PERSONAL_ASSISTANT.md](PERSONAL_ASSISTANT.md). Ошибки и уроки — [PERSONAL_ASSISTANT_LESSONS.md](PERSONAL_ASSISTANT_LESSONS.md).
 
 **Весь план со статусами и очередями:** [PERSONAL_ASSISTANT_MASTER_PLAN.md](PERSONAL_ASSISTANT_MASTER_PLAN.md).
 
@@ -9,6 +9,7 @@
 |---|---|
 | Пункты 1–6: мерило, «Сегодня», инструкции, повторение слов, итоги, одна память | Готово, на сайте |
 | Грамматика | 46 тем, все полными главами; 14 уроков |
+| Программа «Иврит для жизни и учёбы» и проверки | Готово, 3.11.1134. Дальше уроки по ситуациям |
 | Программа «Вся грамматика» | Готово, 3.11.1124. Новые темы попадают в неё сами |
 | Личный плагин «Linguist Pro - заказы» (`plugin_asdk_app_6b2dcbf1…`, с 25 декабря; прежняя запись «LinguistPro — заказы» отключена) | Подключён к аккаунту владельца. Владелец подтвердил, что план виден в чате |
 | Публичный плагин, пункт 7 | 1.5.0, 51 инструмент, опубликован и сверен 25 декабря |
@@ -46,6 +47,7 @@
 |---|---|
 | Карта тем, главы, уроки | `content/grammar/topics-v1.json`, `content/grammar/chapters/`, `content/mentor-lessons/` |
 | Сборка главы и озвучка | `scripts/premium/grammar-chapter.cjs`, `scripts/premium/grammar-audio.cjs` |
+| «Иврит для жизни и учёбы»: тексты, сборка дней, страницы | `content/life-program/`, `assistant/lifeProgram.js`, `public/plan/life.js` |
 | Программа, «Сегодня», дневник, слова | `assistant/grammarCourse.js`, `todaySession.js`, `studyJournal.js`, `wordReview.js` |
 | Инструменты плана и инструкции наставнику | `assistant/planTools.js`, `assistant/mentorGuide.js` |
 | Экран согласия и доступ | `assistant/oauth.js`, `public/assistant-consent.html`, `public/js/study-access.js`, `public/js/study-items.js` |
@@ -56,7 +58,7 @@
 ## Выпуск
 1. Рабочая копия `.worktrees\mentor-today`, ветка `feat/mentor-today`; публикация `git push origin HEAD:main`.
 2. Версия меняется во всех местах сразу. Новый файл `public/plan/` добавить в два списка: серверный `SHELL_INTEGRITY_PATHS` и `public/sw.js`.
-3. Полные тесты тремя частями параллельно и сценарии `learning-plan-smoke` (`LP_PLAN_ONLY=chapter|site|main`).
+3. Полные тесты тремя частями параллельно и сценарии `learning-plan-smoke` (`LP_PLAN_ONLY=chapter|site|life|main`).
 4. Перед push отдельно проверить свободное место на сервере (от 6 ГБ) и базу Coolify.
 5. Один коммит, один push. Только документы — `[skip cd]`.
 6. После выпуска, меняющего инструменты: самому нажать «Обновить инструменты» в плагине «Linguist Pro - заказы», проверить в **новом** чате и только потом сообщать.

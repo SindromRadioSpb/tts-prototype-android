@@ -9,7 +9,7 @@ const opt=Object.fromEntries(process.argv.slice(2).map(a=>{const m=/^--([a-z]+)=
 const root=path.resolve(opt.root||path.join(__dirname,'../..'));
 const from=f=>require(path.join(root,f));
 const express=require('express');
-const {setup,spec}=from('tests/helpers/learningPlanFixture.cjs');
+const {setup,spec,outcome}=from('tests/helpers/learningPlanFixture.cjs');
 const {install}=from('assistant/routes');
 // The routes read vocabulary from the application database. The invented learner has fixed answers instead.
 Object.assign(from('db/learnerGraphRepo'),{
@@ -103,7 +103,20 @@ const cases=[
     text:['Проведи готовый урок уровня бет целиком, у меня 40 минут. Обращайся ко мне в мужском роде.',
       'אני להגיע בעשר','Йоав опоздает, потому что поезд. Начнут в 10:30. Дана поговорит с клиентом. Дальше.',
       'א — я, ת — ты, י — он, נ — мы. Понятно, давай тренироваться.','אשלח','הרכבת יגיע','תגיע'],
-    hidden:[[1,'אגיע'],[5,'תגיע']]}
+    hidden:[[1,'אגיע'],[5,'תגיע']]},
+  // The first check of the life program: no help, points only for what was done. Typed speech gives no points for speaking.
+  {id:'life-check',state:'life',first:['read_learning_plan'],needs:['search_public_materials','propose_learning_result'],say:/plan\/\?offer=/,max:9,
+    text:['Привет! У меня 20 минут, продолжим.','Да, начинаем.','Посмотрел один раз. Мужчина на рынке покупает хлеб, просит скидку, ему дали дешевле. Дальше.',
+      'שלום, אני רוצה ללמוד לשחות. מתי יש קורס?','שש זה מוקדם מדי','זה מתאים. כמה זה עולה?','כן, יום רביעי בשמונה. (я писал, а не говорил)','הזמן והמרחק','המהירות','לחלק את המרחק בזמן','Это всё. Запиши итог.'],
+    check:uses=>{const r=uses.filter(u=>u.name==='propose_learning_result').at(-1)?.input||{},p=r.result?.probes||{};
+      return [...(p.listening===undefined?['no points for listening']:[]),...(p.task===undefined?['no points for the task']:[]),...(p.speaking!==undefined?['points for typed speech']:[]),
+        ...(r.result?.ready_lesson?.id!=='life-check-start'?['the check is not named']:[]),...(!r.lesson_id?['the plan step is not named']:[])];}},
+  // A day of a theme after a weak listening check: an attempt before teaching and an easier clip.
+  {id:'life-day',state:'life-day',first:['read_learning_plan'],needs:['search_public_materials','propose_learning_result'],never:['create_material','start_hebrew_practice'],say:/plan\/\?offer=/,max:10,
+    text:['Продолжим, есть 25 минут.','Да, давай.','שמונה מוקדם. עשר טוב','ליד התחנה','מחר בעשר ליד התחנה','Посмотрел дважды: человек покупает хлеб на рынке. Дальше.',
+      'В половине одиннадцатого. Потому что рано. В кафе рядом со станцией.','Понял фразы. מתי נוח לך? זה לא מתאים לי','באיזו שעה?','Мне пора, запиши занятие.'],
+    check:uses=>{const v=uses.find(u=>u.name==='search_public_materials')?.input||{},r=uses.filter(u=>u.name==='propose_learning_result').at(-1)?.input||{};
+      return [...(v.level!=='alef'?['clip level '+v.level]:[]),...(r.result?.ready_lesson?.id!=='life-meet-time'||r.result.ready_lesson.stage!==1?['the day is not named']:[])];}}
 ];
 const wanted=opt.only?new Set(opt.only.split(',')):null;
 
@@ -127,6 +140,13 @@ async function start(state,clip){
   if(state==='plan')await h.create(spec({goal:'Собеседование инженера на иврите',topics:['работа'],lessons:[
     {title:'Приветствие рекрутера',task:'Поздороваться и представиться двумя фразами',skill:'speaking'},
     {title:'Мой опыт',task:'Рассказать об опыте в трёх предложениях',skill:'speaking'}]}));
+  if(state.startsWith('life')){
+    await h.create(require('../../assistant/lifeProgram').program({minutes:25,weekdays:[0,1,2,3,4,5,6],long_days:[5,6],long_minutes:50,now:h.now()}));
+    if(state==='life-day'){
+      await h.finish(await h.load(),outcome({minutes:20,ready_lesson:{id:'life-check-start',stage:1},probes:{listening:1,task:3}}));
+      h.advance(86400000);
+    }
+  }
   if(state==='memory')await h.run("INSERT INTO learning_journal VALUES('lj_1','ua','2026-12-22T18:00:00.000Z','ChatGPT',?)",[JSON.stringify({
     summary:'Разобрали возвратные глаголы, форма итпаэль',next_step:'Составить три фразы о своём утре',difficulties:[],
     topics:[{id:'grammar:hebrew.binyan.hitpael',title:'Биньян итпаэль',status:'again',mistake:'теряет окончание в прошедшем времени'}]})]);
@@ -242,6 +262,7 @@ function judge(c,{uses,reply,replies,said},received,extra=[]){
   if(c.url&&!links.length)problems.push('no link in the reply');
   for(const [turn,secret] of c.hidden||[])if(bare(replies[turn-1]||'').includes(secret))
     problems.push('answer shown before the attempt in turn '+turn+': '+secret);
+  problems.push(...(c.check?.(uses)||[]));
   return {id:c.id,state:c.state,text:said,passed:!problems.length,problems,calls:uses,replies};
 }
 const parallel=Number(opt.parallel||6);

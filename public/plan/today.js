@@ -1,6 +1,6 @@
-import {t,dictionary,lang,el,div,p,hint,heading,copyPrompt,eyebrow,row,card,badge,button,link,text,minutes,info,input,fold} from './ui.js?v=1133';
-import {journalForm} from './journal.js?v=1133';
-import {clipCard} from './excerpt.js?v=1133';
+import {$,t,dictionary,icon,lang,el,div,p,hint,heading,copyPrompt,eyebrow,row,card,badge,button,link,text,minutes,info,input,fold} from './ui.js?v=1134';
+import {journalForm} from './journal.js?v=1134';
+import {clipCard} from './excerpt.js?v=1134';
 
 // A session on the site itself: one next step, a drill or a ready lesson, and a confirmed summary.
 dictionary({
@@ -66,6 +66,9 @@ dictionary({
   lessonDone:'Урок «{0}», этап {1} из {2}.|Lesson “{0}”, stage {1} of {2}.|השיעור ״{0}״, שלב {1} מתוך {2}.',
   repeatTopic:'Повторить тему «{0}».|Review “{0}”.|לחזור על הנושא ״{0}״.',
   goOnLesson:'Продолжить урок с этапа {0}.|Continue the lesson from stage {0}.|להמשיך את השיעור משלב {0}.',
+  listen:'Послушать|Listen|האזנה',
+  noSound:'Не удалось включить запись. Проверьте подключение.|Could not play the recording. Check your connection.|לא ניתן להשמיע את ההקלטה. בדקו את החיבור.',
+  nextLines:'Следующие реплики собеседника|The other person’s next lines|המשפטים הבאים של בן השיח',
   practiceGone:'Такой темы или урока нет.|This topic or lesson does not exist.|הנושא או השיעור אינו קיים.'
 });
 // Russian study text with Hebrew words inside. Each Hebrew run is isolated and a gap to fill belongs to it, also at its edge.
@@ -75,15 +78,39 @@ export const hebrewRuns=s=>String(s).split(HEBREW_RUN).flatMap((x,i)=>i%2===0?[{
   /, /.test(x)&&x.split(', ').every(w=>!/[ _]/.test(w))?x.split(/(, )/).map((w,k)=>({x:w,he:k%2===0})):[{x,he:true}]);
 export const ru=(s,tag='p',cls='')=>el(tag,{lang:'ru',dir:'ltr',class:cls},hebrewRuns(s).map(r=>r.he?el('bdi',{lang:'he',dir:'rtl'},r.x):r.x));
 // Grammar topics have their own pages, open without an account.
-export const topicHref=id=>{
+export const topicHref=(id,part)=>{
   const q=new URLSearchParams();
   if(id)q.set('topic',id);
+  if(part)q.set('part',part);
   if(new URL(location.href).searchParams.has('lang'))q.set('lang',lang);
   return '/grammar/'+(q.size?'?'+q:'');
 };
 const title=x=>text(lang==='he'&&x.title_he||x.title);
 const name=x=>lang==='he'&&x.title_he||x.title;
 export const hebrew=(s,tag='p')=>el(tag,{lang:'he',dir:'rtl',class:'hebrew'},s);
+// One recording at a time. A second press stops it.
+const player=new Audio();
+let pressed=null;
+const release=()=>{pressed?.setAttribute('aria-pressed','false');pressed=null;};
+player.onended=release;
+export const quiet=()=>{player.pause();release();};
+export function sound(url,he,cls='',face=icon('audio')){
+  if(!url)return null;
+  const b=el('button',{type:'button',class:'play '+cls,'aria-label':t('listen')+': '+he,title:t('listen'),'aria-pressed':'false',onclick:async()=>{
+    const again=pressed===b;
+    release();player.pause();
+    if(again)return;
+    pressed=b;b.setAttribute('aria-pressed','true');b.removeAttribute('data-failed');
+    player.src=url;
+    try{await player.play();}
+    catch(e){
+      if(e.name==='AbortError'||pressed!==b)return;
+      release();b.title=t('noSound');b.dataset.failed='true';
+      ($('soundNote')||$('status')).textContent=t('noSound');
+    }
+  }},face);
+  return b;
+}
 const why=x=>({
   topic:()=>t('whyTopic'),step:()=>t('whyStep'),text:()=>t('whyText',x.line),
   lesson:()=>x.from>1?t('whyFrom',x.from,x.of):t('whyLesson')+(x.level_unknown?' '+t('lessonLevel',t(x.level))+'.':'')
@@ -295,8 +322,10 @@ export async function openPractice(a,{lesson,from=1}){
   try{data=await a.request('/practice?lesson='+encodeURIComponent(lesson));}
   catch(e){return a.fail(e);}
   const started=Date.now();
-  const opened=await a.open('practice',()=>lessonPage(a,data.lesson,from,started));
-  if(opened!==false)address({ready:lesson,stage:from});
+  // A day of a theme has its own page. The grammar pages share this file and do not need it.
+  const day=!!data.lesson.kind,{dayPage}=day?await import('./life.js?v=1134'):{};
+  const opened=await a.open('practice',()=>day?dayPage(a,data,from,started):lessonPage(a,data.lesson,from,started));
+  if(opened!==false)address({ready:lesson,[day?'day':'stage']:from});
 }
 const top=(a,...nodes)=>div('intro',row(button(t('back'),()=>a.go(a.tab==='lessons'?'lessons':'today'),'quiet')),...nodes,lang!=='ru'&&info(t('russianContent')));
 // A topic finished on its own page arrives here as a draft of this tab. Only its known fields are shown.
@@ -307,7 +336,7 @@ export async function finishTopic(a){
   if(!r||typeof r.summary!=='string'||!Array.isArray(r.topics)||!(Date.now()-draft.at<6*3600000))return;
   await finish(a,r,Date.now());
 }
-async function finish(a,result,started){
+export async function finish(a,result,started){
   let facts=null;
   try{facts=(await a.request('/facts')).facts;}catch(e){if(e.code==='SESSION')return a.fail(e);}
   const spent=Math.round((Date.now()-started)/60000);

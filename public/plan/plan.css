@@ -486,3 +486,16 @@ dialog p{margin-block:15px 24px}
 .stageChoice{font:inherit;color:inherit;text-align:start;cursor:pointer}
 .stageChoice[aria-pressed=true]{outline:2px solid var(--sea);outline-offset:-2px}
 .stageChoice:disabled{cursor:default;opacity:.75}
+
+.sentence{display:grid;grid-template-columns:44px minmax(0,1fr);gap:4px 12px;align-items:center}
+.sentence>.pair{min-width:0}
+.play{display:inline-flex;align-items:center;justify-content:center;inline-size:44px;block-size:44px;border-radius:50%;color:var(--sea);border:1px solid var(--stroke);background:var(--paper)}
+.play:hover,.play[aria-pressed=true]{background:var(--pale);border-color:var(--sea)}
+.play.sayForm{inline-size:auto;block-size:auto;min-block-size:40px;padding:2px 6px;margin:0;border-radius:9px;border-color:transparent;background:none;color:var(--ink)}
+.play.sayForm:hover,.play.sayForm[aria-pressed=true]{background:var(--pale)}
+.sounds{display:grid;gap:6px}
+.actions>.line{display:grid;justify-items:center;gap:2px;color:var(--muted)}
+.themes{display:grid;gap:10px;padding-inline-start:1.6em}
+.scroll{overflow-x:auto}
+table.probes{font-variant-numeric:tabular-nums}
+.priorities .wideLine{flex-basis:100%;margin:4px 0 0}

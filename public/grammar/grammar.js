@@ -1,6 +1,6 @@
 import {$,t,dictionary,lang,keys,language,localeNames,storage,el,div,p,hint,heading,eyebrow,row,card,badge,button,link,text,input,
-  select,fold,info,icon,date,sections} from '/plan/ui.js?v=1133';
-import {exercise,choice,grid,sorting,table,mistakes,ru,hebrew,plain,topicHref} from '/plan/today.js?v=1133';
+  select,fold,info,icon,date,sections} from '/plan/ui.js?v=1134';
+import {exercise,choice,grid,sorting,table,mistakes,ru,hebrew,plain,topicHref,sound,quiet} from '/plan/today.js?v=1134';
 
 // Grammar of the Reading room: the same cards a tutor uses, open to everyone.
 // Marks of a signed-in learner come from confirmed sessions; answers leave this page only as a summary to confirm.
@@ -19,8 +19,6 @@ dictionary({
   lastTime:'Последний раз: {0}|Last time: {0}|בפעם האחרונה: {0}',
   firstKnow:'Сначала повторите|Review first|כדאי לחזור קודם',
   rule:'Правило|Rule|הכלל',
-  listen:'Послушать|Listen|האזנה',
-  noSound:'Не удалось включить запись. Проверьте подключение.|Could not play the recording. Check your connection.|לא ניתן להשמיע את ההקלטה. בדקו את החיבור.',
   voiceNote:'Записи сделаны синтезатором речи.|The recordings are synthesised speech.|ההקלטות נוצרו בדיבור ממוחשב.',
   beforeTopic:'Предыдущая|Previous|הקודם',
   afterTopic:'Следующая|Next|הבא',
@@ -107,28 +105,6 @@ async function readMarks(){
   marks=next;redraw();
 }
 const status=x=>x&&badge(t(x.status==='ok'?'markOk':'markAgain'),x.status==='ok'?'positive':'amber');
-
-const player=new Audio();
-let pressed=null;
-const release=()=>{pressed?.setAttribute('aria-pressed','false');pressed=null;};
-player.onended=release;
-function sound(url,he,cls='',face=icon('audio')){
-  if(!url)return null;
-  const b=el('button',{type:'button',class:'play '+cls,'aria-label':t('listen')+': '+he,title:t('listen'),'aria-pressed':'false',onclick:async()=>{
-    const again=pressed===b;
-    release();player.pause();
-    if(again)return;
-    pressed=b;b.setAttribute('aria-pressed','true');b.removeAttribute('data-failed');
-    player.src=url;
-    try{await player.play();}
-    catch(e){
-      if(e.name==='AbortError'||pressed!==b)return;
-      release();b.title=t('noSound');b.dataset.failed='true';
-      $('soundNote').textContent=t('noSound');
-    }
-  }},face);
-  return b;
-}
 
 function listPage(topics){
   const box=div('stack'),count=el('p',{class:'hint',role:'status'});
@@ -327,6 +303,6 @@ async function open(){
 chrome();
 open().then(readMarks);
 // Another account may have signed in meanwhile.
-document.addEventListener('visibilitychange',()=>{if(document.hidden){player.pause();release();}else readMarks();});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)quiet();else readMarks();});
 window.addEventListener('pageshow',e=>{if(e.persisted)readMarks();});
 window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=true;}});

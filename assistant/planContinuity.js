@@ -37,6 +37,7 @@ function cleanDraft(p){
     level:one(p.level,Core.levels,'level'),target:one(p.target,Core.levels,'target'),mode:one(p.mode,Core.modes,'mode'),
     topics:labels(p.topics,10,60),preferences:partial(p.preferences,360),minutes:incompleteNumber(p.minutes),
     locale:one(p.locale,Core.langs,'locale'),zone,weekdays:p.weekdays.length?M.daysOfWeek(p.weekdays):[],
+    ...(p.long_days?.length?{long_days:M.daysOfWeek(p.long_days),long_minutes:incompleteNumber(p.long_minutes??'')}:{}),
     start:p.start===''?'':M.day(p.start),deadline:p.deadline===''?'':M.day(p.deadline),
     paste:partial(p.paste??'',120000),
     ...(p.restore_from!==undefined?{restore_from:integer(p.restore_from,1,Number.MAX_SAFE_INTEGER,'restore_from')}:{}),

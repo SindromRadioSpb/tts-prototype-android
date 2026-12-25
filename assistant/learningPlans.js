@@ -179,6 +179,7 @@ function createLearningPlans({db, now=Date.now,exercise=async()=>null,sourceDeta
         const existing=revision?await view(active):null;
         const program=M.program(input.program,now(),existing?.program.deadline);
         if(revision) {
+          M.keepLongDays(program,input.program,existing.program);
           for(const field of ['profession','priority_skills','targets']){
             if(input.program[field]===undefined)program[field]=existing.program[field];
           }
@@ -355,6 +356,7 @@ function createLearningPlans({db, now=Date.now,exercise=async()=>null,sourceDeta
           if(action==='clear_checkpoint')await change(row,'checkpoint_json=NULL');
           if(action==='edit'){
             const p=M.program(data.program,now(),v.program.deadline);
+            M.keepLongDays(p,data.program,v.program);
             for(const field of ['profession','priority_skills','targets']){
               if(data.program[field]===undefined)p[field]=v.program[field];
             }

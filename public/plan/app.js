@@ -1,7 +1,7 @@
 import {$,visibilityInfo,lang,keys,language,localeNames,storage,dictionary,t,el,div,p,hint,button,select,link,library,
-  focus,confirmAction,sections} from './ui.js?v=1133';
-import {mainPage,offerPage,welcome} from './views.js?v=1133';
-import {openPractice,finishTopic} from './today.js?v=1133';
+  focus,confirmAction,sections} from './ui.js?v=1134';
+import {mainPage,offerPage,welcome} from './views.js?v=1134';
+import {openPractice,finishTopic} from './today.js?v=1134';
 
 dictionary({
   permissionMoved:'Список получателей изменился. Сверьте его перед повторным подтверждением. Введённые данные остались на экране.|The list of recipients changed. Check it before confirming again. Your edits are still on screen.|רשימת העוזרים המורשים השתנתה. בדקו אותה לפני אישור נוסף. העריכות נשמרו על המסך.',
@@ -46,8 +46,8 @@ const errors={ENTRY_NOT_FOUND:'changed',BAD_STEP_ID:'changed',PLAN_AUDIENCE_CHAN
   OFFER_UNAVAILABLE:'unavailable',PLAN_LIMIT:'limit',PLAN_TOO_LARGE:'tooLarge',PLAN_ACCESS_CHANGED:'accessChanged',
   PLAN_BUSY:'busy',SESSION:'signAgain',UNSURE:'checkSaved',SAVED:'savedRefresh',RATE:'wait'};
 // The plan keeps its results and settings inside: the row of sections stays short.
-const tabs={today:'play',lessons:'mark-room',program:'calendar',course:'note',results:'chart',settings:'settings'};
-const inPlan=['program','course','results','settings'];
+const tabs={today:'play',lessons:'mark-room',program:'calendar',life:'play',course:'note',results:'chart',settings:'settings'};
+const inPlan=['program','life','course','results','settings'];
 const base='/api/me/learning-plan';
 const url=new URL(location.href);
 const main=$('content'),note=$('status'),feedback=$('feedback');
@@ -72,7 +72,7 @@ if(/^[a-z0-9:.-]{1,80}$/.test(topicId||'')){
   location.replace(page.href);
 }
 const finished=url.searchParams.get('finish')==='1';
-const wanted=/^[a-z0-9-]{1,80}$/.test(readyId||'')?{lesson:readyId,from:Number(url.searchParams.get('stage'))||1}:null;
+const wanted=/^[a-z0-9-]{1,80}$/.test(readyId||'')?{lesson:readyId,from:Number(url.searchParams.get('day')||url.searchParams.get('stage'))||1}:null;
 function setLocation(){
   const here=new URL('/plan/',location.origin);
   if(url.searchParams.has('lang'))here.searchParams.set('lang',lang);

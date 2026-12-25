@@ -1,5 +1,5 @@
 import {Core,dictionary,t,el,div,card,row,text,hint,p,badge,button,fold,heading,eyebrow,ref,minutes,weekday,
-  date,fullDate,material,confirmAction,info} from './ui.js?v=1133';
+  date,fullDate,material,confirmAction,info} from './ui.js?v=1134';
 
 dictionary({
   myDraft:'Личный черновик|Private draft|טיוטה אישית',
@@ -79,9 +79,9 @@ export function historyList(a,v){
 function describe(field,value){
   if(value==null||value==='')return t('none');
   if(['target','level','mode'].includes(field))return t(value);
-  if(field==='minutes')return minutes(value);
+  if(field==='minutes'||field==='long_minutes')return minutes(value);
   if(field==='targets')return Core.modes.map(k=>t(k)+' '+value[k]+'%').join(' · ');
-  if(field==='weekdays')return value.map(weekday).join(' · ');
+  if(field==='weekdays'||field==='long_days')return value.map(weekday).join(' · ')||t('none');
   if(field==='priority_skills')return value.map(k=>t(k)).join(' · ')||t('none');
   if(field==='deadline')return date(value,null,true);
   return Array.isArray(value)?value.join(', ')||t('none'):String(value);
@@ -89,14 +89,14 @@ function describe(field,value){
 function stepInfo(x,i,program){
   if(!x)return hint(t('none'));
   return div('grow',text(x.title,'h3'),x.module&&text(x.module,'span','hint'),
-    hint([t('lesson',i+1),date(x.date,null,true),minutes(x.minutes||program.minutes),t(x.skill)].join(' · ')),
+    hint([t('lesson',i+1),date(x.date,null,true),minutes(x.minutes||Core.dayMinutes(program,x.date)),t(x.skill)].join(' · ')),
     text(x.task,'p'),x.keywords?.length>0&&text(x.keywords.join(', '),'span','hint'),
     material(x.source,x.link));
 }
 export function diffPanel(before,after,done,screen='diffTitle'){
   const {fields,edits}=Core.changeSet(before,after,done);
   const old=t('originalValue'),next=t(screen==='compareVersion'?'olderValue':'submittedValue');
-  const label={minutes:'lessonTime',priority_skills:'priorities',targets:'targetsDisplay'};
+  const label={minutes:'lessonTime',priority_skills:'priorities',targets:'targetsDisplay',long_days:'longDays',long_minutes:'longTime'};
   const pair=(left,right)=>div('comparePair',div('prior',eyebrow(old),left),div('changed',eyebrow(next),right));
   const summary=fields.length&&fold(t('studyProfile')+' · '+fields.length,
     ...fields.map(key=>div('difference',heading(t(label[key]||key),3),

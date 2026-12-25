@@ -3,6 +3,7 @@
 // so a new card or chapter joins the course by itself. Nothing is stored here: the learner approves a stage on the site.
 const Lessons=require('./mentorLessons');
 const {chapters}=require('./grammarChapters');
+const Life=require('./lifeProgram');
 const Core=require('../public/plan/program.js');
 const STAGES=['alef','alef_plus','bet'];
 const NAMES={alef:'Алеф',alef_plus:'Алеф+',bet:'Бет'};
@@ -12,10 +13,11 @@ const short=(s,max)=>s.length>max?s.slice(0,max-1)+'…':s;
 const grammarLink=(topic,from,to)=>'/grammar/?'+new URLSearchParams({topic,...(from?{part:from}:{}),...(to&&to!==from?{to}:{})});
 const readyLink=id=>'/plan/?'+new URLSearchParams({ready:id});
 
-// What a link of the course covers: one card, the parts of a chapter between two names, or a ready lesson.
+// What a link of the course covers: one card, the parts of a chapter between two names, a ready lesson, or a day of a theme.
 function units(link){
   if(typeof link!=='string'||!/^\/(?:grammar|plan)\/\?/.test(link))return [];
   const q=new URLSearchParams(link.slice(link.indexOf('?')+1)),ready=q.get('ready'),topic=q.get('topic');
+  if(q.has('day'))return Life.get(ready)?.stages[q.get('day')-1]?[Life.unit(ready,q.get('day'))]:[];
   if(ready)return Lessons.lessons.some(l=>l.id===ready)?['lesson:'+ready]:[];
   if(!Lessons.topics.has(topic))return [];
   const parts=chapters.get(topic)?.parts;
@@ -27,7 +29,8 @@ function units(link){
 function start(link){
   const [first]=units(link);
   if(!first)return null;
-  return first.startsWith('lesson:')?{tool:'read_learning_plan',arguments:{lesson:first.slice(7),offset:1}}:{tool:'read_grammar_topic',arguments:{id:first}};
+  const [lesson,day=1]=first.slice(7).split('#');
+  return first.startsWith('lesson:')?{tool:'read_learning_plan',arguments:{lesson,offset:Number(day)}}:{tool:'read_grammar_topic',arguments:{id:first}};
 }
 // Only confirmed sessions count: approved plan steps, and records of the journal.
 function covered(rows){
@@ -37,6 +40,7 @@ function covered(rows){
     for(const x of r.topics||[])if(x.status==='ok'&&!chapters.has(x.id))done.add(x.id);
     const l=r.ready_lesson&&Lessons.lessons.find(x=>x.id===r.ready_lesson.id);
     if(l&&r.ready_lesson.stage>=l.stages.length)done.add('lesson:'+l.id);
+    if(Life.get(r.ready_lesson?.id))done.add(Life.unit(r.ready_lesson.id,r.ready_lesson.stage));
   }
   return done;
 }

@@ -494,6 +494,66 @@ async function siteSession(){
   await query('DELETE FROM learning_journal');
   console.log('PASS a session without a plan or an assistant, and the same step in the Room and the Studio');
 }
+// «Иврит для жизни и учёбы»: choose days and time, take the first check and one day of a theme.
+async function lifeSession(){
+  const c=await context(chrome,1280,'ru');
+  await login(c);
+  const page=await c.newPage(),b=name=>btn(page,name);
+  const board=async()=>(await c.request.get(base+'/api/me/learning-plan')).json();
+  await page.goto(base+'/plan/?lang=ru');
+  await b('Выбрать дни и время').click();await b('Начать программу').waitFor();await fits(page,'life-choose');
+  await page.locator('[data-minutes="50"][aria-pressed=true]').waitFor();
+  await page.locator('[data-minutes="30"]').click();await page.locator('[data-minutes="30"][aria-pressed=true]').waitFor();
+  await page.locator('[name=yael]').check();await page.locator('.course[aria-busy=false]').waitFor();
+  await b('Начать программу').click();
+  const go=page.locator('.hero .accent').first();await go.waitFor();
+  await page.locator('.hero').getByText('Входная проверка',{exact:false}).first().waitFor();await fits(page,'life-today');
+  let plan=(await board()).plan;
+  assert.equal(plan.program.lessons.length,77);assert.deepEqual(plan.program.long_days,[5,6]);assert.equal(plan.program.long_minutes,50);
+  await go.click();await page.locator('h1').filter({hasText:'Входная проверка'}).waitFor();
+  await page.waitForURL(/ready=life-check-start&day=1/);
+  // Points only for what was really done: listening is ticked as watched, speaking is left alone.
+  const box=name=>page.locator('label').filter({hasText:name}).locator('input');
+  await box('Отрывок посмотрен один раз').check();await box('Понятно, о чём речь').check();
+  const tasks=page.locator('.exercise');assert.equal(await tasks.count(),3);
+  await tasks.nth(0).locator('input').fill('הזמן והמרחק');await page.keyboard.press('Enter');await tasks.nth(0).getByText('Верно',{exact:true}).waitFor();
+  for(const n of [1,2])await tasks.nth(n).getByRole('button',{name:'Показать ответ'}).click();
+  await fits(page,'life-check');
+  await b('Закончить и сохранить').click();await page.locator('main form').waitFor();
+  assert.ok(await page.locator('[name=step]').isChecked());await field(page,'minutes').fill('20');await fits(page,'life-check-finish');
+  await b('Подтвердить итог').click();await page.locator('.hero .accent').first().waitFor();
+  const after=await board();
+  assert.deepEqual(after.plan.log[0].probes,{listening:1,task:1});
+  await page.locator('.hero').getByText('Договориться о времени',{exact:false}).first().waitFor();
+  await tab(page,'results');await page.locator('table.probes').waitFor();await fits(page,'life-results');
+  for(let day=1;day<=6;day++){
+    await page.goto(base+'/plan/?lang=ru&ready=life-meet-time&day='+day);
+    await page.locator('.eyebrow').filter({hasText:'занятие '+day+' из 6'}).waitFor();
+    await page.locator('main').evaluate(m=>m.querySelectorAll('details').forEach(d=>{d.open=true;}));
+    await fits(page,'life-day-'+day);
+  }
+  await page.goto(base+'/plan/?lang=ru&ready=life-meet-time&day=1');
+  const play=page.locator('.play').first();
+  if(await play.count()){
+    const heard=page.waitForResponse(r=>r.url().includes('/data/grammar/he-v1-'));await play.click();
+    assert.ok([200,206].includes((await heard).status()));assert.equal(await page.locator('.play[data-failed]').count(),0);
+  }else console.log('NOTE no recordings yet');
+  for(const [browser,width,lang] of [[chrome,320,'ru'],[safari,390,'he'],[chrome,360,'en']]){
+    const small=await context(browser,width,lang,true);await small.addCookies(await c.cookies());
+    const s=await small.newPage();
+    await s.goto(base+'/plan/?view=life&lang='+lang);await s.locator('.course[aria-busy=false] .timeline').waitFor({state:'attached'});await fits(s,'life-choose-'+width);
+    for(const url of ['ready=life-check-2&day=1','ready=life-choose&day=1','ready=life-choose&day=2','ready=life-choose&day=3','ready=life-choose&day=5']){
+      await s.goto(base+'/plan/?lang='+lang+'&'+url);await s.locator('.formActions .btn').waitFor();
+      await s.locator('main').evaluate(m=>m.querySelectorAll('details').forEach(d=>{d.open=true;}));
+      await fits(s,'life-'+url.replace(/ready=life-|&day=/g,'-')+width);
+    }
+    await s.goto(base+'/plan/?view=results&lang='+lang);await s.locator('table.probes').waitFor();await fits(s,'life-results-'+width);
+    await small.close();
+  }
+  await c.close();
+  await query('DELETE FROM learning_plan_results');await query('DELETE FROM learning_plans');await query('DELETE FROM learning_journal');
+  console.log('PASS the program for life and study: choice, first check, six days, points');
+}
 async function scenario(){
   const c=await context(chrome,1366,'ru');
   const me=await login(c),uid=me.user.id;
@@ -1019,13 +1079,15 @@ async function main(){
   // keep the runner alive after the browser itself and all contexts close.
   safariHost=await webkit.launchServer({headless:true});
   safari=await webkit.connect(safariHost.wsEndpoint());
-  for(const [browser,width,lang,dark] of [[chrome,1280,'ru',false],[chrome,360,'he',true],[safari,390,'ru',true],[safari,320,'en',false]]){
+  // The guest pages are the same for every part, so parts run side by side check them once.
+  const only=process.env.LP_PLAN_ONLY;
+  if(!only||only==='chapter')for(const [browser,width,lang,dark] of [[chrome,1280,'ru',false],[chrome,360,'he',true],[safari,390,'ru',true],[safari,320,'en',false]]){
     await guest(browser,width,lang,dark);
   }
-  console.log('PASS guest, language, theme, CSP, no overflow, Chromium and WebKit');
-  const only=process.env.LP_PLAN_ONLY;
+  if(!only||only==='chapter')console.log('PASS guest, language, theme, CSP, no overflow, Chromium and WebKit');
   if(!target&&(!only||only==='chapter'))await chapterSession();
   if(!target&&(!only||only==='site'))await siteSession();
+  if(!target&&(!only||only==='life'))await lifeSession();
   if(!target&&(!only||only==='main'))await scenario();
   assert.deepEqual(errors,[]);
   console.log('PASS '+(target?'served guest shell only':'two assistants and a disposable account'));

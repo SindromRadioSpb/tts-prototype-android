@@ -1,12 +1,12 @@
 import {Core,visibilityInfo,sourceField,dictionary,t,el,div,p,hint,heading,eyebrow,row,card,field,area,select,input,button,ref,minutes,material,text,
-  link,fold,focus,copyPrompt,info,fullDate,confirmAction} from './ui.js?v=1133';
-import {attemptChooser,exerciseFact,reviewLink} from './insights.js?v=1133';
-import {readingPosition} from './position.js?v=1133';
-import {adapt} from './adapt.js?v=1133';
-import {splitList,ready,canonicalAddress,editor} from './editor.js?v=1133';
-import {picker} from './picker.js?v=1133';
-import {factsBlock,topicsBlock,reviewBlock} from './journal.js?v=1133';
-import {changeHint,portionBox} from './adaptive.js?v=1133';
+  link,fold,focus,copyPrompt,info,fullDate,confirmAction} from './ui.js?v=1134';
+import {attemptChooser,exerciseFact,reviewLink} from './insights.js?v=1134';
+import {readingPosition} from './position.js?v=1134';
+import {adapt} from './adapt.js?v=1134';
+import {splitList,ready,canonicalAddress,editor} from './editor.js?v=1134';
+import {picker} from './picker.js?v=1134';
+import {factsBlock,topicsBlock,reviewBlock,probesLine} from './journal.js?v=1134';
+import {changeHint,portionBox} from './adaptive.js?v=1134';
 
 dictionary({
   timeOptions:'Выберите длительность занятия|Choose a session length|בחירת משך מפגש',
@@ -102,7 +102,7 @@ export function sampleNote(sample,state){
   return div('note',p(t('coverage',sample.familiar_min_pct)),hint(t('estimateAt',fullDate(sample.at),sample.sample_tokens)));
 }
 export function resultSummary(r){
-  return div('summary',text(r.summary,'p'),topicsBlock(r.topics,r.ready_lesson),factsBlock(r.facts),exerciseFact(r.exercise),
+  return div('summary',text(r.summary,'p'),topicsBlock(r.topics,r.ready_lesson),probesLine(r.probes),factsBlock(r.facts),exerciseFact(r.exercise),
     r.difficulties?.length>0&&div('note',eyebrow(t('difficult')),text(r.difficulties.join(' · '),'p')),
     r.hypothesis&&div('note',eyebrow(t('hypothesis')),text(r.hypothesis,'p')),
     r.next_step&&div('note',eyebrow(t('nextStep')),text(r.next_step,'p')),r.advice&&div('note',eyebrow(t('advice')),text(r.advice,'p')),

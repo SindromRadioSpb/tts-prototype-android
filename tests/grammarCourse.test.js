@@ -63,8 +63,9 @@ test('a chat without a plan is given the course, and a step of the course opens 
   const tools=createPlanTools({plans:h.plans,recommendations:{},now:h.now});
   const read=()=>tools.call({user_id:'ua',connection_id:'a',scope:'orders'},'read_learning_plan',{},base);
   const none=await read();
-  assert.equal(none.status,'NO_ACTIVE_PLAN');assert.equal(none.ready_program.url,base+'/plan/?view=course');
-  assert.deepEqual(none.ready_program.stages.map(x=>x.title),['Алеф','Алеф+','Бет']);
+  assert.equal(none.status,'NO_ACTIVE_PLAN');assert.equal(none.ready_program.url,base+'/plan/?view=life');
+  assert.equal(none.grammar_program.url,base+'/plan/?view=course');
+  assert.deepEqual(none.grammar_program.stages.map(x=>x.title),['Алеф','Алеф+','Бет']);
   const {program}=Course.program({rows:[],stage:'bet',minutes:30,weekdays:[0,1,2],now:h.now()});
   await h.create(program);
   const out=await read(),{offer}=out.session;

@@ -3,15 +3,16 @@
 // Records the sentences and forms of the grammar pages (Google Cloud TTS, WaveNet, input with vowel marks).
 //   node scripts/premium/grammar-audio.cjs            what is missing or no longer used
 //   GOOGLE_APPLICATION_CREDENTIALS=… node scripts/premium/grammar-audio.cjs --bake
-// Only the authored public text of content/grammar is sent. Existing files are never recorded twice.
+// Only the authored public text of content/grammar and content/life-program is sent. Existing files are never recorded twice.
 const fs=require('node:fs');
 const path=require('node:path');
 const A=require('../../assistant/grammarAudio');
 const {map}=require('../../assistant/mentorLessons');
 const Chapters=require('../../assistant/grammarChapters');
+const Life=require('../../assistant/lifeProgram');
 const MAX_CHARS=20000;
 async function main(){
-  const texts=A.texts(map.topics,[...Chapters.chapters.values()].flatMap(Chapters.texts)),wanted=new Map(texts.map(s=>[A.file(s),A.spoken(s)]));
+  const texts=A.texts(map.topics,[...[...Chapters.chapters.values()].flatMap(Chapters.texts),...Life.texts()]),wanted=new Map(texts.map(s=>[A.file(s),A.spoken(s)]));
   fs.mkdirSync(A.dir,{recursive:true});
   const have=new Set(fs.readdirSync(A.dir));
   const missing=[...wanted].filter(([f])=>!have.has(f)),unused=[...have].filter(f=>!wanted.has(f));

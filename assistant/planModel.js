@@ -2,14 +2,15 @@
 // All inputs crossing the browser / assistant boundary go through the same closed contract.
 const Core = require('../public/plan/program');
 const Lessons=require('./mentorLessons');
+const Life=require('./lifeProgram');
 const {createHash}=require('node:crypto');
 const effort = ['easy','fit','hard','unrated'];
 const outcomes = ['independent','hint','repeat','practised'];
 const stages = ['review','practice','check'];
 const limit = { goals: 12, lessons: 90, pending: 8, journal: 1000, programBytes: 120000, maxMinutes: 180 };
-const goalKeys = ['goal','profession','priority_skills','targets','level','target','topics','minutes','mode','weekdays','start','zone','locale','deadline','preferences'];
+const goalKeys = ['goal','profession','priority_skills','targets','level','target','topics','minutes','mode','weekdays','long_days','long_minutes','start','zone','locale','deadline','preferences'];
 const lessonKeys = ['title','task','skill','keywords','minutes','module','source','link'];
-const resultKeys = ['summary','advice','hypothesis','difficulties','next_step','effort','outcome','minutes','mode','revisit','material','link','topics','ready_lesson'];
+const resultKeys = ['summary','advice','hypothesis','difficulties','next_step','effort','outcome','minutes','mode','revisit','material','link','topics','ready_lesson','probes'];
 const planPattern = /^lp_[0-9a-f]{32}$/;
 const proposalPattern = /^lo_[0-9a-f]{32}$/;
 const entryPattern = /^lj_[0-9a-f]{32}$/;
@@ -47,6 +48,16 @@ function values(input,maxCount,maxChars,key){
 function daysOfWeek(days) {
   if(!Array.isArray(days)||!days.length||days.length>7)fail('BAD_PLAN_INPUT',400,'weekdays');
   return [...new Set(days.map(n=>integer(n,0,6,'weekdays')))].sort();
+}
+// Longer weekdays, for example the days without classes. Without them the program has no such fields.
+function longDays(input){
+  if(!input.long_days?.length)return {};
+  return {long_days:daysOfWeek(input.long_days),long_minutes:integer(input.long_minutes,5,limit.maxMinutes,'long_minutes')};
+}
+// An edit that does not name the longer days keeps them. An empty list removes them together with their time.
+function keepLongDays(program,input,before){
+  if(input.long_days!==undefined||!before.long_days?.length)return;
+  Object.assign(program,longDays({long_days:before.long_days,long_minutes:input.long_minutes??before.long_minutes}));
 }
 function day(value){
   if(typeof value!=='string')fail('BAD_SCHEDULE',400,'start');
@@ -88,7 +99,7 @@ function program(input,now,approvedDeadline='') {
     topics:values(input.topics,10,60,'topics'),
     minutes:integer(input.minutes,5,limit.maxMinutes,'minutes'),
     mode:one(input.mode??'balanced',Core.modes,'mode'),
-    weekdays:daysOfWeek(input.weekdays??[0,1,2,3,4,5,6]),
+    weekdays:daysOfWeek(input.weekdays??[0,1,2,3,4,5,6]),...longDays(input),
     start:day(input.start===undefined?localDay:input.start),zone,
     locale:one(input.locale??'ru',Core.langs,'locale'),
     deadline:input.deadline?day(input.deadline):'',
@@ -122,9 +133,16 @@ function topics(input){
 function readyLesson(input){
   if(input===undefined)return {};
   object(input,['id','stage']);
-  const l=Lessons.lessons.find(x=>x.id===input.id);
+  const l=Life.find(input.id);
   if(!l)fail('BAD_PLAN_INPUT',400,'ready_lesson');
   return {ready_lesson:{id:l.id,title:l.title,stage:integer(input.stage,1,l.stages.length,'ready_lesson'),of:l.stages.length}};
+}
+// Points of an entry check. They are compared with the learner's own earlier check and never become a level.
+function probes(input){
+  if(input===undefined)return {};
+  object(input,Object.keys(Life.PROBES));
+  const list=Object.keys(Life.PROBES).filter(k=>input[k]!==undefined);
+  return list.length?{probes:Object.fromEntries(list.map(k=>[k,integer(input[k],0,Life.PROBES[k],'probes')]))}:{};
 }
 // A session outside a plan step. Time is optional because nobody may have measured it.
 function entry(input){
@@ -144,7 +162,7 @@ function result(input) {
     minutes:integer(input.minutes,1,360,'minutes'),
     mode:one(input.mode,Core.modes,'mode'),
     revisit:values(input.revisit,10,80,'revisit'),material:text(input.material,180,'material'),link:materialLink(input.link),
-    ...topics(input.topics),...readyLesson(input.ready_lesson)
+    ...topics(input.topics),...readyLesson(input.ready_lesson),...probes(input.probes)
   };
 }
 function checkpoint(input) {
@@ -229,8 +247,8 @@ function makeView(row,results,now) {
   const calibration_from=Math.min(log.length,row.calibration_from||0);
   return {id:row.id,revision:row.revision,state,calibration_from,created:row.created_at,updated:row.updated_at,from:row.approved_from,
     today,program:p,identities:identity,log,next,checkpoint,overdue:!!next&&next.date<today,
-    budget:next?Core.budget(checkpoint?.minutes||next.minutes||p.minutes,checkpoint?.mode||p.mode,log.slice(calibration_from),p.targets,
+    budget:next?Core.budget(checkpoint?.minutes||next.minutes||Core.dayMinutes(p,today),checkpoint?.mode||p.mode,log.slice(calibration_from),p.targets,
       Core.channel(next.skill,checkpoint?.sample?.kind)):null};
 }
-module.exports={Core,PlanError,fail,object,integer,one,text,values,daysOfWeek,day,program,result,entry,entryPattern,checkpoint,binding,
+module.exports={keepLongDays,Core,PlanError,fail,object,integer,one,text,values,daysOfWeek,day,program,result,entry,entryPattern,checkpoint,binding,
   materialLink,snapshot,same,guard,spec,makeView,identities,unchanged,limit,planPattern,proposalPattern,effort,outcomes,stages,goalKeys,lessonKeys,resultKeys};

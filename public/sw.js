@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.1133";
+const CACHE_VERSION = "v3.11.1134";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -143,7 +143,7 @@ const PRECACHE_URLS = [
   "/js/subtitle-row-language.js?v=582",
   "/js/subtitle-timing-status.js?v=587",
   "/js/room-media-attach.js?v=796",
-  "/js/study-video-source-ui.js?v=1133",
+  "/js/study-video-source-ui.js?v=1134",
   "/js/youtube-asr.js?v=593",
   "/js/table-source-recovery.js?v=551",
   "/js/learning-material-task.js?v=1048",
@@ -192,7 +192,7 @@ const PRECACHE_URLS = [
   "/db/fresh-media-hall-session.mjs?v=1",
   "/db/fresh-media-snapshot.mjs?v=1",
   "/db/fresh-media-receipt.mjs?v=1",
-  "/js/library-ui.js?v=1133",
+  "/js/library-ui.js?v=1134",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-reader.js?v=912",
@@ -289,7 +289,7 @@ const PRECACHE_URLS = [
   // CLG-P9 — «Дом наставника»: API-only модуль (данные из cloud API, действия через host-adapter)
   "/js/mentor-connection-core.js?v=414",
   "/js/mentor-home.js?v=1108",
-  "/js/mentor-today.js?v=1133",
+  "/js/mentor-today.js?v=1134",
   "/js/lesson-artifact.js",
   // BRR-P1-011 — Reading-Room light morphology-on-tap (reuses the three loaders above;
   // the 3.3 MB Pealim dataset itself stays lazy via the inflection runtime cache).
@@ -401,7 +401,7 @@ const PRECACHE_URLS = [
   // Package bytes, file hand-off and browser save remain separate outcomes.
   "/js/share-service.js",
   "/js/material-actions.js?v=1",
-  "/js/studio-media-karaoke.js?v=1133",
+  "/js/studio-media-karaoke.js?v=1134",
   // Room media player (spec 2026-08-04) — общий паспорт-пайплайн/DOM-хелперы (window.MediaHost).
   // Без precache офлайн-сессия после бампа молча теряет медиа-бар на ОБЕИХ поверхностях.
   "/js/table-presets.js?v=782",
@@ -412,13 +412,13 @@ const PRECACHE_URLS = [
   "/js/world-engine.js?v=908",
   "/js/world-render.js?v=856",
   "/css/world-skin.css?v=908",
-  "/js/app-nav.js?v=1133",
+  "/js/app-nav.js?v=1134",
   // «Гуашь» look (3.11.898): the stylesheet and the one-breath canvas; paintings are fetched on demand
   "/css/lp-gouache.css?v=969",
   "/js/lp-gouache.js?v=907",
   "/js/app-footer.js?v=669",
   "/js/original-title.js?v=657",
-  "/css/app-nav.css?v=1133",
+  "/css/app-nav.css?v=1134",
   "/js/media-host.js?v=1031",
   // Studio Ingest W2-S5a — captions ingest (parser core + YouTube player adapter).
   "/js/captions-parse.js?v=796",
@@ -456,9 +456,9 @@ const PRECACHE_URLS = [
   // i18n
   "/i18n/index.js",
   "/i18n/index.js?v=999",
-  "/i18n/locales/ru.js?v=1133",
-  "/i18n/locales/en.js?v=1133",
-  "/i18n/locales/he.js?v=1133",
+  "/i18n/locales/ru.js?v=1134",
+  "/i18n/locales/en.js?v=1134",
+  "/i18n/locales/he.js?v=1134",
   // Local DB layer (OPFS + wa-sqlite WASM glue)
   "/db/wa-sqlite.mjs",
   "/db/wa-sqlite.wasm",
@@ -475,28 +475,29 @@ const PRECACHE_URLS = [
   "/js/studio-topics.js?v=1009",
   "/js/studio-catalog.js?v=1108",
   "/plan/index.html",
-  "/plan/program.js?v=1133",
-  "/plan/ui.js?v=1133",
-  "/plan/views.js?v=1133",
-  "/plan/journal.js?v=1133",
-  "/plan/today.js?v=1133",
-  "/plan/course.js?v=1133",
-  "/plan/continuity.js?v=1133",
-  "/plan/agenda.js?v=1133",
-  "/plan/position.js?v=1133",
-  "/plan/calendar.js?v=1133",
-  "/plan/adapt.js?v=1133",
-  "/plan/insights.js?v=1133",
-  "/plan/editor.js?v=1133",
-  "/plan/adaptive.js?v=1133",
-  "/plan/picker.js?v=1133",
-  "/plan/excerpt.js?v=1133",
-  "/plan/session.js?v=1133",
-  "/plan/app.js?v=1133",
-  "/plan/plan.css?v=1133",
+  "/plan/program.js?v=1134",
+  "/plan/ui.js?v=1134",
+  "/plan/views.js?v=1134",
+  "/plan/journal.js?v=1134",
+  "/plan/today.js?v=1134",
+  "/plan/course.js?v=1134",
+  "/plan/life.js?v=1134",
+  "/plan/continuity.js?v=1134",
+  "/plan/agenda.js?v=1134",
+  "/plan/position.js?v=1134",
+  "/plan/calendar.js?v=1134",
+  "/plan/adapt.js?v=1134",
+  "/plan/insights.js?v=1134",
+  "/plan/editor.js?v=1134",
+  "/plan/adaptive.js?v=1134",
+  "/plan/picker.js?v=1134",
+  "/plan/excerpt.js?v=1134",
+  "/plan/session.js?v=1134",
+  "/plan/app.js?v=1134",
+  "/plan/plan.css?v=1134",
   "/grammar/index.html",
-  "/grammar/grammar.js?v=1133",
-  "/grammar/grammar.css?v=1133",
+  "/grammar/grammar.js?v=1134",
+  "/grammar/grammar.css?v=1134",
   "/chatgpt/materials.js?v=1094",
   "/chatgpt/studio-picker.js?v=1094",
   "/db/local-db.js?v=1086",

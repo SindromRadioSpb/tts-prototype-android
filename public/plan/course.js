@@ -1,5 +1,5 @@
-import {Core,lang,dictionary,t,el,div,input,p,hint,heading,row,card,badge,button,daysField,weekday,minutes,date,text,progress,fold,info,confirmAction} from './ui.js?v=1133';
-import {timeline} from './editor.js?v=1133';
+import {Core,lang,dictionary,t,el,div,input,p,hint,heading,row,card,badge,button,daysField,weekday,minutes,date,text,progress,fold,info,confirmAction} from './ui.js?v=1134';
+import {timeline} from './editor.js?v=1134';
 
 dictionary({
   course:'Вся грамматика|All grammar|כל הדקדוק',
@@ -22,7 +22,7 @@ dictionary({
   courseDays:'Выберите хотя бы один день недели.|Choose at least one day of the week.|בחרו לפחות יום אחד בשבוע.'
 });
 // An invitation on the first page of a learner without a program.
-export const courseCard=a=>card(heading(t('course')),p(t('courseAbout')),row(button(t('courseOpen'),()=>a.go('course'),'primary','calendar')));
+export const courseCard=a=>card(heading(t('course')),p(t('courseAbout')),row(button(t('courseOpen'),()=>a.go('course'),'secondary','calendar')));
 
 export function coursePage(a){
   const root=div('stack course'),stages=div('lessonGrid'),result=div('stack');

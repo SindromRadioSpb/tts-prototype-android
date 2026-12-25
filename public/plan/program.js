@@ -40,16 +40,16 @@
     const field=(key,re)=>p.getAll(key).length===1&&re.test(p.get(key))?p.get(key):null;
     const open=field('open',/^(?:assistant:ao_[a-f0-9]{24}|plan:pm_[a-f0-9]{32})$/);
     if(url.pathname==='/api/study-guide/room'&&open?.startsWith('assistant:'))return url.pathname+'?'+new URLSearchParams({open});
-    // A grammar topic, some parts of its chapter, or a ready lesson.
+    // A grammar topic, some parts of its chapter, a ready lesson, or one day of a theme.
     if(url.pathname==='/grammar/'){
       const topic=field('topic',/^grammar:[a-z0-9.-]{1,80}$/),part=field('part',/^[a-z-]{1,40}$/),to=field('to',/^[a-z-]{1,40}$/);
       if(!topic||p.has('part')&&!part||p.has('to')&&!(to&&part))invalid();
       return '/grammar/?'+new URLSearchParams({topic,...(part?{part}:{}),...(to?{to}:{})});
     }
     if(url.pathname==='/plan/'){
-      const ready=field('ready',/^[a-z0-9-]{1,80}$/);
-      if(!ready)invalid();
-      return '/plan/?'+new URLSearchParams({ready});
+      const ready=field('ready',/^[a-z0-9-]{1,80}$/),day=field('day',/^[1-9]$/);
+      if(!ready||p.has('day')&&!day)invalid();
+      return '/plan/?'+new URLSearchParams({ready,...(day?{day}:{})});
     }
     if(!['/library.html','/study-library.html'].includes(url.pathname))invalid();
     const text=field('my_text',/^[a-zA-Z0-9_.:-]{1,128}$/);
@@ -87,6 +87,10 @@
     if(url.pathname!=='/library.html'||!(url.searchParams.has('open')||url.searchParams.has('my_text')))return null;
     url.searchParams.set('at',String(line-1));
     return url.pathname+url.search;
+  }
+  // Some weekdays may be longer. The time follows the day of study, not the day the step was planned for.
+  function dayMinutes(program,date){
+    return program.long_days?.includes(new Date(date+'T00:00:00Z').getUTCDay())?program.long_minutes:program.minutes;
   }
   // A completed lesson keeps the day approved for it. Only the remaining sequence moves.
   function shift(program,completed,start,weekdays=program.weekdays){
@@ -225,8 +229,10 @@
     return !!a&&!!b&&['skill','task','link','source'].every(k=>(a[k]||'')===(b[k]||''));
   }
   function changeSet(before,after,completed=0){
-    const metadata=['goal','profession','level','target','topics','preferences','priority_skills','minutes','mode','targets','weekdays','zone','locale','deadline'];
-    const fields=metadata.filter(k=>JSON.stringify(before[k])!==JSON.stringify(after[k]));
+    const metadata=['goal','profession','level','target','topics','preferences','priority_skills','minutes','mode','targets','weekdays','long_days','long_minutes','zone','locale','deadline'];
+    // An empty list and an absent one mean the same.
+    const plain=x=>JSON.stringify(Array.isArray(x)&&!x.length?undefined:x);
+    const fields=metadata.filter(k=>plain(before[k])!==plain(after[k]));
     const body=x=>JSON.stringify([x.title,x.task,x.skill,x.keywords||[],x.minutes??null,x.module||'',x.source||'',x.link||'']);
     const past=before.lessons,future=after.lessons,matched=new Set(),pairs=new Map();
     for(let i=completed;i<future.length;i++){
@@ -251,6 +257,6 @@
     for(let i=completed;i<past.length;i++)if(!matched.has(i))edits.push({kind:'removedStep',from:i});
     return {fields,edits};
   }
-  return Object.freeze({lineLink,feedback,changeSet,sameActivity,defaults:Object.freeze(defaults),repeated,trends,materialLink,modes,levels,skills,langs,dates,today,shift,calibration,budget,
+  return Object.freeze({lineLink,feedback,changeSet,sameActivity,defaults:Object.freeze(defaults),repeated,trends,materialLink,modes,levels,skills,langs,dates,today,dayMinutes,shift,calibration,budget,
     channels:Object.freeze(channels),channel,inChannel,adjustment,followThrough});
 });

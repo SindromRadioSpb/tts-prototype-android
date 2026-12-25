@@ -1,11 +1,14 @@
 import {Core,visibilityInfo,sourceField,lang,localeNames,dictionary,t,el,div,p,hint,heading,eyebrow,row,card,field,area,select,input,
-  button,ref,daysField,weekday,date,minutes,material,text,library,fold,focus,confirmAction,info,fullDate} from './ui.js?v=1133';
+  button,ref,daysField,weekday,date,minutes,material,text,library,fold,focus,confirmAction,info,fullDate} from './ui.js?v=1134';
 
-import {diffPanel} from './continuity.js?v=1133';
-import {agenda} from './agenda.js?v=1133';
-import {picker} from './picker.js?v=1133';
+import {diffPanel} from './continuity.js?v=1134';
+import {agenda} from './agenda.js?v=1134';
+import {picker} from './picker.js?v=1134';
 
 dictionary({
+  longLine:'Больше времени: {0} · {1}|More time: {0} · {1}|יותר זמן: {0} · {1}',
+  longDays:'Дни, когда времени больше|Days with more time|ימים שבהם יש יותר זמן',
+  longTime:'Минут в такие дни|Minutes on those days|דקות בימים האלה',
   profession:'Профессия или сфера занятий|Occupation or field|מקצוע או תחום עיסוק',
   professionHelp:'Необязательно. Учитывается при поиске материалов.|Optional. Used to find relevant materials.|לא חובה. משמש לבחירת חומרים מתאימים.',
   priorities:'Какие навыки важнее всего?|Which skills matter most?|מהן המיומנויות החשובות ביותר?',
@@ -114,6 +117,7 @@ export function profile(program){
   const x=program;
   return div('profile',text(x.goal,'h2'),
     p([t(x.level)+(lang==='he'?' ← ':' → ')+t(x.target),minutes(x.minutes),t(x.mode)].join(' · ')),
+    x.long_days?.length>0&&hint(t('longLine',x.long_days.map(weekday).join(', '),minutes(x.long_minutes))),
     hint([x.weekdays.map(weekday).join(', '),x.zone,localeNames[x.locale]].join(' · ')),
     x.deadline&&p(t('deadline')+' · '+date(x.deadline,null,true),'hint'),
     x.profession&&text(x.profession,'p'),x.priority_skills?.length>0&&p(x.priority_skills.map(k=>t(k)).join(' · ')),
@@ -124,7 +128,7 @@ export function timeline(program,n=0,full=false,printMode=false){
   return el('ol',{class:'timeline'},program.lessons.map((x,i)=>
     el('li',{class:i===n?'upcoming':i<n?'studied':''},
       div('date',el('time',{datetime:x.date},date(x.date,null,true)),el('span',{},t(i<n?'alreadyDone':i===n?'next':'coming'))),
-      div('grow',x.module&&text(x.module,'span','eyebrow'),text(x.title,'h3'),hint([t('lesson',i+1),t(x.skill),minutes(x.minutes||program.minutes)].join(' · ')),
+      div('grow',x.module&&text(x.module,'span','eyebrow'),text(x.title,'h3'),hint([t('lesson',i+1),t(x.skill),minutes(x.minutes||Core.dayMinutes(program,x.date))].join(' · ')),
         x.task!==x.title&&(!printMode&&x.task.length>145?fold(t('fullTask'),text(x.task,'p')):text(x.task,'p')),full&&x.keywords?.length>0&&text(x.keywords.join(' · '),'p','hint'),
         material(x.source,x.link)))));
 }
@@ -250,6 +254,8 @@ export function editor(a,{edit=false,offer=null,withMaterial=false,privateDraft=
   const pref=area('preferences',original.preferences,360,2);
   const mode=select('mode',original.mode,Core.modes);
   const time=input('minutes',original.minutes,{type:'number',required:true,min:5,max:180,inputmode:'numeric'});
+  const longTime=input('long_minutes',original.long_minutes,{type:'number',min:5,max:180,inputmode:'numeric'});
+  const longer=()=>{const long_days=new FormData(form).getAll('long_days').map(Number);return {long_days,...(long_days.length?{long_minutes:longTime.value===''?'':+longTime.value}:{})};};
   const first=privateDraft?original.start:n?original.lessons[n]?.date||[locked.at(-1).date,v.today].sort().at(-1):original.start;
   const start=dayInput('start',first,locked.at(-1)?.date);
   const deadline=dayInput('deadline',original.deadline,'2000-01-01',false);
@@ -306,7 +312,7 @@ export function editor(a,{edit=false,offer=null,withMaterial=false,privateDraft=
     const fields={goal:goal.value,profession:occupation.value,priority_skills:selectedSkills(),targets,
       level:level.value,target:target.value,preferences:pref.value,minutes:time.value,mode:mode.value,
       topics:Array.isArray(original.topics)&&topics.value===original.topics.join(', ')?original.topics:topics.value,
-      weekdays:pickDays(form),start:start.value,zone:zone.value,locale:locale.value,deadline:deadline.value,
+      weekdays:pickDays(form),...longer(),start:start.value,zone:zone.value,locale:locale.value,deadline:deadline.value,
       paste:bulk.value,lessons,...(restoreFrom||privateDraft?.fields.restore_from?{restore_from:restoreFrom||privateDraft.fields.restore_from}:{})};
     a.command({action:'save_draft',plan:privateDraft?.base||ref(v),fields,
       ...(privateDraft&&!copy?{draft:ref(privateDraft)}:{})},'today');
@@ -319,7 +325,7 @@ export function editor(a,{edit=false,offer=null,withMaterial=false,privateDraft=
     priorities,field(t('preferences'),pref,t('preferencesHint')));
   more.open=!!(original.profession||original.preferences||original.topics.length||original.priority_skills?.length);
   const datesBox=fold(t('datesMore'),div('fields',field(t(n?'nextFrom':'fromDay'),start),field(t('deadline'),deadline)),
-    daysField(original.weekdays),hint(t('scheduleHint')),div('fields',field(t('zone'),zone),field(t('locale'),locale)));
+    daysField(original.weekdays),daysField(original.long_days||[],'long_days',t('longDays')),div('fields',field(t('longTime'),longTime)),hint(t('scheduleHint')),div('fields',field(t('zone'),zone),field(t('locale'),locale)));
   datesBox.open=!!(edit||offer||privateDraft||original.deadline);
   form.append(div('intro',div('spread',eyebrow(offer?t('proposals'):t('title')),button(t('cancel'),close,'quiet','close')),heading(t(offer?'adjust':edit?'edit':'setGoal'),1),
     offer&&info(t('pendingUntil',offer.client,fullDate(offer.expires)),edit&&p(t('changeRemaining'))),
@@ -346,6 +352,8 @@ export function editor(a,{edit=false,offer=null,withMaterial=false,privateDraft=
     if(!tags)return;
     const weekdays=pickDays(form);
     if(!weekdays.length)return invalid(form.querySelector('[name=weekdays]'),t('chooseDays'));
+    const more=longer();
+    if(more.long_days.length&&!more.long_minutes)return invalid(longTime,t('emptyField'));
     const future=[];
     for(const entry of entries){
       const x=entry.data();if(!x)return;future.push(x);
@@ -357,7 +365,7 @@ export function editor(a,{edit=false,offer=null,withMaterial=false,privateDraft=
     if(deadline.value&&deadline.value<first&&deadline.value!==v?.program.deadline)return invalid(deadline,t('datesWrong'));
     const targets=configured();if(!targets)return;
     const program={goal:goal.value.trim(),profession:occupation.value.trim(),priority_skills:selectedSkills(),targets,level:level.value,target:target.value,topics:tags,preferences:pref.value.trim(),
-      minutes:+time.value,mode:mode.value,start:first,deadline:deadline.value,weekdays,zone:zone.value,locale:locale.value,
+      minutes:+time.value,mode:mode.value,start:first,deadline:deadline.value,weekdays,...more,zone:zone.value,locale:locale.value,
       lessons:[...locked.map(strip),...future]};
     const view={...program,lessons:[...locked,...future.map((x,i)=>({...x,date:dates[i]}))]};
     const command={action:edit?'edit':'create',program,...(edit?{plan:ref(v),next_start:start.value}:{current:a.board.active}),

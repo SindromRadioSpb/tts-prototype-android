@@ -1,16 +1,17 @@
 import {Core,lang,dictionary,t,el,div,p,hint,heading,eyebrow,row,card,badge,button,link,ref,date,fullDate,minutes,material,text,
-  library,fold,progress,info,confirmAction,icon} from './ui.js?v=1133';
-import {editor,profile,schedule,timeline,deadlineWarning} from './editor.js?v=1133';
-import {session,wrap,chat,chatPanel,resultSummary,sampleNote,clearCheckpoint} from './session.js?v=1133';
+  library,fold,progress,info,confirmAction,icon} from './ui.js?v=1134';
+import {editor,profile,schedule,timeline,deadlineWarning} from './editor.js?v=1134';
+import {session,wrap,chat,chatPanel,resultSummary,sampleNote,clearCheckpoint} from './session.js?v=1134';
 
-import {diffPanel,historyList,draftList,fromVersion} from './continuity.js?v=1133';
-import {jumpLink} from './position.js?v=1133';
-import {journalCard,journalOffer} from './journal.js?v=1133';
-import {sessionPanel,lessonsPage,studyLink} from './today.js?v=1133';
-import {coursePage,courseCard} from './course.js?v=1133';
-import {calendar} from './calendar.js?v=1133';
-import {reviewPanel,timelineStats,patterns} from './insights.js?v=1133';
-import {channelSelector,changeHint} from './adaptive.js?v=1133';
+import {diffPanel,historyList,draftList,fromVersion} from './continuity.js?v=1134';
+import {jumpLink} from './position.js?v=1134';
+import {journalCard,journalOffer} from './journal.js?v=1134';
+import {sessionPanel,lessonsPage,studyLink} from './today.js?v=1134';
+import {coursePage,courseCard} from './course.js?v=1134';
+import {calendar} from './calendar.js?v=1134';
+import {lifePage,lifeCard,checksCard} from './life.js?v=1134';
+import {reviewPanel,timelineStats,patterns} from './insights.js?v=1134';
+import {channelSelector,changeHint} from './adaptive.js?v=1134';
 
 dictionary({
   welcome:'Иврит в вашем ритме|Hebrew at your pace|עברית בקצב שלכם',
@@ -149,7 +150,8 @@ function nextPanel(a,v){
           hint(t('savedAt',fullDate(ck.at))),jumpLink(ck),sampleNote(ck.sample,ck.measurement),button(t('clearPlace'),()=>clearCheckpoint(a,v),'quiet red')),
         v.overdue&&info(t('missed',date(next.date,null,true))),next.date>v.today&&p(t('early',date(next.date,null,true))),
         material(ck?ck.material:next.source,ck?ck.link:next.link),
-        div('dayBudget',...['review','practice','check'].map(k=>div('allocation',el('strong',{},minutes(v.budget[k])),hint(t(k))))),
+        // A day of the life program has its own parts with their own minutes.
+        !/[?&]ready=life-/.test(next.link||'')&&div('dayBudget',...['review','practice','check'].map(k=>div('allocation',el('strong',{},minutes(v.budget[k])),hint(t(k))))),
         v.budget.review_reason&&hint(t(({exercise:'moreExercise',repeat:'moreRepeat',difficulty:'moreHard'})[v.budget.review_reason])),
         row(v.budget.minutes>5&&button(t('quick'),()=>a.open('study',()=>session(a,v,{quick:true})),'secondary','play'),
           button(t((ck?.link||ck?.material||next.link||next.source)?'chooseOther':'pick'),
@@ -164,7 +166,7 @@ function nextPanel(a,v){
         rest.length>0&&card(heading(t('upcoming')),rest.map(x=>div('brief',el('time',{datetime:x.date},date(x.date)),text(x.title)))))));
 }
 function today(a,v){
-  if(!v)return div('stack',waitingResults(a),proposals(a),sessionPanel(a),courseCard(a),journalCard(a,3),goalInvite(a));
+  if(!v)return div('stack',waitingResults(a),proposals(a),sessionPanel(a),lifeCard(a),courseCard(a),journalCard(a,3),goalInvite(a));
   if(v.state==='paused')return div('stack',waitingResults(a),heading(t('paused'),1),card(profile(v.program),hint(t('pausedHint')),activate(a,v)),lastLine(v));
   if(v.next)return div('stack',waitingResults(a),proposals(a),nextPanel(a,v));
   // A finished or empty program does not stop studying.
@@ -172,7 +174,7 @@ function today(a,v){
   return div('stack',waitingResults(a),proposals(a),hero(eyebrow(t(v.state)),text(v.program.goal,'h1','goalHeadline'),p(t(done?'doneHint':'noLessons'),'welcomeText'),
     row(button(t('addSteps'),()=>editActive(a),'accent','list-add'),
       done?button(t('viewResults'),()=>a.go('results'),'ghost','chart'):button(t('viewProgram'),()=>a.go('program'),'ghost','calendar'))),
-    done&&courseCard(a),sessionPanel(a),v.program.goal.length>52&&card(eyebrow(t('yourGoal')),text(v.program.goal,'p')),
+    done&&[lifeCard(a),courseCard(a)],sessionPanel(a),v.program.goal.length>52&&card(eyebrow(t('yourGoal')),text(v.program.goal,'p')),
     div('grid',lastLine(v)||card(heading(t('together')),hint(t('chatIntro')),chat(a,t('design'))),
       card(heading(t('myMaterials')),library(),done&&button(t('newPlan'),()=>newPlan(a),'secondary'))));
 }
@@ -243,7 +245,7 @@ function results(a,v){
       a.command({action:'undo',plan:ref(v),lesson_id:last.lesson_id},'results');
   },'quiet red'));
   return div('stack',div('intro',heading(t('results'),1),text(v.program.goal,'p')),
-    last&&metrics(v),div('dashboard',div('stack',last&&timelineStats(v),last&&patterns(v),reviewPanel(a)),
+    last&&metrics(v),checksCard([...v.log,...(a.board.journal||[])].sort((x,y)=>String(x.at).localeCompare(String(y.at)))),div('dashboard',div('stack',last&&timelineStats(v),last&&patterns(v),reviewPanel(a)),
       div('stack',last&&skills(v),calibration(a,v))),
     (last||!a.board.journal?.length)&&card(div('spread',heading(t('history')),undo),last?history(v):hint(t('noResults'))),journalCard(a));
 }
@@ -301,6 +303,7 @@ export function mainPage(a){
   if(a.board.version&&v)return comparePage(a,v,a.board.version);
   if(a.tab==='settings')return settings(a,v);
   if(a.tab==='lessons')return lessonsPage(a);
+  if(a.tab==='life')return lifePage(a);
   if(a.tab==='course')return coursePage(a);
   if(a.tab==='today'){
     if(!a.board.drafts?.length)return today(a,v);
@@ -308,7 +311,7 @@ export function mainPage(a){
     if(!v)return div('stack',work,today(a,v));
     return div('stack',fold(t('myDrafts')+' · '+a.board.drafts.length,work),today(a,v));
   }
-  if(!v)return a.tab==='results'&&a.board.journal?.length?div('stack',heading(t('results'),1),journalCard(a)):
+  if(!v)return a.tab==='results'&&a.board.journal?.length?div('stack',heading(t('results'),1),checksCard([...a.board.journal].reverse()),journalCard(a)):
     div('stack',heading(t(a.tab),1),info(t('empty')),welcome(a));
   return a.tab==='program'?program(a,v):results(a,v);
 }

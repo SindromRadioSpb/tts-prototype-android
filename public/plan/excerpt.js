@@ -1,4 +1,4 @@
-import {Core,t,dictionary,el,div,p,hint,heading,row,button,link,text,select,field,input,fold,storage} from './ui.js?v=1133';
+import {Core,t,dictionary,el,div,p,hint,heading,row,button,link,text,select,field,input,fold,storage} from './ui.js?v=1134';
 
 // A piece of a public video for the time at hand. The Reading room plays exactly this piece.
 dictionary({
@@ -27,16 +27,15 @@ const KEY='plan.clip.level';
 const length=s=>s<60?t('clipSeconds',s):t('clipLength',Math.floor(s/60),s%60);
 export const clipLine=x=>el('p',{class:'clipFacts'},t('clipFacts',x.start,x.end,length(x.seconds),t(x.pace)));
 
-export function clipCard({minutes,level}){
-  const root=el('section',{class:'panel clip','aria-labelledby':'clipTitle'}),status=el('p',{role:'status',class:'hint'});
+export function clipCard({minutes,level,topic:about='',first=0}){
+  const root=el('section',{class:'panel clip','aria-label':t('clipTitle')}),status=el('p',{role:'status',class:'hint'});
   const LEVELS=Core.levels,saved=storage.get(KEY);
   let skip=0,ticket=0;
   const levels=select('clipLevel',level||(LEVELS.includes(saved)?saved:'alef_plus'),LEVELS,t,()=>{storage.put(KEY,levels.value);load();});
-  const topic=input('clipTopic','',{type:'search',maxlength:60,onkeydown:e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();load();}}});
+  const topic=input('clipTopic',about,{type:'search',maxlength:60,onkeydown:e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();load();}}});
   const body=div('stack');
   root.append(heading(t('clipTitle')),body,status,fold(t('clipSet'),div('fields',field(t('clipLevel'),levels),field(t('clipTopic'),topic,t('clipTopicHelp'))),
     row(button(t('clipFind'),()=>load(),'secondary','search')),hint(t('clipScale'))));
-  root.querySelector('h2').id='clipTitle';
   async function load(from=0){
     const n=++ticket;
     skip=from;status.textContent='';root.setAttribute('aria-busy','true');
@@ -55,7 +54,7 @@ export function clipCard({minutes,level}){
     body.replaceChildren(text(x.title,'h3'),clipLine(x),hint(t('clipCommon',x.common_words_pct)+(x.topic_lines>0?' · '+t('clipSaid',x.topic_lines):'')),p(t('clipHow')),
       row(link(t('clipWatch'),x.path,'btn accent','play'),data.total>skip+1&&button(t('clipNext'),()=>load(skip+1),'secondary')));
   }
-  queueMicrotask(()=>load());
+  queueMicrotask(()=>load(first));
   return root;
 }
 

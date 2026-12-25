@@ -8,10 +8,6 @@
 .topicCard>.hebrewName{color:var(--muted);font-family:NotoHeb,system-ui,sans-serif;justify-self:start}
 .topicCard>.chips{grid-column:2;margin-block-start:4px}
 .titleHe{align-self:flex-start;font-size:1.3rem;color:var(--muted)}
-.sentence{display:grid;grid-template-columns:44px minmax(0,1fr);gap:4px 12px;align-items:center}
-.sentence>.pair{min-width:0}
-.play{display:inline-flex;align-items:center;justify-content:center;inline-size:44px;block-size:44px;border-radius:50%;color:var(--sea);border:1px solid var(--stroke);background:var(--paper)}
-.play:hover,.play[aria-pressed=true]{background:var(--pale);border-color:var(--sea)}
 .play.quietPlay{border-color:transparent;background:none;inline-size:40px;block-size:40px}
 .play.quietPlay:hover,.play.quietPlay[aria-pressed=true]{background:var(--pale)}
 table.forms td .play{vertical-align:middle;margin-inline-start:4px}
@@ -51,8 +47,6 @@ table.forms td .play{vertical-align:middle;margin-inline-start:4px}
 @media(max-width:560px){.forms.matrix :is(th,td){padding:8px 7px}.forms.matrix td{min-width:0}.formCell{font-size:1.08rem}}
 .forms.matrix :is(th,td){overflow-wrap:normal;word-break:normal}
 .forms.matrix tbody th{position:sticky;inset-inline-start:0;background:var(--paper);min-width:54px}
-.play.sayForm{inline-size:auto;block-size:auto;min-block-size:40px;padding:2px 6px;margin:0;border-radius:9px;border-color:transparent;background:none;color:var(--ink)}
-.play.sayForm:hover,.play.sayForm[aria-pressed=true]{background:var(--pale)}
 .gridTask{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:10px 22px}
 .gridTask label{display:grid;grid-template-columns:58px minmax(0,1fr) minmax(76px,auto);gap:10px;align-items:center}
 .gridTask input[data-ok=true]{border-color:var(--sea);background:var(--pale)}

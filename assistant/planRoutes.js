@@ -12,6 +12,7 @@ const Audio=require('./grammarAudio');
 const Chapters=require('./grammarChapters');
 const {createGrammarReports}=require('./grammarReports');
 const Course=require('./grammarCourse');
+const Life=require('./lifeProgram');
 const {limit:limits,integer,PlanError,guard,snapshot,object,program,materialLink,fail}=require('./planModel');
 
 function mount({app,gate,limiter,selectionLimiter,json,db,origin,studyProfile,publicDirectory,guides,videoExcerpts,spokenForms}) {
@@ -53,8 +54,13 @@ function mount({app,gate,limiter,selectionLimiter,json,db,origin,studyProfile,pu
   }));
   const ready=({id,level,title,title_he,goal})=>({id,level,title,title_he,goal});
   // Public study content for a session without a chat: the same cards and lessons that assistants use.
-  app.get(api+'/practice',limiter,handler(false,async(_user,req)=>{
+  app.get(api+'/practice',limiter,handler(false,async(user,req)=>{
     const {lesson}=req.query;
+    const theme=typeof lesson==='string'&&Life.page(lesson);
+    if(theme){
+      const {plan,journal}=await plans.ownerState(user),adjust=Life.adjust(memory(plan,journal,Date.now()).list);
+      return {ok:true,lesson:theme,adjust,hears:Life.hears(plan?.program.level,adjust)};
+    }
     if(lesson!==undefined){
       const found=Lessons.lessons.find(l=>l.id===lesson);
       if(!found)fail('PRACTICE_NOT_FOUND',404);
@@ -87,6 +93,14 @@ function mount({app,gate,limiter,selectionLimiter,json,db,origin,studyProfile,pu
     const days=weekdays===undefined?undefined:String(weekdays).split(',').map(Number);
     const made=Course.program({rows,stage,minutes:time,reads,weekdays:days,zone,locale,start,now:Date.now()});
     return {...out,program:made?program(made.program,Date.now()):null,left:made?.left||0};
+  }));
+  // «Иврит для жизни и учёбы» with the chosen days and time. Passed days are not planned again.
+  app.get(api+'/life',limiter,handler(false,async(user,req)=>{
+    const {minutes='25',level='alef_plus',weekdays,long_days,long_minutes='50',zone,locale,start}=req.query;
+    const days=x=>x?String(x).split(',').map(Number):[],done=Course.covered(await plans.passed(user)),{plan}=await plans.ownerState(user);
+    const made=weekdays?Life.program({done,level,yael:req.query.yael==='1',minutes:Number(minutes),weekdays:days(weekdays),long_days:days(long_days),long_minutes:Number(long_minutes),zone,locale,start,now:Date.now()}):null;
+    return {ok:true,...Life.progress(done),outline:Life.outline().map(x=>({...x,passed:Life.get(x.id).stages.every((_,i)=>done.has(Life.unit(x.id,i+1)))})),
+      running:!!plan?.next&&plan.program.goal===Life.TITLE,program:made?program(made,Date.now()):null};
   }));
   // The grammar pages are open to everyone and hold no learner data.
   const said=he=>({he,plain:Chapters.spell(he),audio:Audio.url(he)});
