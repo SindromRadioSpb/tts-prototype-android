@@ -1,8 +1,8 @@
-import {Core,lang,dictionary,t,el,div,area,input,p,hint,heading,eyebrow,row,card,badge,button,link,select,field,daysField,weekday,minutes,date,text,progress,fold,info,confirmAction} from './ui.js?v=1134';
-import {timeline} from './editor.js?v=1134';
-import {exercise,hebrew,ru,sound,finish,topicHref,openPractice} from './today.js?v=1134';
-import {PROBES} from './journal.js?v=1134';
-import {clipCard} from './excerpt.js?v=1134';
+import {Core,lang,dictionary,t,el,div,area,input,p,hint,heading,eyebrow,row,card,badge,button,link,select,field,daysField,weekday,minutes,date,text,progress,fold,info,confirmAction} from './ui.js?v=1135';
+import {timeline} from './editor.js?v=1135';
+import {exercise,hebrew,ru,sound,finish,topicHref,openPractice} from './today.js?v=1135';
+import {PROBES} from './journal.js?v=1135';
+import {clipCard} from './excerpt.js?v=1135';
 
 // «Иврит для жизни и учёбы»: the choice of days and time, one day of a theme, and the points of the checks.
 dictionary({
@@ -134,7 +134,7 @@ export function dayPage(a,{lesson:x,adjust={},hears},day,started){
       });
     };
     return [ru(l.task),
-      l.video&&clipCard({minutes:l.video.minutes,level:hears,topic:l.video.query,first:e.extra?1:0}),
+      l.video&&clipCard({minutes:l.video.minutes,level:hears,situation:l.video.query,first:e.extra?1:0}),
       l.phrases&&div('stack',l.phrases.some(h=>h.f)&&hint(t('forHer')),l.phrases.map(h=>div('sentence',div('sounds',h.audio.map((url,i)=>sound(url,i?h.f:h.he))),
         div('pair',hebrew(h.f?h.he+' / '+h.f:h.he),text(h.translit,'p','hint'),text(h.ru,'p'))))),
       l.listen&&(l.listen.every(h=>h.audio)?[div('actions',l.listen.map((h,i)=>div('line',sound(h.audio,t('lineNo',i+1)),el('span',{'aria-hidden':'true'},String(i+1))))),

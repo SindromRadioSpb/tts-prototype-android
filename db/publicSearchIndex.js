@@ -90,13 +90,14 @@ function createPublicSearchIndex({filename, dataDir, maxHotBytes=24*1024*1024, m
       return call('forms',{queries});
     };
     // Which part of which video fits the time and the level. Positions and counts, never the transcript.
-    search.passages=async ({seconds,level='alef_plus',query='',limit=3,skip=0,works}={})=>{
+    search.passages=async ({seconds,level='alef_plus',query='',words,limit=3,skip=0,works}={})=>{
       const topic=topicTerms(query);
       if (!Number.isInteger(seconds) || seconds<20 || seconds>600 || !LEVELS.includes(level) || typeof query!=='string' || query.length>100 ||
+          (words!==undefined && (query || !Array.isArray(words) || !words.length || words.length>12 || words.some(w=>typeof w!=='string' || !/^[א-ת]{2,}$/.test(w)))) ||
           (query.trim() && !topic.length) || !Number.isInteger(limit) || limit<1 || limit>12 || !Number.isInteger(skip) || skip<0 || skip>600 ||
           (works!==undefined && (!Array.isArray(works) || works.length>40 || works.some(x=>!/^[0-9a-f]{64}$/.test(x)))))
         return {ok:false,error:'BAD_PASSAGE_REQUEST'};
-      return call('passages',{topic:topic.map(t=>t.ranges),titles:topic.map(t=>t.title),works,options:{seconds,level,limit,skip}});
+      return call('passages',{topic:topic.map(t=>t.ranges),titles:topic.map(t=>t.title),words:words?.map(w=>topicTerms(w)[0].ranges),works,options:{seconds,level,limit,skip}});
     };
     search.prepare=prepare;
     return search;

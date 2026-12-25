@@ -79,13 +79,16 @@ function windows(rows,seconds){
 // The load each level asks for. Measured on the public library in December 2026: half of its
 // two-minute windows lie between -0.4 and 0.3, and the easiest three percent below -1.3.
 const AIM={start:-1.9,alef:-1.4,alef_plus:-.9,bet:-.45,bet_plus:-.2,gimel:.05,dalet:.3,he:.5,vav:.75};
-// docs: [{item,rows,hits?}] — hits are the line numbers where the topic is mentioned.
+// docs: [{item,rows,hits?,words?}] — hits are the line numbers where the topic is mentioned.
+// words describe a situation: one list of line numbers per word. There the number of different words counts,
+// because one common word such as «time» occurs in talk about anything.
 function choose(docs,{seconds,level='alef_plus',limit=3,skip=0,topic=false}){
   const all=[];
   for(const doc of docs){
     const sum=doc.rows.reduce((n,r)=>({a:n.a+r.a,w:n.w+r.w}),{a:0,w:0}),whole=sum.w?sum.a/sum.w*100:0;
     for(const w of windows(doc.rows,seconds)){
-      const said=doc.hits?doc.hits.filter(n=>n>=w.from&&n<=w.to).length:0;
+      const inside=n=>n>=w.from&&n<=w.to;
+      const said=doc.words?doc.words.filter(x=>x.some(inside)).length:doc.hits?doc.hits.filter(inside).length:0;
       if(topic&&!said&&!doc.titled)continue;
       all.push({...w,item:doc.item,said,titled:!!doc.titled,about:Math.max(w.affairs,whole)});
     }
@@ -96,8 +99,9 @@ function choose(docs,{seconds,level='alef_plus',limit=3,skip=0,topic=false}){
   // The frequency list comes from this library, where «government» is a common word. For a beginner it is not,
   // so below gimel such words of the excerpt count as rare ones. A learner who named the subject has chosen it.
   const plain=topic||LEVELS.indexOf(level)>=LEVELS.indexOf('gimel');
+  const most=docs.some(d=>d.words)?6:3;
   const load=x=>plain?x.load:x.load+x.affairs/14;
-  const score=x=>(load(x)>want?1:.4)*Math.abs(load(x)-want)-Math.min(3,x.said)*.35-(x.titled?.5:0);
+  const score=x=>(load(x)>want?1:.4)*Math.abs(load(x)-want)-Math.min(most,x.said)*.35-(x.titled?.5:0);
   all.sort((a,b)=>score(a)-score(b)||String(b.item.published_at).localeCompare(String(a.item.published_at)));
   // One place per video, and the same programme does not take the whole page.
   const seen=new Set(),picked=[],shows=new Map();

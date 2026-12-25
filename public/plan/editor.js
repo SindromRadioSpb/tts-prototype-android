@@ -1,9 +1,9 @@
 import {Core,visibilityInfo,sourceField,lang,localeNames,dictionary,t,el,div,p,hint,heading,eyebrow,row,card,field,area,select,input,
-  button,ref,daysField,weekday,date,minutes,material,text,library,fold,focus,confirmAction,info,fullDate} from './ui.js?v=1134';
+  button,ref,daysField,weekday,date,minutes,material,text,library,fold,focus,confirmAction,info,fullDate} from './ui.js?v=1135';
 
-import {diffPanel} from './continuity.js?v=1134';
-import {agenda} from './agenda.js?v=1134';
-import {picker} from './picker.js?v=1134';
+import {diffPanel} from './continuity.js?v=1135';
+import {agenda} from './agenda.js?v=1135';
+import {picker} from './picker.js?v=1135';
 
 dictionary({
   longLine:'Больше времени: {0} · {1}|More time: {0} · {1}|יותר זמן: {0} · {1}',

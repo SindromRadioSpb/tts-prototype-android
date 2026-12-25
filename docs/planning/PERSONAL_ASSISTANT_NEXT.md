@@ -1,6 +1,6 @@
 # Персональный ассистент: с чего начать следующую сессию
 
-Состояние на 26 декабря 2026, версия на сайте **3.11.1134**. Канон решений — [PERSONAL_ASSISTANT.md](PERSONAL_ASSISTANT.md). Ошибки и уроки — [PERSONAL_ASSISTANT_LESSONS.md](PERSONAL_ASSISTANT_LESSONS.md).
+Состояние на 26 декабря 2026, версия на сайте **3.11.1135**. Канон решений — [PERSONAL_ASSISTANT.md](PERSONAL_ASSISTANT.md). Ошибки и уроки — [PERSONAL_ASSISTANT_LESSONS.md](PERSONAL_ASSISTANT_LESSONS.md).
 
 **Весь план со статусами и очередями:** [PERSONAL_ASSISTANT_MASTER_PLAN.md](PERSONAL_ASSISTANT_MASTER_PLAN.md).
 

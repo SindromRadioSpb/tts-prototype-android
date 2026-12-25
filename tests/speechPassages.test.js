@@ -57,6 +57,9 @@ test('every subject is open to a beginner when the excerpt itself is easy enough
   assert.equal(P.subject(P.choose(docs,{seconds:50,level:'alef_plus',limit:3}).items.find(x=>x.item.slug==='s1').about),'public_affairs');
   docs[0].hits=[3,4,5];
   assert.deepEqual(order(docs,{level:'alef_plus',topic:true}),['s1']);
+  // For a situation several different words count more than one word many times.
+  const near=[doc(1,everyday),doc(2,everyday)];near[0].words=[[0,1,2,3,4,5,6,7,8,9],[],[]];near[1].words=[[2],[3],[4]];
+  assert.deepEqual(order(near,{level:'alef_plus',topic:true}),['s2','s1']);
   // A grave title changes nothing.
   const score=t=>order([doc(1,everyday,t),doc(2,everyday,'Рынок')],{level:'bet'});
   assert.deepEqual(score('На войне'),score('На рынке'));
@@ -76,6 +79,11 @@ test('the public index measures videos once, answers without text and drops with
   assert.equal((await ask({query:'Хайфа'})).total,3);
   assert.equal((await ask({query:'חיפה'})).total,3);
   assert.equal((await ask({query:'крокодил'})).total,0);
+  // A situation: any of its words is enough, and the answer counts the different ones.
+  const heard=await ask({words:['חיפה','תנין']});
+  assert.equal(heard.total,3);assert.equal(heard.items[0].said,1);
+  assert.equal((await ask({words:['תנין']})).total,0);
+  for(const bad of [{words:[]},{words:['x']},{words:['חיפה'],query:'Хайфа'}])assert.equal((await ask(bad)).ok,false);
   assert.equal((await ask({works:[r.items[2].snapshot]})).items[0].work,r.items[2].work);
   for(const bad of [{seconds:5},{level:'x'},{query:'!!!'},{limit:50},{works:['x']}])assert.equal((await ask(bad)).ok,false);
   const reads=(await index.stats()).reads;
@@ -97,6 +105,12 @@ test('the chat gets a place, a link and, when allowed, a handle for the lines; t
   assert.match(link,/at=10&to=25$/);
   await e.tool({minutes:20,cursor:'clip.1'},'https://site.test');assert.equal(asked[1].skip,1);
   assert.equal((await e.tool({minutes:20},'x')).level_assumed,true);
+  // A theme of the program stands for the words of its situation.
+  const situation=createVideoExcerpts(async o=>{asked.push(o);return {ok:true,total:1,items:[{...x,said:4}]};});
+  const themed=await situation.tool({minutes:20,query:'life-meet-time'},'https://site.test');
+  assert.ok(asked.at(-1).words.includes('שעה'));assert.equal(asked.at(-1).query,undefined);
+  assert.equal(themed.items[0].situation_words,4);assert.equal(themed.items[0].topic_lines,undefined);assert.match(themed.instruction,/words of today’s situation/);
+  assert.equal((await situation.tool({minutes:20,query:'life-none'},'x')).error,'BAD_EXCERPT_REQUEST');
   for(const bad of [{kind:'text',minutes:20},{minutes:20,topic:'x'},{minutes:3},{minutes:20,cursor:'zzz'},{cursor:'clip.2'}])
     assert.equal((await e.tool(bad,'x')).error,'BAD_EXCERPT_REQUEST');
   assert.equal(r.items[0].material_id,undefined);assert.match(r.instruction,/no transcript for you/);assert.equal(r.clips,undefined);

@@ -1,12 +1,12 @@
 import {Core,visibilityInfo,sourceField,dictionary,t,el,div,p,hint,heading,eyebrow,row,card,field,area,select,input,button,ref,minutes,material,text,
-  link,fold,focus,copyPrompt,info,fullDate,confirmAction} from './ui.js?v=1134';
-import {attemptChooser,exerciseFact,reviewLink} from './insights.js?v=1134';
-import {readingPosition} from './position.js?v=1134';
-import {adapt} from './adapt.js?v=1134';
-import {splitList,ready,canonicalAddress,editor} from './editor.js?v=1134';
-import {picker} from './picker.js?v=1134';
-import {factsBlock,topicsBlock,reviewBlock,probesLine} from './journal.js?v=1134';
-import {changeHint,portionBox} from './adaptive.js?v=1134';
+  link,fold,focus,copyPrompt,info,fullDate,confirmAction} from './ui.js?v=1135';
+import {attemptChooser,exerciseFact,reviewLink} from './insights.js?v=1135';
+import {readingPosition} from './position.js?v=1135';
+import {adapt} from './adapt.js?v=1135';
+import {splitList,ready,canonicalAddress,editor} from './editor.js?v=1135';
+import {picker} from './picker.js?v=1135';
+import {factsBlock,topicsBlock,reviewBlock,probesLine} from './journal.js?v=1135';
+import {changeHint,portionBox} from './adaptive.js?v=1135';
 
 dictionary({
   timeOptions:'Выберите длительность занятия|Choose a session length|בחירת משך מפגש',

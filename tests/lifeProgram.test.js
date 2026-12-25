@@ -47,10 +47,13 @@ test('every theme is complete and points at chapters that exist',()=>{
   }
 });
 test('Hebrew has vowel marks and one form of writing, and everything to hear is recorded',()=>{
-  for(const s of strings([Life.themes,Life.checks]).filter(s=>/[א-ת]/.test(s))){
+  for(const s of strings([Life.themes.map(({video,...t})=>t),Life.checks]).filter(s=>/[א-ת]/.test(s))){
     assert.equal(s,s.normalize('NFC'),s);
     for(const w of s.match(/[\u0590-\u05ff]+/g))if((w.match(/[א-ת]/g)||[]).length>2)assert.match(w,/[\u05b0-\u05bc]/,w+' in '+s);
   }
+  // Words for the search are written as in captions, without marks.
+  for(const t of Life.themes){const w=Life.clipWords('life-'+t.id);assert.ok(w.length>=5&&w.length<=12&&new Set(w).size===w.length&&w.every(x=>/^[א-ת]{2,}$/.test(x)),t.id);}
+  assert.equal(Life.clipWords('встреча'),null);
   assert.deepEqual(Life.texts().filter(t=>!Audio.url(t)),[]);
   const day=Life.page('life-get-there');
   const lines=day.stages[0].parts.find(p=>p.id==='dialogue').learner.listen;

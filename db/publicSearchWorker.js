@@ -260,22 +260,21 @@ async function inventory(items,{queries}) {
   }
   return variants.sort((a,b)=>b.lines-a.lines||a.reading.localeCompare(b.reading,'he'));
 }
-// Lines of one document that mention the topic. Every topic word has to occur somewhere in it.
-function mentions(doc,topic) {
+function linesWith(doc,variants) {
   const found=new Set();
-  for (const variants of topic) {
-    let any=false;
-    for (const [from,to] of variants) for (const {hits} of termsFrom.all(doc,from,to)) {
-      const bytes=Buffer.from(hits.buffer,hits.byteOffset,hits.byteLength);
-      for (let i=0;i<bytes.length;i+=6) found.add(bytes.readUInt32LE(i));
-      any=true;
-    }
-    if (!any) return null;
+  for (const [from,to] of variants) for (const {hits} of termsFrom.all(doc,from,to)) {
+    const bytes=Buffer.from(hits.buffer,hits.byteOffset,hits.byteLength);
+    for (let i=0;i<bytes.length;i+=6) found.add(bytes.readUInt32LE(i));
   }
   return [...found];
 }
+// Lines of one document that mention the topic. Every topic word has to occur somewhere in it.
+function mentions(doc,topic) {
+  const each=topic.map(variants=>linesWith(doc,variants));
+  return each.every(x=>x.length) ? [...new Set(each.flat())] : null;
+}
 let measuredAt=0;
-async function passages({items,topic,titles,works,options}) {
+async function passages({items,topic,titles,words,works,options}) {
   const paced=()=>new Map(index.prepare('SELECT digest,p.doc FROM documents JOIN pace_v2 p ON p.doc=documents.doc').all().map(x=>[x.digest,x.doc]));
   let ready=paced();
   // The first fill reads every publication once. Meanwhile the videos already measured are offered.
@@ -294,13 +293,15 @@ async function passages({items,topic,titles,works,options}) {
     const titled=topic.length>0 && titles.every(t=>name.includes(t));
     const hits=topic.length ? mentions(doc,topic) : null;
     if (topic.length && !hits && !titled) continue;
+    const heard=words?.map(variants=>linesWith(doc,variants));
+    if (heard && !heard.some(x=>x.length)) continue;
     const {lines}=paceOf.get(doc);
-    docs.push({item,titled,hits,rows:Passages.unpack(Buffer.from(lines.buffer,lines.byteOffset,lines.byteLength))});
+    docs.push({item,titled,hits,...(heard?{words:heard}:{}),rows:Passages.unpack(Buffer.from(lines.buffer,lines.byteOffset,lines.byteLength))});
   }
-  const {total,items:found}=Passages.choose(docs,{...options,topic:topic.length>0});
+  const {total,items:found}=Passages.choose(docs,{...options,topic:topic.length>0||!!words});
   return {ok:true,total,available:items.length,measured:items.filter(it=>ready.has(it.snapshot_sha256)).length,
     items:found.map(({item,from,to,start,end,words,speed,common,said,about})=>({slug:item.slug,work:item.public_work_id,snapshot:item.snapshot_sha256,
-      title:item.title,creator:item.creator,from,to,start,end,words,speed,common,subject:Passages.subject(about),...(topic.length?{said}:{})}))};
+      title:item.title,creator:item.creator,from,to,start,end,words,speed,common,subject:Passages.subject(about),...(topic.length||words?{said}:{})}))};
 }
 async function search({items,terms,options}) {
   const extra=terms.some(Keys.isExtra);

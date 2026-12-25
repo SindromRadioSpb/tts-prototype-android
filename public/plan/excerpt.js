@@ -1,4 +1,4 @@
-import {Core,t,dictionary,el,div,p,hint,heading,row,button,link,text,select,field,input,fold,storage} from './ui.js?v=1134';
+import {Core,t,dictionary,el,div,p,hint,heading,row,button,link,text,select,field,input,fold,storage} from './ui.js?v=1135';
 
 // A piece of a public video for the time at hand. The Reading room plays exactly this piece.
 dictionary({
@@ -11,6 +11,7 @@ dictionary({
   fast:'речь быстрая|fast speech|דיבור מהיר',
   clipCommon:'Частых слов — {0} %|Frequent words: {0}%|מילים שכיחות: {0}%',
   clipSaid:'Тема звучит в строках: {0}|Lines that mention the topic: {0}|שורות שמזכירות את הנושא: {0}',
+  clipWords:'Слов из темы занятия: {0}|Words of today’s theme: {0}|מילים מנושא השיעור: {0}',
   clipHow:'Посмотрите один раз, не читая строк, и перескажите суть. Потом ещё раз, со строками.|Watch once without reading the lines and say what it is about. Then watch again with the lines.|צפו פעם אחת בלי לקרוא את השורות וספרו במה מדובר. אחר כך צפו שוב עם השורות.',
   clipWatch:'Смотреть отрывок|Watch the excerpt|צפייה בקטע',
   clipNext:'Другой отрывок|Another excerpt|קטע אחר',
@@ -27,12 +28,13 @@ const KEY='plan.clip.level';
 const length=s=>s<60?t('clipSeconds',s):t('clipLength',Math.floor(s/60),s%60);
 export const clipLine=x=>el('p',{class:'clipFacts'},t('clipFacts',x.start,x.end,length(x.seconds),t(x.pace)));
 
-export function clipCard({minutes,level,topic:about='',first=0}){
+// situation — a theme of the program. Its words choose the clip until the learner types a topic.
+export function clipCard({minutes,level,situation='',first=0}){
   const root=el('section',{class:'panel clip','aria-label':t('clipTitle')}),status=el('p',{role:'status',class:'hint'});
   const LEVELS=Core.levels,saved=storage.get(KEY);
   let skip=0,ticket=0;
   const levels=select('clipLevel',level||(LEVELS.includes(saved)?saved:'alef_plus'),LEVELS,t,()=>{storage.put(KEY,levels.value);load();});
-  const topic=input('clipTopic',about,{type:'search',maxlength:60,onkeydown:e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();load();}}});
+  const topic=input('clipTopic','',{type:'search',maxlength:60,onkeydown:e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();load();}}});
   const body=div('stack');
   root.append(heading(t('clipTitle')),body,status,fold(t('clipSet'),div('fields',field(t('clipLevel'),levels),field(t('clipTopic'),topic,t('clipTopicHelp'))),
     row(button(t('clipFind'),()=>load(),'secondary','search')),hint(t('clipScale'))));
@@ -41,7 +43,7 @@ export function clipCard({minutes,level,topic:about='',first=0}){
     skip=from;status.textContent='';root.setAttribute('aria-busy','true');
     let data;
     try{
-      const r=await fetch('/api/video-excerpts?'+new URLSearchParams({minutes:String(minutes),level:levels.value,q:topic.value.trim(),skip:String(skip)}),{credentials:'same-origin'});
+      const r=await fetch('/api/video-excerpts?'+new URLSearchParams({minutes:String(minutes),level:levels.value,q:topic.value.trim()||situation,skip:String(skip)}),{credentials:'same-origin'});
       data=await r.json();
     }catch{data=null;}
     if(n!==ticket||!root.isConnected)return;
@@ -49,9 +51,9 @@ export function clipCard({minutes,level,topic:about='',first=0}){
     if(!data?.ok){body.replaceChildren();status.textContent=t('clipFailed');return;}
     const x=data.items[0];
     // A library without videos has nothing to say here.
-    root.hidden=!x&&!topic.value.trim();
+    root.hidden=!x&&!situation&&!topic.value.trim();
     if(!x){body.replaceChildren();status.textContent=t('clipNone');return;}
-    body.replaceChildren(text(x.title,'h3'),clipLine(x),hint(t('clipCommon',x.common_words_pct)+(x.topic_lines>0?' · '+t('clipSaid',x.topic_lines):'')),p(t('clipHow')),
+    body.replaceChildren(text(x.title,'h3'),clipLine(x),hint(t('clipCommon',x.common_words_pct)+(x.topic_lines>0?' · '+t('clipSaid',x.topic_lines):x.situation_words>0?' · '+t('clipWords',x.situation_words):'')),p(t('clipHow')),
       row(link(t('clipWatch'),x.path,'btn accent','play'),data.total>skip+1&&button(t('clipNext'),()=>load(skip+1),'secondary')));
   }
   queueMicrotask(()=>load(first));

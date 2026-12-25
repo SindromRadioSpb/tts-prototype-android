@@ -52,13 +52,13 @@ function days(t,before){
     {id:'listen',title:'Слышу и пробую',skill:'listening',task:'Первая попытка без подготовки, короткий отрывок видео, диалог на слух и пять первых фраз.',parts:[
       ...(back.length?[recall(back,3,'Из прошлой темы. Скажите на иврите, не подглядывая.')]:[]),
       scene('try','Первая попытка',4,t.talk,'Это проба до обучения. Начни с opening и дай договорить как получится, можно вставлять русские слова. Не учи и не исправляй: скажи, что уже понятно, и назови две-три фразы, которых не хватило.'),
-      video(t.video,8,'Посмотрите один раз без субтитров и скажите, о чём речь. Потом второй раз, с субтитрами.'),
+      video('life-'+t.id,8,'Посмотрите один раз без субтитров и скажите, о чём речь. Потом второй раз, с субтитрами.'),
       {id:'dialogue',title:'Диалог на слух',minutes:5,learner:{task:t.dialogue.about+' Послушайте или прочитайте один раз и ответьте по-русски.',listen:t.dialogue.lines.map(x=>x[0]),
         questions:t.dialogue.q.map((q,i)=>({id:'d'+(i+1),ru:q.ask}))},
         coach_only:{how:'В голосовом чате прочитай диалог вслух, в текстовом покажи реплики. Вопросы по одному. Перевод после ответов.',translation:t.dialogue.lines.map(x=>x[1]),
           answers:Object.fromEntries(t.dialogue.q.map((q,i)=>['d'+(i+1),{accept_ru:q.accept_ru}]))}},
       show(first,5,'Пять фраз для этой ситуации. Скажите каждую вслух дважды.'),
-      video(t.video,15,'Другой отрывок. После второго просмотра перескажите его тремя предложениями на иврите.',true)]},
+      video('life-'+t.id,15,'Другой отрывок. После второго просмотра перескажите его тремя предложениями на иврите.',true)]},
     {id:'speak',title:'Фразы в деле',skill:'speaking',task:'Вспоминаем пять фраз, берём ещё пять и проводим весь разговор: '+t.goal,parts:[
       recall(first,4),show(second,5,'Ещё пять фраз. Скажите каждую вслух дважды.'),
       scene('talk','Разговор',12,t.talk,PLAY+'После разговора дай одну-две поправки, которые мешали понять, и пройди сцену ещё раз с начала. Сравни со вчерашней первой попыткой.'),
@@ -194,4 +194,6 @@ function program({done,minutes=25,level='alef_plus',yael=false,weekdays,long_day
     ...(long_days?.length?{long_days,long_minutes}:{}),zone,locale,start:start||Core.today(zone,now),lessons};
 }
 const outline=()=>order.map(x=>({id:x.id,kind:x.kind,title:x.title,title_he:x.title_he,goal:x.goal,...(x.number?{number:x.number}:{})}));
-module.exports={TITLE,PROBES,YAEL,LONG,themes,checks,get,find,order,outline,stage,page,adjust,hears,texts,steps,program,progress,total,link,unit,translit};
+// Words of a situation. A clip is chosen by how many of them are heard in it.
+const clipWords=query=>themes.find(t=>'life-'+t.id===query)?.video.split(' ')||null;
+module.exports={clipWords,TITLE,PROBES,YAEL,LONG,themes,checks,get,find,order,outline,stage,page,adjust,hears,texts,steps,program,progress,total,link,unit,translit};
