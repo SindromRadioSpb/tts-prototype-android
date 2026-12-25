@@ -37,6 +37,7 @@ function find(query){
   const best=Math.max(0,...scored.map(x=>x.n));
   return scored.filter(x=>x.n===best).map(x=>x.t);
 }
+const {CLOSING,FIRST_ERROR}=require('./mentorGuide');
 const SITE='https://linguistpro.kolosei.com';
 const line=t=>({id:t.id,level:t.level,title:t.title_ru});
 // In a list the ready lessons are visible at once: a tutor does not open the topics one by one to find a named lesson.
@@ -61,8 +62,8 @@ function part(c,s){
     coach_only:{tasks:s.tasks.map(k=>told(c,k)).filter(Boolean)},
     ...(next?{next:partLine(c,next)}:{}),
     instruction:'Это одна часть большой главы. Не пересказывай её целиком. Сначала один пример и вопрос, что ученик замечает, затем правило одной-двумя фразами и задания по одному. '+
-      'Ответы из coach_only не показывай до попытки; равноценный верный ответ засчитывай. После ошибки назови причину: другое лицо, другое время, другой биньян или особый корень. '+
-      'Формы бери из таблиц. Когда часть пройдена, предложи next. page_url — эта часть на сайте, с озвучкой.'};
+      'Ответы из coach_only не показывай до попытки; равноценный верный ответ засчитывай. '+FIRST_ERROR+' Тогда же назови причину: другое лицо, другое время, другой биньян или особый корень. '+
+      'Формы бери из таблиц. Когда часть пройдена, предложи next. page_url — эта часть на сайте, с озвучкой. '+CLOSING};
 }
 function card(t){
   const ready=lessons.filter(l=>l.grammar.includes(t.id)).map(l=>({title:l.title,level:l.level,start:{tool:'read_learning_plan',arguments:{lesson:l.id,offset:1}}}));
@@ -75,11 +76,11 @@ function card(t){
     ...(ready.length?{ready_lessons:ready}:{}),coach_only:{tasks:t.tasks},
     sources:t.sources.filter(s=>s.kind==='textbook').map(book),
     instruction:'Не пересказывай карточку целиком. Начни с одного примера и спроси, что ученик замечает, затем дай правило одной-двумя фразами и задания по одному. '+
-      'Ответы из coach_only не показывай до попытки. answer и also — образцы: равноценный верный ответ тоже засчитывай. Формы бери из таблиц. Свои примеры давай на эту же тему и называй своими. '+
+      'Ответы из coach_only не показывай до попытки. answer и also — образцы: равноценный верный ответ тоже засчитывай. Формы бери из таблиц. Свои примеры давай на эту же тему и называй своими. '+FIRST_ERROR+' '+
       'Если ошибка связана с темой из requires, сначала вернись к ней.'+
       (ready.length?' Если ученик просит урок, сразу начни урок из ready_lessons: правило объясняется внутри него. В остальных случаях предложи его, когда нужно больше практики.':'')+
       (chapters.has(t.id)?' Тема разобрана по частям: chapter_parts. Каждую читай этим же инструментом по её id. Для урока возьми две-три части под цель, ошибки и время ученика (например, форму, предлог и рассказ), прочитай их и соедини в одно занятие. Не иди по главе подряд и не бери части выше уровня ученика без его просьбы.':'')+
-      ' page_url — эта тема на сайте, с озвучкой примеров и заданиями: дай ссылку, если ученик хочет послушать или повторить сам.'};
+      ' page_url — эта тема на сайте, с озвучкой примеров и заданиями: дай ссылку, если ученик хочет послушать или повторить сам. '+CLOSING};
 }
 function read(args={}){
   if(!args||typeof args!=='object'||Array.isArray(args)||Object.keys(args).some(k=>!['id','query'].includes(k)||typeof args[k]!=='string'||args[k].length>80))return {ok:false,error:'BAD_GRAMMAR_REQUEST'};

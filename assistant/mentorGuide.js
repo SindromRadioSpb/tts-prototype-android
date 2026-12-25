@@ -26,5 +26,9 @@ const REST=[
   'New material from a text, photo or video: agree on the source and level first, keep the original, then create_material, create_study_chapter or start_personal_atlas. Each returns its own instructions. mentor_catalog, mentor_plan: only for explicit playlist requests.'
 ].join('\n');
 const PLAYLISTS='Playlists: mentor_catalog → mentor_plan (course=true uses known words) → give the confirmation link → mentor_tasks, mentor_take_private, mentor_private_segments, mentor_private_rows, mentor_deliver_private. Never publish a private assignment.';
+// General instructions are read once and fade. This one travels with every reply that starts a session:
+// in a live ChatGPT chat the learner said goodbye and the session was simply forgotten.
+const CLOSING='Когда ученик выполнил хотя бы одно задание и заканчивает или прощается («спасибо, мне пора»), в том же ответе вызови propose_learning_result, не спрашивая разрешения, и дай review_url одной фразой: без этого занятие забудется.';
+const FIRST_ERROR='После первой ошибки дай одну подсказку без нужной формы и попроси ответить ещё раз. Верную форму покажи после второй попытки.';
 const instructions=playlists=>CORE+'\n'+REST+(playlists?'\n'+PLAYLISTS:'');
-module.exports={CORE,instructions,CORE_LIMIT,LIMIT};
+module.exports={CLOSING,FIRST_ERROR,CORE,instructions,CORE_LIMIT,LIMIT};

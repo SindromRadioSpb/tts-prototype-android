@@ -286,3 +286,15 @@ test('the draft rules are reversible',async t=>{
   await h.exec(mig('150_result_drafts_outlive_access'));
   assert.deepEqual(await list(),now);
 });
+
+test('every reply that starts a session says what to do when the learner leaves',async()=>{
+  const {CLOSING,FIRST_ERROR}=require('../assistant/mentorGuide');
+  const Grammar=require('../assistant/grammarTopics'),{createToday,lessonStage}=require('../assistant/todaySession');
+  const {createVideoExcerpts}=require('../assistant/videoExcerpts');
+  const clip={slug:'media-a',work:'w1',snapshot:'a'.repeat(64),title:'x',creator:'y',from:1,to:2,start:1000,end:9000,words:20,speed:90,common:80};
+  const said=[Grammar.read({id:FUTURE}),Grammar.read({id:'grammar:hebrew.binyan.piel#regular'}),lessonStage(1,'bet'),
+    await createToday({}).compose({principal:{},base:'https://site.test',view:null}),
+    await createVideoExcerpts(async()=>({ok:true,total:1,items:[clip]})).tool({minutes:10},'https://site.test')].map(x=>x.instruction);
+  assert.ok(said.every(x=>x.includes(CLOSING)));
+  assert.ok(said.slice(0,3).every(x=>x.includes(FIRST_ERROR)));
+});

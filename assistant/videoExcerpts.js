@@ -3,6 +3,7 @@
 // the plan and the site. It carries a place and measurements, not the lines themselves: the
 // assistant reads those with read_public_fragment, which checks the permission every time.
 const {LEVELS,pace,clipSeconds}=require('../db/speechPassages');
+const {CLOSING}=require('./mentorGuide');
 const FIELDS=['kind','query','minutes','level','limit','cursor'];
 const clean=(s,n)=>String(s??'').normalize('NFC').replace(/[\p{Cc}\p{Cf}]/gu,' ').replace(/\s+/g,' ').trim().slice(0,n);
 const clock=ms=>{
@@ -45,7 +46,7 @@ function createVideoExcerpts(passages,refs){
       instruction:r.items.length?'Offer the first item in one sentence: title, length, pace. Give its url unchanged: it opens the video at this place and stops at the end. '+
         (r.items.every((_,i)=>ids[i])?WITH_TEXT:ids.some(Boolean)?WITH_TEXT+WITHOUT_TEXT:WITHOUT_TEXT)+'Other examples of a word: find_spoken_examples. '+
         'subject=public_affairs means politics, war or religion: below gimel name the subject and let the learner decide. Too hard: a lower level or fewer minutes. Another video: next_cursor. pace and common_words_pct compare clips inside this library and do not certify a level.'+
-        (a.level===undefined?' The level was assumed: ask whether the first clip is comfortable.':''):
+        (a.level===undefined?' The level was assumed: ask whether the first clip is comfortable.':'')+' '+CLOSING:
         'No public video mentions this topic. Say so and offer the same time without a topic, or a simpler word for it.'};
   }
   return {find,tool};

@@ -1,6 +1,6 @@
 # ИИ-наставник LinguistPro: мастер-план
 
-Снимок на 25 декабря 2026, версия 3.11.1131. Начало работ — 23 декабря 2026. Подробности и код: [PERSONAL_ASSISTANT.md](PERSONAL_ASSISTANT.md). С чего продолжать: [PERSONAL_ASSISTANT_NEXT.md](PERSONAL_ASSISTANT_NEXT.md).
+Снимок на 25 декабря 2026, версия 3.11.1132. Начало работ — 23 декабря 2026. Подробности и код: [PERSONAL_ASSISTANT.md](PERSONAL_ASSISTANT.md). С чего продолжать: [PERSONAL_ASSISTANT_NEXT.md](PERSONAL_ASSISTANT_NEXT.md).
 
 **Статусы.** ✅ готово и на сайте · 🟡 работает, но есть названный остаток · ⬜ не начато · ⏸ отложено или исключено решением владельца.
 
