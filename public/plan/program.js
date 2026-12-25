@@ -40,6 +40,17 @@
     const field=(key,re)=>p.getAll(key).length===1&&re.test(p.get(key))?p.get(key):null;
     const open=field('open',/^(?:assistant:ao_[a-f0-9]{24}|plan:pm_[a-f0-9]{32})$/);
     if(url.pathname==='/api/study-guide/room'&&open?.startsWith('assistant:'))return url.pathname+'?'+new URLSearchParams({open});
+    // A grammar topic, some parts of its chapter, or a ready lesson.
+    if(url.pathname==='/grammar/'){
+      const topic=field('topic',/^grammar:[a-z0-9.-]{1,80}$/),part=field('part',/^[a-z-]{1,40}$/),to=field('to',/^[a-z-]{1,40}$/);
+      if(!topic||p.has('part')&&!part||p.has('to')&&!(to&&part))invalid();
+      return '/grammar/?'+new URLSearchParams({topic,...(part?{part}:{}),...(to?{to}:{})});
+    }
+    if(url.pathname==='/plan/'){
+      const ready=field('ready',/^[a-z0-9-]{1,80}$/);
+      if(!ready)invalid();
+      return '/plan/?'+new URLSearchParams({ready});
+    }
     if(!['/library.html','/study-library.html'].includes(url.pathname))invalid();
     const text=field('my_text',/^[a-zA-Z0-9_.:-]{1,128}$/);
     const atlas=field('personal_atlas',/^pa-[a-f0-9]{24}$/);

@@ -1,7 +1,7 @@
 import {$,visibilityInfo,lang,keys,language,localeNames,storage,dictionary,t,el,div,p,hint,button,select,link,library,
-  focus,confirmAction,sections} from './ui.js?v=1123';
-import {mainPage,offerPage,welcome} from './views.js?v=1123';
-import {openPractice,finishTopic} from './today.js?v=1123';
+  focus,confirmAction,sections} from './ui.js?v=1124';
+import {mainPage,offerPage,welcome} from './views.js?v=1124';
+import {openPractice,finishTopic} from './today.js?v=1124';
 
 dictionary({
   permissionMoved:'Список получателей изменился. Сверьте его перед повторным подтверждением. Введённые данные остались на экране.|The list of recipients changed. Check it before confirming again. Your edits are still on screen.|רשימת העוזרים המורשים השתנתה. בדקו אותה לפני אישור נוסף. העריכות נשמרו על המסך.',
@@ -46,8 +46,8 @@ const errors={ENTRY_NOT_FOUND:'changed',BAD_STEP_ID:'changed',PLAN_AUDIENCE_CHAN
   OFFER_UNAVAILABLE:'unavailable',PLAN_LIMIT:'limit',PLAN_TOO_LARGE:'tooLarge',PLAN_ACCESS_CHANGED:'accessChanged',
   PLAN_BUSY:'busy',SESSION:'signAgain',UNSURE:'checkSaved',SAVED:'savedRefresh',RATE:'wait'};
 // The plan keeps its results and settings inside: the row of sections stays short.
-const tabs={today:'play',lessons:'mark-room',program:'calendar',results:'chart',settings:'settings'};
-const inPlan=['program','results','settings'];
+const tabs={today:'play',lessons:'mark-room',program:'calendar',course:'note',results:'chart',settings:'settings'};
+const inPlan=['program','course','results','settings'];
 const base='/api/me/learning-plan';
 const url=new URL(location.href);
 const main=$('content'),note=$('status'),feedback=$('feedback');
@@ -292,7 +292,7 @@ function showGuest(){
   const back=new URL('/plan/',location.origin);
   back.searchParams.set('lang',lang);
   if(/^lo_[a-f0-9]{32}$/.test(offerId))back.searchParams.set('offer',offerId);
-  else for(const k of ['ready','stage','finish'])if(url.searchParams.has(k))back.searchParams.set(k,url.searchParams.get(k));
+  else for(const k of ['ready','stage','finish','view'])if(url.searchParams.has(k))back.searchParams.set(k,url.searchParams.get(k));
   const signIn='/api/auth/google/start?return='+encodeURIComponent(back.pathname+back.search)+'&mode=login';
   screen(welcome(a,true,signIn),true);
 }

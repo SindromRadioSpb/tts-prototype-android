@@ -1,6 +1,6 @@
 import {$,t,dictionary,lang,keys,language,localeNames,storage,el,div,p,hint,heading,eyebrow,row,card,badge,button,link,text,input,
-  select,fold,info,icon,date,sections} from '/plan/ui.js?v=1123';
-import {exercise,choice,grid,sorting,table,mistakes,ru,hebrew,plain,topicHref} from '/plan/today.js?v=1123';
+  select,fold,info,icon,date,sections} from '/plan/ui.js?v=1124';
+import {exercise,choice,grid,sorting,table,mistakes,ru,hebrew,plain,topicHref} from '/plan/today.js?v=1124';
 
 // Grammar of the Reading room: the same cards a tutor uses, open to everyone.
 // Marks of a signed-in learner come from confirmed sessions; answers leave this page only as a summary to confirm.
@@ -55,6 +55,8 @@ dictionary({
   explainedIn:'Объяснение: {0}|Explained in: {0}|הסבר: {0}',
   basedOn:'Сверено с пособием: {0}|Checked against: {0}|נבדק מול הספר: {0}',
   wayToSave:'Итог попадёт в дневник после вашего подтверждения.|The summary goes to your journal after you confirm it.|הסיכום יישמר ביומן אחרי אישור שלכם.',
+  planGoes:'В занятии плана есть ещё часть: переходите к следующей.|Your plan session has another part: go on to the next one.|במפגש בתוכנית יש עוד חלק: המשיכו לחלק הבא.',
+  planEnds:'Это последняя часть занятия по плану. Завершите его кнопкой ниже.|This is the last part of your plan session. Finish it with the button below.|זה החלק האחרון במפגש שבתוכנית. סיימו אותו בכפתור למטה.',
   loadFailed:'Не удалось загрузить страницу. Проверьте подключение и повторите.|Could not load the page. Check your connection and retry.|טעינת העמוד נכשלה. בדקו את החיבור ונסו שוב.',
   toContent:'К содержанию|Skip to content|לתוכן',
   themeButton:'Сменить тему|Switch theme|החלפת ערכת צבעים',
@@ -62,7 +64,7 @@ dictionary({
   privacyLink:'Конфиденциальность|Privacy|פרטיות'
 });
 const main=$('content'),here=new URL(location.href);
-const wanted=here.searchParams.get('topic'),wantedPart=here.searchParams.get('part');
+const wanted=here.searchParams.get('topic'),wantedPart=here.searchParams.get('part'),lastPart=here.searchParams.get('to');
 const partHref=(id,part)=>topicHref(id)+'&part='+encodeURIComponent(part);
 // Which parts went well is remembered on this device only. The journal gets a summary the learner confirms.
 const PARTS='lp.grammar.parts';
@@ -216,12 +218,14 @@ function partPage({topic,part:x}){
     const last=!x.next,done=all.length===x.tasks.length;
     const mistake=bad&&(bad.ask.length>160?bad.ask.slice(0,159)+'…':bad.ask);
     // One good part does not mean that the whole topic is known: only the final check marks it.
-    const result={summary:x.tasks.length&&all.length?t('partSummary',name(topic),name(x),good,all.length):t('partRead',name(topic),name(x)),
+    const result={material:name(topic)+' · '+name(x),link:'/grammar/?'+new URLSearchParams({topic:topic.id,part:x.id}),summary:x.tasks.length&&all.length?t('partSummary',name(topic),name(x),good,all.length):t('partRead',name(topic),name(x)),
       next_step:bad?t('againPart',name(x)):x.next?t('goOnPart',name(x.next)):'',
       topics:bad||last&&done&&all.length?[{id:topic.id,title:topic.title,title_he:topic.title_he,status:bad?'again':'ok',...(bad?{mistake}:{})}]:[],
       ...(spent>0&&spent<=180?{minutes:spent}:{})};
     toJournal(result);
   };
+  // A plan session may cover several parts. The address keeps the last of them.
+  const going=!!lastPart&&lastPart!==x.id&&!!x.next;
   const unpointed=storage.get('lp.grammar.plain')==='1';
   const body=div('stack chapterBody'+(unpointed?' plain':''));
   const toggle=button(t('noMarks'),()=>{
@@ -236,7 +240,8 @@ function partPage({topic,part:x}){
     run&&trainer(run.trainer),
     x.tasks.length>0&&card(heading(t('exercises')),hint(t('niqqudFree')),x.tasks.map((k,i)=>taskOf(k,m=>{answers.set(i,m);remember();})),score),
     reportBox(topic.id,x.id),
-    el('nav',{class:'pager','aria-label':t('chapter')},near(x.previous,'before','beforeTopic',x.previous&&partHref(topic.id,x.previous.id)),near(x.next,'after','afterTopic',x.next&&partHref(topic.id,x.next.id))),
+    el('nav',{class:'pager','aria-label':t('chapter')},near(x.previous,'before','beforeTopic',x.previous&&partHref(topic.id,x.previous.id)),near(x.next,'after','afterTopic',x.next&&partHref(topic.id,x.next.id)+(going?'&to='+encodeURIComponent(lastPart):''))),
+    lastPart&&info(t(going?'planGoes':'planEnds')),
     div('formActions',row(button(t('finishSession'),save,'primary','success'),hint(t('wayToSave')))));
 }
 function chapterList(x){
@@ -278,7 +283,7 @@ function topicPage(x){
     const all=[...answers.values()],good=all.filter(m=>m.ok).length,bad=all.find(m=>!m.ok);
     const ok=all.length===x.tasks.length&&!bad,spent=Math.round((Date.now()-started)/60000);
     const mistake=bad&&(bad.ask.length>160?bad.ask.slice(0,159)+'…':bad.ask);
-    const result={summary:all.length?t('topicDone',name(x),good,all.length):t('topicRead',name(x)),next_step:all.length&&!ok?t('repeatTopic',name(x)):'',
+    const result={material:name(x),link:'/grammar/?'+new URLSearchParams({topic:x.id}),summary:all.length?t('topicDone',name(x),good,all.length):t('topicRead',name(x)),next_step:all.length&&!ok?t('repeatTopic',name(x)):'',
       topics:all.length?[{id:x.id,title:x.title,title_he:x.title_he,status:ok?'ok':'again',...(bad?{mistake}:{})}]:[],
       ...(spent>0&&spent<=180?{minutes:spent}:{})};
     toJournal(result);

@@ -482,3 +482,7 @@ dialog p{margin-block:15px 24px}
 .forms :is(th,td){border-block-end:1px solid var(--stroke);padding:6px 4px;font-weight:400;text-align:start}
 .forms th{color:var(--muted)}
 .forms td{font-family:NotoHeb,system-ui,sans-serif;font-size:1.1rem;white-space:nowrap}
+/* Stages of the grammar course: the whole card is the choice. */
+.stageChoice{font:inherit;color:inherit;text-align:start;cursor:pointer}
+.stageChoice[aria-pressed=true]{outline:2px solid var(--sea);outline-offset:-2px}
+.stageChoice:disabled{cursor:default;opacity:.75}

@@ -3,6 +3,7 @@
 // through studyProfile.read, which checks its own permission of this connection,
 // so a plan permission alone never reveals titles, positions or review counts.
 const Lessons=require('./mentorLessons');
+const Course=require('./grammarCourse');
 const fallback=20;
 const scan=3;
 const LEVEL={alef:'алеф',alef_plus:'алеф+',bet:'бет',bet_plus:'бет+'};
@@ -14,6 +15,12 @@ function lessonOffer(lesson,minutes,level,from=1){
       'Готовый урок уровня '+LEVEL[lesson.level]+'. Ваш уровень пока неизвестен, поэтому сначала уточните, подходит ли он.',
     ...(level||from>1?{}:{level_unknown:true}),
     start:{tool:'read_learning_plan',arguments:{offset:from}}};
+}
+// A step of the grammar course opens with the same tools as the topic or the ready lesson itself.
+function stepStart(link){
+  if(!link)return {};
+  const url=new URL(link,'https://linguistpro.kolosei.com'),path=url.pathname+url.search,start=Course.start(path),covers=Course.units(path);
+  return start?{start,...(covers.length>1?{parts:covers}:{})}:{};
 }
 // The same order in a chat and on the site: the approved step, a started lesson, a started text, something new.
 function order({planned,ready,open,unfinished,topic}){
@@ -59,7 +66,7 @@ function createToday({studyProfile}){
     const topic=memory?.next_topic;
     const offers=order({open:!!lessons.open,unfinished:mine.unfinished,
       planned:planned&&{kind:'plan_step',title:planned.title,task:planned.task,...(planned.link?{url:planned.link}:{}),
-        reason:'Следующий шаг вашей утверждённой программы.'},
+        ...stepStart(planned.link),reason:'Следующий шаг вашей утверждённой программы.'},
       ready:lesson&&lessonOffer(lesson,time,level,lessons.open?.next),
       topic:topic&&{kind:'grammar_topic',id:topic.id,title:topic.title_ru,level:topic.level,
         reason:'Новая тема, к которой вы готовы по пройденному.',start:{tool:'read_grammar_topic',arguments:{id:topic.id}}}});
@@ -68,6 +75,7 @@ function createToday({studyProfile}){
       ...(mine.review?{review:{...mine.review,note:'Это слова в очереди повторения, а не забытые слова. Назови число, только если спросят о прогрессе.'}}:{}),
       ...(mine.words?{word_review:{tool:'start_word_review',arguments:{count:time<=15?6:12},when:'После занятия предложи повторить слова. Если ученик сам просит слова, начни с них.'}}:{}),
       instruction:'Предложи offer одной фразой, назови причину и спроси, начинаем ли. Другой вариант возьми из alternatives. '+
+        (planned&&Course.start(new URL(planned.link||'/',base).pathname+new URL(planned.link||'/',base).search)?'Шаг программы веди инструментом из start; если есть parts, пройди их по порядку. В конце вызови propose_learning_result с expected и lesson_id этого шага. ':'')+
         'Ссылки давай без изменений. Готовый урок веди по этапам: вызывай read_learning_plan с offset из start, затем с next_offset. '+
         (memory?.warm_up?'Начни занятие с warm_up: два-три коротких задания на эту тему, до пяти минут. ':'')+
         (memory?.last?'Продолжай с учётом last_session, назови одной фразой, что было в прошлый раз. ':'')+

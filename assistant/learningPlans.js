@@ -43,6 +43,13 @@ function createLearningPlans({db, now=Date.now,exercise=async()=>null,sourceDeta
     const rows=await all('SELECT * FROM learning_journal WHERE user_id=? ORDER BY completed_at DESC,id LIMIT ?',[user,count]);
     return rows.map(r=>({...JSON.parse(r.entry_json),id:r.id,at:r.completed_at,from:r.approved_from}));
   }
+  // Confirmed sessions of every plan and of the journal: what the learner has already passed in the grammar course.
+  async function passed(user){
+    const rows=await all(`SELECT r.result_json,json_extract(p.program_json,'$.lessons['||r.ordinal||'].link') AS step
+      FROM learning_plan_results r JOIN learning_plans p ON p.user_id=r.user_id AND p.id=r.plan_id WHERE r.user_id=?`,[user]);
+    const pick=({link,topics,ready_lesson})=>({link,topics,ready_lesson});
+    return [...rows.map(r=>({...pick(JSON.parse(r.result_json)),step:r.step})),...(await journal(user,2000)).map(pick)];
+  }
   async function grant(user,connection){
     if(!user||!connection)fail('PLAN_ACCESS_REQUIRED',403);
     const row=await get('SELECT a.revision,a.expires_ms,c.client_name '+accessSql+' AND c.connection_id=?',[user,now(),connection]);
@@ -236,7 +243,7 @@ function createLearningPlans({db, now=Date.now,exercise=async()=>null,sourceDeta
     const action=data.action;
     object(data,['action',...fields[action]]);
     // A session without a chat has no draft, so its facts are read here, before the lock.
-    const seen=action==='record'&&data.offer===undefined&&data.facts===true?await facts(user):null;
+    const seen=['record','finish'].includes(action)&&data.offer===undefined&&data.facts===true?await facts(user):null;
     return write(()=>continuity.idempotent(user,operation,data,async()=>{
       const at=stamp(now());
       if(action==='save_draft')return continuity.saveDraft(user,data);
@@ -392,7 +399,7 @@ function createLearningPlans({db, now=Date.now,exercise=async()=>null,sourceDeta
                   fail('EXERCISE_CHANGED',409);
                 result.exercise=verified;
               }
-              const facts=factsOf();
+              const facts=staged?factsOf():seen;
               if(facts)result.facts=facts;
               const channel=Core.channel(v.next.skill,result.sample?.kind);
               const targetPct=Core.calibration(result.mode,Core.inChannel(v.log.slice(v.calibration_from),channel),v.program.targets).target;
@@ -453,7 +460,7 @@ function createLearningPlans({db, now=Date.now,exercise=async()=>null,sourceDeta
       return view(row);
     });
   }
-  return {dashboard,ownerState,facts,recipients,command,offer,readForAssistant,ownerActive,purgeExpired,recordSamples};
+  return {dashboard,ownerState,passed,facts,recipients,command,offer,readForAssistant,ownerActive,purgeExpired,recordSamples};
 }
 
 module.exports={createLearningPlans};

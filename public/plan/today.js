@@ -1,5 +1,5 @@
-import {t,dictionary,lang,el,div,p,hint,heading,copyPrompt,eyebrow,row,card,badge,button,link,text,minutes,info,input,fold} from './ui.js?v=1123';
-import {journalForm} from './journal.js?v=1123';
+import {t,dictionary,lang,el,div,p,hint,heading,copyPrompt,eyebrow,row,card,badge,button,link,text,minutes,info,input,fold} from './ui.js?v=1124';
+import {journalForm} from './journal.js?v=1124';
 
 // A session on the site itself: one next step, a drill or a ready lesson, and a confirmed summary.
 dictionary({
@@ -129,6 +129,8 @@ export function sessionPanel(a,{plan=false}={}){
   return root;
 }
 
+// A step that is a grammar topic or a ready lesson opens at once.
+export const studyLink=x=>/^\/(?:grammar|plan)\/\?/.test(x.link||'')?x.link+(new URL(location.href).searchParams.has('lang')?'&lang='+lang:''):null;
 // Every ready lesson, by level. The one in progress comes first.
 export function lessonsPage(a){
   const root=div('stack');

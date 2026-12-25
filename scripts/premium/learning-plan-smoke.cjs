@@ -422,6 +422,7 @@ async function siteSession(){
     const s=await small.newPage();
     await s.goto(base+'/plan/?lang='+lang);await s.locator('.session .timeChoice[aria-pressed=true]').waitFor();await fits(s,'site-today-'+width);
     await s.goto(base+'/plan/?view=lessons&lang='+lang);await s.locator('.lessonCard').first().waitFor();await fits(s,'site-lessons-'+width);
+    await s.goto(base+'/plan/?view=course&lang='+lang);await s.locator('.course .timeline').waitFor({state:'attached'});await fits(s,'site-course-'+width);
     await s.goto(base+'/grammar/?lang='+lang+'&topic=grammar:hebrew.binyan.hitpael');await s.locator('.exercise').first().waitFor();
     await s.locator('.badge.amber').first().waitFor();await s.locator('details').first().evaluate(d=>{d.open=true;});await fits(s,'grammar-topic-'+width);
     await s.goto(base+'/grammar/?lang='+lang);await s.locator('.topicCard .badge.amber').waitFor();await fits(s,'grammar-list-'+width);
@@ -448,7 +449,31 @@ async function siteSession(){
   await page.getByText('Вы остановились перед этапом 5 из 6.').waitFor();
   const {journal}=await (await c.request.get(base+'/api/me/learning-plan')).json();
   assert.equal(journal.length,2);assert.equal(journal[0].from,'');assert.equal(journal[1].topics[0].status,'again');
+  // The whole grammar as a plan: one press, the first step opens its page, the confirmed summary closes the step.
+  await page.locator('nav [data-tab=today]').waitFor();await fits(page,'site-course-invite');
+  await b('Выбрать этап и дни').click();await page.locator('.stageChoice').nth(2).waitFor();
+  await page.locator('[data-stage=bet]').click();await b('Начать этап «Бет»').waitFor();await fits(page,'site-course');
+  await page.locator('[data-minutes="45"]').click();await page.locator('[data-minutes="45"][aria-pressed=true]').waitFor();
+  await b('Начать этап «Бет»').click();
+  const go=page.locator('.hero a.accent');await go.waitFor();await fits(page,'site-course-today');
+  assert.match(await go.getAttribute('href'),/^\/grammar\/\?topic=.*&part=.*&to=/);
+  await go.click();await page.waitForURL(/\/grammar\//);
+  await page.getByText('В занятии плана есть ещё часть',{exact:false}).waitFor();
+  while(new URL(page.url()).searchParams.has('to')){
+    const u=new URL(page.url());
+    if(u.searchParams.get('part')===u.searchParams.get('to'))break;
+    await page.locator('.pager a').last().click();await page.waitForURL(x=>x.href!==u.href);await page.locator('h1').waitFor();
+  }
+  await page.getByText('Это последняя часть занятия по плану.',{exact:false}).waitFor();await fits(page,'site-course-part');
+  await b('Закончить и сохранить').click();await page.locator('main form').waitFor();
+  assert.ok(await page.locator('[name=step]').isChecked());await field(page,'minutes').fill('30');await fits(page,'site-course-finish');
+  await b('Подтвердить итог').click();await page.locator('.hero a.accent').waitFor();
+  const {plan}=await (await c.request.get(base+'/api/me/learning-plan')).json();
+  assert.equal(plan.log.length,1);assert.ok(plan.program.lessons.length>50);
+  const {stages}=await (await c.request.get(base+'/api/me/learning-plan/course')).json();
+  assert.ok(stages[2].done>=2);
   await c.close();
+  await query('DELETE FROM learning_plan_results');await query('DELETE FROM learning_plans');
   await query('DELETE FROM learning_journal');
   console.log('PASS a session without a plan or an assistant, and the same step in the Room and the Studio');
 }

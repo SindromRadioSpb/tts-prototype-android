@@ -1,5 +1,5 @@
-import {dictionary,t,el,div,p,hint,heading,eyebrow,row,card,badge,field,area,input,button,text,minutes,material,info,date,
-  fullDate,visibilityInfo,confirmAction} from './ui.js?v=1123';
+import {dictionary,t,el,div,p,hint,heading,eyebrow,row,card,badge,field,area,input,button,ref,text,minutes,material,info,date,
+  fullDate,visibilityInfo,confirmAction} from './ui.js?v=1124';
 
 // Confirmed sessions and what the server saw during them. Also used for a plan step.
 dictionary({
@@ -22,6 +22,8 @@ dictionary({
   forgetHint:'Запись исчезнет из дневника, и наставник перестанет её учитывать. Оценки слов сохранятся.|The entry leaves your journal and your tutor stops using it. Word ratings stay.|הרשומה תימחק והמורה לא יתחשב בה. דירוגי המילים יישמרו.',
   timeOptional:'Минут занимались, если помните|Minutes, if you remember|דקות, אם זכור לכם',
   dontSave:'Не сохранять|Don’t save|לא לשמור',
+  stepDone:'Отметить занятие плана пройденным|Mark the plan session as completed|לסמן שהמפגש בתוכנית הושלם',
+  timeSpentHere:'Сколько минут занимались|Minutes you studied|כמה דקות למדתם',
   moreSessions:'Ранние занятия|Earlier sessions|מפגשים קודמים'
 });
 const hebrew=w=>el('bdi',{class:'badge',lang:'he',dir:'rtl'},w);
@@ -62,6 +64,16 @@ export function reviewBlock(offer){
       ...(facts?{facts:keep.checked}:{})};
   }};
 }
+// The open step of the plan, when this session was about it. The learner decides whether the step is finished.
+function planStep(a,x){
+  const v=a.board.plan,next=v?.state==='active'&&v.next;
+  if(!next?.link)return null;
+  const step=new URL(next.link,location.origin),q=step.searchParams;
+  if(q.has('ready'))return x.ready_lesson?.id===q.get('ready')?{...next,done:x.ready_lesson.stage>=x.ready_lesson.of}:null;
+  const here=x.link&&new URL(x.link,location.origin);
+  if(!here||step.pathname!=='/grammar/'||here.pathname!==step.pathname||here.searchParams.get('topic')!==q.get('topic'))return null;
+  return {...next,done:here.searchParams.get('part')===(q.get('to')||q.get('part'))};
+}
 export const journalOffer=a=>journalForm(a,a.board.offer);
 // offer is an assistant's draft, or only a payload when the learner studied on the site.
 export function journalForm(a,offer){
@@ -71,8 +83,13 @@ export function journalForm(a,offer){
   const next=area('next_step',x.next_step,400,2);
   const time=input('minutes',x.minutes,{type:'number',min:1,max:360,inputmode:'numeric'});
   const review=reviewBlock(offer);
+  const step=offer.id?null:planStep(a,x);
+  const mark=step&&input('step','yes',{type:'checkbox',checked:step.done});
+  const need=()=>{time.required=!!mark?.checked;};
+  if(mark){mark.onchange=need;need();}
   form.append(div('intro',offer.id&&eyebrow(t('proposals')),heading(t('journalTitle'),1),p(t('journalHint'))),
-    card(field(t('summary'),summary),field(t('nextStep'),next),review.root,field(t('timeOptional'),time),visibilityInfo(a),
+    card(mark&&div('note',el('label',{class:'consent'},mark,el('span',{},t('stepDone'),text(step.title,'p','hint')))),
+      field(t('summary'),summary),field(t('nextStep'),next),review.root,field(t(mark?'timeSpentHere':'timeOptional'),time),visibilityInfo(a),
       div('formActions',row(button(t('complete'),null,'primary','success',{type:'submit'}),
         offer.id?button(t('reject'),async()=>{
           if(await confirmAction(t('reject'),t('dropOffer'),t('reject'),true))a.command({action:'reject',offer:offer.id},'today');
@@ -82,6 +99,11 @@ export function journalForm(a,offer){
     e.preventDefault();
     if(!form.reportValidity())return;
     const picked=review.value(),{topics:_topics,ready_lesson:_lesson,minutes:_minutes,...rest}=x;
+    if(mark?.checked){
+      const v=a.board.plan;
+      return a.command({action:'finish',plan:ref(v),lesson_id:step.id,...(picked.facts===undefined?{}:{facts:picked.facts}),
+        result:{summary:summary.value.trim(),next_step:next.value.trim(),...picked.result,minutes:+time.value,mode:v.budget.fit.mode,material:step.source||step.title.slice(0,180),link:step.link}},'today');
+    }
     a.command({action:'record',...(offer.id?{offer:offer.id}:{}),...(picked.facts===undefined?{}:{facts:picked.facts}),
       entry:{...rest,summary:summary.value.trim(),next_step:next.value.trim(),...picked.result,...(time.value?{minutes:+time.value}:{})}},'results');
   };

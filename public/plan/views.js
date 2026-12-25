@@ -1,15 +1,16 @@
 import {Core,lang,dictionary,t,el,div,p,hint,heading,eyebrow,row,card,badge,button,link,ref,date,fullDate,minutes,material,text,
-  library,fold,progress,info,confirmAction,icon} from './ui.js?v=1123';
-import {editor,profile,schedule,timeline,deadlineWarning} from './editor.js?v=1123';
-import {session,wrap,chat,chatPanel,resultSummary,sampleNote,clearCheckpoint} from './session.js?v=1123';
+  library,fold,progress,info,confirmAction,icon} from './ui.js?v=1124';
+import {editor,profile,schedule,timeline,deadlineWarning} from './editor.js?v=1124';
+import {session,wrap,chat,chatPanel,resultSummary,sampleNote,clearCheckpoint} from './session.js?v=1124';
 
-import {diffPanel,historyList,draftList,fromVersion} from './continuity.js?v=1123';
-import {jumpLink} from './position.js?v=1123';
-import {journalCard,journalOffer} from './journal.js?v=1123';
-import {sessionPanel,lessonsPage} from './today.js?v=1123';
-import {calendar} from './calendar.js?v=1123';
-import {reviewPanel,timelineStats,patterns} from './insights.js?v=1123';
-import {channelSelector,changeHint} from './adaptive.js?v=1123';
+import {diffPanel,historyList,draftList,fromVersion} from './continuity.js?v=1124';
+import {jumpLink} from './position.js?v=1124';
+import {journalCard,journalOffer} from './journal.js?v=1124';
+import {sessionPanel,lessonsPage,studyLink} from './today.js?v=1124';
+import {coursePage,courseCard} from './course.js?v=1124';
+import {calendar} from './calendar.js?v=1124';
+import {reviewPanel,timelineStats,patterns} from './insights.js?v=1124';
+import {channelSelector,changeHint} from './adaptive.js?v=1124';
 
 dictionary({
   welcome:'Иврит в вашем ритме|Hebrew at your pace|עברית בקצב שלכם',
@@ -125,7 +126,7 @@ function nextPanel(a,v){
   return div('stack',hero(eyebrow(t('lesson',n+1)+' · '+t(next.skill)+' · '+minutes(v.budget.minutes)),
     div('goalPreview',el('span',{},t('yourGoal')+' · '),text(p1.goal)),
     text(next.title,'h1','lessonHeadline'),next.task!==next.title&&next.task.length<=120&&text(next.task,'p','briefTask'),
-    row(button(t(ck?'continue':'study'),()=>a.open('study',()=>session(a,v)),'accent','play'),
+    row(studyLink(next)?link(t(ck?'continue':'study'),studyLink(next),'btn accent','play'):button(t(ck?'continue':'study'),()=>a.open('study',()=>session(a,v)),'accent','play'),
       button(t('viewProgram'),()=>a.go('program'),'ghost','calendar'))),
     div('dashboard daily',div('stack',
       card(eyebrow(t('today')+' · '+date(v.today,null,true)),
@@ -149,7 +150,7 @@ function nextPanel(a,v){
         rest.length>0&&card(heading(t('upcoming')),rest.map(x=>div('brief',el('time',{datetime:x.date},date(x.date)),text(x.title)))))));
 }
 function today(a,v){
-  if(!v)return div('stack',proposals(a),sessionPanel(a),journalCard(a,3),goalInvite(a));
+  if(!v)return div('stack',proposals(a),sessionPanel(a),courseCard(a),journalCard(a,3),goalInvite(a));
   if(v.state==='paused')return div('stack',heading(t('paused'),1),card(profile(v.program),hint(t('pausedHint')),activate(a,v)),lastLine(v));
   if(v.next)return div('stack',proposals(a),nextPanel(a,v));
   // A finished or empty program does not stop studying.
@@ -157,7 +158,7 @@ function today(a,v){
   return div('stack',proposals(a),hero(eyebrow(t(v.state)),text(v.program.goal,'h1','goalHeadline'),p(t(done?'doneHint':'noLessons'),'welcomeText'),
     row(button(t('addSteps'),()=>editActive(a),'accent','list-add'),
       done?button(t('viewResults'),()=>a.go('results'),'ghost','chart'):button(t('viewProgram'),()=>a.go('program'),'ghost','calendar'))),
-    sessionPanel(a),v.program.goal.length>52&&card(eyebrow(t('yourGoal')),text(v.program.goal,'p')),
+    done&&courseCard(a),sessionPanel(a),v.program.goal.length>52&&card(eyebrow(t('yourGoal')),text(v.program.goal,'p')),
     div('grid',lastLine(v)||card(heading(t('together')),hint(t('chatIntro')),chat(a,t('design'))),
       card(heading(t('myMaterials')),library(),done&&button(t('newPlan'),()=>newPlan(a),'secondary'))));
 }
@@ -286,6 +287,7 @@ export function mainPage(a){
   if(a.board.version&&v)return comparePage(a,v,a.board.version);
   if(a.tab==='settings')return settings(a,v);
   if(a.tab==='lessons')return lessonsPage(a);
+  if(a.tab==='course')return coursePage(a);
   if(a.tab==='today'){
     if(!a.board.drafts?.length)return today(a,v);
     const work=draftList(a);

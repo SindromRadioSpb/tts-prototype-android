@@ -1,5 +1,6 @@
 'use strict';
 
+const Course=require('./grammarCourse');
 const M=require('./planModel');
 const fit=require('./planRecommendations');
 const {createToday,lessonStage}=require('./todaySession');
@@ -56,6 +57,10 @@ const tools=[
 const names=new Set(tools.map(t=>t.name));
 const reads=new Set(['read_learning_plan','suggest_plan_materials']);
 const chatFacts=(facts,base)=>({...facts,...(facts.materials?{materials:facts.materials.map(({link,...x})=>({...x,...(link?{url:base+link}:{})}))}:{})});
+// The grammar course needs no questions from the chat: the site builds it from the grammar map.
+const readyProgram=base=>({title:'Вся грамматика иврита',url:base+'/plan/?view=course',minutes_per_session:30,
+  stages:Course.course({minutes:30}).stages.map(x=>({title:x.title,sessions:x.steps.length})),
+  about:'Темы от алеф до бет по порядку: правило, задания, готовый урок и проверка каждые несколько занятий. Пройденное не повторяется.'});
 function viewForChat(v,args,base,journal=[]){
   M.object(args,['view','minutes','offset']);
   const view=M.one(args.view??'today',['today','program','results'],'view');
@@ -67,7 +72,9 @@ function viewForChat(v,args,base,journal=[]){
   const other=view!=='results'?{}:{other_sessions:journal.slice(offset,offset+5).map(({id,...x})=>({...x,...(x.facts?{facts:chatFacts(x.facts,base)}:{})}))};
   const more=view==='results'&&offset+5<journal.length;
   if(!v)return {ok:true,status:'NO_ACTIVE_PLAN',plan_url:url,expected:null,...other,...(view==='results'?{next_offset:more?offset+5:null}:{}),
-    instruction:'No active plan is shared. Do not stop here: start with session.offer. After the session you may ask about a goal and offer propose_learning_plan, or the site to resume a paused plan.'};
+    ready_program:readyProgram(base),
+    instruction:'No active plan is shared. Do not stop here: start with session.offer. If the learner wants a personal plan or the whole grammar, tell them in one sentence what ready_program is and give its url: they choose the stage, days and time there and approve it with one press. '+
+      'For another goal ask about it and offer propose_learning_plan. A paused plan is resumed on the site.'};
   const {lessons,...profile}=v.program;
   const next=v.next;
   // A plan grant alone never shares a personal vocabulary measurement.
@@ -100,7 +107,10 @@ function viewForChat(v,args,base,journal=[]){
   }
   if(args.minutes!==undefined&&next)out.budget=Core.budget(args.minutes,v.budget.fit.mode,v.log.slice(v.calibration_from),v.program.targets,
     Core.channel(next.skill,v.checkpoint?.sample?.kind));
-  if(v.state==='completed')out.instruction='The approved program is complete. Offer a reflection or a new goal, without overwriting it.';
+  if(v.state==='completed'){
+    out.ready_program=readyProgram(base);
+    out.instruction='The approved program is complete. Offer a reflection, then the next stage of ready_program by its url, or a new goal, without overwriting it.';
+  }
   if(v.state==='planning')out.instruction='The learner saved a goal without lessons. Ask about their preferred materials, then offer a schedule for approval.';
   return out;
 }
