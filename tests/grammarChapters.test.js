@@ -74,3 +74,12 @@ test('a note about a mistake is stored without a sender, only for a known page a
   assert.equal((await send({topic:'a',text:'ещё одна'})).error,'REPORTS_FULL');
   await new Promise(r=>db.close(r));
 });
+test('a gap to fill stays inside its Hebrew sentence, also at the edge',()=>{
+  const src=require('node:fs').readFileSync(require('node:path').join(__dirname,'../public/plan/today.js'),'utf8');
+  const runs=new Function(src.match(/export const HEBREW_RUN=[^\n]*\n|export const hebrewRuns=[\s\S]*?;\r?\n/g).join('').replace(/export /g,'')+';return hebrewRuns')();
+  assert.deepEqual(runs('___ עִיר? (в письме)').filter(r=>r.he).map(r=>r.x),['___ עִיר']);
+  assert.deepEqual(runs('אִם יִהְיֶה זְמַן, ___').filter(r=>r.he).map(r=>r.x),['אִם יִהְיֶה זְמַן, ___']);
+  assert.deepEqual(runs('буквы א, ר').filter(r=>r.he).map(r=>r.x),['א','ר']);
+  for(const c of chapters.values())for(const s of c.parts)for(const k of s.tasks)
+    for(const r of runs(k.ask_ru))if(!r.he)assert.doesNotMatch(r.x,/_{2,}/,c.id+'#'+s.id+' '+k.ask_ru);
+});

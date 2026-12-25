@@ -67,9 +67,12 @@ dictionary({
   goOnLesson:'Продолжить урок с этапа {0}.|Continue the lesson from stage {0}.|להמשיך את השיעור משלב {0}.',
   practiceGone:'Такой темы или урока нет.|This topic or lesson does not exist.|הנושא או השיעור אינו קיים.'
 });
-// Russian study text with Hebrew words inside: each Hebrew run is isolated (a gap to fill belongs to it), so lists and punctuation keep their order.
-export const ru=(s,tag='p',cls='')=>el(tag,{lang:'ru',dir:'ltr',class:cls},String(s).split(/((?:\u05be[\u0591-\u05c7]*)?[\u05d0-\u05ea][\u0591-\u05f4]*(?:(?: _+ |[ -])?[\u05d0-\u05ea][\u0591-\u05f4]*)*)/)
-  .map((x,i)=>i%2?el('bdi',{lang:'he',dir:'rtl'},x):x));
+// Russian study text with Hebrew words inside. Each Hebrew run is isolated and a gap to fill belongs to it, also at its edge.
+// A comma keeps a Hebrew sentence in one run; a list of single words stays separate words.
+export const HEBREW_RUN=/((?:_{2,},? ?)?(?:\u05be[\u0591-\u05c7]*)?[\u05d0-\u05ea][\u0591-\u05f4]*(?:(?:,? ?_{2,} ?|, |[ -])?[\u05d0-\u05ea][\u0591-\u05f4]*)*(?:,? ?_{2,})?)/;
+export const hebrewRuns=s=>String(s).split(HEBREW_RUN).flatMap((x,i)=>i%2===0?[{x}]:
+  /, /.test(x)&&x.split(', ').every(w=>!/[ _]/.test(w))?x.split(/(, )/).map((w,k)=>({x:w,he:k%2===0})):[{x,he:true}]);
+export const ru=(s,tag='p',cls='')=>el(tag,{lang:'ru',dir:'ltr',class:cls},hebrewRuns(s).map(r=>r.he?el('bdi',{lang:'he',dir:'rtl'},r.x):r.x));
 // Grammar topics have their own pages, open without an account.
 export const topicHref=id=>{
   const q=new URLSearchParams();
