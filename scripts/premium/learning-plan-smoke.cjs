@@ -656,7 +656,11 @@ async function scenario(){
   Object.assign(result,{difficulties:['Общая трудность'],next_step:'Место продолжения',hypothesis:'Проверить гипотезу'});
   const r=await two('propose_learning_result',{expected:continued.expected,lesson_id:'s1',result});
   assert.equal(r.status,'pending');assert.equal((await load()).plan.log.length,0);
-  await page.goto(base+'/plan/'+new URL(r.review_url).search);await f('summary').fill('Уточнённый итог');
+  await page.goto(base+'/plan/'+new URL(r.review_url).search);await b('Подтвердить итог').waitFor();
+  // The assistant has filled everything in: the rest is folded, on a phone too.
+  assert.equal(await f('advice').isVisible(),false);
+  await page.setViewportSize({width:390,height:844});await fits(page,'step-offer-390');await page.setViewportSize({width:1366,height:900});
+  await f('summary').fill('Уточнённый итог');
   await b('Подтвердить итог').click();await b('Начать занятие').waitFor();
   await one.restart();
   console.log('PASS two independent MCP SDK clients, OAuth authorization screens and a fresh session after token refresh');
@@ -955,7 +959,12 @@ async function scenario(){
     await s.locator('main form').waitFor();await fits(s,'journal-offer-'+width);
     await small.close();
   }
-  await page.goto(base+freePath);await b('Подтвердить итог').waitFor();await fits(page,'journal-offer');
+  // The access gets a new version, as after a reconnect. The summary still waits, first on the page and in the start screens.
+  await query("UPDATE assistant_study_access SET revision=revision||'x' WHERE connection_id=?",[two.id]);
+  assert.equal((await (await c.request.get(base+'/api/me/learning-plan/today?brief=1')).json()).waiting,free.review_url.split('offer=')[1]);
+  assert.equal((await two(read)).session.unconfirmed.review_url,free.review_url);
+  await page.goto(base+'/plan/');await page.getByText('Итог занятия ждёт подтверждения').waitFor();await fits(page,'waiting-result');
+  await b('Открыть итог').click();await b('Подтвердить итог').waitFor();await fits(page,'journal-offer');
   await page.getByText('לָקוֹחַ').waitFor();
   await b('Подтвердить итог').click();await page.getByText('Занятие записано.',{exact:false}).waitFor();
   await page.getByText('Дневник занятий').waitFor();await fits(page,'journal');
@@ -974,9 +983,10 @@ async function scenario(){
   assert.ok(!('token_sha256' in portable.tables.assistant_tokens[0]));
   await grant(c,two.id,false);
   assert.equal((await two(read)).error,'PLAN_ACCESS_REQUIRED');
-  assert.equal((await load()).offers.length,0);
+  assert.deepEqual((await load()).offers.map(x=>x.kind),['result']);
   await tab(page,'settings');await b('Удалить план').click();
   await page.locator('dialog .danger').click();await page.getByText('План удалён',{exact:true}).waitFor();await b('Сделать активным').waitFor();
+  assert.equal((await load()).offers.length,0);
   const items=(await load()).items;
   assert.equal(items.length,1);assert.equal(items[0].done,1);
   assert.equal(JSON.stringify(await query('SELECT * FROM review_log WHERE user_id=? ORDER BY id',[uid])),JSON.stringify(initialReviews));

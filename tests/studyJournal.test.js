@@ -225,3 +225,64 @@ test('a word that failed last time brings the words written like it, and a slow 
   assert.equal((await compose(()=>new Promise(()=>{}))).look_alikes,undefined);
   assert.equal((await compose(async()=>assert.fail('nothing to ask'),null)).look_alikes,undefined);
 });
+
+test('a summary waits for the learner through a reconnect, a revoked access and the next session',async t=>{
+  const h=await world(t);await h.access('a',true);
+  const first=await h.call('propose_learning_result',{result:h.result});
+  h.advance(24*3600000);
+  // Tomorrow's summary is another session. A quick correction of it is not.
+  await h.call('propose_learning_result',{result:{summary:'Второй день'}});
+  h.advance(60000);
+  await h.call('propose_learning_result',{result:{summary:'Второй день, точнее'}});
+  assert.deepEqual((await h.plans.dashboard('ua')).offers.map(x=>x.title),['Второй день, точнее','Разобрали итпаэль']);
+  await h.access('a',true,{words:true});
+  await h.run("UPDATE assistant_connections SET revoked_at='now' WHERE connection_id='a'");
+  h.advance(8*24*3600000);
+  assert.equal((await h.plans.dashboard('ua')).offers.length,2);
+  // Another assistant learns that a summary waits, not what it says.
+  await h.access('b',true);
+  const seen=await h.call('read_learning_plan',{},'b');
+  assert.match(seen.session.unconfirmed.review_url,/\/plan\/\?offer=lo_/);
+  assert.doesNotMatch(JSON.stringify(seen.session.unconfirmed),/Второй|итпаэль/);
+  assert.equal((await h.plans.ownerState('ua')).waiting.id,seen.session.unconfirmed.review_url.split('offer=')[1]);
+  assert.equal((await h.plans.ownerState('ub')).waiting,null);
+  await h.confirm(first);
+  assert.equal((await h.call('read_learning_plan',{},'b')).session.warm_up.start.arguments.id,FUTURE);
+  await h.plans.command('ua',{action:'reject',offer:(await h.plans.dashboard('ua')).offers[0].id});
+  assert.equal((await h.call('read_learning_plan',{},'b')).session.unconfirmed,undefined);
+  // Kept for a month, then removed.
+  const last=await h.call('propose_learning_result',{result:{summary:'Старый'}},'b');
+  h.advance(31*24*3600000);
+  await assert.rejects(h.confirm(last),{code:'OFFER_UNAVAILABLE'});
+});
+
+test('a bookmark does not spoil the summary of a plan step, and a passed step still leaves a journal entry',async t=>{
+  const h=await world(t);await h.access('a',true);
+  const expected=await h.create(spec());
+  const step=await h.call('propose_learning_result',{expected,lesson_id:'s1',result:{...h.result,minutes:18}});
+  const id=step.review_url.split('offer=')[1];
+  await h.plans.command('ua',{action:'checkpoint',plan:expected,lesson_id:'s1',checkpoint:{stage:'practice',minutes:10,mode:'balanced',resume:'Стр. 2'}});
+  const board=await h.plans.dashboard('ua',{offer:id});
+  assert.equal(board.offer.stale,false);assert.equal(board.offers[0].stale,false);assert.equal(board.offer.payload.step_uid,undefined);
+  const now={id:board.plan.id,revision:board.plan.revision};
+  // A second summary of the same step replaces the first one.
+  const again=await h.call('propose_learning_result',{expected:now,lesson_id:'s1',result:{...h.result,summary:'Точнее',minutes:20}});
+  assert.equal((await h.plans.dashboard('ua')).offers.length,1);
+  await h.plans.command('ua',{action:'finish',plan:now,lesson_id:'s1',result:outcome()});
+  const late=again.review_url.split('offer=')[1],after=await h.plans.dashboard('ua',{offer:late});
+  assert.equal(after.offer.stale,true);
+  await assert.rejects(h.plans.command('ua',{action:'finish',offer:late,plan:{id:after.plan.id,revision:after.plan.revision},lesson_id:'s2',result:outcome()}),{code:'PLAN_STALE'});
+  await h.confirm(again);
+  const end=await h.plans.dashboard('ua');
+  assert.equal(end.journal[0].summary,'Точнее');assert.equal(end.plan.log.length,1);assert.equal(end.offers.length,0);
+});
+
+test('the draft rules are reversible',async t=>{
+  const h=await setup(t);
+  const list=async()=>(await h.all("SELECT name,sql FROM sqlite_master WHERE type='trigger' AND name LIKE 'learning_plan_offer%' ORDER BY name")).map(x=>x.sql);
+  const now=await list();
+  await h.exec(mig('down/150_result_drafts_outlive_access'));
+  assert.ok((await list()).every(x=>!/program/.test(x)));
+  await h.exec(mig('150_result_drafts_outlive_access'));
+  assert.deepEqual(await list(),now);
+});

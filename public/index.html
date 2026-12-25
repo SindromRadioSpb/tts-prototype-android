@@ -51,7 +51,7 @@
     <!-- ROOM-UX-VF/VF0: additive primitives load before the complete legacy
          surface stylesheet below, preserving old/new SW compatibility. -->
     <link rel="stylesheet" href="/css/visual-foundations.css">
-    <link rel="stylesheet" href="/css/app-nav.css?v=1130">
+    <link rel="stylesheet" href="/css/app-nav.css?v=1131">
     <link rel="stylesheet" href="/css/live-key-settings.css?v=1067">
     <link rel="stylesheet" href="/css/publication-center.css?v=643">
 
@@ -11349,7 +11349,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
   <link rel="stylesheet" href="/css/lp-gouache.css?v=969">
 </head>
 <body>
-<script src="/js/app-nav.js?v=1130"></script>
+<script src="/js/app-nav.js?v=1131"></script>
 <a class="lp-assistant-shortcut" href="/assistant.html"><svg aria-hidden="true" class="lp-app-nav-icon"><use href="/icons/linguistpro-ui.svg#lp-icon-sparkle"></use></svg><span data-i18n="assistantPage.title">Мой ИИ-ассистент</span></a>
 <div class="lp-world-backdrop" data-world-slot="page-backdrop" aria-hidden="true" hidden></div>
 
@@ -13894,8 +13894,8 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 </div>
 
 <!-- i18n: locales + core module (must load before main script) -->
-<script src="/i18n/locales/ru.js?v=1130"></script>
-<script id="lpOptionalLocales" data-en="/i18n/locales/en.js?v=1130" data-he="/i18n/locales/he.js?v=1130">
+<script src="/i18n/locales/ru.js?v=1131"></script>
+<script id="lpOptionalLocales" data-en="/i18n/locales/en.js?v=1131" data-he="/i18n/locales/he.js?v=1131">
   // Existing callers translate synchronously during boot. Insert the saved language
   // at this parser position so it is ready before those callers execute.
   try {
@@ -14058,7 +14058,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <script src="/js/subtitle-row-language.js?v=582"></script>
 <script src="/js/subtitle-timing-status.js?v=587"></script>
 <script src="/js/room-media-attach.js?v=796"></script>
-<script src="/js/study-video-source-ui.js?v=1130"></script>
+<script src="/js/study-video-source-ui.js?v=1131"></script>
 <script src="/js/youtube-asr.js?v=593"></script>
 <script src="/js/table-source-recovery.js?v=551"></script>
 <script src="/js/learning-material-task.js?v=1048"></script>
@@ -14073,7 +14073,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <script src="/js/local-text-familiarity.js?v=884"></script>
 <link rel="stylesheet" href="/css/studio-catalog.css?v=1108">
 <script src="/js/studio-topics.js?v=1009"></script>
-<script src="/js/mentor-today.js?v=1108"></script>
+<script src="/js/mentor-today.js?v=1131"></script>
 <script src="/js/studio-catalog.js?v=1108"></script>
 <script src="/js/studio-library-discovery.js?v=780"></script>
 <script src="/js/portable-learning-package-repository.js?v=802"></script>
@@ -14110,7 +14110,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
      потребляются inline-кодом шаринга/импорта ниже (window.TextCardFormat). -->
 <script src="/js/text-card-format.js?v=742"></script>
 <script src="/js/share-service.js"></script>
-<script src="/js/studio-media-karaoke.js?v=1130"></script>
+<script src="/js/studio-media-karaoke.js?v=1131"></script>
 <!-- Room media player (spec 2026-08-04): общий паспорт-пайплайн + DOM-хелперы плеера
      (window.MediaHost). Обе поверхности (эта и library.html) обязаны звать его, не форкать. -->
 <script src="/js/table-presets.js?v=782"></script>
@@ -14215,7 +14215,7 @@ async function v3EnsureApkgExport() {
     // tests/i18n.smoke.js (Suite 10) валит сборку при расхождении.
     // Потребители: stale-tab guard транскрипции (studio-import.js), штамп
     // провенанса asr.codeVersion, source_client_version синка (cloud-sync.js).
-    window.APP_VERSION = "3.11.1130";
+    window.APP_VERSION = "3.11.1131";
 
     // ── LOCAL MODE (OPFS storage on device) ───────────────────────────────────
     // D5 kill switch: if a previous /api/client-config response stashed

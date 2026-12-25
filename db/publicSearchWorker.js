@@ -40,7 +40,8 @@ function openCache(filename) {
       CREATE TABLE IF NOT EXISTS lexical (
         doc INTEGER PRIMARY KEY REFERENCES documents(doc) ON DELETE CASCADE
       );
-      CREATE TABLE IF NOT EXISTS pace (
+      -- pace, without a version, was the form before the subject of a line was counted.
+      CREATE TABLE IF NOT EXISTS pace_v2 (
         doc INTEGER PRIMARY KEY REFERENCES documents(doc) ON DELETE CASCADE, lines BLOB NOT NULL
       );`);
     return db;
@@ -71,11 +72,11 @@ try {
 }
 const get=index.prepare(`SELECT doc,metadata,ready,
   EXISTS(SELECT 1 FROM lexical l WHERE l.doc=documents.doc) AS layered,
-  EXISTS(SELECT 1 FROM pace p WHERE p.doc=documents.doc) AS paced
+  EXISTS(SELECT 1 FROM pace_v2 p WHERE p.doc=documents.doc) AS paced
   FROM documents WHERE digest=?`);
 const layered=index.prepare('INSERT INTO lexical(doc) VALUES(?)');
-const addPace=index.prepare('INSERT OR IGNORE INTO pace(doc,lines) VALUES(?,?)');
-const paceOf=index.prepare('SELECT lines FROM pace WHERE doc=?');
+const addPace=index.prepare('INSERT OR IGNORE INTO pace_v2(doc,lines) VALUES(?,?)');
+const paceOf=index.prepare('SELECT lines FROM pace_v2 WHERE doc=?');
 const termsFrom=index.prepare('SELECT hits FROM terms WHERE doc=? AND term>=? AND term<?');
 const readingQuery=index.prepare(`SELECT doc,term,length(hits)/6 AS n FROM terms
   WHERE doc IN (SELECT doc FROM lexical) AND term>=? AND term<?`);
@@ -275,7 +276,7 @@ function mentions(doc,topic) {
 }
 let measuredAt=0;
 async function passages({items,topic,titles,works,options}) {
-  const paced=()=>new Map(index.prepare('SELECT digest,p.doc FROM documents JOIN pace p ON p.doc=documents.doc').all().map(x=>[x.digest,x.doc]));
+  const paced=()=>new Map(index.prepare('SELECT digest,p.doc FROM documents JOIN pace_v2 p ON p.doc=documents.doc').all().map(x=>[x.digest,x.doc]));
   let ready=paced();
   // The first fill reads every publication once. Meanwhile the videos already measured are offered.
   // A publication that cannot be read stays unmeasured and is not read again on every request.
@@ -298,8 +299,8 @@ async function passages({items,topic,titles,works,options}) {
   }
   const {total,items:found}=Passages.choose(docs,{...options,topic:topic.length>0});
   return {ok:true,total,available:items.length,measured:items.filter(it=>ready.has(it.snapshot_sha256)).length,
-    items:found.map(({item,from,to,start,end,words,speed,common,said})=>({slug:item.slug,work:item.public_work_id,snapshot:item.snapshot_sha256,
-      title:item.title,creator:item.creator,from,to,start,end,words,speed,common,...(topic.length?{said}:{})}))};
+    items:found.map(({item,from,to,start,end,words,speed,common,said,about})=>({slug:item.slug,work:item.public_work_id,snapshot:item.snapshot_sha256,
+      title:item.title,creator:item.creator,from,to,start,end,words,speed,common,subject:Passages.subject(about),...(topic.length?{said}:{})}))};
 }
 async function search({items,terms,options}) {
   const extra=terms.some(Keys.isExtra);

@@ -4,6 +4,7 @@
   'use strict';
   const TTL=60000;
   const words={
+    waiting:['Итог прошлого занятия ждёт подтверждения','Your last session awaits confirmation','סיכום המפגש הקודם ממתין לאישור'],
     title:['Занятие на сегодня','Today’s session','המפגש להיום'],
     plain:['С наставником в чате или прямо на сайте','With your tutor in a chat or right here','עם המורה בצ׳אט או כאן באתר'],
     topic:['Грамматика: ','Grammar: ','דקדוק: '],again:['Повторить: ','Review: ','לחזור: '],
@@ -40,6 +41,8 @@
     if(!state)return null;
     const he=say('title')===words.title[2],d=state.data,name=x=>he&&x.title_he||x.title;
     let meta=say('plain');
+    // One press there, and the next session continues from the last one.
+    if(d&&d.waiting)return {title:say('title'),meta:say('waiting'),href:'/plan/?offer='+encodeURIComponent(d.waiting)};
     if(d&&d.warm_up)meta=say(d.warm_up.again?'again':'topic')+name(d.warm_up);
     else{
       const x=d&&d.items.find(i=>i.kind!=='text');

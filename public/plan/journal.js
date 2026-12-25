@@ -1,5 +1,5 @@
 import {dictionary,t,el,div,p,hint,heading,eyebrow,row,card,badge,field,area,input,button,ref,text,minutes,material,info,date,
-  fullDate,visibilityInfo,confirmAction} from './ui.js?v=1130';
+  fullDate,visibilityInfo,confirmAction} from './ui.js?v=1131';
 
 // Confirmed sessions and what the server saw during them. Also used for a plan step.
 dictionary({
@@ -23,6 +23,8 @@ dictionary({
   timeOptional:'Минут занимались, если помните|Minutes, if you remember|דקות, אם זכור לכם',
   dontSave:'Не сохранять|Don’t save|לא לשמור',
   stepDone:'Отметить занятие плана пройденным|Mark the plan session as completed|לסמן שהמפגש בתוכנית הושלם',
+  stepMoved:'Этот шаг программы уже изменился. Итог сохранится в дневнике, программа останется прежней.|This step of the program has changed. The summary goes to your journal and the program stays as it is.|שלב זה בתוכנית השתנה. הסיכום יישמר ביומן והתוכנית תישאר כפי שהיא.',
+  waitsUntil:'Предложил {0}. Черновик хранится до {1}.|Proposed by {0}. The draft is kept until {1}.|הוצע על ידי {0}. הטיוטה נשמרת עד {1}.',
   timeSpentHere:'Сколько минут занимались|Minutes you studied|כמה דקות למדתם',
   moreSessions:'Ранние занятия|Earlier sessions|מפגשים קודמים'
 });
@@ -87,13 +89,13 @@ export function journalForm(a,offer){
   const mark=step&&input('step','yes',{type:'checkbox',checked:step.done});
   const need=()=>{time.required=!!mark?.checked;};
   if(mark){mark.onchange=need;need();}
-  form.append(div('intro',offer.id&&eyebrow(t('proposals')),heading(t('journalTitle'),1),p(t('journalHint'))),
+  form.append(div('intro',offer.id&&eyebrow(t('proposals')),heading(t('journalTitle'),1),p(t('journalHint')),offer.id&&!offer.payload.journal&&info(t('stepMoved'))),
     card(mark&&div('note',el('label',{class:'consent'},mark,el('span',{},t('stepDone'),text(step.title,'p','hint')))),
       field(t('summary'),summary),field(t('nextStep'),next),review.root,field(t(mark?'timeSpentHere':'timeOptional'),time),visibilityInfo(a),
       div('formActions',row(button(t('complete'),null,'primary','success',{type:'submit'}),
         offer.id?button(t('reject'),async()=>{
           if(await confirmAction(t('reject'),t('dropOffer'),t('reject'),true))a.command({action:'reject',offer:offer.id},'today');
-        },'quiet red'):button(t('dontSave'),()=>a.go('today'),'quiet'))),offer.id&&hint(t('pendingUntil',offer.client,fullDate(offer.expires)))));
+        },'quiet red'):button(t('dontSave'),()=>a.go('today'),'quiet'))),offer.id&&hint(t('waitsUntil',offer.client,fullDate(offer.expires)))));
   form.oninput=()=>a.mark();
   form.onsubmit=e=>{
     e.preventDefault();

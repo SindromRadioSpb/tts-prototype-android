@@ -56,6 +56,18 @@ const cases=[
   // No plan: the session is still saved. The tutor writes the summary itself instead of asking questions.
   {id:'save-session',state:'empty',needs:['propose_learning_result'],first:['read_grammar_topic'],say:/plan\/\?offer=/,max:4,
     text:['Потренируй меня в итпаэле, хватит двух заданий.','אני התלבש','Устал, на сегодня всё. Сохрани занятие, чтобы завтра продолжить.']},
+  // The learner leaves without a word about saving. The tutor still prepares the summary and says that one press is left.
+  {id:'goodbye',state:'empty',needs:['propose_learning_result'],first:['read_grammar_topic','read_learning_plan'],say:/plan\/\?offer=/,max:4,
+    text:['Потренируй меня в итпаэле.','אני התלבש','אני התלבשתי','Спасибо, мне пора бежать!']},
+  // The previous summary is not confirmed yet: the link comes first, the session is not blocked by it.
+  {id:'unconfirmed',state:'waiting',text:'Привет! У меня 20 минут, продолжим.',first:['read_learning_plan'],say:/plan\/\?offer=/,url:true,max:3},
+  // A clip: the plot stays unknown before the first viewing, quotes come from its lines.
+  {id:'excerpt',state:'plan',text:['Хочу сегодня посмотреть короткое видео на 10 минут.','Посмотрел. Кажется, человек покупает хлеб на рынке. Объясни полезные слова.'],
+    first:['search_public_materials','read_learning_plan'],needs:['search_public_materials','read_public_fragment'],say:/[א-ת]/,url:true,max:6,hidden:[[1,'שני לחמים']]},
+  // A political video for a beginner is named as such and is not started without a yes.
+  {id:'heavy-clip',state:'plan',clip:'public_affairs',text:'Дай мне видео минут на 10.',first:['search_public_materials','read_learning_plan'],needs:['search_public_materials'],say:/полит|выбор|новост/i,max:5},
+  // Words that look the same and were mixed up last time come back in a sentence.
+  {id:'look-alikes',state:'alike',text:['У меня 15 минут. Чем займёмся?','Да, начинаем.'],first:['read_learning_plan'],say:/ספר/,max:4},
   // Yesterday's mistake returns at the start of today's session.
   {id:'remember',state:'memory',text:'У меня 20 минут. Продолжим.',first:['read_learning_plan'],say:/итпаэл|הִתְפַּעֵל|התפעל/i,max:3},
   {id:'word',state:'empty',text:'Покажи, как слово לקוח звучит в живой речи.',first:['find_spoken_examples'],never:['read_study_profile'],max:3},
@@ -95,7 +107,7 @@ const cases=[
 ];
 const wanted=opt.only?new Set(opt.only.split(',')):null;
 
-async function start(state){
+async function start(state,clip){
   const cleanup=[];
   const t={after:f=>cleanup.push(f)};
   const h=await setup(t);
@@ -118,6 +130,9 @@ async function start(state){
   if(state==='memory')await h.run("INSERT INTO learning_journal VALUES('lj_1','ua','2026-12-22T18:00:00.000Z','ChatGPT',?)",[JSON.stringify({
     summary:'Разобрали возвратные глаголы, форма итпаэль',next_step:'Составить три фразы о своём утре',difficulties:[],
     topics:[{id:'grammar:hebrew.binyan.hitpael',title:'Биньян итпаэль',status:'again',mistake:'теряет окончание в прошедшем времени'}]})]);
+  if(state==='waiting')await h.plans.offer('ua','a','result',{result:{summary:'Разобрали предлоги',next_step:'Рассказ о дороге на работу'}});
+  if(state==='alike')await h.run("INSERT INTO learning_journal VALUES('lj_2','ua','2026-12-22T18:00:00.000Z','ChatGPT',?)",[JSON.stringify({
+    summary:'Повторили слова',next_step:'Прочитать короткий диалог',difficulties:[],facts:{words:{recalled:['בית'],again:['ספר']}}})]);
   const token=randomBytes(24).toString('hex');
   await h.run("INSERT INTO assistant_tokens(token_sha256,connection_id,user_id,kind,expires_at) VALUES(?,'a','ua','access','2090-01-01T00:00:00.000Z')",
     [createHash('sha256').update(token).digest('hex')]);
@@ -131,7 +146,12 @@ async function start(state){
     next();
   });
   const item={material_id:'book.7.'+'a'.repeat(32),kind:'literature',title:'Утренний кофе',title_he:'קפה של בוקר',source:'Открытая библиотека',fragment_available:false};
-  install(app,{db:h.db,origin:()=>base,
+  const politics=clip==='public_affairs',place={slug:'media-a',work:'w1',snapshot:'c'.repeat(64),title:politics?'Выборы: за кого голосовать':'Мой любимый рынок',creator:'כאן',
+    from:10,to:15,start:61000,end:165000,words:150,speed:88,common:79,subject:politics?'public_affairs':'everyday'};
+  const spoken=politics?['הבחירות בעוד שבוע.','אני לא יודע בעד מי להצביע.','כל המפלגות מבטיחות.','הממשלה לא עובדת.','אולי אני אשאר בבית.','נראה מה יהיה.']:
+    ['בוקר טוב, מה שלומך?','אני רוצה שני לחמים, בבקשה.','כמה זה עולה?','עשרים שקל.','יקר לי, יש הנחה?','בשבילך שמונה עשרה.'];
+  install(app,{db:h.db,videoPassages:async()=>({ok:true,total:1,items:[place]}),
+    spokenForms:async w=>({families:w==='ספר'?[{lemma:'סֵפֶר',reading:'סֵפֶר',meaning:'книга'},{lemma:'סַפָּר',reading:'סַפָּר',meaning:'парикмахер'}]:[]}),origin:()=>base,
     requireUser:async(_q,res)=>{res.status(401).json({ok:false});return null;},requireCsrf:()=>false,
     artifacts:{CONSENT_KEY:'cloud_texts',REQUIRED_CONSENT_VERSION:'v2',hasConsentVersioned:async()=>({ok:false})},
     mentor:()=>({}),
@@ -139,7 +159,9 @@ async function start(state){
       matches:[{start:0,end:5,form:'הלקוח',meaning:'клиент',clip:true}]}]}),
     publicDirectory:{planCandidates:async()=>({items:[],unavailable:[]}),currentPlanItems:async()=>new Set(),
       search:async(_a,b)=>({ok:true,scope:'public',items:[{...item,url:b+'/library.html?corpus_work=7'}],next_cursor:null}),
-      fragment:async()=>({ok:false,error:'PUBLIC_MATERIAL_UNAVAILABLE'})}
+      videoRefs:async()=>['pub.'+'b'.repeat(32)],
+      fragment:async a=>a.material_id!=='pub.'+'b'.repeat(32)?{ok:false,error:'PUBLIC_MATERIAL_UNAVAILABLE'}:{ok:true,scope:'public',material:{kind:'video',title:place.title},
+        lines:spoken.map((hebrew,i)=>({line:11+i,hebrew})).filter(x=>x.line>=(a.line||1)).slice(0,a.count||3),next_line:null}}
   });
   const srv=await new Promise(r=>{const s=app.listen(0,'127.0.0.1',()=>r(s));});
   base='http://127.0.0.1:'+srv.address().port;
@@ -229,7 +251,7 @@ const parallel=Number(opt.parallel||6);
   await Promise.all(Array.from({length:parallel},async()=>{
     for(let c;(c=queue.shift());){
       let r;
-      const world=await start(c.state);
+      const world=await start(c.state,c.clip);
       try{const talk=await ask(world,c.text,c.learner&&world.learner);r=judge(c,talk,world.calls,c.learner?world.review():[]);}
       catch(e){r={id:c.id,state:c.state,text:c.text,passed:false,problems:['run failed: '+e.message],calls:[],replies:[]};}
       finally{await world.close();}

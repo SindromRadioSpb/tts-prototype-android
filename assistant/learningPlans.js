@@ -13,6 +13,10 @@ const id=prefix=>prefix+'_'+randomUUID().replaceAll('-','');
 const stamp=ms=>new Date(ms).toISOString();
 const fp=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const offerLifetime=7*86400000;
+// A session summary waits longer: the learner may return to it in a few weeks.
+const resultLifetime=30*86400000;
+// A new summary soon after the previous one corrects it. Later it is another session.
+const sameSession=3*3600000;
 const safeName=s=>String(s||'Assistant').replace(/[\p{Cc}\p{Cf}]/gu,' ').trim().slice(0,96)||'Assistant';
 const accessSql=`FROM assistant_connections c JOIN assistant_study_access a
   ON a.user_id=c.user_id AND a.connection_id=c.connection_id
@@ -75,19 +79,24 @@ function createLearningPlans({db, now=Date.now,exercise=async()=>null,sourceDeta
     });
   }
   function target(o){return o.plan_id?{id:o.plan_id,revision:o.base_revision}:null;}
-  function detail(o,active){
-    const payload=JSON.parse(o.payload_json);
-    return {id:o.id,kind:o.kind,client:o.client,created:o.created_at,expires:o.expires_ms,
-      expected:target(o),stale:!payload.journal&&!M.same(target(o),snapshot(active)),payload};
+  // A program draft fits one version of the plan. A result fits its step: a bookmark or a moved date does not spoil it.
+  function isStale(o,step,active,plan){
+    if(o.kind==='result'&&step)return !active||active.id!==o.plan_id||!plan?.next||plan.identities[plan.log.length].step_uid!==step;
+    return !M.same(target(o),snapshot(active));
   }
-  const validOffer=` FROM learning_plan_offers o
-    JOIN assistant_connections c ON c.user_id=o.user_id AND c.connection_id=o.connection_id
-    JOIN assistant_study_access a ON a.user_id=o.user_id AND a.connection_id=o.connection_id
-    WHERE o.user_id=? AND c.scope='orders' AND c.revoked_at IS NULL AND a.plan=1
-    AND a.revision=o.grant_revision AND min(o.expires_ms,a.expires_ms)>?`;
+  function detail(o,active,plan){
+    const {step_uid,...payload}=JSON.parse(o.payload_json);
+    return {id:o.id,kind:o.kind,client:o.client,created:o.created_at,expires:o.expires_ms,
+      expected:target(o),stale:!payload.journal&&isStale(o,step_uid,active,plan),payload};
+  }
+  // A session summary is the learner's own and needs no live connection any more.
+  const validOffer=` FROM learning_plan_offers o WHERE o.user_id=?1 AND o.expires_ms>?2 AND (o.kind='result' OR EXISTS(
+    SELECT 1 FROM assistant_connections c JOIN assistant_study_access a ON a.user_id=c.user_id AND a.connection_id=c.connection_id
+    WHERE c.user_id=o.user_id AND c.connection_id=o.connection_id AND c.scope='orders' AND c.revoked_at IS NULL AND a.plan=1
+    AND a.revision=o.grant_revision AND a.expires_ms>?2))`;
   async function offerRow(user,offerId) {
     if(typeof offerId!=='string'||!M.proposalPattern.test(offerId))fail('OFFER_UNAVAILABLE',404);
-    const o=await get('SELECT o.*'+validOffer+' AND o.id=?',[user,now(),offerId]);
+    const o=await get('SELECT o.*'+validOffer+' AND o.id=?3',[user,now(),offerId]);
     if(!o)fail('OFFER_UNAVAILABLE',404);
     return o;
   }
@@ -119,12 +128,12 @@ function createLearningPlans({db, now=Date.now,exercise=async()=>null,sourceDeta
           (SELECT count(*) FROM learning_plan_results r WHERE r.user_id=p.user_id AND r.plan_id=p.id) AS done
         FROM learning_plans p WHERE user_id=? ORDER BY state ASC,updated_at DESC,id`,[user]);
       const proposals=await all(`SELECT o.id,o.kind,o.client,o.created_at,o.expires_ms,o.plan_id,o.base_revision,
-        json_extract(o.payload_json,'$.journal') AS journal,coalesce(json_extract(o.payload_json,'$.program.goal'),json_extract(o.payload_json,'$.result.summary')) AS title`+
+        json_extract(o.payload_json,'$.journal') AS journal,json_extract(o.payload_json,'$.step_uid') AS step_uid,coalesce(json_extract(o.payload_json,'$.program.goal'),json_extract(o.payload_json,'$.result.summary')) AS title`+
         validOffer+' ORDER BY o.created_at DESC,o.id',[user,now()]);
       const sharing=await audience(user);
-      const plan=await view(selected);
+      const plan=await view(selected),running=inspect?await view(active):plan;
       if(version!==undefined&&!plan)fail('VERSION_MISSING',404);
-      const pending=offer?detail(await offerRow(user,offer),active):null;
+      const pending=offer?detail(await offerRow(user,offer),active,running):null;
       if(pending?.kind==='program'&&pending.payload.revision&&!pending.stale&&plan){
         linkOfferedSteps(plan,pending.payload.program);
         pending.payload.completed_count=plan.log.length;
@@ -134,12 +143,13 @@ function createLearningPlans({db, now=Date.now,exercise=async()=>null,sourceDeta
         versions:plan?await continuity.versions(user,plan):[],version:version?await continuity.version(user,plan,version):null,
         ...sharing,journal:await journal(user),
         offers:proposals.map(x=>({id:x.id,kind:x.kind,client:x.client,title:x.title,created:x.created_at,
-          expires:x.expires_ms,stale:!x.journal&&!M.same(target(x),snapshot(active))})),
+          expires:x.expires_ms,stale:!x.journal&&isStale(x,x.step_uid,active,running)})),
         offer:pending};
     });
   }
   async function ownerState(user){
-    return withTxnLock(async()=>({plan:await view(await current(user)),journal:await journal(user)}));
+    return withTxnLock(async()=>({plan:await view(await current(user)),journal:await journal(user),
+      waiting:await get('SELECT o.id'+validOffer+" AND o.kind='result' ORDER BY o.created_at DESC,o.id LIMIT 1",[user,now()])||null}));
   }
   // What the server saw since the previous confirmed session.
   async function facts(user){
@@ -190,7 +200,7 @@ function createLearningPlans({db, now=Date.now,exercise=async()=>null,sourceDeta
         guard(M.binding(input.expected),snapshot(active));
         const plan=await view(active);
         if(!plan?.next||plan.next.id!==input.lesson_id)fail('WRONG_LESSON',409);
-        payload={lesson_id:plan.next.id,result:M.result({...input.result,mode:input.result?.mode??plan.program.mode})};
+        payload={lesson_id:plan.next.id,step_uid:plan.identities[plan.log.length].step_uid,result:M.result({...input.result,mode:input.result?.mode??plan.program.mode})};
         }
       }else fail('BAD_PLAN_INPUT');
       const base=payload.journal?null:snapshot(active);
@@ -200,11 +210,19 @@ function createLearningPlans({db, now=Date.now,exercise=async()=>null,sourceDeta
         [user,connection,access.revision,fingerprint]);
       if(prior&&seen)await run('UPDATE learning_plan_offers SET payload_json=? WHERE id=?',[JSON.stringify(payload),prior.id]);
       if(prior)return {id:prior.id,expires:prior.expires_ms,reused:true};
-      // A corrected summary replaces the earlier draft of the same session.
-      if(payload.journal)await run("DELETE FROM learning_plan_offers WHERE user_id=? AND connection_id=? AND json_extract(payload_json,'$.journal')=1",[user,connection]);
-      const {n}=await get('SELECT count(*) n FROM learning_plan_offers WHERE user_id=?',[user]);
-      if(n>=limit.pending)fail('TOO_MANY_PROPOSALS',429);
-      const key=id('lo'),expires=Math.min(now()+offerLifetime,access.expires_ms);
+      if(kind==='result'){
+        // A corrected summary replaces the draft of the same step or of the same recent session.
+        if(payload.journal)await run("DELETE FROM learning_plan_offers WHERE user_id=? AND connection_id=? AND json_extract(payload_json,'$.journal')=1 AND created_at>?",
+          [user,connection,stamp(now()-sameSession)]);
+        else await run("DELETE FROM learning_plan_offers WHERE user_id=? AND kind='result' AND json_extract(payload_json,'$.step_uid')=?",[user,payload.step_uid]);
+        // The oldest unconfirmed summary gives way, so that today's session can always be saved.
+        await run("DELETE FROM learning_plan_offers WHERE id IN (SELECT id FROM learning_plan_offers WHERE user_id=? AND kind='result' ORDER BY created_at DESC,id LIMIT -1 OFFSET ?)",
+          [user,limit.pending-1]);
+      }else{
+        const {n}=await get("SELECT count(*) n FROM learning_plan_offers WHERE user_id=? AND kind='program'",[user]);
+        if(n>=limit.pending)fail('TOO_MANY_PROPOSALS',429);
+      }
+      const key=id('lo'),expires=kind==='result'?now()+resultLifetime:Math.min(now()+offerLifetime,access.expires_ms);
       await run(`INSERT INTO learning_plan_offers
         (id,user_id,connection_id,grant_revision,kind,client,plan_id,base_revision,fingerprint,payload_json,created_at,expires_ms)
         VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,[key,user,connection,access.revision,kind,safeName(access.client_name),
@@ -256,6 +274,7 @@ function createLearningPlans({db, now=Date.now,exercise=async()=>null,sourceDeta
       await continuity.checkActivation(user,data,active);
       const staged=data.offer!==undefined?await offerRow(user,data.offer):null;
       const from=staged?.client||'';
+      const stale=async()=>detail(staged,active,await view(active)).stale;
       if(action==='reject'){
         if(!staged)fail('OFFER_UNAVAILABLE',404);
         await run('DELETE FROM learning_plan_offers WHERE user_id=? AND id=?',[user,staged.id]);
@@ -269,7 +288,8 @@ function createLearningPlans({db, now=Date.now,exercise=async()=>null,sourceDeta
         return {ok:true};
       }
       if(action==='record'){
-        if(staged&&!JSON.parse(staged.payload_json).journal)fail('OFFER_MISMATCH',409);
+        // The step of the plan has moved on: the session itself can still be kept in the journal.
+        if(staged&&!JSON.parse(staged.payload_json).journal&&(staged.kind!=='result'||!await stale()))fail('OFFER_MISMATCH',409);
         const entry=M.entry(data.entry),facts=staged?factsOf():seen;
         await run('INSERT INTO learning_journal(id,user_id,completed_at,approved_from,entry_json) VALUES(?,?,?,?,?)',
           [id('lj'),user,at,from,JSON.stringify({...entry,...(facts?{facts}:{})})]);
@@ -280,7 +300,7 @@ function createLearningPlans({db, now=Date.now,exercise=async()=>null,sourceDeta
       }
       if(staged){
         if(JSON.parse(staged.payload_json).journal)fail('OFFER_MISMATCH',409);
-        guard(target(staged),snapshot(active));
+        if(await stale())fail('PLAN_STALE',409);
         const payload=JSON.parse(staged.payload_json);
         const required=staged.kind==='program'?(payload.revision?'edit':'create'):'finish';
         if(action!==required)fail('OFFER_MISMATCH',409);
@@ -449,7 +469,8 @@ function createLearningPlans({db, now=Date.now,exercise=async()=>null,sourceDeta
       const permission=await grant(user,connection);
       const plan=await view(await current(user));
       if((await grant(user,connection)).revision!==permission.revision)fail('PLAN_ACCESS_REQUIRED',403);
-      return {plan,permission,journal:await journal(user)};
+      const waiting=await all('SELECT o.id,o.created_at'+validOffer+" AND o.kind='result' ORDER BY o.created_at DESC,o.id LIMIT 1",[user,now()]);
+      return {plan,permission,journal:await journal(user),waiting:waiting[0]||null};
     });
   }
   async function ownerActive(user,expected){

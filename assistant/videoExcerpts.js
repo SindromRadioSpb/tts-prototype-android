@@ -12,7 +12,7 @@ const clock=ms=>{
 const path=x=>'/library.html?'+new URLSearchParams({public_corpus:x.slug,public_work:x.work,public_snapshot:x.snapshot,at:String(x.from),to:String(x.to)});
 const view=x=>({title:clean(x.title,160),source:clean(x.creator,100),path:path(x),
   from_line:x.from+1,to_line:x.to+1,start:clock(x.start),end:clock(x.end),seconds:Math.round((x.end-x.start)/1000),
-  words_per_minute:x.speed,pace:pace(x.speed),common_words_pct:x.common,...(x.said===undefined?{}:{topic_lines:x.said})});
+  words_per_minute:x.speed,pace:pace(x.speed),common_words_pct:x.common,...(x.subject?{subject:x.subject}:{}),...(x.said===undefined?{}:{topic_lines:x.said})});
 const bad={ok:false,error:'BAD_EXCERPT_REQUEST'};
 
 const listen='Lead it like this: 1) one thing to listen for; 2) the learner watches once without reading the lines; 3) tells the gist in any language; ';
@@ -44,7 +44,7 @@ function createVideoExcerpts(passages,refs){
       items:r.items.map(({path:p,...x},i)=>({kind:'video_excerpt',...(ids[i]?{material_id:ids[i]}:{}),...x,url:base+p})),next_cursor:r.next===null?null:'clip.'+r.next,
       instruction:r.items.length?'Offer the first item in one sentence: title, length, pace. Give its url unchanged: it opens the video at this place and stops at the end. '+
         (r.items.every((_,i)=>ids[i])?WITH_TEXT:ids.some(Boolean)?WITH_TEXT+WITHOUT_TEXT:WITHOUT_TEXT)+'Other examples of a word: find_spoken_examples. '+
-        'Too hard: a lower level or fewer minutes. Another video: next_cursor. pace and common_words_pct compare clips inside this library and do not certify a level.'+
+        'subject=public_affairs means politics, war or religion: below gimel name the subject and let the learner decide. Too hard: a lower level or fewer minutes. Another video: next_cursor. pace and common_words_pct compare clips inside this library and do not certify a level.'+
         (a.level===undefined?' The level was assumed: ask whether the first clip is comfortable.':''):
         'No public video mentions this topic. Say so and offer the same time without a topic, or a simpler word for it.'};
   }

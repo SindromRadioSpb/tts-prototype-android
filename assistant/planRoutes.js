@@ -48,8 +48,8 @@ function mount({app,gate,limiter,selectionLimiter,json,db,origin,studyProfile,pu
   app.get(api+'/today',limiter,handler(false,async(user,req)=>{
     const {minutes}=req.query;
     const time=minutes===undefined?undefined:integer(Number(minutes),5,limits.maxMinutes,'minutes');
-    const {plan,journal}=await plans.ownerState(user);
-    return {ok:true,...await today.site({user,plan,minutes:time,memory:memory(plan,journal,Date.now()),brief:req.query.brief==='1'})};
+    const {plan,journal,waiting}=await plans.ownerState(user);
+    return {ok:true,...(waiting?{waiting:waiting.id}:{}),...await today.site({user,plan,minutes:time,memory:memory(plan,journal,Date.now()),brief:req.query.brief==='1'})};
   }));
   const ready=({id,level,title,title_he,goal})=>({id,level,title,title_he,goal});
   // Public study content for a session without a chat: the same cards and lessons that assistants use.

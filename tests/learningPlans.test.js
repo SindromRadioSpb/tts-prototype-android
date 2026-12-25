@@ -204,8 +204,8 @@ test('scheduled expiry removes only proposed changes, even without another plan 
 test('a rollback in a concurrent transaction must not roll back the learner revoking plan access',async t=>{
   const h=await setup(t);
   await h.access();
-  const ref=await h.create();
-  await h.plans.offer('ua','a','result',{expected:ref,lesson_id:'s1',result:outcome()});
+  await h.create();
+  await h.plans.offer('ua','a','program',{program:spec()});
   const {withTxnLock}=require('../db/txnLock');
   let revoke;
   await withTxnLock(async()=>{

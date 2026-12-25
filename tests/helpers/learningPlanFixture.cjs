@@ -27,7 +27,7 @@ async function setup(t,{before=false,graph}={}){
     await run('INSERT INTO assistant_connections(connection_id,user_id,client_id,client_name,scope,created_at) VALUES(?,?,?,?,?,?)',
       [id,uid,id,name,scope,'2026-12-23T01:00:00Z']);
   }
-  if(!before)await exec(db,mig('144_learning_plans')+mig('145_learning_plan_continuity')+mig('147_word_review')+mig('148_learning_journal'));
+  if(!before)await exec(db,mig('144_learning_plans')+mig('145_learning_plan_continuity')+mig('147_word_review')+mig('148_learning_journal')+mig('150_result_drafts_outlive_access'));
   let ms=Date.parse('2026-12-23T05:00:00Z'),cloud='cloud1';
   const now=()=>ms;
   const profile=createStudyProfile({db,now,currentGrant:async()=>cloud,graph});

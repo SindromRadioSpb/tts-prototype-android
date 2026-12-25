@@ -1,16 +1,16 @@
 import {Core,lang,dictionary,t,el,div,p,hint,heading,eyebrow,row,card,badge,button,link,ref,date,fullDate,minutes,material,text,
-  library,fold,progress,info,confirmAction,icon} from './ui.js?v=1130';
-import {editor,profile,schedule,timeline,deadlineWarning} from './editor.js?v=1130';
-import {session,wrap,chat,chatPanel,resultSummary,sampleNote,clearCheckpoint} from './session.js?v=1130';
+  library,fold,progress,info,confirmAction,icon} from './ui.js?v=1131';
+import {editor,profile,schedule,timeline,deadlineWarning} from './editor.js?v=1131';
+import {session,wrap,chat,chatPanel,resultSummary,sampleNote,clearCheckpoint} from './session.js?v=1131';
 
-import {diffPanel,historyList,draftList,fromVersion} from './continuity.js?v=1130';
-import {jumpLink} from './position.js?v=1130';
-import {journalCard,journalOffer} from './journal.js?v=1130';
-import {sessionPanel,lessonsPage,studyLink} from './today.js?v=1130';
-import {coursePage,courseCard} from './course.js?v=1130';
-import {calendar} from './calendar.js?v=1130';
-import {reviewPanel,timelineStats,patterns} from './insights.js?v=1130';
-import {channelSelector,changeHint} from './adaptive.js?v=1130';
+import {diffPanel,historyList,draftList,fromVersion} from './continuity.js?v=1131';
+import {jumpLink} from './position.js?v=1131';
+import {journalCard,journalOffer} from './journal.js?v=1131';
+import {sessionPanel,lessonsPage,studyLink} from './today.js?v=1131';
+import {coursePage,courseCard} from './course.js?v=1131';
+import {calendar} from './calendar.js?v=1131';
+import {reviewPanel,timelineStats,patterns} from './insights.js?v=1131';
+import {channelSelector,changeHint} from './adaptive.js?v=1131';
 
 dictionary({
   welcome:'Иврит в вашем ритме|Hebrew at your pace|עברית בקצב שלכם',
@@ -41,6 +41,9 @@ dictionary({
   stale:'Это предложение основано на предыдущей версии. Сравните его с текущей программой и попросите помощника обновить предложение.|This proposal uses an older version. Compare it with the current plan and ask your assistant for an update.|הצעה זו מבוססת על גרסה קודמת. השוו לתוכנית הנוכחית ובקשו הצעה מעודכנת.',
   expired:'Открыть текущий план|Open current plan|פתיחת התוכנית הנוכחית',
   offerInfo:'Черновики ожидают вашего решения. Срок хранения — до семи дней и не дольше доступа помощника.|Drafts await your decision for up to seven days or until access ends, whichever comes first.|הטיוטות ממתינות לאישור עד שבעה ימים או עד סיום ההרשאה, המוקדם מביניהם.',
+  waitingResult:'Итог занятия ждёт подтверждения|A session summary awaits your confirmation|סיכום מפגש ממתין לאישורכם',
+  waitingHint:'Проверьте и подтвердите, и наставник продолжит с этого места.|Check and confirm it, and your tutor will pick up from here.|בדקו ואשרו, והמורה ימשיך מכאן.',
+  openResult:'Открыть итог|Open summary|פתיחת הסיכום',
   dropOffer:'Удалить черновик? Утверждённые данные сохранятся.|Discard this draft? Approved data stays unchanged.|למחוק את הטיוטה? המידע שאושר יישמר.',
   update:'Сверить с планом|Compare with plan|השוואה לתוכנית',
   export:'Скачать план с итогами|Download plan and results|הורדת התוכנית והתוצאות',
@@ -93,24 +96,35 @@ function goalInvite(a){
   return card(heading(t('welcome')),p(t('intro')),row(button(t('setGoal'),()=>newPlan(a),'secondary','list-add'),
     a.board.items.length>0&&button(t('planList'),()=>a.go('settings'),'quiet','settings')),chatPanel(a,null));
 }
+function dropOffer(a,o){
+  return button(t('reject'),async()=>{
+    if(await confirmAction(t('reject'),t('dropOffer'),t('reject'),true))a.command({action:'reject',offer:o.id},'today');
+  },'quiet red');
+}
+// The summary of the last session comes first: without it the tutor does not know where to continue.
+function waitingResults(a){
+  const entries=a.board.offers.filter(o=>o.kind==='result');
+  if(!entries.length)return null;
+  return card(heading(t('waitingResult')),hint(t('waitingHint')),entries.map((o,i)=>div('listRow',
+    div('grow',text(o.title,'p'),hint([o.client,date(o.created,undefined,true)].join(' · '))),
+    row(button(t('openResult'),()=>a.offer(o.id),i?'secondary':'primary','success'),dropOffer(a,o)))));
+}
 function proposals(a){
-  const entries=a.board.offers;
+  const entries=a.board.offers.filter(o=>o.kind!=='result');
   if(!entries.length)return null;
   return card(heading(t('proposals')+' · '+entries.length),hint(t('offerInfo')),entries.map(o=>
-    div('listRow',div('grow',row(badge(t(o.kind==='result'?'result':'program')),text(o.client)),
+    div('listRow',div('grow',row(badge(t('program')),text(o.client)),
       text(o.title,'p'),hint(t('until',fullDate(o.expires)))),
       row(button(t(o.stale?'update':'adjust'),()=>a.offer(o.id),'secondary'),
-        button(t('reject'),async()=>{
-          if(await confirmAction(t('reject'),t('dropOffer'),t('reject'),true))a.command({action:'reject',offer:o.id},'today');
-        },'quiet red')))));
+        dropOffer(a,o)))));
 }
 export function offerPage(a){
   const o=a.board.offer;
-  if(o.payload.journal)return journalOffer(a);
+  // The step of the plan has moved on. The session itself is still worth keeping.
+  if(o.payload.journal||o.kind==='result'&&(o.stale||!a.board.plan?.next))return journalOffer(a);
   if(o.stale){
-    const x=o.payload.program,r=o.payload.result;
-    return div('stack',heading(t('proposals'),1),info(t('stale')),x?card(profile(x),timeline(x,o.payload.completed_count||0,true)):
-      card(text(r.summary,'h2'),p([minutes(r.minutes),t(r.mode),t(r.effort),t(r.outcome)].join(' · ')),text(r.advice,'p'),text(r.revisit.join(' · '),'p')),
+    const x=o.payload.program;
+    return div('stack',heading(t('proposals'),1),info(t('stale')),card(profile(x),timeline(x,o.payload.completed_count||0,true)),
       row(link(t('update'),'/plan/?view=program','btn secondary',null,true),button(t('expired'),()=>a.go('today'),'primary')));
   }
   return o.kind==='program'?editor(a,{edit:o.payload.revision,offer:o}):wrap(a,a.board.plan,{offer:o});
@@ -150,12 +164,12 @@ function nextPanel(a,v){
         rest.length>0&&card(heading(t('upcoming')),rest.map(x=>div('brief',el('time',{datetime:x.date},date(x.date)),text(x.title)))))));
 }
 function today(a,v){
-  if(!v)return div('stack',proposals(a),sessionPanel(a),courseCard(a),journalCard(a,3),goalInvite(a));
-  if(v.state==='paused')return div('stack',heading(t('paused'),1),card(profile(v.program),hint(t('pausedHint')),activate(a,v)),lastLine(v));
-  if(v.next)return div('stack',proposals(a),nextPanel(a,v));
+  if(!v)return div('stack',waitingResults(a),proposals(a),sessionPanel(a),courseCard(a),journalCard(a,3),goalInvite(a));
+  if(v.state==='paused')return div('stack',waitingResults(a),heading(t('paused'),1),card(profile(v.program),hint(t('pausedHint')),activate(a,v)),lastLine(v));
+  if(v.next)return div('stack',waitingResults(a),proposals(a),nextPanel(a,v));
   // A finished or empty program does not stop studying.
   const done=v.state==='completed';
-  return div('stack',proposals(a),hero(eyebrow(t(v.state)),text(v.program.goal,'h1','goalHeadline'),p(t(done?'doneHint':'noLessons'),'welcomeText'),
+  return div('stack',waitingResults(a),proposals(a),hero(eyebrow(t(v.state)),text(v.program.goal,'h1','goalHeadline'),p(t(done?'doneHint':'noLessons'),'welcomeText'),
     row(button(t('addSteps'),()=>editActive(a),'accent','list-add'),
       done?button(t('viewResults'),()=>a.go('results'),'ghost','chart'):button(t('viewProgram'),()=>a.go('program'),'ghost','calendar'))),
     done&&courseCard(a),sessionPanel(a),v.program.goal.length>52&&card(eyebrow(t('yourGoal')),text(v.program.goal,'p')),

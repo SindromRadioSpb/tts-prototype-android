@@ -1,12 +1,12 @@
 import {Core,visibilityInfo,sourceField,dictionary,t,el,div,p,hint,heading,eyebrow,row,card,field,area,select,input,button,ref,minutes,material,text,
-  link,fold,focus,copyPrompt,info,fullDate,confirmAction} from './ui.js?v=1130';
-import {attemptChooser,exerciseFact,reviewLink} from './insights.js?v=1130';
-import {readingPosition} from './position.js?v=1130';
-import {adapt} from './adapt.js?v=1130';
-import {splitList,ready,canonicalAddress,editor} from './editor.js?v=1130';
-import {picker} from './picker.js?v=1130';
-import {factsBlock,topicsBlock,reviewBlock} from './journal.js?v=1130';
-import {changeHint,portionBox} from './adaptive.js?v=1130';
+  link,fold,focus,copyPrompt,info,fullDate,confirmAction} from './ui.js?v=1131';
+import {attemptChooser,exerciseFact,reviewLink} from './insights.js?v=1131';
+import {readingPosition} from './position.js?v=1131';
+import {adapt} from './adapt.js?v=1131';
+import {splitList,ready,canonicalAddress,editor} from './editor.js?v=1131';
+import {picker} from './picker.js?v=1131';
+import {factsBlock,topicsBlock,reviewBlock} from './journal.js?v=1131';
+import {changeHint,portionBox} from './adaptive.js?v=1131';
 
 dictionary({
   timeOptions:'Выберите длительность занятия|Choose a session length|בחירת משך מפגש',
@@ -63,6 +63,7 @@ dictionary({
   unrated:'Без оценки|Skip rating|ללא דירוג',
   revisit:'Что повторить|Review next time|מה לחזור עליו',
   advice:'Совет на следующий раз|Advice for next time|המלצה לפעם הבאה',
+  moreAboutResult:'Подробности и оценка|Details and rating|פרטים והערכה',
   complete:'Подтвердить итог|Confirm result|אישור התוצאה',
   ratingHelp:'Оценка сложности влияет только на будущий подбор в этом режиме.|Your difficulty rating only adjusts future recommendations in this mode.|דירוג הקושי משפיע רק על ההמלצות הבאות במצב זה.',
   resultWarning:'После подтверждения занятие будет отмечено пройденным. {0}|Confirmation marks this session complete. {0}|האישור יסמן את המפגש כהושלם. {0}',
@@ -236,16 +237,22 @@ export function wrap(a,v,{draft,offer,back}){
     address.value=v.checkpoint?.link||v.next.link||'';
     address.dispatchEvent(new Event('change'));proof.reset();a.mark();a.resultDirty=true;
   },'quiet');
+  // An assistant's draft is already filled in. One look and one press are enough; the rest is folded.
+  const ratings=[field(t('mode'),mode),field(t('achievement'),outcome),field(t('effort'),effort)];
+  const rest=[hint(t('ratingHelp')),field(t('difficult'),difficult,t('difficultyHint')),field(t('revisit'),revisit,t('topicsHint')),
+    !offer&&field(t('nextStep'),nextStep),field(t('advice'),advice),hypothesis&&field(t('hypothesis'),hypothesis,t('assumption')),
+    field(t('sourceTitle'),source),sourceField(address),changed&&useCurrent,proof.root];
+  const more=offer&&fold(t('moreAboutResult'),div('stack',div('fields',ratings),rest));
   form.append(div('intro',eyebrow(offer?t('proposals'):t('title')),heading(t('result'),1),
-    text(v.next.title,'h2'),offer&&info(t('pendingUntil',offer.client,fullDate(offer.expires)))),
-    card(field(t('summary'),summary),review?.root,
-      div('fields',field(t('actual'),time),field(t('mode'),mode),field(t('achievement'),outcome),field(t('effort'),effort)),
-      hint(t('ratingHelp')),field(t('difficult'),difficult,t('difficultyHint')),field(t('revisit'),revisit,t('topicsHint')),
-      field(t('nextStep'),nextStep),field(t('advice'),advice),hypothesis&&field(t('hypothesis'),hypothesis,t('assumption')),
-      field(t('sourceTitle'),source),sourceField(address),changed&&useCurrent,proof.root,
+    text(v.next.title,'h2'),offer&&p(t('journalHint'))),
+    card(field(t('summary'),summary),offer?[field(t('nextStep'),nextStep),field(t('actual'),time),review.root,more]:
+      [div('fields',field(t('actual'),time),...ratings),...rest],
       !offer&&fold(t('resultInChat'),chat(a,t('chatFinish'))),
       hint(t('resultWarning',t('noChange'))),visibilityInfo(a),
-      row(button(t('complete'),null,'primary','success',{type:'submit'}),button(t('back'),back||(()=>a.go('today')),'secondary'))));
+      div(offer?'formActions':'',row(button(t('complete'),null,'primary','success',{type:'submit'}),button(t('back'),back||(()=>a.go('today')),'secondary'))),
+      offer&&hint(t('waitsUntil',offer.client,fullDate(offer.expires)))));
+  // A field that needs a correction must not stay folded.
+  if(more)form.addEventListener('invalid',e=>{if(more.contains(e.target))more.open=true;},true);
   form.oninput=()=>{a.mark();a.resultDirty=true;};
   form.onsubmit=e=>{
     e.preventDefault();if(!ready(form))return;
