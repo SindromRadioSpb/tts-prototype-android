@@ -87,7 +87,7 @@ test('four plan tools, verified bearer only, no editor crossover or order activi
     assert.equal(item.inputSchema.additionalProperties,false);
     assert.equal((await h.rpc('e',name)).status,401);
     const denial=await h.rpc('a',name);
-    assert.equal(denial.error,'PLAN_ACCESS_REQUIRED');
+    assert.equal(denial.error,'PLAN_ACCESS_REQUIRED');assert.match(denial.instruction,/another LinguistPro account/);
     assert.equal(denial.settings_url,h.base+'/assistant.html?plan_access=2#mentor=a');
   }
   await h.allow('a');

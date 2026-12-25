@@ -169,7 +169,7 @@ function createPlanTools({plans,recommendations,today=createToday({}),now=Date.n
       const open=name==='read_learning_plan'&&e.code==='PLAN_ACCESS_REQUIRED'&&user&&principal.scope==='orders';
       return {ok:false,error:e.code,...(e.field?{field:e.field}:{}),settings_url,plan_url:base+'/plan/',
         ...(open?{session:await today.compose({principal,base,view:null,minutes:args?.minutes})}:{}),
-        instruction:e.code.startsWith('PLAN_ACCESS')?'Only the learner can allow My learning plan for this connection. Offer the settings link once. Do not repeat the request without consent.'+(open?' Meanwhile the learner can start session.offer: it needs no plan.':''):
+        instruction:e.code.startsWith('PLAN_ACCESS')?'Only the learner can allow My learning plan for this connection. Offer the settings link once. Do not repeat the request without consent. If the learner says that access is already allowed or that a plan exists, this chat is connected to another LinguistPro account: ask them to disconnect the LinguistPro plugin and connect it again while signed in to the account with the plan. '+(open?' Meanwhile the learner can start session.offer: it needs no plan.':''):
         e.status===409?'Read the latest approved plan before proposing further changes.':'Explain the issue briefly. No change has been applied.'};
     }
   }

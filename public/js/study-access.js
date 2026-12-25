@@ -24,7 +24,7 @@
     active:['Разрешено до','Allowed until','גישה עד'],
     open:['Доступ открыт, пока вы его не отзовёте','Access is open until you revoke it','הגישה פתוחה עד שתבטלו אותה'],
     off:['Дополнительный доступ выключен','Extra access off','הגישה הנוספת כבויה'],
-    missing:['Это подключение уже недоступно. Запросите новую ссылку в чате.','This connection is unavailable. Ask for a new link in chat.','החיבור אינו זמין. בקשו קישור חדש בצ׳אט.'],
+    missing:['Этот чат подключён не к тому аккаунту LinguistPro, в который вы вошли здесь, или уже отключён. В настройках чата отключите плагин LinguistPro и подключите его заново: на экране подключения будет видно, какой это аккаунт.','This chat is connected to a different LinguistPro account from the one you are signed in to here, or it is already disconnected. In the chat settings, disconnect the LinguistPro plugin and connect it again: the connection screen shows which account it is.','הצ׳אט הזה מחובר לחשבון LinguistPro אחר מזה שאליו נכנסתם כאן, או שכבר נותק. בהגדרות הצ׳אט נתקו את התוסף LinguistPro וחברו אותו מחדש: במסך החיבור רואים לאיזה חשבון.'],
     last:['Последний запрос','Last request','בקשה אחרונה'],
     created:['Подключено','Connected','מועד החיבור'],
     never:['Запросов пока не было','No requests yet','עדיין אין בקשות'],

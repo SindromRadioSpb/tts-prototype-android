@@ -167,6 +167,13 @@
     var r = await req('GET', '/api/me/assistant/study-access');
     var rows = r.json && r.json.connections;
     if (!Array.isArray(rows)) return show(note, false);
+    // A link from a chat names its own connection. When it is not in this account, a green mark about another one would mislead.
+    var asked = (/^#mentor=([\w-]+)$/.exec(location.hash || '') || [])[1] || '';
+    if (asked && window.AssistantPractice && !rows.some(function (x) { return x.id === asked; })) {
+      note.querySelector('span').textContent = window.AssistantPractice.otherAccount();
+      show(note.querySelector('button'), false);
+      return show(note, true);
+    }
     var mine = rows.filter(function (x) { return x.client === connection.client_name; });
     var open = mine.filter(function (x) { return x.allowed && Object.values(x.allowed).some(Boolean); });
     note.querySelector('span').textContent = window.AssistantPractice ? window.AssistantPractice.access(open) : '';
@@ -377,6 +384,7 @@
     resume:['Продолжим обучение в LinguistPro. Посмотри мой активный план, последний подтверждённый итог и место остановки. Сегодня у меня 20 минут. Если плана нет, спроси о моей цели. Если нужен доступ, дай ссылку на настройки.','Let’s continue with LinguistPro. Check my active plan, last confirmed result and saved place. I have 20 minutes. If I have no plan, ask about my goal. If you need access, link me to the settings.','נמשיך ללמוד עם LinguistPro. בדוק את התוכנית הפעילה שלי, את הסיכום האחרון שאישרתי ואת נקודת העצירה. יש לי 20 דקות. אם אין תוכנית, שאל על היעד שלי. אם נדרשת הרשאה, שלח קישור להגדרות.'],
     lead:['Наставник в вашем чате: занятия, доступ и заказы','A tutor in your chat: lessons, access and orders','מורה בצ׳אט שלכם: שיעורים, גישה והזמנות'],
     learnHint:['Готовые уроки, грамматика и ваш план — в разделе','Ready lessons, grammar and your plan are in','שיעורים מוכנים, דקדוק והתוכנית שלכם נמצאים באזור'], learn:['«Обучение»','Learning','״לימוד״'],
+    accessOther:['Этот чат подключён не к тому аккаунту LinguistPro, в который вы вошли здесь, или уже отключён. В настройках чата отключите плагин LinguistPro и подключите его заново: на экране подключения будет видно, какой это аккаунт.','This chat is connected to a different LinguistPro account from the one you are signed in to here, or it is already disconnected. In the chat settings, disconnect the LinguistPro plugin and connect it again: the connection screen shows which account it is.','הצ׳אט הזה מחובר לחשבון LinguistPro אחר מזה שאליו נכנסתם כאן, או שכבר נותק. בהגדרות הצ׳אט נתקו את התוסף LinguistPro וחברו אותו מחדש: במסך החיבור רואים לאיזה חשבון.'],
     accessOpen:['Наставник видит ваш план и прогресс.','Your tutor can see what you allowed.','המורה רואה את מה שאישרתם.'],
     tabChat:['Занятия в чате','Study in a chat','לימוד בצ׳אט'], tabAccess:['Подключения и доступ','Connections and access','חיבורים וגישה'], tabOrders:['Заказы и файлы','Orders and files','הזמנות וקבצים'],
     accessOn:['Наставник видит ваш план и прогресс до','Your tutor can see what you allowed until','המורה רואה את מה שאישרתם עד'],
@@ -418,6 +426,6 @@
     catch {const r=document.createRange();r.selectNodeContents(example);const s=getSelection();s.removeAllRanges();s.addRange(r);note.textContent=text('manual');}
   };
   document.addEventListener('i18n:changed',render);
-  window.AssistantPractice={access:open=>open.length&&open.some(x=>!x.expires)?text('accessOpen'):open.length?text('accessOn')+' '+new Date(Math.max(...open.map(x=>x.expires))).toLocaleDateString(window.appGetLocale?.()||undefined,{day:'numeric',month:'long'})+'.':text('accessOff')};
+  window.AssistantPractice={otherAccount:()=>text('accessOther'),access:open=>open.length&&open.some(x=>!x.expires)?text('accessOpen'):open.length?text('accessOn')+' '+new Date(Math.max(...open.map(x=>x.expires))).toLocaleDateString(window.appGetLocale?.()||undefined,{day:'numeric',month:'long'})+'.':text('accessOff')};
   render();
 })();

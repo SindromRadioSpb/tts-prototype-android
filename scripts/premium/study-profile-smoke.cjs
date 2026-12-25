@@ -78,6 +78,14 @@ async function main() {
   assert.equal(await provider.locator('.study-others fieldset button:not(.ap-primary)').count(),0);
   await provider.locator(':scope > fieldset button:not(.ap-primary)').click();
   await provider.locator(':scope > fieldset button:not(.ap-primary)').waitFor({state:'detached'});
+  // A chat connected to another account: no green mark about this one, and the way out is named.
+  await page.goto('about:blank');
+  await page.goto(base+'/assistant.html?plan_access=2#mentor=acn_someone_else');
+  await page.locator('#mentorStatus').getByText('не к тому аккаунту',{exact:false}).waitFor({timeout:9000});
+  assert.equal(await page.locator('#mentor fieldset').count(),0);
+  await page.locator('#apTabChat').click();
+  await page.locator('#apAccessNote').getByText('не к тому аккаунту',{exact:false}).waitFor({timeout:9000});
+  assert.equal(await page.getByText('Наставник видит ваш план и прогресс.').count(),0);
   await page.goto('about:blank');
   await page.goto(base+'/assistant.html#mentor=fixture');
   const panel=page.locator('#mentor fieldset');

@@ -1,4 +1,4 @@
-import {Core,dictionary,t,select,field,div,el,input,button,link,hint,fold,row,copyPrompt,text} from './ui.js?v=1124';
+import {Core,dictionary,t,select,field,div,el,input,button,link,hint,fold,row,copyPrompt,text} from './ui.js?v=1125';
 dictionary({
   transform:'Что подготовить с помощником?|What would you like to prepare?|מה להכין עם העוזר?',
   simple:'Упрощённый текст|Simplified text|טקסט פשוט יותר',
