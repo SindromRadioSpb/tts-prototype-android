@@ -3,7 +3,7 @@
 // Works on clocks and word counts only. No transcript leaves this module, no learner data
 // comes in. «Easier» means slower speech with more of the words that are frequent in the
 // same library. It is an order inside this library, never a certified language level.
-// The subject counts too: slow speech about elections is still a hard start for a beginner.
+// Every subject is open to every level: only the excerpt itself is judged, not its video or title (owner, 2026-12-25).
 const LEVELS=['start','alef','alef_plus','bet','bet_plus','gimel','dalet','he','vav'];
 const list=require('../content/hebrew-spoken-frequency-v1.json').forms.split(' ');
 const rankOf=new Map(list.map((w,i)=>[w,i]));
@@ -79,31 +79,25 @@ function windows(rows,seconds){
 // The load each level asks for. Measured on the public library in December 2026: half of its
 // two-minute windows lie between -0.4 and 0.3, and the easiest three percent below -1.3.
 const AIM={start:-1.9,alef:-1.4,alef_plus:-.9,bet:-.45,bet_plus:-.2,gimel:.05,dalet:.3,he:.5,vav:.75};
-// Percent of public-affairs words that a level takes without a loss of place. In half of the library's
-// videos it is under 1.1, in every fourth above 3.7. From gimel on the subject does not count.
-const CALM={start:.4,alef:.6,alef_plus:.8,bet:1.8,bet_plus:3};
-// Captivity, killing, a crisis line: the words are simple, the subject is not one to start a lesson with unasked.
-// Only the title tells it.
-const GRAVE=/плен[ау]?(?![а-яё])|погиб|заложни|7 октября|трагеди|убий|насили|выживш|террор|теракт|смерт|умира|опозна|ранени|(?<!д)войн|боях|[ов] деле |(?<![а-яё])(?:эран|газ[аеуы])(?![а-яё])/iu;
 // docs: [{item,rows,hits?}] — hits are the line numbers where the topic is mentioned.
 function choose(docs,{seconds,level='alef_plus',limit=3,skip=0,topic=false}){
   const all=[];
   for(const doc of docs){
-    // One calm minute does not turn a political interview into small talk: the whole video counts.
     const sum=doc.rows.reduce((n,r)=>({a:n.a+r.a,w:n.w+r.w}),{a:0,w:0}),whole=sum.w?sum.a/sum.w*100:0;
-    const grave=GRAVE.test(String(doc.item.title||''));
     for(const w of windows(doc.rows,seconds)){
       const said=doc.hits?doc.hits.filter(n=>n>=w.from&&n<=w.to).length:0;
       if(topic&&!said&&!doc.titled)continue;
-      all.push({...w,item:doc.item,said,titled:!!doc.titled,about:Math.max(w.affairs,whole),grave});
+      all.push({...w,item:doc.item,said,titled:!!doc.titled,about:Math.max(w.affairs,whole)});
     }
   }
   if(!all.length)return {total:0,items:[]};
   const want=AIM[level]??AIM.alef_plus;
   // Too easy is a smaller mistake than too hard. Several mentions of the topic outweigh a small difference.
-  // A learner who named the subject has chosen it: then only speech is compared.
-  const calm=topic?Infinity:CALM[level]??Infinity;
-  const score=x=>(x.load>want?1:.4)*Math.abs(x.load-want)+Math.max(0,x.about-calm)*.3+(x.grave&&calm<Infinity?.8:0)-Math.min(3,x.said)*.35-(x.titled?.5:0);
+  // The frequency list comes from this library, where «government» is a common word. For a beginner it is not,
+  // so below gimel such words of the excerpt count as rare ones. A learner who named the subject has chosen it.
+  const plain=topic||LEVELS.indexOf(level)>=LEVELS.indexOf('gimel');
+  const load=x=>plain?x.load:x.load+x.affairs/14;
+  const score=x=>(load(x)>want?1:.4)*Math.abs(load(x)-want)-Math.min(3,x.said)*.35-(x.titled?.5:0);
   all.sort((a,b)=>score(a)-score(b)||String(b.item.published_at).localeCompare(String(a.item.published_at)));
   // One place per video, and the same programme does not take the whole page.
   const seen=new Set(),picked=[],shows=new Map();

@@ -1,4 +1,4 @@
-import {lang,dictionary,t,el,div,heading,eyebrow,p,hint,badge,button,select,field,weekday,date,fullDate,minutes,text,material} from './ui.js?v=1132';
+import {lang,dictionary,t,el,div,heading,eyebrow,p,hint,badge,button,select,field,weekday,date,fullDate,minutes,text,material} from './ui.js?v=1133';
 dictionary({
   calendar:'Календарь занятий|Session calendar|לוח המפגשים',
   month:'Месяц занятий|Study month|חודש לימוד',

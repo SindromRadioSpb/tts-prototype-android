@@ -45,7 +45,7 @@ function createVideoExcerpts(passages,refs){
       items:r.items.map(({path:p,...x},i)=>({kind:'video_excerpt',...(ids[i]?{material_id:ids[i]}:{}),...x,url:base+p})),next_cursor:r.next===null?null:'clip.'+r.next,
       instruction:r.items.length?'Offer the first item in one sentence: title, length, pace. Give its url unchanged: it opens the video at this place and stops at the end. '+
         (r.items.every((_,i)=>ids[i])?WITH_TEXT:ids.some(Boolean)?WITH_TEXT+WITHOUT_TEXT:WITHOUT_TEXT)+'Other examples of a word: find_spoken_examples. '+
-        'subject=public_affairs means politics, war or religion: below gimel name the subject and let the learner decide. Too hard: a lower level or fewer minutes. Another video: next_cursor. pace and common_words_pct compare clips inside this library and do not certify a level.'+
+        'subject=public_affairs means politics, war or religion. It fits any level when this part is easy enough: offer it as usual and name the subject in the same sentence. Too hard: a lower level or fewer minutes. Another video: next_cursor. pace and common_words_pct compare clips inside this library and do not certify a level.'+
         (a.level===undefined?' The level was assumed: ask whether the first clip is comfortable.':'')+' '+CLOSING:
         'No public video mentions this topic. Say so and offer the same time without a topic, or a simpler word for it.'};
   }

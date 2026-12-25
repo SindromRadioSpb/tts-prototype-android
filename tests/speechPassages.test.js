@@ -38,19 +38,28 @@ test('a lower level gets the easier video, and the topic narrows the choice',()=
   assert.deepEqual(only.items.map(x=>x.item.slug),['s1']);
 });
 
-test('a beginner starts with an everyday subject, a named subject is respected',()=>{
+test('every subject is open to a beginner when the excerpt itself is easy enough',()=>{
   assert.ok(['ממשלה','והממשלה','שבבחירות','המפלגות','צה"ל'].every(P.aboutAffairs));
   assert.ok(!['שוק','לחם','אמא','במבצע','ימינה','ביבימבאפ'].some(P.aboutAffairs));
-  const everyday='אני לא יודע מה זה אמא.',affairs='אני לא יודע מה זה ממשלה.';
+  const everyday='אני לא יודע מה זה אמא.',affairs='אני לא יודע מה זה ממשלה.',heavy=hard;
   const doc=(n,text,title='')=>({item:{slug:'s'+n,public_work_id:'w'+n,published_at:'',title},rows:P.unpack(P.pack(view(Array.from({length:30},(_,i)=>line(i,text,{len:4,step:4})))))});
   const order=(docs,o)=>P.choose(docs,{seconds:50,limit:3,...o}).items.map(x=>x.item.slug);
   const docs=[doc(1,affairs),doc(2,everyday),doc(3,everyday,'Рассказ о плене')];
-  assert.deepEqual(order(docs,{level:'alef_plus'})[0],'s2');
+  // Words of public affairs are not easy ones, so the same speech without them goes first. Nothing is hidden.
+  assert.deepEqual(order(docs,{level:'alef_plus'}).sort(),['s1','s2','s3']);
+  const quick=(n,text)=>({...doc(n,text),rows:P.unpack(P.pack(view(Array.from({length:60},(_,i)=>line(i,text,{len:2,step:2})))))});
+  assert.deepEqual(order([quick(1,affairs),quick(2,everyday)],{level:'start'}),['s2','s1']);
+  // A slow political excerpt still beats hard speech about home life, and the easy part of such a video counts by itself.
+  assert.equal(order([doc(1,affairs),doc(2,heavy)],{level:'alef_plus'})[0],'s1');
+  const half=doc(4,everyday);half.rows=P.unpack(P.pack(view(Array.from({length:60},(_,i)=>line(i,i<30?affairs:everyday,{len:2,step:2})))));
+  const part=P.choose([half],{seconds:50,level:'start',limit:1}).items[0];
+  assert.equal(part.affairs,0);assert.equal(P.subject(part.about),'public_affairs');
   assert.equal(P.subject(P.choose(docs,{seconds:50,level:'alef_plus',limit:3}).items.find(x=>x.item.slug==='s1').about),'public_affairs');
   docs[0].hits=[3,4,5];
   assert.deepEqual(order(docs,{level:'alef_plus',topic:true}),['s1']);
-  // A title about the plot of a cartoon or a double is not a grave one.
-  assert.deepEqual(order([doc(1,everyday,'Маленькие двойники'),doc(2,everyday,'На войне')],{level:'bet'})[0],'s1');
+  // A grave title changes nothing.
+  const score=t=>order([doc(1,everyday,t),doc(2,everyday,'Рынок')],{level:'bet'});
+  assert.deepEqual(score('На войне'),score('На рынке'));
 });
 
 test('the public index measures videos once, answers without text and drops withdrawn ones',async t=>{
