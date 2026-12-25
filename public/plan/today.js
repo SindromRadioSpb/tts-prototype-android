@@ -1,6 +1,6 @@
-import {t,dictionary,lang,el,div,p,hint,heading,copyPrompt,eyebrow,row,card,badge,button,link,text,minutes,info,input,fold} from './ui.js?v=1128';
-import {journalForm} from './journal.js?v=1128';
-import {clipCard} from './excerpt.js?v=1128';
+import {t,dictionary,lang,el,div,p,hint,heading,copyPrompt,eyebrow,row,card,badge,button,link,text,minutes,info,input,fold} from './ui.js?v=1129';
+import {journalForm} from './journal.js?v=1129';
+import {clipCard} from './excerpt.js?v=1129';
 
 // A session on the site itself: one next step, a drill or a ready lesson, and a confirmed summary.
 dictionary({
@@ -96,7 +96,7 @@ function starter(a,x,cls){
 }
 const option=(a,x)=>div('listRow',div('grow',title(x),hint(why(x))),starter(a,x,'secondary'));
 
-// With a plan the approved step already leads the page, so only the warm-up is added.
+// With a plan the approved step already leads the page. The warm-up and a video excerpt are added.
 export function sessionPanel(a,{plan=false}={}){
   const root=div('stack session');
   let length;
@@ -114,9 +114,10 @@ export function sessionPanel(a,{plan=false}={}){
     root.setAttribute('aria-busy','false');
     const warm=data.warm_up;
     const warmWhy=warm&&t(warm.again?'whyAgain':'whyCheck');
+    const clip=clipCard({minutes:data.minutes,level:a.board?.plan?.program.level});
     if(plan){
       root.replaceChildren(...(warm?[card(eyebrow(t('warmupTitle')),el('h2',{},title(warm)),hint(warmWhy),warm.mistake&&text(warm.mistake,'p'),
-        row(link(t('begin'),topicHref(warm.id),'btn secondary','play')))]:[]));
+        row(link(t('begin'),topicHref(warm.id),'btn secondary','play')))]:[]),clip);
       return;
     }
     const lead=warm||data.items[0],others=data.items.filter(x=>x!==lead);
@@ -127,7 +128,7 @@ export function sessionPanel(a,{plan=false}={}){
         row(warm?link(t('begin'),topicHref(warm.id),'btn accent','play'):starter(a,lead,'accent')))):null,
       card(hint(t('timeToday')),choices,others.length>0&&heading(t('alsoToday')),others.map(x=>option(a,x)),
         data.due>0&&div('listRow',div('grow',text(t('repeatWords')),hint(t('repeatWordsHint'))),link(t('openIt'),'/library.html#review','btn secondary',null,true))),
-      clipCard({minutes:data.minutes,level:a.board?.plan?.program.level}));
+      clip);
     if(focusTime)root.querySelector('.timeChoice[aria-pressed=true]')?.focus();
   }
   queueMicrotask(()=>load());

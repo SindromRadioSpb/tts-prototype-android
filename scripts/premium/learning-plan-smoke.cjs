@@ -472,7 +472,7 @@ async function siteSession(){
   await page.locator('[data-stage=bet]').click();await b('Начать этап «Бет»').waitFor();await fits(page,'site-course');
   await page.locator('[data-minutes="45"]').click();await page.locator('[data-minutes="45"][aria-pressed=true]').waitFor();
   await b('Начать этап «Бет»').click();
-  const go=page.locator('.hero a.accent');await go.waitFor();await fits(page,'site-course-today');
+  const go=page.locator('.hero a.accent');await go.waitFor();await page.locator('.clip').getByText('Беседа 1').waitFor();await fits(page,'site-course-today');
   assert.match(await go.getAttribute('href'),/^\/grammar\/\?topic=.*&part=.*&to=/);
   await go.click();await page.waitForURL(/\/grammar\//);
   await page.getByText('В занятии плана есть ещё часть',{exact:false}).waitFor();
