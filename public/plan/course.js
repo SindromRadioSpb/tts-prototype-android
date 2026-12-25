@@ -1,5 +1,5 @@
-import {Core,lang,dictionary,t,el,div,input,p,hint,heading,row,card,badge,button,daysField,weekday,minutes,date,text,progress,fold,info,confirmAction} from './ui.js?v=1126';
-import {timeline} from './editor.js?v=1126';
+import {Core,lang,dictionary,t,el,div,input,p,hint,heading,row,card,badge,button,daysField,weekday,minutes,date,text,progress,fold,info,confirmAction} from './ui.js?v=1127';
+import {timeline} from './editor.js?v=1127';
 
 dictionary({
   course:'Вся грамматика|All grammar|כל הדקדוק',

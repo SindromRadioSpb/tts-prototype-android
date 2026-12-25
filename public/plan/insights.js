@@ -1,5 +1,5 @@
 import {Core,dictionary,t,el,div,p,hint,heading,eyebrow,row,card,button,link,ref,date,fullDate,minutes,text,
-  fold,badge,progress,input,info} from './ui.js?v=1126';
+  fold,badge,progress,input,info} from './ui.js?v=1127';
 
 dictionary({
   weekly:'Занятия по неделям|Sessions by week|מפגשים לפי שבוע',

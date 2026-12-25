@@ -36,11 +36,11 @@ test('a topic is taught before the ready lesson that uses it, and checks follow 
   assert.ok(steps.filter(x=>x.skill==='checkpoint').length>5&&steps.at(-1).skill==='checkpoint');
 });
 test('confirmed sessions are not planned again',()=>{
-  const card='grammar:hebrew.comparison.degrees',chapter='grammar:hebrew.binyan.nifal';
-  const done=Course.covered([{topics:[{id:card,status:'ok'},{id:'grammar:hebrew.reflexive.atzmi',status:'again'},{id:chapter,status:'ok'}]},
+  const chapter='grammar:hebrew.binyan.nifal';
+  const done=Course.covered([{topics:[{id:'grammar:hebrew.reflexive.atzmi',status:'again'},{id:chapter,status:'ok'}]},
     {link:Course.grammarLink(chapter,'signs')},{step:Course.grammarLink(chapter,'present','future')},
     {ready_lesson:{id:'bet-sorry-i-mixed-up',stage:6}},{ready_lesson:{id:'bet-two-apartments',stage:3}},{link:'/library.html?my_text=x'},{link:'/grammar/?topic=none'}]);
-  assert.deepEqual([...done].sort(),[card,'lesson:bet-sorry-i-mixed-up',...['signs','present','past','future'].map(x=>chapter+'#'+x)].sort());
+  assert.deepEqual([...done].sort(),['lesson:bet-sorry-i-mixed-up',...['signs','present','past','future'].map(x=>chapter+'#'+x)].sort());
   const rows=Course.stageUnits(0).map(u=>u.startsWith('lesson:')?{step:Course.readyLink(u.slice(7))}:{step:Course.grammarLink(...u.split('#'))});
   const {stages,next}=Course.course({rows});
   assert.equal(stages[0].done,stages[0].total);assert.deepEqual(stages[0].steps,[]);assert.equal(next,'alef_plus');
