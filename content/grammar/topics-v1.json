@@ -176,7 +176,9 @@
           "answer": "הֵן מֵחֵיפָה."
         }
       ],
-      "lessons": [],
+      "lessons": [
+        "alef-nice-to-meet-you"
+      ],
       "sources": [
         {
           "kind": "textbook",
@@ -355,7 +357,9 @@
           "answer": "какой-то мальчик и тот самый мальчик"
         }
       ],
-      "lessons": [],
+      "lessons": [
+        "alef-find-the-way"
+      ],
       "sources": [
         {
           "kind": "textbook",
@@ -523,7 +527,9 @@
           ]
         }
       ],
-      "lessons": [],
+      "lessons": [
+        "alef-whose-is-it"
+      ],
       "sources": [
         {
           "kind": "textbook",
@@ -630,7 +636,9 @@
           "answer": "מָה אַתְּ רוֹצָה?"
         }
       ],
-      "lessons": [],
+      "lessons": [
+        "alef-my-day"
+      ],
       "sources": [
         {
           "kind": "textbook",
@@ -698,7 +706,9 @@
           "answer": "יֵשׁ לְךָ זְמַן?"
         }
       ],
-      "lessons": [],
+      "lessons": [
+        "alef-at-the-shop"
+      ],
       "sources": [
         {
           "kind": "textbook",
@@ -805,7 +815,9 @@
           "answer": "הִיא יְכוֹלָה לָבוֹא."
         }
       ],
-      "lessons": [],
+      "lessons": [
+        "alef-order-at-a-cafe"
+      ],
       "sources": [
         {
           "kind": "textbook",
@@ -868,7 +880,9 @@
           "answer": "הוּא נוֹסֵעַ לָעֲבוֹדָה."
         }
       ],
-      "lessons": [],
+      "lessons": [
+        "alef-find-the-way"
+      ],
       "sources": [
         {
           "kind": "textbook",
@@ -932,7 +946,9 @@
           ]
         }
       ],
-      "lessons": [],
+      "lessons": [
+        "alef-whose-is-it"
+      ],
       "sources": [
         {
           "kind": "textbook",
@@ -1056,7 +1072,9 @@
           "answer": "אֲנִי אַף פַּעַם לֹא מְאַחֵר"
         }
       ],
-      "lessons": [],
+      "lessons": [
+        "alef-my-day"
+      ],
       "sources": [
         {
           "kind": "textbook",

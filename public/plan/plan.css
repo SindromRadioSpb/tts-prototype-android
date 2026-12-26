@@ -494,6 +494,7 @@ dialog p{margin-block:15px 24px}
 .play.sayForm{inline-size:auto;block-size:auto;min-block-size:40px;padding:2px 6px;margin:0;border-radius:9px;border-color:transparent;background:none;color:var(--ink)}
 .play.sayForm:hover,.play.sayForm[aria-pressed=true]{background:var(--pale)}
 .sounds{display:grid;gap:6px}
+.moreSound{margin-block-start:14px;padding-block-start:22px;border-block-start:1px solid var(--stroke)}
 .hearAll{display:flex;align-items:center;gap:12px;font-weight:600}
 .actions>.line{display:grid;justify-items:center;gap:2px;color:var(--muted)}
 .themes{display:grid;gap:10px;padding-inline-start:1.6em}

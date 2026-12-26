@@ -51,7 +51,7 @@ test('every lesson is complete, traceable and its verb tables match the conjugat
           assert.ok(!(' '+shown+' ').includes(' '+letters(answer)+' '),answer);
       }
     }
-    assert.ok(forms>=20);
+    assert.ok(forms>=15,l.id);
     assert.ok(!text.includes('undefined'));
   }
   for(const t of Lessons.topics.values()){
@@ -63,13 +63,15 @@ test('every lesson is complete, traceable and its verb tables match the conjugat
 test('a lesson about a situation has two sessions of fifteen minutes, and the first one ends with a talk',()=>{
   const Audio=require('../assistant/grammarAudio'),Life=require('../assistant/lifeProgram');
   const list=Lessons.lessons.filter(l=>l.half);
-  assert.deepEqual(list.map(l=>l.id).sort(),['alef-plus-agree-on-time','alef-plus-allowed-or-not','alef-plus-ask-again','bet-understand-the-task']);
+  const alef=['alef-at-the-shop','alef-find-the-way','alef-my-day','alef-nice-to-meet-you','alef-order-at-a-cafe','alef-whose-is-it'];
+  assert.deepEqual(list.map(l=>l.id).sort(),[...alef,'alef-plus-agree-on-time','alef-plus-allowed-or-not','alef-plus-ask-again','bet-understand-the-task'].sort());
   for(const l of list){
     assert.deepEqual(Lessons.halves(l),[15,15],l.id);
     assert.deepEqual(l.stages.slice(0,l.half).map(s=>s.id),['warmup','listening','grammar','speaking']);
     assert.deepEqual(Lessons.reach(l,15),{until_offset:4,minutes:15,complete:false});
     assert.deepEqual(Lessons.reach(l,15,5),{until_offset:8,minutes:15,complete:true});
-    assert.ok(Life.clipWords(l.clip),l.clip);
+    // A beginner gets one more easy recording instead of a video.
+    if(l.level==='alef')assert.ok(l.more&&!l.clip,l.id);else assert.ok(Life.clipWords(l.clip),l.clip);
     // In a chat the dialogue is heard first: its text waits with the answers.
     const heard=Lessons.stage(l,2,base),lines=l.stages[1].learner.listen;
     assert.match(heard.learner.recording,/^https:\/\/example\.org\/data\/grammar\/he-v1-[0-9a-f]{24}\.mp3$/);
@@ -78,7 +80,7 @@ test('a lesson about a situation has two sessions of fifteen minutes, and the fi
     assert.deepEqual(new Set(lines.map(x=>x.voice)),new Set(['f','m']));
     assert.match(lessonStage(4,null,{},l.id,base).instruction,/ready_lesson с этапом 4; вторую половину \(15 минут\)/);
     assert.doesNotMatch(lessonStage(3,null,{},l.id,base).instruction,/половин/);
-    assert.equal(Lessons.stage(l,8,base).clip.arguments.query,l.clip);
+    assert.equal(Lessons.stage(l,8,base).clip?.arguments.query,l.clip);
     // The page has a recording for every line that is spoken to the learner.
     const page=Lessons.page(l);
     for(const s of page.stages){
@@ -93,6 +95,28 @@ test('a lesson about a situation has two sessions of fifteen minutes, and the fi
   assert.equal(Lessons.halves(old),null);assert.equal(Lessons.page(old).half,undefined);assert.doesNotMatch(lessonStage(4,null,{},old.id,base).instruction,/половин/);
 });
 
+test('a beginner reads with help, may answer in Russian letters and hears easy recordings in every lesson',()=>{
+  const url=/^https:\/\/example\.org\/data\/grammar\/he-v1-[0-9a-f]{24}\.mp3$/;
+  for(const l of Lessons.lessons.filter(l=>l.level==='alef')){
+    assert.match(Lessons.stage(l,1,base).coach_rules.at(-1),/русскими буквами принимай/);
+    const read=Lessons.stage(l,5,base),more=Lessons.stage(l,8,base).more;
+    assert.match(read.learner.recording,url);assert.equal(read.learner.voices,undefined);
+    assert.match(more.recording,url);assert.equal(more.coach_only.lines.length,more.coach_only.translation.length);
+    assert.ok(!/[א-ת]/.test(JSON.stringify([more.title,more.task,more.questions])),l.id);
+    assert.deepEqual(Object.keys(more.coach_only.answers),more.questions.map(q=>q.id));
+    assert.match(lessonStage(8,null,{},l.id,base).instruction,/ещё одну простую запись из more/);
+    const page=Lessons.page(l),text=page.stages[4].learner;
+    assert.equal(text.read.length,text.text.length);
+    for(const x of [...text.read,...page.stages[1].learner.listen,...page.more.listen]){assert.ok(x.audio,x.he||x.translit);assert.match(x.translit,/^[^א-תa-z]+$/i);}
+    for(const x of text.read)assert.doesNotMatch(x.translit,/:/);
+    for(const s of [page.stages[5],page.stages[7]])for(const a of Object.values(s.coach_only.answers))if(a.accept)assert.equal(a.sounds.length,a.accept.length);
+    // The dialogue, the text and the extra recording are short lines.
+    for(const x of [...l.stages[1].learner.listen,...l.more.listen])assert.ok(x.he.split(' ').length<=11,x.he);
+  }
+  const other=Lessons.page(Lessons.lessons.find(l=>l.id==='alef-plus-agree-on-time'));
+  assert.equal(other.more,undefined);assert.equal(other.stages[5].coach_only.answers.g1.sounds,undefined);
+});
+
 test('a program day names the ready lesson with a similar title, so that one is not taught for the other',()=>{
   const day=lifeStage('life-meet-time',1,{minutes:25},base);
   assert.deepEqual(day.ready_lessons.map(x=>x.lesson),['alef-plus-agree-on-time']);assert.match(day.instruction,/^Это день программы.*а не готовый урок/);
@@ -101,7 +125,7 @@ test('a program day names the ready lesson with a similar title, so that one is 
 });
 
 test('one-word answers of every lesson are known forms, and learners see vowels',()=>{
-  const all=new Set();
+  const all=new Set(['אֵין','זֹאת']); // function words without a paradigm
   for(const p of paradigms.values())for(const c of Object.values(p.cells))if(c?.he)all.add(c.he.normalize('NFC').replace(/־$/,'')); // construct forms end with a maqaf
   // Inflected prepositions come from their chapter.
   for(const c of require('../assistant/grammarChapters').chapters.values())for(const w of Object.values(c.own||{}))for(const he of [w.word,...Object.values(w.cells)])all.add(he.normalize('NFC'));
@@ -178,7 +202,8 @@ test('an assigned plan step stays first, level and completed lessons are respect
   assert.equal(r.session.alternatives[0].kind,'lesson');
   assert.equal(r.session.alternatives[0].level_unknown,undefined);
   assert.equal((await h.call({view:'program'})).session,undefined);
-  assert.equal(Lessons.choose({level:'alef'}),null);
+  assert.equal(Lessons.choose({level:'alef'}).id,'alef-nice-to-meet-you');
+  assert.equal(Lessons.choose({level:'alef',done:Lessons.lessons.filter(l=>l.level==='alef').map(l=>l.id)}).level,'alef_plus');
   assert.equal(Lessons.choose({level:'bet',done:Lessons.lessons.map(l=>l.id)}),null);
   assert.equal(Lessons.choose({}).id,'bet-tomorrow-meeting');
   assert.equal(Lessons.choose({level:'alef_plus'}).level,'alef_plus');

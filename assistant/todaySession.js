@@ -90,7 +90,7 @@ function createToday({studyProfile,spokenForms}){
         reason:'Новая тема, к которой вы готовы по пройденному.',start:{tool:'read_grammar_topic',arguments:{id:topic.id}}}});
     return {minutes:time,offer:offers[0]||null,alternatives:offers.slice(1,3),
       // A learner names a lesson by its title, and some titles are alike.
-      ready_lessons:Lessons.lessons.map(l=>({lesson:l.id,title:l.title})),
+      ready_lessons:Lessons.lessons.map(l=>({lesson:l.id,title:l.title,level:l.level})),
       ...(memory?.last?{last_session:memory.last}:{}),...(memory?.warm_up?{warm_up:memory.warm_up}:{}),...(alike.length?{look_alikes:alike}:{}),
       ...(mine.review?{review:{...mine.review,note:'Это слова в очереди повторения, а не забытые слова. Назови число, только если спросят о прогрессе.'}}:{}),
       ...(mine.words?{word_review:{tool:'start_word_review',arguments:{count:time<=15?6:12},when:'После занятия предложи повторить слова. Если ученик сам просит слова, начни с них.'}}:{}),
@@ -132,7 +132,7 @@ function lessonStage(offset,level,lessons={},id,base=''){
   if(!s)return null;
   return {ok:true,status:'LESSON',lesson:s,
     instruction:s.next_offset?'Проведи только этот этап. Не показывай coach_only до попытки. Затем вызови read_learning_plan с offset='+s.next_offset+(id?' и lesson='+id:'')+'. '+(s.half?'Здесь кончается первая половина урока, законченное занятие на '+s.half.minutes+' минут. Если времени больше нет, сохрани занятие: propose_learning_result, ready_lesson с этапом '+offset+'; вторую половину ('+s.half.left+' минут) предложи на следующий раз. ':'')+FIRST_ERROR+' '+CLOSING:
-      'Последний этап. Подведи итог по wrap_up. '+(s.clip?'Если есть время, предложи короткий отрывок видео на эту ситуацию инструментом из clip. ':'')+'Затем предложи сохранить занятие и вызови propose_learning_result: в ready_lesson укажи lesson_id и номер последнего пройденного этапа, '+
+      'Последний этап. Подведи итог по wrap_up. '+(s.clip?'Если есть время, предложи короткий отрывок видео на эту ситуацию инструментом из clip. ':'')+(s.more?'Если есть время, дай послушать ещё одну простую запись из more и задай вопросы к ней. ':'')+'Затем предложи сохранить занятие и вызови propose_learning_result: в ready_lesson укажи lesson_id и номер последнего пройденного этапа, '+
       'в topics — темы урока, в mistake — характерную ошибку. Итог составь сам. План для этого не нужен.'};
 }
 // A day of the life program. It is a whole session, so the tutor stops after it.

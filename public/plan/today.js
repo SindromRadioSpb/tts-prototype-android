@@ -1,6 +1,6 @@
-import {$,t,dictionary,icon,lang,el,div,p,hint,heading,copyPrompt,eyebrow,row,card,badge,button,link,text,minutes,info,input,fold} from './ui.js?v=1137';
-import {journalForm} from './journal.js?v=1137';
-import {clipCard} from './excerpt.js?v=1137';
+import {$,t,dictionary,icon,lang,el,div,p,hint,heading,copyPrompt,eyebrow,row,card,badge,button,link,text,minutes,info,input,fold} from './ui.js?v=1138';
+import {journalForm} from './journal.js?v=1138';
+import {clipCard} from './excerpt.js?v=1138';
 
 // A session on the site itself: one next step, a drill or a ready lesson, and a confirmed summary.
 dictionary({
@@ -74,6 +74,10 @@ dictionary({
   halfDone:'Первая половина урока пройдена. Можно закончить и сохранить занятие, а вторую половину, {0}, пройти в другой день.|The first half of the lesson is done. You can finish and save now and take the second half, {0}, another day.|החצי הראשון של השיעור הושלם. אפשר לסיים ולשמור עכשיו, ואת החצי השני, {0}, ללמוד ביום אחר.',
   twoHalves:'или два занятия по {0}|or two sessions of {0}|או שני מפגשים של {0}',
   noSound:'Не удалось включить запись. Проверьте подключение.|Could not play the recording. Check your connection.|לא ניתן להשמיע את ההקלטה. בדקו את החיבור.',
+  hearText:'Послушать текст|Listen to the text|האזנה לטקסט',
+  hearRecording:'Послушать запись|Listen to the recording|האזנה להקלטה',
+  readAloud:'Как это читается|How it is read|איך קוראים',
+  soundsHint:'Нет ивритской клавиатуры? Запишите ответ русскими буквами, как он звучит.|No Hebrew keyboard? Write the answer in Russian letters, as it sounds.|אין מקלדת עברית? כתבו את התשובה באותיות רוסיות, כפי שהיא נשמעת.',
   nextLines:'Следующие реплики собеседника|The other person’s next lines|המשפטים הבאים של בן השיח',
   practiceGone:'Такой темы или урока нет.|This topic or lesson does not exist.|הנושא או השיעור אינו קיים.'
 });
@@ -205,6 +209,9 @@ export function same(mine,he,spelled){
   const a=mine.split(' '),b=plain(he).split(' '),c=spelled?plain(spelled).split(' '):b;
   return a.length===b.length&&a.every((w,i)=>w===b[i]||w===c[i]);
 }
+// An answer written as it sounds, in Russian letters: э and е, й and и, ей and е, я and йа are not told apart, doubled letters count once.
+const flat=s=>plain(s).replace(/э/g,'е').replace(/ы/g,'и').replace(/я/g,'иа').replace(/ю/g,'иу').replace(/h/g,'х').replace(/[ьъ' ]/g,'').replace(/(.)\1/g,'$1').replace(/еи|ие/g,'е');
+export const soundsLike=(mine,sounds=[])=>/[а-я]/.test(plain(mine))&&!/[א-ת]/.test(mine)&&sounds.some(x=>flat(x)===flat(mine));
 // A choice settles at the first answer: the explanation follows either way.
 export function choice(a,{ask,options,answer,note,extra,before},done){
   const feedback=div('stack feedback');feedback.setAttribute('role','status');
@@ -268,7 +275,7 @@ export function sorting(a,{ask,groups,items,note},done){
   return div('exercise',ru(ask,'p','ask'),div('sorting',rows.map(r=>r.node)),tools,feedback);
 }
 // One exercise. An exact match is marked by the page, anything else by the learner after seeing the sample.
-export function exercise(a,{ask,he,answers,accepted=[],spelled=[],forms=[],hints=[],errors={},note,extra},done){
+export function exercise(a,{ask,he,answers,accepted=[],spelled=[],sounds=[],forms=[],hints=[],errors={},note,extra},done){
   const answer=input('answer','',{'aria-label':t('yourAnswer'),placeholder:t('yourAnswer'),maxlength:300,autocapitalize:'off',spellcheck:'false'});
   const feedback=div('stack feedback');feedback.setAttribute('role','status');
   const tools=div('actions');
@@ -278,7 +285,7 @@ export function exercise(a,{ask,he,answers,accepted=[],spelled=[],forms=[],hints
     closed=true;answer.readOnly=true;tools.remove();a.mark();
     done({ok,ask:ask||he});
   };
-  const samples=()=>[...answers.map(x=>/[א-ת]/.test(x)?hebrew(x):text(x,'p')),extra?.()||''];
+  const samples=()=>[...answers.map((x,i)=>!/[א-ת]/.test(x)?text(x,'p'):sounds[i]?div('pair',hebrew(x),text(sounds[i],'p','hint')):hebrew(x)),extra?.()||''];
   function reveal(){
     const verdict=row(button(t('mineRight'),()=>{verdict.replaceWith(badge(t('right'),'positive'));settle(!peeked);},'secondary'),
       button(t('mineWrong'),()=>{verdict.replaceWith(badge(t('marked'),'amber'));settle(false);},'quiet'));
@@ -290,7 +297,7 @@ export function exercise(a,{ask,he,answers,accepted=[],spelled=[],forms=[],hints
     if(closed||tools.hidden)return;
     const mine=plain(answer.value);
     if(!mine)return answer.focus();
-    if([...answers,...accepted].some((x,i)=>same(mine,x,spelled[i]))){
+    if([...answers,...accepted].some((x,i)=>same(mine,x,spelled[i]))||soundsLike(answer.value,sounds)){
       feedback.replaceChildren(badge(t('right'),'positive'),...samples(),note?ru(note,'p','hint'):'');
       return settle(hinted===0&&!missed);
     }
@@ -329,7 +336,7 @@ export async function openPractice(a,{lesson,from=1}){
   catch(e){return a.fail(e);}
   const started=Date.now();
   // A day of a theme has its own page. The grammar pages share this file and do not need it.
-  const day=!!data.lesson.kind,{dayPage}=day?await import('./life.js?v=1137'):{};
+  const day=!!data.lesson.kind,{dayPage}=day?await import('./life.js?v=1138'):{};
   const opened=await a.open('practice',()=>day?dayPage(a,data,from,started):lessonPage(a,data.lesson,from,started));
   if(opened!==false)address({ready:lesson,[day?'day':'stage']:from});
 }
@@ -355,7 +362,9 @@ function lessonPage(a,x,from,started){
   let at=Math.min(Math.max(1,Math.trunc(+from)||1),x.stages.length),reached=at;
   const exerciseOf=(id,spec,known)=>{
     const k=Array.isArray(known)?{accept:known}:known||{};
-    return exercise(a,{...spec,answers:k.accept||k.accept_ru||[],hints:k.hints,errors:k.errors,note:k.note},m=>marks.set(at+':'+id,m));
+    // Up to three answers are shown as samples, the others are only accepted.
+    const right=k.accept||k.accept_ru||[];
+    return exercise(a,{...spec,answers:right.slice(0,3),accepted:right.slice(3),hints:k.hints,errors:k.errors,sounds:k.sounds,note:k.note},m=>marks.set(at+':'+id,m));
   };
   // Hebrew with its recording beside it. Older lessons have no recordings.
   const voiced=(audio,he,...rest)=>{
@@ -363,25 +372,31 @@ function lessonPage(a,x,from,started){
     return play.length?div('sentence',div('sounds',play),pair):pair;
   };
   function body(s){
-    const l=s.learner,c=s.coach_only;
-    return [ru(l.task),
+    const l=s.learner,c=s.coach_only,more=at===x.stages.length&&x.more,easy=x.level==='alef';
+    const heard=(lines,ruLines)=>div('stack',lines.map((y,i)=>voiced(y.audio,y.he,y.translit&&text(y.translit,'p','hint'),text(ruLines[i],'p','hint'))));
+    return [ru(l.task),easy&&(c.accept||l.items)&&hint(t('soundsHint')),
       l.he?.map(e=>div('stack',e.for&&hint(t(e.for==='m'?'forMan':'forWoman')),voiced(e.audio,e.he,text(e.translit,'p','hint')))),
       c.accept&&exerciseOf('try',{},c),
       l.words&&fold(t('newWords'),div('stack',l.words.map(w=>div('pair',hebrew(w.he),text(w.translit+' · '+w.ru,'p','hint'))))),
       l.listen&&[l.recording&&div('hearAll',sound(l.recording,t('hearAll')),text(t('hearAll'))),l.recording&&hint(t('hearHint'))],
       l.text&&div('reading',l.text.map(line=>hebrew(line))),
+      l.read&&[l.recording&&div('hearAll',sound(l.recording,t('hearText')),text(t('hearText'))),
+        fold(t('readAloud'),div('stack',l.read.map((y,i)=>voiced(y.audio,l.text[i],text(y.translit,'p','hint')))))],
       c.translation&&!l.listen&&fold(t('translation'),c.translation.map(line=>text(line,'p'))),
-      l.questions?.map(q=>exerciseOf(q.id,q.he?{he:q.he}:{ask:q.ru},c.answers[q.id])),
-      l.listen&&fold(t('heardLines'),div('stack',l.listen.map((x,i)=>voiced(x.audio,x.he,text(c.translation[i],'p','hint'))))),
+      l.questions?.map(q=>exerciseOf(q.id,q.he?{he:q.he,...(easy?{ask:q.ru}:{})}:{ask:q.ru},c.answers[q.id])),
+      l.listen&&fold(t('heardLines'),heard(l.listen,c.translation)),
       l.items?.map(q=>exerciseOf(q.id,{ask:q.ask,he:q.he},c.answers[q.id])),
       c.rule&&fold(t('showRule'),div('stack',ru(c.rule),c.forms&&div('tables',c.forms.map(f=>table(el('span',{},el('bdi',{lang:'he',dir:'rtl'},f.verb),' · ',text(f.ru)),f.cells,k=>c.cell_labels[k]||k))),
         c.pitfalls&&mistakes(c.pitfalls))),
-      c.opening&&div('stack',info(t('talkHint')),eyebrow(t('tutorSays')),voiced(c.audio,c.opening_f?[c.opening,c.opening_f]:c.opening,text(c.opening_ru,'p','hint')),
-        x.half?fold(t('nextLines'),div('stack',c.follow_up.map(q=>voiced(q.audio,q.m===q.f?q.m:[q.m,q.f],text(q.ru,'p','hint'))))):
+      c.opening&&div('stack',info(t('talkHint')),eyebrow(t('tutorSays')),voiced(c.audio,c.opening_f?[c.opening,c.opening_f]:c.opening,c.opening_translit&&text(c.opening_translit,'p','hint'),text(c.opening_ru,'p','hint')),
+        x.half?fold(t('nextLines'),div('stack',c.follow_up.map(q=>voiced(q.audio,q.m===q.f?q.m:[q.m,q.f],q.translit&&text(q.translit,'p','hint'),text(q.ru,'p','hint'))))):
           c.follow_up.map(q=>div('pair',hebrew(q.m===q.f?q.m:q.m+' / '+q.f),text(q.ru,'p','hint'))),
-        fold(t('sampleAnswer'),x.half&&hint(t('sampleHis')),c.sample.map(line=>hebrew(line)),c.success&&x.half&&ru(c.success,'p','hint'))),
+        fold(t('sampleAnswer'),x.half&&hint(t('sampleHis')),c.sample.map((line,i)=>c.sample_translit?div('pair',hebrew(line),text(c.sample_translit[i],'p','hint')):hebrew(line)),c.success&&x.half&&ru(c.success,'p','hint'))),
       at===x.half&&info(t('halfDone',minutes(x.halves[1]))),
-      x.clip&&at===x.stages.length&&clipCard({minutes:5,level:a.board?.plan?.program.level||x.level,situation:x.clip})];
+      x.clip&&at===x.stages.length&&clipCard({minutes:5,level:a.board?.plan?.program.level||x.level,situation:x.clip}),
+      more&&div('stack moreSound',text(more.title,'h3'),ru(more.task),more.recording&&div('hearAll',sound(more.recording,t('hearRecording')),text(t('hearRecording'))),
+        more.questions.map(q=>exercise(a,{ask:q.ru,answers:more.answers[q.id].accept_ru},()=>{})),
+        fold(t('heardLines'),heard(more.listen,more.translation)))];
   }
   const save=()=>{
     const all=[...marks.entries()].filter(([k])=>x.stages[k.split(':')[0]-1].learner.items).map(e=>e[1]),bad=all.find(m=>!m.ok),g=x.grammar[0];

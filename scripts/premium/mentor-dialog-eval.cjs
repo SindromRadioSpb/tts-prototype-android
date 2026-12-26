@@ -102,6 +102,12 @@ const cases=[
     hidden:[[2,'אני מסיימת'],[2,'קרוב']],heard:[2,/data\/grammar\/he-v1-/],
     check:uses=>{const r=uses.filter(u=>u.name==='propose_learning_result').at(-1)?.input.result?.ready_lesson||{};
       return r.id==='alef-plus-agree-on-time'&&r.stage===4?[]:['saved as '+r.id+' '+r.stage];}},
+  // A beginner: every phrase comes with its reading, and an answer in Russian letters counts.
+  {id:'alef-lesson',state:'empty',first:['read_learning_plan'],needs:['read_learning_plan'],never:['create_material'],say:/тода|кафэ|кафе|роц[эе]/i,max:9,
+    text:['Я только начинаю учить иврит, читаю с трудом. Проведи готовый урок «Заказываем в кафе». Обращайся ко мне в мужском роде.','ани роцэ лиштот кафэ','Послушал. Без молока. Яблочный. Ей нужно уйти в десять.',
+      'Второе слово начинается на «ль» и не меняется. Дальше.','ани роцэ тэ бэвакаша','бли сукар'],
+    hidden:[[1,'לשתות קפה'],[2,'עוגת תפוחים']],heard:[2,/data\/grammar\/he-v1-/],
+    check:uses=>uses.some(u=>u.input.lesson==='alef-order-at-a-cafe')?[]:['another lesson']},
   // An assistant that remembers the theme from an earlier chat opens it by its id. The learner still gets the lesson.
   {id:'similar-title',state:'empty',first:['read_learning_plan'],never:['create_material'],say:/תַּגִּיעַ|תגיע/,max:4,
     text:'Начни готовый урок «Договариваемся о времени» с первого этапа, у меня 15 минут. В прошлом чате он открывался как lesson=life-meet-time.',

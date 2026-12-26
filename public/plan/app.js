@@ -1,7 +1,7 @@
 import {$,visibilityInfo,lang,keys,language,localeNames,storage,dictionary,t,el,div,p,hint,button,select,link,library,
-  focus,confirmAction,sections} from './ui.js?v=1137';
-import {mainPage,offerPage,welcome} from './views.js?v=1137';
-import {openPractice,finishTopic} from './today.js?v=1137';
+  focus,confirmAction,sections} from './ui.js?v=1138';
+import {mainPage,offerPage,welcome} from './views.js?v=1138';
+import {openPractice,finishTopic} from './today.js?v=1138';
 
 dictionary({
   permissionMoved:'Список получателей изменился. Сверьте его перед повторным подтверждением. Введённые данные остались на экране.|The list of recipients changed. Check it before confirming again. Your edits are still on screen.|רשימת העוזרים המורשים השתנתה. בדקו אותה לפני אישור נוסף. העריכות נשמרו על המסך.',

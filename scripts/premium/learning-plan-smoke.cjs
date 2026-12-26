@@ -376,8 +376,8 @@ async function siteSession(){
   await page.locator('.clip input').fill('');await b('Подобрать').click();await page.locator('.clip').getByText('Беседа 1').waitFor();
   await fits(page,'site-today');
   await page.locator('nav [data-tab=lessons]').click();
-  await page.locator('.lessonCard').nth(17).waitFor();
-  assert.equal(await page.locator('.lessonCard').getByText('или два занятия по 15',{exact:false}).count(),4);await fits(page,'site-lessons');
+  await page.locator('.lessonCard').nth(23).waitFor();
+  assert.equal(await page.locator('.lessonCard').getByText('или два занятия по 15',{exact:false}).count(),10);await fits(page,'site-lessons');
   await page.goto(base+'/plan/?lang=ru');await page.locator('.hero').waitFor();
   await page.locator('nav [data-tab=grammar]').click();
   await page.waitForURL(/\/grammar\//);
@@ -457,7 +457,8 @@ async function siteSession(){
       await s.locator('main').evaluate(m=>m.querySelectorAll('details').forEach(d=>{d.open=true;}));
       await fits(s,lesson+'-'+stage);
     }
-    for(const lesson of width===320?['alef-plus-agree-on-time','alef-plus-ask-again','alef-plus-allowed-or-not','bet-understand-the-task']:['bet-understand-the-task']){
+    // The four earlier lessons were viewed at release; two stay as samples next to the beginner's lessons.
+    for(const lesson of width===320?['alef-plus-agree-on-time','bet-understand-the-task','alef-nice-to-meet-you','alef-order-at-a-cafe','alef-at-the-shop']:width===360?['alef-find-the-way','alef-my-day','alef-whose-is-it']:['alef-nice-to-meet-you']){
       // One request opens the whole lesson, so the stages are turned with the button.
       await s.goto(base+'/plan/?lang='+lang+'&ready='+lesson);
       for(let stage=1;stage<=8;stage++){
@@ -494,6 +495,16 @@ async function siteSession(){
   await page.getByText('Занятие записано.',{exact:false}).waitFor();
   await page.goto(base+'/plan/?lang=ru&view=lessons');await page.getByText('Вы остановились перед этапом 5 из 8.').waitFor();
   await page.goto(base+'/plan/?lang=ru&ready=alef-plus-agree-on-time&stage=8');await page.locator('.clip').waitFor();await fits(page,'site-half-8');
+  // A beginner answers in Russian letters, hears the reading text and one more recording at the end.
+  await page.goto(base+'/plan/?lang=ru&ready=alef-order-at-a-cafe');await page.getByText('Нет ивритской клавиатуры?',{exact:false}).waitFor();
+  const typed=page.locator('.exercise').first();
+  await typed.locator('input').fill('Ани роцэ лиштот кафе');await typed.locator('button').first().click();
+  await typed.getByText('אֲנִי רוֹצֶה לִשְׁתּוֹת קָפֶה').first().waitFor();await fits(page,'site-alef-1');
+  await page.goto(base+'/plan/?lang=ru&ready=alef-order-at-a-cafe&stage=5');await page.getByText('Послушать текст').waitFor();
+  assert.equal(await page.getByText('майа, ани раев!',{exact:false}).isVisible(),false);await fits(page,'site-alef-5');
+  await page.goto(base+'/plan/?lang=ru&ready=alef-order-at-a-cafe&stage=8');await page.getByText('Послушать запись').waitFor();
+  const again=page.waitForResponse(r=>r.url().includes('/data/grammar/he-v1-'));
+  await page.locator('.hearAll .play').last().click();assert.ok([200,206].includes((await again).status()));await fits(page,'site-alef-8');
   await page.goto(base+'/plan/?lang=ru');
   // The whole grammar as a plan: one press, the first step opens its page, the confirmed summary closes the step.
   await page.locator('nav [data-tab=today]').waitFor();await fits(page,'site-course-invite');
