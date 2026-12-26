@@ -1,8 +1,8 @@
-import {Core,lang,dictionary,t,el,div,area,input,p,hint,heading,eyebrow,row,card,badge,button,link,select,field,daysField,weekday,minutes,date,text,progress,fold,info,confirmAction} from './ui.js?v=1136';
-import {timeline} from './editor.js?v=1136';
-import {exercise,hebrew,ru,sound,finish,topicHref,openPractice} from './today.js?v=1136';
-import {PROBES} from './journal.js?v=1136';
-import {clipCard} from './excerpt.js?v=1136';
+import {Core,lang,dictionary,t,el,div,area,input,p,hint,heading,eyebrow,row,card,badge,button,link,select,field,daysField,weekday,minutes,date,text,progress,fold,info,confirmAction} from './ui.js?v=1137';
+import {timeline} from './editor.js?v=1137';
+import {exercise,hebrew,ru,sound,finish,topicHref,openPractice} from './today.js?v=1137';
+import {PROBES} from './journal.js?v=1137';
+import {clipCard} from './excerpt.js?v=1137';
 
 // «Иврит для жизни и учёбы»: the choice of days and time, one day of a theme, and the points of the checks.
 dictionary({

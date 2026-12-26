@@ -129,6 +129,9 @@ const all=[...checks.map((c,i)=>make(c,{kind:'check',after:c.after,goal:'Уви�
   ...themes.map((t,i)=>make(t,{kind:'theme',number:i+1,goal:t.goal,grammar:[...new Set(t.grammar.map(g=>g.id))],stages:days(t,themes[i-1])}))];
 const items=new Map(all.map(x=>[x.id,x]));
 const get=id=>items.get(id);
+// Ready lessons that belong to a theme. Their titles are close to its own, so a tutor can take one for the other.
+const related=id=>{const t=themes.find(x=>PREFIX+x.id===id);
+  return [t?.lesson,t?.lesson_half].filter(Boolean).map(l=>({lesson:l,title:Lessons.lessons.find(x=>x.id===l).title}));};
 // A ready lesson or a theme of this program: both are saved in a result the same way.
 const find=id=>Lessons.lessons.find(l=>l.id===id)||get(id);
 // The order of the program: the first check, then themes with the other checks between them.
@@ -203,4 +206,4 @@ function program({done,minutes=25,level='alef_plus',yael=false,weekdays,long_day
 const outline=()=>order.map(x=>({id:x.id,kind:x.kind,title:x.title,title_he:x.title_he,goal:x.goal,...(x.number?{number:x.number}:{})}));
 // Words of a situation. A clip is chosen by how many of them are heard in it.
 const clipWords=query=>themes.find(t=>'life-'+t.id===query)?.video.split(' ')||null;
-module.exports={clipWords,TITLE,PROBES,YAEL,LONG,themes,checks,get,find,order,outline,stage,page,adjust,hears,texts,steps,program,progress,total,link,unit,translit};
+module.exports={clipWords,related,TITLE,PROBES,YAEL,LONG,themes,checks,get,find,order,outline,stage,page,adjust,hears,texts,steps,program,progress,total,link,unit,translit};

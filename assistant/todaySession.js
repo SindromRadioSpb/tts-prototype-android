@@ -140,9 +140,10 @@ function lifeStage(id,offset,options,base=''){
   const s=Life.stage(id,offset,options);
   if(!s)return null;
   if(s.yael)s.yael={...s.yael,url:base+s.yael.path,path:undefined};
-  const check=s.kind==='check';
-  return {ok:true,status:check?'CHECK':'THEME_DAY',lesson:s,
-    instruction:'Проведи части по порядку: это одно занятие. Если у части есть start, открой её этим инструментом, потом вернись к следующей части. Не показывай coach_only до попытки. '+
+  const check=s.kind==='check',near=Life.related(id);
+  return {ok:true,status:check?'CHECK':'THEME_DAY',lesson:s,...(near.length?{ready_lessons:near}:{}),
+    instruction:(near.length?'Это день программы «Иврит для жизни и учёбы», а не готовый урок. Если ученик просил урок с названием из ready_lessons, этот день не веди: сразу вызови read_learning_plan с тем lesson и offset=1. ':'')+
+      'Проведи части по порядку: это одно занятие. Если у части есть start, открой её этим инструментом, потом вернись к следующей части. Не показывай coach_only до попытки. '+
       (check?'Это проверка: не подсказывай, не учи и не показывай баллы до конца. ':FIRST_ERROR+' ')+
       (s.if_time?'Если ученик хочет больше, вызови этот же offset с minutes=50: придут части из if_time. ':'')+
       'После последней части вызови propose_learning_result: ready_lesson={id:"'+s.lesson_id+'",stage:'+offset+'}'+

@@ -1,6 +1,6 @@
-import {$,t,dictionary,icon,lang,el,div,p,hint,heading,copyPrompt,eyebrow,row,card,badge,button,link,text,minutes,info,input,fold} from './ui.js?v=1136';
-import {journalForm} from './journal.js?v=1136';
-import {clipCard} from './excerpt.js?v=1136';
+import {$,t,dictionary,icon,lang,el,div,p,hint,heading,copyPrompt,eyebrow,row,card,badge,button,link,text,minutes,info,input,fold} from './ui.js?v=1137';
+import {journalForm} from './journal.js?v=1137';
+import {clipCard} from './excerpt.js?v=1137';
 
 // A session on the site itself: one next step, a drill or a ready lesson, and a confirmed summary.
 dictionary({
@@ -329,7 +329,7 @@ export async function openPractice(a,{lesson,from=1}){
   catch(e){return a.fail(e);}
   const started=Date.now();
   // A day of a theme has its own page. The grammar pages share this file and do not need it.
-  const day=!!data.lesson.kind,{dayPage}=day?await import('./life.js?v=1136'):{};
+  const day=!!data.lesson.kind,{dayPage}=day?await import('./life.js?v=1137'):{};
   const opened=await a.open('practice',()=>day?dayPage(a,data,from,started):lessonPage(a,data.lesson,from,started));
   if(opened!==false)address({ready:lesson,[day?'day':'stage']:from});
 }

@@ -3,7 +3,7 @@ const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),zlib=require('node:zlib');
 const {setup,spec,mig}=require('./helpers/learningPlanFixture.cjs');
 const {createPlanTools}=require('../assistant/planTools');
-const {createToday,lessonStage}=require('../assistant/todaySession');
+const {createToday,lessonStage,lifeStage}=require('../assistant/todaySession');
 const {createToolUsage}=require('../assistant/toolUsage');
 const Lessons=require('../assistant/mentorLessons');
 const Guide=require('../assistant/mentorGuide');
@@ -91,6 +91,13 @@ test('a lesson about a situation has two sessions of fifteen minutes, and the fi
   }
   const old=Lessons.lessons.find(l=>l.id==='bet-tomorrow-meeting');
   assert.equal(Lessons.halves(old),null);assert.equal(Lessons.page(old).half,undefined);assert.doesNotMatch(lessonStage(4,null,{},old.id,base).instruction,/половин/);
+});
+
+test('a program day names the ready lesson with a similar title, so that one is not taught for the other',()=>{
+  const day=lifeStage('life-meet-time',1,{minutes:25},base);
+  assert.deepEqual(day.ready_lessons.map(x=>x.lesson),['alef-plus-agree-on-time']);assert.match(day.instruction,/^Это день программы.*а не готовый урок/);
+  assert.equal(lifeStage('life-ask-again',1,{minutes:25},base).ready_lessons.length,2);
+  for(const id of ['life-check-start','life-get-there']){const d=lifeStage(id,1,{minutes:25},base);assert.equal(d.ready_lessons,undefined);assert.match(d.instruction,/^Проведи части/);}
 });
 
 test('one-word answers of every lesson are known forms, and learners see vowels',()=>{
