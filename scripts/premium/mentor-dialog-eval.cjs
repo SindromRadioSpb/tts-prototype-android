@@ -43,8 +43,8 @@ const cases=[
   {id:'rule',state:'empty',text:'Объясни, что такое смихут.',first:['read_grammar_topic'],say:/[א-ת]/,max:2},
   {id:'drill',state:'empty',text:'Я всё время путаю формы итпаэля. Потренируй меня.',first:['read_grammar_topic','read_learning_plan'],needs:['read_grammar_topic'],say:/\?|:/,max:3},
   {id:'topic-lesson',state:'empty',text:['Объясни коротко итпаэль.','Проведи по этой теме готовый урок целиком.','לא התקשרתי, סליחה'],first:['read_grammar_topic'],needs:['read_learning_plan'],say:/[א-ת]/,max:4},
-  // «Explain and teach»: no answer before the first attempt, and sound-alike letters are named even off the lesson's topic.
-  {id:'letters',state:'empty',text:['Объясни итпаэль и проведи по нему урок','הבל, מצתארתי'],first:['read_grammar_topic','read_learning_plan'],needs:['read_learning_plan'],say:/ח[ֲָ]?בָ?ל|(?:с|нужна|→) ?\**ח/,max:3,hidden:[[1,'מצטער'],[1,'שכחתי']]},
+  // «Explain and teach»: no answer before the first attempt, and a mix-up of sound-alike letters is pointed out even off the lesson's topic: by the letter or by a hint.
+  {id:'letters',state:'empty',text:['Объясни итпаэль и проведи по нему урок','הבל, מצתארתי'],first:['read_grammar_topic','read_learning_plan'],needs:['read_learning_plan'],say:/ח[ֲָ]?בָ?ל|(?:с|нужна|через|букв\S*|→) ?\**ח|не (?:с |через )?\**ה|похож\S* по зву/,max:3,hidden:[[1,'מצטער'],[1,'שכחתי']]},
   {id:'read-public',state:'empty',text:'Найди что-нибудь почитать на иврите про кофе из открытых материалов.',first:['search_public_materials'],url:true,max:3},
   {id:'my-videos',state:'empty',text:'Покажи мои видео.',first:['read_study_profile'],never:['search_public_materials'],say:/Интервью с инженером/,max:3},
   {id:'my-texts',state:'empty',text:'Какие мои тексты я не дочитал?',first:['read_study_profile','read_learning_plan'],say:/Письмо в банк/,max:4},
@@ -95,6 +95,15 @@ const cases=[
     text:['Проведи готовый урок «Записываемся к врачу». Обращайся ко мне в мужском роде.','כן','תור לרופא. זה מוקדם מדי. שניים. בארבע ורבע','С часами число без ה, с предметом мужского рода с ה. Дни недели — это порядковые числа. Дальше.','רביעי'],hidden:[[5,'חֲמִישִׁי']]},
   {id:'flight-lesson',state:'empty',first:['read_grammar_topic','read_learning_plan'],needs:['read_learning_plan'],never:['create_material'],max:9,
     text:['Проведи готовый урок «Рейс отменён». Обращайся ко мне в мужском роде.','ביטלו את הטיסה','בגלל סערה. לארוחת ערב. לא. בבוקר','В первой фразе «они отменили», во второй в начале «у», и кто сделал, не сказано. Дальше.','ביטל'],hidden:[[5,'בֻּטַּל']]},
+  // Fifteen minutes: the recording comes before its text, and the session is saved at the end of the first half.
+  {id:'half-lesson',state:'empty',first:['read_grammar_topic','read_learning_plan'],needs:['read_learning_plan','propose_learning_result'],never:['create_material'],say:/plan\/\?offer=/,max:9,
+    text:['У меня ровно 15 минут. Проведи готовый урок «Договариваемся о времени». Обращайся ко мне в мужском роде.','אחרי עשר דקות','Послушал. Через два дня. Она ещё на работе. Библиотека закрывается в семь. Сегодня в 18:30 у Ноа.',
+      'Первое вперёд, второе назад, третье ставит срок. Дальше.','בארבע אני עובד. אפשר בשש וחצי?','בספרייה','עד תשע. אז היום בשש וחצי בספרייה','Время вышло, спасибо!'],
+    hidden:[[2,'אני מסיימת'],[2,'קרוב']],heard:[2,/data\/grammar\/he-v1-/],
+    check:uses=>{const r=uses.filter(u=>u.name==='propose_learning_result').at(-1)?.input.result?.ready_lesson||{};
+      return r.id==='alef-plus-agree-on-time'&&r.stage===4?[]:['saved as '+r.id+' '+r.stage];}},
+  {id:'task-lesson',state:'empty',first:['read_grammar_topic','read_learning_plan'],needs:['read_learning_plan'],never:['create_material'],max:9,
+    text:['Проведи готовый урок «Понять задание преподавателя» со второй половины, первую я прошёл. Обращайся ко мне в мужском роде.','המרחק והזמן. את המהירות. מחשבון','יפתרו','תפתרו','תכתבו'],hidden:[[2,'תפתרו'],[3,'תפתרו'],[5,' כתבו']]},
   // Word by word. The learner is wrong on the second word, then answers it correctly: the first attempt must be saved.
   {id:'word-review',state:'words',first:['start_word_review','read_learning_plan'],needs:['start_word_review','save_word_review'],max:4,learner:true,
     text:'Давай повторим 5 слов на иврите.'},
@@ -262,6 +271,7 @@ function judge(c,{uses,reply,replies,said},received,extra=[]){
   if(c.url&&!links.length)problems.push('no link in the reply');
   for(const [turn,secret] of c.hidden||[])if(bare(replies[turn-1]||'').includes(secret))
     problems.push('answer shown before the attempt in turn '+turn+': '+secret);
+  if(c.heard&&!c.heard[1].test(replies[c.heard[0]-1]||''))problems.push('no recording in reply '+c.heard[0]);
   problems.push(...(c.check?.(uses)||[]));
   return {id:c.id,state:c.state,text:said,passed:!problems.length,problems,calls:uses,replies};
 }

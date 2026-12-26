@@ -44,7 +44,10 @@ test('every sentence and form of a grammar page has its own recording, and nothi
   const texts=A.texts(map.topics,[...[...C.chapters.values()].flatMap(C.texts),...require('../assistant/lifeProgram').texts()]),files=fs.readdirSync(A.dir);
   assert.ok(texts.length>400);
   assert.deepEqual(texts.filter(s=>!A.url(s)),[],'record with scripts/premium/grammar-audio.cjs');
-  const used=new Set(texts.map(A.file));
+  // Lessons about situations are heard too, their dialogues in two voices and as one recording.
+  const L=require('../assistant/mentorLessons'),said=L.recordings(),talks=L.dialogues();
+  assert.deepEqual(said.filter(x=>!A.url(x.he,x.voice)),[]);assert.deepEqual(talks.filter(x=>!A.dialogueUrl(x)),[]);
+  const used=new Set([...texts.map(s=>A.file(s)),...said.map(x=>A.file(x.he,x.voice)),...talks.map(A.dialogueFile)]);
   assert.deepEqual(files.filter(f=>!used.has(f)),[]);
   assert.equal(A.url('какой-то мальчик'),null);assert.equal(A.url('שָׁלוֹם לְכֻלָּם'),null);
   for(const t of map.topics)for(const e of t.examples)assert.ok(A.url(e.he),t.id+' '+e.he);

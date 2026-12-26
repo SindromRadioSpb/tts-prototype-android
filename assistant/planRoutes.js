@@ -64,8 +64,7 @@ function mount({app,gate,limiter,selectionLimiter,json,db,origin,studyProfile,pu
     if(lesson!==undefined){
       const found=Lessons.lessons.find(l=>l.id===lesson);
       if(!found)fail('PRACTICE_NOT_FOUND',404);
-      const {id,level,title,title_he,goal,grammar,stages}=found;
-      return {ok:true,lesson:{id,level,title,title_he,goal,stages,grammar:grammar.map(Lessons.topic)}};
+      return {ok:true,lesson:Lessons.page(found)};
     }
     fail('PRACTICE_NOT_FOUND',404);
   }));
@@ -76,7 +75,7 @@ function mount({app,gate,limiter,selectionLimiter,json,db,origin,studyProfile,pu
     const {done,open}=memory(plan,journal,Date.now()).lessons;
     return {ok:true,lessons:[...Lessons.lessons].sort((x,y)=>LEVELS.indexOf(x.level)-LEVELS.indexOf(y.level)).map(l=>{
       const topic=Lessons.map.topics.find(x=>x.id===l.grammar[0]),state=open?.id===l.id?'open':done.includes(l.id)?'done':null;
-      return {...ready(l),minutes:Lessons.total(l),topic:{id:topic.id,title:topic.title_ru,title_he:topic.title_he},state,from:state==='open'?open.next:1,of:l.stages.length};
+      return {...ready(l),minutes:Lessons.total(l),...(l.half?{halves:Lessons.halves(l)}:{}),topic:{id:topic.id,title:topic.title_ru,title_he:topic.title_he},state,from:state==='open'?open.next:1,of:l.stages.length};
     })};
   }));
   // The whole grammar as a plan: its stages with the learner's progress, and the program of one stage to approve.

@@ -139,7 +139,7 @@ function createPlanTools({plans,recommendations,today=createToday({}),now=Date.n
       const next=known.plan?.next,mine=next?.link===Life.link(args.lesson,offset);
       return mine?{...day,plan_step:{expected:M.snapshot(known.plan),lesson_id:next.id}}:day;
     }
-    const stage=lessonStage(offset,level,memory.lessons,args.lesson);
+    const stage=lessonStage(offset,level,memory.lessons,args.lesson,base);
     if(!stage)M.fail('BAD_PLAN_INPUT');
     return stage;
   }

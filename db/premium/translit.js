@@ -258,9 +258,12 @@ function _markQamatsQatan(text) {
   return text.replace(WORD_RE, _markWord);
 }
 
+const SILENT_FINAL_HE = /(\u05b9[\u0591-\u05af\u05bc\u05bd]*)ה(?![\u0591-\u05bd\u05bf-\u05c7א-ת])/g;
 function _read(text, reading, profile) {
   if (typeof text !== "string") return text;
-  const source = ReadingLexicon.prepare(text, profile);
+  const lexical = ReadingLexicon.prepare(text, profile);
+  // The library reads the final ה of פֹּה and אֵיפֹה as a consonant. In Russian letters that is a wrong sound: «пох».
+  const source = profile === "ru-phonetic" ? lexical.normalize("NFD").replace(SILENT_FINAL_HE, "$1").normalize("NFC") : lexical;
   return ModernReading.prepare(_markQamatsQatan(source), { ...reading, wordReading: reading.sheva ? ReadingLexicon.decisions : null });
 }
 

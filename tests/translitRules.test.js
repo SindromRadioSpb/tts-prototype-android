@@ -55,3 +55,7 @@ test("lexical inference requires a unique aligned pronunciation and excludes con
   assert.deepEqual(result.data,{});
   assert.equal(result.stats.conflicts,1);
 });
+test("Russian does not read the silent final ה after o, other profiles are unchanged",()=>{
+  assert.equal(T("אֵיפֹה","ru-phonetic"),"ефо");assert.equal(T("מִפֹּה,","ru-phonetic"),"мипо,");
+  assert.equal(T("גָּבוֹהַּ","ru-phonetic"),"гавоах");assert.equal(T("פֹּה","learner-latin"),"Poh");
+});

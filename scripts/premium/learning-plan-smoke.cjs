@@ -376,7 +376,8 @@ async function siteSession(){
   await page.locator('.clip input').fill('');await b('Подобрать').click();await page.locator('.clip').getByText('Беседа 1').waitFor();
   await fits(page,'site-today');
   await page.locator('nav [data-tab=lessons]').click();
-  await page.locator('.lessonCard').nth(13).waitFor();await fits(page,'site-lessons');
+  await page.locator('.lessonCard').nth(17).waitFor();
+  assert.equal(await page.locator('.lessonCard').getByText('или два занятия по 15',{exact:false}).count(),4);await fits(page,'site-lessons');
   await page.goto(base+'/plan/?lang=ru');await page.locator('.hero').waitFor();
   await page.locator('nav [data-tab=grammar]').click();
   await page.waitForURL(/\/grammar\//);
@@ -456,6 +457,16 @@ async function siteSession(){
       await s.locator('main').evaluate(m=>m.querySelectorAll('details').forEach(d=>{d.open=true;}));
       await fits(s,lesson+'-'+stage);
     }
+    for(const lesson of width===320?['alef-plus-agree-on-time','alef-plus-ask-again','alef-plus-allowed-or-not','bet-understand-the-task']:['bet-understand-the-task']){
+      // One request opens the whole lesson, so the stages are turned with the button.
+      await s.goto(base+'/plan/?lang='+lang+'&ready='+lesson);
+      for(let stage=1;stage<=8;stage++){
+        await s.locator('.eyebrow').filter({hasText:new RegExp(stage+'.*8')}).waitFor();
+        await s.locator('main').evaluate(m=>m.querySelectorAll('details').forEach(d=>{d.open=true;}));
+        await fits(s,lesson+'-'+width+'-'+stage);
+        if(stage<8)await s.locator('.formActions .btn').first().click();
+      }
+    }
     await small.close();
   }
   await page.goto(base+'/plan/?lang=ru&ready=bet-tomorrow-meeting&stage=3');
@@ -466,6 +477,24 @@ async function siteSession(){
   await page.getByText('Вы остановились перед этапом 5 из 6.').waitFor();
   const {journal}=await (await c.request.get(base+'/api/me/learning-plan')).json();
   assert.equal(journal.length,2);assert.equal(journal[0].from,'');assert.equal(journal[1].topics[0].status,'again');
+  // A lesson about a situation: the conversation is heard before it is read, and the first half is a whole session.
+  await page.goto(base+'/plan/?lang=ru&ready=alef-plus-agree-on-time');
+  await page.locator('.eyebrow').getByText('Этап 1 из 8',{exact:false}).waitFor();await fits(page,'site-half-1');
+  await b('Следующий этап').click();await page.locator('.hearAll .play').waitFor();
+  assert.equal(await page.getByText('הַמִּבְחָן בְּעוֹד יוֹמַיִם').isVisible(),false);
+  const talk=page.waitForResponse(r=>r.url().includes('/data/grammar/he-v1-'));
+  await page.locator('.hearAll .play').click();assert.ok([200,206].includes((await talk).status()));
+  await page.locator('.hearAll .play[aria-pressed=true]').waitFor();
+  assert.ok(await page.evaluate(()=>document.querySelectorAll('.play[data-failed]').length===0));
+  await fits(page,'site-half-2');
+  await b('Следующий этап').click();await b('Следующий этап').click();
+  await page.getByText('Первая половина урока пройдена.',{exact:false}).waitFor();await fits(page,'site-half-4');
+  await b('Закончить и сохранить').click();await page.locator('main form').waitFor();
+  assert.match(await field(page,'summary').inputValue(),/этап 4 из 8/);await b('Подтвердить итог').click();
+  await page.getByText('Занятие записано.',{exact:false}).waitFor();
+  await page.goto(base+'/plan/?lang=ru&view=lessons');await page.getByText('Вы остановились перед этапом 5 из 8.').waitFor();
+  await page.goto(base+'/plan/?lang=ru&ready=alef-plus-agree-on-time&stage=8');await page.locator('.clip').waitFor();await fits(page,'site-half-8');
+  await page.goto(base+'/plan/?lang=ru');
   // The whole grammar as a plan: one press, the first step opens its page, the confirmed summary closes the step.
   await page.locator('nav [data-tab=today]').waitFor();await fits(page,'site-course-invite');
   await b('Выбрать этап и дни').click();await page.locator('.stageChoice').nth(2).waitFor();

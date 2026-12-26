@@ -1,6 +1,6 @@
-import {$,t,dictionary,icon,lang,el,div,p,hint,heading,copyPrompt,eyebrow,row,card,badge,button,link,text,minutes,info,input,fold} from './ui.js?v=1135';
-import {journalForm} from './journal.js?v=1135';
-import {clipCard} from './excerpt.js?v=1135';
+import {$,t,dictionary,icon,lang,el,div,p,hint,heading,copyPrompt,eyebrow,row,card,badge,button,link,text,minutes,info,input,fold} from './ui.js?v=1136';
+import {journalForm} from './journal.js?v=1136';
+import {clipCard} from './excerpt.js?v=1136';
 
 // A session on the site itself: one next step, a drill or a ready lesson, and a confirmed summary.
 dictionary({
@@ -54,6 +54,7 @@ dictionary({
   showRule:'Показать правило|Show the rule|הצגת הכלל',
   tutorSays:'Собеседник говорит|The other person says|בן השיח אומר',
   talkHint:'Ответьте вслух или письменно, потом откройте образец. Живой разговор на эту тему можно провести с наставником в чате.|Answer aloud or in writing, then open the sample. For a live conversation, use your tutor in a chat.|ענו בקול או בכתב ואז פתחו את הדוגמה. לשיחה חיה פנו למורה בצ׳אט.',
+  sampleHis:'Примеры написаны от лица мужчины. Верных ответов много.|The samples are in a man’s voice. Many answers are right.|הדוגמאות בלשון זכר. יש הרבה תשובות נכונות.',
   sampleAnswer:'Образец|Sample|דוגמה',
   forMan:'мужчине|to a man|לגבר',
   forWoman:'женщине|to a woman|לאישה',
@@ -67,6 +68,11 @@ dictionary({
   repeatTopic:'Повторить тему «{0}».|Review “{0}”.|לחזור על הנושא ״{0}״.',
   goOnLesson:'Продолжить урок с этапа {0}.|Continue the lesson from stage {0}.|להמשיך את השיעור משלב {0}.',
   listen:'Послушать|Listen|האזנה',
+  hearAll:'Послушать разговор|Listen to the conversation|האזנה לשיחה',
+  hearHint:'Сначала послушайте целиком и ответьте на вопросы. Текст откройте после ответов.|Listen to it all first and answer the questions. Open the text after that.|הקשיבו קודם לכול וענו על השאלות. את הטקסט פתחו אחר כך.',
+  heardLines:'Текст разговора и перевод|The conversation and its translation|נוסח השיחה והתרגום',
+  halfDone:'Первая половина урока пройдена. Можно закончить и сохранить занятие, а вторую половину, {0}, пройти в другой день.|The first half of the lesson is done. You can finish and save now and take the second half, {0}, another day.|החצי הראשון של השיעור הושלם. אפשר לסיים ולשמור עכשיו, ואת החצי השני, {0}, ללמוד ביום אחר.',
+  twoHalves:'или два занятия по {0}|or two sessions of {0}|או שני מפגשים של {0}',
   noSound:'Не удалось включить запись. Проверьте подключение.|Could not play the recording. Check your connection.|לא ניתן להשמיע את ההקלטה. בדקו את החיבור.',
   nextLines:'Следующие реплики собеседника|The other person’s next lines|המשפטים הבאים של בן השיח',
   practiceGone:'Такой темы или урока нет.|This topic or lesson does not exist.|הנושא או השיעור אינו קיים.'
@@ -168,7 +174,7 @@ export const studyLink=x=>/^\/(?:grammar|plan)\/\?/.test(x.link||'')?x.link+(new
 export function lessonsPage(a){
   const root=div('stack');
   const act=x=>div('actions',button(t(x.state==='open'?'goOn':x.state==='done'?'once':'begin'),()=>openPractice(a,{lesson:x.id,from:x.from}),x.state==='open'?'primary':'secondary','play'));
-  const one=x=>div('panel lessonCard',div('chips',hint([minutes(x.minutes),lang==='he'&&x.topic.title_he||x.topic.title].join(' · ')),x.state==='done'&&badge(t('passed'),'positive')),
+  const one=x=>div('panel lessonCard',div('chips',hint([minutes(x.minutes)+(x.halves?' '+t('twoHalves',minutes(x.halves[0])):''),lang==='he'&&x.topic.title_he||x.topic.title].join(' · ')),x.state==='done'&&badge(t('passed'),'positive')),
     el('h3',{},title(x)),lang!=='he'&&el('p',{class:'lessonHe',lang:'he',dir:'rtl'},x.title_he),text(x.goal,'p'),
     x.state==='open'&&hint(t('whyFrom',x.from,x.of)),act(x),fold(t('lessonInChat'),copyPrompt(t('chatLesson',x.title))));
   async function load(){
@@ -323,7 +329,7 @@ export async function openPractice(a,{lesson,from=1}){
   catch(e){return a.fail(e);}
   const started=Date.now();
   // A day of a theme has its own page. The grammar pages share this file and do not need it.
-  const day=!!data.lesson.kind,{dayPage}=day?await import('./life.js?v=1135'):{};
+  const day=!!data.lesson.kind,{dayPage}=day?await import('./life.js?v=1136'):{};
   const opened=await a.open('practice',()=>day?dayPage(a,data,from,started):lessonPage(a,data.lesson,from,started));
   if(opened!==false)address({ready:lesson,[day?'day':'stage']:from});
 }
@@ -351,21 +357,31 @@ function lessonPage(a,x,from,started){
     const k=Array.isArray(known)?{accept:known}:known||{};
     return exercise(a,{...spec,answers:k.accept||k.accept_ru||[],hints:k.hints,errors:k.errors,note:k.note},m=>marks.set(at+':'+id,m));
   };
+  // Hebrew with its recording beside it. Older lessons have no recordings.
+  const voiced=(audio,he,...rest)=>{
+    const play=[audio].flat().map((url,i)=>sound(url,[he].flat()[i]||[he].flat()[0])).filter(Boolean),pair=div('pair',hebrew([he].flat().join(' / ')),...rest);
+    return play.length?div('sentence',div('sounds',play),pair):pair;
+  };
   function body(s){
     const l=s.learner,c=s.coach_only;
     return [ru(l.task),
-      l.he?.map(e=>div('pair',e.for&&hint(t(e.for==='m'?'forMan':'forWoman')),hebrew(e.he),text(e.translit,'p','hint'))),
+      l.he?.map(e=>div('stack',e.for&&hint(t(e.for==='m'?'forMan':'forWoman')),voiced(e.audio,e.he,text(e.translit,'p','hint')))),
       c.accept&&exerciseOf('try',{},c),
       l.words&&fold(t('newWords'),div('stack',l.words.map(w=>div('pair',hebrew(w.he),text(w.translit+' · '+w.ru,'p','hint'))))),
+      l.listen&&[l.recording&&div('hearAll',sound(l.recording,t('hearAll')),text(t('hearAll'))),l.recording&&hint(t('hearHint'))],
       l.text&&div('reading',l.text.map(line=>hebrew(line))),
-      c.translation&&fold(t('translation'),c.translation.map(line=>text(line,'p'))),
-      l.questions?.map(q=>exerciseOf(q.id,{he:q.he},c.answers[q.id])),
+      c.translation&&!l.listen&&fold(t('translation'),c.translation.map(line=>text(line,'p'))),
+      l.questions?.map(q=>exerciseOf(q.id,q.he?{he:q.he}:{ask:q.ru},c.answers[q.id])),
+      l.listen&&fold(t('heardLines'),div('stack',l.listen.map((x,i)=>voiced(x.audio,x.he,text(c.translation[i],'p','hint'))))),
       l.items?.map(q=>exerciseOf(q.id,{ask:q.ask,he:q.he},c.answers[q.id])),
       c.rule&&fold(t('showRule'),div('stack',ru(c.rule),c.forms&&div('tables',c.forms.map(f=>table(el('span',{},el('bdi',{lang:'he',dir:'rtl'},f.verb),' · ',text(f.ru)),f.cells,k=>c.cell_labels[k]||k))),
         c.pitfalls&&mistakes(c.pitfalls))),
-      c.opening&&div('stack',info(t('talkHint')),eyebrow(t('tutorSays')),hebrew(c.opening),text(c.opening_ru,'p','hint'),
-        c.follow_up.map(q=>div('pair',hebrew(q.m===q.f?q.m:q.m+' / '+q.f),text(q.ru,'p','hint'))),
-        fold(t('sampleAnswer'),c.sample.map(line=>hebrew(line))))];
+      c.opening&&div('stack',info(t('talkHint')),eyebrow(t('tutorSays')),voiced(c.audio,c.opening_f?[c.opening,c.opening_f]:c.opening,text(c.opening_ru,'p','hint')),
+        x.half?fold(t('nextLines'),div('stack',c.follow_up.map(q=>voiced(q.audio,q.m===q.f?q.m:[q.m,q.f],text(q.ru,'p','hint'))))):
+          c.follow_up.map(q=>div('pair',hebrew(q.m===q.f?q.m:q.m+' / '+q.f),text(q.ru,'p','hint'))),
+        fold(t('sampleAnswer'),x.half&&hint(t('sampleHis')),c.sample.map(line=>hebrew(line)),c.success&&x.half&&ru(c.success,'p','hint'))),
+      at===x.half&&info(t('halfDone',minutes(x.halves[1]))),
+      x.clip&&at===x.stages.length&&clipCard({minutes:5,level:a.board?.plan?.program.level||x.level,situation:x.clip})];
   }
   const save=()=>{
     const all=[...marks.entries()].filter(([k])=>x.stages[k.split(':')[0]-1].learner.items).map(e=>e[1]),bad=all.find(m=>!m.ok),g=x.grammar[0];
@@ -376,8 +392,9 @@ function lessonPage(a,x,from,started){
   };
   function paint(move){
     const s=x.stages[at-1];
+    quiet();
     root.replaceChildren(top(a,eyebrow(t('stageOf',at,x.stages.length)+' · '+minutes(s.minutes)),el('h1',{},title(x)),at===1&&text(x.goal,'p')),
-      card(text(s.title,'h2'),...body(s).flat().filter(Boolean)),
+      card(text(s.title,'h2'),...body(s).flat(2).filter(Boolean)),
       div('formActions',row(at<x.stages.length?button(t('goNextStage'),()=>{at++;reached=Math.max(reached,at);paint(true);},'primary'):button(t('finishSession'),save,'primary','success'),
         at<x.stages.length?button(t('finishSession'),save,'secondary'):button(t('previousStage'),()=>{at--;paint(true);},'secondary'))));
     if(move){address({ready:x.id,stage:at});window.scrollTo(0,0);const h=root.querySelector('h2');h.tabIndex=-1;h.focus({preventScroll:true});}

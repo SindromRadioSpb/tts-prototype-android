@@ -60,6 +60,39 @@ test('every lesson is complete, traceable and its verb tables match the conjugat
   }
 });
 
+test('a lesson about a situation has two sessions of fifteen minutes, and the first one ends with a talk',()=>{
+  const Audio=require('../assistant/grammarAudio'),Life=require('../assistant/lifeProgram');
+  const list=Lessons.lessons.filter(l=>l.half);
+  assert.deepEqual(list.map(l=>l.id).sort(),['alef-plus-agree-on-time','alef-plus-allowed-or-not','alef-plus-ask-again','bet-understand-the-task']);
+  for(const l of list){
+    assert.deepEqual(Lessons.halves(l),[15,15],l.id);
+    assert.deepEqual(l.stages.slice(0,l.half).map(s=>s.id),['warmup','listening','grammar','speaking']);
+    assert.deepEqual(Lessons.reach(l,15),{until_offset:4,minutes:15,complete:false});
+    assert.deepEqual(Lessons.reach(l,15,5),{until_offset:8,minutes:15,complete:true});
+    assert.ok(Life.clipWords(l.clip),l.clip);
+    // In a chat the dialogue is heard first: its text waits with the answers.
+    const heard=Lessons.stage(l,2,base),lines=l.stages[1].learner.listen;
+    assert.match(heard.learner.recording,/^https:\/\/example\.org\/data\/grammar\/he-v1-[0-9a-f]{24}\.mp3$/);
+    assert.equal(heard.learner.listen,undefined);assert.equal(heard.coach_only.lines.length,heard.coach_only.translation.length);
+    assert.ok(!letters(JSON.stringify(heard.learner)).includes(letters(lines[0].he)));
+    assert.deepEqual(new Set(lines.map(x=>x.voice)),new Set(['f','m']));
+    assert.match(lessonStage(4,null,{},l.id,base).instruction,/ready_lesson с этапом 4; вторую половину \(15 минут\)/);
+    assert.doesNotMatch(lessonStage(3,null,{},l.id,base).instruction,/половин/);
+    assert.equal(Lessons.stage(l,8,base).clip.arguments.query,l.clip);
+    // The page has a recording for every line that is spoken to the learner.
+    const page=Lessons.page(l);
+    for(const s of page.stages){
+      for(const x of [...(s.learner.he||[]),...(s.learner.listen||[])])if(s.id!=='check')assert.ok(x.audio,x.he);
+      if(s.coach_only.opening){assert.ok(s.coach_only.audio.every(Boolean));assert.ok(s.coach_only.follow_up.every(q=>q.audio.every(Boolean)));}
+      // Someone who is addressed as a man has a line for a woman too.
+      for(const q of s.coach_only.follow_up||[])if(/ לְךָ|אַתָּה /.test(' '+q.m))assert.notEqual(q.m,q.f,q.m);
+    }
+    assert.ok(page.stages[1].learner.recording);
+  }
+  const old=Lessons.lessons.find(l=>l.id==='bet-tomorrow-meeting');
+  assert.equal(Lessons.halves(old),null);assert.equal(Lessons.page(old).half,undefined);assert.doesNotMatch(lessonStage(4,null,{},old.id,base).instruction,/половин/);
+});
+
 test('one-word answers of every lesson are known forms, and learners see vowels',()=>{
   const all=new Set();
   for(const p of paradigms.values())for(const c of Object.values(p.cells))if(c?.he)all.add(c.he.normalize('NFC').replace(/־$/,'')); // construct forms end with a maqaf
@@ -112,6 +145,7 @@ test('without a plan one call returns a ready session, only with fields this con
   let r=await h.call({minutes:20});
   assert.equal(r.status,'NO_ACTIVE_PLAN');
   assert.equal(r.session.offer.kind,'lesson');
+  assert.deepEqual(r.session.ready_lessons.map(x=>x.lesson),Lessons.lessons.map(l=>l.id));
   assert.equal(r.session.offer.level_unknown,true);
   assert.deepEqual(r.session.offer.start,{tool:'read_learning_plan',arguments:{offset:1}});
   assert.ok(r.session.offer.today.minutes<=20&&!r.session.offer.today.complete);

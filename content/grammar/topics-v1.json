@@ -990,7 +990,9 @@
           "answer": "אֵיזֶה סֵפֶר זֶה?"
         }
       ],
-      "lessons": [],
+      "lessons": [
+        "alef-plus-ask-again"
+      ],
       "sources": [
         {
           "kind": "textbook",
@@ -1310,7 +1312,9 @@
           ]
         }
       ],
-      "lessons": [],
+      "lessons": [
+        "alef-plus-agree-on-time"
+      ],
       "sources": [
         {
           "kind": "textbook",
@@ -2008,7 +2012,9 @@
           "answer": "אָסוּר לִי לִשְׁתּוֹת קָפֶה."
         }
       ],
-      "lessons": [],
+      "lessons": [
+        "alef-plus-allowed-or-not"
+      ],
       "sources": [
         {
           "kind": "textbook",
@@ -3272,7 +3278,9 @@
           "answer": "אַל תִּכְתְּבִי לוֹ."
         }
       ],
-      "lessons": [],
+      "lessons": [
+        "bet-understand-the-task"
+      ],
       "sources": [
         {
           "kind": "textbook",

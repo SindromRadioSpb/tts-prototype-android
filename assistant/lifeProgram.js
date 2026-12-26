@@ -45,6 +45,13 @@ const grammar=(g,minutes,extra)=>({id:extra?'rule-more':'rule',title:extra?'Ещ
   learner:{task:'Часть главы «'+Lessons.topics.get(g.id).title_ru+'»: '+partOf(g).title_ru+'. Прочитайте и сделайте задания.',topic:{id:g.id,part:g.part}},
   coach_only:{how:'Открой часть главы через start. Объясни правило на двух фразах из этой темы, затем два-три её задания.'}});
 
+// The first half of a lesson about this very rule: fifteen minutes that end with a talk.
+const half=id=>{
+  const l=Lessons.lessons.find(x=>x.id===id),[now,left]=Lessons.halves(l);
+  return {id:'lesson-half',title:'Половина урока',minutes:now,extra:true,learner:{task:'Урок «'+l.title+'», первая половина. '+l.goal,lesson:id},
+    coach_only:{how:'Веди этапы 1–'+l.half+' через start и остановись. Вторую половину, '+left+' минут, предложи на другой день.'}};
+};
+
 function days(t,before){
   const [first,second]=[t.phrases.slice(0,5),t.phrases.slice(5)],lesson=t.lesson&&Lessons.lessons.find(l=>l.id===t.lesson);
   const back=before?before.phrases.filter((_,i)=>i%4===1):[];
@@ -69,7 +76,7 @@ function days(t,before){
       recall(second,4),grammar(t.grammar[0],10),
       {id:'drill',title:'Тренировка',minutes:7,learner:{task:'Сначала вслух, потом проверьте.',items:t.drill.map((x,i)=>({id:'x'+(i+1),ask:x.ask}))},
         coach_only:{how:'По одному заданию. Сначала подсказка, форма после второй попытки.',answers:Object.fromEntries(t.drill.map((x,i)=>['x'+(i+1),{accept:x.accept,hints:[x.hint]}]))}},
-      grammar(t.grammar[1],15,true)]},
+      t.lesson_half?half(t.lesson_half):grammar(t.grammar[1],15,true)]},
     {id:'study',title:'На учёбе',skill:'speaking',task:'Та же ситуация в колледже или на курсе: четыре фразы, разговор и свой пример.',parts:[
       {...show(t.study.phrases,5,'Фразы для учёбы. Скажите каждую вслух дважды.'),id:'study-phrases'},
       scene('study-talk','Разговор на учёбе',10,t.study,PLAY+'Подставь предмет и термины ученика, если он их назвал. В конце одна-две поправки и повтор трудной реплики.'),

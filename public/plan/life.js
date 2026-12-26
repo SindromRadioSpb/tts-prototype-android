@@ -1,8 +1,8 @@
-import {Core,lang,dictionary,t,el,div,area,input,p,hint,heading,eyebrow,row,card,badge,button,link,select,field,daysField,weekday,minutes,date,text,progress,fold,info,confirmAction} from './ui.js?v=1135';
-import {timeline} from './editor.js?v=1135';
-import {exercise,hebrew,ru,sound,finish,topicHref,openPractice} from './today.js?v=1135';
-import {PROBES} from './journal.js?v=1135';
-import {clipCard} from './excerpt.js?v=1135';
+import {Core,lang,dictionary,t,el,div,area,input,p,hint,heading,eyebrow,row,card,badge,button,link,select,field,daysField,weekday,minutes,date,text,progress,fold,info,confirmAction} from './ui.js?v=1136';
+import {timeline} from './editor.js?v=1136';
+import {exercise,hebrew,ru,sound,finish,topicHref,openPractice} from './today.js?v=1136';
+import {PROBES} from './journal.js?v=1136';
+import {clipCard} from './excerpt.js?v=1136';
 
 // «Иврит для жизни и учёбы»: the choice of days and time, one day of a theme, and the points of the checks.
 dictionary({
@@ -40,7 +40,6 @@ dictionary({
   tellHarder:'По последней проверке слух опережает, поэтому отрывки уровнем выше.|Your last check shows listening is ahead, so excerpts are one level harder.|לפי הבדיקה האחרונה ההאזנה מקדימה, ולכן הקטעים קשים ברמה אחת.',
   tellFewer:'По последней проверке фразы держатся слабо. Возьмите сегодня половину новых, зато повторите вчерашние.|Your last check shows phrases fade quickly. Take half of the new ones today and review yesterday’s.|לפי הבדיקה האחרונה הביטויים נשכחים. קחו היום מחצית מהחדשים וחזרו על של אתמול.',
   tellScene:'Две проверки подряд сильные. Попробуйте провести разговор без опоры на реплики.|Two strong checks in a row. Try the conversation without the lines.|שתי בדיקות חזקות ברצף. נסו לנהל את השיחה בלי המשפטים.',
-  sampleHis:'Примеры написаны от лица мужчины. Верных ответов много.|The samples are in a man’s voice. Many answers are right.|הדוגמאות בלשון זכר. יש הרבה תשובות נכונות.',
   probesTitle:'Проверки|Checks|בדיקות',
   probesHint:'Сравнивайте столбец сам с собой. Это не уровень языка.|Compare each column with itself. This is not a language level.|השוו כל עמודה לעצמה. זו לא רמת שפה.',
   probeWhen:'Когда|When|מתי',

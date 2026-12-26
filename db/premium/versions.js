@@ -26,8 +26,9 @@ const TRANSLIT_PROFILE_VERSIONS = {
   // v8 / v5 / v6 (2026-09-29): a ב/כ prefix takes its e unless Pealim reads the word in a cluster
   // (bemahalakh, bgadim); the stem starts again after וּ; a qamats qatan survives a spoken prefix
   // sheva (lekhol). SBL is unchanged.
+  // ru v7 (2026-12-26): the silent final ה after o is not read (פֹּה → по, אֵיפֹה → ефо).
   "sbl":         "sbl-v9-source-rules",
-  "ru-phonetic": "ru-phonetic-v6-source-rules",
+  "ru-phonetic": "ru-phonetic-v7-source-rules",
   "learner-latin": "learner-latin-v7-source-rules",
 };
 
