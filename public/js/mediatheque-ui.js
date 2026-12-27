@@ -432,6 +432,7 @@ function itemHtml(item) {
     <div class="ml-item-copy"><h3 dir="auto">${href ? `<a href="${esc(href)}" data-orig-video="${esc(item.videoId || '')}">${esc(item.title)}</a>` : `<span data-orig-video="${esc(item.videoId || '')}">${esc(item.title)}</span>`}</h3>
       <div class="ml-item-meta"><span dir="auto">${esc(item.source || t('sourceUnknown'))}</span>${!item.videoId && item.kind !== 'text' ? `<span>${esc(duration(item.durationSeconds))}</span>` : ''}</div>
       <div class="ml-item-status"><span>${esc(item.available ? t('kind.' + item.kind) : t('unavailable'))}</span>
+      ${item.kind === 'video' && item.language ? `<span dir="auto">${esc(item.language)}</span>` : ''}
       ${item.hasTranslation ? `<span>${esc(t('withTranslation'))}</span>` : ''}${item.progressKnown && item.progress === 'finished' ? `<span>${esc(t('progress.finished'))}</span>` : ''}</div>
       ${placeBadgeHtml(item)}
     </div>

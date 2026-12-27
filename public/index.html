@@ -10872,11 +10872,17 @@ body:not(.theme-light) .v3-heatmap-cell {
 }
 #v3OnboardingModal[data-open="1"] { display: flex; }
 #v3OnboardingPanel {
-  background: #fff; border-radius: 16px; max-width: 540px; width: 100%;
+  position: relative; background: #fff; border-radius: 16px; max-width: 540px; width: 100%;
   max-height: 90vh; overflow-y: auto; box-shadow: 0 20px 60px rgba(0,0,0,0.3);
   animation: v3FbEnter 0.5s cubic-bezier(0.16, 1, 0.3, 1);
 }
-#v3OnboardingPanel header { padding: 28px 24px 8px; text-align: center; }
+.v3-onb-landscape { display: none; }
+#v3OnbTitle:focus { outline: none; }
+#v3OnboardingPanel .v3-onb-close {
+  position: absolute; inset-block-start: 4px; inset-inline-end: 4px; width: 44px; height: 44px;
+  border: 0; background: transparent; color: var(--theme-text-secondary); font: 24px/1 var(--lp-font-ui); cursor: pointer;
+}
+#v3OnboardingPanel header { padding: 32px 44px 8px; text-align: center; }
 #v3OnbTitle { margin: 0; font-size: 24px; line-height: 1.25; font-weight: 700; color: #17212B; }
 #v3OnbTagline { margin: 8px auto 0; max-width: 34ch; font-size: 16px; line-height: 1.5; color: #4A5563; }
 #v3OnbBody { padding: 16px 24px 24px; }
@@ -11346,7 +11352,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 
 <link rel="stylesheet" href="/css/catalog-discovery.css?v=643">
 <style>.subtitle-speech-badge::after { content: attr(aria-label); }</style>
-  <link rel="stylesheet" href="/css/lp-gouache.css?v=969">
+  <link rel="stylesheet" href="/css/lp-gouache.css?v=1139">
 </head>
 <body>
 <script src="/js/app-nav.js?v=1138"></script>
@@ -11839,11 +11845,11 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
                 <div class="lp-world-stage" data-world-slot="studio-stage" data-world-bottom=".classic-shell-copy" hidden></div>
                 <div class="classic-shell-copy">
                     <div class="classic-header-top">
-                        <div class="classic-eyebrow"><span data-studio-icon="lp-mark-studio" aria-hidden="true"><span class="studio-icon-fallback">📝</span></span><span data-i18n="classic.eyebrow">Classic Mode</span></div>
-                        <button id="v3ModeToggle" class="v3-mode-toggle studio-vf3-focus" onclick="v3IdeModeToggle()" data-i18n-title="classic.ideModeTitle" title="Переключить режим интерфейса"><span data-studio-icon="lp-mark-studio" aria-hidden="true"><span class="studio-icon-fallback">▦</span></span><span data-i18n="classic.ideMode">IDE режим</span></button>
+                        <div class="classic-eyebrow"><span data-studio-icon="lp-mark-studio" aria-hidden="true"><span class="studio-icon-fallback">📝</span></span><span data-i18n="classic.eyebrow">Классический режим</span></div>
+                        <button id="v3ModeToggle" class="v3-mode-toggle studio-vf3-focus" onclick="v3IdeModeToggle()" data-i18n-title="classic.ideModeTitle" title="Переключить режим интерфейса"><span data-studio-icon="lp-mark-studio" aria-hidden="true"><span class="studio-icon-fallback">▦</span></span><span data-i18n="classic.ideMode">Расширенный режим</span></button>
                     </div>
-                    <h2 class="classic-screen-title" data-i18n="classic.title">Текст для озвучки и перевода</h2>
-                    <p class="classic-screen-subtitle" data-i18n="classic.subtitle">Сценарий: исходный текст → обработка → результат → экспорт и работа по строкам.</p>
+                    <h2 class="classic-screen-title" data-i18n="classic.title">Студия</h2>
+                    <p class="classic-screen-subtitle" data-i18n="classic.subtitle">Озвучивайте тексты и разбирайте перевод по строкам.</p>
                 </div>
                 <details id="classicSecondaryNav" class="classic-secondary-nav" open>
                   <summary class="classic-secondary-nav-summary" data-i18n="classic.secondaryNav">Разделы и настройки</summary>
@@ -11873,7 +11879,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
                       <span class="classic-nav-label" data-i18n="classic.navRoom">Читальный зал</span>
                     </button>
                     <button id="btnPronunciationLab" class="classic-nav-card" onclick="v3NavAwayWithDbClose('/pronunciation.html')" data-i18n-aria-label="pronunciation.navTitle" aria-label="Экспериментальная лаборатория произношения" hidden>
-                      <span class="classic-nav-icon">🎙</span>
+                      <span class="classic-nav-icon" aria-hidden="true"><svg aria-hidden="true" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0m-7 7v5m-4 0h8"/></svg></span>
                       <span class="classic-nav-label" data-i18n="pronunciation.navLabel">Произношение</span>
                     </button>
                   </div>
@@ -11890,12 +11896,12 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
                     <button id="btnTheme" class="classic-nav-tool app-theme-toggle studio-vf3-focus" onclick="v3ThemeCycle()" data-i18n-title="theme.toggleTitle" data-i18n-aria-label="theme.toggleTitle" title="Переключить тему" aria-label="Переключить тему"><span data-studio-icon="lp-icon-theme" aria-hidden="true"><span class="studio-icon-fallback">◐</span></span></button>
                     <button id="btnWorld" class="classic-nav-tool studio-vf3-focus" onclick="window.LPWorld&&window.LPWorld.openPicker()" data-i18n-title="world.btnTitle" data-i18n-aria-label="world.btnTitle" title="Оформление: миры LinguistPro" aria-label="Оформление: миры LinguistPro"><span data-studio-icon="lp-mark-world" aria-hidden="true"><span class="studio-icon-fallback">▦</span></span></button>
                     <button id="btnResearch" class="classic-nav-tool studio-vf3-focus" onclick="window.LinguistProResearchUI&&window.LinguistProResearchUI.open()" data-i18n-title="research.btnTitle" data-i18n-aria-label="research.btnTitle" title="Research mode" aria-label="Research mode"><span data-studio-icon="lp-icon-info" aria-hidden="true"><span class="studio-icon-fallback">i</span></span></button>
-                    <button id="btnGraph" class="classic-nav-tool" onclick="window.LinguistProGraph&&window.LinguistProGraph.open()" data-i18n-title="graph.btnTitle" data-i18n-aria-label="graph.btnTitle" title="Карта знаний" aria-label="Карта знаний">🕸</button>
-                    <button id="btnKnowledgeMap" class="classic-nav-tool" onclick="window.KnowledgeMap&&window.KnowledgeMap.open()" data-i18n-title="knowledgeMap.btnTitle" data-i18n-aria-label="knowledgeMap.btnTitle" title="Карта корней" aria-label="Карта корней">🌳</button>
+                    <button id="btnGraph" class="classic-nav-tool" onclick="window.LinguistProGraph&&window.LinguistProGraph.open()" data-i18n-title="graph.btnTitle" data-i18n-aria-label="graph.btnTitle" title="Карта знаний" aria-label="Карта знаний"><svg aria-hidden="true" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="6" r="3"/><circle cx="19" cy="7" r="3"/><circle cx="11" cy="18" r="3"/><path d="M8 6l8 1M6 9l4 6m3 1 4-6"/></svg></button>
+                    <button id="btnKnowledgeMap" class="classic-nav-tool" onclick="window.KnowledgeMap&&window.KnowledgeMap.open()" data-i18n-title="knowledgeMap.btnTitle" data-i18n-aria-label="knowledgeMap.btnTitle" title="Карта корней" aria-label="Карта корней"><svg aria-hidden="true" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 18H6a4 4 0 0 1-1-8 7 7 0 0 1 14 0 4 4 0 0 1-1 8h-2M12 22V9m-4 3 4 4 4-4"/></svg></button>
                     <button id="btnMorphSettings" class="classic-nav-tool studio-vf3-focus" onclick="window.LinguistProMorphSettings&&window.LinguistProMorphSettings.open()" data-i18n-title="morph.settings.btnTitle" data-i18n-aria-label="morph.settings.btnTitle" title="Морфология" aria-label="Морфология"><span data-studio-icon="lp-icon-settings" aria-hidden="true"><span class="studio-icon-fallback">⚙</span></span></button>
                     <button id="btnLocalAsrSettings" class="classic-nav-tool" onclick="window.LocalAsrOnboarding&&window.LocalAsrOnboarding.open()" data-i18n-title="studio.localAsrBeta.btnTitle" data-i18n-aria-label="studio.localAsrBeta.btnTitle" title="Local AI Companion" aria-label="Local AI Companion" hidden>◉</button>
                     <button id="btnLocalMtSettings" class="classic-nav-tool" onclick="window.LocalMtOnboarding&&window.LocalMtOnboarding.open()" data-i18n-title="studio.localMt.btnTitle" data-i18n-aria-label="studio.localMt.btnTitle" title="MADLAD local translation" aria-label="MADLAD local translation" hidden>MT</button>
-                    <button id="studioReviewAnkiExport" class="classic-nav-tool studio-review-anki" onclick="v3SrsDownloadApkg(event)" data-i18n="studioReview.anki" data-i18n-title="studioReview.ankiTitle" title="Скачать словарь для Anki">📦 Anki</button>
+                    <button id="studioReviewAnkiExport" class="classic-nav-tool studio-review-anki" onclick="v3SrsDownloadApkg(event)" data-i18n-title="studioReview.ankiTitle" title="Скачать словарь для Anki"><svg aria-hidden="true" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3 7 9-5 9 5v10l-9 5-9-5zm0 0 9 5 9-5m-9 5v10M7.5 4.5l9 5"/></svg><span data-i18n="studioReview.anki">Anki</span></button>
                   </div>
                 </div>
                 </details>
@@ -11936,7 +11942,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
                         <div class="classic-card-head">
                             <div>
                                 <div id="classicComposerTitle" class="classic-card-title" data-i18n="classic.composerTitle">Исходный текст</div>
-                                <div class="classic-card-subtitle" data-i18n="classic.composerSubtitle">Здесь начинается основной сценарий. Состояние текста и результата должно читаться мгновенно.</div>
+                                <div class="classic-card-subtitle" data-i18n="classic.composerSubtitle">Введите или вставьте текст на иврите.</div>
                             </div>
                             <div class="classic-composer-tools">
                                 <button id="btnInputPaste" class="btn-secondary btn-mini-secondary" type="button" data-i18n="classic.paste" data-i18n-title="classic.pasteTitle" title="Вставить текст из буфера обмена">Вставить</button>
@@ -13894,8 +13900,8 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 </div>
 
 <!-- i18n: locales + core module (must load before main script) -->
-<script src="/i18n/locales/ru.js?v=1138"></script>
-<script id="lpOptionalLocales" data-en="/i18n/locales/en.js?v=1138" data-he="/i18n/locales/he.js?v=1138">
+<script src="/i18n/locales/ru.js?v=1139"></script>
+<script id="lpOptionalLocales" data-en="/i18n/locales/en.js?v=1139" data-he="/i18n/locales/he.js?v=1139">
   // Existing callers translate synchronously during boot. Insert the saved language
   // at this parser position so it is ready before those callers execute.
   try {
@@ -14215,7 +14221,7 @@ async function v3EnsureApkgExport() {
     // tests/i18n.smoke.js (Suite 10) валит сборку при расхождении.
     // Потребители: stale-tab guard транскрипции (studio-import.js), штамп
     // провенанса asr.codeVersion, source_client_version синка (cloud-sync.js).
-    window.APP_VERSION = "3.11.1138";
+    window.APP_VERSION = "3.11.1139";
 
     // ── LOCAL MODE (OPFS storage on device) ───────────────────────────────────
     // D5 kill switch: if a previous /api/client-config response stashed
@@ -52684,8 +52690,15 @@ document.addEventListener("i18n:changed", function () {
 <!-- ── Onboarding modal (Direction 4 — Premium Release v3.1.0) ───────── -->
 <div id="v3OnboardingModal" role="dialog" aria-modal="true" aria-labelledby="v3OnbTitle" onclick="if(event.target===this)v3OnboardingDismiss(false)">
   <div id="v3OnboardingPanel">
+    <div class="v3-onb-landscape" aria-hidden="true">
+      <span lang="he" dir="rtl">שָׁלוֹם</span>
+      <svg viewBox="0 0 140 68" fill="currentColor" focusable="false">
+        <path d="M1 25Q19 20 30 30Q39 14 62 10Q42 18 31 36Q19 25 1 25M67 46Q80 41 86 47Q93 36 108 36Q96 39 87 51Q80 45 67 46M96 7Q107 4 112 10Q121 3 138 6Q123 6 112 14Q105 7 96 7"/>
+      </svg>
+    </div>
+    <button type="button" class="v3-onb-close" aria-label="Закрыть" data-i18n-aria-label="onboarding.close" onclick="v3OnboardingDismiss(false)">×</button>
     <header>
-      <h2 id="v3OnbTitle" data-i18n="onboarding.title">Добро пожаловать в LinguistPro</h2>
+      <h2 id="v3OnbTitle" tabindex="-1" data-i18n="onboarding.title">Добро пожаловать в LinguistPro</h2>
       <p id="v3OnbTagline" data-i18n="onboarding.tagline">Читайте и слушайте иврит с переводом, огласовкой и разбором каждого слова.</p>
     </header>
     <div id="v3OnbBody">
@@ -53409,6 +53422,7 @@ document.addEventListener("i18n:changed", function () {
     const m = document.getElementById("v3OnboardingModal");
     if (!m) return;
     m.setAttribute("data-open", "1");
+    m.querySelector("#v3OnbTitle").focus({ preventScroll: true });
   }
   function v3OnboardingDismiss(rememberDecision) {
     const m = document.getElementById("v3OnboardingModal");
@@ -53487,6 +53501,16 @@ document.addEventListener("i18n:changed", function () {
   } else {
     v3OnbBoot();
   }
+  // Keep keyboard navigation on the visible sheet. The sign-in link can appear after opening.
+  document.getElementById("v3OnboardingModal").addEventListener("keydown", (e) => {
+    if (e.key !== "Tab") return;
+    const items = e.currentTarget.querySelectorAll("button, a[href]:not([hidden])");
+    const first = items[0], last = items[items.length - 1];
+    if (e.shiftKey ? e.target === first : e.target === last) {
+      e.preventDefault();
+      (e.shiftKey ? last : first).focus();
+    }
+  });
   // Esc dismisses onboarding (without remembering — defensive).
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {

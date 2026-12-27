@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.1138";
+const CACHE_VERSION = "v3.11.1139";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -112,7 +112,7 @@ const PRECACHE_URLS = [
   "/js/dictionary-workbook.js?v=763",
   "/js/dictionary-ui.js?v=1063",
   "/css/mediatheque.css?v=1083",
-  "/js/mediatheque-ui.js?v=1086",
+  "/js/mediatheque-ui.js?v=1139",
   "/js/mediatheque-video-queue.js?v=1086",
   "/js/mentor-library.js?v=1086",
   "/js/mediatheque-lesson-revisions.js?v=1",
@@ -161,7 +161,7 @@ const PRECACHE_URLS = [
   "/js/benyehuda-learning-niqqud.js?v=734",
   "/js/benyehuda-learning-niqqud-manifest.js?v=734",
   "/js/corpus-discovery-core.js?v=731",
-  "/js/corpus-discovery-browser.js?v=811",
+  "/js/corpus-discovery-browser.js?v=1139",
   "/css/room-discovery.css?v=1070",
   "/data/benyehuda/author-aliases-v1.json?v=730",
   "/js/text-key-scan.js?v=777",
@@ -414,7 +414,7 @@ const PRECACHE_URLS = [
   "/css/world-skin.css?v=908",
   "/js/app-nav.js?v=1138",
   // «Гуашь» look (3.11.898): the stylesheet and the one-breath canvas; paintings are fetched on demand
-  "/css/lp-gouache.css?v=969",
+  "/css/lp-gouache.css?v=1139",
   "/js/lp-gouache.js?v=907",
   "/js/app-footer.js?v=669",
   "/js/original-title.js?v=657",
@@ -456,9 +456,9 @@ const PRECACHE_URLS = [
   // i18n
   "/i18n/index.js",
   "/i18n/index.js?v=999",
-  "/i18n/locales/ru.js?v=1138",
-  "/i18n/locales/en.js?v=1138",
-  "/i18n/locales/he.js?v=1138",
+  "/i18n/locales/ru.js?v=1139",
+  "/i18n/locales/en.js?v=1139",
+  "/i18n/locales/he.js?v=1139",
   // Local DB layer (OPFS + wa-sqlite WASM glue)
   "/db/wa-sqlite.mjs",
   "/db/wa-sqlite.wasm",
