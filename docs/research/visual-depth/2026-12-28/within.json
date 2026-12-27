@@ -1,0 +1,481 @@
+{
+  "baseline": "f716d0e80",
+  "files": [
+    "/css/lp-gouache.css",
+    "/css/app-nav.css"
+  ],
+  "samePage": true,
+  "chromium": "148.0.7778.96",
+  "reducedMotion": "reduce",
+  "pairs": 20,
+  "sizes": {
+    "before": {
+      "bytes": 152031,
+      "gzipBytes": 48942,
+      "cssBytes": 152031,
+      "cssGzipBytes": 48942
+    },
+    "after": {
+      "bytes": 179945,
+      "gzipBytes": 55295,
+      "cssBytes": 179945,
+      "cssGzipBytes": 55295
+    }
+  },
+  "medians": {
+    "380": {
+      "width": 380,
+      "runs": {
+        "before": [
+          {
+            "tableMs": 270.6749999821186,
+            "tableStyleMs": 124.60000000000002,
+            "tableLayoutMs": 94.69200000000012
+          },
+          {
+            "tableMs": 271.6400000154972,
+            "tableStyleMs": 127.02499999999998,
+            "tableLayoutMs": 91.69499999999994
+          },
+          {
+            "tableMs": 234.6700000166893,
+            "tableStyleMs": 114.94599999999991,
+            "tableLayoutMs": 81.42099999999994
+          },
+          {
+            "tableMs": 243.05500000715256,
+            "tableStyleMs": 118.3710000000001,
+            "tableLayoutMs": 80.93100000000004
+          },
+          {
+            "tableMs": 234.54499998688698,
+            "tableStyleMs": 116.31999999999994,
+            "tableLayoutMs": 76.55600000000004
+          },
+          {
+            "tableMs": 233.1850000023842,
+            "tableStyleMs": 112.57299999999987,
+            "tableLayoutMs": 79.10799999999995
+          },
+          {
+            "tableMs": 267.4399999976158,
+            "tableStyleMs": 118.11100000000033,
+            "tableLayoutMs": 108.529
+          },
+          {
+            "tableMs": 231.05500000715256,
+            "tableStyleMs": 114.36999999999989,
+            "tableLayoutMs": 76.92499999999973
+          },
+          {
+            "tableMs": 245.15000000596046,
+            "tableStyleMs": 120.29199999999946,
+            "tableLayoutMs": 84.02500000000032
+          },
+          {
+            "tableMs": 298.1400000154972,
+            "tableStyleMs": 142.66700000000037,
+            "tableLayoutMs": 110.1169999999995
+          },
+          {
+            "tableMs": 235.90000000596046,
+            "tableStyleMs": 116.01000000000022,
+            "tableLayoutMs": 82.54899999999952
+          },
+          {
+            "tableMs": 239.77500000596046,
+            "tableStyleMs": 118.75,
+            "tableLayoutMs": 81.50199999999995
+          },
+          {
+            "tableMs": 242.42500001192093,
+            "tableStyleMs": 119.79299999999967,
+            "tableLayoutMs": 78.13300000000027
+          },
+          {
+            "tableMs": 231.1550000011921,
+            "tableStyleMs": 113.45800000000008,
+            "tableLayoutMs": 79.98899999999958
+          },
+          {
+            "tableMs": 246.62000000476837,
+            "tableStyleMs": 119.63799999999992,
+            "tableLayoutMs": 80.52700000000004
+          },
+          {
+            "tableMs": 254.83499997854233,
+            "tableStyleMs": 115.76000000000113,
+            "tableLayoutMs": 94.53499999999985
+          },
+          {
+            "tableMs": 249.24500000476837,
+            "tableStyleMs": 122.46800000000076,
+            "tableLayoutMs": 84.66299999999956
+          },
+          {
+            "tableMs": 237.97499999403954,
+            "tableStyleMs": 118.60699999999997,
+            "tableLayoutMs": 77.79400000000032
+          },
+          {
+            "tableMs": 264.9350000023842,
+            "tableStyleMs": 115.76600000000053,
+            "tableLayoutMs": 110.07899999999972
+          },
+          {
+            "tableMs": 241.82499998807907,
+            "tableStyleMs": 117.24699999999939,
+            "tableLayoutMs": 79.56999999999971
+          }
+        ],
+        "after": [
+          {
+            "tableMs": 251.07499998807907,
+            "tableStyleMs": 120.15699999999993,
+            "tableLayoutMs": 82.86099999999999
+          },
+          {
+            "tableMs": 274.63499999046326,
+            "tableStyleMs": 117.72399999999993,
+            "tableLayoutMs": 105.10199999999986
+          },
+          {
+            "tableMs": 235.87999999523163,
+            "tableStyleMs": 114.43899999999996,
+            "tableLayoutMs": 77.73299999999995
+          },
+          {
+            "tableMs": 230.86999997496605,
+            "tableStyleMs": 112.91300000000024,
+            "tableLayoutMs": 78.92499999999995
+          },
+          {
+            "tableMs": 277.2199999988079,
+            "tableStyleMs": 130.13100000000009,
+            "tableLayoutMs": 104.84000000000015
+          },
+          {
+            "tableMs": 233.8949999809265,
+            "tableStyleMs": 113.596,
+            "tableLayoutMs": 80.06299999999987
+          },
+          {
+            "tableMs": 236.2349999845028,
+            "tableStyleMs": 114.93000000000006,
+            "tableLayoutMs": 82.4380000000001
+          },
+          {
+            "tableMs": 225.8250000178814,
+            "tableStyleMs": 110.54199999999992,
+            "tableLayoutMs": 77.49399999999991
+          },
+          {
+            "tableMs": 228.3900000154972,
+            "tableStyleMs": 112.14699999999993,
+            "tableLayoutMs": 78.93299999999999
+          },
+          {
+            "tableMs": 237.84000000357628,
+            "tableStyleMs": 116.85000000000036,
+            "tableLayoutMs": 77.83600000000024
+          },
+          {
+            "tableMs": 233.2800000011921,
+            "tableStyleMs": 115.18499999999995,
+            "tableLayoutMs": 79.04199999999946
+          },
+          {
+            "tableMs": 273.5300000011921,
+            "tableStyleMs": 131.2170000000001,
+            "tableLayoutMs": 102.74699999999984
+          },
+          {
+            "tableMs": 232.17500001192093,
+            "tableStyleMs": 114.41399999999976,
+            "tableLayoutMs": 78.7489999999998
+          },
+          {
+            "tableMs": 240,
+            "tableStyleMs": 116.59299999999985,
+            "tableLayoutMs": 80.87300000000005
+          },
+          {
+            "tableMs": 231.58499997854233,
+            "tableStyleMs": 112.15400000000045,
+            "tableLayoutMs": 78.59700000000021
+          },
+          {
+            "tableMs": 236.06999999284744,
+            "tableStyleMs": 115.59099999999944,
+            "tableLayoutMs": 77.2730000000006
+          },
+          {
+            "tableMs": 228.92500001192093,
+            "tableStyleMs": 112.73900000000049,
+            "tableLayoutMs": 78.33399999999983
+          },
+          {
+            "tableMs": 230.06999999284744,
+            "tableStyleMs": 113.4930000000004,
+            "tableLayoutMs": 76.56100000000015
+          },
+          {
+            "tableMs": 226.97499999403954,
+            "tableStyleMs": 109.57200000000012,
+            "tableLayoutMs": 77.75500000000011
+          },
+          {
+            "tableMs": 235.02500000596046,
+            "tableStyleMs": 114.21600000000035,
+            "tableLayoutMs": 80.96399999999994
+          }
+        ]
+      },
+      "tableMs": {
+        "before": 242.74,
+        "after": 234.46,
+        "pairedDelta": -9.0775,
+        "mad": 10.0375
+      },
+      "tableStyleMs": {
+        "before": 118.241,
+        "after": 114.4265,
+        "pairedDelta": -4.1355,
+        "mad": 3.4885
+      },
+      "tableLayoutMs": {
+        "before": 81.4615,
+        "after": 78.929,
+        "pairedDelta": -1.968,
+        "mad": 3.243
+      }
+    },
+    "1440": {
+      "width": 1440,
+      "runs": {
+        "before": [
+          {
+            "tableMs": 275.74000000953674,
+            "tableStyleMs": 133.14699999999993,
+            "tableLayoutMs": 98.649
+          },
+          {
+            "tableMs": 312.17500001192093,
+            "tableStyleMs": 145.38,
+            "tableLayoutMs": 122.83699999999999
+          },
+          {
+            "tableMs": 325.875,
+            "tableStyleMs": 146.80100000000016,
+            "tableLayoutMs": 133.17700000000002
+          },
+          {
+            "tableMs": 269.8449999988079,
+            "tableStyleMs": 131.9949999999999,
+            "tableLayoutMs": 95.52099999999996
+          },
+          {
+            "tableMs": 284.52500000596046,
+            "tableStyleMs": 139.5069999999996,
+            "tableLayoutMs": 98.52699999999982
+          },
+          {
+            "tableMs": 273.93000000715256,
+            "tableStyleMs": 133.10599999999977,
+            "tableLayoutMs": 99.06999999999994
+          },
+          {
+            "tableMs": 280.80499997735023,
+            "tableStyleMs": 135.51300000000037,
+            "tableLayoutMs": 100.29599999999982
+          },
+          {
+            "tableMs": 280.375,
+            "tableStyleMs": 135.14499999999998,
+            "tableLayoutMs": 97.63400000000024
+          },
+          {
+            "tableMs": 298.294999986887,
+            "tableStyleMs": 140.87599999999975,
+            "tableLayoutMs": 115.01699999999983
+          },
+          {
+            "tableMs": 270.90000000596046,
+            "tableStyleMs": 133.44700000000012,
+            "tableLayoutMs": 94.96100000000024
+          },
+          {
+            "tableMs": 275.80000001192093,
+            "tableStyleMs": 137.5699999999997,
+            "tableLayoutMs": 96.58499999999958
+          },
+          {
+            "tableMs": 281.42500001192093,
+            "tableStyleMs": 136.83799999999974,
+            "tableLayoutMs": 100.75799999999981
+          },
+          {
+            "tableMs": 281.71000000834465,
+            "tableStyleMs": 137.15700000000015,
+            "tableLayoutMs": 98.97499999999991
+          },
+          {
+            "tableMs": 294.02500000596046,
+            "tableStyleMs": 137.65000000000055,
+            "tableLayoutMs": 106.4090000000001
+          },
+          {
+            "tableMs": 302.61999997496605,
+            "tableStyleMs": 140.0609999999997,
+            "tableLayoutMs": 120.92999999999984
+          },
+          {
+            "tableMs": 270.36500000953674,
+            "tableStyleMs": 133.32200000000012,
+            "tableLayoutMs": 96.75000000000045
+          },
+          {
+            "tableMs": 273.60000002384186,
+            "tableStyleMs": 135.6190000000006,
+            "tableLayoutMs": 95.74900000000025
+          },
+          {
+            "tableMs": 283.78500002622604,
+            "tableStyleMs": 141.23999999999978,
+            "tableLayoutMs": 101.98900000000003
+          },
+          {
+            "tableMs": 278.56999999284744,
+            "tableStyleMs": 138.96699999999964,
+            "tableLayoutMs": 96.99200000000019
+          },
+          {
+            "tableMs": 280.97499999403954,
+            "tableStyleMs": 138.7430000000004,
+            "tableLayoutMs": 102.57499999999982
+          }
+        ],
+        "after": [
+          {
+            "tableMs": 294.5,
+            "tableStyleMs": 137.30999999999995,
+            "tableLayoutMs": 107.62400000000002
+          },
+          {
+            "tableMs": 273.36500000953674,
+            "tableStyleMs": 130.18299999999988,
+            "tableLayoutMs": 97.606
+          },
+          {
+            "tableMs": 277.52000001072884,
+            "tableStyleMs": 133.01199999999994,
+            "tableLayoutMs": 99.81200000000001
+          },
+          {
+            "tableMs": 295.5100000202656,
+            "tableStyleMs": 141.83600000000024,
+            "tableLayoutMs": 105.99399999999991
+          },
+          {
+            "tableMs": 301.74499997496605,
+            "tableStyleMs": 141.0920000000001,
+            "tableLayoutMs": 112.9340000000002
+          },
+          {
+            "tableMs": 296.3649999797344,
+            "tableStyleMs": 133.69400000000041,
+            "tableLayoutMs": 118.26299999999992
+          },
+          {
+            "tableMs": 273.07499998807907,
+            "tableStyleMs": 135.7510000000002,
+            "tableLayoutMs": 92.94299999999998
+          },
+          {
+            "tableMs": 275.2049999833107,
+            "tableStyleMs": 134.23600000000033,
+            "tableLayoutMs": 97.38599999999997
+          },
+          {
+            "tableMs": 272.7350000143051,
+            "tableStyleMs": 130.64599999999928,
+            "tableLayoutMs": 100.39999999999964
+          },
+          {
+            "tableMs": 283.625,
+            "tableStyleMs": 137.23599999999988,
+            "tableLayoutMs": 99.79599999999982
+          },
+          {
+            "tableMs": 298.9899999797344,
+            "tableStyleMs": 134.5319999999997,
+            "tableLayoutMs": 112.14300000000003
+          },
+          {
+            "tableMs": 292.5199999809265,
+            "tableStyleMs": 135.47600000000057,
+            "tableLayoutMs": 110.596
+          },
+          {
+            "tableMs": 266.125,
+            "tableStyleMs": 130.72699999999986,
+            "tableLayoutMs": 94.73300000000017
+          },
+          {
+            "tableMs": 268.0300000011921,
+            "tableStyleMs": 131.28899999999976,
+            "tableLayoutMs": 93.75700000000006
+          },
+          {
+            "tableMs": 263.24000000953674,
+            "tableStyleMs": 129.41800000000057,
+            "tableLayoutMs": 94.66999999999962
+          },
+          {
+            "tableMs": 278.7549999952316,
+            "tableStyleMs": 138.84899999999925,
+            "tableLayoutMs": 99.85300000000007
+          },
+          {
+            "tableMs": 293.4699999988079,
+            "tableStyleMs": 134.21900000000005,
+            "tableLayoutMs": 113.98700000000008
+          },
+          {
+            "tableMs": 296.40000000596046,
+            "tableStyleMs": 141.8780000000006,
+            "tableLayoutMs": 111.04600000000028
+          },
+          {
+            "tableMs": 272.1200000047684,
+            "tableStyleMs": 134.5050000000001,
+            "tableLayoutMs": 95.48999999999978
+          },
+          {
+            "tableMs": 278.3100000023842,
+            "tableStyleMs": 137.15499999999975,
+            "tableLayoutMs": 98.4990000000007
+          }
+        ]
+      },
+      "tableMs": {
+        "before": 280.89,
+        "after": 278.5325,
+        "pairedDelta": 2.8625,
+        "mad": 16.4525
+      },
+      "tableStyleMs": {
+        "before": 137.3635,
+        "after": 134.5185,
+        "pairedDelta": -1.381,
+        "mad": 4.0305
+      },
+      "tableLayoutMs": {
+        "before": 99.0225,
+        "after": 99.8325,
+        "pairedDelta": 1.4275,
+        "mad": 8.913
+      }
+    }
+  }
+}

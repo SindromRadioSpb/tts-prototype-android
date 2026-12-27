@@ -1,0 +1,131 @@
+{
+  "baseline": "f716d0e80",
+  "files": [
+    "/css/lp-gouache.css",
+    "/css/app-nav.css",
+    "/index.html",
+    "/i18n/locales/ru.js"
+  ],
+  "chromium": "148.0.7778.96",
+  "pairs": 9,
+  "sizes": {
+    "before": {
+      "bytes": 3367011,
+      "gzipBytes": 875471,
+      "cssBytes": 152031,
+      "cssGzipBytes": 48942
+    },
+    "after": {
+      "bytes": 3397134,
+      "gzipBytes": 882606,
+      "cssBytes": 179945,
+      "cssGzipBytes": 55295
+    }
+  },
+  "medians": {
+    "380": {
+      "before": {
+        "assetRequests": 19,
+        "assetBytes": 507700,
+        "fcpMs": 197.425,
+        "earlyShifts": 0,
+        "overflowPx": 0,
+        "shellStyleMs": 63.014,
+        "shellLayoutMs": 185.721,
+        "tableMs": 377.105,
+        "tableStyleMs": 157.33,
+        "tableLayoutMs": 136.127,
+        "maxOverflowPx": 0,
+        "uniqueAssets": 17
+      },
+      "after": {
+        "assetRequests": 18,
+        "assetBytes": 524940,
+        "fcpMs": 196.645,
+        "earlyShifts": 0,
+        "overflowPx": 0,
+        "shellStyleMs": 66.218,
+        "shellLayoutMs": 194.154,
+        "tableMs": 430.57,
+        "tableStyleMs": 179.973,
+        "tableLayoutMs": 153.632,
+        "maxOverflowPx": 0,
+        "uniqueAssets": 16
+      },
+      "pairedDelta": {
+        "fcpMs": 4.72,
+        "earlyShifts": 0,
+        "shellStyleMs": 3.848,
+        "shellLayoutMs": 2.676,
+        "tableMs": 38.39,
+        "tableStyleMs": 26.981,
+        "tableLayoutMs": 21.422
+      },
+      "pairedMAD": {
+        "fcpMs": 9.625,
+        "earlyShifts": 0,
+        "shellStyleMs": 3.669,
+        "shellLayoutMs": 9.003,
+        "tableMs": 31.275,
+        "tableStyleMs": 15.742,
+        "tableLayoutMs": 7.737
+      },
+      "added": [],
+      "removed": [
+        "/art/gouache/paper.webp"
+      ]
+    },
+    "1440": {
+      "before": {
+        "assetRequests": 19,
+        "assetBytes": 604218,
+        "fcpMs": 391.335,
+        "earlyShifts": 0.07,
+        "overflowPx": 0,
+        "shellStyleMs": 66.443,
+        "shellLayoutMs": 180.264,
+        "tableMs": 433.79,
+        "tableStyleMs": 182.627,
+        "tableLayoutMs": 166.741,
+        "maxOverflowPx": 0,
+        "uniqueAssets": 17
+      },
+      "after": {
+        "assetRequests": 18,
+        "assetBytes": 621458,
+        "fcpMs": 387.13,
+        "earlyShifts": 0.0356,
+        "overflowPx": 0,
+        "shellStyleMs": 69.66,
+        "shellLayoutMs": 188.647,
+        "tableMs": 442.18,
+        "tableStyleMs": 188.986,
+        "tableLayoutMs": 159.503,
+        "maxOverflowPx": 0,
+        "uniqueAssets": 16
+      },
+      "pairedDelta": {
+        "fcpMs": -6.37,
+        "earlyShifts": -0.0344,
+        "shellStyleMs": 5.255,
+        "shellLayoutMs": 11.118,
+        "tableMs": -5.32,
+        "tableStyleMs": 5.164,
+        "tableLayoutMs": -16.339
+      },
+      "pairedMAD": {
+        "fcpMs": 25.125,
+        "earlyShifts": 0,
+        "shellStyleMs": 2.06,
+        "shellLayoutMs": 10.558,
+        "tableMs": 33.845,
+        "tableStyleMs": 22.295,
+        "tableLayoutMs": 14.676
+      },
+      "added": [],
+      "removed": [
+        "/art/gouache/paper.webp"
+      ]
+    }
+  }
+}

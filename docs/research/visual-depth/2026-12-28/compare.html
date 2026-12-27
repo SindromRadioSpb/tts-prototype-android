@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Как изменился LinguistPro · Гуашь</title>
+<style>
+*{box-sizing:border-box}
+body{font:16px/1.5 system-ui,sans-serif;color:#172844;background:#edf2f3;margin:0;padding:16px clamp(12px,3vw,54px) 36px}
+main{max-width:1440px;margin:auto}
+header,nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header{justify-content:space-between}
+h1{font-size:clamp(21px,3.5vw,32px);line-height:1.2;letter-spacing:-.03em;margin:8px 0}
+nav{margin:14px 0}
+button,select{font-family:inherit;font-size:15px;font-weight:600;color:inherit;cursor:pointer;padding:9px 13px;background:#fff;border:1px solid #8d9bab;border-radius:9px;min-height:44px}
+button[aria-pressed=true]{color:white;background:#174bb3;border-color:#174bb3}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #215ba9;outline-offset:2px}
+figure{margin:0;display:grid;grid-template-columns:1fr 1fr;gap:16px}
+figure div{min-width:0}
+img{display:block;width:100%;height:auto;border-radius:10px;box-shadow:0 4px 15px -7px #21344980}
+small{display:block;color:#395274;margin-bottom:6px;font-size:15px}
+p{max-width:78ch;margin:12px 0 20px}
+figure.phone{max-width:780px;margin:auto}
+figure.single{grid-template-columns:1fr}
+figure.phone.single{max-width:380px}
+@media(max-width:720px){figure{grid-template-columns:1fr}figure.phone{max-width:380px}button{font-size:14px;padding-inline:9px}}
+</style>
+<main>
+<header><h1>Как изменился LinguistPro</h1>
+<label>Экран <select id="view" aria-label="Выберите экран"></select></label></header>
+<nav aria-label="Режим сравнения">
+<button data-mode="both" aria-pressed="true">Рядом</button>
+<button data-mode="before" aria-pressed="false">Было</button>
+<button data-mode="after" aria-pressed="false">Стало</button>
+</nav>
+<p id="note"></p>
+<figure aria-live="polite"></figure>
+</main>
+<script>
+const screens=[
+ ['welcome-1440','Приветствие','Три пути к занятию открывают Студию, Читальный зал и Медиатеку. Иллюстрация использует пейзаж Студии.'],
+ ['studio-1440','Студия','Панели ввода и результата теперь стоят в своих колонках. Кнопка следующего шага меняется вместе с этапом работы.'],
+ ['mediatheque-1440','Медиатека','У роликов без фотографии появилась общая панорама. В центре каждого кадра указана длительность.'],
+ ['library-1440','Читальный зал','Закладка отмечает предложенный текст, а кнопка «Найти» выделена цветом леса.'],
+ ['welcome-380','Приветствие на телефоне','Надпись на иврите перенесена в светлую часть неба. Все три действия остаются в одном окне.'],
+ ['studio-380','Студия на телефоне','Кнопка добавления материала и поле для текста поднялись выше.'],
+ ['news-380','Новости на телефоне','Обзор дня можно отличить от списка изданий по тёмной полосе с силуэтом города.'],
+ ['dictionary-380','Словарь на телефоне','Виден активный раздел и выбранный набор слов. У поля поиска более отчётливая рамка.'],
+ ['welcome-380-he','Приветствие на иврите','Ночная тема и письмо справа налево в WebKit.'],
+ ['studio-380-he','Студия на иврите','Ночная тема и письмо справа налево в WebKit.'],
+ ['mediatheque-1440-he','Медиатека на иврите','Ночная панорама и раскладка справа налево в WebKit.']
+];
+const view=document.querySelector('select'), figure=document.querySelector('figure');
+screens.forEach(([id,label])=>view.add(new Option(label,id)));
+let mode=matchMedia('(max-width:720px)').matches?'after':'both';
+function render(){
+ const [id,label,note]=screens[view.selectedIndex], rtl=id.endsWith('-he');
+ document.querySelector('nav').style.display=rtl?'none':'flex';
+ for(const b of document.querySelectorAll('button'))b.setAttribute('aria-pressed',String(b.dataset.mode===mode));
+ document.querySelector('#note').textContent=note;
+ figure.replaceChildren();
+ const visible=rtl?['after']:mode==='both'?['before','after']:[mode];
+ figure.className=(id.includes('380')?'phone ':'')+(visible.length===1?'single':'');
+ for (const side of visible) {
+  const div=document.createElement('div'), cap=document.createElement('small'), img=new Image();
+  cap.textContent=side==='before'?'Было · 3.11.1138':'Стало · 3.11.1139';
+  img.alt=label+' · '+cap.textContent;
+  img.src=id+(rtl?'':'-'+side)+'.webp';
+  div.append(cap,img);figure.append(div);
+ }
+}
+view.onchange=render;
+for(const b of document.querySelectorAll('button'))b.onclick=()=>{mode=b.dataset.mode;render()};
+render();
+</script>
+</html>
