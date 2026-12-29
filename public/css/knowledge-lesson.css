@@ -1,0 +1,60 @@
+#lessonDialog {
+  box-sizing: border-box;
+  width: min(33rem, calc(100vw - 24px));
+  max-height: 92dvh;
+  padding: clamp(16px, 4vw, 28px);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  color: var(--ink);
+  background: var(--surface);
+  box-shadow: 0 20px 70px #082a2a35;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+  line-height: 1.48;
+}
+#lessonDialog::backdrop { background: #081e2e80; }
+#lessonDialog [hidden] { display: none; }
+#lessonDialog h2 { margin: 0 0 14px; font-size: 1.4rem; }
+#lessonDialog h2:focus { outline: none; }
+#lessonDialog label { display: block; font-weight: 600; }
+#lessonDialog input {
+  box-sizing: border-box;
+  margin-block-start: 4px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+#lessonDialog p { margin: .6rem 0; }
+#lessonDialog section p { color: var(--muted); font-size: .94rem; }
+#lessonDialog code { display: block; white-space: pre-wrap; font-size: .82rem; }
+#lessonDialog a, #lessonDialog summary { cursor: pointer; color: var(--accent); font-weight: 600; }
+#lessonDialog blockquote {
+  white-space: pre-wrap;
+  max-height: min(23dvh, 13rem);
+  overflow: auto;
+  margin: 14px 0 6px;
+  padding-inline-start: 12px;
+  border-inline-start: 3px solid var(--accent);
+  font-size: 1.16rem;
+  line-height: 1.55;
+}
+#lessonDialog footer { display: flex; flex-wrap: wrap-reverse; gap: 8px; justify-content: flex-end; margin-top: 16px; }
+#lessonDialog button {
+  width: auto;
+  min-height: 44px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  padding: 8px 14px;
+  background: var(--surface);
+  color: var(--ink);
+  cursor: pointer;
+}
+#lessonDialog #lessonSend { background: var(--accent); color: var(--surface); border-color: transparent; }
+#lessonDialog button:disabled { opacity: .6; cursor: wait; }
+@media (max-width: 440px) {
+  #lessonDialog button { flex: 1 1 100%; }
+}

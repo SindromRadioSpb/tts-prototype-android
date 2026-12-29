@@ -19,6 +19,7 @@ const sha = s => crypto.createHash('sha256').update(s).digest('hex');
 const BIDI = /[‎‏‪-‮⁦-⁩﻿]/g;
 function orderLines(inputs) {
   const t = (inputs || []).find(x => x && x.type === 'text');
+  if (t?.source?.kind === 'knowledge') return require('./knowledgeLesson').lessonRows(t.text.replace(BIDI, ''));
   return t ? String(t.text || '').split(/\r?\n/).map(s => s.replace(BIDI, '').trim()).filter(Boolean) : [];
 }
 // Hebrew without niqqud and cantillation (U+0591–U+05C7 except the maqaf U+05BE, which joins words).
@@ -40,18 +41,36 @@ function view(r) {
 function createOrdersRepo({ db, now = () => new Date().toISOString(), rid = () => 'ao_' + crypto.randomBytes(12).toString('hex') }) {
   const d = () => (typeof db === 'function' ? db() : db);
 
-  async function create(userId, { kind = 'material', inputs, options = {}, title = '', tags = [] } = {}) {
+  async function create(userId, { kind = 'material', inputs, options = {}, title = '', tags = [], knowledgeGrant } = {}) {
     if (kind === 'correction') return createCorrection(userId, { inputs, title });
     if (!Array.isArray(inputs) || !inputs.length || inputs.some(x => !x || x.type !== 'text')) throw fail('ORDER_INPUT_UNSUPPORTED');
     const lines = orderLines(inputs);
     if (!lines.length) throw fail('ORDER_EMPTY');
     if (lines.length > LINES_MAX) throw fail('ORDER_TOO_LONG', { limit: LINES_MAX, lines: lines.length });
-    const open = await get(d(), `SELECT COUNT(*) n FROM assistant_orders WHERE user_id=? AND status IN ('QUEUED','TAKEN')`, [userId]);
-    if (open.n >= OPEN_MAX) throw fail('OPEN_ORDERS_LIMIT', { limit: OPEN_MAX });
     const id = rid(), at = now();
-    await run(d(), `INSERT INTO assistant_orders(order_id,user_id,kind,status,inputs_json,options_json,title,tags_json,created_at)
-      VALUES(?,?,?,'QUEUED',?,?,?,?,?)`, [id, userId, kind, JSON.stringify(inputs.map(x => ({ type: 'text', text: String(x.text), ...(x.source ? { source: x.source } : {}) }))),
-      JSON.stringify(options || {}), String(title || '').slice(0, 300), JSON.stringify(Array.isArray(tags) ? tags.slice(0, 32) : []), at]);
+    // Check consent, capacity and duplicate key in the INSERT itself. Two tabs can
+    // confirm the same excerpt before either receives a response.
+    const same = `SELECT * FROM assistant_orders WHERE user_id=? AND kind='material' AND status!='CANCELLED'
+      AND CASE WHEN json_valid(options_json) THEN json_extract(options_json,'$._knowledge')=? END`;
+    const match = knowledgeGrant ? [userId, options._knowledge] : [];
+    const guard = knowledgeGrant ? `AND NOT EXISTS (${same})
+      AND (SELECT id FROM consent_records WHERE user_id=? AND consent_key='cloud_texts'
+        ORDER BY created_at DESC,id DESC LIMIT 1)=?` : '';
+    const inserted = await run(d(), `INSERT INTO assistant_orders(order_id,user_id,kind,status,inputs_json,options_json,title,tags_json,created_at)
+      SELECT ?,?,?,'QUEUED',?,?,?,?,?
+      WHERE (SELECT COUNT(*) FROM assistant_orders WHERE user_id=? AND status IN ('QUEUED','TAKEN')) < ? ${guard}`,
+      [id, userId, kind, JSON.stringify(inputs.map(x => ({ type: 'text', text: String(x.text), ...(x.source ? { source: x.source } : {}) }))),
+        JSON.stringify(options || {}), String(title || '').slice(0, 300), JSON.stringify(Array.isArray(tags) ? tags.slice(0, 32) : []), at,
+        userId, OPEN_MAX, ...(knowledgeGrant ? [...match, userId, knowledgeGrant] : [])]);
+    if (!inserted.changes) {
+      if (knowledgeGrant) {
+        const prior = await get(d(), same, match);
+        if (prior) return { ...view(prior), reused: true };
+        const grant = await get(d(), "SELECT id FROM consent_records WHERE user_id=? AND consent_key='cloud_texts' ORDER BY created_at DESC,id DESC LIMIT 1", [userId]);
+        if (grant?.id !== knowledgeGrant) throw fail('CLOUD_CONSENT_REQUIRED');
+      }
+      throw fail('OPEN_ORDERS_LIMIT', { limit: OPEN_MAX });
+    }
     await event(id, userId, 'created', { lines: lines.length });
     return get1(userId, id);
   }
@@ -167,7 +186,9 @@ function createOrdersRepo({ db, now = () => new Date().toISOString(), rid = () =
     return get1(userId, orderId);
   }
   async function cancel(userId, orderId) {
-    const ok = await setStatus(userId, orderId, OPEN, 'CANCELLED', {});
+    const existing = await get1(userId, orderId);
+    const ok = await setStatus(userId, orderId, OPEN, 'CANCELLED', existing?.inputs?.[0]?.source?.kind === 'knowledge'
+      ? { inputs_json: null } : {});
     if (ok) { await dropParts(userId, orderId); await event(orderId, userId, 'cancelled', {}); }
     return ok;
   }

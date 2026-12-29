@@ -415,7 +415,10 @@ app.use((req, res, next) => {
   res.setHeader("Permissions-Policy", isSpeakingShell || isPracticeShell ? "camera=(), microphone=(self), geolocation=(), browsing-topics=()" : isPronunciationShell
     ? "camera=(), microphone=(self), geolocation=(), browsing-topics=(), local-network-access=(self), local-network=(self), loopback-network=(self)"
     : "camera=(), microphone=(), geolocation=(), browsing-topics=()");
-  if (CSP_REPORT_ONLY_ENABLED && !isPlanShell && !isSupportPage && !isPracticeShell && !isSpeakingShell && !isMiniappShell && !isAgentAccessShell && !isPronunciationShell) {
+  if (req.path === '/knowledge.html' || req.path.startsWith('/js/knowledge/') || req.path.startsWith('/knowledge-vendor/')) {
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'");
+  } else if (CSP_REPORT_ONLY_ENABLED && !isPlanShell && !isSupportPage && !isPracticeShell && !isSpeakingShell && !isMiniappShell && !isAgentAccessShell && !isPronunciationShell) {
     // Modern Reporting API endpoint (Chrome) + classic report-uri (all browsers).
     // The miniapp shell is excluded: it carries its own ENFORCED CSP above, and the
     // report-only frame-ancestors 'self' would spam violation reports from Telegram Web.
@@ -653,6 +656,15 @@ app.get("/pulse.html", async (req, res, next) => {
 // (DATA_DIR/benyehuda/works/<id>.json), NOT git, so the ~26K corpus tail never bloats
 // the repo (only the thin catalog index ships in the repo). Mounted at the SAME public
 // URL the Reading Room already fetches (`/data/benyehuda/works/<id>.json?v=N`) and placed
+// Local knowledge library. Serve only the runtime, never fetch a language model or an original.
+for (const [name, entry] of Object.entries({
+  'worker.min.js': 'tesseract.js/dist/worker.min.js',
+  'tesseract-core-lstm.wasm.js': 'tesseract.js-core/tesseract-core-lstm.wasm.js'
+})) {
+  app.get('/knowledge-vendor/ocr/'+name, (_req,res) => {
+    res.type('text/javascript').sendFile(require.resolve(entry));
+  });
+}
 // PDF viewing is loaded only when a learner selects a PDF on the assistant page.
 for (const file of ['pdf.min.mjs','pdf.worker.min.mjs']) {
   app.get('/vendor/study-pdf/4.10.38/'+file, (_req,res) => {
@@ -1403,6 +1415,7 @@ app.use("/mockups", express.static(path.join(__dirname, "mockups")));
 // containers. The service worker verifies these content hashes before it
 // activates a new shell cache, so a mixed release fails closed and retries.
 const SHELL_INTEGRITY_PATHS = [
+  "/js/assistant-studio.js?v=1140",
   "/tutor-connect.html",
   "/js/cloud-sync.js?v=1098",
   "/js/personal-corrections.js?v=1040",
@@ -1715,9 +1728,9 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/table-niqqud-normalizer.js?v=735",
   "/js/product-telemetry.js?v=669",
   "/i18n/index.js?v=999",
-  "/i18n/locales/ru.js?v=1139",
-  "/i18n/locales/en.js?v=1139",
-  "/i18n/locales/he.js?v=1139",
+  "/i18n/locales/ru.js?v=1140",
+  "/i18n/locales/en.js?v=1140",
+  "/i18n/locales/he.js?v=1140",
 ];
 let shellIntegrityCache = null;
 function shellIntegrity() {

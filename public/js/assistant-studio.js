@@ -475,6 +475,25 @@
     var k = m && m.assistant && m.assistant.source && m.assistant.source.kind;
     return k === 'image' || k === 'document' ? t('assistantStudio.source.' + k) : '';
   }
+  // The local catalogue resolves a content hash to the exact version, on this
+  // device only. The fragment never goes into an HTTP request or a referrer.
+  function knowledgeLink(ctx) {
+    if (!/^assistant:ao_[a-f0-9]{24}$/.test(ctx?.text_key || '')) return null;
+    var meta = ctx.source_meta;
+    if (typeof meta === 'string') { try { meta = JSON.parse(meta); } catch (_) { return null; } }
+    var k = meta?.knowledge;
+    if (k?.kind !== 'knowledge' || !/^[a-f0-9]{64}$/.test(k.sha256) ||
+        !/^(pdf|docx|epub|txt|html)(:\d{1,10}){1,3}$/.test(k.anchor) ||
+        !Number.isSafeInteger(k.start) || !Number.isSafeInteger(k.end) || k.start < 0 || k.end <= k.start) return null;
+    if (!/^[a-f0-9]{64}$/.test(k.excerptSha256)) return null;
+    var reference = [k.sha256, k.anchor, k.start, k.end, k.excerptSha256];
+    if (k.endAnchor != null) {
+      if (!/^(docx|epub|txt|html)(:\d{1,10}){1,3}$/.test(k.endAnchor)) return null;
+      reference.push(k.endAnchor);
+    }
+    var href = '/knowledge.html#' + reference.map(encodeURIComponent).join('/');
+    return el('a', { href: href, dir: 'auto' }, t('room.knowledgeLibrary') + ' · ' + [k.anchor, k.endAnchor].filter(Boolean).join(' – '));
+  }
   function mountCorrect(container, getContext, opts) {
     if (!container) return null;
     var b = el('button', { type: 'button', class: 'lp-assistant-correctbtn' + (opts && opts.className ? ' ' + opts.className : ''), hidden: '' }, t('assistantStudio.correctButton'));
@@ -488,7 +507,9 @@
       show(b, !!(ctx && ctx.text_key));
       var said = ctx && ctx.text_key ? sourceNote(ctx.source_meta) : '';
       note.textContent = said;
-      show(note, !!said);
+      var link = knowledgeLink(ctx);
+      if (link) note.appendChild(link);
+      show(note, !!(said || link));
     }
     correctSlots.push(paint);
     chips.push(paint);

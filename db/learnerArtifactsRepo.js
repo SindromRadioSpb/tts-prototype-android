@@ -112,7 +112,7 @@ async function usageBytes(userId) {
   return Number(r && r.b) || 0;
 }
 
-async function put(userId, deviceId, { artifact_key, updated_at, payload, kind = KIND, replace_equal = false, expected_updated_at, expected_payload_json, restore_assistant_layer = false, restore_media_layer = false } = {}, { quotaBytes = null } = {}) {
+async function put(userId, deviceId, { artifact_key, updated_at, payload, kind = KIND, replace_equal = false, expected_updated_at, expected_payload_json, restore_assistant_layer = false, restore_media_layer = false } = {}, { quotaBytes = null, knowledgeOrder } = {}) {
   const db = getDb(); if (!db) throw new Error("DB_NOT_AVAILABLE");
   const k = String(kind || KIND);
   if (!KINDS.has(k)) return { ok: false, error: "BAD_KIND" };
@@ -147,6 +147,18 @@ async function put(userId, deviceId, { artifact_key, updated_at, payload, kind =
   const repair = restore_assistant_layer || restore_media_layer;
   const guarded = assistantText || studioText;
   const existing = await dbGet(db, `SELECT updated_at${guarded ? ', payload_json' : ''} FROM learner_artifacts WHERE user_id = ? AND kind = ? AND artifact_key = ?`, [userId, k, key]);
+  // A retry after a lost finish response must not overwrite a learner's changes.
+  if (knowledgeOrder) {
+    if (!assistantText || key !== 'assistant:' + knowledgeOrder || incoming?.source_meta?.knowledge?.kind !== 'knowledge')
+      return { ok: false, error: 'BAD_KEY' };
+    if (existing) {
+      const old = onlyText(JSON.parse(existing.payload_json));
+      return old?.source_meta?.assistant?.order_id === knowledgeOrder &&
+        old.source_meta.knowledge?.excerptSha256 === incoming.source_meta.knowledge.excerptSha256
+        ? { ok: true, stored: false, reason: 'ALREADY_DELIVERED' }
+        : { ok: false, error: 'VERSION_CHANGED' };
+    }
+  }
   if ((expected_updated_at !== undefined && existing?.updated_at !== expected_updated_at) ||
       (expected_payload_json !== undefined && existing?.payload_json !== expected_payload_json) ||
       (repair && (!existing || existing.updated_at !== at))) return { ok: true, stored: false, reason: "VERSION_CHANGED" };
@@ -166,6 +178,13 @@ async function put(userId, deviceId, { artifact_key, updated_at, payload, kind =
       return { ok:false, error:'BAD_KEY' };
     const layer = repair ? parsedPayload.word_gloss_ai_layer : oldText?.word_gloss_ai_layer;
     let added = 0;
+    // An older phone may omit the local library locator in a slim upload.
+    // Keep the delivered reference on that same private lesson, alongside user edits.
+    if (assistantText && !repair && oldText?.text_key === key && text?.text_key === key &&
+        oldText.source_meta?.knowledge?.kind === 'knowledge') {
+      text.source_meta = { ...text.source_meta, knowledge: oldText.source_meta.knowledge };
+      added++;
+    }
     if (studioText && oldText?.text_key === key && text && media.eligible(oldText)) {
       const source = repair ? parsedPayload.personal_replay : oldText.source_meta.personal_replay;
       if (source && !text.source_meta.personal_replay) {
@@ -218,7 +237,17 @@ async function put(userId, deviceId, { artifact_key, updated_at, payload, kind =
     const used = Number(others && others.b) || 0;
     if (used + bytes > quotaBytes) return { ok: false, error: "CLOUD_QUOTA_EXCEEDED", used, limit: quotaBytes };
   }
-  const stored = repair ? await dbRun(db,
+  // Recheck consent and the live order atomically with first delivery. A withdrawal
+  // during validation or a cancellation must not recreate a private quotation.
+  const stored = knowledgeOrder ? await dbRun(db,
+    `INSERT INTO learner_artifacts (user_id, kind, artifact_key, updated_at, payload_json, device_id)
+     SELECT ?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM assistant_orders WHERE user_id=? AND order_id=?
+       AND status='TAKEN' AND json_extract(inputs_json, '$[0].source.kind')='knowledge')
+       AND (SELECT granted=1 AND consent_version=? FROM consent_records WHERE user_id=? AND consent_key=?
+         ORDER BY created_at DESC,id DESC LIMIT 1)
+     ON CONFLICT(user_id, kind, artifact_key) DO NOTHING`,
+    [userId, k, key, at, payloadStr, deviceId || null, userId, knowledgeOrder, REQUIRED_CONSENT_VERSION, userId, CONSENT_KEY])
+    : repair ? await dbRun(db,
     "UPDATE learner_artifacts SET payload_json=?, ingested_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE user_id=? AND kind=? AND artifact_key=? AND updated_at=? AND payload_json=?",
     [payloadStr, userId, k, key, at, existing.payload_json]) : await dbRun(db,
     `INSERT INTO learner_artifacts (user_id, kind, artifact_key, updated_at, payload_json, device_id)
@@ -228,6 +257,7 @@ async function put(userId, deviceId, { artifact_key, updated_at, payload, kind =
        device_id = excluded.device_id, ingested_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
        ${guarded ? 'WHERE learner_artifacts.payload_json IS ? AND learner_artifacts.updated_at IS ?' : ''}`,
     [userId, k, key, at, payloadStr, deviceId || null, ...(guarded ? [existing?.payload_json ?? null, existing?.updated_at ?? null] : [])]);
+  if (!stored.changes && knowledgeOrder) return { ok: false, error: (await hasConsentVersioned(userId)).ok ? 'ORDER_STATE' : 'CLOUD_CONSENT_REQUIRED' };
   if (!stored.changes) return { ok: true, stored: false, reason: "VERSION_CHANGED" };
   // S1 §1.1 — sidecar-мета: ТОЛЬКО после успешного store (иначе мета отвергнутого payload'а),
   // ТОЛЬКО text_bundle, best-effort (провал экстракции НЕ роняет первопартийный sync-путь;
@@ -411,6 +441,12 @@ async function purgeAllForUser(userId) {
       await dbRun(db,'DELETE FROM mentor_assets WHERE user_id=?',[userId]);
       await dbRun(db,'DELETE FROM mentor_devices WHERE user_id=?',[userId]);
     }
+  }
+  // Include pending private library quotations in cloud withdrawal. Never touch
+  // independent Studio, chat or correction orders.
+  if (await dbGet(db, "SELECT 1 ok FROM sqlite_master WHERE type='table' AND name='assistant_orders'")) {
+    await dbRun(db, `DELETE FROM assistant_orders WHERE user_id=? AND kind='material'
+      AND CASE WHEN json_valid(options_json) THEN length(json_extract(options_json, '$._knowledge'))=64 END`, [userId]);
   }
   const a = await dbRun(db, `DELETE FROM learner_artifacts WHERE user_id = ?`, [userId]);
   const t = await dbRun(db, `DELETE FROM artifact_tombstones WHERE user_id = ?`, [userId]);
