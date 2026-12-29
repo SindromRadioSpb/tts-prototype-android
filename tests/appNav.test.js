@@ -11,12 +11,12 @@ const path = require("node:path");
 
 const ROOT = path.join(__dirname, "..");
 const read = (p) => fs.readFileSync(path.join(ROOT, p), "utf8").replace(/\r\n/g, "\n");
-const SHELLS = ["public/index.html", "public/library.html", "public/mediatheque.html", "public/news.html"];
+const SHELLS = ["public/index.html", "public/library.html", "public/mediatheque.html", "public/news.html", "public/knowledge.html"];
 
 test("the nav module renders the sections with sprite icons and marks the current one", () => {
   const { parseHTML } = require("linkedom");
   const vm = require("node:vm");
-  for (const [url, current] of [["/library.html", "room"], ["/mediatheque.html", "mediatheque"], ["/news.html", "news"], ["/", "studio"], ["/library.html#review", "review"], ["/dictionary.html", "dictionary"], ["/assistant.html", "assistant"]]) {
+  for (const [url, current] of [["/knowledge.html", "knowledge"], ["/library.html", "room"], ["/mediatheque.html", "mediatheque"], ["/news.html", "news"], ["/", "studio"], ["/library.html#review", "review"], ["/dictionary.html", "dictionary"], ["/assistant.html", "assistant"]]) {
     const u = new URL("https://x" + url);
     const { window, document } = parseHTML("<!doctype html><html><body></body></html>");
     const sandbox = { window, document, location: { pathname: u.pathname, hash: u.hash } };
@@ -26,8 +26,8 @@ test("the nav module renders the sections with sprite icons and marks the curren
     const nav = document.querySelector("nav.lp-app-nav");
     assert.ok(nav, "nav mounted");
     const links = [...nav.querySelectorAll("a[data-nav-id]")];
-    assert.deepEqual(links.map((a) => a.getAttribute("data-nav-id")), ["room", "mediatheque", "practice", "learn", "news", "studio", "assistant", "review", "dictionary"]);
-    assert.deepEqual(links.map((a) => a.getAttribute("href")), ["/library.html", "/mediatheque.html", "/practice.html", "/plan/", "/news.html", "/", "/assistant.html", "/library.html#review", "/dictionary.html"]);
+    assert.deepEqual(links.map((a) => a.getAttribute("data-nav-id")), ["room", "knowledge", "mediatheque", "practice", "learn", "news", "studio", "assistant", "review", "dictionary"]);
+    assert.deepEqual(links.map((a) => a.getAttribute("href")), ["/library.html", "/knowledge.html", "/mediatheque.html", "/practice.html", "/plan/", "/news.html", "/", "/assistant.html", "/library.html#review", "/dictionary.html"]);
     assert.equal(nav.querySelector('[aria-current="page"]').getAttribute("data-nav-id"), current, url);
     for (const a of links) assert.match(a.innerHTML, /<use href="\/icons\/linguistpro-ui\.svg#lp-/);
     assert.ok(document.body.classList.contains("lp-has-app-nav"));

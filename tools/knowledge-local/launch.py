@@ -51,12 +51,22 @@ badOcr|Выберите папку, где лежит heb_rivok.traineddata ил
 badRivok|Файл heb_rivok.traineddata отличается от Rivok 2.2 int8. Проверьте версию по ссылке в инструкции.|The file does not match Rivok 2.2 int8. Check the version linked in the setup guide.|הקובץ אינו תואם לגרסת Rivok 2.2 int8. בדקו את הגרסה בקישור שבמדריך.
 busy|Подключение уже используется. Проверьте другое окно библиотеки и повторите попытку.|The connection is already in use. Check other library windows and try again.|החיבור כבר בשימוש. בדקו אם חלון אחר של הספרייה פתוח ונסו שוב.
 failure|Не удалось выполнить действие. Проверьте доступ к папкам, свободное место и настройки.|Action failed. Check folder access, free space and settings.|הפעולה נכשלה. בדקו הרשאות גישה, שטח פנוי והגדרות.
-pair|Подключите сайт|Connect the website|חיבור האתר
+pair|Подключение браузера|Browser access|חיבור הדפדפן
 hint|Откройте «Мою библиотеку» в своём аккаунте, выберите «На этом ПК» и введите код только на сайте linguistpro.kolosei.com. Не передавайте код другим людям.|In your account open My library, choose This PC and enter this code only on linguistpro.kolosei.com. Keep it private.|בחשבון שלכם פתחו את הספרייה שלי, בחרו ״במחשב הזה״ והזינו את הקוד רק באתר linguistpro.kolosei.com. שמרו אותו בסוד.
 code|Код действует ещё|Code valid for|זמן שנותר לקוד
-expired|Запросите новый код|Request a new code|בקשו קוד חדש
-paired|Доступ сайту разрешён|Site access granted|ניתנה לאתר גישה
+expired|Нужен новый код|New code needed|נדרש קוד חדש
+paired|Браузер на связи|Browser recently active|הדפדפן היה פעיל לאחרונה
+trusted|Браузер сохранён|Browser trusted|הדפדפן מוכר
+temporary|Временное подключение|Temporary connection|חיבור זמני
+revoked|Браузер отключён|Browser disconnected|הדפדפן מנותק
+activeHint|Браузер обращался к этой библиотеке за последнюю минуту. В том же профиле браузера и аккаунте повторный код не понадобится.|This browser accessed the library within the last minute. You can reconnect with the same browser profile and account without a new code.|הדפדפן ניגש לספרייה בדקה האחרונה. באותו פרופיל דפדפן ובאותו חשבון לא יידרש קוד חדש.
+trustedHint|Сейчас нет активной связи. Откройте библиотеку в том же профиле браузера и аккаунте, чтобы продолжить без кода. Кнопка открывает браузер по умолчанию.|No recent activity. Open the library in the same browser profile and site account to reconnect without a code. The button opens your default browser.|אין פעילות אחרונה. פתחו את הספרייה באותו פרופיל דפדפן ובאותו חשבון כדי להתחבר ללא קוד. הכפתור פותח את דפדפן ברירת המחדל.
+temporaryHint|Это временный доступ для прежней версии. Обновите страницу сайта и используйте новый код один раз, чтобы запомнить этот браузер.|This session is for an older client. Reload the site and use a new code once to remember the browser.|זהו חיבור זמני לגרסה קודמת. רעננו את האתר והשתמשו בקוד חדש פעם אחת כדי לזכור את הדפדפן.
+revokedHint|Для подключения к той же учётной записи нажмите «Новый код». Книги и индекс сохранены.|To connect again with the same site account, choose New code. Your books and index are intact.|לחיבור מחדש באותו חשבון בחרו בקוד חדש. הספרים והאינדקס נשמרו.
 renew|Новый код|New code|קוד חדש
+revoke|Отозвать доступ|Revoke access|ביטול גישה
+confirmRenew|Выпустить новый код? Текущий код и доступ во всех вкладках перестанут действовать. Подключить библиотеку снова можно будет только в том же аккаунте.|Issue a new code? This will invalidate the old code and disconnect all tabs. You can pair again only with the same account.|להפיק קוד חדש? הקוד הקודם והגישה מכל הלשוניות יבוטלו. ניתן יהיה להתחבר מחדש רק באותו חשבון.
+confirmRevoke|Отозвать доступ браузера и закрыть все подключения к этой библиотеке? Привязка к аккаунту, индекс и файлы сохранятся.|Revoke browser access and disconnect all tabs from this library? The account binding, index and files will remain.|לבטל את גישת הדפדפן ולנתק את כל הלשוניות מהספרייה? השיוך לחשבון, האינדקס והקבצים יישמרו.
 open|Открыть библиотеку|Open library|פתיחת הספרייה
 processing|Идёт индексация|Indexing|מתבצע מפתוח
 paused|На паузе|Paused|מושהה
@@ -214,9 +224,12 @@ def code_status(access):
         if access.code and now < access.expires and access.attempts < 7:
             left = int(access.expires - now)
             return access.code, 'code', f'{left // 60:02d}:{left % 60:02d}'
-        if access.token and now < access.until:
-            return '', 'paired', ''
-        return '', 'expired', ''
+        live = [seen for expiry, seen in access.sessions.values() if expiry > now]
+        if access.public_key:
+            return '', 'paired' if live and now - max(live) < 60 else 'trusted', ''
+        if live:
+            return '', 'temporary', ''
+        return '', 'expired' if access.code else 'revoked', ''
 
 
 class Running:
@@ -459,12 +472,14 @@ class Window:
     def running_view(self):
         c = self.card()
         self.line(c, self.t('pair'), 'head')
-        self.line(c, self.t('hint'))
+        self.connection_hint = self.line(c, self.t('hint'))
         self.code = self.line(c, '', 'code')
         self.expiry = self.line(c, '', 'small')
         row = self.row(c)
-        self.button(row, 'open', lambda: webbrowser.open_new_tab(SITE), True)
-        self.button(row, 'renew', self.renew)
+        self.button(row, 'open', self.open_library, True)
+        controls = self.row(c)
+        self.button(controls, 'renew', self.renew)
+        self.revoke_button = self.button(controls, 'revoke', self.revoke)
         c = self.card()
         self.phase = self.line(c, '', 'head')
         self.bar = self.ttk.Progressbar(c, maximum=1, mode='determinate')
@@ -499,7 +514,12 @@ class Window:
         if not self.active:
             return
         code, key, remaining = code_status(self.active.library.access)
-        self.code.configure(text=code or self.t(key))
+        hint = {'paired': 'activeHint', 'trusted': 'trustedHint', 'temporary': 'temporaryHint',
+                'revoked': 'revokedHint'}.get(key, 'hint')
+        self.connection_hint.configure(text=self.t(hint))
+        self.code.configure(text=code or self.t(key), font=('Consolas' if code else 'Segoe UI', 20, 'bold'))
+        if not self.waiting:
+            self.revoke_button.configure(state='disabled' if key in ('revoked', 'expired') else 'normal')
         self.expiry.configure(text=(self.t(key) + ' ' + remaining) if code else '')
         status = self.status
         stage = status.get('state', '')
@@ -518,9 +538,20 @@ class Window:
         if not self.waiting:
             self.scan.configure(state='disabled' if status.get('filesBusy',name=='processing') or name=='paused' else 'normal')
 
+    @staticmethod
+    def open_library():
+        # A fixed route only. Pairing codes and device identifiers never go into URLs.
+        webbrowser.open_new_tab(SITE + '?pc=1')
+
     def renew(self):
-        self.active.library.access.issue()
-        self.display()
+        if not self.waiting and self.questions.askyesno(self.t('name'), self.t('confirmRenew'), parent=self.root):
+            access = self.active.library.access
+            # The code remains private to Access and the on-screen label.
+            self.submit(lambda: bool(access.issue()), lambda _: self.display())
+
+    def revoke(self):
+        if not self.waiting and self.questions.askyesno(self.t('name'), self.t('confirmRevoke'), parent=self.root):
+            self.submit(self.active.library.access.revoke_all, lambda _: self.display())
 
     def submit(self, fn, complete, progress='waiting'):
         if self.waiting:

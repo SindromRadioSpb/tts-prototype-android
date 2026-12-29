@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.1141";
+const CACHE_VERSION = "v3.11.1142";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -412,13 +412,13 @@ const PRECACHE_URLS = [
   "/js/world-engine.js?v=908",
   "/js/world-render.js?v=856",
   "/css/world-skin.css?v=908",
-  "/js/app-nav.js?v=1138",
+  "/js/app-nav.js?v=1142",
   // «Гуашь» look (3.11.898): the stylesheet and the one-breath canvas; paintings are fetched on demand
   "/css/lp-gouache.css?v=1139",
   "/js/lp-gouache.js?v=907",
   "/js/app-footer.js?v=669",
   "/js/original-title.js?v=657",
-  "/css/app-nav.css?v=1138",
+  "/css/app-nav.css?v=1142",
   "/js/media-host.js?v=1031",
   // Studio Ingest W2-S5a — captions ingest (parser core + YouTube player adapter).
   "/js/captions-parse.js?v=796",

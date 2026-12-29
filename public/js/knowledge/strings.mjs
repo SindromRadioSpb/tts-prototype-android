@@ -49,6 +49,7 @@ card|Карточка|Details|פרטים
 rightsNote|Для личного использования. Карточка не даёт права на публикацию.|Personal use only. A record does not grant publication rights.|לשימוש אישי בלבד. כרטיס אינו מקנה זכויות פרסום.
 save|Сохранить|Save|שמירה
 history|История изменений|Change history|היסטוריית שינויים
+accountIntro|Войдите в свой аккаунт, чтобы открыть библиотеку в этом браузере или подключить поиск на компьютере.|Sign in to open your library in this browser or connect to the search app on your computer.|היכנסו לחשבון כדי לפתוח את הספרייה בדפדפן או להתחבר לתוכנת החיפוש במחשב.
 signin|Войти в LinguistPro|Sign in to LinguistPro|כניסה ל־LinguistPro
 offline|Для проверки аккаунта нужно подключение. Индекс остаётся на устройстве.|Connect to verify your account. The index stays on this device.|דרוש חיבור לאימות החשבון. האינדקס נשאר במכשיר.
 retry|Повторить|Retry|ניסיון חוזר

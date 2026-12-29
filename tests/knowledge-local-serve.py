@@ -38,13 +38,16 @@ with tempfile.TemporaryDirectory() as tmp:
             return super().operate(action,data)
     lib=ReadOnly(data,catalog,model,interpreter)
     lib.access=Access(root)
-    server=Bridge(lib,origin=a.origin)
+    server=Bridge(lib,port=0,origin=a.origin)
+    if server.server_port == PORT:
+        server.server_close()
+        raise RuntimeError('reserved-client-port')
     try:
         for i in range(480):
             if lib.engine.lex.ready and (not a.live or lib.engine.neural.ready):break
             time.sleep(.25)
         if not lib.engine.lex.ready or a.live and not lib.engine.neural.ready:raise RuntimeError('offline-unavailable')
-        print(json.dumps({'fixture':lib.access.code}),flush=True)
+        print(json.dumps({'fixture':lib.access.code,'port':server.server_port}),flush=True)
         threading.Thread(target=server.serve_forever,daemon=True).start()
         sys.stdin.buffer.readline()
     finally:

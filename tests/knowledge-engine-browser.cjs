@@ -21,7 +21,7 @@ const anchor = 'pdf:42';
 const pageRow = { sha256, anchor, title, author: 'Fixture', text, physical: 42, printed: 'iii',
   ocr: true, ocrModel: 'Rivok Hebrew 2.2', quality: 91, prev: 'pdf:41', next: 'pdf:43', documentId: '12345678-1234-1234-1234-123456789abc',
   editionId: '12345678-1234-1234-1234-123456789abd' };
-const assets = new Set(['/knowledge-setup.html', '/js/knowledge/setup.mjs', '/css/knowledge-setup.css', '/css/knowledge.css', '/css/knowledge-engine.css', '/css/knowledge-lesson.css',
+const assets = new Set(['/js/knowledge/trust.mjs','/knowledge-setup.html', '/js/knowledge/setup.mjs', '/css/knowledge-setup.css', '/css/knowledge.css', '/css/knowledge-engine.css', '/css/knowledge-lesson.css',
   '/js/knowledge/catalog.mjs', '/js/knowledge/local-engine.mjs', '/js/knowledge/strings.mjs', '/js/knowledge/lesson.mjs']);
 
 async function scenario(browser, lang, width, mobile = false) {
@@ -46,9 +46,12 @@ async function scenario(browser, lang, width, mobile = false) {
       const action = name.split('/').at(-1), body = req.postDataJSON();
       calls.push({ action, body });
       if (req.method() !== 'POST' || req.headers().cookie || req.headers().referer || body.owner !== owner ||
-        (action === 'pair' ? req.headers().authorization : req.headers().authorization !== 'Bearer ' + token)) issues.push('invalid local boundary');
+        (['pair','challenge','reconnect'].includes(action) ? req.headers().authorization : req.headers().authorization !== 'Bearer ' + token)) issues.push('invalid local boundary');
       const reply = (json, status = 200) => route.fulfill({ status, headers, json: { ok: status === 200, ...json } });
-      if (action === 'pair') return body.code === code ? reply({ token }) : reply({ error: 'pair' }, 401);
+      const profileId='a'.repeat(32),deviceId='b'.repeat(32);
+      if (action === 'pair') return body.code === code ? reply({ token,profileId,deviceId,expiresIn:600 }) : reply({ error: 'pair' }, 401);
+      if (action === 'challenge') return reply({challenge:['LinguistPro-Knowledge-v1',profileId,deviceId,createHash('sha256').update('LinguistPro library/'+owner).digest('hex'),'d'.repeat(43)].join(':')});
+      if (action === 'reconnect' || action === 'end-session') return reply({token,expiresIn:600});
       if (action === 'status') return reply({ state, done: 1380, total: 6400, pages: 102200, documents: 1306,
         errors: 3, duplicates: 11, ocrPages: 236, embedded: model ? 71000 : 0, model, device: 'cuda',
         ocrPending: 120, ocrReview: 81, ocrProcessed: 311, ocrFastPages: 6, ocrRivokPages: 230,
@@ -59,7 +62,7 @@ async function scenario(browser, lang, width, mobile = false) {
       }
       if (action === 'search') {
         if (body.query === 'offline') return route.abort();
-        if (body.query === 'expired') return reply({ error: 'access' }, 401);
+        if (body.query === 'expired') return reply({ error: 'revoked' }, 401);
         const hit = { title, anchor, sha256, revision: 77, physical: 42, printed: 'iii', snippet: text, reason: 'vector', start: 0, end: 4 };
         return reply({ mode: model ? body.mode : 'lexical', hits: [hit, { ...hit, title: '<img src="/unexpected">' }], more: !body.offset });
       }
@@ -258,7 +261,6 @@ async function scenario(browser, lang, width, mobile = false) {
   await page.waitForSelector('#engineRetry');
   model = null;
   state = 'ready';
-  await page.fill('#engineQuery', '');
   await page.click('#engineRetry');
   await page.waitForSelector('#engineScan');
   assert.equal(await page.inputValue('#engineMode'), 'lexical');
