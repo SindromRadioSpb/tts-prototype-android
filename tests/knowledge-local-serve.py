@@ -24,7 +24,8 @@ with tempfile.TemporaryDirectory() as tmp:
         data=root/'index'
         data.mkdir()
         catalog=root/'catalog.csv'
-        text='שורה אחת\nתעשיית הנייר בישראל\nשורה שלישית'.encode('utf8')
+        text=('שורה אחת\nתעשיית הנייר בישראל\nשורה שלישית\n'+'ספר ספר ספר\n'*300+
+              'פתחתי סֵפֶר חדש.\nהוא סַפָּר מנוסה.').encode('utf8')
         (root/'test.txt').write_bytes(text)
         catalog.write_text('status;id;local;sha256;title;author\nsaved;abc;test.txt;'+digest(text)+';Example;Writer\n',encoding='utf8')
         with contextlib.closing(connect(data)) as db:
