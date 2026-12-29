@@ -6,6 +6,7 @@
   var SPRITE = "/icons/linguistpro-ui.svg";
   var ITEMS = [
     { id: "room", href: "/library.html", icon: "lp-mark-room", key: "appNav.room", fallback: "Зал" },
+    { id: "knowledge", href: "/knowledge.html", icon: "lp-icon-bookmark", key: "room.knowledgeLibrary", fallback: "Моя библиотека" },
     { id: "mediatheque", href: "/mediatheque.html", icon: "lp-icon-play", key: "appNav.mediatheque", fallback: "Медиатека" },
     { id: "practice", href: "/practice.html", icon: "lp-icon-audio", key: "appNav.practice", fallback: "Разговоры" },
     { id: "learn", href: "/plan/", icon: "lp-icon-calendar", key: "", fallback: "Обучение" },
@@ -39,7 +40,25 @@
     document.head.appendChild(s);
   }
 
+  // Standalone sections such as the local library intentionally omit the
+  // full i18n bundle. Read the same preference without loading that bundle.
+  function locale() {
+    var lang = document.documentElement.lang;
+    try { lang = window.appGetLocale ? window.appGetLocale() : localStorage.getItem('app.locale') || lang; } catch (_) {}
+    return lang === 'he' || lang === 'en' ? lang : 'ru';
+  }
+  var FALLBACK = {
+    en: { 'appNav.label':'Sections', 'appNav.room':'Reading', 'room.knowledgeLibrary':'My library',
+      'appNav.mediatheque':'Media', 'appNav.studio':'Studio', 'appNav.news':'News',
+      'assistantStudio.provider':'AI assistant', 'appNav.review':'Review', 'appNav.dictionary':'Dictionary' },
+    he: { 'appNav.label':'אזורים', 'appNav.room':'קריאה', 'room.knowledgeLibrary':'הספרייה שלי',
+      'appNav.mediatheque':'מדיה', 'appNav.studio':'סטודיו', 'appNav.news':'חדשות',
+      'assistantStudio.provider':'עוזר AI', 'appNav.review':'חזרה', 'appNav.dictionary':'מילון' }
+  };
+
   function label(key, fallback) {
+    var copy = FALLBACK[locale()];
+    if (copy && copy[key]) fallback = copy[key];
     try {
       var v = typeof window.t === "function" ? window.t(key) : "";
       return v && v !== key ? v : fallback;
@@ -49,6 +68,7 @@
   function currentId() {
     var loc = window.location || {};
     var p = String(loc.pathname || "/");
+    if (p === "/knowledge.html") return "knowledge";
     if (p === "/mediatheque.html") return "mediatheque";
     if (p === "/assistant.html") return "assistant";
     if (p === "/practice.html") return "practice";
@@ -98,7 +118,9 @@
       .catch(function () { return { status: 0, json: null }; });
   }
   function loadAccount() {
-    if (typeof fetch !== "function") return Promise.resolve();
+    // The private library verifies its own session. Do not repeat account requests
+    // or include a local quotation hash in a Google login return parameter.
+    if (currentId() === "knowledge" || typeof fetch !== "function") return Promise.resolve();
     return Promise.all([getJson("/api/auth/me"), getJson("/api/auth/providers")]).then(function (r) {
       var me = r[0].status === 200 && r[0].json && r[0].json.user;
       var g = (r[1].json && r[1].json.google) || {};
@@ -133,44 +155,54 @@
   }
 
   function practiceName() {
-    var lang = document.documentElement.lang;
-    try { lang = window.appGetLocale ? window.appGetLocale() : localStorage.getItem('app.locale') || lang; } catch (_) {}
+    var lang = locale();
     return lang === "en" ? "Speaking" : lang === "he" ? "שיחה" : "Разговоры";
   }
 
   function learnName() {
-    var lang = document.documentElement.lang;
-    try { lang = window.appGetLocale ? window.appGetLocale() : localStorage.getItem('app.locale') || lang; } catch (_) {}
+    var lang = locale();
     return lang === "en" ? "Learning" : lang === "he" ? "לימוד" : "Обучение";
   }
 
-  // On small screens keep the existing bottom controls at their original
-  // tap size. Join the two shortcuts above the content, outside the reader.
+  // Phones use the existing shortcuts above the page, keeping the bottom
+  // bar's touch targets intact. The Room already has a dedicated library link.
   function mobileLinks() {
-    var source = document.querySelector('body > .lp-assistant-shortcut, .room-head-controls > .lp-assistant-shortcut');
-    if (source) {
-      var group = document.createElement('div');
+    var group = document.querySelector('.lp-quick-links');
+    if (!group) {
+      var source = document.querySelector('body > .lp-assistant-shortcut, .room-head-controls > .lp-assistant-shortcut');
+      if (!source && currentId() !== 'knowledge' && currentId() !== 'assistant') return;
+      group = document.createElement('div');
       group.className = 'lp-quick-links';
-      var speaking = document.createElement('a');
-      speaking.href = '/practice.html';
-      speaking.className = 'lp-practice-shortcut';
-      speaking.innerHTML = '<svg class="lp-app-nav-icon" aria-hidden="true"><use href="' +
-        SPRITE + '#lp-icon-audio"></use></svg><span></span>';
-      source.before(group);
-      var learning = speaking.cloneNode(true);
-      learning.href = '/plan/';
-      learning.className = 'lp-practice-shortcut lp-learn-shortcut';
-      learning.querySelector('use').setAttribute('href', SPRITE + '#lp-icon-calendar');
-      group.append(learning,speaking,source);
+      if (source) source.before(group);
+      else document.querySelector('nav.lp-app-nav').after(group);
+      var shortcuts = isRoomPage() ? ['learn', 'practice', 'assistant'] : ['knowledge', 'learn', 'practice', 'assistant'];
+      if (!isRoomPage()) group.classList.add('lp-quick-library');
+      shortcuts.forEach(function (id) {
+        var entry = document.querySelector('nav.lp-app-nav [data-nav-id="' + id + '"]');
+        var link = id === 'assistant' && source ? source : document.createElement('a');
+        if (link !== source) {
+          link.href = entry.getAttribute('href');
+          link.className = id === 'learn' ? 'lp-practice-shortcut lp-learn-shortcut' : 'lp-' + id + '-shortcut';
+          link.append(entry.querySelector('svg').cloneNode(true), document.createElement('span'));
+        }
+        if (link !== source && entry.hasAttribute('aria-current')) link.setAttribute('aria-current', 'page');
+        link.setAttribute('data-quick-id', id);
+        group.appendChild(link);
+      });
     }
-    var text = document.querySelector('.lp-practice-shortcut:not(.lp-learn-shortcut) span');
-    if (text) text.textContent = practiceName();
-    var learn = document.querySelector('.lp-learn-shortcut span');
-    if (learn) learn.textContent = learnName();
+    group.setAttribute('role', 'navigation');
+    group.setAttribute('aria-label', { ru: 'Быстрый доступ', en: 'Quick links', he: 'קישורים מהירים' }[locale()]);
+    group.querySelectorAll('[data-quick-id]').forEach(function (link) {
+      var id = link.getAttribute('data-quick-id');
+      var text = link.querySelector('span');
+      if (!text || text.hasAttribute('data-i18n')) return;
+      var entry = document.querySelector('nav.lp-app-nav [data-nav-id="' + id + '"]');
+      text.textContent = entry.querySelector('.lp-app-nav-label').textContent;
+    });
   }
 
   function compactLabel(it) {
-    var lang = typeof window.appGetLocale === 'function' ? window.appGetLocale() : document.documentElement.lang;
+    var lang = locale();
     var short = {mediatheque:['Медиа','Media','מדיה'], review:['Повтор','Review','חזרה'],dictionary:['Слова','Words','מילים'],
       assistant:['Ассистент','Assistant','עוזר']};
     return short[it.id] ? short[it.id][Math.max(0,['ru','en','he'].indexOf(lang))] : '';

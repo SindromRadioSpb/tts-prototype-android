@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import secrets
 import sqlite3
+import subprocess
 import threading
 import time
 
@@ -24,46 +25,217 @@ def read_state(path):
 def private_hash(value):
     return hashlib.sha256(value.encode('utf-8')).digest()
 
+class Denied(PermissionError):
+    """Only these fixed classifications cross the local HTTP boundary."""
+    def __init__(self, code):
+        super().__init__(code)
+        self.code = code
+
+
+def check_proof(public_key, challenge=None, signature=None):
+    if not isinstance(public_key, str) or not re.fullmatch(r'[a-zA-Z0-9_-]{122}', public_key):
+        return False
+    payload = {'action': 'validate', 'publicKey': public_key}
+    if challenge is not None:
+        if not isinstance(signature, str) or not re.fullmatch(r'[a-zA-Z0-9_-]{86}', signature):
+            return False
+        payload.update(action='verify', challenge=challenge, signature=signature)
+    # No request material in command-line arguments, environment or logs.
+    helper = Path(__file__).resolve().with_name('verify.cjs')
+    if not helper.is_file():
+        raise RuntimeError('verify-unavailable')
+    result = subprocess.run(['node', str(helper)], input=json.dumps(payload).encode('utf-8'),
+                            timeout=5, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+                            env={k: v for k, v in os.environ.items() if k.upper() not in ('NODE_OPTIONS', 'NODE_PATH')})
+    if result.returncode not in (0, 2):
+        raise RuntimeError('verify-unavailable')
+    return result.returncode == 0
+
+
 class Access:
-    """The one-time code is available to the local operator, never over HTTP."""
-    def __init__(self,folder,clock=time.monotonic):
-        self.lock=threading.Lock()
-        self.clock=clock
-        self.owner_path=folder/'paired-account.json'
-        self.token=None
-        self.issue()
+    """A local profile trusts one browser key, with independent leases for its tabs.
+
+    Durable state contains only a hashed account binding, random public identifiers
+    and the verified public key. Neither codes, challenges nor sessions survive exit.
+    """
+    SESSION_TTL = 600
+    CHALLENGE_TTL = 45
+    MAX_LIVE = 64
+
+    def __init__(self, folder, clock=time.monotonic):
+        self.lock = threading.Lock()
+        self.clock = clock
+        self.owner_path = folder / 'paired-account.json'
+        self.sessions = {}
+        self.challenges = {}
+        self.code, self.expires, self.attempts = '', 0, 0
+        self.profile_id = secrets.token_hex(16)
+        self.account = self.device_id = self.public_key = None
+        self.requires_key = False
+        # Permission/format failures must never look like a new, unbound library.
+        try:
+            with self.owner_path.open('r', encoding='utf-8') as source:
+                record = json.loads(source.read(8192))
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError) as exc:
+            raise RuntimeError('invalid-pairing-state') from exc
+        else:
+            if not isinstance(record, dict) or not self._hex(record.get('account'), 64):
+                raise RuntimeError('invalid-pairing-state')
+            self.account = record['account']
+            # An earlier installation has only the account hash. Keep its binding;
+            # it needs one new code to enroll a browser public key.
+            if set(record) != {'account'}:
+                if (record.get('version') != 2 or not self._hex(record.get('profileId'), 32)
+                        or type(record.get('requiresKey')) is not bool):
+                    raise RuntimeError('invalid-pairing-state')
+                self.profile_id = record['profileId']
+                self.requires_key = record['requiresKey']
+                if 'publicKey' in record or 'deviceId' in record:
+                    if (not self.requires_key or not self._hex(record.get('deviceId'), 32)
+                            or not check_proof(record.get('publicKey'))):
+                        raise RuntimeError('invalid-pairing-state')
+                    self.device_id = record['deviceId']
+                    self.public_key = record['publicKey']
+        if not self.public_key:
+            self.issue()
+
+    @staticmethod
+    def _hex(value, size):
+        return isinstance(value, str) and len(value) == size and re.fullmatch('[a-f0-9]+', value)
+
+    def _save(self, account, key=None, device=None):
+        record = dict(version=2, account=account, profileId=self.profile_id,
+                      requiresKey=self.requires_key or key is not None)
+        if key is not None:
+            record.update(publicKey=key, deviceId=device)
+        atom(self.owner_path, record)
+        self.account, self.public_key, self.device_id = account, key, device
+        self.requires_key = record['requiresKey']
+
+    def _revoke(self):
+        if self.public_key:
+            # Keep the owner and anti-downgrade marker even on an explicit revoke.
+            self._save(self.account)
+        self.sessions.clear()
+        self.challenges.clear()
+        self.code = ''
+        self.expires = self.attempts = 0
+
+    def revoke_all(self):
+        with self.lock:
+            self._revoke()
 
     def issue(self):
+        """Operator-only action. This is never exposed as an HTTP endpoint."""
         with self.lock:
-            self.code=secrets.token_hex(6)
-            self.expires=self.clock()+600
-            self.attempts=0
+            self._revoke()
+            self.code = secrets.token_hex(6)
+            self.expires = self.clock() + 600
             return self.code
 
-    def authorize(self,action,data,bearer):
-        uid=data.get('owner')
-        if not isinstance(uid,str) or not 1<=len(uid)<=160: raise PermissionError()
-        account=private_hash('LinguistPro library/'+uid).hex()
+    def _lease(self):
+        token = secrets.token_urlsafe(36)
+        if len(self.sessions) >= self.MAX_LIVE:
+            del self.sessions[next(iter(self.sessions))]
+        now = self.clock()
+        self.sessions[private_hash('Bearer ' + token)] = (now + self.SESSION_TTL, now)
+        return {'token': token, 'expiresIn': self.SESSION_TTL}
+
+    def _pair(self, data, account):
+        if not self.code or self.clock() >= self.expires or self.attempts >= 7:
+            raise Denied('pair')
+        self.attempts += 1
+        candidate = data.get('code')
+        if not isinstance(candidate, str) or not secrets.compare_digest(self.code.encode(), candidate.lower().encode()):
+            raise Denied('pair')
+        if self.account and self.account != account:
+            raise Denied('account')
+        if 'publicKey' in data:
+            if not check_proof(data['publicKey']):
+                raise ValueError('invalid')
+            self._save(account, data['publicKey'], secrets.token_hex(16))
+        elif self.requires_key:
+            raise Denied('revoked')
+        else:
+            # An unupgraded client may finish a temporary session only before
+            # persistent trust has ever been granted to this profile.
+            self._save(account)
+        self.code = ''
+        result = self._lease()
+        if self.public_key:
+            result.update(profileId=self.profile_id, deviceId=self.device_id)
+        return result
+
+    def _trust(self, data, account):
+        if data.get('profileId') != self.profile_id:
+            raise Denied('profile')
+        if self.account != account:
+            raise Denied('account')
+        if not self.public_key or data.get('deviceId') != self.device_id:
+            raise Denied('revoked')
+
+    def _challenge(self):
+        if len(self.challenges) >= self.MAX_LIVE:
+            del self.challenges[next(iter(self.challenges))]
+        value = ':'.join(('LinguistPro-Knowledge-v1', self.profile_id, self.device_id,
+                          self.account, secrets.token_urlsafe(32)))
+        self.challenges[value] = self.clock() + self.CHALLENGE_TTL
+        return {'challenge': value}
+
+    def confirm_read(self, bearer):
+        # Search, page rendering and OCR can take seconds. Do not send their
+        # result if the tab signed out or its trust was revoked in the meantime.
         with self.lock:
-            if action=='pair':
-                candidate=data.get('code')
-                if not self.code or self.clock()>=self.expires or self.attempts>=7:raise PermissionError()
-                self.attempts+=1
-                if not isinstance(candidate,str) or not secrets.compare_digest(self.code.encode(),candidate.lower().encode()):raise PermissionError()
-                if self.owner_path.exists():
-                    if read_state(self.owner_path).get('account')!=account:raise PermissionError()
-                else:atom(self.owner_path,{'account':account})
-                self.code=''
-                token=secrets.token_urlsafe(36)
-                self.token=private_hash('Bearer '+token)
-                self.account=account
-                self.until=self.clock()+43200
-                return {'token':token}
-            if not self.token or self.clock()>=self.until or self.account!=account or not secrets.compare_digest(self.token,private_hash(bearer)):raise PermissionError()
-            if action=='unpair':
-                self.token=None
-                return {}
-            return None
+            lease = self.sessions.get(private_hash(bearer))
+            if not lease or lease[0] <= self.clock():
+                raise Denied('expired')
+
+    def authorize(self, action, data, bearer):
+        uid = data.get('owner')
+        if not isinstance(uid, str) or not 1 <= len(uid) <= 160:
+            raise Denied('account')
+        account = private_hash('LinguistPro library/' + uid).hex()
+        with self.lock:
+            now = self.clock()
+            self.sessions = {k: v for k, v in self.sessions.items() if v[0] > now}
+            self.challenges = {k: until for k, until in self.challenges.items() if until > now}
+            if action == 'pair':
+                return self._pair(data, account)
+            if action in ('challenge', 'reconnect'):
+                self._trust(data, account)
+                if action == 'challenge':
+                    return self._challenge()
+                challenge = data.get('challenge')
+                until = self.challenges.pop(challenge, None) if isinstance(challenge, str) else None
+                if until is None:
+                    raise Denied('challenge')
+                # Consume before verification. A concurrent retry cannot use the
+                # same challenge. A subsequent local revoke must win this race.
+                key = self.public_key
+            else:
+                sid = private_hash(bearer)
+                if sid not in self.sessions:
+                    raise Denied('expired')
+                if self.account != account:
+                    raise Denied('account')
+                if action == 'unpair':
+                    self._revoke()
+                    return {}
+                if action == 'end-session':
+                    del self.sessions[sid]
+                    return {}
+                self.sessions[sid] = (self.sessions[sid][0], now)
+                return None
+        if not check_proof(key, challenge, data.get('signature')):
+            raise Denied('challenge')
+        with self.lock:
+            self._trust(data, account)
+            if self.clock() >= until or self.public_key != key:
+                raise Denied('challenge')
+            return self._lease()
 
 def matches(row,data):
     # Browsers report UTF-16 code units. Never split a surrogate pair.
@@ -284,7 +456,7 @@ class Handler(BaseHTTPRequestHandler):
     def authorized_origin(self):
         return (self.headers.get_all('Host')==['127.0.0.1:'+str(self.server.server_port)] and
                 self.headers.get_all('Origin')==[self.server.origin] and
-                self.path in ['/v1/'+a for a in ('pair','status','pause','resume','scan','search','page','original','unpair','russian')])
+                self.path in ['/v1/'+a for a in ('pair','challenge','reconnect','end-session','status','pause','resume','scan','search','page','original','unpair','russian')])
 
     def send(self,status,result):
         raw=isinstance(result,bytes)
@@ -326,10 +498,17 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(data,dict):raise ValueError('invalid')
             action=self.path[4:]
             lib=self.server.library
-            result=lib.access.authorize(action,data,self.headers.get('Authorization',''))
-            if result is None:result=lib.operate(action,data)
+            if len(self.headers.get_all('Authorization') or []) > 1:
+                raise Denied('expired')
+            bearer=self.headers.get('Authorization','')
+            result=lib.access.authorize(action,data,bearer)
+            if result is None:
+                result=lib.operate(action,data)
+                if action in ('status','search','page','original','russian'):
+                    lib.access.confirm_read(bearer)
             self.send(200,result if isinstance(result,bytes) else {'ok':True,**result})
-        except PermissionError:self.send(401,{'ok':False,'error':'account'})
+        except Denied as e:
+            self.send(409 if e.code=='profile' else 401,{'ok':False,'error':e.code})
         except (ValueError,TypeError) as e:
             error=str(e)
             self.send(400,{'ok':False,'error':error if error in ('version','unavailable','busy') else 'invalid'})

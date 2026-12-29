@@ -224,7 +224,7 @@ async function main() {
   page=first.p;
   const files=await corpus();
   await page.goto(base+'/library.html',{waitUntil:'domcontentloaded'});
-  const entrance=page.locator('a[href="/knowledge.html"]');
+  const entrance=page.locator('.room-knowledge-entry a[href="/knowledge.html"]');
   await entrance.waitFor();
   for(const width of [380,481,550,1280]){
     await page.setViewportSize({width,height:850});

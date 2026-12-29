@@ -1,5 +1,6 @@
 // Permission boundary: the local connector is opt-in. No discovery probe, path,
 // file or token is sent to the website. Cloud lessons use a separate confirmation.
+import { devices } from './trust.mjs';
 import { translator } from './strings.mjs';
 import { requestLesson } from './lesson.mjs';
 import { digest } from './catalog.mjs';
@@ -13,7 +14,12 @@ pc|На этом ПК|This PC|במחשב הזה
 mobile|Библиотека компьютера доступна на самом ПК. Здесь можно искать в файлах устройства и открывать готовые уроки в Зале.|The PC library is available on the computer itself. Here you can search files on this device and open synced lessons in the Reading Room.|הספרייה במחשב זמינה רק במחשב עצמו. כאן אפשר לחפש בקבצים שבמכשיר ולפתוח שיעורים מסונכרנים בחדר הקריאה.
 pairTitle|Подключите библиотеку компьютера|Connect this computer’s library|חיבור הספרייה במחשב
 pairInfo|Запустите на этом ПК локальный поиск LinguistPro и введите показанный код. Он действует 10 минут. Если браузер запросит доступ к локальной сети, разрешите его для связи с этой программой.|Start LinguistPro local search on this PC and enter the code shown within 10 minutes. If your browser requests local network permission, allow it to connect to the app.|הפעילו את החיפוש המקומי של LinguistPro במחשב הזה והזינו את הקוד המוצג בתוך 10 דקות. אם הדפדפן מבקש גישה לרשת המקומית, אשרו כדי להתחבר לתוכנה.
-pairPrivacy|Связь действует в этой вкладке до 12 часов. Поиск и распознавание выполняются на ПК. Книги и запросы остаются здесь.|This tab stays connected for up to 12 hours. Search and text recognition run on this PC. Books and queries stay here.|החיבור פעיל בלשונית הזאת עד 12 שעות. החיפוש וזיהוי הטקסט מתבצעים במחשב. הספרים והשאילתות נשארים כאן.
+pairPrivacy|Код нужен один раз для этого браузера и аккаунта. Подключайте только свой профиль. Отозвать доступ можно в программе или в состоянии индекса.|Pair once for this browser and account. Only trust your own profile. Revoke in the app or under Index status.|הקוד נדרש פעם אחת לדפדפן ולחשבון הזה. חברו רק פרופיל אישי. אפשר לבטל בתוכנה או במצב האינדקס.
+connecting|Восстанавливаю связь с библиотекой на ПК…|Reconnecting to the library on this PC…|חיבור מחדש לספרייה במחשב…
+trustedOffline|Этот браузер уже привязан. Запустите программу на ПК и разрешите доступ к локальной сети. Связь восстановится автоматически.|This browser is already paired. Open the PC app and allow local network access. It will reconnect automatically.|הדפדפן הזה כבר מחובר. הפעילו את התוכנה ואשרו גישה לרשת המקומית. החיבור יתחדש אוטומטית.
+profile|В программе выбрана другая библиотека. Откройте прежнюю или подключите новую по коду.|A different library is open. Switch back in the app or pair the new one using a code.|ספרייה אחרת פתוחה. חזרו לספרייה הקודמת או חברו את החדשה בקוד.
+revoked|Доступ отозван. Для повторной привязки получите код в программе.|Access was revoked. Get a new code in the PC app to pair again.|הגישה בוטלה. לחיבור מחדש קבלו קוד בתוכנה.
+upgrade|Связь временная. Для автоматического подключения обновите и перезапустите программу на ПК и разрешите браузеру сохранять данные.|Temporary connection. For automatic reconnection, update and restart the PC app and allow browser storage.|החיבור זמני. לחיבור אוטומטי עדכנו והפעילו מחדש את התוכנה ואפשרו שמירת נתונים בדפדפן.
 setup|Как запустить локальный поиск|Set up local search|הגדרת החיפוש המקומי
 code|Код из программы · 12 знаков|App code · 12 characters|קוד מהתוכנה · 12 תווים
 pair|Подключить|Connect|חיבור
@@ -23,7 +29,7 @@ expired|Соединение больше не действует. Подклю�
 account|Этот каталог связан с другим аккаунтом. Проверьте профиль в программе на ПК.|This catalogue is paired to another account. Check the profile in the PC app.|הקטלוג מחובר לחשבון אחר. בדקו את הפרופיל בתוכנה במחשב.
 notRunning|Нет связи с программой на ПК. Проверьте, что она запущена и у браузера есть разрешение на локальную сеть.|Cannot reach the PC app. Make sure it is running and your browser has permission to access the local network.|אין חיבור לתוכנה במחשב. ודאו שהיא פועלת ושהדפדפן מורשה לגשת לרשת המקומית.
 badRequest|Не удалось выполнить запрос. Проверьте программу на ПК и попробуйте ещё раз.|Request failed. Check the PC app and try again.|הבקשה נכשלה. בדקו את התוכנה במחשב ונסו שוב.
-offlineForget|Связь удалена из вкладки. Чтобы отозвать доступ на ПК, закройте локальную программу.|The connection was removed from this tab. Close the PC app to revoke access there.|החיבור הוסר מהלשונית. סגרו את התוכנה במחשב כדי לבטל שם את הגישה.
+offlineForget|Привязка удалена в браузере. Отзовите доверие также в программе ПК.|Pairing was removed in this browser. Revoke trust in the PC app too.|החיבור הוסר בדפדפן. בטלו את האמון גם בתוכנת המחשב.
 running|Идёт индексация|Indexing|מתבצע מפתוח
 paused|Индексация приостановлена|Indexing paused|המפתוח הושהה
 idle|Индекс на компьютере|Index on this PC|אינדקס במחשב
@@ -113,7 +119,7 @@ function selected(passage) {
   return { start, end: start + range.toString().length };
 }
 
-export async function connectLibrary({ lang = 'ru', owner, root, onChange = () => {}, pendingLink = null }) {
+export async function connectLibrary({ lang = 'ru', owner, root, onChange = () => {}, pendingLink = null, verifyOwner = async () => true }) {
   if (!root || !owner) throw Error('account');
   const localize = translator(lang);
   const t = key => translations.get(key)?.[lang] ?? localize(key);
@@ -121,7 +127,7 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
   const ratio = (done, total) => '\u2066' + count(done) + ' / ' + count(total) + '\u2069';
   const line = (...values) => values.filter(Boolean).join(' · ');
   const errorText = {
-    pair: 'wrong', account: 'account', access: 'access', unavailable: 'unavailable', version: 'version',
+    pair: 'wrong', profile:'profile', revoked:'revoked', account: 'account', access: 'access', unavailable: 'unavailable', version: 'version',
     invalid: 'invalid', busy: 'busy', offline: 'notRunning', expired: 'expired'
   };
   const describe = e => t(Object.hasOwn(errorText, e.message) ? errorText[e.message] : 'badRequest');
@@ -133,61 +139,88 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
       destroy: () => root.replaceChildren() };
   }
 
-  const key = 'lp:knowledge:engine:v1:' + owner;
-  let active = false, destroyed = false, token = '', polling, session = 0, revision = 0;
-  let state = null, current = null, imageURL = '', last = null, offset = 0, readId = 0;
-  let preferredMode = 'hybrid', requestedSearch, scanBusy = false, checking, originalId = 0;
-  const requests = new Set();
-  const remembered = () => {
-    try { return sessionStorage.getItem(key) || ''; } catch { return ''; }
+  // Erase the tab-only credential left by 3.11.1141 without reading it.
+  try { sessionStorage.removeItem('lp:knowledge:engine:v1:'+owner); } catch {}
+  let active=false,destroyed=false,token='',polling,session=0,revision=0;
+  let state=null,current=null,imageURL='',last=null,offset=0,readId=0;
+  let preferredMode='hybrid',requestedSearch,scanBusy=false,checking,originalId=0;
+  let trust=null,device=null,expiring=0,renewing=null,delay=2500;
+  const requests=new Set();
+  const valid=value=>typeof value==='string'&&/^[A-Za-z0-9._~+/=-]{16,2048}$/.test(value);
+  try{
+    trust=await devices(owner);
+    device=await trust.read();
+  }catch{ /* Storage can be unavailable in a private browsing window. */ }
+  const remember=data=>{
+    token=valid(data?.token)?data.token:'';
+    expiring=token?Date.now()+Math.min(600,Math.max(1,Number(data.expiresIn)||600))*1000:0;
   };
-  function remember(value) {
-    token = value;
-    try {
-      if (value) sessionStorage.setItem(key, value);
-      else sessionStorage.removeItem(key);
-    } catch { /* still usable in this view only */ }
-  }
-  const valid = value => typeof value === 'string' && /^[A-Za-z0-9._~+/=-]{16,2048}$/.test(value);
-  const previous = remembered();
-  if (valid(previous)) token = previous;
 
-  // Paths are fixed here. Never follow a redirect with a credential or a query.
-  async function local(action, values = {}, signal) {
-    if (destroyed || !root.isConnected) throw Error('expired');
-    if (action !== 'pair' && !token) throw Error('expired');
-    const epoch = session, controller = new AbortController();
-    const stop = () => controller.abort();
-    signal?.addEventListener('abort', stop, { once: true });
-    const timer = setTimeout(stop, action==='russian'?120000:['search', 'original', 'page'].includes(action) ? 35000 : 9000);
+  // No redirects, cookies, referrer or generic user-controlled URL.
+  async function post(action,values={},signal,bearer=''){
+    if(destroyed||!root.isConnected)throw Error('expired');
+    const epoch=session,controller=new AbortController();
+    const stop=()=>controller.abort();
+    if(signal?.aborted)throw Error('offline');
+    signal?.addEventListener('abort',stop,{once:true});
+    const timeout=action==='russian'?120000:['search','original','page'].includes(action)?35000:9000;
+    const timer=setTimeout(stop,timeout);
     requests.add(controller);
-    try {
-      const headers = { 'Content-Type': 'application/json' };
-      if (action !== 'pair') headers.Authorization = 'Bearer ' + token;
+    try{
+      const headers={'Content-Type':'application/json'};
+      if(bearer)headers.Authorization='Bearer '+bearer;
       let response;
-      try {
-        response = await fetch(LOCAL + action, {
-          method: 'POST', mode: 'cors', credentials: 'omit', cache: 'no-store',
-          redirect: 'error', referrerPolicy: 'no-referrer', signal: controller.signal,
-          headers, body: JSON.stringify({ owner, ...values })
+      try{
+        response=await fetch(LOCAL+action,{
+          method:'POST',mode:'cors',credentials:'omit',cache:'no-store',redirect:'error',
+          referrerPolicy:'no-referrer',signal:controller.signal,headers,
+          body:JSON.stringify({owner,...values})
         });
-      } catch { throw Error('offline'); }
-      if (epoch !== session || destroyed) throw Error('expired');
-      if (response.status === 401) throw Error(action === 'pair' ? 'pair' : 'expired');
-      if (action === 'original' && response.ok && response.headers.get('Content-Type')?.split(';')[0] === 'image/png') {
-        const image = await response.blob();
-        if (image.size > 32 * 1024 * 1024 || !image.size) throw Error('invalid');
+      }catch{throw Error('offline');}
+      if(epoch!==session||destroyed)throw Error('expired');
+      if(action==='original'&&response.ok&&response.headers.get('Content-Type')?.split(';')[0]==='image/png'){
+        const image=await response.blob();
+        if(image.size>32*1024*1024||!image.size)throw Error('invalid');
         return image;
       }
-      const data = await response.json();
-      if (epoch !== session || destroyed) throw Error('expired');
-      if (!response.ok || data?.ok !== true) throw Error(data?.error || 'invalid');
-      if (action === 'original') throw Error('invalid');
+      const data=await response.json().catch(()=>({}));
+      if(epoch!==session||destroyed)throw Error('expired');
+      if(response.status===401){
+        if(action==='pair')throw Error('pair');
+        if(['challenge','reconnect'].includes(action))throw Error(data.error||'challenge');
+        throw Error(data.error==='revoked'?'revoked':'expired');
+      }
+      if(!response.ok||data?.ok!==true)throw Error(data?.error||(response.status===403?'access':'offline'));
+      if(action==='original')throw Error('invalid');
       return data;
-    } finally {
-      signal?.removeEventListener('abort', stop);
-      clearTimeout(timer);
-      requests.delete(controller);
+    }finally{
+      signal?.removeEventListener('abort',stop);clearTimeout(timer);requests.delete(controller);
+    }
+  }
+  async function renew(){
+    if(!device||!trust)throw Error('expired');
+    if(renewing)return renewing;
+    const epoch=session,binding=device;
+    const flight=(async()=>{
+      if(!await verifyOwner()||epoch!==session||destroyed)throw Error('account');
+      const response=await trust.prove(binding,post);
+      if(binding!==device||epoch!==session||destroyed||!valid(response.token))throw Error('challenge');
+      remember(response);
+    })();
+    renewing=flight;
+    try{await flight;}finally{if(renewing===flight)renewing=null;}
+  }
+  async function local(action,values={},signal){
+    const epoch=session;
+    if(!token||(device&&Date.now()+15000>=expiring))await renew();
+    if(epoch!==session||destroyed)throw Error('expired');
+    const used=token;
+    try{return await post(action,values,signal,used);}
+    catch(e){
+      if(e.message!=='expired'||!device||epoch!==session||destroyed)throw e;
+      if(used===token){remember(null);await renew();}
+      if(!token||epoch!==session)throw Error('expired');
+      return post(action,values,signal,token);
     }
   }
   const switcher = label(section(root, 'engine-tabs'), t('scope'));
@@ -373,6 +406,7 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
   reader.onclose = clearReader;
   function reset() {
     session++;
+    renewing=null;
     revision++;
     clearTimeout(polling);
     for (const request of requests) request.abort();
@@ -398,63 +432,77 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
     pc.setAttribute('aria-pressed', String(value));
     browser.setAttribute('aria-pressed', String(!value));
     reset();
-    pairing.hidden = !!token;
+    pairing.hidden=!!(token||device);
     onChange(value);
-    if (value && token) update(true);
-    else if (value) code.focus();
+    if(value&&(token||device)){
+      message(t('connecting'),false);
+      update(true);
+    }else if(value)code.focus();
   }
-  function failure(error, statusFailure = false) {
-    if (destroyed || !active) return;
-    if (['expired', 'account', 'pair'].includes(error.message)) {
-      reset();
-      remember('');
-      pairing.hidden = false;
-    } else if (token && (statusFailure || error.message === 'offline')) {
-      reconnect.hidden = false;
-      scan.disabled = pause.disabled = true;
-      if (reader.open) reader.close();
+  function later(){
+    clearTimeout(polling);
+    if(destroyed||!active||!(device||token)||document.hidden)return;
+    polling=setTimeout(()=>update(true),delay);
+    delay=Math.min(15000,delay*1.55);
+  }
+  function forgetHere(){
+    const stale=device;
+    remember(null);device=null;
+    return trust?.remove(stale).catch(()=>{});
+  }
+  function failure(error,statusFailure=false){
+    if(destroyed||!active)return;
+    const reason=error.message;
+    if(reason==='revoked'||(!device&&['account','pair','expired'].includes(reason))){
+      reset();forgetHere();pairing.hidden=false;
+    }else if((device||token)&&(statusFailure||['offline','profile','expired','account','challenge'].includes(reason))){
+      if(reason!=='offline')remember(null);
+      if(device)reset();
+      reconnect.hidden=false;
+      pairing.hidden=true;
+      scan.disabled=pause.disabled=true;
+      if(reader.open)reader.close();
+      if(device||token)later();
     }
-    message(describe(error));
+    message(device&&['offline','challenge','expired','access','unavailable'].includes(reason)?t('trustedOffline'):describe(error));
   }
-  async function unpair(focus) {
-    if (destroyed) return;
-    const epoch = session;
-    disconnect.disabled = another.disabled = true;
-    let failed = false;
-    const revoke = local('unpair');
-    remember('');
-    try { await revoke; } catch { failed = true; }
-    disconnect.disabled = another.disabled = false;
-    if (epoch !== session || destroyed) return;
+  async function unpair(focus){
+    const epoch=session;
+    disconnect.disabled=another.disabled=true;
+    let failed=false;
+    try{await local('unpair');}catch{failed=true;}
+    if(epoch!==session||destroyed)return;
     reset();
-    pairing.hidden = false;
-    if (failed) message(t('offlineForget'));
-    if (focus || failed) code.focus(); else activate(false);
+    await forgetHere();
+    disconnect.disabled=another.disabled=false;
+    pairing.hidden=false;
+    if(focus||failed)code.focus();else activate(false);
+    if(failed)message(t('offlineForget'));
   }
-  pairForm.onsubmit = async event => {
+  pairForm.onsubmit=async event=>{
     event.preventDefault();
-    if (pair.disabled || !code.value.trim()) return;
-    const epoch = session;
-    pair.disabled = true;
-    message(t('waiting'), false);
-    try {
-      const paired = await local('pair', { code: code.value.trim().toLowerCase() });
-      if (!valid(paired.token)) throw Error('pair');
-      if (epoch !== session) return;
-      remember(paired.token);
-      pairing.hidden = true;
+    if(pair.disabled||!code.value.trim())return;
+    const epoch=session;
+    pair.disabled=true;
+    message(t('waiting'),false);
+    try{
+      if(!await verifyOwner()||destroyed||epoch!==session)throw Error('account');
+      const registration=await trust?.prepare().catch(()=>null);
+      const paired=await post('pair',{code:code.value.trim().toLowerCase(),
+        ...(registration?{publicKey:registration.publicKey}:{})});
+      if(!valid(paired.token))throw Error('pair');
+      if(epoch!==session||destroyed)return;
+      device=await registration?.save(paired).catch(()=>null)||null;
+      if(epoch!==session||destroyed)return;
+      remember(paired);
+      pairing.hidden=true;
       await update(true);
-      if (!library.hidden && epoch === session) {
-        query.focus();
-        if (pendingLink) {
-          const link = pendingLink;
-          pendingLink = null;
-          await open(link);
-        }
+      if(!library.hidden&&epoch===session){
+        if(!device){message(t('upgrade'));notice.append(' ',setup.cloneNode(true));}
+        if(!reader.open)query.focus();
       }
-    } catch (e) {
-      if (epoch === session) failure(e);
-    } finally { code.value = ''; pair.disabled = false; }
+    }catch(e){if(epoch===session)failure(e);}
+    finally{code.value='';pair.disabled=false;}
   };
   function syncMode() {
     semantic.disabled = hybrid.disabled = !state?.model || !(state.embedded > 0) || ['author', 'title'].includes(field.value);
@@ -499,7 +547,7 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
   }
 
   async function update(reload = false) {
-    if (destroyed || !active || !token) return;
+    if (destroyed || !active || !(device||token)) return;
     if (checking) return checking;
     const epoch = session;
     clearTimeout(polling);
@@ -510,7 +558,12 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
         if (epoch !== session) return;
         const firstDocs = data.documents > 0 && !state?.documents;
         progressView(data);
-        if (reload) message('');
+        delay=2500;
+        if(reload)message('');
+        if(pendingLink){
+          const link=pendingLink;pendingLink=null;
+          await open(link);
+        }
         if (reload || firstDocs && !query.value && !hits.children.length) search();
         if (!document.hidden) polling = setTimeout(() => update(), ['running', 'indexing'].includes(data.state) ? 3000 : 15000);
       } catch (e) {
@@ -717,25 +770,41 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
     } finally { if (id === originalId) original.disabled = false; }
   }
 
-  function visibility() {
+  function visibility(){
     clearTimeout(polling);
-    if (document.hidden || !active || !token || destroyed || !reconnect.hidden) return;
-    // The outer page revalidates its authenticated account before unlocking.
-    if (document.documentElement.classList.contains('locked')) polling = setTimeout(visibility, 300);
-    else update();
+    if(document.hidden||!active||!(token||device)||destroyed)return;
+    if(document.documentElement.classList.contains('locked'))polling=setTimeout(visibility,300);
+    else update(!reconnect.hidden);
   }
-  document.addEventListener('visibilitychange', visibility);
-  activate(!!token);
+  trust?.subscribe(async data=>{
+    if(destroyed)return;
+    if(data?.revoked&&device?.deviceId===data.revoked){
+      reset();device=null;remember(null);pairing.hidden=false;
+      if(active)message(t('revoked'));
+    }else if(data?.changed){
+      const next=await trust.read().catch(()=>null);
+      if(!next||destroyed||next.deviceId===device?.deviceId)return;
+      reset();remember(null);device=next;pairing.hidden=true;
+      if(active)update(true);
+    }
+  });
+  document.addEventListener('visibilitychange',visibility);
+  activate(!!device||new URLSearchParams(location.search).get('pc')==='1');
   return {
     get active() { return active; },
-    get paired() { return !!token; },
+    get paired() { return !!(token||device); },
     open, search,
     destroy({ forget = false } = {}) {
       destroyed = true;
       active = false;
       reset();
       document.removeEventListener('visibilitychange', visibility);
-      if (forget) remember(''); else token = '';
+      if(forget&&token){
+        fetch(LOCAL+'end-session',{method:'POST',mode:'cors',credentials:'omit',cache:'no-store',
+          redirect:'error',referrerPolicy:'no-referrer',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},
+          body:JSON.stringify({owner})}).catch(()=>{});
+      }
+      remember(null);device=null;trust?.close();
       root.replaceChildren();
     }
   };

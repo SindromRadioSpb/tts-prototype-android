@@ -15,7 +15,9 @@ async function page({ url = 'https://lp.test/', me = null, google = { enabled: t
   const replaced = [], states = [];
   const location = { pathname: u.pathname, search: u.search, hash: u.hash, href: u.href, replace: (x) => replaced.push(x) };
   const history = { replaceState: (_s, _t, x) => { states.push(x); const n = new URL(x, u.origin); location.pathname = n.pathname; location.search = n.search; location.hash = n.hash; } };
+  const requested = [];
   const fetch = async (p) => {
+    requested.push(p);
     if (p.startsWith('/api/auth/me')) return { ok: !!me, status: me ? 200 : 401, json: async () => (me ? { ok: true, user: me } : { ok: false, error: 'UNAUTHENTICATED' }) };
     if (p.startsWith('/api/auth/providers')) return { ok: true, status: 200, json: async () => ({ ok: true, google }) };
     throw new Error('unexpected ' + p);
@@ -30,7 +32,7 @@ async function page({ url = 'https://lp.test/', me = null, google = { enabled: t
   vm.createContext(ctx);
   vm.runInContext(SRC, ctx);
   await ctx.window.LpAppNav.accountReady;
-  return { document, replaced, states, location };
+  return { document, replaced, states, location, requested };
 }
 const account = d => d.querySelector('nav.lp-app-nav .lp-app-nav-account');
 
@@ -108,4 +110,13 @@ test('guest-only elements are hidden once signed in, shown to a guest', async ()
   assert.equal(guest.document.getElementById('g').hasAttribute('hidden'), false);
   const noGoogle = await page({ body, google: { enabled: false, linked: false } });
   assert.equal(noGoogle.document.getElementById('g').hasAttribute('hidden'), true);
+});
+
+test('private library does not request account data again or pass local quotation hashes to login URLs', async () => {
+  const { document, requested } = await page({ url: 'https://lp.test/knowledge.html#local-quotation' });
+  assert.deepEqual(requested, []);
+  assert.equal(account(document), null);
+  assert.equal(document.querySelector('nav.lp-app-nav [aria-current]').getAttribute('href'), '/knowledge.html');
+  assert.equal(document.querySelector('nav.lp-app-nav [data-nav-id="studio"]').getAttribute('href'), '/');
+  assert.equal(document.querySelector('a[href*="local-quotation"]'), null);
 });

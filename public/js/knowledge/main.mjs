@@ -71,6 +71,7 @@ function fail(reason){
   engine?.destroy({forget:true});engine=null;
   pending.clear(); snapshot={docs:[],sources:[],errors:[]};bySha.clear();hits=[];current=currentSource=null;
   document.querySelectorAll('dialog[open]').forEach(d=>d.close());
+  const artwork=$('empty')?.querySelector('svg');
   $('app').hidden=true;
   $('app').replaceChildren(); // never reveal stale DOM after a sign-out or a bfcache restore
   document.querySelectorAll('dialog').forEach(d=>d.remove());
@@ -78,8 +79,15 @@ function fail(reason){
   $('gate').hidden=false;
   $('gate').replaceChildren(el('p',t(reason)));
   const link=el('a',t('signin'));
-  link.href='/api/auth/google/start?return=%2Fknowledge.html&mode=login';
-  $('gate').append(reason==='signin'?link:button(t('retry'),()=>location.reload()));
+  const pc=new URLSearchParams(location.search).get('pc')==='1';
+  link.href='/api/auth/google/start?return='+encodeURIComponent(pc?'/knowledge.html?pc=1':'/knowledge.html')+'&mode=login';
+  if(reason==='signin'){
+    const copy=el('div');
+    link.className='signin';
+    copy.append(el('h1',t('library')),el('p',t('accountIntro')),link);
+    $('gate').className='welcome';
+    $('gate').replaceChildren(...(artwork?[artwork]:[]),copy);
+  }else $('gate').append(button(t('retry'),()=>location.reload()));
   document.documentElement.classList.remove('locked');
   owner=null;
 }
@@ -484,7 +492,8 @@ async function start(){
   try{
     const {connectLibrary}=await import('./local-engine.mjs');
     if(!owner)return;
-    engine=await connectLibrary({lang,owner,root:$('engine'),pendingLink:link,
+    engine=await connectLibrary({lang,owner,root:$('engine'),pendingLink:here?null:link,
+      async verifyOwner(){await verify();return !!owner&&!document.documentElement.classList.contains('locked');},
       onChange(active){
         $('browserLibrary').hidden=active;
         $('manage').hidden=active;
@@ -498,8 +507,7 @@ async function start(){
       else say(t(e.known?e.message:'unavailable'));
     }
   }
-  else if(link&&engine?.paired)await engine.open(link);
-  else if(link)say(t('unavailable'));
+  else if(link&&!engine?.paired)say(t('unavailable'));
   navigator.storage?.estimate().then(({usage,quota})=>{
     if(quota)$('storage').textContent=[usage,quota].map(v=>Math.round(v/1048576)+' MB').join(' / ');
   }).catch(()=>{});

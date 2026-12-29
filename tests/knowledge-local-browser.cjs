@@ -5,36 +5,70 @@ const {chromium}=require('playwright');
 const {spawn}=require('node:child_process');
 const {createInterface}=require('node:readline');
 const {once}=require('node:events');
-const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
+const fs=require('node:fs'),path=require('node:path');
 const {randomBytes}=require('node:crypto');
 const assert=require('node:assert/strict');
 const {smokeServerEnv,SMOKE_SERVER_BOOTSTRAP,waitForSmokeServer,waitForSmokeHealth}=require('../scripts/smoke-server-env');
 const live=process.argv.includes('--live');
 const secret=randomBytes(24).toString('hex');
-const dir=fs.mkdtempSync(path.join(os.tmpdir(),'knowledge-ui-'));
+const temp=path.join(__dirname,'..','.tmp');
+fs.mkdirSync(temp,{recursive:true});
+const dir=fs.mkdtempSync(path.join(temp,'knowledge-ui-'));
 const env={...smokeServerEnv(dir,0),AUTH_BOOTSTRAP_SECRET:secret,TTS_ENABLED:'false'};
-const site=spawn(process.execPath,['-e',SMOKE_SERVER_BOOTSTRAP],{env,stdio:['ignore','ignore','ignore','ipc'],windowsHide:true});
+// Send the ephemeral bridge port to this isolated server. Keep the navigation
+// a genuine loopback HTTP response (a browser-fulfilled document loses its
+// network address space). The CSP still grants only one specific local port.
+const fixtureBootstrap = `
+let fixturePort;
+process.on('message', args => {
+  if (Number.isInteger(args.fixturePort) && args.fixturePort > 1024 && args.fixturePort !== 47839) {
+    fixturePort = args.fixturePort;
+    process.send({fixtureConfigured:true});
+  }
+});
+const Response = require('node:http').ServerResponse;
+const setHeader = Response.prototype.setHeader;
+Response.prototype.setHeader = function(name,value) {
+  if (fixturePort && name.toLowerCase()==='content-security-policy' && this.req?.url==='/knowledge.html') {
+    value = value.replace('http://127.0.0.1:47839','http://127.0.0.1:'+fixturePort);
+  }
+  return setHeader.call(this,name,value);
+};
+`;
+const site=spawn(process.execPath,['-e',fixtureBootstrap+SMOKE_SERVER_BOOTSTRAP],{env,stdio:['ignore','ignore','ignore','ipc'],windowsHide:true});
 let engine,browser;
 async function main(){
   const base='http://127.0.0.1:'+await waitForSmokeServer(site,45000);
+  assert.notEqual(new URL(base).port,'47839');
   await waitForSmokeHealth(base,{timeoutMs:65000});
   engine=spawn('python',['-B','-u','tests/knowledge-local-serve.py',base,...(live?['--live']:[])],
-    {env:{...process.env,PYTHONUTF8:'1'},windowsHide:true,stdio:['pipe','pipe','inherit']});
+    {env:{...process.env,TEMP:dir,TMP:dir,TMPDIR:dir,PYTHONUTF8:'1'},windowsHide:true,stdio:['pipe','pipe','inherit']});
   const lines=createInterface({input:engine.stdout});
-  const code=await new Promise((resolve,reject)=>{
+  const {fixture:code,port}=await new Promise((resolve,reject)=>{
     const timer=setTimeout(()=>reject(Error('engine-start')),155000);
-    lines.on('line',line=>{const v=JSON.parse(line);if(v.fixture){clearTimeout(timer);resolve(v.fixture);}});
+    lines.on('line',line=>{const v=JSON.parse(line);if(v.fixture){clearTimeout(timer);resolve(v);}});
     engine.once('exit',()=>{clearTimeout(timer);reject(Error('engine-exit'));});
   });
-  browser=await chromium.launch({headless:true});
+  assert.ok(Number.isInteger(port)&&port>1024&&port<=65535&&port!==47839);
+  const configured=once(site,'message');
+  site.send({fixturePort:port});
+  assert.equal((await configured)[0].fixtureConfigured,true);
+  browser=await chromium.launch({headless:true,channel:process.env.LP_CHROME_CHANNEL||'chromium'});
   const context=await browser.newContext({locale:'ru-RU',serviceWorkers:'block'});
-  const local='http://127.0.0.1:47839';
+  const standard='http://127.0.0.1:47839';
+  const local='http://127.0.0.1:'+port;
   const violations=[];
   let active=false;
-  await context.route('**/*',route=>{
+  await context.route('**/*',async route=>{
     const r=route.request(),u=new URL(r.url());
+    if(u.port==='47839'){violations.push('reserved-client-port');return route.abort();}
+    if(!active&&u.origin===base&&r.method()==='GET'&&u.pathname==='/js/knowledge/local-engine.mjs'){
+      const response=await route.fetch({maxRedirects:0});
+      const body=(await response.text()).replace(standard,local);
+      return route.fulfill({status:response.status(),contentType:'text/javascript',body});
+    }
     if(u.origin===base&&(!active||r.method()==='GET'&&['/api/auth/me','/api/me/assistant'].includes(u.pathname)))return route.continue();
-    if(u.origin===local&&['OPTIONS','POST'].includes(r.method()))return route.continue();
+    if(u.origin===local&&engine.exitCode===null&&u.pathname.startsWith('/v1/')&&['OPTIONS','POST'].includes(r.method()))return route.continue();
     if(active)violations.push(r.resourceType());
     return route.abort();
   });

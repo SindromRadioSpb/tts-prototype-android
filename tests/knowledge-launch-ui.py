@@ -114,15 +114,20 @@ class Settings(unittest.TestCase):
 
     def test_pairing_expiry_and_one_time_use(self):
         access = SimpleNamespace(clock=lambda: 100, expires=700, lock=threading.Lock(), attempts=0,
-                                 code='synthetic', token=None, until=800)
+                                 code='synthetic', public_key=None, sessions={})
         self.assertEqual(ui.code_status(access), ('synthetic', 'code', '10:00'))
         access.attempts = 7
         self.assertEqual(ui.code_status(access), ('', 'expired', ''))
         access.code = ''
-        access.token = 'demo'
+        self.assertEqual(ui.code_status(access), ('', 'revoked', ''))
+        access.sessions = {'demo': (700, 100)}
+        self.assertEqual(ui.code_status(access), ('', 'temporary', ''))
+        access.public_key = 'test-only'
         self.assertEqual(ui.code_status(access), ('', 'paired', ''))
+        access.clock = lambda: 160
+        self.assertEqual(ui.code_status(access), ('', 'trusted', ''))
         access.clock = lambda: 801
-        self.assertEqual(ui.code_status(access), ('', 'expired', ''))
+        self.assertEqual(ui.code_status(access), ('', 'trusted', ''))
         lines = ui.status_lines({'pages': 100, 'embedded': 0}, True, True, lambda k: k)
         self.assertIn('words', lines)
         self.assertNotIn('ready', lines)
@@ -221,16 +226,30 @@ class WindowContract(unittest.TestCase):
             session = launch.return_value
             session.config = args()
             session.library.access = SimpleNamespace(lock=threading.Lock(), clock=lambda: 10, expires=610,
-                                                    token=None, code='synthetic', attempts=0, issue=Mock())
+                                                    public_key=None, sessions={}, code='synthetic', attempts=0,
+                                                    issue=Mock(), revoke_all=Mock())
             session.library.status.return_value = {'state': 'running', 'done': 1, 'total': 2}
             window.start()
             window.poll()
             launch.assert_called_once()
+            window.open_library()
+            browser.open_new_tab.assert_called_once_with('https://linguistpro.kolosei.com/knowledge.html?pc=1')
             window.toggle()
             window.poll()
             session.library.operate.assert_called_once_with('pause', {})
+            fake.messagebox.askyesno.return_value = False
             window.renew()
+            window.revoke()
+            session.library.access.issue.assert_not_called()
+            session.library.access.revoke_all.assert_not_called()
+            fake.messagebox.askyesno.return_value = True
+            window.renew()
+            window.poll()
             session.library.access.issue.assert_called_once()
+            window.revoke()
+            window.poll()
+            session.library.access.revoke_all.assert_called_once()
+            session.close.assert_not_called()
             fake.messagebox.askyesnocancel.return_value = None
             window.close()
             session.close.assert_not_called()
