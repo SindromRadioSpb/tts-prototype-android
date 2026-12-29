@@ -172,13 +172,14 @@ class Library:
         if not ready and self.engine.neural and time.monotonic()-self.last_attempt>90:
             self.last_attempt=time.monotonic()
             self.engine.neural.start()
-        state='idle'
-        if text.get('state')=='running' or (self.folder/'scan-request').exists():state='running'
+        files_busy=text.get('state')=='running' or (self.folder/'scan-request').exists()
+        state='running' if files_busy else 'idle'
         if (ocr.get('state') in ('running','ready') and time.time()-ocr.get('at',0)<150) or (
             neural.get('state') in ('loading','indexing','waiting-gpu') and time.time()-neural.get('updated',0)<150):state='running'
         if self.ensure_jobs and self.ensure_jobs.failed:state='error'
         if (self.folder/'paused').exists() or text.get('state')=='paused':state='paused'
-        return dict(state=state,done=done,total=sum(counts.values()),documents=documents,pages=pages,
+        if not files_busy and (ocr.get('state')=='error' or neural.get('state')=='failed'):state='error'
+        return dict(state=state,filesBusy=files_busy,done=done,total=sum(counts.values()),documents=documents,pages=pages,
                     errors=counts.get('error',0),duplicates=max(0,counts.get('ready',0)-documents),
                     ocrPages=recognized,ocrPending=backlog,ocrReview=max(0,considered-(new if rivok else recognized)),
                     ocrFastPages=fast,ocrRivokPages=new,ocrProcessed=considered,ocrModel=ocr_model,
@@ -309,7 +310,13 @@ class Handler(BaseHTTPRequestHandler):
         self.send(403,{'ok':False,'error':'access'})
 
     def do_POST(self):
-        if not self.authorized_origin():return self.send(403,{'ok':False,'error':'access'})
+        if not self.authorized_origin():
+            # Drain only a tiny, explicitly framed body. Closing with unread
+            # bytes can turn the denial into a TCP reset on Windows.
+            size=self.headers.get('Content-Length','')
+            if not self.headers.get('Transfer-Encoding') and size.isascii() and size.isdecimal() and len(size)<=4 and int(size)<8192:
+                self.rfile.read(int(size))
+            return self.send(403,{'ok':False,'error':'access'})
         try:
             if self.headers.get_content_type()!='application/json' or self.headers.get('Transfer-Encoding') or len(self.headers.get_all('Content-Length',[]))!=1:
                 raise ValueError('invalid')

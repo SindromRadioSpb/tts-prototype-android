@@ -66,7 +66,7 @@ pause|Пауза|Pause|השהיה
 resume|Продолжить|Resume|המשך
 scan|Обновить индекс|Update index|עדכון האינדקס
 files|Файлы|Files|קבצים
-pages|Страницы|Pages|עמודים
+pages|Страницы и абзацы|Pages and paragraphs|עמודים ופסקאות
 documents|Документы|Documents|מסמכים
 errors|Ошибки|Errors|שגיאות
 duplicates|Дубликаты|Duplicates|כפילויות
@@ -506,12 +506,17 @@ class Window:
         name = {'running': 'processing', 'indexing': 'processing', 'paused': 'paused',
                 'error': 'error', 'idle': 'idle'}.get(stage, 'waiting')
         self.phase.configure(text=self.t(name))
-        self.bar.configure(maximum=max(1, status.get('total', 0)), value=status.get('done', 0))
+        if not status.get('filesBusy',True) and status.get('ocrPending',0)>0 and self.active.config.models:
+            self.bar.configure(maximum=max(1,status.get('ocrProcessed',0)+status['ocrPending']),value=status.get('ocrProcessed',0))
+        elif not status.get('filesBusy',True) and status.get('neuralPending',0)>0 and self.active.config.model:
+            self.bar.configure(maximum=max(1,status.get('embedded',0)+status['neuralPending']),value=status.get('embedded',0))
+        else:
+            self.bar.configure(maximum=max(1, status.get('total', 0)), value=status.get('done', 0))
         config = self.active.config
         self.summary.configure(text=status_lines(status, config.model, config.models, self.t))
         self.pause.configure(text=self.t('resume' if stage == 'paused' else 'pause'))
         if not self.waiting:
-            self.scan.configure(state='disabled' if name in ('processing', 'paused') else 'normal')
+            self.scan.configure(state='disabled' if status.get('filesBusy',name=='processing') or name=='paused' else 'normal')
 
     def renew(self):
         self.active.library.access.issue()

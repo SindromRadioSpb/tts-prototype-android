@@ -77,8 +77,8 @@ class Jobs:
             rivok=bool(a.models and (a.models/'heb_rivok.traineddata').is_file())
             if a.models:text+=['--await-ocr']
             if rivok:text+=['--rivok']
-            rescan=(folder/'scan-request').exists()
-            if rescan or not locked(folder,'writer.lock'):
+            # Only the writer owns its progress markers while a scan is live.
+            if not locked(folder,'writer.lock'):
                 for name in ('source-complete','text-complete'):
                     (folder/name).unlink(missing_ok=True)
             start('text','writer.lock',text)

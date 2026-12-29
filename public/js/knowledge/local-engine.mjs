@@ -30,7 +30,7 @@ idle|Индекс на компьютере|Index on this PC|אינדקס במח
 failed|Индексация прервалась. Проверьте программу на ПК.|Indexing stopped. Check the PC app.|המפתוח נעצר. בדקו את התוכנה במחשב.
 start|Обновить индекс|Update index|עדכון האינדקס
 check|Проверить связь|Check connection|בדיקת חיבור
-pages|Страницы|Pages|עמודים
+pages|Страницы и абзацы|Pages and paragraphs|עמודים ופסקאות
 files|Файлы|Files|קבצים
 model|Поиск по смыслу|Semantic search|חיפוש לפי משמעות
 noModel|Работает поиск по словам. Нейросетевая модель недоступна.|Word search is available. The neural model is unavailable.|אפשר לחפש לפי מילים. המודל העצבי אינו זמין.
@@ -465,14 +465,14 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
     const running = ['running', 'indexing'].includes(data.state);
     const paused = data.state === 'paused';
     statusText.textContent = t(running ? 'running' : paused ? 'paused' : data.state === 'error' ? 'failed' : 'idle');
-    scan.hidden = running || paused;
-    pause.hidden = !scan.hidden;
+    scan.hidden = (data.filesBusy ?? running) || paused;
+    pause.hidden = !running && !paused;
     pause.textContent = t(paused ? 'resume' : 'pause');
     pause.disabled = scan.disabled = scanBusy;
     summary.textContent = line(t('documents') + ' ' + count(data.documents), t('pages') + ' ' + count(data.pages),
       data.total > 0 && t('files') + ' ' + ratio(data.done, data.total),
       data.errors > 0 && t('errors') + ' ' + count(data.errors));
-    progress.hidden = !running && !paused;
+    progress.hidden = !(data.filesBusy ?? running) && !paused || data.done===data.total;
     if (data.total > 0) { progress.max = data.total; progress.value = data.done || 0; }
     else progress.removeAttribute('value');
     const semantic = !!data.model && data.embedded > 0;
@@ -484,6 +484,7 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
       : data.ocrLanguages?.length ? data.ocrLanguages.join(' + ') : '');
     ocrInfo.hidden = !(ocrName || data.ocrPages || data.ocrPending || data.ocrReview);
     ocrInfo.textContent = line(ocrName ? 'OCR · ' + ocrName : t('ocrOff'),
+      data.ocrProcessed > 0 && t('ocrProcessed') + ' ' + ratio(data.ocrProcessed,data.ocrProcessed + data.ocrPending),
       data.ocrPending > 0 && t('ocrQueue') + ' ' + count(data.ocrPending),
       data.ocrReview > 0 && t('ocrReview') + ' ' + count(data.ocrReview));
     const info = ['errors', 'duplicates', 'ocrPages', 'ocrRivokPages', 'ocrFastPages', 'ocrProcessed',
