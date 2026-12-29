@@ -82,6 +82,14 @@ jobs:
           node tests/knowledge-backup-browser.mjs
           node scripts/premium/knowledge-browser-smoke.cjs
           node tests/knowledge-lesson-browser.cjs
+          python -B tests/knowledge-local.py
+          python -B tests/knowledge-neural.py
+          python -B tests/knowledge-revisions.py
+          python -B tests/knowledge-launch-ui.py
+          node tests/knowledge-engine-browser.cjs
+          node tests/knowledge-local-browser.cjs
+          node tools/knowledge-local/package.cjs .tmp/knowledge-local.zip
+          python -B tests/knowledge-portable.py .tmp/knowledge-local.zip
 
       - name: Published lesson revision continuity (disposable OPFS)
         run: node --test tests/publicStructuralOpfs.test.js

@@ -415,7 +415,11 @@ app.use((req, res, next) => {
   res.setHeader("Permissions-Policy", isSpeakingShell || isPracticeShell ? "camera=(), microphone=(self), geolocation=(), browsing-topics=()" : isPronunciationShell
     ? "camera=(), microphone=(self), geolocation=(), browsing-topics=(), local-network-access=(self), local-network=(self), loopback-network=(self)"
     : "camera=(), microphone=(), geolocation=(), browsing-topics=()");
-  if (req.path === '/knowledge.html' || req.path.startsWith('/js/knowledge/') || req.path.startsWith('/knowledge-vendor/')) {
+  if (req.path === '/knowledge.html') {
+    res.setHeader('Referrer-Policy','no-referrer');
+    res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=(), local-network-access=(self), local-network=(self), loopback-network=(self)');
+    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self' http://127.0.0.1:47839; img-src 'self' blob:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'");
+  } else if (req.path === '/knowledge-setup.html' || req.path.startsWith('/js/knowledge/') || req.path.startsWith('/knowledge-vendor/')) {
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'");
   } else if (CSP_REPORT_ONLY_ENABLED && !isPlanShell && !isSupportPage && !isPracticeShell && !isSpeakingShell && !isMiniappShell && !isAgentAccessShell && !isPronunciationShell) {

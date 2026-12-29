@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Моя библиотека · LinguistPro</title>
+<link rel="stylesheet" href="/css/knowledge.css">
+<link rel="stylesheet" href="/css/knowledge-setup.css">
+<script type="module" src="/js/knowledge/setup.mjs"></script>
+</head>
+<body>
+<header>
+  <nav>
+    <a class="brand" href="/library.html">LinguistPro</a>
+    <a href="/knowledge.html" data-key="library"></a>
+    <select id="language" aria-label="Language"><option value="ru">РУ</option><option value="en">EN</option><option value="he">עב</option></select>
+  </nav>
+</header>
+<main>
+  <section class="intro">
+    <div>
+      <small dir="ltr">LinguistPro · Windows</small>
+      <h1 data-key="title"></h1>
+      <p data-key="intro"></p>
+      <a class="download" href="/download/knowledge-local.zip" download="LinguistPro-Knowledge.zip" id="download">
+        <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2" stroke-linecap="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>
+        <span data-key="download"></span>
+      </a>
+      <small id="platform" data-key="package"></small>
+    </div>
+    <aside>
+      <h2 data-key="before"></h2>
+      <ul><li data-key="python"></li><li data-key="node"></li><li data-key="optional"></li></ul>
+    </aside>
+  </section>
+  <ol class="steps">
+    <li>
+      <h2 data-key="stepOne"></h2>
+      <p data-key="unzip"></p>
+      <p data-key="pick"></p>
+      <details>
+        <summary data-key="csv"></summary>
+        <p data-key="csvFields"></p>
+        <code dir="ltr">status;id;title;local;sha256</code>
+        <p data-key="rows"></p>
+        <p data-key="relative"></p>
+      </details>
+    </li>
+    <li>
+      <h2 data-key="stepTwo"></h2>
+      <p data-key="plain"></p>
+      <details>
+        <summary data-key="neural"></summary>
+        <p data-key="neuralHelp"></p>
+        <a href="https://huggingface.co/intfloat/multilingual-e5-large-instruct/tree/274baa43b0e13e37fafa6428dbc7938e62e5c439" target="_blank" rel="noopener noreferrer" dir="ltr">intfloat/multilingual-e5-large-instruct ↗</a>
+        <p data-key="fileHelp"></p>
+        <code dir="ltr">config.json
+model.safetensors
+tokenizer.json
+tokenizer_config.json
+special_tokens_map.json
+sentencepiece.bpe.model</code>
+        <p data-key="compute"></p>
+      </details>
+      <details>
+        <summary data-key="ocr"></summary>
+        <p data-key="ocrHelp"></p>
+        <a id="rivokDownload" href="https://huggingface.co/Rivok/tesseract-heb-rivok/resolve/main/tessdata/heb_rivok.traineddata" target="_blank" rel="noopener noreferrer" data-key="rivokDownload"></a>
+        <p data-key="languages"></p>
+        <p data-key="ocrCaution"></p>
+        <small dir="ltr">
+          <a href="https://huggingface.co/Rivok/tesseract-heb-rivok" target="_blank" rel="noopener noreferrer">heb_rivok · Rivok Labs ↗</a>
+          · <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0 ↗</a>
+        </small>
+        <details>
+          <summary data-key="checksum"></summary>
+          <code dir="ltr">heb_rivok.traineddata · SHA-256
+48119fd81f779b3644103b5726f7e08bedfd33cc7f34fa33e13d8cc13ec56d3e</code>
+          <p data-key="hashHelp"></p>
+        </details>
+        <details>
+          <summary data-key="legacy"></summary>
+          <p data-key="legacyHelp"></p>
+          <a href="https://github.com/tesseract-ocr/tessdata_fast/tree/4.1.0" target="_blank" rel="noopener noreferrer" dir="ltr">Tesseract · tessdata_fast 4.1.0 ↗</a>
+        </details>
+      </details>
+    </li>
+    <li>
+      <h2 data-key="stepThree"></h2>
+      <p data-key="connect"></p>
+      <p data-key="permission"></p>
+      <a class="back" href="/knowledge.html" data-key="open"></a>
+    </li>
+  </ol>
+  <section class="privacy">
+    <h2 data-key="after"></h2>
+    <p data-key="usage"></p>
+    <p data-key="pause"></p>
+    <details>
+      <summary data-key="storage"></summary>
+      <p data-key="folder"></p>
+      <code dir="ltr">%LOCALAPPDATA%\LinguistPro\Knowledge\&lt;profile&gt;</code>
+      <p data-key="safe"></p>
+    </details>
+  </section>
+  <noscript>Включите JavaScript для просмотра инструкции. · Enable JavaScript to read the guide. · יש להפעיל JavaScript כדי לקרוא את המדריך.</noscript>
+</main>
+</body>
+</html>

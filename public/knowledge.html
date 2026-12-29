@@ -7,6 +7,7 @@
 <title>Моя библиотека · LinguistPro</title>
 <link rel="stylesheet" href="/css/knowledge.css">
 <link rel="stylesheet" href="/css/knowledge-lesson.css">
+<link rel="stylesheet" href="/css/knowledge-engine.css">
 <script type="module" src="/js/knowledge/main.mjs"></script>
 </head>
 <body>
@@ -18,6 +19,8 @@
 <div class="actions"><button id="manage" data-t="manage"></button><button class="primary" id="add" data-t="add"></button></div></div>
 <div id="notice" role="status" hidden></div>
 <div id="progress" hidden><div class="row"><span id="task"></span><button id="pause" data-t="pause"></button><button id="cancel" data-t="cancel"></button></div><progress></progress><small id="stats"></small></div>
+<section id="engine"></section>
+<div id="browserLibrary">
 <section id="empty" hidden>
 <svg viewBox="0 0 260 188" aria-hidden="true">
 <ellipse cx="128" cy="166" rx="112" ry="9" fill="#27483f" opacity=".09"/>
@@ -39,6 +42,7 @@
 <div class="row"><h2 id="resultTitle" role="status"></h2><button id="research" hidden data-t="research"></button></div>
 <small id="explain"></small><div id="results"></div><button hidden id="more" data-t="more"></button>
 </section>
+</div>
 </div>
 </main>
 <dialog id="settings" aria-labelledby="sourceTitle">

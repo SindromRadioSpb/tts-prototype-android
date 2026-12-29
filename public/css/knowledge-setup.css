@@ -1,0 +1,57 @@
+main { max-width: 980px; overflow-wrap: anywhere; }
+main a { font-weight: 650; text-decoration: underline; text-underline-offset: 3px; }
+main h1 { margin-top: 8px; font-size: clamp(32px,4vw,46px); }
+main h2 { font-size: clamp(21px,3.3vw,26px); }
+.intro { display: grid; grid-template-columns: 1.35fr 1fr; align-items: center; gap: clamp(24px,6vw,64px); }
+.intro > div > small { color: var(--accent); font-weight: 600; }
+.intro p { font-size: 18px; line-height: 1.5; }
+.intro #platform { display: block; color: var(--muted); font-weight: 400; margin-top: 10px; }
+.intro aside { border-radius: 18px; padding: 24px; background: var(--wash); }
+.intro aside h2 { font-size: 21px; }
+.intro ul { margin: 16px 0 0; padding-inline-start: 21px; }
+.intro li+li { margin-top: 8px; }
+.intro li::marker { color: var(--accent); }
+.download, .back { display: inline-flex; min-height: 46px; padding: 10px 18px; border-radius: 12px; align-items: center; gap: 10px; text-decoration: none; }
+.download { color: var(--surface); background: var(--accent); }
+.back { color: var(--accent); border: 1px solid var(--accent); }
+.steps { list-style: none; padding: 0; margin: 40px auto 0; counter-reset: step; }
+.steps > li {
+  counter-increment: step;
+  border-top: 1px solid var(--line);
+  position: relative;
+  padding-block: 30px;
+  padding-inline-start: 68px;
+}
+.steps > li::before {
+  content: counter(step);
+  position: absolute;
+  inset-inline-start: 0;
+  top: 25px;
+  display: grid;
+  place-items: center;
+  color: var(--accent);
+  background: var(--wash);
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  font-size: 21px;
+  font-weight: 650;
+}
+.steps li > p { max-width: 73ch; }
+.steps details { border: 1px solid var(--line); background: var(--surface); border-radius: 12px; padding: 0 18px; margin-top: 10px; }
+.steps details[open], .privacy details[open] { padding-bottom: 18px; }
+details p:last-child { margin-bottom: 0; }
+details summary { min-height: 44px; }
+details code { display: block; white-space: pre-wrap; background: var(--paper); border-radius: 8px; padding: 14px; line-height: 1.6; }
+.privacy { padding: 24px; border-radius: 16px; border: 1px solid var(--line); background: var(--surface); }
+@media(max-width:680px) {
+  .intro { grid-template-columns: minmax(0,1fr); }
+  .intro aside, .privacy { padding: 18px; }
+  .intro p { font-size: 16px; }
+  .steps { margin-top: 24px; }
+  .steps > li { padding: 22px 0; }
+  .steps > li::before { width: 32px; height: 32px; font-size: 17px; top: 22px; }
+  .steps h2 { padding-inline-start: 44px; min-height: 32px; display: flex; align-items: center; }
+  .steps details { padding-inline: 12px; }
+  .download,.back { width: 100%; justify-content: center; }
+}

@@ -69,7 +69,8 @@ function pageRow(row, doc, n) {
     if (needsOcr === true) page.needsOcr = true;
     if (ocr) {
       check(!needsOcr && Array.isArray(ocr) && ocr.length > 0 && ocr.length <= 4);
-      page.ocr = ocr.map(code => string(code,/^[a-z]{3}$/));
+      check(!ocr.includes("heb_rivok") || ocr.length === 1);
+      page.ocr = ocr.map(code => string(code,/^(?:[a-z]{3}|heb_rivok)$/));
       check(typeof originalLayer === "string" && originalLayer.length <= 512 * 1024);
       page.originalLayer = originalLayer;
     }

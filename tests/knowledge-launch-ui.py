@@ -1,0 +1,245 @@
+"""Run python -B tests/knowledge-launch-ui.py. All I/O, windows and jobs are fakes."""
+import importlib.util
+import json
+from pathlib import Path
+from types import SimpleNamespace
+import sys
+import threading
+import unittest
+from unittest.mock import MagicMock, Mock, patch
+
+HERE = Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location('library_launcher', HERE / 'tools/knowledge-local/launch.py')
+ui = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(ui)
+DUMMY = HERE / '.tmp' / 'fictional-only'
+BOOKS = DUMMY / 'books'
+DATA = DUMMY / 'private'
+MODEL = DUMMY / 'model'
+PYTHON = DUMMY / 'venv' / 'python.exe'
+OCR = DUMMY / 'ocr'
+
+
+def values(**changes):
+    return {'root': str(BOOKS), 'catalog': '', 'model': str(MODEL), 'interpreter': str(PYTHON),
+            'models': str(OCR), 'device': 'cuda', 'workers': '2', 'semantic': True, 'ocr': True, **changes}
+
+
+def args():
+    return SimpleNamespace(data=DATA, root=BOOKS, catalog=DATA / 'folder.csv', model=MODEL,
+                           interpreter=PYTHON, models=OCR, device='cuda', workers=2)
+
+
+class Settings(unittest.TestCase):
+    @patch.object(Path, 'is_dir', return_value=True)
+    @patch.object(Path, 'is_file', return_value=True)
+    def test_paths_and_optional_models(self, file, directory):
+        with patch.object(Path, 'open'), patch.object(ui.hashlib, 'file_digest') as digest:
+            digest.return_value.hexdigest.return_value = ui.RIVOK_SHA256
+            folder = ui.checked(values(), DATA, {})
+        self.assertEqual(folder.root, BOOKS)
+        self.assertEqual(folder.catalog, folder.data / 'folder.csv')
+        self.assertFalse(folder.data.is_relative_to(BOOKS))
+        self.assertEqual(folder.workers, 2)
+        self.assertEqual(folder.model, MODEL)
+        self.assertEqual(folder.interpreter, PYTHON)
+        self.assertEqual(folder.models, OCR)
+        plain = ui.checked(values(semantic=False, ocr=False), DATA, {})
+        self.assertIsNone(plain.model)
+        self.assertIsNone(plain.models)
+        self.assertIsNone(plain.interpreter)
+        self.assertEqual(folder.data, plain.data)
+        csv = BOOKS / 'list.csv'
+        initial = {'data': str(DATA / 'custom'), 'catalog': str(csv)}
+        known = ui.checked(values(root='', catalog=str(csv), ocr=False), DATA, initial)
+        self.assertIsNone(known.root)
+        self.assertEqual(known.catalog, csv)
+        self.assertEqual(known.data, DATA / 'custom')
+        other = ui.checked(values(root='', catalog=str(BOOKS / 'next.csv'), ocr=False), DATA, initial)
+        self.assertNotEqual(other.data, known.data)
+
+    @patch.object(Path, 'is_dir', return_value=True)
+    @patch.object(Path, 'is_file', return_value=True)
+    def test_profile_safety(self, file, directory):
+        with self.assertRaisesRegex(ui.SetupError, 'badData'):
+            ui.checked(values(), BOOKS / 'index', {})
+        with self.assertRaisesRegex(ui.SetupError, 'badData'):
+            ui.checked(values(), DATA, {'root': str(BOOKS), 'data': str(BOOKS)})
+        with self.assertRaisesRegex(ui.SetupError, 'badData'):
+            ui.checked(values(), DATA, {'root': str(BOOKS), 'data': str(DUMMY)})
+        with self.assertRaisesRegex(ui.SetupError, 'choose'):
+            ui.checked(values(root='', catalog='relative.csv'), DATA, {})
+        with self.assertRaisesRegex(ui.SetupError, 'badModel'):
+            ui.checked(values(interpreter=str(DUMMY / 'other.exe')), DATA, {})
+        file.side_effect = lambda: False
+        with self.assertRaisesRegex(ui.SetupError, 'badOcr'):
+            ui.checked(values(semantic=False), DATA, {})
+
+    @patch.object(Path, 'is_dir', return_value=True)
+    def test_ocr_profile_choices_are_local_and_fail_closed(self, directory):
+        for names in [{'heb_rivok.traineddata'}, {'heb_rivok.traineddata', 'heb.traineddata', 'eng.traineddata'},
+                      {'heb.traineddata'}, {'eng.traineddata'}, {'heb_rivok_lite.traineddata'}]:
+            with self.subTest(names=names), patch.object(Path, 'is_file', lambda p: p.name in names), \
+                    patch.object(Path, 'open'), patch.object(ui.hashlib, 'file_digest') as digest:
+                digest.return_value.hexdigest.return_value = ui.RIVOK_SHA256
+                if 'heb_rivok.traineddata' in names:
+                    self.assertEqual(ui.checked(values(semantic=False), DATA, {}).models, OCR)
+                    digest.assert_called_once()
+                    digest.return_value.hexdigest.return_value = '0' * 64
+                    with self.assertRaisesRegex(ui.SetupError, 'badRivok'):
+                        ui.checked(values(semantic=False), DATA, {})
+                elif 'heb.traineddata' in names:
+                    self.assertEqual(ui.checked(values(semantic=False), DATA, {}).models, OCR)
+                    digest.assert_not_called()
+                else:
+                    with self.assertRaisesRegex(ui.SetupError, 'badOcr'):
+                        ui.checked(values(semantic=False), DATA, {})
+        self.assertEqual(ui.RIVOK_SHA256, '48119fd81f779b3644103b5726f7e08bedfd33cc7f34fa33e13d8cc13ec56d3e')
+        lines = ui.status_lines({'ocrModel': 'Rivok Hebrew 2.2', 'ocrProcessed': 80, 'ocrRivokPages': 70,
+                                 'ocrFastPages': 15, 'ocrPending': 6, 'ocrReview': 10}, False, True, lambda k: k)
+        for part in ['Rivok Hebrew 2.2 70', 'retained 15', 'processed 80', 'pending 6', 'review 10']:
+            self.assertIn(part, lines)
+
+    def test_flat_json_is_not_executable_or_a_token_store(self):
+        profile = ui.preferences(args(), 'he')
+        raw = json.dumps({**profile, 'start': True, 'token': 'synthetic', 'code': 'synthetic'})
+        with patch.object(Path, 'stat', return_value=SimpleNamespace(st_size=len(raw))), \
+                patch.object(Path, 'read_text', return_value=raw):
+            self.assertEqual(ui.load_profile(DATA / 'private.json'), profile)
+        self.assertEqual(set(profile), {*ui.FIELDS, 'device', 'workers', 'lang'})
+        self.assertEqual(set(ui.LANG), {'ru', 'en', 'he'})
+        for key in ui.TEXT:
+            self.assertEqual(set(ui.TEXT[key]), set(ui.LANG))
+            self.assertTrue(all(ui.TEXT[key].values()))
+
+    def test_pairing_expiry_and_one_time_use(self):
+        access = SimpleNamespace(clock=lambda: 100, expires=700, lock=threading.Lock(), attempts=0,
+                                 code='synthetic', token=None, until=800)
+        self.assertEqual(ui.code_status(access), ('synthetic', 'code', '10:00'))
+        access.attempts = 7
+        self.assertEqual(ui.code_status(access), ('', 'expired', ''))
+        access.code = ''
+        access.token = 'demo'
+        self.assertEqual(ui.code_status(access), ('', 'paired', ''))
+        access.clock = lambda: 801
+        self.assertEqual(ui.code_status(access), ('', 'expired', ''))
+        lines = ui.status_lines({'pages': 100, 'embedded': 0}, True, True, lambda k: k)
+        self.assertIn('words', lines)
+        self.assertNotIn('ready', lines)
+
+
+class BridgeContract(unittest.TestCase):
+    def setUp(self):
+        self.jobs = Mock()
+        self.bridge = Mock()
+        self.library = Mock()
+        self.save = Mock()
+        mocks = [
+            patch.dict(sys.modules, {'jobs': SimpleNamespace(Jobs=self.jobs),
+                                     'bridge': SimpleNamespace(Bridge=self.bridge, Library=self.library),
+                                     'catalog_db': SimpleNamespace(atom=self.save)}),
+            patch.object(Path, 'mkdir'),
+            patch.object(ui.shutil, 'which', return_value='node'),
+            patch.object(ui.subprocess, 'run', return_value=SimpleNamespace(stdout='v22.1.0')),
+            patch.object(importlib.util, 'find_spec', return_value=object()),
+            patch.object(ui.threading, 'Thread'),
+        ]
+        for mock in mocks:
+            mock.start()
+            self.addCleanup(mock.stop)
+
+    def test_cpu_search_gpu_index_and_keep_jobs(self):
+        config = args()
+        window = ui.launch(config, DATA, 'ru')
+        self.jobs.assert_called_once_with(config)
+        self.jobs.return_value.start.assert_called_once()
+        self.library.assert_called_once_with(config.data, config.catalog, config.model, config.interpreter,
+                                              device='cpu', ensure_jobs=window.jobs, source_root=BOOKS)
+        self.assertEqual(config.device, 'cuda')
+        self.save.assert_called_once_with(DATA / 'last-choice.json', ui.preferences(config, 'ru'))
+        window.close(True)
+        window.server.shutdown.assert_called_once()
+        window.server.server_close.assert_called_once()
+        window.jobs.stop.assert_not_called()
+
+    def test_stop_and_busy_port(self):
+        self.bridge.side_effect = OSError()
+        with self.assertRaisesRegex(ui.SetupError, 'busy'):
+            ui.launch(args(), DATA, 'en')
+        self.jobs.assert_not_called()
+        self.save.assert_not_called()
+        self.bridge.side_effect = None
+        window = ui.launch(args(), DATA, 'en')
+        window.close(False)
+        window.jobs.stop.assert_called_once()
+        window.server.server_close.assert_called_once()
+
+    def test_storage_failure_does_not_start_background_tasks(self):
+        self.save.side_effect = PermissionError()
+        with self.assertRaises(PermissionError):
+            ui.launch(args(), DATA, 'en')
+        self.jobs.assert_not_called()
+        self.bridge.return_value.server_close.assert_called_once()
+
+    def test_no_install_or_activation_for_old_node(self):
+        ui.subprocess.run.return_value.stdout = 'v18.0.0'
+        with self.assertRaisesRegex(ui.SetupError, 'dependencies'):
+            ui.launch(args(), DATA, 'he')
+        self.jobs.assert_not_called()
+        self.bridge.assert_not_called()
+        self.save.assert_not_called()
+
+
+class FakeVar:
+    def __init__(self, value):
+        self.value = value
+
+    def get(self):
+        return self.value
+
+    def set(self, value):
+        self.value = value
+
+
+class WindowContract(unittest.TestCase):
+    def test_no_display_no_activation_until_click_and_explicit_exit(self):
+        fake = MagicMock()
+        fake.StringVar = fake.BooleanVar = FakeVar
+        fake.ttk.Style.return_value.theme_names.return_value = ('clam',)
+        root = MagicMock()
+        root.winfo_screenwidth.return_value = 1200
+        root.winfo_screenheight.return_value = 840
+        with patch.dict(sys.modules, {'tkinter': fake}), patch.object(ui, 'launch') as launch, \
+                patch.object(ui, 'checked', return_value=args()), patch.object(ui, 'webbrowser') as browser, \
+                patch.object(ui.threading, 'Thread', side_effect=lambda target, **_: SimpleNamespace(start=target)):
+            for lang in ui.LANG:
+                window = ui.Window(root, DATA, ui.preferences(args(), lang))
+                self.assertEqual(window.side == 'right', lang == 'he')
+                self.assertFalse(window.active)
+            launch.assert_not_called()
+            browser.open_new_tab.assert_not_called()
+            session = launch.return_value
+            session.config = args()
+            session.library.access = SimpleNamespace(lock=threading.Lock(), clock=lambda: 10, expires=610,
+                                                    token=None, code='synthetic', attempts=0, issue=Mock())
+            session.library.status.return_value = {'state': 'running', 'done': 1, 'total': 2}
+            window.start()
+            window.poll()
+            launch.assert_called_once()
+            window.toggle()
+            window.poll()
+            session.library.operate.assert_called_once_with('pause', {})
+            window.renew()
+            session.library.access.issue.assert_called_once()
+            fake.messagebox.askyesnocancel.return_value = None
+            window.close()
+            session.close.assert_not_called()
+            fake.messagebox.askyesnocancel.return_value = True
+            window.close()
+            window.poll()
+            session.close.assert_called_once_with(True)
+            root.destroy.assert_called_once()
+
+
+if __name__ == '__main__':
+    unittest.main()
