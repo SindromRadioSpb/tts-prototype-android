@@ -73,6 +73,7 @@ function fail(reason){
   $('app').hidden=true;
   $('app').replaceChildren(); // never reveal stale DOM after a sign-out or a bfcache restore
   document.querySelectorAll('dialog').forEach(d=>d.remove());
+  document.body.classList.remove('modal-open');
   $('gate').hidden=false;
   $('gate').replaceChildren(el('p',t(reason)));
   const link=el('a',t('signin'));
@@ -97,7 +98,7 @@ async function verify(){
   await checking;
 }
 document.addEventListener('visibilitychange',()=>{
-  if(document.hidden)document.documentElement.classList.add('locked');
+  if(document.hidden&&owner)document.documentElement.classList.add('locked');
   else verify();
 });
 addEventListener('pagehide',()=>document.documentElement.classList.add('locked'));

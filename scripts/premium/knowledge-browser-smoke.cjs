@@ -1,6 +1,7 @@
 'use strict';
 // Usage: node scripts/premium/knowledge-browser-smoke.cjs. Optional
-// LP_KNOWLEDGE_DOCS=1000 LP_KNOWLEDGE_LINES=50. All materials are generated,
+// LP_KNOWLEDGE_PERSISTENT=1 LP_KNOWLEDGE_DOCS=6315 LP_KNOWLEDGE_LINES=54.
+// Use ordinary disk-backed storage for scale tests. All materials are generated,
 // the server has a fresh test DB, and all external traffic is blocked.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -10,10 +11,18 @@ const { randomBytes } = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
 const JSZip = require('jszip');
+const root = path.resolve(__dirname,'../..');
+const persistent = process.env.LP_KNOWLEDGE_PERSISTENT === '1';
+if (persistent) {
+  // Playwright owns and removes the temporary Chromium profile. Never point
+  // it at an existing browser profile, even for a disk-backed measurement.
+  const scratch = path.join(root,'.tmp','knowledge-bench');
+  fs.mkdirSync(scratch,{recursive:true});
+  process.env.TEMP=process.env.TMP=process.env.TMPDIR=scratch;
+}
 const { chromium } = require('playwright');
 const { smokeServerEnv, SMOKE_SERVER_BOOTSTRAP, waitForSmokeServer, waitForSmokeHealth } = require('../smoke-server-env');
 const { REQUIRED_CONSENT_VERSION } = require('../../db/learnerArtifactsRepo');
-const root = path.resolve(__dirname,'../..');
 const count = Number(process.env.LP_KNOWLEDGE_DOCS || 120);
 const lines = Number(process.env.LP_KNOWLEDGE_LINES || 3);
 assert.ok(Number.isInteger(count) && count >= 120 && count <= 7000);
@@ -30,7 +39,8 @@ const bootstrap = SMOKE_SERVER_BOOTSTRAP + [
   '});',
 ].join('\n');
 const child = spawn(process.execPath,['-e',bootstrap],{cwd:root,env,stdio:['ignore','ignore','pipe','ipc'],windowsHide:true});
-let browser, base, page, log='';
+let browser, base, page, desktop, log='';
+const launchOptions=process.env.LP_TEST_CHROME?{channel:'chrome',headless:true}:{headless:true};
 child.stderr.on('data',chunk => { log=(log+chunk).slice(-2000); });
 const marker = 'localonly'+randomBytes(8).toString('hex');
 const passage = 'מפעלי תעשיית הנייר בישראל משתמשים במים. '+marker;
@@ -94,7 +104,7 @@ async function corpus() {
 const leaks=[], errors=[], writes=[];
 let observe=false;
 async function device(mobile=false) {
-  const context=await browser.newContext({locale:'ru-RU',serviceWorkers:'block',
+  const context=(!mobile && desktop) || await browser.newContext({locale:'ru-RU',serviceWorkers:'block',
     ...(mobile?{viewport:{width:390,height:844},isMobile:true,hasTouch:true}:{})});
   await context.route('**/*',route=>{
     const r=route.request(),url=r.url();
@@ -208,7 +218,8 @@ async function directoryChecks(phone) {
 async function main() {
   base='http://127.0.0.1:'+await waitForSmokeServer(child,45000);
   await waitForSmokeHealth(base,{timeoutMs:65000});
-  browser=await chromium.launch(process.env.LP_TEST_CHROME?{channel:'chrome',headless:true}:{headless:true});
+  browser=await chromium.launch(launchOptions);
+  if(persistent) desktop=await chromium.launchPersistentContext('',{...launchOptions,locale:'ru-RU',serviceWorkers:'block'});
   const first=await device();
   page=first.p;
   const files=await corpus();
@@ -235,10 +246,33 @@ async function main() {
   assert.equal((await state(first.id)).state,'interrupted');
   await page.evaluate(()=>{
     window.frameDelays=[];
+    // FileChooser.setFiles serializes buffers into the page. Time this
+    // separately from the real change event, postMessage and IDB indexing.
     let previous=performance.now();
-    function sample(now) {window.frameDelays.push(now-previous);previous=now;requestAnimationFrame(sample);}
+    window.selectStart=previous;
+    document.querySelector('#files').addEventListener('change',()=>{
+      const now=performance.now();
+      window.selection={pickerMs:Math.round(now-window.selectStart),
+        pickerMaxGap:Math.round(Math.max(now-previous,...window.frameDelays))};
+      previous=now;
+      window.frameDelays=[];
+    },{capture:true,once:true});
+    function sample() {
+      const now=performance.now();
+      window.frameDelays.push(now-previous);previous=now;requestAnimationFrame(sample);
+    }
     requestAnimationFrame(sample);
   });
+  if(count>=500) {
+    await page.exposeFunction('reportBenchmark',done=>console.log(JSON.stringify({done,count,elapsedMs:Math.round(performance.now()-start)})));
+    await page.evaluate(()=>{
+      const bar=document.querySelector('#progress progress');
+      let next=500;
+      new MutationObserver(()=>{
+        if(bar.value>=next) { window.reportBenchmark(bar.value); next+=500; }
+      }).observe(bar,{attributes:true,attributeFilter:['value']});
+    });
+  }
   const start=performance.now();
   await page.setInputFiles('#files',files);
   await page.locator('#progress').waitFor();
@@ -246,10 +280,12 @@ async function main() {
   const ms=Math.round(performance.now()-start);
   const index=await state(first.id);
   const budget=await page.evaluate(async()=>{
-    const times=window.frameDelays.sort((a,b)=>a-b);
-    return {frames:times.length,p95:Math.round(times[Math.floor(times.length*0.95)]),max:Math.round(times.at(-1)),
+    const times=[...window.frameDelays].sort((a,b)=>a-b);
+    return {...window.selection,frames:times.length,p95:Math.round(times[Math.floor(times.length*0.95)]),
+      max:Math.round(times.at(-1)),slowFrames:times.filter(t=>t>50).length,
       usageBytes:(await navigator.storage.estimate()).usage};
   });
+  if(count>=500) console.log(JSON.stringify({persistent,ms,index,budget}));
   assert.equal(index.state,'ready');
   assert.equal(index.docs,count-2);
   assert.equal(index.files,count);
@@ -318,13 +354,14 @@ async function main() {
   assert.deepEqual(leaks,[]);
   assert.deepEqual(writes,[]);
   assert.deepEqual(errors,[]);
-  console.log(JSON.stringify({pass:true,count,lines,index,ms,budget,searchToReaderMs:timings,leaks,writes,accounts:2,profiles:2}));
+  console.log(JSON.stringify({pass:true,persistent,count,lines,index,ms,budget,searchToReaderMs:timings,leaks,writes,accounts:2,profiles:2}));
 }
 main().catch(async error=>{
   console.error(error,log,errors,leaks,writes);
   if(page&&!page.isClosed()) console.error((await page.innerText('body').catch(()=>'' )).slice(0,1200));
   process.exitCode=1;
 }).finally(async()=>{
+  if(desktop) await desktop.close();
   if(browser) await browser.close();
   child.kill();
 });
