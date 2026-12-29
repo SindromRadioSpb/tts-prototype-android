@@ -9,6 +9,7 @@ credentials*.json
 
 # Node
 node_modules/
+/public/download/knowledge-local.zip
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*

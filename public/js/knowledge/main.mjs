@@ -56,7 +56,7 @@ function safe(fn){
   };
 }
 const known=code=>Object.assign(Error(code),{known:true});
-let worker,owner,serial=0,snapshot={docs:[],sources:[],errors:[]},bySha=new Map();
+let engine,worker,owner,serial=0,snapshot={docs:[],sources:[],errors:[]},bySha=new Map();
 let scanning=false,paused=false,refreshId=null,currentSource=null,full=false;
 const pending=new Map();
 function call(method,args={}){
@@ -68,6 +68,7 @@ function call(method,args={}){
 }
 function fail(reason){
   worker?.terminate();
+  engine?.destroy({forget:true});engine=null;
   pending.clear(); snapshot={docs:[],sources:[],errors:[]};bySha.clear();hits=[];current=currentSource=null;
   document.querySelectorAll('dialog[open]').forEach(d=>d.close());
   $('app').hidden=true;
@@ -175,7 +176,7 @@ function renderSources(){
 let hits=[],shown=0,renderVersion=0;
 function locate(p) {
   return [p.physical?t('physical')+' '+p.physical:p.anchor,
-    p.endAnchor&&'– '+p.endAnchor,p.printed?t('printed')+' '+p.printed:'',p.chapter,p.ocr&&'OCR'].filter(Boolean).join(' · ');
+    p.endAnchor&&'– '+p.endAnchor,p.printed?t('printed')+' '+p.printed:'',p.chapter,p.ocr&&('OCR · '+(p.ocr.includes('heb_rivok')?'Rivok Hebrew 2.2':p.ocr.join(' + ')))].filter(Boolean).join(' · ');
 }
 async function render(){
   const rev=++renderVersion;
@@ -294,7 +295,8 @@ for(const id of ['files','folder'])input(id,files=>{
 });
 $('ocrFiles').onchange=()=>{
   const models=[...$('ocrFiles').files];
-  if(models.length>4||models.some(f=>!/^[a-z]{3}\.traineddata(\.gz)?$/.test(f.name))){
+  const rivok=models.some(f=>f.name.startsWith('heb_rivok.'));
+  if(models.length>4||(rivok&&models.length!==1)||models.some(f=>!/^(?:[a-z]{3}|heb_rivok)\.traineddata(\.gz)?$/.test(f.name))){
     $('ocrFiles').value='';$('languages').textContent=t('ocrError');
   }else $('languages').textContent=models.map(f=>f.name.split('.')[0]).join(' + ');
 };
@@ -471,10 +473,33 @@ async function start(){
   await call('init',{user:owner});
   await refresh();
   $('gate').hidden=true;$('app').hidden=false;
+  let link=null;
   if(location.hash){
-    const [sha256,anchor,start,end,excerptSha256,endAnchor]=location.hash.slice(1).split('/').map(decodeURIComponent);
-    await safe(()=>openPage({sha256,anchor,start:+start,end:+end,excerptSha256,endAnchor}))();
+    try{
+      const [sha256,anchor,start,end,excerptSha256,endAnchor]=location.hash.slice(1).split('/').map(decodeURIComponent);
+      if(/^[a-f0-9]{64}$/.test(sha256))link={sha256,anchor,start:+start,end:+end,excerptSha256,endAnchor};
+    }catch{say(t('invalid'));}
   }
+  const here=link&&bySha.has(link.sha256);
+  try{
+    const {connectLibrary}=await import('./local-engine.mjs');
+    if(!owner)return;
+    engine=await connectLibrary({lang,owner,root:$('engine'),pendingLink:link,
+      onChange(active){
+        $('browserLibrary').hidden=active;
+        $('manage').hidden=active;
+        $('add').hidden=active||!snapshot.docs.length;
+      }});
+  }catch{ /* Keep browser indexing independent of the optional local runtime. */ }
+  if(here){
+    try{await openPage(link);}
+    catch(e){
+      if(engine?.paired)await engine.open(link);
+      else say(t(e.known?e.message:'unavailable'));
+    }
+  }
+  else if(link&&engine?.paired)await engine.open(link);
+  else if(link)say(t('unavailable'));
   navigator.storage?.estimate().then(({usage,quota})=>{
     if(quota)$('storage').textContent=[usage,quota].map(v=>Math.round(v/1048576)+' MB').join(' / ');
   }).catch(()=>{});

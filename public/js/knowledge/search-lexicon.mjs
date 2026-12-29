@@ -2,7 +2,7 @@
 // represents one sense. Use surface forms, not substrings. Never expand via a
 // second row (e.g. an ambiguous translation is not a bridge to another meaning).
 export const domains = [
-  'נייר ניר ניירות נירות бумага бумажный paper',
+  'נייר ניירות бумага бумажный paper',
   'תעשיה תעשייה תעשיית תעשית תעשיות תעשייתי תעשייתית промышленность промышленный индустрия industry industrial',
   'ייצור יצור מייצרים производство производить изготовление production manufacturing',
   'מפעל מפעלים מפעלי חרושת завод фабрика предприятие factory factories',

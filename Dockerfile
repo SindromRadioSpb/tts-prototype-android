@@ -33,6 +33,9 @@ COPY --from=deps /app/node_modules ./node_modules
 # Copy application source (everything not in .dockerignore)
 COPY . .
 
+# A fixed allowlist of source files and offline runtimes; models and user data stay local.
+RUN node tools/knowledge-local/package.cjs
+
 # Build only the separate text pilot into the image fallback. Never write or
 # rebuild the legacy ulpan bundle on the persistent data volume.
 RUN node scripts/course/build-course-data.cjs content/course/ulpan-cafe-b-pilot public/data/course
