@@ -76,6 +76,13 @@ jobs:
           fi
           npx playwright install --with-deps chromium
 
+      - name: Local knowledge library and consented private lesson (synthetic only)
+        run: |
+          node tests/knowledge-extract-browser.mjs
+          node tests/knowledge-backup-browser.mjs
+          node scripts/premium/knowledge-browser-smoke.cjs
+          node tests/knowledge-lesson-browser.cjs
+
       - name: Published lesson revision continuity (disposable OPFS)
         run: node --test tests/publicStructuralOpfs.test.js
 

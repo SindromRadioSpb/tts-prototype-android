@@ -9,7 +9,7 @@ const { createAssistantOAuth, MCP_PATH } = require('./oauth');
 const { installAssistantMcp } = require('./mcp');
 const { cloudQuotaFor } = require('../auth/accountGuards');
 
-const STATUS_HTTP = { CORRECTIONS_RATE_LIMIT: 429, OPEN_ORDERS_LIMIT: 409, ORDER_TOO_LONG: 400, ORDER_EMPTY: 400, ORDER_INPUT_UNSUPPORTED: 400,
+const STATUS_HTTP = { CLOUD_CONSENT_REQUIRED: 409, CORRECTIONS_RATE_LIMIT: 429, OPEN_ORDERS_LIMIT: 409, ORDER_TOO_LONG: 400, ORDER_EMPTY: 400, ORDER_INPUT_UNSUPPORTED: 400,
   NOTE_REQUIRED: 400, FIELDS_REQUIRED: 400, ROWS_INVALID: 400, PERSONAL_TEXT_NOT_FOUND: 404, ORDER_NOT_FOUND: 404, CORRECTION_NOT_FOUND: 404 };
 const get = (db, sql, p = []) => new Promise((res, rej) => db.get(sql, p, (e, r) => e ? rej(e) : res(r)));
 
@@ -171,6 +171,9 @@ function install(rawApp, { db, mentor, spokenSearch, spokenForms, videoPassages,
     const auth = await gate(req, res); if (!auth) return;
     const u = auth.user.id;
     const c = await oauth.connection(u);
+    // A local quotation preview needs no history or lesson text.
+    if (req.query.knowledge === '1') return res.json({ ok: true, ownerId: u,
+      connection: c ? connView(c) : null, cloud: await cloudState(u) });
     const orders = await repo.list(u, { limit: 20 });
     res.json({ ok: true, mcp_url: origin(req) + MCP_PATH,
       connection: c ? connView(c) : null,
@@ -186,6 +189,15 @@ function install(rawApp, { db, mentor, spokenSearch, spokenForms, videoPassages,
     if (cloud !== 'on') return res.status(409).json({ ok: false, error: cloud === 'reconsent' ? 'CLOUD_RECONSENT_REQUIRED' : 'CLOUD_CONSENT_REQUIRED' });
     const b = req.body || {};
     try {
+      if (Object.hasOwn(b, 'knowledge') || Object.hasOwn(b, 'privateLesson')) {
+        const input = require('./knowledgeLesson').knowledgeLesson(b, auth.user.id);
+        if (!input) return res.status(400).json({ ok: false, error: 'INVALID_QUOTATION' });
+        const knowledgeGrant = await atlas.currentGrant(auth.user.id);
+        if (!knowledgeGrant) return res.status(409).json({ ok: false, error: 'CLOUD_CONSENT_REQUIRED' });
+        const o = await repo.create(auth.user.id, { ...input, knowledgeGrant });
+        return res.status(o.reused ? 200 : 201).json({ ok: true, reused: !!o.reused, order: await publicOrder(auth.user.id, o) });
+      }
+      if (b.options?._knowledge !== undefined) return res.status(400).json({ ok: false, error: 'INVALID_QUOTATION' });
       const o = await repo.create(auth.user.id, { inputs: [{ type: 'text', text: String(b.text || '') }],
         options: b.options && typeof b.options === 'object' ? b.options : {}, title: b.title, tags: b.tags });
       res.status(201).json({ ok: true, order: await publicOrder(auth.user.id, o) });

@@ -3352,6 +3352,11 @@
       .shelf-rail::-webkit-scrollbar-thumb { background: var(--border-soft); border-radius: 4px; }
     }
 
+.room-knowledge-entry{max-width:1120px;margin:4px auto 8px}
+.room-knowledge-entry a{display:inline-flex;align-items:center;min-height:44px;gap:9px;color:var(--accent);font-weight:650;text-decoration:none;border:1px solid var(--border-soft);border-radius:12px;padding:6px 16px;background:var(--bg-card)}
+.room-knowledge-entry a:before{content:'';width:15px;height:17px;background:linear-gradient(90deg,currentColor 0 20%,transparent 20% 35%,currentColor 35% 55%,transparent 55% 70%,currentColor 70%);transform:skew(-5deg)}
+.room-knowledge-entry a:hover{border-color:var(--accent)}
+.room-reading .room-knowledge-entry{display:none}
 .room-mediatheque-entry{display:flex;flex-wrap:wrap;gap:8px;margin-block:12px}#roomYaelBeta[hidden]{display:none}.room-mediatheque-entry a{display:inline-flex;align-items:center;min-height:44px;padding:8px 18px;color:var(--accent);background:var(--bg-card);border:1px solid var(--border-soft);border-radius:12px;font-weight:650;text-decoration:none}.room-mediatheque-entry a:hover{border-color:var(--accent)}.room-mediatheque-entry a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 </style>
 <link rel="stylesheet" href="/css/catalog-discovery.css?v=643">
@@ -3418,6 +3423,7 @@ body.room-study #roomReader:has(#readerPersonalChapter:not([hidden])) #roomReade
     </div>
   </div>
   <div class="room-mediatheque-entry"><a href="/mediatheque.html" data-i18n="mediatheque.title">Медиатека</a><a id="roomYaelBeta" href="/yael" hidden>Подготовка к YAEL · бета</a></div>
+  <div class="room-knowledge-entry"><a href="/knowledge.html" data-i18n="room.knowledgeLibrary">Моя библиотека</a></div>
   <div class="room-tabs" id="roomTabs" role="tablist">
     <button class="room-tab room-vf1-focus" id="tabCorpus" role="tab" aria-selected="true" data-track="corpus" data-i18n="room.tabs.corpus">Библиотека</button>
     <button class="room-tab room-vf1-focus" id="tabAccessible" role="tab" aria-selected="false" data-track="accessible" data-i18n="room.tabs.accessible">Доступная</button>
@@ -3550,7 +3556,7 @@ body.room-study #roomReader:has(#readerPersonalChapter:not([hidden])) #roomReade
       <a href="/db-diagnostics.html" target="_blank" rel="noopener" data-i18n="dashboard.secDiag">Диагностика системы</a>
       <a href="/privacy.html" target="_blank" rel="noopener" data-i18n="room.cloud.privacyLink">Конфиденциальность</a>
       <a href="/terms.html" target="_blank" rel="noopener" data-i18n="room.cloud.termsLink">Условия</a>
-      <button class="room-footer-version" id="roomFooterVersion" type="button" data-i18n-title="room.footer.about" title="О Зале">v3.11.1139</button>
+      <button class="room-footer-version" id="roomFooterVersion" type="button" data-i18n-title="room.footer.about" title="О Зале">v3.11.1140</button>
     </p>
   </div>
 </div>
@@ -3740,8 +3746,8 @@ body.room-study #roomReader:has(#readerPersonalChapter:not([hidden])) #roomReade
      до TTL 30 мин), завершение — только явной кнопкой с подтверждением. -->
 
 <!-- i18n: locales BEFORE core (sets <html dir> for Hebrew) -->
-    <script src="/i18n/locales/ru.js?v=1139"></script>
-    <script id="lpOptionalLocales" data-en="/i18n/locales/en.js?v=1139" data-he="/i18n/locales/he.js?v=1139">
+    <script src="/i18n/locales/ru.js?v=1140"></script>
+    <script id="lpOptionalLocales" data-en="/i18n/locales/en.js?v=1140" data-he="/i18n/locales/he.js?v=1140">
   // Existing callers translate synchronously during boot. Insert the saved language
   // at this parser position so it is ready before those callers execute.
   try {
@@ -3782,7 +3788,7 @@ body.room-study #roomReader:has(#readerPersonalChapter:not([hidden])) #roomReade
 <script src="/js/train-queue.js?v=461"></script>
 <script src="/js/retention-report.js?v=461"></script>
 <!-- CLG-P3 — Cloud Sync engine (dormant until explicit login+sync; local-first Tier 1 untouched) -->
-    <script src="/js/assistant-studio.js?v=1099"></script>
+    <script src="/js/assistant-studio.js?v=1140"></script>
     <script src="/js/assistant-translation.js?v=1041"></script>
 <script src="/js/cloud-sync.js?v=1098"></script>
     <script src="/js/personal-corrections.js?v=1040"></script>
