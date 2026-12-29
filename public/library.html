@@ -3352,11 +3352,21 @@
       .shelf-rail::-webkit-scrollbar-thumb { background: var(--border-soft); border-radius: 4px; }
     }
 
-.room-knowledge-entry{max-width:1120px;margin:4px auto 8px}
+body:not(.room-reading) .room-header .room-brand-block{display:grid;align-items:center;grid-template-columns:minmax(0,1fr) auto;column-gap:12px}
+.room-knowledge-entry{grid-area:1 / 2 / 3 / 3}
+.room-brand-block .room-subtitle{grid-column:1}
 .room-knowledge-entry a{display:inline-flex;align-items:center;min-height:44px;gap:9px;color:var(--accent);font-weight:650;text-decoration:none;border:1px solid var(--border-soft);border-radius:12px;padding:6px 16px;background:var(--bg-card)}
 .room-knowledge-entry a:before{content:'';width:15px;height:17px;background:linear-gradient(90deg,currentColor 0 20%,transparent 20% 35%,currentColor 35% 55%,transparent 55% 70%,currentColor 70%);transform:skew(-5deg)}
 .room-knowledge-entry a:hover{border-color:var(--accent)}
 .room-reading .room-knowledge-entry{display:none}
+@media(max-width:800px){
+  body:not(.room-reading) .room-header .room-brand-block{column-gap:6px}
+  .room-knowledge-entry a{padding:4px 9px;font-size:14px;line-height:1.25;text-align:center}
+  .room-knowledge-entry a:before{display:none}
+}
+@media(max-width:480px){
+  .room-knowledge-entry a{max-width:112px}
+}
 .room-mediatheque-entry{display:flex;flex-wrap:wrap;gap:8px;margin-block:12px}#roomYaelBeta[hidden]{display:none}.room-mediatheque-entry a{display:inline-flex;align-items:center;min-height:44px;padding:8px 18px;color:var(--accent);background:var(--bg-card);border:1px solid var(--border-soft);border-radius:12px;font-weight:650;text-decoration:none}.room-mediatheque-entry a:hover{border-color:var(--accent)}.room-mediatheque-entry a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 </style>
 <link rel="stylesheet" href="/css/catalog-discovery.css?v=643">
@@ -3402,6 +3412,7 @@ body.room-study #roomReader:has(#readerPersonalChapter:not([hidden])) #roomReade
         <span class="room-header-mark" data-room-icon="lp-mark-room" aria-hidden="true"><span class="room-icon-fallback" aria-hidden="true">📖</span></span>
         <span data-i18n="room.header.title">Читальный зал</span>
       </h1>
+      <div class="room-knowledge-entry"><a href="/knowledge.html" data-i18n="room.knowledgeLibrary">Моя библиотека</a></div>
       <p class="room-subtitle" data-i18n="room.header.subtitle">Двуязычная библиотека</p>
     </div>
     <div class="room-head-controls">
@@ -3423,7 +3434,6 @@ body.room-study #roomReader:has(#readerPersonalChapter:not([hidden])) #roomReade
     </div>
   </div>
   <div class="room-mediatheque-entry"><a href="/mediatheque.html" data-i18n="mediatheque.title">Медиатека</a><a id="roomYaelBeta" href="/yael" hidden>Подготовка к YAEL · бета</a></div>
-  <div class="room-knowledge-entry"><a href="/knowledge.html" data-i18n="room.knowledgeLibrary">Моя библиотека</a></div>
   <div class="room-tabs" id="roomTabs" role="tablist">
     <button class="room-tab room-vf1-focus" id="tabCorpus" role="tab" aria-selected="true" data-track="corpus" data-i18n="room.tabs.corpus">Библиотека</button>
     <button class="room-tab room-vf1-focus" id="tabAccessible" role="tab" aria-selected="false" data-track="accessible" data-i18n="room.tabs.accessible">Доступная</button>
