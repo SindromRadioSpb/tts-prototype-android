@@ -224,7 +224,17 @@ async function main() {
   page=first.p;
   const files=await corpus();
   await page.goto(base+'/library.html',{waitUntil:'domcontentloaded'});
-  await page.locator('a[href="/knowledge.html"]').click();
+  const entrance=page.locator('a[href="/knowledge.html"]');
+  await entrance.waitFor();
+  for(const width of [380,481,550,1280]){
+    await page.setViewportSize({width,height:850});
+    assert.equal(await entrance.evaluate(a=>{
+      const r=a.getBoundingClientRect();
+      return a.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)) &&
+        document.documentElement.scrollWidth<=innerWidth+1;
+    }),true,'Room header at '+width);
+  }
+  await entrance.click();
   await page.locator('#pickFiles').waitFor();
   assert.equal(new URL(page.url()).pathname,'/knowledge.html');
   observe=true;

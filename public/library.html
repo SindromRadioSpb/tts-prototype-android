@@ -3375,6 +3375,11 @@ body:not(.room-reading) .room-header .room-brand-block{display:grid;align-items:
   <link rel="stylesheet" href="/css/lp-gouache.css?v=1139">
   <link rel="stylesheet" href="/css/assistant-studio.css?v=1099">
 <style>
+@media (min-width:481px) and (max-width:599px) {
+  /* Quick links occupy their own line up to the app navigation breakpoint. */
+  .room-header-row { flex-wrap:wrap; }
+  .room-head-controls { flex-wrap:wrap; width:100%; justify-content:flex-end; }
+}
 @media (max-width:599px) {
   body:not(.room-reading):not(.room-study) .room-head-controls .lp-assistant-shortcut {
     display:inline-flex; align-items:center; min-height:44px; gap:4px; padding:0 8px;
