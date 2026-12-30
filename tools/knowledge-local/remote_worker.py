@@ -9,6 +9,7 @@ import ctypes
 import http.client
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 from queue import Empty, Full, Queue
@@ -138,10 +139,10 @@ class RemoteWorker:
         self.transport=transport or production_transport
         self.desktop_unlocked=desktop_unlocked or windows_input_desktop
         self.vault_factory=vault_factory or RemoteVault
-        self.remember=False;self.allow_locked=False;self.allow_render=False;self.render_epoch=0;self.allow_file=False;self.file_epoch=0;self.file_active=None;self.forget_requested=False;self.vault=None;self.pending_identity=None
+        self.resume_existing_only=False;self.resume_pcId=None;self.remember=False;self.allow_locked=False;self.allow_render=False;self.render_epoch=0;self.allow_file=False;self.file_epoch=0;self.file_active=None;self.forget_requested=False;self.vault=None;self.pending_identity=None
         self.lock=threading.RLock();self.stop=threading.Event();self.thread=None
         self.commands=Queue(maxsize=16)
-        self.state='off';self.last_error=None;self.pcId=self.claimId=self.claimSecret=None;self.claimPending=False
+        self.state='off';self.last_error=None;self.pcId=self.claimId=self.claimSecret=None;self.claimPending=False;self.claim_approving=False;self.claim_until=None
         self.claimed=False;self.account=self.profile=self.local_key=None;self.generation=None
         self.pairs={};self.phones=set();self.blocked=set();self.sessions={};self.seen_sessions=set();self.seen_pairs=set()
         self.crypto=None
@@ -160,30 +161,103 @@ class RemoteWorker:
         try:return self._binding()==(self.account,self.profile,self.local_key)
         except ValueError:return False
 
+    @staticmethod
+    def _record_scope(record):
+        return (record.get('allowLocked',False) is True,record.get('allowRender',False) is True,record.get('allowFile',False) is True)
+
+    def _existing_record(self,binding):
+        account,profile,key=binding;keyhash=hashlib.sha256(key.encode('utf8')).hexdigest()
+        vault=self.vault_factory(self.library.folder,account,profile,keyhash)
+        record=vault.load()
+        if (not record or record.get('accountBinding')!=account or record.get('profileId')!=profile or
+                record.get('localKeyHash')!=keyhash or not valid_id(record.get('pcId')) or
+                not isinstance(record.get('pins'),list) or not record['pins']):raise ValueError('unavailable')
+        return vault,record
+
+    def can_resume_existing(self):
+        if not self.desktop_unlocked():return False
+        try:self._existing_record(self._binding());return True
+        except (ValueError,OSError):return False
+
+    def resume_existing(self):
+        # Explicit one-shot upgrade handoff. No browser session needed only
+        # when local owner/key binding and existing DPAPI-approved pins match.
+        with self.lock:
+            if self.thread and self.thread.is_alive():raise ValueError('busy')
+            if not self.desktop_unlocked():raise ValueError('unavailable')
+            binding=self._binding();vault,record=self._existing_record(binding)
+            scope=self._record_scope(record);pcId=record['pcId'];del record
+            self._start_locked(binding,True,*scope,existing_only=True,expected_pc=pcId,vault=vault)
+
     def enable(self,remember=False,allow_locked=False,allow_render=False,allow_file=False):
         with self.lock:
             if self.thread and self.thread.is_alive():raise ValueError('busy')
             if not self.desktop_unlocked():raise ValueError('unavailable')
             if type(remember) is not bool or type(allow_locked) is not bool or type(allow_render) is not bool or type(allow_file) is not bool:raise ValueError('invalid')
-            self.account,self.profile,self.local_key=self._binding(True)
-            self.remember=remember;self.allow_locked=allow_locked;self.allow_render=allow_render;self.render_epoch+=1;self.allow_file=allow_file;self.file_epoch+=1;self.file_active=None;self.forget_requested=False
-            self.vault=self._vault() if remember else None;self.pending_identity=None;self.persisted_generation=None
-            self.stop.clear();self.commands=Queue(maxsize=16);self.state='starting';self.last_error=None
-            self.pcId=self.claimId=self.claimSecret=None;self.claimPending=self.claimed=False
-            self.generation=None;self.pairs.clear();self.phones.clear();self.blocked.clear();self.sessions.clear();self.seen_sessions.clear();self.seen_pairs.clear()
-            for q in self.rate.values():q.clear()
-            self.thread=threading.Thread(target=self._run,daemon=True);self.thread.start()
+            try:binding=self._binding(True)
+            except ValueError:
+                if not remember:raise
+                # Explicit manual resume without live browser may only retain or
+                # reduce the saved permissions, never enroll or widen scope.
+                binding=self._binding();vault,record=self._existing_record(binding)
+                if any(requested and not prior for requested,prior in zip((allow_locked,allow_render,allow_file),self._record_scope(record))):raise ValueError('unavailable')
+                self._start_locked(binding,True,allow_locked,allow_render,allow_file,existing_only=True,expected_pc=record['pcId'],vault=vault);return
+            self._start_locked(binding,remember,allow_locked,allow_render,allow_file)
+
+    def _start_locked(self,binding,remember,allow_locked,allow_render,allow_file,existing_only=False,expected_pc=None,vault=None):
+        self.account,self.profile,self.local_key=binding
+        self.resume_existing_only=existing_only;self.resume_pcId=expected_pc
+        self.remember=remember;self.allow_locked=allow_locked;self.allow_render=allow_render;self.render_epoch+=1;self.allow_file=allow_file;self.file_epoch+=1;self.file_active=None;self.forget_requested=False
+        self.vault=(vault or self._vault()) if remember else None;self.pending_identity=None;self.persisted_generation=None
+        self.stop.clear();self.commands=Queue(maxsize=16);self.state='restoring' if existing_only else 'starting';self.last_error=None
+        self.pcId=self.claimId=self.claimSecret=None;self.claimPending=self.claimed=False;self.claim_approving=False;self.claim_until=None
+        self.generation=None;self.pairs.clear();self.phones.clear();self.blocked.clear();self.sessions.clear();self.seen_sessions.clear();self.seen_pairs.clear()
+        for q in self.rate.values():q.clear()
+        self.thread=threading.Thread(target=self._run,daemon=True);self.thread.start()
+
+    def _expire_claim_locked(self):
+        # This is the same claim deadline as the worker loop, never a UI timer.
+        if self.state=='claim' and not self.claimed and self.claim_until is not None and time.monotonic()>=self.claim_until:
+            self.state='expired';self.claimSecret=None;self.claimPending=False;self.claim_approving=False;self.stop.set()
+            return True
+        return False
+
+    def _claim_available_locked(self):
+        self._expire_claim_locked()
+        return bool(self.state=='claim' and not self.stop.is_set() and not self.claimed and self.claimSecret and self.claim_until is not None and time.monotonic()<self.claim_until)
+
+    def claim_data(self):
+        # Only the explicit copy action needs the private enrollment payload.
+        # General launcher status deliberately excludes it.
+        with self.lock:
+            if not self._claim_available_locked() or self.claimPending or self.claim_approving:return None
+            return dict(pcId=self.pcId,claimId=self.claimId,claimSecret=self.claimSecret,claimMillis=max(0,int((self.claim_until-time.monotonic())*1000)))
+
+    def can_enable(self,remember=False):
+        if not self.desktop_unlocked():return False
+        try:self._binding(True);return True
+        except ValueError:return bool(remember and self.can_resume_existing())
 
     def snapshot(self):
         with self.lock:
-            return dict(state=self.state,error=self.last_error,closing=bool(self.thread and self.thread.is_alive() and self.stop.is_set()),pcId=self.pcId,claimId=self.claimId,claimSecret=self.claimSecret,
-                        claimPending=self.claimPending,remember=self.remember,allowLocked=self.allow_locked,allowRender=self.allow_render,allowFile=self.allow_file,pairs=[dict(pairId=key,phoneId=value['phoneId'],sas=value.get('sas'),approved=value.get('local',False))
+            available=self._claim_available_locked()
+            seconds=max(0,math.ceil(self.claim_until-time.monotonic())) if available else 0
+            return dict(state=self.state,error=self.last_error,closing=bool(self.thread and self.thread.is_alive() and self.stop.is_set()),pcId=self.pcId,claimId=self.claimId,claimSecret=None,
+                        claimAvailable=available,claimCopyAllowed=available and not self.claimPending and not self.claim_approving,claimApproving=available and self.claim_approving,claimSeconds=seconds,canEnable=self.can_enable() if self.state in ('off','expired') else False,canResume=self.can_resume_existing() if self.state in ('off','expired') else False,
+                        claimPending=self.claimPending and available,remember=self.remember,restoredOnly=self.resume_existing_only,allowLocked=self.allow_locked,allowRender=self.allow_render,allowFile=self.allow_file,pairs=[dict(pairId=key,phoneId=value['phoneId'],sas=value.get('sas'),approved=value.get('local',False))
                           for key,value in self.pairs.items()],phones=sorted(self.phones))
 
     def _render_consent(self,phone,generation):
         if (self.allow_render and self._enabled() and self.claimed and phone in self.phones and
                 phone not in self.blocked and generation==self.generation):return self.render_epoch
         return False
+
+    def remembered_locked_allowed(self):
+        try:
+            account,profile,key=self._binding()
+            record=self.vault_factory(self.library.folder,account,profile,hashlib.sha256(key.encode('utf8')).hexdigest()).load()
+            return bool(record and record.get('allowLocked',False) is True)
+        except (ValueError,OSError):return False
 
     def remembered_render_allowed(self):
         try:
@@ -195,6 +269,7 @@ class RemoteWorker:
     def set_render_allowed(self,allowed):
         with self.lock:
             if type(allowed) is not bool or (allowed and not self.desktop_unlocked()) or not self._enabled():raise ValueError('unavailable')
+            if allowed and not self.allow_render and self.resume_existing_only:self._binding(True)
             self.allow_render=allowed;self.render_epoch+=1
             for session in list(self.sessions.values()):session['router'].cancel_original()
             if self.remember and self.claimed and self.vault:
@@ -219,6 +294,7 @@ class RemoteWorker:
     def set_file_allowed(self,allowed):
         with self.lock:
             if type(allowed) is not bool or (allowed and not self.desktop_unlocked()) or not self._enabled():raise ValueError('unavailable')
+            if allowed and not self.allow_file and self.resume_existing_only:self._binding(True)
             self.allow_file=allowed;self.file_epoch+=1
             for session in list(self.sessions.values()):session['router'].cancel_file()
             if self.remember and self.claimed and self.vault:
@@ -236,8 +312,8 @@ class RemoteWorker:
 
     def approve_claim(self):
         with self.lock:
-            if not self.desktop_unlocked() or not self.claimPending:raise ValueError('unavailable')
-            self._queue('claim-approve');self.claimPending=False
+            if not self.desktop_unlocked() or not self._claim_available_locked() or not self.claimPending:raise ValueError('unavailable')
+            self._queue('claim-approve');self.claimPending=False;self.claim_approving=True
 
     def approve_pair(self,pairId,typed_sas):
         with self.lock:
@@ -287,7 +363,7 @@ class RemoteWorker:
         self.stop.set()
         with self.lock:
             self.forget_requested=self.forget_requested or bool(forget)
-            self.state='off';self.claimSecret=None;self.claimPending=False
+            self.state='off';self.claimSecret=None;self.claimPending=False;self.claim_approving=False;self.claim_until=None
             self.allow_render=False;self.render_epoch+=1;self.allow_file=False;self.file_epoch+=1
             for session in list(self.sessions.values()):session['router'].cancel_original();session['router'].cancel_file()
             self.pairs.clear();self.phones.clear()
@@ -374,13 +450,14 @@ class RemoteWorker:
 
     def _command(self,action,args):
         if action=='claim-approve':
-            if not self.desktop_unlocked() or not self.claimId or self.claimed:return
+            with self.lock:
+                if not self.desktop_unlocked() or not self._claim_available_locked() or not self.claimId:return
             reply=self._post('claim-approve',{'claimId':self.claimId})
             if reply.get('accountBinding')!=self.account or type(reply.get('generation')) is not int or reply['generation']<1:raise RemoteError()
             self.generation=reply['generation']
             with self.lock:
-                if self.stop.is_set():return
-                self.claimed=True;self.claimSecret=None
+                if self.stop.is_set() or self._expire_claim_locked():return
+                self.claimed=True;self.claimSecret=None;self.claim_until=None;self.claim_approving=False
                 if self.remember:
                     try:
                         ident=self.pending_identity
@@ -425,7 +502,9 @@ class RemoteWorker:
         if kind=='claim':
             if not self.desktop_unlocked():return
             if not exact(p,('claimId','accountBinding')) or p['claimId']!=self.claimId or p['accountBinding']!=self.account or self.claimed:raise ValueError('invalid')
-            with self.lock:self.claimPending=True
+            with self.lock:
+                if not self._claim_available_locked() or self.claim_approving:return
+                self.claimPending=True
             return
         if not self.claimed:raise ValueError('invalid')
         if kind=='revoked':
@@ -687,6 +766,8 @@ class RemoteWorker:
         if type(generation) is not int or generation<prior or not isinstance(phones,list) or len(phones)>3:raise RemoteError(404)
         self._drop_sessions()
         checked=self.crypto.call('prune-pins',phones=phones)
+        if self.resume_existing_only and not checked['phones']:
+            self.last_error='restore';self.disable(forget=True);raise RemoteError(404)
         # Unknown or changed server approval must be revoked; never import it.
         for phone in checked['revoke']:
             reply=self._post('revoke',{'phoneId':phone})
@@ -695,7 +776,7 @@ class RemoteWorker:
         with self.lock:
             if self.stop.is_set():return
             self.generation=generation;self.phones={p['phoneId'] for p in checked['phones'] if p['phoneId'] not in self.blocked}
-            self.claimed=True;self.state='ready';self.claimSecret=None
+            self.claimed=True;self.state='ready';self.claimSecret=None;self.claim_until=None
         self._persist_pins()
 
     def _run(self):
@@ -703,26 +784,35 @@ class RemoteWorker:
         try:
             self.crypto=CryptoProcess()
             try:record=self.vault.load() if self.remember else None
-            except (ValueError,OSError):self.last_error='vault';return
+            except (ValueError,OSError):self.last_error='restore' if self.resume_existing_only else 'vault';return
+            if self.resume_existing_only:
+                if (not record or record.get('pcId')!=self.resume_pcId or not record.get('pins') or
+                        any(requested and not prior for requested,prior in zip((self.allow_locked,self.allow_render,self.allow_file),self._record_scope(record)))):
+                    self.last_error='restore';return
             if record:
                 if record['accountBinding']!=self.account or record['profileId']!=self.profile or record['localKeyHash']!=hashlib.sha256(self.local_key.encode('utf8')).hexdigest():raise ValueError('unavailable')
                 ident=self.crypto.call('restore',**{k:record[k] for k in ('pcId','profileId','accountBinding','publicKey','privateKeyDer','pins')})
                 del record
-                with self.lock:self.pcId=ident['pcId'];self.state='offline'
+                with self.lock:self.pcId=ident['pcId'];self.state='restoring' if self.resume_existing_only else 'offline'
                 restore_mode=True;backoff=2
             else:
                 ident=self.crypto.call('init',profileId=self.profile,accountBinding=self.account,remember=self.remember)
                 with self.lock:self.pcId=ident['pcId']
                 if not self._enabled():return
+                # Count from before the network request, conservatively no
+                # later than the server's actual 120-second claim deadline.
+                claim_until=time.monotonic()+120
                 claim=self._post('claim-start',{k:ident[k] for k in ('pcId','profileId','accountBinding','publicKey','claimHash')})
                 if not valid_id(claim.get('claimId')):raise RemoteError()
                 with self.lock:
-                    self.claimId=claim['claimId'];self.claimSecret=ident['claimSecret'];self.state='claim'
+                    self.claimId=claim['claimId'];self.claimSecret=ident['claimSecret'];self.state='claim';self.claim_until=claim_until
+                    self._expire_claim_locked()
                     self.pending_identity={k:ident[k] for k in ('privateKeyDer','publicKey')} if self.remember else None
                 del ident
-            claim_until=time.monotonic()+120;backoff=2
+            backoff=2
             while self._enabled():
-                if not self.claimed and not restore_mode and time.monotonic()>=claim_until:break
+                with self.lock:
+                    if self._expire_claim_locked():break
                 try:
                     if restore_mode:
                         self._restore_registry();restore_mode=False;backoff=2
@@ -740,9 +830,11 @@ class RemoteWorker:
                         with self.lock:self.state='ready'
                     self.stop.wait(.5 if self.file_active and self.file_active.get('ready') else 1)
                 except RemoteError as e:
+                    with self.lock:self._expire_claim_locked()
                     if e.status in (401,403,404,409):
                         if restore_mode:
                             # Server denies the remembered grant (revoked or invalid).
+                            if self.resume_existing_only:self.last_error='restore'
                             self.disable(forget=True);break
                         if not self.remember or not self.claimed:break
                     if not self.claimed and not restore_mode:break
@@ -751,7 +843,7 @@ class RemoteWorker:
                     with self.lock:self.state='offline'
                     self.stop.wait(backoff+secrets.randbelow(500)/1000);backoff=min(30,backoff*2)
         except Exception:
-            if self.remember and not self.claimed and not self.stop.is_set():self.last_error='vault'
+            if self.remember and not self.claimed and not self.stop.is_set():self.last_error='restore' if self.resume_existing_only else 'vault'
             # no raw exceptions, requests or content in logs
         finally:
             self.stop.set()
@@ -768,5 +860,6 @@ class RemoteWorker:
                 for session in self.sessions.values():session['router'].close()
                 self.sessions.clear();self.crypto.close();self.crypto=None
             with self.lock:
-                self.pending_identity=None;self.claimSecret=None;self.claimPending=False;self.claimed=False;self.pairs.clear();self.phones.clear();self.allow_render=False;self.render_epoch+=1;self.allow_file=False;self.file_epoch+=1;self.file_active=None;self.state='off'
+                self.pending_identity=None;self.claimSecret=None;self.claimPending=False;self.claim_approving=False;self.claimed=False;self.pairs.clear();self.phones.clear();self.allow_render=False;self.render_epoch+=1;self.allow_file=False;self.file_epoch+=1;self.file_active=None;self.claim_until=None
+                if self.state!='expired':self.state='off'
                 self.pcId=self.claimId=self.account=self.profile=self.local_key=None

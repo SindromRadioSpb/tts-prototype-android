@@ -209,7 +209,7 @@ def main():
                         pass
                 else:
                     raise ValueError('test command')
-                reply(snapshot=worker.snapshot())
+                reply(snapshot=worker.snapshot() | (worker.claim_data() or {}))
         finally:
             if worker is not None:
                 worker.disable(forget=True)

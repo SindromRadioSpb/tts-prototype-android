@@ -171,6 +171,14 @@ class BridgeContract(unittest.TestCase):
         window.server.server_close.assert_called_once()
         window.jobs.stop.assert_not_called()
 
+    def test_one_shot_upgrade_launch_preserves_profile_and_does_not_start_jobs(self):
+        with patch.object(Path,'is_dir',return_value=True),patch.object(Path,'is_file',return_value=True),patch.object(Path,'exists',return_value=False):
+            running=ui.launch(args(),DATA,'ru',resume_existing=True)
+        self.remote.return_value.resume_existing.assert_called_once_with()
+        self.remote.return_value.enable.assert_not_called();self.jobs.return_value.start.assert_not_called();self.save.assert_not_called()
+        running.close(True)
+        self.remote.return_value.disable.assert_called_once();self.jobs.return_value.stop.assert_not_called()
+
     def test_stop_and_busy_port(self):
         self.bridge.side_effect = OSError()
         with self.assertRaisesRegex(ui.SetupError, 'busy'):
@@ -265,6 +273,45 @@ class WindowContract(unittest.TestCase):
             window.poll()
             session.close.assert_called_once_with(True)
             root.destroy.assert_called_once()
+
+
+    def test_cold_start_registration_steps_copy_expiry_and_manual_restart(self):
+        fake=MagicMock();fake.StringVar=fake.BooleanVar=FakeVar
+        fake.ttk.Style.return_value.theme_names.return_value=('clam',)
+        root=MagicMock();root.winfo_screenwidth.return_value=1200;root.winfo_screenheight.return_value=840
+        with patch.dict(sys.modules,{'tkinter':fake}), patch.object(ui,'launch') as launch, patch.object(ui,'checked',return_value=args()), patch.object(ui.threading,'Thread',side_effect=lambda target,**_:SimpleNamespace(start=target)):
+            window=ui.Window(root,DATA,ui.preferences(args(),'ru'));launch.assert_not_called()
+            session=launch.return_value;session.config=args()
+            session.library.access=SimpleNamespace(lock=threading.Lock(),clock=lambda:10,expires=610,public_key=None,sessions={},code='synthetic',attempts=0)
+            session.library.status.return_value={'state':'idle'}
+            remote=session.remote;remote.has_remembered_grant.return_value=False;remote.remembered_render_allowed.return_value=False;remote.remembered_file_allowed.return_value=False;remote.remembered_locked_allowed.return_value=False
+            baseline=dict(state='off',pairs=[],phones=[],claimPending=False,canEnable=False)
+            remote.snapshot.return_value=baseline;remote.can_enable.return_value=False
+            window.start();window.poll();remote.enable.assert_not_called()
+            window.remote_on.configure.assert_any_call(text=window.t('remoteOn'),state='disabled')
+            window.remote_enable();remote.enable.assert_not_called()
+            remote.can_enable.return_value=True;remote.snapshot.return_value={**baseline,'canEnable':True}
+            fake.messagebox.askyesno.return_value=True;window.remote_refresh();window.remote_enable()
+            remote.enable.assert_called_once_with(remember=False,allow_locked=False,allow_render=False,allow_file=False)
+            state={**baseline,'state':'claim','claimAvailable':True,'claimCopyAllowed':True,'claimSeconds':79}
+            remote.snapshot.return_value=state;window.remote_refresh()
+            window.remote_countdown.configure.assert_any_call(text=f"{window.t('remoteClaimTime')}: 01:19")
+            window.remote_claim.configure.assert_any_call(state='disabled')
+            remote.claim_data.return_value={'pcId':'syntheticPC','claimId':'syntheticClaim','claimSecret':'synthetic-only','claimMillis':78900}
+            window.remote_copy_data();token=window.remote_clipboard
+            self.assertIsNotNone(token);self.assertIn('synthetic-only',token)
+            self.assertTrue(any(c.args and c.args[0]==78900 for c in root.after.call_args_list))
+            root.clipboard_get.return_value=token
+            remote.snapshot.return_value={**state,'claimPending':True,'claimCopyAllowed':False};window.remote_refresh()
+            self.assertIsNone(window.remote_clipboard);window.remote_copy.configure.assert_any_call(state='disabled');window.remote_claim.configure.assert_any_call(state='normal')
+            remote.approve_claim.assert_not_called()
+            remote.snapshot.return_value={**baseline,'state':'expired','canEnable':True};window.remote_refresh()
+            window.remote_on.configure.assert_any_call(text=window.t('remoteRestart'),state='normal')
+            window.remote_claim.configure.assert_any_call(state='disabled');window.remote_countdown.configure.assert_any_call(text='')
+            self.assertEqual(remote.enable.call_count,1);window.remote_enable();self.assertEqual(remote.enable.call_count,2)
+            remote.snapshot.return_value={**baseline,'state':'ready'};window.remote_refresh()
+            window.remote_phone_hint.configure.assert_any_call(text=window.t('remotePhoneStep'))
+            remote.approve_pair.assert_not_called()
 
 
 if __name__ == '__main__':

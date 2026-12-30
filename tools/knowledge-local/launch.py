@@ -91,13 +91,13 @@ words|Сейчас доступен поиск по словам. Модель E
 ready|Доступен поиск по смыслу. Поиск использует CPU.|Semantic search is available. Queries run on CPU.|חיפוש לפי משמעות זמין. השאילתות רצות במעבד.
 keep|Оставить обработку книг в фоне после закрытия окна?\n\nДа — продолжить на ПК без подключения к сайту.\nНет — остановить обработку, сохранив индекс.\nОтмена — вернуться к библиотеке.|Keep processing books in the background?\n\nYes — continue locally without the website connection.\nNo — stop processing and keep the index.\nCancel — return to the library.|להמשיך לעבד ספרים ברקע אחרי סגירת החלון?\n\nכן — המשך עיבוד מקומי ללא חיבור לאתר.\nלא — עצירת העיבוד ושמירת האינדקס.\nביטול — חזרה לספרייה.
 remoteHead|Удалённое чтение · экспериментальный режим|Remote reading · experimental|קריאה מרחוק · ניסיוני
-remoteHint|Только поиск и чтение текста с подтверждённого телефона. Оригиналы и команды недоступны. Закрытие программы всегда завершает сеансы. При блокировке Windows чтение по умолчанию отключается.|Only search and text reading from an approved phone. Originals and commands are unavailable. Closing the app always ends sessions. Windows lock disables reading by default.|חיפוש וקריאת טקסט בלבד מטלפון מאושר. קבצים ופקודות אינם זמינים. סגירת התוכנה מסיימת מפגשים. נעילת Windows משביתה קריאה כברירת מחדל.
-remoteOn|Разрешить удалённое чтение|Enable remote reading|הפעלת קריאה מרחוק
+remoteHint|Подтверждённые телефоны могут искать и читать тексты. Оригиналы страниц PDF и скачивание файлов разрешаются отдельно. Закрытие программы завершает сеансы; при блокировке Windows они по умолчанию отключаются.|Approved phones can search and read text. PDF page images and whole-file downloads require separate permission. Closing the app ends sessions; Windows lock disables them by default.|טלפונים מאושרים יכולים לחפש ולקרוא טקסט. תמונות עמודי PDF והורדת קבצים דורשות הרשאות נפרדות. סגירת התוכנה מסיימת מפגשים; נעילת Windows משביתה אותם כברירת מחדל.
+remoteOn|Разрешить удалённый доступ|Enable remote access|הפעלת גישה מרחוק
 remoteOff|Остановить удалённое чтение|Stop remote reading|הפסקת קריאה מרחוק
 remoteFile|Разрешить скачивание оригиналов целиком|Allow downloading whole originals|אפשר הורדת מסמכי מקור מלאים
 remoteFileConfirm|Разрешить одобренным телефонам скачивать выбранные полные документы до 64 МБ? Частные файлы передаются с ПК в зашифрованном виде. Сервер не сохраняет файлы.|Allow approved phones to download selected entire documents up to 64 MiB? Private files leave the PC encrypted; the relay does not retain files.|לאפשר לטלפונים שאושרו להוריד מסמכים נבחרים מלאים עד 64 MiB? הקבצים מועברים בהצפנה מהמחשב ואינם נשמרים בשרת.
 remoteRender|Разрешить просмотр оригиналов страниц|Allow original page images|אפשר צפייה בתמונות עמודי מקור
-remoteRenderConfirm|Разрешить одобренным телефонам получать зашифрованные изображения отдельных PDF-страниц? Полные файлы недоступны.|Allow approved phones to receive encrypted images of individual PDF pages? Full files remain unavailable.|לאפשר לטלפונים שאושרו לקבל תמונות מוצפנות של עמודי PDF בודדים? קבצים מלאים אינם זמינים.
+remoteRenderConfirm|Разрешить одобренным телефонам получать зашифрованные изображения отдельных PDF-страниц? Скачивание целых файлов разрешается отдельно.|Allow approved phones to receive encrypted images of individual PDF pages? Whole-file downloads require separate permission.|לאפשר לטלפונים שאושרו לקבל תמונות מוצפנות של עמודי PDF בודדים? הורדת קבצים מלאים דורשת הרשאה נפרדת.
 remoteRemember|Запомнить подтверждённые телефоны на этом ПК|Remember approved phones on this PC|שמירת טלפונים מאושרים במחשב הזה
 remoteLocked|Разрешить чтение при заблокированном экране (только подтверждённые телефоны)|Allow reading while screen is locked (approved phones only)|אפשרו קריאה במסך נעול (רק טלפונים מאושרים)
 remoteForget|Отозвать все телефоны и забыть привязку|Revoke all phones and forget enrollment|ביטול כל הטלפונים ומחיקת החיבור
@@ -105,15 +105,30 @@ remoteForgetConfirm|Отозвать все сохранённые разреш�
 remoteForgetFailed|Не удалось надёжно удалить сохранённую привязку. Не включайте удалённое чтение; повторите удаление.|Could not reliably erase remembered enrollment. Leave remote reading off and retry forgetting.|לא ניתן למחוק את החיבור השמור בבטחה. השאירו קריאה מרחוק כבויה ונסו למחוק שוב.
 remoteVaultFailed|Сохранённую привязку не удалось открыть или записать. Забудьте привязку и подключите заново, либо выберите временное чтение.|Could not open or save remembered enrollment. Forget and re-enroll, or choose temporary reading.|לא ניתן לפתוח או לשמור את החיבור השמור. מחקו וחברו מחדש או בחרו קריאה זמנית.
 remoteLockedConfirm|При блокировке экрана уже подтверждённые телефоны смогут читать текст, пока приложение работает. Новые телефоны и регистрация запрещены. Разрешить?|Approved phones may read while Windows is locked and the app remains running. New phones and enrollment are not allowed. Confirm?|טלפונים שכבר אושרו יוכלו לקרוא כאשר Windows נעול והתוכנה פועלת. אין חיבור טלפונים חדשים או הרשמה. לאשר?
+remoteIntro|Шаг 1. Выберите папку с книгами или каталог и нажмите «Запустить библиотеку». Затем подключите браузер на ПК. Удалённый доступ включается отдельно после этого.|Step 1. Select your books folder or catalogue and start the library. Then connect the PC browser. Remote access is enabled separately afterward.|שלב 1. בחרו תיקיית ספרים או קטלוג והפעילו את הספרייה. לאחר מכן חברו את דפדפן המחשב. גישה מרחוק מופעלת בנפרד.
+remoteLocalStep|Шаг 2. Откройте библиотеку на этом ПК, войдите в свой аккаунт и подключите браузер по локальному коду. Код регистрации удалённого ПК будет другим.|Step 2. Open the library on this PC, sign into your account and pair this browser using the local code. The remote PC enrollment code is different.|שלב 2. פתחו את הספרייה במחשב זה, היכנסו לחשבונכם וחברו את הדפדפן באמצעות הקוד המקומי. קוד רישום המחשב מרחוק שונה.
+remote_state_expired|Время регистрации ПК истекло. Получите новые данные подключения и повторите шаг 3. Библиотека и локальный браузер не отключаются.|PC enrollment expired. Get new enrollment data and repeat step 3. The library and local browser stay connected.|זמן רישום המחשב פג. קבלו נתוני חיבור חדשים וחזרו על שלב 3. הספרייה והדפדפן המקומי נשארים מחוברים.
+remoteRestart|Получить новые данные регистрации|Get new enrollment data|קבלת נתוני רישום חדשים
+remoteWaitBrowser|Сначала выполните шаг 2: подключите браузер на этом ПК, откройте библиотеку в своём аккаунте и разблокируйте Windows.|Complete step 2 first: pair this PC browser, open the library in your account, and unlock Windows.|השלימו תחילה את שלב 2: חברו את דפדפן המחשב, פתחו את הספרייה בחשבונכם ושחררו את נעילת Windows.
+remoteClaimTime|Осталось на регистрацию ПК|PC enrollment time remaining|זמן שנותר לרישום המחשב
+remoteClaimCopyHint|Данные готовы. Скопируйте их кнопкой ниже и вставьте только на linguistpro.kolosei.com. Не передавайте их другим людям.|Enrollment data ready. Copy it below and paste only at linguistpro.kolosei.com. Do not share it with others.|נתוני הרישום מוכנים. העתיקו אותם למטה והדביקו רק באתר linguistpro.kolosei.com. אל תשתפו אותם עם אחרים.
+remoteClaimApproving|Подтверждаем регистрацию ПК…|Approving PC enrollment…|מאשרים את רישום המחשב…
+remoteClaimPendingHint|Запрос от сайта получен. Подтвердите регистрацию ПК до окончания времени.|Request received from the website. Approve PC enrollment before time runs out.|הבקשה התקבלה מהאתר. אשרו את רישום המחשב לפני תום הזמן.
+remotePhoneStep|На телефоне откройте «Мою библиотеку» под тем же аккаунтом и выберите удалённый ПК. Запрос телефона появится здесь; сравните одинаковый 16-значный код на двух экранах и подтвердите оба устройства. Регистрация ПК сама по себе не разрешает доступ телефону.|On your phone, open My library in the same account and choose the remote PC. The phone request appears here; compare the same 16-character code on both screens and approve both devices. PC enrollment alone does not grant phone access.|בטלפון פתחו את הספרייה שלי באותו חשבון ובחרו מחשב מרוחק. בקשת הטלפון תופיע כאן; השוו את קוד 16 התווים בשני המסכים ואשרו את שני המכשירים. רישום המחשב לבדו אינו נותן גישה לטלפון.
 remote_state_off|Удалённый доступ выключен|Remote access off|גישה מרחוק כבויה
+remote_state_restoring|Восстанавливаем сохранённую привязку без нового кода…|Restoring saved enrollment without a new code…|משחזרים חיבור שמור ללא קוד חדש…
+remoteRestoreFailed|Не удалось восстановить сохранённую привязку. Удалённый доступ выключен. Локальная библиотека и данные не удалены.|Could not restore saved enrollment. Remote access is off. Local library and data were not removed.|לא ניתן לשחזר את החיבור השמור. הגישה מרחוק כבויה. הספרייה המקומית והנתונים לא נמחקו.
+remoteRestored|ПК подключён. Сохранённые телефоны уже подтверждены; новый код не нужен.|PC connected. Saved phones are already approved; no new code is needed.|המחשב מחובר. הטלפונים השמורים כבר מאושרים; אין צורך בקוד חדש.
+remoteExistingPhoneHint|На ранее подтверждённом телефоне откройте библиотеку под тем же аккаунтом. Повторно регистрировать ПК и телефон не нужно. Для новых телефонов остановите удалённый доступ и включите его после подключения локального браузера.|Open the library on the previously approved phone using the same account. No new PC or phone enrollment is needed. To add new phones, stop remote access and enable it after connecting the local browser.|פתחו את הספרייה בטלפון שכבר אושר באותו חשבון. אין צורך ברישום חדש של המחשב או הטלפון. לחיבור טלפונים חדשים הפסיקו גישה מרחוק והפעילו אותה לאחר חיבור הדפדפן המקומי.
+remoteRestoreReady|Сохранённую привязку можно восстановить без открытия браузера на ПК. Для этого оставьте «Запомнить подтверждённые телефоны» и включите удалённый доступ.|Saved enrollment can be restored without opening the PC browser. Keep Remember approved phones selected and enable remote access.|ניתן לשחזר חיבור שמור ללא פתיחת דפדפן במחשב. השאירו את שמירת הטלפונים המאושרים מסומנת והפעילו גישה מרחוק.
 remote_state_starting|Подготавливаем временную привязку…|Preparing temporary enrollment…|מכינים חיבור זמני…
-remote_state_claim|Подключите этот ПК в своём аккаунте LinguistPro и подтвердите запрос здесь|Register this PC in your LinguistPro account and approve the request here|חברו את המחשב בחשבון LinguistPro ואשרו את הבקשה כאן
-remote_state_ready|Доступ разрешён только подтверждённым телефонам|Only approved phones may read|גישה רק לטלפונים מאושרים
+remote_state_claim|Шаг 3. Регистрация ПК: скопируйте данные и вставьте их в разделе удалённого доступа на сайте. Затем подтвердите запрос здесь.|Step 3. Register this PC: copy the enrollment data and paste it in the remote-access section of the site. Then approve the request here.|שלב 3. רישום המחשב: העתיקו את נתוני החיבור והדביקו אותם באזור הגישה מרחוק באתר. לאחר מכן אשרו את הבקשה כאן.
+remote_state_ready|ПК зарегистрирован. Шаг 4: подключите телефон отдельно.|PC enrolled. Step 4: pair the phone separately.|המחשב רשום. שלב 4: חברו את הטלפון בנפרד.
 remote_state_offline|Связь потеряна. Сеансы закрыты, ожидаем сеть.|Connection lost. Sessions closed; waiting for network.|החיבור נותק. המפגשים נסגרו; ממתינים לרשת.
 remoteConfirm|Включить временный удалённый доступ? Сайт получит только зашифрованные данные для подтверждённого телефона. После перезапуска доступ выключен до вашего явного включения. Сохранение привязки является отдельной опцией.|Enable remote access? The site will carry only encrypted data for an approved phone. After restart access remains off until explicitly enabled. Remembering enrollment is optional.|להפעיל גישה מרחוק? האתר יעביר רק מידע מוצפן לטלפון מאושר. לאחר הפעלה מחדש הגישה כבויה עד להפעלה מפורשת. ניתן לבחור לשמור את החיבור.
 remoteUnavailable|Сначала подключите браузер в этом профиле, откройте библиотеку в своём аккаунте и разблокируйте Windows. Если сервер недоступен, повторите позже.|First connect this browser profile, open your library in your account and unlock Windows. If the server is unavailable, retry later.|ראשית חברו את פרופיל הדפדפן, פתחו את הספרייה בחשבונכם ושחררו את נעילת Windows. אם השרת לא זמין נסו מאוחר יותר.
-remoteCopy|Скопировать данные подключения|Copy enrollment data|העתקת נתוני החיבור
-remoteClaim|Подтвердить регистрацию ПК|Approve PC enrollment|אישור רישום המחשב
+remoteCopy|Скопировать данные регистрации ПК|Copy PC enrollment data|העתקת נתוני רישום המחשב
+remoteClaim|Подтвердить запрос регистрации ПК|Approve PC enrollment request|אישור בקשת רישום המחשב
 remoteClaimConfirm|Вы только что отправили запрос регистрации ПК из своего аккаунта LinguistPro? Подтвердите только собственный запрос.|Did you just request PC enrollment from your LinguistPro account? Approve only your own request.|האם שלחתם כעת בקשת רישום מחשב מחשבונכם ב־LinguistPro? אשרו רק בקשה שלכם.
 remotePair|Подтвердить телефон|Approve phone|אישור טלפון
 remoteReject|Отклонить телефон|Reject phone|דחיית טלפון
@@ -288,7 +303,7 @@ class Running:
                 self.server.server_close()
 
 
-def launch(config, base, lang):
+def launch(config, base, lang, resume_existing=False):
     import importlib.util
     if sys.version_info < (3, 11) or not shutil.which('node') or importlib.util.find_spec('fitz') is None:
         raise SetupError('dependencies')
@@ -304,6 +319,9 @@ def launch(config, base, lang):
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
         raise SetupError('dependencies') from exc
 
+    if resume_existing and (not config.data.is_dir() or not all((config.data/name).is_file() for name in ('index.sqlite','paired-account.json','remote-trust.dpapi')) or (config.data/'remote-trust.revoked').exists()):
+        raise SetupError('remoteRestoreFailed')
+
     # Reserve the loopback port before starting any jobs. A second launcher
     # must never stop, replace or duplicate another window's tasks.
     try:
@@ -311,12 +329,13 @@ def launch(config, base, lang):
     except OSError as exc:
         raise SetupError('busy') from exc
     try:
-        base.mkdir(parents=True, exist_ok=True)
-        # Check profile storage before creating a detached job. Failure must
-        # never leave a newly launched job behind an inaccessible setup screen.
-        atom(base / 'last-choice.json', preferences(config, lang))
+        if not resume_existing:
+            base.mkdir(parents=True, exist_ok=True)
+            # Fresh explicit start persists settings; upgrade restoration must
+            # not rewrite preferences or restart/duplicate indexing jobs.
+            atom(base / 'last-choice.json', preferences(config, lang))
         jobs = Jobs(config)
-        jobs.start()
+        if not resume_existing:jobs.start()
         # Keep search on the CPU even if background indexing uses a dedicated GPU.
         server.library = Library(config.data, config.catalog, config.model, config.interpreter, device='cpu',
                                  ensure_jobs=jobs, source_root=config.root)
@@ -324,12 +343,16 @@ def launch(config, base, lang):
     except Exception:
         server.server_close()
         raise
-    return Running(config, jobs, server.library, server)
+    running=Running(config,jobs,server.library,server)
+    if resume_existing:
+        try:running.remote.resume_existing()
+        except (ValueError,OSError):running.remote.last_error='restore'
+    return running
 
 
 # Native widgets are imported only on interactive launch. Tests do not open a GUI.
 class Window:
-    def __init__(self, root, base, initial, warning=''):
+    def __init__(self, root, base, initial, warning='', resume_existing=False):
         import tkinter as tk
         from tkinter import ttk, filedialog, messagebox
         self.tk, self.ttk = tk, ttk
@@ -346,6 +369,7 @@ class Window:
         self.status = {}
         self.counter = 0
         self.remote_clipboard = None
+        self.resume_on_start=bool(resume_existing)
         try:
             lang = locale.getlocale()[0] or ''
         except ValueError:
@@ -479,6 +503,7 @@ class Window:
                                  command=self.refresh).pack(side=self.side, padx=(0, 14))
         self.path_row(c, self.kind.get())
         self.line(c, self.t('private'), 'small')
+        self.line(c, self.t('remoteIntro'), 'small')
 
         c = self.card()
         self.line(c, self.t('optional'), 'head')
@@ -510,6 +535,7 @@ class Window:
     def running_view(self):
         c = self.card()
         self.line(c, self.t('pair'), 'head')
+        self.line(c, self.t('remoteLocalStep'), 'small')
         self.connection_hint = self.line(c, self.t('hint'))
         self.code = self.line(c, '', 'code')
         self.expiry = self.line(c, '', 'small')
@@ -535,10 +561,10 @@ class Window:
         self.line(c,self.t('remoteHead'),'head')
         self.line(c,self.t('remoteHint'),'small')
         self.remote_remember_value=self.tk.BooleanVar(value=self.active.remote.has_remembered_grant())
-        self.remote_locked_value=self.tk.BooleanVar(value=False)
+        self.remote_locked_value=self.tk.BooleanVar(value=self.active.remote.remembered_locked_allowed())
         self.remote_render_value=self.tk.BooleanVar(value=self.active.remote.remembered_render_allowed())
         self.remote_file_value=self.tk.BooleanVar(value=self.active.remote.remembered_file_allowed())
-        self.remote_remember=self.ttk.Checkbutton(c,text=self.t('remoteRemember'),variable=self.remote_remember_value)
+        self.remote_remember=self.ttk.Checkbutton(c,text=self.t('remoteRemember'),variable=self.remote_remember_value,command=self.remote_refresh)
         self.remote_remember.pack(anchor=self.anchor,pady=2)
         self.remote_locked=self.ttk.Checkbutton(c,text=self.t('remoteLocked'),variable=self.remote_locked_value)
         self.remote_locked.pack(anchor=self.anchor,pady=2)
@@ -552,9 +578,11 @@ class Window:
         self.remote_off=self.button(row,'remoteOff',self.remote_disable)
         self.remote_forget_button=self.button(self.row(c),'remoteForget',self.remote_forget)
         self.remote_info=self.line(c,'','small')
+        self.remote_countdown=self.line(c,'','small')
         row=self.row(c)
         self.remote_copy=self.button(row,'remoteCopy',self.remote_copy_data)
         self.remote_claim=self.button(row,'remoteClaim',self.remote_approve_claim)
+        self.remote_phone_hint=self.line(c,'','small')
         self.line(c,self.t('remotePairs'),'small')
         self.remote_pair_ids=self.ttk.Combobox(c,state='readonly',values=[])
         self.remote_pair_ids.pack(fill='x',pady=3)
@@ -570,22 +598,31 @@ class Window:
     def remote_refresh(self):
         if not self.active:return
         data=self.active.remote.snapshot();state=data['state']
-        self.remote_status.configure(text=self.t('remoteVaultFailed') if data.get('error')=='vault' else self.t('remote_state_'+state))
-        running=state!='off'
+        running=state not in ('off','expired')
+        can_resume=bool(data.get('canResume',False))
+        ready=bool(data.get('canEnable',False) or (can_resume and self.remote_remember_value.get()))
+        status=self.t('remoteRestoreFailed') if data.get('error')=='restore' else self.t('remoteVaultFailed') if data.get('error')=='vault' else self.t('remote_state_'+state)
+        if state=='ready' and data.get('phones'):status=self.t('remoteRestored')
+        if state=='off' and can_resume and not data.get('canEnable') and not data.get('error'):status=self.t('remoteRestoreReady')
+        if state=='off' and not ready and not can_resume and not data.get('error') and not data.get('closing'):status=self.t('remoteWaitBrowser')
+        self.remote_status.configure(text=status)
         for widget in (self.remote_remember,self.remote_locked):widget.configure(state='disabled' if running or self.waiting else 'normal')
         if running:
             self.remote_remember_value.set(data.get('remember',False));self.remote_locked_value.set(data.get('allowLocked',False));self.remote_render_value.set(data.get('allowRender',False));self.remote_file_value.set(data.get('allowFile',False))
         self.remote_render.configure(state='disabled' if self.waiting or data.get('closing') else 'normal')
         self.remote_file.configure(state='disabled' if self.waiting or data.get('closing') else 'normal')
-        self.remote_on.configure(state='disabled' if running or self.waiting or data.get('closing') else 'normal')
+        self.remote_on.configure(text=self.t('remoteRestart' if state=='expired' else 'remoteOn'),state='disabled' if running or self.waiting or data.get('closing') or not ready else 'normal')
         self.remote_off.configure(state='normal' if running and not self.waiting else 'disabled')
         self.remote_forget_button.configure(state='normal' if (running or self.active.remote.has_remembered_grant()) and not self.waiting else 'disabled')
-        code=data.get('claimSecret')
-        if code:
-            self.remote_info.configure(text='PC ID: '+data['pcId']+'\nClaim ID: '+data['claimId']+'\nCode: '+code)
-        else:self.remote_info.configure(text='')
-        self.remote_copy.configure(state='normal' if code and not self.waiting else 'disabled')
-        self.remote_claim.configure(state='normal' if data.get('claimPending') and not self.waiting else 'disabled')
+        available=bool(data.get('claimAvailable')) and state=='claim'
+        left=max(0,int(data.get('claimSeconds',0))) if available else 0
+        copy_allowed=available and bool(data.get('claimCopyAllowed'))
+        self.remote_info.configure(text=self.t('remoteClaimApproving' if data.get('claimApproving') else 'remoteClaimPendingHint' if data.get('claimPending') else 'remoteClaimCopyHint') if available else '')
+        self.remote_countdown.configure(text=f"{self.t('remoteClaimTime')}: {left//60:02d}:{left%60:02d}" if available else '')
+        if not copy_allowed and self.remote_clipboard:self.remote_clean_clipboard()
+        self.remote_copy.configure(state='normal' if copy_allowed and not self.waiting else 'disabled')
+        self.remote_claim.configure(state='normal' if available and data.get('claimPending') and not self.waiting else 'disabled')
+        self.remote_phone_hint.configure(text=self.t('remoteExistingPhoneHint' if data.get('restoredOnly') else 'remotePhoneStep') if state=='ready' else '')
         pairs=[p for p in data['pairs'] if not p.get('approved')]
         ids=[p['pairId'] for p in pairs];old=self.remote_pair_ids.get()
         self.remote_pair_ids.configure(values=ids,state='readonly' if ids and not self.waiting else 'disabled')
@@ -600,7 +637,10 @@ class Window:
         self.remote_revoke.configure(state='normal' if ids and not self.waiting else 'disabled')
 
     def remote_enable(self):
-        if self.waiting or not self.questions.askyesno(self.t('remoteHead'),self.t('remoteConfirm'),parent=self.root):return
+        if self.waiting:return
+        if not self.active.remote.can_enable(remember=bool(self.remote_remember_value.get())):
+            self.questions.showwarning(self.t('remoteHead'),self.t('remoteUnavailable'),parent=self.root);return
+        if not self.questions.askyesno(self.t('remoteHead'),self.t('remoteConfirm'),parent=self.root):return
         if self.remote_locked_value.get() and not self.questions.askyesno(self.t('remoteHead'),self.t('remoteLockedConfirm'),parent=self.root):return
         if self.remote_render_value.get() and not self.questions.askyesno(self.t('remoteHead'),self.t('remoteRenderConfirm'),parent=self.root):return
         if self.remote_file_value.get() and not self.questions.askyesno(self.t('remoteHead'),self.t('remoteFileConfirm'),parent=self.root):return
@@ -609,7 +649,7 @@ class Window:
         self.remote_refresh()
 
     def remote_render_toggle(self):
-        if not self.active or self.active.remote.snapshot()['state']=='off':return
+        if not self.active or self.active.remote.snapshot()['state'] in ('off','expired'):return
         allowed=bool(self.remote_render_value.get())
         if allowed and not self.questions.askyesno(self.t('remoteHead'),self.t('remoteRenderConfirm'),parent=self.root):
             self.remote_render_value.set(False);return
@@ -618,7 +658,7 @@ class Window:
         self.remote_refresh()
 
     def remote_file_toggle(self):
-        if not self.active or self.active.remote.snapshot()['state']=='off':return
+        if not self.active or self.active.remote.snapshot()['state'] in ('off','expired'):return
         allowed=bool(self.remote_file_value.get())
         if allowed and not self.questions.askyesno(self.t('remoteHead'),self.t('remoteFileConfirm'),parent=self.root):
             self.remote_file_value.set(False);return
@@ -648,16 +688,17 @@ class Window:
         self.remote_refresh()
 
     def remote_copy_data(self):
-        data=self.active.remote.snapshot()
-        if not data.get('claimSecret'):return
+        data=self.active.remote.claim_data()
+        if not data or data['claimMillis']<=0:
+            self.remote_clean_clipboard();self.remote_refresh();return
         token=json.dumps({k:data[k] for k in ('pcId','claimId','claimSecret')},separators=(',',':'))
         self.root.clipboard_clear();self.root.clipboard_append(token);self.remote_clipboard=token
-        self.root.after(120000,lambda:self.remote_clean_clipboard() if self.remote_clipboard==token else None)
+        self.root.after(data['claimMillis'],lambda:self.remote_clean_clipboard() if self.remote_clipboard==token else None)
 
     def remote_approve_claim(self):
         if not self.questions.askyesno(self.t('remoteHead'),self.t('remoteClaimConfirm'),parent=self.root):return
         try:self.active.remote.approve_claim();self.remote_clean_clipboard()
-        except ValueError:pass
+        except ValueError:self.questions.showwarning(self.t('remoteHead'),self.t('remoteBadCode'),parent=self.root)
         self.remote_refresh()
 
     def remote_approve_pair(self):
@@ -786,8 +827,13 @@ class Window:
         lang = self.lang.get()
         base, initial = self.base, self.initial
 
+        resume=self.resume_on_start;self.resume_on_start=False
         def execute():
-            return launch(checked(values, base, initial), base, lang)
+            config=checked(values,base,initial)
+            if resume:
+                if not initial.get('data') or config.data!=Path(initial['data']).resolve():raise SetupError('remoteRestoreFailed')
+                return launch(config,base,lang,resume_existing=True)
+            return launch(config,base,lang)
 
         def connected(session):
             self.active = session
@@ -892,6 +938,7 @@ def main():
     from tkinter import messagebox
     parser = argparse.ArgumentParser()
     parser.add_argument('--profile', type=Path)
+    parser.add_argument('--resume-remote-existing',action='store_true',help='Explicit one-shot upgrade handoff for an already approved PC and phones; never re-enroll.')
     args = parser.parse_args()
     root = tk.Tk()
     root.report_callback_exception = lambda *_: messagebox.showerror(
@@ -909,7 +956,10 @@ def main():
             initial = load_profile(path)
     except (OSError, ValueError, SetupError):
         warning = 'badProfile'
-    Window(root, base, initial, warning)
+    resume=bool(args.resume_remote_existing and not warning and initial.get('data'))
+    if args.resume_remote_existing and not resume:warning='remoteRestoreFailed'
+    window=Window(root,base,initial,warning,resume_existing=resume)
+    if resume:root.after_idle(window.start)
     root.mainloop()
 
 

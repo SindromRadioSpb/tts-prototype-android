@@ -4,6 +4,8 @@ No general operation proxy, browser locator, path, raw file, OCR job or SQL.
 All handles are ephemeral, per-session, current active indexed page capabilities.
 """
 import base64
+import csv
+import io
 import hashlib
 import os
 import re
@@ -16,7 +18,7 @@ import threading
 import time
 from collections import OrderedDict, deque
 
-from catalog_db import connect, catalog_metadata, _metadata_value
+from catalog_db import connect, catalog_metadata, _metadata_value, safe_source
 from remote_source import verify_digest, verified_bytes, render_pdf_page, MAX_RASTER_BYTES, MAX_ORIGINAL_BYTES, _valid_parts, _windows_open, VerifiedStream, FILE_CHUNK, FILE_BATCH
 from retrieval import SELECT, LIVE
 
@@ -24,31 +26,76 @@ HANDLE_TTL=120
 MAX_HANDLES=256
 PAGE_CHARS=24000  # at most 96KB UTF-8, JSON escaping separately bounded
 MAX_RESPONSE_BYTES=128*1024
+MAX_SEARCH_OFFSET=1_000_000
+MAX_HIT_BYTES=2300
+MAX_CATALOG_BYTES=32*1024*1024
+ALLOWED_SEARCH_EXTENSIONS={'.pdf','.epub','.docx','.html','.htm','.txt'}
 CHUNK_BYTES=72*1024
 TRANSFER_TTL=120
 RATES={"status":30,"search":12,"page":30,"original_start":6,"original_chunk":240,"original_cancel":30,"file_prepare":4,"file_accept":4,"file_cancel":12}
 
 
-def read_summary(folder):
-    # Never call Library.status(), which starts workers.
-    path=folder/'text-status.json'
+def _snapshot(path):
     try:
         with path.open('r',encoding='utf8') as f:
-            summary=json.loads(f.read(65536))
-        if not isinstance(summary,dict):summary={}
-    except (OSError,ValueError):summary={}
+            data=json.loads(f.read(65536))
+        return data if isinstance(data,dict) else {}
+    except (OSError,ValueError):return {}
+
+
+def _counter(value):
+    return value if type(value) is int and 0<=value<=10**9 else None
+
+
+def read_summary(folder):
+    # Never call Library.status(), which starts workers. Aggregates are only
+    # status snapshots; no file names, paths, worker PIDs or detailed diagnostics.
+    summary=_snapshot(folder/'text-status.json')
+    neural=_snapshot(folder/'neural-status.json')
     state=summary.get('state')
     if state not in ('running','ready','idle','paused','error','stopped'):state='unavailable'
-    data={'state':state,'canRender':False,'canDownload':False,'canReveal':False}
-    for field in ('pages','documents','ocrPending'):
-        value=summary.get(field)
-        if type(value) is int and 0<=value<=10**9:data[field]=value
+    data={'state':state,'canRender':False,'canDownload':False,'canReveal':False,'indexStatsSnapshot':True}
+    for field in ('pages','documents','ocrPending','ocrPages'):
+        value=_counter(summary.get(field))
+        if value is not None:data[field]=value
+    counts=summary.get('counts')
+    if isinstance(counts,dict):
+        for name,key in (('ready','indexedFiles'),('pending','pendingFiles'),('error','errorFiles')):
+            value=_counter(counts.get(name))
+            if value is not None:data[key]=value
+    for name,key in (('pages','embedded'),('vectors','vectors')):
+        value=_counter(neural.get(name))
+        if value is not None:data[key]=value
     return data
 
 
 def string(value,max_chars):
     if not isinstance(value,str):return ''
-    return _metadata_value(value,max_chars)
+    value=_metadata_value(value,max_chars)
+    # Reject lone UTF-16 surrogate values before UTF-8 encryption.
+    return ''.join(c for c in value if not 0xd800<=ord(c)<=0xdfff)
+
+
+def _json_bytes(value):
+    return len(json.dumps(value,ensure_ascii=False,separators=(',',':'),allow_nan=False).encode('utf8'))
+
+
+def fit_hit(hit):
+    """Trim optional list-only text, never the capability or numeric locator."""
+    if _json_bytes(hit)<=MAX_HIT_BYTES:return hit
+    meta=hit['metadata'];hit['displayTrimmed']=True
+    # Preserve identifiers, titles and meaningful snippets where possible.
+    candidates=[(meta,'description_ru',48),(meta,'note_ru',24),(meta,'section',24),
+                (meta,'author_ru',32),(hit,'snippet',100),(hit,'author',40),
+                (meta,'title_ru',64),(hit,'title',80),(hit,'printed',16)]
+    for container,key,minimum in candidates:
+        value=container.get(key)
+        while isinstance(value,str) and len(value)>minimum and _json_bytes(hit)>MAX_HIT_BYTES:
+            value=value[:max(minimum,len(value)//2)];container[key]=value
+        if _json_bytes(hit)<=MAX_HIT_BYTES:return hit
+    # Unknown/excess fields must never cause a larger encrypted response.
+    if _json_bytes(hit)>MAX_HIT_BYTES:raise ValueError('unavailable')
+    return hit
 
 
 def bounded_int(value,lo,hi):
@@ -127,45 +174,126 @@ class RemoteRouter:
         if isinstance(row.get('printed'),str):data['printed']=string(row['printed'],50)
         return data
 
+    def _catalog_state(self):
+        value=_snapshot(self.library.folder/'catalog-state.json').get('hash')
+        return value if isinstance(value,str) and re.fullmatch(r'[0-9a-f]{64}',value) else None
+
+    def _catalog_bytes(self):
+        # One bounded live-catalogue snapshot per search, instead of parsing
+        # the entire CSV twice for every hit (up to 50 separate documents).
+        path=self.library.catalog
+        try:
+            with path.open('rb') as f:raw=f.read(MAX_CATALOG_BYTES+1)
+            if len(raw)>MAX_CATALOG_BYTES:raise ValueError('version')
+            return raw
+        except (OSError,AttributeError):raise ValueError('version')
+
+    def _catalog_paths_for(self,raw,shas):
+        # Same saved/current membership and containment checks as
+        # Library.catalog_paths; resolve only candidate sources, never scan or
+        # hash original files as part of browsing. Re-read CSV before issuing
+        # the capability so a concurrent catalogue edit invalidates the result.
+        try:
+            reader=csv.DictReader(io.StringIO(raw.decode('utf-8-sig')),delimiter=';')
+            if not {'status','local','sha256'}<=set(reader.fieldnames or []):raise ValueError('version')
+            result={}
+            for item in reader:
+                if item['status']!='saved' or not isinstance(item['sha256'],str):continue
+                sha=item['sha256'].lower()
+                if sha not in shas:continue
+                local=item['local']
+                if not local:continue
+                rel=Path(local)
+                if rel.anchor or '..' in rel.parts or any(':' in part for part in rel.parts) or rel.suffix.lower() not in ALLOWED_SEARCH_EXTENSIONS:continue
+                try:result.setdefault(sha,set()).add(safe_source(self.library.root,self.library.root/rel))
+                except (OSError,ValueError):continue
+            return result
+        except (UnicodeError,TypeError,AttributeError,csv.Error):raise ValueError('version')
+
+    def _current_from_catalog(self,db,sha,paths):
+        if not paths:return False
+        for row in db.execute("SELECT path,bytes,modified_ns FROM files WHERE active=1 AND sha=? AND status='ready'",(sha,)):
+            try:
+                path=safe_source(self.library.root,row['path'])
+                if path not in paths or path.suffix.lower() not in ALLOWED_SEARCH_EXTENSIONS:continue
+                stat=path.stat()
+                if row['bytes']==stat.st_size and row['modified_ns']==stat.st_mtime_ns:return True
+            except (OSError,ValueError):continue
+        return False
+
     def _search(self,args):
         if not set(args)<={'query','field','mode','offset','limit'}:raise ValueError('invalid')
         q=args.get('query')
-        if not isinstance(q,str) or not 1<=len(q.strip())<=180 or len(q)>180:raise ValueError('invalid')
-        if any(ord(c)<32 for c in q):raise ValueError('invalid')
-        field=args.get('field',''); mode=args.get('mode','lexical')
+        if not isinstance(q,str) or len(q)>180 or any(ord(c)<32 for c in q):raise ValueError('invalid')
+        q=q.strip()
+        field=args.get('field','');mode=args.get('mode','lexical')
         if field not in ('','all','author','title','text') or mode not in ('lexical','hybrid','semantic'):raise ValueError('invalid')
-        # R1 lexical first: no remote-triggered model startup. Existing loaded
-        # search engines may serve semantic only when explicitly requested.
+        field='' if field=='all' else field
+        document_browse=not q or field in ('author','title')
+        # Metadata/browse is lexical in the underlying engine regardless of
+        # mode selection. Other modes never trigger remote model startup.
+        if not q:field=''
+        if document_browse:mode='lexical'
         if mode!='lexical' and not bool(self.library.engine.neural and self.library.engine.neural.ready):raise ValueError('unavailable')
-        offset=bounded_int(args.get('offset',0),0,500)
-        limit=bounded_int(args.get('limit',20),1,30)
-        result=self.library.operate('search',{'query':q.strip(),'field':'' if field=='all' else field,'mode':mode,'offset':offset,'limit':limit})
-        hits=[]; checked={}
+        offset=bounded_int(args.get('offset',0),0,MAX_SEARCH_OFFSET)
+        limit=bounded_int(args.get('limit',25),1,50)
+        prior_manifest=self._catalog_state()
+        result=self.library.operate('search',{'query':q,'field':field,'mode':mode,'offset':offset,'limit':limit})
+        candidates=result.get('hits',[])
+        if not isinstance(candidates,list):raise ValueError('unavailable')
+        candidates=candidates[:limit]
+        shas={source.get('sha256') for source in candidates if isinstance(source,dict) and
+              isinstance(source.get('sha256'),str) and re.fullmatch(r'[0-9a-f]{64}',source['sha256'])}
+        catalog=self._catalog_bytes()
+        paths=self._catalog_paths_for(catalog,shas)
+        found=[];checked={}
         with contextlib.closing(connect(self.library.folder,True)) as db:
-            for source in result.get('hits',[])[:limit]:
+            for source in candidates:
+                if not isinstance(source,dict):continue
                 sha=source.get('sha256');anchor=source.get('anchor');revision=source.get('revision')
-                if not isinstance(sha,str) or not isinstance(anchor,str) or type(revision) is not int:continue
+                if not isinstance(sha,str) or sha not in shas or not isinstance(anchor,str) or type(revision) is not int:continue
                 row=db.execute(SELECT+' WHERE p.sha=? AND p.anchor=? AND p.pid=? AND '+LIVE,(sha,anchor,revision)).fetchone()
                 if row is None:continue
-                if sha not in checked:
-                    try:checked[sha]=self._current(db,sha)
-                    except (ValueError,OSError):checked[sha]=False
+                if sha not in checked:checked[sha]=self._current_from_catalog(db,sha,paths.get(sha))
                 if not checked[sha]:continue
                 hit=self._display(source)
-                hit['handle']=self._handle(sha,anchor,revision)
                 if isinstance(source.get('snippet'),str):hit['snippet']=string(source['snippet'],300)
                 if source.get('reason') in ('lexical','vector','hybrid'):hit['reason']=source['reason']
                 if source.get('reading') in ('pointed','unpointed'):hit['reading']=source['reading']
-                # Bound each hit independently so a 30-hit response is bounded.
-                while len(json.dumps(hit,ensure_ascii=False).encode('utf8'))>3500:
-                    meta=hit['metadata']
-                    longest=max(meta,key=lambda k:len(meta[k]))
-                    if longest=='format' or len(meta[longest])<20:break
-                    meta[longest]=meta[longest][:len(meta[longest])//2]
-                hits.append(hit)
-        # Internal counts may include items removed since indexing. Do not
-        # disclose counts for stale/unauthorised catalog rows as exact totals.
-        return {'mode':result.get('mode') if result.get('mode') in ('lexical','hybrid','semantic') else 'lexical','hits':hits,'more':bool(result.get('more')) and offset+limit<=500,'offset':offset,'limit':limit,'totalExact':False}
+                found.append((hit,sha,anchor,revision))
+            # Aggregates describe the active indexed ranking, not verified
+            # current on-disk originals. Hide all such totals if the live
+            # catalogue differs from the confirmed index snapshot.
+            current_manifest=self._catalog_state()
+            index_counts=bool(prior_manifest and current_manifest==prior_manifest and
+                hashlib.sha256(catalog).hexdigest()==prior_manifest and
+                db.execute('SELECT 1 FROM manifests WHERE hash=?',(prior_manifest,)).fetchone())
+        if self._catalog_bytes()!=catalog:raise ValueError('version')
+        hits=[]
+        for hit,sha,anchor,revision in found:
+            hit['handle']=self._handle(sha,anchor,revision)
+            hits.append(fit_hit(hit))
+        raw_more=result.get('more') is True
+        next_at=offset+limit
+        cap_reached=raw_more and next_at>MAX_SEARCH_OFFSET
+        more=raw_more and not cap_reached
+        scope=result.get('countScope')
+        scope=scope if index_counts and scope in ('exact','semantic-shortlist','partial') else 'partial'
+        total=_counter(result.get('total')) if index_counts and result.get('totalExact') is True and scope=='exact' else None
+        lexical=_counter(result.get('lexicalTotal')) if index_counts and result.get('lexicalTotalExact') is True else None
+        data={'mode':result.get('mode') if result.get('mode') in ('lexical','hybrid','semantic') else mode,
+              'hits':hits,'more':more,'offset':offset,'limit':limit,'nextOffset':next_at if more else None,'capReached':cap_reached,
+              'scanned':len(candidates),'skippedUnavailable':len(candidates)-len(hits),
+              'indexCounts':index_counts,'countUnit':'documents' if document_browse else 'pages',
+              'total':total,'totalExact':total is not None,'countScope':scope,
+              'lexicalTotal':lexical,'lexicalTotalExact':lexical is not None}
+        if index_counts:
+            for name in ('matchedPages','matchedDocuments','lexicalMatchedDocuments'):
+                value=_counter(result.get(name))
+                if value is not None:data[name]=value
+        # Include worker-added ok:true and actual compact UTF-8 JSON syntax.
+        if _json_bytes({'ok':True,**data})>MAX_RESPONSE_BYTES:raise ValueError('unavailable')
+        return data
 
     def _page(self,args):
         if set(args)!={'handle'} or not isinstance(args['handle'],str) or len(args['handle'])!=32:raise ValueError('invalid')

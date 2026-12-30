@@ -72,9 +72,9 @@ class AdversarialRouter(unittest.TestCase):
                     with self.assertRaises(ValueError): self.router.dispatch(action,args)
             op.assert_not_called()
     def test_02_search_validate_types_lengths(self):
-        cases=[{"query":""},{"query":"    "},{"query":"x"*181},{"query":"x\n"},
-               {"query":1},{"query":"x","limit":31},{"query":"x","limit":True},
-               {"query":"x","offset":501},{"query":"x","offset":-1},
+        cases=[{"query":"x"*181},{"query":"x\n"},{"query":None},
+               {"query":1},{"query":"x","limit":51},{"query":"x","limit":True},
+               {"query":"x","offset":1_000_001},{"query":"x","offset":-1},
                {"query":"x","mode":"raw"},{"query":"x","field":"xyz"}]
         with patch.object(self.library,"operate", wraps=self.library.operate) as op:
             for args in cases:

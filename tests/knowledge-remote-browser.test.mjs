@@ -14,16 +14,16 @@ test('remote UI renders only in active session, no automatic transfer or lesson,
  const get=id=>walk(body,n=>n.id===id),doc={hidden:false,body,createElement:t=>new Node(t),getElementById:get,addEventListener:(k,f)=>listeners[k]=f,removeEventListener:k=>delete listeners[k]};
  globalThis.document=doc;globalThis.window={addEventListener:(k,f)=>windowListeners[k]=f,removeEventListener:k=>delete windowListeners[k],confirm:()=>true};
  let valid=true,closed=0,requests=[],delayed;
- const transport={devices:async()=>[device],isPaired:async()=>true,connect:async()=>{},close:()=>closed++,request:async(op,args)=>{requests.push({op,args});if(op==='status')return {semanticAvailable:false};if(op==='search')return {hits:[{handle,title:'private title',snippet:'private snippet'}],more:true};if(op==='page')return new Promise(resolve=>{delayed=resolve;});throw Error(op);}};
+ const transport={devices:async()=>[device],isPaired:async()=>true,connect:async()=>{},close:()=>closed++,request:async(op,args)=>{requests.push({op,args});if(op==='status')return {semanticAvailable:false};if(op==='search')return {hits:[{handle,title:'private title',snippet:'private snippet'}],more:true,nextOffset:args.offset+args.limit};if(op==='page')return new Promise(resolve=>{delayed=resolve;});throw Error(op);}};
  let remote;
  try{
   remote=mountRemoteLibrary({root:body,owner:'alice',lang:'he',verifyOwner:async()=>valid,transport});assert.equal(await remote.available(),true);assert.equal(get('remotePanel').attrs.dir,'rtl');assert.equal(requests.length,0);
-  remote.activate();const connect=await until(()=>walk(get('remoteDevices'),n=>n.tag==='button'));await connect.onclick();assert.equal(requests[0].op,'status');assert.equal(get('remoteMode').options[1].disabled,true);
+  remote.activate();await until(()=>requests.some(r=>r.op==='status'));assert.equal(requests[0].op,'status');assert.equal(get('remoteMode').options[1].disabled,true);
   get('remoteQuery').value='synthetic private query';get('remoteSearch').onsubmit({preventDefault(){}});await until(()=>walk(get('remoteHits'),n=>n.textContent==='private snippet'));
-  assert.deepEqual(requests[1].args,{query:'synthetic private query',field:'',mode:'lexical',limit:25,offset:0});
+  assert.equal(requests[1].args.query,'');await until(()=>requests.some(r=>r.args?.query==='synthetic private query'));assert.deepEqual(requests.find(r=>r.args?.query==='synthetic private query').args,{query:'synthetic private query',field:'',mode:'lexical',limit:25,offset:0});
   const open=walk(get('remoteHits'),n=>n.tag==='button');open.onclick();await until(()=>delayed);doc.hidden=true;listeners.visibilitychange();delayed({text:'late secret',title:'private title',handle});await sleep(20);
   assert.equal(get('remoteReader').hidden,true);assert.equal(get('remoteHits').children.length,0);assert.equal(get('remoteQuery').value,'');assert.equal(walk(body,n=>n.textContent==='late secret'),null);assert.ok(closed>0);
-  doc.hidden=false;remote.activate();await until(()=>walk(get('remoteDevices'),n=>n.tag==='button'));valid=false;await get('remoteRefresh').onclick();assert.equal(get('remoteHits').children.length,0);
+  doc.hidden=false;remote.activate();await until(()=>requests.filter(r=>r.op==='status').length>1);valid=false;await get('remoteRefresh').onclick();assert.equal(get('remoteHits').children.length,0);
  }finally{remote?.destroy();Object.assign(globalThis,old);}
 });
 
