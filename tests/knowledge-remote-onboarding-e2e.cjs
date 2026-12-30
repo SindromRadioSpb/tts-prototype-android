@@ -17,7 +17,7 @@ const base = path.resolve(__dirname, '..');
 // Actual relay mount, actual browser transport and UI, actual PC worker and
 // index. Authentication is a disposable fixture (not the production account DB).
 // A locally generated certificate is trusted only by these temporary endpoints.
-test('synthetic TLS: cold claim and phone pairing, premium connected remote search', {timeout:210000}, async () => {
+test('synthetic TLS: cold claim and phone pairing, premium connected remote search', {timeout:330000}, async () => {
   const express = require('express');
   const {chromium} = require('playwright');
   const {mount,BASE} = require('../auth/knowledge-remote.cjs');
@@ -35,7 +35,8 @@ test('synthetic TLS: cold claim and phone pairing, premium connected remote sear
   }
   const makeCert = spawnSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=127.0.0.1','-addext','subjectAltName=IP:127.0.0.1','-keyout',key,'-out',cert],{env:{...env,MSYS_NO_PATHCONV:'1'},stdio:'ignore',timeout:15000,windowsHide:true});
   let server, mounted, browser, worker, lines, registryDb, relayRouter;
-  const violations=[];
+  const violations=[],relayTraffic=[];
+  const trafficSummary=()=>{const recent=relayTraffic.filter(x=>Date.now()-x.at<60000);const counts={};for(const x of recent){const key=x.path+':'+x.status;counts[key]=(counts[key]||0)+1;}return {lastMinute:recent.length,rateRejected:relayTraffic.filter(x=>x.status===429).length,counts};};
   let enabled=false,fileEnabled=false, origin='';
   const auths = new Map();
   function makeSession(id){const sid=crypto.randomBytes(16).toString('hex'), csrf=crypto.randomBytes(16).toString('hex');auths.set(sid,{user:{id,role:'learner'},session:{id:sid},csrf});return sid;}
@@ -50,6 +51,7 @@ test('synthetic TLS: cold claim and phone pairing, premium connected remote sear
   app.disable('x-powered-by');
   app.use((req,res,next)=>{
     if(leaked(req.originalUrl))violations.push('plaintext URL');
+    if(req.path.startsWith(BASE+'/')){const route=req.path.slice(BASE.length);res.on('finish',()=>relayTraffic.push({at:Date.now(),path:route,status:res.statusCode}));}
     const sendRaw=res.send.bind(res);res.send=body=>{if(Buffer.isBuffer(body)&&leaked(body.toString('latin1')))violations.push('plaintext relay binary');return sendRaw(body);};
     const json=res.json.bind(res);
     res.json=body=>{if(leaked(JSON.stringify(body)))violations.push('plaintext relay response');return json(body);};
@@ -93,7 +95,7 @@ test('synthetic TLS: cold claim and phone pairing, premium connected remote sear
     transport.request=async(op,args,options)=>{const r=await ask(op,args,options);if(op==='search')probe.searches.push({args:{...args},hits:r.hits.map(h=>({title:h.title,metadata:h.metadata,author:h.author})),more:r.more,nextOffset:r.nextOffset,indexCounts:r.indexCounts,totalExact:r.totalExact,total:r.total,offset:r.offset,mode:r.mode});return r;};
     const controller=mountRemoteLibrary({root:document.querySelector('#engine'),owner,lang,verifyOwner,transport});
     window.fixture={controller,transport,probe,labels:remoteStrings(lang)};controller.activate();}`));
-  app.get(/^\/js\/knowledge\/(?:remote-[a-z-]+|lesson)\.mjs$/,(req,res)=>res.type('text/javascript').sendFile(path.join(base,'public',req.path)));
+  app.get(/^\/js\/knowledge\/(?:remote-[a-z-]+|lesson|whole-document-order|document-plan|catalog)\.mjs$/,(req,res)=>res.type('text/javascript').sendFile(path.join(base,'public',req.path)));
   app.get('/css/knowledge-engine.css',(_req,res)=>res.sendFile(path.join(base,'public/css/knowledge-engine.css')));
   app.get('/css/knowledge.css',(_req,res)=>res.sendFile(path.join(base,'public/css/knowledge.css')));
   app.get('/favicon.ico',(_req,res)=>res.status(204).end());
@@ -106,7 +108,7 @@ test('synthetic TLS: cold claim and phone pairing, premium connected remote sear
     pending.push(v=>{clearTimeout(timer);resolve(v);});
   });
   async function cmd(action,extra={}){
-    const result=nextLine();worker.stdin.write(JSON.stringify({action,...extra})+'\n');return (await result).snapshot;
+    const result=nextLine();worker.stdin.write(JSON.stringify({action,...extra})+'\n');const response=await result;assert.ok(response?.snapshot&&!response.error,'PC fixture command failed: '+action);return response.snapshot;
   }
   async function claimData(){const response=nextLine();worker.stdin.write(JSON.stringify({action:'claim_data'})+'\n');return (await response).claim;}
   async function snapshotWhen(predicate, label){
@@ -183,7 +185,8 @@ test('synthetic TLS: cold claim and phone pairing, premium connected remote sear
     await page.reload();
     await page.waitForFunction(()=>!!window.fixture);
     await page.locator('#remoteQuery').waitFor({state:'visible',timeout:45000});
-    await page.waitForFunction(({size,at})=>window.fixture.probe.searches.some(s=>s.args.query==='SyntheticOnboardingQuery'&&s.args.field==='text'&&s.args.mode==='lexical'&&s.args.limit===size&&s.args.offset===at),{size,at},{timeout:45000});
+    try{await page.waitForFunction(({size,at})=>window.fixture.probe.searches.some(s=>s.args.query==='SyntheticOnboardingQuery'&&s.args.field==='text'&&s.args.mode==='lexical'&&s.args.limit===size&&s.args.offset===at),{size,at},{timeout:45000});}
+    catch(error){const state=await page.evaluate(()=>({visible:!document.hidden,status:document.querySelector('#remoteStatus')?.textContent,searchVisible:!document.querySelector('#remoteSearch')?.closest('.remote-library')?.hidden,requests:window.fixture.probe.requests.slice(-20),searches:window.fixture.probe.searches.map(x=>({limit:x.args.limit,offset:x.args.offset,count:x.hits.length}))}));throw Error('reload view failed '+JSON.stringify({state,traffic:trafficSummary()}));}
     await page.waitForFunction(count=>document.querySelectorAll('#remoteHits .open').length===count,count);
     assert.equal(await page.locator('#remoteQuery').inputValue(),'SyntheticOnboardingQuery');
     assert.equal(await page.locator('#remoteField').inputValue(),'text');assert.equal(await page.locator('#remoteMode').inputValue(),'lexical');
@@ -277,7 +280,16 @@ test('synthetic TLS: cold claim and phone pairing, premium connected remote sear
     assert.equal(await mobile.page.locator('#remoteFilePrepare').isEnabled(),false);
     // Independently approve the desktop before existing-only PC restart:
     // the restored worker must not expand its approved phone set.
-    await desktop.page.bringToFront();await desktop.page.reload();await desktop.page.waitForFunction(()=>!!window.fixture);
+    // The phone and desktop acceptance scenarios share one loopback IP,
+    // whereas independent real devices may not. Preserve the production
+    // minute-window limits and wait a genuine window between scenarios (also
+    // allows the old phone page's visibility-triggered session end to finish).
+    // Do not reset counters, fake time, change grants or bypass rate checks.
+    await desktop.page.bringToFront();
+    console.log('onboarding mobile phase relay traffic '+JSON.stringify({relay:trafficSummary(),pc:await cmd('rate_counts')}));
+    await sleep(65000);
+    console.log('onboarding desktop phase starting relay traffic '+JSON.stringify({relay:trafficSummary(),pc:await cmd('rate_counts')}));
+    await desktop.page.reload();await desktop.page.waitForFunction(()=>!!window.fixture);
     const phoneDesktop=await pairAndOpen(desktop.page);assert.notEqual(phoneDesktop,phoneMobile);
     await connectedLayout(desktop.page,{width:1280,height:844});
     const desk=await search(desktop.page);assert.equal(desk.hits.length,25);assert.equal(desk.hits[0].title,first.hits[0].title);
@@ -355,7 +367,14 @@ test('synthetic TLS: cold claim and phone pairing, premium connected remote sear
     auths.set(desktopId,authBefore);
     await desktop.page.reload();await desktop.page.waitForFunction(()=>!!window.fixture);
     await desktop.page.locator('#remoteQuery').waitFor({state:'visible',timeout:45000});
-    await cmd('disable');await desktop.page.locator('#remoteQuery').fill('SyntheticOnboardingQuery');await desktop.page.locator('#remoteFind').click();
+    await cmd('disable');
+    // Confirmed PC shutdown can now scrub the browser before a new search can
+    // be clicked. If it is still visible, attempt the same user search; if
+    // shutdown wins that race, require the actual hidden state instead.
+    if(await desktop.page.locator('#remoteQuery').isVisible()){
+      try{await desktop.page.locator('#remoteQuery').fill('SyntheticOnboardingQuery',{timeout:1500});await desktop.page.locator('#remoteFind').click({timeout:1500});}
+      catch(error){if(await desktop.page.locator('#remoteQuery').isVisible())throw error;}
+    }
     await desktop.page.locator('#remoteQuery').waitFor({state:'hidden',timeout:45000});
     assert.equal(await desktop.page.locator('#remoteHits').innerText(),'');
     enabled=false;
@@ -363,6 +382,7 @@ test('synthetic TLS: cold claim and phone pairing, premium connected remote sear
     checkRegistryContents();
     assert.deepEqual(violations,[],'fixture observed private plaintext or unexpected activity');
   } finally {
+    console.log('onboarding final relay traffic '+JSON.stringify(trafficSummary()));
     if(worker){worker.stdin.end(JSON.stringify({action:'stop'})+'\n');if(worker.exitCode===null)await Promise.race([once(worker,'exit'),sleep(6500)]);if(worker.exitCode===null)worker.kill();lines?.close();}
     if(browser)await browser.close();
     mounted?.close();

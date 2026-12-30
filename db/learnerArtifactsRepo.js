@@ -442,6 +442,9 @@ async function purgeAllForUser(userId) {
       await dbRun(db,'DELETE FROM mentor_devices WHERE user_id=?',[userId]);
     }
   }
+  if (await dbGet(db, "SELECT 1 ok FROM sqlite_master WHERE type='table' AND name='assistant_document_orders'")) {
+    await dbRun(db, "DELETE FROM assistant_document_orders WHERE user_id=?",[userId]);
+  }
   // Include pending private library quotations in cloud withdrawal. Never touch
   // independent Studio, chat or correction orders.
   if (await dbGet(db, "SELECT 1 ok FROM sqlite_master WHERE type='table' AND name='assistant_orders'")) {

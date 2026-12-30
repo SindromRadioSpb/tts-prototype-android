@@ -499,8 +499,12 @@ class Library:
         except ValueError as exc:
             if str(exc)=='busy':raise
             verified=False
-        return dict(sha256=sha,documentId=row['document_id'],editionId=row['edition_id'],
+        result=dict(sha256=sha,documentId=row['document_id'],editionId=row['edition_id'],
                     count=count,firstAnchor=first['anchor'],sourceVerified=verified)
+        if verified:
+            from remote_router import document_snapshot_sha256
+            result['snapshotSha256']=document_snapshot_sha256(db,sha,row['document_id'],row['edition_id'],count)
+        return result
 
     def operate(self,action,data,bearer=None):
         if action=='status':return self.status()

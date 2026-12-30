@@ -162,6 +162,12 @@ def main():
                     worker.set_file_allowed(msg['allowed'])
                 elif action == 'snapshot':
                     pass
+                elif action == 'rate_counts':
+                    # Observational only: neither advance clock nor mutate the
+                    # real worker's shared operation quotas.
+                    now = time.monotonic()
+                    reply(snapshot={name:sum(now-t<60 for t in tuple(q)) for name,q in worker.rate.items()})
+                    continue
                 elif action == 'claim_data':
                     reply(claim=worker.claim_data());continue
                 elif action == 'approve_claim':
@@ -171,7 +177,8 @@ def main():
                 elif action == 'revoke_phone':
                     worker.revoke_phone(msg['phoneId'])
                 elif action == 'disable':
-                    worker.disable()
+                    if worker.disable() is not True:
+                        raise ValueError('fixture relay stop not confirmed')
                 elif action == 'forget':
                     worker.disable(forget=True)
                 elif action == 'snapshot_vault':

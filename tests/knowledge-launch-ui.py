@@ -312,6 +312,8 @@ class WindowContract(unittest.TestCase):
             remote.snapshot.return_value={**baseline,'state':'ready'};window.remote_refresh()
             window.remote_phone_hint.configure.assert_any_call(text=window.t('remotePhoneStep'))
             remote.approve_pair.assert_not_called()
+            remote.disable.return_value=False;window.remote_disable()
+            fake.messagebox.showwarning.assert_called_with(window.t('remoteHead'),window.t('remoteStopUnconfirmed'),parent=root)
 
 
 if __name__ == '__main__':

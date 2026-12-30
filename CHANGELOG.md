@@ -7,6 +7,16 @@
 
 ## [Unreleased]
 
+### Added - Whole-document reading and private study orders (3.11.1147)
+
+- Verified PDF or safe UTF-8 text opens in a separate browser tab after explicit permission and integrity verification; other supported originals can be saved. The search view stays in its original tab. The native PDF viewer is not a sanitizer. Remote whole-file access remains separately disabled by default; previously approved reading does not grant it.
+- One explicit whole-document study order creates a private parent receipt, validates ordered source-page hashes and extraction revision, stages only verified eligible text and reports held gaps. Existing completed exact excerpts can be reused. The coordinator respects ordinary private-lesson quotas, supports pause/resume/cancel/revoke, and does not publish or upload without consent.
+- Remote whole-document pilot limits are explicit (180 source segments); larger local documents remain available through the PC. No silent truncation or completion claim.
+- Remote requests wake the PC immediately instead of waiting between polls; transient provable pre-mutation rate rejection is retried within existing limits. After complete SHA and final acknowledgement, a fresh PC authorization is mandatory before displaying or constructing the verified file.
+- Rolling server restart or ambiguous restore rejection no longer destroys the sealed PC identity. Fresh proof is required before restoring reading; explicit local or authenticated durable revocation remains fail-closed. An already-erased identity cannot be recreated from a revoked marker.
+- No physical mobile validation is claimed by synthetic tests.
+
+
 
 ### Added — Защищённая передача целого оригинала R2 (3.11.1146)
 

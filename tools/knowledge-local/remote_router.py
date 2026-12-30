@@ -32,8 +32,34 @@ MAX_CATALOG_BYTES=32*1024*1024
 ALLOWED_SEARCH_EXTENSIONS={'.pdf','.epub','.docx','.html','.htm','.txt'}
 CHUNK_BYTES=72*1024
 TRANSFER_TTL=120
-RATES={"status":30,"search":12,"page":30,"original_start":6,"original_chunk":240,"original_cancel":30,"file_prepare":4,"file_accept":4,"file_cancel":12}
+DOCUMENT_MAX_PAGES=10000
+DOCUMENT_MAX_TEXT=32*1024*1024
+DOCUMENT_MAX_PAGE=2*1024*1024
+DOCUMENT_SEGMENT_CHARS=12000
+RATES={"status":30,"search":12,"page":30,"original_start":6,"original_chunk":240,"original_cancel":30,"file_prepare":4,"file_accept":4,"file_cancel":12,"document_info":4,"document_page":120,"document_validate":8,"document_cancel":12}
 
+
+
+def document_snapshot_sha256(db,sha,document_id,edition_id,count,allowed=lambda:True,deadline=None):
+    # Compact ordered fingerprint includes held/raw indexed text, revision and
+    # source identity. No text or per-page hashes are returned to the browser.
+    if type(count) is not int or not 1<=count<=DOCUMENT_MAX_PAGES:raise ValueError('version')
+    deadline=deadline if deadline is not None else time.monotonic()+25
+    digest=hashlib.sha256()
+    def add(value):
+        data=json.dumps(value,ensure_ascii=True,separators=(',',':')).encode('utf8')
+        digest.update(len(data).to_bytes(8,'big'));digest.update(data)
+    add(['LP-document-snapshot-v1',sha,document_id,edition_id,count]);n=0;total=0
+    for row in db.execute('SELECT n,pid,anchor,printed,needs_ocr,body FROM pages WHERE sha=? AND active=1 ORDER BY n',(sha,)):
+        if not allowed() or time.monotonic()>=deadline or row['n']!=n or n>=count:raise ValueError('version')
+        raw=row['body']
+        if not isinstance(raw,str):raise ValueError('version')
+        text=raw.encode('utf8','surrogatepass');total+=len(text)
+        if len(text)>DOCUMENT_MAX_PAGE or total>DOCUMENT_MAX_TEXT:raise ValueError('unavailable')
+        add([n,row['pid'],row['anchor'],row['printed'],bool(row['needs_ocr']),hashlib.sha256(text).hexdigest(),len(text)])
+        n+=1
+    if n!=count or not allowed() or time.monotonic()>=deadline:raise ValueError('version')
+    return digest.hexdigest()
 
 def _snapshot(path):
     try:
@@ -104,7 +130,7 @@ def bounded_int(value,lo,hi):
 
 
 class RemoteRouter:
-    def __init__(self,library,session_id,clock=time.monotonic,render_allowed=None,file_allowed=None,session_expires=None):
+    def __init__(self,library,session_id,clock=time.monotonic,render_allowed=None,file_allowed=None,session_expires=None,document_allowed=None):
         if not isinstance(session_id,str) or not session_id:raise ValueError('invalid')
         self.library=library
         self.session_id=session_id
@@ -118,6 +144,9 @@ class RemoteRouter:
         self.session_expires=session_expires or (lambda:int(time.time())+600)
         self.file_transfer=None
         self.file_transfer_lock=threading.RLock()
+        self.document_allowed=document_allowed or (lambda:True)
+        self.document=None
+        self.document_lock=threading.RLock()
         self.lock=threading.RLock()
         self.closed=False
 
@@ -126,6 +155,7 @@ class RemoteRouter:
             self.closed=True
             self.cancel_original()
             self.cancel_file()
+            self.cancel_document()
             self.handles.clear()
             self.rate.clear()
 
@@ -139,6 +169,7 @@ class RemoteRouter:
         rate.append(now)
         self.expire_original()
         self.expire_file()
+        self.expire_document()
         for h,record in list(self.handles.items()):
             if record[-1]<=now:self.handles.pop(h,None)
 
@@ -341,7 +372,7 @@ class RemoteRouter:
                 except (OSError,ValueError):pass
             data.update(handle=handle,text=text[start:end],needsOcr=bool(row['needs_ocr']),
                         prev=neighbor(-1),next=neighbor(1),continuation=self._handle(sha,anchor,revision,end) if end<len(text) else None,
-                        canRender=bool(eligible and self.render_allowed()),canDownload=bool(download and self.file_allowed()),canReveal=False,canReadRussian=False)
+                        canRender=bool(eligible and self.render_allowed()),canDownload=bool(download and self.file_allowed()),canReveal=False,canReadRussian=False,canOrderDocument=bool(self.document_allowed()))
             # Provenance is encrypted with the page, used only by an explicit
             # browser consent dialog. No lesson creation operation on the PC.
             if start==0 and end==len(text) and text and not row['needs_ocr']:
@@ -565,6 +596,152 @@ class RemoteRouter:
         if d and args['transferId']==d['manifest']['transferId']:self.cancel_file()
         return {}
 
+    def cancel_document(self):
+        with self.document_lock:
+            current=self.document;self.document=None
+            if current:current['stream'].close()
+
+    def expire_document(self):
+        d=self.document
+        if d and (not self.document_allowed() or d['expiresAt']<=time.time() or self.clock()-d['last']>=120):self.cancel_document()
+
+    @staticmethod
+    def _document_segments(text):
+        # Python Unicode scalar slices never split a JS UTF-16 surrogate pair.
+        # 12k code points <=72k escaped bytes, well under 128KiB plaintext.
+        return [text[i:i+DOCUMENT_SEGMENT_CHARS] for i in range(0,len(text),DOCUMENT_SEGMENT_CHARS)] or ['']
+
+    @staticmethod
+    def _document_text(row):
+        raw='' if row['needs_ocr'] else row['body']
+        unreadable=not isinstance(raw,str) or '\0' in raw or any(0xd800<=ord(c)<=0xdfff for c in raw)
+        text='' if unreadable else raw
+        data=text.encode('utf8')
+        if len(data)>DOCUMENT_MAX_PAGE:raise ValueError('unavailable')
+        return text,unreadable,len(data),hashlib.sha256(data).hexdigest(),len(text.encode('utf-16-le'))//2
+
+    @staticmethod
+    def _document_ids(db,sha):
+        return [(r['n'],r['pid'],r['anchor']) for r in db.execute('SELECT n,pid,anchor FROM pages WHERE sha=? AND active=1 ORDER BY n',(sha,))]
+
+    def _document_current(self,db,d,full=False):
+        if self.document is not d or not self.document_allowed() or d['expiresAt']<=time.time():raise ValueError('unavailable')
+        row,paths=self._file_current(db,d['sha'],d['sourceAnchor'],d['sourceRevision'],d['registered'])
+        if row['document_id']!=d['documentId'] or row['edition_id']!=d['editionId']:raise ValueError('version')
+        if full:
+            doc=db.execute('SELECT count FROM docs WHERE sha=? AND active=1',(d['sha'],)).fetchone()
+            if not doc or doc['count']!=len(d['ids']) or self._document_ids(db,d['sha'])!=d['ids']:raise ValueError('version')
+        d['stream'].check()
+        return row
+
+    def _document_info(self,args):
+        if set(args)!={'handle'} or not isinstance(args['handle'],str) or not re.fullmatch(r'[A-Za-z0-9_-]{32}',args['handle']):raise ValueError('invalid')
+        self.cancel_document()
+        if not self.document_allowed():raise ValueError('unavailable')
+        record=self.handles.get(args['handle'])
+        if not record or record[-1]<=self.clock():raise ValueError('unavailable')
+        sha,anchor,revision,_,expires=record;stream=None;deadline=time.monotonic()+25
+        try:
+            with contextlib.closing(connect(self.library.folder,True)) as db:
+                row,current=self._file_current(db,sha,anchor,revision)
+                for registered in current:
+                    try:stream=VerifiedStream(self.library.root,registered,sha,allowed=lambda:self.document_allowed() and self.clock()<expires,deadline=deadline)
+                    except ValueError:continue
+                    break
+                else:raise ValueError('version')
+                self._file_current(db,sha,anchor,revision,registered)
+                doc=db.execute('SELECT count,document_id,edition_id FROM docs WHERE sha=? AND active=1',(sha,)).fetchone()
+                if not doc or not 1<=doc['count']<=DOCUMENT_MAX_PAGES:raise ValueError('unavailable')
+                ids=[];pages=[];readable=0;total=0;segments_total=0
+                # One bounded, ordered active revision snapshot. Never retain
+                # body text across requests: only range/hash descriptors.
+                for r in db.execute(SELECT+' WHERE p.sha=? AND '+LIVE+' ORDER BY p.n',(sha,)):
+                    if not self.document_allowed() or time.monotonic()>=deadline or len(ids)>=DOCUMENT_MAX_PAGES:raise ValueError('unavailable')
+                    if r['n']!=len(ids) or not re.fullmatch(r'(?:pdf|txt|html|docx):[1-9]\d{0,8}(?::\d{1,10})?|epub:[1-9]\d{0,8}:[1-9]\d{0,8}(?::\d{1,10})?',r['anchor']):raise ValueError('version')
+                    if r['format']=='pdf' and r['anchor']!=f"pdf:{r['n']+1}":raise ValueError('version')
+                    text,unreadable,size,digest,length=self._document_text(r);total+=size;segments_total+=max(1,(len(text)+DOCUMENT_SEGMENT_CHARS-1)//DOCUMENT_SEGMENT_CHARS)
+                    if total>DOCUMENT_MAX_TEXT:raise ValueError('unavailable')
+                    good=not r['needs_ocr'] and not unreadable and bool(text.strip());readable+=int(good)
+                    ids.append((r['n'],r['pid'],r['anchor']))
+                    pages.append((r['pid'],r['anchor'],r['printed'],bool(r['needs_ocr']),unreadable,digest,length))
+                if len(ids)!=doc['count'] or not ids or ids!=self._document_ids(db,sha):raise ValueError('version')
+                if row['document_id']!=doc['document_id'] or row['edition_id']!=doc['edition_id']:raise ValueError('version')
+                snapshot=document_snapshot_sha256(db,sha,doc['document_id'],doc['edition_id'],len(ids),self.document_allowed,deadline)
+            until=min(int(self.session_expires()),int(time.time())+600)
+            if until<=time.time() or self.clock()>=expires or not self.document_allowed():raise ValueError('unavailable')
+            d=dict(documentHandle=secrets.token_urlsafe(24),sha=sha,sourceAnchor=anchor,sourceRevision=revision,registered=registered,documentId=doc['document_id'],editionId=doc['edition_id'],stream=stream,ids=ids,pages=pages,snapshotSha256=snapshot,segmentsTotal=segments_total,expiresAt=until,last=self.clock())
+            with self.document_lock:
+                if not self.document_allowed():raise ValueError('unavailable')
+                self.document=d
+            return dict(documentHandle=d['documentHandle'],sha256=sha,documentId=d['documentId'],editionId=d['editionId'],count=len(ids),sourceVerified=True,firstAnchor=ids[0][2],readableCount=readable,missingCount=len(ids)-readable,snapshotSha256=snapshot,segmentsTotal=segments_total)
+        except Exception:
+            if stream:stream.close()
+            self.cancel_document();raise
+
+    def _document_page(self,args):
+        if set(args)!={'documentHandle','index','segment'} or not isinstance(args['documentHandle'],str) or not re.fullmatch(r'[A-Za-z0-9_-]{32}',args['documentHandle']) or type(args['index']) is not int or type(args['segment']) is not int:raise ValueError('invalid')
+        d=self.document
+        if not d or args['documentHandle']!=d['documentHandle']:raise ValueError('unavailable')
+        index=args['index'];segment=args['segment']
+        if not 0<=index<len(d['ids']) or segment<0:raise ValueError('invalid')
+        try:
+            with contextlib.closing(connect(self.library.folder,True)) as db:
+                self._document_current(db,d,full=True)
+                pid,anchor,printed,needs,unreadable,digest,length=d['pages'][index]
+                row=db.execute(SELECT+' WHERE p.sha=? AND p.anchor=? AND p.pid=? AND '+LIVE,(d['sha'],anchor,pid)).fetchone()
+                if row is None or row['n']!=index or row['printed']!=printed or bool(row['needs_ocr'])!=needs:raise ValueError('version')
+                text,bad,_,current_sha,current_length=self._document_text(row)
+                if (bad,current_sha,current_length)!=(unreadable,digest,length):raise ValueError('version')
+                segments=self._document_segments(text)
+                if segment>=len(segments):raise ValueError('invalid')
+                # Windows holds original read-only deny-write/delete lease.
+                # POSIX cannot deny same-user writes; rehash same descriptor
+                # before each completed page (not every piece) to catch tamper.
+                if os.name!='nt' and segment==len(segments)-1:d['stream']._digest(self.document_allowed,time.monotonic()+15)
+                self._document_current(db,d,full=True)
+                result=dict(index=index,n=index,anchor=anchor,revision=pid,sha256=d['sha'],documentId=d['documentId'],editionId=d['editionId'],needsOcr=needs,unreadable=unreadable,historical=False,text=segments[segment],totalLength=length,textSha256=digest,segment=segment,segments=len(segments),prev=d['ids'][index-1][2] if index else None,next=d['ids'][index+1][2] if index+1<len(d['ids']) else None)
+                if row['format']=='pdf':
+                    result['physical']=index+1
+                    if printed is not None and 0<len(str(printed))<=32 and all(c.isalnum() or unicodedata.category(c).startswith('M') or c in ' .-' for c in str(printed)):result['printed']=str(printed)
+                if _json_bytes({'ok':True,**result})>MAX_RESPONSE_BYTES:raise ValueError('unavailable')
+            if self.document is not d or not self.document_allowed():raise ValueError('unavailable')
+            d['last']=self.clock();return result
+        except Exception:self.cancel_document();raise
+
+    def validate_document(self,documentHandle):
+        d=self.document
+        if not d or d['documentHandle']!=documentHandle:raise ValueError('unavailable')
+        try:
+            with contextlib.closing(connect(self.library.folder,True)) as db:self._document_current(db,d,full=True)
+            return self.document is d and self.document_allowed()
+        except Exception:self.cancel_document();raise
+
+    def _document_validate(self,args):
+        if set(args)!={'documentHandle'} or not isinstance(args['documentHandle'],str) or not re.fullmatch(r'[A-Za-z0-9_-]{32}',args['documentHandle']):raise ValueError('invalid')
+        d=self.document
+        if not d or args['documentHandle']!=d['documentHandle']:raise ValueError('unavailable')
+        deadline=time.monotonic()+25
+        try:
+            with contextlib.closing(connect(self.library.folder,True)) as db:
+                self._document_current(db,d,full=True)
+                actual=document_snapshot_sha256(db,d['sha'],d['documentId'],d['editionId'],len(d['ids']),self.document_allowed,deadline)
+                if actual!=d['snapshotSha256']:raise ValueError('version')
+                d['stream']._digest(self.document_allowed,deadline)
+                self._document_current(db,d,full=True)
+                # Re-read fingerprint after source verification, so a text/OCR
+                # mutation while original hash was computed cannot pass unnoticed.
+                if document_snapshot_sha256(db,d['sha'],d['documentId'],d['editionId'],len(d['ids']),self.document_allowed,deadline)!=actual:raise ValueError('version')
+            if self.document is not d or not self.document_allowed():raise ValueError('unavailable')
+            d['last']=self.clock()
+            return dict(documentHandle=d['documentHandle'],sha256=d['sha'],documentId=d['documentId'],editionId=d['editionId'],count=len(d['ids']),firstAnchor=d['ids'][0][2],sourceVerified=True,snapshotSha256=actual,segmentsTotal=d['segmentsTotal'])
+        except Exception:self.cancel_document();raise
+
+    def _document_cancel(self,args):
+        if set(args)!={'documentHandle'} or not isinstance(args['documentHandle'],str) or not re.fullmatch(r'[A-Za-z0-9_-]{32}',args['documentHandle']):raise ValueError('invalid')
+        d=self.document
+        if d and d['documentHandle']==args['documentHandle']:self.cancel_document()
+        return {'cancelled':True}
+
     def dispatch(self,action,args):
         if not isinstance(args,dict):raise ValueError('invalid')
         with self.lock:
@@ -584,4 +761,8 @@ class RemoteRouter:
             if action=='file_prepare':return self._file_prepare(args)
             if action=='file_accept':return self._file_accept(args)
             if action=='file_cancel':return self._file_cancel(args)
+            if action=='document_info':return self._document_info(args)
+            if action=='document_page':return self._document_page(args)
+            if action=='document_validate':return self._document_validate(args)
+            if action=='document_cancel':return self._document_cancel(args)
             raise ValueError('invalid')

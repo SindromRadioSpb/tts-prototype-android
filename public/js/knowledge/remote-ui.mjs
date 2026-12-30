@@ -1,5 +1,7 @@
 import { remoteStrings } from './remote-strings.mjs';
 import { requestLesson } from './lesson.mjs';
+import {openRemoteDocumentOrder,closeWholeDocumentOrder} from './whole-document-order.mjs';
+import { inspectVerifiedOriginal,openVerifiedOriginalTab,disposeOriginalPlan } from './remote-file-viewer.mjs';
 import { fileManifest } from './remote-file-crypto.mjs';
 import { fetchRemoteOriginal } from './remote-original.mjs';
 import { createRemoteTransport } from './remote-transport.mjs';
@@ -23,7 +25,7 @@ export function mountRemoteLibrary({root,owner,lang='ru',verifyOwner=async()=>fa
   if(!root||!owner)throw Error('account');
   const t=remoteStrings(lang);
   const nav=globalThis.navigator||{};const isMobile=mobile??(nav.userAgentData?.mobile||/Android|iPhone|iPad|iPod/i.test(nav.userAgent||'')||(nav.platform==='MacIntel'&&nav.maxTouchPoints>1));
-  const client=transport||createRemoteTransport({owner,verifyOwner});
+  const client=transport||createRemoteTransport({owner,verifyOwner,onRateLimit:ms=>{if(!panel.hidden){status.textContent=ms?t.rateWaiting+' '+Math.ceil(ms/1000)+' s':(resultsBox.hidden?t.wait:t.connected);}}});
   const panel=el('section','',{class:'engine-panel remote-panel',dir:lang==='he'?'rtl':'ltr',id:'remotePanel'});panel.hidden=true;root.append(panel);
   const head=el('section','',{class:'engine-card remote-intro'});
   head.append(el('h2',t.heading),el('p',t.intro),el('small',t.scope));
@@ -87,6 +89,7 @@ export function mountRemoteLibrary({root,owner,lang='ru',verifyOwner=async()=>fa
   const previousPage=button(t.prev,()=>openPage(current?.prev)),nextPage=button(t.more,()=>openPage(current?.next)),continuePage=button(t.continued,()=>openPage(current?.continuation));
   const study=button(t.study,()=>studyPage(),{class:'primary',id:'remoteStudy'});study.hidden=true;
   const studyStatus=el('small','',{role:'status'});
+  const wholeOrder=button(t.wholeDocumentOrder,()=>studyWholeDocument(),{id:'remoteWholeDocumentOrder'});wholeOrder.hidden=true;
   const original=button(t.original,()=>openOriginal(),{id:'remoteOriginal'});original.disabled=true;
   const originalText=button(t.originalText,()=>clearRaster(),{id:'remoteOriginalText'});originalText.hidden=true;
   const originalCancel=button(t.originalCancel,()=>clearRaster('originalCancelled'),{id:'remoteOriginalCancel'});originalCancel.hidden=true;
@@ -100,18 +103,51 @@ export function mountRemoteLibrary({root,owner,lang='ru',verifyOwner=async()=>fa
   const fileProgress=el('progress','',{id:'remoteFileProgress','aria-label':t.fileProgress,max:1,value:0});fileProgress.hidden=true;
   const fileConfirm=button(t.fileConfirm,()=>confirmFile(),{id:'remoteFileConfirm',class:'primary'});fileConfirm.hidden=true;
   const fileCancel=button(t.fileCancel,()=>clearFile('fileCancelled'),{id:'remoteFileCancel'});
-  const fileSave=button(t.fileSave,()=>saveFile(),{id:'remoteFileSave',class:'primary'});fileSave.hidden=true;
-  const fileActions=el('div','',{class:'actions'});fileActions.append(fileConfirm,fileSave,fileCancel);fileBox.append(fileInfo,fileConsent,fileStatus,fileProgress,fileActions);
+  const fileSave=button(t.fileSave,()=>saveFile(),{id:'remoteFileSave'});fileSave.hidden=true;
+  const fileOpen=button(t.fileOpen,()=>openFile(),{id:'remoteFileOpen',class:'primary'});fileOpen.hidden=true;
+  const fileViewerHint=el('small','',{id:'remoteFileViewerHint'});fileViewerHint.hidden=true;
+  const fileActions=el('div','',{class:'actions'});fileActions.append(fileConfirm,fileOpen,fileSave,fileCancel);fileBox.append(fileInfo,fileConsent,fileStatus,fileProgress,fileViewerHint,fileActions);
   const fileHint=el('small','',{id:'remoteFileHint'});
-  const closePage=button(t.close,()=>clearPage());readButtons.append(previousPage,nextPage,continuePage,study,original,originalText,originalCancel,filePrepare,closePage);
+  const closePage=button(t.close,()=>clearPage());readButtons.append(previousPage,nextPage,continuePage,study,wholeOrder,original,originalText,originalCancel,filePrepare,closePage);
   read.append(readTitle,locator,readButtons,originalProgress,originalStatus,originalImage,fileHint,fileBox,paper,studyStatus,el('small',t.scope));
   panel.append(connectionBar,setupBox,resultsBox,read,settingsDialog);
   let lessonOpened=false,selection=null,renderCapable=false,rasterEpoch=0,rasterFlight=null,imageURL='';
-  let fileCapable=false,fileEpoch=0,fileFlight=null,filePrepared=null,fileResult=null,fileUrl='',fileTimer=null,fileCancelFlight=null;
+  let fileCapable=false,fileEpoch=0,fileFlight=null,filePrepared=null,fileResult=null,fileViewerPlan=null,fileUrl='',fileTimer=null,fileCancelFlight=null;
   let pendingClaim=null,claimSubmitting=false,preferredMode='hybrid',semanticSupported=false,followOffset=null,resumeAfterHide=false;
   const stopKey='lp:knowledge:remote-stop:v1:'+owner;let autoSuppressed=false;try{autoSuppressed=sessionStorage.getItem(stopKey)==='1';}catch{}
   function suppressAuto(value){autoSuppressed=value;try{if(value){sessionStorage.setItem(stopKey,'1');sessionStorage.removeItem('lp:knowledge:remote-selected:v1:'+owner);}else{sessionStorage.removeItem(stopKey);sessionStorage.setItem('lp:knowledge:remote-selected:v1:'+owner,'1');}}catch{}}
   let active=false,destroyed=false,epoch=0,searchEpoch=0,pageEpoch=0,selected=null,current=null,offset=0,lastQuery=null,limit=25,timer=null,operation=null;
+  let filterTimer=null,queuedFilterSpec=null,pendingSearch=null,searchDisplayed=false,displayBackup=null;
+  const searchSpec=()=>({query:query.value.trim(),field:field.value||'all',mode:query.value.trim()?mode.value:'lexical',limit});
+  const sameSearch=(a,b)=>!!a&&!!b&&a.query===b.query&&a.limit===b.limit&&(!a.query||((a.field||'all')===(b.field||'all')&&a.mode===b.mode));
+  function rememberDisplayedSearch(){
+    if(!searchDisplayed||!lastQuery||displayBackup)return;
+    displayBackup={nodes:Array.from(hits.children),count:count.textContent,explanation:explanation.textContent,paginationHidden:pagination.hidden,bottomHidden:paginationBottom.hidden};
+  }
+  function showBackupNavigation(){
+    if(!displayBackup||!sameSearch(searchSpec(),lastQuery))return;
+    pagination.hidden=displayBackup.paginationHidden;paginationBottom.hidden=displayBackup.bottomHidden;
+  }
+  function restoreRateLimitedSearch(){
+    if(displayBackup&&lastQuery){
+      hits.replaceChildren(...displayBackup.nodes);count.textContent=displayBackup.count;explanation.textContent=displayBackup.explanation;
+      searchDisplayed=true;showBackupNavigation();
+    }else{count.textContent=t.searchRateLimited;explanation.textContent='';}
+    status.textContent=t.searchRateLimited;
+  }
+  function cancelFilterSearch(){clearTimeout(filterTimer);filterTimer=null;queuedFilterSpec=null;}
+  function scheduleFilterSearch(){
+    if(!selected||resultsBox.hidden||!lastQuery&&!pendingSearch&&!queuedFilterSpec)return;
+    const spec=searchSpec();
+    if(queuedFilterSpec&&sameSearch(queuedFilterSpec,spec))return;
+    if(!queuedFilterSpec&&(pendingSearch?sameSearch(pendingSearch.spec,spec):searchDisplayed&&sameSearch(lastQuery,spec))){if(!pendingSearch)showBackupNavigation();return;}
+    if(queuedFilterSpec&&!pendingSearch&&searchDisplayed&&sameSearch(lastQuery,spec)){cancelFilterSearch();showBackupNavigation();return;}
+    cancelFilterSearch();
+    // A genuine change invalidates an older async result immediately; it may
+    // already be on the wire, but must never replace or persist the new view.
+    if(pendingSearch)searchEpoch++;
+    queuedFilterSpec=spec;const e=epoch;filterTimer=setTimeout(()=>{const wanted=queuedFilterSpec;cancelFilterSearch();if(e===epoch&&wanted)runSearch(0,{specOverride:wanted});},220);
+  }
   // Session-local view preference only: no result content, handles, credentials,
   // page bytes, blobs or history. It is read only after a fresh authorized E2E session.
   const viewBase='lp:knowledge:remote-view:v1:',viewPrefix=viewBase+encodeURIComponent(owner)+':',viewOwner='lp:knowledge:remote-view-owner:v1',memoryViews=new Map();
@@ -144,14 +180,14 @@ export function mountRemoteLibrary({root,owner,lang='ru',verifyOwner=async()=>fa
     originalCancel.hidden=originalProgress.hidden=originalText.hidden=true;originalProgress.value=0;paper.hidden=false;
     study.hidden=!verifiedSource(current);studyStatus.hidden=false;originalStatus.textContent=reason?t[reason]||t.originalUnavailable:'';updateOriginal();
   }
-  function clearPage(){clearFile('',true);clearRaster();if(lessonOpened){const d=document.getElementById('lessonDialog');if(d?.open)d.close();d?.replaceChildren();d?.remove();lessonOpened=false;}study.hidden=true;studyStatus.textContent='';selection=null;pageEpoch++;current=null;if(read.open)read.close();original.disabled=filePrepare.disabled=true;originalStatus.textContent=fileHint.textContent='';read.hidden=true;readTitle.textContent=locator.textContent=paper.textContent='';}
-  function clearSearch(){searchEpoch++;clearPage();query.value='';field.value='all';pageSize.value='25';mode.value='lexical';preferredMode='hybrid';limit=25;semanticSupported=false;hits.replaceChildren();count.textContent=t.searchReady;explanation.textContent=t.searchHint;indexSummary.hidden=true;indexSummary.textContent='';pagination.hidden=paginationBottom.hidden=true;lastQuery=null;offset=0;followOffset=null;jumpInput.hidden=jumpButton.hidden=true;resultsBox.hidden=true;}
+  function clearPage(){closeWholeDocumentOrder();wholeOrder.hidden=true;clearFile('',true);clearRaster();if(lessonOpened){const d=document.getElementById('lessonDialog');if(d?.open)d.close();d?.replaceChildren();d?.remove();lessonOpened=false;}study.hidden=true;studyStatus.textContent='';selection=null;pageEpoch++;current=null;if(read.open)read.close();original.disabled=filePrepare.disabled=true;originalStatus.textContent=fileHint.textContent='';read.hidden=true;readTitle.textContent=locator.textContent=paper.textContent='';}
+  function clearSearch(){searchEpoch++;cancelFilterSearch();pendingSearch=null;searchDisplayed=false;displayBackup=null;clearPage();query.value='';field.value='all';pageSize.value='25';mode.value='lexical';preferredMode='hybrid';limit=25;semanticSupported=false;hits.replaceChildren();count.textContent=t.searchReady;explanation.textContent=t.searchHint;indexSummary.hidden=true;indexSummary.textContent='';pagination.hidden=paginationBottom.hidden=true;lastQuery=null;offset=0;followOffset=null;jumpInput.hidden=jumpButton.hidden=true;resultsBox.hidden=true;}
   function scrub(reason='',end=true){
     if(reason==='revoked'&&selected)clearView(selected);
     epoch++;clearTimeout(timer);timer=null;operation?.abort();operation=null;
     selected=null;renderCapable=fileCapable=false;clearSearch();pairBox.replaceChildren();pairBox.hidden=true;closeSettings();setupBox.hidden=false;settingsButton.hidden=true;
     pendingClaim=null;claimSubmitting=false;resetClaimForm(false);claim.open=false;list.replaceChildren();
-    refresh.disabled=false;reconnectButton.hidden=!['offline','unavailable','expired','hidden','searchIncompatible'].includes(reason);status.textContent=reason?t[reason]||t.unavailable:'';
+    refresh.disabled=false;reconnectButton.hidden=!['offline','unavailable','expired','hidden','searchIncompatible','rateLimited'].includes(reason);status.textContent=reason?t[reason]||t.unavailable:'';
     if(end)client.close?.();
   }
   function visibility(){if(document.hidden&&active){resumeAfterHide=!autoSuppressed&&!!selected&&!resultsBox.hidden;scrub('hidden');}else if(active&&resumeAfterHide&&!autoSuppressed){resumeAfterHide=false;discover('',true);}}
@@ -236,11 +272,11 @@ export function mountRemoteLibrary({root,owner,lang='ru',verifyOwner=async()=>fa
     try{if(!await own(e))return;await client.connect(d,{signal:operation.signal});if(!await own(e))return;
       const info=await client.request('status',{}, {signal:operation.signal});if(!await own(e))return;
       semanticAvailability(info);renderCapable=info?.canRender===true;fileCapable=info?.canDownload===true;suppressAuto(false);status.textContent=t.connected;setupBox.hidden=true;settingsButton.hidden=false;resultsBox.hidden=false;if(!isMobile)query.focus();schedule(e);restoreView(d,info);
-    }catch(err){if(e===epoch)scrub(err.message==='revoked'?'revoked':err.message==='offline'?'offline':err.message==='expired'?'expired':'unavailable');}
+    }catch(err){if(e===epoch)scrub(err.message==='revoked'?'revoked':err.message==='offline'?'offline':err.message==='expired'?'expired':err.message==='rate-limited'?'rateLimited':'unavailable');}
   }
   function syncSearchMode(preserve=false){const supported=semanticSupported&&!['title','author'].includes(field.value);mode.options[1].disabled=mode.options[2].disabled=!supported;mode.value=supported?(preserve&&validMode(mode.value)?mode.value:preferredMode):'lexical';}
   function semanticAvailability(info){semanticSupported=info?.semanticAvailable===true;syncSearchMode(true);const n=v=>Number.isSafeInteger(v)&&v>=0?new Intl.NumberFormat(lang).format(v):null;const stats=[];if(info?.indexStatsSnapshot===true){for(const [key,label] of [['documents',t.documents],['pages',t.pages],['indexedFiles',t.indexIndexed],['ocrPending',t.indexOcr]]){const value=n(info[key]);if(value!==null)stats.push(label+': '+value);}}indexSummary.textContent=stats.length?t.indexSnapshot+' · '+stats.join(' · '):'';indexSummary.hidden=!stats.length;}
-  function schedule(e){clearTimeout(timer);timer=setTimeout(async()=>{try{if(!await own(e))return;if(rasterFlight||fileFlight){schedule(e);return;}const info=await client.request('status',{}, {signal:operation.signal});if(await own(e)){renderCapable=info?.canRender===true;fileCapable=info?.canDownload===true;semanticAvailability(info);if(!fileCapable&&current)clearFile('',true);else updateFile();if(!renderCapable&&current)clearRaster('originalDisabled');else updateOriginal();schedule(e);}}catch(err){if(e===epoch)scrub(err.message==='revoked'?'revoked':err.message==='offline'?'offline':err.message==='expired'?'expired':'unavailable');}},15000);}
+  function schedule(e){clearTimeout(timer);timer=setTimeout(async()=>{try{if(!await own(e))return;if(rasterFlight||fileFlight||client.isBusy?.()){schedule(e);return;}const info=await client.request('status',{}, {signal:operation.signal});if(await own(e)){renderCapable=info?.canRender===true;fileCapable=info?.canDownload===true;semanticAvailability(info);if(!fileCapable&&current)clearFile('',true);else updateFile();if(!renderCapable&&current)clearRaster('originalDisabled');else updateOriginal();schedule(e);}}catch(err){if(e===epoch)scrub(err.message==='revoked'?'revoked':err.message==='offline'?'offline':err.message==='expired'?'expired':err.message==='rate-limited'?'rateLimited':'unavailable');}},15000);}
   function showHit(hit,ordinal){
     if(!handleOk(hit?.handle))return null;
     const item=el('article','',{class:'engine-result remote-result'}),body=el('div','',{class:'engine-result-body'});item.append(el('span',new Intl.NumberFormat(lang).format(ordinal),{class:'engine-result-index'}),body);
@@ -248,14 +284,19 @@ export function mountRemoteLibrary({root,owner,lang='ru',verifyOwner=async()=>fa
     if(hit.snippet)body.append(el('p',textOf(hit.snippet),{dir:'auto',class:'engine-snippet'}));return item;
   }
   async function runSearch(at=0,{restoring=false,adjusted=false,skipPersist=false,specOverride=null}={}){
-    if(!selected||resultsBox.hidden)return;const e=epoch,id=++searchEpoch;
+    if(!selected||resultsBox.hidden)return;
+    // Explicit submission/pagination is immediate; a pending semantic filter
+    // adjustment takes precedence over navigating an older result set.
+    if(queuedFilterSpec){if(at>0&&!specOverride){at=0;specOverride=queuedFilterSpec;}cancelFilterSearch();}
+    const e=epoch,id=++searchEpoch;rememberDisplayedSearch();searchDisplayed=false;
     clearPage();hits.replaceChildren();pagination.hidden=paginationBottom.hidden=true;count.textContent=restoring?t.searchRestore:t.wait;explanation.textContent='';
-    const spec=specOverride||(at===0?{query:query.value.trim(),field:field.value,mode:query.value.trim()?mode.value:'lexical',limit}:lastQuery);if(!spec)return;
+    const spec=specOverride||(at===0?searchSpec():lastQuery);if(!spec)return;
     if(!Number.isSafeInteger(at)||at<0||at>1000000)return;
-    try{if(!await own(e))return;const r=await client.request('search',{...spec,offset:at},{signal:operation.signal});
+    const flight={spec,at,id};pendingSearch=flight;
+    try{if(!await own(e)||id!==searchEpoch)return;const r=await client.request('search',{...spec,offset:at},{signal:operation.signal});
       if(!await own(e)||id!==searchEpoch)return;if(!Array.isArray(r?.hits)||r.hits.length>spec.limit||r.hits.some(h=>!handleOk(h?.handle))||typeof r.more!=='boolean'||r.offset!==undefined&&r.offset!==at||r.limit!==undefined&&r.limit!==spec.limit||r.more===true&&r.nextOffset!==at+spec.limit)throw Error('searchIncompatible');
       if(at>0&&!adjusted){const known=r.indexCounts===true&&r.totalExact===true&&Number.isSafeInteger(r.total)&&r.total>=0;const target=known&&at>=r.total?Math.max(0,Math.floor((r.total-1)/spec.limit)*spec.limit):!known&&!r.hits.length&&r.more!==true?0:null;if(target!==null&&target<at)return runSearch(target,{restoring,adjusted:true,skipPersist,specOverride:spec});}
-      lastQuery=spec;offset=at;hits.replaceChildren(...r.hits.map((hit,i)=>showHit(hit,Number(r.skippedUnavailable)>0?i+1:at+i+1)).filter(Boolean));
+      lastQuery=spec;offset=at;searchDisplayed=true;displayBackup=null;if(status.textContent===t.searchRateLimited)status.textContent=t.connected;hits.replaceChildren(...r.hits.map((hit,i)=>showHit(hit,Number(r.skippedUnavailable)>0?i+1:at+i+1)).filter(Boolean));
       const actual=['lexical','hybrid','semantic'].includes(r.mode)?r.mode:null;
       const number=n=>new Intl.NumberFormat(lang).format(n),valid=n=>Number.isSafeInteger(n)&&n>=0;
       const exact=r.indexCounts===true&&r.totalExact===true&&valid(r.total);const unit=r.countUnit==='documents'?t.documents:r.countUnit==='pages'?t.pages:t.results;
@@ -272,17 +313,18 @@ export function mountRemoteLibrary({root,owner,lang='ru',verifyOwner=async()=>fa
       const page=Math.floor(at/spec.limit)+1,knownPages=exact?Math.min(Math.max(1,Math.ceil(r.total/spec.limit)),Math.floor(1000000/spec.limit)+1):null;
       pageIndex.textContent=t.page+' '+number(page)+(knownPages!==null?' / '+number(knownPages):'');jumpInput.value=String(page);jumpInput.max=knownPages===null?'':String(knownPages);jumpInput.hidden=jumpButton.hidden=knownPages===null||knownPages<2;
       prev.disabled=at===0;next.disabled=followOffset===null;prevBottom.disabled=prev.disabled;nextBottom.disabled=next.disabled;indexBottom.textContent=pageIndex.textContent;pagination.hidden=paginationBottom.hidden=prev.disabled&&next.disabled&&jumpInput.hidden;if(!skipPersist&&!(adjusted&&at>0&&exact&&at>=r.total))saveView(selected,spec,at);
-    }catch(err){if(e===epoch&&id===searchEpoch)scrub(err.message==='searchIncompatible'?'searchIncompatible':err.message==='revoked'?'revoked':err.message==='offline'?'offline':err.message==='expired'?'expired':'unavailable');}
+    }catch(err){if(e===epoch&&id===searchEpoch){if(err.message==='operation-rate-limited'){if(await own(e)&&id===searchEpoch)restoreRateLimitedSearch();}else scrub(err.message==='searchIncompatible'?'searchIncompatible':err.message==='revoked'?'revoked':err.message==='offline'?'offline':err.message==='expired'?'expired':err.message==='rate-limited'?'rateLimited':'unavailable');}}
+    finally{if(pendingSearch===flight)pendingSearch=null;}
   }
   form.onsubmit=e=>{e.preventDefault();runSearch();};query.addEventListener('search',()=>{if(!query.value.trim())resetView();});
-  field.onchange=()=>{syncSearchMode();if(lastQuery)runSearch();};mode.onchange=()=>{preferredMode=mode.value;if(lastQuery)runSearch();};pageSize.onchange=()=>{const n=Number(pageSize.value);if([25,50].includes(n)){limit=n;if(lastQuery)runSearch();}};
+  field.onchange=()=>{syncSearchMode();scheduleFilterSearch();};mode.onchange=()=>{preferredMode=mode.value;scheduleFilterSearch();};pageSize.onchange=()=>{const n=Number(pageSize.value);if([25,50].includes(n)){limit=n;scheduleFilterSearch();}};
   async function openPage(handle){
     if(!handleOk(handle)||!selected)return;const e=epoch;clearPage();const id=pageEpoch;
     try{if(!await own(e))return;const r=await client.request('page',{handle},{signal:operation.signal});
       if(!await own(e)||id!==pageEpoch)return;if(typeof r?.text!=='string'||r.text.length>120000)throw Error('invalid');
-      current=r;updateOriginal();updateFile();const source=verifiedSource(r);study.hidden=!source;studyStatus.textContent=source?t.studyNote:t.unsupported;readTitle.textContent=textOf(r.title)||t.page;locator.textContent=[r.physical?t.page+' '+r.physical:'',textOf(r.printed),r.needsOcr?t.ocr:''].filter(Boolean).join(' · ');paper.textContent=r.text;
+      current=r;wholeOrder.hidden=r.canOrderDocument!==true;updateOriginal();updateFile();const source=verifiedSource(r);study.hidden=!source;studyStatus.textContent=source?t.studyNote:t.unsupported;readTitle.textContent=textOf(r.title)||t.page;locator.textContent=[r.physical?t.page+' '+r.physical:'',textOf(r.printed),r.needsOcr?t.ocr:''].filter(Boolean).join(' · ');paper.textContent=r.text;
       previousPage.disabled=!handleOk(r.prev);nextPage.disabled=!handleOk(r.next);continuePage.hidden=!handleOk(r.continuation);read.hidden=false;if(read.showModal&&!read.open)read.showModal();paper.focus();
-    }catch(err){if(e===epoch&&id===pageEpoch)scrub(err.message==='revoked'?'revoked':err.message==='offline'?'offline':err.message==='expired'?'expired':'unavailable');}
+    }catch(err){if(e===epoch&&id===pageEpoch)scrub(err.message==='revoked'?'revoked':err.message==='offline'?'offline':err.message==='expired'?'expired':err.message==='rate-limited'?'rateLimited':'unavailable');}
   }
   async function openOriginal(){
     if(!renderAllowed()||rasterFlight||imageURL||fileFlight||fileCancelFlight||filePrepared||fileResult||!operation)return;
@@ -307,14 +349,14 @@ export function mountRemoteLibrary({root,owner,lang='ru',verifyOwner=async()=>fa
   function fileAllowed(){return !!current&&current.canDownload===true&&fileCapable===true&&handleOk(current.handle);}
   function updateFile(){filePrepare.disabled=!fileAllowed()||!!fileFlight||!!fileCancelFlight||!!rasterFlight||!!filePrepared||!!fileResult;fileHint.textContent=current&&!fileAllowed()?t.fileDisabled:'';}
   function clearFile(reason='',cancel=true){
-    const old=filePrepared,running=fileFlight,e=epoch,signal=operation?.signal;fileEpoch++;filePrepared=fileResult=null;
+    const old=filePrepared,running=fileFlight,e=epoch,signal=operation?.signal;fileEpoch++;filePrepared=fileResult=null;disposeOriginalPlan(fileViewerPlan);fileViewerPlan=null;
     clearTimeout(fileTimer);fileTimer=null;if(fileUrl){URL.revokeObjectURL(fileUrl);fileUrl='';}
-    fileInfo.textContent='';fileConsent.hidden=true;fileProgress.hidden=fileConfirm.hidden=fileSave.hidden=true;fileProgress.value=0;fileSave.disabled=false;
+    fileInfo.textContent='';fileConsent.hidden=true;fileProgress.hidden=fileConfirm.hidden=fileSave.hidden=fileOpen.hidden=fileViewerHint.hidden=true;fileViewerHint.textContent='';fileProgress.value=0;fileSave.disabled=fileOpen.disabled=false;
     fileBox.hidden=!reason;fileStatus.textContent=reason?t[reason]||t.fileFailed:'';
     fileCancel.hidden=!!reason;updateFile();updateOriginal();
     if(cancel&&old&&!running&&signal&&!signal.aborted&&!document.hidden&&active&&!destroyed&&e===epoch&&typeof client.cancelFile==='function'){const pending={};fileCancelFlight=pending;updateFile();updateOriginal();client.cancelFile(old.transferId,{signal}).catch(()=>{}).finally(()=>{if(fileCancelFlight===pending){fileCancelFlight=null;updateFile();updateOriginal();}});}
   }
-  function showFileManifest(m){fileBox.hidden=false;fileInfo.textContent=m.filename+' · '+new Intl.NumberFormat(lang).format(m.totalBytes)+' B';fileInfo.dir='auto';fileConsent.hidden=false;fileStatus.textContent='';fileConfirm.hidden=false;fileCancel.hidden=false;fileProgress.hidden=fileSave.hidden=true;}
+  function showFileManifest(m){fileBox.hidden=false;fileInfo.textContent=m.filename+' · '+new Intl.NumberFormat(lang).format(m.totalBytes)+' B';fileInfo.dir='auto';fileConsent.hidden=false;fileStatus.textContent='';fileConfirm.hidden=false;fileCancel.hidden=false;fileProgress.hidden=fileSave.hidden=fileOpen.hidden=fileViewerHint.hidden=true;}
   async function prepareFile(){
     if(!fileAllowed()||fileFlight||fileCancelFlight||rasterFlight||filePrepared||fileResult||!operation)return;
     clearFile('',false);const item=current,e=epoch,id=fileEpoch,signal=operation.signal,flight={};fileFlight=flight;updateFile();updateOriginal();
@@ -331,13 +373,17 @@ export function mountRemoteLibrary({root,owner,lang='ru',verifyOwner=async()=>fa
     updateFile();updateOriginal();const isCurrent=()=>id===fileEpoch&&item===current&&fileAllowed()&&e===epoch&&!document.hidden&&active&&!destroyed;const stillCurrent=async()=>isCurrent()&&await own(e)&&isCurrent();
     try{if(!await stillCurrent())return;const result=await client.downloadFile(m,{signal,stillCurrent,isCurrent,onProgress(done,total){if(id!==fileEpoch||item!==current)return;fileProgress.max=total;fileProgress.value=done;fileStatus.textContent=t.fileProgress+' '+new Intl.NumberFormat(lang).format(done)+' / '+new Intl.NumberFormat(lang).format(total)+' B';}});
       if(!await stillCurrent())return;if(!(result?.blob instanceof Blob)||result.blob.type!=='application/octet-stream'||result.blob.size!==m.totalBytes||result.filename!==m.filename||result.totalBytes!==m.totalBytes||result.sha256!==m.sha256)throw Error('file-invalid');
-      filePrepared=null;fileResult=result;fileProgress.hidden=true;fileSave.hidden=false;fileStatus.textContent=t.fileVerified;
+      // No result controls are exposed on a stale PC permission snapshot.
+      const live=await client.request('status',{}, {signal});if(!await stillCurrent())return;
+      if(live?.canDownload!==true){fileCapable=false;clearFile('fileFailed',false);return;}
+      const verified={...result,mime:m.mime},viewer=await inspectVerifiedOriginal(verified);if(!await stillCurrent()){disposeOriginalPlan(viewer);return;}
+      filePrepared=null;fileResult=verified;fileViewerPlan=viewer.kind?viewer:null;fileProgress.hidden=true;fileSave.hidden=false;fileOpen.hidden=!fileViewerPlan;fileViewerHint.hidden=false;fileViewerHint.textContent=fileViewerPlan?t.fileViewerHint:viewer.reason==='invalid'?t.fileViewerInvalid:t.fileViewerUnsupported;fileStatus.textContent=t.fileVerified;
     }catch(err){if(e===epoch&&id===fileEpoch&&item===current){if(['account','revoked','offline','expired','unavailable','file-transport','file-hash','file-invalid','file-expired'].includes(err.message)){scrub(err.message==='account'?'hidden':err.message==='file-expired'?'fileExpired':err.message==='file-hash'||err.message==='file-invalid'||err.message==='file-transport'?'fileFailed':err.message);return;}clearFile(err.message==='file-cancelled'?'fileCancelled':err.message==='file-expired'?'fileExpired':'fileFailed',false);}}
     finally{if(fileFlight===flight){fileFlight=null;updateFile();updateOriginal();if(e===epoch&&active&&!destroyed&&!document.hidden)schedule(e);}}
   }
   async function saveFile(){
     const result=fileResult,e=epoch,id=fileEpoch,signal=operation?.signal;if(!result||!fileAllowed()||!active||destroyed||document.hidden||!signal||fileSave.disabled)return;
-    fileSave.disabled=true;fileStatus.textContent=t.fileRecheck;
+    fileSave.disabled=fileOpen.disabled=true;fileStatus.textContent=t.fileRecheck;
     try{
       // Revalidate both the current browser owner and the active PC grant. No
       // cached authorization can deliver a verified file after an account switch.
@@ -348,13 +394,30 @@ export function mountRemoteLibrary({root,owner,lang='ru',verifyOwner=async()=>fa
       // A slow authentication response may expire Safari's transient gesture.
       // Never open the Blob inline as a fallback; ask for a new explicit click.
       if(navigator.userActivation?.isActive===false){fileStatus.textContent=t.fileGesture;return;}
-      try{if(fileUrl)URL.revokeObjectURL(fileUrl);fileUrl=URL.createObjectURL(result.blob);a.href=fileUrl;a.download=result.filename;a.rel='noopener';a.hidden=true;document.body.append(a);a.click();a.remove();fileResult=null;fileSave.hidden=true;fileCancel.hidden=true;fileStatus.textContent=t.fileSaved;clearTimeout(fileTimer);fileTimer=setTimeout(()=>{if(fileUrl){URL.revokeObjectURL(fileUrl);fileUrl='';}},30000);updateFile();}
+      try{if(fileUrl)URL.revokeObjectURL(fileUrl);fileUrl=URL.createObjectURL(result.blob);a.href=fileUrl;a.download=result.filename;a.rel='noopener';a.hidden=true;document.body.append(a);a.click();a.remove();fileResult=null;disposeOriginalPlan(fileViewerPlan);fileViewerPlan=null;fileSave.hidden=fileOpen.hidden=fileViewerHint.hidden=true;fileCancel.hidden=true;fileStatus.textContent=t.fileSaved;clearTimeout(fileTimer);fileTimer=setTimeout(()=>{if(fileUrl){URL.revokeObjectURL(fileUrl);fileUrl='';}},30000);updateFile();}
       catch{a.remove();clearFile('fileFailed',false);}
     }catch(err){if(e===epoch&&id===fileEpoch)scrub(err.message==='account'?'hidden':err.message==='offline'?'offline':err.message==='revoked'?'revoked':err.message==='expired'?'expired':'fileFailed');}
-    finally{if(id===fileEpoch&&result===fileResult)fileSave.disabled=false;}
+    finally{if(id===fileEpoch&&result===fileResult)fileSave.disabled=fileOpen.disabled=false;}
+  }
+
+  async function openFile(){
+    const result=fileResult,plan=fileViewerPlan,e=epoch,id=fileEpoch,signal=operation?.signal;if(!result||!plan||!fileAllowed()||!active||destroyed||document.hidden||!signal||fileOpen.disabled)return;
+    fileOpen.disabled=fileSave.disabled=true;fileStatus.textContent=t.fileRecheck;
+    try{
+      if(!await own(e)||id!==fileEpoch||result!==fileResult||plan!==fileViewerPlan)return;
+      const live=await client.request('status',{}, {signal});if(!await own(e)||id!==fileEpoch||result!==fileResult||plan!==fileViewerPlan||document.hidden)return;
+      if(live?.canDownload!==true){fileCapable=false;clearFile('fileFailed',false);return;}
+      const opened=openVerifiedOriginalTab(plan);
+      if(!opened.ok){fileStatus.textContent=opened.reason==='gesture'?t.fileViewerGesture:opened.reason==='popup'?t.fileViewerPopup:t.fileViewerInvalid;return;}
+      // A native viewer is an explicit local handoff. The original search and
+      // its saved preferences remain; release the source-side temporary file.
+      fileResult=null;fileViewerPlan=null;clearPage();
+    }catch(err){if(e===epoch&&id===fileEpoch)scrub(err.message==='account'?'hidden':err.message==='offline'?'offline':err.message==='revoked'?'revoked':err.message==='expired'?'expired':'fileFailed');}
+    finally{if(id===fileEpoch&&result===fileResult)fileOpen.disabled=fileSave.disabled=false;}
   }
 
   read.oncancel=event=>{event.preventDefault();clearPage();};read.onclose=()=>{if(current&&!read.open)clearPage();};
+  async function studyWholeDocument(){const item=current,e=epoch;if(!item||item.canOrderDocument!==true||!handleOk(item.handle)||!await own(e)||item!==current)return;await openRemoteDocumentOrder({ownerId:owner,lang,current:item,verifyOwner:async()=>item===current&&await own(e),request:(op,args,signal)=>{if(e!==epoch||op!=='document_cancel'&&item!==current)throw Error('expired');return client.request(op,args,{signal});}});}
   function verifiedSource(page){const v=page?.lessonSource;return v&&!page.needsOcr&&/^[0-9a-f]{64}$/.test(v.sha256)&&typeof v.documentId==='string'&&v.documentId.length<=160&&v.documentId.length>0&&typeof v.editionId==='string'&&v.editionId.length<=160&&v.editionId.length>0&&typeof v.anchor==='string'&&v.anchor.length>0&&v.anchor.length<=160&&!page.continuation&&!page.truncated&&typeof page.text==='string'&&page.text.length>0&&page.text.length<=24000&&page.text.split(/\r?\n/).length<=1000&&/[\u05d0-\u05ea]/u.test(page.text)?v:null;}
   async function studyPage(){const item=current,source=verifiedSource(item),e=epoch;if(!source||lessonOpened||!await own(e)||item!==current)return;lessonOpened=true;try{await requestLesson({ownerId:owner,lang,documentId:source.documentId,editionId:source.editionId,sha256:source.sha256,start:selection?.start||0,end:selection?.end??item.text.length,page:{text:item.text,anchor:source.anchor,endAnchor:source.endAnchor!==source.anchor?source.endAnchor:undefined,physical:source.physical,printed:source.printed}});}finally{lessonOpened=false;}}
   return {available,activate(){if(destroyed)return;active=true;panel.hidden=false;discover('',true);},deactivate(){active=false;resumeAfterHide=false;panel.hidden=true;scrub();},destroy({forget=false}={}){if(forget)clearAllViews();destroyed=true;active=false;scrub();document.removeEventListener('visibilitychange',visibility);document.removeEventListener('selectionchange',rememberSelection);window.removeEventListener('pagehide',pagehide);window.removeEventListener('pageshow',pageshow);panel.remove();}};

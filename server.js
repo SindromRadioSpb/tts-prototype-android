@@ -3120,6 +3120,9 @@ const assistantApi = require("./assistant/routes").install(app, {
   selectionLimiter: makeRateLimiter({ windowMs: 60_000, max: 12, name: "plan-selection" }),
   atlasReadLimiter: makeRateLimiter({ windowMs: 60_000, max: 160, name: "personal-atlas-read" }),
   atlasWriteLimiter: makeRateLimiter({ windowMs: 60_000, max: 120, name: "personal-atlas-upload" }),
+  documentCreateLimiter: makeRateLimiter({ windowMs: 60_000, max: 6, name: "document-order-manifest" }),
+  documentReadLimiter: makeRateLimiter({ windowMs: 60_000, max: 120, name: "document-order-read" }),
+  documentWriteLimiter: makeRateLimiter({ windowMs: 60_000, max: 120, name: "document-order-parts" }),
 });
 
 // The ChatGPT plugin review (spec 2026-12-11-openai-catalog-prep): a login + password account for the reviewer,
@@ -4588,6 +4591,7 @@ async function opsSweepTick() {
       const devices = await identityRepo.purgeOrphanDevices();
       const ch = await agentChallengeRepo.pruneOld();
       await handoffRepo.pruneOld();
+      await assistantApi.documentOrders.expire(); // Remove abandoned whole-document staging.
       await assistantApi.plans.purgeExpired();  // Drop unchecked proposals, never approved history.
       await agentProposalsRepo.pruneOld();   // AA3-3c: expire PENDING + retention bounds (proposalPolicy)
       const cp0Purged = await cp0ObservationRepo.purgeExpired();

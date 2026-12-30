@@ -14,12 +14,13 @@ const STATUS_HTTP = { CLOUD_CONSENT_REQUIRED: 409, CORRECTIONS_RATE_LIMIT: 429, 
 const get = (db, sql, p = []) => new Promise((res, rej) => db.get(sql, p, (e, r) => e ? rej(e) : res(r)));
 
 // corrections(userId) → that person's journal of personal corrections (lib/personalCorrections forUser).
-function install(rawApp, { db, mentor, spokenSearch, spokenForms, videoPassages, publicDirectory, origin, requireUser, requireCsrf, artifacts, corrections, limiter = (req, res, next) => next(), atlasReadLimiter = limiter, atlasWriteLimiter = limiter, planLimiter = limiter, selectionLimiter = limiter }) {
+function install(rawApp, { db, mentor, spokenSearch, spokenForms, videoPassages, publicDirectory, origin, requireUser, requireCsrf, artifacts, corrections, limiter = (req, res, next) => next(), atlasReadLimiter = limiter, atlasWriteLimiter = limiter, planLimiter = limiter, selectionLimiter = limiter, documentCreateLimiter = limiter, documentReadLimiter = limiter, documentWriteLimiter = limiter }) {
   const app = require('./safeRoutes').safeRoutes(rawApp);
   const d = () => (typeof db === 'function' ? db() : db);
   // 'on' | 'reconsent' (an old consent map: the device's sync is paused) | 'off'
   const cloudState = async userId => { const c = await artifacts.hasConsentVersioned(userId); return c && c.ok ? 'on' : c && c.reconsent ? 'reconsent' : 'off'; };
-  const repo = createOrdersRepo({ db });
+  let documentOrders;
+  const repo = createOrdersRepo({ db, beforeTake: u => documentOrders?.pump(u), afterTerminal: u => documentOrders?.pump(u) });
   const oauth = createAssistantOAuth({ db });
   const roleOf = async userId => { const r = await get(d(), 'SELECT role FROM users WHERE id=?', [userId]); return r ? r.role : null; };
   const work = createOrderWork({ repo, artifacts,
@@ -36,6 +37,7 @@ function install(rawApp, { db, mentor, spokenSearch, spokenForms, videoPassages,
   const atlas = require('./personalAtlasStore').atlasStore({db,
     consentKey:artifacts.CONSENT_KEY || 'cloud_texts',
     consentVersion:artifacts.REQUIRED_CONSENT_VERSION || require('../public/js/cloud-sync').CLOUD_TEXTS_CONSENT_VERSION});
+  documentOrders = require('./documentOrders').createDocumentOrders({ db, currentGrant: atlas.currentGrant });
   const {createAtlasDrafts, MAX_FILE} = require('./personalAtlasDrafts');
   const atlasDrafts = createAtlasDrafts({consent:atlas.currentGrant,commit:atlas.commit,
     connectionActive:async (u,id)=>!!(await get(d(), "SELECT 1 AS active FROM assistant_connections WHERE user_id=? AND connection_id=? AND scope='orders' AND revoked_at IS NULL",[u,id]))});
@@ -183,6 +185,34 @@ function install(rawApp, { db, mentor, spokenSearch, spokenForms, videoPassages,
       orders: await Promise.all(orders.map(o => publicOrder(u, o))) });
   });
 
+  // Owner-session only. The single explicit consent covers one immutable
+  // manifest; text is staged in bounded batches, never exposed by status.
+  const docBase='/api/me/assistant/document-orders';
+  const docReply=(res,out,created=false)=>res.status(out.ok?(created&&!out.reused?201:200):
+    out.error==='DOCUMENT_NOT_FOUND'?404:out.error==='DOCUMENT_UNAVAILABLE'?503:
+    /INVALID|MISMATCH/.test(out.error)?400:409).json(out);
+  app.get(docBase,documentReadLimiter,async(req,res)=>{
+    const a=await gate(req,res);if(!a)return;
+    docReply(res,await documentOrders.list(a.user.id,{documentId:req.query.documentId,editionId:req.query.editionId,planId:req.query.planId}));
+  });
+  app.get(docBase+'/:id',documentReadLimiter,async(req,res)=>{
+    const a=await gate(req,res);if(!a)return;
+    const numeric=(v,f)=>v===undefined?f:typeof v==='string'&&/^\d{1,5}$/.test(v)?Number(v):NaN;
+    docReply(res,await documentOrders.status(a.user.id,req.params.id,{cursor:numeric(req.query.cursor,0),limit:numeric(req.query.limit,100)}));
+  });
+  const docWrite=(action,parser)=>async(req,res)=>{
+    const a=await gate(req,res,{write:true});if(!a)return;
+    if(!req.is('application/json'))return res.status(415).json({ok:false,error:'DOCUMENT_JSON_REQUIRED'});
+    const parseError=await new Promise(resolve=>parser(req,res,e=>resolve(e||null)));
+    if(parseError)return res.status(parseError.status===413?413:400).json({ok:false,error:'DOCUMENT_INVALID'});
+    const out=action==='create'?await documentOrders.create(a.user.id,req.body):
+      await documentOrders[action](a.user.id,req.params.id,req.body);
+    docReply(res,out,action==='create');
+  };
+  app.post(docBase,documentCreateLimiter,docWrite('create',express.json({limit:'8mb',inflate:false})));
+  for(const [path,action] of Object.entries({parts:'append',commit:'commit',pause:'pause',resume:'resume',cancel:'cancel'}))
+    app.post(docBase+'/:id/'+path,documentWriteLimiter,docWrite(action,express.json({limit:'256kb',inflate:false})));
+
   app.post('/api/me/assistant/orders', json, async (req, res) => {
     const auth = await gate(req, res, { write: true }); if (!auth) return;
     const cloud = await cloudState(auth.user.id);
@@ -271,7 +301,7 @@ function install(rawApp, { db, mentor, spokenSearch, spokenForms, videoPassages,
     res.json({ ok: true });
   });
 
-  return { repo, oauth, work, plans };
+  return { repo, oauth, work, plans, documentOrders };
 }
 
 module.exports = { install };

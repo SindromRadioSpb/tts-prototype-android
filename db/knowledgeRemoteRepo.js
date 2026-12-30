@@ -26,6 +26,16 @@ function createRegistry({getDb,withTxnLock=defaultLock,clock=()=>Date.now()}){
   }
   async function ready(){await all(db(),select+' LIMIT 0');return true;}
   async function get(pcId){return group(await all(db(),select+' AND p.pc_id=? ORDER BY f.phone_id',[pcId]))[0]||null;}
+  // Only explicit full-device revocation is positive evidence. An unknown
+  // record, account removal, or disabled account is deliberately ambiguous.
+  // The caller must verify a fresh signed request against this retained key.
+  async function getRevoked(pcId){
+    const rows=await all(db(),`SELECT p.pc_id,p.user_id,p.profile_id,p.key_x,p.key_y,p.generation
+      FROM knowledge_remote_pcs p JOIN users u ON u.id=p.user_id
+      WHERE p.pc_id=? AND p.revoked_at IS NOT NULL AND ${activeRole}`,[pcId]);
+    const r=rows[0];return r?{pcId:r.pc_id,accountId:r.user_id,profileId:r.profile_id,
+      accountBinding:binding(r.user_id),publicKey:key(r.key_x,r.key_y),generation:r.generation}:null;
+  }
   async function list(accountId){return group(await all(db(),select+' AND p.user_id=? ORDER BY p.pc_id,f.phone_id',[accountId]));}
   async function grantPc(pc){
     const d=db();
@@ -64,6 +74,6 @@ function createRegistry({getDb,withTxnLock=defaultLock,clock=()=>Date.now()}){
       }catch(e){try{await run(d,'ROLLBACK');}catch{}throw e;}
     });
   }
-  return {ready,get,list,grantPc,grantPhone,revoke};
+  return {ready,get,getRevoked,list,grantPc,grantPhone,revoke};
 }
 module.exports={createRegistry};

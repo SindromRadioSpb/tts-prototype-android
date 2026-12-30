@@ -70,6 +70,16 @@ test('putPart same body twice is idempotent, a different body for the same range
   assert.deepEqual(parts[0].body, { rows: [2] });
 });
 
+test('a late part cannot recreate a cancelled order or write to a different owner', async t => {
+  const { db, repo } = await fresh(); t.after(() => db.close());
+  const o = await repo.create('ua', order());
+  const payload = {from:0,to:2,body:{rows:[1]}};
+  assert.equal((await repo.putPart('ub',o.order_id,payload)).ok,false);
+  assert.equal((await repo.putPart('ua',o.order_id,payload)).ok,true);
+  assert.equal(await repo.cancel('ua',o.order_id),true);
+  assert.equal((await repo.putPart('ua',o.order_id,payload)).ok,false);
+  assert.deepEqual(await repo.parts('ua',o.order_id),[]);
+});
 test('cancel works only from QUEUED/TAKEN', async () => {
   const { repo } = await fresh();
   const o = await repo.create('ua', order());
