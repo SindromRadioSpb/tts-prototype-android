@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {remoteDocumentSource} from '../public/js/knowledge/whole-document-order.mjs';
+import {remoteDocumentSource,remoteDocumentLimitMessage} from '../public/js/knowledge/whole-document-order.mjs';
 const sha=x=>createHash('sha256').update(x).digest('hex');
 const identity={documentId:'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',editionId:'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',sha256:sha('fixture')};
 const handle='c'.repeat(32),documentHandle='d'.repeat(32),signal=new AbortController().signal;
@@ -39,4 +39,19 @@ test('wrong segment identity/hash/position/revision/history/navigation rejected'
  ]){
   const {source}=fixture(options);const i=await source.info(signal);await assert.rejects(()=>source.page(i,0,'txt:1',signal),/source-changed/,JSON.stringify(options));
  }
+});
+
+test('large remote document rejects before reading any text and releases exact lease; local/download alternatives are not orders',async()=>{
+ for(const initial of [{count:181,segmentsTotal:181},{count:100,segmentsTotal:650},{count:181}]){
+  const {source,calls}=fixture({initial});
+  await assert.rejects(source.info(signal),e=>{
+   assert.equal(e.message,'remote-document-limit');assert.equal(e.count,initial.count);assert.equal(e.segmentsTotal,initial.segmentsTotal);
+   for(const lang of ['ru','en','he']){const text=remoteDocumentLimitMessage(lang,e);assert.ok(text.includes('180'));assert.ok(text.includes(String(initial.segmentsTotal??initial.count)));assert.ok(text.includes('Dot'));assert.ok(text.includes('64'));assert.doesNotMatch(text,/1147/);}
+   assert.match(remoteDocumentLimitMessage('ru',e),/Скачивание не создаёт учебное задание/);
+   return true;
+  });
+  assert.deepEqual(calls.map(x=>x.op),['document_info','document_cancel']);await source.close();assert.equal(calls.length,2);
+ }
+ const {source}=fixture({initial:{count:180,segmentsTotal:180}});assert.equal((await source.info(signal)).count,180);await source.close();
+ for(const segmentsTotal of [0,0.5,-1,'181']){const {source,calls}=fixture({initial:{segmentsTotal}});await assert.rejects(source.info(signal),/source-changed/);assert.deepEqual(calls.map(x=>x.op),['document_info','document_cancel']);}
 });

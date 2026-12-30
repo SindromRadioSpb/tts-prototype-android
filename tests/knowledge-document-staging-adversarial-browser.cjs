@@ -6,6 +6,36 @@ const root=path.resolve(__dirname,'..');
  const exe=process.env.LP_TEST_CHROMIUM||(process.platform==='win32'?'C:/Program Files/Google/Chrome/Application/chrome.exe':undefined);
  const browser=await chromium.launch({headless:true,...(exe?{executablePath:exe}:{})});
  try{
+ // The actual remote order dialog exposes the limit before any page or cloud
+ // staging request. The download fallback is only an instruction, not an upload.
+ {
+ const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,serviceWorkers:'block'}),page=await context.newPage(),network=[];
+ await context.route('**/*',async route=>{
+  const u=new URL(route.request().url());network.push(u.pathname);
+  if(u.pathname==='/')return route.fulfill({contentType:'text/html',body:'<!doctype html><meta charset="utf-8"><main>LOCAL SENTINEL</main>'});
+  if(/^\/js\/knowledge\/[a-z-]+\.mjs$/.test(u.pathname))return route.fulfill({contentType:'application/javascript',body:fs.readFileSync(path.join(root,'public',u.pathname))});
+  return route.fulfill({status:404,body:''});
+ });
+ await page.goto('https://fixture.invalid/');
+ await page.evaluate(async()=>{
+  const {openRemoteDocumentOrder}=await import('/js/knowledge/whole-document-order.mjs');
+  const identity={documentId:'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',editionId:'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',sha256:'a'.repeat(64)};
+  window.ops=[];window.cloudCalls=[];
+  openRemoteDocumentOrder({ownerId:'alice',lang:'ru',current:{...identity,handle:'c'.repeat(32),title:'Large synthetic book'},verifyOwner:async()=>true,request:async(op,args)=>{
+   window.ops.push({op,args});if(op==='document_info')return {...identity,sourceVerified:true,count:200,segmentsTotal:420,firstAnchor:'pdf:1',documentHandle:'d'.repeat(32)};
+   if(op==='document_cancel')return {cancelled:true};throw Error('unexpected text read');
+  },fetcher:async(...args)=>{window.cloudCalls.push(args[0]);throw Error('unexpected cloud request');}});
+ });
+ await page.waitForFunction(()=>document.querySelector('#wholeDocumentStatus').textContent.includes('420'));
+ assert.equal(await page.locator('#wholeDocumentConfirm').isDisabled(),true);
+ const hint=await page.locator('#wholeDocumentStatus').textContent();
+ assert.match(hint,/180/);assert.match(hint,/200/);assert.match(hint,/Dot/);assert.match(hint,/Скачивание не создаёт учебное задание/);
+ assert.deepEqual(await page.evaluate(()=>window.ops.map(x=>x.op)),['document_info','document_cancel']);
+ assert.deepEqual(await page.evaluate(()=>window.cloudCalls),[]);assert.ok(!network.some(p=>p.startsWith('/api/')));
+ await page.locator('#wholeDocumentClose').click();await page.locator('#documentOrderDialog').waitFor({state:'detached'});
+ assert.equal(await page.evaluate(()=>window.ops.length),2);
+ await context.close();console.log('Large-document remote dialog: exact 420 segments vs 180 limit; no stage or partial completion; explicit PC/file fallback.');
+ }
  for(const stale of [false,true]){
  const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,serviceWorkers:'block'}),page=await context.newPage(),network=[],errors=[];
  page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>d.accept());
