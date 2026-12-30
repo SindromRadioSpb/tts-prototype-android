@@ -35,7 +35,7 @@ test('synthetic HTTPS R1c: verified page raster only, opt-in and interrupted tra
   }
   const makeCert = spawnSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=127.0.0.1','-addext','subjectAltName=IP:127.0.0.1','-keyout',key,'-out',cert],{env:{...env,MSYS_NO_PATHCONV:'1'},stdio:'ignore',timeout:15000,windowsHide:true});
   let server, mounted, browser, worker, lines, registryDb, relayRouter;
-  const violations=[],relayStatuses={};
+  const violations=[],relayStatuses={};let browserAuthRequests=0;
   let enabled=false, origin='',rateProbe=false,rateProbeHits=0;
   const auths = new Map();
   function makeSession(id){const sid=crypto.randomBytes(16).toString('hex'), csrf=crypto.randomBytes(16).toString('hex');auths.set(sid,{user:{id,role:'learner'},session:{id:sid},csrf});return sid;}
@@ -49,7 +49,7 @@ test('synthetic HTTPS R1c: verified page raster only, opt-in and interrupted tra
   const app=express();
   app.disable('x-powered-by');
   app.use((req,res,next)=>{
-    if(leaked(req.originalUrl))violations.push('plaintext URL');
+    if(leaked(req.originalUrl))violations.push('plaintext URL');if(req.originalUrl==='/api/auth/me')browserAuthRequests++;
     const json=res.json.bind(res);
     res.json=body=>{if(req.originalUrl.startsWith('/api/knowledge-remote/')){const k=req.originalUrl+' '+res.statusCode+(body?.error?' '+body.error:'');relayStatuses[k]=(relayStatuses[k]||0)+1;}if(leaked(JSON.stringify(body)))violations.push('plaintext relay response');return json(body);};
     res.set({'Cache-Control':'no-store','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' data: blob:; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'none'"});
@@ -244,6 +244,8 @@ test('synthetic HTTPS R1c: verified page raster only, opt-in and interrupted tra
     assert.ok(took<120000&&expected.bytes<=2*1024*1024);
     if(process.env.LP_TEST_RATE_REJECTION==='1')assert.equal(rateProbeHits,1,'explicit pre-mutation synthetic TLS rate refusal recovered');
     console.log('R1c measured synthetic raster: '+measured.width+'x'+measured.height+', '+expected.bytes+' bytes, '+manifest.count+' chunks, '+took+' ms');
+    const rates=Object.entries(relayStatuses).filter(([k])=>/ 429(?: |$)/.test(k)).reduce((n,[,count])=>n+count,0);assert.equal(rates,rateProbeHits,'unexpected relay rate refusal during ordinary raster');
+    console.log('R1c ordinary-read relay counts',JSON.stringify({relayStatuses,browserAuthRequests}));
     const oldUrl=await mobile.page.locator('#remoteOriginalImage').getAttribute('src');
     await mobile.page.locator('#remoteOriginalText').click();
     assert.equal(await mobile.page.locator('#remoteOriginalImage').getAttribute('src'),null);
@@ -285,6 +287,7 @@ test('synthetic HTTPS R1c: verified page raster only, opt-in and interrupted tra
     enabled=false;
     checkRegistryContents();
     assert.deepEqual(violations,[],'fixture observed private plaintext or unexpected activity');
+    console.log('R1c complete relay counts',JSON.stringify({relayStatuses,browserAuthRequests}));
   } finally {
     if(worker){worker.stdin.end(JSON.stringify({action:'stop'})+'\n');if(worker.exitCode===null)await Promise.race([once(worker,'exit'),sleep(6500)]);if(worker.exitCode===null)worker.kill();lines?.close();}
     if(browser)await browser.close();

@@ -82,7 +82,7 @@ for(const mode of modes)test('synthetic HTTPS R2: '+mode, {timeout: 300000}, asy
     import {createRemoteTransport} from '/js/knowledge/remote-transport.mjs';
     const a=await fetch('/api/auth/me').then(r=>r.json());if(a.user){const owner=a.user.id;
     const verifyOwner=async()=>{try{const r=await fetch('/api/auth/me',{cache:'no-store'});return r.ok&&(await r.json()).user?.id===owner;}catch{return false;}};
-    const probe={events:[],pause:false,release:null,rasters:[],revoked:[],files:[],heapPeak:0};
+    const probe={events:[],pause:false,pauseAfter:false,release:null,rasters:[],revoked:[],files:[],heapPeak:0};
     const create=URL.createObjectURL.bind(URL),revoke=URL.revokeObjectURL.bind(URL);
     URL.createObjectURL=blob=>{const url=create(blob);probe.rasters.push({url,mime:blob.type,bytes:blob.size});return url;};
     URL.revokeObjectURL=url=>{probe.revoked.push(url);revoke(url);};
@@ -92,8 +92,9 @@ for(const mode of modes)test('synthetic HTTPS R2: '+mode, {timeout: 300000}, asy
         const args=JSON.parse(options.body);
         if(args.expectedIndex>0&&probe.pause){probe.events.push({op:'paused'});await new Promise(resolve=>{probe.release=resolve;});}
       }
+      if(String(path).endsWith('/file-ack'))probe.events.push({op:'ack'});
       const r=await fetch(path,options);
-      if(isPull&&r.status===200){probe.events.push({op:'batch',bytes:Number(r.headers.get('content-length'))||0});probe.heapPeak=Math.max(probe.heapPeak,performance.memory?.usedJSHeapSize||0);}
+      if(isPull&&r.status===200){probe.events.push({op:'batch',bytes:Number(r.headers.get('content-length'))||0});probe.heapPeak=Math.max(probe.heapPeak,performance.memory?.usedJSHeapSize||0);if(probe.pauseAfter&&JSON.parse(options.body).expectedIndex>0){probe.events.push({op:'paused'});await new Promise(resolve=>{probe.release=resolve;});}}
       return r;
     };
     const transport=createRemoteTransport({owner,verifyOwner,fetcher});
@@ -239,7 +240,19 @@ for(const mode of modes)test('synthetic HTTPS R2: '+mode, {timeout: 300000}, asy
     assert.equal(await mobile.page.locator('#remoteFilePrepare').isEnabled(),false);
     assert.deepEqual(await mobile.page.evaluate(()=>window.fixture.probe.events),[]);
     // Separate server gate and separate PC consent.
-    fileEnabled=true;await cmd('file_allow',{allowed:true});
+    await cmd('file_allow',{allowed:true});
+    if(mode==='small'){
+      const denied=await mobile.page.evaluate(async()=>{
+        const t=window.fixture.transport,info=await t.request('status',{});let error;
+        try{await t.request('file_prepare',{handle:'a'.repeat(32)});}catch(e){error=e.message;}
+        return {pcPermission:info.canDownload,serverEnabled:info.serverFileEnabled,error};
+      });
+      assert.deepEqual(denied,{pcPermission:true,serverEnabled:false,error:'file-server-disabled'});
+      assert.equal(await mobile.page.locator('#remoteFilePrepare').isEnabled(),false);
+      assert.equal(await mobile.page.locator('#remoteFileConfirm').isVisible(),false);
+      assert.match(await mobile.page.locator('#remoteFileHint').textContent(),/disabled on the server/);
+    }
+    fileEnabled=true;
     await searchAndOpen(mobile.page,expected.multi);
     await mobile.page.waitForFunction(()=>!document.querySelector('#remoteFilePrepare').disabled,{},{timeout:45000});
     // Manifest alone must not release binary content.
@@ -295,13 +308,13 @@ for(const mode of modes)test('synthetic HTTPS R2: '+mode, {timeout: 300000}, asy
     }
     async function pauseTransfer(){
       await prepare(expected.multi);
-      await mobile.page.evaluate(()=>{window.fixture.probe.pause=true;});
+      await mobile.page.evaluate(after=>{window.fixture.probe.pause=!after;window.fixture.probe.pauseAfter=after;},mode==='account-after-pull');
       await mobile.page.locator('#remoteFileConfirm').click();
       await mobile.page.waitForFunction(()=>window.fixture.probe.events.some(x=>x.op==='paused'),{},{timeout:45000});
       assert.equal(await mobile.page.locator('#remoteFileSave').isVisible(),false);
       assert.deepEqual(await mobile.page.evaluate(()=>window.fixture.probe.files),[]);
     }
-    async function release(){await mobile.page.evaluate(()=>{window.fixture.probe.pause=false;window.fixture.probe.release?.();});}
+    async function release(){await mobile.page.evaluate(()=>{window.fixture.probe.pause=false;window.fixture.probe.pauseAfter=false;window.fixture.probe.release?.();});}
     if(mode==='small'){await complete(expected.tiny);await complete(expected.boundary);}
     else if(mode==='large'){await complete(expected.large);}
     else{
@@ -312,9 +325,10 @@ for(const mode of modes)test('synthetic HTTPS R2: '+mode, {timeout: 300000}, asy
       else if(mode==='revoke')await cmd('revoke_phone',{phoneId:phoneMobile});
       else if(mode==='offline')await cmd('disable');
       else if(mode==='hide')await mobile.page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pagehide')));
-      else if(mode==='account')auths.delete(mobileId);
+      else if(mode==='account'||mode==='account-after-pull')auths.delete(mobileId);
       else if(mode==='consent')await cmd('file_allow',{allowed:false});
       else throw Error('unknown test mode');
+      const ackBefore=await mobile.page.evaluate(()=>window.fixture.probe.events.filter(x=>x.op==='ack').length);
       await release();
       await mobile.page.waitForFunction(before=>window.fixture.probe.events.filter(x=>x.op==='download-settled').length>before,settledBefore,{timeout:60000});
       for(let i=0;i<100&&mounted.relay.stats().fileTransfers;i++)await sleep(300);
@@ -322,6 +336,7 @@ for(const mode of modes)test('synthetic HTTPS R2: '+mode, {timeout: 300000}, asy
       assert.equal(mounted.relay.stats().filePendingBytes,0);
       assert.equal(await mobile.page.locator('#remoteFileSave').isVisible(),false);
       assert.deepEqual(await mobile.page.evaluate(()=>window.fixture.probe.files),[]);
+      if(mode==='account-after-pull')assert.equal(await mobile.page.evaluate(()=>window.fixture.probe.events.filter(x=>x.op==='ack').length),ackBefore,'stale cookie accepted a binary batch after the protected response');
     }
     await cmd('disable');fileEnabled=false;enabled=false;
     const storage=await checkedStorage(mobile.page,['',...Object.values(expected).map(x=>x.query)]);

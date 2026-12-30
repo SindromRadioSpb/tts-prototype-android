@@ -45,6 +45,26 @@ function createRegistry({getDb,withTxnLock=defaultLock,clock=()=>Date.now()}){
       [pc.id,pc.accountId,pc.profileId,pc.publicKey.x,pc.publicKey.y,clock(),pc.accountId,pc.accountId]);
     return n===1;
   }
+  // Replace only the identified active grant, atomically with the new PC grant.
+  // The relay must first establish current owner consent and offline liveness.
+  async function replacePc(pc,old){
+    return withTxnLock(async()=>{
+      const d=db();await run(d,'BEGIN IMMEDIATE');
+      try{
+        const revoked=await run(d,`UPDATE knowledge_remote_pcs SET revoked_at=?,generation=generation+1
+          WHERE pc_id=? AND user_id=? AND profile_id=? AND generation=? AND revoked_at IS NULL
+          AND EXISTS(SELECT 1 FROM users u WHERE u.id=? AND ${activeRole})`,
+          [clock(),old.pcId,pc.accountId,pc.profileId,old.generation,pc.accountId]);
+        if(revoked!==1){await run(d,'ROLLBACK');return false;}
+        const inserted=await run(d,`INSERT OR IGNORE INTO knowledge_remote_pcs(pc_id,user_id,profile_id,key_x,key_y,generation,created_at)
+          SELECT ?,?,?,?,?,1,? WHERE EXISTS(SELECT 1 FROM users u WHERE u.id=? AND ${activeRole})
+          AND (SELECT count(*) FROM knowledge_remote_pcs WHERE user_id=? AND revoked_at IS NULL)<3`,
+          [pc.id,pc.accountId,pc.profileId,pc.publicKey.x,pc.publicKey.y,clock(),pc.accountId,pc.accountId]);
+        if(inserted!==1){await run(d,'ROLLBACK');return false;}
+        await run(d,'COMMIT');return true;
+      }catch(e){try{await run(d,'ROLLBACK');}catch{}throw e;}
+    });
+  }
   async function grantPhone(pc,phone){
     const d=db();
     const n=await run(d,`INSERT OR IGNORE INTO knowledge_remote_phones(pc_id,user_id,phone_id,key_x,key_y,created_at)
@@ -74,6 +94,6 @@ function createRegistry({getDb,withTxnLock=defaultLock,clock=()=>Date.now()}){
       }catch(e){try{await run(d,'ROLLBACK');}catch{}throw e;}
     });
   }
-  return {ready,get,getRevoked,list,grantPc,grantPhone,revoke};
+  return {ready,get,getRevoked,list,grantPc,replacePc,grantPhone,revoke};
 }
 module.exports={createRegistry};

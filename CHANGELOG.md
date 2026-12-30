@@ -7,6 +7,19 @@
 
 ## [Unreleased]
 
+### Fixed - Remote device pairing continuity (3.11.1149)
+
+- Switching apps on a phone during device confirmation preserves the original unapproved pairing in memory until its original deadline. The same comparison code is shown only after fresh owner verification on return; no new approval, privilege, or expiry is created.
+- Full navigation, page eviction, expiry, an account change or explicit cancellation requires a new comparison. Reading sessions and private results still scrub on hide. A disabled relay no longer erases a previously approved browser pin.
+- Synthetic Chromium and TLS/PC regression checks cover app switch, identical SAS, explicit dual approval, timeout, account change, and device-pin retention; physical iPhone verification remains separate.
+
+### Improved - Complete local-library workflow (3.11.1149)
+
+- Unified reader metadata, original-page print, verified whole-file native viewer and save fallback. Full-file capability is the intersection of authenticated server policy, PC consent and current file eligibility; private text reading remains available when file retrieval is disabled.
+- Bounded early response polling reduces idle waiting without relaxing relay rate limits; synthetic real-PC/TLS raster baseline 6.74s to 1.10s on mobile Chromium (not physical iPhone or WAN).
+- Explain exact whole-document limit (180 remote segments), local-PC and verified whole-file alternatives without partial orders labeled complete. No automatic transfer to another service.
+- Typed orphan conflicts preserve healthy devices: replacement disabled by default until deployment exclusivity is established, with explicit owner and native PC confirmation when safely enabled.
+
 ### Added - Private atlas print layers (3.11.1148)
 
 - A private semantic atlas offers independent print-only selection of Hebrew, vocalized Hebrew, transliteration and Russian, including Russian alone. All 15 nonempty subsets are supported; an empty selection cannot print.

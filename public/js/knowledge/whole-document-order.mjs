@@ -20,6 +20,18 @@ const COPY={
 const node=(tag,text='',attrs={})=>{const n=document.createElement(tag);n.textContent=text;for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));return n;};
 const fail=()=>{throw Error('source-changed');};
 const number=(n,lang)=>new Intl.NumberFormat(lang).format(n);
+function remoteDocumentLimit(info){
+ const e=Error('remote-document-limit');e.count=info.count;e.segmentsTotal=info.segmentsTotal;return e;
+}
+// The ordinary E2E session has an independent operation/time budget. Do not
+// imply that a downloaded file has already entered the private study queue.
+export function remoteDocumentLimitMessage(lang,e={}){
+ const n=Number.isSafeInteger(e.segmentsTotal)?number(e.segmentsTotal,lang):null;
+ const pages=Number.isSafeInteger(e.count)?number(e.count,lang):null;
+ if(lang==='he')return 'הזמנת לימוד של המסמך המלא מרחוק אינה אפשרית בהיקף זה (עד 180 מקטעי טקסט בסשן).'+(pages?' מספר עמודים/קטעים: '+pages+'.':'')+(n?' מספר מקטעי טקסט: '+n+'.':'')+' שום הזמנה חלקית לא תיחשב כמלאה; אם קיימת הזמנה, היא נשמרה. פתחו את אותו מסמך במחשב כדי להזמין את כל הטקסט המאומת. לחלופין, סגרו חלון זה: אם הכפתור לקבלת המקור המלא זמין, אשרו הורדה מאומתת, שמרו את הקובץ וצרפו אותו בעצמכם ל-Dot או למורה מאושר. הורדה אינה הזמנת לימוד. אם הכפתור אינו זמין, יש לאפשר בנפרד הורדה במחשב (קבצים נתמכים עד 64 MiB בלבד).';
+ if(lang==='en')return 'This document is too large for a whole-document remote study order (up to 180 text segments per session).'+(pages?' Pages/fragments: '+pages+'.':'')+(n?' Text segments: '+n+'.':'')+' No partial order will be treated as complete; any existing order is preserved. Open this same document on the PC to order all verified text. Alternatively, close this dialog: if Get complete original is available, confirm the verified download, save the file, then attach it yourself in Dot or an approved tutor. Downloading is not a study order. If unavailable, separately enable whole-file downloads on the PC (supported files up to 64 MiB only).';
+ return 'Документ слишком большой для удалённого заказа целиком (до 180 текстовых сегментов за сеанс).'+(pages?' Страниц/фрагментов: '+pages+'.':'')+(n?' Текстовых сегментов: '+n+'.':'')+' Частичный заказ не считается полным; если задание уже существует, оно сохранено. Откройте тот же документ на ПК, чтобы заказать весь проверенный текст. Или закройте это окно: если доступна кнопка «Получить оригинал целиком», подтвердите проверенную загрузку, сохраните файл и самостоятельно прикрепите его в чат с Dot или одобренным ИИ-наставником. Скачивание не создаёт учебное задание. Если кнопка недоступна, отдельно разрешите на ПК скачивание целых файлов (поддерживаемые файлы до 64 МиБ).';
+}
 const cleanTitle=s=>String(s||'').replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069/\\]/gu,' ').trim().slice(0,100);
 const utf8=x=>new TextEncoder().encode(x);
 const checkInfo=(info,expected)=>{
@@ -59,7 +71,8 @@ export function remoteDocumentSource(current,request){
    const info=checkInfo(await request('document_info',{handle:current.handle},signal),current.lessonSource||current);
    if(typeof info.documentHandle!=='string'||!HANDLE.test(info.documentHandle))fail();
    lease=info.documentHandle;readRequests=0;
-   if(info.segmentsTotal!==undefined&&(!Number.isSafeInteger(info.segmentsTotal)||info.segmentsTotal<info.count||info.segmentsTotal>REMOTE_SEGMENTS)||info.segmentsTotal===undefined&&info.count>REMOTE_SEGMENTS){await close();throw Error('remote-document-limit');}
+   if(info.segmentsTotal!==undefined&&(!Number.isSafeInteger(info.segmentsTotal)||info.segmentsTotal<info.count)){await close();fail();}
+   if((info.segmentsTotal??info.count)>REMOTE_SEGMENTS){await close();throw remoteDocumentLimit(info);}
    return info;
   },
   async validate(info,signal){
@@ -69,14 +82,14 @@ export function remoteDocumentSource(current,request){
   },
   async page(info,index,anchor,signal){
    if(!lease||info.documentHandle!==lease||signal.aborted)fail();
-   if(++readRequests>2*REMOTE_SEGMENTS)throw Error('remote-document-limit');
+   if(++readRequests>2*REMOTE_SEGMENTS)throw remoteDocumentLimit(info);
    const first=await request('document_page',{documentHandle:lease,index,segment:0},signal);
    const fixed=['index','n','anchor','revision','sha256','documentId','editionId','physical','printed','needsOcr','unreadable','verifiedBlank','historical','prev','next','totalLength','textSha256','segments'];
    if(!first||first.historical===true||first.index!==index||first.n!==index||first.segment!==0||!Number.isSafeInteger(first.segments)||first.segments<1||first.segments>4096||!Number.isSafeInteger(first.totalLength)||first.totalLength<0||first.totalLength>2*1024*1024||
     !SHA.test(first.textSha256||'')||typeof first.text!=='string'||(anchor&&first.anchor!==anchor)||['sha256','documentId','editionId'].some(k=>first[k]!==info[k]))fail();
    let text=first.text;
    for(let segment=1;segment<first.segments;segment++){
-    if(++readRequests>2*REMOTE_SEGMENTS)throw Error('remote-document-limit');
+    if(++readRequests>2*REMOTE_SEGMENTS)throw remoteDocumentLimit(info);
     const part=await request('document_page',{documentHandle:lease,index,segment},signal);
     if(!part||part.segment!==segment||fixed.some(k=>part[k]!==first[k])||typeof part.text!=='string')fail();
     text+=part.text;if(text.length>first.totalLength)fail();
@@ -158,7 +171,7 @@ export function openWholeDocumentOrder({ownerId,lang='ru',current,source,verifyO
    await owner(signal);return v;
   }
  }
- function error(e){if(!alive)return;status.textContent=['source-changed','invalid-source','stale-plan','incomplete-source','invalid-anchor','anchor-order','invalid-physical','invalid-printed'].includes(e?.message)?t.sourceChanged:e?.message==='account'?t.account:e?.message==='cloud'?t.cloud:e?.message==='route-rate'?(lang==='ru'?'Лимит сервера сохраняется. Обновите статус и продолжите то же задание.':lang==='he'?'מגבלת השרת עדיין בתוקף. עדכנו מצב והמשיכו את אותה הזמנה.':'Server rate limit persists. Refresh status and resume this same order.'):e?.message==='remote-document-limit'?(lang==='ru'?'Для такого объёма удалённая сессия 1147 недостаточна (180 текстовых сегментов). Откройте этот же документ на ПК; существующее задание сохранено.':lang==='he'?'המסמך גדול מדי להעברה בסשן המרוחק (180 קטעים). פתחו את אותו מסמך במחשב. ההזמנה הקיימת נשמרה.':'This document exceeds the remote session limit (180 text segments). Open the same document on the PC; any existing order is preserved.'):t.failed;}
+ function error(e){if(!alive)return;status.textContent=['source-changed','invalid-source','stale-plan','incomplete-source','invalid-anchor','anchor-order','invalid-physical','invalid-printed'].includes(e?.message)?t.sourceChanged:e?.message==='account'?t.account:e?.message==='cloud'?t.cloud:e?.message==='route-rate'?(lang==='ru'?'Лимит сервера сохраняется. Обновите статус и продолжите то же задание.':lang==='he'?'מגבלת השרת עדיין בתוקף. עדכנו מצב והמשיכו את אותה הזמנה.':'Server rate limit persists. Refresh status and resume this same order.'):e?.message==='remote-document-limit'?remoteDocumentLimitMessage(lang,e):t.failed;}
  function updateControls(){
   if(!alive)return;
   const running=!!work||changing||planning;

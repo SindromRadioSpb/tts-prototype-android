@@ -107,6 +107,7 @@ revealFile|Открыть в папке|Show in folder|הצג בתיקייה
 printPage|Печать страницы|Print page|הדפס עמוד
 printFile|Печать файла|Print file|הדפס קובץ
 printViewer|Оригинал открыт в PDF-просмотрщике. Воспользуйтесь кнопкой печати или Ctrl+P.|The original is open in the PDF viewer. Use Print or Ctrl+P.|המקור נפתח במציג PDF. בחרו הדפסה או Ctrl+P.
+printDownload|PDF передан браузеру для сохранения. Откройте сохранённый файл и воспользуйтесь системной печатью.|PDF handed to the browser for saving. Open the saved file and use your system’s Print action.|קובץ PDF הועבר לדפדפן לשמירה. פתחו את הקובץ שנשמר ובחרו בהדפסה במכשיר.
 fileTooLarge|Файл слишком велик для безопасной передачи в браузер. Откройте его в папке.|This file is too large for safe browser transfer. Open it in its folder.|הקובץ גדול מדי להעברה בטוחה לדפדפן. פתחו בתיקייה.
 fileOpened|Файл открыт в папке компьютера.|The file was shown in the computer folder.|הקובץ הוצג בתיקייה במחשב.
 fileSize|Размер оригинала|Original file size|גודל המקור
@@ -415,6 +416,7 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
   const book = element('h2', '', { id: 'engineBook', dir: 'auto' });
   const heading = section(reader, 'row');
   heading.append(book, button(t('close'), 'engineClose', () => reader.close()));
+  const readerMeta=element('div','',{id:'engineReaderMetadata',className:'engine-reader-metadata',dir:'auto',hidden:true});reader.append(readerMeta);
   const change = section(reader, 'engine-line');
   const previousPage = button(t('prev'), 'enginePrev', () => open({ sha256: current.sha256, anchor: current.prev }));
   const locator = element('bdi', '', { id: 'engineLocator' });
@@ -553,7 +555,7 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
     for(const u of fileUrls)URL.revokeObjectURL(u);fileUrls.clear();
     showVersions(null);
     earlier.hidden = true;
-    book.textContent = locator.textContent = passage.textContent = pageSource.textContent = fileInfo.textContent = '';
+    book.textContent = locator.textContent = passage.textContent = pageSource.textContent = fileInfo.textContent = '';readerMeta.replaceChildren();readerMeta.hidden=true;
     readerMessage.hidden = true;
     if (!document.querySelector('dialog[open]')) document.body.classList.remove('modal-open');
   }
@@ -917,7 +919,14 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
       selection = null;
       earlier.hidden = !row.historical;
       showVersions(revisions);
-      book.textContent = row.title || hit.title || locate(row);
+      const meta={...(hit.metadata||{}),...(row.metadata||{})},originalTitle=row.title||hit.title||locate(row);
+      book.textContent=lang==='ru'&&meta.title_ru?meta.title_ru:originalTitle;
+      readerMeta.replaceChildren();
+      if(book.textContent!==originalTitle)readerMeta.append(element('div',originalTitle,{className:'engine-original-title',dir:'auto'}));
+      const bibliographic=[lang==='ru'&&meta.author_ru||row.author||hit.author,meta.year,meta.section].filter(v=>typeof v==='string'&&v).join(' · ');
+      if(bibliographic)readerMeta.append(element('small',bibliographic,{className:'engine-result-meta',dir:'auto'}));
+      if(lang==='ru'&&typeof meta.description_ru==='string'&&meta.description_ru)readerMeta.append(element('p',meta.description_ru,{className:'engine-about',dir:'auto'}));
+      readerMeta.hidden=!readerMeta.children.length;
       locator.textContent = locate(row, false);
       previousPage.disabled = !row.prev;
       nextPage.disabled = !row.next;
@@ -997,20 +1006,28 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
     const item=current;
     if(!item?.canDownload||forPrint&&!item.canPrintFile)return;
     // Open a blank, local viewer synchronously under the user's gesture. Do not use a remote PDF viewer.
-    const popup=(forPrint||item.canPrintFile)?window.open('','_blank'):null;
+    const txtCandidate=!forPrint&&typeof item.fileName==='string'&&/\.txt$/i.test(item.fileName)&&(!Number.isFinite(item.fileBytes)||item.fileBytes<=8*1024*1024);
+    const popup=(forPrint||item.canPrintFile||txtCandidate)?window.open('','_blank'):null;
     if(popup)popup.opener=null;
     const control=forPrint?printFile:openFile;control.disabled=true;
     readerMessage.hidden=false;readerMessage.textContent=t('waiting');
     try{
       const blob=await local('file',{sha256:item.sha256,anchor:item.anchor,userGesture:true});
       if(current!==item||!reader.open){popup?.close();return;}
-      const url=URL.createObjectURL(blob);fileUrls.add(url);
-      if(popup&&blob.type==='application/pdf'){
-        popup.location.replace(url);
-        readerMessage.textContent=t('printViewer');
+      let viewBlob=blob.type==='application/pdf'?blob:null;
+      if(popup&&txtCandidate&&blob.type==='application/octet-stream'&&blob.size<=8*1024*1024){
+        try{const text=new TextDecoder('utf-8',{fatal:true}).decode(await blob.arrayBuffer());if(!/[\u0000-\u0008\u000b\u000e-\u001f\u007f-\u009f]/u.test(text))viewBlob=blob.slice(0,blob.size,'text/plain;charset=utf-8');}catch{}
+      }
+      if(current!==item||!reader.open||!active||destroyed||(!popup&&document.hidden)||!await verifyOwner()||current!==item||!reader.open){popup?.close();return;}
+      if(popup&&viewBlob&&!popup.closed){
+        // A dedicated browser-local tab owns the temporary Blob. Never load HTML.
+        const noReferrer=popup.document.createElement('meta');noReferrer.name='referrer';noReferrer.content='no-referrer';popup.document.head.append(noReferrer);
+        const url=popup.URL.createObjectURL(viewBlob);popup.location.replace(url);
+        if(viewBlob.type==='application/pdf')readerMessage.textContent=t('printViewer');else readerMessage.hidden=true;
+        setTimeout(()=>{try{popup.URL.revokeObjectURL(url);}catch{}},60000);
       }else{
-        popup?.close();const a=element('a','',{href:url,download:safeFileName(item.fileName),hidden:true});
-        document.body.append(a);a.click();a.remove();readerMessage.hidden=true;
+        popup?.close();const url=URL.createObjectURL(blob);fileUrls.add(url);const a=element('a','',{href:url,download:safeFileName(item.fileName),hidden:true});
+        document.body.append(a);a.click();a.remove();if(forPrint){readerMessage.hidden=false;readerMessage.textContent=t('printDownload');}else readerMessage.hidden=true;
       }
       // Retain the Blob while the reader remains open; revoke after close/sign-out.
     }catch(e){popup?.close();readerError(e,item);}

@@ -129,6 +129,10 @@ def bounded_int(value,lo,hi):
     return value
 
 
+class FileEligibilityError(ValueError):
+    """Non-sensitive eligibility reason returned only in encrypted page metadata."""
+
+
 class RemoteRouter:
     def __init__(self,library,session_id,clock=time.monotonic,render_allowed=None,file_allowed=None,session_expires=None,document_allowed=None):
         if not isinstance(session_id,str) or not session_id:raise ValueError('invalid')
@@ -366,13 +370,15 @@ class RemoteRouter:
             if self.render_allowed() and row['format']=='pdf':
                 try:self._raster_current(db,sha,anchor,revision);eligible=True
                 except (OSError,ValueError):pass
-            download=False
+            download=False;download_reason='permission'
             if self.file_allowed():
-                try:self._file_current(db,sha,anchor,revision);download=True
-                except (OSError,ValueError):pass
+                try:self._file_current(db,sha,anchor,revision);download=True;download_reason='eligible'
+                except FileEligibilityError as exc:download_reason=str(exc)
+                except (OSError,ValueError):download_reason='unavailable'
+            if not self.file_allowed():download=False;download_reason='permission'
             data.update(handle=handle,text=text[start:end],needsOcr=bool(row['needs_ocr']),
                         prev=neighbor(-1),next=neighbor(1),continuation=self._handle(sha,anchor,revision,end) if end<len(text) else None,
-                        canRender=bool(eligible and self.render_allowed()),canDownload=bool(download and self.file_allowed()),canReveal=False,canReadRussian=False,canOrderDocument=bool(self.document_allowed()))
+                        canRender=bool(eligible and self.render_allowed()),canDownload=bool(download and self.file_allowed()),downloadReason=download_reason,canReveal=False,canReadRussian=False,canOrderDocument=bool(self.document_allowed()))
             # Provenance is encrypted with the page, used only by an explicit
             # browser consent dialog. No lesson creation operation on the PC.
             if start==0 and end==len(text) and text and not row['needs_ocr']:
@@ -500,18 +506,21 @@ class RemoteRouter:
 
     def _file_current(self,db,sha,anchor,revision,registered=None):
         row=db.execute(SELECT+' WHERE p.sha=? AND p.anchor=? AND p.pid=? AND '+LIVE,(sha,anchor,revision)).fetchone()
-        if row is None or row['format'] not in self.FILE_MIMES:raise ValueError('version')
+        if row is None:raise FileEligibilityError('unavailable')
+        if row['format'] not in self.FILE_MIMES:raise FileEligibilityError('unsupported')
         rights=db.execute('SELECT rights FROM docs WHERE sha=? AND active=1',(sha,)).fetchone()
-        if rights and re.search(r'(?i)online.only|no.downlod|no.download|download.prohibited|no.local.copy|禁止下载|אסור להוריד|только онлайн|скачивание запрещено',rights['rights'] or ''):raise ValueError('unavailable')
-        current=[]
+        if rights and re.search(r'(?i)online.only|no.downlod|no.download|download.prohibited|no.local.copy|禁止下载|אסור להוריד|только онлайн|скачивание запрещено',rights['rights'] or ''):raise FileEligibilityError('unavailable')
+        current=[];over_cap=False
         for path,_,name in self.library.current_files(db,sha):
             if registered is not None and name!=registered:continue
             if path.suffix.lower()!='.'+row['format']:continue
             rec=db.execute("SELECT bytes,modified_ns FROM files WHERE path=? AND active=1 AND sha=? AND status='ready'",(name,sha)).fetchone()
             try:st=path.stat()
             except OSError:continue
-            if rec and 0<st.st_size<=MAX_ORIGINAL_BYTES and rec['bytes']==st.st_size and rec['modified_ns']==st.st_mtime_ns:current.append(name)
-        if not current:raise ValueError('version')
+            if rec and rec['bytes']==st.st_size and rec['modified_ns']==st.st_mtime_ns:
+                if 0<st.st_size<=MAX_ORIGINAL_BYTES:current.append(name)
+                elif st.st_size>MAX_ORIGINAL_BYTES:over_cap=True
+        if not current:raise FileEligibilityError('size' if over_cap else 'unavailable')
         return row,current
 
     def cancel_file(self):

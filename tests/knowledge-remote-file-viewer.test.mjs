@@ -13,6 +13,7 @@ test('only exact PDF signature/EOF and safe UTF8 plaintext eligible for native v
 test('no URL on invalid plan, unavailable gesture, blocked popup or unsafe opener; isolated child local URL',async()=>{
  const plan=await inspectVerifiedOriginal(result(valid));let opens=0,urls=0,revokes=0,nav='',closed=0,referrer;
  assert.deepEqual(openVerifiedOriginalTab({}, {openWindow:()=>{opens++;}}),{ok:false,reason:'invalid'});
+ assert.deepEqual(openVerifiedOriginalTab(plan,{pdfSupported:()=>false,activation:()=>true,openWindow:()=>{opens++;}}),{ok:false,reason:'unsupported'});assert.equal(opens,0);
  assert.deepEqual(openVerifiedOriginalTab(plan,{activation:()=>false,openWindow:()=>{opens++;}}),{ok:false,reason:'gesture'});assert.equal(opens,0);
  assert.deepEqual(openVerifiedOriginalTab(plan,{activation:()=>true,openWindow:()=>null}),{ok:false,reason:'popup'});
  const hostile={get opener(){return {};},set opener(v){},close(){closed++;},URL:{createObjectURL(){urls++;}}};assert.equal(openVerifiedOriginalTab(plan,{openWindow:()=>hostile,activation:()=>true}).ok,false);assert.equal(urls,0);assert.equal(closed,1);

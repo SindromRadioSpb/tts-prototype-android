@@ -192,3 +192,6 @@
   #engine .remote-search .filters select { min-width:0; max-width:100%; }
 }
 #engine #remoteIndexSummary { display:block; color:var(--muted); font-size:14px; margin:8px 0; }
+
+#engine .engine-reader-metadata { margin:4px 0 10px; overflow-wrap:anywhere; }
+#engine .engine-reader-metadata p { margin:5px 0; font-size:.9rem; line-height:1.45; }
