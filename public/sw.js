@@ -254,7 +254,7 @@ const PRECACHE_URLS = [
   // ②-note autogen resolver core (pure; shared with Node audit/parity smoke)
   "/js/notes-autogen.js",
   "/js/atlas-speech.js?v=1019",
-  "/js/atlas-reader.js?v=1051",
+  "/js/atlas-reader.js?v=1148",
   "/js/atlas-search.js?v=879",
   "/js/atlas-words.js?v=1051",
   "/js/atlas-context-contract.js?v=879",
