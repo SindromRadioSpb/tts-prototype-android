@@ -1,0 +1,290 @@
+'use strict';
+
+// Supplemental release gates. Run from a complete checkout, with existing npm
+// dependencies and exclusively synthetic state. This is not a real-iPhone test.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const AdmZip = require('adm-zip');
+const {spawn, spawnSync} = require('node:child_process');
+const {createInterface} = require('node:readline');
+const {once} = require('node:events');
+const https = require('node:https');
+const {createPackage} = require('../tools/knowledge-local/package.cjs');
+
+const base = path.resolve(__dirname, '..');
+const remoteFiles = [
+  'tools/knowledge-local/remote_router.py',
+  'tools/knowledge-local/remote_worker.py',
+  'tools/knowledge-local/remote_crypto.cjs',
+  'tools/knowledge-local/remote_source.py',
+  'tools/knowledge-local/remote_vault.py',
+  'public/js/knowledge/remote-crypto.mjs',
+];
+
+test('portable R1 package carries matching source, no profile/credential/relay state', () => {
+  const parent = fs.realpathSync(os.tmpdir());
+  const dir = fs.mkdtempSync(path.join(parent, 'lp-remote-release-'));
+  try {
+    const destination = path.join(dir, 'knowledge-local.zip');
+    createPackage(destination);
+    const zip = new AdmZip(destination);
+    const names = zip.getEntries().map(x => x.entryName);
+    assert.equal(new Set(names).size, names.length, 'duplicate archive entry');
+    const hashLines = zip.readAsText('SHA256SUMS.txt').trim().split('\n');
+    assert.equal(hashLines.length, names.length - 1);
+    const hashed = new Set();
+    for (const line of hashLines) {
+      const [, digest, name] = /^([0-9a-f]{64})  (.+)$/.exec(line) || [];
+      assert.ok(digest && name && !hashed.has(name), 'invalid/duplicate digest entry');
+      hashed.add(name);
+      assert.ok(names.includes(name), 'digest references absent entry');
+      assert.match(name, /^(?:tools\/knowledge-local\/|public\/|node_modules\/|Library\.cmd$)/);
+      assert.ok(!path.posix.isAbsolute(name) && !name.includes('\\') && !name.split('/').includes('..'));
+      assert.doesNotMatch(name, /(?:^|\/)(?:\.env(?:\.|$)|\.git(?:\/|$)|paired-account\.json|remote-profile\.json|private|credentials?|secrets?|keys?)(?:\/|$)|\.(?:sqlite3?|db|pem|pfx|key|dpapi|revoked|traineddata|safetensors)$/i);
+      assert.equal(crypto.createHash('sha256').update(zip.readFile(name)).digest('hex'), digest);
+    }
+    for (const file of remoteFiles) {
+      assert.ok(hashed.has(file), `missing ${file}`);
+      assert.deepEqual(zip.readFile(file), fs.readFileSync(path.join(base, file)), `stale ${file}`);
+    }
+    assert.ok(hashed.has('tools/knowledge-local/launch.py'));
+    assert.ok(hashed.has('tools/knowledge-local/bridge.py'));
+    assert.ok(hashed.has('Library.cmd'));
+    assert.ok(!names.includes('auth/knowledge-remote.cjs'), 'server relay must not ship in PC client');
+  } finally {
+    assert.equal(path.dirname(fs.realpathSync(dir)), parent);
+    assert.ok(path.basename(dir).startsWith('lp-remote-release-'));
+    fs.rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+// Actual relay mount, actual browser transport and UI, actual PC worker and
+// index. Authentication is a disposable fixture (not the production account DB).
+// A locally generated certificate is trusted only by these temporary endpoints.
+test('synthetic HTTPS R1: two accounts and independent desktop/mobile approved devices', {timeout: 210000}, async () => {
+  const express = require('express');
+  const {chromium} = require('playwright');
+  const {mount,BASE} = require('../auth/knowledge-remote.cjs');
+  const sqlite3 = require('sqlite3');
+  const {createRegistry} = require('../db/knowledgeRemoteRepo.js');
+  const owner = 'synthetic-remote-a', otherOwner = 'synthetic-remote-b';
+  const markers = ['SyntheticRemotePrivateTitle','SyntheticRemotePageBody','SyntheticRemoteQuery',
+    crypto.createHash('sha256').update('SyntheticRemotePageBody. SyntheticRemoteQuery. שלום עולם.').digest('hex')];
+  const parent = fs.realpathSync(os.tmpdir());
+  const dir = fs.mkdtempSync(path.join(parent,'lp-remote-e2e-'));
+  const cert = path.join(dir,'fixture-cert.pem'), key = path.join(dir,'fixture-key.pem');
+  const env = {};
+  for (const [k,v] of Object.entries(process.env)) {
+    if (/^(?:path|systemroot|windir|systemdrive|comspec|temp|tmp|lang|lc_all)$/i.test(k)) env[k]=v;
+  }
+  const makeCert = spawnSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=127.0.0.1','-addext','subjectAltName=IP:127.0.0.1','-keyout',key,'-out',cert],{env:{...env,MSYS_NO_PATHCONV:'1'},stdio:'ignore',timeout:15000,windowsHide:true});
+  let server, mounted, browser, worker, lines, registryDb, relayRouter;
+  const violations=[];
+  let enabled=false, origin='';
+  const auths = new Map();
+  function makeSession(id){const sid=crypto.randomBytes(16).toString('hex'), csrf=crypto.randomBytes(16).toString('hex');auths.set(sid,{user:{id,role:'learner'},session:{id:sid},csrf});return sid;}
+  function auth(req){return auths.get(/(?:^|;\s*)fixtureSid=([a-f0-9]{32})(?:;|$)/.exec(req.headers.cookie||'')?.[1]);}
+  const leaked=value=>markers.some(m=>String(value).includes(m));
+  function checkRegistryContents(){
+    for(const suffix of ['', '-wal', '-shm']){
+      const file=registryPath+suffix;if(fs.existsSync(file))assert.ok(!leaked(fs.readFileSync(file).toString('latin1')),'private marker in persisted registry');
+    }
+  }
+  const app=express();
+  app.disable('x-powered-by');
+  app.use((req,res,next)=>{
+    if(leaked(req.originalUrl))violations.push('plaintext URL');
+    const json=res.json.bind(res);
+    res.json=body=>{if(leaked(JSON.stringify(body)))violations.push('plaintext relay response');return json(body);};
+    res.set({'Cache-Control':'no-store','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'none'"});
+    next();
+  });
+  const registryPath=path.join(dir,'registry.sqlite');
+  const execSql=sql=>new Promise((resolve,reject)=>registryDb.exec(sql,e=>e?reject(e):resolve()));
+  function openRegistry(){return new Promise((resolve,reject)=>{registryDb=new sqlite3.Database(registryPath,e=>e?reject(e):resolve());});}
+  function closeRegistry(){return new Promise((resolve,reject)=>registryDb.close(e=>e?reject(e):resolve()));}
+  function attachRelay(){
+    relayRouter=express.Router();
+    mounted=mount(relayRouter,{
+    requireUser:async(req,res)=>{const a=auth(req);if(!a){res.status(401).json({ok:false});return null;}return a;},
+    requireCsrf:(req,res,a)=>{if(req.get('X-LP-CSRF')===a.csrf)return true;res.status(403).json({ok:false});return false;},
+    sessionActive:async(id,sid)=>auths.get(sid)?.user.id===id,
+    enabled:()=>enabled,allowedAccounts:()=>[owner,otherOwner],origin:()=>origin,
+    registry:createRegistry({getDb:()=>registryDb}),
+    rawParser:options=>express.raw({...options,verify:(_req,_res,buf)=>{if(leaked(buf.toString('utf8')))violations.push('plaintext relay request');}}),
+    });
+  }
+  app.use((req,res,next)=>relayRouter(req,res,next));
+  app.get('/api/auth/me',(req,res)=>{const a=auth(req);if(!a)return res.status(401).json({ok:false});res.json({user:a.user,csrf:a.csrf});});
+  app.get('/fixture',(req,res)=>res.type('html').send('<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/css/knowledge-engine.css"><body><main id="root"></main><script type="module" src="/fixture.mjs"></script></body></html>'));
+  app.get('/fixture.mjs',(req,res)=>res.type('text/javascript').send(`
+    import {mountRemoteLibrary} from '/js/knowledge/remote-ui.mjs';
+    import {createRemoteTransport} from '/js/knowledge/remote-transport.mjs';
+    const a=await fetch('/api/auth/me').then(r=>r.json());if(a.user){const owner=a.user.id;
+    const verifyOwner=async()=>{try{const r=await fetch('/api/auth/me',{cache:'no-store'});return r.ok&&(await r.json()).user?.id===owner;}catch{return false;}};
+    const transport=createRemoteTransport({owner,verifyOwner});
+    const controller=mountRemoteLibrary({root:document.querySelector('#root'),owner,lang:'en',verifyOwner,transport});
+    window.fixture={controller,transport};controller.activate();}`));
+  app.get(/^\/js\/knowledge\/(?:remote-[a-z-]+|lesson)\.mjs$/,(req,res)=>res.type('text/javascript').sendFile(path.join(base,'public',req.path)));
+  app.get('/css/knowledge-engine.css',(_req,res)=>res.sendFile(path.join(base,'public/css/knowledge-engine.css')));
+  app.get('/favicon.ico',(_req,res)=>res.status(204).end());
+  app.use((_req,res)=>{violations.push('unexpected fixture endpoint');res.status(404).end();});
+
+  const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+  const pending=[];
+  const nextLine=()=>new Promise((resolve,reject)=>{
+    const timer=setTimeout(()=>reject(Error('PC fixture IPC timeout')),35000);
+    pending.push(v=>{clearTimeout(timer);resolve(v);});
+  });
+  async function cmd(action,extra={}){
+    const result=nextLine();worker.stdin.write(JSON.stringify({action,...extra})+'\n');return (await result).snapshot;
+  }
+  async function snapshotWhen(predicate, label){
+    for(let i=0;i<120;i++){const s=await cmd('snapshot');if(predicate(s))return s;await sleep(250);}
+    throw Error(label);
+  }
+  async function device(id,viewport){
+    const context=await browser.newContext({viewport,ignoreHTTPSErrors:true,serviceWorkers:'block',locale:'en-US'});
+    await context.addCookies([{name:'fixtureSid',value:id,url:origin,httpOnly:true,secure:true,sameSite:'Strict'}]);
+    await context.route('**/*',route=>{if(new URL(route.request().url()).origin!==origin){violations.push('external request');return route.abort();}return route.continue();});
+    const page=await context.newPage();page.on('pageerror',()=>violations.push('browser error'));await page.goto(origin+'/fixture');
+    await page.waitForFunction(()=>!!window.fixture);return {context,page};
+  }
+  // Inspect server listing independently of the transport's view lifecycle
+  // (which may legitimately abort an inspection when visibility changes).
+  async function listDevices(page){return page.evaluate(async()=>{
+    const a=await fetch('/api/auth/me',{cache:'no-store'}).then(r=>r.json());
+    const r=await fetch('/api/knowledge-remote/v1/devices',{method:'POST',headers:{'Content-Type':'application/json','X-LP-CSRF':a.csrf},body:'{}'});
+    if(!r.ok)throw Error('fixture listing failed');return (await r.json()).devices;
+  });}
+  async function pairAndOpen(page){
+    console.log('R1 fixture: independent pairing');
+    await page.locator('#remoteRefresh').click();
+    await page.getByRole('button',{name:'Pair this device',exact:true}).click();
+    await page.locator('.remote-sas').waitFor({state:'visible',timeout:35000});
+    const sas=(await page.locator('.remote-sas').innerText()).replace(/\s/g,'');
+    const s=await snapshotWhen(x=>x.pairs?.some(p=>p.sas===sas),'PC comparison code not available');
+    const pair=s.pairs.find(p=>p.sas===sas);
+    await page.getByRole('button',{name:'Codes match',exact:true}).click();
+    await cmd('approve_pair',{pairId:pair.pairId,sas});
+    await page.locator('#remoteQuery').waitFor({state:'visible',timeout:45000});
+    await searchAndOpen(page);
+    return pair.phoneId;
+  }
+  async function searchAndOpen(page){
+    console.log('R1 fixture: authenticated search');
+    await page.locator('#remoteQuery').fill(markers[2]);await page.locator('#remoteFind').click();
+    await page.locator('#remoteHits .open').first().waitFor({state:'visible',timeout:35000});
+    assert.equal(await page.locator('#remoteHits .open').first().innerText(),markers[0]);
+    await page.locator('#remoteHits .open').first().click();
+    await page.locator('#remoteReader').waitFor({state:'visible',timeout:35000});
+    assert.ok((await page.locator('#remoteReader').innerText()).includes(markers[1]));
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,'viewport horizontal overflow');
+  }
+  try {
+    assert.equal(makeCert.status,0,'fixture TLS certificate generation failed');
+    await openRegistry();
+    await execSql("PRAGMA foreign_keys=ON; CREATE TABLE users(id TEXT PRIMARY KEY, role TEXT NOT NULL); INSERT INTO users VALUES('synthetic-remote-a','learner'),('synthetic-remote-b','learner');"+fs.readFileSync(path.join(base,'migrations/151_knowledge_remote.sql'),'utf8'));
+    attachRelay();
+    server=https.createServer({key:fs.readFileSync(key),cert:fs.readFileSync(cert)},app);
+    server.listen(0,'127.0.0.1');await once(server,'listening');origin='https://127.0.0.1:'+server.address().port;
+    assert.notEqual(server.address().port,47839);
+    browser=await chromium.launch({headless:true,channel:process.env.LP_CHROME_CHANNEL||'chromium'});
+    const desktopId=makeSession(owner), mobileId=makeSession(owner), bobId=makeSession(otherOwner);
+    const desktop=await device(desktopId,{width:1280,height:800});
+    assert.equal(await desktop.page.evaluate(async()=>{try{await window.fixture.transport.devices();return false;}catch(e){return e.message==='disabled';}}),true);
+    enabled=true;
+    worker=spawn('python',['-B','-u',path.join(__dirname,'knowledge-remote-e2e-pc.py'),String(server.address().port),cert],{cwd:base,env:{...env,PYTHONUTF8:'1',PYTHONDONTWRITEBYTECODE:'1'},stdio:['pipe','pipe','ignore'],windowsHide:true});
+    const ready=nextLine();lines=createInterface({input:worker.stdout});lines.on('line',line=>{const accept=pending.shift();if(accept)try{accept(JSON.parse(line));}catch{accept({error:true});}});
+    assert.equal((await ready).ready,true);
+    console.log('R1 fixture: synthetic index ready');
+    await cmd('enable');
+    const claim=await snapshotWhen(x=>x.claimId&&x.claimSecret,'PC link code not available');
+    const values={pcId:claim.pcId,claimId:claim.claimId,claimSecret:claim.claimSecret};
+    const bob=await device(bobId,{width:390,height:844});
+    assert.deepEqual(await listDevices(bob.page),[]);
+    assert.equal(await bob.page.evaluate(async v=>{try{await window.fixture.transport.claim(v);return false;}catch{return true;}},values),true);
+    await desktop.page.evaluate(v=>window.fixture.transport.claim(v),values);
+    console.log('R1 fixture: owner claim received');
+    await snapshotWhen(x=>x.claimPending,'PC approval not requested');
+    await cmd('approve_claim');
+    await snapshotWhen(x=>!x.claimPending,'PC never approved link');
+    let listed=[];
+    for(let i=0;i<20&&!listed.length;i++){listed=await listDevices(desktop.page);if(!listed.length)await sleep(500);}
+    assert.equal(listed.length,1);
+    const phoneDesktop=await pairAndOpen(desktop.page);
+    const mobile=await device(mobileId,{width:390,height:844});
+    const phoneMobile=await pairAndOpen(mobile.page);
+    assert.notEqual(phoneDesktop,phoneMobile);
+    await cmd('snapshot_vault'); // synthetic copy from before the revoke
+    assert.deepEqual(await listDevices(bob.page),[]);
+    const one=(await listDevices(mobile.page))[0];
+    assert.equal(await bob.page.evaluate(async pcId=>{const a=await fetch('/api/auth/me').then(r=>r.json());const x=await fetch('/api/knowledge-remote/v1/revoke',{method:'POST',headers:{'Content-Type':'application/json','X-LP-CSRF':a.csrf},body:JSON.stringify({pcId})});return x.status;},one.pcId),404);
+    for (const page of [desktop.page,mobile.page]) {
+      const stores=await page.evaluate(()=>JSON.stringify({local:{...localStorage},session:{...sessionStorage},url:location.href}));
+      assert.ok(!leaked(stores),'private content in browser storage');
+      const pins=await page.evaluate(()=>new Promise((resolve,reject)=>{
+        const open=indexedDB.open('lp-knowledge-remote-v1',1);
+        open.onerror=reject;open.onsuccess=()=>{
+          const db=open.result,req=db.transaction('approved').objectStore('approved').getAll();
+          req.onerror=reject;req.onsuccess=()=>{const rows=req.result;db.close();resolve({serialized:JSON.stringify(rows),nonExtractable:rows.every(r=>r.signing?.privateKey?.extractable===false),count:rows.length});};
+        };
+      }));
+      assert.equal(pins.count,1);assert.equal(pins.nonExtractable,true);
+      assert.ok(!leaked(pins.serialized),'private content in persisted browser pin');
+    }
+    await cmd('revoke_phone',{phoneId:phoneMobile});
+    await mobile.page.locator('#remoteQuery').fill(markers[2]);await mobile.page.locator('#remoteFind').click();
+    await mobile.page.locator('#remoteQuery').waitFor({state:'hidden',timeout:45000});
+    assert.ok(!(await mobile.page.locator('#remotePanel').innerText()).includes(markers[1]),'revoked page retained');
+    // Recreate both relay and PC worker while retaining only the durable public
+    // registry and injected vault. A stale synthetic vault snapshot must not
+    // resurrect the revoked mobile device.
+    await cmd('save_stale_vault');
+    checkRegistryContents();
+    mounted.close();await closeRegistry();await openRegistry();await execSql('PRAGMA foreign_keys=ON;');attachRelay();
+    const offline=await listDevices(desktop.page);
+    assert.equal(offline.length,1);assert.equal(offline[0].pcId,one.pcId);assert.equal(offline[0].online,false);
+    await cmd('restart');
+    const restored=await snapshotWhen(x=>x.pcId===one.pcId&&x.phones?.includes(phoneDesktop)&&!x.phones.includes(phoneMobile),'remembered grant did not restore or revoke was resurrected');
+    assert.deepEqual(restored.phones,[phoneDesktop]);
+    console.log('R1 fixture: signed restore retained approved device and rejected revoked stale pin');
+    // Existing desktop browser pin reconnects without a new comparison code.
+    await desktop.page.bringToFront();await desktop.page.reload();
+    await desktop.page.getByRole('button',{name:'Open secure reading',exact:true}).click();
+    await desktop.page.locator('#remoteQuery').waitFor({state:'visible',timeout:45000});
+    await searchAndOpen(desktop.page);
+    await cmd('disable');
+    await desktop.page.locator('#remoteQuery').fill(markers[2]);await desktop.page.locator('#remoteFind').click();
+    await desktop.page.locator('#remoteQuery').waitFor({state:'hidden',timeout:45000});
+    assert.ok(!(await desktop.page.locator('#remotePanel').innerText()).includes(markers[1]),'offline page retained');
+    await cmd('invalid_vault');
+    await sleep(1000);
+    const unavailable=await cmd('snapshot');
+    assert.equal(unavailable.claimPending,false,'invalid vault began a new claim');
+    assert.ok(!unavailable.claimId,'invalid vault silently re-enrolled');
+    assert.ok(!unavailable.phones?.length,'invalid vault restored phones');
+    await cmd('missing_vault');await sleep(1000);
+    const missing=await cmd('snapshot');
+    assert.ok(!missing.phones?.length,'missing vault restored a grant');
+    assert.notEqual(missing.pcId,one.pcId,'missing vault reused the old PC identity');
+    auths.delete(desktopId);await desktop.page.reload();
+    assert.equal(await desktop.page.locator('#remoteReader').count(),0,'signed-out reload rendered private reader');
+    enabled=false;
+    assert.equal(await bob.page.evaluate(async()=>{try{await window.fixture.transport.devices();return false;}catch(e){return e.message==='disabled';}}),true);
+    assert.deepEqual(mounted.relay.stats(),{pcs:0,phones:0,queued:0});
+    checkRegistryContents();
+    assert.deepEqual(violations,[],'fixture observed private plaintext or unexpected activity');
+  } finally {
+    if(worker){worker.stdin.end(JSON.stringify({action:'stop'})+'\n');if(worker.exitCode===null)await Promise.race([once(worker,'exit'),sleep(6500)]);if(worker.exitCode===null)worker.kill();lines?.close();}
+    if(browser)await browser.close();
+    mounted?.close();
+    if(server){server.closeAllConnections();await new Promise(r=>server.close(r));}
+    if(registryDb)await closeRegistry();
+    assert.equal(path.dirname(fs.realpathSync(dir)),parent);assert.ok(path.basename(dir).startsWith('lp-remote-e2e-'));fs.rmSync(dir,{recursive:true,force:true});
+  }
+});
