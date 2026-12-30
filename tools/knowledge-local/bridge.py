@@ -2,6 +2,10 @@
 import asyncio
 import re
 import contextlib
+import csv
+import io
+from dataclasses import dataclass
+from urllib.parse import quote
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -13,11 +17,41 @@ import subprocess
 import threading
 import time
 
-from catalog_db import atom, confirmed, connect
+from catalog_db import atom, confirmed, connect, safe_source
 from retrieval import Retrieval, SELECT, LIVE, hit
 
 PRODUCTION='https://linguistpro.kolosei.com'
 PORT=47839
+FILE_LIMIT=64*1024*1024
+REVEAL_LIMIT=512*1024*1024
+ALLOWED_FILE_EXTENSIONS={'.pdf','.epub','.docx','.html','.htm','.txt'}
+
+@dataclass(frozen=True)
+class FileDownload:
+    body: bytes
+    name: str
+    mime: str
+
+
+def display_filename(file):
+    # Never leak a directory or allow control characters inside HTTP headers.
+    name=re.sub(r'[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]', '_', file.name)
+    return name[:240] or 'document'
+
+
+def windows_reveal_supported():
+    return os.name=='nt'
+
+
+def reveal_in_explorer(file):
+    if not windows_reveal_supported():raise ValueError('unavailable')
+    # A single verified local path, not an executable, user-provided command,
+    # URL, or shell expression. No remote OS action or printing.
+    explorer=Path(os.environ.get('SystemRoot',r'C:\Windows'))/'explorer.exe'
+    if not explorer.is_file():raise ValueError('unavailable')
+    subprocess.Popen([str(explorer),'/select,'+str(file)],shell=False,
+                     stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+
 def read_state(path):
     try:return json.loads(path.read_text(encoding='utf-8'))
     except (OSError,ValueError):return {}
@@ -193,6 +227,13 @@ class Access:
             if not lease or lease[0] <= self.clock():
                 raise Denied('expired')
 
+    def perform_confirmed(self,bearer,operation):
+        # Revocation and explicit local action are ordered under the same lock.
+        with self.lock:
+            lease=self.sessions.get(private_hash(bearer))
+            if not lease or lease[0]<=self.clock():raise Denied('expired')
+            return operation()
+
     def authorize(self, action, data, bearer):
         uid = data.get('owner')
         if not isinstance(uid, str) or not 1 <= len(uid) <= 160:
@@ -276,6 +317,7 @@ class Library:
     def __init__(self,folder,catalog,model=None,interpreter=None,device='cpu',ensure_jobs=None,source_root=None):
         self.folder=folder.resolve()
         self.root=(source_root or catalog.parent).resolve(strict=True)
+        self.catalog=catalog.resolve()
         self.russian=None
         for directory in (getattr(getattr(ensure_jobs,'args',None),'models',None),self.folder/'tessdata_fast'):
             if directory and (directory/'rus.traineddata').is_file():
@@ -284,6 +326,7 @@ class Library:
         self.access=Access(self.folder)
         self.search_lock=threading.Lock()
         self.draw_lock=threading.Lock()
+        self.file_lock=threading.Lock()
         self.ensure_jobs=ensure_jobs
         self.engine=Retrieval(self.folder,model,interpreter,device)
         self.last_attempt=time.monotonic()
@@ -360,7 +403,106 @@ class Library:
                     model='multilingual-e5-large-instruct' if ready else None,
                     device=self.engine.neural.info.get('device') if ready else None,indexDevice=neural.get('device'))
 
-    def operate(self,action,data):
+    def catalog_paths(self,sha):
+        # Active SQLite rows are necessary but not sufficient: the live CSV
+        # may have changed before the asynchronous index has refreshed.
+        try:
+            raw=self.catalog.read_bytes()
+            if self.catalog.read_bytes()!=raw:raise ValueError('version')
+            reader=csv.DictReader(io.StringIO(raw.decode('utf-8-sig')),delimiter=';')
+            if not {'status','local','sha256'}<=set(reader.fieldnames or []):raise ValueError('version')
+            result=set()
+            for item in reader:
+                if item['status']!='saved' or item['sha256'].lower()!=sha:continue
+                relative=Path(item['local'])
+                if (not item['local'] or relative.anchor or '..' in relative.parts or
+                        any(':' in part for part in relative.parts) or relative.suffix.lower() not in ALLOWED_FILE_EXTENSIONS):continue
+                try:result.add(safe_source(self.root,self.root/relative))
+                except (OSError,ValueError):continue
+            return result
+        except (OSError,UnicodeError,TypeError,AttributeError,csv.Error):raise ValueError('version')
+
+    def current_files(self,db,sha):
+        catalog=self.catalog_paths(sha)
+        for item in db.execute("SELECT path,bytes FROM files WHERE active=1 AND sha=? AND status='ready' ORDER BY path",(sha,)):
+            try:
+                path=safe_source(self.root,item['path'])
+                if path in catalog and path.suffix.lower() in ALLOWED_FILE_EXTENSIONS:yield path,item['bytes'],item['path']
+            except (OSError,ValueError):continue
+
+    def file_capabilities(self,db,sha):
+        # These are only hints; every action checks the current file and hash.
+        try:path,_,_=next(self.current_files(db,sha));size=path.stat().st_size
+        except (StopIteration,OSError,ValueError):
+            return dict(canDownload=False,canReveal=False,canPrintFile=False,fileName=None,fileBytes=None)
+        can_download=0<=size<=FILE_LIMIT
+        return dict(canDownload=can_download,canReveal=windows_reveal_supported() and size<=REVEAL_LIMIT,
+                    canPrintFile=can_download and path.suffix.lower()=='.pdf',
+                    fileName=display_filename(path),fileBytes=size)
+
+    def whole_file(self,db,sha,action,bearer):
+        if not self.file_lock.acquire(timeout=.5):raise ValueError('busy')
+        try:
+            oversize=False
+            limit=FILE_LIMIT if action=='file' else REVEAL_LIMIT
+            if action=='reveal' and not windows_reveal_supported():raise ValueError('unavailable')
+            for path,_,registered_path in self.current_files(db,sha):
+                try:
+                    with path.open('rb') as source:
+                        start=os.fstat(source.fileno())
+                        if start.st_size>limit:oversize=True;continue
+                        digest=hashlib.sha256()
+                        payload=bytearray() if action=='file' else None
+                        total=0
+                        while (chunk:=source.read(1024*1024)):
+                            total+=len(chunk)
+                            if total>limit:oversize=True;break
+                            digest.update(chunk)
+                            if payload is not None:payload.extend(chunk)
+                        end=os.fstat(source.fileno())
+                    if total>limit:continue
+                    if (total!=start.st_size or end.st_size!=start.st_size or
+                            end.st_mtime_ns!=start.st_mtime_ns or digest.hexdigest()!=sha):continue
+                    # Recheck both membership and the file identity after the hash.
+                    if path not in self.catalog_paths(sha) or not db.execute(
+                        "SELECT 1 FROM files WHERE active=1 AND sha=? AND status='ready' AND path=?",(sha,registered_path)).fetchone():
+                        continue
+                    if action=='verify':return True
+                    if action=='file':
+                        body=bytes(payload)
+                        mime='application/pdf' if path.suffix.lower()=='.pdf' and body.startswith(b'%PDF-') else 'application/octet-stream'
+                        return FileDownload(body,display_filename(path),mime)
+                    def reveal():
+                        if safe_source(self.root,registered_path)!=path or path not in self.catalog_paths(sha):raise ValueError('version')
+                        current=path.stat()
+                        if (current.st_dev,current.st_ino,current.st_size,current.st_mtime_ns)!=(end.st_dev,end.st_ino,end.st_size,end.st_mtime_ns):raise ValueError('version')
+                        reveal_in_explorer(path)
+                        return {}
+                    return self.access.perform_confirmed(bearer,reveal)
+                except Denied:raise
+                except OSError:continue
+            if oversize:raise ValueError('file-too-large')
+            raise ValueError('version')
+        finally:self.file_lock.release()
+
+    def document_info(self,db,data):
+        sha=data.get('sha256')
+        if (not isinstance(sha,str) or not re.fullmatch(r'[0-9a-f]{64}',sha) or
+                not set(data)<={'owner','sha256'}):raise ValueError('invalid')
+        # A bounded metadata-only response: follow page prev/next locally for
+        # actual content, rather than returning the whole document here.
+        row=db.execute('SELECT document_id,edition_id FROM docs WHERE sha=? AND active=1',(sha,)).fetchone()
+        first=db.execute('SELECT anchor FROM pages WHERE sha=? AND active=1 ORDER BY n LIMIT 1',(sha,)).fetchone()
+        count=db.execute('SELECT count(*) FROM pages WHERE sha=? AND active=1',(sha,)).fetchone()[0]
+        if not row or not first or not count:raise ValueError('unavailable')
+        try:verified=self.whole_file(db,sha,'verify',None)
+        except ValueError as exc:
+            if str(exc)=='busy':raise
+            verified=False
+        return dict(sha256=sha,documentId=row['document_id'],editionId=row['edition_id'],
+                    count=count,firstAnchor=first['anchor'],sourceVerified=verified)
+
+    def operate(self,action,data,bearer=None):
         if action=='status':return self.status()
         if action in ('scan','pause','resume'):
             flag=self.folder/'paused'
@@ -375,12 +517,17 @@ class Library:
                 if not self.search_lock.acquire(timeout=.5):raise ValueError('busy')
                 try:return self.engine.query(db,data)
                 finally:self.search_lock.release()
-            if action not in ('page','original','russian'):raise ValueError('invalid')
+            if action=='document-info':return self.document_info(db,data)
+            if action not in ('page','original','russian','file','reveal'):raise ValueError('invalid')
             sha=data.get('sha256')
             anchor=data.get('anchor')
             if not isinstance(sha,str) or not isinstance(anchor,str):raise ValueError('invalid')
             row=db.execute(SELECT+' WHERE p.sha=? AND p.anchor=? AND '+LIVE,(sha,anchor)).fetchone()
             if row is None:raise ValueError('unavailable')
+            if action in ('file','reveal'):
+                if (data.get('userGesture') is not True or not re.fullmatch(r'[0-9a-f]{64}',sha) or
+                        not set(data)<= {'owner','sha256','anchor','userGesture'}):raise ValueError('invalid')
+                return self.whole_file(db,sha,action,bearer)
             historical=False
             scan_docx=row['format']=='docx' and (row['needs_ocr'] or row['ocr'])
             if action=='page':
@@ -401,8 +548,8 @@ class Library:
                 try:
                     import fitz
                     binary=None
-                    for r in db.execute("SELECT path FROM files WHERE active=1 AND sha=? AND status='ready'",(sha,)):
-                        try:binary,_=confirmed(self.root,r[0],sha);break
+                    for path,_,registered_path in self.current_files(db,sha):
+                        try:binary,_=confirmed(self.root,path,sha);break
                         except (OSError,ValueError):continue
                     if not binary:raise ValueError('version')
                     fitz.TOOLS.mupdf_display_errors(False)
@@ -440,8 +587,9 @@ class Library:
                         canReadRussian=bool(self.russian and row['format']=='pdf' and row['needs_ocr']),
                         canRender=row['format']=='pdf' or bool(scan_docx),historical=historical,
                         revisions=compare_layers(self.folder,db,row),
-                        quality=row['quality'],layer='layout' if row['derived'] and not row['ocr'] and not row['needs_ocr'] else None,
-                        ocrModel={1:'Tesseract Fast',2:'Rivok Hebrew 2.2'}.get(row['ocr']))
+                        needsOcr=bool(row['needs_ocr']),quality=row['quality'],layer='layout' if row['derived'] and not row['ocr'] and not row['needs_ocr'] else None,
+                        ocrModel={1:'Tesseract Fast',2:'Rivok Hebrew 2.2'}.get(row['ocr']),
+                        **self.file_capabilities(db,sha))
 
 class Handler(BaseHTTPRequestHandler):
     server_version='Knowledge'
@@ -456,14 +604,17 @@ class Handler(BaseHTTPRequestHandler):
     def authorized_origin(self):
         return (self.headers.get_all('Host')==['127.0.0.1:'+str(self.server.server_port)] and
                 self.headers.get_all('Origin')==[self.server.origin] and
-                self.path in ['/v1/'+a for a in ('pair','challenge','reconnect','end-session','status','pause','resume','scan','search','page','original','unpair','russian')])
+                self.path in ['/v1/'+a for a in ('pair','challenge','reconnect','end-session','status','pause','resume','scan','search','page','original','unpair','russian','file','reveal','document-info')])
 
     def send(self,status,result):
+        file=isinstance(result,FileDownload)
         raw=isinstance(result,bytes)
-        body=result if raw else json.dumps(result,ensure_ascii=False,allow_nan=False).encode()
+        body=result.body if file else result if raw else json.dumps(result,ensure_ascii=False,allow_nan=False).encode()
         self.send_response(status)
         self.send_header('Content-Length',str(len(body)))
-        self.send_header('Content-Type','image/png' if raw else 'application/json; charset=utf-8')
+        self.send_header('Content-Type',result.mime if file else 'image/png' if raw else 'application/json; charset=utf-8')
+        if file:
+            self.send_header('Content-Disposition',"attachment; filename=\"document\"; filename*=UTF-8''"+quote(result.name,safe=''))
         self.send_header('Cache-Control','private, no-store')
         self.send_header('X-Content-Type-Options','nosniff')
         self.send_header('Content-Security-Policy',"default-src 'none'; frame-ancestors 'none'")
@@ -472,6 +623,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header('Access-Control-Allow-Origin',self.server.origin)
             self.send_header('Access-Control-Allow-Methods','POST')
             self.send_header('Access-Control-Allow-Headers','Content-Type,Authorization')
+            self.send_header('Access-Control-Expose-Headers','Content-Disposition,Content-Length')
             self.send_header('Access-Control-Allow-Private-Network','true')
             self.send_header('Access-Control-Max-Age','300')
         self.end_headers()
@@ -503,15 +655,15 @@ class Handler(BaseHTTPRequestHandler):
             bearer=self.headers.get('Authorization','')
             result=lib.access.authorize(action,data,bearer)
             if result is None:
-                result=lib.operate(action,data)
-                if action in ('status','search','page','original','russian'):
+                result=lib.operate(action,data,bearer) if action=='reveal' else lib.operate(action,data)
+                if action in ('status','search','page','original','russian','file','document-info'):
                     lib.access.confirm_read(bearer)
-            self.send(200,result if isinstance(result,bytes) else {'ok':True,**result})
+            self.send(200,result if isinstance(result,(bytes,FileDownload)) else {'ok':True,**result})
         except Denied as e:
             self.send(409 if e.code=='profile' else 401,{'ok':False,'error':e.code})
         except (ValueError,TypeError) as e:
             error=str(e)
-            self.send(400,{'ok':False,'error':error if error in ('version','unavailable','busy') else 'invalid'})
+            self.send(400,{'ok':False,'error':error if error in ('version','unavailable','busy','file-too-large') else 'invalid'})
         except (BrokenPipeError,ConnectionError,TimeoutError):return
         except Exception:self.send(503,{'ok':False,'error':'unavailable'})
 

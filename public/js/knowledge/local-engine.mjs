@@ -4,6 +4,7 @@ import { devices } from './trust.mjs';
 import { translator } from './strings.mjs';
 import { requestLesson } from './lesson.mjs';
 import { digest } from './catalog.mjs';
+import { openDocumentOrder } from './document-order-ui.mjs';
 
 const LOCAL = 'http://127.0.0.1:47839/v1/';
 const HASH = /^[0-9a-f]{64}$/;
@@ -81,7 +82,41 @@ selected|Выбрано для индекса|Selected for the index|נבחר ל
 alternative|Для сравнения|For comparison|להשוואה
 uncertain|Нужна проверка|Review needed|נדרשת בדיקה
 blank|Текст не распознан|No text recognized|לא זוהה טקסט
-compareNote|Оба варианта получены автоматически. Баллы разных моделей не показывают, какой текст точнее. Сверьте его с оригиналом. Для урока закройте сравнение.|Both versions are unverified machine readings. Confidence scores across models cannot tell you which is more accurate. Check the original. Close the comparison to start a lesson.|שני הנוסחים הופקו אוטומטית ולא אומתו. ציוני הביטחון של מודלים שונים אינם קובעים איזה נוסח מדויק יותר. בדקו מול המקור. כדי להתחיל שיעור סגרו את ההשוואה.`;
+compareNote|Оба варианта получены автоматически. Баллы разных моделей не показывают, какой текст точнее. Сверьте его с оригиналом. Для урока закройте сравнение.|Both versions are unverified machine readings. Confidence scores across models cannot tell you which is more accurate. Check the original. Close the comparison to start a lesson.|שני הנוסחים הופקו אוטומטית ולא אומתו. ציוני הביטחון של מודלים שונים אינם קובעים איזה נוסח מדויק יותר. בדקו מול המקור. כדי להתחיל שיעור סגרו את ההשוואה.
+pageSize|Результатов на странице|Results per page|תוצאות בעמוד
+page|Страница выдачи|Results page|עמוד תוצאות
+pageOf|из|of|מתוך
+range|Показано|Showing|מוצגות
+unknownTotal|Общее количество не установлено|Total count unavailable|הכמות הכוללת אינה ידועה
+rankedTotal|Отобранные результаты|Ranked results|תוצאות מדורגות
+rankedNote|Показан ограниченный набор релевантных результатов, не все возможные совпадения.|This is a bounded set of ranked results, not every possible match.|מוצג אוסף מוגבל של תוצאות מדורגות, לא כל ההתאמות האפשריות.
+partialNote|Поиск не охватил все совпадения. Уточните запрос.|Not all matches could be evaluated. Refine the query.|לא כל ההתאמות נבדקו. כדאי למקד את השאילתה.
+matchedDocs|Документов|Documents|מסמכים
+exactLexical|Страниц по словам|Pages matching words|עמודים בהתאמת מילים
+catalogNote|Примечание каталога|Catalogue note|הערת קטלוג
+description|О материале|About this material|על החומר
+sourceLink|Источник|Source|מקור
+openFile|Оригинал файла|Original file|הקובץ המקורי
+openPageOriginal|Оригинал страницы|Original page|העמוד המקורי
+revealFile|Открыть в папке|Show in folder|הצג בתיקייה
+printPage|Печать страницы|Print page|הדפס עמוד
+printFile|Печать файла|Print file|הדפס קובץ
+printViewer|Оригинал открыт в PDF-просмотрщике. Воспользуйтесь кнопкой печати или Ctrl+P.|The original is open in the PDF viewer. Use Print or Ctrl+P.|המקור נפתח במציג PDF. בחרו הדפסה או Ctrl+P.
+fileTooLarge|Файл слишком велик для безопасной передачи в браузер. Откройте его в папке.|This file is too large for safe browser transfer. Open it in its folder.|הקובץ גדול מדי להעברה בטוחה לדפדפן. פתחו בתיקייה.
+fileOpened|Файл открыт в папке компьютера.|The file was shown in the computer folder.|הקובץ הוצג בתיקייה במחשב.
+fileSize|Размер оригинала|Original file size|גודל המקור
+previewTranslate|Быстрый перевод на русский|Quick translation into Russian|תרגום מהיר לרוסית
+previewHeading|Предварительный перевод · не учебный материал|Preview translation · not a lesson|תרגום ראשוני · לא שיעור
+previewPrivacy|Перевод на устройстве. Текст не отправляется наставнику и не сохраняется в облаке.|On-device translation. Text is not sent to an assistant or stored in the cloud.|תרגום במכשיר; הטקסט אינו נשלח לעוזר או נשמר בענן.
+previewLoading|Подготовка перевода…|Preparing translation…|מכין תרגום…
+previewUnavailable|Встроенный перевод не поддерживается этим браузером или языковой парой. Можно открыть Google Translate отдельно.|On-device translation is unavailable in this browser or for this language pair. You can open Google Translate separately.|תרגום מקומי אינו זמין בדפדפן או בצמד השפות. אפשר לפתוח את Google Translate בנפרד.
+googlePreview|Открыть в Google Translate|Open Google Translate|פתח ב־Google Translate
+googleConsent|Отправить показанный отрывок в Google Translate? Текст покинет устройство, но не будет отправлен ИИ-наставнику. Это внешний сервис.|Send the displayed passage to Google Translate? Text will leave this device, but won't go to your assistant. This is an external service.|לשלוח את הקטע המוצג ל־Google Translate? הטקסט ייצא מהמכשיר אך לא יישלח לעוזר. זהו שירות חיצוני.
+googleLimit|Для Google Translate выделите отрывок не длиннее 4 000 символов.|For Google Translate, select a passage of up to 4,000 characters.|ל־Google Translate בחרו קטע של עד 4,000 תווים.
+previewTooLong|Выделите отрывок до 24 000 символов для предварительного перевода.|Select up to 24,000 characters for preview translation.|בחרו קטע של עד 24,000 תווים לתרגום ראשוני.
+previewNoText|Для перевода нужен читаемый текст на иврите.|Preview requires readable Hebrew text.|נדרש טקסט קריא בעברית לתרגום.
+previewFailed|Предварительный перевод не выполнен. Оригинал остался без изменений.|Preview translation could not be completed. The original is unchanged.|התרגום הראשוני לא הושלם. המקור לא השתנה.
+studyDocument|Изучать весь документ|Study the entire document|ללמוד את המסמך כולו`;
 const translations = new Map(copy.split('\n').map(row => {
   const [key, ru, en, he] = row.split('|');
   return [key, { ru, en, he }];
@@ -130,7 +165,7 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
   const line = (...values) => values.filter(Boolean).join(' · ');
   const errorText = {
     pair: 'wrong', profile:'profile', revoked:'revoked', account: 'account', access: 'access', unavailable: 'unavailable', version: 'version',
-    invalid: 'invalid', busy: 'busy', offline: 'notRunning', expired: 'expired'
+    invalid: 'invalid', busy: 'busy', offline: 'notRunning', expired: 'expired', 'file-too-large': 'fileTooLarge'
   };
   const describe = e => t(Object.hasOwn(errorText, e.message) ? errorText[e.message] : 'badRequest');
   const mobile = navigator.userAgentData?.mobile || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
@@ -144,7 +179,8 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
   // Erase the tab-only credential left by 3.11.1141 without reading it.
   try { sessionStorage.removeItem('lp:knowledge:engine:v1:'+owner); } catch {}
   let active=false,destroyed=false,token='',polling,session=0,revision=0;
-  let state=null,current=null,imageURL='',last=null,offset=0,readId=0;
+  let state=null,current=null,imageURL='',last=null,offset=0,readId=0,requestedLimit=25;
+  let previewId=0,previewSource='',fileUrls=new Set();
   let preferredMode='hybrid',requestedSearch,scanBusy=false,checking,originalId=0;
   let trust=null,device=null,expiring=0,renewing=null,delay=2500;
   const requests=new Set();
@@ -165,7 +201,7 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
     const stop=()=>controller.abort();
     if(signal?.aborted)throw Error('offline');
     signal?.addEventListener('abort',stop,{once:true});
-    const timeout=action==='russian'?120000:['search','original','page'].includes(action)?35000:9000;
+    const timeout=action==='russian'?120000:['search','original','page','file','document-info'].includes(action)?60000:9000;
     const timer=setTimeout(stop,timeout);
     requests.add(controller);
     try{
@@ -185,6 +221,13 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
         if(image.size>32*1024*1024||!image.size)throw Error('invalid');
         return image;
       }
+      if(action==='file'&&response.ok){
+        const mime=response.headers.get('Content-Type')?.split(';')[0];
+        if(!['application/pdf','application/octet-stream'].includes(mime))throw Error('invalid');
+        const blob=await response.blob();
+        if(epoch!==session||destroyed||blob.size>64*1024*1024||!blob.size)throw Error('invalid');
+        return blob;
+      }
       const data=await response.json().catch(()=>({}));
       if(epoch!==session||destroyed)throw Error('expired');
       if(response.status===401){
@@ -193,7 +236,7 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
         throw Error(data.error==='revoked'?'revoked':'expired');
       }
       if(!response.ok||data?.ok!==true)throw Error(data?.error||(response.status===403?'access':'offline'));
-      if(action==='original')throw Error('invalid');
+      if(action==='original'||action==='file')throw Error('invalid');
       return data;
     }finally{
       signal?.removeEventListener('abort',stop);clearTimeout(timer);requests.delete(controller);
@@ -280,12 +323,28 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
   const semantic = new Option(t('semantic'), 'semantic');
   method.add(hybrid);method.add(semantic);
   method.add(new Option(t('lexical'), 'lexical'));
-  filters.append(field, method);
+  const size=label(element('select','',{id:'enginePageSize'}),t('pageSize'));
+  for(const n of [25,50])size.add(new Option(n+' · '+t('pageSize'),String(n)));
+  filters.append(field, method, size);
   const resultTitle = element('h2', '', { id: 'engineResultTitle', role: 'status' });
   const explanation = element('small', '', { id: 'engineExplain' });
   const hits = element('div', '', { id: 'engineHits' });
-  const more = button(t('more'), 'engineMore', () => search(last, true));
-  library.append(form, resultTitle, explanation, hits, more);
+  const pagination=label(element('nav','',{id:'enginePagination',className:'engine-pagination',hidden:true}),t('page'));
+  const previous=button(t('prev'),'enginePrevious',()=>search(last,Math.max(0,offset-requestedLimit)));
+  const pageIndex=element('span','',{id:'enginePageIndex',role:'status'});
+  const pageJump=label(element('input','',{id:'enginePageJump',type:'number',min:1,step:1,inputMode:'numeric'}),t('page'));
+  const jump=button(t('page'),'engineJump',()=>{
+    const n=Number(pageJump.value);if(Number.isSafeInteger(n)&&n>=1&&n<=Number(pageJump.max))search(last,(n-1)*requestedLimit);
+  });
+  pageJump.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();jump.click();}};
+  const more = button(t('next'), 'engineMore', () => search(last,offset+requestedLimit));
+  pagination.append(previous,pageIndex,pageJump,jump,more);
+  const bottomPagination=label(element('nav','',{id:'engineBottomPagination',className:'engine-pagination',hidden:true}),t('page'));
+  const previousBottom=button(t('prev'),'enginePreviousBottom',()=>previous.click());
+  const bottomPageIndex=element('span','',{id:'engineBottomPageIndex'});
+  const nextBottom=button(t('next'),'engineNextBottom',()=>more.click());
+  bottomPagination.append(previousBottom,bottomPageIndex,nextBottom);
+  library.append(form, resultTitle, explanation, pagination, hits, bottomPagination);
 
   const reader = element('dialog', '', { id: 'engineReader' });
   reader.setAttribute('aria-labelledby', 'engineBook');
@@ -298,10 +357,11 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
   const nextPage = button(t('next'), 'engineNext', () => open({ sha256: current.sha256, anchor: current.next }));
   change.append(previousPage, locator, nextPage);
   const pageSource = element('small', '', { id: 'enginePageSource', hidden: true });
+  const fileInfo=element('small','',{id:'engineFileInfo',hidden:true});
   const earlier = element('p', t('earlier'), { id: 'engineEarlier', hidden: true, className: 'warn' });
   earlier.append(' ', button(t('latest'), 'engineLatest',
     () => open({ sha256: current.sha256, anchor: current.anchor })));
-  reader.append(earlier, pageSource);
+  reader.append(earlier, pageSource, fileInfo);
   const paper = section(reader, 'engine-paper');
   paper.tabIndex = 0;
   const passage = element('div', '', { id: 'enginePassage', dir: 'auto' });
@@ -311,7 +371,25 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
   reader.append(hint);
   const operations = section(reader, 'actions');
   const study = button(t('study'), 'engineStudy', null, 'primary');
-  const original = button(t('original'), 'engineOriginal', toggleOriginal);
+  const studyDocument=button(t('studyDocument'),'engineStudyDocument',()=>{
+    const item=current;if(!item||item.historical||!active||destroyed||!token)return;
+    const stillCurrent=async()=>active&&!destroyed&&!!token&&current===item&&await verifyOwner();
+    openDocumentOrder({ownerId:owner,lang,current:item,local:async(action,values,signal)=>{
+      if(!active||destroyed||!token||current!==item)throw Error('account');return local(action,values,signal);
+    },verifyOwner:stillCurrent});
+  });
+  const original = button(t('openPageOriginal'), 'engineOriginal', toggleOriginal);
+  const openFile=button(t('openFile'),'engineFile',()=>wholeFile(false));
+  const revealFile=button(t('revealFile'),'engineReveal',reveal);
+  const printPage=button(t('printPage'),'enginePrintPage',printCurrentPage);
+  const printFile=button(t('printFile'),'enginePrintFile',()=>wholeFile(true));
+  const quick=button(t('previewTranslate'),'engineTranslate',()=>translatePreview());
+  const previewPanel=element('section','',{id:'engineTranslation',hidden:true,className:'engine-translation'});
+  const translationStatus=element('p','',{role:'status',className:'engine-translation-status'});
+  const translatedText=element('div','',{className:'engine-translation-text',dir:'ltr',lang:'ru'});
+  const externalTranslate=button(t('googlePreview'),'engineGoogleTranslate',openGooglePreview);
+  externalTranslate.hidden=true;
+  previewPanel.append(element('h3',t('previewHeading')),translationStatus,translatedText,externalTranslate);
   const ru = button(t('ruScan'), 'engineRussian', async () => {
     const item=current;
     if (!item?.canReadRussian) return;
@@ -329,14 +407,21 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
     finally { ru.disabled=false; }
   });
   ru.hidden=true;
-  operations.append(study, original,ru);
+  operations.append(study, studyDocument, quick, original, openFile, revealFile, printPage, printFile, ru);
+  reader.append(previewPanel);
   const compare = element('details', '', { id: 'engineCompare', hidden: true });
   const versions = element('div', '', { className: 'engine-versions' });
   compare.append(element('summary', t('compare')), element('p', t('compareNote')), versions);
   reader.append(compare);
   function syncStudy() {
     study.disabled = compare.open || !picture.hidden || current?.historical || !current?.text.trim();
+    studyDocument.disabled=compare.open||!picture.hidden||!!current?.historical;
+    quick.disabled=compare.open||!picture.hidden||!current?.text?.trim();
   }
+  let previewOffsets=null;
+  quick.onpointerdown=()=>{previewOffsets=selected(passage);};
+  quick.onpointercancel=()=>{previewOffsets=null;};
+  quick.onmousedown=e=>e.preventDefault();
   compare.ontoggle = () => {
     selection = null;
     syncStudy();
@@ -392,16 +477,20 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
     picture.removeAttribute('src');
     picture.hidden = true;
     passage.hidden = false;
-    original.textContent = t('original');
+    original.textContent = t('openPageOriginal');
     original.disabled = false;
   }
   function clearReader() {
     readId++;
+    const documentDialog=document.getElementById('documentOrderDialog');
+    if(documentDialog?.open)documentDialog.close();
     clearImage();
     current = selection = null;
+    clearTranslation();
+    for(const u of fileUrls)URL.revokeObjectURL(u);fileUrls.clear();
     showVersions(null);
     earlier.hidden = true;
-    book.textContent = locator.textContent = passage.textContent = pageSource.textContent = '';
+    book.textContent = locator.textContent = passage.textContent = pageSource.textContent = fileInfo.textContent = '';
     readerMessage.hidden = true;
     if (!document.querySelector('dialog[open]')) document.body.classList.remove('modal-open');
   }
@@ -423,7 +512,7 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
     resultTitle.textContent = explanation.textContent = model.textContent = summary.textContent = ocrInfo.textContent = '';
     counters.replaceChildren();
     hits.removeAttribute('aria-busy');
-    library.hidden = reconnect.hidden = more.hidden = true;
+    library.hidden = reconnect.hidden = more.hidden = pagination.hidden = bottomPagination.hidden = true;
     message('');
   }
   function activate(value) {
@@ -599,33 +688,53 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
     return line(row.physical ? t('physical') + ' ' + row.physical : row.anchor,
       row.endAnchor && '– ' + row.endAnchor, row.printed && t('printed') + ' ' + row.printed, showOCR && row.ocr && 'OCR');
   }
-  function card(hit, mode) {
-    const item = element('article');
-    const title = button(hit.title || locate(hit), '', () => open(hit), 'open');
+  function card(hit, mode, ordinal) {
+    const item = element('article','',{className:'engine-result'});
+    const meta=hit.metadata&&typeof hit.metadata==='object'?hit.metadata:{};
+    const translated=meta.title_ru||hit.title_ru;
+    const description=meta.description_ru||hit.description_ru;
+    const mainTitle=(lang==='ru'&&translated)||hit.title||locate(hit);
+    const index=element('span',count(ordinal),{className:'engine-result-index'});
+    const body=element('div','',{className:'engine-result-body'});
+    const title = button(mainTitle, '', () => open(hit), 'open');
     title.dir = 'auto';
-    item.append(title);
-    if (hit.author) item.append(element('small', hit.author, { dir: 'auto' }));
-    if (hit.snippet) item.append(element('p', hit.snippet, { dir: 'auto' }));
+    body.append(title);
+    if(translated&&hit.title&&translated!==hit.title&&lang==='ru')body.append(element('div',hit.title,{className:'engine-original-title',dir:'auto'}));
+    const detail=line((lang==='ru'&&meta.author_ru)||hit.author,meta.year,meta.section,meta.format&&String(meta.format).toUpperCase());
+    if(detail)body.append(element('small',detail,{className:'engine-result-meta',dir:'auto'}));
+    if(description){
+      const preview=description.length>500?description.slice(0,500).replace(/\s+\S*$/u,'')+'…':description;
+      const info=element('div','',{className:'engine-about'});info.append(element('p',preview,{dir:'auto'}));
+      if(description.length>500){const full=element('details');full.append(element('summary',t('description')),element('p',description,{dir:'auto'}));full.ontoggle=()=>{info.firstElementChild.hidden=full.open;};info.append(full);}
+      body.append(info);
+    }else if(meta.note_ru){
+      body.append(element('p',t('catalogNote')+': '+meta.note_ru,{className:'engine-about',dir:'auto'}));
+    }
+    if (hit.snippet) body.append(element('p', hit.snippet, { dir: 'auto',className:'engine-snippet' }));
     const reason = ['hybrid','semantic'].includes(mode) && ['hybrid', 'vector'].includes(hit.reason) ? t(hit.reason)
       : hit.reason === 'lexical' ? t('lexical') : '';
-    item.append(element('bdi', line(locate(hit), reason, ['pointed','unpointed'].includes(hit.reading) && t(hit.reading))));
+    const foot=element('div','',{className:'engine-result-footer'});
+    foot.append(element('bdi', line(locate(hit), reason, ['pointed','unpointed'].includes(hit.reading) && t(hit.reading))));
+    try{const url=new URL(meta.source_url);if(['https:','http:'].includes(url.protocol)&&!url.username&&!url.password)foot.append(element('a',t('sourceLink'),{href:url.href,target:'_blank',rel:'noopener noreferrer',referrerPolicy:'no-referrer'}));}catch{}
+    body.append(foot);item.append(index,body);
     return item;
   }
 
-  async function search(args = {}, append = false) {
+  async function search(args = {}, pageOffset = 0) {
     if (!active || !token || destroyed) return false;
     if (args?.query != null) query.value = String(args.query).slice(0, 180);
     if (args?.field != null) field.value = args.field;
     if (['lexical', 'hybrid','semantic'].includes(args?.mode)) preferredMode = args.mode;
     syncMode();
     const request = { query: query.value.trim(), field: field.value, mode: method.value,
-      offset: append ? offset : 0, limit: 30 };
+      offset: Math.max(0,Number.isSafeInteger(pageOffset)?pageOffset:0), limit: requestedLimit };
     const id = ++revision;
     requestedSearch?.abort();
     requestedSearch = new AbortController();
     hits.setAttribute('aria-busy', 'true');
-    more.hidden = true;
-    if (!append) { hits.replaceChildren(); offset = 0; }
+    more.disabled=previous.disabled=jump.disabled=true;
+    pagination.hidden = bottomPagination.hidden = true;
+    hits.replaceChildren();
     resultTitle.textContent = t('waiting');
     explanation.textContent = '';
     try {
@@ -633,21 +742,35 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
       if (id !== revision) return false;
       if (!Array.isArray(result.hits)) throw Error('invalid');
       const rows = result.hits.slice(0, request.limit);
-      const first = hits.children.length;
-      hits.append(...rows.map(hit => card(hit, result.mode)));
-      offset += rows.length;
+      offset=request.offset;
+      hits.replaceChildren(...rows.map((hit,i)=>card(hit,result.mode,offset+i+1)));
       last = request;
-      more.hidden = !result.more || !rows.length;
-      resultTitle.textContent = offset ? line(t(request.query ? 'results' : 'documents'), count(offset) + (result.more ? '+' : ''))
-        : t(request.query || field.value ? 'none' : 'empty');
-      explanation.textContent = request.query ? t(result.mode === 'semantic' ? 'vectorOnly' : result.mode === 'hybrid' ? 'neuralResults' : 'lexicalOnly') : '';
+      const total=Number.isSafeInteger(result.total)&&result.total>=0?result.total:null;
+      const exact=result.totalExact===true&&total!==null;
+      const rankedCount=Number.isSafeInteger(result.matchedPages)&&result.matchedPages>=0?result.matchedPages:null;
+      const navigable=exact?total:rankedCount;
+      const page=Math.floor(offset/request.limit)+1, pageCount=navigable===null?null:Math.max(1,Math.ceil(navigable/request.limit));
+      const displayed=rows.length?count(offset+1)+'–'+count(offset+rows.length):'0';
+      const ranked=rankedCount!==null&&!exact;
+      resultTitle.textContent=exact?line(t(request.query?'results':'documents'),count(total)):
+        ranked?line(t('rankedTotal'),count(rankedCount)):line(t(request.query?'results':'documents'),t('unknownTotal'));
+      if(!rows.length&&!result.more&&offset===0&&exact&&total===0)resultTitle.textContent=t(request.query||field.value?'none':'empty');
+      const modeText=request.query?t(result.mode==='semantic'?'vectorOnly':result.mode==='hybrid'?'neuralResults':'lexicalOnly'):'';
+      const matched=Number.isSafeInteger(result.matchedDocuments)?line(t('matchedDocs'),count(result.matchedDocuments)):'';
+      const wordCount=result.lexicalTotalExact===true&&Number.isSafeInteger(result.lexicalTotal)?line(t('exactLexical'),count(result.lexicalTotal)):'';
+      explanation.textContent=line(t('range')+' '+displayed,matched,wordCount,modeText,ranked&&t('rankedNote'),result.countScope==='partial'&&t('partialNote'));
+      pageIndex.textContent= t('page')+' '+count(page)+(pageCount!==null?' '+t('pageOf')+' '+count(pageCount):'');
+      pageJump.value=String(page);pageJump.max=pageCount===null?'':String(pageCount);pageJump.hidden=jump.hidden=pageCount===null||pageCount<2;
+      previous.disabled=offset===0;more.disabled=!result.more||!rows.length;more.hidden=false;jump.disabled=false;
+      pagination.hidden=bottomPagination.hidden=!(offset||result.more||pageCount>1);
+      previousBottom.disabled=previous.disabled;nextBottom.disabled=more.disabled;bottomPageIndex.textContent=pageIndex.textContent;
       if (reconnect.hidden && notice.classList.contains('warn')) message('');
-      if (append) hits.children[first]?.querySelector('button')?.focus();
+      if (pageOffset) resultTitle.scrollIntoView({block:'start',behavior:'auto'});
       return true;
     } catch (e) {
       if (id === revision) {
         resultTitle.textContent = '';
-        if (append) more.hidden = false;
+        pagination.hidden=bottomPagination.hidden=true;
         failure(e);
       }
       return false;
@@ -658,6 +781,7 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
   form.onsubmit = e => { e.preventDefault(); search(); };
   field.onchange = () => search();
   method.onchange = () => search({ mode: method.value });
+  size.onchange=()=>{requestedLimit=Number(size.value)===50?50:25;search();};
   query.onsearch = () => { if (!query.value) search(); };
 
   async function open(hit) {
@@ -703,7 +827,7 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
       if (excerptSha256 && (!marked || !HASH.test(excerptSha256)
           || await digest(new TextEncoder().encode(row.text.slice(start, end))) !== excerptSha256)) throw Error('version');
       if (id !== readId) return false;
-      clearImage();
+      clearImage();clearTranslation();
       const { revisions, ...opened } = row;
       current = opened;
       selection = null;
@@ -714,6 +838,10 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
       previousPage.disabled = !row.prev;
       nextPage.disabled = !row.next;
       original.hidden = !(row.canRender || row.physical);
+      openFile.hidden=!row.canDownload;revealFile.hidden=!row.canReveal;printFile.hidden=!row.canPrintFile;printPage.hidden=original.hidden;
+      studyDocument.hidden=!row.fileName||row.historical;
+      fileInfo.hidden=!Number.isFinite(row.fileBytes);
+      fileInfo.textContent=fileInfo.hidden?'':line(t('fileSize')+' '+(row.fileBytes/1048576).toLocaleString(lang,{maximumFractionDigits:2})+' MiB',!row.canDownload&&t('fileTooLarge'));
       ru.hidden=!row.canReadRussian;
       syncStudy();
       pageSource.hidden = !row.ocr && row.layer !== 'layout';
@@ -760,6 +888,7 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
       passage.hidden = true;
       study.disabled = true;
       picture.hidden = false;
+      syncStudy();
       original.textContent = t('backToText');
       paper.scrollTop = 0;
     } catch (e) {
@@ -770,6 +899,103 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
         readerMessage.hidden = false;
       }
     } finally { if (id === originalId) original.disabled = false; }
+  }
+
+  function readerError(error,item) {
+    if(current!==item)return;
+    if(['expired','pair','account'].includes(error.message)){failure(error);return;}
+    readerMessage.hidden=false;readerMessage.textContent=describe(error);
+  }
+  function safeFileName(name){
+    return String(name||'document').replace(/[\\/\p{Cc}\u202a-\u202e\u2066-\u2069]/gu,'_').slice(0,200)||'document';
+  }
+  async function wholeFile(forPrint) {
+    const item=current;
+    if(!item?.canDownload||forPrint&&!item.canPrintFile)return;
+    // Open a blank, local viewer synchronously under the user's gesture. Do not use a remote PDF viewer.
+    const popup=(forPrint||item.canPrintFile)?window.open('','_blank'):null;
+    if(popup)popup.opener=null;
+    const control=forPrint?printFile:openFile;control.disabled=true;
+    readerMessage.hidden=false;readerMessage.textContent=t('waiting');
+    try{
+      const blob=await local('file',{sha256:item.sha256,anchor:item.anchor,userGesture:true});
+      if(current!==item||!reader.open){popup?.close();return;}
+      const url=URL.createObjectURL(blob);fileUrls.add(url);
+      if(popup&&blob.type==='application/pdf'){
+        popup.location.replace(url);
+        readerMessage.textContent=t('printViewer');
+      }else{
+        popup?.close();const a=element('a','',{href:url,download:safeFileName(item.fileName),hidden:true});
+        document.body.append(a);a.click();a.remove();readerMessage.hidden=true;
+      }
+      // Retain the Blob while the reader remains open; revoke after close/sign-out.
+    }catch(e){popup?.close();readerError(e,item);}
+    finally{control.disabled=false;}
+  }
+  async function reveal(){
+    const item=current;if(!item?.canReveal)return;
+    revealFile.disabled=true;readerMessage.hidden=false;readerMessage.textContent=t('waiting');
+    try{await local('reveal',{sha256:item.sha256,anchor:item.anchor,userGesture:true});if(current===item)readerMessage.textContent=t('fileOpened');}
+    catch(e){readerError(e,item);}finally{revealFile.disabled=false;}
+  }
+  async function printCurrentPage(){
+    const item=current;if(!item||printPage.hidden)return;
+    printPage.disabled=true;readerMessage.hidden=false;readerMessage.textContent=t('waiting');
+    let url='',sheet;
+    try{
+      const blob=await local('original',{sha256:item.sha256,anchor:item.anchor});
+      if(current!==item||!reader.open)return;
+      url=URL.createObjectURL(blob);sheet=element('section','',{id:'enginePrintSheet'});
+      const img=element('img','',{src:url,alt:t('openPageOriginal')});sheet.append(img);document.body.append(sheet);
+      await img.decode();if(current!==item||!reader.open)return;
+      document.body.classList.add('engine-printing');readerMessage.hidden=true;window.print();
+    }catch(e){readerError(e,item);}
+    finally{sheet?.remove();if(url)URL.revokeObjectURL(url);document.body.classList.remove('engine-printing');printPage.disabled=false;}
+  }
+  function clearTranslation(){
+    previewId++;previewSource='';previewOffsets=null;previewPanel.hidden=true;
+    translationStatus.textContent=translatedText.textContent='';externalTranslate.hidden=true;quick.disabled=false;
+  }
+  async function translatePreview(){
+    const item=current;if(!item?.text||compare.open||!picture.hidden)return;
+    const selection=previewOffsets||selected(passage);previewOffsets=null;
+    const chosen=Number.isInteger(selection.start)&&Number.isInteger(selection.end)?item.text.slice(selection.start,selection.end):item.text;
+    clearTranslation();previewPanel.hidden=false;
+    if(!/[א-ת]/u.test(chosen)){translationStatus.textContent=t('previewNoText');return;}
+    if(chosen.length>24000){translationStatus.textContent=t('previewTooLong');return;}
+    previewSource=chosen;const id=previewId;quick.disabled=true;translationStatus.textContent=t('previewLoading');
+    let translator;
+    try{
+      const api=globalThis.Translator;
+      if(!api?.availability||!api?.create)throw Error('unsupported');
+      const config={sourceLanguage:'he',targetLanguage:'ru'};
+      const ready=await api.availability(config);
+      if(id!==previewId||current!==item)return;
+      if(!['available','downloadable','downloading'].includes(ready))throw Error('unsupported');
+      translator=await api.create({...config,monitor(m){m.addEventListener('downloadprogress',e=>{
+        if(id===previewId&&current===item)translationStatus.textContent=t('previewLoading')+' '+Math.round(e.loaded*100)+'%';
+      });}});
+      const output=[];
+      let remaining=chosen;
+      while(remaining.length){
+        if(id!==previewId||current!==item)return;
+        let end=Math.min(3000,remaining.length);
+        if(end<remaining.length){const boundary=Math.max(remaining.lastIndexOf('\n',end),remaining.lastIndexOf(' ',end));if(boundary>=500)end=boundary+1;if(/[\ud800-\udbff]/.test(remaining.charAt(end-1)))end--;}
+        output.push(await translator.translate(remaining.slice(0,end)));remaining=remaining.slice(end);
+      }
+      if(id!==previewId||current!==item)return;
+      translatedText.textContent=output.join('\n');translationStatus.textContent=t('previewPrivacy');
+    }catch(e){if(id===previewId&&current===item){translationStatus.textContent=t(e.message==='unsupported'?'previewUnavailable':'previewFailed');externalTranslate.hidden=false;}}
+    finally{translator?.destroy?.();if(id===previewId&&current===item)quick.disabled=false;}
+  }
+  function openGooglePreview(){
+    if(!active||!current||!previewSource||previewPanel.hidden||destroyed||!token)return;
+    if(previewSource.length>4000){translationStatus.textContent=t('googleLimit');return;}
+    // External disclosure is separate and explicit; no automatic network fallback.
+    if(!window.confirm(t('googleConsent')))return;
+    const url=new URL('https://translate.google.com/');url.searchParams.set('sl','he');url.searchParams.set('tl','ru');url.searchParams.set('op','translate');url.searchParams.set('text',previewSource);
+    const a=element('a','',{href:url.href,target:'_blank',rel:'noopener noreferrer',referrerPolicy:'no-referrer',hidden:true});
+    document.body.append(a);a.click();a.remove();
   }
 
   function visibility(){
