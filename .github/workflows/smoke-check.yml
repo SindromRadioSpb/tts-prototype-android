@@ -215,6 +215,7 @@ jobs:
           node tests/knowledge-remote-file-adversarial-browser.cjs
           node tests/knowledge-remote-onboarding-adversarial-browser.cjs
           node tests/knowledge-remote-onboarding.cjs
+          node tests/knowledge-remote-search-dedup-browser.cjs
           node tests/knowledge-remote-reload-adversarial-browser.cjs
           node tests/knowledge-local-reload-adversarial-browser.cjs
           node --test tests/knowledge-remote-onboarding-e2e.cjs
