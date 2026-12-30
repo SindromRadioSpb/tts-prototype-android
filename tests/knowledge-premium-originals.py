@@ -58,9 +58,17 @@ class Originals(unittest.TestCase):
     def write_catalog(self,exclude=None):
         with self.catalog.open('w',encoding='utf-8',newline='') as f:
             writer=csv.writer(f,delimiter=';')
-            writer.writerow(['status','id','title','local','sha256'])
+            writer.writerow(['status','id','title','local','sha256','title_ru','author_ru','year','section','description_ru','source'])
             for i,(path,_) in enumerate(self.entries):
-                if path!=exclude:writer.writerow(['saved',str(i),path.stem,path.name,self.sha[path]])
+                if path!=exclude:writer.writerow(['saved',str(i),path.stem,path.name,self.sha[path],'Русское название','Русский автор','2025','История','Русское описание','https://example.invalid/synthetic'])
+
+    def test_reader_metadata_from_verified_snapshot(self):
+        status,_,raw=self.request('page',{'owner':'owner','sha256':self.sha[self.pdf],'anchor':'pdf:1'})
+        self.assertEqual(status,200)
+        data=json.loads(raw)
+        self.assertEqual(data['metadata'],dict(format='pdf',title_ru='Русское название',author_ru='Русский автор',year='2025',section='История',description_ru='Русское описание'))
+        self.assertNotIn('source_url',data['metadata'])
+        self.assertNotIn('local',data['metadata'])
 
     def request(self,action,body,token=None,origin=PRODUCTION,method='POST',host=None):
         c=http.client.HTTPConnection('127.0.0.1',self.server.server_port,timeout=5)

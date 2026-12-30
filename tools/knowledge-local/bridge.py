@@ -17,7 +17,7 @@ import subprocess
 import threading
 import time
 
-from catalog_db import atom, confirmed, connect, safe_source
+from catalog_db import atom, confirmed, connect, safe_source, catalog_metadata
 from retrieval import Retrieval, SELECT, LIVE, hit
 
 PRODUCTION='https://linguistpro.kolosei.com'
@@ -586,7 +586,11 @@ class Library:
             def sibling(delta):
                 r=db.execute('SELECT anchor FROM pages WHERE sha=? AND n=? AND active=1',(sha,row['n']+delta)).fetchone()
                 return r[0] if r else None
-            return dict(hit(row),documentId=row['document_id'],editionId=row['edition_id'],
+            # Reader metadata is the same confirmed catalogue snapshot as search.
+            # No path/source URLs or free-form private notes are needed in the reader.
+            details=catalog_metadata(self.folder,db).get(sha,{})
+            metadata={sha:{k:details[k] for k in ('title_ru','author_ru','year','section','description_ru') if k in details}}
+            return dict(hit(row,metadata),documentId=row['document_id'],editionId=row['edition_id'],
                         text='' if row['needs_ocr'] else row['body'],prev=sibling(-1),next=sibling(1),
                         canReadRussian=bool(self.russian and row['format']=='pdf' and row['needs_ocr']),
                         canRender=row['format']=='pdf' or bool(scan_docx),historical=historical,

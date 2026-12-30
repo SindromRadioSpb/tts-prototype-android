@@ -18,7 +18,7 @@ const sha256 = 'f'.repeat(64);
 const title = 'История бумажной промышленности';
 const text = 'שלום עולם. נייר בישראל';
 const anchor = 'pdf:42';
-const pageRow = { sha256, anchor, title, author: 'Fixture', text, physical: 42, printed: 'iii',
+const pageRow = { sha256, anchor, title, author: 'Fixture', text, physical: 42, printed: 'iii',metadata:{title_ru:'Русский заголовок',author_ru:'Русский автор',year:'2026',section:'История',description_ru:'Русское описание'},
   canDownload:true, canReveal:true, canPrintFile:true, fileName:'fixture.pdf',fileBytes:123,
   ocr: true, ocrModel: 'Rivok Hebrew 2.2', quality: 91, prev: 'pdf:41', next: 'pdf:43', documentId: '12345678-1234-1234-1234-123456789abc',
   editionId: '12345678-1234-1234-1234-123456789abd' };
@@ -35,7 +35,7 @@ async function scenario(browser, lang, width, mobile = false) {
   const documentRoot='/api/me/assistant/document-orders', docId='do_'+'1'.repeat(24);
   let docParent=null;const staged=new Map();const parentReply=()=>({ok:true,id:docId,planId:docParent.plan.planId,status:docParent.status,received:staged.size,partsTotal:docParent.plan.chunks.length,counts:{WAITING:docParent.plan.chunks.length-staged.size,STAGED:docParent.status==='STAGING'?staged.size:0,QUEUED:docParent.status==='RUNNING'?staged.size:0},receipts:docParent.plan.chunks.map(chunk=>({chunkId:chunk.id,status:staged.has(chunk.id)?(docParent.status==='STAGING'?'STAGED':'QUEUED'):'WAITING'})),nextCursor:null});
   const alternate = 'טקסט חלופי <img src="/unselected">';
-  let state = 'running', model = 'multilingual-e5-large-instruct', png, docPlanMode=false;
+  let state = 'running', model = 'multilingual-e5-large-instruct', png, docPlanMode=false, txtMode=false;
   const headers = { 'Access-Control-Allow-Origin': website, 'Access-Control-Allow-Methods': 'POST',
     'Access-Control-Allow-Headers': 'Content-Type, Authorization', 'Access-Control-Allow-Private-Network': 'true' };
   const page = await context.newPage();
@@ -87,11 +87,11 @@ async function scenario(browser, lang, width, mobile = false) {
           { model: 'Tesseract Fast', selected: false, status: 'uncertain', quality: 95, text: alternate },
           { model: 'Rivok Hebrew 2.2', selected: true, status: 'ok', quality: 91, text }
         ] : [];
-        return reply({ ...pageRow, anchor: body.anchor, physical, revisions, historical: !!body.excerptSha256, ...source });
+        return reply({ ...pageRow, anchor: body.anchor, physical, revisions, historical: !!body.excerptSha256, ...source,...(txtMode?{fileName:'fixture.txt',canPrintFile:false,fileBytes:62}:{}) });
       }
       if (action === 'original') return route.fulfill({ headers, contentType: 'image/png', body: png });
       if (action === 'reveal') return reply({});
-      if (action === 'file') return route.fulfill({headers,contentType:'application/pdf',body:Buffer.from('%PDF-1.4\n%%EOF')});
+      if (action === 'file') return txtMode?route.fulfill({headers,contentType:'application/octet-stream',body:Buffer.from('<script>window.SYNTHETIC_EXECUTED=true</script> plain text')}):route.fulfill({headers,contentType:'application/pdf',body:Buffer.from('%PDF-1.4\n%%EOF')});
       if (action === 'unpair') return reply({});
     }
     if(url.origin===website&&(name===documentRoot||name.startsWith(documentRoot+'/'))){
@@ -239,6 +239,8 @@ async function scenario(browser, lang, width, mobile = false) {
   assert.deepEqual(calls.filter(r=>r.action==='reveal').at(-1).body,{owner,sha256,anchor,userGesture:true});
   await page.click('#enginePrintPage');
   await page.waitForFunction(()=>window.fixturePrinted===1);
+  assert.equal(await page.textContent('#engineBook'),lang==='ru'?'Русский заголовок':title);
+  if(lang==='ru'){assert.match(await page.textContent('#engineReaderMetadata'),/Русский автор.*2026.*История/);assert.match(await page.textContent('#engineReaderMetadata'),/Русское описание/);assert.match(await page.textContent('#engineReaderMetadata'),new RegExp(title));}
   await page.click('#engineCompare summary');
   await page.waitForSelector('#engineStudy:disabled');
   assert.equal(await page.locator('#engineCompare .engine-raw').count(), 2);
@@ -326,6 +328,11 @@ async function scenario(browser, lang, width, mobile = false) {
   await page.waitForSelector('#engineImage:visible');
   assert.equal(calls.filter(r => r.action === 'original').at(-1).body.anchor, 'docx:7');
   await page.click('#engineClose');
+  // Native safe TXT: same confirmed bytes, no external renderer or executable HTML.
+  txtMode=true;await page.locator('#engineHits .open').first().click();await page.waitForSelector('#engineReader[open]');
+  const textPopupEvent=page.waitForEvent('popup');await page.locator('#engineFile').click();const textPopup=await textPopupEvent;await textPopup.waitForURL(u=>u.toString().startsWith('blob:'));
+  assert.equal(await textPopup.evaluate(()=>document.contentType),'text/plain');assert.equal(await textPopup.evaluate(()=>window.opener===null),true);assert.equal(await textPopup.evaluate(()=>window.SYNTHETIC_EXECUTED),undefined);
+  assert.match(await textPopup.locator('body').innerText(),/<script>/);await textPopup.close();await page.click('#engineClose');txtMode=false;
   await page.fill('#engineQuery', 'offline');
   await page.press('#engineQuery', 'Enter');
   await page.waitForSelector('#engineRetry');

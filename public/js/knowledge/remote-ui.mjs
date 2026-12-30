@@ -84,13 +84,15 @@ export function mountRemoteLibrary({root,owner,lang='ru',verifyOwner=async()=>fa
   const paginationBottom=el('nav','',{class:'engine-pagination remote-pagination',id:'remoteBottomPagination','aria-label':t.page});paginationBottom.hidden=true;
   const prevBottom=button(t.prev,()=>runSearch(Math.max(0,offset-limit)),{id:'remotePrevBottom'}),indexBottom=el('span'),nextBottom=button(t.more,()=>runSearch(followOffset),{id:'remoteNextBottom'});paginationBottom.append(prevBottom,indexBottom,nextBottom);pagination.append(prev,pageIndex,jumpInput,jumpButton,next);resultsBox.append(form,indexSummary,count,explanation,pagination,hits,paginationBottom);
   const read=el('dialog','',{class:'remote-reader',id:'remoteReader','aria-labelledby':'remoteReadTitle',dir:lang==='he'?'rtl':'ltr'});read.hidden=true;
-  const readTitle=el('h2','',{dir:'auto',id:'remoteReadTitle'}),locator=el('p','',{dir:'auto'}),paper=el('div','',{dir:'auto',class:'engine-paper remote-paper',tabindex:0});
+  const readTitle=el('h2','',{dir:'auto',id:'remoteReadTitle'}),readerMeta=el('div','',{id:'remoteReaderMetadata',class:'engine-reader-metadata',dir:'auto',hidden:true}),locator=el('p','',{dir:'auto'}),paper=el('div','',{dir:'auto',class:'engine-paper remote-paper',tabindex:0});
+  const printCopy=({ru:{page:'Печать страницы',pending:'Проверяем разрешение и готовим оригинал страницы…',failed:'Печать недоступна: откройте оригинал и повторите при активной сессии.',pdf:'В PDF-просмотрщике используйте «Печать» или системное меню «Поделиться» → «Печать». Если просмотрщик не открылся, сохраните проверенный PDF и распечатайте его через приложение устройства.'},en:{page:'Print page',pending:'Checking permission and preparing the original page…',failed:'Printing unavailable: open the original and retry during an active session.',pdf:'Use Print in the PDF viewer, or the system Share menu → Print. If the viewer is unavailable, save the verified PDF and print it in a device app.'},he:{page:'הדפסת עמוד',pending:'בודקים הרשאה ומכינים את העמוד המקורי…',failed:'ההדפסה אינה זמינה: פתחו את המקור ונסו שוב בזמן חיבור פעיל.',pdf:'במציג PDF בחרו הדפסה או בתפריט השיתוף של המכשיר בחרו הדפסה. אם המציג אינו זמין, שמרו את הקובץ המאומת והדפיסו באפליקציה במכשיר.'}})[lang]||{page:'Print page',pending:'Checking permission…',failed:'Printing unavailable',pdf:'Print from the PDF viewer.'};
   const readButtons=el('div','',{class:'actions'});
   const previousPage=button(t.prev,()=>openPage(current?.prev)),nextPage=button(t.more,()=>openPage(current?.next)),continuePage=button(t.continued,()=>openPage(current?.continuation));
   const study=button(t.study,()=>studyPage(),{class:'primary',id:'remoteStudy'});study.hidden=true;
   const studyStatus=el('small','',{role:'status'});
   const wholeOrder=button(t.wholeDocumentOrder,()=>studyWholeDocument(),{id:'remoteWholeDocumentOrder'});wholeOrder.hidden=true;
   const original=button(t.original,()=>openOriginal(),{id:'remoteOriginal'});original.disabled=true;
+  const printPage=button(printCopy.page,()=>printOriginalPage(),{id:'remotePrintPage'});printPage.disabled=true;printPage.hidden=true;
   const originalText=button(t.originalText,()=>clearRaster(),{id:'remoteOriginalText'});originalText.hidden=true;
   const originalCancel=button(t.originalCancel,()=>clearRaster('originalCancelled'),{id:'remoteOriginalCancel'});originalCancel.hidden=true;
   const originalProgress=el('progress','',{id:'remoteOriginalProgress','aria-label':t.originalStatus,max:1,value:0});originalProgress.hidden=true;
@@ -108,10 +110,11 @@ export function mountRemoteLibrary({root,owner,lang='ru',verifyOwner=async()=>fa
   const fileViewerHint=el('small','',{id:'remoteFileViewerHint'});fileViewerHint.hidden=true;
   const fileActions=el('div','',{class:'actions'});fileActions.append(fileConfirm,fileOpen,fileSave,fileCancel);fileBox.append(fileInfo,fileConsent,fileStatus,fileProgress,fileViewerHint,fileActions);
   const fileHint=el('small','',{id:'remoteFileHint'});
-  const closePage=button(t.close,()=>clearPage());readButtons.append(previousPage,nextPage,continuePage,study,wholeOrder,original,originalText,originalCancel,filePrepare,closePage);
-  read.append(readTitle,locator,readButtons,originalProgress,originalStatus,originalImage,fileHint,fileBox,paper,studyStatus,el('small',t.scope));
+  const closePage=button(t.close,()=>clearPage());readButtons.append(previousPage,nextPage,continuePage,study,wholeOrder,original,printPage,originalText,originalCancel,filePrepare,closePage);
+  read.append(readTitle,readerMeta,locator,readButtons,originalProgress,originalStatus,originalImage,fileHint,fileBox,paper,studyStatus,el('small',t.scope));
   panel.append(connectionBar,setupBox,resultsBox,read,settingsDialog);
   let lessonOpened=false,selection=null,renderCapable=false,rasterEpoch=0,rasterFlight=null,imageURL='';
+  let printFlight=null,printSheet=null;
   let fileCapable=false,fileEpoch=0,fileFlight=null,filePrepared=null,fileResult=null,fileViewerPlan=null,fileUrl='',fileTimer=null,fileCancelFlight=null,fileHandoff=null,fileHandoffTimer=null;
   let pendingClaim=null,claimSubmitting=false,preferredMode='hybrid',semanticSupported=false,followOffset=null,resumeAfterHide=false;
   const stopKey='lp:knowledge:remote-stop:v1:'+owner;let autoSuppressed=false;try{autoSuppressed=sessionStorage.getItem(stopKey)==='1';}catch{}
@@ -175,13 +178,13 @@ export function mountRemoteLibrary({root,owner,lang='ru',verifyOwner=async()=>fa
   function closeSettings(){if(settingsDialog.open)settingsDialog.close();else settingsDialog.removeAttribute?.('open');settingsDetail.textContent='';}
   const own=async e=>{if(!active||destroyed||e!==epoch)return false;let ok=false;try{ok=!document.hidden&&await verifyOwner()&&!document.hidden;}catch{}if(!ok&&e===epoch&&active&&!destroyed)scrub('hidden');return ok&&e===epoch&&!destroyed&&active;};
   function renderAllowed(){return !!current&&current.canRender===true&&renderCapable===true&&handleOk(current.handle);}
-  function updateOriginal(){const allowed=renderAllowed();original.disabled=!allowed||!!rasterFlight||!!imageURL||!!fileFlight||!!fileCancelFlight||!!filePrepared||!!fileResult;if(current&&!allowed&&!imageURL)originalStatus.textContent=t.originalDisabled;}
+  function updateOriginal(){const allowed=renderAllowed(),busy=!!rasterFlight||!!fileFlight||!!fileCancelFlight||!!filePrepared||!!fileResult;original.disabled=!allowed||busy||!!imageURL||!!printFlight;printPage.hidden=!allowed;printPage.disabled=!allowed||busy||!!printFlight;if(current&&!allowed&&!imageURL)originalStatus.textContent=t.originalDisabled;}
   function clearRaster(reason=''){
-    rasterEpoch++;originalImage.hidden=true;originalImage.removeAttribute?.('src');if(imageURL)URL.revokeObjectURL(imageURL);imageURL='';
+    rasterEpoch++;printSheet?.remove();printSheet=null;document.body.classList.remove('engine-printing');originalImage.hidden=true;originalImage.removeAttribute?.('src');if(imageURL)URL.revokeObjectURL(imageURL);imageURL='';
     originalCancel.hidden=originalProgress.hidden=originalText.hidden=true;originalProgress.value=0;paper.hidden=false;
     study.hidden=!verifiedSource(current);studyStatus.hidden=false;originalStatus.textContent=reason?t[reason]||t.originalUnavailable:'';updateOriginal();
   }
-  function clearPage(){closeWholeDocumentOrder();wholeOrder.hidden=true;clearFile('',true);clearRaster();if(lessonOpened){const d=document.getElementById('lessonDialog');if(d?.open)d.close();d?.replaceChildren();d?.remove();lessonOpened=false;}study.hidden=true;studyStatus.textContent='';selection=null;pageEpoch++;current=null;if(read.open)read.close();original.disabled=filePrepare.disabled=true;originalStatus.textContent=fileHint.textContent='';read.hidden=true;readTitle.textContent=locator.textContent=paper.textContent='';}
+  function clearPage(){closeWholeDocumentOrder();wholeOrder.hidden=true;clearFile('',true);clearRaster();if(lessonOpened){const d=document.getElementById('lessonDialog');if(d?.open)d.close();d?.replaceChildren();d?.remove();lessonOpened=false;}study.hidden=true;studyStatus.textContent='';selection=null;pageEpoch++;current=null;if(read.open)read.close();original.disabled=filePrepare.disabled=true;originalStatus.textContent=fileHint.textContent='';read.hidden=true;readTitle.textContent=locator.textContent=paper.textContent='';readerMeta.replaceChildren();readerMeta.hidden=true;printPage.hidden=true;}
   function clearSearch(){searchEpoch++;cancelFilterSearch();pendingSearch=null;searchDisplayed=false;displayBackup=null;clearPage();query.value='';field.value='all';pageSize.value='25';mode.value='lexical';preferredMode='hybrid';limit=25;semanticSupported=false;hits.replaceChildren();count.textContent=t.searchReady;explanation.textContent=t.searchHint;indexSummary.hidden=true;indexSummary.textContent='';pagination.hidden=paginationBottom.hidden=true;lastQuery=null;offset=0;followOffset=null;jumpInput.hidden=jumpButton.hidden=true;resultsBox.hidden=true;}
   function scrub(reason='',end=true){
     if(reason==='revoked'&&selected)clearView(selected);
@@ -362,7 +365,7 @@ export function mountRemoteLibrary({root,owner,lang='ru',verifyOwner=async()=>fa
     if(!handleOk(handle)||!selected)return;const e=epoch;clearPage();const id=pageEpoch;
     try{if(!await own(e))return;const r=await client.request('page',{handle},{signal:operation.signal});
       if(!await own(e)||id!==pageEpoch)return;if(typeof r?.text!=='string'||r.text.length>120000)throw Error('invalid');
-      current=r;wholeOrder.hidden=r.canOrderDocument!==true;updateOriginal();updateFile();const source=verifiedSource(r);study.hidden=!source;studyStatus.textContent=source?t.studyNote:t.unsupported;readTitle.textContent=textOf(r.title)||t.page;locator.textContent=[r.physical?t.page+' '+r.physical:'',textOf(r.printed),r.needsOcr?t.ocr:''].filter(Boolean).join(' · ');paper.textContent=r.text;
+      current=r;wholeOrder.hidden=r.canOrderDocument!==true;updateOriginal();updateFile();const source=verifiedSource(r);study.hidden=!source;studyStatus.textContent=source?t.studyNote:t.unsupported;const meta=r.metadata||{},originalTitle=textOf(r.title)||t.page;readTitle.textContent=(lang==='ru'&&textOf(meta.title_ru))||originalTitle;readerMeta.replaceChildren();if(readTitle.textContent!==originalTitle)readerMeta.append(el('div',originalTitle,{class:'engine-original-title',dir:'auto'}));const bib=[(lang==='ru'&&textOf(meta.author_ru))||textOf(r.author),textOf(meta.year),textOf(meta.section)].filter(Boolean).join(' · ');if(bib)readerMeta.append(el('small',bib,{class:'engine-result-meta',dir:'auto'}));if(lang==='ru'&&textOf(meta.description_ru))readerMeta.append(el('p',meta.description_ru,{class:'engine-about',dir:'auto'}));readerMeta.hidden=!readerMeta.children.length;locator.textContent=[r.physical?t.page+' '+r.physical:'',textOf(r.printed),r.needsOcr?t.ocr:''].filter(Boolean).join(' · ');paper.textContent=r.text;
       previousPage.disabled=!handleOk(r.prev);nextPage.disabled=!handleOk(r.next);continuePage.hidden=!handleOk(r.continuation);read.hidden=false;if(read.showModal&&!read.open)read.showModal();paper.focus();
     }catch(err){if(e===epoch&&id===pageEpoch)scrub(err.message==='revoked'?'revoked':err.message==='offline'?'offline':err.message==='expired'?'expired':err.message==='disabled'?'disabled':err.message==='rate-limited'?'rateLimited':'unavailable');}
   }
@@ -385,6 +388,22 @@ export function mountRemoteLibrary({root,owner,lang='ru',verifyOwner=async()=>fa
       if(['account','revoked','offline','expired','unavailable'].includes(err.message)){scrub(err.message==='account'?'hidden':err.message);return;}
       clearRaster(err.message==='original-cancelled'?'originalCancelled':'originalUnavailable');
     }finally{if(rasterFlight===flight){rasterFlight=null;updateOriginal();if(e===epoch&&active&&!destroyed&&!document.hidden)schedule(e);}}
+  }
+  async function printOriginalPage(){
+    if(printFlight||!renderAllowed()||!operation||!read.open||document.hidden)return;
+    const currentItem=current,e=epoch,signal=operation.signal,flight={};printFlight=flight;updateOriginal();
+    try{
+      if(!imageURL)await openOriginal();
+      const id=rasterEpoch,url=imageURL;const valid=()=>!!url&&url===imageURL&&id===rasterEpoch&&currentItem===current&&e===epoch&&renderAllowed()&&read.open&&!document.hidden&&!signal.aborted;
+      if(!valid()||!await own(e)||!valid())return;
+      originalStatus.textContent=printCopy.pending;
+      const live=await client.request('status',{}, {signal});if(!valid()||!await own(e)||!valid())return;
+      if(live?.canRender!==true){renderCapable=false;clearRaster('originalDisabled');return;}
+      const sheet=el('section','',{id:'enginePrintSheet'}),img=el('img','',{src:url,alt:t.original});printSheet=sheet;sheet.append(img);document.body.append(sheet);
+      if(typeof img.decode==='function')await img.decode();if(!valid()||!await own(e)||!valid())return;
+      document.body.classList.add('engine-printing');originalStatus.textContent=t.originalVerified;window.print();
+    }catch(err){if(e===epoch&&current===currentItem){if(['revoked','offline','expired','unavailable','account'].includes(err.message))scrub(err.message==='account'?'hidden':err.message);else originalStatus.textContent=printCopy.failed;}}
+    finally{printSheet?.remove();printSheet=null;document.body.classList.remove('engine-printing');if(printFlight===flight){printFlight=null;updateOriginal();}}
   }
   function fileAllowed(){return !!current&&current.canDownload===true&&fileCapable===true&&handleOk(current.handle);}
   function updateFile(){filePrepare.disabled=!fileAllowed()||!!fileFlight||!!fileCancelFlight||!!rasterFlight||!!filePrepared||!!fileResult;fileHint.textContent=current&&!fileAllowed()?t.fileDisabled:'';}
@@ -417,7 +436,7 @@ export function mountRemoteLibrary({root,owner,lang='ru',verifyOwner=async()=>fa
       const live=await client.request('status',{}, {signal});if(!await stillCurrent())return;
       if(live?.canDownload!==true){fileCapable=false;clearFile('fileFailed',false);return;}
       const verified={...result,mime:m.mime},viewer=await inspectVerifiedOriginal(verified);if(!await stillCurrent()){disposeOriginalPlan(viewer);return;}
-      filePrepared=null;fileResult=verified;fileViewerPlan=viewer.kind?viewer:null;fileProgress.hidden=true;fileSave.hidden=false;fileOpen.hidden=!fileViewerPlan;fileViewerHint.hidden=false;fileViewerHint.textContent=fileViewerPlan?t.fileViewerHint:viewer.reason==='invalid'?t.fileViewerInvalid:t.fileViewerUnsupported;fileStatus.textContent=t.fileVerified;
+      filePrepared=null;fileResult=verified;fileViewerPlan=viewer.kind?viewer:null;fileProgress.hidden=true;fileSave.hidden=false;fileOpen.hidden=!fileViewerPlan;fileViewerHint.hidden=false;fileViewerHint.textContent=fileViewerPlan?t.fileViewerHint+(fileViewerPlan.kind==='pdf'?' '+printCopy.pdf:''):viewer.reason==='invalid'?t.fileViewerInvalid:t.fileViewerUnsupported;fileStatus.textContent=t.fileVerified;
     }catch(err){if(e===epoch&&id===fileEpoch&&item===current){if(['account','revoked','offline','expired','unavailable','file-transport','file-hash','file-invalid','file-expired'].includes(err.message)){scrub(err.message==='account'?'hidden':err.message==='file-expired'?'fileExpired':err.message==='file-hash'||err.message==='file-invalid'||err.message==='file-transport'?'fileFailed':err.message);return;}clearFile(err.message==='file-cancelled'?'fileCancelled':err.message==='file-expired'?'fileExpired':'fileFailed',false);}}
     finally{if(fileFlight===flight){fileFlight=null;updateFile();updateOriginal();if(e===epoch&&active&&!destroyed&&!document.hidden)schedule(e);}}
   }
