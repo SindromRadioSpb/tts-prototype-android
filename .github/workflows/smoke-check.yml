@@ -193,7 +193,7 @@ jobs:
       - name: Remote browser and portable package integration gates
         # Network is loopback only; no production cookie, credentials, private documents or external providers.
         run: |
-          node --test tests/knowledge-remote-browser.test.mjs tests/knowledge-remote-e2e.test.cjs
+          node --test tests/knowledge-remote-browser.test.mjs tests/knowledge-remote-e2e.cjs
           node tests/knowledge-remote-browser.cjs
           node tests/knowledge-remote-adversarial-browser.cjs
 
