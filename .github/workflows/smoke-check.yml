@@ -224,6 +224,8 @@ jobs:
           node tests/knowledge-document-staging-adversarial-browser.cjs
           node tests/knowledge-document-viewer-adversarial-browser.cjs
           node tests/knowledge-remote-file-viewer-browser.cjs
+          node tests/knowledge-remote-file-gesture-browser.cjs
+          node tests/knowledge-reader-parity-browser.cjs
           node --test tests/knowledge-whole-document-local-e2e.cjs tests/knowledge-whole-document-e2e.cjs
 
   studio-background:

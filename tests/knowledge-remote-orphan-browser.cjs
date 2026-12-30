@@ -43,4 +43,3 @@ const code=()=>({pcId:fresh,claimId:crypto.randomBytes(16).toString('hex'),claim
  console.log('orphan conflict confirmation fixture passed desktop; mobile registration remains intentionally hidden for already-registered PC');
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
-
