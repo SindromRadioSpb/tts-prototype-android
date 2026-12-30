@@ -250,7 +250,9 @@ jobs:
       - name: Private atlas transfer, source inventory, photos and print
         timeout-minutes: 3
         # Synthetic fixtures only; no owner's files or external requests.
-        run: LP_ATLAS_V2=1 node tests/personalAtlasBrowserSmoke.cjs
+        run: |
+          LP_ATLAS_V2=1 node tests/personalAtlasBrowserSmoke.cjs
+          node tests/atlasPrivatePrintBrowser.cjs
       - name: Studio background completion and saved context
         timeout-minutes: 5
         # Disposable origin/OPFS; holds status/derivation boundaries, blocks paid APIs.
