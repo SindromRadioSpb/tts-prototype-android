@@ -117,7 +117,7 @@ export function mountRemoteLibrary({root,owner,lang='ru',verifyOwner=async()=>fa
   panel.append(connectionBar,setupBox,resultsBox,read,settingsDialog);
   let lessonOpened=false,selection=null,renderCapable=false,rasterEpoch=0,rasterFlight=null,imageURL='';
   let printFlight=null,printSheet=null;
-  let fileCapable=false,fileEpoch=0,fileFlight=null,filePrepared=null,fileResult=null,fileViewerPlan=null,fileUrl='',fileTimer=null,fileCancelFlight=null,fileHandoff=null,fileHandoffTimer=null;
+  let serverFileEnabled=null,pcFilePermission=false,fileCapable=false,fileEpoch=0,fileFlight=null,filePrepared=null,fileResult=null,fileViewerPlan=null,fileUrl='',fileTimer=null,fileCancelFlight=null,fileHandoff=null,fileHandoffTimer=null;
   let pendingClaim=null,claimSubmitting=false,preferredMode='hybrid',semanticSupported=false,followOffset=null,resumeAfterHide=false;
   const stopKey='lp:knowledge:remote-stop:v1:'+owner;let autoSuppressed=false;try{autoSuppressed=sessionStorage.getItem(stopKey)==='1';}catch{}
   function suppressAuto(value){autoSuppressed=value;try{if(value){sessionStorage.setItem(stopKey,'1');sessionStorage.removeItem('lp:knowledge:remote-selected:v1:'+owner);}else{sessionStorage.removeItem(stopKey);sessionStorage.setItem('lp:knowledge:remote-selected:v1:'+owner,'1');}}catch{}}
@@ -191,7 +191,7 @@ export function mountRemoteLibrary({root,owner,lang='ru',verifyOwner=async()=>fa
   function scrub(reason='',end=true){
     if(reason==='revoked'&&selected)clearView(selected);
     epoch++;clearTimeout(timer);timer=null;pendingPair=null;operation?.abort();operation=null;
-    selected=null;renderCapable=fileCapable=false;clearSearch();pairBox.replaceChildren();pairBox.hidden=true;closeSettings();setupBox.hidden=false;settingsButton.hidden=true;
+    selected=null;serverFileEnabled=null;pcFilePermission=renderCapable=fileCapable=false;clearSearch();pairBox.replaceChildren();pairBox.hidden=true;closeSettings();setupBox.hidden=false;settingsButton.hidden=true;
     pendingClaim=null;claimSubmitting=false;resetClaimForm(false);claim.open=false;list.replaceChildren();
     refresh.disabled=false;reconnectButton.hidden=!['offline','unavailable','expired','hidden','searchIncompatible','rateLimited','disabled','pairCancelled'].includes(reason);status.textContent=reason?t[reason]||t.unavailable:'';
     if(end)client.close?.();
@@ -347,12 +347,12 @@ export function mountRemoteLibrary({root,owner,lang='ru',verifyOwner=async()=>fa
     clearAllViews(d);scrub();const e=epoch;operation=new AbortController();selected=d;setupBox.hidden=true;status.textContent=t.wait;
     try{if(!await own(e))return;await client.connect(d,{signal:operation.signal});if(!await own(e))return;
       const info=await client.request('status',{}, {signal:operation.signal});if(!await own(e))return;
-      semanticAvailability(info);renderCapable=info?.canRender===true;fileCapable=info?.canDownload===true;suppressAuto(false);status.textContent=t.connected;setupBox.hidden=true;settingsButton.hidden=false;resultsBox.hidden=false;if(!isMobile)query.focus();schedule(e);restoreView(d,info);
+      semanticAvailability(info);renderCapable=info?.canRender===true;fileAuthorization(info);suppressAuto(false);status.textContent=t.connected;setupBox.hidden=true;settingsButton.hidden=false;resultsBox.hidden=false;if(!isMobile)query.focus();schedule(e);restoreView(d,info);
     }catch(err){if(e===epoch)scrub(err.message==='revoked'?'revoked':err.message==='offline'?'offline':err.message==='expired'?'expired':err.message==='disabled'?'disabled':err.message==='rate-limited'?'rateLimited':'unavailable');}
   }
   function syncSearchMode(preserve=false){const supported=semanticSupported&&!['title','author'].includes(field.value);mode.options[1].disabled=mode.options[2].disabled=!supported;mode.value=supported?(preserve&&validMode(mode.value)?mode.value:preferredMode):'lexical';}
   function semanticAvailability(info){semanticSupported=info?.semanticAvailable===true;syncSearchMode(true);const n=v=>Number.isSafeInteger(v)&&v>=0?new Intl.NumberFormat(lang).format(v):null;const stats=[];if(info?.indexStatsSnapshot===true){for(const [key,label] of [['documents',t.documents],['pages',t.pages],['indexedFiles',t.indexIndexed],['ocrPending',t.indexOcr]]){const value=n(info[key]);if(value!==null)stats.push(label+': '+value);}}indexSummary.textContent=stats.length?t.indexSnapshot+' · '+stats.join(' · '):'';indexSummary.hidden=!stats.length;}
-  function schedule(e){clearTimeout(timer);timer=setTimeout(async()=>{try{if(!await own(e))return;if(rasterFlight||fileFlight||client.isBusy?.()){schedule(e);return;}if(fileHandoff){clearFileHandoff();fileStatus.textContent=t.fileHandoffExpired;}const info=await client.request('status',{}, {signal:operation.signal});if(await own(e)){renderCapable=info?.canRender===true;fileCapable=info?.canDownload===true;semanticAvailability(info);if(!fileCapable&&current)clearFile('',true);else updateFile();if(!renderCapable&&current)clearRaster('originalDisabled');else updateOriginal();schedule(e);}}catch(err){if(e===epoch)scrub(err.message==='revoked'?'revoked':err.message==='offline'?'offline':err.message==='expired'?'expired':err.message==='disabled'?'disabled':err.message==='rate-limited'?'rateLimited':'unavailable');}},15000);}
+  function schedule(e){clearTimeout(timer);timer=setTimeout(async()=>{try{if(!await own(e))return;if(rasterFlight||fileFlight||client.isBusy?.()){schedule(e);return;}if(fileHandoff){clearFileHandoff();fileStatus.textContent=t.fileHandoffExpired;}const info=await client.request('status',{}, {signal:operation.signal});if(await own(e)){renderCapable=info?.canRender===true;fileAuthorization(info);semanticAvailability(info);if(!fileCapable&&current)clearFile('',true);else updateFile();if(!renderCapable&&current)clearRaster('originalDisabled');else updateOriginal();schedule(e);}}catch(err){if(e===epoch)scrub(err.message==='revoked'?'revoked':err.message==='offline'?'offline':err.message==='expired'?'expired':err.message==='disabled'?'disabled':err.message==='rate-limited'?'rateLimited':'unavailable');}},15000);}
   function showHit(hit,ordinal){
     if(!handleOk(hit?.handle))return null;
     const item=el('article','',{class:'engine-result remote-result'}),body=el('div','',{class:'engine-result-body'});item.append(el('span',new Intl.NumberFormat(lang).format(ordinal),{class:'engine-result-index'}),body);
@@ -438,8 +438,11 @@ export function mountRemoteLibrary({root,owner,lang='ru',verifyOwner=async()=>fa
     }catch(err){if(e===epoch&&current===currentItem){if(['revoked','offline','expired','unavailable','account'].includes(err.message))scrub(err.message==='account'?'hidden':err.message);else originalStatus.textContent=printCopy.failed;}}
     finally{printSheet?.remove();printSheet=null;document.body.classList.remove('engine-printing');if(printFlight===flight){printFlight=null;updateOriginal();}}
   }
+  function fileAuthorization(info){serverFileEnabled=typeof info?.serverFileEnabled==='boolean'?info.serverFileEnabled:null;pcFilePermission=info?.canDownload===true;fileCapable=serverFileEnabled===true&&pcFilePermission;return fileCapable;}
+  function fileBlockReason(){if(serverFileEnabled===false)return 'fileServerDisabled';if(serverFileEnabled!==true)return 'fileServerUnknown';if(!pcFilePermission||current?.downloadReason==='permission')return 'filePermission';if(current?.downloadReason==='size')return 'fileSizeCap';if(current?.downloadReason==='unsupported')return 'fileUnsupported';return 'fileSourceUnavailable';}
+  function fileBlocked(err){if(err.message==='file-server-disabled'||err.message==='file-server-unavailable'){serverFileEnabled=err.message==='file-server-disabled'?false:null;fileCapable=false;clearFile(fileBlockReason(),false);return true;}return false;}
   function fileAllowed(){return !!current&&current.canDownload===true&&fileCapable===true&&handleOk(current.handle);}
-  function updateFile(){filePrepare.disabled=!fileAllowed()||!!fileFlight||!!fileCancelFlight||!!rasterFlight||!!filePrepared||!!fileResult;fileHint.textContent=current&&!fileAllowed()?t.fileDisabled:'';}
+  function updateFile(){filePrepare.disabled=!fileAllowed()||!!fileFlight||!!fileCancelFlight||!!rasterFlight||!!filePrepared||!!fileResult;fileHint.textContent=current&&!fileAllowed()?t[fileBlockReason()]:'';}
   function clearFile(reason='',cancel=true){
     clearFileHandoff();const old=filePrepared,running=fileFlight,e=epoch,signal=operation?.signal;fileEpoch++;filePrepared=fileResult=null;disposeOriginalPlan(fileViewerPlan);fileViewerPlan=null;
     clearTimeout(fileTimer);fileTimer=null;if(fileUrl){URL.revokeObjectURL(fileUrl);fileUrl='';}
@@ -453,10 +456,10 @@ export function mountRemoteLibrary({root,owner,lang='ru',verifyOwner=async()=>fa
     if(!fileAllowed()||fileFlight||fileCancelFlight||rasterFlight||filePrepared||fileResult||!operation)return;
     clearFile('',false);const item=current,e=epoch,id=fileEpoch,signal=operation.signal,flight={};fileFlight=flight;updateFile();updateOriginal();
     fileBox.hidden=false;fileCancel.hidden=false;fileStatus.textContent=t.filePreparing;
-    try{if(!await own(e)||id!==fileEpoch||item!==current)return;const raw=await client.request('file_prepare',{handle:item.handle},{signal});let m;try{m=fileManifest(raw);}catch(error){if(typeof raw?.transferId==='string'&&idPattern.test(raw.transferId)&&e===epoch&&!signal.aborted&&!document.hidden)await client.cancelFile(raw.transferId,{signal});throw error;}
+    try{if(!await own(e)||id!==fileEpoch||item!==current)return;const live=await client.request('status',{}, {signal});if(!await own(e)||id!==fileEpoch||item!==current)return;if(!fileAuthorization(live)){clearFile(fileBlockReason(),false);return;}const raw=await client.request('file_prepare',{handle:item.handle},{signal});let m;try{m=fileManifest(raw);}catch(error){if(typeof raw?.transferId==='string'&&idPattern.test(raw.transferId)&&e===epoch&&!signal.aborted&&!document.hidden)await client.cancelFile(raw.transferId,{signal});throw error;}
       if(!await own(e)||id!==fileEpoch||item!==current||!fileAllowed()){if(e===epoch&&!signal.aborted&&!document.hidden)await client.cancelFile(m.transferId,{signal});return;}
       if(Date.now()>=m.expiresAt*1000)throw Error('file-expired');filePrepared=m;showFileManifest(m);
-    }catch(err){if(e===epoch&&id===fileEpoch&&item===current){if(['account','revoked','offline','expired','unavailable'].includes(err.message))scrub(err.message==='account'?'hidden':err.message);else clearFile(err.message==='file-expired'?'fileExpired':'fileFailed');}}
+    }catch(err){if(e===epoch&&id===fileEpoch&&item===current){if(fileBlocked(err))return;if(['account','revoked','offline','expired','unavailable'].includes(err.message))scrub(err.message==='account'?'hidden':err.message);else clearFile(err.message==='file-expired'?'fileExpired':'fileFailed');}}
     finally{if(fileFlight===flight){fileFlight=null;updateFile();updateOriginal();}}
   }
   async function confirmFile(){
@@ -467,10 +470,10 @@ export function mountRemoteLibrary({root,owner,lang='ru',verifyOwner=async()=>fa
       if(!await stillCurrent())return;if(!(result?.blob instanceof Blob)||result.blob.type!=='application/octet-stream'||result.blob.size!==m.totalBytes||result.filename!==m.filename||result.totalBytes!==m.totalBytes||result.sha256!==m.sha256)throw Error('file-invalid');
       // No result controls are exposed on a stale PC permission snapshot.
       const live=await client.request('status',{}, {signal});if(!await stillCurrent())return;
-      if(live?.canDownload!==true){fileCapable=false;clearFile('fileFailed',false);return;}
+      if(!fileAuthorization(live)){clearFile(fileBlockReason(),false);return;}
       const verified={...result,mime:m.mime},viewer=await inspectVerifiedOriginal(verified);if(!await stillCurrent()){disposeOriginalPlan(viewer);return;}
       filePrepared=null;fileResult=verified;fileViewerPlan=viewer.kind?viewer:null;fileProgress.hidden=true;fileSave.hidden=false;fileOpen.hidden=!fileViewerPlan;fileViewerHint.hidden=false;fileViewerHint.textContent=fileViewerPlan?t.fileViewerHint+(fileViewerPlan.kind==='pdf'?' '+printCopy.pdf:''):viewer.reason==='invalid'?t.fileViewerInvalid:t.fileViewerUnsupported;fileStatus.textContent=t.fileVerified;
-    }catch(err){if(e===epoch&&id===fileEpoch&&item===current){if(['account','revoked','offline','expired','unavailable','file-transport','file-hash','file-invalid','file-expired'].includes(err.message)){scrub(err.message==='account'?'hidden':err.message==='file-expired'?'fileExpired':err.message==='file-hash'||err.message==='file-invalid'||err.message==='file-transport'?'fileFailed':err.message);return;}clearFile(err.message==='file-cancelled'?'fileCancelled':err.message==='file-expired'?'fileExpired':'fileFailed',false);}}
+    }catch(err){if(e===epoch&&id===fileEpoch&&item===current){if(fileBlocked(err))return;if(['account','revoked','offline','expired','unavailable','file-transport','file-hash','file-invalid','file-expired'].includes(err.message)){scrub(err.message==='account'?'hidden':err.message==='file-expired'?'fileExpired':err.message==='file-hash'||err.message==='file-invalid'||err.message==='file-transport'?'fileFailed':err.message);return;}clearFile(err.message==='file-cancelled'?'fileCancelled':err.message==='file-expired'?'fileExpired':'fileFailed',false);}}
     finally{if(fileFlight===flight){fileFlight=null;updateFile();updateOriginal();if(e===epoch&&active&&!destroyed&&!document.hidden)schedule(e);}}
   }
   // Safari can expire a user gesture while fresh owner and PC checks are in
@@ -517,7 +520,7 @@ export function mountRemoteLibrary({root,owner,lang='ru',verifyOwner=async()=>fa
       if(!await own(g.epoch)||!currentFileGate(g))return;
       const live=await client.request('status',{}, {signal:g.signal});g.checkedAt=performance.now();g.guard=client.handoffGuard?.();
       if(!await own(g.epoch)||!currentFileGate(g))return;
-      if(live?.canDownload!==true){fileCapable=false;clearFile('fileFailed',false);return;}
+      if(!fileAuthorization(live)){clearFile(fileBlockReason(),false);return;}
       releaseVerifiedFile(g,kind,event?.isTrusted===true);
     }catch(err){if(g.epoch===epoch&&g.id===fileEpoch)scrub(err.message==='account'?'hidden':err.message==='offline'?'offline':err.message==='revoked'?'revoked':err.message==='expired'?'expired':'fileFailed');}
     finally{if(g.id===fileEpoch)fileOpen.disabled=fileSave.disabled=false;}

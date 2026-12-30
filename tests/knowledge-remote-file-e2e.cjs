@@ -239,7 +239,19 @@ for(const mode of modes)test('synthetic HTTPS R2: '+mode, {timeout: 300000}, asy
     assert.equal(await mobile.page.locator('#remoteFilePrepare').isEnabled(),false);
     assert.deepEqual(await mobile.page.evaluate(()=>window.fixture.probe.events),[]);
     // Separate server gate and separate PC consent.
-    fileEnabled=true;await cmd('file_allow',{allowed:true});
+    await cmd('file_allow',{allowed:true});
+    if(mode==='small'){
+      const denied=await mobile.page.evaluate(async()=>{
+        const t=window.fixture.transport,info=await t.request('status',{});let error;
+        try{await t.request('file_prepare',{handle:'a'.repeat(32)});}catch(e){error=e.message;}
+        return {pcPermission:info.canDownload,serverEnabled:info.serverFileEnabled,error};
+      });
+      assert.deepEqual(denied,{pcPermission:true,serverEnabled:false,error:'file-server-disabled'});
+      assert.equal(await mobile.page.locator('#remoteFilePrepare').isEnabled(),false);
+      assert.equal(await mobile.page.locator('#remoteFileConfirm').isVisible(),false);
+      assert.match(await mobile.page.locator('#remoteFileHint').textContent(),/disabled on the server/);
+    }
+    fileEnabled=true;
     await searchAndOpen(mobile.page,expected.multi);
     await mobile.page.waitForFunction(()=>!document.querySelector('#remoteFilePrepare').disabled,{},{timeout:45000});
     // Manifest alone must not release binary content.

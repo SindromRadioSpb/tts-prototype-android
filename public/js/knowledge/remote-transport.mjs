@@ -16,7 +16,7 @@ function bindingStore(owner){
 }
 export function createRemoteTransport({owner,verifyOwner=async()=>false,fetcher=fetch,store=bindingStore(owner),clock=()=>Date.now(),wait=sleep,onRateLimit=()=>{}}){
   if(!owner)throw Error('account');
-  let active=null,pending=null,serial=0,chain=Promise.resolve(),ephemeralPins=new Map(),fileBusy=null,busyRequests=0,pairGate=null;
+  let active=null,pending=null,serial=0,chain=Promise.resolve(),ephemeralPins=new Map(),fileBusy=null,busyRequests=0,pairGate=null,serverFileEnabled=null;
   const key=d=>d.pcId+':'+d.profileId;
   const binding=()=>sha256Hex('LinguistPro library/'+owner);
   const ensure=async(signal,expected=serial)=>{
@@ -56,7 +56,9 @@ export function createRemoteTransport({owner,verifyOwner=async()=>false,fetcher=
         }
         if(r.status===409&&body?.error==='KR_REPLACE_STALE')throw Error('replace-stale');
         if(!r.ok||body?.ok!==true)throw Error(body?.error==='KR_OFFLINE'?'offline':body?.error==='KR_SESSION_EXPIRED'||(r.status===404&&['/send','/poll'].includes(path))?'expired':(body?.error==='KR_DISABLED'||path==='/devices'&&r.status===404)?'disabled':r.status===404?'revoked':r.status===401||r.status===403?'account':'unavailable');
-        if(!cleanup)await ensure(signal,expected);return body;
+        if(!cleanup)await ensure(signal,expected);
+        if(path==='/poll'||path==='/capabilities')serverFileEnabled=typeof body.capabilities?.wholeFile==='boolean'?body.capabilities.wholeFile:null;
+        return body;
       }
     }finally{if(announced&&expected===serial&&!signal?.aborted)try{onRateLimit(0);}catch{}}
   }
@@ -120,13 +122,20 @@ export function createRemoteTransport({owner,verifyOwner=async()=>false,fetcher=
   async function job(op,args,signal,expected){
     const session=active;if(!session?.cipher||session.expected!==expected||clock()>=session.expiresAt*1000)throw Error('expired');
     if(!['status','search','page','original_start','original_chunk','original_cancel','file_prepare','file_accept','file_cancel','document_info','document_page','document_validate','document_cancel'].includes(op))throw Error('invalid');await ensure(signal,expected);
+    // A fresh server check precedes PC manifest preparation and acceptance.
+    // The relay cannot inspect encrypted op names; it still gates every file route.
+    if(op==='file_prepare'||op==='file_accept'){
+      try{await api('/capabilities',{},signal,expected);}catch(e){if(e.message==='account'||e.message==='expired')throw e;serverFileEnabled=null;}
+      if(serverFileEnabled!==true)throw Error(serverFileEnabled===false?'file-server-disabled':'file-server-unavailable');
+    }
     const requestId=randomId(),packet=await encryptEnvelope(session.cipher,requestId,{...args,op});
     await api('/send',{pcId:session.pcId,phoneId:session.phoneId,sessionId:session.sessionId,requestId,...packet},signal,expected,false,Math.min(session.expiresAt*1000,clock()+65000));
     const response=(await takeEvent({pcId:session.pcId,phoneId:session.phoneId},e=>e.kind==='response'&&e.payload.sessionId===session.sessionId&&e.payload.requestId===requestId,Math.min(session.expiresAt*1000,clock()+27000),signal,expected,session.queue)).payload;
     const result=await decryptEnvelope(session.cipher,requestId,response.seq,response.ciphertext);
-    await ensure(signal,expected);if(!result||result.ok===false){if(result?.ok===false&&result.error==='rate'&&op==='search')throw Error('operation-rate-limited');if(result?.ok===false&&op.startsWith('original_'))throw Error('original-unavailable');if(result?.ok===false&&op.startsWith('file_'))throw Error('file-unavailable');if(result?.ok===false&&op.startsWith('document_'))throw Error('document-unavailable');throw Error('unavailable');}return result.result??result;
+    await ensure(signal,expected);if(!result||result.ok===false){if(result?.ok===false&&result.error==='rate'&&op==='search')throw Error('operation-rate-limited');if(result?.ok===false&&op.startsWith('original_'))throw Error('original-unavailable');if(result?.ok===false&&op.startsWith('file_'))throw Error('file-unavailable');if(result?.ok===false&&op.startsWith('document_'))throw Error('document-unavailable');throw Error('unavailable');}const payload=result.result??result;
+    return op==='status'?{...payload,serverFileEnabled}:payload;
   }
-  function request(op,args={},options={}){const expected=serial;busyRequests++;const p=chain.then(()=>job(op,args,options.signal,expected)).catch(async error=>{if(expected===serial&&!['original-unavailable','file-unavailable','document-unavailable','operation-rate-limited'].includes(error.message)){if(error.message==='revoked'&&active?.device)await forget(active.device);close();}throw error;}).finally(()=>{busyRequests--;});chain=p.catch(()=>{});return p;}
+  function request(op,args={},options={}){const expected=serial;busyRequests++;const p=chain.then(()=>job(op,args,options.signal,expected)).catch(async error=>{if(expected===serial&&!['original-unavailable','file-unavailable','file-server-disabled','file-server-unavailable','document-unavailable','operation-rate-limited'].includes(error.message)){if(error.message==='revoked'&&active?.device)await forget(active.device);close();}throw error;}).finally(()=>{busyRequests--;});chain=p.catch(()=>{});return p;}
   function fileRoute(session,transferId){return {pcId:session.pcId,phoneId:session.phoneId,sessionId:session.sessionId,transferId};}
   async function binaryPull(r,expectedIndex,signal,expected){
     await ensure(signal,expected);const timeout=AbortSignal.timeout(35000),s=signal?AbortSignal.any([timeout,signal]):timeout;
@@ -158,16 +167,16 @@ export function createRemoteTransport({owner,verifyOwner=async()=>false,fetcher=
       if(!await current())throw Error('file-cancelled');const manifestSha256=await fileManifestHash(m);transfer=await deriveFileTransfer(session.cipher,m,manifestSha256);if(!await current())throw Error('file-cancelled');
       const accepted=await request('file_accept',{transferId:m.transferId,manifestSha256},{signal});if(accepted.transferId!==m.transferId)throw Error('file-invalid');if(!await current())throw Error('file-cancelled');
       const r=fileRoute(session,m.transferId);await api('/file-ready',r,signal,expected);if(!await current())throw Error('file-cancelled');
-      return await receiveRemoteFile({manifest:m,manifestSha256,transfer,route:{...r,generation:session.device.generation},stillCurrent:current,verifyFinal:async()=>{if(!await current())return false;const live=await request('status',{}, {signal});return live?.canDownload===true&&await current();},stillLocal:locallyCurrent,clock,onProgress,onWait:ms=>wait(ms,signal),pull:index=>binaryPull(r,index,signal,expected),ack:async nextIndex=>{const reply=await api('/file-ack',{...r,nextIndex},signal,expected);if(reply.nextAck!==nextIndex||reply.done!==(nextIndex===m.count))throw Error('file-invalid');}});
-    }catch(error){if(expected===serial&&!signal?.aborted){await cancelFile(m.transferId,{signal});if(expected===serial&&!['file-cancelled','file-unavailable'].includes(error.message))close();}if(['file-cancelled','file-unavailable','file-expired','file-hash','file-invalid','file-transport','account','revoked','offline','expired','unavailable'].includes(error.message))throw error;throw Error('file-transport');}
+      return await receiveRemoteFile({manifest:m,manifestSha256,transfer,route:{...r,generation:session.device.generation},stillCurrent:current,verifyFinal:async()=>{if(!await current())return false;const live=await request('status',{}, {signal});return live?.canDownload===true&&live?.serverFileEnabled===true&&await current();},stillLocal:locallyCurrent,clock,onProgress,onWait:ms=>wait(ms,signal),pull:index=>binaryPull(r,index,signal,expected),ack:async nextIndex=>{const reply=await api('/file-ack',{...r,nextIndex},signal,expected);if(reply.nextAck!==nextIndex||reply.done!==(nextIndex===m.count))throw Error('file-invalid');}});
+    }catch(error){if(expected===serial&&!signal?.aborted){await cancelFile(m.transferId,{signal});if(expected===serial&&!['file-cancelled','file-unavailable','file-server-disabled','file-server-unavailable'].includes(error.message))close();}if(['file-cancelled','file-unavailable','file-server-disabled','file-server-unavailable','file-expired','file-hash','file-invalid','file-transport','account','revoked','offline','expired','unavailable'].includes(error.message))throw error;throw Error('file-transport');}
     finally{if(transfer)closeFileTransfer(transfer);if(fileBusy===flight)fileBusy=null;}
   }
-  function close(){const old=active,waiting=pending;fileBusy=null;if(old?.cipher)closeSession(old.cipher);serial++;active=pending=pairGate=null;chain=Promise.resolve();if(old)api('/session/end',{pcId:old.pcId,phoneId:old.phoneId,sessionId:old.sessionId},undefined,serial,true).catch(()=>{});if(waiting)api('/pair/cancel',waiting,undefined,serial,true).catch(()=>{});}
+  function close(){const old=active,waiting=pending;fileBusy=null;serverFileEnabled=null;if(old?.cipher)closeSession(old.cipher);serial++;active=pending=pairGate=null;chain=Promise.resolve();if(old)api('/session/end',{pcId:old.pcId,phoneId:old.phoneId,sessionId:old.sessionId},undefined,serial,true).catch(()=>{});if(waiting)api('/pair/cancel',waiting,undefined,serial,true).catch(()=>{});}
   return {async devices(){const d=await api('/devices',{});if(!Array.isArray(d.devices))throw Error('invalid');return d.devices;},
     isPaired:async d=>!!await pin(d),claim:data=>api('/claim',data),replaceOrphan:(data,c)=>api('/claim/replace-orphan',{...data,oldPcId:c.pcId,oldGeneration:c.generation}),pair,connect,
     request,downloadFile,cancelFile,isBusy:()=>busyRequests>0,
     // A synchronous, non-secret identity fence for the short-lived explicit
     // browser handoff after a fresh encrypted grant check. No new authority.
-    handoffGuard(){const session=active,expected=serial;return ()=>!!session?.cipher&&active===session&&expected===serial&&clock()<session.expiresAt*1000;},
+    handoffGuard(){const session=active,expected=serial;return ()=>serverFileEnabled===true&&!!session?.cipher&&active===session&&expected===serial&&clock()<session.expiresAt*1000;},
     async revoke(d){const p=await pin(d);if(!p)return;try{await api('/revoke',route(d,p));await forget(d);}catch(error){if(error.message==='revoked')await forget(d);else throw error;}finally{close();}},close};
 }

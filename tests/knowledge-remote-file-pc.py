@@ -32,8 +32,9 @@ class FilePC(unittest.TestCase):
     def test_exact_multibatch_consent_and_ack(self):
         self.fixture(FILE_CHUNK*8+1)
         self.assertFalse(self.router.dispatch('status',{})['canDownload'])
+        self.assertEqual(self.router.dispatch('page',{'handle':self.handle})['downloadReason'],'permission')
         with self.assertRaises(ValueError):self.prepare()
-        self.allowed=True;m=self.prepare();self.assertTrue(self.router.dispatch('page',{'handle':self.handle})['canDownload'])
+        self.allowed=True;m=self.prepare();page=self.router.dispatch('page',{'handle':self.handle});self.assertTrue(page['canDownload']);self.assertEqual(page['downloadReason'],'eligible')
         with self.assertRaises(ValueError):self.router.next_file_batch(m['transferId'],0)
         with self.assertRaises(ValueError):self.router.dispatch('file_accept',{'transferId':m['transferId'],'manifestSha256':'0'*64})
         self.accept(m);first=self.router.next_file_batch(m['transferId'],0);self.assertEqual(len(first),8)

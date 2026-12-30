@@ -339,3 +339,17 @@ test('rate-safe markers only for pre-mutation operations; unchanged account ceil
   assert.equal((await f.request('/send',packet)).status,400,'accepted send never replays');
   assert.equal((await f.pcReq('/pc/poll',{})).body.events[0].payload.requestId,packet.requestId);
 });
+
+
+test('authenticated whole-file capability is exact, default off, independent of PC permission',async()=>{
+  let on=false;const relay=createRelay({enabled:()=>true,fileEnabled:()=>on,allowedAccounts:()=>[A.user.id],sessionActive:async(a,s)=>a===A.user.id&&s===A.session.id});
+  const request=(body,auth=A)=>relay.handle({path:'/capabilities',body,rawBody:Buffer.from(JSON.stringify(body)),auth});
+  assert.deepEqual((await request({})).body,{ok:true,capabilities:{wholeFile:false}});
+  assert.equal((await request({},B)).status,404);
+  assert.equal((await request({},null)).status,401);
+  assert.equal((await request({},{...A,session:{id:'stale'}})).status,401);
+  assert.equal((await request({pcId:'a'.repeat(32)})).status,400);
+  on='1';assert.deepEqual((await request({})).body,{ok:true,capabilities:{wholeFile:false}});
+  on=true;assert.deepEqual((await request({})).body,{ok:true,capabilities:{wholeFile:true}});
+  on=false;assert.deepEqual((await request({})).body,{ok:true,capabilities:{wholeFile:false}});
+});

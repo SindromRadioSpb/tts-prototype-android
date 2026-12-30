@@ -164,6 +164,7 @@ class WholeFileAdversarial(unittest.TestCase):
         self.fixture(CHUNK);m=self.prepare();self.assertEqual(m["count"],1);self.accept(m);self.complete(m)
     def test_14_verified_catalog_above_cap_denied(self):
         self.fixture(CAP+1);self.allowed=True;h=self.handle()
+        page=self.router.dispatch("page",{"handle":h});self.assertFalse(page["canDownload"]);self.assertEqual(page["downloadReason"],"size")
         with self.assertRaises(ValueError):self.router.dispatch("file_prepare",{"handle":h})
 
 
@@ -173,6 +174,7 @@ class WholeFileAdversarial(unittest.TestCase):
         self.fixture();self.allowed=True;h=self.handle()
         with contextlib.closing(connect(self.data)) as db:
             with db:db.execute("UPDATE docs SET rights=? WHERE sha=?",("online only; no download",self.sha))
+        page=self.router.dispatch("page",{"handle":h});self.assertFalse(page["canDownload"]);self.assertEqual(page["downloadReason"],"unavailable")
         with self.assertRaises(ValueError):self.router.dispatch("file_prepare",{"handle":h})
     def test_16_parent_expired_and_idle_prepared_handle_release(self):
         self.fixture();self.allowed=True;h=self.handle();self.session_end=int(time.time())-1

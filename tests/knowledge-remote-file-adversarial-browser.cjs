@@ -18,7 +18,7 @@ const root=path.resolve(__dirname,'..'),bytes=Buffer.from('SYNTHETIC PRIVATE FIL
   await page.goto('https://fixture.invalid/');
   await page.evaluate(async({data,sha})=>{
    const {mountRemoteLibrary}=await import('/js/knowledge/remote-ui.mjs');
-   window.ownerValid=true;window.allowed=true;window.calls=[];window.created=[];window.revokedUrls=[];window.saved=[];window.delay=false;window.bad=false;
+   window.ownerValid=true;window.allowed=true;window.serverGate=true;window.downloadReason=null;window.calls=[];window.created=[];window.revokedUrls=[];window.saved=[];window.delay=false;window.bad=false;
    const create=URL.createObjectURL.bind(URL),revoke=URL.revokeObjectURL.bind(URL);
    URL.createObjectURL=blob=>{const u=create(blob);window.created.push({u,type:blob.type,size:blob.size});return u;};
    URL.revokeObjectURL=u=>{window.revokedUrls.push(u);revoke(u);};
@@ -32,9 +32,9 @@ const root=path.resolve(__dirname,'..'),bytes=Buffer.from('SYNTHETIC PRIVATE FIL
    const transport={devices:async()=>[device],isPaired:async()=>true,connect:async()=>{active=true;},close:()=>{active=false;window.calls.push('close');},
      request:async(op)=>{
        window.calls.push(op);if(!active)throw Error('offline');
-       if(op==='status')return {canDownload:window.allowed,canRender:false};
+       if(op==='status')return {canDownload:window.allowed,canRender:false,serverFileEnabled:window.serverGate};
        if(op==='search')return {more:false,hits:[{handle,title:'SYNTHETIC',snippet:'SYNTHETIC'}]};
-       if(op==='page')return {handle,text:'SYNTHETIC PAGE',title:'SYNTHETIC',canDownload:window.allowed};
+       if(op==='page')return {handle,text:'SYNTHETIC PAGE',title:'SYNTHETIC',canDownload:window.allowed&&!window.downloadReason,downloadReason:window.downloadReason};
        if(op==='file_prepare')return window.bad?{...manifest,filename:'../payload.exe'}:manifest;
        throw Error('invalid');
      },
@@ -53,7 +53,17 @@ const root=path.resolve(__dirname,'..'),bytes=Buffer.from('SYNTHETIC PRIVATE FIL
   async function confirm(){
    await page.locator('#remoteFileConfirm').click();await page.locator('#remoteFileSave').waitFor({state:'visible'});
   }
-  await connect();await prepare();
+  for(const [gate,permission,reason,hint] of [[false,true,null,/disabled on the server/],[null,true,null,/not confirmed/],[true,false,'permission',/permission on the PC/],[true,true,'unsupported',/format is unsupported/],[true,true,'size',/64 MiB/],[true,true,'unavailable',/source is unavailable/]]){
+   await page.evaluate(({gate,permission,reason})=>{window.serverGate=gate;window.allowed=permission;window.downloadReason=reason;window.remote.activate();},{gate,permission,reason});await connect();
+   assert.equal(await page.locator('#remoteFilePrepare').isDisabled(),true);assert.match(await page.locator('#remoteFileHint').textContent(),hint);
+   assert.equal(await page.locator('#remoteFileConfirm').isVisible(),false);assert.equal(await page.locator('#remoteFileSave').isVisible(),false);
+   assert.ok(await page.locator('.remote-paper').isVisible());assert.equal(await page.evaluate(()=>window.calls.includes('file_prepare')),false);
+  }
+  await page.evaluate(()=>{window.serverGate=true;window.allowed=true;window.downloadReason=null;window.remote.activate();});await connect();
+  // Server flips off after the capability was advertised; a fresh check before preparation must prevent any PC SHA operation.
+  await page.evaluate(()=>window.serverGate=false);await page.locator('#remoteFilePrepare').click();await page.waitForFunction(()=>document.querySelector('#remoteFileHint').textContent.includes('disabled on the server'));
+  assert.equal(await page.evaluate(()=>window.calls.includes('file_prepare')),false);assert.equal(await page.locator('#remoteFileConfirm').isVisible(),false);
+  await page.evaluate(()=>{window.serverGate=true;window.remote.activate();});await connect();await prepare();
   assert.equal(await page.evaluate(()=>window.calls.filter(x=>x==='downloadFile').length),0);
   assert.equal(await page.evaluate(()=>window.created.length),0);
   await page.locator('#remoteFileCancel').click();

@@ -8,7 +8,7 @@ const roles=new Set(['owner','member','learner']);
 const TTL={claim:120_000,pair:120_000,session:600_000,idle:120_000,request:30_000,online:60_000};
 const MAX_PC=16, MAX_PHONE=3, MAX_QUEUE=8, MAX_NONCES=512, MAX_POLL_WAIT=5000;
 const PC_ROUTES=new Set(['/pc/claim-start','/pc/restore-challenge','/pc/restore','/pc/claim-approve','/pc/poll','/pc/event','/pc/revoke','/pc/suspend','/pc/file-open','/pc/file-put','/pc/file-cancel']);
-const BROWSER_ROUTES=new Set(['/claim','/claim/replace-orphan','/devices','/pair/start','/pair/message','/pair/cancel','/poll','/session/start','/send','/revoke','/session/end','/file-ready','/file-pull','/file-ack','/file-cancel']);
+const BROWSER_ROUTES=new Set(['/claim','/claim/replace-orphan','/devices','/capabilities','/pair/start','/pair/message','/pair/cancel','/poll','/session/start','/send','/revoke','/session/end','/file-ready','/file-pull','/file-ack','/file-cancel']);
 const SAFE_RATE_RETRY=new Set(['/pc/poll','/poll','/send','/pc/event']);
 const FILE_ROUTES=new Set(['/pc/file-open','/pc/file-put','/pc/file-cancel','/file-ready','/file-pull','/file-ack','/file-cancel']);
 const id=x=>typeof x==='string'&&/^[a-f0-9]{32}$/.test(x);
@@ -291,7 +291,7 @@ function createRelay({enabled=()=>false,allowedAccounts=()=>[],sessionActive=asy
       if(!pc||restoreReplay.has(pcId+headers.nonce)||!enabledAccount(pc.accountId)||!challenge(path,pcId,headers,rawBody,pc.key,pc))return error(401,'KR_PROOF');
       const pcKey=(fileRoute?'file-pc:':'pc:')+pc.id;if(!allowedRate(pcKey,180))return rateRejected(path,pcKey);
       pc.lastSeen=now();
-    }else if(path!=='/devices'){
+    }else if(path!=='/devices'&&path!=='/capabilities'){
       if(!id(b.pcId))return error(400);
       pc=getPc(b.pcId,account);
       if(registry){grant=await registry.get(b.pcId);if(grant?.accountId!==account)grant=null;
@@ -300,6 +300,10 @@ function createRelay({enabled=()=>false,allowedAccounts=()=>[],sessionActive=asy
       if(!pc&&!(path==='/revoke'&&grant))return grant?error(409,'KR_OFFLINE'):error(404);
     }
     switch(path){
+      case '/capabilities':
+        if(!shape(b,[]))return error(400);
+        if(await sessionActive(account,sid)!==true)return error(401,'KR_AUTH');
+        return ok({capabilities:{wholeFile:fileEnabled()===true}});
       case '/devices':
         if(!shape(b,[]))return error(400);
         if(registry){
@@ -397,7 +401,7 @@ function createRelay({enabled=()=>false,allowedAccounts=()=>[],sessionActive=asy
         if(!pc.enabled||!p||((p.session?.sid||p.sid)!==sid))return error(404);
         if(!online(pc))return error(409,'KR_OFFLINE');
         const events=p.queue.splice(0).filter(e=>e.expires>now()&&(!e.sessionId||p.session?.id===e.sessionId));
-        return {...ok({events:events.map(exposed)}),lease:{pcId:pc.id,phoneId:p.id,generation:pc.generation,sid,events}};
+        return {...ok({events:events.map(exposed),capabilities:{wholeFile:fileEnabled()===true}}),lease:{pcId:pc.id,phoneId:p.id,generation:pc.generation,sid,events}};
       }
       case '/revoke':
       case '/pc/revoke':{
