@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mountRemoteLibrary,validRemoteHandle} from '../public/js/knowledge/remote-ui.mjs';
 import {createRemoteTransport} from '../public/js/knowledge/remote-transport.mjs';
 import * as crypto from '../public/js/knowledge/remote-crypto.mjs';
-class Node {constructor(tag){this.tag=tag;this.attrs={};this.children=[];this.hidden=false;this.value='';this.textContent='';this.listeners={};this.disabled=false;}
+class Node {constructor(tag){this.tag=tag;this.attrs={};this.children=[];this.hidden=false;this.value='';this.textContent='';this.listeners={};this.disabled=false;const classes=new Set();this.classList={add:x=>classes.add(x),remove:x=>classes.delete(x),contains:x=>classes.has(x)};}
  setAttribute(k,v){this.attrs[k]=v;if(k==='id')this.id=v;if(k==='value')this.value=v;}
  append(...v){this.children.push(...v);}replaceChildren(...v){this.children=v;}insertBefore(v,b){const n=this.children.indexOf(b);this.children.splice(n<0?0:n,0,v);}get firstChild(){return this.children[0];}get options(){return this.children;}addEventListener(k,f){this.listeners[k]=f;}remove(){this.removed=true;}focus(){} }
 function walk(n,f){if(!n||n.removed)return null;if(f(n))return n;for(const c of n.children||[]){const r=walk(c,f);if(r)return r;}return null;}
