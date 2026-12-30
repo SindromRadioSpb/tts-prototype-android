@@ -7,9 +7,9 @@ const sha=x=>crypto.createHash('sha256').update(x).digest('hex');
 const keys=()=>{const pair=crypto.generateKeyPairSync('ec',{namedCurve:'prime256v1'});return {key:pair.privateKey,pub:pair.publicKey.export({format:'jwk'})};};
 const sign=(k,data)=>crypto.sign('sha256',data,{key:k,dsaEncoding:'ieee-p1363'}).toString('base64url');
 const A={user:{id:'account-a',role:'member'},session:{id:'session-a'}}, B={user:{id:'account-b',role:'owner'},session:{id:'session-b'}};
-function fixture(registry=null){
+function fixture(registry=null,fileEnabled=()=>false){
   let t=Date.now(),on=true;const sessions=new Set([A.session.id,B.session.id]),pc=keys(),phone=keys();
-  const make=()=>createRelay({registry,enabled:()=>on,allowedAccounts:()=>[A.user.id,B.user.id],sessionActive:async(a,s)=>sessions.has(s)&&
+  const make=()=>createRelay({registry,fileEnabled,enabled:()=>on,allowedAccounts:()=>[A.user.id,B.user.id],sessionActive:async(a,s)=>sessions.has(s)&&
     ((a===A.user.id&&s===A.session.id)||(a===B.user.id&&s===B.session.id)),clock:()=>t}); let relay=make();
   const pcId=rid(),profileId=rid(),phoneId=rid(),secret=b64(32),accountBinding=binding(A.user.id);
   function request(path,b,auth=A){
@@ -19,6 +19,11 @@ function fixture(registry=null){
     const rawBody=Buffer.from(JSON.stringify(b));
     const sig=sign(pc.key,Buffer.from(['LP-KR-POP1','POST',BASE+path,pcId,ts,nonce,sha(rawBody)].join('\n')));
     return relay.handle({path,body:b,rawBody:tamper?Buffer.from('{ }'):rawBody,headers:{pcId,ts,nonce,sig}});
+  }
+  function pcRaw(path,rawBody,{nonce=b64(16),tamper=false}={}){
+    const ts=String(Math.floor(t/1000)),sig=sign(pc.key,Buffer.from(['LP-KR-POP1','POST',BASE+path,pcId,ts,nonce,sha(rawBody)].join('\n')));
+    const raw=Buffer.from(rawBody);if(tamper)raw[raw.length-1]^=1;
+    return relay.handle({path,body:null,rawBody:raw,headers:{pcId,ts,nonce,sig}});
   }
   async function claim(){
     const result=await pcReq('/pc/claim-start',{pcId,profileId,accountBinding,publicKey:pc.pub,claimHash:sha(Buffer.from(secret,'base64url'))});
@@ -66,7 +71,7 @@ function fixture(registry=null){
     assert.equal((await request('/poll',{pcId,phoneId})).body.events[0].kind,'session-accept');
     return sessionId;
   }
-  return {get relay(){return relay;},restart(){relay=make();},pc,request,pcReq,claim,pair,session,pcId,profileId,phoneId,sessions,advance:n=>t+=n,off:()=>on=false};
+  return {get relay(){return relay;},restart(){relay=make();},pc,request,pcReq,pcRaw,now:()=>t,claim,pair,session,pcId,profileId,phoneId,sessions,advance:n=>t+=n,off:()=>on=false};
 }
 test('default OFF and strict JSON duplicate key/UTF-8 rejection',async()=>{
   assert.equal((await createRelay().handle({path:'/devices',body:{},auth:A})).status,404);
@@ -172,4 +177,54 @@ test('durable public grants restore only after fresh challenge; offline revoke a
     assert.equal((await all("SELECT * FROM knowledge_remote_phones")).length,0);
     assert.equal((await f.request('/devices',{})).body.devices.length,0);
   }finally{await new Promise(resolve=>d.close(resolve));}
+});
+
+// End-to-end server control and binary state, using signed synthetic PC
+// packets/ciphertext only. Real AEAD and TLS are independently covered.
+test('R2 file-open bound to delivered control request, binary proof/ack/logout and default gate',async()=>{
+  let on=true;const f=fixture(null,()=>on);
+  await f.claim();await f.pair();const sessionId=await f.session();
+  const r={pcId:f.pcId,phoneId:f.phoneId,sessionId,transferId:rid()},requestId=rid();
+  const b={...r,requestId,totalBytes:1,chunkBytes:262144,count:1,expiresAt:Math.floor(f.now()/1000)+200};
+  assert.equal((await f.pcReq('/pc/file-open',b)).status,404);
+  assert.equal((await f.request('/send',{pcId:r.pcId,phoneId:r.phoneId,sessionId,requestId,seq:0,ciphertext:b64(32)})).status,200);
+  assert.equal((await f.pcReq('/pc/file-open',b)).status,404);
+  const req=(await f.pcReq('/pc/poll',{})).body.events[0];assert.equal(req.payload.requestId,requestId);
+  assert.equal((await f.pcReq('/pc/file-open',b)).status,200);
+  assert.equal((await f.request('/file-ready',r)).status,409);
+  assert.equal((await f.pcReq('/pc/event',{kind:'response',pcId:r.pcId,phoneId:r.phoneId,sessionId,requestId,payload:{seq:0,ciphertext:b64(32)}})).status,200);
+  assert.equal((await f.request('/poll',{pcId:r.pcId,phoneId:r.phoneId})).body.events[0].kind,'response');
+  assert.equal((await f.request('/file-ready',r,B)).status,404);
+  assert.equal((await f.request('/file-ready',r)).status,200);
+  const ready=(await f.pcReq('/pc/poll',{})).body.events[0];assert.equal(ready.kind,'file-ready');assert.deepEqual(ready.payload,r);
+  assert.equal((await f.request('/file-pull',{...r,expectedIndex:0})).status,204);
+  const raw=Buffer.alloc(87,0xa5);raw.write('KRF2');Buffer.from(r.transferId,'hex').copy(raw,4);
+  Buffer.from(r.phoneId,'hex').copy(raw,20);Buffer.from(sessionId,'hex').copy(raw,36);raw.writeBigUInt64BE(1n,52);
+  raw.writeUInt32BE(0,60);raw.writeUInt16BE(1,64);raw.writeUInt32BE(17,66);
+  const nonce=b64(16);
+  assert.equal((await f.pcRaw('/pc/file-put',raw,{tamper:true})).status,401);
+  assert.equal((await f.pcRaw('/pc/file-put',raw,{nonce})).status,200);
+  assert.equal((await f.pcRaw('/pc/file-put',raw,{nonce})).status,401);
+  assert.equal((await f.request('/file-pull',{...r,expectedIndex:0},B)).status,404);
+  const delivered=await f.request('/file-pull',{...r,expectedIndex:0});
+  assert.equal(delivered.status,200);assert.ok(delivered.binary.equals(raw));assert.equal(f.relay.canDeliver(delivered),true);
+  assert.equal((await f.request('/file-pull',{...r,expectedIndex:0})).status,409);
+  const done=await f.request('/file-ack',{...r,nextIndex:1});assert.deepEqual(done.body,{ok:true,nextAck:1,done:true});
+  const ack=(await f.pcReq('/pc/poll',{})).body.events[0];assert.deepEqual(ack.payload,{...r,nextIndex:1});
+  assert.equal(f.relay.canDeliver(delivered),false);assert.equal(f.relay.stats().filePendingBytes,0);
+  // Open a second distinct consent, then invalidate owner session before binary delivery.
+  const r2={...r,transferId:rid()},req2=rid();
+  assert.equal((await f.request('/send',{pcId:r.pcId,phoneId:r.phoneId,sessionId,requestId:req2,seq:1,ciphertext:b64(32)})).status,200);
+  await f.pcReq('/pc/poll',{});
+  assert.equal((await f.pcReq('/pc/file-open',{...b,...r2,requestId:req2})).status,200);
+  assert.equal((await f.pcReq('/pc/event',{kind:'response',pcId:r.pcId,phoneId:r.phoneId,sessionId,requestId:req2,payload:{seq:1,ciphertext:b64(32)}})).status,200);
+  assert.equal((await f.request('/file-ready',r2)).status,200);
+  await f.pcReq('/pc/poll',{});
+  const raw2=Buffer.from(raw);Buffer.from(r2.transferId,'hex').copy(raw2,4);
+  assert.equal((await f.pcRaw('/pc/file-put',raw2)).status,200);
+  f.sessions.delete(A.session.id);
+  assert.equal((await f.request('/file-pull',{...r2,expectedIndex:0})).status,404);
+  assert.equal(f.relay.stats().filePendingBytes,0);
+  on=false;assert.equal((await f.request('/file-ready',r2)).status,404);
+  assert.equal((await f.request('/devices',{})).status,200);
 });

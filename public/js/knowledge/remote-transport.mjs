@@ -1,4 +1,6 @@
 import { generateSigningKey,generateEphemeralKey,randomId,randomSecret,sha256Hex,signTuple,verifyTuple,commitPair,pairTranscript,deriveSas,sessionStartTuple,sessionTranscript,deriveSession,encryptEnvelope,decryptEnvelope,closeSession } from './remote-crypto.mjs';
+import {fileManifest,fileManifestHash,deriveFileTransfer,closeFileTransfer,FILE_WIRE_MAX} from './remote-file-crypto.mjs';
+import {receiveRemoteFile} from './remote-file.mjs';
 const BASE='/api/knowledge-remote/v1';
 const ID=/^[0-9a-f]{32}$/, HASH=/^[0-9a-f]{64}$/;
 const sameKey=(a,b)=>a&&b&&a.kty==='EC'&&b.kty==='EC'&&a.crv==='P-256'&&b.crv==='P-256'&&a.x===b.x&&a.y===b.y;
@@ -14,7 +16,7 @@ function bindingStore(owner){
 }
 export function createRemoteTransport({owner,verifyOwner=async()=>false,fetcher=fetch,store=bindingStore(owner),clock=()=>Date.now(),wait=sleep}){
   if(!owner)throw Error('account');
-  let active=null,pending=null,serial=0,chain=Promise.resolve(),ephemeralPins=new Map();
+  let active=null,pending=null,serial=0,chain=Promise.resolve(),ephemeralPins=new Map(),fileBusy=null;
   const key=d=>d.pcId+':'+d.profileId;
   const binding=()=>sha256Hex('LinguistPro library/'+owner);
   const ensure=async(signal,expected=serial)=>{if(signal?.aborted||expected!==serial||!await verifyOwner()||signal?.aborted||expected!==serial)throw Error('account');};
@@ -87,16 +89,52 @@ export function createRemoteTransport({owner,verifyOwner=async()=>false,fetcher=
   }
   async function job(op,args,signal,expected){
     const session=active;if(!session?.cipher||session.expected!==expected||clock()>=session.expiresAt*1000)throw Error('expired');
-    if(!['status','search','page','original_start','original_chunk','original_cancel'].includes(op))throw Error('invalid');await ensure(signal,expected);
+    if(!['status','search','page','original_start','original_chunk','original_cancel','file_prepare','file_accept','file_cancel'].includes(op))throw Error('invalid');await ensure(signal,expected);
     const requestId=randomId(),packet=await encryptEnvelope(session.cipher,requestId,{...args,op});
     await api('/send',{pcId:session.pcId,phoneId:session.phoneId,sessionId:session.sessionId,requestId,...packet},signal,expected);
     const response=(await takeEvent({pcId:session.pcId,phoneId:session.phoneId},e=>e.kind==='response'&&e.payload.sessionId===session.sessionId&&e.payload.requestId===requestId,clock()+27000,signal,expected,session.queue)).payload;
     const result=await decryptEnvelope(session.cipher,requestId,response.seq,response.ciphertext);
-    await ensure(signal,expected);if(!result||result.ok===false){if(result?.ok===false&&op.startsWith('original_'))throw Error('original-unavailable');throw Error('unavailable');}return result.result??result;
+    await ensure(signal,expected);if(!result||result.ok===false){if(result?.ok===false&&op.startsWith('original_'))throw Error('original-unavailable');if(result?.ok===false&&op.startsWith('file_'))throw Error('file-unavailable');throw Error('unavailable');}return result.result??result;
   }
-  function close(){const old=active,waiting=pending;if(old?.cipher)closeSession(old.cipher);serial++;active=pending=null;chain=Promise.resolve();if(old)api('/session/end',{pcId:old.pcId,phoneId:old.phoneId,sessionId:old.sessionId},undefined,serial,true).catch(()=>{});if(waiting)api('/pair/cancel',waiting,undefined,serial,true).catch(()=>{});}
+  function request(op,args={},options={}){const expected=serial;const p=chain.then(()=>job(op,args,options.signal,expected)).catch(async error=>{if(expected===serial&&!['original-unavailable','file-unavailable'].includes(error.message)){if(error.message==='revoked'&&active?.device)await forget(active.device);close();}throw error;});chain=p.catch(()=>{});return p;}
+  function fileRoute(session,transferId){return {pcId:session.pcId,phoneId:session.phoneId,sessionId:session.sessionId,transferId};}
+  async function binaryPull(r,expectedIndex,signal,expected){
+    await ensure(signal,expected);const timeout=AbortSignal.timeout(35000),s=signal?AbortSignal.any([timeout,signal]):timeout;
+    const a=await fetcher('/api/auth/me',{credentials:'same-origin',cache:'no-store',redirect:'error',signal:s});if(!a.ok)throw Error('account');const auth=await a.json();if(auth.user?.id!==owner||typeof auth.csrf!=='string'||!auth.csrf||expected!==serial)throw Error('account');
+    const response=await fetcher(BASE+'/file-pull',{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal:s,headers:{'Content-Type':'application/json','X-LP-CSRF':auth.csrf},body:JSON.stringify({...r,expectedIndex})});
+    if(response.status===204){await ensure(signal,expected);return null;}
+    if(response.status!==200){let code;try{code=(await response.json()).error;}catch{}throw Error(code==='KR_OFFLINE'?'offline':response.status===401||response.status===403?'account':response.status===404?'expired':'file-transport');}
+    const contentType=response.headers.get('content-type'),encoding=response.headers.get('content-encoding'),length=response.headers.get('content-length');
+    if(contentType!=='application/octet-stream'||encoding&&encoding.toLowerCase()!=='identity'||length!==null&&(!/^[0-9]+$/.test(length)||Number(length)>FILE_WIRE_MAX||Number(length)<66)){await response.body?.cancel?.();throw Error('file-invalid');}
+    if(!response.body?.getReader)throw Error('file-invalid');
+    const reader=response.body.getReader(),parts=[];let total=0;
+    try{for(;;){const part=await reader.read();if(part.done)break;if(!(part.value instanceof Uint8Array)||total+part.value.length>FILE_WIRE_MAX)throw Error('file-invalid');parts.push(part.value);total+=part.value.length;}
+      if(total<66||length!==null&&total!==Number(length))throw Error('file-invalid');const bytes=new Uint8Array(total);let at=0;for(const part of parts){bytes.set(part,at);at+=part.length;}await ensure(signal,expected);return bytes;
+    }catch(err){try{await reader.cancel();}catch{}throw err;}finally{reader.releaseLock?.();}
+  }
+  async function cancelFile(transferId,{signal}={}){
+    const session=active,expected=serial;if(!session?.cipher||!ID.test(transferId)||signal?.aborted)return;
+    try{await api('/file-cancel',fileRoute(session,transferId),signal,expected);}catch(error){if(!['revoked','expired'].includes(error.message)&&expected===serial){if(error.message==='offline'||error.message==='account')close();}}
+    if(expected!==serial||signal?.aborted)return;
+    try{await request('file_cancel',{transferId},{signal});}catch{}
+  }
+  async function downloadFile(rawManifest,{signal,stillCurrent=async()=>false,isCurrent=()=>true,onProgress=()=>{}}={}){
+    const session=active,expected=serial,m=fileManifest(rawManifest);
+    if(!session?.cipher||fileBusy||m.expiresAt>session.expiresAt||clock()>=m.expiresAt*1000)throw Error('file-expired');
+    const flight={};fileBusy=flight;let transfer=null;
+    const locallyCurrent=()=>!signal?.aborted&&expected===serial&&active===session&&clock()<session.expiresAt*1000&&isCurrent();
+    const current=async()=>{if(!locallyCurrent()||!await stillCurrent())return false;await ensure(signal,expected);return locallyCurrent();};
+    try{
+      if(!await current())throw Error('file-cancelled');const manifestSha256=await fileManifestHash(m);transfer=await deriveFileTransfer(session.cipher,m,manifestSha256);if(!await current())throw Error('file-cancelled');
+      const accepted=await request('file_accept',{transferId:m.transferId,manifestSha256},{signal});if(accepted.transferId!==m.transferId)throw Error('file-invalid');if(!await current())throw Error('file-cancelled');
+      const r=fileRoute(session,m.transferId);await api('/file-ready',r,signal,expected);if(!await current())throw Error('file-cancelled');
+      return await receiveRemoteFile({manifest:m,manifestSha256,transfer,route:{...r,generation:session.device.generation},stillCurrent:current,stillLocal:locallyCurrent,clock,onProgress,onWait:ms=>wait(ms,signal),pull:index=>binaryPull(r,index,signal,expected),ack:async nextIndex=>{const reply=await api('/file-ack',{...r,nextIndex},signal,expected);if(reply.nextAck!==nextIndex||reply.done!==(nextIndex===m.count))throw Error('file-invalid');}});
+    }catch(error){if(expected===serial&&!signal?.aborted){await cancelFile(m.transferId,{signal});if(expected===serial&&!['file-cancelled','file-unavailable'].includes(error.message))close();}if(['file-cancelled','file-unavailable','file-expired','file-hash','file-invalid','file-transport','account','revoked','offline','expired','unavailable'].includes(error.message))throw error;throw Error('file-transport');}
+    finally{if(transfer)closeFileTransfer(transfer);if(fileBusy===flight)fileBusy=null;}
+  }
+  function close(){const old=active,waiting=pending;fileBusy=null;if(old?.cipher)closeSession(old.cipher);serial++;active=pending=null;chain=Promise.resolve();if(old)api('/session/end',{pcId:old.pcId,phoneId:old.phoneId,sessionId:old.sessionId},undefined,serial,true).catch(()=>{});if(waiting)api('/pair/cancel',waiting,undefined,serial,true).catch(()=>{});}
   return {async devices(){const d=await api('/devices',{});if(!Array.isArray(d.devices))throw Error('invalid');return d.devices;},
     isPaired:async d=>!!await pin(d),claim:data=>api('/claim',data),pair,connect,
-    request(op,args={},options={}){const expected=serial;const p=chain.then(()=>job(op,args,options.signal,expected)).catch(async error=>{if(expected===serial&&error.message!=='original-unavailable'){if(error.message==='revoked'&&active?.device)await forget(active.device);close();}throw error;});chain=p.catch(()=>{});return p;},
+    request,downloadFile,cancelFile,
     async revoke(d){const p=await pin(d);if(!p)return;try{await api('/revoke',route(d,p));await forget(d);}catch(error){if(error.message==='revoked')await forget(d);else throw error;}finally{close();}},close};
 }

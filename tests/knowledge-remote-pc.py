@@ -77,8 +77,8 @@ class PcTests(unittest.TestCase):
 
     def test_invalid_schema_and_rate_limits(self):
         for op,args in [('open',{}),('original',{'handle':'x'}),('page',{'sha256':self.sha,'anchor':'txt:1'}),
-                        ('page',{'handle':'a'*32,'path':'outside'}),('search',{'query':'','limit':3}),
-                        ('search',{'query':'x','limit':True}),('search',{'query':'x','offset':501}),
+                        ('page',{'handle':'a'*32,'path':'outside'}),('search',{'query':None,'limit':3}),
+                        ('search',{'query':'x','limit':True}),('search',{'query':'x','offset':1000001}),
                         ('search',{'query':'x','url':'http://example.invalid'}),('status',{'path':'x'})]:
             with self.assertRaises(ValueError):self.router.dispatch(op,args)
         router=RemoteRouter(self.lib,'rate',clock=lambda:10.)
@@ -160,6 +160,23 @@ class PcTests(unittest.TestCase):
         worker.disable();self.assertFalse(worker._enabled())
         with self.assertRaises(ValueError):worker.enable(allow_locked=True)
 
+    def test_claim_deadline_redaction_pending_and_expiry(self):
+        worker=RemoteWorker(self.lib,transport=lambda *_:self.fail('network'),desktop_unlocked=lambda:True)
+        worker._binding=Mock(return_value=('a','b','c'))
+        worker.account,worker.profile,worker.local_key='a','b','c'
+        worker.state='claim';worker.pcId='a'*32;worker.claimId='b'*32;worker.claimSecret='synthetic-secret';worker.claim_until=220
+        with patch('remote_worker.time.monotonic',return_value=141.1):
+            snap=worker.snapshot();self.assertEqual(snap['claimSeconds'],79);self.assertIsNone(snap['claimSecret']);self.assertTrue(snap['claimCopyAllowed'])
+            self.assertEqual(worker.claim_data()['claimSecret'],'synthetic-secret')
+            worker.claimPending=True;self.assertIsNone(worker.claim_data());self.assertFalse(worker.snapshot()['claimCopyAllowed']);self.assertTrue(worker.snapshot()['claimPending'])
+            worker.approve_claim();self.assertTrue(worker.snapshot()['claimApproving']);self.assertIsNone(worker.claim_data())
+        with patch('remote_worker.time.monotonic',return_value=220):
+            snap=worker.snapshot();self.assertEqual(snap['state'],'expired');self.assertEqual(snap['claimSeconds'],0);self.assertFalse(snap['claimAvailable']);self.assertIsNone(worker.claim_data())
+            with self.assertRaises(ValueError):worker.approve_claim()
+            worker._command('claim-approve',{})  # queued approval must not send after expiry
+            self.assertTrue(worker.stop.is_set())
+        worker.disable();self.assertEqual(worker.snapshot()['state'],'off')
+
     def test_live_raster_consent_epoch_revoke_and_default(self):
         unlocked=[True]
         worker=RemoteWorker(self.lib,desktop_unlocked=lambda:unlocked[0],transport=lambda *_:self.fail('network'))
@@ -176,6 +193,37 @@ class PcTests(unittest.TestCase):
         self.assertTrue(worker._render_consent('phone',1)) # approved locked access separately opted in
         worker.set_render_allowed(False);self.assertFalse(worker._render_consent('phone',1))
         worker.disable();self.assertFalse(worker.snapshot()['allowRender'])
+
+    @unittest.skipUnless(os.name=='nt','DPAPI CurrentUser is Windows-only')
+    def test_existing_1145_dpapi_grant_restores_without_live_browser_and_no_scope_growth(self):
+        import base64
+        keys=json.loads(subprocess.check_output(['node','-e',"const c=require('node:crypto');const make=()=>{const k=c.generateKeyPairSync('ec',{namedCurve:'prime256v1'});const j=k.publicKey.export({format:'jwk'});return {publicKey:{kty:j.kty,crv:j.crv,x:j.x,y:j.y},privateKeyDer:k.privateKey.export({format:'der',type:'pkcs8'}).toString('base64url'),spki:k.publicKey.export({format:'der',type:'spki'}).toString('base64url')}};process.stdout.write(JSON.stringify([make(),make(),make()]))"],timeout=5).decode('ascii'))
+        local,pc,phone=keys
+        self.lib.access.authorize('pair',{'owner':'synthetic-owner','code':self.lib.access.code,'publicKey':local['spki']},'')
+        self.lib.access.sessions.clear() # remembered account/key remain, browser is not live
+        account=self.lib.access.account;profile=self.lib.access.profile_id;keyhash=hashlib.sha256(local['spki'].encode()).hexdigest()
+        vault=RemoteVault(self.data,account,profile,keyhash);pins=[{'phoneId':'b'*32,'phoneSigningKey':phone['publicKey']}]
+        record=dict(version=1,pcId='a'*32,profileId=profile,accountBinding=account,localKeyHash=keyhash,publicKey=pc['publicKey'],privateKeyDer=pc['privateKeyDer'],generation=1,pins=pins,allowLocked=True,allowRender=True)
+        vault.save(record,new_grant=True);calls=[]
+        def transport(path,raw,headers):
+            calls.append(path);data=strict_json(raw)
+            if path==BASE+'restore-challenge':return 200,json.dumps({'ok':True,'challenge':base64.urlsafe_b64encode(b'x'*32).decode().rstrip('=')}).encode()
+            if path==BASE+'restore':return 200,json.dumps({'ok':True,'generation':1,'phones':pins}).encode()
+            if path==BASE+'poll':return 200,b'{"ok":true,"generation":1,"events":[]}'
+            if path==BASE+'suspend':return 200,b'{"ok":true}'
+            self.fail('unexpected enrollment/network route')
+        worker=RemoteWorker(self.lib,transport=transport,desktop_unlocked=lambda:True);self.addCleanup(worker.disable)
+        self.assertFalse(worker.can_enable());self.assertTrue(worker.can_resume_existing());self.assertTrue(worker.can_enable(remember=True))
+        with self.assertRaises(ValueError):worker.enable(remember=True,allow_file=True)
+        self.assertEqual(calls,[])
+        worker.resume_existing();deadline=time.monotonic()+12
+        while worker.snapshot()['state']!='ready' and time.monotonic()<deadline:time.sleep(.05)
+        snap=worker.snapshot();self.assertEqual(snap['state'],'ready');self.assertEqual(snap['pcId'],'a'*32);self.assertEqual(snap['phones'],['b'*32]);self.assertTrue(snap['restoredOnly'])
+        self.assertTrue(snap['allowLocked']);self.assertTrue(snap['allowRender']);self.assertFalse(snap['allowFile']);self.assertIsNone(worker.claim_data())
+        with self.assertRaises(ValueError):worker.set_file_allowed(True)
+        worker.disable();worker.join(12);self.assertNotIn(BASE+'claim-start',calls);self.assertIn(BASE+'restore',calls);self.assertIn(BASE+'suspend',calls)
+        self.assertFalse(vault.load().get('allowFile',False));vault.forget();self.assertFalse(worker.can_resume_existing())
+        with self.assertRaises(ValueError):worker.resume_existing()
 
     @unittest.skipUnless(os.name=='nt','DPAPI CurrentUser is Windows-only; no plaintext fallback')
     def test_real_dpapi_vault_tamper_binding_and_forget(self):

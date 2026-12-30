@@ -23,6 +23,7 @@ const remoteFiles = [
   'tools/knowledge-local/remote_source.py',
   'tools/knowledge-local/remote_vault.py',
   'public/js/knowledge/remote-crypto.mjs',
+  'public/js/knowledge/remote-file-crypto.mjs',
 ];
 
 test('portable R1 package carries matching source, no profile/credential/relay state', () => {
@@ -161,6 +162,32 @@ test('synthetic HTTPS R1: two accounts and independent desktop/mobile approved d
     const r=await fetch('/api/knowledge-remote/v1/devices',{method:'POST',headers:{'Content-Type':'application/json','X-LP-CSRF':a.csrf},body:'{}'});
     if(!r.ok)throw Error('fixture listing failed');return (await r.json()).devices;
   });}
+  async function closeReader(page){
+    const reader=page.locator('#remoteReader');
+    if(await reader.isVisible()){
+      await reader.getByRole('button',{name:'Close',exact:true}).click();
+      await reader.waitFor({state:'hidden'});
+    }
+  }
+  // Search preferences are now deliberately persisted per owner/device/profile.
+  // Permit only the exact approved fixture query in that six-field view; reject
+  // all source text, hashes, handles, metadata and other storage locations.
+  async function checkedStorage(page,allowedQueries){
+    const value=await page.evaluate(()=>({local:{...localStorage},session:{...sessionStorage},url:location.href}));
+    const prefix='lp:knowledge:remote-view:v1:'+encodeURIComponent(owner)+':';
+    for(const [key,raw] of Object.entries(value.session)){
+      if(!key.startsWith(prefix))continue;
+      assert.match(key.slice(prefix.length),/^[a-f0-9]{32}:[a-f0-9]{32}$/);
+      const view=JSON.parse(raw);assert.deepEqual(Object.keys(view).sort(),['field','limit','mode','offset','preferredMode','query']);
+      assert.ok(allowedQueries.includes(view.query),'unexpected saved view query');
+      assert.ok(['','all','text','title','author'].includes(view.field));assert.ok(['lexical','semantic','hybrid'].includes(view.mode));assert.ok(['lexical','semantic','hybrid'].includes(view.preferredMode));
+      assert.ok([25,50].includes(view.limit));assert.ok(Number.isSafeInteger(view.offset)&&view.offset>=0&&view.offset<=1000000&&view.offset%view.limit===0);
+      // Remove only the explicitly allowed synthetic query from a copy, not
+      // actual browser data; other fields still checked for plaintext markers.
+      value.session[key]=JSON.stringify({...view,query:''});
+    }
+    return JSON.stringify(value);
+  }
   async function pairAndOpen(page){
     console.log('R1 fixture: independent pairing');
     await page.locator('#remoteRefresh').click();
@@ -177,6 +204,7 @@ test('synthetic HTTPS R1: two accounts and independent desktop/mobile approved d
   }
   async function searchAndOpen(page){
     console.log('R1 fixture: authenticated search');
+    await closeReader(page);
     await page.locator('#remoteQuery').fill(markers[2]);await page.locator('#remoteFind').click();
     await page.locator('#remoteHits .open').first().waitFor({state:'visible',timeout:35000});
     assert.equal(await page.locator('#remoteHits .open').first().innerText(),markers[0]);
@@ -225,7 +253,7 @@ test('synthetic HTTPS R1: two accounts and independent desktop/mobile approved d
     const one=(await listDevices(mobile.page))[0];
     assert.equal(await bob.page.evaluate(async pcId=>{const a=await fetch('/api/auth/me').then(r=>r.json());const x=await fetch('/api/knowledge-remote/v1/revoke',{method:'POST',headers:{'Content-Type':'application/json','X-LP-CSRF':a.csrf},body:JSON.stringify({pcId})});return x.status;},one.pcId),404);
     for (const page of [desktop.page,mobile.page]) {
-      const stores=await page.evaluate(()=>JSON.stringify({local:{...localStorage},session:{...sessionStorage},url:location.href}));
+      const stores=await checkedStorage(page,['',markers[2]]);
       assert.ok(!leaked(stores),'private content in browser storage');
       const pins=await page.evaluate(()=>new Promise((resolve,reject)=>{
         const open=indexedDB.open('lp-knowledge-remote-v1',1);
@@ -237,7 +265,7 @@ test('synthetic HTTPS R1: two accounts and independent desktop/mobile approved d
       assert.equal(pins.count,1);assert.equal(pins.nonExtractable,true);
       assert.ok(!leaked(pins.serialized),'private content in persisted browser pin');
     }
-    await cmd('revoke_phone',{phoneId:phoneMobile});
+    await closeReader(mobile.page);await cmd('revoke_phone',{phoneId:phoneMobile});
     await mobile.page.locator('#remoteQuery').fill(markers[2]);await mobile.page.locator('#remoteFind').click();
     await mobile.page.locator('#remoteQuery').waitFor({state:'hidden',timeout:45000});
     assert.ok(!(await mobile.page.locator('#remotePanel').innerText()).includes(markers[1]),'revoked page retained');
@@ -255,10 +283,9 @@ test('synthetic HTTPS R1: two accounts and independent desktop/mobile approved d
     console.log('R1 fixture: signed restore retained approved device and rejected revoked stale pin');
     // Existing desktop browser pin reconnects without a new comparison code.
     await desktop.page.bringToFront();await desktop.page.reload();
-    await desktop.page.getByRole('button',{name:'Open secure reading',exact:true}).click();
     await desktop.page.locator('#remoteQuery').waitFor({state:'visible',timeout:45000});
     await searchAndOpen(desktop.page);
-    await cmd('disable');
+    await closeReader(desktop.page);await cmd('disable');
     await desktop.page.locator('#remoteQuery').fill(markers[2]);await desktop.page.locator('#remoteFind').click();
     await desktop.page.locator('#remoteQuery').waitFor({state:'hidden',timeout:45000});
     assert.ok(!(await desktop.page.locator('#remotePanel').innerText()).includes(markers[1]),'offline page retained');

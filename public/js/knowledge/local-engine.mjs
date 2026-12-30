@@ -94,6 +94,7 @@ range|Показано|Showing|מוצגות
 unknownTotal|Общее количество не установлено|Total count unavailable|הכמות הכוללת אינה ידועה
 rankedTotal|Отобранные результаты|Ranked results|תוצאות מדורגות
 rankedNote|Показан ограниченный набор релевантных результатов, не все возможные совпадения.|This is a bounded set of ranked results, not every possible match.|מוצג אוסף מוגבל של תוצאות מדורגות, לא כל ההתאמות האפשריות.
+pageAdjusted|Число результатов изменилось: показана доступная страница.|The result count changed: showing an available page.|מספר התוצאות השתנה: מוצג עמוד זמין.
 partialNote|Поиск не охватил все совпадения. Уточните запрос.|Not all matches could be evaluated. Refine the query.|לא כל ההתאמות נבדקו. כדאי למקד את השאילתה.
 matchedDocs|Документов|Documents|מסמכים
 exactLexical|Страниц по словам|Pages matching words|עמודים בהתאמת מילים
@@ -177,13 +178,17 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
   // A local-only user never loads or contacts the remote subsystem. Selecting
   // this tab is the first explicit request to check remote availability.
   let remoteController=null, remoteLoadEpoch=0, remoteLoading=null, remoteWanted=false;
-  function stopRemote({forget=false}={}){
+  const selectionKey='lp:knowledge:remote-selected:v1:'+owner,stopKey='lp:knowledge:remote-stop:v1:'+owner,selectionOwner='lp:knowledge:remote-selection-owner:v1';
+  try{const prior=sessionStorage.getItem(selectionOwner);if(prior&&prior!==owner){sessionStorage.removeItem('lp:knowledge:remote-selected:v1:'+prior);sessionStorage.removeItem(selectionOwner);}const viewOwner=sessionStorage.getItem('lp:knowledge:remote-view-owner:v1');if(viewOwner&&viewOwner!==owner){const prefix='lp:knowledge:remote-view:v1:'+encodeURIComponent(viewOwner)+':';for(let i=sessionStorage.length-1;i>=0;i--){const k=sessionStorage.key(i);if(k?.startsWith(prefix))sessionStorage.removeItem(k);}sessionStorage.removeItem('lp:knowledge:remote-view-owner:v1');}}catch{}
+  const rememberRemoteSelection=value=>{try{if(value){sessionStorage.setItem(selectionOwner,owner);sessionStorage.setItem(selectionKey,'1');}else{sessionStorage.removeItem(selectionKey);if(sessionStorage.getItem(selectionOwner)===owner)sessionStorage.removeItem(selectionOwner);}}catch{}};
+  let restoreRemote=false;try{restoreRemote=!pendingLink&&new URLSearchParams(location.search).get('pc')!=='1'&&sessionStorage.getItem(selectionKey)==='1'&&sessionStorage.getItem(stopKey)!=='1';}catch{}
+  function stopRemote({forget=false,clearView=false}={}){
     remoteWanted=false;remoteLoadEpoch++;remoteLoading?.remove();remoteLoading=null;
-    if(forget){remoteController?.destroy();remoteController=null;}
+    if(forget){remoteController?.destroy({forget:clearView});remoteController=null;if(clearView)try{const prefix='lp:knowledge:remote-view:v1:'+encodeURIComponent(owner)+':';for(let i=sessionStorage.length-1;i>=0;i--){const k=sessionStorage.key(i);if(k?.startsWith(prefix))sessionStorage.removeItem(k);}if(sessionStorage.getItem('lp:knowledge:remote-view-owner:v1')===owner)sessionStorage.removeItem('lp:knowledge:remote-view-owner:v1');}catch{}}
     else remoteController?.deactivate();
   }
   async function openRemote(){
-    remoteWanted=true;const e=++remoteLoadEpoch;remoteLoading?.remove();remoteLoading=null;
+    remoteWanted=true;rememberRemoteSelection(true);const e=++remoteLoadEpoch;remoteLoading?.remove();remoteLoading=null;
     if(remoteController){remoteController.activate();return;}
     remoteLoading=element('p',t('remoteLoading'),{role:'status',className:'engine-mobile'});root.append(remoteLoading);
     try{
@@ -206,11 +211,11 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
       if(mode===selected)return;
       selected=mode;browser.setAttribute('aria-pressed',String(mode==='browser'));pc.setAttribute('aria-pressed','false');online.setAttribute('aria-pressed',String(mode==='remote'));
       note.hidden=mode==='remote';onChange(mode==='remote');
-      if(mode==='remote')openRemote();else stopRemote();
+      if(mode==='remote')openRemote();else{rememberRemoteSelection(false);stopRemote();}
     }
-    tabs.append(browser,pc,online);root.append(tabs,note);select('browser');
+    tabs.append(browser,pc,online);root.append(tabs,note);select(restoreRemote?'remote':'browser');
     return {paired:false,get active(){return selected==='remote';},open:async()=>false,search:async()=>false,
-      destroy(){stopRemote({forget:true});root.replaceChildren();}};
+      destroy({forget=false}={}){if(forget)rememberRemoteSelection(false);stopRemote({forget:true,clearView:forget});root.replaceChildren();}};
   }
 
   // Erase the tab-only credential left by 3.11.1141 without reading it.
@@ -226,6 +231,25 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
     trust=await devices(owner);
     device=await trust.read();
   }catch{ /* Storage can be unavailable in a private browsing window. */ }
+  // Tab-only, owner + authenticated local profile/device scoped UI preferences.
+  // No tokens, paths, source locator, snippets, hits, document text or reader state.
+  const viewPrefix='lp:knowledge:local-view:v1:';
+  const viewKey=()=>device&&/^[0-9a-f]{32}$/.test(device.profileId)&&/^[0-9a-f]{32}$/.test(device.deviceId)
+    ?viewPrefix+encodeURIComponent(owner)+':'+device.profileId+':'+device.deviceId:null;
+  function pruneViews(keep=viewKey()){
+    try{for(let i=sessionStorage.length-1;i>=0;i--){const key=sessionStorage.key(i);if(key?.startsWith(viewPrefix)&&key!==keep)sessionStorage.removeItem(key);}}catch{}
+  }
+  function clearView(){try{const key=viewKey();if(key)sessionStorage.removeItem(key);}catch{}}
+  function viewState(value){
+    if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length!==5||
+       typeof value.query!=='string'||value.query.length>180||!['','text','title','author'].includes(value.field)||
+       !['lexical','hybrid','semantic'].includes(value.mode)||![25,50].includes(value.limit)||
+       !Number.isSafeInteger(value.offset)||value.offset<0||value.offset>10000000||value.offset%value.limit!==0)return null;
+    return {query:value.query,field:value.field,mode:value.mode,limit:value.limit,offset:value.offset};
+  }
+  function getView(){const key=viewKey();if(!key)return null;try{return viewState(JSON.parse(sessionStorage.getItem(key)||'null'));}catch{return null;}}
+  function saveView(value){const key=viewKey(),checked=viewState(value);if(key&&checked)try{sessionStorage.setItem(key,JSON.stringify(checked));}catch{}}
+  pruneViews();
   const remember=data=>{
     token=valid(data?.token)?data.token:'';
     expiring=token?Date.now()+Math.min(600,Math.max(1,Number(data.expiresIn)||600))*1000:0;
@@ -543,7 +567,7 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
     clearReader();
     checking = requestedSearch = null;
     state = last = null;
-    offset = 0;
+    offset = 0;requestedLimit=25;preferredMode='hybrid';field.value='';method.value='hybrid';size.value='25';
     scanBusy = pair.disabled = false;
     query.value = code.value = '';
     hits.replaceChildren();
@@ -556,7 +580,7 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
   function activate(value) {
     if(destroyed)return;
     const wasRemote=remoteSelected;remoteSelected=false;remoteButton?.setAttribute('aria-pressed','false');
-    if(wasRemote)stopRemote();
+    if(wasRemote){rememberRemoteSelection(false);stopRemote();}
     if (!wasRemote && panel.dataset.initialized && active === value) return;
     panel.dataset.initialized = '1';
     active = value;
@@ -578,13 +602,14 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
     delay=Math.min(15000,delay*1.55);
   }
   function forgetHere(){
-    const stale=device;
+    const stale=device;clearView();
     remember(null);device=null;
     return trust?.remove(stale).catch(()=>{});
   }
   function failure(error,statusFailure=false){
     if(destroyed||!active)return;
     const reason=error.message;
+    if(['revoked','account','profile','challenge','pair'].includes(reason))clearView();
     if(reason==='revoked'||(!device&&['account','pair','expired'].includes(reason))){
       reset();forgetHere();pairing.hidden=false;
     }else if((device||token)&&(statusFailure||['offline','profile','expired','account','challenge'].includes(reason))){
@@ -599,6 +624,7 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
     message(device&&['offline','challenge','expired','access','unavailable'].includes(reason)?t('trustedOffline'):describe(error));
   }
   async function unpair(focus){
+    clearView();
     const epoch=session;
     disconnect.disabled=another.disabled=true;
     let failed=false;
@@ -624,7 +650,7 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
         ...(registration?{publicKey:registration.publicKey}:{})});
       if(!valid(paired.token))throw Error('pair');
       if(epoch!==session||destroyed)return;
-      device=await registration?.save(paired).catch(()=>null)||null;
+      clearView();device=await registration?.save(paired).catch(()=>null)||null;pruneViews();
       if(epoch!==session||destroyed)return;
       remember(paired);
       pairing.hidden=true;
@@ -696,7 +722,11 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
           const link=pendingLink;pendingLink=null;
           await open(link);
         }
-        if (reload || firstDocs && !query.value && !hits.children.length) search();
+        if(reload){
+          const saved=getView();
+          if(saved){requestedLimit=saved.limit;size.value=String(saved.limit);search(saved,saved.offset);}
+          else search();
+        }else if(firstDocs&&!query.value&&!hits.children.length)search();
         if (!document.hidden) polling = setTimeout(() => update(), ['running', 'indexing'].includes(data.state) ? 3000 : 15000);
       } catch (e) {
         if (epoch === session) failure(e, true);
@@ -761,14 +791,17 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
     return item;
   }
 
-  async function search(args = {}, pageOffset = 0) {
+  async function search(args = {}, pageOffset = 0, adjusted = 0) {
     if (!active || !token || destroyed) return false;
     if (args?.query != null) query.value = String(args.query).slice(0, 180);
-    if (args?.field != null) field.value = args.field;
+    if (['','text','title','author'].includes(args?.field)) field.value = args.field;
     if (['lexical', 'hybrid','semantic'].includes(args?.mode)) preferredMode = args.mode;
+    if([25,50].includes(args?.limit)){requestedLimit=args.limit;size.value=String(args.limit);}
     syncMode();
     const request = { query: query.value.trim(), field: field.value, mode: method.value,
-      offset: Math.max(0,Number.isSafeInteger(pageOffset)?pageOffset:0), limit: requestedLimit };
+      offset: Math.min(10000000,Math.max(0,Number.isSafeInteger(pageOffset)?Math.floor(pageOffset/requestedLimit)*requestedLimit:0)), limit: requestedLimit };
+    // Remember only a completed view. A failed/offline search must not be
+    // replayed indefinitely when the trusted local connection returns.
     const id = ++revision;
     requestedSearch?.abort();
     requestedSearch = new AbortController();
@@ -783,13 +816,22 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
       if (id !== revision) return false;
       if (!Array.isArray(result.hits)) throw Error('invalid');
       const rows = result.hits.slice(0, request.limit);
-      offset=request.offset;
-      hits.replaceChildren(...rows.map((hit,i)=>card(hit,result.mode,offset+i+1)));
-      last = request;
       const total=Number.isSafeInteger(result.total)&&result.total>=0?result.total:null;
       const exact=result.totalExact===true&&total!==null;
       const rankedCount=Number.isSafeInteger(result.matchedPages)&&result.matchedPages>=0?result.matchedPages:null;
       const navigable=exact?total:rankedCount;
+      const finalOffset=navigable===null?0:Math.max(0,Math.floor(Math.max(0,navigable-1)/request.limit)*request.limit);
+      if(request.offset>0&&((navigable!==null&&request.offset>finalOffset)||(!rows.length&&!result.more))){
+        // A changed index may invalidate the saved page. Retry on the last
+        // available page, then page 1 if counts change again. Never show an
+        // impossible page number or label ranked results as exact totals.
+        const next=adjusted>0?0:Math.min(request.offset-request.limit,finalOffset);
+        return search({...request,mode:preferredMode},next,adjusted+1);
+      }
+      offset=request.offset;
+      hits.replaceChildren(...rows.map((hit,i)=>card(hit,result.mode,offset+i+1)));
+      last = {...request,mode:preferredMode};
+      saveView(last);
       const page=Math.floor(offset/request.limit)+1, pageCount=navigable===null?null:Math.max(1,Math.ceil(navigable/request.limit));
       const displayed=rows.length?count(offset+1)+'–'+count(offset+rows.length):'0';
       const ranked=rankedCount!==null&&!exact;
@@ -799,7 +841,7 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
       const modeText=request.query?t(result.mode==='semantic'?'vectorOnly':result.mode==='hybrid'?'neuralResults':'lexicalOnly'):'';
       const matched=Number.isSafeInteger(result.matchedDocuments)?line(t('matchedDocs'),count(result.matchedDocuments)):'';
       const wordCount=result.lexicalTotalExact===true&&Number.isSafeInteger(result.lexicalTotal)?line(t('exactLexical'),count(result.lexicalTotal)):'';
-      explanation.textContent=line(t('range')+' '+displayed,matched,wordCount,modeText,ranked&&t('rankedNote'),result.countScope==='partial'&&t('partialNote'));
+      explanation.textContent=line(t('range')+' '+displayed,matched,wordCount,modeText,ranked&&t('rankedNote'),result.countScope==='partial'&&t('partialNote'),adjusted>0&&t('pageAdjusted'));
       pageIndex.textContent= t('page')+' '+count(page)+(pageCount!==null?' '+t('pageOf')+' '+count(pageCount):'');
       pageJump.value=String(page);pageJump.max=pageCount===null?'':String(pageCount);pageJump.hidden=jump.hidden=pageCount===null||pageCount<2;
       previous.disabled=offset===0;more.disabled=!result.more||!rows.length;more.hidden=false;jump.disabled=false;
@@ -1048,28 +1090,29 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
   trust?.subscribe(async data=>{
     if(destroyed)return;
     if(data?.revoked&&device?.deviceId===data.revoked){
-      reset();device=null;remember(null);pairing.hidden=false;
+      clearView();reset();device=null;remember(null);pairing.hidden=false;
       if(active)message(t('revoked'));
     }else if(data?.changed){
       const next=await trust.read().catch(()=>null);
-      if(!next||destroyed||next.deviceId===device?.deviceId)return;
-      reset();remember(null);device=next;pairing.hidden=true;
+      if(!next||destroyed||(next.deviceId===device?.deviceId&&next.profileId===device?.profileId))return;
+      clearView();reset();remember(null);device=next;pruneViews();pairing.hidden=true;
       if(active)update(true);
     }
   });
   document.addEventListener('visibilitychange',visibility);
-  activate(!!device||new URLSearchParams(location.search).get('pc')==='1');
+  activate(!restoreRemote&&(!!device||new URLSearchParams(location.search).get('pc')==='1'));
   remoteButton=button(t('remote'),'engineRemote',()=>{
     if(destroyed||remoteSelected)return;activate(false);remoteSelected=true;
     browser.setAttribute('aria-pressed','false');pc.setAttribute('aria-pressed','false');remoteButton.setAttribute('aria-pressed','true');onChange(true);openRemote();
-  });remoteButton.setAttribute('aria-pressed','false');switcher.append(remoteButton);
+  });remoteButton.setAttribute('aria-pressed','false');switcher.append(remoteButton);if(restoreRemote)remoteButton.onclick();
   return {
     get active() { return active; },
     get paired() { return !!(token||device); },
     open, search,
     destroy({ forget = false } = {}) {
+      if(forget){clearView();pruneViews(null);}
       destroyed = true;
-      stopRemote({forget:true});
+      if(forget)rememberRemoteSelection(false);stopRemote({forget:true,clearView:forget});
       active = false;
       reset();
       document.removeEventListener('visibilitychange', visibility);

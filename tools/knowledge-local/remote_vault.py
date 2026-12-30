@@ -111,10 +111,10 @@ class RemoteVault:
         self.entropy=hashlib.sha256(('LinguistPro remote trust v1:'+accountBinding+':'+profileId+':'+localKeyHash).encode()).digest()
 
     def _validate(self,record):
-        if (not isinstance(record,dict) or set(record) not in (RECORD_KEYS, RECORD_KEYS|{'allowRender'}) or type(record['version']) is not int or record['version']!=1 or
+        if (not isinstance(record,dict) or not RECORD_KEYS<=set(record)<=RECORD_KEYS|{'allowRender','allowFile'} or type(record['version']) is not int or record['version']!=1 or
                 not _fixed(record['pcId'],32) or record['profileId']!=self.profile or record['accountBinding']!=self.account or record['localKeyHash']!=self.localKeyHash or
                 not _pub(record['publicKey']) or not _b64(record['privateKeyDer']) or type(record['generation']) is not int or not 1<=record['generation']<=2**53-1 or
-                type(record['allowLocked']) is not bool or type(record.get('allowRender',False)) is not bool or not isinstance(record['pins'],list) or len(record['pins'])>3):raise ValueError('unavailable')
+                type(record['allowLocked']) is not bool or type(record.get('allowRender',False)) is not bool or type(record.get('allowFile',False)) is not bool or not isinstance(record['pins'],list) or len(record['pins'])>3):raise ValueError('unavailable')
         seen=set()
         for pin in record['pins']:
             if (not isinstance(pin,dict) or set(pin)!={'phoneId','phoneSigningKey'} or not _fixed(pin['phoneId'],32) or

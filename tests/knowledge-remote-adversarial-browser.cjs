@@ -22,16 +22,16 @@ const root=path.resolve(__dirname,'..');
   await page.goto('https://fixture.invalid/');
   await page.evaluate(async()=>{
     const {mountRemoteLibrary}=await import('/js/knowledge/remote-ui.mjs');let active=false;
-    window.validOwner=true;window.revoked=false;window.closedCount=0;
+    window.validOwner=true;window.revoked=false;window.closedCount=0;const nativeTimeout=window.setTimeout.bind(window);window.setTimeout=(fn,ms,...args)=>nativeTimeout(fn,ms===15000?50:ms,...args);
     const device={pcId:'a'.repeat(32),profileId:'b'.repeat(32),online:true,enabled:true,generation:1},handle='c'.repeat(32);
     const transport={devices:async()=>[device],isPaired:async()=>!window.revoked,connect:async()=>{active=true;},
       close:()=>{active=false;window.closedCount++;},revoke:async()=>{window.revoked=true;active=false;},
-      request:async(op)=>{if(!active)throw Error('offline');if(op==='status')return{};if(op==='search')return{hits:[{handle,title:'SYNTHETIC-PRIVATE-TITLE',snippet:'SYNTHETIC-PRIVATE-SNIPPET'}]};if(op==='page')return{handle,text:'SYNTHETIC-PRIVATE-PAGE',title:'SYNTHETIC-PRIVATE-TITLE'};throw Error('bad');}};
+      request:async(op)=>{if(!active)throw Error('offline');if(op==='status')return{};if(op==='search')return{more:false,hits:[{handle,title:'SYNTHETIC-PRIVATE-TITLE',snippet:'SYNTHETIC-PRIVATE-SNIPPET'}]};if(op==='page')return{handle,text:'SYNTHETIC-PRIVATE-PAGE',title:'SYNTHETIC-PRIVATE-TITLE'};throw Error('bad');}};
     window.remote=mountRemoteLibrary({root:document.querySelector('#root'),owner:'fixture-A',lang:'en',verifyOwner:async()=>window.validOwner,transport});
     window.remote.activate();
   });
   async function open(){
-    await page.locator('#remoteDevices button').first().click();
+    await page.locator('#remoteSearch').waitFor({state:'visible'});
     await page.locator('#remoteQuery').fill('SYNTHETIC-PRIVATE-QUERY');
     await page.locator('#remoteFind').click();
     await page.locator('#remoteHits button').click();
@@ -49,23 +49,31 @@ const root=path.resolve(__dirname,'..');
   await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});document.dispatchEvent(new Event('visibilitychange'));});
   await clear();
   await page.evaluate(()=>{delete document.hidden;document.dispatchEvent(new Event('visibilitychange'));});
-  await clear(); // no silent restoration
+  await page.locator('#remoteSearch').waitFor({state:'visible'});
+  // Authorized resume may restore only the query; no cached reader/page is permitted.
+  assert.equal(await page.locator('.remote-paper').textContent(),'');assert.equal(await page.locator('#remoteReader').isVisible(),false);
+  assert.equal(await page.getByText('SYNTHETIC-PRIVATE-PAGE',{exact:true}).count(),0);
   await page.evaluate(()=>window.remote.activate());await open();
   await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true})));
   await clear();
   await page.evaluate(()=>window.remote.activate());await open();
   await page.evaluate(()=>{window.validOwner=false;});
-  await page.locator('#remoteFind').click();
   await page.waitForFunction(()=>document.querySelector('#remoteQuery').value==='');
   await clear();
   await page.evaluate(()=>{window.validOwner=true;window.remote.activate();});
-  await page.locator('#remoteDevices button').last().click();
+  await page.locator('#remoteSearch').waitFor({state:'visible'});await page.locator('#remoteSettings').click();await page.locator('#remoteRevoke').click();
   await page.waitForFunction(()=>window.revoked===true);
   await clear();
   await page.goto('https://fixture.invalid/away');await page.goBack();
   assert.equal(await page.locator('#local-query').inputValue(),'LOCAL UNCHANGED');
   assert.equal(await page.getByText('SYNTHETIC-PRIVATE-PAGE',{exact:true}).count(),0);
-  assert.equal(await page.evaluate(()=>localStorage.length+sessionStorage.length),0);
+  const storage=await page.evaluate(()=>({local:Object.entries(localStorage),session:Object.entries(sessionStorage)}));assert.deepEqual(storage.local,[]);
+  for(const [key,value] of storage.session){
+    assert.match(key,/^lp:knowledge:remote-(?:selected:v1:|stop:v1:|view:v1:|view-owner:v1)/);
+    if(key.includes('remote-view:v1:')){const v=JSON.parse(value);assert.deepEqual(Object.keys(v).sort(),['field','limit','mode','offset','preferredMode','query'].sort());assert.ok(v.query.length<=180&&[25,50].includes(v.limit)&&Number.isSafeInteger(v.offset));}
+    else assert.match(value,/^(?:1|fixture-A|A)$/);
+    assert.doesNotMatch(value,/PRIVATE-PAGE|PRIVATE-SNIPPET|PRIVATE-TITLE|SYNTHETIC PAGE|SYNTHETIC SNIPPET|SYNTHETIC TITLE|SYNTHETIC PRIVATE FILE|blob:|claimSecret|ciphertext/i);
+  }
   assert.ok(!network.some(p=>p.startsWith('/api/')));
   assert.deepEqual(errors,[]);
   console.log('R1 independent mobile lifecycle: hidden/resume, BFCache pageshow, account switch, revoke, navigation Back, local sentinel and no storage/transfer passed');

@@ -1,0 +1,14 @@
+# Personal knowledge library: consistent UX and reload continuity (3.11.1146)
+
+## Acceptance requirements
+
+- Once an approved device is connected, show the search interface first on desktop and phone. Put registration, pairing, device list, connection diagnostics, and revoke actions inside a separate explicit settings view. The interface must not require technical knowledge for everyday reading.
+- Keep the same discover/search workflow: empty query browses the index, word or semantic filters and 25/50 page size, visible Russian metadata, truthful exact indexed counts and ranked/partial-result status, pagination, and a separate reader. Never present an unavailable or stale result as verified.
+- Accidental reload of the same tab restores its last successfully displayed query, field/mode, page size, and page offset after a **fresh authorized** local/remote session. Re-run the exact query against the current index; if the index changed, clamp to a valid page explicitly. A failed search must not replace the last successfully displayed view.
+- Use the prior approved device and account-bound key, not a new claim or SAS. Reload must not widen access. An explicitly authorized software upgrade can use `Library.cmd --resume-remote-existing` to restore only a valid previously sealed grant on the unlocked PC, preserving the old profile/index and approved phone. Fresh/manual-off/revoked profiles do not auto-enroll.
+- Store only the minimal same-tab search view parameters, locally in owner + PC/profile-scoped `sessionStorage`. Do not store results, snippets, page contents, opaque handles, file bytes, secrets, or tokens in the view record. Clear data on explicit disconnect/revoke, owner or profile change, invalid grant and signout. Hide/reload removes rendered protected content; authenticated fresh retrieval restores it. The relay receives only encrypted authorized request data; no plaintext query history is sent to an external service.
+- Original page view and whole-file download have separate explicit local consent and verified source integrity. Download is not automatic; the full-file feature remains disabled unless separately authorized. Never bypass revocation, PC lock policy, or user confirmation for a new scope.
+
+## Regression gates
+
+Synthetic HTTPS, real SQLite index and PC worker, real Chromium at desktop and phone sizes, prior deployed 3.11.1145 transport pin and current UI: verify cold registration, existing-only restore, reload of page 2 (25/50, same query and filter), no pairing prompt, profile/account isolation, invalid/revoked grant, index shrink, and explicit disconnect. Additionally verify Russian/Hebrew/English, RTL/dark theme, bounded 50-card wire response, image/file transfer gates, and historical local reader/lesson dialog regression. These tests are synthetic; a physical phone acceptance remains a distinct check.

@@ -154,6 +154,30 @@ async function main(){
     }
     assert.ok(png);
   }
+  if(!live){
+    // Real authenticated local bridge, same tab, persistent UI state only.
+    await p.selectOption('#engineField','title');
+    await p.selectOption('#enginePageSize','50');
+    await p.fill('#engineQuery','Reload Fixture');await p.click('#engineFind');
+    await p.waitForFunction(()=>document.querySelectorAll('#engineHits article').length===50&&!document.querySelector('#engineHits')?.hasAttribute('aria-busy'));
+    await p.click('#engineMore');
+    await p.waitForFunction(()=>document.querySelectorAll('#engineHits article').length===10&&!document.querySelector('#engineHits')?.hasAttribute('aria-busy'));
+    const stored=await p.evaluate(()=>{const k=Object.keys(sessionStorage).find(k=>k.startsWith('lp:knowledge:local-view:v1:'));return k?{key:k,value:JSON.parse(sessionStorage.getItem(k))}:null;});
+    assert.deepEqual(stored?.value,{query:'Reload Fixture',field:'title',mode:'hybrid',offset:50,limit:50});
+    active=false;await p.reload();await p.waitForSelector('#engineQuery');active=true;
+    await p.waitForFunction(()=>document.querySelector('#enginePageJump')?.value==='2'&&document.querySelectorAll('#engineHits article').length===10&&!document.querySelector('#engineHits')?.hasAttribute('aria-busy'));
+    assert.equal(await p.inputValue('#engineQuery'),'Reload Fixture');assert.equal(await p.inputValue('#engineField'),'title');assert.equal(await p.inputValue('#enginePageSize'),'50');assert.equal(await p.inputValue('#engineMode'),'lexical');
+    assert.ok(!(await p.isVisible('#engineCode')),'reload unexpectedly requested pairing');
+    // Simulate a previously valid page that no longer exists in current count.
+    await p.evaluate(({key,value})=>sessionStorage.setItem(key,JSON.stringify({...value,offset:500})),stored);
+    active=false;await p.reload();await p.waitForSelector('#engineQuery');active=true;
+    await p.waitForFunction(()=>document.querySelector('#enginePageJump')?.value==='2'&&document.querySelectorAll('#engineHits article').length===10&&!document.querySelector('#engineHits')?.hasAttribute('aria-busy'));
+    assert.match(await p.locator('#engineExplain').innerText(),/доступная страница/);
+    const clamped=await p.evaluate(k=>JSON.parse(sessionStorage.getItem(k)),stored.key);assert.equal(clamped.offset,50);
+    await p.locator('#engineDisconnect').evaluate(el=>el.click());
+    await p.waitForFunction(()=>!Object.keys(sessionStorage).some(k=>k.startsWith('lp:knowledge:local-view:v1:')));
+    console.log('local same-tab reload, profile-scoped query/filter/page/size restoration and clamp/disconnect cleanup passed');
+  }
   assert.deepEqual(violations,[]);
   console.log(JSON.stringify({pass:true,live,png,violations}));
 }

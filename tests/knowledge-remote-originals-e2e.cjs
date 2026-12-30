@@ -127,6 +127,32 @@ test('synthetic HTTPS R1c: verified page raster only, opt-in and interrupted tra
     const r=await fetch('/api/knowledge-remote/v1/devices',{method:'POST',headers:{'Content-Type':'application/json','X-LP-CSRF':a.csrf},body:'{}'});
     if(!r.ok)throw Error('fixture listing failed');return (await r.json()).devices;
   });}
+  async function closeReader(page){
+    const reader=page.locator('#remoteReader');
+    if(await reader.isVisible()){
+      await reader.getByRole('button',{name:'Close',exact:true}).click();
+      await reader.waitFor({state:'hidden'});
+    }
+  }
+  // Search preferences are now deliberately persisted per owner/device/profile.
+  // Permit only the exact approved fixture query in that six-field view; reject
+  // all source text, hashes, handles, metadata and other storage locations.
+  async function checkedStorage(page,allowedQueries){
+    const value=await page.evaluate(()=>({local:{...localStorage},session:{...sessionStorage},url:location.href}));
+    const prefix='lp:knowledge:remote-view:v1:'+encodeURIComponent(owner)+':';
+    for(const [key,raw] of Object.entries(value.session)){
+      if(!key.startsWith(prefix))continue;
+      assert.match(key.slice(prefix.length),/^[a-f0-9]{32}:[a-f0-9]{32}$/);
+      const view=JSON.parse(raw);assert.deepEqual(Object.keys(view).sort(),['field','limit','mode','offset','preferredMode','query']);
+      assert.ok(allowedQueries.includes(view.query),'unexpected saved view query');
+      assert.ok(['','all','text','title','author'].includes(view.field));assert.ok(['lexical','semantic','hybrid'].includes(view.mode));assert.ok(['lexical','semantic','hybrid'].includes(view.preferredMode));
+      assert.ok([25,50].includes(view.limit));assert.ok(Number.isSafeInteger(view.offset)&&view.offset>=0&&view.offset<=1000000&&view.offset%view.limit===0);
+      // Remove only the explicitly allowed synthetic query from a copy, not
+      // actual browser data; other fields still checked for plaintext markers.
+      value.session[key]=JSON.stringify({...view,query:''});
+    }
+    return JSON.stringify(value);
+  }
   async function pairAndOpen(page){
     console.log('R1 fixture: independent pairing');
     await page.locator('#remoteRefresh').click();
@@ -143,6 +169,7 @@ test('synthetic HTTPS R1c: verified page raster only, opt-in and interrupted tra
   }
   async function searchAndOpen(page){
     console.log('R1 fixture: authenticated search');
+    await closeReader(page);
     await page.locator('#remoteQuery').fill(markers[2]);await page.locator('#remoteFind').click();
     await page.locator('#remoteHits .open').first().waitFor({state:'visible',timeout:35000});
     assert.equal(await page.locator('#remoteHits .open').first().innerText(),markers[0]);
@@ -237,17 +264,17 @@ test('synthetic HTTPS R1c: verified page raster only, opt-in and interrupted tra
     assert.equal(await mobile.page.locator('#remoteOriginalImage').getAttribute('src'),null);
     // Re-enable, then simulate visibility lifecycle and require image teardown.
     await cmd('render_allow',{allowed:true});
-    await mobile.page.reload();await mobile.page.getByRole('button',{name:'Open secure reading',exact:true}).click();
+    await mobile.page.reload();
     await mobile.page.locator('#remoteQuery').waitFor({state:'visible',timeout:45000});await searchAndOpen(mobile.page);
     await pauseTransfer();await mobile.page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pagehide')));await release();
     assert.equal(await mobile.page.locator('#remoteOriginalImage').getAttribute('src'),null);
-    await mobile.page.reload();await mobile.page.getByRole('button',{name:'Open secure reading',exact:true}).click();
+    await mobile.page.reload();
     await mobile.page.locator('#remoteQuery').waitFor({state:'visible',timeout:45000});await searchAndOpen(mobile.page);
     await pauseTransfer();await cmd('revoke_phone',{phoneId:phoneMobile});await release();
     await mobile.page.locator('#remoteQuery').waitFor({state:'hidden',timeout:45000});
     assert.equal(await mobile.page.locator('#remoteOriginalImage').getAttribute('src'),null);
     await cmd('disable');
-    const storage=await mobile.page.evaluate(()=>JSON.stringify({local:{...localStorage},session:{...sessionStorage},url:location.href}));
+    const storage=await checkedStorage(mobile.page,['',markers[2]]);
     assert.ok(!leaked(storage));assert.equal(await mobile.page.locator('a[download]').count(),0);
     enabled=false;
     checkRegistryContents();

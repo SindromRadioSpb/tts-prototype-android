@@ -27,7 +27,12 @@ with tempfile.TemporaryDirectory() as tmp:
         text=('שורה אחת\nתעשיית הנייר בישראל\nשורה שלישית\n'+'ספר ספר ספר\n'*300+
               'פתחתי סֵפֶר חדש.\nהוא סַפָּר מנוסה.').encode('utf8')
         (root/'test.txt').write_bytes(text)
-        catalog.write_text('status;id;local;sha256;title;author\nsaved;abc;test.txt;'+digest(text)+';Example;Writer\n',encoding='utf8')
+        rows=['status;id;local;sha256;title;author','saved;abc;test.txt;'+digest(text)+';Example;Writer']
+        # Unique tiny documents for real exact local pagination/reload tests.
+        for n in range(60):
+            name=f'reload-{n:02}.txt';body=f'Synthetic reload fixture document number {n:02}'.encode('utf8')
+            (root/name).write_bytes(body);rows.append(f'saved;reload{n};{name};{digest(body)};Reload Fixture {n:02};Synthetic')
+        catalog.write_text('\n'.join(rows)+'\n',encoding='utf8')
         with contextlib.closing(connect(data)) as db:
             for path,sha,row in refresh(db,data,catalog):
                 task=(root,path,sha,False)

@@ -2402,6 +2402,7 @@ require('./auth/knowledge-remote.cjs').mount(app, {
   enabled:()=>process.env.KNOWLEDGE_REMOTE_ENABLED==='1' && knowledgeRemoteAccounts().length>0 &&
     knowledgeRemoteOrigin()==='https://linguistpro.kolosei.com',
   allowedAccounts:knowledgeRemoteAccounts,
+  fileEnabled:()=>process.env.KNOWLEDGE_REMOTE_FILE_ENABLED==='1',
   origin:knowledgeRemoteOrigin,
   requireUser,requireCsrf,rawParser:bodyParser.raw,
   registry:require('./db/knowledgeRemoteRepo').createRegistry({getDb:()=>require('./db/sqlite').getDb()}),

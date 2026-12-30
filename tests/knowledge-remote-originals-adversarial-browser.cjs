@@ -39,7 +39,7 @@ const chunks=Array.from({length:manifest.count},(_,i)=>({transferId,index:i,base
         window.calls.push({op,args});
         if(!active)throw Error('offline');
         if(op==='status'){if(window.serverRevoked)throw Error('revoked');return {canRender:!window.deny};}
-        if(op==='search')return {hits:[{handle,title:'SYNTHETIC TITLE',snippet:'SYNTHETIC SNIPPET'}]};
+        if(op==='search')return {more:false,hits:[{handle,title:'SYNTHETIC TITLE',snippet:'SYNTHETIC SNIPPET'}]};
         if(op==='page')return {handle,text:'SYNTHETIC PAGE',title:'SYNTHETIC TITLE',canRender:!window.deny};
         if(op==='original_start')return manifest;
         if(op==='original_chunk'){
@@ -52,7 +52,7 @@ const chunks=Array.from({length:manifest.count},(_,i)=>({transferId,index:i,base
     window.remote=mountRemoteLibrary({root:document.querySelector('#root'),owner:'A',lang:'en',verifyOwner:async()=>window.ownerValid,transport});window.remote.activate();
   },{manifest,chunks});
   async function connectPage(){
-    await page.locator('#remoteDevices button').first().click();await page.locator('#remoteQuery').fill('fixture');await page.locator('#remoteFind').click();await page.locator('#remoteHits button').click();await page.locator('#remoteReader').waitFor({state:'visible'});
+    await page.locator('#remoteSearch').waitFor({state:'visible'});await page.locator('#remoteQuery').fill('fixture');await page.locator('#remoteFind').click();await page.locator('#remoteHits button').click();await page.locator('#remoteReader').waitFor({state:'visible'});
   }
   async function show(){
     await page.locator('#remoteOriginal').click();await page.locator('#remoteOriginalImage').waitFor({state:'visible'});
@@ -86,12 +86,18 @@ const chunks=Array.from({length:manifest.count},(_,i)=>({transferId,index:i,base
   assert.equal(await page.evaluate(()=>window.created.length),before);await scrubbed();
   await page.evaluate(()=>{delete document.hidden;window.delay=false;window.remote.activate();});await connectPage();await show();
   await page.evaluate(()=>{window.ownerValid=false;});
-  await page.locator('#remoteFind').click();await page.waitForFunction(()=>document.querySelector('#remoteQuery').value==='');await scrubbed();
+  await page.waitForFunction(()=>document.querySelector('#remoteQuery').value==='');await scrubbed();
   await page.evaluate(()=>{window.ownerValid=true;window.deny=true;window.remote.activate();});await connectPage();assert.equal(await page.locator('#remoteOriginal').isDisabled(),true);
   await page.goto('https://fixture.invalid/away');await page.goBack();
   assert.equal(await page.locator('#remoteOriginalImage').count(),0);
   assert.equal(await page.locator('#local').textContent(),'LOCAL SENTINEL');
-  assert.equal(await page.evaluate(()=>localStorage.length+sessionStorage.length),0);
+  const storage=await page.evaluate(()=>({local:Object.entries(localStorage),session:Object.entries(sessionStorage)}));assert.deepEqual(storage.local,[]);
+  for(const [key,value] of storage.session){
+    assert.match(key,/^lp:knowledge:remote-(?:selected:v1:|stop:v1:|view:v1:|view-owner:v1)/);
+    if(key.includes('remote-view:v1:')){const v=JSON.parse(value);assert.deepEqual(Object.keys(v).sort(),['field','limit','mode','offset','preferredMode','query'].sort());assert.ok(v.query.length<=180&&[25,50].includes(v.limit)&&Number.isSafeInteger(v.offset));}
+    else assert.match(value,/^(?:1|fixture-A|A)$/);
+    assert.doesNotMatch(value,/PRIVATE-PAGE|PRIVATE-SNIPPET|PRIVATE-TITLE|SYNTHETIC PAGE|SYNTHETIC SNIPPET|SYNTHETIC TITLE|SYNTHETIC PRIVATE FILE|blob:|claimSecret|ciphertext/i);
+  }
   assert.ok(!network.some(p=>p.startsWith('/api/')));assert.deepEqual(errors,[]);
   console.log('R1c independent Chromium mobile original: verified Blob, text return, BFCache/hide/delayed reply/account switch, disabled opt-in, Back, URL revocation passed');
  }finally{await browser.close();}
