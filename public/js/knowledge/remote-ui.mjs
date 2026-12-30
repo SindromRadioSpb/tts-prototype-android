@@ -295,7 +295,7 @@ export function mountRemoteLibrary({root,owner,lang='ru',verifyOwner=async()=>fa
           claimStatus.textContent=status.textContent=t.replaceAvailable+' (PC …'+err.conflict.pcId.slice(-8)+')';
         }else{
           clearOrphan();
-          claimStatus.textContent=status.textContent=err.message==='profile-conflict'?t.replaceUnavailable:err.message==='replace-stale'?t.replaceStale:err.message==='revoked'||err.message==='expired'?t.claimRejected:err.message==='offline'?t.claimOffline:err.message==='account'?t.hidden:t.claimNetwork;
+          claimStatus.textContent=status.textContent=err.message==='profile-conflict'?t.replaceUnavailable+(idPattern.test(err.conflict?.pcId||'')?' (PC …'+err.conflict.pcId.slice(-8)+')':''):err.message==='replace-stale'?t.replaceStale:err.message==='revoked'||err.message==='expired'?t.claimRejected:err.message==='offline'?t.claimOffline:err.message==='account'?t.hidden:t.claimNetwork;
         }
         claimRetry.hidden=false;
       }

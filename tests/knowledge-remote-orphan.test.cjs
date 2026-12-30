@@ -23,7 +23,7 @@ async function fixture(fn,single=true){
    return {pcId,profileId,send,async start(){const x=await send('/pc/claim-start',{pcId,profileId,accountBinding:binding(auth.user.id),publicKey,claimHash:sha(Buffer.from(claimSecret,'base64url'))});assert.equal(x.status,200);return {pcId,claimId:x.body.claimId,claimSecret}},async restore(){const b={pcId,profileId,accountBinding:binding(auth.user.id),generation:1};const ch=await send('/pc/restore-challenge',b);assert.equal(ch.status,200);assert.equal((await send('/pc/restore',{...b,challenge:ch.body.challenge})).status,200);}};
  }
  async function register(p,auth=A){const b=await p.start();assert.equal((await req('/claim',b,auth)).status,200);assert.equal((await p.send('/pc/poll',{})).body.events[0].kind,'claim');assert.equal((await p.send('/pc/claim-approve',{claimId:b.claimId})).status,200);}
- await fn({pc,req,register,registry,advance:n=>t+=n,restart:()=>{relay=make()},sessions});
+ await fn({pc,req,register,registry,advance:n=>t+=n,restart:()=>{relay=make()},parallel:()=>{const previous=relay,next=make();return which=>{relay=which===0?previous:next}},sessions});
  }finally{await new Promise(res=>db.close(res));}
 }
 const replace=(b,old)=>({...b,oldPcId:old.pcId,oldGeneration:1});
@@ -93,4 +93,16 @@ test('multi-relay deployment must never offer orphan replacement',()=>fixture(as
  assert.equal((await f.req('/claim',b)).body.conflict.canReplace,false);
  assert.equal((await f.req('/claim/replace-orphan',replace(b,old))).body.error,'KR_REPLACE_STALE');
  assert.ok(await f.registry.get(old.pcId));
+},false));
+
+test('production-default OFF prevents cross-relay replacement during overlapping deployment',()=>fixture(async f=>{
+ const old=f.pc();await f.register(old);
+ const choose=f.parallel();
+ choose(1);f.advance(61_000);
+ const next=f.pc(old.profileId),b=await next.start();
+ choose(0);assert.equal((await old.send('/pc/poll',{})).status,200);
+ choose(1);const res=await f.req('/claim',b);assert.equal(res.body.conflict.canReplace,false);
+ assert.equal((await f.req('/claim/replace-orphan',replace(b,old))).body.error,'KR_REPLACE_STALE');
+ assert.ok(await f.registry.get(old.pcId));assert.equal(await f.registry.get(next.pcId),null);
+ choose(0);assert.equal((await old.send('/pc/poll',{})).status,200);
 },false));

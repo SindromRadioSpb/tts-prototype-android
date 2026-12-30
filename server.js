@@ -2404,7 +2404,8 @@ require('./auth/knowledge-remote.cjs').mount(app, {
   allowedAccounts:knowledgeRemoteAccounts,
   // Orphan recovery requires one authoritative relay process. Disable when
   // scaling replicas: a process cannot infer the liveness of another relay.
-  singleRelay:()=>process.env.KNOWLEDGE_REMOTE_MULTI_RELAY!=='1' &&
+  singleRelay:()=>process.env.KNOWLEDGE_REMOTE_ORPHAN_RECOVERY_ENABLED==='1' &&
+    process.env.KNOWLEDGE_REMOTE_MULTI_RELAY!=='1' &&
     !require('node:cluster').isWorker &&
     (process.env.WEB_CONCURRENCY===undefined||process.env.WEB_CONCURRENCY==='1'),
   fileEnabled:()=>process.env.KNOWLEDGE_REMOTE_FILE_ENABLED==='1',
