@@ -131,17 +131,41 @@ class Originals(unittest.TestCase):
     def test_document_info_active_pages_and_verified_source(self):
         data={'owner':'owner','sha256':self.sha[self.pdf]}
         with contextlib.closing(connect(self.data)) as db,db:
-            append_page(db,self.sha[self.pdf],1,'pdf:2',None,'',1)
+            held=append_page(db,self.sha[self.pdf],1,'pdf:2',None,'',1)
             pid=append_page(db,self.sha[self.pdf],2,'pdf:3',None,'Old',0)
             db.execute('UPDATE pages SET active=0 WHERE pid=?',(pid,))
         status,_,body=self.request('document-info',data)
         result=json.loads(body)
         self.assertEqual(status,200)
-        self.assertEqual(set(result),{'ok','sha256','documentId','editionId','count','firstAnchor','sourceVerified'})
+        self.assertEqual(set(result),{'ok','sha256','documentId','editionId','count','firstAnchor','sourceVerified','snapshotSha256'})
         self.assertEqual((result['count'],result['firstAnchor'],result['sourceVerified']),(2,'pdf:1',True))
         self.assertTrue(json.loads(self.request('page',dict(self.target(),anchor='pdf:2'))[2])['needsOcr'])
+        fingerprint=result['snapshotSha256']
+        self.assertRegex(fingerprint,r'^[0-9a-f]{64}$')
+        self.assertEqual(json.loads(self.request('document-info',data)[2])['snapshotSha256'],fingerprint)
+        # An inactive historical row never contributes to the active snapshot.
+        with contextlib.closing(connect(self.data)) as db,db:
+            db.execute("UPDATE pages SET body='Historical text corrected' WHERE pid=?",(pid,))
+        self.assertEqual(json.loads(self.request('document-info',data)[2])['snapshotSha256'],fingerprint)
+        # An active held-OCR row must contribute, even though it is not exposed
+        # as usable page text. The indexed raw text can change in place without
+        # changing the original file SHA, locator, revision or count.
+        with contextlib.closing(connect(self.data)) as db,db:
+            db.execute("UPDATE pages SET body='Held OCR changed' WHERE pid=?",(held,))
+        status,_,changed_body=self.request('document-info',data)
+        changed=json.loads(changed_body)
+        self.assertEqual(status,200)
+        self.assertRegex(changed['snapshotSha256'],r'^[0-9a-f]{64}$')
+        self.assertNotEqual(changed['snapshotSha256'],fingerprint)
+        self.assertEqual({k:v for k,v in changed.items() if k!='snapshotSha256'},
+                         {k:v for k,v in result.items() if k!='snapshotSha256'})
+        self.assertEqual(hashlib.sha256(self.pdf.read_bytes()).hexdigest(),result['sha256'])
+        self.assertNotIn('Held OCR changed',changed_body.decode())
+        self.assertNotIn(str(self.source),changed_body.decode())
         self.write_catalog(exclude=self.pdf)
-        self.assertFalse(json.loads(self.request('document-info',data)[2])['sourceVerified'])
+        unavailable=json.loads(self.request('document-info',data)[2])
+        self.assertFalse(unavailable['sourceVerified'])
+        self.assertNotIn('snapshotSha256',unavailable)
         self.assertEqual(self.request('document-info',dict(data,path='/arbitrary'))[0],400)
         self.assertEqual(self.request('document-info',data,token='wrong')[0],401)
 
