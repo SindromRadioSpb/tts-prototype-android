@@ -1,5 +1,6 @@
 import { remoteStrings } from './remote-strings.mjs';
 import { requestLesson } from './lesson.mjs';
+import { fileManifest } from './remote-file-crypto.mjs';
 import { fetchRemoteOriginal } from './remote-original.mjs';
 import { createRemoteTransport } from './remote-transport.mjs';
 
@@ -67,24 +68,35 @@ export function mountRemoteLibrary({root,owner,lang='ru',verifyOwner=async()=>fa
   const originalProgress=el('progress','',{id:'remoteOriginalProgress','aria-label':t.originalStatus,max:1,value:0});originalProgress.hidden=true;
   const originalStatus=el('p','',{id:'remoteOriginalStatus',role:'status','aria-live':'polite'});
   const originalImage=el('img','',{id:'remoteOriginalImage',alt:t.original,decoding:'async',class:'remote-original-image'});originalImage.hidden=true;
-  const closePage=button(t.close,()=>clearPage());readButtons.append(previousPage,nextPage,continuePage,study,original,originalText,originalCancel,closePage);
-  read.append(readTitle,locator,readButtons,originalProgress,originalStatus,originalImage,paper,studyStatus,el('small',t.scope));
+  const filePrepare=button(t.filePrepare,()=>prepareFile(),{id:'remoteFilePrepare'});filePrepare.disabled=true;
+  const fileBox=el('section','',{class:'remote-file-box',id:'remoteFileBox'});fileBox.hidden=true;
+  const fileInfo=el('p','',{id:'remoteFileManifest',dir:'auto'}),fileConsent=el('p',t.fileConsent);
+  const fileStatus=el('p','',{id:'remoteFileStatus',role:'status','aria-live':'polite'});
+  const fileProgress=el('progress','',{id:'remoteFileProgress','aria-label':t.fileProgress,max:1,value:0});fileProgress.hidden=true;
+  const fileConfirm=button(t.fileConfirm,()=>confirmFile(),{id:'remoteFileConfirm',class:'primary'});fileConfirm.hidden=true;
+  const fileCancel=button(t.fileCancel,()=>clearFile('fileCancelled'),{id:'remoteFileCancel'});
+  const fileSave=button(t.fileSave,()=>saveFile(),{id:'remoteFileSave',class:'primary'});fileSave.hidden=true;
+  const fileActions=el('div','',{class:'actions'});fileActions.append(fileConfirm,fileSave,fileCancel);fileBox.append(fileInfo,fileConsent,fileStatus,fileProgress,fileActions);
+  const fileHint=el('small','',{id:'remoteFileHint'});
+  const closePage=button(t.close,()=>clearPage());readButtons.append(previousPage,nextPage,continuePage,study,original,originalText,originalCancel,filePrepare,closePage);
+  read.append(readTitle,locator,readButtons,originalProgress,originalStatus,originalImage,fileHint,fileBox,paper,studyStatus,el('small',t.scope));
   panel.append(head,status,devicesBox,claim,pairBox,resultsBox,read);
   let lessonOpened=false,selection=null,renderCapable=false,rasterEpoch=0,rasterFlight=null,imageURL='';
+  let fileCapable=false,fileEpoch=0,fileFlight=null,filePrepared=null,fileResult=null,fileUrl='',fileTimer=null,fileCancelFlight=null;
   let active=false,destroyed=false,epoch=0,searchEpoch=0,pageEpoch=0,selected=null,current=null,offset=0,lastQuery=null,limit=25,timer=null,operation=null;
   const own=async e=>{if(!active||destroyed||e!==epoch)return false;let ok=false;try{ok=!document.hidden&&await verifyOwner()&&!document.hidden;}catch{}if(!ok&&e===epoch&&active&&!destroyed)scrub('hidden');return ok&&e===epoch&&!destroyed&&active;};
   function renderAllowed(){return !!current&&current.canRender===true&&renderCapable===true&&handleOk(current.handle);}
-  function updateOriginal(){const allowed=renderAllowed();original.disabled=!allowed||!!rasterFlight||!!imageURL;if(current&&!allowed&&!imageURL)originalStatus.textContent=t.originalDisabled;}
+  function updateOriginal(){const allowed=renderAllowed();original.disabled=!allowed||!!rasterFlight||!!imageURL||!!fileFlight||!!fileCancelFlight||!!filePrepared||!!fileResult;if(current&&!allowed&&!imageURL)originalStatus.textContent=t.originalDisabled;}
   function clearRaster(reason=''){
     rasterEpoch++;originalImage.hidden=true;originalImage.removeAttribute?.('src');if(imageURL)URL.revokeObjectURL(imageURL);imageURL='';
     originalCancel.hidden=originalProgress.hidden=originalText.hidden=true;originalProgress.value=0;paper.hidden=false;
     study.hidden=!verifiedSource(current);studyStatus.hidden=false;originalStatus.textContent=reason?t[reason]||t.originalUnavailable:'';updateOriginal();
   }
-  function clearPage(){clearRaster();if(lessonOpened){const d=document.getElementById('lessonDialog');if(d?.open)d.close();d?.replaceChildren();d?.remove();lessonOpened=false;}study.hidden=true;studyStatus.textContent='';selection=null;pageEpoch++;current=null;original.disabled=true;originalStatus.textContent='';read.hidden=true;readTitle.textContent=locator.textContent=paper.textContent='';}
+  function clearPage(){clearFile('',true);clearRaster();if(lessonOpened){const d=document.getElementById('lessonDialog');if(d?.open)d.close();d?.replaceChildren();d?.remove();lessonOpened=false;}study.hidden=true;studyStatus.textContent='';selection=null;pageEpoch++;current=null;original.disabled=filePrepare.disabled=true;originalStatus.textContent=fileHint.textContent='';read.hidden=true;readTitle.textContent=locator.textContent=paper.textContent='';}
   function clearSearch(){searchEpoch++;clearPage();query.value='';hits.replaceChildren();count.textContent='';pagination.hidden=true;lastQuery=null;offset=0;resultsBox.hidden=true;}
   function scrub(reason='',end=true){
     epoch++;clearTimeout(timer);timer=null;operation?.abort();operation=null;
-    selected=null;renderCapable=false;clearSearch();pairBox.replaceChildren();pairBox.hidden=true;
+    selected=null;renderCapable=fileCapable=false;clearSearch();pairBox.replaceChildren();pairBox.hidden=true;
     pcId.value=claimId.value=claimSecret.value=claimPack.value='';claim.open=false;list.replaceChildren();
     refresh.disabled=claimSubmit.disabled=false;status.textContent=reason?t[reason]||t.unavailable:'';
     if(end)client.close?.();
@@ -147,11 +159,11 @@ export function mountRemoteLibrary({root,owner,lang='ru',verifyOwner=async()=>fa
     scrub();const e=epoch;operation=new AbortController();selected=d;status.textContent=t.wait;
     try{if(!await own(e))return;await client.connect(d,{signal:operation.signal});if(!await own(e))return;
       const info=await client.request('status',{}, {signal:operation.signal});if(!await own(e))return;
-      semanticAvailability(info);renderCapable=info?.canRender===true;status.textContent=t.connected;resultsBox.hidden=false;query.focus();schedule(e);
+      semanticAvailability(info);renderCapable=info?.canRender===true;fileCapable=info?.canDownload===true;status.textContent=t.connected;resultsBox.hidden=false;query.focus();schedule(e);
     }catch(err){if(e===epoch)scrub(err.message==='revoked'?'revoked':err.message==='offline'?'offline':err.message==='expired'?'expired':'unavailable');}
   }
   function semanticAvailability(info){const supported=info?.semanticAvailable===true;mode.options[1].disabled=mode.options[2].disabled=!supported;if(!supported)mode.value='lexical';}
-  function schedule(e){clearTimeout(timer);timer=setTimeout(async()=>{try{if(!await own(e))return;if(rasterFlight){schedule(e);return;}const info=await client.request('status',{}, {signal:operation.signal});if(await own(e)){renderCapable=info?.canRender===true;semanticAvailability(info);if(!renderCapable&&current)clearRaster('originalDisabled');else updateOriginal();schedule(e);}}catch(err){if(e===epoch)scrub(err.message==='revoked'?'revoked':err.message==='offline'?'offline':err.message==='expired'?'expired':'unavailable');}},15000);}
+  function schedule(e){clearTimeout(timer);timer=setTimeout(async()=>{try{if(!await own(e))return;if(rasterFlight||fileFlight){schedule(e);return;}const info=await client.request('status',{}, {signal:operation.signal});if(await own(e)){renderCapable=info?.canRender===true;fileCapable=info?.canDownload===true;semanticAvailability(info);if(!fileCapable&&current)clearFile('',true);else updateFile();if(!renderCapable&&current)clearRaster('originalDisabled');else updateOriginal();schedule(e);}}catch(err){if(e===epoch)scrub(err.message==='revoked'?'revoked':err.message==='offline'?'offline':err.message==='expired'?'expired':'unavailable');}},15000);}
   function showHit(hit){
     if(!handleOk(hit?.handle))return null;
     const item=el('article','',{class:'engine-result remote-result'});
@@ -166,7 +178,7 @@ export function mountRemoteLibrary({root,owner,lang='ru',verifyOwner=async()=>fa
     try{if(!await own(e))return;const r=await client.request('search',{...spec,offset:at},{signal:operation.signal});
       if(!await own(e)||id!==searchEpoch)return;if(!Array.isArray(r?.hits)||r.hits.length>limit)throw Error('invalid');
       lastQuery=spec;offset=at;hits.replaceChildren(...r.hits.map(showHit).filter(Boolean));
-      count.textContent=r.hits.length?t.results+' '+String(at+1)+'–'+String(at+r.hits.length)+(r.totalExact===true?' / '+r.total:' · '+t.partial):t.none;
+      const actual=['lexical','hybrid','semantic'].includes(r.mode)?r.mode:null;count.textContent=(r.hits.length?t.results+' '+String(at+1)+'–'+String(at+r.hits.length)+(r.totalExact===true?' / '+r.total:' · '+t.partial):t.none)+(actual?' · '+t.actualMode+': '+t[actual]+(actual!==spec.mode?' ('+t.requestedMode+': '+t[spec.mode]+')':''):'');
       pageIndex.textContent=t.page+' '+(Math.floor(at/limit)+1);prev.disabled=at===0;next.disabled=r.more!==true||at+limit>500;pagination.hidden=prev.disabled&&next.disabled;
     }catch(err){if(e===epoch&&id===searchEpoch)scrub(err.message==='revoked'?'revoked':err.message==='offline'?'offline':err.message==='expired'?'expired':'unavailable');}
   }
@@ -175,12 +187,12 @@ export function mountRemoteLibrary({root,owner,lang='ru',verifyOwner=async()=>fa
     if(!handleOk(handle)||!selected)return;const e=epoch;clearPage();const id=pageEpoch;
     try{if(!await own(e))return;const r=await client.request('page',{handle},{signal:operation.signal});
       if(!await own(e)||id!==pageEpoch)return;if(typeof r?.text!=='string'||r.text.length>120000)throw Error('invalid');
-      current=r;updateOriginal();const source=verifiedSource(r);study.hidden=!source;studyStatus.textContent=source?t.studyNote:t.unsupported;readTitle.textContent=textOf(r.title)||t.page;locator.textContent=[r.physical?t.page+' '+r.physical:'',textOf(r.printed),r.needsOcr?t.ocr:''].filter(Boolean).join(' · ');paper.textContent=r.text;
+      current=r;updateOriginal();updateFile();const source=verifiedSource(r);study.hidden=!source;studyStatus.textContent=source?t.studyNote:t.unsupported;readTitle.textContent=textOf(r.title)||t.page;locator.textContent=[r.physical?t.page+' '+r.physical:'',textOf(r.printed),r.needsOcr?t.ocr:''].filter(Boolean).join(' · ');paper.textContent=r.text;
       previousPage.disabled=!handleOk(r.prev);nextPage.disabled=!handleOk(r.next);continuePage.hidden=!handleOk(r.continuation);read.hidden=false;paper.focus();
     }catch(err){if(e===epoch&&id===pageEpoch)scrub(err.message==='revoked'?'revoked':err.message==='offline'?'offline':err.message==='expired'?'expired':'unavailable');}
   }
   async function openOriginal(){
-    if(!renderAllowed()||rasterFlight||imageURL||!operation)return;
+    if(!renderAllowed()||rasterFlight||imageURL||fileFlight||fileCancelFlight||filePrepared||fileResult||!operation)return;
     const item=current,e=epoch,id=++rasterEpoch,signal=operation.signal;
     const flight={};rasterFlight=flight;original.disabled=true;originalCancel.hidden=originalProgress.hidden=false;originalText.hidden=true;originalProgress.max=1;originalProgress.value=0;originalStatus.textContent=t.originalStatus;
     const stillCurrent=async()=>id===rasterEpoch&&item===current&&renderAllowed()&&await own(e)&&id===rasterEpoch&&item===current;
@@ -199,6 +211,56 @@ export function mountRemoteLibrary({root,owner,lang='ru',verifyOwner=async()=>fa
       clearRaster(err.message==='original-cancelled'?'originalCancelled':'originalUnavailable');
     }finally{if(rasterFlight===flight){rasterFlight=null;updateOriginal();if(e===epoch&&active&&!destroyed&&!document.hidden)schedule(e);}}
   }
+  function fileAllowed(){return !!current&&current.canDownload===true&&fileCapable===true&&handleOk(current.handle);}
+  function updateFile(){filePrepare.disabled=!fileAllowed()||!!fileFlight||!!fileCancelFlight||!!rasterFlight||!!filePrepared||!!fileResult;fileHint.textContent=current&&!fileAllowed()?t.fileDisabled:'';}
+  function clearFile(reason='',cancel=true){
+    const old=filePrepared,running=fileFlight,e=epoch,signal=operation?.signal;fileEpoch++;filePrepared=fileResult=null;
+    clearTimeout(fileTimer);fileTimer=null;if(fileUrl){URL.revokeObjectURL(fileUrl);fileUrl='';}
+    fileInfo.textContent='';fileConsent.hidden=true;fileProgress.hidden=fileConfirm.hidden=fileSave.hidden=true;fileProgress.value=0;fileSave.disabled=false;
+    fileBox.hidden=!reason;fileStatus.textContent=reason?t[reason]||t.fileFailed:'';
+    fileCancel.hidden=!!reason;updateFile();updateOriginal();
+    if(cancel&&old&&!running&&signal&&!signal.aborted&&!document.hidden&&active&&!destroyed&&e===epoch&&typeof client.cancelFile==='function'){const pending={};fileCancelFlight=pending;updateFile();updateOriginal();client.cancelFile(old.transferId,{signal}).catch(()=>{}).finally(()=>{if(fileCancelFlight===pending){fileCancelFlight=null;updateFile();updateOriginal();}});}
+  }
+  function showFileManifest(m){fileBox.hidden=false;fileInfo.textContent=m.filename+' · '+new Intl.NumberFormat(lang).format(m.totalBytes)+' B';fileInfo.dir='auto';fileConsent.hidden=false;fileStatus.textContent='';fileConfirm.hidden=false;fileCancel.hidden=false;fileProgress.hidden=fileSave.hidden=true;}
+  async function prepareFile(){
+    if(!fileAllowed()||fileFlight||fileCancelFlight||rasterFlight||filePrepared||fileResult||!operation)return;
+    clearFile('',false);const item=current,e=epoch,id=fileEpoch,signal=operation.signal,flight={};fileFlight=flight;updateFile();updateOriginal();
+    fileBox.hidden=false;fileCancel.hidden=false;fileStatus.textContent=t.filePreparing;
+    try{if(!await own(e)||id!==fileEpoch||item!==current)return;const raw=await client.request('file_prepare',{handle:item.handle},{signal});let m;try{m=fileManifest(raw);}catch(error){if(typeof raw?.transferId==='string'&&idPattern.test(raw.transferId)&&e===epoch&&!signal.aborted&&!document.hidden)await client.cancelFile(raw.transferId,{signal});throw error;}
+      if(!await own(e)||id!==fileEpoch||item!==current||!fileAllowed()){if(e===epoch&&!signal.aborted&&!document.hidden)await client.cancelFile(m.transferId,{signal});return;}
+      if(Date.now()>=m.expiresAt*1000)throw Error('file-expired');filePrepared=m;showFileManifest(m);
+    }catch(err){if(e===epoch&&id===fileEpoch&&item===current){if(['account','revoked','offline','expired','unavailable'].includes(err.message))scrub(err.message==='account'?'hidden':err.message);else clearFile(err.message==='file-expired'?'fileExpired':'fileFailed');}}
+    finally{if(fileFlight===flight){fileFlight=null;updateFile();updateOriginal();}}
+  }
+  async function confirmFile(){
+    const m=filePrepared,item=current,e=epoch,id=fileEpoch;if(!m||!item||fileFlight||fileCancelFlight||rasterFlight||!fileAllowed()||!operation)return;
+    const flight={},signal=operation.signal;fileFlight=flight;fileConfirm.hidden=true;fileConsent.hidden=true;fileProgress.hidden=false;fileProgress.max=m.totalBytes;fileProgress.value=0;fileStatus.textContent=t.fileProgress;
+    updateFile();updateOriginal();const isCurrent=()=>id===fileEpoch&&item===current&&fileAllowed()&&e===epoch&&!document.hidden&&active&&!destroyed;const stillCurrent=async()=>isCurrent()&&await own(e)&&isCurrent();
+    try{if(!await stillCurrent())return;const result=await client.downloadFile(m,{signal,stillCurrent,isCurrent,onProgress(done,total){if(id!==fileEpoch||item!==current)return;fileProgress.max=total;fileProgress.value=done;fileStatus.textContent=t.fileProgress+' '+new Intl.NumberFormat(lang).format(done)+' / '+new Intl.NumberFormat(lang).format(total)+' B';}});
+      if(!await stillCurrent())return;if(!(result?.blob instanceof Blob)||result.blob.type!=='application/octet-stream'||result.blob.size!==m.totalBytes||result.filename!==m.filename||result.totalBytes!==m.totalBytes||result.sha256!==m.sha256)throw Error('file-invalid');
+      filePrepared=null;fileResult=result;fileProgress.hidden=true;fileSave.hidden=false;fileStatus.textContent=t.fileVerified;
+    }catch(err){if(e===epoch&&id===fileEpoch&&item===current){if(['account','revoked','offline','expired','unavailable','file-transport','file-hash','file-invalid','file-expired'].includes(err.message)){scrub(err.message==='account'?'hidden':err.message==='file-expired'?'fileExpired':err.message==='file-hash'||err.message==='file-invalid'||err.message==='file-transport'?'fileFailed':err.message);return;}clearFile(err.message==='file-cancelled'?'fileCancelled':err.message==='file-expired'?'fileExpired':'fileFailed',false);}}
+    finally{if(fileFlight===flight){fileFlight=null;updateFile();updateOriginal();if(e===epoch&&active&&!destroyed&&!document.hidden)schedule(e);}}
+  }
+  async function saveFile(){
+    const result=fileResult,e=epoch,id=fileEpoch,signal=operation?.signal;if(!result||!fileAllowed()||!active||destroyed||document.hidden||!signal||fileSave.disabled)return;
+    fileSave.disabled=true;fileStatus.textContent=t.fileRecheck;
+    try{
+      // Revalidate both the current browser owner and the active PC grant. No
+      // cached authorization can deliver a verified file after an account switch.
+      if(!await own(e)||id!==fileEpoch||result!==fileResult)return;
+      const live=await client.request('status',{}, {signal});if(!await own(e)||id!==fileEpoch||result!==fileResult)return;
+      if(live?.canDownload!==true){fileCapable=false;clearFile('fileFailed',false);return;}
+      const a=document.createElement('a');if(!('download' in a)){clearFile('fileFailed',false);return;}
+      // A slow authentication response may expire Safari's transient gesture.
+      // Never open the Blob inline as a fallback; ask for a new explicit click.
+      if(navigator.userActivation?.isActive===false){fileStatus.textContent=t.fileGesture;return;}
+      try{if(fileUrl)URL.revokeObjectURL(fileUrl);fileUrl=URL.createObjectURL(result.blob);a.href=fileUrl;a.download=result.filename;a.rel='noopener';a.hidden=true;document.body.append(a);a.click();a.remove();fileResult=null;fileSave.hidden=true;fileCancel.hidden=true;fileStatus.textContent=t.fileSaved;clearTimeout(fileTimer);fileTimer=setTimeout(()=>{if(fileUrl){URL.revokeObjectURL(fileUrl);fileUrl='';}},30000);updateFile();}
+      catch{a.remove();clearFile('fileFailed',false);}
+    }catch(err){if(e===epoch&&id===fileEpoch)scrub(err.message==='account'?'hidden':err.message==='offline'?'offline':err.message==='revoked'?'revoked':err.message==='expired'?'expired':'fileFailed');}
+    finally{if(id===fileEpoch&&result===fileResult)fileSave.disabled=false;}
+  }
+
   function verifiedSource(page){const v=page?.lessonSource;return v&&!page.needsOcr&&/^[0-9a-f]{64}$/.test(v.sha256)&&typeof v.documentId==='string'&&v.documentId.length<=160&&v.documentId.length>0&&typeof v.editionId==='string'&&v.editionId.length<=160&&v.editionId.length>0&&typeof v.anchor==='string'&&v.anchor.length>0&&v.anchor.length<=160&&!page.continuation&&!page.truncated&&typeof page.text==='string'&&page.text.length>0&&page.text.length<=24000&&page.text.split(/\r?\n/).length<=1000&&/[\u05d0-\u05ea]/u.test(page.text)?v:null;}
   async function studyPage(){const item=current,source=verifiedSource(item),e=epoch;if(!source||lessonOpened||!await own(e)||item!==current)return;lessonOpened=true;try{await requestLesson({ownerId:owner,lang,documentId:source.documentId,editionId:source.editionId,sha256:source.sha256,start:selection?.start||0,end:selection?.end??item.text.length,page:{text:item.text,anchor:source.anchor,endAnchor:source.endAnchor!==source.anchor?source.endAnchor:undefined,physical:source.physical,printed:source.printed}});}finally{lessonOpened=false;}}
   return {available,activate(){if(destroyed)return;active=true;panel.hidden=false;discover();},deactivate(){active=false;panel.hidden=true;scrub();},destroy(){destroyed=true;active=false;scrub();document.removeEventListener('visibilitychange',visibility);document.removeEventListener('selectionchange',rememberSelection);window.removeEventListener('pagehide',pagehide);window.removeEventListener('pageshow',pageshow);panel.remove();}};

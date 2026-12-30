@@ -4,6 +4,7 @@ Separate from loopback Access, never a general HTTP/file/command proxy. Key
 material, claimed identity, approved phone pins and sessions live only in RAM.
 """
 from collections import deque
+import base64
 import ctypes
 import http.client
 import hashlib
@@ -23,9 +24,11 @@ from remote_vault import RemoteVault, forget_profile
 
 HOST='linguistpro.kolosei.com'
 BASE='/api/knowledge-remote/v1/pc/'
-ROUTES={'claim-start','claim-approve','poll','event','revoke','restore-challenge','restore','suspend'}
+ROUTES={'claim-start','claim-approve','poll','event','revoke','restore-challenge','restore','suspend','file-open','file-put','file-cancel'}
 MAX_HTTP=2*1024*1024
 MAX_OUT=256*1024
+MAX_FILE_WIRE=2100000
+FILE_IPC=4*1024*1024
 KEY_ID=re.compile(r'[a-f0-9]{32}\Z')
 HASH=re.compile(r'[a-f0-9]{64}\Z')
 SAS=re.compile(r'[0-9A-F]{16}\Z')
@@ -72,7 +75,7 @@ def windows_input_desktop():
 
 
 def production_transport(path,body,headers):
-    if not path.startswith(BASE) or path[len(BASE):] not in ROUTES or len(body)>MAX_OUT:raise ValueError('invalid')
+    if not path.startswith(BASE) or path[len(BASE):] not in ROUTES or len(body)>(MAX_FILE_WIRE if path==BASE+'file-put' else MAX_OUT):raise ValueError('invalid')
     # Fixed host, ordinary certificate/hostname validation, no proxy/redirect
     # handling, no URL or endpoint address supplied by browser/relay payloads.
     ctx=ssl.create_default_context();ctx.minimum_version=ssl.TLSVersion.TLSv1_2
@@ -107,11 +110,12 @@ class CryptoProcess:
     def call(self,action,**data):
         if self.proc.poll() is not None:raise RemoteError()
         line=compact(dict(action=action,**data)).decode('utf8')
-        if len(line)>2*1024*1024:raise RemoteError()
+        cap=FILE_IPC if action in ('file-batch','file-pop') else 2*1024*1024
+        if len(line)>cap:raise RemoteError()
         try:
             self.proc.stdin.write(line+'\n');self.proc.stdin.flush()
             response=self.responses.get(timeout=10)
-            if response is None or len(response)>2*1024*1024:raise RemoteError()
+            if response is None or len(response)>cap:raise RemoteError()
             value=strict_json(response)
             if not isinstance(value,dict) or value.get('ok') is not True or not isinstance(value.get('result'),dict):raise ValueError('invalid')
             return value['result']
@@ -134,7 +138,7 @@ class RemoteWorker:
         self.transport=transport or production_transport
         self.desktop_unlocked=desktop_unlocked or windows_input_desktop
         self.vault_factory=vault_factory or RemoteVault
-        self.remember=False;self.allow_locked=False;self.allow_render=False;self.render_epoch=0;self.forget_requested=False;self.vault=None;self.pending_identity=None
+        self.remember=False;self.allow_locked=False;self.allow_render=False;self.render_epoch=0;self.allow_file=False;self.file_epoch=0;self.file_active=None;self.forget_requested=False;self.vault=None;self.pending_identity=None
         self.lock=threading.RLock();self.stop=threading.Event();self.thread=None
         self.commands=Queue(maxsize=16)
         self.state='off';self.last_error=None;self.pcId=self.claimId=self.claimSecret=None;self.claimPending=False
@@ -156,13 +160,13 @@ class RemoteWorker:
         try:return self._binding()==(self.account,self.profile,self.local_key)
         except ValueError:return False
 
-    def enable(self,remember=False,allow_locked=False,allow_render=False):
+    def enable(self,remember=False,allow_locked=False,allow_render=False,allow_file=False):
         with self.lock:
             if self.thread and self.thread.is_alive():raise ValueError('busy')
             if not self.desktop_unlocked():raise ValueError('unavailable')
-            if type(remember) is not bool or type(allow_locked) is not bool or type(allow_render) is not bool:raise ValueError('invalid')
+            if type(remember) is not bool or type(allow_locked) is not bool or type(allow_render) is not bool or type(allow_file) is not bool:raise ValueError('invalid')
             self.account,self.profile,self.local_key=self._binding(True)
-            self.remember=remember;self.allow_locked=allow_locked;self.allow_render=allow_render;self.render_epoch+=1;self.forget_requested=False
+            self.remember=remember;self.allow_locked=allow_locked;self.allow_render=allow_render;self.render_epoch+=1;self.allow_file=allow_file;self.file_epoch+=1;self.file_active=None;self.forget_requested=False
             self.vault=self._vault() if remember else None;self.pending_identity=None;self.persisted_generation=None
             self.stop.clear();self.commands=Queue(maxsize=16);self.state='starting';self.last_error=None
             self.pcId=self.claimId=self.claimSecret=None;self.claimPending=self.claimed=False
@@ -173,7 +177,7 @@ class RemoteWorker:
     def snapshot(self):
         with self.lock:
             return dict(state=self.state,error=self.last_error,closing=bool(self.thread and self.thread.is_alive() and self.stop.is_set()),pcId=self.pcId,claimId=self.claimId,claimSecret=self.claimSecret,
-                        claimPending=self.claimPending,remember=self.remember,allowLocked=self.allow_locked,allowRender=self.allow_render,pairs=[dict(pairId=key,phoneId=value['phoneId'],sas=value.get('sas'),approved=value.get('local',False))
+                        claimPending=self.claimPending,remember=self.remember,allowLocked=self.allow_locked,allowRender=self.allow_render,allowFile=self.allow_file,pairs=[dict(pairId=key,phoneId=value['phoneId'],sas=value.get('sas'),approved=value.get('local',False))
                           for key,value in self.pairs.items()],phones=sorted(self.phones))
 
     def _render_consent(self,phone,generation):
@@ -200,6 +204,30 @@ class RemoteWorker:
                     record['allowRender']=allowed;self.vault.save(record)
                 except (ValueError,OSError):
                     self.allow_render=False;self.render_epoch+=1;self.disable(forget=True);raise ValueError('unavailable') from None
+
+    def _file_consent(self,phone,generation):
+        if (self.allow_file and self._enabled() and self.claimed and phone in self.phones and phone not in self.blocked and generation==self.generation):return self.file_epoch
+        return False
+
+    def remembered_file_allowed(self):
+        try:
+            account,profile,key=self._binding()
+            record=self.vault_factory(self.library.folder,account,profile,hashlib.sha256(key.encode('utf8')).hexdigest()).load()
+            return bool(record and record.get('allowFile',False) is True)
+        except (ValueError,OSError):return False
+
+    def set_file_allowed(self,allowed):
+        with self.lock:
+            if type(allowed) is not bool or (allowed and not self.desktop_unlocked()) or not self._enabled():raise ValueError('unavailable')
+            self.allow_file=allowed;self.file_epoch+=1
+            for session in list(self.sessions.values()):session['router'].cancel_file()
+            if self.remember and self.claimed and self.vault:
+                try:
+                    record=self.vault.load()
+                    if not record:raise ValueError('unavailable')
+                    record['allowFile']=allowed;self.vault.save(record)
+                except (ValueError,OSError):
+                    self.allow_file=False;self.file_epoch+=1;self.disable(forget=True);raise ValueError('unavailable') from None
 
     def _queue(self,action,**kwargs):
         if self.stop.is_set() or self.state=='off':raise ValueError('unavailable')
@@ -233,7 +261,8 @@ class RemoteWorker:
             # Local denial is immediate even if worker is busy searching.
             self.blocked.add(phoneId);self.phones.discard(phoneId)
             for session in list(self.sessions.values()):
-                if session['phoneId']==phoneId:session['router'].cancel_original()
+                if session['phoneId']==phoneId:
+                    session['router'].cancel_original();session['router'].cancel_file()
             if self.remember and self.vault:
                 try:
                     record=self.vault.load()
@@ -259,8 +288,8 @@ class RemoteWorker:
         with self.lock:
             self.forget_requested=self.forget_requested or bool(forget)
             self.state='off';self.claimSecret=None;self.claimPending=False
-            self.allow_render=False;self.render_epoch+=1
-            for session in list(self.sessions.values()):session['router'].cancel_original()
+            self.allow_render=False;self.render_epoch+=1;self.allow_file=False;self.file_epoch+=1
+            for session in list(self.sessions.values()):session['router'].cancel_original();session['router'].cancel_file()
             self.pairs.clear();self.phones.clear()
             if forget and self.vault:self.vault.forget()
 
@@ -322,11 +351,13 @@ class RemoteWorker:
         return self._post('event',data)
 
     def _drop_session(self,sessionId):
+        if self.file_active and self.file_active['sessionId']==sessionId:self._drop_file()
         session=self.sessions.pop(sessionId,None)
         if session:session['router'].close()
         self.crypto.call('session-drop',sessionId=sessionId)
 
     def _drop_sessions(self):
+        self._drop_file()
         for session in self.sessions.values():session['router'].close()
         self.sessions.clear()
         self.crypto.call('drop-sessions')
@@ -355,7 +386,7 @@ class RemoteWorker:
                         ident=self.pending_identity
                         record=dict(version=1,pcId=self.pcId,profileId=self.profile,accountBinding=self.account,
                             localKeyHash=hashlib.sha256(self.local_key.encode('utf8')).hexdigest(),publicKey=ident['publicKey'],
-                            privateKeyDer=ident['privateKeyDer'],generation=self.generation,pins=[],allowLocked=self.allow_locked,allowRender=self.allow_render)
+                            privateKeyDer=ident['privateKeyDer'],generation=self.generation,pins=[],allowLocked=self.allow_locked,allowRender=self.allow_render,allowFile=self.allow_file)
                         self.vault.save(record,new_grant=True)
                     except (ValueError,OSError,KeyError,TypeError):
                         self.last_error='vault';self.disable(forget=True);raise RemoteError() from None
@@ -451,13 +482,80 @@ class RemoteWorker:
             if type(expires) is not int or not now<expires<=now+600:raise ValueError('invalid')
             result=self.crypto.call('session-start',ctx=ctx,ephemeralPub=p['ephemeralPub'],phoneNonce=p['phoneNonce'],phoneSig=p['phoneSig'],expiresAt=expires)
             self._event('session-accept',phone,result,sessionId=sid)
-            self.sessions[sid]={'phoneId':phone,'generation':self.generation,'until':expires,'last':time.monotonic(),'router':RemoteRouter(self.library,sid,render_allowed=lambda phone=phone,generation=self.generation:self._render_consent(phone,generation)),'seen':set()}
+            self.sessions[sid]={'phoneId':phone,'generation':self.generation,'until':expires,'last':time.monotonic(),'router':RemoteRouter(self.library,sid,render_allowed=lambda phone=phone,generation=self.generation:self._render_consent(phone,generation),file_allowed=lambda phone=phone,generation=self.generation:self._file_consent(phone,generation),session_expires=lambda expires=expires:expires),'seen':set()}
         elif kind=='session-end':
             if not exact(p,('pcId','phoneId','sessionId')):raise ValueError('invalid')
             sid=p['sessionId'];session=self.sessions.get(sid)
             if session and session['phoneId']==phone:self._drop_session(sid)
+        elif kind in ('file-ready','file-ack','file-cancel'):self._file_event(kind,p)
         elif kind=='request':self._request(p)
         else:raise ValueError('invalid')
+
+    def _file_route(self,a):
+        return {k:a[k] for k in ('phoneId','sessionId','transferId')}|{'pcId':self.pcId}
+
+    def _drop_file(self,notify=True):
+        a=self.file_active;self.file_active=None
+        if not a:return
+        session=self.sessions.get(a['sessionId'])
+        if session:session['router'].cancel_file()
+        if self.crypto:
+            try:self.crypto.call('file-drop',sessionId=a['sessionId'],transferId=a['transferId'])
+            except Exception:pass
+        if notify and a.get('opened') and self.crypto:
+            try:self._post('file-cancel',self._file_route(a))
+            except Exception:pass
+
+    def _file_event(self,kind,p):
+        keys=('pcId','phoneId','sessionId','transferId')+ (('nextIndex',) if kind=='file-ack' else ())
+        if not exact(p,keys):raise ValueError('invalid')
+        a=self.file_active
+        if not a or not a.get('opened') or any(p[k]!=self._file_route(a)[k] for k in ('pcId','phoneId','sessionId','transferId')):raise ValueError('invalid')
+        if kind=='file-cancel':self._drop_file(notify=False);return
+        s=self.sessions.get(a['sessionId'])
+        if not s or not self._file_consent(a['phoneId'],s['generation']):self._drop_file();return
+        if kind=='file-ready':
+            if a.get('ready'):self._drop_file();return
+            a['ready']=True;a['last']=time.monotonic();return
+        if type(p['nextIndex']) is not int or a.get('pending')!=p['nextIndex']:self._drop_file();return
+        try:done=s['router'].file_acked(a['transferId'],p['nextIndex'])
+        except (ValueError,OSError):self._drop_file();return
+        a['index']=p['nextIndex'];a['pending']=None;a['last']=time.monotonic()
+        if done:self._drop_file(notify=False)
+
+    def _put_file(self,body64,allowed):
+        if not isinstance(body64,str) or len(body64)>2800000:raise RemoteError()
+        try:body=base64.b64decode(body64+'='*((-len(body64))%4),altchars=b'-_',validate=True)
+        except Exception:raise RemoteError() from None
+        if not 66<len(body)<=MAX_FILE_WIRE or base64.urlsafe_b64encode(body).decode().rstrip('=')!=body64:raise RemoteError()
+        path=BASE+'file-put';proof=self.crypto.call('file-pop',path=path,body=body64)
+        headers={'Content-Type':'application/octet-stream','Cache-Control':'no-store','Accept':'application/json','X-LP-PC-ID':self.pcId,'X-LP-PC-TS':proof['ts'],'X-LP-PC-Nonce':proof['nonce'],'X-LP-PC-Sig':proof['sig']}
+        if not allowed():raise ValueError('unavailable')
+        try:status,raw=self.transport(path,body,headers)
+        except (OSError,ValueError,http.client.HTTPException,TimeoutError):raise RemoteError() from None
+        if status!=200 or not isinstance(raw,bytes) or len(raw)>MAX_HTTP:raise RemoteError(status)
+        result=strict_json(raw)
+        if not isinstance(result,dict) or result.get('ok') is not True:raise RemoteError()
+        return result
+
+    def _drive_file(self):
+        a=self.file_active
+        if not a:return
+        s=self.sessions.get(a['sessionId'])
+        allowed=lambda:bool(s and self.file_active is a and s['router'].file_transfer and self._file_consent(a['phoneId'],s['generation'])==a['consent'] and time.time()<s['until'])
+        if not allowed() or time.monotonic()-a['last']>=60:self._drop_file();return
+        if not a.get('ready') or a.get('pending') is not None:return
+        try:
+            frames=s['router'].next_file_batch(a['transferId'],a['index'])
+            if not allowed():raise ValueError('unavailable')
+            result=self.crypto.call('file-batch',sessionId=a['sessionId'],transferId=a['transferId'],firstIndex=a['index'],frames=[base64.urlsafe_b64encode(f).decode().rstrip('=') for f in frames])
+            if result.get('firstIndex')!=a['index'] or result.get('nextIndex')!=a['index']+len(frames):raise ValueError('invalid')
+            del frames
+            if not allowed():raise ValueError('unavailable')
+            put=self._put_file(result['body'],lambda:allowed() and s['router'].validate_file_batch(a['transferId']))
+            if put.get('nextAck')!=a['index']:raise ValueError('invalid')
+            a['pending']=result['nextIndex'];a['last']=time.monotonic();s['last']=a['last']
+        except Exception:self._drop_file()
 
     def _limit(self,op):
         now=time.monotonic();q=self.rate[op]
@@ -476,28 +574,52 @@ class RemoteWorker:
         except (ValueError,KeyError):self._drop_session(sid);raise ValueError('invalid') from None
         s['seen'].add(rid);s['last']=time.monotonic();started=s['last']
         if not self._enabled():return
-        render_token=False;op=None
+        render_token=False;file_token=False;op=None
         try:
             if not isinstance(data,dict) or data.get('op') not in RATES:raise ValueError('invalid')
             op=data['op'];self._limit(op)
             if op in ('original_start','original_chunk'):
                 render_token=self._render_consent(phone,s['generation'])
                 if not render_token:raise ValueError('unavailable')
+            if op in ('file_prepare','file_accept'):
+                file_token=self._file_consent(phone,s['generation'])
+                if not file_token:raise ValueError('unavailable')
+                if op=='file_prepare' and self.file_active:raise ValueError('busy')
+                if op=='file_accept' and (not self.file_active or self.file_active['sessionId']!=sid):raise ValueError('unavailable')
             result={'ok':True,**s['router'].dispatch(op,{k:v for k,v in data.items() if k!='op'})}
+            if op=='file_prepare':
+                self.file_active=dict(phoneId=phone,sessionId=sid,transferId=result['transferId'],consent=file_token,index=0,pending=None,last=time.monotonic(),opened=False,ready=False)
+            elif op=='file_accept':
+                a=self.file_active;manifest=s['router'].file_transfer['manifest']
+                if file_token!=self._file_consent(phone,s['generation']):raise ValueError('unavailable')
+                self.crypto.call('file-start',sessionId=sid,manifest=manifest,manifestSha256=data['manifestSha256'])
+                # Treat uncertain open outcome as possibly allocated; cancel
+                # best effort if response is lost or consent changes.
+                a['opened']=True
+                self._post('file-open',self._file_route(a)|dict(requestId=rid,**{k:manifest[k] for k in ('totalBytes','chunkBytes','count','expiresAt')}))
+                a['last']=time.monotonic()
+            elif op=='file_cancel' and self.file_active and self.file_active['sessionId']==sid and data.get('transferId')==self.file_active['transferId']:self._drop_file()
             if len(compact(result))>128*1024:raise ValueError('unavailable')
         except ValueError as exc:
             result={'ok':False,'error':str(exc) if str(exc) in ('invalid','rate','version','unavailable','busy') else 'unavailable'}
         except Exception:result={'ok':False,'error':'unavailable'}
+        if op in ('file_prepare','file_accept') and not result.get('ok') and self.file_active and self.file_active['sessionId']==sid and op=='file_accept':self._drop_file()
         # A local revoke/off/lock or old session invalidates result even after a
         # long search. Relay independently rejects stale account/session traffic.
         if (not self._enabled() or phone in self.blocked or phone not in self.phones or
-                s['generation']!=self.generation or s['until']<=time.time() or time.monotonic()-started>=30):return
+                s['generation']!=self.generation or s['until']<=time.time() or time.monotonic()-started>=30):
+            if file_token:self._drop_file()
+            return
         if render_token and render_token!=self._render_consent(phone,s['generation']):
             s['router'].cancel_original();result={'ok':False,'error':'unavailable'};render_token=False
+        if file_token and file_token!=self._file_consent(phone,s['generation']):self._drop_file();result={'ok':False,'error':'unavailable'};file_token=False
         result=self.crypto.call('encrypt',sessionId=sid,phoneId=phone,generation=self.generation,requestId=rid,data=result)
-        if not self._enabled() or phone in self.blocked:return
+        if not self._enabled() or phone in self.blocked:
+            if file_token:self._drop_file()
+            return
         if render_token and render_token!=self._render_consent(phone,s['generation']):
             self._drop_session(sid);return
+        if file_token and file_token!=self._file_consent(phone,s['generation']):self._drop_file();self._drop_session(sid);return
         try:self._event('response',phone,result,sessionId=sid,requestId=rid)
         except RemoteError as exc:
             if exc.status in (400,404,409,429):self._drop_session(sid)
@@ -528,7 +650,7 @@ class RemoteWorker:
             if getattr(self,'persisted_generation',None)!=self.generation:self._persist_pins()
         now=time.monotonic()
         for sid,s in list(self.sessions.items()):
-            s['router'].expire_original()
+            s['router'].expire_original();s['router'].expire_file()
             if s['until']<=time.time() or s['last']+120<=now:self._drop_session(sid)
         for pid,p in list(self.pairs.items()):
             if p['until']<=now:
@@ -543,7 +665,7 @@ class RemoteWorker:
                 record=self.vault.load()
                 if not record:raise ValueError('unavailable')
                 record['pins']=[p for p in self.crypto.call('export-pins')['phones'] if p['phoneId'] in self.phones and p['phoneId'] not in self.blocked]
-                record['generation']=self.generation;record['allowLocked']=self.allow_locked;record['allowRender']=self.allow_render
+                record['generation']=self.generation;record['allowLocked']=self.allow_locked;record['allowRender']=self.allow_render;record['allowFile']=self.allow_file
                 self.vault.save(record);self.persisted_generation=self.generation
             except (ValueError,OSError,KeyError,TypeError):
                 self.last_error='vault';self.disable(forget=True);raise RemoteError() from None
@@ -613,10 +735,10 @@ class RemoteWorker:
                         except RemoteError as exc:
                             if exc.status not in (400,404,409,429) or action=='claim-approve':raise
                     if not self._enabled():break
-                    self._poll();backoff=2
+                    self._poll();self._drive_file();backoff=2
                     if self.claimed:
                         with self.lock:self.state='ready'
-                    self.stop.wait(1)
+                    self.stop.wait(.5 if self.file_active and self.file_active.get('ready') else 1)
                 except RemoteError as e:
                     if e.status in (401,403,404,409):
                         if restore_mode:
@@ -634,6 +756,7 @@ class RemoteWorker:
         finally:
             self.stop.set()
             if self.crypto:
+                self._drop_file()
                 if self.pcId:
                     try:
                         # A remembered grant is suspended, not forgotten, when
@@ -645,5 +768,5 @@ class RemoteWorker:
                 for session in self.sessions.values():session['router'].close()
                 self.sessions.clear();self.crypto.close();self.crypto=None
             with self.lock:
-                self.pending_identity=None;self.claimSecret=None;self.claimPending=False;self.claimed=False;self.pairs.clear();self.phones.clear();self.allow_render=False;self.render_epoch+=1;self.state='off'
+                self.pending_identity=None;self.claimSecret=None;self.claimPending=False;self.claimed=False;self.pairs.clear();self.phones.clear();self.allow_render=False;self.render_epoch+=1;self.allow_file=False;self.file_epoch+=1;self.file_active=None;self.state='off'
                 self.pcId=self.claimId=self.account=self.profile=self.local_key=None

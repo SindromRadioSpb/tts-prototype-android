@@ -23,6 +23,7 @@ const remoteFiles = [
   'tools/knowledge-local/remote_source.py',
   'tools/knowledge-local/remote_vault.py',
   'public/js/knowledge/remote-crypto.mjs',
+  'public/js/knowledge/remote-file-crypto.mjs',
 ];
 
 test('portable R1 package carries matching source, no profile/credential/relay state', () => {

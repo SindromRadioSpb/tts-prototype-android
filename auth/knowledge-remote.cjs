@@ -2,12 +2,14 @@
 // R1b: tightly scoped authenticated relay. Contents never leave memory.
 // Only public grants persist; restart drops all online state and sessions; PC must prove fresh restore.
 const crypto = require('node:crypto');
+const {FILE_BODY_CAP,parseBatch,createFileRelay}=require('./knowledge-remote-file.cjs');
 const BASE='/api/knowledge-remote/v1';
 const roles=new Set(['owner','member','learner']);
 const TTL={claim:120_000,pair:120_000,session:600_000,idle:120_000,request:30_000,online:60_000};
 const MAX_PC=16, MAX_PHONE=3, MAX_QUEUE=8, MAX_NONCES=512;
-const PC_ROUTES=new Set(['/pc/claim-start','/pc/restore-challenge','/pc/restore','/pc/claim-approve','/pc/poll','/pc/event','/pc/revoke','/pc/suspend']);
-const BROWSER_ROUTES=new Set(['/claim','/devices','/pair/start','/pair/message','/pair/cancel','/poll','/session/start','/send','/revoke','/session/end']);
+const PC_ROUTES=new Set(['/pc/claim-start','/pc/restore-challenge','/pc/restore','/pc/claim-approve','/pc/poll','/pc/event','/pc/revoke','/pc/suspend','/pc/file-open','/pc/file-put','/pc/file-cancel']);
+const BROWSER_ROUTES=new Set(['/claim','/devices','/pair/start','/pair/message','/pair/cancel','/poll','/session/start','/send','/revoke','/session/end','/file-ready','/file-pull','/file-ack','/file-cancel']);
+const FILE_ROUTES=new Set(['/pc/file-open','/pc/file-put','/pc/file-cancel','/file-ready','/file-pull','/file-ack','/file-cancel']);
 const id=x=>typeof x==='string'&&/^[a-f0-9]{32}$/.test(x);
 const hash=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
 const sha=x=>crypto.createHash('sha256').update(x).digest('hex');
@@ -26,11 +28,17 @@ function pub(o){
 function error(status,error='KR_INVALID'){return {status,body:{ok:false,error}};}
 function ok(body={}){return {status:200,body:{ok:true,...body}};}
 function verify(key,raw,sig){return bytes(sig,64)&&crypto.verify('sha256',raw,{key,dsaEncoding:'ieee-p1363'},Buffer.from(sig,'base64url'));}
-function createRelay({enabled=()=>false,allowedAccounts=()=>[],sessionActive=async()=>false,clock=()=>Date.now(),registry=null}={}){
+function createRelay({enabled=()=>false,allowedAccounts=()=>[],sessionActive=async()=>false,clock=()=>Date.now(),registry=null,fileEnabled=()=>false}={}){
   const pcs=new Map(), rate=new Map(),claimReplay=new Map(),traffic=new Map(),restoreChallenges=new Map(),restoreReplay=new Map();
   const now=()=>clock();
+  const files=createFileRelay({enabled:()=>enabled()===true&&fileEnabled()===true,clock,
+    live:slot=>{const pc=pcs.get(slot.pcId),p=pc?.phones.get(slot.phoneId),s=p?.session;
+      return !!pc&&pc.enabled&&enabledAccount(pc.accountId)&&online(pc)&&pc.accountId===slot.accountId&&pc.generation===slot.generation&&p?.approved&&
+        !!s&&s.accepted&&s.id===slot.sessionId&&s.sid===slot.sid&&s.expires>now()&&s.last+TTL.idle>now();},
+    notify:(slot,kind,extra)=>{const pc=pcs.get(slot.pcId);return !!pc&&enqueue(pc.queue,kind,{pcId:slot.pcId,phoneId:slot.phoneId,sessionId:slot.sessionId,transferId:slot.transferId,...extra},
+      {phoneId:slot.phoneId,sessionId:slot.sessionId,sid:slot.sid,expires:Math.min(slot.expires,now()+TTL.request)});}});
   function enabledAccount(user){return enabled()===true&&typeof user==='string'&&allowedAccounts().includes(user);}
-  function clear(){pcs.clear();rate.clear();claimReplay.clear();traffic.clear();restoreChallenges.clear();restoreReplay.clear();}
+  function clear(){files.clear();pcs.clear();rate.clear();claimReplay.clear();traffic.clear();restoreChallenges.clear();restoreReplay.clear();}
   function purge(){
     const t=now();
     for(const [k,v] of claimReplay)if(v<=t)claimReplay.delete(k);
@@ -49,6 +57,7 @@ function createRelay({enabled=()=>false,allowedAccounts=()=>[],sessionActive=asy
       }
       pc.queue=pc.queue.filter(e=>e.expires>t&&(!e.phoneId||pc.phones.has(e.phoneId))&&(!e.sessionId||pc.phones.get(e.phoneId)?.session?.id===e.sessionId));
     }
+    files.prune();
   }
   function allowedRate(key,max=120,window=60_000){
     if(typeof key!=='string'||key.length>200)return false;
@@ -78,14 +87,14 @@ function createRelay({enabled=()=>false,allowedAccounts=()=>[],sessionActive=asy
     for(const [id,p] of pc.phones){
       if(!p.approved&&p.sid===sid){pc.phones.delete(id);enqueue(pc.queue,'pair-cancel',{pcId:pc.id,phoneId:p.id,pairId:p.pairId},{expires:now()+TTL.request});continue;}
       if(p.session?.sid===sid){
-        const old=p.session;p.session=null;enqueue(pc.queue,'session-end',{pcId:pc.id,phoneId:p.id,sessionId:old.id},{phoneId:p.id,expires:now()+TTL.request});
+        const old=p.session;files.cancelFor(pc.id,p.id,old.id);p.session=null;enqueue(pc.queue,'session-end',{pcId:pc.id,phoneId:p.id,sessionId:old.id},{phoneId:p.id,expires:now()+TTL.request});
       }
       p.queue=p.queue.filter(e=>e.sid!==sid);
     }
   }
   const online=pc=>pc.lastSeen+TTL.online>now();
   function revoke(pc,phoneId){
-    pc.generation++;
+    files.cancelFor(pc.id);pc.generation++;
     if(phoneId)pc.phones.delete(phoneId);else pc.enabled=false;
     pc.queue=[];for(const [id,p] of pc.phones){if(!p.approved){pc.phones.delete(id);continue;}p.session=null;p.queue=[];}
     if(phoneId)enqueue(pc.queue,'revoked',{generation:pc.generation,phoneId},{expires:now()+TTL.online});
@@ -100,11 +109,12 @@ function createRelay({enabled=()=>false,allowedAccounts=()=>[],sessionActive=asy
     if(pc)pc.nonces.set(nonce,now()+120_000);
     return true;
   }
-  let chain=Promise.resolve(),pending=0;
+  let chain=Promise.resolve(),pending=0,filePending=0,fileStatsSeen=false;
   async function handle(input){
-    if(pending>=64)return error(429,'KR_BUSY');pending++;
+    const scoped=FILE_ROUTES.has(input.path);
+    if(pending>=64||(scoped&&filePending>=8))return error(429,'KR_BUSY');pending++;if(scoped)filePending++;
     const result=chain.then(async()=>{try{return await dispatch(input);}catch{clear();return error(503,'KR_UNAVAILABLE');}});
-    chain=result.catch(()=>{});try{return await result;}finally{pending--;}
+    chain=result.catch(()=>{});try{return await result;}finally{pending--;if(scoped)filePending--;}
   }
   const sameKey=(a,b)=>a&&b&&a.x===b.x&&a.y===b.y&&a.kty===b.kty&&a.crv===b.crv;
   function durableMatches(pc,grant){return !!grant&&pc.accountId===grant.accountId&&pc.profileId===grant.profileId&&pc.generation===grant.generation&&sameKey(pc.publicKey,grant.publicKey)
@@ -113,17 +123,19 @@ function createRelay({enabled=()=>false,allowedAccounts=()=>[],sessionActive=asy
   async function dispatch({path,body:b,rawBody,headers={},auth,ip='local'}){
     if(enabled()!==true){clear();return error(404,'KR_DISABLED');}
     purge();
+    if(FILE_ROUTES.has(path)&&fileEnabled()!==true)return error(404,'KR_FILE_DISABLED');
     if(registry&&!await registry.ready()){clear();return error(503,'KR_UNAVAILABLE');}
-    if(!allowedRate('ip:'+String(ip),240))return error(429,'KR_RATE');
+    const fileRoute=FILE_ROUTES.has(path);
+    if(!allowedRate((fileRoute?'file-ip:':'ip:')+String(ip),240))return error(429,'KR_RATE');
     const isPc=PC_ROUTES.has(path);
     if(!isPc&&!BROWSER_ROUTES.has(path))return error(404);
-    if(!b||typeof b!=='object'||Array.isArray(b))return error(400);
-    if(rawBody&&rawBody.length>(path==='/pc/event'?360*1024:16*1024))return error(413,'KR_SIZE');
+    if(path!=='/pc/file-put'&&(!b||typeof b!=='object'||Array.isArray(b)))return error(400);
+    if(rawBody&&rawBody.length>(path==='/pc/file-put'?FILE_BODY_CAP:path==='/pc/event'?360*1024:16*1024))return error(413,'KR_SIZE');
     const account=auth?.user?.id,sid=auth?.session?.id;
     if(!isPc){
       if(!account||!sid||!roles.has(auth?.user?.role))return error(401,'KR_AUTH');
       if(!enabledAccount(account))return error(404);
-      if(!allowedRate('account:'+account,180))return error(429,'KR_RATE');
+      if(!allowedRate((fileRoute?'file-account:':'account:')+account,180))return error(429,'KR_RATE');
     }
     let pc,grant;
     if(isPc){
@@ -164,7 +176,7 @@ function createRelay({enabled=()=>false,allowedAccounts=()=>[],sessionActive=asy
           if(!id(q.phoneId)||!pub(q.phoneSigningKey))return error(503,'KR_UNAVAILABLE');
           pc.phones.set(q.phoneId,{id:q.phoneId,key:q.phoneSigningKey,approved:true,sid:null,queue:[],session:null,usedSessions:new Set()});
         }
-        pcs.set(pcId,pc);
+        files.cancelFor(pcId);pcs.set(pcId,pc);
         return ok({generation:pc.generation,phones:grant.phones});
       }
       if(path==='/pc/claim-start'){
@@ -181,15 +193,15 @@ function createRelay({enabled=()=>false,allowedAccounts=()=>[],sessionActive=asy
         claimReplay.set(pcId+headers.nonce,t+120_000);pcs.set(pcId,pc);return ok({claimId});
       }
       pc=pcs.get(pcId);
-      if(registry&&pc?.enabled&&!durableMatches(pc,await registry.get(pcId))){pcs.delete(pcId);return error(401,'KR_PROOF');}
+      if(registry&&pc?.enabled&&!durableMatches(pc,await registry.get(pcId))){files.cancelFor(pcId);pcs.delete(pcId);return error(401,'KR_PROOF');}
       if(!pc||restoreReplay.has(pcId+headers.nonce)||!enabledAccount(pc.accountId)||!challenge(path,pcId,headers,rawBody,pc.key,pc))return error(401,'KR_PROOF');
-      if(!allowedRate('pc:'+pc.id,180))return error(429,'KR_RATE');
+      if(!allowedRate((fileRoute?'file-pc:':'pc:')+pc.id,180))return error(429,'KR_RATE');
       pc.lastSeen=now();
     }else if(path!=='/devices'){
       if(!id(b.pcId))return error(400);
       pc=getPc(b.pcId,account);
       if(registry){grant=await registry.get(b.pcId);if(grant?.accountId!==account)grant=null;
-        if(pc?.enabled&&!durableMatches(pc,grant)){pcs.delete(pc.id);pc=null;}
+        if(pc?.enabled&&!durableMatches(pc,grant)){files.cancelFor(pc.id);pcs.delete(pc.id);pc=null;}
       }
       if(!pc&&!(path==='/revoke'&&grant))return grant?error(409,'KR_OFFLINE'):error(404);
     }
@@ -221,10 +233,12 @@ function createRelay({enabled=()=>false,allowedAccounts=()=>[],sessionActive=asy
       }
       case '/pc/suspend':{
         if(!shape(b,[])||!pc.enabled)return error(400);
-        pcs.delete(pc.id);restoreChallenges.delete(pc.id);return ok({generation:pc.generation});
+        files.cancelFor(pc.id);pcs.delete(pc.id);restoreChallenges.delete(pc.id);return ok({generation:pc.generation});
       }
       case '/pc/poll':{
         if(!shape(b,[]))return error(400);
+        for(const f of files.forPc(pc.id))if(!await validSession(pc,f.sid))invalidateSid(pc,f.sid);
+        files.prune();
         // Only release requests for browser sessions still live, and re-check the
         // registry after any await, so concurrent revoke cannot release payload.
         const snapshot=pc.queue.slice(),generation=pc.generation,events=[];
@@ -240,6 +254,7 @@ function createRelay({enabled=()=>false,allowedAccounts=()=>[],sessionActive=asy
         // of ciphertext under the same nonce/counter; client must renegotiate.
         const fresh=events.filter(e=>pc.queue.includes(e)&&e.expires>now()&&(!e.sessionId||pc.phones.get(e.phoneId)?.session?.id===e.sessionId));
         pc.queue=pc.queue.filter(e=>!snapshot.includes(e));
+        for(const e of fresh)if(e.kind==='request'){const s=pc.phones.get(e.phoneId)?.session;if(s?.id===e.sessionId){const r=s.requests.get(e.payload.requestId);if(r)r.delivered=true;}}
         return {...ok({generation:pc.generation,events:fresh.map(exposed)}),lease:{pcId:pc.id,generation:pc.generation,events:fresh}};
       }
       case '/pair/start':{
@@ -281,7 +296,7 @@ function createRelay({enabled=()=>false,allowedAccounts=()=>[],sessionActive=asy
         if(b.phoneId&&!pc.phones.has(b.phoneId))return error(404);
         revoke(pc,b.phoneId);return ok({generation:pc.generation});
       }
-      default: return await forward(path,pc,b,sid);
+      default: return FILE_ROUTES.has(path)?await forwardFile(path,pc,b,sid,rawBody):await forward(path,pc,b,sid);
     }
   }
   const sign=(key,arr,sig)=>{try{return verify(pub(key),Buffer.from(JSON.stringify(arr),'utf8'),sig);}catch{return false;}};
@@ -354,10 +369,10 @@ function createRelay({enabled=()=>false,allowedAccounts=()=>[],sessionActive=asy
           !id(b.sessionId)||!pub(b.ephemeralPub)||!bytes(b.phoneNonce,32)||!Number.isSafeInteger(b.expiresAt)||
           b.expiresAt*1000<=now()||b.expiresAt*1000>now()+TTL.session||p.usedSessions.has(b.sessionId)||p.usedSessions.size>=2048)return error(400);
       const s={id:b.sessionId,sid,expiresAt:b.expiresAt,expires:b.expiresAt*1000,last:now(),accepted:false,
-        phoneEphemeral:b.ephemeralPub,phoneNonce:b.phoneNonce,inSeq:0,outSeq:0,requests:new Map(),seenRequests:new Set()};
+        phoneEphemeral:b.ephemeralPub,phoneNonce:b.phoneNonce,inSeq:0,outSeq:0,requests:new Map(),seenRequests:new Set(),fileIds:new Set()};
       if(!sign(p.key,sessionStartTranscript(pc,p,s),b.phoneSig))return error(401,'KR_PROOF');
       // Never carry encrypted messages from a replaced session.
-      const old=p.session;pc.queue=pc.queue.filter(e=>e.phoneId!==p.id||!e.sessionId);p.queue=[];
+      const old=p.session;if(old)files.cancelFor(pc.id,p.id,old.id);pc.queue=pc.queue.filter(e=>e.phoneId!==p.id||!e.sessionId);p.queue=[];
       if(old){p.session=null;enqueue(pc.queue,'session-end',{pcId:pc.id,phoneId:p.id,sessionId:old.id},{phoneId:p.id,expires:now()+TTL.request});}
       if(!enqueue(pc.queue,'session-start',{pcId:pc.id,profileId:pc.profileId,accountBinding:pc.accountBinding,phoneId:p.id,sessionId:s.id,
         generation:pc.generation,ephemeralPub:b.ephemeralPub,phoneNonce:b.phoneNonce,phoneSig:b.phoneSig,expiresAt:b.expiresAt},
@@ -368,7 +383,7 @@ function createRelay({enabled=()=>false,allowedAccounts=()=>[],sessionActive=asy
     if(!s||s.id!==b.sessionId||s.expires<=now()||s.last+TTL.idle<=now()||(!isPc&&sid!==s.sid)||!id(b.sessionId))return error(404);
     if(path==='/session/end'){
       if(!shape(b,['pcId','phoneId','sessionId']))return error(400);
-      p.session=null;p.queue=[];pc.queue=pc.queue.filter(e=>e.phoneId!==p.id||!e.sessionId);
+      files.cancelFor(pc.id,p.id,s.id);p.session=null;p.queue=[];pc.queue=pc.queue.filter(e=>e.phoneId!==p.id||!e.sessionId);
       enqueue(pc.queue,'session-end',{pcId:pc.id,phoneId:p.id,sessionId:s.id},{phoneId:p.id,expires:now()+TTL.request});return ok();
     }
     if(isPc&&kind==='session-accept'){
@@ -395,18 +410,47 @@ function createRelay({enabled=()=>false,allowedAccounts=()=>[],sessionActive=asy
       if(!allowedTraffic(pc.id,Buffer.byteLength(b.payload.ciphertext)))return error(429,'KR_RATE');
       const payload={pcId:pc.id,phoneId:p.id,sessionId:s.id,requestId:b.requestId,...b.payload};
       if(!enqueue(p.queue,kind,payload,{phoneId:p.id,sessionId:s.id,sid:s.sid,expires:request.expires}))return error(429,'KR_QUEUE');
-      s.requests.delete(b.requestId);s.outSeq++;s.last=now();return ok();
+      files.markResponse(fileContext(pc,p,s),b.requestId);s.requests.delete(b.requestId);s.outSeq++;s.last=now();return ok();
     }
     return error(400);
   }
 
+  function fileContext(pc,p,s){return {pcId:pc.id,phoneId:p.id,sessionId:s.id,accountId:pc.accountId,sid:s.sid,
+    generation:pc.generation,expires:s.expires,accepted:s.accepted,fileIds:s.fileIds};}
+  async function forwardFile(path,pc,b,sid,raw){
+    if(fileEnabled()!==true||!pc?.enabled)return error(404,'KR_FILE_DISABLED');
+    if(!online(pc))return error(409,'KR_OFFLINE');
+    const fromPc=PC_ROUTES.has(path);
+    let body=b;
+    if(path==='/pc/file-put'){try{body={...parseBatch(raw),pcId:pc.id};}catch{return error(400,'KR_FILE_INVALID');}}
+    if(body.pcId!==pc.id||!id(body.phoneId)||!id(body.sessionId)||!id(body.transferId))return error(400,'KR_FILE_INVALID');
+    const p=pc.phones.get(body.phoneId),s=p?.session;
+    if(!p?.approved||!s?.accepted||s.id!==body.sessionId||s.expires<=now()||s.last+TTL.idle<=now()||(!fromPc&&s.sid!==sid))return error(404);
+    if(!await validSession(pc,s.sid)){invalidateSid(pc,s.sid);return error(404);}
+    if(!alive(pc,p)||p.session!==s||!online(pc))return error(404);
+    const ctx=fileContext(pc,p,s);let result;
+    switch(path){
+      case '/pc/file-open': result=files.open(body,ctx,s.requests.get(body.requestId));break;
+      case '/pc/file-put': result=files.put(raw,ctx);break;
+      case '/file-ready': result=files.ready(body,ctx);break;
+      case '/file-pull': result=files.pull(body,ctx);break;
+      case '/file-ack': result=files.ack(body,ctx);break;
+      case '/file-cancel': result=files.cancel(body,ctx,true);break;
+      case '/pc/file-cancel': result=files.cancel(body,ctx,false);break;
+      default:return error(404);
+    }
+    if(result.status===200)s.last=now();
+    return result;
+  }
+
   function canDeliver(result){
+    if(!files.canDeliver(result))return false;
     if(!result.lease)return true;const l=result.lease,pc=pcs.get(l.pcId);
     if(!pc||pc.generation!==l.generation||!enabledAccount(pc.accountId))return false;
     if(l.phoneId){const p=pc.phones.get(l.phoneId);if(!p||(p.session?.sid||p.sid)!==l.sid)return false;}
     return l.events.every(e=>e.expires>now()&&(!e.phoneId||pc.phones.has(e.phoneId))&&(!e.sessionId||pc.phones.get(e.phoneId)?.session?.id===e.sessionId));
   }
-  return {handle,clear,purge,allowedRate,canDeliver,stats:()=>({pcs:pcs.size,phones:[...pcs.values()].reduce((n,p)=>n+p.phones.size,0),
+  return {handle,clear,purge,allowedRate,canDeliver,reserveFileIngress:files.reserveIngress,releaseFileIngress:files.releaseIngress,reserveFileOutbound:files.reserveOutbound,releaseFileOutbound:files.releaseOutbound,stats:()=>({pcs:pcs.size,...((fileStatsSeen=fileStatsSeen||fileEnabled()===true)?files.stats():{}),phones:[...pcs.values()].reduce((n,p)=>n+p.phones.size,0),
     queued:[...pcs.values()].reduce((n,p)=>n+p.queue.length+[...p.phones.values()].reduce((m,x)=>m+x.queue.length,0),0)})};
 }
 // Parse only a canonical UTF-8 JSON object. JSON.parse alone accepts duplicate
@@ -432,15 +476,21 @@ function parseJson(raw){
   if(!value||typeof value!=='object'||Array.isArray(value))throw Error('invalid');
   return value;
 }
-function mount(app,{requireUser,requireCsrf,sessionActive,enabled,allowedAccounts,origin,rawParser,registry=null,isSecure=req=>req.secure===true}){
-  const relay=createRelay({enabled,allowedAccounts,sessionActive,registry});
+function mount(app,{requireUser,requireCsrf,sessionActive,enabled,allowedAccounts,origin,rawParser,registry=null,fileEnabled=()=>false,isSecure=req=>req.secure===true}){
+  const relay=createRelay({enabled,allowedAccounts,sessionActive,registry,fileEnabled});
   const noStore=res=>{res.set('Cache-Control','no-store, private');res.set('Pragma','no-cache');res.set('Vary','Origin');res.set('X-Content-Type-Options','nosniff');};
-  const send=(res,r)=>res.status(r.status).json(r.body);
-  const headersOf=req=>{
+  const send=(res,r)=>{
+    if(res.destroyed||res.headersSent)return;
+    if(r.status===204)return res.status(204).end();
+    if(r.status===200&&Buffer.isBuffer(r.binary)){res.status(200).set('Content-Type','application/octet-stream').set('Content-Length',String(r.binary.length));return res.end(r.binary);}
+    return res.status(r.status).json(r.body);
+  };
+  const headersOf=(req,strict=false)=>{
     const seen=new Set();
     for(let i=0;i<req.rawHeaders.length;i+=2){
       const name=req.rawHeaders[i].toLowerCase();
-      if((name.startsWith('x-lp-pc-')||['host','origin','x-lp-csrf','content-type','content-encoding','cookie','authorization'].includes(name))&&seen.has(name))throw Error('duplicate-header');
+      if(strict&&name.startsWith('x-lp-pc-')&&!['x-lp-pc-id','x-lp-pc-ts','x-lp-pc-nonce','x-lp-pc-sig'].includes(name))throw Error('extra-header');
+      if((strict||name.startsWith('x-lp-pc-')||['host','origin','x-lp-csrf','content-type','content-encoding','content-length','transfer-encoding','cookie','authorization'].includes(name))&&seen.has(name))throw Error('duplicate-header');
       seen.add(name);
     }
     return {pcId:req.get('X-LP-PC-ID'),ts:req.get('X-LP-PC-TS'),nonce:req.get('X-LP-PC-Nonce'),sig:req.get('X-LP-PC-Sig')};
@@ -451,15 +501,18 @@ function mount(app,{requireUser,requireCsrf,sessionActive,enabled,allowedAccount
     if(enabled()!==true){relay.clear();return send(res,error(404,'KR_DISABLED'));}
     const path=req.path;
     if(req.method!=='POST'||req.originalUrl!==BASE+path||(!PC_ROUTES.has(path)&&!BROWSER_ROUTES.has(path)))return send(res,error(404));
+    if(FILE_ROUTES.has(path)&&fileEnabled()!==true)return send(res,error(404,'KR_FILE_DISABLED'));
     if(!isSecure(req))return send(res,error(403,'KR_TLS'));
+    let admission=null;
     try{
       const expected=origin(),url=new URL(expected);
       if(url.protocol!=='https:'||expected!==url.origin||req.get('host')!==url.host)return send(res,error(403,'KR_ORIGIN'));
-      const headers=headersOf(req),isPc=PC_ROUTES.has(path);
+      const headers=headersOf(req,path==='/pc/file-put'),isPc=PC_ROUTES.has(path);
       // No unrestricted, unauthenticated parser upstream. Rate limit prior to
       // buffering an assertion with a deliberately invalid proof.
-      if(!relay.allowedRate('edge:'+String(req.ip),240))return send(res,error(429,'KR_RATE'));
-      if(!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(String(req.get('content-type')||''))||
+      if(!relay.allowedRate((FILE_ROUTES.has(path)?'file-edge-control:':'edge:')+String(req.ip),240))return send(res,error(429,'KR_RATE'));
+      const binary=path==='/pc/file-put';
+      if((binary?req.get('content-type')!=='application/octet-stream':!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(String(req.get('content-type')||'')))||
          req.get('content-encoding')&&req.get('content-encoding')!=='identity')return send(res,error(415,'KR_TYPE'));
       let auth;
       if(!isPc){
@@ -469,15 +522,37 @@ function mount(app,{requireUser,requireCsrf,sessionActive,enabled,allowedAccount
         if(!requireCsrf(req,res,auth))return;
       }else if(req.get('origin')||req.get('cookie')||req.get('authorization')||req.get('X-LP-CSRF')||
             !id(headers.pcId)||!headers.ts||!bytes(headers.nonce,16)||!bytes(headers.sig,64))return send(res,error(401,'KR_PROOF'));
-      const limit=path==='/pc/event'?360*1024:16*1024;
-      await new Promise(resolve=>rawParser({type:'application/json',limit,inflate:false})(req,res,err=>{
-        if(err){send(res,error(err.type==='entity.too.large'?413:400,'KR_INVALID'));resolve(false);}
-        else resolve(true);
-      })).then(async parsed=>{
-        if(!parsed)return;
+      const limit=binary?FILE_BODY_CAP:path==='/pc/event'?360*1024:16*1024;
+      let declared;
+      if(binary){
+        // Cheap, exact framing/proof shape and known live upload slot before
+        // allocating a >2MiB parser. Full raw-body signature after parse.
+        const length=req.get('content-length');
+        if(req.get('transfer-encoding')||!length||!/^(?:0|[1-9][0-9]{0,9})$/.test(length))return send(res,error(400,'KR_FILE_LENGTH'));
+        declared=Number(length);
+        if(!Number.isSafeInteger(declared)||declared<87||declared>limit)return send(res,error(413,'KR_SIZE'));
+        if(!/^(?:0|[1-9][0-9]{0,11})$/.test(headers.ts)||Math.abs(Number(headers.ts)*1000-Date.now())>60_000)return send(res,error(401,'KR_PROOF'));
+        if(!relay.allowedRate('file-edge:'+String(req.ip),96)||!relay.allowedRate('file-upload:'+headers.pcId,64))return send(res,error(429,'KR_RATE'));
+        admission=relay.reserveFileIngress(headers.pcId,declared);
+        if(!admission)return send(res,error(429,'KR_FILE_ADMISSION'));
+      }
+      await new Promise(resolve=>{
+        let settled=false,timer;
+        const finish=(ok)=>{if(settled)return;settled=true;clearTimeout(timer);req.removeListener('aborted',abort);res.removeListener('close',closed);resolve(ok);};
+        const abort=()=>finish(false);
+        const closed=()=>{if(!req.complete){req.destroy();finish(false);}};
+        req.once('aborted',abort);res.once('close',closed);
+        if(binary){timer=setTimeout(()=>{req.destroy();finish(false);},30_000);timer.unref();}
+        rawParser({type:binary?'application/octet-stream':'application/json',limit,inflate:false})(req,res,err=>{
+          if(settled)return;
+          if(err){send(res,error(err.type==='entity.too.large'?413:400,'KR_INVALID'));finish(false);}
+          else finish(true);
+        });
+      }).then(async parsed=>{
+        if(!parsed||res.destroyed)return;
         const raw=req.body;
-        if(!Buffer.isBuffer(raw)||raw.length>limit)return send(res,error(413,'KR_SIZE'));
-        const body=parseJson(raw);
+        if(!Buffer.isBuffer(raw)||raw.length>limit||(binary&&raw.length!==declared))return send(res,error(413,'KR_SIZE'));
+        const body=binary?null:parseJson(raw);
         if(!isPc){
           // Revalidate cookie after potentially slow body upload; CSRF remains
           // bound to the same session ID. No cookie or secret retained here.
@@ -487,14 +562,23 @@ function mount(app,{requireUser,requireCsrf,sessionActive,enabled,allowedAccount
           auth=live;
         }
         const result=await relay.handle({path,body,rawBody:raw,headers,auth,ip:req.ip});
-        if(!isPc&&path==='/poll'&&result.status===200){
+        if(!isPc&&['/poll','/file-pull'].includes(path)&&result.status===200){
           const current=await requireUser(req,res,'account');if(!current)return;
           if(current.user.id!==auth.user.id||current.session.id!==auth.session.id)return send(res,error(401,'KR_AUTH'));
         }
         if(!relay.canDeliver(result))return send(res,error(404));
+        if(result.binary){
+          if(res.destroyed||res.headersSent)return;
+          const out=relay.reserveFileOutbound(result);if(!out)return send(res,error(429,'KR_FILE_MEMORY'));
+          let timer;const release=()=>{clearTimeout(timer);relay.releaseFileOutbound(out);};
+          res.once('finish',release);res.once('close',release);
+          // Absolute limit on stalled raw response; do not alter keep-alive socket timeout.
+          timer=setTimeout(()=>{res.destroy();release();},30_000);timer.unref();
+          try{return send(res,result);}catch(e){release();throw e;}
+        }
         return send(res,result);
       });
-    }catch{if(!res.headersSent)return send(res,error(400));}
+    }catch{if(!res.headersSent)return send(res,error(400));}finally{if(admission)relay.releaseFileIngress(admission);}
   });
   return {relay,close(){clearInterval(sweep);relay.clear();}};
 }

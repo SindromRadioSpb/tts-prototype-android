@@ -6,6 +6,9 @@ All handles are ephemeral, per-session, current active indexed page capabilities
 import base64
 import hashlib
 import os
+import re
+import unicodedata
+from pathlib import Path
 import contextlib
 import json
 import secrets
@@ -14,7 +17,7 @@ import time
 from collections import OrderedDict, deque
 
 from catalog_db import connect, catalog_metadata, _metadata_value
-from remote_source import verify_digest, verified_bytes, render_pdf_page, MAX_RASTER_BYTES, MAX_ORIGINAL_BYTES, _valid_parts, _windows_open
+from remote_source import verify_digest, verified_bytes, render_pdf_page, MAX_RASTER_BYTES, MAX_ORIGINAL_BYTES, _valid_parts, _windows_open, VerifiedStream, FILE_CHUNK, FILE_BATCH
 from retrieval import SELECT, LIVE
 
 HANDLE_TTL=120
@@ -23,7 +26,7 @@ PAGE_CHARS=24000  # at most 96KB UTF-8, JSON escaping separately bounded
 MAX_RESPONSE_BYTES=128*1024
 CHUNK_BYTES=72*1024
 TRANSFER_TTL=120
-RATES={"status":30,"search":12,"page":30,"original_start":6,"original_chunk":240,"original_cancel":30}
+RATES={"status":30,"search":12,"page":30,"original_start":6,"original_chunk":240,"original_cancel":30,"file_prepare":4,"file_accept":4,"file_cancel":12}
 
 
 def read_summary(folder):
@@ -54,7 +57,7 @@ def bounded_int(value,lo,hi):
 
 
 class RemoteRouter:
-    def __init__(self,library,session_id,clock=time.monotonic,render_allowed=None):
+    def __init__(self,library,session_id,clock=time.monotonic,render_allowed=None,file_allowed=None,session_expires=None):
         if not isinstance(session_id,str) or not session_id:raise ValueError('invalid')
         self.library=library
         self.session_id=session_id
@@ -64,6 +67,10 @@ class RemoteRouter:
         self.render_allowed=render_allowed or (lambda:False)
         self.transfer=None
         self.transfer_lock=threading.RLock()
+        self.file_allowed=file_allowed or (lambda:False)
+        self.session_expires=session_expires or (lambda:int(time.time())+600)
+        self.file_transfer=None
+        self.file_transfer_lock=threading.RLock()
         self.lock=threading.RLock()
         self.closed=False
 
@@ -71,6 +78,7 @@ class RemoteRouter:
         with self.lock:
             self.closed=True
             self.cancel_original()
+            self.cancel_file()
             self.handles.clear()
             self.rate.clear()
 
@@ -83,6 +91,7 @@ class RemoteRouter:
         if len(rate)>=RATES[action]:raise ValueError('rate')
         rate.append(now)
         self.expire_original()
+        self.expire_file()
         for h,record in list(self.handles.items()):
             if record[-1]<=now:self.handles.pop(h,None)
 
@@ -156,7 +165,7 @@ class RemoteRouter:
                 hits.append(hit)
         # Internal counts may include items removed since indexing. Do not
         # disclose counts for stale/unauthorised catalog rows as exact totals.
-        return {'mode':mode,'hits':hits,'more':bool(result.get('more')) and offset+limit<=500,'offset':offset,'limit':limit,'totalExact':False}
+        return {'mode':result.get('mode') if result.get('mode') in ('lexical','hybrid','semantic') else 'lexical','hits':hits,'more':bool(result.get('more')) and offset+limit<=500,'offset':offset,'limit':limit,'totalExact':False}
 
     def _page(self,args):
         if set(args)!={'handle'} or not isinstance(args['handle'],str) or len(args['handle'])!=32:raise ValueError('invalid')
@@ -198,9 +207,13 @@ class RemoteRouter:
             if self.render_allowed() and row['format']=='pdf':
                 try:self._raster_current(db,sha,anchor,revision);eligible=True
                 except (OSError,ValueError):pass
+            download=False
+            if self.file_allowed():
+                try:self._file_current(db,sha,anchor,revision);download=True
+                except (OSError,ValueError):pass
             data.update(handle=handle,text=text[start:end],needsOcr=bool(row['needs_ocr']),
                         prev=neighbor(-1),next=neighbor(1),continuation=self._handle(sha,anchor,revision,end) if end<len(text) else None,
-                        canRender=bool(eligible and self.render_allowed()),canDownload=False,canReveal=False,canReadRussian=False)
+                        canRender=bool(eligible and self.render_allowed()),canDownload=bool(download and self.file_allowed()),canReveal=False,canReadRussian=False)
             # Provenance is encrypted with the page, used only by an explicit
             # browser consent dialog. No lesson creation operation on the PC.
             if start==0 and end==len(text) and text and not row['needs_ocr']:
@@ -310,6 +323,120 @@ class RemoteRouter:
         if data and data['transferId']==args['transferId']:self.cancel_original()
         return {'cancelled':True}
 
+    FILE_MIMES={'pdf':'application/pdf','epub':'application/epub+zip','docx':'application/vnd.openxmlformats-officedocument.wordprocessingml.document','txt':'text/plain','html':'text/html','htm':'text/html'}
+
+    @staticmethod
+    def file_name(registered,format):
+        name=Path(registered).name
+        unsafe=not name or name[0] in ' .' or name[-1] in ' .' or any(unicodedata.category(c).startswith('C') or c in '<>:"/\\|?*' for c in name)
+        if re.fullmatch(r'(?i)(CON|PRN|AUX|NUL|COM[1-9\u00b9\u00b2\u00b3]|LPT[1-9\u00b9\u00b2\u00b3])',name.split('.')[0].strip()):unsafe=True
+        if unsafe or len(name.encode('utf8'))>180:return 'document.'+format
+        if Path(name).suffix.lower()!='.'+format:raise ValueError('version')
+        return name
+
+    @staticmethod
+    def file_manifest_hash(m):
+        value=['LP-KR-FILE-MANIFEST2']+[m[k] for k in ('transferId','totalBytes','sha256','filename','mime','chunkBytes','count','expiresAt')]
+        return hashlib.sha256(json.dumps(value,ensure_ascii=False,separators=(',',':'),allow_nan=False).encode('utf8')).hexdigest()
+
+    def _file_current(self,db,sha,anchor,revision,registered=None):
+        row=db.execute(SELECT+' WHERE p.sha=? AND p.anchor=? AND p.pid=? AND '+LIVE,(sha,anchor,revision)).fetchone()
+        if row is None or row['format'] not in self.FILE_MIMES:raise ValueError('version')
+        rights=db.execute('SELECT rights FROM docs WHERE sha=? AND active=1',(sha,)).fetchone()
+        if rights and re.search(r'(?i)online.only|no.downlod|no.download|download.prohibited|no.local.copy|禁止下载|אסור להוריד|только онлайн|скачивание запрещено',rights['rights'] or ''):raise ValueError('unavailable')
+        current=[]
+        for path,_,name in self.library.current_files(db,sha):
+            if registered is not None and name!=registered:continue
+            if path.suffix.lower()!='.'+row['format']:continue
+            rec=db.execute("SELECT bytes,modified_ns FROM files WHERE path=? AND active=1 AND sha=? AND status='ready'",(name,sha)).fetchone()
+            try:st=path.stat()
+            except OSError:continue
+            if rec and 0<st.st_size<=MAX_ORIGINAL_BYTES and rec['bytes']==st.st_size and rec['modified_ns']==st.st_mtime_ns:current.append(name)
+        if not current:raise ValueError('version')
+        return row,current
+
+    def cancel_file(self):
+        with self.file_transfer_lock:
+            data=self.file_transfer;self.file_transfer=None
+            if data:data['stream'].close()
+
+    def expire_file(self):
+        d=self.file_transfer
+        if d and (d['consent']!=self.file_allowed() or d['manifest']['expiresAt']<=time.time() or self.clock()-d['last']>=60):self.cancel_file()
+
+    def _file_check(self,d):
+        if self.file_transfer is not d or not d['consent'] or d['consent']!=self.file_allowed() or d['manifest']['expiresAt']<=time.time() or self.clock()-d['last']>=60:raise ValueError('unavailable')
+        with contextlib.closing(connect(self.library.folder,True)) as db:self._file_current(db,d['sha'],d['anchor'],d['revision'],d['registered'])
+        d['stream'].check()
+
+    def _file_prepare(self,args):
+        if set(args)!={'handle'} or not isinstance(args['handle'],str) or len(args['handle'])!=32:raise ValueError('invalid')
+        self.cancel_file();consent=self.file_allowed()
+        if not consent:raise ValueError('unavailable')
+        record=self.handles.get(args['handle'])
+        if not record or record[-1]<=self.clock():raise ValueError('unavailable')
+        sha,anchor,revision,_,expires=record;stream=None
+        try:
+            with contextlib.closing(connect(self.library.folder,True)) as db:
+                row,current=self._file_current(db,sha,anchor,revision)
+                for registered in current:
+                    try:stream=VerifiedStream(self.library.root,registered,sha,allowed=lambda:self.file_allowed()==consent and self.clock()<expires)
+                    except ValueError:continue
+                    break
+                else:raise ValueError('version')
+                self._file_current(db,sha,anchor,revision,registered)
+                name=self.file_name(registered,row['format']);mime=self.FILE_MIMES[row['format']]
+            until=min(int(self.session_expires()),int(time.time())+600)
+            if self.file_allowed()!=consent or self.clock()>=expires or until<=time.time():raise ValueError('unavailable')
+            manifest=dict(transferId=secrets.token_hex(16),totalBytes=stream.size,sha256=sha,filename=name,mime=mime,chunkBytes=FILE_CHUNK,count=(stream.size+FILE_CHUNK-1)//FILE_CHUNK,expiresAt=until)
+            with self.file_transfer_lock:
+                if self.file_allowed()!=consent:raise ValueError('unavailable')
+                self.file_transfer=dict(manifest=manifest,hash=self.file_manifest_hash(manifest),consent=consent,sha=sha,anchor=anchor,revision=revision,registered=registered,stream=stream,last=self.clock(),accepted=False,index=0,pending=None)
+            return manifest
+        except Exception:
+            if stream:stream.close()
+            self.cancel_file();raise
+
+    def _file_accept(self,args):
+        if set(args)!={'transferId','manifestSha256'} or not isinstance(args['transferId'],str) or not isinstance(args['manifestSha256'],str):raise ValueError('invalid')
+        d=self.file_transfer
+        if not d or args['transferId']!=d['manifest']['transferId'] or args['manifestSha256']!=d['hash'] or d['accepted']:raise ValueError('invalid')
+        try:self._file_check(d)
+        except Exception:self.cancel_file();raise
+        d['accepted']=True;d['last']=self.clock();return {'transferId':args['transferId']}
+
+    def next_file_batch(self,transferId,firstIndex):
+        with self.lock:
+            d=self.file_transfer
+            if not d or d['manifest']['transferId']!=transferId or not d['accepted'] or d['pending'] is not None or type(firstIndex) is not int or firstIndex!=d['index']:raise ValueError('invalid')
+            try:
+                self._file_check(d)
+                frames=d['stream'].batch(min(FILE_BATCH,d['manifest']['count']-firstIndex),allowed=lambda:self.file_transfer is d and self.file_allowed()==d['consent'] and time.time()<d['manifest']['expiresAt'])
+                self._file_check(d);d['pending']=firstIndex+len(frames);d['last']=self.clock();return frames
+            except Exception:self.cancel_file();raise
+
+    def validate_file_batch(self,transferId):
+        d=self.file_transfer
+        if not d or d['manifest']['transferId']!=transferId or d['pending'] is None:raise ValueError('unavailable')
+        self._file_check(d)
+        return self.file_transfer is d and d['consent']==self.file_allowed()
+
+    def file_acked(self,transferId,nextIndex):
+        with self.lock:
+            d=self.file_transfer
+            if not d or d['manifest']['transferId']!=transferId or type(nextIndex) is not int or d['pending']!=nextIndex:raise ValueError('invalid')
+            try:self._file_check(d)
+            except Exception:self.cancel_file();raise
+            d['index']=nextIndex;d['pending']=None;d['last']=self.clock()
+            if nextIndex==d['manifest']['count']:self.cancel_file();return True
+            return False
+
+    def _file_cancel(self,args):
+        if set(args)!={'transferId'} or not isinstance(args['transferId'],str) or not re.fullmatch(r'[0-9a-f]{32}',args['transferId']):raise ValueError('invalid')
+        d=self.file_transfer
+        if d and args['transferId']==d['manifest']['transferId']:self.cancel_file()
+        return {}
+
     def dispatch(self,action,args):
         if not isinstance(args,dict):raise ValueError('invalid')
         with self.lock:
@@ -319,10 +446,14 @@ class RemoteRouter:
                 neural=getattr(self.library.engine,'neural',None)
                 result['semanticAvailable']=bool(neural and neural.ready)
                 result['canRender']=bool(self.render_allowed())
+                result['canDownload']=bool(self.file_allowed())
                 return result
             if action=='search':return self._search(args)
             if action=='page':return self._page(args)
             if action=='original_start':return self._original_start(args)
             if action=='original_chunk':return self._original_chunk(args)
             if action=='original_cancel':return self._original_cancel(args)
+            if action=='file_prepare':return self._file_prepare(args)
+            if action=='file_accept':return self._file_accept(args)
+            if action=='file_cancel':return self._file_cancel(args)
             raise ValueError('invalid')

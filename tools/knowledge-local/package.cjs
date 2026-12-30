@@ -10,7 +10,7 @@ const scripts=['catalog_db.py','jobs.py','build.py','bridge.py','retrieval.py','
   // R1 remote access remains disabled until the owner explicitly enables it.
   // Explicit source-only inclusion. Never package a paired profile, key or credential.
   'remote_router.py','remote_worker.py','remote_crypto.cjs','remote_source.py','remote_vault.py'];
-const browser=['catalog.mjs','search.mjs','search-lexicon.mjs','extract-archive.mjs','extract-parser.mjs','extract.mjs','remote-crypto.mjs'];
+const browser=['catalog.mjs','search.mjs','search-lexicon.mjs','extract-archive.mjs','extract-parser.mjs','extract.mjs','remote-crypto.mjs','remote-file-crypto.mjs'];
 const modules=['tesseract.js','tesseract.js-core','bmp-js','regenerator-runtime','is-url','node-fetch',
   'whatwg-url','tr46','webidl-conversions','wasm-feature-detect'];
 function createPackage(destination){

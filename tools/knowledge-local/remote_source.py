@@ -237,3 +237,75 @@ def render_pdf_page(payload: bytes, ordinal: int) -> tuple[str, bytes]:
     except Exception:
         raise ValueError("unavailable") from None
     raise ValueError("unavailable")
+
+
+FILE_CHUNK = 256 * 1024
+FILE_BATCH = 8
+
+
+def _identity(info):
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+
+
+class VerifiedStream:
+    """One verified same-open-handle stream, never materializes a whole file.
+
+    Windows denies writes/deletes for the descriptor lifetime. POSIX reads via
+    no-follow dirfd traversal; final hash rechecks the same handle plus caller
+    current catalogue/path, independently of running transfer hash.
+    """
+    def __init__(self, root, registered, sha256, allowed=lambda: True, deadline=None):
+        self.source=None;self.total=0;self.running=hashlib.sha256();self.expected=sha256
+        if not isinstance(sha256,str) or not re.fullmatch(r'[0-9a-f]{64}',sha256):raise ValueError('unavailable')
+        if deadline is None:deadline=time.monotonic()+25
+        try:
+            root,parts=_valid_parts(Path(root),registered)
+            self.path=root.joinpath(*parts)
+            self.source=(_windows_open if os.name=='nt' else _posix_open)(root,parts)
+            self.before=os.fstat(self.source.fileno());self.size=self.before.st_size
+            if not _regular_without_reparse(self.before) or not 1<=self.size<=MAX_ORIGINAL_BYTES:raise ValueError('unavailable')
+            self._digest(allowed,deadline)
+            self.source.seek(0)
+        except (OSError,RuntimeError,ValueError):self.close();raise ValueError('unavailable') from None
+
+    def close(self):
+        source=self.source;self.source=None
+        if source:
+            try:source.close()
+            except OSError:pass
+
+    def check(self):
+        if not self.source or self.source.closed:raise ValueError('unavailable')
+        try:
+            actual=os.fstat(self.source.fileno());live=self.path.lstat()
+            if not _regular_without_reparse(live) or _identity(actual)!=_identity(self.before) or _identity(live)!=_identity(self.before):raise ValueError('version')
+        except OSError:raise ValueError('version') from None
+
+    def _digest(self,allowed,deadline):
+        self.check();self.source.seek(0);digest=hashlib.sha256();total=0
+        while allowed() and time.monotonic()<deadline:
+            block=self.source.read(1024*1024)
+            if not block:break
+            digest.update(block);total+=len(block)
+            if total>self.size:raise ValueError('version')
+        else:raise ValueError('unavailable')
+        self.check()
+        if total!=self.size or digest.hexdigest()!=self.expected or not allowed():raise ValueError('version')
+
+    def batch(self,count,allowed=lambda:True):
+        if type(count) is not int or not 1<=count<=FILE_BATCH:raise ValueError('invalid')
+        self.check();frames=[]
+        for _ in range(count):
+            if not allowed():raise ValueError('unavailable')
+            n=min(FILE_CHUNK,self.size-self.total)
+            if n<=0:break
+            block=self.source.read(n)
+            if len(block)!=n:raise ValueError('version')
+            self.running.update(block);self.total+=n;frames.append(block)
+        self.check()
+        if self.total==self.size:
+            if self.running.hexdigest()!=self.expected or self.source.read(1):raise ValueError('version')
+            # Rehash from this exact descriptor before final bytes leave PC.
+            self._digest(allowed,time.monotonic()+15)
+        if not frames or not allowed():raise ValueError('unavailable')
+        return frames

@@ -94,6 +94,8 @@ remoteHead|Удалённое чтение · экспериментальный
 remoteHint|Только поиск и чтение текста с подтверждённого телефона. Оригиналы и команды недоступны. Закрытие программы всегда завершает сеансы. При блокировке Windows чтение по умолчанию отключается.|Only search and text reading from an approved phone. Originals and commands are unavailable. Closing the app always ends sessions. Windows lock disables reading by default.|חיפוש וקריאת טקסט בלבד מטלפון מאושר. קבצים ופקודות אינם זמינים. סגירת התוכנה מסיימת מפגשים. נעילת Windows משביתה קריאה כברירת מחדל.
 remoteOn|Разрешить удалённое чтение|Enable remote reading|הפעלת קריאה מרחוק
 remoteOff|Остановить удалённое чтение|Stop remote reading|הפסקת קריאה מרחוק
+remoteFile|Разрешить скачивание оригиналов целиком|Allow downloading whole originals|אפשר הורדת מסמכי מקור מלאים
+remoteFileConfirm|Разрешить одобренным телефонам скачивать выбранные полные документы до 64 МБ? Частные файлы передаются с ПК в зашифрованном виде. Сервер не сохраняет файлы.|Allow approved phones to download selected entire documents up to 64 MiB? Private files leave the PC encrypted; the relay does not retain files.|לאפשר לטלפונים שאושרו להוריד מסמכים נבחרים מלאים עד 64 MiB? הקבצים מועברים בהצפנה מהמחשב ואינם נשמרים בשרת.
 remoteRender|Разрешить просмотр оригиналов страниц|Allow original page images|אפשר צפייה בתמונות עמודי מקור
 remoteRenderConfirm|Разрешить одобренным телефонам получать зашифрованные изображения отдельных PDF-страниц? Полные файлы недоступны.|Allow approved phones to receive encrypted images of individual PDF pages? Full files remain unavailable.|לאפשר לטלפונים שאושרו לקבל תמונות מוצפנות של עמודי PDF בודדים? קבצים מלאים אינם זמינים.
 remoteRemember|Запомнить подтверждённые телефоны на этом ПК|Remember approved phones on this PC|שמירת טלפונים מאושרים במחשב הזה
@@ -535,12 +537,15 @@ class Window:
         self.remote_remember_value=self.tk.BooleanVar(value=self.active.remote.has_remembered_grant())
         self.remote_locked_value=self.tk.BooleanVar(value=False)
         self.remote_render_value=self.tk.BooleanVar(value=self.active.remote.remembered_render_allowed())
+        self.remote_file_value=self.tk.BooleanVar(value=self.active.remote.remembered_file_allowed())
         self.remote_remember=self.ttk.Checkbutton(c,text=self.t('remoteRemember'),variable=self.remote_remember_value)
         self.remote_remember.pack(anchor=self.anchor,pady=2)
         self.remote_locked=self.ttk.Checkbutton(c,text=self.t('remoteLocked'),variable=self.remote_locked_value)
         self.remote_locked.pack(anchor=self.anchor,pady=2)
         self.remote_render=self.ttk.Checkbutton(c,text=self.t('remoteRender'),variable=self.remote_render_value,command=self.remote_render_toggle)
         self.remote_render.pack(anchor=self.anchor,pady=2)
+        self.remote_file=self.ttk.Checkbutton(c,text=self.t('remoteFile'),variable=self.remote_file_value,command=self.remote_file_toggle)
+        self.remote_file.pack(anchor=self.anchor,pady=2)
         self.remote_status=self.line(c,'','body')
         row=self.row(c)
         self.remote_on=self.button(row,'remoteOn',self.remote_enable)
@@ -569,8 +574,9 @@ class Window:
         running=state!='off'
         for widget in (self.remote_remember,self.remote_locked):widget.configure(state='disabled' if running or self.waiting else 'normal')
         if running:
-            self.remote_remember_value.set(data.get('remember',False));self.remote_locked_value.set(data.get('allowLocked',False));self.remote_render_value.set(data.get('allowRender',False))
+            self.remote_remember_value.set(data.get('remember',False));self.remote_locked_value.set(data.get('allowLocked',False));self.remote_render_value.set(data.get('allowRender',False));self.remote_file_value.set(data.get('allowFile',False))
         self.remote_render.configure(state='disabled' if self.waiting or data.get('closing') else 'normal')
+        self.remote_file.configure(state='disabled' if self.waiting or data.get('closing') else 'normal')
         self.remote_on.configure(state='disabled' if running or self.waiting or data.get('closing') else 'normal')
         self.remote_off.configure(state='normal' if running and not self.waiting else 'disabled')
         self.remote_forget_button.configure(state='normal' if (running or self.active.remote.has_remembered_grant()) and not self.waiting else 'disabled')
@@ -597,7 +603,8 @@ class Window:
         if self.waiting or not self.questions.askyesno(self.t('remoteHead'),self.t('remoteConfirm'),parent=self.root):return
         if self.remote_locked_value.get() and not self.questions.askyesno(self.t('remoteHead'),self.t('remoteLockedConfirm'),parent=self.root):return
         if self.remote_render_value.get() and not self.questions.askyesno(self.t('remoteHead'),self.t('remoteRenderConfirm'),parent=self.root):return
-        try:self.active.remote.enable(remember=bool(self.remote_remember_value.get()),allow_locked=bool(self.remote_locked_value.get()),allow_render=bool(self.remote_render_value.get()))
+        if self.remote_file_value.get() and not self.questions.askyesno(self.t('remoteHead'),self.t('remoteFileConfirm'),parent=self.root):return
+        try:self.active.remote.enable(remember=bool(self.remote_remember_value.get()),allow_locked=bool(self.remote_locked_value.get()),allow_render=bool(self.remote_render_value.get()),allow_file=bool(self.remote_file_value.get()))
         except (ValueError,OSError):self.questions.showwarning(self.t('remoteHead'),self.t('remoteUnavailable'),parent=self.root)
         self.remote_refresh()
 
@@ -607,6 +614,15 @@ class Window:
         if allowed and not self.questions.askyesno(self.t('remoteHead'),self.t('remoteRenderConfirm'),parent=self.root):
             self.remote_render_value.set(False);return
         try:self.active.remote.set_render_allowed(allowed)
+        except (ValueError,OSError):self.questions.showwarning(self.t('remoteHead'),self.t('remoteUnavailable'),parent=self.root)
+        self.remote_refresh()
+
+    def remote_file_toggle(self):
+        if not self.active or self.active.remote.snapshot()['state']=='off':return
+        allowed=bool(self.remote_file_value.get())
+        if allowed and not self.questions.askyesno(self.t('remoteHead'),self.t('remoteFileConfirm'),parent=self.root):
+            self.remote_file_value.set(False);return
+        try:self.active.remote.set_file_allowed(allowed)
         except (ValueError,OSError):self.questions.showwarning(self.t('remoteHead'),self.t('remoteUnavailable'),parent=self.root)
         self.remote_refresh()
 
@@ -628,7 +644,7 @@ class Window:
         except (ValueError,OSError):
             self.questions.showwarning(self.t('remoteHead'),self.t('remoteForgetFailed'),parent=self.root)
             return
-        self.remote_clean_clipboard();self.remote_remember_value.set(False);self.remote_locked_value.set(False);self.remote_render_value.set(False)
+        self.remote_clean_clipboard();self.remote_remember_value.set(False);self.remote_locked_value.set(False);self.remote_render_value.set(False);self.remote_file_value.set(False)
         self.remote_refresh()
 
     def remote_copy_data(self):
