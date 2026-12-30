@@ -87,16 +87,16 @@ export function createRemoteTransport({owner,verifyOwner=async()=>false,fetcher=
   }
   async function job(op,args,signal,expected){
     const session=active;if(!session?.cipher||session.expected!==expected||clock()>=session.expiresAt*1000)throw Error('expired');
-    if(!['status','search','page'].includes(op))throw Error('invalid');await ensure(signal,expected);
+    if(!['status','search','page','original_start','original_chunk','original_cancel'].includes(op))throw Error('invalid');await ensure(signal,expected);
     const requestId=randomId(),packet=await encryptEnvelope(session.cipher,requestId,{...args,op});
     await api('/send',{pcId:session.pcId,phoneId:session.phoneId,sessionId:session.sessionId,requestId,...packet},signal,expected);
     const response=(await takeEvent({pcId:session.pcId,phoneId:session.phoneId},e=>e.kind==='response'&&e.payload.sessionId===session.sessionId&&e.payload.requestId===requestId,clock()+27000,signal,expected,session.queue)).payload;
     const result=await decryptEnvelope(session.cipher,requestId,response.seq,response.ciphertext);
-    await ensure(signal,expected);if(!result||result.ok===false)throw Error('unavailable');return result.result??result;
+    await ensure(signal,expected);if(!result||result.ok===false){if(result?.ok===false&&op.startsWith('original_'))throw Error('original-unavailable');throw Error('unavailable');}return result.result??result;
   }
   function close(){const old=active,waiting=pending;if(old?.cipher)closeSession(old.cipher);serial++;active=pending=null;chain=Promise.resolve();if(old)api('/session/end',{pcId:old.pcId,phoneId:old.phoneId,sessionId:old.sessionId},undefined,serial,true).catch(()=>{});if(waiting)api('/pair/cancel',waiting,undefined,serial,true).catch(()=>{});}
   return {async devices(){const d=await api('/devices',{});if(!Array.isArray(d.devices))throw Error('invalid');return d.devices;},
     isPaired:async d=>!!await pin(d),claim:data=>api('/claim',data),pair,connect,
-    request(op,args={},options={}){const expected=serial;const p=chain.then(()=>job(op,args,options.signal,expected)).catch(async error=>{if(expected===serial){if(error.message==='revoked'&&active?.device)await forget(active.device);close();}throw error;});chain=p.catch(()=>{});return p;},
+    request(op,args={},options={}){const expected=serial;const p=chain.then(()=>job(op,args,options.signal,expected)).catch(async error=>{if(expected===serial&&error.message!=='original-unavailable'){if(error.message==='revoked'&&active?.device)await forget(active.device);close();}throw error;});chain=p.catch(()=>{});return p;},
     async revoke(d){const p=await pin(d);if(!p)return;try{await api('/revoke',route(d,p));await forget(d);}catch(error){if(error.message==='revoked')await forget(d);else throw error;}finally{close();}},close};
 }

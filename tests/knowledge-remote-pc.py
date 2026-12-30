@@ -160,6 +160,23 @@ class PcTests(unittest.TestCase):
         worker.disable();self.assertFalse(worker._enabled())
         with self.assertRaises(ValueError):worker.enable(allow_locked=True)
 
+    def test_live_raster_consent_epoch_revoke_and_default(self):
+        unlocked=[True]
+        worker=RemoteWorker(self.lib,desktop_unlocked=lambda:unlocked[0],transport=lambda *_:self.fail('network'))
+        worker._binding=Mock(return_value=('a','b','c'))
+        worker.account,worker.profile,worker.local_key='a','b','c';worker.claimed=True;worker.generation=1;worker.phones={'phone'}
+        router=Mock();worker.sessions={'sid':{'phoneId':'phone','router':router}}
+        self.assertFalse(worker.snapshot()['allowRender']);self.assertFalse(worker._render_consent('phone',1))
+        worker.set_render_allowed(True);token=worker._render_consent('phone',1)
+        self.assertTrue(token);self.assertFalse(worker._render_consent('other',1));self.assertFalse(worker._render_consent('phone',2))
+        worker.set_render_allowed(False);self.assertFalse(worker._render_consent('phone',1));router.cancel_original.assert_called()
+        worker.set_render_allowed(True);self.assertNotEqual(token,worker._render_consent('phone',1))
+        unlocked[0]=False;worker.allow_locked=True
+        with self.assertRaises(ValueError):worker.set_render_allowed(True)
+        self.assertTrue(worker._render_consent('phone',1)) # approved locked access separately opted in
+        worker.set_render_allowed(False);self.assertFalse(worker._render_consent('phone',1))
+        worker.disable();self.assertFalse(worker.snapshot()['allowRender'])
+
     @unittest.skipUnless(os.name=='nt','DPAPI CurrentUser is Windows-only; no plaintext fallback')
     def test_real_dpapi_vault_tamper_binding_and_forget(self):
         vault=RemoteVault(self.data,'a'*64,'b'*32,'c'*64)
@@ -167,6 +184,9 @@ class PcTests(unittest.TestCase):
         record=dict(version=1,pcId='d'*32,accountBinding='a'*64,profileId='b'*32,localKeyHash='c'*64,generation=1,pins=[],allowLocked=False,**key)
         self.assertIsNone(vault.load());vault.save(record,new_grant=True);self.assertEqual(vault.load(),record)
         self.assertNotIn(record['privateKeyDer'].encode(),vault.path.read_bytes())
+        self.assertFalse(vault.load().get('allowRender',False))
+        vault.save(dict(record,allowRender=True));self.assertIs(vault.load()['allowRender'],True)
+        with self.assertRaises(ValueError):vault.save(dict(record,allowRender='true'))
         wrong=RemoteVault(self.data,'a'*64,'b'*32,'e'*64)
         with self.assertRaises(ValueError):wrong.load()
         data=bytearray(vault.path.read_bytes());data[len(data)//2]^=1;vault.path.write_bytes(data)

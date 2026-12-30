@@ -18,7 +18,7 @@ import subprocess
 import threading
 import time
 
-from remote_router import RemoteRouter
+from remote_router import RemoteRouter,RATES
 from remote_vault import RemoteVault, forget_profile
 
 HOST='linguistpro.kolosei.com'
@@ -134,14 +134,14 @@ class RemoteWorker:
         self.transport=transport or production_transport
         self.desktop_unlocked=desktop_unlocked or windows_input_desktop
         self.vault_factory=vault_factory or RemoteVault
-        self.remember=False;self.allow_locked=False;self.forget_requested=False;self.vault=None;self.pending_identity=None
+        self.remember=False;self.allow_locked=False;self.allow_render=False;self.render_epoch=0;self.forget_requested=False;self.vault=None;self.pending_identity=None
         self.lock=threading.RLock();self.stop=threading.Event();self.thread=None
         self.commands=Queue(maxsize=16)
         self.state='off';self.last_error=None;self.pcId=self.claimId=self.claimSecret=None;self.claimPending=False
         self.claimed=False;self.account=self.profile=self.local_key=None;self.generation=None
         self.pairs={};self.phones=set();self.blocked=set();self.sessions={};self.seen_sessions=set();self.seen_pairs=set()
         self.crypto=None
-        self.rate={name:deque() for name in ('status','search','page')}
+        self.rate={name:deque() for name in RATES}
 
     def _binding(self,require_live=False):
         access=self.library.access
@@ -156,13 +156,13 @@ class RemoteWorker:
         try:return self._binding()==(self.account,self.profile,self.local_key)
         except ValueError:return False
 
-    def enable(self,remember=False,allow_locked=False):
+    def enable(self,remember=False,allow_locked=False,allow_render=False):
         with self.lock:
             if self.thread and self.thread.is_alive():raise ValueError('busy')
             if not self.desktop_unlocked():raise ValueError('unavailable')
-            if type(remember) is not bool or type(allow_locked) is not bool:raise ValueError('invalid')
+            if type(remember) is not bool or type(allow_locked) is not bool or type(allow_render) is not bool:raise ValueError('invalid')
             self.account,self.profile,self.local_key=self._binding(True)
-            self.remember=remember;self.allow_locked=allow_locked;self.forget_requested=False
+            self.remember=remember;self.allow_locked=allow_locked;self.allow_render=allow_render;self.render_epoch+=1;self.forget_requested=False
             self.vault=self._vault() if remember else None;self.pending_identity=None;self.persisted_generation=None
             self.stop.clear();self.commands=Queue(maxsize=16);self.state='starting';self.last_error=None
             self.pcId=self.claimId=self.claimSecret=None;self.claimPending=self.claimed=False
@@ -173,8 +173,33 @@ class RemoteWorker:
     def snapshot(self):
         with self.lock:
             return dict(state=self.state,error=self.last_error,closing=bool(self.thread and self.thread.is_alive() and self.stop.is_set()),pcId=self.pcId,claimId=self.claimId,claimSecret=self.claimSecret,
-                        claimPending=self.claimPending,remember=self.remember,allowLocked=self.allow_locked,pairs=[dict(pairId=key,phoneId=value['phoneId'],sas=value.get('sas'),approved=value.get('local',False))
+                        claimPending=self.claimPending,remember=self.remember,allowLocked=self.allow_locked,allowRender=self.allow_render,pairs=[dict(pairId=key,phoneId=value['phoneId'],sas=value.get('sas'),approved=value.get('local',False))
                           for key,value in self.pairs.items()],phones=sorted(self.phones))
+
+    def _render_consent(self,phone,generation):
+        if (self.allow_render and self._enabled() and self.claimed and phone in self.phones and
+                phone not in self.blocked and generation==self.generation):return self.render_epoch
+        return False
+
+    def remembered_render_allowed(self):
+        try:
+            account,profile,key=self._binding()
+            record=self.vault_factory(self.library.folder,account,profile,hashlib.sha256(key.encode('utf8')).hexdigest()).load()
+            return bool(record and record.get('allowRender',False) is True)
+        except (ValueError,OSError):return False
+
+    def set_render_allowed(self,allowed):
+        with self.lock:
+            if type(allowed) is not bool or (allowed and not self.desktop_unlocked()) or not self._enabled():raise ValueError('unavailable')
+            self.allow_render=allowed;self.render_epoch+=1
+            for session in list(self.sessions.values()):session['router'].cancel_original()
+            if self.remember and self.claimed and self.vault:
+                try:
+                    record=self.vault.load()
+                    if not record:raise ValueError('unavailable')
+                    record['allowRender']=allowed;self.vault.save(record)
+                except (ValueError,OSError):
+                    self.allow_render=False;self.render_epoch+=1;self.disable(forget=True);raise ValueError('unavailable') from None
 
     def _queue(self,action,**kwargs):
         if self.stop.is_set() or self.state=='off':raise ValueError('unavailable')
@@ -207,6 +232,8 @@ class RemoteWorker:
             if phoneId not in self.phones:raise ValueError('unavailable')
             # Local denial is immediate even if worker is busy searching.
             self.blocked.add(phoneId);self.phones.discard(phoneId)
+            for session in list(self.sessions.values()):
+                if session['phoneId']==phoneId:session['router'].cancel_original()
             if self.remember and self.vault:
                 try:
                     record=self.vault.load()
@@ -232,6 +259,8 @@ class RemoteWorker:
         with self.lock:
             self.forget_requested=self.forget_requested or bool(forget)
             self.state='off';self.claimSecret=None;self.claimPending=False
+            self.allow_render=False;self.render_epoch+=1
+            for session in list(self.sessions.values()):session['router'].cancel_original()
             self.pairs.clear();self.phones.clear()
             if forget and self.vault:self.vault.forget()
 
@@ -326,7 +355,7 @@ class RemoteWorker:
                         ident=self.pending_identity
                         record=dict(version=1,pcId=self.pcId,profileId=self.profile,accountBinding=self.account,
                             localKeyHash=hashlib.sha256(self.local_key.encode('utf8')).hexdigest(),publicKey=ident['publicKey'],
-                            privateKeyDer=ident['privateKeyDer'],generation=self.generation,pins=[],allowLocked=self.allow_locked)
+                            privateKeyDer=ident['privateKeyDer'],generation=self.generation,pins=[],allowLocked=self.allow_locked,allowRender=self.allow_render)
                         self.vault.save(record,new_grant=True)
                     except (ValueError,OSError,KeyError,TypeError):
                         self.last_error='vault';self.disable(forget=True);raise RemoteError() from None
@@ -422,7 +451,7 @@ class RemoteWorker:
             if type(expires) is not int or not now<expires<=now+600:raise ValueError('invalid')
             result=self.crypto.call('session-start',ctx=ctx,ephemeralPub=p['ephemeralPub'],phoneNonce=p['phoneNonce'],phoneSig=p['phoneSig'],expiresAt=expires)
             self._event('session-accept',phone,result,sessionId=sid)
-            self.sessions[sid]={'phoneId':phone,'generation':self.generation,'until':expires,'last':time.monotonic(),'router':RemoteRouter(self.library,sid),'seen':set()}
+            self.sessions[sid]={'phoneId':phone,'generation':self.generation,'until':expires,'last':time.monotonic(),'router':RemoteRouter(self.library,sid,render_allowed=lambda phone=phone,generation=self.generation:self._render_consent(phone,generation)),'seen':set()}
         elif kind=='session-end':
             if not exact(p,('pcId','phoneId','sessionId')):raise ValueError('invalid')
             sid=p['sessionId'];session=self.sessions.get(sid)
@@ -433,7 +462,7 @@ class RemoteWorker:
     def _limit(self,op):
         now=time.monotonic();q=self.rate[op]
         while q and now-q[0]>=60:q.popleft()
-        if len(q)>={'status':30,'search':12,'page':30}[op]:raise ValueError('rate')
+        if len(q)>=RATES[op]:raise ValueError('rate')
         q.append(now)
 
     def _request(self,p):
@@ -447,9 +476,13 @@ class RemoteWorker:
         except (ValueError,KeyError):self._drop_session(sid);raise ValueError('invalid') from None
         s['seen'].add(rid);s['last']=time.monotonic();started=s['last']
         if not self._enabled():return
+        render_token=False;op=None
         try:
-            if not isinstance(data,dict) or data.get('op') not in ('status','search','page'):raise ValueError('invalid')
+            if not isinstance(data,dict) or data.get('op') not in RATES:raise ValueError('invalid')
             op=data['op'];self._limit(op)
+            if op in ('original_start','original_chunk'):
+                render_token=self._render_consent(phone,s['generation'])
+                if not render_token:raise ValueError('unavailable')
             result={'ok':True,**s['router'].dispatch(op,{k:v for k,v in data.items() if k!='op'})}
             if len(compact(result))>128*1024:raise ValueError('unavailable')
         except ValueError as exc:
@@ -459,8 +492,12 @@ class RemoteWorker:
         # long search. Relay independently rejects stale account/session traffic.
         if (not self._enabled() or phone in self.blocked or phone not in self.phones or
                 s['generation']!=self.generation or s['until']<=time.time() or time.monotonic()-started>=30):return
+        if render_token and render_token!=self._render_consent(phone,s['generation']):
+            s['router'].cancel_original();result={'ok':False,'error':'unavailable'};render_token=False
         result=self.crypto.call('encrypt',sessionId=sid,phoneId=phone,generation=self.generation,requestId=rid,data=result)
         if not self._enabled() or phone in self.blocked:return
+        if render_token and render_token!=self._render_consent(phone,s['generation']):
+            self._drop_session(sid);return
         try:self._event('response',phone,result,sessionId=sid,requestId=rid)
         except RemoteError as exc:
             if exc.status in (400,404,409,429):self._drop_session(sid)
@@ -491,6 +528,7 @@ class RemoteWorker:
             if getattr(self,'persisted_generation',None)!=self.generation:self._persist_pins()
         now=time.monotonic()
         for sid,s in list(self.sessions.items()):
+            s['router'].expire_original()
             if s['until']<=time.time() or s['last']+120<=now:self._drop_session(sid)
         for pid,p in list(self.pairs.items()):
             if p['until']<=now:
@@ -505,7 +543,7 @@ class RemoteWorker:
                 record=self.vault.load()
                 if not record:raise ValueError('unavailable')
                 record['pins']=[p for p in self.crypto.call('export-pins')['phones'] if p['phoneId'] in self.phones and p['phoneId'] not in self.blocked]
-                record['generation']=self.generation;record['allowLocked']=self.allow_locked
+                record['generation']=self.generation;record['allowLocked']=self.allow_locked;record['allowRender']=self.allow_render
                 self.vault.save(record);self.persisted_generation=self.generation
             except (ValueError,OSError,KeyError,TypeError):
                 self.last_error='vault';self.disable(forget=True);raise RemoteError() from None
@@ -607,5 +645,5 @@ class RemoteWorker:
                 for session in self.sessions.values():session['router'].close()
                 self.sessions.clear();self.crypto.close();self.crypto=None
             with self.lock:
-                self.pending_identity=None;self.claimSecret=None;self.claimPending=False;self.claimed=False;self.pairs.clear();self.phones.clear();self.state='off'
+                self.pending_identity=None;self.claimSecret=None;self.claimPending=False;self.claimed=False;self.pairs.clear();self.phones.clear();self.allow_render=False;self.render_epoch+=1;self.state='off'
                 self.pcId=self.claimId=self.account=self.profile=self.local_key=None

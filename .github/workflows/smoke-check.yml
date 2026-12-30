@@ -180,8 +180,9 @@ jobs:
         run: |
           python -B tests/knowledge-remote-pc.py
           python -B tests/knowledge-remote-adversarial.py
+          python -B tests/knowledge-remote-originals-adversarial.py
       - name: Same-open-handle source integrity and bounded raster foundation
-        # The raster foundation is not exposed by R1.
+        # R1c exposes only the bounded raster under explicit separate PC permission.
         run: python -B tests/knowledge-remote-source.py
       - name: Install fixture browser
         timeout-minutes: 8
@@ -196,6 +197,8 @@ jobs:
           node --test tests/knowledge-remote-browser.test.mjs tests/knowledge-remote-e2e.cjs
           node tests/knowledge-remote-browser.cjs
           node tests/knowledge-remote-adversarial-browser.cjs
+          node --test tests/knowledge-remote-originals-e2e.cjs tests/knowledge-remote-originals-adversarial.mjs tests/knowledge-remote-original.test.mjs
+          node tests/knowledge-remote-originals-adversarial-browser.cjs
 
   studio-background:
     runs-on: ubuntu-24.04

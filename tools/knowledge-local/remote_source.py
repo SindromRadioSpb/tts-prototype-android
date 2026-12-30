@@ -1,6 +1,6 @@
-"""R2 foundation: open only a caller-verified catalog path on its actual handle.
+"""Remote source containment: open only a caller-verified catalog path on its actual handle.
 
-This module is intentionally NOT reachable through the R1 dispatcher. It accepts
+This module serves verified text/source checks and R1c page rasters. It accepts
 the internal verified path and SHA, never a remote path. Caller must recheck
 active catalog membership and device consent before exposing any returned bytes.
 No original data is written to disk or logged by this module.
@@ -16,6 +16,7 @@ from pathlib import Path
 
 MAX_ORIGINAL_BYTES = 64 * 1024 * 1024
 MAX_RASTER_BYTES = 2 * 1024 * 1024
+TARGET_RASTER_BYTES = 512 * 1024
 MAX_RASTER_SIDE = 1600
 _REPARSE = 0x400
 
@@ -215,17 +216,24 @@ def render_pdf_page(payload: bytes, ordinal: int) -> tuple[str, bytes]:
             if doc.needs_pass or ordinal >= doc.page_count:
                 raise ValueError("unavailable")
             page = doc[ordinal]
+            fallback = None
             for side in (MAX_RASTER_SIDE, 1200, 900, 640):
                 scale = min(2.5, side / max(1, page.rect.width, page.rect.height))
                 pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False, annots=False)
                 if max(pix.width, pix.height) > side + 1:
                     continue
                 png = pix.tobytes("png")
-                if len(png) <= MAX_RASTER_BYTES:
+                if len(png) <= TARGET_RASTER_BYTES:
                     return "image/png", png
                 jpg = pix.tobytes("jpeg", jpg_quality=80)
-                if len(jpg) <= MAX_RASTER_BYTES:
+                if len(jpg) <= TARGET_RASTER_BYTES:
                     return "image/jpeg", jpg
+                # Prefer the highest resolution fallback below hard cap; on
+                # normal mobile traffic aim for <=512 KiB before falling back.
+                if fallback is None:
+                    if len(png) <= MAX_RASTER_BYTES:fallback=("image/png", png)
+                    elif len(jpg) <= MAX_RASTER_BYTES:fallback=("image/jpeg", jpg)
+            if fallback:return fallback
     except Exception:
         raise ValueError("unavailable") from None
     raise ValueError("unavailable")

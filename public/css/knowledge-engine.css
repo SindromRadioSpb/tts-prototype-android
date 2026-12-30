@@ -147,3 +147,7 @@
 #engine .remote-panel button { min-height:44px; }
 #engine .engine-tabs { flex-wrap:wrap; }
 @media(max-width:600px){#engine .remote-panel .searchbar {flex-wrap:wrap;}#engine .remote-panel .searchbar input{min-width:0;width:100%;}#engine .remote-panel .actions{flex-wrap:wrap;}}
+#engine .remote-original-image { display:block; max-width:100%; height:auto; max-height:none; margin:12px auto; object-fit:contain; border:1px solid var(--line); background:#fff; }
+#engine .remote-original-image[hidden] { display:none!important; }
+#engine #remoteOriginalProgress { width:100%; }
+#engine #remoteOriginalStatus { overflow-wrap:anywhere; }
