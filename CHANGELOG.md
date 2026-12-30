@@ -7,6 +7,11 @@
 
 ## [Unreleased]
 
+### Added - Private atlas print layers (3.11.1148)
+
+- A private semantic atlas offers independent print-only selection of Hebrew, vocalized Hebrew, transliteration and Russian, including Russian alone. All 15 nonempty subsets are supported; an empty selection cannot print.
+- Selected but unavailable enrichment is explicitly marked, not silently replaced by an unselected language. Contextual hints are a separate opt-in. Public atlas print behavior is unchanged. Original figure images retain embedded source labels.
+
 ### Added - Whole-document reading and private study orders (3.11.1147)
 
 - Verified PDF or safe UTF-8 text opens in a separate browser tab after explicit permission and integrity verification; other supported originals can be saved. The search view stays in its original tab. The native PDF viewer is not a sanitizer. Remote whole-file access remains separately disabled by default; previously approved reading does not grant it.
