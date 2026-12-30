@@ -120,6 +120,19 @@ async function main(){
     }
     await p.keyboard.press('Escape');
   }
+  if(!live){
+    for(const word of ['סַפָּר','סֵפֶר']){
+      await p.fill('#engineQuery',word);
+      await p.click('#engineFind');
+      await p.waitForSelector('#engineHits:not([aria-busy=true])',{state:'attached'});
+      const top=p.locator('#engineHits article').first();
+      assert.match(await top.innerText(),/Огласовки совпадают/);
+      assert.match(await p.locator('#engineHits').innerText(),/чтение не подтверждено/);
+      await top.locator('button.open').click();
+      assert.equal(await p.locator('#engineReader mark').innerText(),word);
+      await p.keyboard.press('Escape');
+    }
+  }
   if(live){
     await p.selectOption('#engineMode','semantic');
     await p.waitForSelector('#engineHits:not([aria-busy=true])',{state:'attached'});

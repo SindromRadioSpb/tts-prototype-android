@@ -10,12 +10,17 @@ import sqlite3
 import subprocess
 import threading
 import time
+import unicodedata
 
 from catalog_db import projection
 
 HERE=Path(__file__).resolve().parent
-SELECT="""SELECT p.pid,p.sha,p.n,p.anchor,p.printed,p.body,p.ocr,p.quality, p.original_layer IS NOT NULL AS derived,p.needs_ocr,d.title,d.author,d.format,
- d.document_id,d.edition_id FROM pages p JOIN docs d ON d.sha=p.sha"""
+COLUMNS="""SELECT p.pid,p.sha,p.n,p.anchor,p.printed,p.body,p.ocr,p.quality, p.original_layer IS NOT NULL AS derived,p.needs_ocr,d.title,d.author,d.format,
+ d.document_id,d.edition_id"""
+# Starting at the FTS match is important on large catalogues. Otherwise the
+# planner can choose pages_ocr and probe FTS separately for every page.
+FROM_TERMS=COLUMNS+' FROM terms CROSS JOIN pages p ON p.pid=terms.rowid CROSS JOIN docs d ON d.sha=p.sha'
+SELECT=COLUMNS+' FROM pages p JOIN docs d ON d.sha=p.sha'
 LIVE=" p.active=1 AND d.active=1 "
 def utf16(s):
     return len(s.encode('utf-16-le'))//2
@@ -45,6 +50,8 @@ class Pipe:
         if self.process:
             self.process.terminate()
             self.process.wait(timeout=10)
+            self.process.stdin.close()
+            self.process.stdout.close()
 
     def start(self):
         if self.starting or self.ready or self.closed:return
@@ -107,10 +114,46 @@ def candidates(db,expr):
     deadline=time.monotonic()+4.0
     db.set_progress_handler(lambda:int(time.monotonic()>deadline),5000)
     try:
-        return db.execute(SELECT+""" JOIN terms ON terms.rowid=p.pid
+        return db.execute(FROM_TERMS+"""
           WHERE terms MATCH ? AND """+LIVE+""" AND p.needs_ocr=0 ORDER BY rank LIMIT 220""",(expr,)).fetchall()
     except sqlite3.OperationalError:return []
     finally:db.set_progress_handler(None,0)
+
+POINTED=re.compile(r'[א-ת][א-ת\u0591-\u05bd\u05bf\u05c1-\u05c2\u05c4-\u05c5\u05c7]*')
+VOWELS=re.compile(r'[\u05b0-\u05bc\u05c1\u05c2\u05c7]')
+
+def pointed_rows(db,query):
+    """Find rare readings before generic FTS rank truncates the homograph set.
+
+    Keep the same projection index. Only pages with this spelling are probed,
+    then the shared matcher checks exact words, contradictory vowels and spans.
+    """
+    words=[w for w in POINTED.findall(query) if VOWELS.search(w) and len(projection(w))>=2]
+    if not words:return []
+    word=max(words,key=lambda w:len(projection(w)))
+    normalized=unicodedata.normalize('NFKC',word)
+    # A dagesh can precede the vowel in the source glyph order.
+    variants=sorted({word,normalized,re.sub(r'([\u05b0-\u05bb\u05c7])\u05bc','\u05bc'+r'\1',normalized)})
+    stem=projection(normalized)
+    if not re.fullmatch('[א-ת]+',stem):return []
+    condition=' OR '.join('instr(p.body,?)>0' for _ in variants)
+    deadline=time.monotonic()+9
+    db.set_progress_handler(lambda:int(time.monotonic()>deadline),5000)
+    found=[]
+    try:
+        # Exact bare spelling first, then attached prepositions. Keep the
+        # short-list if a frequent prefix exhausts the time budget.
+        for expr in ('"'+stem+'"',' OR '.join('"'+prefix+stem+'"' for prefix in 'בהוכלמש')):
+            for row in db.execute(FROM_TERMS+' WHERE terms MATCH ? AND '+
+                                  LIVE+' AND p.needs_ocr=0 AND ('+condition+') LIMIT 96',[expr,*variants]):
+                found.append(row)
+                if len(found)>=96:return found
+            if any(normalized in POINTED.findall(unicodedata.normalize('NFKC',r['body'])) for r in found):
+                break
+    except sqlite3.OperationalError as error:
+        if getattr(error,'sqlite_errorcode',None)!=sqlite3.SQLITE_INTERRUPT:raise
+    finally:db.set_progress_handler(None,0)
+    return found
 
 def lookup(db,pids):
     if not pids:return {}
@@ -120,8 +163,11 @@ def lookup(db,pids):
 def meta(db,query,field):
     keys=['author','title'] if not field else [field]
     test=projection(query.strip('"«»“”״')).strip()
+    marked=VOWELS.search(query)
     for r in db.execute("""SELECT d.title,d.author,d.sha,p.n,p.anchor,p.printed,p.ocr,p.pid,d.format
       FROM docs d CROSS JOIN pages p INDEXED BY pages_n ON d.sha=p.sha AND p.n=0 AND p.active=1 WHERE d.active=1 ORDER BY d.title"""):
+        if marked and not field and not any(unicodedata.normalize('NFKC',query.strip('"«»“”״')) in
+                              unicodedata.normalize('NFKC',r[k] or '') for k in keys):continue
         if not test or any(test in projection(r[k] or '') for k in keys):
             yield r
 
@@ -167,8 +213,10 @@ class Retrieval:
             known=db.execute('SELECT 1 FROM terms JOIN pages p ON p.pid=terms.rowid JOIN docs d ON d.sha=p.sha WHERE '+LIVE+' AND terms MATCH ? LIMIT 1',('"'+words[0]+'"',)).fetchone() is not None
         use=known and not plan['exact'] and req.get('mode') in ('hybrid','semantic') and self.neural and self.neural.ready
         future=self.pool.submit(self.neural.ask,query=query,limit=100,id=1) if use else None
+        precise=[] if use and req.get('mode')=='semantic' else pointed_rows(db,query)
         rows=candidates(db,lexical_expression(plan['groups']))
-        by_id={r['pid']:r for r in rows}
+        by_id={r['pid']:r for r in precise+rows}
+        rows=list(by_id.values())
         lexical={}
         for i in range(0,len(rows),20):
             batch=[{'pid':r['pid'],'text':r['body']} for r in rows[i:i+20]]
@@ -193,6 +241,9 @@ class Retrieval:
             r=by_id[pid]
             results[pid]=dict(hit(r),snippet=h['snippet'],start=h['start'],end=h['end'],reason='lexical')
             scores[pid]=1.3/(12+k)+h['score']*.002
+            if h.get('reading'):
+                results[pid]['reading']=h['reading']
+                if h['reading']=='pointed':scores[pid]+=.30
         if not field and words and not semantic:
             for k,r in enumerate(meta(db,query,'')):
                 if k>=50:break

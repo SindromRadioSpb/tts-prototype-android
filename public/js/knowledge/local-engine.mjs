@@ -62,6 +62,8 @@ prompt|Тема, вопрос или слово|Topic, question or word|נושא
 semantic|Только смысл · E5|Meaning only · E5|משמעות בלבד · E5
 ruScan|Русский скан · прочитать отдельно|Read Russian scan separately|קריאת סריקה ברוסית בנפרד
 ruOnly|Только просмотр. Сверьте с оригиналом. Индекс иврита не изменён.|Preview only. Check the original. The Hebrew index is unchanged.|תצוגה מקדימה בלבד. בדקו את המקור. האינדקס העברי לא השתנה.
+pointed|Огласовки совпадают|Matching vowel points|ניקוד תואם
+unpointed|Без огласовок · чтение не подтверждено|Unpointed · reading uncertain|ללא ניקוד · הקריאה אינה ודאית
 vectorOnly|Сходство с запросом по модели E5. Проверьте отрывок в контексте.|E5 similarity to the query. Check each passage in context.|דמיון לשאילתה לפי E5. בדקו כל קטע בהקשרו.
 hybrid|Смысл и слова|Meaning and words|משמעות ומילים
 lexical|По словам|Words only|לפי מילים
@@ -606,7 +608,7 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
     if (hit.snippet) item.append(element('p', hit.snippet, { dir: 'auto' }));
     const reason = ['hybrid','semantic'].includes(mode) && ['hybrid', 'vector'].includes(hit.reason) ? t(hit.reason)
       : hit.reason === 'lexical' ? t('lexical') : '';
-    item.append(element('bdi', line(locate(hit), reason)));
+    item.append(element('bdi', line(locate(hit), reason, ['pointed','unpointed'].includes(hit.reading) && t(hit.reading))));
     return item;
   }
 

@@ -55,6 +55,30 @@ class TestLocal(unittest.TestCase):
         self.assertEqual(self.db.execute('select active from docs where sha=?',(self.sha,)).fetchone()[0],0)
         self.assertEqual(utf16('א🌍ב'),4)
 
+    def test_rare_vocalization_survives_the_candidate_limit(self):
+        import time,unicodedata
+        from retrieval import Retrieval
+        self.add_doc()
+        with self.db:
+            for n in range(4,320):
+                store.append_page(self.db,self.sha,n,'txt:'+str(n+1),None,'ספר ספר ספר ספר',0)
+            for n,body in enumerate(['אבג סֵפֶר חדש','🌍 '+unicodedata.normalize('NFC','סַפָּר')+' בעיר'],320):
+                store.append_page(self.db,self.sha,n,'txt:'+str(n+1),None,body,0)
+        engine=Retrieval(self.data)
+        try:
+            for _ in range(300):
+                if engine.lex.ready:break
+                time.sleep(.05)
+            self.assertTrue(engine.lex.ready)
+            for word,n in [('סַפָּר',322),('סֵפֶר',321),('"סַפָּר"',322)]:
+                result=engine.query(self.db,dict(query=word,mode='lexical',limit=15))['hits']
+                self.assertEqual(result[0]['anchor'],'txt:'+str(n))
+                self.assertEqual(result[0]['reading'],'pointed')
+                if not word.startswith('"'):
+                    self.assertTrue(any(h.get('reading')=='unpointed' for h in result))
+                else:self.assertEqual(len(result),1)
+        finally:engine.close()
+
     def test_paths_and_unconfirmed_rows(self):
         self.registry.write_text('status;id;title;local;sha256\n'+'\n'.join(
             f'{status};test;title;{name};{self.sha}' for status,name in
