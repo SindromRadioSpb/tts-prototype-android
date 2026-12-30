@@ -29,14 +29,14 @@ test('remote UI renders only in active session, no automatic transfer or lesson,
 
 test('browser crypto transport compares committed SAS, pins approved identity, encrypts request/response, rejects changed account',async()=>{
  const pcSign=await crypto.generateSigningKey(),pcEph=await crypto.generateEphemeralKey(),salt=crypto.randomSecret();
- const d={...device,publicKey:pcSign.publicKey},acct=await crypto.sha256Hex('LinguistPro library/alice'),pairId='4'.repeat(32);let phone,pc,ctx,session,sessionCtx;const queue=[],records=[],pins=new Map();let owner='alice',relayState='online',serverGate=null,rateSend=0,ratePoll=0,malformedRate=false,changeOwnerOnWait=false;const rateNotices=[],waits=[];let rejectedPacket=null;
+ const d={...device,publicKey:pcSign.publicKey},acct=await crypto.sha256Hex('LinguistPro library/alice'),pairId='4'.repeat(32);let phone,pc,ctx,session,sessionCtx;const queue=[],records=[],routes=[],pins=new Map();let owner='alice',relayState='online',serverGate=null,rateSend=0,ratePoll=0,emptyPolls=0,malformedRate=false,changeOwnerOnWait=false;const rateNotices=[],waits=[];let rejectedPacket=null;
  const store={get:async()=>pins.get('pin'),put:async(_,p)=>pins.set('pin',p),remove:async()=>pins.delete('pin')};
  const response=body=>({ok:true,status:200,json:async()=>({ok:true,...body})});
  const event=(kind,payload)=>queue.push({eventId:crypto.randomId(),kind,payload:{pcId:id,phoneId:ctx.phoneId,...payload}});
  const fetcher=async(path,options)=>{
   if(path==='/api/auth/me')return response({user:{id:owner},csrf:'csrf'});
   assert.equal(options.credentials,'same-origin');assert.equal(options.cache,'no-store');assert.equal(options.headers['X-LP-CSRF'],'csrf');
-  records.push(options.body);const b=JSON.parse(options.body),route=path.replace('/api/knowledge-remote/v1','');
+  records.push(options.body);const b=JSON.parse(options.body),route=path.replace('/api/knowledge-remote/v1','');routes.push(route);
   if(route==='/devices')return response({devices:[d]});
   if(route==='/capabilities')return response(serverGate===null?{}:{capabilities:{wholeFile:serverGate}});
   if(route==='/pair/start'){ctx={accountBinding:acct,pcId:id,profileId,phoneId:b.phoneId,pairId,generation:1};phone={signingKey:b.phoneSigningKey,commit:b.phoneCommit};pc={signingKey:pcSign.publicKey,ephemeralPub:pcEph.publicKey,salt};pc.commit=await crypto.commitPair('pc',ctx,pc.signingKey,pc.ephemeralPub,salt);event('pc-commit',{pairId,pcCommit:pc.commit});return response({pairId});}
@@ -45,7 +45,7 @@ test('browser crypto transport compares committed SAS, pins approved identity, e
    else if(b.kind==='phone-confirm'){const tuple=crypto.pairTranscript(ctx,phone,pc);assert.equal(await crypto.verifyTuple(phone.signingKey,tuple,b.payload.signature),true);event('pc-confirm',{pairId,signature:await crypto.signTuple(pcSign.privateKey,tuple)});}
    return response({approved:true});
   }
-  if(route==='/poll'){if(ratePoll-->0)return {ok:false,status:429,json:async()=>({ok:false,error:'KR_RATE',retrySafe:true,retryAfterMs:1000})};return response({events:queue.splice(0),...(serverGate===null?{}:{capabilities:{wholeFile:serverGate}})});}
+  if(route==='/poll'){if(ratePoll-->0)return {ok:false,status:429,json:async()=>({ok:false,error:'KR_RATE',retrySafe:true,retryAfterMs:1000})};if(emptyPolls>0&&queue.some(e=>e.kind==='response')){emptyPolls--;return response({events:[],...(serverGate===null?{}:{capabilities:{wholeFile:serverGate}})});}return response({events:queue.splice(0),...(serverGate===null?{}:{capabilities:{wholeFile:serverGate}})});}
   if(route==='/session/start'){if(relayState!=='online')return {ok:false,status:relayState==='offline'?409:404,json:async()=>({ok:false,error:relayState==='offline'?'KR_OFFLINE':relayState==='disabled'?'KR_DISABLED':'KR_INVALID'})};sessionCtx={...ctx,sessionId:b.sessionId};delete sessionCtx.pairId;const eph=await crypto.generateEphemeralKey(),nonce=crypto.randomSecret();assert.equal(await crypto.verifyTuple(phone.signingKey,crypto.sessionStartTuple(sessionCtx,b.ephemeralPub,b.phoneNonce,b.expiresAt),b.phoneSig),true);const tuple=crypto.sessionTranscript(sessionCtx,b.ephemeralPub,b.phoneNonce,eph.publicKey,nonce,b.expiresAt);session=await crypto.deriveSession(eph.privateKey,b.ephemeralPub,tuple,'pc');event('session-accept',{sessionId:b.sessionId,ephemeralPub:eph.publicKey,pcNonce:nonce,pcSig:await crypto.signTuple(pcSign.privateKey,tuple)});return response({});}
   if(route==='/send'){if(rateSend-->0){rejectedPacket=options.body;return {ok:false,status:429,json:async()=>({ok:false,error:'KR_RATE',retrySafe:true,retryAfterMs:malformedRate?999999:1000})};}if(rejectedPacket){assert.equal(options.body,rejectedPacket,'rate retry must be byte-identical');rejectedPacket=null;}const plain=await crypto.decryptEnvelope(session,b.requestId,b.seq,b.ciphertext);assert.ok(plain.op==='status'||plain.op==='file_prepare'||['synthetic-secret-query','synthetic-rate-query'].includes(plain.query));const sealed=await crypto.encryptEnvelope(session,b.requestId,plain.op==='status'?{ok:true,canDownload:true,serverFileEnabled:true}:plain.op==='file_prepare'?{ok:true,prepared:true}:plain.query==='synthetic-rate-query'?{ok:false,error:'rate'}:{ok:true,hits:[{title:'synthetic-secret-result'}]});event('response',{sessionId:b.sessionId,requestId:b.requestId,...sealed});return response({});}
   if(route==='/session/end'||route==='/pair/cancel')return response({});throw Error(route);
@@ -59,6 +59,20 @@ test('browser crypto transport compares committed SAS, pins approved identity, e
   for(const gate of [null,false,'true',true]){serverGate=gate;const status=await client.request('status',{});assert.equal(status.canDownload,true);assert.equal(status.serverFileEnabled,typeof gate==='boolean'?gate:null,'PC status cannot forge the server capability');
     const before=records.length;if(gate===true)assert.equal((await client.request('file_prepare',{handle})).prepared,true);else{await assert.rejects(client.request('file_prepare',{handle}),gate===false?/file-server-disabled/:/file-server-unavailable/);assert.equal(records.slice(before).some(x=>Object.hasOwn(JSON.parse(x),'ciphertext')),false,'no encrypted manifest request while relay denies or cannot confirm');}}
   serverGate=null;
+  // Account loss during a fast wait must stop before the next poll.
+  emptyPolls=1;changeOwnerOnWait=true;const beforeRev=routes.length,beforeRevWait=waits.length;
+  await assert.rejects(client.request('search',{query:'synthetic-secret-query'}),/account/);
+  assert.deepEqual(waits.slice(beforeRevWait),[60]);assert.equal(routes.slice(beforeRev).filter(x=>x==='/poll').length,1);
+  changeOwnerOnWait=false;owner='alice';queue.splice(0);await client.connect(d);
+  // Delayed response: three bounded early polls, then ordinary cadence.
+  const firstWait=waits.length;emptyPolls=4;await client.request('search',{query:'synthetic-secret-query'});
+  assert.deepEqual(waits.slice(firstWait),[60,180,450,1200]);
+  // The rolling budget cannot be renewed by repeated interactive requests.
+  const burstStart=waits.length;
+  for(let i=0;i<8;i++){emptyPolls=4;await client.request('search',{query:'synthetic-secret-query'});}
+  const burst=waits.slice(burstStart);assert.equal(burst.filter(x=>[60,180,450].includes(x)).length,20);assert.deepEqual(burst.slice(-4),[1200,1200,1200,1200]);
+  // No retransmission/mutation: this is only polling the already sent encrypted response.
+  assert.ok(records.every(x=>!x.includes('synthetic-secret-query')));
   const beforeRate=records.length;await assert.rejects(client.request('search',{query:'synthetic-rate-query'}),/operation-rate-limited/);assert.equal((await client.request('search',{query:'synthetic-secret-query'})).hits[0].title,'synthetic-secret-result');assert.equal(records.slice(beforeRate).filter(x=>Object.hasOwn(JSON.parse(x),'ciphertext')).length,2,'one encrypted request per operation, no replay');assert.equal(records.slice(beforeRate).some(x=>JSON.parse(x).phoneSig),false,'same secure session retained');
   rateSend=1;malformedRate=true;await assert.rejects(client.request('search',{query:'synthetic-secret-query'}),/rate-limited/);assert.ok(rejectedPacket);rejectedPacket=null;malformedRate=false;assert.equal(await client.isPaired(d),true);
   await client.connect(d);rateSend=1;changeOwnerOnWait=true;await assert.rejects(client.request('search',{query:'synthetic-secret-query'}),/account/);assert.ok(rejectedPacket,'no resend after owner changed');rejectedPacket=null;changeOwnerOnWait=false;owner='alice';

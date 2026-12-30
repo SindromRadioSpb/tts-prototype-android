@@ -2,6 +2,11 @@ import { generateSigningKey,generateEphemeralKey,randomId,randomSecret,sha256Hex
 import {fileManifest,fileManifestHash,deriveFileTransfer,closeFileTransfer,FILE_WIRE_MAX} from './remote-file-crypto.mjs';
 import {receiveRemoteFile} from './remote-file.mjs';
 const BASE='/api/knowledge-remote/v1';
+// These are bounded opportunistic reads after an authenticated read request,
+// never a competing waiter/cursor or a changed relay quota. Slow responses fall
+// back to the standard interval, and each browser has a small rolling budget.
+const RESPONSE_BURST=[60,180,450], RESPONSE_BUDGET=24, RESPONSE_WINDOW_MS=60000;
+const FAST_READ=new Set(['search','page','original_start','original_chunk']);
 const ID=/^[0-9a-f]{32}$/, HASH=/^[0-9a-f]{64}$/;
 const sameKey=(a,b)=>a&&b&&a.kty==='EC'&&b.kty==='EC'&&a.crv==='P-256'&&b.crv==='P-256'&&a.x===b.x&&a.y===b.y;
 const sleep=(ms,signal)=>new Promise((resolve,reject)=>{if(signal?.aborted)return reject(Error('expired'));const stop=()=>{clearTimeout(id);reject(Error('expired'));};const id=setTimeout(()=>{signal?.removeEventListener('abort',stop);resolve();},ms);signal?.addEventListener('abort',stop,{once:true});});
@@ -17,6 +22,7 @@ function bindingStore(owner){
 export function createRemoteTransport({owner,verifyOwner=async()=>false,fetcher=fetch,store=bindingStore(owner),clock=()=>Date.now(),wait=sleep,onRateLimit=()=>{}}){
   if(!owner)throw Error('account');
   let active=null,pending=null,serial=0,chain=Promise.resolve(),ephemeralPins=new Map(),fileBusy=null,busyRequests=0,pairGate=null,serverFileEnabled=null;
+  const earlyPolls=[];
   const key=d=>d.pcId+':'+d.profileId;
   const binding=()=>sha256Hex('LinguistPro library/'+owner);
   const ensure=async(signal,expected=serial)=>{
@@ -67,14 +73,22 @@ export function createRemoteTransport({owner,verifyOwner=async()=>false,fetcher=
   async function forget(d){ephemeralPins.delete(key(d));try{await store.remove(d);}catch{}}
   function route(d,p){return {pcId:d.pcId,phoneId:p.phoneId};}
   function context(d,p,accountBinding,ids){return {accountBinding,pcId:d.pcId,profileId:d.profileId,phoneId:p.phoneId,generation:d.generation,...ids};}
-  async function takeEvent(r,match,deadline,signal,expected,queue){
+  async function takeEvent(r,match,deadline,signal,expected,queue,fast=false){
+    let burstIndex=0;
     while(clock()<deadline){
       await ensure(signal,expected);
       const index=queue.findIndex(match);if(index>=0)return queue.splice(index,1)[0];
       const data=await api('/poll',r,signal,expected,false,deadline);
       if(!Array.isArray(data.events)||data.events.length>8)throw Error('invalid');
       for(const event of data.events){if(!ID.test(event?.eventId)||!sameRoute(event.payload,r))throw Error('invalid');if(event.kind==='pair-reject')throw Error('revoked');queue.push(event);}
-      if(queue.length>16)throw Error('invalid');if(!queue.some(match))await wait(1200,signal);
+      if(queue.length>16)throw Error('invalid');
+      if(!queue.some(match)){
+        let delay=1200;
+        const now=clock();while(earlyPolls.length&&earlyPolls[0]<=now-RESPONSE_WINDOW_MS)earlyPolls.shift();
+        if(fast&&burstIndex<RESPONSE_BURST.length&&earlyPolls.length<RESPONSE_BUDGET){delay=RESPONSE_BURST[burstIndex++];earlyPolls.push(now);}
+        else burstIndex=RESPONSE_BURST.length;
+        const remaining=deadline-clock();if(remaining>0)await wait(Math.min(delay,remaining),signal);
+      }
     }
     throw Error('expired');
   }
@@ -130,7 +144,7 @@ export function createRemoteTransport({owner,verifyOwner=async()=>false,fetcher=
     }
     const requestId=randomId(),packet=await encryptEnvelope(session.cipher,requestId,{...args,op});
     await api('/send',{pcId:session.pcId,phoneId:session.phoneId,sessionId:session.sessionId,requestId,...packet},signal,expected,false,Math.min(session.expiresAt*1000,clock()+65000));
-    const response=(await takeEvent({pcId:session.pcId,phoneId:session.phoneId},e=>e.kind==='response'&&e.payload.sessionId===session.sessionId&&e.payload.requestId===requestId,Math.min(session.expiresAt*1000,clock()+27000),signal,expected,session.queue)).payload;
+    const response=(await takeEvent({pcId:session.pcId,phoneId:session.phoneId},e=>e.kind==='response'&&e.payload.sessionId===session.sessionId&&e.payload.requestId===requestId,Math.min(session.expiresAt*1000,clock()+27000),signal,expected,session.queue,FAST_READ.has(op))).payload;
     const result=await decryptEnvelope(session.cipher,requestId,response.seq,response.ciphertext);
     await ensure(signal,expected);if(!result||result.ok===false){if(result?.ok===false&&result.error==='rate'&&op==='search')throw Error('operation-rate-limited');if(result?.ok===false&&op.startsWith('original_'))throw Error('original-unavailable');if(result?.ok===false&&op.startsWith('file_'))throw Error('file-unavailable');if(result?.ok===false&&op.startsWith('document_'))throw Error('document-unavailable');throw Error('unavailable');}const payload=result.result??result;
     return op==='status'?{...payload,serverFileEnabled}:payload;
