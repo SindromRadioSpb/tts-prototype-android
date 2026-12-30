@@ -35,8 +35,9 @@ export function disposeOriginalPlan(plan){if(plan)plans.delete(plan);}
 // a no-referrer policy before a child-owned object URL is created. The native
 // viewer is an explicitly released temporary local copy, just like a download:
 // the source tab retains no object URL or raw bytes after the handoff.
-export function openVerifiedOriginalTab(plan,{openWindow=(...args)=>window.open(...args),activation=()=>globalThis.navigator?.userActivation?.isActive!==false,schedule=(fn,ms)=>setTimeout(fn,ms)}={}){
+export function openVerifiedOriginalTab(plan,{openWindow=(...args)=>window.open(...args),activation=()=>globalThis.navigator?.userActivation?.isActive!==false,schedule=(fn,ms)=>setTimeout(fn,ms),pdfSupported=()=>globalThis.navigator?.pdfViewerEnabled!==false}={}){
   const blob=plans.get(plan);if(!(blob instanceof Blob))return {ok:false,reason:'invalid'};
+  if(plan.kind==='pdf'&&!pdfSupported())return {ok:false,reason:'unsupported'};
   if(!activation())return {ok:false,reason:'gesture'};
   let popup,url,revoke;
   try{

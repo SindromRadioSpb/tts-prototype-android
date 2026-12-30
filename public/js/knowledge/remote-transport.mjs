@@ -159,5 +159,8 @@ export function createRemoteTransport({owner,verifyOwner=async()=>false,fetcher=
   return {async devices(){const d=await api('/devices',{});if(!Array.isArray(d.devices))throw Error('invalid');return d.devices;},
     isPaired:async d=>!!await pin(d),claim:data=>api('/claim',data),pair,connect,
     request,downloadFile,cancelFile,isBusy:()=>busyRequests>0,
+    // A synchronous, non-secret identity fence for the short-lived explicit
+    // browser handoff after a fresh encrypted grant check. No new authority.
+    handoffGuard(){const session=active,expected=serial;return ()=>!!session?.cipher&&active===session&&expected===serial&&clock()<session.expiresAt*1000;},
     async revoke(d){const p=await pin(d);if(!p)return;try{await api('/revoke',route(d,p));await forget(d);}catch(error){if(error.message==='revoked')await forget(d);else throw error;}finally{close();}},close};
 }
