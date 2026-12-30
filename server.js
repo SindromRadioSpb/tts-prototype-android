@@ -2402,6 +2402,11 @@ require('./auth/knowledge-remote.cjs').mount(app, {
   enabled:()=>process.env.KNOWLEDGE_REMOTE_ENABLED==='1' && knowledgeRemoteAccounts().length>0 &&
     knowledgeRemoteOrigin()==='https://linguistpro.kolosei.com',
   allowedAccounts:knowledgeRemoteAccounts,
+  // Orphan recovery requires one authoritative relay process. Disable when
+  // scaling replicas: a process cannot infer the liveness of another relay.
+  singleRelay:()=>process.env.KNOWLEDGE_REMOTE_MULTI_RELAY!=='1' &&
+    !require('node:cluster').isWorker &&
+    (process.env.WEB_CONCURRENCY===undefined||process.env.WEB_CONCURRENCY==='1'),
   fileEnabled:()=>process.env.KNOWLEDGE_REMOTE_FILE_ENABLED==='1',
   origin:knowledgeRemoteOrigin,
   requireUser,requireCsrf,rawParser:bodyParser.raw,

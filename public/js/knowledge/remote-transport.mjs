@@ -48,6 +48,13 @@ export function createRemoteTransport({owner,verifyOwner=async()=>false,fetcher=
           if(clock()>=deadline)throw Error('rate-limited');
           continue;
         }
+        if(path==='/claim'&&r.status===409&&body?.error==='KR_PROFILE_CONFLICT'){
+          await ensure(signal,expected);const c=body.conflict;
+          if(!c||typeof c.pcId!=='string'||!ID.test(c.pcId)||typeof c.profileId!=='string'||!ID.test(c.profileId)||
+             !Number.isSafeInteger(c.generation)||c.generation<1||typeof c.canReplace!=='boolean'||c.pcId===data.pcId)throw Error('invalid');
+          const err=Error('profile-conflict');err.conflict={pcId:c.pcId,profileId:c.profileId,generation:c.generation,canReplace:c.canReplace};throw err;
+        }
+        if(r.status===409&&body?.error==='KR_REPLACE_STALE')throw Error('replace-stale');
         if(!r.ok||body?.ok!==true)throw Error(body?.error==='KR_OFFLINE'?'offline':body?.error==='KR_SESSION_EXPIRED'||(r.status===404&&['/send','/poll'].includes(path))?'expired':(body?.error==='KR_DISABLED'||path==='/devices'&&r.status===404)?'disabled':r.status===404?'revoked':r.status===401||r.status===403?'account':'unavailable');
         if(!cleanup)await ensure(signal,expected);return body;
       }
@@ -157,7 +164,7 @@ export function createRemoteTransport({owner,verifyOwner=async()=>false,fetcher=
   }
   function close(){const old=active,waiting=pending;fileBusy=null;if(old?.cipher)closeSession(old.cipher);serial++;active=pending=pairGate=null;chain=Promise.resolve();if(old)api('/session/end',{pcId:old.pcId,phoneId:old.phoneId,sessionId:old.sessionId},undefined,serial,true).catch(()=>{});if(waiting)api('/pair/cancel',waiting,undefined,serial,true).catch(()=>{});}
   return {async devices(){const d=await api('/devices',{});if(!Array.isArray(d.devices))throw Error('invalid');return d.devices;},
-    isPaired:async d=>!!await pin(d),claim:data=>api('/claim',data),pair,connect,
+    isPaired:async d=>!!await pin(d),claim:data=>api('/claim',data),replaceOrphan:(data,c)=>api('/claim/replace-orphan',{...data,oldPcId:c.pcId,oldGeneration:c.generation}),pair,connect,
     request,downloadFile,cancelFile,isBusy:()=>busyRequests>0,
     // A synchronous, non-secret identity fence for the short-lived explicit
     // browser handoff after a fresh encrypted grant check. No new authority.

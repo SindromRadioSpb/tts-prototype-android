@@ -8,7 +8,7 @@ const roles=new Set(['owner','member','learner']);
 const TTL={claim:120_000,pair:120_000,session:600_000,idle:120_000,request:30_000,online:60_000};
 const MAX_PC=16, MAX_PHONE=3, MAX_QUEUE=8, MAX_NONCES=512, MAX_POLL_WAIT=5000;
 const PC_ROUTES=new Set(['/pc/claim-start','/pc/restore-challenge','/pc/restore','/pc/claim-approve','/pc/poll','/pc/event','/pc/revoke','/pc/suspend','/pc/file-open','/pc/file-put','/pc/file-cancel']);
-const BROWSER_ROUTES=new Set(['/claim','/devices','/pair/start','/pair/message','/pair/cancel','/poll','/session/start','/send','/revoke','/session/end','/file-ready','/file-pull','/file-ack','/file-cancel']);
+const BROWSER_ROUTES=new Set(['/claim','/claim/replace-orphan','/devices','/pair/start','/pair/message','/pair/cancel','/poll','/session/start','/send','/revoke','/session/end','/file-ready','/file-pull','/file-ack','/file-cancel']);
 const SAFE_RATE_RETRY=new Set(['/pc/poll','/poll','/send','/pc/event']);
 const FILE_ROUTES=new Set(['/pc/file-open','/pc/file-put','/pc/file-cancel','/file-ready','/file-pull','/file-ack','/file-cancel']);
 const id=x=>typeof x==='string'&&/^[a-f0-9]{32}$/.test(x);
@@ -29,9 +29,10 @@ function pub(o){
 function error(status,error='KR_INVALID'){return {status,body:{ok:false,error}};}
 function ok(body={}){return {status:200,body:{ok:true,...body}};}
 function verify(key,raw,sig){return bytes(sig,64)&&crypto.verify('sha256',raw,{key,dsaEncoding:'ieee-p1363'},Buffer.from(sig,'base64url'));}
-function createRelay({enabled=()=>false,allowedAccounts=()=>[],sessionActive=async()=>false,clock=()=>Date.now(),registry=null,fileEnabled=()=>false}={}){
+function createRelay({enabled=()=>false,allowedAccounts=()=>[],sessionActive=async()=>false,clock=()=>Date.now(),registry=null,fileEnabled=()=>false,singleRelay=()=>false}={}){
   const pcs=new Map(), rate=new Map(),claimReplay=new Map(),traffic=new Map(),restoreChallenges=new Map(),restoreReplay=new Map();
   const now=()=>clock();
+  let recoverySince=now();
   // Waiters copy no payload or key material and never hold the serialized dispatch chain.
   const pcWaiters=new Map();
   const WAIT=Symbol('pc-poll-wait');
@@ -55,7 +56,7 @@ function createRelay({enabled=()=>false,allowedAccounts=()=>[],sessionActive=asy
     notify:(slot,kind,extra)=>{const pc=pcs.get(slot.pcId);return !!pc&&enqueue(pc.queue,kind,{pcId:slot.pcId,phoneId:slot.phoneId,sessionId:slot.sessionId,transferId:slot.transferId,...extra},
       {phoneId:slot.phoneId,sessionId:slot.sessionId,sid:slot.sid,expires:Math.min(slot.expires,now()+TTL.request)});}});
   function enabledAccount(user){return enabled()===true&&typeof user==='string'&&allowedAccounts().includes(user);}
-  function clear(){for(const pcId of pcWaiters.keys())cancelWait(pcId);files.clear();pcs.clear();rate.clear();claimReplay.clear();traffic.clear();restoreChallenges.clear();restoreReplay.clear();}
+  function clear(){recoverySince=now();for(const pcId of pcWaiters.keys())cancelWait(pcId);files.clear();pcs.clear();rate.clear();claimReplay.clear();traffic.clear();restoreChallenges.clear();restoreReplay.clear();}
   function purge(){
     const t=now();
     for(const [k,v] of claimReplay)if(v<=t)claimReplay.delete(k);
@@ -177,6 +178,21 @@ function createRelay({enabled=()=>false,allowedAccounts=()=>[],sessionActive=asy
   function durableMatches(pc,grant){return !!grant&&pc.accountId===grant.accountId&&pc.profileId===grant.profileId&&pc.generation===grant.generation&&sameKey(pc.publicKey,grant.publicKey)
     && [...pc.phones.values()].filter(p=>p.approved).every(p=>grant.phones.some(q=>p.id===q.phoneId&&sameKey(p.key,q.phoneSigningKey)))
     && grant.phones.every(q=>pc.phones.get(q.phoneId)?.approved);}
+  async function profileConflict(pc){
+    if(!registry)return null;
+    return (await registry.list(pc.accountId)).find(g=>g.profileId===pc.profileId&&g.pcId!==pc.id)||null;
+  }
+  // A fresh relay has not yet had a chance to observe reconnecting PCs.
+  // Never offer a replacement during that observation window or during a
+  // signed restore challenge, even when the old grant is not currently listed online.
+  function orphanAvailable(g){
+    const old=pcs.get(g.pcId);
+    return singleRelay()===true&&now()-recoverySince>=TTL.online&&!restoreChallenges.has(g.pcId)&&
+      (!old||(!online(old)&&!pcWaiters.has(g.pcId)));
+  }
+  function conflictReply(g,canReplace){
+    return {status:409,body:{ok:false,error:'KR_PROFILE_CONFLICT',conflict:{pcId:g.pcId,profileId:g.profileId,generation:g.generation,canReplace}}};
+  }
   async function dispatch({path,body:b,rawBody,headers={},auth,ip='local',signal}){
     if(enabled()!==true){clear();return error(404,'KR_DISABLED');}
     purge();
@@ -257,7 +273,13 @@ function createRelay({enabled=()=>false,allowedAccounts=()=>[],sessionActive=asy
         if(!allowedRate('start:'+String(ip),10,600_000))return error(429,'KR_RATE');
         if(!owner||!challenge(path,pcId,headers,rawBody,key,null))return error(401,'KR_PROOF');
         if(claimReplay.has(pcId+headers.nonce)||claimReplay.size>=512)return error(401,'KR_PROOF');
-        if((registry&&await registry.get(pcId))||pcs.has(pcId)||pcs.size>=MAX_PC||[...pcs.values()].filter(p=>p.accountId===owner).length>=3)return error(409,'KR_LIMIT');
+        const accountPcs=[...pcs.values()].filter(p=>p.accountId===owner);
+        // A single pending recovery claim must be possible when the three
+        // existing slots are occupied, but never authorize a fourth grant.
+        const existingProfile=registry&&(await registry.list(owner)).find(g=>g.profileId===b.profileId);
+        const recoverySlot=!!existingProfile&&accountPcs.length===3&&accountPcs.every(p=>p.enabled)&&orphanAvailable(existingProfile);
+        if((registry&&await registry.get(pcId))||pcs.has(pcId)||pcs.size>=MAX_PC||
+          (accountPcs.length>=3&&!recoverySlot))return error(409,'KR_LIMIT');
         const claimId=randomId(),t=now();
         pc={id:pcId,profileId:b.profileId,accountId:owner,accountBinding:b.accountBinding,publicKey:b.publicKey,key,
           claimHash:b.claimHash,claimId,claimExpiry:t+TTL.claim,deadline:t+24*60*60_000,enabled:false,generation:1,
@@ -287,19 +309,54 @@ function createRelay({enabled=()=>false,allowedAccounts=()=>[],sessionActive=asy
         }
         return ok({devices:[...pcs.values()].filter(p=>p.accountId===account&&p.enabled).map(p=>({
           pcId:p.id,profileId:p.profileId,online:online(p),enabled:p.enabled,publicKey:p.publicKey,generation:p.generation}))});
-      case '/claim': {
-        if(!shape(b,['pcId','claimId','claimSecret'])||!id(b.claimId)||!bytes(b.claimSecret,32))return error(400);
+      case '/claim':
+      case '/claim/replace-orphan': {
+        const replacing=path==='/claim/replace-orphan';
+        const fields=['pcId','claimId','claimSecret'];
+        if(replacing)fields.push('oldPcId','oldGeneration');
+        if(!shape(b,fields)||!id(b.claimId)||!bytes(b.claimSecret,32)||
+          (replacing&&(!id(b.oldPcId)||!Number.isSafeInteger(b.oldGeneration)||b.oldGeneration<1)))return error(400);
         if(pc.enabled||pc.claimSid||pc.claimExpiry<=now()||b.claimId!==pc.claimId||!same(sha(Buffer.from(b.claimSecret,'base64url')),pc.claimHash))return error(404);
+        if(!await validSession(pc,sid)||!alive(pc)||pc.claimExpiry<=now())return error(404);
         if(!allowedRate('claim:'+account,3,600_000))return error(429,'KR_RATE');
+        const conflict=await profileConflict(pc);
+        if(!alive(pc)||pc.claimExpiry<=now())return error(404);
+        if(!replacing&&conflict){
+          const canReplace=typeof registry.replacePc==='function'&&orphanAvailable(conflict);
+          pc.orphanOffer=canReplace?{sid,pcId:conflict.pcId,generation:conflict.generation}:null;
+          return conflictReply(conflict,canReplace);
+        }
+        if(replacing){
+          const offer=pc.orphanOffer;pc.orphanOffer=null;
+          if(!offer||offer.sid!==sid||offer.pcId!==b.oldPcId||offer.generation!==b.oldGeneration||
+             !conflict||conflict.pcId!==b.oldPcId||conflict.generation!==b.oldGeneration||
+             typeof registry?.replacePc!=='function'||!orphanAvailable(conflict))return error(409,'KR_REPLACE_STALE');
+          pc.orphanReplacement={pcId:conflict.pcId,generation:conflict.generation};
+        }
+        if(!replacing)pc.orphanReplacement=null;
         if(!enqueue(pc.queue,'claim',{claimId:pc.claimId,accountBinding:pc.accountBinding},{sid,expires:pc.claimExpiry}))return error(429,'KR_QUEUE');
-        pc.claimSid=sid;pc.claimHash=null;return ok();
+        pc.claimSid=sid;pc.claimHash=null;pc.orphanOffer=null;return ok();
       }
       case '/pc/claim-approve':{
         if(!shape(b,['claimId'])||!id(b.claimId))return error(400);
         if(pc.enabled||!pc.claimSid||pc.claimId!==b.claimId||pc.claimExpiry<=now())return error(404);
         const valid=await validSession(pc,pc.claimSid);
         if(!valid||!alive(pc)||pc.enabled||pc.claimExpiry<=now()){if(!valid&&alive(pc))invalidateSid(pc,pc.claimSid);return error(404);}
-        if(registry&&!await registry.grantPc(pc))return error(409,'KR_GRANT');
+        if(pc.orphanReplacement){
+          const wanted=pc.orphanReplacement,old=await profileConflict(pc);
+          // Consent is not authorization to revoke a different or reconnected
+          // device. Recheck the exact generation and owner at the last mutation.
+          if(!old||old.pcId!==wanted.pcId||old.generation!==wanted.generation||
+            !orphanAvailable(old)||!alive(pc)||pc.claimExpiry<=now()||!await validSession(pc,pc.claimSid)||
+            !orphanAvailable(old)||!alive(pc)||pc.claimExpiry<=now())return error(409,'KR_REPLACE_STALE');
+          if(!await registry.replacePc(pc,wanted))return error(409,'KR_REPLACE_STALE');
+          const live=pcs.get(old.pcId);if(live)revoke(live);else {files.cancelFor(old.pcId);dropPc(old.pcId);}
+          restoreChallenges.delete(old.pcId);pc.orphanReplacement=null;
+        }else if(registry){
+          const conflict=await profileConflict(pc);
+          if(conflict)return conflictReply(conflict,false);
+          if(!await registry.grantPc(pc))return error(409,'KR_GRANT');
+        }
         pc.enabled=true;pc.claimId=null;pc.claimSid=null;pc.claimHash=null;pc.queue=[];
         return ok({generation:pc.generation,accountBinding:pc.accountBinding,pollWaitVersion:1});
       }
@@ -560,8 +617,8 @@ function parseJson(raw){
   if(!value||typeof value!=='object'||Array.isArray(value))throw Error('invalid');
   return value;
 }
-function mount(app,{requireUser,requireCsrf,sessionActive,enabled,allowedAccounts,origin,rawParser,registry=null,fileEnabled=()=>false,isSecure=req=>req.secure===true}){
-  const relay=createRelay({enabled,allowedAccounts,sessionActive,registry,fileEnabled});
+function mount(app,{requireUser,requireCsrf,sessionActive,enabled,allowedAccounts,origin,rawParser,registry=null,fileEnabled=()=>false,singleRelay=()=>false,isSecure=req=>req.secure===true}){
+  const relay=createRelay({enabled,allowedAccounts,sessionActive,registry,fileEnabled,singleRelay});
   const noStore=res=>{res.set('Cache-Control','no-store, private');res.set('Pragma','no-cache');res.set('Vary','Origin');res.set('X-Content-Type-Options','nosniff');};
   const send=(res,r)=>{
     if(res.destroyed||res.headersSent)return;

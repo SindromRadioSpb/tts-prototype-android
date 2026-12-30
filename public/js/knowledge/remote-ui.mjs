@@ -1,4 +1,5 @@
 import { remoteStrings } from './remote-strings.mjs';
+import {orphanStrings} from './remote-orphan-strings.mjs';
 import { requestLesson } from './lesson.mjs';
 import {openRemoteDocumentOrder,closeWholeDocumentOrder} from './whole-document-order.mjs';
 import { inspectVerifiedOriginal,openVerifiedOriginalTab,disposeOriginalPlan } from './remote-file-viewer.mjs';
@@ -23,7 +24,7 @@ const okayDevice=d=>d&&idPattern.test(d.pcId)&&idPattern.test(d.profileId)&&type
 // storage, network resource URLs, or HTML from remote plaintext is used here.
 export function mountRemoteLibrary({root,owner,lang='ru',verifyOwner=async()=>false,transport,onAvailability=()=>{},mobile,claimWaitMs=115000,claimPollMs=4000}){
   if(!root||!owner)throw Error('account');
-  const t=remoteStrings(lang);
+  const t={...remoteStrings(lang),...orphanStrings(lang)};
   const nav=globalThis.navigator||{};const isMobile=mobile??(nav.userAgentData?.mobile||/Android|iPhone|iPad|iPod/i.test(nav.userAgent||'')||(nav.platform==='MacIntel'&&nav.maxTouchPoints>1));
   const client=transport||createRemoteTransport({owner,verifyOwner,onRateLimit:ms=>{if(!panel.hidden){status.textContent=ms?t.rateWaiting+' '+Math.ceil(ms/1000)+' s':(resultsBox.hidden?t.wait:t.connected);}}});
   const panel=el('section','',{class:'engine-panel remote-panel',dir:lang==='he'?'rtl':'ltr',id:'remotePanel'});panel.hidden=true;root.append(panel);
@@ -48,7 +49,8 @@ export function mountRemoteLibrary({root,owner,lang='ru',verifyOwner=async()=>fa
   const pcId=claimInput('remoteClaimPc',t.pcId),claimId=claimInput('remoteClaimId',t.claimId),claimSecret=claimInput('remoteClaimSecret',t.secret,true);
   const claimStatus=el('p','',{id:'remoteClaimStatus',role:'status','aria-live':'polite'});
   const claimSubmit=el('button',t.claimJoin,{type:'submit',class:'primary',id:'remoteClaimSubmit'});claimSubmit.disabled=true;
-  claimForm.append(manual,claimStatus,claimSubmit);
+  const replaceButton=button(t.replaceOrphan,()=>confirmOrphan(),{id:'remoteReplaceOrphan'});replaceButton.hidden=true;
+  claimForm.append(manual,claimStatus,claimSubmit,replaceButton);
   const claimPendingBox=el('section','',{id:'remoteClaimPending',role:'status','aria-live':'polite'});claimPendingBox.hidden=true;
   claimPendingBox.append(el('p',t.claimPendingDetail),button(t.claimWaitStop,()=>stopClaim(),{id:'remoteClaimStop'}));
   const claimRetry=button(t.claimRetry,()=>resetClaimForm(true),{id:'remoteClaimRetry'});claimRetry.hidden=true;
@@ -234,11 +236,15 @@ export function mountRemoteLibrary({root,owner,lang='ru',verifyOwner=async()=>fa
   async function available(){try{const response=await client.devices();if(!destroyed&&Array.isArray(response))onAvailability(true);return Array.isArray(response);}catch{return false;}}
   function validClaim(v){return v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===3&&Object.keys(v).every(k=>['pcId','claimId','claimSecret'].includes(k))&&typeof v.pcId==='string'&&idPattern.test(v.pcId)&&typeof v.claimId==='string'&&idPattern.test(v.claimId)&&typeof v.claimSecret==='string'&&/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(v.claimSecret);}
   function claimValues(){return {pcId:pcId.value.trim(),claimId:claimId.value.trim(),claimSecret:claimSecret.value.trim()};}
-  function resetClaimForm(focus=false){pcId.value=claimId.value=claimSecret.value=claimPack.value='';claimForm.hidden=false;claimPendingBox.hidden=claimRetry.hidden=true;claimSubmit.disabled=true;claimStatus.textContent='';if(focus){claim.hidden=false;claim.open=true;claimPack.focus();}}
-  function processClaimText(raw){claimPack.value='';pcId.value=claimId.value=claimSecret.value='';let v;try{if(typeof raw==='string'&&raw.length<=500)v=JSON.parse(raw);}catch{}if(validClaim(v)){pcId.value=v.pcId;claimId.value=v.claimId;claimSecret.value=v.claimSecret;claimStatus.textContent=t.claimUnsubmitted;claimSubmit.disabled=false;}else{claimStatus.textContent=t.claimInvalid;claimSubmit.disabled=true;}}
+  // The one-use code stays in this closure only while explicit replacement is available.
+  // Hiding, navigation, new paste, or owner change forget it immediately.
+  let orphanOffer=null,orphanTimer=null;
+  function clearOrphan(){clearTimeout(orphanTimer);orphanTimer=null;orphanOffer=null;replaceButton.hidden=true;replaceButton.disabled=false;}
+  function resetClaimForm(focus=false){clearOrphan();pcId.value=claimId.value=claimSecret.value=claimPack.value='';claimForm.hidden=false;claimPendingBox.hidden=claimRetry.hidden=true;claimSubmit.disabled=true;claimStatus.textContent='';if(focus){claim.hidden=false;claim.open=true;claimPack.focus();}}
+  function processClaimText(raw){clearOrphan();claimPack.value='';pcId.value=claimId.value=claimSecret.value='';let v;try{if(typeof raw==='string'&&raw.length<=500)v=JSON.parse(raw);}catch{}if(validClaim(v)){pcId.value=v.pcId;claimId.value=v.claimId;claimSecret.value=v.claimSecret;claimStatus.textContent=t.claimUnsubmitted;claimSubmit.disabled=false;}else{claimStatus.textContent=t.claimInvalid;claimSubmit.disabled=true;}}
   claimPack.addEventListener('paste',event=>{if(event.clipboardData){event.preventDefault();processClaimText(event.clipboardData.getData('text'));}});
   claimPack.addEventListener('input',()=>{if(claimPack.value)processClaimText(claimPack.value);});
-  for(const input of [pcId,claimId,claimSecret])input.addEventListener('input',()=>{const valid=validClaim(claimValues());claimSubmit.disabled=!valid||claimSubmitting||!!pendingClaim;claimStatus.textContent=valid?t.claimUnsubmitted:t.claimInvalid;});
+  for(const input of [pcId,claimId,claimSecret])input.addEventListener('input',()=>{clearOrphan();const valid=validClaim(claimValues());claimSubmit.disabled=!valid||claimSubmitting||!!pendingClaim;claimStatus.textContent=valid?t.claimUnsubmitted:t.claimInvalid;});
   async function discover(notice='',auto=false){
     if(!active||destroyed)return;
     scrub('',true);const e=epoch;status.textContent=t.busy;refresh.disabled=true;claim.hidden=true;registration.hidden=true;if(auto&&!autoSuppressed)setupBox.hidden=true;
@@ -263,15 +269,38 @@ export function mountRemoteLibrary({root,owner,lang='ru',verifyOwner=async()=>fa
   }
   claimForm.onsubmit=async event=>{
     event.preventDefault();const values=claimValues();if(claimSubmitting||pendingClaim||!validClaim(values)){claimStatus.textContent=t.claimInvalid;return;}
-    pcId.value=claimId.value=claimSecret.value=claimPack.value='';const e=epoch;claimSubmitting=true;claimSubmit.disabled=true;claimStatus.textContent=t.claimSending;status.textContent=t.claimSending;
-    try{
-      if(!await own(e))return;const reply=await client.claim(values);if(!await own(e))return;
-      const max=Date.now()+Math.min(120000,Math.max(1,claimWaitMs));const serverDeadline=Number.isSafeInteger(reply?.expiresAt)?reply.expiresAt*1000:max;
-      pendingClaim={e,wanted:values.pcId,deadline:Math.min(max,serverDeadline),checking:false};claim.open=true;claimForm.hidden=true;claimPendingBox.hidden=false;claimRetry.hidden=true;status.textContent=t.claimPending;
-      waitForClaim(pendingClaim);
-    }catch(err){if(e===epoch){claimStatus.textContent=status.textContent=err.message==='revoked'||err.message==='expired'?t.claimRejected:err.message==='offline'?t.claimOffline:err.message==='account'?t.hidden:t.claimNetwork;claimRetry.hidden=false;}}
-    finally{if(e===epoch)claimSubmitting=false;}
+    clearOrphan();pcId.value=claimId.value=claimSecret.value=claimPack.value='';
+    await submitClaim(values);
   };
+  async function confirmOrphan(){
+    const offer=orphanOffer;if(!offer||claimSubmitting||pendingClaim||!offer.conflict.canReplace||!await own(offer.e)||orphanOffer!==offer)return;
+    // Consent is explicit and identifies the exact old registration. The new
+    // PC still must approve before either grant changes on the server.
+    if(!window.confirm(t.replaceConfirm+' (PC …'+offer.conflict.pcId.slice(-8)+')'))return;
+    if(!await own(offer.e)||orphanOffer!==offer)return;
+    clearOrphan();await submitClaim(offer.values,offer.conflict);
+  }
+  async function submitClaim(values,replacement){
+    const e=epoch;claimSubmitting=true;claimSubmit.disabled=true;replaceButton.disabled=true;claimStatus.textContent=t.claimSending;status.textContent=t.claimSending;
+    try{
+      if(!await own(e))return;const reply=replacement?await client.replaceOrphan(values,replacement):await client.claim(values);if(!await own(e))return;
+      const max=Date.now()+Math.min(120000,Math.max(1,claimWaitMs));const serverDeadline=Number.isSafeInteger(reply?.expiresAt)?reply.expiresAt*1000:max;
+      pendingClaim={e,wanted:values.pcId,deadline:Math.min(max,serverDeadline),checking:false,replacement:replacement?{pcId:replacement.pcId,generation:replacement.generation}:null};claim.open=true;claimForm.hidden=true;claimPendingBox.hidden=false;claimRetry.hidden=true;status.textContent=replacement?t.replacePending:t.claimPending;
+      waitForClaim(pendingClaim);
+    }catch(err){
+      if(e===epoch&&await own(e)){
+        if(err.message==='profile-conflict'&&err.conflict?.pcId!==values.pcId&&idPattern.test(err.conflict?.pcId||'')&&err.conflict.canReplace===true&&typeof client.replaceOrphan==='function'){
+          orphanOffer={e,values,conflict:err.conflict};replaceButton.hidden=false;
+          orphanTimer=setTimeout(()=>{if(orphanOffer?.e===e){clearOrphan();claimStatus.textContent=status.textContent=t.claimExpired;}},120000);
+          claimStatus.textContent=status.textContent=t.replaceAvailable+' (PC …'+err.conflict.pcId.slice(-8)+')';
+        }else{
+          clearOrphan();
+          claimStatus.textContent=status.textContent=err.message==='profile-conflict'?t.replaceUnavailable:err.message==='replace-stale'?t.replaceStale:err.message==='revoked'||err.message==='expired'?t.claimRejected:err.message==='offline'?t.claimOffline:err.message==='account'?t.hidden:t.claimNetwork;
+        }
+        claimRetry.hidden=false;
+      }
+    }finally{if(e===epoch){claimSubmitting=false;replaceButton.disabled=false;}}
+  }
   function stopClaim(reason='claimStopped'){
     clearTimeout(timer);timer=null;pendingClaim=null;claimPendingBox.hidden=true;claimForm.hidden=false;claimRetry.hidden=false;claimSubmit.disabled=true;claimStatus.textContent=status.textContent=t[reason];
   }
@@ -280,7 +309,11 @@ export function mountRemoteLibrary({root,owner,lang='ru',verifyOwner=async()=>fa
     if(pendingClaim!==p||p.checking)return;if(Date.now()>=p.deadline){stopClaim('claimExpired');return;}p.checking=true;
     try{if(!await own(p.e)||pendingClaim!==p)return;const records=await client.devices();if(!await own(p.e)||pendingClaim!==p)return;
       if(records.some(d=>okayDevice(d)&&d.pcId===p.wanted&&d.enabled)){pendingClaim=null;await discover('claimRegistered');return;}
-      if(Date.now()>=p.deadline){stopClaim('claimExpired');return;}status.textContent=t.claimPending;
+      if(p.replacement){
+        const old=records.find(d=>okayDevice(d)&&d.pcId===p.replacement.pcId);
+        if(!old||old.online||old.generation!==p.replacement.generation){stopClaim('replaceStale');return;}
+      }
+      if(Date.now()>=p.deadline){stopClaim('claimExpired');return;}status.textContent=p.replacement?t.replacePending:t.claimPending;
     }catch(err){if(pendingClaim===p&&p.e===epoch){if(Date.now()>=p.deadline){stopClaim('claimExpired');return;}status.textContent=err.message==='offline'?t.claimOffline:t.claimNetwork;}}
     finally{p.checking=false;if(pendingClaim===p)waitForClaim(p);}
   }
