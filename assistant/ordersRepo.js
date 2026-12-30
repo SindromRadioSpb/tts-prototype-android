@@ -151,8 +151,15 @@ function createOrdersRepo({ db, now = () => new Date().toISOString(), beforeTake
   async function putPart(userId, orderId, { from, to, body }) {
     const json = JSON.stringify(body), h = sha(json);
     const prev = await get(d(), 'SELECT body_sha256 FROM assistant_order_parts WHERE order_id=? AND user_id=? AND row_from=? AND row_to=?', [orderId, userId, from, to]);
-    await run(d(), 'DELETE FROM assistant_order_parts WHERE order_id=? AND user_id=? AND row_from=? AND row_to=?', [orderId, userId, from, to]);
-    const inserted = await run(d(), `INSERT INTO assistant_order_parts(order_id,user_id,row_from,row_to,body_json,body_sha256,stored_at) SELECT ?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM assistant_orders WHERE order_id=? AND user_id=? AND status='TAKEN')`,
+    // The repository historically supports both open states; the public
+    // agent's orderWork.held() separately requires a live TAKEN lease.
+    // Check openness atomically at each write so late parts cannot revive a
+    // cancelled (or any terminal) order, even if cancellation races the write.
+    await run(d(), `DELETE FROM assistant_order_parts WHERE order_id=? AND user_id=? AND row_from=? AND row_to=?
+      AND EXISTS(SELECT 1 FROM assistant_orders WHERE order_id=? AND user_id=? AND status IN ('QUEUED','TAKEN'))`,
+      [orderId,userId,from,to,orderId,userId]);
+    const inserted = await run(d(), `INSERT INTO assistant_order_parts(order_id,user_id,row_from,row_to,body_json,body_sha256,stored_at)
+      SELECT ?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM assistant_orders WHERE order_id=? AND user_id=? AND status IN ('QUEUED','TAKEN'))`,
       [orderId, userId, from, to, json, h, now(),orderId,userId]);
     if(!inserted.changes)return {ok:false,error:'ORDER_STATE'};
     return { ok: true, stored: prev && prev.body_sha256 === h ? 'same' : 'new' };
