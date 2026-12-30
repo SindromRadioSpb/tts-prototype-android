@@ -93,7 +93,7 @@ test('synthetic TLS: cold claim and phone pairing, premium connected remote sear
     transport.request=async(op,args,options)=>{const r=await ask(op,args,options);if(op==='search')probe.searches.push({args:{...args},hits:r.hits.map(h=>({title:h.title,metadata:h.metadata,author:h.author})),more:r.more,nextOffset:r.nextOffset,indexCounts:r.indexCounts,totalExact:r.totalExact,total:r.total,offset:r.offset,mode:r.mode});return r;};
     const controller=mountRemoteLibrary({root:document.querySelector('#engine'),owner,lang,verifyOwner,transport});
     window.fixture={controller,transport,probe,labels:remoteStrings(lang)};controller.activate();}`));
-  app.get(/^\/js\/knowledge\/(?:remote-[a-z-]+|lesson)\.mjs$/,(req,res)=>res.type('text/javascript').sendFile(path.join(base,'public',req.path)));
+  app.get(/^\/js\/knowledge\/(?:remote-[a-z-]+|lesson|whole-document-order|document-plan|catalog)\.mjs$/,(req,res)=>res.type('text/javascript').sendFile(path.join(base,'public',req.path)));
   app.get('/css/knowledge-engine.css',(_req,res)=>res.sendFile(path.join(base,'public/css/knowledge-engine.css')));
   app.get('/css/knowledge.css',(_req,res)=>res.sendFile(path.join(base,'public/css/knowledge.css')));
   app.get('/favicon.ico',(_req,res)=>res.status(204).end());

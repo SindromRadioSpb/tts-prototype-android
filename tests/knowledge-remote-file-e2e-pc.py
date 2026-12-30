@@ -181,7 +181,8 @@ def main():
                 elif action == 'revoke_phone':
                     worker.revoke_phone(msg['phoneId'])
                 elif action == 'disable':
-                    worker.disable()
+                    if worker.disable() is not True:
+                        raise ValueError('fixture relay stop not confirmed')
                 elif action == 'forget':
                     worker.disable(forget=True)
                 elif action == 'snapshot_vault':

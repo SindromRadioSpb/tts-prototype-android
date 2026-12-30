@@ -6,9 +6,10 @@ const {FILE_BODY_CAP,parseBatch,createFileRelay}=require('./knowledge-remote-fil
 const BASE='/api/knowledge-remote/v1';
 const roles=new Set(['owner','member','learner']);
 const TTL={claim:120_000,pair:120_000,session:600_000,idle:120_000,request:30_000,online:60_000};
-const MAX_PC=16, MAX_PHONE=3, MAX_QUEUE=8, MAX_NONCES=512;
+const MAX_PC=16, MAX_PHONE=3, MAX_QUEUE=8, MAX_NONCES=512, MAX_POLL_WAIT=5000;
 const PC_ROUTES=new Set(['/pc/claim-start','/pc/restore-challenge','/pc/restore','/pc/claim-approve','/pc/poll','/pc/event','/pc/revoke','/pc/suspend','/pc/file-open','/pc/file-put','/pc/file-cancel']);
 const BROWSER_ROUTES=new Set(['/claim','/devices','/pair/start','/pair/message','/pair/cancel','/poll','/session/start','/send','/revoke','/session/end','/file-ready','/file-pull','/file-ack','/file-cancel']);
+const SAFE_RATE_RETRY=new Set(['/pc/poll','/poll','/send','/pc/event']);
 const FILE_ROUTES=new Set(['/pc/file-open','/pc/file-put','/pc/file-cancel','/file-ready','/file-pull','/file-ack','/file-cancel']);
 const id=x=>typeof x==='string'&&/^[a-f0-9]{32}$/.test(x);
 const hash=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
@@ -31,6 +32,22 @@ function verify(key,raw,sig){return bytes(sig,64)&&crypto.verify('sha256',raw,{k
 function createRelay({enabled=()=>false,allowedAccounts=()=>[],sessionActive=async()=>false,clock=()=>Date.now(),registry=null,fileEnabled=()=>false}={}){
   const pcs=new Map(), rate=new Map(),claimReplay=new Map(),traffic=new Map(),restoreChallenges=new Map(),restoreReplay=new Map();
   const now=()=>clock();
+  // Waiters copy no payload or key material and never hold the serialized dispatch chain.
+  const pcWaiters=new Map();
+  const WAIT=Symbol('pc-poll-wait');
+  function finishWait(w){clearTimeout(w.timer);w.signal?.removeEventListener('abort',w.abort);if(pcWaiters.get(w.pc.id)===w)pcWaiters.delete(w.pc.id);}
+  function cancelWait(pcId){const w=pcWaiters.get(pcId);if(w){w.cancelled=true;w.wake();finishWait(w);}}
+  function dropPc(pcId){cancelWait(pcId);pcs.delete(pcId);}
+  function registerWait(pc,ms,signal){
+    if(signal?.aborted)return error(499,'KR_ABORTED');
+    if(pcWaiters.has(pc.id)||pcWaiters.size>=MAX_PC)return error(429,'KR_BUSY');
+    let wake;const promise=new Promise(resolve=>{wake=resolve;});
+    const w={pc,generation:pc.generation,signal,promise,wake:()=>{clearTimeout(w.timer);wake();},cancelled:false};
+    w.abort=()=>{w.cancelled=true;w.wake();};
+    pcWaiters.set(pc.id,w);w.timer=setTimeout(w.wake,Math.min(ms,MAX_POLL_WAIT));
+    signal?.addEventListener('abort',w.abort,{once:true});if(signal?.aborted)w.abort();
+    return {[WAIT]:w};
+  }
   const files=createFileRelay({enabled:()=>enabled()===true&&fileEnabled()===true,clock,
     live:slot=>{const pc=pcs.get(slot.pcId),p=pc?.phones.get(slot.phoneId),s=p?.session;
       return !!pc&&pc.enabled&&enabledAccount(pc.accountId)&&online(pc)&&pc.accountId===slot.accountId&&pc.generation===slot.generation&&p?.approved&&
@@ -38,7 +55,7 @@ function createRelay({enabled=()=>false,allowedAccounts=()=>[],sessionActive=asy
     notify:(slot,kind,extra)=>{const pc=pcs.get(slot.pcId);return !!pc&&enqueue(pc.queue,kind,{pcId:slot.pcId,phoneId:slot.phoneId,sessionId:slot.sessionId,transferId:slot.transferId,...extra},
       {phoneId:slot.phoneId,sessionId:slot.sessionId,sid:slot.sid,expires:Math.min(slot.expires,now()+TTL.request)});}});
   function enabledAccount(user){return enabled()===true&&typeof user==='string'&&allowedAccounts().includes(user);}
-  function clear(){files.clear();pcs.clear();rate.clear();claimReplay.clear();traffic.clear();restoreChallenges.clear();restoreReplay.clear();}
+  function clear(){for(const pcId of pcWaiters.keys())cancelWait(pcId);files.clear();pcs.clear();rate.clear();claimReplay.clear();traffic.clear();restoreChallenges.clear();restoreReplay.clear();}
   function purge(){
     const t=now();
     for(const [k,v] of claimReplay)if(v<=t)claimReplay.delete(k);
@@ -47,7 +64,7 @@ function createRelay({enabled=()=>false,allowedAccounts=()=>[],sessionActive=asy
     for(const [k,v] of rate)if(v.until<=t)rate.delete(k);
     for(const [k,v] of traffic)if(v.until<=t)traffic.delete(k);
     for(const [pcId,pc] of pcs){
-      if(!enabledAccount(pc.accountId)||(!pc.enabled&&pc.claimExpiry<=t)||pc.deadline<=t){pcs.delete(pcId);continue;}
+      if(!enabledAccount(pc.accountId)||(!pc.enabled&&pc.claimExpiry<=t)||pc.deadline<=t){dropPc(pcId);continue;}
       for(const [n,expires] of pc.nonces)if(expires<=t)pc.nonces.delete(n);
       for(const [phoneId,phone] of pc.phones){
         if(!phone.approved&&phone.expiry<=t){pc.phones.delete(phoneId);continue;}
@@ -69,6 +86,14 @@ function createRelay({enabled=()=>false,allowedAccounts=()=>[],sessionActive=asy
     const t=now();let b=traffic.get(key);if(!b||b.until<=t){if(traffic.size>=64)return false;b={n:0,until:t+60_000};traffic.set(key,b);}
     if(b.n+n>10*1024*1024)return false;b.n+=n;return true;
   }
+  function rateRejected(path,key,byteBudget=false){
+    if(!SAFE_RATE_RETRY.has(path))return error(429,'KR_RATE');
+    const bucket=(byteBudget?traffic:rate).get(key);
+    // Only definite pre-mutation rejections get this marker. Missing bucket
+    // means limiter-map capacity, not permission to retry indefinitely.
+    const retryAfterMs=Math.max(1000,Math.min(60000,Math.ceil((bucket?.until??now()+1000)-now())));
+    return {status:429,body:{ok:false,error:'KR_RATE',retryAfterMs,retrySafe:true}};
+  }
   function accountFor(s){return allowedAccounts().find(a=>binding(a)===s);}
   function getPc(pcId,account){const p=pcs.get(pcId);return p&&p.accountId===account?p:null;}
   const alive=(pc,phone)=>pcs.get(pc.id)===pc&&(!phone||pc.phones.get(phone.id)===phone);
@@ -78,7 +103,9 @@ function createRelay({enabled=()=>false,allowedAccounts=()=>[],sessionActive=asy
     const queueBytes=q=>q.reduce((n,e)=>n+e.size,0);
     let total=0;for(const pc of pcs.values()){total+=queueBytes(pc.queue);for(const p of pc.phones.values())total+=queueBytes(p.queue);}
     if(size+queueBytes(queue)>2*1024*1024||size+total>16*1024*1024)return false;
-    queue.push({eventId:randomId(),kind,payload,phoneId,sessionId,sid,expires,size});return true;
+    queue.push({eventId:randomId(),kind,payload,phoneId,sessionId,sid,expires,size});
+    for(const w of pcWaiters.values())if(w.pc.queue===queue)w.wake();
+    return true;
   }
   function exposed(e){return {eventId:e.eventId,kind:e.kind,payload:e.payload};}
   async function validSession(pc,sid){try{return !!sid&&await sessionActive(pc.accountId,sid)===true;}catch{return false;}}
@@ -94,11 +121,14 @@ function createRelay({enabled=()=>false,allowedAccounts=()=>[],sessionActive=asy
   }
   const online=pc=>pc.lastSeen+TTL.online>now();
   function revoke(pc,phoneId){
+    // A phone-only revoke may notify the same authenticated PC of the new
+    // generation, but a previously waiting proof must never deliver new-session data.
+    const waiting=pcWaiters.get(pc.id);if(phoneId&&waiting){waiting.revokeNotice=true;waiting.wake();}else cancelWait(pc.id);
     files.cancelFor(pc.id);pc.generation++;
     if(phoneId)pc.phones.delete(phoneId);else pc.enabled=false;
     pc.queue=[];for(const [id,p] of pc.phones){if(!p.approved){pc.phones.delete(id);continue;}p.session=null;p.queue=[];}
     if(phoneId)enqueue(pc.queue,'revoked',{generation:pc.generation,phoneId},{expires:now()+TTL.online});
-    if(!phoneId){pc.phones.clear();pcs.delete(pc.id);}
+    if(!phoneId){pc.phones.clear();dropPc(pc.id);}
   }
   function challenge(path,pcId,headers,raw,key,pc){
     const ts=headers.ts,nonce=headers.nonce,sig=headers.sig;
@@ -110,23 +140,50 @@ function createRelay({enabled=()=>false,allowedAccounts=()=>[],sessionActive=asy
     return true;
   }
   let chain=Promise.resolve(),pending=0,filePending=0,fileStatsSeen=false;
+  function serialize(fn){
+    const result=chain.then(async()=>{try{return await fn();}catch{clear();return error(503,'KR_UNAVAILABLE');}});
+    chain=result.catch(()=>{});return result;
+  }
   async function handle(input){
     const scoped=FILE_ROUTES.has(input.path);
     if(pending>=64||(scoped&&filePending>=8))return error(429,'KR_BUSY');pending++;if(scoped)filePending++;
-    const result=chain.then(async()=>{try{return await dispatch(input);}catch{clear();return error(503,'KR_UNAVAILABLE');}});
-    chain=result.catch(()=>{});try{return await result;}finally{pending--;if(scoped)filePending--;}
+    let first;
+    try{first=await serialize(()=>dispatch(input));}finally{pending--;if(scoped)filePending--;}
+    const w=first?.[WAIT];if(!w)return first;
+    // The first dispatch has returned and released the chain. Other requests
+    // can now enqueue or revoke this wait without deadlocking all accounts.
+    try{await w.promise;return await serialize(()=>resumeWait(w));}
+    finally{finishWait(w);}
+  }
+  async function resumeWait(w){
+    const pc=w.pc;
+    if(w.cancelled||w.signal?.aborted||pcWaiters.get(pc.id)!==w)return error(404);
+    purge();
+    if(!alive(pc)||!pc.enabled||(!w.revokeNotice&&pc.generation!==w.generation)||!enabledAccount(pc.accountId)||!online(pc)||pc.deadline<=now())return error(404);
+    if(registry&&(!await registry.ready()||!durableMatches(pc,await registry.get(pc.id)))){files.cancelFor(pc.id);dropPc(pc.id);return error(401,'KR_PROOF');}
+    if(w.cancelled||w.signal?.aborted||pcWaiters.get(pc.id)!==w||!alive(pc)||!enabledAccount(pc.accountId)||!online(pc)||pc.deadline<=now())return error(404);
+    if(pc.generation!==w.generation){
+      if(!w.revokeNotice)return error(404);
+      // A single revocation notice is non-private control metadata; on multiple
+      // generation changes send no event, causing the PC to drop all local pins.
+      // Never release any later request/session event using the waiting proof.
+      const events=pc.generation===w.generation+1?pc.queue.filter(e=>e.kind==='revoked'&&e.payload.generation===pc.generation&&e.expires>now()).slice(0,1):[];
+      pc.queue=pc.queue.filter(e=>!events.includes(e));
+      return {...ok({generation:pc.generation,events:events.map(exposed)}),lease:{pcId:pc.id,generation:pc.generation,events}};
+    }
+    return drainPc(pc,w);
   }
   const sameKey=(a,b)=>a&&b&&a.x===b.x&&a.y===b.y&&a.kty===b.kty&&a.crv===b.crv;
   function durableMatches(pc,grant){return !!grant&&pc.accountId===grant.accountId&&pc.profileId===grant.profileId&&pc.generation===grant.generation&&sameKey(pc.publicKey,grant.publicKey)
     && [...pc.phones.values()].filter(p=>p.approved).every(p=>grant.phones.some(q=>p.id===q.phoneId&&sameKey(p.key,q.phoneSigningKey)))
     && grant.phones.every(q=>pc.phones.get(q.phoneId)?.approved);}
-  async function dispatch({path,body:b,rawBody,headers={},auth,ip='local'}){
+  async function dispatch({path,body:b,rawBody,headers={},auth,ip='local',signal}){
     if(enabled()!==true){clear();return error(404,'KR_DISABLED');}
     purge();
     if(FILE_ROUTES.has(path)&&fileEnabled()!==true)return error(404,'KR_FILE_DISABLED');
     if(registry&&!await registry.ready()){clear();return error(503,'KR_UNAVAILABLE');}
     const fileRoute=FILE_ROUTES.has(path);
-    if(!allowedRate((fileRoute?'file-ip:':'ip:')+String(ip),240))return error(429,'KR_RATE');
+    const ipKey=(fileRoute?'file-ip:':'ip:')+String(ip);if(!allowedRate(ipKey,240))return rateRejected(path,ipKey);
     const isPc=PC_ROUTES.has(path);
     if(!isPc&&!BROWSER_ROUTES.has(path))return error(404);
     if(path!=='/pc/file-put'&&(!b||typeof b!=='object'||Array.isArray(b)))return error(400);
@@ -135,7 +192,7 @@ function createRelay({enabled=()=>false,allowedAccounts=()=>[],sessionActive=asy
     if(!isPc){
       if(!account||!sid||!roles.has(auth?.user?.role))return error(401,'KR_AUTH');
       if(!enabledAccount(account))return error(404);
-      if(!allowedRate((fileRoute?'file-account:':'account:')+account,180))return error(429,'KR_RATE');
+      const accountKey=(fileRoute?'file-account:':'account:')+account;if(!allowedRate(accountKey,180))return rateRejected(path,accountKey);
     }
     let pc,grant;
     if(isPc){
@@ -148,10 +205,22 @@ function createRelay({enabled=()=>false,allowedAccounts=()=>[],sessionActive=asy
         if(!shape(b,required,path==='/pc/revoke'?['phoneId']:[])||b.pcId!==pcId||!id(b.profileId)||!hash(b.accountBinding)||
            !Number.isSafeInteger(b.generation)||b.generation<1||(path!=='/pc/restore-challenge'&&!bytes(b.challenge,32))||(b.phoneId!==undefined&&!id(b.phoneId)))return error(400);
         grant=await registry.get(pcId);
-        if(!grant||!enabledAccount(grant.accountId)||grant.accountBinding!==b.accountBinding||grant.profileId!==b.profileId||
-          b.generation>grant.generation||restoreReplay.has(pcId+headers.nonce)||pcs.get(pcId)?.nonces.has(headers.nonce)||restoreReplay.size>=512||
-          !challenge(path,pcId,headers,rawBody,pub(grant.publicKey),null))return error(401,'KR_PROOF');
+        const revoked=!grant&&typeof registry.getRevoked==='function'?await registry.getRevoked(pcId):null;
+        const proofRecord=grant||revoked;
+        if(!proofRecord||!enabledAccount(proofRecord.accountId)||proofRecord.accountBinding!==b.accountBinding||proofRecord.profileId!==b.profileId||
+          b.generation>proofRecord.generation||restoreReplay.has(pcId+headers.nonce)||pcs.get(pcId)?.nonces.has(headers.nonce)||restoreReplay.size>=512||
+          !challenge(path,pcId,headers,rawBody,pub(proofRecord.publicKey),null))return error(401,'KR_PROOF');
         restoreReplay.set(pcId+headers.nonce,now()+120_000);
+        // A TLS-authenticated reply ties explicit durable revocation to this
+        // exact freshly signed request. Never expose a tombstone to an unknown
+        // key, arbitrary account, invalid generation, failed proof or replay.
+        // Generic 401/404/409 are not permission to erase a sealed local grant.
+        if(revoked){
+          if(b.generation>=revoked.generation)return error(401,'KR_PROOF');
+          files.cancelFor(pcId);dropPc(pcId);restoreChallenges.delete(pcId);
+          return {status:410,body:{ok:false,error:'KR_REVOKED',pcId,profileId:b.profileId,
+            accountBinding:b.accountBinding,generation:revoked.generation,nonce:headers.nonce}};
+        }
         if(path==='/pc/restore-challenge'){
           if(!allowedRate('restore:'+pcId,10)||restoreChallenges.size>=MAX_PC&&!restoreChallenges.has(pcId))return error(429,'KR_RATE');
           const value=crypto.randomBytes(32).toString('base64url');
@@ -159,12 +228,15 @@ function createRelay({enabled=()=>false,allowedAccounts=()=>[],sessionActive=asy
           return ok({challenge:value});
         }
         const saved=restoreChallenges.get(pcId);
-        if(!saved||saved.expires<=now()||saved.generation!==grant.generation||saved.offered!==b.generation||!same(saved.value,b.challenge))return error(401,'KR_PROOF');
+        // The volatile challenge can disappear across a rolling deployment.
+        // The durable key proof above succeeded, but this handshake is not
+        // authorized: ask for a fresh challenge without granting any session.
+        if(!saved||saved.expires<=now()||saved.generation!==grant.generation||saved.offered!==b.generation||!same(saved.value,b.challenge))return {status:503,body:{ok:false,error:'KR_RESTORE_RETRY',restartChallenge:true,retryAfterMs:1000}};
         restoreChallenges.delete(pcId);
         if(path==='/pc/revoke'){
           if(b.phoneId&&!grant.phones.some(q=>q.phoneId===b.phoneId))return error(404);
           if(!await registry.revoke(pcId,grant.accountId,grant.generation,b.phoneId))return error(409,'KR_GRANT');
-          const live=pcs.get(pcId);if(live&&durableMatches(live,grant))revoke(live,b.phoneId);else pcs.delete(pcId);
+          const live=pcs.get(pcId);if(live&&durableMatches(live,grant))revoke(live,b.phoneId);else dropPc(pcId);
           return ok({generation:grant.generation+1});
         }
         if(!pcs.has(pcId)&&pcs.size>=MAX_PC)return error(409,'KR_LIMIT');
@@ -176,8 +248,8 @@ function createRelay({enabled=()=>false,allowedAccounts=()=>[],sessionActive=asy
           if(!id(q.phoneId)||!pub(q.phoneSigningKey))return error(503,'KR_UNAVAILABLE');
           pc.phones.set(q.phoneId,{id:q.phoneId,key:q.phoneSigningKey,approved:true,sid:null,queue:[],session:null,usedSessions:new Set()});
         }
-        files.cancelFor(pcId);pcs.set(pcId,pc);
-        return ok({generation:pc.generation,phones:grant.phones});
+        cancelWait(pcId);files.cancelFor(pcId);pcs.set(pcId,pc);
+        return ok({generation:pc.generation,phones:grant.phones,pollWaitVersion:1});
       }
       if(path==='/pc/claim-start'){
         if(!shape(b,['pcId','profileId','accountBinding','publicKey','claimHash'])||b.pcId!==pcId||!id(b.profileId)||!hash(b.accountBinding)||!hash(b.claimHash))return error(400);
@@ -193,15 +265,15 @@ function createRelay({enabled=()=>false,allowedAccounts=()=>[],sessionActive=asy
         claimReplay.set(pcId+headers.nonce,t+120_000);pcs.set(pcId,pc);return ok({claimId});
       }
       pc=pcs.get(pcId);
-      if(registry&&pc?.enabled&&!durableMatches(pc,await registry.get(pcId))){files.cancelFor(pcId);pcs.delete(pcId);return error(401,'KR_PROOF');}
+      if(registry&&pc?.enabled&&!durableMatches(pc,await registry.get(pcId))){files.cancelFor(pcId);dropPc(pcId);return error(401,'KR_PROOF');}
       if(!pc||restoreReplay.has(pcId+headers.nonce)||!enabledAccount(pc.accountId)||!challenge(path,pcId,headers,rawBody,pc.key,pc))return error(401,'KR_PROOF');
-      if(!allowedRate((fileRoute?'file-pc:':'pc:')+pc.id,180))return error(429,'KR_RATE');
+      const pcKey=(fileRoute?'file-pc:':'pc:')+pc.id;if(!allowedRate(pcKey,180))return rateRejected(path,pcKey);
       pc.lastSeen=now();
     }else if(path!=='/devices'){
       if(!id(b.pcId))return error(400);
       pc=getPc(b.pcId,account);
       if(registry){grant=await registry.get(b.pcId);if(grant?.accountId!==account)grant=null;
-        if(pc?.enabled&&!durableMatches(pc,grant)){files.cancelFor(pc.id);pcs.delete(pc.id);pc=null;}
+        if(pc?.enabled&&!durableMatches(pc,grant)){files.cancelFor(pc.id);dropPc(pc.id);pc=null;}
       }
       if(!pc&&!(path==='/revoke'&&grant))return grant?error(409,'KR_OFFLINE'):error(404);
     }
@@ -229,33 +301,20 @@ function createRelay({enabled=()=>false,allowedAccounts=()=>[],sessionActive=asy
         if(!valid||!alive(pc)||pc.enabled||pc.claimExpiry<=now()){if(!valid&&alive(pc))invalidateSid(pc,pc.claimSid);return error(404);}
         if(registry&&!await registry.grantPc(pc))return error(409,'KR_GRANT');
         pc.enabled=true;pc.claimId=null;pc.claimSid=null;pc.claimHash=null;pc.queue=[];
-        return ok({generation:pc.generation,accountBinding:pc.accountBinding});
+        return ok({generation:pc.generation,accountBinding:pc.accountBinding,pollWaitVersion:1});
       }
       case '/pc/suspend':{
         if(!shape(b,[])||!pc.enabled)return error(400);
-        files.cancelFor(pc.id);pcs.delete(pc.id);restoreChallenges.delete(pc.id);return ok({generation:pc.generation});
+        files.cancelFor(pc.id);dropPc(pc.id);restoreChallenges.delete(pc.id);return ok({generation:pc.generation});
       }
       case '/pc/poll':{
-        if(!shape(b,[]))return error(400);
-        for(const f of files.forPc(pc.id))if(!await validSession(pc,f.sid))invalidateSid(pc,f.sid);
-        files.prune();
-        // Only release requests for browser sessions still live, and re-check the
-        // registry after any await, so concurrent revoke cannot release payload.
-        const snapshot=pc.queue.slice(),generation=pc.generation,events=[];
-        for(const e of snapshot){
-          if(!['revoked','session-end','pair-cancel'].includes(e.kind)&&!await validSession(pc,e.sid)){if(alive(pc))invalidateSid(pc,e.sid);continue;}
-          if(!alive(pc)||pc.generation!==generation)return error(404);
-          if(!pc.queue.includes(e)||e.expires<=now())continue;
-          if(e.sessionId&&pc.phones.get(e.phoneId)?.session?.id!==e.sessionId)continue;
-          events.push(e);
-        }
-        if(!alive(pc)||pc.generation!==generation)return error(404);
-        // Remove only this snapshot (new concurrent enqueue remains). No retry
-        // of ciphertext under the same nonce/counter; client must renegotiate.
-        const fresh=events.filter(e=>pc.queue.includes(e)&&e.expires>now()&&(!e.sessionId||pc.phones.get(e.phoneId)?.session?.id===e.sessionId));
-        pc.queue=pc.queue.filter(e=>!snapshot.includes(e));
-        for(const e of fresh)if(e.kind==='request'){const s=pc.phones.get(e.phoneId)?.session;if(s?.id===e.sessionId){const r=s.requests.get(e.payload.requestId);if(r)r.delivered=true;}}
-        return {...ok({generation:pc.generation,events:fresh.map(exposed)}),lease:{pcId:pc.id,generation:pc.generation,events:fresh}};
+        const legacy=shape(b,[]),long=shape(b,['waitVersion','waitMs'])&&b.waitVersion===1&&Number.isSafeInteger(b.waitMs)&&b.waitMs>=1&&b.waitMs<=MAX_POLL_WAIT;
+        if(!legacy&&!long)return error(400);
+        if(pcWaiters.has(pc.id))return error(429,'KR_BUSY');
+        if(signal?.aborted)return error(499,'KR_ABORTED');
+        if(long&&!pc.enabled)return error(400);
+        if(long&&!pc.queue.length)return registerWait(pc,b.waitMs,signal);
+        return drainPc(pc,long?{signal}:null);
       }
       case '/pair/start':{
         if(!shape(b,['pcId','phoneId','phoneSigningKey','phoneCommit'])||!id(b.phoneId)||!pub(b.phoneSigningKey)||!hash(b.phoneCommit))return error(400);
@@ -398,7 +457,7 @@ function createRelay({enabled=()=>false,allowedAccounts=()=>[],sessionActive=asy
       if(!shape(b,['pcId','phoneId','sessionId','requestId','seq','ciphertext'])||!id(b.requestId)||b.seq!==s.inSeq||
         !bytes(b.ciphertext,16,12*1024)||s.requests.size>=MAX_QUEUE||s.seenRequests.has(b.requestId)||s.seenRequests.size>=4096||
         !Number.isSafeInteger(b.seq))return error(400);
-      if(!allowedTraffic(pc.id,Buffer.byteLength(b.ciphertext)))return error(429,'KR_RATE');
+      if(!allowedTraffic(pc.id,Buffer.byteLength(b.ciphertext)))return rateRejected(path,pc.id,true);
       const expires=Math.min(s.expires,now()+TTL.request);
       if(!enqueue(pc.queue,'request',b,{phoneId:p.id,sessionId:s.id,sid:s.sid,expires}))return error(429,'KR_QUEUE');
       s.requests.set(b.requestId,{expires});s.seenRequests.add(b.requestId);s.inSeq++;s.last=now();return ok();
@@ -407,7 +466,7 @@ function createRelay({enabled=()=>false,allowedAccounts=()=>[],sessionActive=asy
       if(b.pairId!==undefined||!id(b.requestId)||!shape(b.payload,['seq','ciphertext'])||b.payload.seq!==s.outSeq||
         !Number.isSafeInteger(b.payload.seq)||!bytes(b.payload.ciphertext,16,256*1024))return error(400);
       const request=s.requests.get(b.requestId);if(!request||request.expires<=now())return error(404);
-      if(!allowedTraffic(pc.id,Buffer.byteLength(b.payload.ciphertext)))return error(429,'KR_RATE');
+      if(!allowedTraffic(pc.id,Buffer.byteLength(b.payload.ciphertext)))return rateRejected(path,pc.id,true);
       const payload={pcId:pc.id,phoneId:p.id,sessionId:s.id,requestId:b.requestId,...b.payload};
       if(!enqueue(p.queue,kind,payload,{phoneId:p.id,sessionId:s.id,sid:s.sid,expires:request.expires}))return error(429,'KR_QUEUE');
       files.markResponse(fileContext(pc,p,s),b.requestId);s.requests.delete(b.requestId);s.outSeq++;s.last=now();return ok();
@@ -443,6 +502,31 @@ function createRelay({enabled=()=>false,allowedAccounts=()=>[],sessionActive=asy
     return result;
   }
 
+  async function drainPc(pc,w=null){
+        if(w?.cancelled||w?.signal?.aborted)return error(404);
+        for(const f of files.forPc(pc.id))if(!await validSession(pc,f.sid))invalidateSid(pc,f.sid);
+        files.prune();
+        // Only release requests for browser sessions still live, and re-check the
+        // registry after any await, so concurrent revoke cannot release payload.
+        const snapshot=pc.queue.slice(),generation=pc.generation,events=[];
+        for(const e of snapshot){
+          if(!['revoked','session-end','pair-cancel'].includes(e.kind)&&!await validSession(pc,e.sid)){if(alive(pc))invalidateSid(pc,e.sid);continue;}
+          if(w?.cancelled||w?.signal?.aborted||!alive(pc)||pc.generation!==generation||!enabledAccount(pc.accountId)||(w&&(!online(pc)||pc.deadline<=now())))return error(404);
+          if(!pc.queue.includes(e)||e.expires<=now())continue;
+          if(e.sessionId&&pc.phones.get(e.phoneId)?.session?.id!==e.sessionId)continue;
+          events.push(e);
+        }
+        if(w?.cancelled||w?.signal?.aborted||!alive(pc)||pc.generation!==generation||!enabledAccount(pc.accountId)||(w&&(!online(pc)||pc.deadline<=now())))return error(404);
+        if(w&&registry&&(!await registry.ready()||!durableMatches(pc,await registry.get(pc.id)))){files.cancelFor(pc.id);dropPc(pc.id);return error(401,'KR_PROOF');}
+        if(w?.cancelled||w?.signal?.aborted||!alive(pc)||pc.generation!==generation||!enabledAccount(pc.accountId)||(w&&(!online(pc)||pc.deadline<=now())))return error(404);
+        // Remove only this snapshot (new concurrent enqueue remains). No retry
+        // of ciphertext under the same nonce/counter; client must renegotiate.
+        const fresh=events.filter(e=>pc.queue.includes(e)&&e.expires>now()&&(!e.sessionId||pc.phones.get(e.phoneId)?.session?.id===e.sessionId));
+        pc.queue=pc.queue.filter(e=>!snapshot.includes(e));
+        for(const e of fresh)if(e.kind==='request'){const s=pc.phones.get(e.phoneId)?.session;if(s?.id===e.sessionId){const r=s.requests.get(e.payload.requestId);if(r)r.delivered=true;}}
+        return {...ok({generation:pc.generation,events:fresh.map(exposed)}),lease:{pcId:pc.id,generation:pc.generation,events:fresh}};
+  }
+
   function canDeliver(result){
     if(!files.canDeliver(result))return false;
     if(!result.lease)return true;const l=result.lease,pc=pcs.get(l.pcId);
@@ -450,7 +534,7 @@ function createRelay({enabled=()=>false,allowedAccounts=()=>[],sessionActive=asy
     if(l.phoneId){const p=pc.phones.get(l.phoneId);if(!p||(p.session?.sid||p.sid)!==l.sid)return false;}
     return l.events.every(e=>e.expires>now()&&(!e.phoneId||pc.phones.has(e.phoneId))&&(!e.sessionId||pc.phones.get(e.phoneId)?.session?.id===e.sessionId));
   }
-  return {handle,clear,purge,allowedRate,canDeliver,reserveFileIngress:files.reserveIngress,releaseFileIngress:files.releaseIngress,reserveFileOutbound:files.reserveOutbound,releaseFileOutbound:files.releaseOutbound,stats:()=>({pcs:pcs.size,...((fileStatsSeen=fileStatsSeen||fileEnabled()===true)?files.stats():{}),phones:[...pcs.values()].reduce((n,p)=>n+p.phones.size,0),
+  return {handle,clear,purge,allowedRate,rateRejected,canDeliver,reserveFileIngress:files.reserveIngress,releaseFileIngress:files.releaseIngress,reserveFileOutbound:files.reserveOutbound,releaseFileOutbound:files.releaseOutbound,pollWaiters:()=>pcWaiters.size,stats:()=>({pcs:pcs.size,...((fileStatsSeen=fileStatsSeen||fileEnabled()===true)?files.stats():{}),phones:[...pcs.values()].reduce((n,p)=>n+p.phones.size,0),
     queued:[...pcs.values()].reduce((n,p)=>n+p.queue.length+[...p.phones.values()].reduce((m,x)=>m+x.queue.length,0),0)})};
 }
 // Parse only a canonical UTF-8 JSON object. JSON.parse alone accepts duplicate
@@ -483,6 +567,7 @@ function mount(app,{requireUser,requireCsrf,sessionActive,enabled,allowedAccount
     if(res.destroyed||res.headersSent)return;
     if(r.status===204)return res.status(204).end();
     if(r.status===200&&Buffer.isBuffer(r.binary)){res.status(200).set('Content-Type','application/octet-stream').set('Content-Length',String(r.binary.length));return res.end(r.binary);}
+    if(r.status===429&&r.body?.retrySafe===true||r.status===503&&r.body?.error==='KR_RESTORE_RETRY'&&r.body?.restartChallenge===true)res.set('Retry-After',String(Math.ceil(r.body.retryAfterMs/1000)));
     return res.status(r.status).json(r.body);
   };
   const headersOf=(req,strict=false)=>{
@@ -510,7 +595,7 @@ function mount(app,{requireUser,requireCsrf,sessionActive,enabled,allowedAccount
       const headers=headersOf(req,path==='/pc/file-put'),isPc=PC_ROUTES.has(path);
       // No unrestricted, unauthenticated parser upstream. Rate limit prior to
       // buffering an assertion with a deliberately invalid proof.
-      if(!relay.allowedRate((FILE_ROUTES.has(path)?'file-edge-control:':'edge:')+String(req.ip),240))return send(res,error(429,'KR_RATE'));
+      const edgeKey=(FILE_ROUTES.has(path)?'file-edge-control:':'edge:')+String(req.ip);if(!relay.allowedRate(edgeKey,240))return send(res,relay.rateRejected(path,edgeKey));
       const binary=path==='/pc/file-put';
       if((binary?req.get('content-type')!=='application/octet-stream':!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(String(req.get('content-type')||'')))||
          req.get('content-encoding')&&req.get('content-encoding')!=='identity')return send(res,error(415,'KR_TYPE'));
@@ -561,7 +646,12 @@ function mount(app,{requireUser,requireCsrf,sessionActive,enabled,allowedAccount
           if(!requireCsrf(req,res,live))return;
           auth=live;
         }
-        const result=await relay.handle({path,body,rawBody:raw,headers,auth,ip:req.ip});
+        const pollAbort=path==='/pc/poll'?new AbortController():null;
+        const abortPoll=()=>pollAbort?.abort();
+        if(pollAbort){req.once('aborted',abortPoll);res.once('close',abortPoll);if(res.destroyed)abortPoll();}
+        let result;try{result=await relay.handle({path,body,rawBody:raw,headers,auth,ip:req.ip,signal:pollAbort?.signal});}
+        finally{if(pollAbort){req.removeListener('aborted',abortPoll);res.removeListener('close',abortPoll);}}
+        if(res.destroyed)return;
         if(!isPc&&['/poll','/file-pull'].includes(path)&&result.status===200){
           const current=await requireUser(req,res,'account');if(!current)return;
           if(current.user.id!==auth.user.id||current.session.id!==auth.session.id)return send(res,error(401,'KR_AUTH'));

@@ -35,8 +35,8 @@ test('synthetic HTTPS R1c: verified page raster only, opt-in and interrupted tra
   }
   const makeCert = spawnSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=127.0.0.1','-addext','subjectAltName=IP:127.0.0.1','-keyout',key,'-out',cert],{env:{...env,MSYS_NO_PATHCONV:'1'},stdio:'ignore',timeout:15000,windowsHide:true});
   let server, mounted, browser, worker, lines, registryDb, relayRouter;
-  const violations=[];
-  let enabled=false, origin='';
+  const violations=[],relayStatuses={};
+  let enabled=false, origin='',rateProbe=false,rateProbeHits=0;
   const auths = new Map();
   function makeSession(id){const sid=crypto.randomBytes(16).toString('hex'), csrf=crypto.randomBytes(16).toString('hex');auths.set(sid,{user:{id,role:'learner'},session:{id:sid},csrf});return sid;}
   function auth(req){return auths.get(/(?:^|;\s*)fixtureSid=([a-f0-9]{32})(?:;|$)/.exec(req.headers.cookie||'')?.[1]);}
@@ -51,7 +51,7 @@ test('synthetic HTTPS R1c: verified page raster only, opt-in and interrupted tra
   app.use((req,res,next)=>{
     if(leaked(req.originalUrl))violations.push('plaintext URL');
     const json=res.json.bind(res);
-    res.json=body=>{if(leaked(JSON.stringify(body)))violations.push('plaintext relay response');return json(body);};
+    res.json=body=>{if(req.originalUrl.startsWith('/api/knowledge-remote/')){const k=req.originalUrl+' '+res.statusCode+(body?.error?' '+body.error:'');relayStatuses[k]=(relayStatuses[k]||0)+1;}if(leaked(JSON.stringify(body)))violations.push('plaintext relay response');return json(body);};
     res.set({'Cache-Control':'no-store','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' data: blob:; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'none'"});
     next();
   });
@@ -70,7 +70,7 @@ test('synthetic HTTPS R1c: verified page raster only, opt-in and interrupted tra
     rawParser:options=>express.raw({...options,verify:(_req,_res,buf)=>{if(leaked(buf.toString('utf8')))violations.push('plaintext relay request');}}),
     });
   }
-  app.use((req,res,next)=>relayRouter(req,res,next));
+  app.use((req,res,next)=>{if(rateProbe&&req.originalUrl==='/api/knowledge-remote/v1/send'){rateProbe=false;rateProbeHits++;return res.status(429).set('Retry-After','1').json({ok:false,error:'KR_RATE',retryAfterMs:1000,retrySafe:true});}return relayRouter(req,res,next);});
   app.get('/api/auth/me',(req,res)=>{const a=auth(req);if(!a)return res.status(401).json({ok:false});res.json({user:a.user,csrf:a.csrf});});
   app.get('/fixture',(req,res)=>res.type('html').send('<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/css/knowledge-engine.css"><body><main id="root"></main><script type="module" src="/fixture.mjs"></script></body></html>'));
   app.get('/fixture.mjs',(req,res)=>res.type('text/javascript').send(`
@@ -95,7 +95,7 @@ test('synthetic HTTPS R1c: verified page raster only, opt-in and interrupted tra
     };
     const controller=mountRemoteLibrary({root:document.querySelector('#root'),owner,lang:'en',verifyOwner,transport});
     window.fixture={controller,transport,probe};controller.activate();}`));
-  app.get(/^\/js\/knowledge\/(?:remote-[a-z-]+|lesson)\.mjs$/,(req,res)=>res.type('text/javascript').sendFile(path.join(base,'public',req.path)));
+  app.get(/^\/js\/knowledge\/(?:remote-[a-z-]+|lesson|whole-document-order|document-plan|catalog)\.mjs$/,(req,res)=>res.type('text/javascript').sendFile(path.join(base,'public',req.path)));
   app.get('/css/knowledge-engine.css',(_req,res)=>res.sendFile(path.join(base,'public/css/knowledge-engine.css')));
   app.get('/favicon.ico',(_req,res)=>res.status(204).end());
   app.use((_req,res)=>{violations.push('unexpected fixture endpoint');res.status(404).end();});
@@ -225,6 +225,7 @@ test('synthetic HTTPS R1c: verified page raster only, opt-in and interrupted tra
     await searchAndOpen(mobile.page);
     await mobile.page.locator('#remoteOriginal').waitFor({state:'visible'});
     await mobile.page.waitForFunction(()=>!document.querySelector('#remoteOriginal').disabled);
+    if(process.env.LP_TEST_RATE_REJECTION==='1')rateProbe=true;
     const started=Date.now();
     await mobile.page.locator('#remoteOriginal').click();
     await mobile.page.waitForFunction(()=>{const i=document.querySelector('#remoteOriginalImage');return i&&!i.hidden&&i.complete&&i.naturalWidth>0&&window.fixture.probe.rasters.at(-1)?.sha256;},{},{timeout:120000});
@@ -241,6 +242,7 @@ test('synthetic HTTPS R1c: verified page raster only, opt-in and interrupted tra
     assert.equal(manifest.count,Math.ceil(expected.bytes/73728));
     assert.deepEqual(measured.events.filter(x=>x.op==='original_chunk').map(x=>x.index),Array.from({length:manifest.count},(_,i)=>i));
     assert.ok(took<120000&&expected.bytes<=2*1024*1024);
+    if(process.env.LP_TEST_RATE_REJECTION==='1')assert.equal(rateProbeHits,1,'explicit pre-mutation synthetic TLS rate refusal recovered');
     console.log('R1c measured synthetic raster: '+measured.width+'x'+measured.height+', '+expected.bytes+' bytes, '+manifest.count+' chunks, '+took+' ms');
     const oldUrl=await mobile.page.locator('#remoteOriginalImage').getAttribute('src');
     await mobile.page.locator('#remoteOriginalText').click();
@@ -250,7 +252,7 @@ test('synthetic HTTPS R1c: verified page raster only, opt-in and interrupted tra
     async function pauseTransfer(){
       await mobile.page.evaluate(()=>{window.fixture.probe.pause=true;window.fixture.probe.events=[];});
       await mobile.page.locator('#remoteOriginal').click();
-      await mobile.page.waitForFunction(()=>window.fixture.probe.events.some(x=>x.op==='paused'),{},{timeout:45000});
+      try{await mobile.page.waitForFunction(()=>window.fixture.probe.events.some(x=>x.op==='paused'),{},{timeout:45000});}catch(e){console.log('Synthetic pause diagnostic',JSON.stringify({relayStatuses,waiters:mounted.relay.pollWaiters?.(),state:await mobile.page.evaluate(()=>({events:window.fixture.probe.events.map(v=>({op:v.op,index:v.index})),queryVisible:!document.querySelector('#remoteQuery')?.closest('[hidden]'),originalDisabled:document.querySelector('#remoteOriginal')?.disabled,originalStatus:document.querySelector('#remoteOriginalStatus')?.textContent,remoteStatus:document.querySelector('#remoteStatus')?.textContent}))}));throw e;}
       assert.equal(await mobile.page.locator('#remoteOriginalImage').getAttribute('src'),null);
     }
     async function release(){await mobile.page.evaluate(()=>{window.fixture.probe.pause=false;window.fixture.probe.release?.();});}
@@ -268,6 +270,10 @@ test('synthetic HTTPS R1c: verified page raster only, opt-in and interrupted tra
     await mobile.page.locator('#remoteQuery').waitFor({state:'visible',timeout:45000});await searchAndOpen(mobile.page);
     await pauseTransfer();await mobile.page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pagehide')));await release();
     assert.equal(await mobile.page.locator('#remoteOriginalImage').getAttribute('src'),null);
+    // Accelerated real worker compresses many independent fault scenarios into
+    // the existing shared-IP 240/min rate window. Leave a genuine quiet window
+    // before the next scenario; do not bypass or relax production rate caps.
+    await sleep(65000);
     await mobile.page.reload();
     await mobile.page.locator('#remoteQuery').waitFor({state:'visible',timeout:45000});await searchAndOpen(mobile.page);
     await pauseTransfer();await cmd('revoke_phone',{phoneId:phoneMobile});await release();

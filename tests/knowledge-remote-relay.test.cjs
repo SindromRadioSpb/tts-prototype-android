@@ -15,10 +15,10 @@ function fixture(registry=null,fileEnabled=()=>false){
   function request(path,b,auth=A){
     const rawBody=Buffer.from(JSON.stringify(b));return relay.handle({path,body:b,rawBody,auth});
   }
-  function pcReq(path,b,{nonce=b64(16),ts=String(Math.floor(t/1000)),tamper=false}={}){
+  function pcReq(path,b,{nonce=b64(16),ts=String(Math.floor(t/1000)),tamper=false,signal,target=relay}={}){
     const rawBody=Buffer.from(JSON.stringify(b));
     const sig=sign(pc.key,Buffer.from(['LP-KR-POP1','POST',BASE+path,pcId,ts,nonce,sha(rawBody)].join('\n')));
-    return relay.handle({path,body:b,rawBody:tamper?Buffer.from('{ }'):rawBody,headers:{pcId,ts,nonce,sig}});
+    return target.handle({path,body:b,rawBody:tamper?Buffer.from('{ }'):rawBody,headers:{pcId,ts,nonce,sig},signal});
   }
   function pcRaw(path,rawBody,{nonce=b64(16),tamper=false}={}){
     const ts=String(Math.floor(t/1000)),sig=sign(pc.key,Buffer.from(['LP-KR-POP1','POST',BASE+path,pcId,ts,nonce,sha(rawBody)].join('\n')));
@@ -31,8 +31,10 @@ function fixture(registry=null,fileEnabled=()=>false){
     assert.equal((await request('/claim',{pcId,claimId,claimSecret:secret},B)).status,404);
     assert.equal((await request('/claim',{pcId,claimId,claimSecret:secret})).status,200);
     assert.equal((await request('/claim',{pcId,claimId,claimSecret:secret})).status,404);
+    assert.equal((await pcReq('/pc/poll',{waitVersion:1,waitMs:50})).status,400);
+    assert.equal(relay.pollWaiters(),0);
     assert.equal((await pcReq('/pc/poll',{})).body.events[0].kind,'claim');
-    assert.equal((await pcReq('/pc/claim-approve',{claimId})).status,200);
+    const approved=await pcReq('/pc/claim-approve',{claimId});assert.equal(approved.status,200);assert.equal(approved.body.pollWaitVersion,1);
     return claimId;
   }
   async function pair(){
@@ -145,12 +147,20 @@ test('durable public grants restore only after fresh challenge; offline revoke a
     assert.equal((await f.request('/send',queued)).status,409);
     const body={pcId:f.pcId,profileId:f.profileId,accountBinding:binding(A.user.id),generation:1};
     const first=await f.pcReq('/pc/restore-challenge',body);assert.equal(first.status,200);
-    f.restart();
-    assert.equal((await f.pcReq('/pc/restore',{...body,challenge:first.body.challenge})).status,401);
+    const oldRelay=f.relay;f.restart();
+    const staleNonce=b64(16);
+    const stale=await f.pcReq('/pc/restore',{...body,challenge:first.body.challenge},{nonce:staleNonce});
+    assert.equal(stale.status,503);assert.deepEqual(stale.body,{ok:false,error:'KR_RESTORE_RETRY',restartChallenge:true,retryAfterMs:1000});
+    assert.equal((await f.pcReq('/pc/restore',{...body,challenge:first.body.challenge},{nonce:staleNonce})).status,401);
+    assert.equal((await f.request('/devices',{})).body.devices[0].online,false);
+    assert.equal((await f.pcReq('/pc/restore',{...body,challenge:first.body.challenge},{tamper:true})).status,401);
     const fresh=await f.pcReq('/pc/restore-challenge',body);
+    const reverse=await f.pcReq('/pc/restore',{...body,challenge:fresh.body.challenge},{target:oldRelay});
+    assert.equal(reverse.status,503);assert.equal(reverse.body.restartChallenge,true);
+    assert.equal(oldRelay.stats().pcs,0); // reverse cross-instance handshake grants nothing
     const restored=await f.pcReq('/pc/restore',{...body,challenge:fresh.body.challenge});
-    assert.equal(restored.status,200);assert.equal(restored.body.phones[0].phoneId,f.phoneId);
-    assert.equal((await f.pcReq('/pc/restore',{...body,challenge:fresh.body.challenge})).status,401);
+    assert.equal(restored.status,200);assert.equal(restored.body.pollWaitVersion,1);assert.equal(restored.body.phones[0].phoneId,f.phoneId);
+    assert.equal((await f.pcReq('/pc/restore',{...body,challenge:fresh.body.challenge})).body.error,'KR_RESTORE_RETRY');
     assert.equal((await f.request('/devices',{})).body.devices[0].online,true);
     assert.equal((await f.pcReq('/pc/poll',{})).body.events.length,0);
     assert.equal((await f.request('/send',queued)).status,404); // no old session restored
@@ -169,12 +179,21 @@ test('durable public grants restore only after fresh challenge; offline revoke a
     const forget=await f.pcReq('/pc/restore-challenge',body); assert.equal(forget.status,200);
     assert.equal((await f.pcReq('/pc/revoke',{...body,challenge:forget.body.challenge})).body.generation,3);
     f.restart();
-    assert.equal((await f.pcReq('/pc/restore-challenge',body)).status,401);
+    const revokeNonce=b64(16);
+    const revoked=await f.pcReq('/pc/restore-challenge',body,{nonce:revokeNonce});
+    assert.equal(revoked.status,410);
+    assert.deepEqual(revoked.body,{ok:false,error:'KR_REVOKED',pcId:f.pcId,profileId:f.profileId,
+      accountBinding:binding(A.user.id),generation:3,nonce:revokeNonce});
+    assert.equal((await f.pcReq('/pc/restore-challenge',body,{nonce:revokeNonce})).status,401);
+    assert.equal((await f.pcReq('/pc/restore-challenge',{...body,accountBinding:binding(B.user.id)})).status,401);
+    assert.equal((await f.pcReq('/pc/restore',{...body,challenge:forget.body.challenge})).status,410);
+    assert.equal((await f.pcReq('/pc/restore-challenge',body,{tamper:true})).status,401);
     assert.deepEqual((await f.request('/devices',{})).body.devices,[]);
     assert.equal((await all("SELECT generation,revoked_at FROM knowledge_remote_pcs"))[0].generation,3);
     await exec("DELETE FROM users WHERE id='account-a'");
     assert.equal((await all("SELECT * FROM knowledge_remote_pcs")).length,0);
     assert.equal((await all("SELECT * FROM knowledge_remote_phones")).length,0);
+    assert.equal((await f.pcReq('/pc/restore-challenge',body)).status,401); // account deleted, no positive proof record
     assert.equal((await f.request('/devices',{})).body.devices.length,0);
   }finally{await new Promise(resolve=>d.close(resolve));}
 });
@@ -227,4 +246,96 @@ test('R2 file-open bound to delivered control request, binary proof/ack/logout a
   assert.equal(f.relay.stats().filePendingBytes,0);
   on=false;assert.equal((await f.request('/file-ready',r2)).status,404);
   assert.equal((await f.request('/devices',{})).status,200);
+});
+
+
+const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+async function untilWait(f){
+  const deadline=Date.now()+1000;
+  while(f.relay.pollWaiters()!==1&&Date.now()<deadline)await delay(1);
+  assert.equal(f.relay.pollWaiters(),1,'waiter must register');
+}
+const longPoll={waitVersion:1,waitMs:2500};
+test('wakeable signed PC poll releases global chain, delivers once and preserves replay caps',async()=>{
+  const f=fixture();await f.claim();await f.pair();const sessionId=await f.session();
+  const nonce=b64(16),pending=f.pcReq('/pc/poll',longPoll,{nonce});await untilWait(f);
+  const unrelated=await Promise.race([f.request('/devices',{},B),delay(500).then(()=>null)]);
+  assert.equal(unrelated?.status,200,'unrelated account must not wait for long poll');
+  assert.equal((await f.pcReq('/pc/poll',longPoll,{nonce})).status,401);
+  assert.equal((await f.pcReq('/pc/poll',{})).status,429);
+  const body={pcId:f.pcId,phoneId:f.phoneId,sessionId,requestId:rid(),seq:0,ciphertext:b64(32)};
+  const start=performance.now();assert.equal((await f.request('/send',body)).status,200);
+  const x=await Promise.race([pending,delay(500).then(()=>null)]);
+  assert.equal(x?.status,200);assert.equal(x.body.events.length,1);assert.equal(x.body.events[0].payload.ciphertext,body.ciphertext);
+  assert.ok(performance.now()-start<500);assert.equal(f.relay.pollWaiters(),0);
+  assert.equal((await f.pcReq('/pc/poll',{})).body.events.length,0);
+});
+test('wait shape, timeout, HTTP abort signal, revoke/suspend/disable cleanup',async()=>{
+  const f=fixture();await f.claim();await f.pair();await f.session();
+  for(const bad of [{waitVersion:1,waitMs:5001},{waitVersion:2,waitMs:1},{waitVersion:1,waitMs:0},{waitVersion:1,waitMs:1.1},{waitVersion:1,waitMs:20,extra:true}])
+    assert.equal((await f.pcReq('/pc/poll',bad)).status,400);
+  assert.equal((await f.pcReq('/pc/poll',longPoll,{tamper:true})).status,401);
+  assert.equal(f.relay.pollWaiters(),0);
+  const t=performance.now();const timeout=await f.pcReq('/pc/poll',{waitVersion:1,waitMs:60});
+  assert.equal(timeout.status,200);assert.deepEqual(timeout.body.events,[]);assert.ok(performance.now()-t>=45);assert.equal(f.relay.pollWaiters(),0);
+  const controller=new AbortController(),pending=f.pcReq('/pc/poll',longPoll,{signal:controller.signal});await untilWait(f);controller.abort();
+  assert.equal((await pending).status,404);assert.equal(f.relay.pollWaiters(),0);
+  const revoke=f.pcReq('/pc/poll',longPoll);await untilWait(f);assert.equal((await f.request('/revoke',{pcId:f.pcId,phoneId:f.phoneId})).status,200);
+  const notice=await revoke;assert.equal(notice.status,200);assert.equal(notice.body.generation,2);assert.equal(notice.body.events.length,1);assert.equal(notice.body.events[0].kind,'revoked');assert.equal(f.relay.pollWaiters(),0);
+  assert.equal((await f.pcReq('/pc/poll',{})).body.events.length,0);
+  const suspend=f.pcReq('/pc/poll',longPoll);await untilWait(f);assert.equal((await f.pcReq('/pc/suspend',{})).status,200);
+  assert.equal((await suspend).status,404);assert.equal(f.relay.pollWaiters(),0);
+  const z=fixture();await z.claim();const p=z.pcReq('/pc/poll',longPoll);await untilWait(z);z.off();z.relay.purge();
+  assert.equal((await p).status,404);assert.equal(z.relay.pollWaiters(),0);
+  const q=fixture();await q.claim();const pendingClear=q.pcReq('/pc/poll',longPoll);await untilWait(q);q.relay.clear();
+  assert.equal((await pendingClear).status,404);assert.equal(q.relay.pollWaiters(),0);
+});
+test('session expiry/logout while waiting cannot release request payload',async()=>{
+  const f=fixture();await f.claim();await f.pair();const sessionId=await f.session();
+  const p=f.pcReq('/pc/poll',longPoll);await untilWait(f);
+  f.sessions.delete(A.session.id);
+  // send route may reject immediately or queue a still-authenticated
+  // synthetic assertion; in either case the PC revalidates the SID.
+  const r=await f.request('/send',{pcId:f.pcId,phoneId:f.phoneId,sessionId,requestId:rid(),seq:0,ciphertext:b64(32)});
+  if(r.status!==200){f.relay.clear();assert.equal((await p).status,404);}
+  else {const x=await p;assert.equal(x.status,200);assert.ok(x.body.events.every(e=>e.kind!=='request'));}
+  assert.equal(f.relay.pollWaiters(),0);
+});
+test('synthetic signed relay enqueue-to-wake measurement, 20 sequential requests',async t=>{
+  const f=fixture();await f.claim();await f.pair();const sessionId=await f.session(),durations=[];
+  for(let seq=0;seq<20;seq++){
+    const p=f.pcReq('/pc/poll',longPoll);await untilWait(f);
+    const body={pcId:f.pcId,phoneId:f.phoneId,sessionId,requestId:rid(),seq,ciphertext:b64(32)};
+    const started=performance.now();assert.equal((await f.request('/send',body)).status,200);
+    const got=await p;durations.push(performance.now()-started);assert.equal(got.body.events[0].payload.requestId,body.requestId);
+    assert.equal((await f.pcReq('/pc/event',{kind:'response',pcId:f.pcId,phoneId:f.phoneId,sessionId,requestId:body.requestId,payload:{seq,ciphertext:b64(32)}})).status,200);
+    assert.equal((await f.request('/poll',{pcId:f.pcId,phoneId:f.phoneId})).status,200);
+  }
+  durations.sort((a,b)=>a-b);
+  t.diagnostic(JSON.stringify({n:durations.length,p50Ms:durations[9].toFixed(3),p95Ms:durations[18].toFixed(3),maxMs:durations[19].toFixed(3),scope:'synthetic signed in-process relay enqueue-to-wake; not WAN'}));
+  assert.equal(f.relay.pollWaiters(),0);
+});
+
+test('aborted wake does not consume a later event; PC deadline expires waiter',async()=>{
+  const f=fixture();await f.claim();await f.pair();const sessionId=await f.session();
+  const c=new AbortController(),p=f.pcReq('/pc/poll',longPoll,{signal:c.signal});await untilWait(f);c.abort();
+  const body={pcId:f.pcId,phoneId:f.phoneId,sessionId,requestId:rid(),seq:0,ciphertext:b64(32)};
+  assert.equal((await f.request('/send',body)).status,200);
+  assert.equal((await p).status,404);
+  const delivered=await f.pcReq('/pc/poll',{});assert.equal(delivered.body.events.length,1);assert.equal(delivered.body.events[0].payload.requestId,body.requestId);
+  assert.equal((await f.pcReq('/pc/poll',{})).body.events.length,0);
+  const waiting=f.pcReq('/pc/poll',longPoll);await untilWait(f);f.advance(24*60*60_000+1);f.relay.purge();
+  assert.equal((await waiting).status,404);assert.equal(f.relay.pollWaiters(),0);
+});
+
+test('rate-safe markers only for pre-mutation operations; unchanged account ceiling and exact send replay',async()=>{
+  const f=fixture();await f.claim();await f.pair();const sessionId=await f.session();
+  let accountLimit;for(let i=0;i<200;i++){const r=await f.request('/devices',{});if(r.status===429){accountLimit=r;break;}}
+  assert.ok(accountLimit);assert.equal(accountLimit.body.retrySafe,undefined,'discovery not auto retried');
+  const packet={pcId:f.pcId,phoneId:f.phoneId,sessionId,requestId:rid(),seq:0,ciphertext:b64(32)};
+  const denied=await f.request('/send',packet);assert.equal(denied.status,429);assert.equal(denied.body.error,'KR_RATE');assert.equal(denied.body.retrySafe,true);assert.ok(denied.body.retryAfterMs>=1000&&denied.body.retryAfterMs<=60000);assert.equal(f.relay.stats().queued,0);
+  f.advance(60_001);assert.equal((await f.pcReq('/pc/poll',{})).status,200);
+  assert.equal((await f.request('/send',packet)).status,200);
+  assert.equal((await f.request('/send',packet)).status,400,'accepted send never replays');
+  assert.equal((await f.pcReq('/pc/poll',{})).body.events[0].payload.requestId,packet.requestId);
 });

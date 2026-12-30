@@ -93,6 +93,8 @@ keep|Оставить обработку книг в фоне после зак�
 remoteHead|Удалённое чтение · экспериментальный режим|Remote reading · experimental|קריאה מרחוק · ניסיוני
 remoteHint|Подтверждённые телефоны могут искать и читать тексты. Оригиналы страниц PDF и скачивание файлов разрешаются отдельно. Закрытие программы завершает сеансы; при блокировке Windows они по умолчанию отключаются.|Approved phones can search and read text. PDF page images and whole-file downloads require separate permission. Closing the app ends sessions; Windows lock disables them by default.|טלפונים מאושרים יכולים לחפש ולקרוא טקסט. תמונות עמודי PDF והורדת קבצים דורשות הרשאות נפרדות. סגירת התוכנה מסיימת מפגשים; נעילת Windows משביתה אותם כברירת מחדל.
 remoteOn|Разрешить удалённый доступ|Enable remote access|הפעלת גישה מרחוק
+remoteStopUnconfirmed|Локальный удалённый доступ выключен, но сервер ещё не подтвердил завершение сеансов. Не считайте удалённое отключение подтверждённым до восстановления связи.|Local remote access is off, but the server has not confirmed session termination. Do not treat remote disconnection as confirmed until connectivity is restored.|הגישה מרחוק כבויה במחשב, אך השרת טרם אישר את סיום המפגשים. אין לראות בניתוק המרוחק מאושר עד שחזור החיבור.
+remoteControlUnconfirmed|Не удалось подтвердить команду на сервере. Проверьте состояние удалённого доступа и повторите команду при необходимости.|The server did not confirm the command. Check remote access status and retry if necessary.|השרת לא אישר את הפעולה. בדקו את מצב הגישה מרחוק ונסו שוב במידת הצורך.
 remoteOff|Остановить удалённое чтение|Stop remote reading|הפסקת קריאה מרחוק
 remoteFile|Разрешить скачивание оригиналов целиком|Allow downloading whole originals|אפשר הורדת מסמכי מקור מלאים
 remoteFileConfirm|Разрешить одобренным телефонам скачивать выбранные полные документы до 64 МБ? Частные файлы передаются с ПК в зашифрованном виде. Сервер не сохраняет файлы.|Allow approved phones to download selected entire documents up to 64 MiB? Private files leave the PC encrypted; the relay does not retain files.|לאפשר לטלפונים שאושרו להוריד מסמכים נבחרים מלאים עד 64 MiB? הקבצים מועברים בהצפנה מהמחשב ואינם נשמרים בשרת.
@@ -663,7 +665,7 @@ class Window:
         if allowed and not self.questions.askyesno(self.t('remoteHead'),self.t('remoteFileConfirm'),parent=self.root):
             self.remote_file_value.set(False);return
         try:self.active.remote.set_file_allowed(allowed)
-        except (ValueError,OSError):self.questions.showwarning(self.t('remoteHead'),self.t('remoteUnavailable'),parent=self.root)
+        except (ValueError,OSError):self.questions.showwarning(self.t('remoteHead'),self.t('remoteUnavailable' if allowed else 'remoteControlUnconfirmed'),parent=self.root)
         self.remote_refresh()
 
     def remote_clean_clipboard(self):
@@ -674,7 +676,8 @@ class Window:
             except self.tk.TclError:pass
 
     def remote_disable(self):
-        if self.active:self.active.remote.disable()
+        if self.active and self.active.remote.disable() is False:
+            self.questions.showwarning(self.t('remoteHead'),self.t('remoteStopUnconfirmed'),parent=self.root)
         self.remote_clean_clipboard()
         self.remote_refresh()
 
@@ -718,7 +721,7 @@ class Window:
     def remote_revoke_phone(self):
         if not self.questions.askyesno(self.t('remoteHead'),self.t('remoteRevokeConfirm'),parent=self.root):return
         try:self.active.remote.revoke_phone(self.remote_phone_ids.get())
-        except ValueError:pass
+        except ValueError:self.questions.showwarning(self.t('remoteHead'),self.t('remoteControlUnconfirmed'),parent=self.root)
         self.remote_refresh()
 
     def render(self):

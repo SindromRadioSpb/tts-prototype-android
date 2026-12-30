@@ -130,7 +130,7 @@ test('synthetic HTTPS R1: two accounts and independent desktop/mobile approved d
     const transport=createRemoteTransport({owner,verifyOwner});
     const controller=mountRemoteLibrary({root:document.querySelector('#root'),owner,lang:'en',verifyOwner,transport});
     window.fixture={controller,transport};controller.activate();}`));
-  app.get(/^\/js\/knowledge\/(?:remote-[a-z-]+|lesson)\.mjs$/,(req,res)=>res.type('text/javascript').sendFile(path.join(base,'public',req.path)));
+  app.get(/^\/js\/knowledge\/(?:remote-[a-z-]+|lesson|whole-document-order|document-plan|catalog)\.mjs$/,(req,res)=>res.type('text/javascript').sendFile(path.join(base,'public',req.path)));
   app.get('/css/knowledge-engine.css',(_req,res)=>res.sendFile(path.join(base,'public/css/knowledge-engine.css')));
   app.get('/favicon.ico',(_req,res)=>res.status(204).end());
   app.use((_req,res)=>{violations.push('unexpected fixture endpoint');res.status(404).end();});

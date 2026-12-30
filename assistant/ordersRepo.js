@@ -38,7 +38,7 @@ function view(r) {
     delivered_at: r.delivered_at, received_at: r.received_at };
 }
 
-function createOrdersRepo({ db, now = () => new Date().toISOString(), rid = () => 'ao_' + crypto.randomBytes(12).toString('hex') }) {
+function createOrdersRepo({ db, now = () => new Date().toISOString(), beforeTake = async () => {}, afterTerminal = async () => {}, rid = () => 'ao_' + crypto.randomBytes(12).toString('hex') }) {
   const d = () => (typeof db === 'function' ? db() : db);
 
   async function create(userId, { kind = 'material', inputs, options = {}, title = '', tags = [], knowledgeGrant } = {}) {
@@ -100,6 +100,7 @@ function createOrdersRepo({ db, now = () => new Date().toISOString(), rid = () =
   // lost the thread must be able to resume it — probe 3.11.971), then the oldest waiting order. Taking or
   // resuming starts a fresh 4-hour lease.
   async function take(userId) {
+    await beforeTake(userId);
     const at = now();
     const r = await get(d(), `SELECT * FROM assistant_orders WHERE user_id=? AND status IN ('QUEUED','TAKEN')
       ORDER BY CASE status WHEN 'TAKEN' THEN 0 ELSE 1 END, created_at, order_id LIMIT 1`, [userId]);
@@ -151,8 +152,9 @@ function createOrdersRepo({ db, now = () => new Date().toISOString(), rid = () =
     const json = JSON.stringify(body), h = sha(json);
     const prev = await get(d(), 'SELECT body_sha256 FROM assistant_order_parts WHERE order_id=? AND user_id=? AND row_from=? AND row_to=?', [orderId, userId, from, to]);
     await run(d(), 'DELETE FROM assistant_order_parts WHERE order_id=? AND user_id=? AND row_from=? AND row_to=?', [orderId, userId, from, to]);
-    await run(d(), 'INSERT INTO assistant_order_parts(order_id,user_id,row_from,row_to,body_json,body_sha256,stored_at) VALUES(?,?,?,?,?,?,?)',
-      [orderId, userId, from, to, json, h, now()]);
+    const inserted = await run(d(), `INSERT INTO assistant_order_parts(order_id,user_id,row_from,row_to,body_json,body_sha256,stored_at) SELECT ?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM assistant_orders WHERE order_id=? AND user_id=? AND status='TAKEN')`,
+      [orderId, userId, from, to, json, h, now(),orderId,userId]);
+    if(!inserted.changes)return {ok:false,error:'ORDER_STATE'};
     return { ok: true, stored: prev && prev.body_sha256 === h ? 'same' : 'new' };
   }
   async function parts(userId, orderId) {
@@ -170,6 +172,7 @@ function createOrdersRepo({ db, now = () => new Date().toISOString(), rid = () =
     const sets = ['status=?'].concat(keys.map(k => k + '=?'));
     const r = await run(d(), `UPDATE assistant_orders SET ${sets.join(',')} WHERE user_id=? AND order_id=? AND status IN (${from.map(() => '?').join(',')})`,
       [to, ...keys.map(k => patch[k]), userId, orderId, ...from]);
+    if (r.changes && ['READY','RECEIVED','FAILED','DECLINED','CANCELLED'].includes(to)) await afterTerminal(userId);
     return r.changes > 0;
   }
   async function recordFailure(userId, orderId, code) {
@@ -179,6 +182,8 @@ function createOrdersRepo({ db, now = () => new Date().toISOString(), rid = () =
   }
   // A FAILED or DECLINED order goes back to the queue with a clean slate (its text is kept for this).
   async function retry(userId, orderId) {
+    const hasDocs=await get(d(), "SELECT 1 ok FROM sqlite_master WHERE type='table' AND name='assistant_document_parts'");
+    if(hasDocs&&await get(d(),"SELECT 1 ok FROM assistant_document_parts WHERE user_id=? AND child_id=?",[userId,orderId]))return null;
     const r = await run(d(), `UPDATE assistant_orders SET status='QUEUED', attempts=0, last_error=NULL, taken_at=NULL, lease_until=NULL
       WHERE user_id=? AND order_id=? AND status IN ('FAILED','DECLINED') AND inputs_json IS NOT NULL`, [userId, orderId]);
     if (!r.changes) return null;

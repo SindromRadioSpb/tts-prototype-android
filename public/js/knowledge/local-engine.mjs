@@ -4,7 +4,7 @@ import { devices } from './trust.mjs';
 import { translator } from './strings.mjs';
 import { requestLesson } from './lesson.mjs';
 import { digest } from './catalog.mjs';
-import { openDocumentOrder } from './document-order-ui.mjs';
+import { openLocalDocumentOrder, closeWholeDocumentOrder, openWholeDocumentOrdersOverview, documentOrdersLabel } from './whole-document-order.mjs';
 
 const LOCAL = 'http://127.0.0.1:47839/v1/';
 const HASH = /^[0-9a-f]{64}$/;
@@ -173,6 +173,7 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
     invalid: 'invalid', busy: 'busy', offline: 'notRunning', expired: 'expired', 'file-too-large': 'fileTooLarge'
   };
   const describe = e => t(Object.hasOwn(errorText, e.message) ? errorText[e.message] : 'badRequest');
+  const documentOrdersButton=button(documentOrdersLabel(lang),'engineDocumentOrders',()=>openWholeDocumentOrdersOverview({ownerId:owner,lang,verifyOwner}));
   const mobile = navigator.userAgentData?.mobile || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
     || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   // A local-only user never loads or contacts the remote subsystem. Selecting
@@ -213,9 +214,9 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
       note.hidden=mode==='remote';onChange(mode==='remote');
       if(mode==='remote')openRemote();else{rememberRemoteSelection(false);stopRemote();}
     }
-    tabs.append(browser,pc,online);root.append(tabs,note);select(restoreRemote?'remote':'browser');
+    tabs.append(browser,pc,online);root.append(tabs,documentOrdersButton,note);select(restoreRemote?'remote':'browser');
     return {paired:false,get active(){return selected==='remote';},open:async()=>false,search:async()=>false,
-      destroy({forget=false}={}){if(forget)rememberRemoteSelection(false);stopRemote({forget:true,clearView:forget});root.replaceChildren();}};
+      destroy({forget=false}={}){closeWholeDocumentOrder({all:true});if(forget)rememberRemoteSelection(false);stopRemote({forget:true,clearView:forget});root.replaceChildren();}};
   }
 
   // Erase the tab-only credential left by 3.11.1141 without reading it.
@@ -331,6 +332,7 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
   }
   let remoteButton=null,remoteSelected=false;
   const switcher = label(section(root, 'engine-tabs'), t('scope'));
+  root.append(documentOrdersButton);
   switcher.setAttribute('role', 'group');
   const browser = button(t('browser'), 'engineBrowser', () => activate(false));
   const pc = button(t('pc'), 'enginePC', () => activate(true));
@@ -436,7 +438,7 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
   const studyDocument=button(t('studyDocument'),'engineStudyDocument',()=>{
     const item=current;if(!item||item.historical||!active||destroyed||!token)return;
     const stillCurrent=async()=>active&&!destroyed&&!!token&&current===item&&await verifyOwner();
-    openDocumentOrder({ownerId:owner,lang,current:item,local:async(action,values,signal)=>{
+    openLocalDocumentOrder({ownerId:owner,lang,current:item,local:async(action,values,signal)=>{
       if(!active||destroyed||!token||current!==item)throw Error('account');return local(action,values,signal);
     },verifyOwner:stillCurrent});
   });
@@ -544,8 +546,7 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
   }
   function clearReader() {
     readId++;
-    const documentDialog=document.getElementById('documentOrderDialog');
-    if(documentDialog?.open)documentDialog.close();
+    if(document.getElementById('documentOrderDialog'))closeWholeDocumentOrder();
     clearImage();
     current = selection = null;
     clearTranslation();
@@ -1110,6 +1111,7 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
     get paired() { return !!(token||device); },
     open, search,
     destroy({ forget = false } = {}) {
+      closeWholeDocumentOrder({all:true});
       if(forget){clearView();pruneViews(null);}
       destroyed = true;
       if(forget)rememberRemoteSelection(false);stopRemote({forget:true,clearView:forget});

@@ -112,7 +112,7 @@ test('R2 E08 receiver final SHA/size before final ACK and one octet-stream Blob'
  const data=randomBytes(9*f.FILE_CHUNK+1),r=await fileReceiver(data),acks=[],pulls=[];
  const real=globalThis.Blob;let created=0;globalThis.Blob=class extends real{constructor(...a){super(...a);created++;}};
  try{
-  const result=await receiveRemoteFile({manifest:r.m,manifestSha256:r.h,transfer:r.transfer,route:r.route,stillCurrent:async()=>true,
+  const result=await receiveRemoteFile({manifest:r.m,manifestSha256:r.h,transfer:r.transfer,route:r.route,stillCurrent:async()=>true,verifyFinal:async()=>true,
     pull:async i=>{pulls.push(i);assert.equal(created,0);return r.batches[pulls.length-1];},
     ack:async i=>{acks.push(i);assert.equal(created,0);}});
   assert.deepEqual(pulls,[0,8]);assert.deepEqual(acks,[8,10]);assert.equal(created,1);
@@ -126,7 +126,7 @@ test('R2 E09 wrong final digest, tag, duplicate batch, failed ACK and stale owne
   const data=randomBytes(9*f.FILE_CHUNK+1);
   for(const attack of ['digest','tag','duplicate','ack','stale']){
     const r=await fileReceiver(data,attack==='digest'?{sha256:'0'.repeat(64)}:{}),acks=[],pulls=[];let current=true;
-    await assert.rejects(()=>receiveRemoteFile({manifest:r.m,manifestSha256:r.h,transfer:r.transfer,route:r.route,stillCurrent:async()=>current,
+    await assert.rejects(()=>receiveRemoteFile({manifest:r.m,manifestSha256:r.h,transfer:r.transfer,route:r.route,stillCurrent:async()=>current,verifyFinal:async()=>true,
       pull:async i=>{
        pulls.push(i);let b=r.batches[pulls.length-1];
        if(attack==='tag'&&i===8){b=Uint8Array.from(b);b[b.length-1]^=1;}
@@ -142,6 +142,6 @@ test('R2 E09 wrong final digest, tag, duplicate batch, failed ACK and stale owne
 test('R2 E10 receiver rejects manifest swap before pulling bytes',async()=>{
  const data=Buffer.from('synthetic'),r=await fileReceiver(data);let pulled=0;
  await assert.rejects(()=>receiveRemoteFile({manifest:{...r.m,filename:'swapped.txt'},manifestSha256:r.h,transfer:r.transfer,route:r.route,
-    stillCurrent:async()=>true,pull:async()=>{pulled++;return r.batches[0];},ack:async()=>{}}));
+    stillCurrent:async()=>true,verifyFinal:async()=>true,pull:async()=>{pulled++;return r.batches[0];},ack:async()=>{}}));
  assert.equal(pulled,0);
 });

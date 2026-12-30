@@ -161,7 +161,7 @@ jobs:
     # These are disposable, synthetic acceptance fixtures, not a production opt-in.
     # Keep the existing local knowledge checks in the smoke job above.
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Fetch exact 1145 release transport for compatibility fixture
@@ -176,7 +176,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Remote relay and endpoint cryptography contracts
-        run: node --test tests/knowledge-remote-relay.test.cjs tests/knowledge-remote-crypto.test.mjs tests/knowledge-remote-adversarial.cjs tests/knowledge-remote-adversarial.mjs tests/knowledge-remote-file-adversarial.cjs tests/knowledge-remote-file-adversarial.mjs tests/knowledge-remote-file-crypto.test.mjs tests/knowledge-remote-file-relay.test.cjs tests/knowledge-remote-file.test.mjs tests/knowledge-remote-onboarding-adversarial.cjs
+        run: node --test tests/knowledge-remote-relay.test.cjs tests/knowledge-remote-crypto.test.mjs tests/knowledge-remote-adversarial.cjs tests/knowledge-remote-adversarial.mjs tests/knowledge-remote-file-adversarial.cjs tests/knowledge-remote-file-adversarial.mjs tests/knowledge-remote-file-crypto.test.mjs tests/knowledge-remote-file-relay.test.cjs tests/knowledge-remote-file.test.mjs tests/knowledge-remote-onboarding-adversarial.cjs tests/knowledge-document-orders.test.cjs tests/knowledge-document-batch-adversarial.cjs tests/knowledge-document-source-adversarial.mjs tests/knowledge-remote-file-viewer.test.mjs
       - name: Install pinned PDF raster dependency for synthetic original fixture
         run: python -m pip install --disable-pip-version-check --no-input "PyMuPDF==1.28.0"
       - name: Remote PC read-only dispatcher and worker contracts
@@ -188,6 +188,11 @@ jobs:
           python -B tests/knowledge-remote-file-pc.py
           python -B tests/knowledge-remote-onboarding-adversarial.py
           python -B tests/knowledge-remote-search-parity.py
+          python -B tests/knowledge-remote-document-pc.py
+          python -B tests/knowledge-remote-poll-worker.py
+          python -B tests/knowledge-remote-rate-worker.py
+          python -B tests/knowledge-remote-restore-rolling-pc.py
+          python -B tests/knowledge-document-lease-adversarial.py
       - name: Same-open-handle source integrity and bounded raster foundation
         # R1c exposes only the bounded raster under explicit separate PC permission.
         run: python -B tests/knowledge-remote-source.py
@@ -205,6 +210,7 @@ jobs:
           node tests/knowledge-remote-browser.cjs
           node tests/knowledge-remote-adversarial-browser.cjs
           node --test tests/knowledge-remote-originals-e2e.cjs tests/knowledge-remote-originals-adversarial.mjs tests/knowledge-remote-original.test.mjs
+          LP_TEST_RATE_REJECTION=1 node --test tests/knowledge-remote-originals-e2e.cjs
           node tests/knowledge-remote-originals-adversarial-browser.cjs
           node tests/knowledge-remote-file-adversarial-browser.cjs
           node tests/knowledge-remote-onboarding-adversarial-browser.cjs
@@ -213,6 +219,10 @@ jobs:
           node tests/knowledge-local-reload-adversarial-browser.cjs
           node --test tests/knowledge-remote-onboarding-e2e.cjs
           LP_TEST_FILE_MODE=small,multi,large,revoke,offline,hide,account,consent node --test tests/knowledge-remote-file-e2e.cjs
+          node tests/knowledge-document-staging-adversarial-browser.cjs
+          node tests/knowledge-document-viewer-adversarial-browser.cjs
+          node tests/knowledge-remote-file-viewer-browser.cjs
+          node --test tests/knowledge-whole-document-local-e2e.cjs tests/knowledge-whole-document-e2e.cjs
 
   studio-background:
     runs-on: ubuntu-24.04

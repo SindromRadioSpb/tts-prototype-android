@@ -105,6 +105,7 @@ for(const mode of modes)test('synthetic HTTPS R2: '+mode, {timeout: 300000}, asy
     };
     const dl=transport.downloadFile.bind(transport);
     transport.downloadFile=async(...args)=>{
+      try{
       const result=await dl(...args);
       // Test-only async SHA of completed Blob, never a partial file or buffer
       // held in persistent storage. Do not modify production return object.
@@ -112,10 +113,11 @@ for(const mode of modes)test('synthetic HTTPS R2: '+mode, {timeout: 300000}, asy
       probe.files.push(record);
       result.blob.arrayBuffer().then(bytes=>crypto.subtle.digest('SHA-256',bytes)).then(value=>{record.sha256=[...new Uint8Array(value)].map(x=>x.toString(16).padStart(2,'0')).join('');});
       return result;
+      }finally{probe.events.push({op:'download-settled'});}
     };
     const controller=mountRemoteLibrary({root:document.querySelector('#root'),owner,lang:'en',verifyOwner,transport});
     window.fixture={controller,transport,probe};controller.activate();}`));
-  app.get(/^\/js\/knowledge\/(?:remote-[a-z-]+|lesson)\.mjs$/,(req,res)=>res.type('text/javascript').sendFile(path.join(base,'public',req.path)));
+  app.get(/^\/js\/knowledge\/(?:remote-[a-z-]+|lesson|whole-document-order|document-plan|catalog)\.mjs$/,(req,res)=>res.type('text/javascript').sendFile(path.join(base,'public',req.path)));
   app.get('/css/knowledge-engine.css',(_req,res)=>res.sendFile(path.join(base,'public/css/knowledge-engine.css')));
   app.get('/favicon.ico',(_req,res)=>res.status(204).end());
   app.use((_req,res)=>{violations.push('unexpected fixture endpoint');res.status(404).end();});
@@ -305,6 +307,7 @@ for(const mode of modes)test('synthetic HTTPS R2: '+mode, {timeout: 300000}, asy
     else{
       if(mode==='multi')await complete(expected.multi);
       await pauseTransfer();
+      const settledBefore=await mobile.page.evaluate(()=>window.fixture.probe.events.filter(x=>x.op==='download-settled').length);
       if(mode==='multi'||mode==='cancel')await mobile.page.locator('#remoteFileCancel').click();
       else if(mode==='revoke')await cmd('revoke_phone',{phoneId:phoneMobile});
       else if(mode==='offline')await cmd('disable');
@@ -313,6 +316,7 @@ for(const mode of modes)test('synthetic HTTPS R2: '+mode, {timeout: 300000}, asy
       else if(mode==='consent')await cmd('file_allow',{allowed:false});
       else throw Error('unknown test mode');
       await release();
+      await mobile.page.waitForFunction(before=>window.fixture.probe.events.filter(x=>x.op==='download-settled').length>before,settledBefore,{timeout:60000});
       for(let i=0;i<100&&mounted.relay.stats().fileTransfers;i++)await sleep(300);
       assert.equal(mounted.relay.stats().fileTransfers,0,'interrupted transfer slot survived');
       assert.equal(mounted.relay.stats().filePendingBytes,0);

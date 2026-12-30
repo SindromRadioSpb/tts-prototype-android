@@ -436,6 +436,7 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
       }
     });
     const stored = await repo.putPart(userId, orderId, { from: row_from, to: row_to, body: { table, gloss, ...(times.length ? {times} : {}) } });
+    if(!stored.ok)return err(stored.error||'ORDER_STATE');
     await repo.event(orderId, userId, 'part_accepted', { row_from, row_to, stored: stored.stored, gloss_rows: gloss.length, gloss_rejected: gloss_rows_rejected.length });
     const covered = coverage(await repo.parts(userId, orderId), lines.length);
     return { ok: true, accepted_rows: rows.length, missing_ranges: covered.missing, ...(word_timing_rows_rejected.length ? {word_timing_rows_rejected} : {}), ...(gloss_rows_rejected.length ? { gloss_rows_rejected } : {}) };
