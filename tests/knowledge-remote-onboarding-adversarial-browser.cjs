@@ -92,8 +92,9 @@ const code=()=>({pcId,claimId:crypto.randomBytes(16).toString('hex'),claimSecret
    assert.equal(await page.locator('#remoteQuery').inputValue(),'');
    assert.equal(await page.locator('#remoteSearch').isVisible(),false);
    assert.equal(await page.locator('#local').textContent(),'LOCAL SENTINEL');
-   assert.equal(await page.evaluate(()=>localStorage.length+sessionStorage.length),0);assert.ok(!network.some(p=>p.startsWith('/api/')));assert.deepEqual(errors,[]);
+   assert.deepEqual(await page.evaluate(()=>({local:Object.entries(localStorage),session:Object.entries(sessionStorage)})),{local:[],session:[['lp:knowledge:remote-stop:v1:A','1']]},'Only the explicit stop-autoconnect preference may remain after revoke; no query, selection, claim, or content');assert.ok(!network.some(p=>p.startsWith('/api/')));assert.deepEqual(errors,[]);
    await context.close();console.log('Onboarding '+(mobile?'mobile':'desktop')+': paste distinct from send, pending/expiry/fresh code, PC registered distinct from pairing, explicit SAS, remote search and revoke scrub passed.');
   }
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
+
