@@ -88,6 +88,16 @@ export function mountRemoteLibrary({root,owner,lang='ru',verifyOwner=async()=>fa
   const read=el('dialog','',{class:'remote-reader',id:'remoteReader','aria-labelledby':'remoteReadTitle',dir:lang==='he'?'rtl':'ltr'});read.hidden=true;
   const readTitle=el('h2','',{dir:'auto',id:'remoteReadTitle'}),readerMeta=el('div','',{id:'remoteReaderMetadata',class:'engine-reader-metadata',dir:'auto',hidden:true}),locator=el('p','',{dir:'auto'}),paper=el('div','',{dir:'auto',class:'engine-paper remote-paper',tabindex:0});
   const printCopy=({ru:{page:'Печать страницы',pending:'Проверяем разрешение и готовим оригинал страницы…',failed:'Печать недоступна: откройте оригинал и повторите при активной сессии.',pdf:'В PDF-просмотрщике используйте «Печать» или системное меню «Поделиться» → «Печать». Если просмотрщик не открылся, сохраните проверенный PDF и распечатайте его через приложение устройства.'},en:{page:'Print page',pending:'Checking permission and preparing the original page…',failed:'Printing unavailable: open the original and retry during an active session.',pdf:'Use Print in the PDF viewer, or the system Share menu → Print. If the viewer is unavailable, save the verified PDF and print it in a device app.'},he:{page:'הדפסת עמוד',pending:'בודקים הרשאה ומכינים את העמוד המקורי…',failed:'ההדפסה אינה זמינה: פתחו את המקור ונסו שוב בזמן חיבור פעיל.',pdf:'במציג PDF בחרו הדפסה או בתפריט השיתוף של המכשיר בחרו הדפסה. אם המציג אינו זמין, שמרו את הקובץ המאומת והדפיסו באפליקציה במכשיר.'}})[lang]||{page:'Print page',pending:'Checking permission…',failed:'Printing unavailable',pdf:'Print from the PDF viewer.'};
+  const previewCopy=({
+    ru:{button:'Быстрый перевод на русский',heading:'Предварительный перевод · не учебный материал',loading:'Подготовка перевода…',privacy:'Перевод выполнен на устройстве; текст не отправляется наставнику или Google Translate.',unsupported:'Встроенный перевод недоступен в этом браузере или для этой языковой пары. Выделите небольшой отрывок в тексте, чтобы скопировать его или отдельно открыть Google Translate.',failed:'Предварительный перевод не выполнен. Оригинал не изменён.',limit:'Выделите читаемый отрывок до 24 000 символов.',google:'Открыть отрывок в Google Translate',copy:'Копировать отрывок',copied:'Отрывок скопирован в буфер обмена.',copyFail:'Не удалось скопировать. Выделите отрывок и воспользуйтесь меню браузера.',consent:'Отправить выделенный ниже отрывок в Google Translate? Текст покинет устройство. Это внешний сервис, не ИИ-наставник LinguistPro.',select:'Для внешнего перевода или копирования выделите часть текста до 4 000 символов, затем снова нажмите «Быстрый перевод».'},
+    en:{button:'Quick translation into Russian',heading:'Preview translation · not a lesson',loading:'Preparing translation…',privacy:'Translation is on-device; text is not sent to the assistant or Google Translate.',unsupported:'On-device translation is unavailable in this browser or for this language pair. Select a short passage to copy it or open Google Translate separately.',failed:'Preview translation failed. The original is unchanged.',limit:'Select a readable passage of up to 24,000 characters.',google:'Open passage in Google Translate',copy:'Copy passage',copied:'Passage copied to clipboard.',copyFail:'Copy unavailable. Select the passage and use the browser menu.',consent:'Send the selected passage displayed below to Google Translate? Text will leave this device. This is an external service, not the LinguistPro assistant.',select:'For external translation or copying, select part of the text (up to 4,000 characters), then click Quick translation again.'},
+    he:{button:'תרגום מהיר לרוסית',heading:'תרגום ראשוני · לא שיעור',loading:'מכין תרגום…',privacy:'התרגום מתבצע במכשיר; הטקסט אינו נשלח לעוזר או ל-Google Translate.',unsupported:'תרגום במכשיר אינו זמין בדפדפן או בצמד השפות הזה. בחרו קטע קצר להעתקה או לפתיחה נפרדת ב-Google Translate.',failed:'התרגום הראשוני נכשל. המקור לא השתנה.',limit:'בחרו קטע קריא של עד 24,000 תווים.',google:'פתיחת הקטע ב-Google Translate',copy:'העתקת הקטע',copied:'הקטע הועתק ללוח.',copyFail:'לא ניתן להעתיק. בחרו את הקטע והשתמשו בתפריט הדפדפן.',consent:'לשלוח את הקטע הנבחר המוצג כאן ל-Google Translate? הטקסט ייצא מהמכשיר. זהו שירות חיצוני ולא העוזר של LinguistPro.',select:'לתרגום חיצוני או להעתקה בחרו חלק מהטקסט (עד 4,000 תווים), ואז לחצו שוב על תרגום מהיר.'}
+  })[lang]||{};
+  const quick=button(previewCopy.button,()=>translatePreview(),{id:'remoteTranslate'});quick.hidden=true;
+  const previewPanel=el('section','',{id:'remoteTranslation',class:'engine-translation'});previewPanel.hidden=true;
+  const previewStatus=el('p','',{id:'remoteTranslationStatus',role:'status',class:'engine-translation-status'}),previewOutput=el('div','',{id:'remoteTranslationText',class:'engine-translation-text',lang:'ru',dir:'ltr'}),previewSnippet=el('p','',{id:'remoteTranslationSnippet',dir:'auto'}),previewHint=el('small','',{id:'remoteTranslationHint'});
+  const copyPassage=button(previewCopy.copy,()=>disclosePreview(false),{id:'remoteCopyPassage'}),googlePreview=button(previewCopy.google,()=>disclosePreview(true),{id:'remoteGoogleTranslate'});copyPassage.hidden=googlePreview.hidden=true;
+  previewPanel.append(el('h3',previewCopy.heading),previewStatus,previewOutput,previewSnippet,previewHint,copyPassage,googlePreview);
   const readButtons=el('div','',{class:'actions'});
   const previousPage=button(t.prev,()=>openPage(current?.prev)),nextPage=button(t.more,()=>openPage(current?.next)),continuePage=button(t.continued,()=>openPage(current?.continuation));
   const study=button(t.study,()=>studyPage(),{class:'primary',id:'remoteStudy'});study.hidden=true;
@@ -112,11 +122,12 @@ export function mountRemoteLibrary({root,owner,lang='ru',verifyOwner=async()=>fa
   const fileViewerHint=el('small','',{id:'remoteFileViewerHint'});fileViewerHint.hidden=true;
   const fileActions=el('div','',{class:'actions'});fileActions.append(fileConfirm,fileOpen,fileSave,fileCancel);fileBox.append(fileInfo,fileConsent,fileStatus,fileProgress,fileViewerHint,fileActions);
   const fileHint=el('small','',{id:'remoteFileHint'});
-  const closePage=button(t.close,()=>clearPage());readButtons.append(previousPage,nextPage,continuePage,study,wholeOrder,original,printPage,originalText,originalCancel,filePrepare,closePage);
-  read.append(readTitle,readerMeta,locator,readButtons,originalProgress,originalStatus,originalImage,fileHint,fileBox,paper,studyStatus,el('small',t.scope));
+  const closePage=button(t.close,()=>clearPage());readButtons.append(previousPage,nextPage,continuePage,study,wholeOrder,quick,original,printPage,originalText,originalCancel,filePrepare,closePage);
+  read.append(readTitle,readerMeta,locator,readButtons,originalProgress,originalStatus,originalImage,fileHint,fileBox,paper,previewPanel,studyStatus,el('small',t.scope));
   panel.append(connectionBar,setupBox,resultsBox,read,settingsDialog);
   let lessonOpened=false,selection=null,renderCapable=false,rasterEpoch=0,rasterFlight=null,imageURL='';
   let printFlight=null,printSheet=null;
+  let previewEpoch=0,previewSource='',previewAbort=null,previewItem=null;
   let serverFileEnabled=null,pcFilePermission=false,fileCapable=false,fileEpoch=0,fileFlight=null,filePrepared=null,fileResult=null,fileViewerPlan=null,fileUrl='',fileTimer=null,fileCancelFlight=null,fileHandoff=null,fileHandoffTimer=null;
   let pendingClaim=null,claimSubmitting=false,preferredMode='hybrid',semanticSupported=false,followOffset=null,resumeAfterHide=false;
   const stopKey='lp:knowledge:remote-stop:v1:'+owner;let autoSuppressed=false;try{autoSuppressed=sessionStorage.getItem(stopKey)==='1';}catch{}
@@ -183,10 +194,10 @@ export function mountRemoteLibrary({root,owner,lang='ru',verifyOwner=async()=>fa
   function updateOriginal(){const allowed=renderAllowed(),busy=!!rasterFlight||!!fileFlight||!!fileCancelFlight||!!filePrepared||!!fileResult;original.disabled=!allowed||busy||!!imageURL||!!printFlight;printPage.hidden=!allowed;printPage.disabled=!allowed||busy||!!printFlight;if(current&&!allowed&&!imageURL)originalStatus.textContent=t.originalDisabled;}
   function clearRaster(reason=''){
     rasterEpoch++;printSheet?.remove();printSheet=null;document.body.classList.remove('engine-printing');originalImage.hidden=true;originalImage.removeAttribute?.('src');if(imageURL)URL.revokeObjectURL(imageURL);imageURL='';
-    originalCancel.hidden=originalProgress.hidden=originalText.hidden=true;originalProgress.value=0;paper.hidden=false;
+    originalCancel.hidden=originalProgress.hidden=originalText.hidden=true;originalProgress.value=0;paper.hidden=false;quick.hidden=!/[\u05d0-\u05ea]/u.test(current?.text||'');
     study.hidden=!verifiedSource(current);studyStatus.hidden=false;originalStatus.textContent=reason?t[reason]||t.originalUnavailable:'';updateOriginal();
   }
-  function clearPage(){closeWholeDocumentOrder();wholeOrder.hidden=true;clearFile('',true);clearRaster();if(lessonOpened){const d=document.getElementById('lessonDialog');if(d?.open)d.close();d?.replaceChildren();d?.remove();lessonOpened=false;}study.hidden=true;studyStatus.textContent='';selection=null;pageEpoch++;current=null;if(read.open)read.close();original.disabled=filePrepare.disabled=true;originalStatus.textContent=fileHint.textContent='';read.hidden=true;readTitle.textContent=locator.textContent=paper.textContent='';readerMeta.replaceChildren();readerMeta.hidden=true;printPage.hidden=true;}
+  function clearPage(){clearTranslation();quick.hidden=true;closeWholeDocumentOrder();wholeOrder.hidden=true;clearFile('',true);clearRaster();if(lessonOpened){const d=document.getElementById('lessonDialog');if(d?.open)d.close();d?.replaceChildren();d?.remove();lessonOpened=false;}study.hidden=true;studyStatus.textContent='';selection=null;pageEpoch++;current=null;if(read.open)read.close();original.disabled=filePrepare.disabled=true;originalStatus.textContent=fileHint.textContent='';read.hidden=true;readTitle.textContent=locator.textContent=paper.textContent='';readerMeta.replaceChildren();readerMeta.hidden=true;printPage.hidden=true;}
   function clearSearch(){searchEpoch++;cancelFilterSearch();pendingSearch=null;searchDisplayed=false;displayBackup=null;clearPage();query.value='';field.value='all';pageSize.value='25';mode.value='lexical';preferredMode='hybrid';limit=25;semanticSupported=false;hits.replaceChildren();count.textContent=t.searchReady;explanation.textContent=t.searchHint;indexSummary.hidden=true;indexSummary.textContent='';pagination.hidden=paginationBottom.hidden=true;lastQuery=null;offset=0;followOffset=null;jumpInput.hidden=jumpButton.hidden=true;resultsBox.hidden=true;}
   function scrub(reason='',end=true){
     if(reason==='revoked'&&selected)clearView(selected);
@@ -398,7 +409,7 @@ export function mountRemoteLibrary({root,owner,lang='ru',verifyOwner=async()=>fa
     if(!handleOk(handle)||!selected)return;const e=epoch;clearPage();const id=pageEpoch;
     try{if(!await own(e))return;const r=await client.request('page',{handle},{signal:operation.signal});
       if(!await own(e)||id!==pageEpoch)return;if(typeof r?.text!=='string'||r.text.length>120000)throw Error('invalid');
-      current=r;wholeOrder.hidden=r.canOrderDocument!==true;updateOriginal();updateFile();const source=verifiedSource(r);study.hidden=!source;studyStatus.textContent=source?t.studyNote:t.unsupported;const meta=r.metadata||{},originalTitle=textOf(r.title)||t.page;readTitle.textContent=(lang==='ru'&&textOf(meta.title_ru))||originalTitle;readerMeta.replaceChildren();if(readTitle.textContent!==originalTitle)readerMeta.append(el('div',originalTitle,{class:'engine-original-title',dir:'auto'}));const bib=[(lang==='ru'&&textOf(meta.author_ru))||textOf(r.author),textOf(meta.year),textOf(meta.section)].filter(Boolean).join(' · ');if(bib)readerMeta.append(el('small',bib,{class:'engine-result-meta',dir:'auto'}));if(lang==='ru'&&textOf(meta.description_ru))readerMeta.append(el('p',meta.description_ru,{class:'engine-about',dir:'auto'}));readerMeta.hidden=!readerMeta.children.length;locator.textContent=[r.physical?t.page+' '+r.physical:'',textOf(r.printed),r.needsOcr?t.ocr:''].filter(Boolean).join(' · ');paper.textContent=r.text;
+      current=r;wholeOrder.hidden=r.canOrderDocument!==true;updateOriginal();updateFile();const source=verifiedSource(r);study.hidden=!source;studyStatus.textContent=source?t.studyNote:t.unsupported;const meta=r.metadata||{},originalTitle=textOf(r.title)||t.page;readTitle.textContent=(lang==='ru'&&textOf(meta.title_ru))||originalTitle;readerMeta.replaceChildren();if(readTitle.textContent!==originalTitle)readerMeta.append(el('div',originalTitle,{class:'engine-original-title',dir:'auto'}));const bib=[(lang==='ru'&&textOf(meta.author_ru))||textOf(r.author),textOf(meta.year),textOf(meta.section)].filter(Boolean).join(' · ');if(bib)readerMeta.append(el('small',bib,{class:'engine-result-meta',dir:'auto'}));if(lang==='ru'&&textOf(meta.description_ru))readerMeta.append(el('p',meta.description_ru,{class:'engine-about',dir:'auto'}));readerMeta.hidden=!readerMeta.children.length;locator.textContent=[r.physical?t.page+' '+r.physical:'',textOf(r.printed),r.needsOcr?t.ocr:''].filter(Boolean).join(' · ');paper.textContent=r.text;quick.hidden=!/[\u05d0-\u05ea]/u.test(r.text);
       previousPage.disabled=!handleOk(r.prev);nextPage.disabled=!handleOk(r.next);continuePage.hidden=!handleOk(r.continuation);read.hidden=false;if(read.showModal&&!read.open)read.showModal();paper.focus();
     }catch(err){if(e===epoch&&id===pageEpoch)scrub(err.message==='revoked'?'revoked':err.message==='offline'?'offline':err.message==='expired'?'expired':err.message==='disabled'?'disabled':err.message==='rate-limited'?'rateLimited':'unavailable');}
   }
@@ -415,7 +426,7 @@ export function mountRemoteLibrary({root,owner,lang='ru',verifyOwner=async()=>fa
       if(typeof originalImage.decode==='function')await originalImage.decode();
       if(!await stillCurrent())return;
       if(originalImage.naturalWidth&&originalImage.naturalHeight&&(originalImage.naturalWidth!==raster.width||originalImage.naturalHeight!==raster.height))throw Error('original-invalid');
-      paper.hidden=true;study.hidden=studyStatus.hidden=true;originalImage.hidden=false;originalText.hidden=false;originalProgress.hidden=originalCancel.hidden=true;originalStatus.textContent=t.originalVerified;
+      clearTranslation();quick.hidden=true;paper.hidden=true;study.hidden=studyStatus.hidden=true;originalImage.hidden=false;originalText.hidden=false;originalProgress.hidden=originalCancel.hidden=true;originalStatus.textContent=t.originalVerified;
     }catch(err){
       if(e!==epoch||id!==rasterEpoch||item!==current)return;
       if(['account','revoked','offline','expired','unavailable'].includes(err.message)){scrub(err.message==='account'?'hidden':err.message);return;}
@@ -530,6 +541,65 @@ export function mountRemoteLibrary({root,owner,lang='ru',verifyOwner=async()=>fa
   read.oncancel=event=>{event.preventDefault();clearPage();};read.onclose=()=>{if(current&&!read.open)clearPage();};
   async function studyWholeDocument(){const item=current,e=epoch;if(!item||item.canOrderDocument!==true||!handleOk(item.handle)||!await own(e)||item!==current)return;await openRemoteDocumentOrder({ownerId:owner,lang,current:item,verifyOwner:async()=>item===current&&await own(e),request:(op,args,signal)=>{if(e!==epoch||op!=='document_cancel'&&item!==current)throw Error('expired');return client.request(op,args,{signal});}});}
   function verifiedSource(page){const v=page?.lessonSource;return v&&!page.needsOcr&&/^[0-9a-f]{64}$/.test(v.sha256)&&typeof v.documentId==='string'&&v.documentId.length<=160&&v.documentId.length>0&&typeof v.editionId==='string'&&v.editionId.length<=160&&v.editionId.length>0&&typeof v.anchor==='string'&&v.anchor.length>0&&v.anchor.length<=160&&!page.continuation&&!page.truncated&&typeof page.text==='string'&&page.text.length>0&&page.text.length<=24000&&page.text.split(/\r?\n/).length<=1000&&/[\u05d0-\u05ea]/u.test(page.text)?v:null;}
+
+  function clearTranslation(){
+    previewEpoch++;previewAbort?.abort();previewAbort=null;previewSource='';previewItem=null;previewPanel.hidden=true;
+    previewStatus.textContent=previewOutput.textContent=previewSnippet.textContent=previewHint.textContent='';
+    copyPassage.hidden=googlePreview.hidden=true;copyPassage.disabled=googlePreview.disabled=quick.disabled=false;
+  }
+  function previewCurrent(item,e,id){return active&&!destroyed&&!document.hidden&&!read.hidden&&!paper.hidden&&!!operation&&!operation.signal.aborted&&item===current&&e===epoch&&id===previewEpoch;}
+  async function translatePreview(){
+    const item=current,e=epoch,range=selection;
+    if(!item||quick.hidden||paper.hidden||document.hidden)return;
+    const chosen=range?item.text.slice(range.start,range.end):item.text;
+    clearTranslation();const id=previewEpoch;previewPanel.hidden=false;
+    if(!/[\u05d0-\u05ea]/u.test(chosen)||chosen.length>24000){previewStatus.textContent=previewCopy.limit;return;}
+    if(!await own(e)||!previewCurrent(item,e,id))return;
+    // Local preview can use a displayed page; external disclosure and clipboard
+    // are restricted to an explicitly selected proper subrange, never a file.
+    if(range&&chosen.length<item.text.length&&chosen.length<=4000){previewSource=chosen;previewItem=item;previewSnippet.textContent=chosen;copyPassage.hidden=googlePreview.hidden=false;}
+    else previewHint.textContent=previewCopy.select;
+    quick.disabled=true;previewStatus.textContent=previewCopy.loading;
+    const controller=new AbortController();previewAbort=controller;let instance;
+    const valid=()=>previewCurrent(item,e,id)&&!controller.signal.aborted;
+    try{
+      const api=globalThis.Translator,config={sourceLanguage:'he',targetLanguage:'ru'};
+      if(!api?.availability||!api?.create)throw Error('unsupported');
+      const ready=await api.availability(config);if(!valid())return;
+      if(!['available','downloadable','downloading'].includes(ready))throw Error('unsupported');
+      instance=await api.create({...config,signal:controller.signal,monitor(m){m.addEventListener('downloadprogress',event=>{if(valid())previewStatus.textContent=previewCopy.loading+' '+Math.round(event.loaded*100)+'%';});}});
+      const output=[];let remaining=chosen;
+      while(remaining.length){
+        if(!valid())return;
+        let end=Math.min(3000,remaining.length);
+        if(end<remaining.length){const boundary=Math.max(remaining.lastIndexOf('\n',end),remaining.lastIndexOf(' ',end));if(boundary>=500)end=boundary+1;if(/[\ud800-\udbff]/.test(remaining.charAt(end-1)))end--;}
+        output.push(await instance.translate(remaining.slice(0,end),{signal:controller.signal}));remaining=remaining.slice(end);
+      }
+      if(!valid()||!await own(e)||!valid())return;
+      previewOutput.textContent=output.join('\n');previewStatus.textContent=previewCopy.privacy;
+    }catch(error){if(valid())previewStatus.textContent=error.message==='unsupported'?previewCopy.unsupported:previewCopy.failed;}
+    finally{instance?.destroy?.();if(valid()){quick.disabled=false;previewAbort=null;}}
+  }
+  async function disclosePreview(external){
+    const item=previewItem,e=epoch,id=previewEpoch,chosen=previewSource;
+    if(!chosen||chosen.length>4000||!previewCurrent(item,e,id)||previewPanel.hidden)return;
+    if(!await own(e)||!previewCurrent(item,e,id))return;
+    if(external){
+      // Authenticate the still-active PC session before any external disclosure.
+      try{await client.request('status',{},{signal:operation.signal});}catch(error){if(previewCurrent(item,e,id))scrub(error.message==='revoked'?'revoked':'unavailable');return;}
+      if(!await own(e)||!previewCurrent(item,e,id))return;
+      const confirmedAt=performance.now();
+      if(!window.confirm(previewCopy.consent)||!previewCurrent(item,e,id))return;
+      // A native confirmation may remain open while authorization expires.
+      if(performance.now()-confirmedAt>2000){try{await client.request('status',{},{signal:operation.signal});}catch(error){if(previewCurrent(item,e,id))scrub(error.message==='revoked'?'revoked':'unavailable');return;}}
+      if(!await own(e)||!previewCurrent(item,e,id))return;
+      const url=new URL('https://translate.google.com/');url.searchParams.set('sl','he');url.searchParams.set('tl','ru');url.searchParams.set('op','translate');url.searchParams.set('text',chosen);
+      const a=el('a','',{href:url.href,target:'_blank',rel:'noopener noreferrer',referrerpolicy:'no-referrer'});document.body.append(a);a.click();a.remove();
+    }else{
+      try{await navigator.clipboard.writeText(chosen);if(previewCurrent(item,e,id))previewStatus.textContent=previewCopy.copied;}
+      catch{if(previewCurrent(item,e,id))previewStatus.textContent=previewCopy.copyFail;}
+    }
+  }
   async function studyPage(){const item=current,source=verifiedSource(item),e=epoch;if(!source||lessonOpened||!await own(e)||item!==current)return;lessonOpened=true;try{await requestLesson({ownerId:owner,lang,documentId:source.documentId,editionId:source.editionId,sha256:source.sha256,start:selection?.start||0,end:selection?.end??item.text.length,page:{text:item.text,anchor:source.anchor,endAnchor:source.endAnchor!==source.anchor?source.endAnchor:undefined,physical:source.physical,printed:source.printed}});}finally{lessonOpened=false;}}
   return {available,activate(){if(destroyed)return;active=true;panel.hidden=false;discover('',true);},deactivate(){active=false;resumeAfterHide=false;panel.hidden=true;scrub();},destroy({forget=false}={}){if(forget)clearAllViews();destroyed=true;active=false;scrub();document.removeEventListener('visibilitychange',visibility);document.removeEventListener('selectionchange',rememberSelection);window.removeEventListener('pagehide',pagehide);window.removeEventListener('pageshow',pageshow);panel.remove();}};
 }
