@@ -161,9 +161,12 @@ jobs:
     # These are disposable, synthetic acceptance fixtures, not a production opt-in.
     # Keep the existing local knowledge checks in the smoke job above.
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - name: Fetch exact 1145 release transport for compatibility fixture
+        run: |
+          git cat-file -e '582f46afc03bbc312750498d5a30457470ca964b^{commit}' || git fetch --no-tags --depth=1 origin 582f46afc03bbc312750498d5a30457470ca964b
       - uses: actions/setup-node@v4
         with:
           node-version: "22"

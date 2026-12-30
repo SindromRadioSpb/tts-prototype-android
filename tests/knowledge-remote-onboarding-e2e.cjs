@@ -76,7 +76,7 @@ test('synthetic TLS: cold claim and phone pairing, premium connected remote sear
   app.get('/fixture',(req,res)=>res.type('html').send('<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/css/knowledge.css"><link rel="stylesheet" href="/css/knowledge-engine.css"><body><main><section id="engine"></section></main><script type="module" src="/fixture.mjs"></script></body></html>'));
   // Actual previous release transport creates the durable browser pin; the
   // updated transport reconnects with this exact non-exportable IndexedDB key.
-  const legacy=spawnSync('git',['show','c8b28e5e6bb17a354c1f8d28287230a2ea035cd7:public/js/knowledge/remote-transport.mjs'],{cwd:base,encoding:'utf8',timeout:10000,windowsHide:true});
+  const legacy=spawnSync('git',['show','582f46afc03bbc312750498d5a30457470ca964b:public/js/knowledge/remote-transport.mjs'],{cwd:base,encoding:'utf8',timeout:10000,windowsHide:true});
   assert.equal(legacy.status,0,'1145 transport revision missing');
   app.get('/js/knowledge/remote-legacy-transport.mjs',(_req,res)=>res.type('text/javascript').send(legacy.stdout));
   app.get('/fixture.mjs',(req,res)=>res.type('text/javascript').send(`
