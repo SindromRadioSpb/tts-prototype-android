@@ -209,6 +209,8 @@ jobs:
           node tests/knowledge-remote-file-adversarial-browser.cjs
           node tests/knowledge-remote-onboarding-adversarial-browser.cjs
           node tests/knowledge-remote-onboarding.cjs
+          node tests/knowledge-remote-reload-adversarial-browser.cjs
+          node tests/knowledge-local-reload-adversarial-browser.cjs
           node --test tests/knowledge-remote-onboarding-e2e.cjs
           LP_TEST_FILE_MODE=small,multi,large,revoke,offline,hide,account,consent node --test tests/knowledge-remote-file-e2e.cjs
 

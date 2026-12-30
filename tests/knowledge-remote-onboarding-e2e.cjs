@@ -90,7 +90,7 @@ test('synthetic TLS: cold claim and phone pairing, premium connected remote sear
     const probe={requests:[],searches:[]};
     const transport=createRemoteTransport({owner,verifyOwner,fetcher:async(path,options)=>{probe.requests.push(String(path));return fetch(path,options);}});
     const ask=transport.request.bind(transport);
-    transport.request=async(op,args,options)=>{const r=await ask(op,args,options);if(op==='search')probe.searches.push({args:{...args},hits:r.hits.map(h=>({title:h.title,metadata:h.metadata,author:h.author})),more:r.more,totalExact:r.totalExact,total:r.total,offset:r.offset,mode:r.mode});return r;};
+    transport.request=async(op,args,options)=>{const r=await ask(op,args,options);if(op==='search')probe.searches.push({args:{...args},hits:r.hits.map(h=>({title:h.title,metadata:h.metadata,author:h.author})),more:r.more,nextOffset:r.nextOffset,indexCounts:r.indexCounts,totalExact:r.totalExact,total:r.total,offset:r.offset,mode:r.mode});return r;};
     const controller=mountRemoteLibrary({root:document.querySelector('#engine'),owner,lang,verifyOwner,transport});
     window.fixture={controller,transport,probe,labels:remoteStrings(lang)};controller.activate();}`));
   app.get(/^\/js\/knowledge\/(?:remote-[a-z-]+|lesson)\.mjs$/,(req,res)=>res.type('text/javascript').sendFile(path.join(base,'public',req.path)));
@@ -162,8 +162,36 @@ test('synthetic TLS: cold claim and phone pairing, premium connected remote sear
     await page.waitForFunction(({n,size})=>window.fixture.probe.searches.slice(n).some(s=>s.args.query==='SyntheticOnboardingQuery'&&s.args.field==='text'&&s.args.mode==='lexical'&&s.args.limit===size),{n:prior,size});
     const result=await page.evaluate(()=>window.fixture.probe.searches.at(-1));
     assert.equal(result.hits.length,size,'actual search hit count');
-    await page.waitForFunction(size=>document.querySelectorAll('#remoteHits .open').length===size,size);
+    try{await page.waitForFunction(size=>document.querySelectorAll('#remoteHits .open').length===size,size,{timeout:10000});}
+    catch(error){const state=await page.evaluate(()=>({visible:!document.hidden,buttons:document.querySelectorAll('#remoteHits .open').length,searchVisible:!document.querySelector('#remoteSearch')?.closest('.remote-library')?.hidden,status:document.querySelector('#remoteStatus')?.textContent,count:document.querySelector('#remoteResultsTitle')?.textContent,recent:window.fixture.probe.searches.slice(-4).map(({args,hits,more,nextOffset,indexCounts,totalExact,total,offset,mode})=>({args,count:hits.length,more,nextOffset,indexCounts,totalExact,total,offset,mode}))}));throw Error('synthetic search DOM mismatch '+JSON.stringify(state));}
     return result;
+  }
+  async function assertReloadView(page,lang,pcId,size,at,count){
+    const listed=(await listDevices(page)).find(d=>d.pcId===pcId);assert.ok(listed?.profileId);
+    const viewPrefix='lp:knowledge:remote-view:v1:'+owner+':'+pcId;
+    const viewKey=viewPrefix+':'+listed.profileId;
+    assert.equal(await page.evaluate(key=>sessionStorage.getItem(key),viewPrefix),null,'unscoped legacy view must not survive');
+    const saved=await page.evaluate(key=>JSON.parse(sessionStorage.getItem(key)||'null'),viewKey);
+    assert.ok(saved,'last successful search view not saved');
+    assert.equal(saved.query,'SyntheticOnboardingQuery');
+    assert.equal(saved.field,'text');
+    assert.equal(saved.offset,at);assert.equal(saved.limit,size);assert.equal(saved.mode,'lexical');assert.equal(saved.preferredMode,'lexical');
+    // Verify no result data, source paths, titles, hashes or capability handles
+    // in any persisted view. Exact query is intentionally allowed by request.
+    const string=JSON.stringify(saved);
+    assert.doesNotMatch(string,/SyntheticOnboardingTitle|SyntheticOnboardingPage|onboard-\d+\.txt|example\.invalid|"hits"|"handle"|"sha256"|"results"|"path"/);
+    await page.reload();
+    await page.waitForFunction(()=>!!window.fixture);
+    await page.locator('#remoteQuery').waitFor({state:'visible',timeout:45000});
+    await page.waitForFunction(({size,at})=>window.fixture.probe.searches.some(s=>s.args.query==='SyntheticOnboardingQuery'&&s.args.field==='text'&&s.args.mode==='lexical'&&s.args.limit===size&&s.args.offset===at),{size,at},{timeout:45000});
+    await page.waitForFunction(count=>document.querySelectorAll('#remoteHits .open').length===count,count);
+    assert.equal(await page.locator('#remoteQuery').inputValue(),'SyntheticOnboardingQuery');
+    assert.equal(await page.locator('#remoteField').inputValue(),'text');assert.equal(await page.locator('#remoteMode').inputValue(),'lexical');
+    assert.equal(await page.locator('#remotePageSize').inputValue(),String(size));
+    const range=new RegExp((at+1)+'\\s*[-\\u2013]\\s*'+(at+count));
+    assert.match(await page.locator('#remoteResultsTitle').innerText(),range);
+    assert.equal(await page.evaluate(()=>window.fixture.probe.requests.some(x=>x.endsWith('/claim')||x.endsWith('/pair/start'))),false);
+    return viewKey;
   }
   try {
     assert.equal(makeCert.status,0,'fixture TLS certificate generation failed');
@@ -207,6 +235,13 @@ test('synthetic TLS: cold claim and phone pairing, premium connected remote sear
     await mobile.page.getByRole('button',{name:await label(mobile.page,'pair'),exact:true}).waitFor({state:'visible',timeout:45000});
     assert.equal(await mobile.page.locator('#remoteQuery').isVisible(),false,'registration skipped explicit phone pairing');
     const phoneMobile=await pairAndOpen(mobile.page);
+    // The previous release is used only to create its real durable browser
+    // pin. Remote search parity is a new-version behavior: exercise matching
+    // current UI and transport assets after reload, not a mixed asset bundle.
+    await mobile.page.goto(origin+'/fixture?lang=ru');
+    await mobile.page.waitForFunction(()=>!!window.fixture);
+    await mobile.page.locator('#remoteQuery').waitFor({state:'visible',timeout:45000});
+    assert.equal(await mobile.page.evaluate(()=>window.fixture.probe.requests.some(x=>x.endsWith('/claim')||x.endsWith('/pair/start'))),false);
     await connectedLayout(mobile.page,{width:390,height:844});
     const first=await search(mobile.page);assert.equal(first.args.limit,25);assert.equal(first.offset,0);assert.equal(first.more,true);assert.equal(first.mode,'lexical');
     assert.equal(first.hits.length,25);assert.equal(first.totalExact,true);assert.equal(first.total,61);
@@ -232,6 +267,9 @@ test('synthetic TLS: cold claim and phone pairing, premium connected remote sear
     for(const h of last.hits){assert.ok(!seen.has(h.title),'duplicate pagination result');seen.add(h.title);}
     assert.equal(seen.size,61);assert.equal(await mobile.page.locator('#remoteNext').isEnabled(),false);
     assert.match(await mobile.page.locator('#remoteResultsTitle').innerText(),/51\s*[-\u2013]\s*61/);
+    const mobileViewKey=await assertReloadView(mobile.page,'ru',(await cmd('snapshot')).pcId,50,50,11);
+    console.log('mobile 50/page 2 reload restored exact query/filter/mode/offset, no pairing');
+
     await mobile.page.locator('#remoteHits .open').first().click();
     await mobile.page.locator('#remoteReader').waitFor({state:'visible'});
     assert.match(await mobile.page.locator('.remote-paper').innerText(),/SyntheticOnboardingPage/);
@@ -243,6 +281,13 @@ test('synthetic TLS: cold claim and phone pairing, premium connected remote sear
     const phoneDesktop=await pairAndOpen(desktop.page);assert.notEqual(phoneDesktop,phoneMobile);
     await connectedLayout(desktop.page,{width:1280,height:844});
     const desk=await search(desktop.page);assert.equal(desk.hits.length,25);assert.equal(desk.hits[0].title,first.hits[0].title);
+    const deskPrior=await desktop.page.evaluate(()=>window.fixture.probe.searches.length);
+    await desktop.page.locator('#remoteNext').click();
+    await desktop.page.waitForFunction(n=>window.fixture.probe.searches.length>n,deskPrior);
+    await desktop.page.waitForFunction(()=>window.fixture.probe.searches.at(-1)?.offset===25);
+    const desktopViewKey=await assertReloadView(desktop.page,'en',(await cmd('snapshot')).pcId,25,25,25);
+    console.log('desktop 25/page 2 reload restored exact query/filter/mode/offset, no pairing');
+
     await mobile.page.bringToFront();
     // Actual prior-release pin, connected durable grant, private PC key
     // persisted only in injected synthetic vault. Recreate TLS relay registry
@@ -269,6 +314,7 @@ test('synthetic TLS: cold claim and phone pairing, premium connected remote sear
     assert.equal(await mobile.page.evaluate(()=>window.fixture.probe.requests.some(x=>x.endsWith('/claim')||x.endsWith('/pair/start'))),false);
     console.log('existing 1145 browser pin and PC grant restored, no claim/pair flow');
     await connectedLayout(mobile.page,{width:390,height:844},true,true);
+    await mobile.page.waitForFunction(()=>window.fixture.probe.searches.some(s=>s.args.query==='SyntheticOnboardingQuery'&&s.args.offset===50&&s.args.limit===50));
     const hebrew=await search(mobile.page);assert.equal(hebrew.hits.length,25);
     assert.ok(await mobile.page.locator('#remoteHits .open').first().innerText());
     // Explicit management disconnect persists across reload in this tab; the
@@ -279,9 +325,11 @@ test('synthetic TLS: cold claim and phone pairing, premium connected remote sear
     const connectLabel=await label(mobile.page,'connect');
     await mobile.page.getByRole('button',{name:connectLabel,exact:true}).waitFor({state:'visible'});
     assert.equal(await mobile.page.locator('#remoteQuery').isVisible(),false);
+    assert.equal(await mobile.page.evaluate(key=>sessionStorage.getItem(key),mobileViewKey),null);
     assert.equal(await mobile.page.evaluate(()=>window.fixture.probe.requests.some(x=>x.endsWith('/session/start'))),false);
     await mobile.page.getByRole('button',{name:connectLabel,exact:true}).click();
     await mobile.page.locator('#remoteQuery').waitFor({state:'visible',timeout:45000});
+    await search(mobile.page);assert.ok(await mobile.page.evaluate(key=>sessionStorage.getItem(key),mobileViewKey));
     // Revoke removes this device, not the independent desktop. Automatic
     // reconnect cannot resurrect revoked browser trust.
     mobile.page.once('dialog',dialog=>dialog.accept());
@@ -291,8 +339,21 @@ test('synthetic TLS: cold claim and phone pairing, premium connected remote sear
     await mobile.page.reload();await mobile.page.waitForFunction(()=>!!window.fixture);
     await mobile.page.getByRole('button',{name:await label(mobile.page,'pair'),exact:true}).waitFor({state:'visible'});
     assert.equal(await mobile.page.locator('#remoteQuery').isVisible(),false);
+    assert.equal(await mobile.page.evaluate(key=>sessionStorage.getItem(key),mobileViewKey),null);
     assert.equal(await mobile.page.evaluate(()=>window.fixture.probe.requests.some(x=>x.endsWith('/session/start')||x.endsWith('/pair/start'))),false);
     await desktop.page.bringToFront();await desktop.page.reload();await desktop.page.waitForFunction(()=>!!window.fixture);
+    await desktop.page.locator('#remoteQuery').waitFor({state:'visible',timeout:45000});
+    // Same browser tab switches account (synthetic auth fixture). Existing
+    // owner-specific view cannot be adopted by the other owner, and is erased.
+    assert.ok(await desktop.page.evaluate(key=>sessionStorage.getItem(key),desktopViewKey));
+    const authBefore=auths.get(desktopId);
+    auths.set(desktopId,{...authBefore,user:{id:otherOwner,role:'learner'}});
+    await desktop.page.reload();await desktop.page.waitForFunction(()=>!!window.fixture);
+    assert.equal(await desktop.page.locator('#remoteQuery').isVisible(),false);
+    assert.equal(await desktop.page.evaluate(key=>sessionStorage.getItem(key),desktopViewKey),null);
+    assert.equal(await desktop.page.evaluate(()=>window.fixture.probe.requests.some(x=>x.endsWith('/session/start')||x.endsWith('/pair/start'))),false);
+    auths.set(desktopId,authBefore);
+    await desktop.page.reload();await desktop.page.waitForFunction(()=>!!window.fixture);
     await desktop.page.locator('#remoteQuery').waitFor({state:'visible',timeout:45000});
     await cmd('disable');await desktop.page.locator('#remoteQuery').fill('SyntheticOnboardingQuery');await desktop.page.locator('#remoteFind').click();
     await desktop.page.locator('#remoteQuery').waitFor({state:'hidden',timeout:45000});

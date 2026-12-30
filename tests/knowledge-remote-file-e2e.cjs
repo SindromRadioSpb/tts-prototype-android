@@ -147,6 +147,32 @@ for(const mode of modes)test('synthetic HTTPS R2: '+mode, {timeout: 300000}, asy
     const r=await fetch('/api/knowledge-remote/v1/devices',{method:'POST',headers:{'Content-Type':'application/json','X-LP-CSRF':a.csrf},body:'{}'});
     if(!r.ok)throw Error('fixture listing failed');return (await r.json()).devices;
   });}
+  async function closeReader(page){
+    const reader=page.locator('#remoteReader');
+    if(await reader.isVisible()){
+      await reader.getByRole('button',{name:'Close',exact:true}).click();
+      await reader.waitFor({state:'hidden'});
+    }
+  }
+  // Search preferences are now deliberately persisted per owner/device/profile.
+  // Permit only the exact approved fixture query in that six-field view; reject
+  // all source text, hashes, handles, metadata and other storage locations.
+  async function checkedStorage(page,allowedQueries){
+    const value=await page.evaluate(()=>({local:{...localStorage},session:{...sessionStorage},url:location.href}));
+    const prefix='lp:knowledge:remote-view:v1:'+encodeURIComponent(owner)+':';
+    for(const [key,raw] of Object.entries(value.session)){
+      if(!key.startsWith(prefix))continue;
+      assert.match(key.slice(prefix.length),/^[a-f0-9]{32}:[a-f0-9]{32}$/);
+      const view=JSON.parse(raw);assert.deepEqual(Object.keys(view).sort(),['field','limit','mode','offset','preferredMode','query']);
+      assert.ok(allowedQueries.includes(view.query),'unexpected saved view query');
+      assert.ok(['','all','text','title','author'].includes(view.field));assert.ok(['lexical','semantic','hybrid'].includes(view.mode));assert.ok(['lexical','semantic','hybrid'].includes(view.preferredMode));
+      assert.ok([25,50].includes(view.limit));assert.ok(Number.isSafeInteger(view.offset)&&view.offset>=0&&view.offset<=1000000&&view.offset%view.limit===0);
+      // Remove only the explicitly allowed synthetic query from a copy, not
+      // actual browser data; other fields still checked for plaintext markers.
+      value.session[key]=JSON.stringify({...view,query:''});
+    }
+    return JSON.stringify(value);
+  }
   async function pairAndOpen(page){
     console.log('R1 fixture: independent pairing');
     await page.locator('#remoteRefresh').click();
@@ -161,6 +187,7 @@ for(const mode of modes)test('synthetic HTTPS R2: '+mode, {timeout: 300000}, asy
     return pair.phoneId;
   }
   async function searchAndOpen(page, item){
+    await closeReader(page);
     await page.locator('#remoteField').selectOption('title');await page.locator('#remoteQuery').fill(item.query);await page.locator('#remoteFind').click();
     await page.locator('#remoteHits .open').filter({hasText:item.title}).first().waitFor({state:'visible',timeout:35000});
     await page.locator('#remoteHits .open').filter({hasText:item.title}).first().click();
@@ -293,7 +320,7 @@ for(const mode of modes)test('synthetic HTTPS R2: '+mode, {timeout: 300000}, asy
       assert.deepEqual(await mobile.page.evaluate(()=>window.fixture.probe.files),[]);
     }
     await cmd('disable');fileEnabled=false;enabled=false;
-    const storage=await mobile.page.evaluate(()=>JSON.stringify({local:{...localStorage},session:{...sessionStorage},url:location.href}));
+    const storage=await checkedStorage(mobile.page,['',...Object.values(expected).map(x=>x.query)]);
     assert.ok(!leaked(storage));
     checkRegistryContents();
     assert.deepEqual(violations,[],'fixture observed private plaintext or unexpected activity');

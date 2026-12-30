@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mountRemoteLibrary} from '../public/js/knowledge/remote-ui.mjs';
+import {mountRemoteLibrary,validRemoteHandle} from '../public/js/knowledge/remote-ui.mjs';
 import {createRemoteTransport} from '../public/js/knowledge/remote-transport.mjs';
 import * as crypto from '../public/js/knowledge/remote-crypto.mjs';
 class Node {constructor(tag){this.tag=tag;this.attrs={};this.children=[];this.hidden=false;this.value='';this.textContent='';this.listeners={};this.disabled=false;}
@@ -8,7 +8,7 @@ class Node {constructor(tag){this.tag=tag;this.attrs={};this.children=[];this.hi
  append(...v){this.children.push(...v);}replaceChildren(...v){this.children=v;}insertBefore(v,b){const n=this.children.indexOf(b);this.children.splice(n<0?0:n,0,v);}get firstChild(){return this.children[0];}get options(){return this.children;}addEventListener(k,f){this.listeners[k]=f;}remove(){this.removed=true;}focus(){} }
 function walk(n,f){if(!n||n.removed)return null;if(f(n))return n;for(const c of n.children||[]){const r=walk(c,f);if(r)return r;}return null;}
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));async function until(f){for(let i=0;i<300;i++){const v=f();if(v)return v;await sleep(5);}throw Error('timeout');}
-const id='1'.repeat(32),profileId='2'.repeat(32),handle='3'.repeat(32),device={pcId:id,profileId,online:true,enabled:true,generation:1};
+const id='1'.repeat(32),profileId='2'.repeat(32),handle=Buffer.alloc(24,0xff).toString('base64url'),device={pcId:id,profileId,online:true,enabled:true,generation:1};
 test('remote UI renders only in active session, no automatic transfer or lesson, purges on visibility and delayed reply',async()=>{
  const old={document:globalThis.document,window:globalThis.window};const body=new Node('body'),listeners={},windowListeners={};
  const get=id=>walk(body,n=>n.id===id),doc={hidden:false,body,createElement:t=>new Node(t),getElementById:get,addEventListener:(k,f)=>listeners[k]=f,removeEventListener:k=>delete listeners[k]};
@@ -20,7 +20,7 @@ test('remote UI renders only in active session, no automatic transfer or lesson,
   remote=mountRemoteLibrary({root:body,owner:'alice',lang:'he',verifyOwner:async()=>valid,transport});assert.equal(await remote.available(),true);assert.equal(get('remotePanel').attrs.dir,'rtl');assert.equal(requests.length,0);
   remote.activate();await until(()=>requests.some(r=>r.op==='status'));assert.equal(requests[0].op,'status');assert.equal(get('remoteMode').options[1].disabled,true);
   get('remoteQuery').value='synthetic private query';get('remoteSearch').onsubmit({preventDefault(){}});await until(()=>walk(get('remoteHits'),n=>n.textContent==='private snippet'));
-  assert.equal(requests[1].args.query,'');await until(()=>requests.some(r=>r.args?.query==='synthetic private query'));assert.deepEqual(requests.find(r=>r.args?.query==='synthetic private query').args,{query:'synthetic private query',field:'',mode:'lexical',limit:25,offset:0});
+  assert.equal(requests[1].args.query,'');await until(()=>requests.some(r=>r.args?.query==='synthetic private query'));assert.deepEqual(requests.find(r=>r.args?.query==='synthetic private query').args,{query:'synthetic private query',field:'all',mode:'lexical',limit:25,offset:0});
   const open=walk(get('remoteHits'),n=>n.tag==='button');open.onclick();await until(()=>delayed);doc.hidden=true;listeners.visibilitychange();delayed({text:'late secret',title:'private title',handle});await sleep(20);
   assert.equal(get('remoteReader').hidden,true);assert.equal(get('remoteHits').children.length,0);assert.equal(get('remoteQuery').value,'');assert.equal(walk(body,n=>n.textContent==='late secret'),null);assert.ok(closed>0);
   doc.hidden=false;remote.activate();await until(()=>requests.filter(r=>r.op==='status').length>1);valid=false;await get('remoteRefresh').onclick();assert.equal(get('remoteHits').children.length,0);
@@ -59,3 +59,5 @@ test('browser crypto transport compares committed SAS, pins approved identity, e
   owner='bob';await assert.rejects(client.devices());
  }finally{client.close();crypto.closeSession(session);}
 });
+
+test('remote handles match PC router token_urlsafe(24), never hashes/paths/URLs',()=>{const actual=Buffer.from(Array.from({length:24},(_,i)=>i%2?251:255)).toString('base64url');assert.equal(actual.length,32);assert.match(actual,/[-_]/);assert.equal(validRemoteHandle(actual),true);for(const invalid of ['a'.repeat(64),'https://example.test/path','C:/Users/file.pdf','../relative-file.pdf','x'.repeat(31),'x'.repeat(33),actual+'=',[actual],null])assert.equal(validRemoteHandle(invalid),false);});
