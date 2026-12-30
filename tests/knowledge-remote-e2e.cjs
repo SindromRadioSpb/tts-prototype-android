@@ -196,6 +196,14 @@ test('synthetic HTTPS R1: two accounts and independent desktop/mobile approved d
     const sas=(await page.locator('.remote-sas').innerText()).replace(/\s/g,'');
     const s=await snapshotWhen(x=>x.pairs?.some(p=>p.sas===sas),'PC comparison code not available');
     const pair=s.pairs.find(p=>p.sas===sas);
+    await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});document.dispatchEvent(new Event('visibilitychange'));});
+    // Simulate ordinary iPhone app switch after both screens share the SAS.
+    assert.equal(await page.locator('.remote-sas').count(),0);
+    const during=await snapshotWhen(x=>x.pairs?.some(p=>p.pairId===pair.pairId&&p.sas===sas),'PC lost original pending pairing');
+    assert.ok(during.pairs.some(p=>p.pairId===pair.pairId&&p.sas===sas));
+    await page.evaluate(()=>{delete document.hidden;document.dispatchEvent(new Event('visibilitychange'));});
+    await page.locator('.remote-sas').waitFor({state:'visible',timeout:10000});
+    assert.equal((await page.locator('.remote-sas').innerText()).replace(/\s/g,''),sas,'the original SAS must survive app switch');
     await page.getByRole('button',{name:'Codes match',exact:true}).click();
     await cmd('approve_pair',{pairId:pair.pairId,sas});
     await page.locator('#remoteQuery').waitFor({state:'visible',timeout:45000});

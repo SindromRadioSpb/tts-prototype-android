@@ -7,6 +7,12 @@
 
 ## [Unreleased]
 
+### Fixed - Remote device pairing continuity (3.11.1149)
+
+- Switching apps on a phone during device confirmation preserves the original unapproved pairing in memory until its original deadline. The same comparison code is shown only after fresh owner verification on return; no new approval, privilege, or expiry is created.
+- Full navigation, page eviction, expiry, an account change or explicit cancellation requires a new comparison. Reading sessions and private results still scrub on hide. A disabled relay no longer erases a previously approved browser pin.
+- Synthetic Chromium and TLS/PC regression checks cover app switch, identical SAS, explicit dual approval, timeout, account change, and device-pin retention; physical iPhone verification remains separate.
+
 ### Added - Private atlas print layers (3.11.1148)
 
 - A private semantic atlas offers independent print-only selection of Hebrew, vocalized Hebrew, transliteration and Russian, including Russian alone. All 15 nonempty subsets are supported; an empty selection cannot print.
