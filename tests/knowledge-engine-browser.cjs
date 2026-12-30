@@ -24,14 +24,16 @@ const pageRow = { sha256, anchor, title, author: 'Fixture', text, physical: 42, 
   editionId: '12345678-1234-1234-1234-123456789abd' };
 const assets = new Set(['/js/knowledge/trust.mjs','/knowledge-setup.html', '/js/knowledge/setup.mjs', '/css/knowledge-setup.css', '/css/knowledge.css', '/css/knowledge-engine.css', '/css/knowledge-lesson.css',
   '/js/knowledge/catalog.mjs', '/js/knowledge/local-engine.mjs', '/js/knowledge/strings.mjs', '/js/knowledge/lesson.mjs',
-  '/js/knowledge/document-order-ui.mjs','/js/knowledge/document-plan.mjs']);
+  '/js/knowledge/document-order-ui.mjs','/js/knowledge/document-plan.mjs','/js/knowledge/whole-document-order.mjs']);
 
 async function scenario(browser, lang, width, mobile = false) {
   const context = await browser.newContext({
     viewport: { width, height: 850 }, colorScheme: lang === 'en' ? 'dark' : 'light',
     serviceWorkers: 'block', ...(mobile ? { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)' } : {})
   });
-  const calls = [], issues = [], lessons = [];
+  const calls = [], issues = [], lessons = [], documentWrites=[];
+  const documentRoot='/api/me/assistant/document-orders', docId='do_'+'1'.repeat(24);
+  let docParent=null;const staged=new Map();const parentReply=()=>({ok:true,id:docId,planId:docParent.plan.planId,status:docParent.status,received:staged.size,partsTotal:docParent.plan.chunks.length,counts:{WAITING:docParent.plan.chunks.length-staged.size,STAGED:docParent.status==='STAGING'?staged.size:0,QUEUED:docParent.status==='RUNNING'?staged.size:0},receipts:docParent.plan.chunks.map(chunk=>({chunkId:chunk.id,status:staged.has(chunk.id)?(docParent.status==='STAGING'?'STAGED':'QUEUED'):'WAITING'})),nextCursor:null});
   const alternate = 'טקסט חלופי <img src="/unselected">';
   let state = 'running', model = 'multilingual-e5-large-instruct', png, docPlanMode=false;
   const headers = { 'Access-Control-Allow-Origin': website, 'Access-Control-Allow-Methods': 'POST',
@@ -91,6 +93,28 @@ async function scenario(browser, lang, width, mobile = false) {
       if (action === 'reveal') return reply({});
       if (action === 'file') return route.fulfill({headers,contentType:'application/pdf',body:Buffer.from('%PDF-1.4\n%%EOF')});
       if (action === 'unpair') return reply({});
+    }
+    if(url.origin===website&&(name===documentRoot||name.startsWith(documentRoot+'/'))){
+      if(req.method()==='GET'){
+        if(name===documentRoot)return route.fulfill({json:{ok:true,orders:docParent?[parentReply()]:[]}});
+        assert.equal(name,documentRoot+'/'+docId);assert.ok(docParent);return route.fulfill({json:parentReply()});
+      }
+      assert.equal(req.method(),'POST');assert.equal(req.headers()['x-lp-csrf'],'fake-csrf');
+      const body=req.postDataJSON();documentWrites.push({name,body});
+      if(name===documentRoot){
+        assert.equal(docParent,null);assert.equal(body.confirmed,true);assert.equal(body.privateLesson,true);assert.equal(body.acceptGaps,false);
+        assert.equal(body.plan.ownerId,owner);assert.equal(body.plan.sha256,sha256);assert.equal(body.plan.documentId,pageRow.documentId);assert.equal(body.plan.editionId,pageRow.editionId);assert.equal(body.plan.count,1);
+        assert.equal(body.plan.chunks.length,1);assert.equal(body.plan.chunks[0].anchor,'pdf:1');assert.ok(!JSON.stringify(body.plan).includes(text),'manifest leaked source text');
+        docParent={plan:body.plan,status:'STAGING'};return route.fulfill({json:parentReply()});
+      }
+      assert.ok(docParent);assert.equal(docParent.status,'STAGING');
+      if(name===documentRoot+'/'+docId+'/parts'){
+        assert.equal(body.parts.length,1);const part=body.parts[0],chunk=docParent.plan.chunks[0];
+        assert.deepEqual(part,{chunkId:chunk.id,text});assert.equal(createHash('sha256').update(part.text).digest('hex'),chunk.excerptSha256);assert.equal(staged.has(part.chunkId),false);staged.set(part.chunkId,part.text);
+        return route.fulfill({json:parentReply()});
+      }
+      assert.equal(name,documentRoot+'/'+docId+'/commit');assert.equal(body.planId,docParent.plan.planId);assert.equal(staged.size,docParent.plan.chunks.length);
+      docParent.status='RUNNING';return route.fulfill({json:parentReply()});
     }
     if (url.origin === website && name === '/api/me/assistant/orders' && req.method() === 'POST') {
       lessons.push(req.postDataJSON());
@@ -236,21 +260,20 @@ async function scenario(browser, lang, width, mobile = false) {
   await page.keyboard.press('Escape');
   await page.waitForSelector('#lessonDialog', { state: 'detached' });
   await page.click('#engineStudyDocument');
-  await page.waitForSelector('#documentOrderPlan input[type=checkbox]:visible');
-  assert.equal(lessons.length,1);
-  await page.locator('#documentOrderPlan input[type=checkbox]').first().check();
-  await page.click('#documentOrderConfirm');
-  await page.waitForSelector('#documentOrderPreview:visible');
-  await page.click('#documentOrderPreview');
-  await page.waitForSelector('#documentOrderQuote blockquote:visible');
-  assert.equal(lessons.length,1);
-  assert.equal(await page.textContent('#documentOrderQuote blockquote'),text);
-  await page.click('#documentOrderSend');
-  await page.waitForFunction(()=>document.querySelector('#documentOrderPlan')?.hidden===false);
-  assert.equal(lessons.length,2);
-  assert.equal(lessons[1].knowledge.anchor,'pdf:1');
-  assert.equal(lessons[1].text,text);
-  await page.evaluate(()=>document.querySelector('#documentOrderDialog').close());
+  await page.waitForSelector('#wholeDocumentApproval:visible');
+  await page.waitForFunction(()=>document.querySelector('#wholeDocumentSummary')?.textContent.includes('1')&&document.querySelector('#wholeDocumentStatus')?.textContent.length>0);
+  assert.equal(lessons.length,1);assert.equal(documentWrites.length,0);assert.equal(await page.isDisabled('#wholeDocumentConfirm'),true);
+  await page.locator('#wholeDocumentApproval').check();
+  await page.waitForSelector('#wholeDocumentConfirm:enabled');
+  assert.equal(documentWrites.length,0,'checking consent must not send text');
+  await page.click('#wholeDocumentConfirm');
+  await page.waitForFunction(()=>document.querySelector('#wholeDocumentCounts')?.textContent.includes('RUNNING'));
+  assert.equal(lessons.length,1,'whole order must use parent API rather than per-page legacy order');
+  assert.equal(documentWrites.length,3);assert.deepEqual(documentWrites.map(x=>x.name),[documentRoot,documentRoot+'/'+docId+'/parts',documentRoot+'/'+docId+'/commit']);
+  assert.equal(docParent.plan.chunks[0].anchor,'pdf:1');assert.equal(staged.get(docParent.plan.chunks[0].id),text);
+  assert.doesNotMatch(JSON.stringify(documentWrites),/unselected|Tesseract Fast|revisions/);
+  await page.click('#wholeDocumentClose');
+  await page.waitForSelector('#documentOrderDialog',{state:'detached'});
   docPlanMode=false;
   await page.click('#enginePrev');
   await page.waitForFunction(() => document.querySelector('#engineLocator').textContent.includes('41'));
