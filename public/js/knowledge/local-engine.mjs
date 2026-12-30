@@ -12,6 +12,10 @@ const LOCATOR = /^(pdf|txt|html|docx|epub)(:\d{1,10}){1,3}$/;
 const copy = `scope|Где искать|Search in|מיקום החיפוש
 browser|В браузере|Browser|בדפדפן
 pc|На этом ПК|This PC|במחשב הזה
+remote|Мой компьютер (удалённо)|My computer (remote)|המחשב שלי (מרחוק)
+remoteLoading|Подключение удалённого режима…|Opening remote reading…|פתיחת קריאה מרחוק…
+remoteRetry|Повторить|Try again|ניסיון נוסף
+remoteUnavailable|Удалённое чтение сейчас недоступно. Повторите позже.|Remote reading is unavailable right now. Try again later.|קריאה מרחוק אינה זמינה כרגע. נסו שוב מאוחר יותר.
 mobile|Библиотека компьютера доступна на самом ПК. Здесь можно искать в файлах устройства и открывать готовые уроки в Зале.|The PC library is available on the computer itself. Here you can search files on this device and open synced lessons in the Reading Room.|הספרייה במחשב זמינה רק במחשב עצמו. כאן אפשר לחפש בקבצים שבמכשיר ולפתוח שיעורים מסונכרנים בחדר הקריאה.
 pairTitle|Подключите библиотеку компьютера|Connect this computer’s library|חיבור הספרייה במחשב
 pairInfo|Запустите на этом ПК локальный поиск LinguistPro и введите показанный код. Он действует 10 минут. Если браузер запросит доступ к локальной сети, разрешите его для связи с этой программой.|Start LinguistPro local search on this PC and enter the code shown within 10 minutes. If your browser requests local network permission, allow it to connect to the app.|הפעילו את החיפוש המקומי של LinguistPro במחשב הזה והזינו את הקוד המוצג בתוך 10 דקות. אם הדפדפן מבקש גישה לרשת המקומית, אשרו כדי להתחבר לתוכנה.
@@ -170,10 +174,43 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
   const describe = e => t(Object.hasOwn(errorText, e.message) ? errorText[e.message] : 'badRequest');
   const mobile = navigator.userAgentData?.mobile || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
     || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  // A local-only user never loads or contacts the remote subsystem. Selecting
+  // this tab is the first explicit request to check remote availability.
+  let remoteController=null, remoteLoadEpoch=0, remoteLoading=null, remoteWanted=false;
+  function stopRemote({forget=false}={}){
+    remoteWanted=false;remoteLoadEpoch++;remoteLoading?.remove();remoteLoading=null;
+    if(forget){remoteController?.destroy();remoteController=null;}
+    else remoteController?.deactivate();
+  }
+  async function openRemote(){
+    remoteWanted=true;const e=++remoteLoadEpoch;remoteLoading?.remove();remoteLoading=null;
+    if(remoteController){remoteController.activate();return;}
+    remoteLoading=element('p',t('remoteLoading'),{role:'status',className:'engine-mobile'});root.append(remoteLoading);
+    try{
+      const {mountRemoteLibrary}=await import('./remote-ui.mjs');
+      if(e!==remoteLoadEpoch||!remoteWanted||!root.isConnected)return;
+      if(document.hidden)throw Error('hidden');
+      remoteLoading?.remove();remoteLoading=null;
+      remoteController=mountRemoteLibrary({root,owner,lang,verifyOwner});remoteController.activate();
+    }catch{if(e===remoteLoadEpoch&&remoteWanted&&remoteLoading){remoteLoading.textContent=t('remoteUnavailable')+' ';remoteLoading.append(button(t('remoteRetry'),'engineRemoteRetry',()=>openRemote()));}}
+  }
   if (mobile) {
-    root.append(element('p', t('mobile'), { className: 'engine-mobile' }));
-    return { paired: false, active: false, open: async () => false, search: async () => false,
-      destroy: () => root.replaceChildren() };
+    const note=element('p',t('mobile'),{className:'engine-mobile'});
+    const tabs=element('div','',{className:'engine-tabs',role:'group','aria-label':t('scope')});
+    const browser=button(t('browser'),'engineBrowser',()=>select('browser'));
+    const pc=button(t('pc'),'engineMobilePC',()=>select('pc'));
+    pc.disabled=true;pc.setAttribute('aria-label',t('pc')+' · '+t('mobile'));
+    const online=button(t('remote'),'engineRemote',()=>select('remote'));
+    let selected='';
+    function select(mode){
+      if(mode===selected)return;
+      selected=mode;browser.setAttribute('aria-pressed',String(mode==='browser'));pc.setAttribute('aria-pressed','false');online.setAttribute('aria-pressed',String(mode==='remote'));
+      note.hidden=mode==='remote';onChange(mode==='remote');
+      if(mode==='remote')openRemote();else stopRemote();
+    }
+    tabs.append(browser,pc,online);root.append(tabs,note);select('browser');
+    return {paired:false,get active(){return selected==='remote';},open:async()=>false,search:async()=>false,
+      destroy(){stopRemote({forget:true});root.replaceChildren();}};
   }
 
   // Erase the tab-only credential left by 3.11.1141 without reading it.
@@ -268,6 +305,7 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
       return post(action,values,signal,token);
     }
   }
+  let remoteButton=null,remoteSelected=false;
   const switcher = label(section(root, 'engine-tabs'), t('scope'));
   switcher.setAttribute('role', 'group');
   const browser = button(t('browser'), 'engineBrowser', () => activate(false));
@@ -516,7 +554,10 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
     message('');
   }
   function activate(value) {
-    if (destroyed || (panel.dataset.initialized && active === value)) return;
+    if(destroyed)return;
+    const wasRemote=remoteSelected;remoteSelected=false;remoteButton?.setAttribute('aria-pressed','false');
+    if(wasRemote)stopRemote();
+    if (!wasRemote && panel.dataset.initialized && active === value) return;
     panel.dataset.initialized = '1';
     active = value;
     panel.hidden = !value;
@@ -1018,12 +1059,17 @@ export async function connectLibrary({ lang = 'ru', owner, root, onChange = () =
   });
   document.addEventListener('visibilitychange',visibility);
   activate(!!device||new URLSearchParams(location.search).get('pc')==='1');
+  remoteButton=button(t('remote'),'engineRemote',()=>{
+    if(destroyed||remoteSelected)return;activate(false);remoteSelected=true;
+    browser.setAttribute('aria-pressed','false');pc.setAttribute('aria-pressed','false');remoteButton.setAttribute('aria-pressed','true');onChange(true);openRemote();
+  });remoteButton.setAttribute('aria-pressed','false');switcher.append(remoteButton);
   return {
     get active() { return active; },
     get paired() { return !!(token||device); },
     open, search,
     destroy({ forget = false } = {}) {
       destroyed = true;
+      stopRemote({forget:true});
       active = false;
       reset();
       document.removeEventListener('visibilitychange', visibility);

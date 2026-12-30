@@ -139,10 +139,12 @@ class BridgeContract(unittest.TestCase):
         self.bridge = Mock()
         self.library = Mock()
         self.save = Mock()
+        self.remote = Mock()
         mocks = [
             patch.dict(sys.modules, {'jobs': SimpleNamespace(Jobs=self.jobs),
                                      'bridge': SimpleNamespace(Bridge=self.bridge, Library=self.library),
-                                     'catalog_db': SimpleNamespace(atom=self.save)}),
+                                     'catalog_db': SimpleNamespace(atom=self.save),
+                                     'remote_worker': SimpleNamespace(RemoteWorker=self.remote)}),
             patch.object(Path, 'mkdir'),
             patch.object(ui.shutil, 'which', return_value='node'),
             patch.object(ui.subprocess, 'run', return_value=SimpleNamespace(stdout='v22.1.0')),
@@ -161,9 +163,11 @@ class BridgeContract(unittest.TestCase):
         self.library.assert_called_once_with(config.data, config.catalog, config.model, config.interpreter,
                                               device='cpu', ensure_jobs=window.jobs, source_root=BOOKS)
         self.assertEqual(config.device, 'cuda')
+        self.remote.return_value.enable.assert_not_called()
         self.save.assert_called_once_with(DATA / 'last-choice.json', ui.preferences(config, 'ru'))
         window.close(True)
         window.server.shutdown.assert_called_once()
+        self.remote.return_value.disable.assert_called_once()
         window.server.server_close.assert_called_once()
         window.jobs.stop.assert_not_called()
 
@@ -229,9 +233,12 @@ class WindowContract(unittest.TestCase):
                                                     public_key=None, sessions={}, code='synthetic', attempts=0,
                                                     issue=Mock(), revoke_all=Mock())
             session.library.status.return_value = {'state': 'running', 'done': 1, 'total': 2}
+            session.remote.snapshot.return_value = dict(state='off',pairs=[],phones=[],claimPending=False)
+            session.remote.has_remembered_grant.return_value=False
             window.start()
             window.poll()
             launch.assert_called_once()
+            session.remote.enable.assert_not_called()
             window.open_library()
             browser.open_new_tab.assert_called_once_with('https://linguistpro.kolosei.com/knowledge.html?pc=1')
             window.toggle()

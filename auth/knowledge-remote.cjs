@@ -1,0 +1,501 @@
+'use strict';
+// R1b: tightly scoped authenticated relay. Contents never leave memory.
+// Only public grants persist; restart drops all online state and sessions; PC must prove fresh restore.
+const crypto = require('node:crypto');
+const BASE='/api/knowledge-remote/v1';
+const roles=new Set(['owner','member','learner']);
+const TTL={claim:120_000,pair:120_000,session:600_000,idle:120_000,request:30_000,online:60_000};
+const MAX_PC=16, MAX_PHONE=3, MAX_QUEUE=8, MAX_NONCES=512;
+const PC_ROUTES=new Set(['/pc/claim-start','/pc/restore-challenge','/pc/restore','/pc/claim-approve','/pc/poll','/pc/event','/pc/revoke','/pc/suspend']);
+const BROWSER_ROUTES=new Set(['/claim','/devices','/pair/start','/pair/message','/pair/cancel','/poll','/session/start','/send','/revoke','/session/end']);
+const id=x=>typeof x==='string'&&/^[a-f0-9]{32}$/.test(x);
+const hash=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+const sha=x=>crypto.createHash('sha256').update(x).digest('hex');
+const binding=x=>sha('LinguistPro library/'+x);
+const randomId=()=>crypto.randomBytes(16).toString('hex');
+const same=(a,b)=>typeof a==='string'&&typeof b==='string'&&Buffer.byteLength(a)===Buffer.byteLength(b)&&crypto.timingSafeEqual(Buffer.from(a),Buffer.from(b));
+const bytes=(s,min,max=min)=>{if(typeof s!=='string'||s.length>Math.ceil(max*4/3)||!/^[A-Za-z0-9_-]+$/.test(s))return false;const v=Buffer.from(s,'base64url');return v.length>=min&&v.length<=max&&v.toString('base64url')===s;};
+function shape(o,required,optional=[]){
+  if(!o||typeof o!=='object'||Array.isArray(o)||Object.getPrototypeOf(o)!==Object.prototype)return false;
+  const keys=Object.keys(o);return required.every(k=>Object.hasOwn(o,k))&&keys.every(k=>required.includes(k)||optional.includes(k));
+}
+function pub(o){
+  if(!shape(o,['kty','crv','x','y'])||o.kty!=='EC'||o.crv!=='P-256'||!bytes(o.x,32)||!bytes(o.y,32))return null;
+  try{return crypto.createPublicKey({key:o,format:'jwk'});}catch{return null;}
+}
+function error(status,error='KR_INVALID'){return {status,body:{ok:false,error}};}
+function ok(body={}){return {status:200,body:{ok:true,...body}};}
+function verify(key,raw,sig){return bytes(sig,64)&&crypto.verify('sha256',raw,{key,dsaEncoding:'ieee-p1363'},Buffer.from(sig,'base64url'));}
+function createRelay({enabled=()=>false,allowedAccounts=()=>[],sessionActive=async()=>false,clock=()=>Date.now(),registry=null}={}){
+  const pcs=new Map(), rate=new Map(),claimReplay=new Map(),traffic=new Map(),restoreChallenges=new Map(),restoreReplay=new Map();
+  const now=()=>clock();
+  function enabledAccount(user){return enabled()===true&&typeof user==='string'&&allowedAccounts().includes(user);}
+  function clear(){pcs.clear();rate.clear();claimReplay.clear();traffic.clear();restoreChallenges.clear();restoreReplay.clear();}
+  function purge(){
+    const t=now();
+    for(const [k,v] of claimReplay)if(v<=t)claimReplay.delete(k);
+    for(const [k,v] of restoreReplay)if(v<=t)restoreReplay.delete(k);
+    for(const [k,v] of restoreChallenges)if(v.expires<=t)restoreChallenges.delete(k);
+    for(const [k,v] of rate)if(v.until<=t)rate.delete(k);
+    for(const [k,v] of traffic)if(v.until<=t)traffic.delete(k);
+    for(const [pcId,pc] of pcs){
+      if(!enabledAccount(pc.accountId)||(!pc.enabled&&pc.claimExpiry<=t)||pc.deadline<=t){pcs.delete(pcId);continue;}
+      for(const [n,expires] of pc.nonces)if(expires<=t)pc.nonces.delete(n);
+      for(const [phoneId,phone] of pc.phones){
+        if(!phone.approved&&phone.expiry<=t){pc.phones.delete(phoneId);continue;}
+        if(phone.session&&(phone.session.expires<=t||phone.session.last+TTL.idle<=t))phone.session=null;
+        if(phone.session)for(const [rid,r] of phone.session.requests)if(r.expires<=t)phone.session.requests.delete(rid);
+        phone.queue=phone.queue.filter(e=>e.expires>t&&(!e.sessionId||phone.session?.id===e.sessionId));
+      }
+      pc.queue=pc.queue.filter(e=>e.expires>t&&(!e.phoneId||pc.phones.has(e.phoneId))&&(!e.sessionId||pc.phones.get(e.phoneId)?.session?.id===e.sessionId));
+    }
+  }
+  function allowedRate(key,max=120,window=60_000){
+    if(typeof key!=='string'||key.length>200)return false;
+    const t=now();let b=rate.get(key);
+    if(!b||b.until<=t){if(rate.size>=4096)return false;b={n:0,until:t+window};rate.set(key,b);}
+    if(b.n>=max)return false;b.n++;return true;
+  }
+  function allowedTraffic(key,n){
+    const t=now();let b=traffic.get(key);if(!b||b.until<=t){if(traffic.size>=64)return false;b={n:0,until:t+60_000};traffic.set(key,b);}
+    if(b.n+n>10*1024*1024)return false;b.n+=n;return true;
+  }
+  function accountFor(s){return allowedAccounts().find(a=>binding(a)===s);}
+  function getPc(pcId,account){const p=pcs.get(pcId);return p&&p.accountId===account?p:null;}
+  const alive=(pc,phone)=>pcs.get(pc.id)===pc&&(!phone||pc.phones.get(phone.id)===phone);
+  function enqueue(queue,kind,payload,{phoneId,sessionId,sid,expires=now()+TTL.pair}={}){
+    if(queue.length>=MAX_QUEUE)return false;
+    const size=Buffer.byteLength(JSON.stringify(payload),'utf8');
+    const queueBytes=q=>q.reduce((n,e)=>n+e.size,0);
+    let total=0;for(const pc of pcs.values()){total+=queueBytes(pc.queue);for(const p of pc.phones.values())total+=queueBytes(p.queue);}
+    if(size+queueBytes(queue)>2*1024*1024||size+total>16*1024*1024)return false;
+    queue.push({eventId:randomId(),kind,payload,phoneId,sessionId,sid,expires,size});return true;
+  }
+  function exposed(e){return {eventId:e.eventId,kind:e.kind,payload:e.payload};}
+  async function validSession(pc,sid){try{return !!sid&&await sessionActive(pc.accountId,sid)===true;}catch{return false;}}
+  function invalidateSid(pc,sid){
+    if(!sid)return;pc.queue=pc.queue.filter(e=>e.sid!==sid);
+    for(const [id,p] of pc.phones){
+      if(!p.approved&&p.sid===sid){pc.phones.delete(id);enqueue(pc.queue,'pair-cancel',{pcId:pc.id,phoneId:p.id,pairId:p.pairId},{expires:now()+TTL.request});continue;}
+      if(p.session?.sid===sid){
+        const old=p.session;p.session=null;enqueue(pc.queue,'session-end',{pcId:pc.id,phoneId:p.id,sessionId:old.id},{phoneId:p.id,expires:now()+TTL.request});
+      }
+      p.queue=p.queue.filter(e=>e.sid!==sid);
+    }
+  }
+  const online=pc=>pc.lastSeen+TTL.online>now();
+  function revoke(pc,phoneId){
+    pc.generation++;
+    if(phoneId)pc.phones.delete(phoneId);else pc.enabled=false;
+    pc.queue=[];for(const [id,p] of pc.phones){if(!p.approved){pc.phones.delete(id);continue;}p.session=null;p.queue=[];}
+    if(phoneId)enqueue(pc.queue,'revoked',{generation:pc.generation,phoneId},{expires:now()+TTL.online});
+    if(!phoneId){pc.phones.clear();pcs.delete(pc.id);}
+  }
+  function challenge(path,pcId,headers,raw,key,pc){
+    const ts=headers.ts,nonce=headers.nonce,sig=headers.sig;
+    if(!/^(?:0|[1-9][0-9]{0,11})$/.test(ts||'')||Math.abs(Number(ts)*1000-now())>60_000||!bytes(nonce,16)||!key||!raw||!Buffer.isBuffer(raw))return false;
+    if(pc&&(pc.nonces.has(nonce)||pc.nonces.size>=MAX_NONCES))return false;
+    const message=Buffer.from(['LP-KR-POP1','POST',BASE+path,pcId,ts,nonce,sha(raw)].join('\n'),'utf8');
+    if(!verify(key,message,sig))return false;
+    if(pc)pc.nonces.set(nonce,now()+120_000);
+    return true;
+  }
+  let chain=Promise.resolve(),pending=0;
+  async function handle(input){
+    if(pending>=64)return error(429,'KR_BUSY');pending++;
+    const result=chain.then(async()=>{try{return await dispatch(input);}catch{clear();return error(503,'KR_UNAVAILABLE');}});
+    chain=result.catch(()=>{});try{return await result;}finally{pending--;}
+  }
+  const sameKey=(a,b)=>a&&b&&a.x===b.x&&a.y===b.y&&a.kty===b.kty&&a.crv===b.crv;
+  function durableMatches(pc,grant){return !!grant&&pc.accountId===grant.accountId&&pc.profileId===grant.profileId&&pc.generation===grant.generation&&sameKey(pc.publicKey,grant.publicKey)
+    && [...pc.phones.values()].filter(p=>p.approved).every(p=>grant.phones.some(q=>p.id===q.phoneId&&sameKey(p.key,q.phoneSigningKey)))
+    && grant.phones.every(q=>pc.phones.get(q.phoneId)?.approved);}
+  async function dispatch({path,body:b,rawBody,headers={},auth,ip='local'}){
+    if(enabled()!==true){clear();return error(404,'KR_DISABLED');}
+    purge();
+    if(registry&&!await registry.ready()){clear();return error(503,'KR_UNAVAILABLE');}
+    if(!allowedRate('ip:'+String(ip),240))return error(429,'KR_RATE');
+    const isPc=PC_ROUTES.has(path);
+    if(!isPc&&!BROWSER_ROUTES.has(path))return error(404);
+    if(!b||typeof b!=='object'||Array.isArray(b))return error(400);
+    if(rawBody&&rawBody.length>(path==='/pc/event'?360*1024:16*1024))return error(413,'KR_SIZE');
+    const account=auth?.user?.id,sid=auth?.session?.id;
+    if(!isPc){
+      if(!account||!sid||!roles.has(auth?.user?.role))return error(401,'KR_AUTH');
+      if(!enabledAccount(account))return error(404);
+      if(!allowedRate('account:'+account,180))return error(429,'KR_RATE');
+    }
+    let pc,grant;
+    if(isPc){
+      const pcId=headers.pcId;
+      if(!id(pcId))return error(401,'KR_PROOF');
+      if(path==='/pc/restore-challenge'||path==='/pc/restore'||(path==='/pc/revoke'&&Object.hasOwn(b,'challenge'))){
+        if(!registry)return error(404);
+        const required=['pcId','profileId','accountBinding','generation'];
+        if(path!=='/pc/restore-challenge')required.push('challenge');
+        if(!shape(b,required,path==='/pc/revoke'?['phoneId']:[])||b.pcId!==pcId||!id(b.profileId)||!hash(b.accountBinding)||
+           !Number.isSafeInteger(b.generation)||b.generation<1||(path!=='/pc/restore-challenge'&&!bytes(b.challenge,32))||(b.phoneId!==undefined&&!id(b.phoneId)))return error(400);
+        grant=await registry.get(pcId);
+        if(!grant||!enabledAccount(grant.accountId)||grant.accountBinding!==b.accountBinding||grant.profileId!==b.profileId||
+          b.generation>grant.generation||restoreReplay.has(pcId+headers.nonce)||pcs.get(pcId)?.nonces.has(headers.nonce)||restoreReplay.size>=512||
+          !challenge(path,pcId,headers,rawBody,pub(grant.publicKey),null))return error(401,'KR_PROOF');
+        restoreReplay.set(pcId+headers.nonce,now()+120_000);
+        if(path==='/pc/restore-challenge'){
+          if(!allowedRate('restore:'+pcId,10)||restoreChallenges.size>=MAX_PC&&!restoreChallenges.has(pcId))return error(429,'KR_RATE');
+          const value=crypto.randomBytes(32).toString('base64url');
+          restoreChallenges.set(pcId,{value,generation:grant.generation,offered:b.generation,expires:now()+60_000});
+          return ok({challenge:value});
+        }
+        const saved=restoreChallenges.get(pcId);
+        if(!saved||saved.expires<=now()||saved.generation!==grant.generation||saved.offered!==b.generation||!same(saved.value,b.challenge))return error(401,'KR_PROOF');
+        restoreChallenges.delete(pcId);
+        if(path==='/pc/revoke'){
+          if(b.phoneId&&!grant.phones.some(q=>q.phoneId===b.phoneId))return error(404);
+          if(!await registry.revoke(pcId,grant.accountId,grant.generation,b.phoneId))return error(409,'KR_GRANT');
+          const live=pcs.get(pcId);if(live&&durableMatches(live,grant))revoke(live,b.phoneId);else pcs.delete(pcId);
+          return ok({generation:grant.generation+1});
+        }
+        if(!pcs.has(pcId)&&pcs.size>=MAX_PC)return error(409,'KR_LIMIT');
+        const t=now();
+        pc={id:pcId,profileId:grant.profileId,accountId:grant.accountId,accountBinding:grant.accountBinding,
+            publicKey:grant.publicKey,key:pub(grant.publicKey),enabled:true,generation:grant.generation,
+            deadline:t+24*60*60_000,lastSeen:t,nonces:new Map([[headers.nonce,t+120_000]]),phones:new Map(),queue:[]};
+        for(const q of grant.phones){
+          if(!id(q.phoneId)||!pub(q.phoneSigningKey))return error(503,'KR_UNAVAILABLE');
+          pc.phones.set(q.phoneId,{id:q.phoneId,key:q.phoneSigningKey,approved:true,sid:null,queue:[],session:null,usedSessions:new Set()});
+        }
+        pcs.set(pcId,pc);
+        return ok({generation:pc.generation,phones:grant.phones});
+      }
+      if(path==='/pc/claim-start'){
+        if(!shape(b,['pcId','profileId','accountBinding','publicKey','claimHash'])||b.pcId!==pcId||!id(b.profileId)||!hash(b.accountBinding)||!hash(b.claimHash))return error(400);
+        const owner=accountFor(b.accountBinding),key=pub(b.publicKey);
+        if(!allowedRate('start:'+String(ip),10,600_000))return error(429,'KR_RATE');
+        if(!owner||!challenge(path,pcId,headers,rawBody,key,null))return error(401,'KR_PROOF');
+        if(claimReplay.has(pcId+headers.nonce)||claimReplay.size>=512)return error(401,'KR_PROOF');
+        if((registry&&await registry.get(pcId))||pcs.has(pcId)||pcs.size>=MAX_PC||[...pcs.values()].filter(p=>p.accountId===owner).length>=3)return error(409,'KR_LIMIT');
+        const claimId=randomId(),t=now();
+        pc={id:pcId,profileId:b.profileId,accountId:owner,accountBinding:b.accountBinding,publicKey:b.publicKey,key,
+          claimHash:b.claimHash,claimId,claimExpiry:t+TTL.claim,deadline:t+24*60*60_000,enabled:false,generation:1,
+          claimSid:null,lastSeen:t,nonces:new Map([[headers.nonce,t+120_000]]),phones:new Map(),queue:[]};
+        claimReplay.set(pcId+headers.nonce,t+120_000);pcs.set(pcId,pc);return ok({claimId});
+      }
+      pc=pcs.get(pcId);
+      if(registry&&pc?.enabled&&!durableMatches(pc,await registry.get(pcId))){pcs.delete(pcId);return error(401,'KR_PROOF');}
+      if(!pc||restoreReplay.has(pcId+headers.nonce)||!enabledAccount(pc.accountId)||!challenge(path,pcId,headers,rawBody,pc.key,pc))return error(401,'KR_PROOF');
+      if(!allowedRate('pc:'+pc.id,180))return error(429,'KR_RATE');
+      pc.lastSeen=now();
+    }else if(path!=='/devices'){
+      if(!id(b.pcId))return error(400);
+      pc=getPc(b.pcId,account);
+      if(registry){grant=await registry.get(b.pcId);if(grant?.accountId!==account)grant=null;
+        if(pc?.enabled&&!durableMatches(pc,grant)){pcs.delete(pc.id);pc=null;}
+      }
+      if(!pc&&!(path==='/revoke'&&grant))return grant?error(409,'KR_OFFLINE'):error(404);
+    }
+    switch(path){
+      case '/devices':
+        if(!shape(b,[]))return error(400);
+        if(registry){
+          const list=await registry.list(account);
+          return ok({devices:list.map(g=>{const p=pcs.get(g.pcId);return {pcId:g.pcId,profileId:g.profileId,
+            online:!!p&&durableMatches(p,g)&&online(p),enabled:true,publicKey:g.publicKey,generation:g.generation};})});
+        }
+        return ok({devices:[...pcs.values()].filter(p=>p.accountId===account&&p.enabled).map(p=>({
+          pcId:p.id,profileId:p.profileId,online:online(p),enabled:p.enabled,publicKey:p.publicKey,generation:p.generation}))});
+      case '/claim': {
+        if(!shape(b,['pcId','claimId','claimSecret'])||!id(b.claimId)||!bytes(b.claimSecret,32))return error(400);
+        if(pc.enabled||pc.claimSid||pc.claimExpiry<=now()||b.claimId!==pc.claimId||!same(sha(Buffer.from(b.claimSecret,'base64url')),pc.claimHash))return error(404);
+        if(!allowedRate('claim:'+account,3,600_000))return error(429,'KR_RATE');
+        if(!enqueue(pc.queue,'claim',{claimId:pc.claimId,accountBinding:pc.accountBinding},{sid,expires:pc.claimExpiry}))return error(429,'KR_QUEUE');
+        pc.claimSid=sid;pc.claimHash=null;return ok();
+      }
+      case '/pc/claim-approve':{
+        if(!shape(b,['claimId'])||!id(b.claimId))return error(400);
+        if(pc.enabled||!pc.claimSid||pc.claimId!==b.claimId||pc.claimExpiry<=now())return error(404);
+        const valid=await validSession(pc,pc.claimSid);
+        if(!valid||!alive(pc)||pc.enabled||pc.claimExpiry<=now()){if(!valid&&alive(pc))invalidateSid(pc,pc.claimSid);return error(404);}
+        if(registry&&!await registry.grantPc(pc))return error(409,'KR_GRANT');
+        pc.enabled=true;pc.claimId=null;pc.claimSid=null;pc.claimHash=null;pc.queue=[];
+        return ok({generation:pc.generation,accountBinding:pc.accountBinding});
+      }
+      case '/pc/suspend':{
+        if(!shape(b,[])||!pc.enabled)return error(400);
+        pcs.delete(pc.id);restoreChallenges.delete(pc.id);return ok({generation:pc.generation});
+      }
+      case '/pc/poll':{
+        if(!shape(b,[]))return error(400);
+        // Only release requests for browser sessions still live, and re-check the
+        // registry after any await, so concurrent revoke cannot release payload.
+        const snapshot=pc.queue.slice(),generation=pc.generation,events=[];
+        for(const e of snapshot){
+          if(!['revoked','session-end','pair-cancel'].includes(e.kind)&&!await validSession(pc,e.sid)){if(alive(pc))invalidateSid(pc,e.sid);continue;}
+          if(!alive(pc)||pc.generation!==generation)return error(404);
+          if(!pc.queue.includes(e)||e.expires<=now())continue;
+          if(e.sessionId&&pc.phones.get(e.phoneId)?.session?.id!==e.sessionId)continue;
+          events.push(e);
+        }
+        if(!alive(pc)||pc.generation!==generation)return error(404);
+        // Remove only this snapshot (new concurrent enqueue remains). No retry
+        // of ciphertext under the same nonce/counter; client must renegotiate.
+        const fresh=events.filter(e=>pc.queue.includes(e)&&e.expires>now()&&(!e.sessionId||pc.phones.get(e.phoneId)?.session?.id===e.sessionId));
+        pc.queue=pc.queue.filter(e=>!snapshot.includes(e));
+        return {...ok({generation:pc.generation,events:fresh.map(exposed)}),lease:{pcId:pc.id,generation:pc.generation,events:fresh}};
+      }
+      case '/pair/start':{
+        if(!shape(b,['pcId','phoneId','phoneSigningKey','phoneCommit'])||!id(b.phoneId)||!pub(b.phoneSigningKey)||!hash(b.phoneCommit))return error(400);
+        if(!pc.enabled||!online(pc)||pc.phones.has(b.phoneId)||pc.phones.size>=MAX_PHONE)return error(409,'KR_NOT_READY');
+        if(!allowedRate('pair:'+pc.id,3,600_000))return error(429,'KR_RATE');
+        const pairId=randomId(),expiry=now()+TTL.pair;
+        const phone={id:b.phoneId,key:b.phoneSigningKey,pairId,expiry,sid,approved:false,phase:'start',phoneCommit:b.phoneCommit,queue:[],session:null};
+        const payload={pcId:pc.id,profileId:pc.profileId,accountBinding:pc.accountBinding,phoneId:phone.id,pairId,
+          phoneSigningKey:b.phoneSigningKey,phoneCommit:b.phoneCommit,generation:pc.generation};
+        if(!enqueue(pc.queue,'pair-start',payload,{phoneId:phone.id,sid,expires:expiry}))return error(429,'KR_QUEUE');
+        pc.phones.set(phone.id,phone);return ok({pairId});
+      }
+      case '/pair/cancel':{
+        if(!shape(b,['pcId','phoneId','pairId'])||!id(b.phoneId)||!id(b.pairId))return error(400);
+        const p=pc.phones.get(b.phoneId);if(!p||p.approved||p.sid!==sid||p.pairId!==b.pairId)return error(404);
+        pc.phones.delete(p.id);pc.queue=pc.queue.filter(e=>e.phoneId!==p.id);
+        enqueue(pc.queue,'pair-cancel',{pcId:pc.id,phoneId:p.id,pairId:p.pairId},{expires:now()+TTL.request});
+        return ok();
+      }
+      case '/poll': {
+        if(!shape(b,['pcId','phoneId'])||!id(b.phoneId))return error(400);
+        const p=pc.phones.get(b.phoneId);
+        if(!pc.enabled||!p||((p.session?.sid||p.sid)!==sid))return error(404);
+        if(!online(pc))return error(409,'KR_OFFLINE');
+        const events=p.queue.splice(0).filter(e=>e.expires>now()&&(!e.sessionId||p.session?.id===e.sessionId));
+        return {...ok({events:events.map(exposed)}),lease:{pcId:pc.id,phoneId:p.id,generation:pc.generation,sid,events}};
+      }
+      case '/revoke':
+      case '/pc/revoke':{
+        const req=path==='/revoke'?['pcId']:[];
+        if(!shape(b,req,['phoneId'])||(b.phoneId!==undefined&&!id(b.phoneId)))return error(400);
+        if(registry){
+          const durable=grant||await registry.get(pc.id);
+          if(!durable||durable.accountId!==(pc?.accountId||account)||(b.phoneId&&!durable.phones.some(p=>p.phoneId===b.phoneId)))return error(404);
+          if(!await registry.revoke(durable.pcId,durable.accountId,durable.generation,b.phoneId))return error(409,'KR_GRANT');
+          if(pc)revoke(pc,b.phoneId);restoreChallenges.delete(durable.pcId);return ok({generation:durable.generation+1});
+        }
+        if(b.phoneId&&!pc.phones.has(b.phoneId))return error(404);
+        revoke(pc,b.phoneId);return ok({generation:pc.generation});
+      }
+      default: return await forward(path,pc,b,sid);
+    }
+  }
+  const sign=(key,arr,sig)=>{try{return verify(pub(key),Buffer.from(JSON.stringify(arr),'utf8'),sig);}catch{return false;}};
+  function commit(pc,p,role,ephemeralPub,salt){
+    const key=role==='phone'?p.key:pc.publicKey;
+    return sha(JSON.stringify(['LP-KR-COMMIT1',role,pc.id,pc.profileId,p.id,key.x,key.y,ephemeralPub.x,ephemeralPub.y,salt]));
+  }
+  function pairingTranscript(pc,p){
+    return ['LP-KR-PAIR1',pc.accountBinding,pc.id,pc.profileId,p.id,p.pairId,pc.generation,p.key.x,p.key.y,pc.publicKey.x,pc.publicKey.y,
+      p.phoneCommit,p.pcCommit,p.phoneEphemeral.x,p.phoneEphemeral.y,p.phoneSalt,p.pcEphemeral.x,p.pcEphemeral.y,p.pcSalt];
+  }
+  function sessionStartTranscript(pc,p,s){
+    return ['LP-KR-SESSION-START1',pc.accountBinding,pc.id,pc.profileId,p.id,s.id,pc.generation,s.expiresAt,s.phoneEphemeral.x,s.phoneEphemeral.y,s.phoneNonce];
+  }
+  function sessionTranscript(pc,p,s,ep,nonce){
+    return ['LP-KR-SESSION1',pc.accountBinding,pc.id,pc.profileId,p.id,s.id,pc.generation,s.expiresAt,
+      s.phoneEphemeral.x,s.phoneEphemeral.y,s.phoneNonce,ep.x,ep.y,nonce];
+  }
+  async function forward(path,pc,b,sid){
+    if(!pc.enabled||!id(b.phoneId))return error(404);
+    if(path!=='/session/end'&&!online(pc))return error(409,'KR_OFFLINE');
+    const p=pc.phones.get(b.phoneId);if(!p)return error(404);
+    const generation=pc.generation;
+    const isPc=path==='/pc/event', kind=b.kind;
+    if(isPc&&(!shape(b,['kind','pcId','phoneId','payload'],['pairId','sessionId','requestId'])||b.pcId!==pc.id))return error(400);
+    const sessionKind=['session-accept','response'].includes(kind);
+    if(isPc){
+      const liveSid=sessionKind?p.session?.sid:p.sid;
+      if(!await validSession(pc,liveSid)){if(alive(pc))invalidateSid(pc,liveSid);return error(404);}
+      if(!alive(pc,p)||pc.generation!==generation||(sessionKind?p.session?.sid:p.sid)!==liveSid)return error(404);
+    }
+    if(path==='/pair/message'||(isPc&&!sessionKind)){
+      if(path==='/pair/message'&&(!shape(b,['pcId','phoneId','pairId','kind','payload'])||sid!==p.sid))return error(404);
+      if(!id(b.pairId)||b.pairId!==p.pairId||p.approved||p.rejected||p.expiry<=now())return error(404);
+      if(isPc&&(b.sessionId!==undefined||b.requestId!==undefined))return error(400);
+      const payload=b.payload;
+      if(kind==='pc-commit'&&isPc&&p.phase==='start'&&shape(payload,['pcCommit'])&&hash(payload.pcCommit)){
+        if(!enqueue(p.queue,kind,{pcId:pc.id,phoneId:p.id,pairId:p.pairId,pcCommit:payload.pcCommit},{sid:p.sid,expires:p.expiry}))return error(429,'KR_QUEUE');
+        p.pcCommit=payload.pcCommit;p.phase='pc-commit';return ok();
+      }
+      if((kind==='phone-reveal'&&!isPc&&p.phase==='pc-commit')||(kind==='pc-reveal'&&isPc&&p.phase==='phone-reveal')){
+        const role=isPc?'pc':'phone';
+        if(!shape(payload,['ephemeralPub','salt'])||!pub(payload.ephemeralPub)||!bytes(payload.salt,32)||
+           !same(commit(pc,p,role,payload.ephemeralPub,payload.salt),p[role+'Commit']))return error(400);
+        const event={pcId:pc.id,phoneId:p.id,pairId:p.pairId,ephemeralPub:payload.ephemeralPub,salt:payload.salt};
+        if(!enqueue(isPc?p.queue:pc.queue,kind,event,{phoneId:p.id,sid:p.sid,expires:p.expiry}))return error(429,'KR_QUEUE');
+        p[role+'Ephemeral']=payload.ephemeralPub;p[role+'Salt']=payload.salt;p.phase=kind;return ok();
+      }
+      if(((kind==='phone-confirm'&&!isPc)||(kind==='pc-confirm'&&isPc))&&p.phase==='pc-reveal'){
+        if(!shape(payload,['signature'])||!sign(isPc?pc.publicKey:p.key,pairingTranscript(pc,p),payload.signature)||
+          (isPc?p.pcConfirmed:p.phoneConfirmed))return error(400);
+        const queue=isPc?p.queue:pc.queue;
+        if(!enqueue(queue,kind,{pcId:pc.id,phoneId:p.id,pairId:p.pairId,signature:payload.signature},
+            {phoneId:p.id,sid:p.sid,expires:p.expiry}))return error(429,'KR_QUEUE');
+        if(registry&&(isPc?p.phoneConfirmed:p.pcConfirmed)&&!await registry.grantPhone(pc,p)){queue.pop();return error(409,'KR_GRANT');}
+        if(isPc)p.pcConfirmed=true;else p.phoneConfirmed=true;
+        p.approved=!!(p.pcConfirmed&&p.phoneConfirmed);
+        if(p.approved)p.usedSessions=new Set();
+        return ok({approved:p.approved});
+      }
+      if(kind==='pair-reject'&&isPc&&shape(payload,[])){
+        p.rejected=true;p.expiry=now()+TTL.pair;p.queue=[];pc.queue=pc.queue.filter(e=>e.phoneId!==p.id);
+        enqueue(p.queue,kind,{pcId:pc.id,phoneId:p.id,pairId:p.pairId},{sid:p.sid,expires:p.expiry});return ok();
+      }
+      return error(409,'KR_PAIR_STATE');
+    }
+    if(!p.approved)return error(404);
+    if(path==='/session/start'){
+      if(!shape(b,['pcId','phoneId','sessionId','ephemeralPub','phoneNonce','phoneSig','expiresAt'])||
+          !id(b.sessionId)||!pub(b.ephemeralPub)||!bytes(b.phoneNonce,32)||!Number.isSafeInteger(b.expiresAt)||
+          b.expiresAt*1000<=now()||b.expiresAt*1000>now()+TTL.session||p.usedSessions.has(b.sessionId)||p.usedSessions.size>=2048)return error(400);
+      const s={id:b.sessionId,sid,expiresAt:b.expiresAt,expires:b.expiresAt*1000,last:now(),accepted:false,
+        phoneEphemeral:b.ephemeralPub,phoneNonce:b.phoneNonce,inSeq:0,outSeq:0,requests:new Map(),seenRequests:new Set()};
+      if(!sign(p.key,sessionStartTranscript(pc,p,s),b.phoneSig))return error(401,'KR_PROOF');
+      // Never carry encrypted messages from a replaced session.
+      const old=p.session;pc.queue=pc.queue.filter(e=>e.phoneId!==p.id||!e.sessionId);p.queue=[];
+      if(old){p.session=null;enqueue(pc.queue,'session-end',{pcId:pc.id,phoneId:p.id,sessionId:old.id},{phoneId:p.id,expires:now()+TTL.request});}
+      if(!enqueue(pc.queue,'session-start',{pcId:pc.id,profileId:pc.profileId,accountBinding:pc.accountBinding,phoneId:p.id,sessionId:s.id,
+        generation:pc.generation,ephemeralPub:b.ephemeralPub,phoneNonce:b.phoneNonce,phoneSig:b.phoneSig,expiresAt:b.expiresAt},
+        {phoneId:p.id,sessionId:s.id,sid,expires:Math.min(s.expires,now()+TTL.request)}))return error(429,'KR_QUEUE');
+      p.session=s;p.usedSessions.add(s.id);return ok();
+    }
+    const s=p.session;
+    if(!s||s.id!==b.sessionId||s.expires<=now()||s.last+TTL.idle<=now()||(!isPc&&sid!==s.sid)||!id(b.sessionId))return error(404);
+    if(path==='/session/end'){
+      if(!shape(b,['pcId','phoneId','sessionId']))return error(400);
+      p.session=null;p.queue=[];pc.queue=pc.queue.filter(e=>e.phoneId!==p.id||!e.sessionId);
+      enqueue(pc.queue,'session-end',{pcId:pc.id,phoneId:p.id,sessionId:s.id},{phoneId:p.id,expires:now()+TTL.request});return ok();
+    }
+    if(isPc&&kind==='session-accept'){
+      if(s.accepted||b.pairId!==undefined||b.requestId!==undefined||!shape(b.payload,['ephemeralPub','pcNonce','pcSig'])||
+        !pub(b.payload.ephemeralPub)||!bytes(b.payload.pcNonce,32)||!sign(pc.publicKey,sessionTranscript(pc,p,s,b.payload.ephemeralPub,b.payload.pcNonce),b.payload.pcSig))return error(400);
+      const payload={pcId:pc.id,phoneId:p.id,sessionId:s.id,...b.payload,generation:pc.generation,expiresAt:s.expiresAt};
+      if(!enqueue(p.queue,kind,payload,{phoneId:p.id,sessionId:s.id,sid:s.sid,expires:Math.min(s.expires,now()+TTL.request)}))return error(429,'KR_QUEUE');
+      s.accepted=true;s.last=now();return ok();
+    }
+    if(!s.accepted)return error(409,'KR_SESSION_PENDING');
+    if(path==='/send'){
+      if(!shape(b,['pcId','phoneId','sessionId','requestId','seq','ciphertext'])||!id(b.requestId)||b.seq!==s.inSeq||
+        !bytes(b.ciphertext,16,12*1024)||s.requests.size>=MAX_QUEUE||s.seenRequests.has(b.requestId)||s.seenRequests.size>=4096||
+        !Number.isSafeInteger(b.seq))return error(400);
+      if(!allowedTraffic(pc.id,Buffer.byteLength(b.ciphertext)))return error(429,'KR_RATE');
+      const expires=Math.min(s.expires,now()+TTL.request);
+      if(!enqueue(pc.queue,'request',b,{phoneId:p.id,sessionId:s.id,sid:s.sid,expires}))return error(429,'KR_QUEUE');
+      s.requests.set(b.requestId,{expires});s.seenRequests.add(b.requestId);s.inSeq++;s.last=now();return ok();
+    }
+    if(isPc&&kind==='response'){
+      if(b.pairId!==undefined||!id(b.requestId)||!shape(b.payload,['seq','ciphertext'])||b.payload.seq!==s.outSeq||
+        !Number.isSafeInteger(b.payload.seq)||!bytes(b.payload.ciphertext,16,256*1024))return error(400);
+      const request=s.requests.get(b.requestId);if(!request||request.expires<=now())return error(404);
+      if(!allowedTraffic(pc.id,Buffer.byteLength(b.payload.ciphertext)))return error(429,'KR_RATE');
+      const payload={pcId:pc.id,phoneId:p.id,sessionId:s.id,requestId:b.requestId,...b.payload};
+      if(!enqueue(p.queue,kind,payload,{phoneId:p.id,sessionId:s.id,sid:s.sid,expires:request.expires}))return error(429,'KR_QUEUE');
+      s.requests.delete(b.requestId);s.outSeq++;s.last=now();return ok();
+    }
+    return error(400);
+  }
+
+  function canDeliver(result){
+    if(!result.lease)return true;const l=result.lease,pc=pcs.get(l.pcId);
+    if(!pc||pc.generation!==l.generation||!enabledAccount(pc.accountId))return false;
+    if(l.phoneId){const p=pc.phones.get(l.phoneId);if(!p||(p.session?.sid||p.sid)!==l.sid)return false;}
+    return l.events.every(e=>e.expires>now()&&(!e.phoneId||pc.phones.has(e.phoneId))&&(!e.sessionId||pc.phones.get(e.phoneId)?.session?.id===e.sessionId));
+  }
+  return {handle,clear,purge,allowedRate,canDeliver,stats:()=>({pcs:pcs.size,phones:[...pcs.values()].reduce((n,p)=>n+p.phones.size,0),
+    queued:[...pcs.values()].reduce((n,p)=>n+p.queue.length+[...p.phones.values()].reduce((m,x)=>m+x.queue.length,0),0)})};
+}
+// Parse only a canonical UTF-8 JSON object. JSON.parse alone accepts duplicate
+// keys; reject those at every nesting depth before dispatch.
+function parseJson(raw){
+  if(!Buffer.isBuffer(raw)||!raw.length)throw Error('invalid');
+  const input=raw.toString('utf8');if(!Buffer.from(input,'utf8').equals(raw))throw Error('invalid-utf8');
+  const value=JSON.parse(input);
+  const stack=[];let i=0;
+  while(i<input.length){
+    const c=input[i++];
+    if(c==='{'){stack.push({object:true,keys:new Set(),key:true});if(stack.length>20)throw Error('nesting');}
+    else if(c==='['){stack.push({object:false});if(stack.length>20)throw Error('nesting');}
+    else if(c==='}'||c===']'){stack.pop();}
+    else if(c===','){const o=stack.at(-1);if(o?.object)o.key=true;}
+    else if(c==='"'){
+      const start=i-1;let escape=false;
+      while(i<input.length){const d=input[i++];if(escape){escape=false;continue;}if(d==='\\'){escape=true;continue;}if(d==='"')break;}
+      const o=stack.at(-1);
+      if(o?.object&&o.key){const k=JSON.parse(input.slice(start,i));if(o.keys.has(k))throw Error('duplicate');o.keys.add(k);o.key=false;}
+    }
+  }
+  if(!value||typeof value!=='object'||Array.isArray(value))throw Error('invalid');
+  return value;
+}
+function mount(app,{requireUser,requireCsrf,sessionActive,enabled,allowedAccounts,origin,rawParser,registry=null,isSecure=req=>req.secure===true}){
+  const relay=createRelay({enabled,allowedAccounts,sessionActive,registry});
+  const noStore=res=>{res.set('Cache-Control','no-store, private');res.set('Pragma','no-cache');res.set('Vary','Origin');res.set('X-Content-Type-Options','nosniff');};
+  const send=(res,r)=>res.status(r.status).json(r.body);
+  const headersOf=req=>{
+    const seen=new Set();
+    for(let i=0;i<req.rawHeaders.length;i+=2){
+      const name=req.rawHeaders[i].toLowerCase();
+      if((name.startsWith('x-lp-pc-')||['host','origin','x-lp-csrf','content-type','content-encoding','cookie','authorization'].includes(name))&&seen.has(name))throw Error('duplicate-header');
+      seen.add(name);
+    }
+    return {pcId:req.get('X-LP-PC-ID'),ts:req.get('X-LP-PC-TS'),nonce:req.get('X-LP-PC-Nonce'),sig:req.get('X-LP-PC-Sig')};
+  };
+  const sweep=setInterval(()=>{if(enabled()!==true)relay.clear();else relay.purge();},15_000);sweep.unref();
+  app.use(BASE,async(req,res)=>{
+    noStore(res);
+    if(enabled()!==true){relay.clear();return send(res,error(404,'KR_DISABLED'));}
+    const path=req.path;
+    if(req.method!=='POST'||req.originalUrl!==BASE+path||(!PC_ROUTES.has(path)&&!BROWSER_ROUTES.has(path)))return send(res,error(404));
+    if(!isSecure(req))return send(res,error(403,'KR_TLS'));
+    try{
+      const expected=origin(),url=new URL(expected);
+      if(url.protocol!=='https:'||expected!==url.origin||req.get('host')!==url.host)return send(res,error(403,'KR_ORIGIN'));
+      const headers=headersOf(req),isPc=PC_ROUTES.has(path);
+      // No unrestricted, unauthenticated parser upstream. Rate limit prior to
+      // buffering an assertion with a deliberately invalid proof.
+      if(!relay.allowedRate('edge:'+String(req.ip),240))return send(res,error(429,'KR_RATE'));
+      if(!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(String(req.get('content-type')||''))||
+         req.get('content-encoding')&&req.get('content-encoding')!=='identity')return send(res,error(415,'KR_TYPE'));
+      let auth;
+      if(!isPc){
+        if(req.get('origin')!==expected||Object.values(headers).some(Boolean))return send(res,error(403,'KR_ORIGIN'));
+        auth=await requireUser(req,res,'account');if(!auth)return;
+        if(!allowedAccounts().includes(auth.user.id))return send(res,error(404));
+        if(!requireCsrf(req,res,auth))return;
+      }else if(req.get('origin')||req.get('cookie')||req.get('authorization')||req.get('X-LP-CSRF')||
+            !id(headers.pcId)||!headers.ts||!bytes(headers.nonce,16)||!bytes(headers.sig,64))return send(res,error(401,'KR_PROOF'));
+      const limit=path==='/pc/event'?360*1024:16*1024;
+      await new Promise(resolve=>rawParser({type:'application/json',limit,inflate:false})(req,res,err=>{
+        if(err){send(res,error(err.type==='entity.too.large'?413:400,'KR_INVALID'));resolve(false);}
+        else resolve(true);
+      })).then(async parsed=>{
+        if(!parsed)return;
+        const raw=req.body;
+        if(!Buffer.isBuffer(raw)||raw.length>limit)return send(res,error(413,'KR_SIZE'));
+        const body=parseJson(raw);
+        if(!isPc){
+          // Revalidate cookie after potentially slow body upload; CSRF remains
+          // bound to the same session ID. No cookie or secret retained here.
+          const live=await requireUser(req,res,'account');if(!live)return;
+          if(live.user.id!==auth.user.id||live.session.id!==auth.session.id)return send(res,error(401,'KR_AUTH'));
+          if(!requireCsrf(req,res,live))return;
+          auth=live;
+        }
+        const result=await relay.handle({path,body,rawBody:raw,headers,auth,ip:req.ip});
+        if(!isPc&&path==='/poll'&&result.status===200){
+          const current=await requireUser(req,res,'account');if(!current)return;
+          if(current.user.id!==auth.user.id||current.session.id!==auth.session.id)return send(res,error(401,'KR_AUTH'));
+        }
+        if(!relay.canDeliver(result))return send(res,error(404));
+        return send(res,result);
+      });
+    }catch{if(!res.headersSent)return send(res,error(400));}
+  });
+  return {relay,close(){clearInterval(sweep);relay.clear();}};
+}
+module.exports={BASE,createRelay,binding,mount,parseJson};

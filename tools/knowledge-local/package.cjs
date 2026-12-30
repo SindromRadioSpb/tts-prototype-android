@@ -6,8 +6,11 @@ const AdmZip=require('adm-zip');
 const base=path.resolve(__dirname,'../..');
 const stamp=new Date('2026-01-01T00:00:00Z');
 const scripts=['catalog_db.py','jobs.py','build.py','bridge.py','retrieval.py','neural.py','neural_query.py',
-  'launch.py','verify.cjs','revisions.py','layout.py','neural_audit.py','neural_repair.py','docx_scans.py','ocr.py','ocr-engine.cjs','lexical.mjs','extract-local.mjs','Library.cmd'];
-const browser=['catalog.mjs','search.mjs','search-lexicon.mjs','extract-archive.mjs','extract-parser.mjs','extract.mjs'];
+  'launch.py','verify.cjs','revisions.py','layout.py','neural_audit.py','neural_repair.py','docx_scans.py','ocr.py','ocr-engine.cjs','lexical.mjs','extract-local.mjs','Library.cmd',
+  // R1 remote access remains disabled until the owner explicitly enables it.
+  // Explicit source-only inclusion. Never package a paired profile, key or credential.
+  'remote_router.py','remote_worker.py','remote_crypto.cjs','remote_source.py','remote_vault.py'];
+const browser=['catalog.mjs','search.mjs','search-lexicon.mjs','extract-archive.mjs','extract-parser.mjs','extract.mjs','remote-crypto.mjs'];
 const modules=['tesseract.js','tesseract.js-core','bmp-js','regenerator-runtime','is-url','node-fetch',
   'whatwg-url','tr46','webidl-conversions','wasm-feature-detect'];
 function createPackage(destination){

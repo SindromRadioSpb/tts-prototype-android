@@ -236,7 +236,7 @@ const ASSISTANT_MCP_PATH = "/mcp/assistant";
 const PRIVATE_ATLAS_IMPORT_RE = /^\/api\/me\/assistant\/atlases\/import\/?$/i;
 // The owner's editor connector reads its own body with its own limit (docs/superpowers/plans/2026-12-11-editor-connector.md).
 const { EDITOR_MCP_PATH } = require("./assistant/oauth");
-app.use((req, res, next) => ([TELEGRAM_WEBHOOK_PATH, ASSISTANT_MCP_PATH, EDITOR_MCP_PATH, AGENT_ACCESS_MCP_PATH, AGENT_ACCESS_TUTOR_MCP_PATH, AGENT_ACCESS_READ_TOGETHER_MCP_PATH, LEARNER_ARTIFACTS_PUT_PATH].includes(req.path) || freshPilotRoutes?.WRITE_PATH.test(req.path) || PRIVATE_ATLAS_IMPORT_RE.test(req.path) || GROUP_CORPUS_IMPORT_RE.test(req.path) || /^\/api\/yael(?:\/|$)/i.test(req.path) ? next() : _globalJson(req, res, next)));
+app.use((req, res, next) => ([TELEGRAM_WEBHOOK_PATH, ASSISTANT_MCP_PATH, EDITOR_MCP_PATH, AGENT_ACCESS_MCP_PATH, AGENT_ACCESS_TUTOR_MCP_PATH, AGENT_ACCESS_READ_TOGETHER_MCP_PATH, LEARNER_ARTIFACTS_PUT_PATH].includes(req.path) || freshPilotRoutes?.WRITE_PATH.test(req.path) || PRIVATE_ATLAS_IMPORT_RE.test(req.path) || GROUP_CORPUS_IMPORT_RE.test(req.path) || /^\/api\/yael(?:\/|$)/i.test(req.path) || /^\/api\/knowledge-remote(?:\/|$)/i.test(req.path) ? next() : _globalJson(req, res, next)));
 
 // ── Content-Security-Policy: REPORT-ONLY rollout ───────────────────────────
 // index.html is inline-script/style heavy, so we can't enforce a strict CSP
@@ -2390,6 +2390,30 @@ function requireCsrf(req, res, auth) {
   }
   return true;
 }
+
+// Knowledge Remote R1b: explicit pilot allowlist, default OFF. No content
+// persistence, no generic relay/proxy, no production fixture bypass.
+function knowledgeRemoteAccounts() {
+  const values=String(process.env.KNOWLEDGE_REMOTE_ACCOUNT_IDS || '').split(',').map(x=>x.trim());
+  return values.length<=16 && values.every(x=>/^[A-Za-z0-9._:@-]{1,128}$/.test(x)) && new Set(values).size===values.length ? values : [];
+}
+const knowledgeRemoteOrigin=()=>String(process.env.KNOWLEDGE_REMOTE_ORIGIN || '');
+require('./auth/knowledge-remote.cjs').mount(app, {
+  enabled:()=>process.env.KNOWLEDGE_REMOTE_ENABLED==='1' && knowledgeRemoteAccounts().length>0 &&
+    knowledgeRemoteOrigin()==='https://linguistpro.kolosei.com',
+  allowedAccounts:knowledgeRemoteAccounts,
+  origin:knowledgeRemoteOrigin,
+  requireUser,requireCsrf,rawParser:bodyParser.raw,
+  registry:require('./db/knowledgeRemoteRepo').createRegistry({getDb:()=>require('./db/sqlite').getDb()}),
+  // Re-check the actual PWA session and account role before each PC delivery;
+  // do not store browser cookies, credentials or identity DB records in relay.
+  sessionActive:(accountId,sessionId)=>new Promise(resolve=>{
+    const db=require('./db/sqlite').getDb();
+    if(!db)return resolve(false);
+    db.get("SELECT s.expires_at,u.role FROM user_sessions s JOIN users u ON u.id=s.user_id WHERE s.id=? AND s.user_id=? AND s.revoked_at IS NULL AND (s.session_kind IS NULL OR s.session_kind='pwa')",
+      [sessionId,accountId],(err,row)=>resolve(!err && !!row && ['owner','member','learner'].includes(row.role) && Date.parse(row.expires_at)>Date.now()));
+  }),
+});
 
 // YAEL attempts retain their own authenticated route and never enter public snapshots.
 const yaelPublicCourse = require("./yael-staging/routes.cjs").register(app, {

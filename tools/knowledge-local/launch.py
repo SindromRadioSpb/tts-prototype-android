@@ -90,6 +90,37 @@ neuralPending|Ожидают E5|Awaiting E5|ממתינים למודל E5
 words|Сейчас доступен поиск по словам. Модель E5 пока не используется.|Word search is available. E5 is not currently active.|חיפוש מילים זמין. מודל E5 אינו פעיל כרגע.
 ready|Доступен поиск по смыслу. Поиск использует CPU.|Semantic search is available. Queries run on CPU.|חיפוש לפי משמעות זמין. השאילתות רצות במעבד.
 keep|Оставить обработку книг в фоне после закрытия окна?\n\nДа — продолжить на ПК без подключения к сайту.\nНет — остановить обработку, сохранив индекс.\nОтмена — вернуться к библиотеке.|Keep processing books in the background?\n\nYes — continue locally without the website connection.\nNo — stop processing and keep the index.\nCancel — return to the library.|להמשיך לעבד ספרים ברקע אחרי סגירת החלון?\n\nכן — המשך עיבוד מקומי ללא חיבור לאתר.\nלא — עצירת העיבוד ושמירת האינדקס.\nביטול — חזרה לספרייה.
+remoteHead|Удалённое чтение · экспериментальный режим|Remote reading · experimental|קריאה מרחוק · ניסיוני
+remoteHint|Только поиск и чтение текста с подтверждённого телефона. Оригиналы и команды недоступны. Закрытие программы всегда завершает сеансы. При блокировке Windows чтение по умолчанию отключается.|Only search and text reading from an approved phone. Originals and commands are unavailable. Closing the app always ends sessions. Windows lock disables reading by default.|חיפוש וקריאת טקסט בלבד מטלפון מאושר. קבצים ופקודות אינם זמינים. סגירת התוכנה מסיימת מפגשים. נעילת Windows משביתה קריאה כברירת מחדל.
+remoteOn|Разрешить удалённое чтение|Enable remote reading|הפעלת קריאה מרחוק
+remoteOff|Остановить удалённое чтение|Stop remote reading|הפסקת קריאה מרחוק
+remoteRender|Разрешить просмотр оригиналов страниц|Allow original page images|אפשר צפייה בתמונות עמודי מקור
+remoteRenderConfirm|Разрешить одобренным телефонам получать зашифрованные изображения отдельных PDF-страниц? Полные файлы недоступны.|Allow approved phones to receive encrypted images of individual PDF pages? Full files remain unavailable.|לאפשר לטלפונים שאושרו לקבל תמונות מוצפנות של עמודי PDF בודדים? קבצים מלאים אינם זמינים.
+remoteRemember|Запомнить подтверждённые телефоны на этом ПК|Remember approved phones on this PC|שמירת טלפונים מאושרים במחשב הזה
+remoteLocked|Разрешить чтение при заблокированном экране (только подтверждённые телефоны)|Allow reading while screen is locked (approved phones only)|אפשרו קריאה במסך נעול (רק טלפונים מאושרים)
+remoteForget|Отозвать все телефоны и забыть привязку|Revoke all phones and forget enrollment|ביטול כל הטלפונים ומחיקת החיבור
+remoteForgetConfirm|Отозвать все сохранённые разрешения? Для следующего подключения потребуется заново подтвердить ПК и телефон.|Revoke all remembered grants? The PC and phone will need to be approved again.|לבטל את כל ההרשאות השמורות? יהיה צורך לאשר שוב את המחשב והטלפון.
+remoteForgetFailed|Не удалось надёжно удалить сохранённую привязку. Не включайте удалённое чтение; повторите удаление.|Could not reliably erase remembered enrollment. Leave remote reading off and retry forgetting.|לא ניתן למחוק את החיבור השמור בבטחה. השאירו קריאה מרחוק כבויה ונסו למחוק שוב.
+remoteVaultFailed|Сохранённую привязку не удалось открыть или записать. Забудьте привязку и подключите заново, либо выберите временное чтение.|Could not open or save remembered enrollment. Forget and re-enroll, or choose temporary reading.|לא ניתן לפתוח או לשמור את החיבור השמור. מחקו וחברו מחדש או בחרו קריאה זמנית.
+remoteLockedConfirm|При блокировке экрана уже подтверждённые телефоны смогут читать текст, пока приложение работает. Новые телефоны и регистрация запрещены. Разрешить?|Approved phones may read while Windows is locked and the app remains running. New phones and enrollment are not allowed. Confirm?|טלפונים שכבר אושרו יוכלו לקרוא כאשר Windows נעול והתוכנה פועלת. אין חיבור טלפונים חדשים או הרשמה. לאשר?
+remote_state_off|Удалённый доступ выключен|Remote access off|גישה מרחוק כבויה
+remote_state_starting|Подготавливаем временную привязку…|Preparing temporary enrollment…|מכינים חיבור זמני…
+remote_state_claim|Подключите этот ПК в своём аккаунте LinguistPro и подтвердите запрос здесь|Register this PC in your LinguistPro account and approve the request here|חברו את המחשב בחשבון LinguistPro ואשרו את הבקשה כאן
+remote_state_ready|Доступ разрешён только подтверждённым телефонам|Only approved phones may read|גישה רק לטלפונים מאושרים
+remote_state_offline|Связь потеряна. Сеансы закрыты, ожидаем сеть.|Connection lost. Sessions closed; waiting for network.|החיבור נותק. המפגשים נסגרו; ממתינים לרשת.
+remoteConfirm|Включить временный удалённый доступ? Сайт получит только зашифрованные данные для подтверждённого телефона. После перезапуска доступ выключен до вашего явного включения. Сохранение привязки является отдельной опцией.|Enable remote access? The site will carry only encrypted data for an approved phone. After restart access remains off until explicitly enabled. Remembering enrollment is optional.|להפעיל גישה מרחוק? האתר יעביר רק מידע מוצפן לטלפון מאושר. לאחר הפעלה מחדש הגישה כבויה עד להפעלה מפורשת. ניתן לבחור לשמור את החיבור.
+remoteUnavailable|Сначала подключите браузер в этом профиле, откройте библиотеку в своём аккаунте и разблокируйте Windows. Если сервер недоступен, повторите позже.|First connect this browser profile, open your library in your account and unlock Windows. If the server is unavailable, retry later.|ראשית חברו את פרופיל הדפדפן, פתחו את הספרייה בחשבונכם ושחררו את נעילת Windows. אם השרת לא זמין נסו מאוחר יותר.
+remoteCopy|Скопировать данные подключения|Copy enrollment data|העתקת נתוני החיבור
+remoteClaim|Подтвердить регистрацию ПК|Approve PC enrollment|אישור רישום המחשב
+remoteClaimConfirm|Вы только что отправили запрос регистрации ПК из своего аккаунта LinguistPro? Подтвердите только собственный запрос.|Did you just request PC enrollment from your LinguistPro account? Approve only your own request.|האם שלחתם כעת בקשת רישום מחשב מחשבונכם ב־LinguistPro? אשרו רק בקשה שלכם.
+remotePair|Подтвердить телефон|Approve phone|אישור טלפון
+remoteReject|Отклонить телефон|Reject phone|דחיית טלפון
+remoteCode|Введите 16 символов кода, который сейчас показан на телефоне. Сравните оба кода; не подтверждайте различающиеся.|Enter the 16-character code shown on the phone now. Compare both screens; do not approve different codes.|הזינו את קוד 16 התווים המוצג בטלפון. השוו את שני המסכים ואל תאשרו קודים שונים.
+remoteBadCode|Код не совпадает или запрос устарел. Не подтверждайте.|Code mismatch or expired request. Do not approve.|הקוד אינו תואם או שהבקשה פגה. אין לאשר.
+remoteRevoke|Отозвать выбранный телефон|Revoke selected phone|ביטול הטלפון הנבחר
+remoteRevokeConfirm|Отключить этот телефон и завершить его сеансы чтения?|Disconnect this phone and end its reading sessions?|לנתק את הטלפון ולסיים את מפגשי הקריאה שלו?
+remotePhones|Подтверждённые телефоны (ID)|Approved phones (ID)|טלפונים מאושרים (מזהה)
+remotePairs|Ожидающие подтверждения телефоны (ID и код)|Phones awaiting approval (ID and code)|טלפונים הממתינים לאישור (מזהה וקוד)
 switch|Отключить сайт и остановить обработку этого каталога? Индекс сохранится.|Disconnect the site and stop processing this catalogue? The index will be kept.|לנתק את האתר ולעצור את עיבוד הקטלוג? האינדקס יישמר.""".splitlines()
 TEXT = {parts[0]: dict(zip(LANG, parts[1:], strict=True)) for parts in (s.replace(r'\n', '\n').split('|') for s in LABELS)}
 
@@ -239,8 +270,12 @@ class Running:
         self.jobs = jobs
         self.library = library
         self.server = server
+        from remote_worker import RemoteWorker
+        self.remote = RemoteWorker(library)
 
     def close(self, keep):
+        self.remote.disable()
+        self.remote.join(3)
         try:
             if not keep:
                 self.jobs.stop()
@@ -308,6 +343,7 @@ class Window:
         self.warning = warning
         self.status = {}
         self.counter = 0
+        self.remote_clipboard = None
         try:
             lang = locale.getlocale()[0] or ''
         except ValueError:
@@ -480,6 +516,7 @@ class Window:
         controls = self.row(c)
         self.button(controls, 'renew', self.renew)
         self.revoke_button = self.button(controls, 'revoke', self.revoke)
+        self.remote_view()
         c = self.card()
         self.phase = self.line(c, '', 'head')
         self.bar = self.ttk.Progressbar(c, maximum=1, mode='determinate')
@@ -490,6 +527,142 @@ class Window:
         self.scan = self.button(row, 'scan', lambda: self.control('scan'))
         self.button(self.footer, 'change', self.change)
         self.display()
+
+    def remote_view(self):
+        c=self.card()
+        self.line(c,self.t('remoteHead'),'head')
+        self.line(c,self.t('remoteHint'),'small')
+        self.remote_remember_value=self.tk.BooleanVar(value=self.active.remote.has_remembered_grant())
+        self.remote_locked_value=self.tk.BooleanVar(value=False)
+        self.remote_render_value=self.tk.BooleanVar(value=self.active.remote.remembered_render_allowed())
+        self.remote_remember=self.ttk.Checkbutton(c,text=self.t('remoteRemember'),variable=self.remote_remember_value)
+        self.remote_remember.pack(anchor=self.anchor,pady=2)
+        self.remote_locked=self.ttk.Checkbutton(c,text=self.t('remoteLocked'),variable=self.remote_locked_value)
+        self.remote_locked.pack(anchor=self.anchor,pady=2)
+        self.remote_render=self.ttk.Checkbutton(c,text=self.t('remoteRender'),variable=self.remote_render_value,command=self.remote_render_toggle)
+        self.remote_render.pack(anchor=self.anchor,pady=2)
+        self.remote_status=self.line(c,'','body')
+        row=self.row(c)
+        self.remote_on=self.button(row,'remoteOn',self.remote_enable)
+        self.remote_off=self.button(row,'remoteOff',self.remote_disable)
+        self.remote_forget_button=self.button(self.row(c),'remoteForget',self.remote_forget)
+        self.remote_info=self.line(c,'','small')
+        row=self.row(c)
+        self.remote_copy=self.button(row,'remoteCopy',self.remote_copy_data)
+        self.remote_claim=self.button(row,'remoteClaim',self.remote_approve_claim)
+        self.line(c,self.t('remotePairs'),'small')
+        self.remote_pair_ids=self.ttk.Combobox(c,state='readonly',values=[])
+        self.remote_pair_ids.pack(fill='x',pady=3)
+        self.remote_pair_codes=self.line(c,'','small')
+        row=self.row(c)
+        self.remote_pair=self.button(row,'remotePair',self.remote_approve_pair)
+        self.remote_reject=self.button(row,'remoteReject',self.remote_reject_pair)
+        self.line(c,self.t('remotePhones'),'small')
+        self.remote_phone_ids=self.ttk.Combobox(c,state='readonly',values=[])
+        self.remote_phone_ids.pack(fill='x',pady=3)
+        self.remote_revoke=self.button(self.row(c),'remoteRevoke',self.remote_revoke_phone)
+
+    def remote_refresh(self):
+        if not self.active:return
+        data=self.active.remote.snapshot();state=data['state']
+        self.remote_status.configure(text=self.t('remoteVaultFailed') if data.get('error')=='vault' else self.t('remote_state_'+state))
+        running=state!='off'
+        for widget in (self.remote_remember,self.remote_locked):widget.configure(state='disabled' if running or self.waiting else 'normal')
+        if running:
+            self.remote_remember_value.set(data.get('remember',False));self.remote_locked_value.set(data.get('allowLocked',False));self.remote_render_value.set(data.get('allowRender',False))
+        self.remote_render.configure(state='disabled' if self.waiting or data.get('closing') else 'normal')
+        self.remote_on.configure(state='disabled' if running or self.waiting or data.get('closing') else 'normal')
+        self.remote_off.configure(state='normal' if running and not self.waiting else 'disabled')
+        self.remote_forget_button.configure(state='normal' if (running or self.active.remote.has_remembered_grant()) and not self.waiting else 'disabled')
+        code=data.get('claimSecret')
+        if code:
+            self.remote_info.configure(text='PC ID: '+data['pcId']+'\nClaim ID: '+data['claimId']+'\nCode: '+code)
+        else:self.remote_info.configure(text='')
+        self.remote_copy.configure(state='normal' if code and not self.waiting else 'disabled')
+        self.remote_claim.configure(state='normal' if data.get('claimPending') and not self.waiting else 'disabled')
+        pairs=[p for p in data['pairs'] if not p.get('approved')]
+        ids=[p['pairId'] for p in pairs];old=self.remote_pair_ids.get()
+        self.remote_pair_ids.configure(values=ids,state='readonly' if ids and not self.waiting else 'disabled')
+        self.remote_pair_ids.set(old if old in ids else (ids[0] if ids else ''))
+        self.remote_pair_codes.configure(text='\n'.join(p['pairId'][:8]+'  '+(' '.join(p['sas'][i:i+4] for i in range(0,16,4)) if p['sas'] else '…') for p in pairs))
+        selected=next((p for p in pairs if p['pairId']==self.remote_pair_ids.get()),None)
+        self.remote_pair.configure(state='normal' if selected and selected['sas'] and not self.waiting else 'disabled')
+        self.remote_reject.configure(state='normal' if selected and not self.waiting else 'disabled')
+        ids=data['phones'];old=self.remote_phone_ids.get()
+        self.remote_phone_ids.configure(values=ids,state='readonly' if ids and not self.waiting else 'disabled')
+        self.remote_phone_ids.set(old if old in ids else (ids[0] if ids else ''))
+        self.remote_revoke.configure(state='normal' if ids and not self.waiting else 'disabled')
+
+    def remote_enable(self):
+        if self.waiting or not self.questions.askyesno(self.t('remoteHead'),self.t('remoteConfirm'),parent=self.root):return
+        if self.remote_locked_value.get() and not self.questions.askyesno(self.t('remoteHead'),self.t('remoteLockedConfirm'),parent=self.root):return
+        if self.remote_render_value.get() and not self.questions.askyesno(self.t('remoteHead'),self.t('remoteRenderConfirm'),parent=self.root):return
+        try:self.active.remote.enable(remember=bool(self.remote_remember_value.get()),allow_locked=bool(self.remote_locked_value.get()),allow_render=bool(self.remote_render_value.get()))
+        except (ValueError,OSError):self.questions.showwarning(self.t('remoteHead'),self.t('remoteUnavailable'),parent=self.root)
+        self.remote_refresh()
+
+    def remote_render_toggle(self):
+        if not self.active or self.active.remote.snapshot()['state']=='off':return
+        allowed=bool(self.remote_render_value.get())
+        if allowed and not self.questions.askyesno(self.t('remoteHead'),self.t('remoteRenderConfirm'),parent=self.root):
+            self.remote_render_value.set(False);return
+        try:self.active.remote.set_render_allowed(allowed)
+        except (ValueError,OSError):self.questions.showwarning(self.t('remoteHead'),self.t('remoteUnavailable'),parent=self.root)
+        self.remote_refresh()
+
+    def remote_clean_clipboard(self):
+        token=self.remote_clipboard;self.remote_clipboard=None
+        if token:
+            try:
+                if self.root.clipboard_get()==token:self.root.clipboard_clear()
+            except self.tk.TclError:pass
+
+    def remote_disable(self):
+        if self.active:self.active.remote.disable()
+        self.remote_clean_clipboard()
+        self.remote_refresh()
+
+    def remote_forget(self,confirm=True):
+        if confirm and not self.questions.askyesno(self.t('remoteHead'),self.t('remoteForgetConfirm'),parent=self.root):return
+        try:self.active.remote.forget_saved()
+        except (ValueError,OSError):
+            self.questions.showwarning(self.t('remoteHead'),self.t('remoteForgetFailed'),parent=self.root)
+            return
+        self.remote_clean_clipboard();self.remote_remember_value.set(False);self.remote_locked_value.set(False);self.remote_render_value.set(False)
+        self.remote_refresh()
+
+    def remote_copy_data(self):
+        data=self.active.remote.snapshot()
+        if not data.get('claimSecret'):return
+        token=json.dumps({k:data[k] for k in ('pcId','claimId','claimSecret')},separators=(',',':'))
+        self.root.clipboard_clear();self.root.clipboard_append(token);self.remote_clipboard=token
+        self.root.after(120000,lambda:self.remote_clean_clipboard() if self.remote_clipboard==token else None)
+
+    def remote_approve_claim(self):
+        if not self.questions.askyesno(self.t('remoteHead'),self.t('remoteClaimConfirm'),parent=self.root):return
+        try:self.active.remote.approve_claim();self.remote_clean_clipboard()
+        except ValueError:pass
+        self.remote_refresh()
+
+    def remote_approve_pair(self):
+        from tkinter import simpledialog
+        pairId=self.remote_pair_ids.get()
+        code=simpledialog.askstring(self.t('remoteHead'),self.t('remoteCode'),parent=self.root)
+        if code is None:return
+        try:self.active.remote.approve_pair(pairId,code)
+        except ValueError:self.questions.showwarning(self.t('remoteHead'),self.t('remoteBadCode'),parent=self.root)
+        self.remote_refresh()
+
+    def remote_reject_pair(self):
+        try:self.active.remote.reject_pair(self.remote_pair_ids.get())
+        except ValueError:pass
+        self.remote_refresh()
+
+    def remote_revoke_phone(self):
+        if not self.questions.askyesno(self.t('remoteHead'),self.t('remoteRevokeConfirm'),parent=self.root):return
+        try:self.active.remote.revoke_phone(self.remote_phone_ids.get())
+        except ValueError:pass
+        self.remote_refresh()
 
     def render(self):
         self.side, self.opposite, self.anchor = ('right', 'left', 'e') if self.lang.get() == 'he' else ('left', 'right', 'w')
@@ -537,6 +710,7 @@ class Window:
         self.pause.configure(text=self.t('resume' if stage == 'paused' else 'pause'))
         if not self.waiting:
             self.scan.configure(state='disabled' if status.get('filesBusy',name=='processing') or name=='paused' else 'normal')
+        self.remote_refresh()
 
     @staticmethod
     def open_library():
@@ -545,12 +719,14 @@ class Window:
 
     def renew(self):
         if not self.waiting and self.questions.askyesno(self.t('name'), self.t('confirmRenew'), parent=self.root):
+            self.remote_forget(False)
             access = self.active.library.access
             # The code remains private to Access and the on-screen label.
             self.submit(lambda: bool(access.issue()), lambda _: self.display())
 
     def revoke(self):
         if not self.waiting and self.questions.askyesno(self.t('name'), self.t('confirmRevoke'), parent=self.root):
+            self.remote_forget(False)
             self.submit(self.active.library.access.revoke_all, lambda _: self.display())
 
     def submit(self, fn, complete, progress='waiting'):
@@ -667,6 +843,7 @@ class Window:
         self.root.after(150, self.poll)
 
     def shutdown(self, keep, exit_app):
+        self.remote_clean_clipboard()
         session = self.active
 
         def stopped(_):
