@@ -19,10 +19,12 @@ const title = 'История бумажной промышленности';
 const text = 'שלום עולם. נייר בישראל';
 const anchor = 'pdf:42';
 const pageRow = { sha256, anchor, title, author: 'Fixture', text, physical: 42, printed: 'iii',
+  canDownload:true, canReveal:true, canPrintFile:true, fileName:'fixture.pdf',fileBytes:123,
   ocr: true, ocrModel: 'Rivok Hebrew 2.2', quality: 91, prev: 'pdf:41', next: 'pdf:43', documentId: '12345678-1234-1234-1234-123456789abc',
   editionId: '12345678-1234-1234-1234-123456789abd' };
 const assets = new Set(['/js/knowledge/trust.mjs','/knowledge-setup.html', '/js/knowledge/setup.mjs', '/css/knowledge-setup.css', '/css/knowledge.css', '/css/knowledge-engine.css', '/css/knowledge-lesson.css',
-  '/js/knowledge/catalog.mjs', '/js/knowledge/local-engine.mjs', '/js/knowledge/strings.mjs', '/js/knowledge/lesson.mjs']);
+  '/js/knowledge/catalog.mjs', '/js/knowledge/local-engine.mjs', '/js/knowledge/strings.mjs', '/js/knowledge/lesson.mjs',
+  '/js/knowledge/document-order-ui.mjs','/js/knowledge/document-plan.mjs']);
 
 async function scenario(browser, lang, width, mobile = false) {
   const context = await browser.newContext({
@@ -31,7 +33,7 @@ async function scenario(browser, lang, width, mobile = false) {
   });
   const calls = [], issues = [], lessons = [];
   const alternate = 'טקסט חלופי <img src="/unselected">';
-  let state = 'running', model = 'multilingual-e5-large-instruct', png;
+  let state = 'running', model = 'multilingual-e5-large-instruct', png, docPlanMode=false;
   const headers = { 'Access-Control-Allow-Origin': website, 'Access-Control-Allow-Methods': 'POST',
     'Access-Control-Allow-Headers': 'Content-Type, Authorization', 'Access-Control-Allow-Private-Network': 'true' };
   const page = await context.newPage();
@@ -64,9 +66,14 @@ async function scenario(browser, lang, width, mobile = false) {
         if (body.query === 'offline') return route.abort();
         if (body.query === 'expired') return reply({ error: 'revoked' }, 401);
         const hit = { title, anchor, sha256, revision: 77, physical: 42, printed: 'iii', snippet: text, reason: 'vector', start: 0, end: 4 };
-        return reply({ mode: model ? body.mode : 'lexical', hits: [hit, { ...hit, title: '<img src="/unexpected">' }], more: !body.offset });
+        const all=Array.from({length:54},(_,i)=>({...hit,title:i===1?'<img src="/unexpected">':title+' '+i,
+          metadata:{title_ru:'Материал №'+(i+1),description_ru:'Проверенное русское описание '+(i+1),year:'2026',format:'pdf',section:'История'}}));
+        return reply({ mode: model ? body.mode : 'lexical', hits: all.slice(body.offset,body.offset+body.limit),
+          total:54,totalExact:true,matchedPages:54,matchedDocuments:12,more:body.offset+body.limit<54 });
       }
+      if(action==='document-info'){docPlanMode=true;return reply({sha256,documentId:pageRow.documentId,editionId:pageRow.editionId,count:1,firstAnchor:'pdf:1',sourceVerified:true});}
       if (action === 'page') {
+        if(docPlanMode)return reply({...pageRow,anchor:body.anchor,physical:1,revision:77,prev:null,next:null});
         if (body.anchor.startsWith('docx:')) {
           return reply({ ...pageRow, anchor: body.anchor, physical: null, printed: null, canRender: true,
             next: body.anchor === 'docx:7' ? 'docx:8' : null });
@@ -81,11 +88,13 @@ async function scenario(browser, lang, width, mobile = false) {
         return reply({ ...pageRow, anchor: body.anchor, physical, revisions, historical: !!body.excerptSha256, ...source });
       }
       if (action === 'original') return route.fulfill({ headers, contentType: 'image/png', body: png });
+      if (action === 'reveal') return reply({});
+      if (action === 'file') return route.fulfill({headers,contentType:'application/pdf',body:Buffer.from('%PDF-1.4\n%%EOF')});
       if (action === 'unpair') return reply({});
     }
     if (url.origin === website && name === '/api/me/assistant/orders' && req.method() === 'POST') {
       lessons.push(req.postDataJSON());
-      return route.fulfill({ json: { ok: true, order: { status: 'QUEUED' } } });
+      return route.fulfill({ json: { ok: true, order: { status: 'QUEUED',order_id:'ao_'+String(lessons.length).padStart(24,'0') } } });
     }
     if (url.origin === website && req.method() === 'GET') {
       if (name === '/api/auth/me') return route.fulfill({ json: { ok: true, user: { id: owner }, csrf: 'fake-csrf' } });
@@ -95,12 +104,17 @@ async function scenario(browser, lang, width, mobile = false) {
         '<link rel="stylesheet" href="/css/knowledge.css"><link rel="stylesheet" href="/css/knowledge-engine.css">' +
         '<link rel="stylesheet" href="/css/knowledge-lesson.css"><body><main><section id="engine"></section></main></body></html>' });
       if (assets.has(name)) return route.fulfill({ path: path.join(root, 'public', name), contentType: name.endsWith('css') ? 'text/css' : name.endsWith('html') ? 'text/html' : 'application/javascript' });
+      if (name === '/api/me/assistant' && !url.search) return route.fulfill({json:{ok:true,cloud:true,open_orders:lessons.length,orders:[]}});
       if (name === '/api/me/assistant' && url.search === '?knowledge=1') return route.fulfill({ json: { ok: true, ownerId: owner, cloud: 'on', connection: null } });
     }
     issues.push('unexpected network ' + name);
     return route.abort();
   });
   await page.addInitScript(lang => { if (location.protocol === 'https:') localStorage.setItem('app.locale', lang); }, lang);
+  await page.addInitScript(()=>{
+    Object.defineProperty(globalThis,'Translator',{configurable:true,value:{availability:async()=> 'available',create:async()=>({translate:async()=> 'Локальный предварительный перевод',destroy(){}})}});
+    window.print=()=>{window.fixturePrinted=(window.fixturePrinted||0)+1;};
+  });
   await page.goto(website + '/knowledge-setup.html');
   await page.waitForSelector('h1:not(:empty)');
   assert.equal(await page.locator('html').getAttribute('lang'), lang);
@@ -175,9 +189,18 @@ async function scenario(browser, lang, width, mobile = false) {
   const sent = calls.filter(r => r.action === 'search').at(-1);
   assert.equal(sent.body.mode, 'hybrid');
   assert.equal(sent.body.query, 'бумага в Израиле');
+  assert.equal(await page.locator('#engineHits article').count(),25);
+  assert.match(await page.textContent('#engineResultTitle'),/54/);
+  assert.ok(await page.getByText('Проверенное русское описание 1',{exact:true}).isVisible());
   await page.screenshot({ path: path.join(out, lang + '-results.png') });
   await page.click('#engineMore');
-  await page.waitForSelector('#engineHits article:nth-child(4)');
+  await page.waitForFunction(()=>document.querySelector('#engineHits .engine-result-index')?.textContent==='26');
+  assert.equal(await page.locator('#engineHits article').count(),25);
+  assert.equal(calls.filter(r=>r.action==='search').at(-1).body.offset,25);
+  await page.selectOption('#enginePageSize','50');
+  await page.waitForFunction(()=>document.querySelectorAll('#engineHits article').length===50);
+  await page.selectOption('#enginePageSize','25');
+  await page.waitForFunction(()=>document.querySelectorAll('#engineHits article').length===25);
   await page.locator('#engineHits .open').first().click();
   await page.waitForSelector('#engineReader[open]');
   assert.equal(await page.textContent('#enginePassage mark'), 'שלום');
@@ -185,6 +208,13 @@ async function scenario(browser, lang, width, mobile = false) {
   await page.screenshot({ path: path.join(out, lang + '-ocr.png') });
   assert.deepEqual(calls.filter(r => r.action === 'page').at(-1).body, { owner, sha256, anchor, revision: 77 });
   assert.equal(await page.isVisible('#engineEarlier'), false);
+  await page.click('#engineTranslate');
+  await page.waitForFunction(()=>document.querySelector('#engineTranslation .engine-translation-text')?.textContent==='Локальный предварительный перевод');
+  assert.equal(lessons.length,0);
+  await page.click('#engineReveal');
+  assert.deepEqual(calls.filter(r=>r.action==='reveal').at(-1).body,{owner,sha256,anchor,userGesture:true});
+  await page.click('#enginePrintPage');
+  await page.waitForFunction(()=>window.fixturePrinted===1);
   await page.click('#engineCompare summary');
   await page.waitForSelector('#engineStudy:disabled');
   assert.equal(await page.locator('#engineCompare .engine-raw').count(), 2);
@@ -205,6 +235,23 @@ async function scenario(browser, lang, width, mobile = false) {
   assert.doesNotMatch(JSON.stringify(lessons), /unselected|Tesseract Fast|revisions/);
   await page.keyboard.press('Escape');
   await page.waitForSelector('#lessonDialog', { state: 'detached' });
+  await page.click('#engineStudyDocument');
+  await page.waitForSelector('#documentOrderPlan input[type=checkbox]:visible');
+  assert.equal(lessons.length,1);
+  await page.locator('#documentOrderPlan input[type=checkbox]').first().check();
+  await page.click('#documentOrderConfirm');
+  await page.waitForSelector('#documentOrderPreview:visible');
+  await page.click('#documentOrderPreview');
+  await page.waitForSelector('#documentOrderQuote blockquote:visible');
+  assert.equal(lessons.length,1);
+  assert.equal(await page.textContent('#documentOrderQuote blockquote'),text);
+  await page.click('#documentOrderSend');
+  await page.waitForFunction(()=>document.querySelector('#documentOrderPlan')?.hidden===false);
+  assert.equal(lessons.length,2);
+  assert.equal(lessons[1].knowledge.anchor,'pdf:1');
+  assert.equal(lessons[1].text,text);
+  await page.evaluate(()=>document.querySelector('#documentOrderDialog').close());
+  docPlanMode=false;
   await page.click('#enginePrev');
   await page.waitForFunction(() => document.querySelector('#engineLocator').textContent.includes('41'));
   assert.equal(await page.isVisible('#engineCompare'), false);
@@ -307,7 +354,7 @@ async function scenario(browser, lang, width, mobile = false) {
 
 (async () => {
   fs.mkdirSync(out, { recursive: true });
-  const browser = await chromium.launch({ headless: true });
+  const browser = await chromium.launch({ headless: true, ...(process.env.CHROMIUM_EXECUTABLE_PATH?{executablePath:process.env.CHROMIUM_EXECUTABLE_PATH}:{} ) });
   try {
     for (const args of [['ru', 1280], ['he', 380], ['en', 820], ['ru', 380, true]]) {
       await scenario(browser, ...args);

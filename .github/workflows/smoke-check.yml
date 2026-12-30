@@ -83,6 +83,9 @@ jobs:
           node scripts/premium/knowledge-browser-smoke.cjs
           node tests/knowledge-lesson-browser.cjs
           python -B tests/knowledge-local.py
+          python -B tests/knowledge-premium-search.py
+          python -B tests/knowledge-premium-originals.py
+          node --test tests/knowledge-document-plan.test.mjs tests/knowledge-document-order-ui.test.mjs
           python -B tests/knowledge-trust.py
           node tests/knowledge-trust-browser.cjs
           node scripts/premium/knowledge-nav-smoke.cjs

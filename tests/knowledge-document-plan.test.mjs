@@ -1,0 +1,80 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+import {createDocumentPlan,approveDocumentPlan,documentProgress,nextDocumentBatch,
+  prepareDocumentOrder,recordDocumentReceipt,verifyDocumentBytes,documentOrderRows} from '../public/js/knowledge/document-plan.mjs';
+const require=createRequire(import.meta.url);
+const {knowledgeLesson,lessonRows}=require('../assistant/knowledgeLesson');
+import {digest} from '../public/js/knowledge/catalog.mjs';
+const bytes=new TextEncoder().encode('unchanged source');
+const sha256=await digest(bytes);
+const identity={ownerId:'alice',documentId:'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',editionId:'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',sha256,title:'ספר'};
+const pdf=(n,text,extras={})=>({...identity,anchor:'pdf:'+n,physical:n,n:n-1,revision:2,text,...extras});
+const make=pages=>createDocumentPlan({...identity,count:pages.length,pages});
+const approve=p=>approveDocumentPlan(p,{ownerId:'alice',planId:p.planId,confirmed:true,acceptGaps:true});
+const options={ownerId:'alice',verifiedSha256:sha256};
+test('whole file manifest covers every UTF-16 byte range without mutation, text or path',async()=>{
+ const long='א'.repeat(23999)+'😃'+'שׁ'.repeat(500)+'\r\n'+('שלום\n'.repeat(1300));
+ const pages=[pdf(1,long,{path:'C:/private.pdf'}),pdf(2,'', {needsOcr:true}),pdf(3,'English only'),pdf(4,' ',{verifiedBlank:true}),pdf(5,'טקסט מסיים')];
+ const before=structuredClone(pages);
+ const p=await make(pages);
+ assert.deepEqual(pages,before);
+ assert.equal(p.coverage.anchors,5);
+ assert.equal(p.coverage.unresolvedAnchors,1);
+ assert.equal(p.coverage.verifiedBlank,1);
+ assert.equal(p.coverage.chars,p.coverage.plannedChars+p.coverage.heldChars);
+ assert.ok(!JSON.stringify(p).includes('C:/private.pdf'));
+ assert.ok(!JSON.stringify(p).includes('טקסט מסיים'));
+ assert.equal(p.chunks.filter(c=>c.anchor==='pdf:1').map(c=>long.slice(c.start,c.end)).join(''),long);
+ assert.equal(p.gaps.find(g=>g.anchor==='pdf:3').reason,'non-hebrew');
+ for(const c of p.chunks){
+  const body=await prepareDocumentOrder(p,await approve(p),{...options,chunkId:c.id,page:pages[c.index]});
+  assert.ok(knowledgeLesson(body,'alice'));
+  assert.equal(c.rows,lessonRows(body.text.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g,'')).length);
+  assert.ok(body.text.isWellFormed() && c.rawLines<=1000 && c.rows<=1000 && body.text.length<=24000);
+  assert.equal(knowledgeLesson(body,'alice').options._knowledge,c.id);
+ }
+ assert.deepEqual(await make(pages),p);
+});
+test('explicit confirmation, page order/count and revision/hash changes fail closed',async()=>{
+ const pages=[pdf(1,'שלום'),pdf(2,'עולם')];
+ const p=await make(pages),a=await approve(p),c=p.chunks[0];
+ await assert.rejects(()=>approveDocumentPlan(p,{ownerId:'bob',planId:p.planId,confirmed:true}),/scope-unapproved/);
+ await assert.rejects(()=>prepareDocumentOrder(p,a,{...options,chunkId:c.id,page:pdf(1,'שונה')}),/source-changed/);
+ await assert.rejects(()=>prepareDocumentOrder(p,a,{...options,chunkId:c.id,page:pdf(1,'שלום',{revision:3})}),/source-changed/);
+ await assert.rejects(()=>prepareDocumentOrder(p,a,{...options,verifiedSha256:'0'.repeat(64),chunkId:c.id,page:pages[0]}),/source-changed/);
+ await assert.rejects(()=>createDocumentPlan({...identity,count:3,pages}),/incomplete-source/);
+ await assert.rejects(()=>make([pdf(1,'שלום'),pdf(3,'עולם')]),/incomplete-source/);
+ await assert.rejects(()=>make([pdf(1,'שלום'),pdf(1,'עולם')]),/anchor-order|incomplete-source/);
+ await assert.rejects(()=>verifyDocumentBytes(new TextEncoder().encode('changed'),sha256),/source-changed/);
+ assert.equal(await verifyDocumentBytes(bytes,sha256),sha256);
+ const gaps=await make([pdf(1,'שלום'),pdf(2,'',{unreadable:true})]);
+ await assert.rejects(()=>approveDocumentPlan(gaps,{ownerId:'alice',planId:gaps.planId,confirmed:true}),/unresolved-gaps/);
+ const tampered=structuredClone(p);tampered.chunks[0].end--;
+ await assert.rejects(()=>approve(tampered),/stale-plan/);
+});
+test('server row parity and raw newline overflow, no cross-anchor concatenation',async()=>{
+ const p=await make([pdf(1,('שלום\n'.repeat(1001))+'א'.repeat(22000)),pdf(2,'שלום')]);
+ assert.ok(p.chunks.length>2);
+ const s='א'.repeat(349)+'😃'+'מ'.repeat(1000)+'\n\u200eעולם\n';
+ assert.equal(documentOrderRows(s),lessonRows(s.replace(/\u200e/g,'')).length);
+ const d=await createDocumentPlan({...identity,count:2,pages:[{anchor:'epub:1:1',text:'שלום'},{anchor:'epub:2:1',text:'עולם'}]});
+ assert.equal(d.chunks.length,2);
+ assert.ok(d.chunks.every(c=>!c.endAnchor));
+});
+test('resumable progress honors capacity, ambiguous receipts and server order identities',async()=>{
+ const p=await make([pdf(1,'שלום'),pdf(2,'עולם'),pdf(3,'חדשות')]),a=await approve(p);
+ let state=documentProgress(p);
+ assert.deepEqual(await nextDocumentBatch(p,a,state,{ownerId:'alice',openOrders:20,max:20}),[]);
+ const [c1,c2,c3]=p.chunks;
+ assert.deepEqual(await nextDocumentBatch(p,a,state,{ownerId:'alice',openOrders:19,max:20}),[c1]);
+ state=await recordDocumentReceipt(p,state,c1.id,{status:'UNCERTAIN'});
+ state=JSON.parse(JSON.stringify(state));
+ assert.deepEqual(await nextDocumentBatch(p,a,state,{ownerId:'alice',openOrders:18,max:20}),[c2,c3]);
+ const order_id='ao_'+'1'.repeat(24);
+ state=await recordDocumentReceipt(p,state,c1.id,{status:'QUEUED',order_id});
+ state=await recordDocumentReceipt(p,state,c1.id,{status:'RECEIVED',order_id,text_key:'assistant:'+order_id});
+ await assert.rejects(()=>recordDocumentReceipt(p,state,c2.id,{status:'QUEUED',order_id}),/order-conflict/);
+ await assert.rejects(()=>recordDocumentReceipt(p,state,c1.id,{status:'QUEUED',order_id}),/order-conflict/);
+ assert.ok(!JSON.stringify(state).includes('שלום'));
+});

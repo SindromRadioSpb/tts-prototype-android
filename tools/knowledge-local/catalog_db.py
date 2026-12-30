@@ -11,6 +11,7 @@ import sqlite3
 import time
 import unicodedata
 import uuid
+from urllib.parse import urlsplit
 
 SCHEMA = """
 CREATE TABLE docs(sha TEXT PRIMARY KEY, title TEXT, author TEXT, format TEXT,
@@ -116,6 +117,98 @@ def refresh(db,folder,catalog,initial=False,root=None):
         db.execute('INSERT OR IGNORE INTO manifests VALUES(?,?,?)',(manifest,stamp,json.dumps(counts)))
     atom(folder/'catalog-state.json',dict(hash=manifest,counts=counts,valid=len(valid),at=stamp))
     return valid
+
+
+def _metadata_value(value, limit):
+    """Bound ordinary catalogue fields; never expose local paths."""
+    value="".join(c for c in str(value or "") if c >= " " or c in "\n\t").strip()
+    if re.search(r"(?i)(?:file:/{1,3}|(?<![a-z0-9])[a-z]:[\\/]|\\\\[^\s])",value):return ""
+    return value[:limit]
+
+
+def _metadata_url(value):
+    value=_metadata_value(value,2048)
+    try:
+        parts=urlsplit(value)
+        return value if parts.scheme in ('http','https') and parts.hostname and not parts.username and not parts.password else ''
+    except ValueError:return ''
+
+
+def _companion_metadata(rows, db):
+    """Resolve the operator's optional registry within a confirmed source root."""
+    if not rows or not {'author','year','note'}<=set(rows[0]):return {}
+    paths={(r['source_id'],r['sha']):Path(r['path']) for r in db.execute(
+        "SELECT source_id,sha,path FROM files WHERE active=1 AND status='ready'")}
+    root=None
+    for r in rows:
+        if not r.get('local'):continue
+        rel=Path(r['local'])
+        full=paths.get((r.get('id'),r.get('sha256','').lower()))
+        if full is None or not full.is_absolute() or rel.anchor or '..' in rel.parts:continue
+        if len(rel.parts)>=len(full.parts):continue
+        candidate=full.parents[len(rel.parts)-1]
+        if candidate/rel!=full:continue
+        if root is not None and candidate!=root:return {}
+        root=candidate
+    if root is None:return {}
+    try:
+        root=root.resolve(strict=True)
+        path=(root/'Отчёты библиотеки'/'Мастер-реестр.csv').resolve(strict=True)
+        if not path.is_relative_to(root) or not path.is_file() or path.stat().st_size>32*1024*1024:return {}
+        with path.open(encoding='utf-8-sig',newline='') as f:
+            reader=csv.DictReader(f,delimiter=';')
+            if not {'id','title','author','year','status','titleRu','topic','description'}<=set(reader.fieldnames or []):return {}
+            out={}; duplicate=set()
+            for row in reader:
+                key=row.get('id')
+                if key in out:duplicate.add(key)
+                out[key]=row
+            return {key:row for key,row in out.items() if key not in duplicate and row['status']=='file'}
+    except (OSError,ValueError,csv.Error):return {}
+
+
+def catalog_metadata(folder, db):
+    """Read the confirmed catalogue snapshot and optionally its companion registry.
+
+    No migration or reindex, no translated values inferred or generated.
+    """
+    try:
+        state=json.loads((Path(folder)/'catalog-state.json').read_text('utf-8'))
+        sha=state.get('hash','')
+        if not re.fullmatch('[0-9a-f]{64}',sha):return {}
+        if not db.execute('SELECT 1 FROM manifests WHERE hash=?',(sha,)).fetchone():return {}
+        raw=(Path(folder)/('catalog-'+sha+'.csv')).read_bytes()
+        if digest(raw)!=sha:return {}
+        reader=csv.DictReader(io.StringIO(raw.decode('utf-8-sig')),delimiter=';')
+        rows=[r for r in reader if r.get('status')=='saved' and re.fullmatch('[0-9a-fA-F]{64}',r.get('sha256') or '')]
+        companion=_companion_metadata(rows,db)
+        out={}
+        aliases={
+            'title_ru':('title_ru','titleRu'),
+            'author_ru':('author_ru','authorRu'),
+            'year':('year',),
+            'section':('section',),
+            'description_ru':('description_ru','descriptionRu','summary_ru','summaryRu'),
+            'source_url':('source_url','sourceUrl','source'),
+        }
+        limits={'title_ru':320,'author_ru':240,'year':40,'section':240,'description_ru':1600,'source_url':2048,'note_ru':1600}
+        for row in rows:
+            m={}
+            for key, names in aliases.items():
+                val=next((row.get(n) for n in names if row.get(n)),None)
+                val=_metadata_url(val) if key=='source_url' else _metadata_value(val,limits[key])
+                if val:m[key]=val
+            extra=companion.get(row.get('id'),{})
+            if extra and all(row.get(k)==extra.get(k) for k in ('title','author','year')):
+                for key, source in (('title_ru','titleRu'),('section','topic'),('description_ru','description'),('source_url','url')):
+                    val=_metadata_url(extra.get(source)) if key=='source_url' else _metadata_value(extra.get(source),limits[key])
+                    if val and (key!='description_ru' or re.search('[А-Яа-яЁё]',val)):m.setdefault(key,val)
+            if 'description_ru' not in m:
+                note=_metadata_value(row.get('note'),limits['note_ru'])
+                if re.search('[А-Яа-яЁё]',note):m['note_ru']=note
+            out[row['sha256'].lower()]=m
+        return out
+    except (OSError,ValueError,TypeError,csv.Error):return {}
 
 HE_MARKS=re.compile('[\u0591-\u05bd\u05bf\u05c1\u05c2\u05c4\u05c5\u05c7]')
 BIDI=re.compile('[\u00ad\u200c-\u200f\u202a-\u202e\u2066-\u2069]')
