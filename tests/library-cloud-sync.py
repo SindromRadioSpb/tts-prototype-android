@@ -144,6 +144,12 @@ class Sync(unittest.TestCase):
         self.assertNotIn('סוד', said); self.assertNotIn(str(self.root).replace('\\', '\\\\'), said); self.assertNotIn('каталог', said)
 
     @unittest.skipUnless(sys.platform == 'win32', 'Windows only')
+    def test_it_works_below_the_other_programs(self):
+        import subprocess
+        code = 'import sys,ctypes;sys.path.insert(0,sys.argv[1]);from build import priority;priority();k=ctypes.windll.kernel32;k.GetCurrentProcess.restype=ctypes.c_void_p;print(hex(k.GetPriorityClass(ctypes.c_void_p(k.GetCurrentProcess()))))'
+        self.assertEqual(subprocess.run([sys.executable, '-B', '-c', code, str(HERE / 'tools/knowledge-local')], capture_output=True, text=True, creationflags=0x20).stdout.strip(), '0x4000')
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows only')
     def test_autostart_is_a_shortcut_that_can_be_removed(self):
         startup = Path(self.tmp.name) / 'Автозагрузка'; startup.mkdir()
         link = sync.install(self.folder, startup); self.assertTrue(link.is_file()); target, arguments = sync.shortcut(link)

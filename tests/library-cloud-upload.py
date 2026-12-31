@@ -266,6 +266,13 @@ class Originals(unittest.TestCase):
         with self.assertRaisesRegex(cloud.CloudError, 'cloudOffline'): self.send(stop=stop)
         self.assertFalse(stop.is_set()); self.site.trouble = lambda *_: None; self.send(stop=stop); self.assertTrue(all(o['ready'] for o in self.site.originals.values()))
 
+    def test_a_stopped_program_reads_no_more_files(self):
+        stop, tried, whole = threading.Event(), [], cloud._send_file; self.addCleanup(setattr, cloud, '_send_file', whole)
+        def one(f, *rest): tried.append(f['sha']); stop.set(); return whole(f, *rest)
+        cloud._send_file = one
+        with self.assertRaises(cloud.Stopped): self.send(stop=stop)
+        self.assertLessEqual(len(tried), 2)
+
     def test_an_answer_cut_in_the_middle_is_asked_again(self):
         cut = []
         def trouble(m, p, c):

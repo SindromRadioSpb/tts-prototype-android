@@ -124,13 +124,34 @@ async function boot() {
   try { const asked = sessionStorage.getItem('lib.connect'); if (asked) { sessionStorage.removeItem('lib.connect'); history.replaceState(null, '', asked); } } catch (_) {}
   show(); flushPlaces(); upload.resume(user, { empty: !home.total });
 }
+// A new version waits until the reader asks for it, as in the Room and the Studio; an open book is not covered by the offer.
+const sw = navigator.serviceWorker;
+let version = null, moving = false;
+const again = () => { if (!moving) { moving = true; location.reload(); } };
+function offer() {
+  if (!version?.waiting || !sw.controller) return;
+  $('libUpdate').replaceChildren(el('span', { text: t('newVersion') }), button(t('update'), () => {
+    if (!version.waiting) return again();
+    version.waiting.postMessage({ type: 'SKIP_WAITING' }); setTimeout(again, 4000);
+  }, 'lib-key'));
+  $('libUpdate').hidden = false;
+}
+async function versions() {
+  version = await sw?.getRegistration('/').catch(() => null);
+  if (!version) return;
+  offer();
+  sw.addEventListener('controllerchange', () => { if (!$('libUpdate').hidden) again(); });
+  version.addEventListener('updatefound', () => { const next = version.installing; next?.addEventListener('statechange', offer); });
+}
 document.addEventListener('lib-signed-out', signedOut);
 addEventListener('hashchange', show);
 addEventListener('online', () => { if (user) { refresh(); flushPlaces(); } });
 addEventListener('offline', () => { if (user) say(t('offline')); });
 document.addEventListener('visibilitychange', async () => {
-  if (document.hidden || !user) return;
+  if (document.hidden) return;
+  version?.update().catch(() => {});
+  if (!user) return;
   try { const who = await me(); if (who?.id !== user) location.reload(); else if (shown === 'home') refresh(); } catch (_) {}
 });
 addEventListener('pageshow', e => { if (e.persisted) { main.replaceChildren(); location.reload(); } });
-boot();
+boot(); versions();

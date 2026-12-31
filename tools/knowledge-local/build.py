@@ -24,7 +24,8 @@ def priority():
     if os.name=='nt':
         import ctypes
         k=ctypes.windll.kernel32
-        k.SetPriorityClass(k.GetCurrentProcess(),0x4000)
+        k.GetCurrentProcess.restype=ctypes.c_void_p   # a handle is 64 bits wide; cut to 32 it names nobody
+        k.SetPriorityClass(ctypes.c_void_p(k.GetCurrentProcess()),0x4000)
 
 def extract_pdf(data):
     import fitz
