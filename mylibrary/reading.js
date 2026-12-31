@@ -1,13 +1,14 @@
 'use strict';
 // What the reader sees: the home screen, a shelf, a book opened at the reading place shared by all devices.
 const { shelfTitle, sectionTitle } = require('./shelves');
-const { createCatalog } = require('./catalog');
+const { createCatalog, collator } = require('./catalog');
+const { STAR } = require('./marks');
 const { cleanFilter, isEmpty, choose, facets, sortBooks, authors } = require('./filter');
 const fail = code => Object.assign(new Error(code), { code });
 const HOME_BOOKS = 12, SHELF_PAGE = 60, LEAVES_MAX = 40, AROUND = 2, LIVE_MS = 5 * 60 * 1000;
 const integer = (v, max) => Number.isInteger(v) && v >= 0 && v <= max;
 
-function createReading({ db, store, now = () => new Date().toISOString(), portions = {}, study = async () => [] }) {
+function createReading({ db, store, now = () => new Date().toISOString(), portions = {}, study = async () => [], marks = null }) {
   const d = () => (typeof db === 'function' ? db() : db);
   const run = (sql, p = []) => new Promise((ok, no) => d().run(sql, p, function (e) { e ? no(e) : ok(this.changes); }));
   const all = (sql, p = []) => new Promise((ok, no) => d().all(sql, p, (e, r) => e ? no(e) : ok(r)));
@@ -15,11 +16,13 @@ function createReading({ db, store, now = () => new Date().toISOString(), portio
 
   // What the filter needs beside the catalogue: the opened books, the last first, and what dot has done.
   async function context(userId) {
-    const [positions, courses] = await Promise.all([all('SELECT sha FROM library_positions WHERE user_id=? ORDER BY at DESC', [userId]), study(userId)]);
+    const [positions, courses, tags, labels] = await Promise.all([all('SELECT sha FROM library_positions WHERE user_id=? ORDER BY at DESC', [userId]), study(userId), marks?.of(userId), marks?.labels(userId)]);
     const states = new Map(courses.map(c => [c.sha, new Set(['ordered', ...(c.ready ? ['parts'] : []), ...(c.status === 'done' ? ['whole'] : [])])])), none = new Set();
-    return { opened: new Set(positions.map(p => p.sha)), studyOf: sha => states.get(sha) || none, tagsOf: () => none, year: Number(now().slice(0, 4)) };
+    return { opened: new Set(positions.map(p => p.sha)), studyOf: sha => states.get(sha) || none, tagsOf: sha => tags?.get(sha) || none, labels: labels || new Map(), year: Number(now().slice(0, 4)) };
   }
-  const line = b => ({ ...card(b), year: b.year, pages: b.format === 'pdf' ? b.pages : null });
+  // The star and the names of the other tags of a book.
+  const marked = (ctx, sha) => { const own = ctx.tagsOf(sha); return { star: own.has(STAR), tags: [...own].filter(t => t !== STAR).map(t => ctx.labels.get(t) || t).sort(collator.compare) }; };
+  const line = (b, ctx) => ({ ...card(b), year: b.year, pages: b.format === 'pdf' ? b.pages : null, ...marked(ctx, b.sha) });
   const card = b => ({ sha: b.sha, title: b.title, titleRu: b.titleRu, author: b.author, authorRu: b.authorRu });
 
   async function opened(userId, sha) {
@@ -53,6 +56,7 @@ function createReading({ db, store, now = () => new Date().toISOString(), portio
   }
 
   return {
+    catalog,
     async home(userId) {
       const { lib, books, byShelf, bySha } = await catalog(userId);
       const read = (await all('SELECT sha,n FROM library_positions WHERE user_id=? ORDER BY at DESC LIMIT 200', [userId])).filter(p => bySha.has(p.sha));
@@ -74,9 +78,12 @@ function createReading({ db, store, now = () => new Date().toISOString(), portio
       const found = sortBooks(choose(books, wanted, ctx), sort, ctx), from = integer(offset, 1e6) ? offset : 0;
       const named = (list, title) => list.map(x => ({ ...x, title: title(x.value) }));
       const n = counted === true && facets(books, wanted, ctx);
-      return { total: found.length, books: found.slice(from, from + SHELF_PAGE).map(line),
-        ...(n && { facets: { ...n, section: named(n.section, sectionTitle), shelf: named(n.shelf, id => shelfTitle(id, byShelf.get(id)?.[0].folder)) } }) };
+      return { total: found.length, books: found.slice(from, from + SHELF_PAGE).map(b => line(b, ctx)),
+        ...(n && { facets: { ...n, tags: n.tags.map(x => ({ ...x, label: ctx.labels.get(x.value) || x.value })), section: named(n.section, sectionTitle), shelf: named(n.shelf, id => shelfTitle(id, byShelf.get(id)?.[0].folder)) } }) };
     },
+    // The same marks beside anything that names books.
+    async withMarks(userId, list) { const ctx = await context(userId); return list.map(x => ({ ...x, ...marked(ctx, x.sha) })); },
+    async chosen(userId, filter) { return choose((await catalog(userId)).books, cleanFilter(filter), await context(userId)).map(b => b.sha); },
     // The books the filter leaves for the search; null when there is no filter.
     async only(userId, filter) {
       const wanted = cleanFilter(filter);
@@ -100,7 +107,7 @@ function createReading({ db, store, now = () => new Date().toISOString(), portio
       const target = typeof anchor === 'string' && anchor.length < 60 ? await pageOfAnchor(lib, book, anchor) : integer(n, book.pages - 1) ? n : null;
       const leaf = leafOf(starts, target ?? saved?.n ?? 0);
       const from = Math.max(0, Math.min(leaf - AROUND, starts.length - 2 * AROUND - 1));
-      return { book: { ...card(book), format: book.format, pages: book.pages, version: book.textSha, needsOcr: book.needsOcr, removable: await lib.removable(sha), year: book.year, description: book.description },
+      return { book: { ...card(book), ...marked(await context(userId), sha), format: book.format, pages: book.pages, version: book.textSha, needsOcr: book.needsOcr, removable: await lib.removable(sha), year: book.year, description: book.description },
         chapters: await lib.chapters(sha), place: saved || { n: 0, offset: 0 }, target, leaf, leafCount: starts.length,
         starts: book.format === 'pdf' ? null : starts, leaves: await leavesFrom(lib, book, starts, from, 2 * AROUND + 1) };
     },

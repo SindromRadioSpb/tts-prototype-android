@@ -179,3 +179,17 @@ test('одну книгу, добавленную файлом, можно уб�
   await assert.rejects(up.remove('u1', C.sha), { code: 'BOOK_NOT_FOUND' });
   assert.ok(await (await lib()).book(B.sha));
 });
+
+test('замена файла на том же месте сообщается один раз и только после конца просмотра', async t => {
+  const f = await people(t), told = []; f.store.freeBytes = async () => 10 * GB;
+  let broken = false;
+  const up = createUploads({ store: f.store, limits: { bytesFor: async () => 2 * GB, minFree: 3 * GB }, replaced: async (user, pairs, gone) => { if (broken) throw Error('down'); told.push([user, pairs.map(p => p.map(s => s[0]).join('>')).join(' '), [...gone].map(s => s[0]).join('')]); } });
+  const D = book({ id: 'd', title: 'רביעי' });
+  await send(up, [['1', A], ['2', B], ['3', C]]); assert.deepEqual(told, []);
+  await send(up, [['1', B], ['2', A], ['3', C]]); assert.deepEqual(told, [], 'two files changed places: both books are known');
+  await send(up, [['1', D], ['2', A], ['3', C]], { finish: false }); assert.deepEqual(told, [], 'the look is not over');
+  broken = true; await send(up, [['1', D], ['2', A], ['3', C]]).catch(() => {}); broken = false; assert.deepEqual(told, []);
+  await send(up, [['1', D], ['2', A], ['3', C]]); assert.deepEqual(told.splice(0), [['u1', 'b>d', 'b']]);
+  await send(up, [['1', D], ['2', A], ['3', C]]); assert.deepEqual(told, [], 'only once');
+  await send(up, [['1', D], ['4', D], ['2', A], ['3', C]]); await send(up, [['1', D], ['4', B], ['2', A], ['3', C]]); assert.deepEqual(told, [['u1', 'd>b', '']]);
+});

@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS scans(id TEXT PRIMARY KEY, source_id TEXT NOT NULL, s
 CREATE TABLE IF NOT EXISTS files(source_id TEXT NOT NULL, file_key TEXT NOT NULL, sha TEXT NOT NULL, folder TEXT NOT NULL,
   scan_id TEXT NOT NULL, text_sha TEXT, meta_json TEXT NOT NULL, PRIMARY KEY(source_id, file_key));
 CREATE INDEX IF NOT EXISTS files_sha ON files(sha);
+CREATE TABLE IF NOT EXISTS replaced(id INTEGER PRIMARY KEY, old TEXT NOT NULL, new TEXT NOT NULL, UNIQUE(old, new));
 CREATE VIRTUAL TABLE IF NOT EXISTS terms USING fts5(projection, content='', contentless_delete=1,
   tokenize='unicode61 remove_diacritics 0');
 `;

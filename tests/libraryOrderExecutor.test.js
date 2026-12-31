@@ -109,8 +109,9 @@ test('отзыв согласия и удаление аккаунта убир�
   await f.artifacts.purgeAllForUser('u1');
   assert.deepEqual((await f.all('SELECT user_id FROM library_portions')).map(r => r.user_id), ['u2']);
   assert.deepEqual((await f.all('SELECT user_id FROM assistant_orders')).map(r => r.user_id), ['u2']);
+  await f.run("INSERT INTO library_marks(user_id,sha,tag,at) VALUES('u2','a','x','')"); await f.run("INSERT INTO library_own_shelves VALUES('u2','i','x','{}',0,'','')");
   await require('../db/identityRepo').deleteUserData('u2');
-  for (const table of ['library_portions', 'library_courses', 'library_positions', 'library_devices', 'library_connects', 'assistant_orders'])
+  for (const table of ['library_tags', 'library_marks', 'library_marks_removed', 'library_own_shelves', 'library_portions', 'library_courses', 'library_positions', 'library_devices', 'library_connects', 'assistant_orders'])
     assert.deepEqual(await f.all('SELECT * FROM ' + table), [], table);
 });
 
