@@ -22,7 +22,7 @@
 
 Книги человека: тексты и каталог на сервере, у каждого аккаунта свой файл `DATA_DIR/library/<sha256(user)>.sqlite` (не в ночной копии). Канон: [спецификация](../superpowers/specs/2026-12-30-my-library-cloud-design.md).
 
-- Сервер `mylibrary/`: `store` (файл человека), `uploads` (обход → недостающие книги → завершение), `textIndex`/`search`/`searchWorker` (поиск в отдельном потоке), `reading`, `portions` («Сделать учебной»: порции книги и следующая часть), `devices` (подключение ПК), `dotRoutes` и `dotInstruction.md` (заказы владельца для dot). Место чтения, порции и устройства — `app.db`, миграция 153.
+- Сервер `mylibrary/`: `store` (файл человека), `uploads` (обход → недостающие книги → завершение), `textIndex`/`search`/`searchWorker` (поиск в отдельном процессе: остановка потока посреди чтения SQLite роняет весь сервер), `reading`, `portions` («Сделать учебной»: порции книги и следующая часть), `devices` (подключение ПК), `dotRoutes` и `dotInstruction.md` (заказы владельца для dot). Место чтения, порции и устройства — `app.db`, миграция 153.
 - Экран `public/knowledge.html` и `public/js/knowledge/cloud/`: свои строки в `strings.mjs`, без сети работают пять последних книг (`offline.mjs`, база стирается при выходе). Прежний экран: `public/knowledge-classic.html`.
 - Хранимый текст не переписывается: склейка строк PDF (`public/js/knowledge/paragraphs.mjs`) не меняет длину, поэтому места остаются верными. `textVersion` одинаков на сервере, в браузере и в Python.
 - ПК: `tools/knowledge-local/cloud_upload.py` читает индекс только на чтение; ключ устройства умеет только присылать книги.

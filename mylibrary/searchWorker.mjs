@@ -1,6 +1,5 @@
-// Search over one person's books, off the server's main thread. The same matcher as the browser and the PC program
+// Search over one person's books, in a process of its own (see search.js). The same matcher as the browser and the PC program
 // (public/js/knowledge/search.mjs); FTS only picks the pages to look at. Nothing about a query is ever logged.
-import { parentPort, workerData } from 'node:worker_threads';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { inflateRawSync } from 'node:zlib';
@@ -138,17 +137,19 @@ function screen({ order, complete }, offset, limit) {
 }
 
 const cancelled = new Set();
-parentPort.on('message', async m => {
+const say = m => { if (process.connected) process.send(m, () => {}); };
+process.on('disconnect', () => process.exit());   // the server is gone
+process.on('message', async m => {
   if (m.type === 'cancel') { cancelled.add(m.id); return; }
-  if (m.type === 'hang' && workerData?.testing) for (;;); // the test of a stuck thread
+  if (m.type === 'hang' && process.argv[2] === 'testing') for (;;); // the test of a stuck thread
   if (m.type === 'drop') {
     const e = files.get(m.file); files.delete(m.file);
     if (e) await close(e.db);
-    parentPort.postMessage({ id: m.id, result: {} });
+    say({ id: m.id, result: {} });
     return;
   }
-  try { parentPort.postMessage({ id: m.id, result: m.type === 'warm' ? (await open(m.file), {}) : await search(m) }); }
-  catch (e) { parentPort.postMessage({ id: m.id, error: String(e?.code || e?.name || 'ERROR').slice(0, 40) }); }
+  try { say({ id: m.id, result: m.type === 'warm' ? (await open(m.file), {}) : await search(m) }); }
+  catch (e) { say({ id: m.id, error: String(e?.code || e?.name || 'ERROR').slice(0, 40) }); }
   finally { cancelled.delete(m.id); }
 });
-parentPort.postMessage({ ready: true });
+say({ ready: true });
