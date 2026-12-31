@@ -69,13 +69,18 @@ function createSearch({ store, budgetMs = 450, hangMs = 5000, idleMs = 10 * 60 *
       if (running?.userId === userId && running.message.type === 'search') thread?.worker.postMessage({ type: 'cancel', id: running.id });
       return push(userId, { type: 'search', file: store.fileOf(userId), q: q.trim(), lang, offset: from, limit: Math.min(50, Math.max(1, limit | 0 || 25)), budgetMs });
     },
-    // The dictionary takes a second to load: it is ready before the first question.
-    warm() { start(); rest(); },
+    // The dictionary and the names of the books take a second to load: they are ready before the first question.
+    async warm(userId) {
+      if (thread) { rest(); return false; }
+      start(); rest();
+      if (!userId || !await store.has(userId)) return false;
+      return push(userId, { type: 'warm', file: store.fileOf(userId) }).then(() => true, () => false);
+    },
     awake: () => !!thread,
     // Lets go of a file that is about to be removed.
     async drop(userId) { if (thread) await push(userId, { type: 'drop', file: store.fileOf(userId) }).catch(() => {}); },
     worker: () => start().worker,
-    async close() { clearTimeout(idle); const t = thread; thread = null; if (t) await t.worker.terminate(); settle(fail('SEARCH_BUSY')); }
+    async close() { clearTimeout(idle); const t = thread; thread = null; for (const job of queue.splice(0)) job.no(fail('SEARCH_BUSY')); if (t) await t.worker.terminate(); settle(fail('SEARCH_BUSY')); }
   };
   return api;
 }

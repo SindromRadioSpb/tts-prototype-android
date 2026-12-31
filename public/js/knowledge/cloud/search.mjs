@@ -20,8 +20,8 @@ export function searchView(q) {
       list.append(...r.hits.map(h => bookLine(h, { href: `#b/${h.sha}/${h.n}${h.start == null ? '' : `/${h.start}/${h.end}`}`, more: snippet(h) })));
       if (offset < r.total && r.hits.length) more.append(button(t('more'), load));
     } catch (e) {
-      // Another device of the same person asked at this moment; a question replaced on this screen is already off it.
-      if (e.code === 'SEARCH_SUPERSEDED') { setTimeout(() => { if (view.isConnected) load(); }, 400); return; }
+      // Another device of the same person asked at this moment (the pause is uneven, so two of them do not stop each other for ever); a question replaced on this screen is already off it.
+      if (e.code === 'SEARCH_SUPERSEDED') { setTimeout(() => { if (view.isConnected) load(); }, 200 + Math.random() * 1000); return; }
       status.textContent = t(e.code === 'OFFLINE' ? 'needNet' : 'failed');
       more.append(button(t('retry'), load));
     }

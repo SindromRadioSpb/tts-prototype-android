@@ -98,8 +98,8 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
   route('get', '/home', session, async (user, req, res) => {
     const dot = req.library.user.role === 'owner';
     if (!(await artifacts.hasConsentVersioned(user))?.ok) return { consent: false, consentVersion: REQUIRED_CONSENT_VERSION, dot, reading: null, lessons: [], shelves: [], total: 0, upload: null };
-    search.warm();
     const body = { ok: true, consent: true, dot, lessons: await portions.lessons(user), ...await reading.home(user) };
+    search.warm(user).catch(() => {});   // the shelves have just been read, so the file is open
     // Browsers send "no-cache" beside their own If-None-Match, so the comparison is made here.
     const tag = '"' + createHash('sha256').update(JSON.stringify(body)).digest('base64url') + '"';
     res.set('ETag', tag);

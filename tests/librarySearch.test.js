@@ -144,3 +144,45 @@ test('подогретый, но не спрошенный поиск отдаё
   await new Promise(ok => setTimeout(ok, 400));
   assert.equal(search.awake(), false);
 });
+
+test('по словам названий отбираются все книги, которые нашла бы полная сверка', async () => {
+  const { plan, rank, reach } = await import('../public/js/knowledge/search.mjs');
+  const titles = ['ספר הגעגועים', 'הילדים והים', 'לילדים שבבית', 'סֵפֶר הַיָּם', 'ובספרים', 'התחלה חדשה', 'Книга тоски', 'Книги о море', 'Дети и книги', 'Ёлка для детей', 'שלום עליכם: כתבים', 'Hebrew reader 2024', 'מספר ימים בקיבוץ', 'הקיבוץ והכפר'];
+  const queries = ['ספר', 'ילד', 'дети', 'книга', 'книга дети', '"שלום עליכם"', 'סֵפֶר', 'ים', 'קיבוץ', 'елка', '2024', 'ספר ילדים', 'море', 'התחלה'];
+  let hits = 0;
+  for (const query of queries) for (const text of titles) {
+    const q = plan(query, 'ru'), keys = reach(text), chosen = q.parts.every(p => [...p.keys()].some(k => keys.has(k)));
+    if (rank(q, { text: '' }, { title: text })) { hits++; assert.ok(chosen, query + ' / ' + text); }
+  }
+  assert.ok(hits > 15, 'hits ' + hits);
+});
+
+test('названия большой библиотеки не разбираются заново при каждом вопросе', async t => {
+  const { plan, rank } = await import('../public/js/knowledge/search.mjs');
+  const name = i => `מחקר ${i} על החינוך, החברה והתרבות בישראל: עיונים במקורות היסטוריים, כרך ${i % 40}`;
+  const { ask } = await setup(t, Array.from({ length: 1500 }, (_, i) => one(String(i).padStart(4, '0'), 'טקסט', { title: name(i), titleRu: `Исследование ${i} об образовании, обществе и культуре Израиля` })));
+  const q = plan('горы', 'ru'), from = performance.now();
+  for (let i = 0; i < 1500; i++) rank(q, { text: '' }, { title: name(i) + `\nИсследование ${i} об образовании, обществе и культуре Израиля` });
+  const whole = performance.now() - from;
+  await ask('море');
+  const times = []; for (const w of ['горы', 'река', 'поле', 'небо', 'снег']) { const at = performance.now(); await ask(w); times.push(performance.now() - at); }
+  times.sort((a, b) => a - b);
+  assert.ok(times[2] < whole / 2, `${Math.round(times[2])} ms, every title again takes ${Math.round(whole)} ms`);
+  assert.equal((await ask('исследование 77 образование')).hits[0].titleRu.includes('77'), true);
+});
+
+test('подогрев открывает библиотеку человека до первого вопроса', async t => {
+  const { search } = await setup(t, [one('a', 'טקסט')]);
+  assert.equal(await search.warm('u1'), true);
+  assert.equal(await search.warm('u1'), false, 'already awake');
+  assert.equal(await search.warm('nobody'), false);
+});
+
+test('закрытый поиск не просыпается ради тех, кто ждал в очереди', async t => {
+  const { search, ask } = await setup(t, [one('a', 'טקסט')]);
+  const waiting = search.warm('u1'), asked = ask('טקסט').then(() => 'answered', e => e.code);
+  await new Promise(ok => setTimeout(ok, 5));
+  await search.close();
+  assert.equal(await asked, 'SEARCH_BUSY'); assert.equal(await waiting, false);
+  assert.equal(search.awake(), false);
+});
