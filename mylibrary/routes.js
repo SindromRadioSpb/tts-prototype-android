@@ -4,9 +4,11 @@
 const express = require('express');
 const zlib = require('node:zlib');
 const { promisify } = require('node:util');
+const { createHash } = require('node:crypto');
 const { createUploads } = require('./uploads');
 const { createDevices } = require('./devices');
 const { createSearch } = require('./search');
+const { createReading } = require('./reading');
 
 const gunzip = promisify(zlib.gunzip);
 const GB = 1024 ** 3, MB = 1024 ** 2;
@@ -15,7 +17,7 @@ const LIMITS = { owner: 2 * GB, others: 100 * MB, minFree: 3 * GB };
 const HTTP = { LIBRARY_FULL: 507, CLOUD_CONSENT_REQUIRED: 409, BOOK_NOT_LISTED: 409, BOOK_DAMAGED: 422, BOOK_INVALID: 400, BOOK_TOO_LARGE: 413,
   SCAN_EMPTY: 409, SCAN_STALE: 409, SCAN_NOT_FOUND: 404, SCAN_INVALID: 400, LIST_INVALID: 400, CONFIRM_REQUIRED: 400, BOOK_NOT_FOUND: 404,
   CONNECT_INVALID: 400, CONNECT_TAKEN: 409, CONNECT_EXPIRED: 410, DEVICE_DISCONNECTED: 401, DEVICE_NOT_FOUND: 404,
-  QUERY_INVALID: 400, SEARCH_BUSY: 503, SEARCH_FAILED: 503, SEARCH_SUPERSEDED: 409 };
+  SHELF_NOT_FOUND: 404, PLACE_INVALID: 400, QUERY_INVALID: 400, SEARCH_BUSY: 503, SEARCH_FAILED: 503, SEARCH_SUPERSEDED: 409 };
 const fail = code => Object.assign(new Error(code), { code });
 
 function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter = (req, res, next) => next(), connectLimiter = limiter, now = () => new Date().toISOString() }) {
@@ -27,6 +29,7 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
 
   const devices = createDevices({ db, now });
   const search = createSearch({ store });
+  const reading = createReading({ db, store, now });
 
   // One place for access, headers and errors. `who` answers the request itself when it refuses.
   const route = (method, path, who, work, parsers = []) => app[method]('/api/me/library' + path, limiter, async (req, res, next) => {
@@ -81,8 +84,26 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
   }, packed);
   route('post', '/scans/:id/finish', upload, (user, req) => uploads.finish(user, req.params.id, { emptied: req.body?.emptied === true }));
 
+  // The home screen explains itself when the person keeps no texts in the account; everything else needs that consent.
+  route('get', '/home', session, async (user, req, res) => {
+    const dot = req.library.user.role === 'owner';
+    if (!(await artifacts.hasConsentVersioned(user))?.ok) return { consent: false, dot, reading: null, lessons: [], shelves: [], total: 0, upload: null };
+    search.warm();
+    const body = { ok: true, consent: true, dot, lessons: [], ...await reading.home(user) };
+    // Browsers send "no-cache" beside their own If-None-Match, so the comparison is made here.
+    const tag = '"' + createHash('sha256').update(JSON.stringify(body)).digest('base64url') + '"';
+    res.set('ETag', tag);
+    if (String(req.get('if-none-match') || '').replace(/^W\//, '') === tag) { res.status(304).end(); return null; }
+    return body;
+  });
+  const reader = consented(session), writer = consented(change), number = v => v === undefined ? undefined : Number(v);
+  route('get', '/shelves/:id', reader, (user, req) => reading.shelf(user, req.params.id, { sort: req.query.sort, offset: number(req.query.offset) }));
+  route('get', '/books/:sha', reader, (user, req) => reading.book(user, req.params.sha, { n: number(req.query.n), anchor: req.query.anchor }));
+  route('get', '/books/:sha/pages', reader, (user, req) => reading.pages(user, req.params.sha, { from: number(req.query.from), count: number(req.query.count) }));
+  route('put', '/books/:sha/place', writer, (user, req) => reading.setPlace(user, req.params.sha, req.body || {}));
+
   // The question travels in the body: addresses end up in access logs.
-  route('post', '/search', session, (user, req) => search.query(user, req.body || {}));
+  route('post', '/search', reader, (user, req) => search.query(user, req.body || {}));
 
   route('get', '/devices', session, async user => ({ devices: await devices.list(user) }));
   route('post', '/devices', change, (user, req) => devices.approve(user, req.body || {}));
