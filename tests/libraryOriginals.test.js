@@ -241,6 +241,8 @@ test('настройки хранилища: нет файла или он не�
   fs.writeFileSync(file, '{ "host": "h"'); assert.equal(openBox(file), null);
   fs.writeFileSync(file, JSON.stringify({ host: 'h', user: 'u', hostKey: 'k' })); assert.equal(openBox(file), null, 'без ключа');
   fs.writeFileSync(path.join(f.dir, 'library-box'), 'key'); assert.equal(typeof openBox(file).append, 'function');
+  fs.writeFileSync(file, JSON.stringify({ folder: f.dir }));
+  await openBox(file).append('x', 0, Buffer.from('1')); assert.equal(fs.readFileSync(path.join(f.dir, 'x'), 'utf8'), '1', 'папка вместо хранилища: для стенда');
 });
 test('раз в неделю всё сверяется само', async t => {
   const h = await setup(t), body = randomBytes(10), file = await h.add(body);

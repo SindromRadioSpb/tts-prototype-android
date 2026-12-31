@@ -19,9 +19,26 @@ function books(extra = 6) {
       text: b === 0 && n === 5 ? '???' : text(b + 1, n), needsOcr: b === 0 && n === 5, ocr: false })) }));
 }
 
+// The stand draws its own pages: a picture whose width tells the page. LP_LIBRARY_PAGES=<folder of .jpg> shows real ones.
+const PAGES = `
+const cp = require("node:child_process"), zlib = require("node:zlib"), pfs = require("node:fs"), real = cp.execFile, folder = process.env.LP_LIBRARY_PAGES;
+const some = folder ? pfs.readdirSync(folder).filter(f => f.endsWith(".jpg")).sort() : [];
+const chunk = (type, data) => { const b = Buffer.concat([Buffer.from(type), data]), c = Buffer.alloc(4), l = Buffer.alloc(4); l.writeUInt32BE(data.length); c.writeUInt32BE(zlib.crc32(b)); return Buffer.concat([l, b, c]); };
+cp.execFile = (file, args, options, done) => {
+  if (file !== "pdftoppm") return real(file, args, options, done);
+  const n = Number(args[args.indexOf("-f") + 1]), out = args.at(-1) + ".jpg", w = 1000 + n, h = 1400, head = Buffer.alloc(13);
+  if (n === 5) { setImmediate(done, new Error("broken page")); return { pid: 0 }; }
+  head.writeUInt32BE(w, 0); head.writeUInt32BE(h, 4); head.set([8, 0, 0, 0, 0], 8);
+  const lines = Buffer.concat(Array.from({ length: h }, (_, y) => { const row = Buffer.alloc(w + 1, y % 40 < 14 && y > 120 && y < 1280 ? 90 : 245); row[0] = 0; row.fill(245, 1, 100); row.fill(245, w - 100); return row; }));
+  pfs.writeFileSync(out, some.length ? pfs.readFileSync(folder + "/" + some[(n - 1) % some.length]) : Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), chunk("IHDR", head), chunk("IDAT", zlib.deflateSync(lines)), chunk("IEND", Buffer.alloc(0))]));
+  setTimeout(done, 60, null); return { pid: 0 };
+};
+`;
+
 async function start() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lp-my-library-')), secret = randomBytes(24).toString('hex');
-  const bootstrap = SMOKE_SERVER_BOOTSTRAP + `
+  fs.mkdirSync(path.join(dir, 'keys')); fs.writeFileSync(path.join(dir, 'keys', 'library-box.json'), JSON.stringify({ folder: path.join(dir, 'box') }));
+  const bootstrap = PAGES + SMOKE_SERVER_BOOTSTRAP + `
 process.on("message", async m => {
   if (m && m.helper) {
     const sql = require("./db/sqlite"), run = q => sql._exec(sql.getDb(), q), at = new Date().toISOString();
@@ -33,7 +50,7 @@ process.on("message", async m => {
   if (!m || !m.learner) return;
   const sql = require("./db/sqlite"); await sql._exec(sql.getDb(), "INSERT OR IGNORE INTO users(id, role) VALUES ('" + m.learner + "','learner')");
   const s = await require("./db/identityRepo").createSession(m.learner); process.send({ learner: m.learner, cookie: s.cookieValue }); });`;
-  const child = spawn(process.execPath, ['-e', bootstrap], { cwd: root, env: { ...smokeServerEnv(dir, 0), AUTH_BOOTSTRAP_SECRET: secret, TTS_ENABLED: 'false' }, stdio: ['ignore', 'ignore', 'pipe', 'ipc'], windowsHide: true });
+  const child = spawn(process.execPath, ['-e', bootstrap], { cwd: root, env: { ...smokeServerEnv(dir, 0), AUTH_BOOTSTRAP_SECRET: secret, TTS_ENABLED: 'false', LP_LIBRARY_PAGES: process.env.LP_LIBRARY_PAGES || '' }, stdio: ['ignore', 'ignore', 'pipe', 'ipc'], windowsHide: true });
   let log = ''; child.stderr.on('data', c => { log = (log + c).slice(-3000); });
   const stop = () => { child.kill(); };
   let base;
@@ -70,6 +87,18 @@ process.on("message", async m => {
     for (const b of list) await call('PUT', `/scans/${scanId}/books/${b.sha}`, zlib.gzipSync(JSON.stringify({ pages: b.pages })), { 'Content-Type': 'application/octet-stream' });
     await call('POST', `/scans/${scanId}/finish`, {});
   }
-  return { base, stop, secret, version: REQUIRED_CONSENT_VERSION, owner, learner, helper, consent, fill, log: () => log };
+  // A connected computer sends the files; the file of a stand book is the very text its fingerprint is made of.
+  async function computer(context, csrf) {
+    const verifier = randomBytes(32).toString('base64url');
+    await context.request.post(base + '/api/me/library/devices', { headers: { 'X-LP-CSRF': csrf }, data: { challenge: sha(verifier), label: 'Стенд' } });
+    const { key } = await (await context.request.post(base + '/api/library-connect', { data: { verifier } })).json();
+    return async (method, url, body) => { const raw = Buffer.isBuffer(body), r = await fetch(base + '/api/me/library' + url, { method, headers: { authorization: 'Library ' + key, 'content-type': raw ? 'application/octet-stream' : 'application/json' }, body: raw ? body : JSON.stringify(body) }); return r.json(); };
+  }
+  async function originals(context, csrf, list, extra = {}) {
+    const pc = await computer(context, csrf);
+    await pc('POST', '/originals/wanted', { files: list.map(b => ({ sha: b.sha, bytes: Buffer.byteLength(b.file), format: b.meta.format })), ...extra });
+    for (const b of list) { const file = Buffer.from(b.file), r = await pc('PUT', `/originals/${b.sha}?offset=0&total=${file.length}`, file); if (!r.ready) throw Error(JSON.stringify(r)); }
+  }
+  return { computer, originals, base, stop, secret, version: REQUIRED_CONSENT_VERSION, owner, learner, helper, consent, fill, log: () => log };
 }
 module.exports = { start, books, sha, H };

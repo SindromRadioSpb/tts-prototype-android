@@ -66,6 +66,14 @@ smaller|Мельче|Smaller|הקטנה
 next|Дальше|Next|הבא
 prev|Назад|Back|הקודם
 unread|На этой странице текст не распознан|The text on this page has not been recognised|הטקסט בעמוד הזה לא זוהה
+viewText|Текст|Text|טקסט
+viewPage|Страница|Page|עמוד
+view|Вид страницы|Page view|תצוגת העמוד
+pageAlt|Страница {n} оригинала|Page {n} of the original|עמוד {n} במקור
+unreadShown|Текст не распознан, это сама страница|The text has not been recognised, this is the page itself|הטקסט לא זוהה, זה העמוד עצמו
+pageBad|Эту страницу показать нельзя|This page cannot be shown|אי אפשר להציג את העמוד הזה
+fileAway|Оригинал сейчас недоступен|The original is not available right now|המקור אינו זמין כרגע
+openFile|Открыть файл|Open the file|פתיחת הקובץ
 emptyPage|Пустая страница|Empty page|עמוד ריק
 goTo|Перейти к странице|Go to page|מעבר לעמוד
 orderDot|Сделать учебной (заказ dot)|Make it a lesson (order from dot)|להפוך לשיעור (הזמנה מ-dot)

@@ -4,9 +4,11 @@
 const assert = require('node:assert/strict');
 const path = require('node:path'), fs = require('node:fs');
 const playwright = require('playwright');
-const { start, books, H } = require('./my-library-fixture.cjs');
+const { start, books, sha, H } = require('./my-library-fixture.cjs');
 const shots = process.env.LP_LIBRARY_SHOTS, engines = (process.env.LP_LIBRARY_ENGINES || 'chromium,webkit').split(',');
 const list = books(), A = list[0], problems = [];
+const own = (id, format, titleRu) => ({ file: id, sha: sha(id), meta: { ...list[1].meta, title: 'ספר עם עמודים', titleRu, format }, pages: list[1].pages.map(p => p.n === 2 && format === 'pdf' ? { ...p, text: '???', needsOcr: true } : p) });
+const S = own('scan', 'pdf', 'Книга со страницами'), U = own('epub', 'epub', 'Книга-файл');
 const POLICY = {
   '/knowledge.html': "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self' https://nakdan-5-1.loadbalancer.dicta.org.il; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'",
   '/knowledge-classic.html': "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self' http://127.0.0.1:47839; img-src 'self' blob:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'" };
@@ -85,6 +87,63 @@ async function reading(browser, engine) {
   await p.goto(`${srv.base}/knowledge.html#${A.sha}/pdf%3A3/${start}/${end}/${'0'.repeat(64)}`);
   await p.waitForSelector('.lib-page mark'); assert.equal(await p.textContent('.lib-page mark'), 'לקונה');
   await context.close();
+}
+
+// The page of the original beside its text.
+async function original(browser, engine) {
+  const { p, context } = await device(browser, { width: engine === 'webkit' ? 390 : 380 }), url = srv.base + '/knowledge.html#b/', here = '.lib-scan img:not([hidden])';
+  const text = n => p.waitForFunction(n => new RegExp(`עמוד ${n} `).test(document.querySelector('.lib-page p')?.textContent), n);
+  const picture = n => p.waitForFunction(n => document.querySelector('.lib-scan img:not([hidden])')?.naturalWidth === 1000 + n, n).catch(async e => { throw Error(`picture ${n}: ` + await p.evaluate(() => [document.querySelector('.lib-counter').textContent, document.querySelector('.lib-scan img')?.naturalWidth, document.querySelector('.lib-scan')?.textContent, location.hash.slice(-4)].join(' | ')) + e.stack.split('\n').filter(x => /original/.test(x))[0]); });
+  const mode = name => p.click(`.lib-mode button:has-text("${name}")`), next = () => p.click('.lib-turn >> nth=1');
+  await p.goto(url + S.sha + '/0'); await text(1); await p.waitForSelector('.lib-mode');
+  await p.click('.lib-size'); for (let i = 0; i < 3; i++) await p.click('dialog >> text=Крупнее'); await p.click('dialog .lib-icon');
+  const top = await p.evaluate(() => { const s = document.querySelector('.lib-paper'); s.scrollTop = 90; return s.scrollTop; }); assert.ok(top > 20, 'the text is longer than the screen');
+  await mode('Страница'); await picture(1); await fits(p, engine + ' page'); await shot(p, engine + '-20-page');
+  assert.equal(await p.locator('.lib-page p').count(), 0);
+  await mode('Текст'); await text(1); assert.equal(await p.evaluate(() => document.querySelector('.lib-paper').scrollTop), top, 'the same place in the text');
+  await mode('Страница'); await picture(1);
+  // the neighbour is already here
+  await p.waitForFunction(() => document.querySelector('.lib-reader').dataset.ahead === '1');
+  const ms = await p.evaluate(async () => { const a = performance.now(); document.querySelectorAll('.lib-turn')[1].click(); while (document.querySelector('.lib-scan img:not([hidden])')?.naturalWidth !== 1002) { await new Promise(requestAnimationFrame); if (performance.now() - a > 5000) break; } return performance.now() - a; });
+  assert.ok(ms < 300, 'next picture ' + ms);
+  // ten quick presses: the last page wins, no more than three pictures are kept
+  await p.evaluate(() => { const b = document.querySelectorAll('.lib-turn'); for (let i = 0; i < 10; i++) b[1].click(); for (let i = 0; i < 5; i++) b[0].click(); });
+  await picture(7); await p.waitForTimeout(900); await picture(7);
+  assert.ok(Number(await p.getAttribute('.lib-reader', 'data-held')) <= 3); assert.match(await p.textContent('.lib-counter'), /7 из 12/);
+  // the text comes back on the page reached by pictures; the choice is remembered for this book only
+  await mode('Текст'); await text(7); await mode('Страница'); await picture(7);
+  await p.goto(srv.base + '/knowledge.html'); await home(p); await p.goto(url + S.sha + '/6'); await picture(7);
+  await p.goto(url + A.sha + '/0'); await text(1); assert.equal(await p.locator('.lib-mode').count(), 0, 'no file, no switch');
+  // the page that was not recognised is a picture at once
+  await p.goto(url + S.sha + '/0'); await picture(1); await mode('Текст'); await text(1); await next(); await text(2); await next();
+  await picture(3); assert.match(await p.textContent('.lib-page'), /не распознан/); await shot(p, engine + '-21-unread'); await next(); await text(4);
+  // a page that cannot be drawn; the file is still there
+  await next(); await mode('Страница'); await p.waitForSelector('text=Эту страницу показать нельзя'); assert.equal(await p.getAttribute('.lib-scan a', 'href'), `/api/me/library/books/${S.sha}/original`); await fits(p, 'broken page'); await shot(p, engine + '-22-broken');
+  // the storage is silent
+  await context.route('**/image/**', r => r.fulfill({ status: 503, contentType: 'application/json', body: '{"ok":false,"error":"BOX_OFFLINE"}' }));
+  for (let i = 0; i < 4; i++) await next();
+  await p.waitForSelector('text=Оригинал сейчас недоступен'); await context.unroute('**/image/**');
+  await p.click('.lib-scan button'); await picture(9);
+  // larger: the picture grows, the page of the site does not
+  await p.click('.lib-size'); await p.click('dialog >> text=Крупнее'); await p.click('dialog .lib-icon');
+  assert.ok(await p.evaluate(() => { const s = document.querySelector('.lib-paper'); return s.scrollWidth > s.clientWidth + 50 && document.documentElement.scrollWidth <= innerWidth; }));
+  await shot(p, engine + '-23-larger');
+  if (engine === 'chromium') {   // two fingers
+    const cdp = await context.newCDPSession(p), touch = (type, ...xs) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: xs.map((x, id) => ({ x, y: 300, id })) }), wide = () => p.evaluate(() => document.querySelector('.lib-scan img:not([hidden])').getBoundingClientRect().width);
+    const before = await wide(); await touch('touchStart', 150, 230); await touch('touchMove', 170, 210); await touch('touchEnd'); const after = await wide();
+    assert.ok(after < before * .75, `${before} → ${after}`); assert.equal(await p.evaluate(() => visualViewport.scale), 1);
+  }
+  // a book without pages opens as a file
+  await p.goto(url + U.sha); await p.waitForSelector('.lib-page p'); await p.click('.lib-reader-tools .lib-icon'); await p.waitForSelector('dialog a:has-text("Открыть файл")');
+  assert.equal(await p.locator('.lib-mode').count(), 0);
+  const file = await p.evaluate(async () => { const r = await fetch(document.querySelector('dialog a.lib-file').href); return [r.status, r.headers.get('content-disposition').slice(0, 10), await r.text()]; });
+  assert.deepEqual(file, [200, 'attachment', 'epub']); await shot(p, engine + '-24-file');
+  await context.close();
+  await Promise.all([[1280, 'ru', 'light'], [390, 'he', 'dark']].map(async ([width, lang, theme]) => {
+    const { p, context } = await device(browser, { width, lang, theme }); await p.goto(url + S.sha + '/0'); await p.waitForSelector('.lib-mode');
+    if (!await p.locator(here).count()) await p.click('.lib-mode button:nth-child(2)');
+    await p.waitForSelector(here); await p.waitForTimeout(500); await fits(p, `${engine} page ${lang}`); await shot(p, `${engine}-25-page-${width}-${lang}`); await context.close();
+  }));
 }
 
 async function word(browser, engine) {
@@ -259,11 +318,11 @@ async function main() {
   await Promise.all(engines.map(async engine => {
     const browser = await playwright[engine].launch({ headless: true });
     try {
-      if (engine === engines[0]) { const c = await browser.newContext(); const who = await srv.owner(c); await srv.consent(c, who.csrf); await srv.fill(c, who.csrf, list); await c.close(); ready(); }
+      if (engine === engines[0]) { const c = await browser.newContext(); const who = await srv.owner(c); await srv.consent(c, who.csrf); await srv.fill(c, who.csrf, [...list, S, U]); await srv.originals(c, who.csrf, [S, U], { unlisted: 1428 }); await c.close(); ready(); }
       await filled;
       const run = async (name, step) => { if (only && !only.includes(name)) return; const at = Date.now(); try { await step(browser, engine); console.log('ok', engine, name, Date.now() - at + ' ms'); } catch (e) { problems.push(`${engine} ${name}: ${e.message.slice(0, 500)} ${e.stack.split('\n').find(l => l.includes('my-library-smoke')) || ''}`); } };
       // Reading places belong to one account, so the two engines take turns at the step that moves them.
-      await Promise.all([run('looks', looks), run('word', word), run('doors', doors), run('installed', installed), run('order', order), run('away', away), run('rules', rules), places = places.then(() => run('reading', reading))]);
+      await Promise.all([run('looks', looks), run('word', word), run('doors', doors), run('installed', installed), run('order', order), run('away', away), run('rules', rules), places = places.then(() => run('reading', reading)).then(() => run('original', original))]);
     } finally { await browser.close(); }
   }));
   if (problems.length) throw Error([...new Set(problems)].join('\n'));
