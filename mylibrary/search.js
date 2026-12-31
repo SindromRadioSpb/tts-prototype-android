@@ -6,7 +6,7 @@ const { Worker } = require('node:worker_threads');
 const fail = code => Object.assign(new Error(code), { code });
 const EMPTY = { hits: [], total: 0, exact: true };
 
-function createSearch({ store, budgetMs = 800, hangMs = 5000, idleMs = 10 * 60 * 1000, testing = false }) {
+function createSearch({ store, budgetMs = 450, hangMs = 5000, idleMs = 10 * 60 * 1000, testing = false }) {
   let thread = null, running = null, seq = 0, idle;
   const queue = [];
 

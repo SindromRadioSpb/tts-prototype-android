@@ -61,6 +61,13 @@ test('постранично и точное число', async t => {
   assert.equal(new Set([...first.hits, ...last.hits].map(h => h.n)).size, 35);
 });
 
+test('«ещё» продолжает тот же список, даже когда время поиска вышло', async t => {
+  const { ask } = await setup(t, Array.from({ length: 6 }, (_, b) => one('abcdef'[b], Array.from({ length: 300 }, (_, i) => 'מילה מיוחדת ' + 'עוד '.repeat(i % 7) + i))), { budgetMs: 25 });
+  const seen = [], first = await ask('מיוחדת', { limit: 20 });
+  for (let at = 0; at < first.total && at < 200; at += 20) { const r = at ? await ask('מיוחדת', { offset: at, limit: 20 }) : first; assert.equal(r.total, first.total); seen.push(...r.hits.map(h => h.sha + h.n)); }
+  assert.equal(new Set(seen).size, seen.length); assert.ok(seen.length >= Math.min(200, first.total));
+});
+
 test('предел времени: число честное, exact=false', async t => {
   const { ask } = await setup(t, [one('a', Array.from({ length: 2000 }, (_, i) => `מילה מיוחדת ${i}`))], { budgetMs: 1 });
   const r = await ask('מיוחדת');

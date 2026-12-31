@@ -35,6 +35,7 @@ async function open(file) {
       names: [b.title, b.title_ru, b.author, b.author_ru].map(projection) }));
     entry.byId = new Map(entry.books.map(b => [b.id, b]));
     entry.version = version;
+    entry.last = null;
   }
   return entry;
 }
@@ -66,6 +67,9 @@ function namesFound(books, q, query) {
 
 async function search({ file, q: query, lang, offset, limit, budgetMs, id }) {
   const entry = await open(file), q = plan(query, lang);
+  // «Ещё» goes on with the same list: a new look would stop at another page and repeat or lose books.
+  const asked = lang + '|' + query;
+  if (offset && entry.last?.asked === asked) return screen(entry.last, offset, limit);
   const started = performance.now(), late = () => performance.now() - started > budgetMs;
   const hits = new Map(), checked = new Set();
   let complete = true;
@@ -121,7 +125,10 @@ async function search({ file, q: query, lang, offset, limit, budgetMs, id }) {
     if (prior) { prior.score = Math.max(prior.score, score); prior.field = field; }
     else results.set(key, { score, book, n: 0, snippet: null, mark: null, start: null, end: null, field });
   });
-  const order = [...results].sort((a, b) => b[1].score - a[1].score || a[0] - b[0]);
+  entry.last = { asked, complete, order: [...results].sort((a, b) => b[1].score - a[1].score || a[0] - b[0]) };
+  return screen(entry.last, offset, limit);
+}
+function screen({ order, complete }, offset, limit) {
   return { total: order.length, exact: complete, hits: order.slice(offset, offset + limit).map(([, r]) => ({ sha: r.book.sha, title: r.book.title,
     titleRu: r.book.title_ru, author: r.book.author, authorRu: r.book.author_ru, n: r.n, snippet: r.snippet, mark: r.mark, start: r.start, end: r.end, field: r.field })) };
 }
