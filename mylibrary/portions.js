@@ -5,7 +5,7 @@ const { createHash } = require('node:crypto');
 const { lessonRows } = require('../assistant/knowledgeLesson');
 const fail = code => Object.assign(new Error(code), { code });
 const digest = s => createHash('sha256').update(s).digest('hex');
-const CHARS = 8000, EARLIEST = 4000, ROWS = 900, FINISHED = 90;
+const CHARS = 8000, EARLIEST = 4000, SHORT = 1500, ROWS = 900, FINISHED = 90;
 const HEBREW = /[א-ת]/;
 const OPTIONS = { niqqud: true, translit: true, en: false, context: true };
 const uuid = (sha, tail) => { const h = digest(sha + tail); return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`; };
@@ -56,46 +56,48 @@ function createPortions({ db, store, artifacts, repos, now = () => new Date().to
       for (const p of await lib.pages(book.sha, n, 64)) if (!p.needsOcr && HEBREW.test(p.text)) return p.n;
     return null;
   }
+  const covers = (r, at, same = true) => (same ? at.n > r.from_n || (at.n === r.from_n && at.off >= r.from_off) : at.n >= r.from_n)
+    && (same ? at.n < r.to_n || (at.n === r.to_n && at.off < r.to_off) : at.n < r.to_n);
+  const endOf = (r, book) => ({ n: r.to_n, off: r.text_sha === book.textSha ? r.to_off : 0 });
+  // Is there no more than one portion of readable text between two places?
+  async function near(lib, book, from, n) {
+    let chars = -from.off;
+    for (let at = from.n; at < n && chars <= CHARS; at += 32)
+      for (const p of await lib.pages(book.sha, at, Math.min(32, n - at))) if (!p.needsOcr) chars += p.text.length;
+    return chars <= CHARS;
+  }
+  // Where the reader is: the beginning of the chapter when it is close, otherwise the open page.
   async function startOf(userId, lib, book, rows) {
     const [seen] = await all('SELECT n FROM library_positions WHERE user_id=? AND sha=?', [userId, book.sha]);
-    let at;
-    if (seen) {
-      const n = Math.min(seen.n, book.pages - 1), chapter = (await lib.chapters(book.sha)).filter(c => c.n <= n).at(-1);
-      const leaf = (await lib.leaves(book.sha)).filter(x => x <= n).at(-1) ?? n;
-      at = { n: chapter ? chapter.n : leaf, off: 0 };
-    } else {
-      const n = await firstHebrew(lib, book, 0);
-      if (n === null) throw fail('NO_HEBREW');
-      at = { n, off: 0 };
-    }
-    // What is already a lesson is not ordered again: go on from its end.
-    for (let moved = true, first = true; moved;) {
-      moved = false;
-      for (const r of rows) {
-        const same = r.text_sha === book.textSha;
-        const after = same ? at.n > r.from_n || (at.n === r.from_n && at.off >= r.from_off) : at.n >= r.from_n;
-        const before = same ? at.n < r.to_n || (at.n === r.to_n && at.off < r.to_off) : at.n < r.to_n;
-        if (after && before) { at = { n: r.to_n, off: same ? r.to_off : 0 }; moved = true; first = false; }
-      }
-      if (!moved && !first) at.next = true;
-    }
-    return at;
+    if (!seen) return { n: 0, off: 0 };
+    const n = Math.min(seen.n, book.pages - 1), chapter = (await lib.chapters(book.sha)).filter(c => c.n <= n).at(-1);
+    const leaf = (await lib.leaves(book.sha)).filter(x => x <= n).at(-1) ?? n;
+    const at = { n: chapter && await near(lib, book, { n: chapter.n, off: 0 }, leaf) ? chapter.n : leaf, off: 0 };
+    // A little ahead of the last lesson: nothing between the two is skipped.
+    const end = rows.map(r => endOf(r, book)).filter(e => e.n <= at.n).sort((a, b) => b.n - a.n || b.off - a.off)[0];
+    return end && await near(lib, book, end, at.n) ? { ...end, next: true } : at;
   }
-  async function cut(lib, book, at) {
-    let { n, off } = at;
-    if (at.next || off === 0) {
-      const pages = n < book.pages ? await lib.pages(book.sha, n, 1) : [];
-      if (at.next && !(pages[0] && !pages[0].needsOcr && HEBREW.test(pages[0].text.slice(off)))) {
-        const found = await firstHebrew(lib, book, off ? n + 1 : n);
-        if (found === null) throw fail('BOOK_END');
-        n = found; off = 0;
+  // What is already a lesson is not ordered again, and a portion begins on a page that can be read.
+  async function onward(lib, book, at, rows) {
+    for (;;) {
+      for (let moved = true; moved;) {
+        moved = false;
+        for (const r of rows) if (covers(r, at, r.text_sha === book.textSha)) { at = { ...endOf(r, book), next: true }; moved = true; }
       }
+      const [p] = at.n < book.pages ? await lib.pages(book.sha, at.n, 1) : [];
+      if (p && !p.needsOcr && HEBREW.test(p.text.slice(at.off))) return at;
+      const found = await firstHebrew(lib, book, at.off ? at.n + 1 : at.n);
+      if (found === null) throw fail(at.next ? 'BOOK_END' : 'NO_HEBREW');
+      at = { n: found, off: 0, next: at.next };
     }
+  }
+  async function cut(lib, book, { n, off }) {
     const segments = [];
     let raw = '', stop = false;
     for (let from = n; from < book.pages && raw.length <= CHARS && !stop; from += 16)
       for (const p of await lib.pages(book.sha, from, 16)) {
-        if (p.needsOcr) { stop = true; break; }              // nothing is guessed about an unread page
+        // Nothing is guessed about an unread page: the portion ends before it, unless it is only a title so far.
+        if (p.needsOcr) { if (raw.length < SHORT) continue; stop = true; break; }
         const text = p.n === n ? p.text.slice(off) : p.text;
         if (segments.length) raw += '\n';
         segments.push({ n: p.n, at: raw.length, off: p.n === n ? off : 0, length: text.length, anchor: p.anchor, printed: p.printed, chapter: p.chapter });
@@ -122,7 +124,7 @@ function createPortions({ db, store, artifacts, repos, now = () => new Date().to
     return space >= EARLIEST ? space : /[\ud800-\udbff]/.test(text[CHARS - 1]) ? CHARS - 1 : CHARS;
   }
 
-  function lesson(book, part) {
+  function lessonOf(book, part) {
     const { first, end, text } = part, pdf = book.format === 'pdf';
     const source = { kind: 'knowledge', library: true, documentId: uuid(book.sha, 'document'), editionId: uuid(book.sha, 'edition'), sha256: book.sha,
       anchor: first.anchor, ...(end.anchor !== first.anchor ? { endAnchor: end.anchor } : {}), start: part.from.off, end: part.from.off + text.length,
@@ -133,14 +135,14 @@ function createPortions({ db, store, artifacts, repos, now = () => new Date().to
     return { title: name.slice(0, 118 - where.length) + where, inputs: [{ type: 'text', text, source }], options: { ...OPTIONS, _knowledge: key } };
   }
 
-  async function next(userId, sha, executor) {
+  // `lesson`: the person studies the lessons one after another; otherwise the next one is where the book is open.
+  async function next(userId, sha, executor, lesson = false) {
     const lib = await store.has(userId) ? await store.open(userId) : null, book = lib && await lib.book(sha);
     if (!book) throw fail('BOOK_NOT_FOUND');
     const rows = await rowsOf(userId, sha), latest = rows.at(-1);
-    const at = latest && rows.some(r => r.here) && isReady(latest)
-      ? { n: latest.to_n, off: latest.text_sha === book.textSha ? latest.to_off : 0, next: true } : await startOf(userId, lib, book, rows.filter(r => r.here || !isReady(r)));
-    if (at.n >= book.pages) throw fail('BOOK_END');
-    const part = await cut(lib, book, at), order = lesson(book, part);
+    const kept = rows.filter(r => r.here || !isReady(r));
+    const from = lesson && latest?.here && isReady(latest) ? { ...endOf(latest, book), next: true } : await startOf(userId, lib, book, kept);
+    const part = await cut(lib, book, await onward(lib, book, from, kept)), order = lessonOf(book, part);
     const [grant] = await all("SELECT id FROM consent_records WHERE user_id=? AND consent_key='cloud_texts' ORDER BY created_at DESC,id DESC LIMIT 1", [userId]);
     let made;
     try {
@@ -196,13 +198,13 @@ function createPortions({ db, store, artifacts, repos, now = () => new Date().to
   });
 
   // Quiet continuation: whatever stops it (a full queue, the end of the book) is not the reader's concern now.
-  async function goOn(userId, sha, isHalf) {
+  async function goOn(userId, sha, isHalf, lesson) {
     const course = await courseOf(userId, sha);
     if (course?.state !== 'ACTIVE') return;
     await alone(userId + sha, async () => {
       const latest = (await rowsOf(userId, sha)).at(-1);
       if (!latest || !isReady(latest) || latest.last || !await isHalf(latest)) return;
-      try { await next(userId, sha, course.executor); }
+      try { await next(userId, sha, course.executor, lesson); }
       catch (e) {
         if (e.code === 'BOOK_END') await run('UPDATE library_portions SET last=1 WHERE order_id=?', [latest.order_id]);
         else if (!['QUEUE_FULL', 'BOOK_NOT_FOUND', 'NO_HEBREW', 'CLOUD_CONSENT_REQUIRED'].includes(e.code)) throw e;
@@ -210,11 +212,18 @@ function createPortions({ db, store, artifacts, repos, now = () => new Date().to
     });
   }
   const advance = (userId, sha, place) => goOn(userId, sha, async row => {
-    if (place.n < row.from_n || (place.n === row.from_n && place.offset < row.from_off)) return false;
-    if (place.n >= row.to_n && !(place.n === row.to_n && place.offset < row.to_off)) return true;
-    const lib = await store.open(userId);
+    const lib = await store.open(userId), at = { n: place.n, off: place.offset };
+    // Among pages that already are another lesson nothing is ordered.
+    const isLesson = async x => (await rowsOf(userId, sha)).some(r => covers(r, x));
+    if (at.n < row.from_n || (at.n === row.from_n && at.off < row.from_off)) {
+      // Back among earlier pages: only those that are not a lesson yet ask for one.
+      const book = await lib.book(sha), found = book && await firstHebrew(lib, book, at.n);
+      if (found == null || found >= row.from_n) return false;
+      return !await isLesson(found === at.n ? at : { n: found, off: 0 });
+    }
+    if (!covers(row, at)) return !await isLesson(at);
     let read = -row.from_off;
-    for (const p of await lib.pages(sha, row.from_n, place.n - row.from_n)) read += p.text.length + 1;
+    for (const p of await lib.pages(sha, row.from_n, place.n - row.from_n)) if (!p.needsOcr) read += p.text.length + 1;
     return read + place.offset >= row.chars / 2;
   });
   async function progress(userId, orderId, { row, rows } = {}) {
@@ -223,7 +232,7 @@ function createPortions({ db, store, artifacts, repos, now = () => new Date().to
     if (!p) throw fail('LESSON_NOT_FOUND');
     const percent = Math.round(100 * row / rows);
     await run('UPDATE library_portions SET progress=MAX(progress,?) WHERE order_id=?', [percent, p.order_id]);
-    if (percent >= 50) await goOn(userId, p.sha, async latest => latest.order_id === p.order_id);
+    if (percent >= 50) await goOn(userId, p.sha, async latest => latest.order_id === p.order_id, true);
   }
 
   // «Учебные» on the home screen: also a book whose file has left the shelves.
@@ -236,15 +245,15 @@ function createPortions({ db, store, artifacts, repos, now = () => new Date().to
     return courses.map(c => ({ sha: c.sha, title: here.get(c.sha)?.title || c.title, author: here.get(c.sha)?.author || c.author, here: here.has(c.sha), ...view(bySha.get(c.sha) || [], c, look) })).filter(x => x.status !== 'none');
   }
 
-  // The library is being removed: texts waiting in orders go with it, finished lessons stay materials of their own.
-  async function forget(userId) {
-    const rows = await rowsOf(userId);
+  // The library (or one book) is being removed: texts waiting in orders go with it, finished lessons stay materials of their own.
+  async function forget(userId, sha) {
+    const rows = await rowsOf(userId, sha);
     for (const r of rows) if (['QUEUED', 'TAKEN', 'FAILED', 'DECLINED'].includes(r.status)) {
       await repos[r.executor].setStatus(userId, r.order_id, [r.status], 'CANCELLED', { inputs_json: null });
       await repos[r.executor].dropParts(userId, r.order_id);
       await run('DELETE FROM library_portions WHERE order_id=?', [r.order_id]);
     }
-    await run('DELETE FROM library_courses WHERE user_id=?', [userId]);
+    await run(`DELETE FROM library_courses WHERE user_id=?${sha ? ' AND sha=?' : ''}`, sha ? [userId, sha] : [userId]);
   }
 
   return { order, state, cancel, retry, advance, progress, lessons, forget };

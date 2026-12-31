@@ -38,9 +38,9 @@ function createReading({ db, store, now = () => new Date().toISOString(), portio
     return { lib, book };
   }
   async function place(userId, sha, pages) {
-    const [row] = await all('SELECT n,off FROM library_positions WHERE user_id=? AND sha=?', [userId, sha]);
+    const [row] = await all('SELECT n,off,at FROM library_positions WHERE user_id=? AND sha=?', [userId, sha]);
     if (!row) return null;
-    return row.n < pages ? { n: row.n, offset: row.off } : { n: pages - 1, offset: 0 };
+    return row.n < pages ? { n: row.n, offset: row.off, at: row.at } : { n: pages - 1, offset: 0, at: row.at };
   }
   const leafOf = (starts, n) => { let a = 0, b = starts.length - 1; while (a < b) { const m = (a + b + 1) >> 1; if (starts[m] <= n) a = m; else b = m - 1; } return a; };
   async function leavesFrom(lib, book, starts, from, count) {
@@ -92,7 +92,7 @@ function createReading({ db, store, now = () => new Date().toISOString(), portio
       const target = typeof anchor === 'string' && anchor.length < 60 ? await pageOfAnchor(lib, book, anchor) : integer(n, book.pages - 1) ? n : null;
       const leaf = leafOf(starts, target ?? saved?.n ?? 0);
       const from = Math.max(0, Math.min(leaf - AROUND, starts.length - 2 * AROUND - 1));
-      return { book: { ...card(book), format: book.format, pages: book.pages, version: book.textSha, needsOcr: book.needsOcr, year: book.year, description: book.description },
+      return { book: { ...card(book), format: book.format, pages: book.pages, version: book.textSha, needsOcr: book.needsOcr, removable: await lib.removable(sha), year: book.year, description: book.description },
         chapters: await lib.chapters(sha), place: saved || { n: 0, offset: 0 }, target, leaf, leafCount: starts.length,
         starts: book.format === 'pdf' ? null : starts, leaves: await leavesFrom(lib, book, starts, from, 2 * AROUND + 1) };
     },

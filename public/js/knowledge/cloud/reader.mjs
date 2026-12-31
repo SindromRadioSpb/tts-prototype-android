@@ -5,7 +5,7 @@ import { get, send } from './api.mjs';
 import * as offline from './offline.mjs';
 import { joinLines } from '../paragraphs.mjs';
 import { orderButton } from './order.mjs';
-import { dialog } from './menu.mjs';
+import { dialog, confirmRemoval } from './menu.mjs';
 import { nameOf } from './home.mjs';
 import { wordAt, openWord, closeWord, wrapWords } from './words.mjs';
 
@@ -18,9 +18,10 @@ const leafAt = (starts, n) => { if (!starts) return n; let a = 0, b = starts.len
 
 // Reading places go out after a moment of rest; without a network they wait on the device.
 async function sendPlace(sha, place, keepalive) {
-  try { await send('PUT', `/books/${sha}/place`, place, { tries: keepalive ? 1 : 2, keepalive }); await offline.placeSent(sha, place.at); }
-  catch (e) { if (e.code && e.code !== 'OFFLINE') await offline.placeSent(sha, place.at); }
+  try { const r = await send('PUT', `/books/${sha}/place`, place, { tries: keepalive ? 1 : 2, keepalive }); await offline.placeSent(sha, place); if (r.place?.at > place.at) await offline.placeSent(sha, r.place); }
+  catch (e) { if (e.code && e.code !== 'OFFLINE') await offline.placeSent(sha, place); }
 }
+const later = (mine, other) => mine && !(other?.at > mine.at) ? mine : null;   // this device read last
 export async function flushPlaces() { for (const [sha, place] of await offline.places() || []) await sendPlace(sha, place); }
 
 export function readerView({ sha, n, anchor, start, end }, { dot }) {
@@ -130,7 +131,7 @@ export function readerView({ sha, n, anchor, start, end }, { dot }) {
     detail = r; have(r.leaves);
     title.textContent = nameOf(r.book); document.title = nameOf(r.book) + ' · LinguistPro';
     if (first) {
-      tools.replaceChildren(...(r.chapters.length > 1 || !r.starts ? [el('button', { type: 'button', class: 'lib-icon', 'aria-label': t('contents'), onclick: contents }, icon(ICONS.list))] : []),
+      tools.replaceChildren(...(r.chapters.length > 1 || !r.starts || r.book.removable ? [el('button', { type: 'button', class: 'lib-icon', 'aria-label': t('contents'), onclick: contents }, icon(ICONS.list))] : []),
         el('button', { type: 'button', class: 'lib-icon lib-size', 'aria-label': t('textSize'), text: 'Аа', onclick: sizes }));
     }
   }
@@ -147,7 +148,7 @@ export function readerView({ sha, n, anchor, start, end }, { dot }) {
     const early = kept && await Promise.race([net.then(() => null, e => e.code === 'BOOK_NOT_FOUND' ? null : 'old'), wait(500).then(() => 'old')]);
     if (early === 'old') {
       await show(kept.detail, true);
-      const wanted = n ?? local?.n ?? kept.detail.place.n;
+      const wanted = n ?? later(local, kept.detail.place)?.n ?? kept.detail.place.n;
       if (start != null && n != null) quote = { n, start, end, long: end - start > LONG_QUOTE };
       await go(leafAt(kept.detail.starts, Math.min(wanted, kept.detail.book.pages - 1)), { user: false });
     }
@@ -158,11 +159,10 @@ export function readerView({ sha, n, anchor, start, end }, { dot }) {
     await show(r, !detail || !early);
     setOrder(r.order);
     if (start != null && (n ?? r.target) != null) quote = { n: n ?? r.target, start, end, long: end - start > LONG_QUOTE };
-    // A later place read on this device without a network wins over the server's older one.
-    const mine = n == null && !anchor && local && !moved ? leafAt(r.starts, Math.min(local.n, r.book.pages - 1)) : null;
+    // Read on this device without a network: the later of the two places opens.
+    const own = n == null && !anchor && !moved && later(local, r.place), mine = own ? leafAt(r.starts, Math.min(own.n, r.book.pages - 1)) : null;
     if (!moved) await go(mine ?? r.leaf, { user: false });
     if (local) sendPlace(sha, local);
-    if (n != null || anchor) remember(leaves.get(at)?.pages[0].n ?? 0);
     await offline.keepBook(sha, { ...r, leaves: [], order: null }, version);
     await offline.keepLeaves(sha, r.leaves);
     if (!navigator.connection?.saveData) wait(3000).then(keepAll);
@@ -192,6 +192,7 @@ export function readerView({ sha, n, anchor, start, end }, { dot }) {
     const d = dialog(t('contents'), el('form', { class: 'lib-goto', onsubmit: e => { e.preventDefault(); d.close(); go(Math.min(detail.leafCount, Math.max(1, Number(input.value) || 1)) - 1); } }, el('label', {}, t('goTo'), input), el('button', { class: 'lib-quiet', type: 'submit', text: t('find') })),
       el('div', { class: 'lib-chapters' }, detail.chapters.map(c => button(c.title, () => { d.close(); go(leafAt(detail.starts, c.n)); }, 'lib-menu-item'))));
     d.querySelectorAll('.lib-chapters button').forEach(b => { b.dir = 'auto'; });
+    if (detail.book.removable) d.append(button(t('removeOne'), () => { d.close(); confirmRemoval(t('removeOne'), t('removeOneAsk'), async () => { await send('DELETE', '/books/' + sha, {}); await offline.dropBook(sha); pending = null; location.hash = ''; }); }, 'lib-menu-item'));
   }
   page.addEventListener('click', e => {
     if (String(getSelection())) return;

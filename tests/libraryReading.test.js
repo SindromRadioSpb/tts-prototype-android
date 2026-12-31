@@ -15,8 +15,8 @@ test('более позднее чтение побеждает независи
   const h = await setup(t, [book({ id: 'a', pages: 50 })], { now: () => '2026-12-31T00:00:00.000Z' });
   await h.place('a', { n: 40, offset: 7, at: '2026-12-30T10:00:00.000Z' });
   const late = await h.place('a', { n: 12, offset: 0, at: '2026-12-30T09:00:00.000Z' });
-  assert.deepEqual(late.body.place, { n: 40, offset: 7 });
-  assert.deepEqual((await h.get(`/books/${sha('a')}`)).place, { n: 40, offset: 7 });
+  assert.deepEqual(late.body.place, { n: 40, offset: 7, at: '2026-12-30T10:00:00.000Z' });
+  assert.deepEqual((await h.get(`/books/${sha('a')}`)).place, { n: 40, offset: 7, at: '2026-12-30T10:00:00.000Z' });
 });
 
 test('время из будущего приравнивается ко времени сервера', async t => {
@@ -32,7 +32,7 @@ test('книга стала короче: место — последняя ст
   await h.place('a', { n: 40, offset: 90, at: '2026-01-01T00:00:00.000Z' });
   await h.lib.putBook(book({ id: 'a', pages: 5 }));
   const r = await h.get(`/books/${sha('a')}`);
-  assert.deepEqual(r.place, { n: 4, offset: 0 });
+  assert.deepEqual(r.place, { n: 4, offset: 0, at: '2026-01-01T00:00:00.000Z' });
   assert.equal(r.leaf, 4);
 });
 
@@ -130,4 +130,20 @@ test('чужая и несуществующая книга — 404, без со
   await h.grant('u1', false);
   assert.equal((await h.get('/home')).consent, false);
   assert.equal((await h.call('u1', 'GET', `/books/${sha('a')}`)).status, 409);
+});
+
+test('ответ о книге несёт время места и говорит, можно ли убрать её отдельно', async t => {
+  const h = await serve(t), lib = await h.store.open('u1');
+  await lib.putBook(book({ id: 'a' }));
+  const open = async () => (await h.call('u1', 'GET', '/books/' + sha('a'))).body;
+  assert.equal((await open()).place.at, undefined);
+  const at = '2026-01-02T03:04:05.000Z';
+  assert.equal((await h.call('u1', 'PUT', `/books/${sha('a')}/place`, { n: 1, offset: 0, at })).body.place.at, at);
+  const r = await open();
+  assert.deepEqual(r.place, { n: 1, offset: 0, at });
+  assert.equal(r.book.removable, true);
+  assert.equal((await h.call('u2', 'DELETE', '/books/' + sha('a'), {})).status, 404);
+  assert.equal((await h.call('u1', 'DELETE', '/books/' + sha('a'), {}, { csrf: 'bad' })).status, 403);
+  assert.equal((await h.call('u1', 'DELETE', '/books/' + sha('a'), {})).status, 200);
+  assert.equal((await h.call('u1', 'GET', '/books/' + sha('a'))).status, 404);
 });

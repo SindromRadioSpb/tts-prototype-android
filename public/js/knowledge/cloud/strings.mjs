@@ -54,7 +54,9 @@ connectButton|Подключить этот компьютер|Connect this comp
 connected|Готово. Можно вернуться в программу.|Done. You can go back to the program.|מוכן. אפשר לחזור לתוכנה.
 connectFailed|Не получилось подключить. Начните ещё раз в программе.|Could not connect. Start again in the program.|החיבור נכשל. התחילו שוב בתוכנה.
 removeAll|Удалить все книги из аккаунта|Remove all books from the account|הסרת כל הספרים מהחשבון
-removeAsk|Книги исчезнут с полок на всех устройствах. Файлы на компьютере и готовые уроки останутся.|The books will leave the shelves on all devices. Files on your computer and finished lessons will stay.|הספרים ייעלמו מהמדפים בכל המכשירים. הקבצים במחשב והשיעורים המוכנים יישארו.
+removeAsk|Книги исчезнут с полок на всех устройствах. Файлы на компьютере и готовые уроки останутся. Подключённые компьютеры отключатся.|The books will leave the shelves on all devices. Files on your computer and finished lessons will stay. Connected computers will be disconnected.|הספרים ייעלמו מהמדפים בכל המכשירים. הקבצים במחשב והשיעורים המוכנים יישארו. מחשבים מחוברים ינותקו.
+removeOne|Удалить эту книгу|Remove this book|הסרת הספר הזה
+removeOneAsk|Книга исчезнет с полок на всех устройствах. Готовые уроки останутся.|The book will leave the shelves on all devices. Finished lessons will stay.|הספר ייעלם מהמדפים בכל המכשירים. שיעורים מוכנים יישארו.
 remove|Удалить|Remove|הסרה
 cancel|Отменить|Cancel|ביטול
 contents|Оглавление|Contents|תוכן העניינים

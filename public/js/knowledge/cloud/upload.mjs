@@ -176,14 +176,16 @@ export function createUpload({ changed }) {
     panel: () => { if (!job && ended && !ended.failed?.length && ended.text === 'uploadDone' && Date.now() - (ended.at ||= Date.now()) > 15000) { ended = null; draw(); } return box; },
     buttons: small => [small ? null : button(t('folder'), pickFolder, 'lib-key'), button(t('files'), () => pick(), small ? 'lib-key' : 'lib-quiet')],
     pickFolder, pickFiles: () => pick(), stop,
+    forget() { stop(); offer = moved = ended = remote = null; draw(); },
     elsewhere(now) { remote = job ? null : now; draw(); },
     // The folder chosen once is looked at again by itself while the browser still allows it.
-    async resume(who) {
+    // After «Удалить все книги» on another device it asks first instead of bringing everything back.
+    async resume(who, { empty = false } = {}) {
       user = who;
       const kept = await offline.setting('folder');
       if (kept?.handle?.queryPermission) {
         const allowed = await kept.handle.queryPermission({ mode: 'read' }).catch(() => 'denied');
-        if (allowed === 'granted') {
+        if (allowed === 'granted' && !empty) {
           if (Date.now() - kept.at > RECHECK) { try { for await (const _ of kept.handle.keys()) break; folder(kept.handle, kept.sourceId); } catch (_) { offer = { name: kept.name, lost: true }; draw(); } }
         } else { offer = { name: kept.name }; draw(); }
       }

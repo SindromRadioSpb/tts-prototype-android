@@ -18,7 +18,7 @@ const GB = 1024 ** 3, MB = 1024 ** 2;
 const PACKED_MAX = 12 * MB, OPEN_MAX = 40 * MB;
 const LIMITS = { owner: 2 * GB, others: 100 * MB, minFree: 3 * GB };
 const HTTP = { LIBRARY_FULL: 507, CLOUD_CONSENT_REQUIRED: 409, BOOK_NOT_LISTED: 409, BOOK_DAMAGED: 422, BOOK_INVALID: 400, BOOK_TOO_LARGE: 413,
-  SCAN_EMPTY: 409, SCAN_STALE: 409, SCAN_NOT_FOUND: 404, SCAN_INVALID: 400, LIST_INVALID: 400, CONFIRM_REQUIRED: 400, BOOK_NOT_FOUND: 404,
+  SCAN_EMPTY: 409, SCAN_STALE: 409, SCAN_NOT_FOUND: 404, SCAN_INVALID: 400, BOOK_FROM_FOLDER: 409, LIST_INVALID: 400, CONFIRM_REQUIRED: 400, BOOK_NOT_FOUND: 404,
   CONNECT_INVALID: 400, CONNECT_TAKEN: 409, CONNECT_EXPIRED: 410, DEVICE_DISCONNECTED: 401, DEVICE_NOT_FOUND: 404,
   NO_HEBREW: 422, BOOK_END: 409, QUEUE_FULL: 409, NO_CONNECTION: 409, ORDER_TAKEN: 409, ORDER_STATE: 409, LESSON_NOT_FOUND: 404,
   SHELF_NOT_FOUND: 404, PLACE_INVALID: 400, QUERY_INVALID: 400, SEARCH_BUSY: 503, SEARCH_FAILED: 503, SEARCH_SUPERSEDED: 409 };
@@ -64,32 +64,35 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
   // Books come from the person's page or from their computer's program; the program's key opens only this door.
   const upload = consented(async (req, res) => {
     const device = await devices.resolve(req);
-    return device ? { user: { id: device.userId }, device } : change(req, res);
+    return device ? { user: { id: device.userId }, program: true } : change(req, res);
   });
 
-  // A few large books at once must not take the server's memory: they are unpacked one or two at a time.
+  // A few large books at once must not take the server's memory: they are unpacked and stored one or two at a time.
   let busy = 0;
   const waiting = [];
-  const unpack = async buffer => {
+  const unpack = async (buffer, use) => {
     if (busy >= 2) await new Promise(ok => waiting.push(ok)); else busy++;
+    try { return await use(await parsed(buffer)); }
+    finally { const next = waiting.shift(); if (next) next(); else busy--; }
+  };
+  const parsed = async buffer => {
     try {
       const text = await gunzip(buffer, { maxOutputLength: OPEN_MAX });
       const value = JSON.parse(text);
       if (!value || typeof value !== 'object') throw fail('BOOK_INVALID');
       return value;
     } catch (e) { throw fail(e.code === 'ERR_BUFFER_TOO_LARGE' ? 'BOOK_TOO_LARGE' : 'BOOK_INVALID'); }
-    finally { const next = waiting.shift(); if (next) next(); else busy--; }
   };
   const packed = [express.raw({ type: 'application/octet-stream', limit: PACKED_MAX, inflate: false }),
     (err, req, res, next) => answer(res, fail(err.type === 'entity.too.large' ? 'BOOK_TOO_LARGE' : 'BOOK_INVALID'))];
 
-  route('post', '/scans', upload, (user, req) => uploads.begin(user, req.body || {}));
-  route('post', '/scans/:id/files', upload, (user, req) => uploads.list(user, req.params.id, req.body?.files));
+  route('post', '/scans', upload, (user, req) => uploads.begin(user, req.body || {}, req.library));
+  route('post', '/scans/:id/files', upload, (user, req) => uploads.list(user, req.params.id, req.body?.files, req.library));
   route('put', '/scans/:id/books/:sha', upload, async (user, req) => {
     if (!Buffer.isBuffer(req.body)) throw fail('BOOK_INVALID');
-    return uploads.book(user, req.params.id, req.params.sha, await unpack(req.body));
+    return unpack(req.body, book => uploads.book(user, req.params.id, req.params.sha, book, req.library));
   }, packed);
-  route('post', '/scans/:id/finish', upload, (user, req) => uploads.finish(user, req.params.id, { emptied: req.body?.emptied === true }));
+  route('post', '/scans/:id/finish', upload, (user, req) => uploads.finish(user, req.params.id, { emptied: req.body?.emptied === true }, req.library));
 
   // The home screen explains itself when the person keeps no texts in the account; everything else needs that consent.
   route('get', '/home', session, async (user, req, res) => {
@@ -109,6 +112,8 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
     ...await reading.book(user, req.params.sha, { n: number(req.query.n), anchor: req.query.anchor }), order: await portions.state(user, req.params.sha) }));
   route('get', '/books/:sha/pages', reader, (user, req) => reading.pages(user, req.params.sha, { from: number(req.query.from), count: number(req.query.count) }));
   route('put', '/books/:sha/place', writer, (user, req) => reading.setPlace(user, req.params.sha, req.body || {}));
+
+  route('delete', '/books/:sha', writer, async (user, req) => { await uploads.remove(user, req.params.sha); await portions.forget(user, req.params.sha); });
 
   // «Сделать учебной»: one press, and the book goes on by itself while it is being read.
   route('get', '/books/:sha/order', reader, async (user, req) => ({ order: await portions.state(user, req.params.sha) }));
@@ -130,6 +135,7 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
 
   // The texts and what names them; the reading places stay for the day the books come back.
   async function forget(userId) {
+    await devices.revokeAll(userId);
     await search.drop(userId);
     await store.remove(userId);
     await portions.forget(userId);

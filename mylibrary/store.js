@@ -135,6 +135,8 @@ async function openLibrary(file, now) {
       });
     },
     setMeta: (sha, meta) => write(db => run(db, `UPDATE books SET ${META.map(m => m[1] + '=?').join(',')} WHERE sha=?`, [...metaValues(meta), sha])),
+    // Only a book that no folder and no program keeps bringing can be removed by itself.
+    removable: async sha => !await get(r, "SELECT 1 FROM files f JOIN sources s ON s.id=f.source_id WHERE f.sha=? AND s.kind<>'files' LIMIT 1", [sha]),
     async dropBooks(shas) {
       for (const sha of shas) await write(async db => {
         const old = await get(db, 'SELECT id FROM books WHERE sha=?', [sha]);

@@ -487,7 +487,8 @@ function mountNewsRoutes(app, { repo, editorAuth, resolveUser, audit = () => {},
         // `task`: the current instruction's version — dot re-reads it when the version changes.
         try { res.json({ ok: true, edition: await harvester.nextEdition(), ...(orders ? { orders: await orders.list({ status: 'open' }) } : {}),
           // Lessons the owner asked for from their own books (dotTask «Часть 0а»): titles only, for that owner's dot.
-          ...(libraryOrders ? { library_orders: await libraryOrders(actor.kind === 'owner' ? actor.id : actor.owner_id) } : {}), task: task.meta() }); } catch (e) { send(res, e); }
+          ...(libraryOrders ? { library_orders: await libraryOrders(actor.kind === 'owner' ? actor.id : actor.owner_id)
+            .catch(e => { console.error('[library] orders for dot', String(e?.code || 'ERROR').slice(0, 40)); return []; }) } : {}), task: task.meta() }); } catch (e) { send(res, e); }
       });
       app.get('/api/news/editor/editions/:id/download', read, noStore, async (req, res) => {
         const actor = await actorFor(req, res); if (!actor) return;

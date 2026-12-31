@@ -19,18 +19,21 @@ async function request(url, { method = 'GET', body, headers = {}, signal, keepal
       if (i < tries) { await wait(400 * i); continue; }
       throw problem('OFFLINE');
     }
-    // A restart of the server for a new release takes a few seconds; its proxy answers 502 and 503 meanwhile.
-    if ([502, 503, 504].includes(r.status) && i < tries) { await wait(700 * i); continue; }
+    // A restart of the server for a new release takes a few seconds; its proxy answers 502, 503 or a bare 404 meanwhile.
+    const away = [502, 503, 504].includes(r.status) || (r.status === 404 && !data);
+    if (away && i < tries) { await wait(700 * i); continue; }
     if (r.ok && data) return { status: r.status, headers: r.headers, data };
     if (r.status === 401) document.dispatchEvent(new CustomEvent('lib-signed-out'));
-    throw problem(data?.error || ([502, 503, 504].includes(r.status) ? 'OFFLINE' : 'FAILED'), { status: r.status });
+    throw problem(data?.error || (away ? 'OFFLINE' : 'FAILED'), { status: r.status });
   }
 }
+// OFFLINE: no network. AWAY: the server is there but cannot say who is signed in.
 export async function me() {
   const r = await fetch('/api/auth/me', { credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(10000) }).catch(() => null);
-  if (!r || r.status >= 500) throw problem('OFFLINE');
-  const data = r.ok ? await r.json().catch(() => null) : null;
-  session.user = data?.user || null; session.csrf = data?.csrf || null;
+  if (!r) throw problem('OFFLINE');
+  const data = await r.json().catch(() => null);
+  if (r.status >= 500 || (!data && !r.ok)) throw problem('AWAY');
+  session.user = (r.ok && data?.user) || null; session.csrf = (r.ok && data?.csrf) || null;
   return session.user;
 }
 export const raw = (path, options) => request(BASE + path, options);

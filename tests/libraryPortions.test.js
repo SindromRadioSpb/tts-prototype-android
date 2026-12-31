@@ -300,3 +300,62 @@ test('a page whose every word is on its own line reads as paragraphs', async () 
   const few = 'שלום\nבית\nילד\nספר\nשורה אחרונה של הרשימה';
   assert.equal(joinLines(few), few);
 });
+
+const unread = n => page(n, '', { needsOcr: true });
+const numbered = list => list.map((p, n) => ({ ...p, n, anchor: `pdf:${n + 1}` }));
+
+test('нечитаемая обложка или начало главы не мешают заказу с открытой страницы', async t => {
+  const h = await setup(t, numbered([unread(0), ...long(10)]));
+  await h.place(0);
+  await h.p.order(owner, SHA);
+  assert.equal((await h.portions())[0].from_n, 1);
+  const c = await setup(t, numbered([...long(5), unread(5), unread(6), ...long(8)]).map((p, n) => ({ ...p, chapter: n < 5 ? 'א' : 'ב' })));
+  await c.place(8);
+  await c.p.order(owner, SHA);
+  assert.equal((await c.portions())[0].from_n, 7);
+});
+
+test('титул и пустая страница не становятся уроком из одной строки', async t => {
+  const h = await setup(t, numbered([page(0, 'ספר הזיכרונות'), unread(1), ...long(10)]));
+  await h.place(0);
+  await h.p.order(owner, SHA);
+  const { text } = h.input((await h.orders())[0]), [p] = await h.portions();
+  assert.match(text, /ספר הזיכרונות/); assert.ok(text.length > 4000, String(text.length));
+  assert.equal(p.from_n, 0);
+});
+
+test('длинная глава: заказ начинается там, где человек читает, и продолжение идёт за ним', async t => {
+  const h = await setup(t, long(200).map(p => ({ ...p, chapter: 'כל הספר' })));
+  await h.place(150);
+  await h.p.order(owner, SHA);
+  const [first] = await h.portions();
+  assert.equal(first.from_n, 150);
+  await h.ready(first.order_id);
+  h.pass(1); await h.place(first.to_n + 1);                      // a little ahead: nothing is skipped
+  await h.p.advance('owner', SHA, { n: first.to_n + 1, offset: 0 });
+  const second = (await h.portions())[1];
+  assert.deepEqual([second.from_n, second.from_off], [first.to_n, first.to_off]);
+  await h.ready(second.order_id);
+  h.pass(1); await h.place(190);                                 // far ahead: the lesson is where the reader is
+  await h.p.advance('owner', SHA, { n: 190, offset: 0 });
+  assert.equal((await h.portions())[2].from_n, 190);
+  await h.ready((await h.portions())[2].order_id);
+  h.pass(1); await h.place(10);                                  // back to pages that have no lesson yet
+  await h.p.advance('owner', SHA, { n: 10, offset: 0 });
+  assert.equal((await h.portions())[3].from_n, 10);
+  await h.ready((await h.portions())[3].order_id);
+  h.pass(1); await h.place(151);                                 // a page that already is a lesson orders nothing
+  await h.p.advance('owner', SHA, { n: 151, offset: 0 });
+  assert.equal((await h.portions()).length, 4);
+});
+
+test('кто учится по урокам, получает части подряд, даже если книга открыта далеко впереди', async t => {
+  const h = await setup(t);
+  await h.p.order(owner, SHA);
+  const [first] = await h.portions();
+  await h.ready(first.order_id);
+  await h.place(17);
+  await h.p.progress('owner', first.order_id, { row: 60, rows: 100 });
+  const second = (await h.portions())[1];
+  assert.deepEqual([second.from_n, second.from_off], [first.to_n, first.to_off]);
+});

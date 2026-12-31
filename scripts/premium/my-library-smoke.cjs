@@ -130,6 +130,56 @@ async function away(browser, engine) {
   await context.close();
 }
 
+// What the reader must not lose or see by surprise: the text being typed, the later place, another person's shelves.
+async function rules(browser, engine) {
+  const who = 'smokeR' + engine, { p, context, user } = await device(browser, { quiet: [/./], who }), B = list[1], extra = list[3];
+  const api = async (method, url, data) => (await context.request.fetch(srv.base + '/api/me/library' + url, { method, data, headers: { 'X-LP-CSRF': user.csrf } })).json();
+  const placeOf = async b => (await api('GET', '/books/' + b.sha)).place.n, rest = () => p.waitForTimeout(2600);
+  const db = (name, work) => p.evaluate(async ([name, work]) => { const d = await new Promise((ok, no) => { const r = indexedDB.open('lp-library-' + localStorage.getItem('lp.library.user')); r.onsuccess = () => ok(r.result); r.onerror = no; });
+    const s = d.transaction(name, 'readwrite').objectStore(name), r = work.put ? s.put(work.put, work.key) : work.get ? s.get(work.get) : s.count(); const v = await new Promise(ok => { r.onsuccess = () => ok(r.result ?? null); }); d.close(); return v; }, [name, work]);
+  const page = n => p.waitForFunction(n => new RegExp(`עמוד ${n} `).test(document.querySelector('.lib-page p')?.textContent), n);
+  await srv.consent(context, user.csrf); await srv.fill(context, user.csrf, [A, B, ...list.slice(4, 12)]);
+  await p.goto(srv.base + '/knowledge.html'); await home(p);
+  // books keep arriving while a question is being typed
+  await p.fill('.lib-search input', 'קיב'); await p.focus('.lib-search input'); await p.evaluate(() => { document.querySelector('.lib-row').scrollLeft = 260; });
+  const left = await p.evaluate(() => document.querySelector('.lib-row').scrollLeft); assert.ok(left);
+  await srv.fill(context, user.csrf, [extra], 'files');
+  await p.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await p.waitForFunction(x => [...document.querySelectorAll('.lib-book')].some(b => b.textContent.includes(x)), extra.meta.titleRu);
+  assert.deepEqual(await p.evaluate(() => [document.querySelector('.lib-search input').value, document.activeElement === document.querySelector('.lib-search input'), document.querySelector('.lib-row').scrollLeft]), ['קיב', true, left], 'the search box and the shelf stay as they were');
+  // the PC read further while this phone still keeps an older unsent place
+  await api('PUT', `/books/${B.sha}/place`, { n: 8, offset: 0, at: new Date().toISOString() });
+  await db('places', { put: { n: 3, offset: 0, at: '2026-01-01T10:00:00.000Z' }, key: B.sha });
+  await p.goto(srv.base + '/knowledge.html#b/' + B.sha); await page(9); await p.waitForSelector('.lib-order .lib-key'); await rest(); assert.equal(await placeOf(B), 8);
+  // a look at a page found by search is not a reading place, turning a page from there is
+  await p.goto(srv.base + '/knowledge.html#b/' + B.sha + '/1'); await page(2); await p.waitForSelector('.lib-order .lib-key'); await rest(); assert.equal(await placeOf(B), 8, 'a look does not move the place');
+  await p.click('.lib-turn >> nth=1'); await page(3); await rest(); assert.equal(await placeOf(B), 2);
+  assert.equal((await db('books', { get: B.sha })).detail.place.n, 2, 'the place sent is the place kept for the road');
+  // one book added as a file is removed by itself, a book of a folder is not offered for that
+  await p.click('.lib-reader-tools .lib-icon'); assert.equal(await p.locator('dialog >> text=Удалить эту книгу').count(), 0); await p.click('dialog .lib-icon');
+  await p.goto(srv.base + '/knowledge.html#b/' + extra.sha); await p.waitForSelector('.lib-order .lib-key');
+  await p.click('.lib-reader-tools .lib-icon'); await p.click('dialog >> text=Удалить эту книгу'); await fits(p, 'remove one'); await p.click('dialog .lib-danger'); await home(p);
+  await p.waitForFunction(x => ![...document.querySelectorAll('.lib-book')].some(b => b.textContent.includes(x)), extra.meta.titleRu);
+  assert.equal((await api('GET', '/home')).total, 10);
+  // the server answers with an error: whose device this is cannot be known, nothing is shown until it can
+  await p.waitForSelector('.lib-now');
+  await context.route('**/api/auth/me', r => r.fulfill({ status: 503, body: 'restart' }));
+  await p.goto('about:blank'); await p.goto(srv.base + '/knowledge.html'); await p.waitForSelector('.lib-empty'); assert.equal(await p.locator('.lib-book, .lib-now').count(), 0);
+  await context.unroute('**/api/auth/me'); await home(p);
+  // somebody else signs in on another page of the site: the copy of this person goes at once
+  await srv.learner(context, 'smokeS' + engine); await p.goto(srv.base + '/news.html');
+  await p.waitForFunction(() => !localStorage.getItem('lp.library.user')); assert.equal(await p.evaluate(async () => (await indexedDB.databases()).filter(d => d.name.startsWith('lp-library-')).length), 0);
+  await context.route('**/api/**', r => r.abort()); await p.goto(srv.base + '/knowledge.html'); await p.waitForSelector('.lib-empty'); assert.equal(await p.locator('.lib-book, .lib-now').count(), 0);
+  await context.unroute('**/api/**');
+  // removing everything also clears the device
+  await srv.learner(context, who); await p.goto('about:blank'); await p.goto(srv.base + '/knowledge.html#b/' + B.sha); await page(3); await p.waitForSelector('.lib-order .lib-key');
+  await p.waitForSelector('.lib-reader[data-kept]', { timeout: 15000 }); await db('one', { put: { name: 'Книги' }, key: 'set-folder' });
+  await p.click('.lib-reader-head .lib-icon'); await home(p); await p.click('#libTools .lib-icon'); await p.click('text=Удалить все книги из аккаунта'); await p.click('dialog .lib-danger');
+  await p.waitForFunction(() => /Соберите свои книги/.test(document.querySelector('.lib-empty')?.textContent));
+  assert.deepEqual([await db('books', {}), await db('leaves', {}), await db('one', { get: 'set-folder' })], [0, 0, null]);
+  await context.close();
+}
+
 // With the installed app shell and no network at all.
 async function installed(browser, engine) {
   if (engine !== 'chromium') return;   // Playwright's WebKit has no service workers here
@@ -213,7 +263,7 @@ async function main() {
       await filled;
       const run = async (name, step) => { if (only && !only.includes(name)) return; const at = Date.now(); try { await step(browser, engine); console.log('ok', engine, name, Date.now() - at + ' ms'); } catch (e) { problems.push(`${engine} ${name}: ${e.message.slice(0, 500)} ${e.stack.split('\n').find(l => l.includes('my-library-smoke')) || ''}`); } };
       // Reading places belong to one account, so the two engines take turns at the step that moves them.
-      await Promise.all([run('looks', looks), run('word', word), run('doors', doors), run('installed', installed), run('order', order), run('away', away), places = places.then(() => run('reading', reading))]);
+      await Promise.all([run('looks', looks), run('word', word), run('doors', doors), run('installed', installed), run('order', order), run('away', away), run('rules', rules), places = places.then(() => run('reading', reading))]);
     } finally { await browser.close(); }
   }));
   if (problems.length) throw Error([...new Set(problems)].join('\n'));

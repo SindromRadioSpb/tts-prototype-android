@@ -71,3 +71,15 @@ test('чужое подтверждение нельзя перехватить,
   assert.equal((await h.call('u1', 'GET', '/devices')).body.devices.length, 1);
   assert.equal((await h.call('u1', 'POST', '/devices', { challenge: 'zz', label: 'ПК' })).status, 400);
 });
+
+test('«Удалить все книги» отключает компьютеры: сами книги не возвращаются', async t => {
+  const h = await serve(t), { key } = await connect(h), other = await connect(h, 'u2'), waiting = pair();
+  await h.call('u1', 'POST', '/devices', { challenge: waiting.challenge, label: 'ещё один' });
+  assert.equal((await h.call('u1', 'DELETE', '', { confirm: 'DELETE' })).status, 200);
+  assert.deepEqual((await h.call('u1', 'GET', '/devices')).body.devices, []);
+  const scan = { sourceId: 'pc', kind: 'program', name: 'ПК' };
+  assert.equal((await h.call(null, 'POST', '/scans', scan, as(key))).body.error, 'DEVICE_DISCONNECTED');
+  assert.equal((await claim(h, waiting.verifier)).body.key, undefined);
+  assert.equal(await h.store.has('u1'), false);
+  assert.equal((await h.call(null, 'POST', '/scans', scan, as(other.key))).status, 200);
+});

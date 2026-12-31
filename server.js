@@ -3472,6 +3472,7 @@ app.post("/api/account/delete", async (req, res) => {
     } catch (e2) { identityRepo.audit("telegram_trace_purge_failed", auth.user.id, { message: String(e2 && e2.message).slice(0, 120) }, req.ip); }
     await libraryApi.forget(auth.user.id);
     const { tables } = await identityRepo.deleteUserData(auth.user.id);
+    await libraryApi.forget(auth.user.id);   // a book that was being sent at that moment does not stay behind
     identityRepo.audit("account_delete", null, { tables: tables.length }, req.ip);   // user_id=null: the row must survive the cascade
     setSessionCookie(req, res, "", 0);
     res.json({ ok: true, tablesPurged: tables });

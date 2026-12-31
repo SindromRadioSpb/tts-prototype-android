@@ -154,3 +154,28 @@ test('описание из каталога программы не замен�
   await uploads.list('u1', web.scanId, [{ key: sha('2'), sha: A.sha, folder: '', meta: { ...A.meta, title: 'scan_001' } }]);
   assert.equal((await (await store.open('u1')).book(A.sha)).title, 'ספר מהקטלוג');
 });
+
+test('ключ программы не трогает книги, добавленные с сайта, и не очищает полки', async t => {
+  const { up, lib } = await setup(t), key = { program: true };
+  await send(up, [['1', A]], { source: 'web-files', kind: 'files' });
+  await assert.rejects(up.begin('u1', { sourceId: 'web-files', kind: 'program', name: '' }, key), { code: 'SCAN_INVALID' });
+  await assert.rejects(up.begin('u1', { sourceId: 'web-files', kind: 'folder', name: '' }), { code: 'SCAN_INVALID' });
+  await assert.rejects(up.begin('u1', { sourceId: 's9', kind: 'folder', name: '' }, key), { code: 'SCAN_INVALID' });
+  const site = await begin(up, 'web-files', 'files');
+  await assert.rejects(up.list('u1', site.scanId, [file('2', B)], key), { code: 'SCAN_NOT_FOUND' });
+  await assert.rejects(up.finish('u1', site.scanId, {}, key), { code: 'SCAN_NOT_FOUND' });
+  const own = await up.begin('u1', { sourceId: 'program-1', kind: 'program', name: 'ПК' }, key);
+  await assert.rejects(up.finish('u1', own.scanId, { emptied: true }, key), { code: 'SCAN_EMPTY' });
+  assert.ok(await (await lib()).book(A.sha));
+});
+
+test('одну книгу, добавленную файлом, можно убрать; книгу из папки убирает папка', async t => {
+  const { up, lib } = await setup(t);
+  await send(up, [['1', A], ['2', B]], { source: 'web-files', kind: 'files' });
+  await send(up, [['3', B]], { source: 'folder-1' });
+  await up.remove('u1', A.sha);
+  assert.equal(await (await lib()).book(A.sha), null);
+  await assert.rejects(up.remove('u1', B.sha), { code: 'BOOK_FROM_FOLDER' });
+  await assert.rejects(up.remove('u1', C.sha), { code: 'BOOK_NOT_FOUND' });
+  assert.ok(await (await lib()).book(B.sha));
+});

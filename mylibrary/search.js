@@ -6,17 +6,23 @@ const { Worker } = require('node:worker_threads');
 const fail = code => Object.assign(new Error(code), { code });
 const EMPTY = { hits: [], total: 0, exact: true };
 
-function createSearch({ store, budgetMs = 450, hangMs = 5000, idleMs = 10 * 60 * 1000, testing = false }) {
+function createSearch({ store, budgetMs = 450, hangMs = 5000, idleMs = 10 * 60 * 1000, testing = false, script = path.join(__dirname, 'searchWorker.mjs') }) {
   let thread = null, running = null, seq = 0, idle;
   const queue = [];
 
   function start() {
     if (thread) return thread;
-    const worker = new Worker(path.join(__dirname, 'searchWorker.mjs'), { resourceLimits: { maxOldGenerationSizeMb: 384 },
+    const worker = new Worker(script, { resourceLimits: { maxOldGenerationSizeMb: 384 },
       workerData: { testing }, stdout: true, stderr: true });
     worker.unref();
     thread = { worker, ready: false };
-    const mine = thread, lost = () => { if (thread === mine) { thread = null; settle(fail('SEARCH_BUSY')); } };
+    const mine = thread, lost = () => {
+      if (thread !== mine) return;
+      thread = null;
+      // A thread that never came up will not come up for the next question either: everybody is answered now.
+      if (!mine.ready) for (const job of queue.splice(0)) job.no(fail('SEARCH_BUSY'));
+      settle(fail('SEARCH_BUSY'));
+    };
     worker.on('message', m => {
       if (thread !== mine) return;
       if (m.ready) { mine.ready = true; pump(); return; }
@@ -42,10 +48,13 @@ function createSearch({ store, budgetMs = 450, hangMs = 5000, idleMs = 10 * 60 *
     running.timer = setTimeout(() => { const w = t.worker; thread = null; w.terminate(); settle(fail('SEARCH_BUSY')); }, budgetMs + hangMs);
     t.worker.postMessage({ ...running.message, id: running.id });
   }
-  function push(userId, message) {
+  function rest() {
     clearTimeout(idle);
     idle = setTimeout(() => { if (!running && !queue.length) api.close(); }, idleMs);
     idle.unref();
+  }
+  function push(userId, message) {
+    rest();
     return new Promise((ok, no) => { queue.push({ id: ++seq, userId, message, ok, no }); pump(); });
   }
 
@@ -61,7 +70,8 @@ function createSearch({ store, budgetMs = 450, hangMs = 5000, idleMs = 10 * 60 *
       return push(userId, { type: 'search', file: store.fileOf(userId), q: q.trim(), lang, offset: from, limit: Math.min(50, Math.max(1, limit | 0 || 25)), budgetMs });
     },
     // The dictionary takes a second to load: it is ready before the first question.
-    warm() { start(); },
+    warm() { start(); rest(); },
+    awake: () => !!thread,
     // Lets go of a file that is about to be removed.
     async drop(userId) { if (thread) await push(userId, { type: 'drop', file: store.fileOf(userId) }).catch(() => {}); },
     worker: () => start().worker,

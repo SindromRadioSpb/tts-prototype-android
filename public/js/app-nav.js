@@ -124,12 +124,22 @@
     return Promise.all([getJson("/api/auth/me"), getJson("/api/auth/providers")]).then(function (r) {
       var me = r[0].status === 200 && r[0].json && r[0].json.user;
       var g = (r[1].json && r[1].json.google) || {};
+      if (me && me.id) forgetOtherLibrary(String(me.id));
       if (!me) account = g.enabled ? { kind: "signin" } : null;
       else account = { kind: String(me.role || "").toLowerCase() === "owner" && g.enabled && !g.linked ? "link" : "account" };
       var nav = document.querySelector("nav.lp-app-nav"); if (nav) renderAccount(nav);
       accountKnown = true;
       applyGuestOnly();
     });
+  }
+  // «Моя библиотека» keeps the last books on the device for one person: when another one is signed in, the copy goes.
+  function forgetOtherLibrary(id) {
+    try {
+      var owner = localStorage.getItem("lp.library.user");
+      if (!owner || owner === id) return;
+      localStorage.removeItem("lp.library.user");
+      indexedDB.deleteDatabase("lp-library-" + owner);
+    } catch (_) {}
   }
   // Other sign-in offers on the page (the Studio welcome sheet) are for a guest only. Run again at
   // DOMContentLoaded: on the long Studio page the answer can arrive before the sheet is parsed.

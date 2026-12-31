@@ -20,14 +20,14 @@ async function computers() {
   await load();
   return d;
 }
-function removeAll(done) {
+export function confirmRemoval(title, text, work) {
   const note = el('p', { class: 'lib-note', role: 'status' });
-  const d = dialog(t('removeAll'), el('p', { text: t('removeAsk') }), el('div', { class: 'lib-actions' }, button(t('cancel'), () => d.close()),
-    button(t('remove'), async e => { e.target.disabled = true; try { await send('DELETE', '', { confirm: 'DELETE' }); d.close(); done(); } catch (_) { e.target.disabled = false; note.textContent = t('failed'); } }, 'lib-danger')), note);
+  const d = dialog(title, el('p', { text }), el('div', { class: 'lib-actions' }, button(t('cancel'), () => d.close()),
+    button(t('remove'), async e => { e.target.disabled = true; try { await work(); d.close(); } catch (_) { e.target.disabled = false; note.textContent = t('failed'); } }, 'lib-danger')), note);
 }
-export function menu({ total, add, changed }) {
+export function menu({ total, add, removed }) {
   const item = (label, fn) => button(label, () => { d.close(); fn(); }, 'lib-menu-item');
-  const d = dialog(t('menu'), add && item(t('addBooks'), add), item(t('computers'), computers), el('a', { class: 'lib-menu-item', href: '/knowledge-classic.html' + location.search, text: t('classic') }), total > 0 && item(t('removeAll'), () => removeAll(changed)));
+  const d = dialog(t('menu'), add && item(t('addBooks'), add), item(t('computers'), computers), el('a', { class: 'lib-menu-item', href: '/knowledge-classic.html' + location.search, text: t('classic') }), total > 0 && item(t('removeAll'), () => confirmRemoval(t('removeAll'), t('removeAsk'), async () => { await send('DELETE', '', { confirm: 'DELETE' }); await removed(); })));
 }
 export function connectView(params, home) {
   const name = (params.get('name') || '').slice(0, 60) || (lang === 'he' ? 'מחשב' : lang === 'en' ? 'PC' : 'ПК'), box = el('section', { class: 'lib-empty' });

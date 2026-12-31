@@ -40,6 +40,7 @@ class Site:
                     site.calls.append((self.command, path))
                     bad = site.trouble(self.command, path, len(site.calls))
                     if bad == 'cut': self.close_connection = True; self.connection.close(); return
+                    if bad == 'gone': self.send_response(404); self.send_header('Content-Length', '19'); self.end_headers(); self.wfile.write(b'404 page not found\n'); return
                     if bad: return self.answer(bad, {'ok': False, 'error': {507: 'LIBRARY_FULL', 413: 'BOOK_TOO_LARGE'}.get(bad, 'BUSY')})
                     if path == '/api/library-connect':
                         known = hashlib.sha256(json.loads(raw)['verifier'].encode()).hexdigest() == site.challenge
@@ -76,7 +77,7 @@ class Upload(unittest.TestCase):
         for i in range(12):
             s = sha('book%d' % i)
             db.execute("INSERT INTO docs(sha,title,author,format,active,kind,year) VALUES(?,?,?,'pdf',?,?,?)", (s, 'ספר %d' % i if i != 3 else '', 'מחבר', int(i != 11), 'Книга', '1999'))
-            db.execute("INSERT INTO files(path,sha,active,status) VALUES(?,?,1,'ready')", (str(self.folder / 'books' / ('Проза' if i % 2 else 'Стихи') / ('file%d.pdf' % i)), s))
+            db.execute("INSERT INTO files(path,sha,active,status) VALUES(?,?,?,'ready')", (str(self.folder / 'books' / ('Проза' if i % 2 else 'Стихи') / ('file%d.pdf' % i)), s, int(i != 11)))
             for n in range(3):
                 catalog_db.append_page(db, s, n, 'pdf:%d' % (n + 1), str(n + 1), 'עמוד %d של ספר %d' % (n, i), 0)
         # a scanned page recognised later: the old layer is switched off, the recognised text is the active one
@@ -118,6 +119,23 @@ class Upload(unittest.TestCase):
         self.site.trouble = trouble
         r = self.send(); self.assertEqual((r.sent, r.failed), (11, 0)); self.assertEqual(len(self.site.puts), 11); self.assertEqual(self.site.finished, 1)
 
+    def test_a_disk_that_went_away_takes_no_book_off_the_shelves(self):
+        self.send()
+        db = catalog_db.connect(self.folder)
+        for i, status in ((1, 'missing'), (2, 'denied')):   # exactly what the indexer writes
+            db.execute("UPDATE files SET status='error',error=? WHERE sha=?", (status, sha('book%d' % i)))
+            db.execute('UPDATE docs SET active=0 WHERE sha=?', (sha('book%d' % i),))
+        db.commit(); self.site.files.clear()
+        r = self.send(); self.assertEqual((r.books, r.sent, r.failed), (11, 0, 0)); self.assertEqual(self.site.finished, 2)
+        self.assertIn(sha('book1'), {f['sha'] for f in self.site.files.values()}); self.assertIn(sha('book2'), {f['sha'] for f in self.site.files.values()})
+        # files still being read: what they replace is not known yet, so nothing is taken away
+        db.execute("UPDATE files SET status='pending',sha=? WHERE sha=?", (sha('new'), sha('book4'))); db.commit(); db.close()
+        self.assertEqual(self.send().books, 10); self.assertEqual(self.site.finished, 2)
+
+    def test_the_site_is_being_replaced_by_a_new_version(self):
+        self.site.trouble = lambda m, p, c: 'gone' if c <= 2 else None
+        self.assertEqual(self.send().sent, 11)
+
     def test_stopping_and_going_on(self):
         stop = threading.Event()
         self.site.trouble = lambda m, p, c: stop.set() if len(self.site.puts) >= 4 else None
@@ -146,7 +164,7 @@ class Upload(unittest.TestCase):
         self.assertIsNone(cloud.saved_key(self.folder))
 
     def test_an_empty_index_never_empties_the_account(self):
-        db = catalog_db.connect(self.folder); db.execute('UPDATE docs SET active=0'); db.commit(); db.close()
+        db = catalog_db.connect(self.folder); db.execute('UPDATE files SET active=0'); db.commit(); db.close()
         with self.assertRaisesRegex(cloud.CloudError, 'cloudEmpty'): self.send()
         self.assertEqual(self.site.calls, [])
 

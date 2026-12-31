@@ -122,3 +122,25 @@ test('маршрут: сессия, запрос в теле, ключ комп�
   assert.equal((await h.call(null, 'POST', '/search', { q: 'שלום' }, { headers: { authorization: 'Library lpl_' + 'a'.repeat(43) } })).status, 401);
   assert.equal((await h.call('u1', 'POST', '/search', { q: 'א'.repeat(181) })).status, 400);
 });
+
+test('поток, который не может запуститься, отвечает отказом, а не запускается без конца', async t => {
+  const fs = require('node:fs'), path = require('node:path');
+  const f = await people(t), lib = await f.store.open('u1');
+  await lib.putBook(one('a', 'מילה'));
+  const script = path.join(f.dir, 'broken.cjs'), starts = path.join(f.dir, 'starts.txt');
+  fs.writeFileSync(script, `require('fs').appendFileSync(${JSON.stringify(starts)}, 'x'); throw Error('no memory');`);
+  const search = createSearch({ store: f.store, script });
+  f.closing.push(() => search.close());
+  const asked = search.query('u1', { q: 'מילה' }).then(() => 'answer', e => e.code);
+  assert.equal(await Promise.race([asked, new Promise(ok => setTimeout(ok, 3000, 'silence'))]), 'SEARCH_BUSY');
+  await new Promise(ok => setTimeout(ok, 300));
+  assert.equal(fs.readFileSync(starts, 'utf8').length, 1);
+});
+
+test('подогретый, но не спрошенный поиск отдаёт память', async t => {
+  const { search } = await setup(t, [one('a', 'מילה')], { idleMs: 60 });
+  search.warm();
+  assert.equal(search.awake(), true);
+  await new Promise(ok => setTimeout(ok, 400));
+  assert.equal(search.awake(), false);
+});

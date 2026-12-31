@@ -45,6 +45,11 @@ function createDevices({ db, now = () => new Date().toISOString() }) {
       return (await all('SELECT * FROM library_devices WHERE user_id=? AND revoked_at IS NULL ORDER BY created_at DESC', [userId]))
         .map(r => ({ id: r.device_id, label: r.label, connectedAt: r.created_at, seenAt: r.last_seen_at }));
     },
+    // The books are being removed: no computer brings them back without a new press on the site.
+    async revokeAll(userId) {
+      await run('DELETE FROM library_connects WHERE user_id=? AND used_at IS NULL', [userId]);
+      await run('UPDATE library_devices SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL', [now(), userId]);
+    },
     async revoke(userId, deviceId) {
       if (!await run('UPDATE library_devices SET revoked_at=? WHERE user_id=? AND device_id=? AND revoked_at IS NULL', [now(), userId, String(deviceId)])) throw fail('DEVICE_NOT_FOUND');
     }

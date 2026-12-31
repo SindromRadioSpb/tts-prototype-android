@@ -109,8 +109,9 @@ def _request(site, method, path, body=None, key=None, stop=None, packed=False, o
                     code = json.loads(raw).get('error')
                 except (ValueError, AttributeError):
                     code = None
-                raise CloudError({'DEVICE_DISCONNECTED': 'cloudDisconnected', 'LIBRARY_FULL': 'cloudFull', 'CLOUD_CONSENT_REQUIRED': 'cloudConsent',
-                                  'CONNECT_EXPIRED': 'cloudExpired', 'SCAN_STALE': 'cloudBusy'}.get(code, 'cloudFailed:' + str(code or e.code))) from None
+                if code or e.code != 404:   # a bare 404 is the proxy between two versions of the site
+                    raise CloudError({'DEVICE_DISCONNECTED': 'cloudDisconnected', 'LIBRARY_FULL': 'cloudFull', 'CLOUD_CONSENT_REQUIRED': 'cloudConsent',
+                                      'CONNECT_EXPIRED': 'cloudExpired', 'SCAN_STALE': 'cloudBusy'}.get(code, 'cloudFailed:' + str(code or e.code))) from None
         except (OSError, ValueError):
             pass
         if time.monotonic() > give_up:
@@ -153,8 +154,9 @@ def pages_of(db, sha):
 def books_of(folder, db):
     """One row for each file of a book; no paths in it, only the name of the top folder."""
     extra = catalog_metadata(folder, db)
+    # A file that cannot be reached now (its disk is off, another program holds it) is still a book of the library.
     rows = [dict(r) for r in db.execute("""SELECT d.sha,d.title,d.author,d.format,d.kind,d.year,f.path FROM docs d JOIN files f ON f.sha=d.sha AND f.active=1
-        WHERE d.active=1 AND EXISTS(SELECT 1 FROM pages p WHERE p.sha=d.sha AND p.active=1) ORDER BY d.sha,f.path""")]
+        WHERE EXISTS(SELECT 1 FROM pages p WHERE p.sha=d.sha AND p.active=1) ORDER BY d.sha,f.path""")]
     split = [Path(r['path'].replace('\\', '/')).parts for r in rows]
     root = os.path.commonprefix([p[:-1] for p in split]) if split else ()
     out = []
@@ -173,6 +175,8 @@ def upload(folder, site, key, progress=lambda _: None, stop=None):
     db = connect(folder, readonly=True)
     try:
         files = books_of(folder, db)
+        # While files are being read it is not known what they replace: such a look only adds books.
+        whole = not db.execute("SELECT 1 FROM files WHERE active=1 AND status='pending' LIMIT 1").fetchone()
         order = list(dict.fromkeys(f['sha'] for f in files))
         if not order:
             raise CloudError('cloudEmpty')   # an empty index is a trouble here, not a wish to clear the account
@@ -232,7 +236,8 @@ def upload(folder, site, key, progress=lambda _: None, stop=None):
                 stop_all = [j for j in jobs if not j.cancel()]
                 wait(stop_all, timeout=30)
                 raise
-        ask('POST', scan + '/finish', {})
+        if whole:
+            ask('POST', scan + '/finish', {})
         return Summary(total, done['pages'], done['sent'], total - done['sent'] - done['failed'], done['failed'])
     except CloudError as e:
         if str(e) == 'cloudDisconnected':

@@ -34,7 +34,7 @@ const total = async p => (await (await p.request.get(srv.base + '/api/me/library
 
 const steps = {
   async folder(browser) {
-    const { p, puts, context } = await device(browser, 'upA');
+    const { p, puts, context, user } = await device(browser, 'upA');
     await p.goto(srv.base + '/knowledge.html'); await p.waitForSelector('.lib-empty');
     await write(p, { 'Проза/ראשון.txt': text(1), 'Проза/שני.html': '<h1>שני</h1><p>' + text(2) + '</p>', 'שלישי.txt': text(3), 'битый.pdf': 'not a pdf', 'пустой.txt': '   ', 'картинка.jpg': 'x' });
     await p.click('text=Выбрать папку'); await until(p, /Готово/);
@@ -58,6 +58,11 @@ const steps = {
     await write(p, { 'Проза/שישי.txt': text(6) });
     await p.evaluate(async () => { const who = localStorage.getItem('lp.library.user'), db = await new Promise(ok => { const r = indexedDB.open('lp-library-' + who); r.onsuccess = () => ok(r.result); }); await new Promise(ok => { const s = db.transaction('one', 'readwrite').objectStore('one'), g = s.get('set-folder'); g.onsuccess = () => { s.put({ ...g.result, at: 0 }, 'set-folder').onsuccess = ok; }; }); db.close(); });
     await p.goto('about:blank'); await p.goto(srv.base + '/knowledge.html'); await until(p, /Готово/); assert.equal(await total(p), 5);
+    // everything was removed on the phone: this computer asks first instead of bringing the books back
+    await p.evaluate(async () => { const who = localStorage.getItem('lp.library.user'), db = await new Promise(ok => { const r = indexedDB.open('lp-library-' + who); r.onsuccess = () => ok(r.result); }); await new Promise(ok => { const s = db.transaction('one', 'readwrite').objectStore('one'), g = s.get('set-folder'); g.onsuccess = () => { s.put({ ...g.result, at: 0 }, 'set-folder').onsuccess = ok; }; }); db.close(); });
+    const r = await context.request.fetch(srv.base + '/api/me/library', { method: 'DELETE', data: { confirm: 'DELETE' }, headers: { 'X-LP-CSRF': user.csrf } }); assert.equal(r.status(), 200);
+    await p.goto('about:blank'); await p.goto(srv.base + '/knowledge.html'); await until(p, /Проверить папку/); await p.waitForTimeout(1500); assert.equal(await total(p), 0);
+    await p.click('.lib-upload button'); await until(p, /Готово/); assert.equal(await total(p), 4);   // the fifth was a single file, not of the folder
     await context.close();
   },
   async broken(browser) {

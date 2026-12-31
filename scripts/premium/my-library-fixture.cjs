@@ -63,9 +63,9 @@ process.on("message", async m => {
     };
   }
   const consent = (context, csrf, granted = true) => context.request.post(base + '/api/auth/consent', { headers: { 'X-LP-CSRF': csrf }, data: { key: 'cloud_texts', granted, version: REQUIRED_CONSENT_VERSION } });
-  async function fill(context, csrf, list) {
+  async function fill(context, csrf, list, kind = 'folder') {
     const call = async (method, url, data, headers = {}) => { const r = await context.request.fetch(base + '/api/me/library' + url, { method, data, headers: { 'X-LP-CSRF': csrf, ...headers } }); if (!r.ok()) throw Error(url + ' ' + r.status() + ' ' + await r.text()); return r.json(); };
-    const { scanId } = await call('POST', '/scans', { sourceId: randomUUID(), kind: 'folder', name: 'Книги' });
+    const { scanId } = await call('POST', '/scans', { sourceId: randomUUID(), kind, name: 'Книги' });
     await call('POST', `/scans/${scanId}/files`, { files: list.map(b => ({ key: sha('key' + b.sha), sha: b.sha, folder: '', meta: b.meta })) });
     for (const b of list) await call('PUT', `/scans/${scanId}/books/${b.sha}`, zlib.gzipSync(JSON.stringify({ pages: b.pages })), { 'Content-Type': 'application/octet-stream' });
     await call('POST', `/scans/${scanId}/finish`, {});

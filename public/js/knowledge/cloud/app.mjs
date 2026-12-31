@@ -15,7 +15,7 @@ let user = null, home = null, etag = null, current = null, shown = '', homeTimer
 $('libTitle').textContent = t('library');
 const choose = () => { const d = dialog(t('addBooks'), el('p', { text: t(phone() ? 'emptyPhone' : 'emptyPc') }), el('div', { class: 'lib-actions' }, upload.buttons(phone())), el('small', { text: t('formats') })); d.addEventListener('click', e => { if (e.target.closest('.lib-actions button')) d.close(); }); };
 const add = el('button', { type: 'button', class: 'lib-quiet lib-add', hidden: true, onclick: choose }, icon(ICONS.plus, 18), t('addBooks'));
-const more = el('button', { type: 'button', class: 'lib-icon', 'aria-label': t('menu'), hidden: true, onclick: () => menu({ total: home?.total || 0, add: home?.consent ? choose : null, changed: () => { location.hash = ''; refresh(); } }) }, icon(ICONS.menu, 26));
+const more = el('button', { type: 'button', class: 'lib-icon', 'aria-label': t('menu'), hidden: true, onclick: () => menu({ total: home?.total || 0, add: home?.consent ? choose : null, removed: async () => { upload.forget(); await offline.reset(); etag = null; location.hash = ''; await refresh(); } }) }, icon(ICONS.menu, 26));
 $('libTools').append(add, more);
 
 const upload = createUpload({ changed: () => refresh() });
@@ -47,6 +47,7 @@ async function refresh() {
     const before = JSON.stringify(home);
     home = await askHome(); say('');
     offline.keepHome({ etag, home });
+    if (home.consent && !home.total) offline.dropBooks();   // removed on another device
     tools();
     if (shown === 'home' && JSON.stringify(home) !== before) drawHome();
   } catch (e) { if (e.code === 'OFFLINE') say(t('offline')); }
@@ -57,7 +58,7 @@ function tools() { more.hidden = !user; add.hidden = !user || !home?.consent || 
 function drawHome() {
   const y = scrollY;
   if (!home.consent) put(message(t('consentTitle'), t('consentText'), button(t('consentButton'), turnOn, 'lib-key')), { name: 'home' });
-  else { upload.elsewhere(home.upload); put(homeView(home, { upload }), { name: 'home' }); }
+  else { upload.elsewhere(home.upload); if (shown === 'home' && current?.update) current.update(home); else put(homeView(home, { upload }), { name: 'home' }); }
   scrollTo(0, y);
 }
 async function turnOn(e) {
@@ -103,7 +104,9 @@ async function boot() {
   etag = kept?.etag || null;
   const asking = askHome().catch(e => e);
   let who;
-  try { who = await me(); } catch (_) {
+  try { who = await me(); } catch (e) {
+    // The server is restarting: it cannot say who is here, so nothing kept is shown, and the page asks again by itself.
+    if (e.code === 'AWAY') { put(message(t('loading')), { name: 'gate' }); setTimeout(boot, 3000); return; }
     if (!mark || !kept) { put(message(t('needNet'), '', button(t('retry'), boot)), { name: 'gate' }); return; }
     user = mark; home = kept.home; say(t('offline')); tools(); show();
     return;
@@ -117,8 +120,9 @@ async function boot() {
     try { answer = await askHome(); } catch (_) { put(message(t('failed'), '', button(t('retry'), boot)), { name: 'gate' }); return; }
   }
   home = answer; tools(); offline.keepHome({ etag, home });
+  if (home.consent && !home.total) offline.dropBooks();
   try { const asked = sessionStorage.getItem('lib.connect'); if (asked) { sessionStorage.removeItem('lib.connect'); history.replaceState(null, '', asked); } } catch (_) {}
-  show(); flushPlaces(); upload.resume(user);
+  show(); flushPlaces(); upload.resume(user, { empty: !home.total });
 }
 document.addEventListener('lib-signed-out', signedOut);
 addEventListener('hashchange', show);

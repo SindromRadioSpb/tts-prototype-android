@@ -27,10 +27,11 @@ const metaOf = book => Object.fromEntries([...Object.keys(LIMITS), 'format', 'fo
 const sameMeta = (book, meta) => Object.keys(meta).every(key => book[key] === meta[key]);
 
 function createUploads({ store, limits, now = () => new Date().toISOString() }) {
-  async function current(userId, scanId) {
+  // `program`: the request comes with a computer's key, which knows nothing but its own books.
+  async function current(userId, scanId, program) {
     const lib = await store.has(userId) ? await store.open(userId) : null;
     const scan = lib && await lib.get('SELECT scans.*,sources.kind FROM scans JOIN sources ON sources.id=scans.source_id WHERE scans.id=?', [String(scanId)]);
-    if (!scan) throw fail('SCAN_NOT_FOUND');
+    if (!scan || (program && scan.kind !== 'program')) throw fail('SCAN_NOT_FOUND');
     const last = await lib.get('SELECT id FROM scans WHERE source_id=? ORDER BY rowid DESC LIMIT 1', [scan.source_id]);
     if (last.id !== scan.id || scan.finished_at) throw fail('SCAN_STALE');
     return { lib, scan };
@@ -40,20 +41,22 @@ function createUploads({ store, limits, now = () => new Date().toISOString() }) 
   }
 
   return {
-    async begin(userId, { sourceId, kind, name } = {}) {
-      if (!isText(sourceId, 80) || !/^[\w.-]+$/.test(sourceId) || !['folder', 'files', 'program'].includes(kind)) throw fail('SCAN_INVALID');
+    async begin(userId, { sourceId, kind, name } = {}, { program = false } = {}) {
+      if (!isText(sourceId, 80) || !/^[\w.-]+$/.test(sourceId) || !['folder', 'files', 'program'].includes(kind) || (program && kind !== 'program')) throw fail('SCAN_INVALID');
       await room(userId);
       const lib = await store.open(userId), scanId = randomUUID(), at = now();
+      const known = await lib.get('SELECT kind FROM sources WHERE id=?', [sourceId]);
+      if (known && known.kind !== kind) throw fail('SCAN_INVALID');
       await lib.write(async (db, run) => {
-        await run('INSERT INTO sources(id,kind,name,updated_at) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,name=excluded.name', [sourceId, kind, line(name, 200), at]);
+        await run('INSERT INTO sources(id,kind,name,updated_at) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name', [sourceId, kind, line(name, 200), at]);
         await run('DELETE FROM scans WHERE source_id=? AND rowid<(SELECT MAX(rowid) FROM scans WHERE source_id=?)', [sourceId, sourceId]);
         await run('INSERT INTO scans(id,source_id,started_at) VALUES(?,?,?)', [scanId, sourceId, at]);
       });
       return { scanId };
     },
 
-    async list(userId, scanId, files) {
-      const { lib, scan } = await current(userId, scanId);
+    async list(userId, scanId, files, { program = false } = {}) {
+      const { lib, scan } = await current(userId, scanId, program);
       if (!Array.isArray(files) || !files.length || files.length > LIST_MAX) throw fail('LIST_INVALID');
       const rows = files.map(f => {
         if (!f || !SHA.test(f.key) || !SHA.test(f.sha) || (f.textSha != null && !SHA.test(f.textSha))) throw fail('LIST_INVALID');
@@ -78,8 +81,8 @@ function createUploads({ store, limits, now = () => new Date().toISOString() }) 
       return { missing: [...missing] };
     },
 
-    async book(userId, scanId, sha, { textSha, pages } = {}) {
-      const { lib, scan } = await current(userId, scanId);
+    async book(userId, scanId, sha, { textSha, pages } = {}, { program = false } = {}) {
+      const { lib, scan } = await current(userId, scanId, program);
       const listed = SHA.test(sha) && await lib.get('SELECT meta_json FROM files WHERE source_id=? AND scan_id=? AND sha=? LIMIT 1', [scan.source_id, scan.id, sha]);
       if (!listed) throw fail('BOOK_NOT_LISTED');
       if (!Array.isArray(pages) || !pages.length || pages.length > PAGES_MAX ||
@@ -91,10 +94,10 @@ function createUploads({ store, limits, now = () => new Date().toISOString() }) 
     },
 
     // An unplugged disk looks like an empty folder: nothing is removed unless the person said the folder is empty.
-    async finish(userId, scanId, { emptied = false } = {}) {
-      const { lib, scan } = await current(userId, scanId);
+    async finish(userId, scanId, { emptied = false } = {}, { program = false } = {}) {
+      const { lib, scan } = await current(userId, scanId, program);
       const seen = await lib.get('SELECT COUNT(*) n FROM files WHERE scan_id=?', [scan.id]);
-      if (!seen.n && emptied !== true) throw fail('SCAN_EMPTY');
+      if (!seen.n && (program || emptied !== true)) throw fail('SCAN_EMPTY');
       await lib.write(async (db, run) => {
         if (scan.kind !== 'files') await run('DELETE FROM files WHERE source_id=? AND scan_id<>?', [scan.source_id, scan.id]);
         await run('UPDATE scans SET finished_at=? WHERE id=?', [now(), scan.id]);
@@ -103,6 +106,15 @@ function createUploads({ store, limits, now = () => new Date().toISOString() }) 
       const gone = await lib.all('SELECT sha FROM books WHERE sha NOT IN (SELECT sha FROM files)');
       await lib.dropBooks(gone.map(b => b.sha));
       return { books: (await lib.get('SELECT COUNT(*) n FROM books')).n, removed: gone.length };
+    },
+
+    // One book chosen by itself. A book of a folder would only come back with the next look at the folder.
+    async remove(userId, sha) {
+      const lib = await store.has(userId) ? await store.open(userId) : null;
+      if (!lib || !await lib.book(String(sha))) throw fail('BOOK_NOT_FOUND');
+      if (!await lib.removable(sha)) throw fail('BOOK_FROM_FOLDER');
+      await lib.write((db, run) => run('DELETE FROM files WHERE sha=?', [sha]));
+      await lib.dropBooks([sha]);
     }
   };
 }
