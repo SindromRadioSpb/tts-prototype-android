@@ -32,7 +32,7 @@ async function open(file) {
   files.delete(file); files.set(file, entry);
   const [{ data_version: version }] = await all(entry.db, 'PRAGMA data_version');
   if (version !== entry.version || !entry.books) {
-    entry.books = (await all(entry.db, 'SELECT id,sha,title,title_ru,author,author_ru,year,description FROM books ORDER BY title,id')).map(b => ({ ...b, yearN: yearOf(b.year),
+    entry.books = (await all(entry.db, 'SELECT id,sha,title,title_ru,author,author_ru,year,description,format,pages FROM books ORDER BY title,id')).map(b => ({ ...b, yearN: yearOf(b.year),
       names: [b.title, b.title_ru, b.author, b.author_ru].map(projection) }));
     entry.words = new Map(); entry.about = new Map();   // a word of a name or of a description → the books that have it, in the order of the list
     const put = (map, k, i) => { const at = map.get(k); if (at) at.push(i); else map.set(k, [i]); };
@@ -142,7 +142,7 @@ async function screen(entry, s, offset, limit) {
   for (const l of s.order.slice(offset, offset + limit)) {
     const book = entry.byId.get(l.id);
     const text = l.field === 'text' ? (await readBlock(entry, book.id, l.n - l.n % 16))?.[l.n % 16]?.text : l.field === 'about' ? book.description : null, hit = text && rank(s.q, { text });
-    hits.push({ sha: book.sha, title: book.title, titleRu: book.title_ru, author: book.author, authorRu: book.author_ru, year: book.year, ...(hit ? place(l.n, text, hit) : { ...nowhere, n: l.n }),
+    hits.push({ sha: book.sha, title: book.title, titleRu: book.title_ru, author: book.author, authorRu: book.author_ru, year: book.year, pages: book.format === 'pdf' ? book.pages : null, ...(hit ? place(l.n, text, hit) : { ...nowhere, n: l.n }),
       ...(l.field === 'about' && { start: null, end: null, snippet: hit?.snippet ?? book.description.slice(0, 170), mark: hit ? markIn(text, hit) : [0, 0] }), field: l.field, places: s.found.get(l.id)?.places || 0 });
   }
   s.shown = Math.max(s.shown, offset + hits.length);

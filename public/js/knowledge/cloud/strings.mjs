@@ -7,6 +7,89 @@ part|часть {n} из {all}|part {n} of {all}|חלק {n} מתוך {all}
 percent|прочитано {n} %|{n}% read|נקראו {n}%
 search|Слово, тема, автор или название|Word, topic, author or title|מילה, נושא, מחבר או שם ספר
 find|Найти|Search|חיפוש
+favourites|Избранное|Favourites|מועדפים
+filter|Фильтр|Filter|סינון
+filterOn|Фильтр · {n}|Filter · {n}|סינון · {n}
+resetFilter|Сбросить|Clear all|ניקוי
+unchoose|Убрать: {name}|Remove: {name}|הסרה: {name}
+show|Показать|Show|להציג
+showBooks|Показать книги: {n}|Show books: {n}|להציג ספרים: {n}
+booksN|Книг: {n}|Books: {n}|ספרים: {n}
+placesN|мест: {n}|places: {n}|מקומות: {n}
+nothingFilter|С этим фильтром ничего нет. Уберите что-нибудь из выбранного.|Nothing fits this filter. Remove one of the choices.|אין תוצאות עם הסינון הזה. הסירו משהו מהבחירה.
+morePlaces|Ещё мест в этой книге: {n}|More places in this book: {n}|עוד מקומות בספר הזה: {n}
+placesHere|Мест в этой книге: {n}|Places in this book: {n}|מקומות בספר הזה: {n}
+fromAbout|из описания|from the description|מתוך התיאור
+listAnew|Список обновился|The list has been updated|הרשימה התעדכנה
+byMatch|Сначала точные|Best match first|ההתאמה הטובה תחילה
+byNew|Сначала новые|Newest first|החדשים תחילה
+byOld|Сначала старые|Oldest first|הישנים תחילה
+byOpened|Недавно открытые|Recently opened|נפתחו לאחרונה
+byShort|Короткие сначала|Shortest first|הקצרים תחילה
+groupTags|Метки|Marks|סימונים
+groupSection|Тема|Subject|נושא
+groupShelf|Вид|Kind|סוג
+groupYears|Год|Year|שנה
+groupSize|Объём|Length|היקף
+groupRead|Чтение|Reading|קריאה
+groupText|Страницы|Pages|עמודים
+sizeS|до 20 страниц|up to 20 pages|עד 20 עמודים
+sizeM|21–60 страниц|21–60 pages|21–60 עמודים
+sizeL|61–200 страниц|61–200 pages|61–200 עמודים
+sizeX|больше 200 страниц|over 200 pages|יותר מ-200 עמודים
+readNew|Не открывал|Not opened yet|טרם נפתחו
+readOpened|Открывал|Opened|נפתחו
+studyOrdered|Заказана|Ordered|הוזמנו
+studyParts|Есть готовые части|Some parts ready|יש חלקים מוכנים
+studyWhole|Готова вся|Ready in full|מוכנים במלואם
+onlyText|Только с распознанным текстом|Only with recognised text|רק עם טקסט מזוהה
+yearFrom|С года|From year|משנת
+yearTo|По год|To year|עד שנת
+yearsFrom|с {n} года|from {n}|משנת {n}
+yearsTo|по {n} год|up to {n}|עד {n}
+years3|Последние 3 года|Last 3 years|3 השנים האחרונות
+years10|Последние 10 лет|Last 10 years|10 השנים האחרונות
+author|Автор|Author|מחבר
+authorType|Часть имени|Part of the name|חלק מהשם
+noAuthor|Такого автора нет|No such author|אין מחבר כזה
+starOn|Добавить в избранное|Add to favourites|הוספה למועדפים
+starOff|Убрать из избранного|Remove from favourites|הסרה מהמועדפים
+tags|Теги|Tags|תגיות
+addTags|Добавить теги|Add tags|הוספת תגיות
+tagNew|Новый тег|New tag|תגית חדשה
+tagName|Название тега|Tag name|שם התגית
+addTag|Добавить|Add|הוספה
+tagsFull|На этой книге уже 30 тегов|This book already has 30 tags|לספר הזה כבר יש 30 תגיות
+tagBad|Тег: от 1 до 40 знаков|A tag has 1 to 40 characters|תגית: בין תו אחד ל-40 תווים
+manageTags|Все теги|All tags|כל התגיות
+noTags|Тегов пока нет|No tags yet|אין עדיין תגיות
+removeTag|Удалить тег|Remove the tag|מחיקת התגית
+removeTagAsk|Он снимется со всех книг: {n}. Сами книги останутся.|It will be taken off all its books: {n}. The books stay.|היא תוסר מכל הספרים שלה: {n}. הספרים עצמם יישארו.
+markAll|Отметить все|Mark all|לסמן הכול
+markAllTitle|Отметить все найденные ({n})|Mark everything found ({n})|לסמן את כל מה שנמצא ({n})
+mark|Отметить|Mark|לסמן
+unmark|Снять|Take off|להסיר
+marked|Отмечено книг: {n}|Books marked: {n}|ספרים שסומנו: {n}
+unmarked|Снято с книг: {n}|Taken off books: {n}|הוסר מספרים: {n}
+undo|Отменить|Undo|ביטול הפעולה
+undone|Отменено|Undone|הפעולה בוטלה
+save|Сохранить|Save|שמירה
+saveShelf|Сохранить как полку|Save as a shelf|לשמור כמדף
+shelfName|Название полки|Shelf name|שם המדף
+shelfSaved|Полка сохранена, она на главном экране|The shelf is saved and stands on the first screen|המדף נשמר ומופיע במסך הראשי
+updateShelf|Обновить полку|Update the shelf|לעדכן את המדף
+shelfUpdated|Полка обновлена|The shelf is updated|המדף עודכן
+changeShelf|Изменить полку «{name}»|Change the shelf “{name}”|שינוי המדף "{name}"
+rename|Переименовать|Rename|שינוי שם
+up|Выше|Move up|למעלה
+down|Ниже|Move down|למטה
+removeShelf|Удалить полку|Remove the shelf|מחיקת המדף
+shelfRemoved|Полка удалена, книги остались|The shelf is removed, the books stay|המדף נמחק, הספרים נשארו
+shelfEmpty|Пока подходящих книг нет|No books fit yet|אין עדיין ספרים מתאימים
+moreShelves|Ещё полки: {n}|More shelves: {n}|עוד מדפים: {n}
+freshN|новых книг: {n}|new books: {n}|ספרים חדשים: {n}
+shelvesFull|Своих полок уже 200, удалите лишние|You already have 200 shelves, remove some|כבר יש 200 מדפים, מחקו מיותרים
+shelfBad|Название полки: от 1 до 80 знаков|A shelf name has 1 to 80 characters|שם מדף: בין תו אחד ל-80 תווים
 lessons|Учебные|Lessons|ללימוד
 all|Все|All|הכול
 allOf|{shelf}: все книги|{shelf}: all books|{shelf}: כל הספרים
@@ -15,9 +98,7 @@ waitsDot|Ждёт dot|Waiting for dot|ממתין ל-dot
 waitsHelper|Ждёт помощника|Waiting for the assistant|ממתין לעוזר
 preparing|Готовится|In preparation|בהכנה
 lessonFailed|Не получилось|Did not work out|לא הצליח
-found|Найдено: {n}|Found: {n}|נמצאו: {n}
-foundMore|Найдено больше {n}|More than {n} found|נמצאו יותר מ-{n}
-foundGoing|Досматриваю… уже {n}|Still looking… {n} so far|ממשיכים לחפש… כבר {n}
+foundGoing|Досматриваю… книг уже: {n}|Still looking… books so far: {n}|ממשיכים לחפש… ספרים עד כה: {n}
 betterFound|Нашлись страницы лучше. Показать|Better pages were found. Show|נמצאו עמודים מתאימים יותר. הצגה
 nothing|Ничего не нашлось. Попробуйте другое слово или его начальную форму.|Nothing found. Try another word or its base form.|לא נמצא דבר. נסו מילה אחרת או את צורת היסוד שלה.
 more|Показать ещё|Show more|להציג עוד
@@ -67,7 +148,7 @@ removeOne|Удалить эту книгу|Remove this book|הסרת הספר ה
 removeOneAsk|Книга исчезнет с полок на всех устройствах. Готовые уроки останутся.|The book will leave the shelves on all devices. Finished lessons will stay.|הספר ייעלם מהמדפים בכל המכשירים. שיעורים מוכנים יישארו.
 remove|Удалить|Remove|הסרה
 cancel|Отменить|Cancel|ביטול
-contents|Оглавление|Contents|תוכן העניינים
+contents|О книге|About the book|על הספר
 textSize|Размер текста|Text size|גודל הטקסט
 larger|Крупнее|Larger|הגדלה
 smaller|Мельче|Smaller|הקטנה

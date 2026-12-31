@@ -45,7 +45,7 @@ function choose(books, filter, ctx) {
 function facets(books, filter, ctx) {
   const why = check(filter, ctx), n = Object.fromEntries(['tags', ...LISTS].map(g => [g, new Map(filter[g].map(v => [v, 0]))]));
   const years = { min: null, max: null, recent3: 0, recent10: 0 };
-  let text = 0;
+  let text = 0, scans = 0;
   const add = (g, v) => n[g].set(v, (n[g].get(v) || 0) + 1);
   for (const b of books) {
     const failed = why(b);
@@ -54,6 +54,7 @@ function facets(books, filter, ctx) {
     if (failed === null || failed === 'study') for (const v of ctx.studyOf(b.sha)) add('study', v);
     if (failed === null) for (const v of ctx.tagsOf(b.sha)) add('tags', v);
     if ((failed === null || failed === 'text') && !b.scans) text++;
+    if ((failed === null || failed === 'text') && b.scans) scans++;
     if ((failed === null || failed === 'years') && b.yearN != null) {
       if (years.min == null || b.yearN < years.min) years.min = b.yearN;
       if (years.max == null || b.yearN > years.max) years.max = b.yearN;
@@ -63,7 +64,7 @@ function facets(books, filter, ctx) {
   }
   const list = g => [...n[g]].map(([value, count]) => ({ value, n: count }));
   const often = g => list(g).sort((a, b) => b.n - a.n || (a.value < b.value ? -1 : 1)), given = g => list(g).sort((a, b) => KNOWN[g].indexOf(a.value) - KNOWN[g].indexOf(b.value));
-  return { tags: often('tags'), section: often('section'), shelf: often('shelf'), size: given('size'), read: given('read'), study: given('study'), years, text };
+  return { tags: often('tags'), section: often('section'), shelf: often('shelf'), size: given('size'), read: given('read'), study: given('study'), years, text, scans };
 }
 
 // A book without a year or an author comes last whichever way the list goes.

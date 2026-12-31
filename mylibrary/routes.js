@@ -212,7 +212,7 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
 
   // Study books: what dot has finished, on every device the same.
   route('get', '/study', reader, async user => ({ owner: study.ownerTag(user), books: await plan.books(user) }));
-  route('get', '/study/:sha', reader, async (user, req) => ({ course: await plan.contents(user, req.params.sha) }));
+  route('get', '/study/:sha', reader, async (user, req) => ({ course: (await reading.withMarks(user, [{ ...await plan.contents(user, req.params.sha), sha: req.params.sha }]))[0] }));
   route('get', '/study/parts/:orderId', reader, async (user, req, res) => {
     const { tag, bundle } = await study.part(user, req.params.orderId), etag = '"' + tag + '"';
     res.set({ ETag: etag, 'Cache-Control': 'private, no-cache' });
