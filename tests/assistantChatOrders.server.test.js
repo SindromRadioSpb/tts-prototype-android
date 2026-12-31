@@ -15,7 +15,7 @@ const MIN = 60e3;
 
 async function setup({ consent = { ok: true } } = {}) {
   const db = new sqlite3.Database(':memory:');
-  await exec(db, 'PRAGMA foreign_keys=ON;' + mig('020_identity.sql') + mig('122_assistant_orders.sql'));
+  await exec(db, 'PRAGMA foreign_keys=ON;' + mig('020_identity.sql') + mig('122_assistant_orders.sql') + mig('153_my_library.sql'));
   await exec(db, "INSERT INTO users(id, role) VALUES ('ua','learner')");
   let t = Date.parse('2026-12-11T10:00:00Z');
   const clock = { now: () => new Date(t).toISOString(), add: ms => { t += ms; } };

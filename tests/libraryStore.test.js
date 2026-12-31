@@ -6,8 +6,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const sqlite3 = require('sqlite3');
-const { createLibraryStore } = require('../library/store');
-const { textVersion } = require('../library/textVersion');
+const { createLibraryStore } = require('../mylibrary/store');
+const { textVersion } = require('../mylibrary/textVersion');
 
 const SHA = 'a'.repeat(64), OTHER = 'b'.repeat(64);
 const page = (n, text = `דף ${n} מילה${n}`, extra = {}) => ({ n, anchor: `pdf:${n + 1}`, printed: String(n + 1), chapter: null, text, needsOcr: false, ocr: false, ...extra });

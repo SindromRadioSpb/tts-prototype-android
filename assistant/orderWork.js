@@ -113,7 +113,7 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
     const consent = await artifacts.hasConsentVersioned(userId);
     if (!consent || !consent.ok) return err(consent && consent.reconsent ? 'CLOUD_RECONSENT_REQUIRED' : 'CLOUD_CONSENT_REQUIRED');
     if (!/^assistant:ao_[a-f0-9]{24}$/.test(textKey)) return err('PERSONAL_TEXT_NOT_FOUND');
-    const original = await repo.get(userId, textKey.slice('assistant:'.length));
+    const original = await repo.original(userId, textKey.slice('assistant:'.length));
     if (!original || original.kind !== 'material' || original.result_key !== textKey) return err('PERSONAL_TEXT_NOT_FOUND');
     if (!['russian', 'translit', 'translit_ru', 'gloss', 'hebrew_niqqud'].includes(field)) return err('FIELD_NOT_IN_ORDER');
     if (typeof note !== 'string' || !note.trim()) return err('NOTE_REQUIRED');
@@ -318,7 +318,16 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
       await repo.event(o.order_id, userId, 'declined', { reason: 'PERSONAL_TEXT_NOT_FOUND' });
       o = await repo.take(userId);
     }
-    if (!o) return { order: null };
+    return o ? materialOrder(userId, o) : { order: null };
+  }
+  // One named order: dot reads its list and takes what it is ready to do.
+  async function takeOrder(userId, orderId) {
+    const before = await repo.get(userId, orderId);
+    if (!before) return err('ORDER_NOT_FOUND');
+    const o = await repo.takeById(userId, orderId);
+    return o ? materialOrder(userId, { ...o, retry: !!before.taken_at }) : err('ORDER_STATE', { status: before.status });
+  }
+  async function materialOrder(userId, o) {
     if (knowledgeOf(o) && !(await artifacts.hasConsentVersioned(userId))?.ok) return err('CLOUD_CONSENT_REQUIRED');
     const lines = orderLines(o.inputs);
     const resume = o.retry ? { retry: true, missing_ranges: coverage(await repo.parts(userId, o.order_id), lines.length).missing } : {};
@@ -620,7 +629,7 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
     if (!saved.ok) return saved;
     return finishOrder(userId, id);
   }
-  return { previewVideoOrder,createStudyChapter, searchMaterials, linkedCorrection, linkedReceipt, nextOrder, createMaterial, submitPart, finishOrder, declineOrder, orderStatus, orderCorrection, submitCorrection, correctionChanges, rollbackCorrection };
+  return { previewVideoOrder,createStudyChapter, searchMaterials, linkedCorrection, linkedReceipt, nextOrder, takeOrder, createMaterial, submitPart, finishOrder, declineOrder, orderStatus, orderCorrection, submitCorrection, correctionChanges, rollbackCorrection };
 }
 
 module.exports = { createOrderWork, CORRECTION_PAGE_ROWS, INSTRUCTION_VERSION, plainHebrew, CORRECTION_FIELDS };

@@ -36,16 +36,16 @@
 
 | Файл | Ответственность |
 |---|---|
-| `library/store.js` | файл библиотеки: схема, книги, страницы, полный текст, размер |
-| `library/textVersion.js` | хеш версии текста, общий для сервера и программы ПК |
-| `library/shelves.js` | вид из каталога → полка |
-| `library/devices.js` | ключи «только отправка», подключение компьютера |
-| `library/uploads.js` | обходы: список, чего не хватает, завершение |
-| `library/reading.js` | главный экран, книга, страницы, место чтения |
-| `library/search.js`, `library/searchWorker.mjs` | очередь запросов и поток поиска |
-| `library/portions.js` | границы порций, заказ, продолжение, отмена |
-| `library/routes.js` | маршруты `/api/me/library/*`, `/api/library/*` |
-| `library/dotRoutes.js` | маршруты `/api/news/editor/library-orders*` |
+| `mylibrary/store.js` | файл библиотеки: схема, книги, страницы, полный текст, размер |
+| `mylibrary/textVersion.js` | хеш версии текста, общий для сервера и программы ПК |
+| `mylibrary/shelves.js` | вид из каталога → полка |
+| `mylibrary/devices.js` | ключи «только отправка», подключение компьютера |
+| `mylibrary/uploads.js` | обходы: список, чего не хватает, завершение |
+| `mylibrary/reading.js` | главный экран, книга, страницы, место чтения |
+| `mylibrary/search.js`, `mylibrary/searchWorker.mjs` | очередь запросов и поток поиска |
+| `mylibrary/portions.js` | границы порций, заказ, продолжение, отмена |
+| `mylibrary/routes.js` | маршруты `/api/me/library/*`, `/api/library/*` |
+| `mylibrary/dotRoutes.js` | маршруты `/api/news/editor/library-orders*` |
 | `migrations/153_my_library.sql` + `down/` | устройства, места чтения, порции, исполнитель |
 | `public/knowledge.html`, `public/css/my-library.css` | новый экран |
 | `public/knowledge-classic.html` | прежний экран без изменений поведения |
@@ -59,7 +59,7 @@
 
 ### Task 1: Хранилище библиотеки
 
-**Files:** Create `library/store.js`, `library/textVersion.js`; Test `tests/libraryStore.test.js`
+**Files:** Create `mylibrary/store.js`, `mylibrary/textVersion.js`; Test `tests/libraryStore.test.js`
 
 **Interfaces — Produces:**
 - `textVersion(pages) -> hex64`: SHA-256 по страницам подряд, каждая как `` `${n}|${anchor}|${needsOcr?1:0}|${utf8Bytes}|` `` + текст в UTF-8.
@@ -124,7 +124,7 @@ test('миграция вниз и вверх сохраняет старые з
 
 ### Task 3: Приём книг
 
-**Files:** Create `library/uploads.js`, `library/shelves.js`, `library/routes.js`; Modify главный файл сервера (подключение рядом с `assistantApi`, строка 3108; список исключений общего JSON-разбора, строка 239; удаление аккаунта, 3455; отзыв `cloud_texts`, 3362); Test `tests/libraryUploads.test.js`, `tests/libraryRoutes.test.js`
+**Files:** Create `mylibrary/uploads.js`, `mylibrary/shelves.js`, `mylibrary/routes.js`; Modify главный файл сервера (подключение рядом с `assistantApi`, строка 3108; список исключений общего JSON-разбора, строка 239; удаление аккаунта, 3455; отзыв `cloud_texts`, 3362); Test `tests/libraryUploads.test.js`, `tests/libraryRoutes.test.js`
 
 **Interfaces — Produces:**
 - `createUploads({ store, limits, now })`: `begin(userId, { sourceId, kind, name }) -> { scanId }`; `list(userId, scanId, files) -> { missing: sha[] }`, `files = [{ key, sha, textSha?, folder, meta }]`, до 1 000 за вызов; `book(userId, scanId, sha, { textSha, pages })`; `finish(userId, scanId, { emptied = false }) -> { books, removed }`.
@@ -159,7 +159,7 @@ test('в console и audit нет названия и текста книги', �
 
 ### Task 4: Подключение компьютера одним нажатием
 
-**Files:** Create `library/devices.js`; Modify `library/routes.js`; Test `tests/libraryDevices.test.js`
+**Files:** Create `mylibrary/devices.js`; Modify `mylibrary/routes.js`; Test `tests/libraryDevices.test.js`
 
 **Interfaces — Produces:**
 - `createDevices({ db, now })`: `approve(userId, { challenge, label })`, `claim(verifier) -> { key, deviceId } | { pending: true }`, `resolve(req) -> { userId, deviceId } | null`, `list(userId)`, `revoke(userId, deviceId)`.
@@ -184,7 +184,7 @@ test('отозванный ключ → 401; список и отзыв види
 
 ### Task 5: Поиск
 
-**Files:** Create `library/search.js`, `library/searchWorker.mjs`; Modify `library/routes.js`; Test `tests/librarySearch.test.js`
+**Files:** Create `mylibrary/search.js`, `mylibrary/searchWorker.mjs`; Modify `mylibrary/routes.js`; Test `tests/librarySearch.test.js`
 
 **Interfaces:**
 - Consumes: `plan`, `rank`, `prepareSearch` из `public/js/knowledge/search.mjs`; файл `lib` из Task 1.
@@ -211,7 +211,7 @@ test('падение потока: следующий запрос отвеча�
 
 ### Task 6: Главный экран, книга и место чтения (сервер)
 
-**Files:** Create `library/reading.js`; Modify `library/routes.js`; Test `tests/libraryReading.test.js`
+**Files:** Create `mylibrary/reading.js`; Modify `mylibrary/routes.js`; Test `tests/libraryReading.test.js`
 
 **Interfaces — Produces:**
 - `GET /api/me/library/home` → `{ reading, lessons, shelves: [{ id, title, count, books[≤12] }], total, upload, dot, consent }`; `ETag`, ответ 304.
@@ -243,7 +243,7 @@ test('чужая книга → 404 как несуществующая', …)
 
 ### Task 7: Порции и заказ
 
-**Files:** Create `library/portions.js`, `public/js/knowledge/paragraphs.mjs`; Modify `library/routes.js`, `library/reading.js` (вызов `advance` после места чтения); Test `tests/libraryPortions.test.js`
+**Files:** Create `mylibrary/portions.js`, `public/js/knowledge/paragraphs.mjs`; Modify `mylibrary/routes.js`, `mylibrary/reading.js` (вызов `advance` после места чтения); Test `tests/libraryPortions.test.js`
 
 **Interfaces:**
 - Consumes: `createOrdersRepo({ executor })` и `original` (Task 2), `lib.pages`, `lib.chapters`.
@@ -286,7 +286,7 @@ test('joinLines сохраняет длину и не склеивает абз�
 
 ### Task 8: Путь dot
 
-**Files:** Create `library/dotRoutes.js`; Modify `news/newsEditorAuth.js` (`resolve` добавляет `owner_id` из `created_by`), `news/newsRoutes.js:484`, `news/harvest/newsEditions.js` (`nextLook`), `news/harvest/dotTask.md`, главный файл сервера; Test `tests/libraryDotRoutes.test.js`
+**Files:** Create `mylibrary/dotRoutes.js`; Modify `news/newsEditorAuth.js` (`resolve` добавляет `owner_id` из `created_by`), `news/newsRoutes.js:484`, `news/harvest/newsEditions.js` (`nextLook`), `news/harvest/dotTask.md`, главный файл сервера; Test `tests/libraryDotRoutes.test.js`
 
 **Interfaces — Produces:**
 - `GET /api/news/editor/library-orders` → `{ orders: [{ order_id, title, author, lines, created_at }], task }`; поле `library_orders` в ответе `editions/next`.

@@ -16,7 +16,7 @@ const exec = (db, s) => new Promise((res, rej) => db.exec(s, e => e ? rej(e) : r
 
 async function setup(n) {
   const db = new sqlite3.Database(':memory:');
-  await exec(db, 'PRAGMA foreign_keys=ON;' + mig('020_identity.sql') + mig('122_assistant_orders.sql') + mig('105_publication_corrections.sql'));
+  await exec(db, 'PRAGMA foreign_keys=ON;' + mig('020_identity.sql') + mig('122_assistant_orders.sql') + mig('153_my_library.sql') + mig('105_publication_corrections.sql'));
   await exec(db, "INSERT INTO users(id, role) VALUES ('ua','learner'),('own','owner')");
   const rows = Array.from({ length: n }, (_, i) => ({ row_id: 's' + i, order_index: i, hebrew_plain: 'שורה ' + i, hebrew_niqqud: '', russian: '', translit: '', translit_ru: '' }));
   const cloud = new Map([['tk-1', JSON.stringify({ texts: [{ title: 'Запись', rows }] })]]);

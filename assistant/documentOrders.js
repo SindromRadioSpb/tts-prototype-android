@@ -118,13 +118,13 @@ function createDocumentOrders({db,currentGrant,now=()=>new Date().toISOString()}
    if(!candidate)break;
    // Reuse existing private quotation for this exact source range, otherwise
    // atomically reserve an ordinary open-order slot and create a new child.
-   const duplicate=`(SELECT a.order_id FROM assistant_orders a WHERE a.user_id=p.user_id AND a.kind='material' AND a.status<>'CANCELLED'
+   const duplicate=`(SELECT a.order_id FROM assistant_orders a WHERE a.user_id=p.user_id AND a.kind='material' AND a.executor='assistant' AND a.status<>'CANCELLED'
         AND json_extract(a.options_json,'$._knowledge')=p.chunk_id ORDER BY CASE a.status WHEN 'READY' THEN 0 WHEN 'RECEIVED' THEN 0 WHEN 'TAKEN' THEN 1 WHEN 'QUEUED' THEN 1 ELSE 2 END,a.created_at,a.order_id LIMIT 1)`;
    const r=await run(d(),`UPDATE assistant_document_parts AS p SET child_id=COALESCE(${duplicate},'ao_'||lower(hex(randomblob(12)))),
       owned=CASE WHEN ${duplicate} IS NULL THEN 1 ELSE 0 END
       WHERE p.user_id=? AND p.parent_id=? AND p.ordinal=? AND p.child_id IS NULL AND p.input_json IS NOT NULL
       AND EXISTS(SELECT 1 FROM assistant_document_orders WHERE id=p.parent_id AND user_id=p.user_id AND status='RUNNING' AND ${GRANT})
-      AND (${duplicate} IS NOT NULL OR (SELECT count(*) FROM assistant_orders WHERE user_id=p.user_id AND status IN ('QUEUED','TAKEN'))<?)`,
+      AND (${duplicate} IS NOT NULL OR (SELECT count(*) FROM assistant_orders WHERE user_id=p.user_id AND executor='assistant' AND status IN ('QUEUED','TAKEN'))<?)`,
       [u,candidate.parent_id,candidate.ordinal,OPEN_MAX]);
    if(!r.changes)break;
   }

@@ -21,7 +21,7 @@ async function fixture() {
   const db = sql.getDb();
   const exec = s => new Promise((resolve, reject) => db.exec(s, err => err ? reject(err) : resolve()));
   const migrations = path.join(__dirname, '..', 'migrations');
-  for (const n of [20, 23, 48, 50, 105, 122, 123, 124, 125, 130, 143, 144, 145, 147, 152]) {
+  for (const n of [20, 23, 48, 50, 105, 122, 123, 124, 125, 130, 143, 144, 145, 147, 152, 153]) {
     const name = fs.readdirSync(migrations).find(file => file.startsWith(String(n).padStart(3, '0') + '_'));
     await exec(fs.readFileSync(path.join(migrations, name), 'utf8'));
   }
