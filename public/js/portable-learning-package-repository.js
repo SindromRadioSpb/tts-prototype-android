@@ -481,7 +481,7 @@
         if(plan.blockers.length)throw failure('MATERIAL_DELETE_REFERENCE_CONFLICT');
         const text=await one('SELECT text_key,source_meta_json FROM texts WHERE id=?',[plan.text_id]);
         const meta=parse(text.source_meta_json,{})||{};
-        if(text.text_key&&!meta.corpus&&!meta.group_corpus){
+        if(text.text_key&&!meta.corpus&&!meta.group_corpus&&!meta.study_book){
           await r('DELETE FROM artifact_sync_intents WHERE artifact_key=?',[text.text_key]);
           await r("INSERT INTO artifact_sync_intents(op,artifact_key,deleted_at) VALUES('delete',?,?)",[text.text_key,timestamp()]);
         }
@@ -812,7 +812,7 @@
         LEFT JOIN studio_caption_revisions cr ON cr.revision_id=ct.current_revision_id
         LEFT JOIN studio_media_packages p ON p.package_id=b.package_id AND p.deleted_at IS NULL
         WHERE m.material_id IS NULL AND (b.text_id IS NOT NULL OR (t.text_key IS NOT NULL AND (t.source_meta_json IS NULL OR NOT json_valid(t.source_meta_json) OR
-          (json_extract(t.source_meta_json,'$.corpus') IS NULL AND json_extract(t.source_meta_json,'$.group_corpus') IS NULL AND json_extract(t.source_meta_json,'$.public_corpus') IS NULL))))
+          (json_extract(t.source_meta_json,'$.corpus') IS NULL AND json_extract(t.source_meta_json,'$.group_corpus') IS NULL AND json_extract(t.source_meta_json,'$.public_corpus') IS NULL AND json_extract(t.source_meta_json,'$.study_book') IS NULL))))
         ORDER BY t.created_at DESC`);
       for(const row of unpromoted){
         const scope='local-text:'+String(row.text_id);

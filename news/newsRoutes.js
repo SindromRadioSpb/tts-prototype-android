@@ -15,7 +15,7 @@ const { sourceFor } = require('./harvest/newsHarvestSources');
 const WORK_PAYLOAD_VERSION = 'news-work-v2';
 const safeEqual = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 
-function mountNewsRoutes(app, { repo, editorAuth, resolveUser, audit = () => {}, readLimiter, writeLimiter, packLimitPerHour = 20, packRate = null, onEditorRevoked = null, harvester = null, offload = null, list = null, marks = null, orders = null, dotTask = null, outletState = null, relayAuth = null, relayIntake = null, relayLimiter = null, prefs = null, cardTranslations = null, libraryOrders = null }) {
+function mountNewsRoutes(app, { repo, editorAuth, resolveUser, audit = () => {}, readLimiter, writeLimiter, packLimitPerHour = 20, packRate = null, onEditorRevoked = null, harvester = null, offload = null, list = null, marks = null, orders = null, dotTask = null, outletState = null, relayAuth = null, relayIntake = null, relayLimiter = null, prefs = null, cardTranslations = null, libraryOrders = null, libraryBooks = null }) {
   const pass = (req, res, next) => next();
   const read = readLimiter || pass, write = writeLimiter || pass;
   const json = express.json({ limit: '64kb' });
@@ -488,7 +488,9 @@ function mountNewsRoutes(app, { repo, editorAuth, resolveUser, audit = () => {},
         try { res.json({ ok: true, edition: await harvester.nextEdition(), ...(orders ? { orders: await orders.list({ status: 'open' }) } : {}),
           // Lessons the owner asked for from their own books (dotTask «Часть 0а»): titles only, for that owner's dot.
           ...(libraryOrders ? { library_orders: await libraryOrders(actor.kind === 'owner' ? actor.id : actor.owner_id)
-            .catch(e => { console.error('[library] orders for dot', String(e?.code || 'ERROR').slice(0, 40)); return []; }) } : {}), task: task.meta() }); } catch (e) { send(res, e); }
+            .catch(e => { console.error('[library] orders for dot', String(e?.code || 'ERROR').slice(0, 40)); return []; }) } : {}),
+          // Study books in work: dot takes their parts one by one from `library-orders/next`.
+          ...(libraryBooks ? { library_books_waiting: await libraryBooks(actor.kind === 'owner' ? actor.id : actor.owner_id).catch(() => false) } : {}), task: task.meta() }); } catch (e) { send(res, e); }
       });
       app.get('/api/news/editor/editions/:id/download', read, noStore, async (req, res) => {
         const actor = await actorFor(req, res); if (!actor) return;

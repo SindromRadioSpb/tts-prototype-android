@@ -60,6 +60,20 @@ const CORRECTIONS_PER_HOUR = 30;
 const NOTE_MAX = 2000;
 const oneLine = v => String(v == null ? '' : v).replace(/[\u0000-\u0008\u000B-\u001F\u007F]/g, '').trim();
 
+// The row as the device stores it (same field map as dot's text materials).
+function tableRow(r, i, line) {
+  const row = { order_index: i };
+  for (const [from, to] of Object.entries(FIELDS)) row[to] = typeof r[from] === 'string' ? r[from].trim() : '';
+  row.hebrew_plain = unpointed(line);
+  row.edit_meta = { _studio_material: { schema: 'material-projection-v1', imported: true, field_meta: MaterialArchive.boundedFieldMeta(r.field_meta) } };
+  return row;
+}
+function glossRow(r, i, row, model) {
+  if (!Array.isArray(r.glosses) || !r.glosses.length) return null;
+  return { order_index: i, key: rowGlossKey(row), model: String(model || 'assistant').slice(0, 80),
+    glosses: r.glosses.map(g => ({ gloss: String(g && g.gloss || '') })), mwe: Array.isArray(r.mwe) ? r.mwe : [] };
+}
+
 // corrections(userId) → that person's journal of personal corrections (lib/personalCorrections forUser).
 function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => new Date().toISOString(), assistantName = async () => '',
   corrections = async () => { throw Object.assign(new Error('CORRECTIONS_UNAVAILABLE'), { code: 'CORRECTIONS_UNAVAILABLE' }); } }) {
@@ -386,20 +400,6 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
     return null;
   }
 
-  // The row as the device stores it (same field map as dot's text materials).
-  function tableRow(r, i, line) {
-    const row = { order_index: i };
-    for (const [from, to] of Object.entries(FIELDS)) row[to] = typeof r[from] === 'string' ? r[from].trim() : '';
-    row.hebrew_plain = unpointed(line);
-    row.edit_meta = { _studio_material: { schema: 'material-projection-v1', imported: true, field_meta: MaterialArchive.boundedFieldMeta(r.field_meta) } };
-    return row;
-  }
-  function glossRow(r, i, row, model) {
-    if (!Array.isArray(r.glosses) || !r.glosses.length) return null;
-    return { order_index: i, key: rowGlossKey(row), model: String(model || 'assistant').slice(0, 80),
-      glosses: r.glosses.map(g => ({ gloss: String(g && g.gloss || '') })), mwe: Array.isArray(r.mwe) ? r.mwe : [] };
-  }
-
   async function submitPart(userId, orderId, { row_from, row_to, rows, } = {}) {
     const { o, fail } = await held(userId, orderId);
     if (fail) return fail;
@@ -632,4 +632,4 @@ function createOrderWork({ repo, artifacts, quotaFor = () => null, now = () => n
   return { previewVideoOrder,createStudyChapter, searchMaterials, linkedCorrection, linkedReceipt, nextOrder, takeOrder, createMaterial, submitPart, finishOrder, declineOrder, orderStatus, orderCorrection, submitCorrection, correctionChanges, rollbackCorrection };
 }
 
-module.exports = { createOrderWork, CORRECTION_PAGE_ROWS, INSTRUCTION_VERSION, plainHebrew, CORRECTION_FIELDS };
+module.exports = { createOrderWork, CORRECTION_PAGE_ROWS, INSTRUCTION_VERSION, plainHebrew, CORRECTION_FIELDS, tableRow, glossRow };

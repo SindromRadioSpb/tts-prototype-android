@@ -4,6 +4,7 @@ import { t, lang, number } from './strings.mjs';
 import { cover } from './cover.mjs';
 import { get } from './api.mjs';
 import { lessonHref } from './order.mjs';
+import { courseCard } from './course.mjs';
 
 export const phone = () => matchMedia('(pointer: coarse)').matches && !('showDirectoryPicker' in window);
 export const nameOf = b => (lang === 'he' ? b.title : b.titleRu) || b.title || b.titleRu;
@@ -31,7 +32,8 @@ export function homeView(home, { upload }) {
   const view = el('div', { class: 'lib-home' }), kept = new Map();
   view.update = home => {
     const parts = [], part = (key, data, make) => parts.push([key, JSON.stringify(data), make]), r = home.reading;
-    if (!home.total && !home.lessons.length) {
+    const study = home.study || [];
+    if (!home.total && !home.lessons.length && !study.length) {
       const small = phone();
       part('upload', 0, () => upload.panel());
       part('empty', small, () => el('section', { class: 'lib-empty' }, el('h2', { text: t('emptyTitle') }), el('p', { text: t(small ? 'emptyPhone' : 'emptyPc') }), el('div', { class: 'lib-actions' }, upload.buttons(small)), el('small', { text: t('formats') })));
@@ -42,7 +44,7 @@ export function homeView(home, { upload }) {
         el('small', { dir: 'auto', text: r.chapter || (r.format === 'pdf' ? t('page', { n: number(r.page), all: number(r.pages) }) : t('percent', { n: r.percent })) }), el('span', { class: 'lib-key', text: t('continue') }))));
       part('search', 0, () => searchBox());
       part('upload', 0, () => upload.panel());
-      if (home.lessons.length) part('lessons', [home.lessons, home.dot], () => row(t('lessons'), home.lessons.map(l => lessonCard(l, home.dot))));
+      if (home.lessons.length + study.length) part('lessons', [study, home.lessons, home.dot], () => row(t(home.dot ? 'studyBooks' : 'lessons'), [...study.map(courseCard), ...home.lessons.map(l => lessonCard(l, home.dot))]));
       for (const s of home.shelves) part('s-' + s.id, s, () => row(s.title[lang], s.books.map(shelfBook), s.count > s.books.length && { href: '#s/' + s.id, label: t('allOf', { shelf: s.title[lang] }) }));
     }
     const names = new Set(parts.map(p => p[0])), scrolled = [];

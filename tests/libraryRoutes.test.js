@@ -185,3 +185,27 @@ test('forget убирает книги, а отозвавшие согласие
   await h.api.sweepRevoked();
   assert.equal(await h.store.has('u2'), false);
 });
+
+test('владелец заказывает всю книгу одним нажатием; страницы, остановка, содержание', async t => {
+  const h = await serve(t), lib = await h.store.open('owner');
+  await lib.putBook(book({ id: 'a', pages: 5 }));
+  await (await h.store.open('u1')).putBook(book({ id: 'a', pages: 5 }));
+  const A = sha('a'), get = (u, user = 'owner') => h.call(user, 'GET', `/books/${A}${u}`), post = (u, body, user = 'owner') => h.call(user, 'POST', `/books/${A}/order${u}`, body);
+  assert.deepEqual((await get('/volume')).body.volume, { pages: 5, rows: 5, chars: 23 * 5, scans: 0 });
+  assert.deepEqual((await get('')).body.order, { kind: 'book', status: 'none' });
+  const o = (await post('')).body.order;
+  assert.deepEqual([o.kind, o.scope, o.status, o.percent, o.ready], ['book', 'book', 'active', 0, 0]);
+  assert.equal((await h.all('SELECT * FROM assistant_orders')).length, 0);
+  const next = await h.api.plan.nextFor('owner');
+  assert.deepEqual((await get('/lessons')).body.course.parts.map(p => [p.orderId, p.status, p.from, p.to]), [[next.order_id, 'taken', 1, 5]]);
+  assert.equal((await post('/stop')).body.course.status, 'stopped');
+  assert.equal((await post('/resume')).body.course.status, 'active');
+  assert.equal((await post('', { scope: 'pages', from: 4, to: 9 })).status, 400);
+  assert.equal((await post('', { scope: 'pages', from: 1, to: 2 })).status, 200);
+  assert.equal((await post('/parts/nothing/retry')).status, 404); assert.equal((await post(`/parts/${next.order_id}/force`, { index: 0 })).status, 404);
+  // Somebody else's order goes to their own assistant, as before, and these screens are not theirs.
+  assert.equal((await post('', null, 'u1')).body.error, 'NO_CONNECTION');
+  for (const u of ['/volume', '/lessons']) assert.equal((await get(u, 'u1')).status, 404);
+  assert.equal((await post('/stop', null, 'u1')).status, 404);
+  assert.equal((await h.call(null, 'GET', `/books/${A}/lessons`)).status, 401);
+});

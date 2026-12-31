@@ -7,7 +7,7 @@
   'use strict';
   const QUERY='fresh_media_v1',BASE='/api/me/fresh-media/v1/releases/';
   const ID=/^fm-[a-f0-9]{32}$/,REV=/^rev:[a-f0-9]{64}$/,MEDIA='personal-media-release-v1';
-  const PARENT_KEYS=['my_text','open','public_corpus','group_corpus','corpus_work','handoff','personal_atlas','news'];
+  const PARENT_KEYS=['study_book','my_text','open','public_corpus','group_corpus','corpus_work','handoff','personal_atlas','news'];
   const RETRY=new Set([408,425,429,500,502,503,504]),MAX_BYTES=8*1024*1024+4096;
   const exact=(v,keys)=>v&&typeof v==='object'&&!Array.isArray(v)&&
     Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));

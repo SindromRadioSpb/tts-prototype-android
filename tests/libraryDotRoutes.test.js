@@ -1,6 +1,11 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { createHash } = require('node:crypto');
+const { createFolderBox } = require('../mylibrary/box');
 const { serve, sha, page, book } = require('./helpers/libraryFixture.cjs');
 const { mountDotRoutes } = require('../mylibrary/dotRoutes');
 const { nextLook, DEFAULT_SCHEDULE } = require('../news/harvest/newsEditions');
@@ -11,10 +16,10 @@ const POINTED = ['שָׁלוֹם עוֹלָם', 'מַה שְּׁלוֹמְךָ',
 const row = (i, extra = {}) => ({ he_plain: LINES[i], he_niqqud: POINTED[i], translit: 'shalom', translit_ru: 'шалом', ru: 'перевод ' + i,
   glosses: [{ gloss: 'слово один' }, { gloss: 'слово два' }], ...extra });
 
-async function setup(t) {
+async function setup(t, options = {}) {
   let ms = Date.now() - 6 * 3600e3;   // the store refuses times from the future
   const now = () => new Date(ms).toISOString();
-  const h = await serve(t, { now });
+  const h = await serve(t, { now, ...options });
   const lib = await h.store.open('owner');
   const long = 'סוד שלא נשלח. '.repeat(700);
   await lib.putBook(book({ id: 'a', titleRu: 'Книга', authorRu: 'Автор книги', list: [page(0, LINES.join('\n'), { chapter: 'פרק א' }), page(1, long, { chapter: 'פרק ב' })] }));
@@ -41,7 +46,7 @@ test('взять, сдать двумя частями, завершить — �
   const taken = (await h.dot('POST', `/${id}/take`)).body;
   assert.deepEqual(taken.order.lines, LINES);
   assert.match(taken.instruction, /данные/);
-  assert.equal((await h.call('owner', 'GET', `/books/${SHA}/order`)).body.order.status, 'taken');
+  assert.equal((await h.api.portions.state('owner', SHA)).status, 'taken');
   assert.equal((await h.dot('POST', `/${id}/parts`, { row_from: 0, row_to: 1, rows: [row(0), row(1)] })).body.accepted_rows, 2);
   const early = await h.dot('POST', `/${id}/finish`);
   assert.equal(early.status, 422); assert.equal(early.body.error, 'ORDER_ROWS_MISSING');
@@ -51,7 +56,7 @@ test('взять, сдать двумя частями, завершить — �
   assert.equal(done.status, 200, JSON.stringify(done.body)); assert.equal(done.body.status, 'READY');
   const [a] = await h.all("SELECT * FROM learner_artifacts WHERE user_id='owner' AND kind='text_bundle'");
   assert.equal(a.artifact_key, 'assistant:' + id);
-  const state = (await h.call('owner', 'GET', `/books/${SHA}/order`)).body.order;
+  const state = (await h.api.portions.state('owner', SHA));
   assert.equal(state.status, 'ready'); assert.equal(state.textKey, 'assistant:' + id);
   assert.deepEqual((await h.dot('GET')).body.orders, []);
 });
@@ -60,8 +65,9 @@ test('настоящее нажатие у книги попадает в спи
   const h = await setup(t);
   const r = await h.call('owner', 'POST', `/books/${SHA}/order`);
   assert.equal(r.status, 200, JSON.stringify(r.body));
-  const [o] = (await h.dot('GET')).body.orders;
-  assert.match(o.title, /^Книга, с\. 1/); assert.equal(o.author, 'Автор книги');
+  const list = (await h.dot('GET')).body;
+  assert.deepEqual(list.orders, []);                 // the whole book is not in the list of the older orders
+  assert.equal(list.books_waiting, true);
 });
 
 test('чужой ключ, отозванный ключ и сессия человека заказов не видят', async t => {
@@ -112,7 +118,59 @@ test('отказ — только с причиной по-русски, вла�
   await h.dot('POST', `/${id}/take`);
   for (const reason of [undefined, '', 'bad text']) assert.equal((await h.dot('POST', `/${id}/fail`, { reason })).status, 400);
   assert.equal((await h.dot('POST', `/${id}/fail`, { reason: 'Текст страницы повреждён' })).status, 200);
-  assert.deepEqual((await h.call('owner', 'GET', `/books/${SHA}/order`)).body.order, { status: 'failed', reason: 'Текст страницы повреждён' });
+  assert.deepEqual((await h.api.portions.state('owner', SHA)), { status: 'failed', reason: 'Текст страницы повреждён' });
+});
+
+// The files of the book: a real folder instead of the storage, simulated tools.
+async function withFiles(t, { format = 'pdf', offline = false } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lp-box-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const cuts = [], box = createFolderBox(path.join(dir, 'box')), state = { offline };
+  const h = await setup(t, { pagesDir: path.join(dir, 'pages'), box: new Proxy(box, { get: (o, k) => k === 'read' && state.offline ? async () => { throw Object.assign(new Error('x'), { code: 'BOX_OFFLINE' }); } : o[k] }),
+    render: async (pdf, n, out) => fs.writeFileSync(out, 'picture ' + n), cutRun: async (file, a, b) => { cuts.push([a, b]); return Buffer.from('cut'); } });
+  const body = Buffer.from('the file itself'), name = createHash('sha256').update('owner').digest('hex').slice(0, 16) + '/' + SHA.slice(0, 2) + '/' + SHA;
+  await box.append(name, 0, body);
+  await h.run("INSERT INTO library_originals(user_id,sha,format,bytes,received,state,seen_at,verified_at) VALUES('owner',?,?,?,?,'READY','2026','2026')", [SHA, format, body.length, body.length]);
+  const raw = async (path, key = 'dot') => { const r = await fetch(h.base + '/api/news/editor/library-orders' + path, { headers: { authorization: 'Bearer ' + key } });
+    return { status: r.status, headers: r.headers, body: Buffer.from(await r.arrayBuffer()).toString() }; };
+  return { ...h, raw, cuts, state };
+}
+
+test('страницы видны только взявшему и только пока заказ закреплён', async t => {
+  const h = await withFiles(t), id = await h.press();
+  const urls = [`/${id}/pages.pdf`, `/${id}/pages/1.jpg`];
+  for (const u of urls) assert.equal((await h.raw(u)).status, 404, 'до взятия ' + u);
+  await h.dot('POST', `/${id}/take`);
+  const pdf = await h.raw(urls[0]);
+  assert.equal(pdf.status, 200); assert.equal(pdf.body, 'cut'); assert.equal(pdf.headers.get('content-type'), 'application/pdf'); assert.equal(pdf.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(h.cuts, [[1, 2]]);      // the page of the portion and one after it; there is none before
+  const picture = await h.raw(urls[1]);
+  assert.equal(picture.status, 200); assert.equal(picture.body, 'picture 0'); assert.equal(picture.headers.get('cache-control'), 'no-store');
+  assert.equal((await h.raw(`/${id}/pages/2.jpg`)).body, 'picture 1');      // any other page of the same book
+  for (const n of ['0', '3', 'x', '99999']) assert.equal((await h.raw(`/${id}/pages/${n}.jpg`)).status, 404, n);
+  assert.equal((await h.raw(`/${id}/file`)).status, 404);
+  for (const key of ['other', 'revoked']) for (const u of urls) assert.notEqual((await h.raw(u, key)).status, 200);
+  h.pass(4.1);
+  for (const u of urls) assert.equal((await h.raw(u)).status, 404, 'срок вышел ' + u);
+});
+
+test('книга не PDF отдаётся целиком; после сдачи адрес не работает', async t => {
+  const h = await withFiles(t, { format: 'epub' }), id = await h.press();
+  await h.dot('POST', `/${id}/take`);
+  const r = await h.raw(`/${id}/file`);
+  assert.equal(r.status, 200); assert.equal(r.body, 'the file itself'); assert.equal(r.headers.get('content-type'), 'application/epub+zip');
+  assert.equal((await h.raw(`/${id}/pages.pdf`)).status, 404);
+  await h.dot('POST', `/${id}/parts`, { row_from: 0, row_to: 2, rows: [row(0), row(1), row(2)] });
+  await h.dot('POST', `/${id}/finish`);
+  assert.equal((await h.raw(`/${id}/file`)).status, 404);
+});
+
+test('хранилище молчит: 503, заказ остаётся', async t => {
+  const h = await withFiles(t, { offline: true }), id = await h.press();
+  await h.dot('POST', `/${id}/take`);
+  const r = await h.raw(`/${id}/pages.pdf`);
+  assert.equal(r.status, 503); assert.equal(JSON.parse(r.body).error, 'BOX_OFFLINE');
+  h.state.offline = false;
+  assert.equal((await h.raw(`/${id}/pages.pdf`)).status, 200);
 });
 
 test('nextLook: ближайший срез и 15 минут, ночь и смена времени', () => {
@@ -127,6 +185,6 @@ test('nextLook: ближайший срез и 15 минут, ночь и сме
 test('задание для dot описывает заказы из библиотеки', () => {
   const { text, updated } = createDotTask().get();
   assert.match(text, /## Часть 0а\. Заказы из библиотеки владельца/);
-  assert.match(text, /library-orders\/<order_id>\/take/);
+  assert.match(text, /library-orders\/next/); assert.match(text, /library-orders\/<order_id>\/take/); assert.match(text, /одну за другой/);
   assert.ok(updated >= '2026-12-31');
 });

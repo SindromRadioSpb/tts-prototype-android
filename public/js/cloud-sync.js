@@ -125,6 +125,8 @@
   function forgetLibrary(except) {
     return new Promise(function (done) {
       try {
+        // Study books: the server names their owner again at the next sign-in.
+        localStorage.removeItem("lp.studybooks.list"); localStorage.removeItem("lp.studybooks.who");
         var user = localStorage.getItem("lp.library.user");
         if (!user || user === String(except)) return done();
         localStorage.removeItem("lp.library.user");

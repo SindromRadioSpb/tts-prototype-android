@@ -19,7 +19,7 @@ test('every line exists in three languages and speaks without technical words', 
     assert.deepEqual([...line[l].matchAll(/\{\w+\}/g)].map(String).sort(), [...line.ru.matchAll(/\{\w+\}/g)].map(String).sort(), key + ' ' + l);
   }
   assert.equal(strings.orderDot.ru, 'Сделать учебной (заказ dot)');
-  assert.equal(strings.queuedDot.ru, 'Заказано, ждёт dot');
+  assert.equal(strings.bookOrdered.ru, 'Заказана вся книга');
   setLang('he'); assert.equal(t('found', { n: 3 }), 'נמצאו: 3'); setLang('ru');
 });
 

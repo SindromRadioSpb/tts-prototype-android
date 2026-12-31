@@ -49,6 +49,11 @@
       }
       if (!isCurrent()) return obsolete();
       if (!text) return { ok: false, reason: 'notFound' };
+      // A study book belongs to one person of all who use this browser.
+      if (globalThis.StudyBooks && String(text.source_meta_json || '').includes('"study_book"')) {
+        let study = null; try { study = JSON.parse(text.source_meta_json).study_book; } catch (_) {}
+        if (study && !globalThis.StudyBooks.mine(study)) return { ok: false, reason: 'notFound' };
+      }
       if (String(text.id) !== String(id) || !Array.isArray(sentences) ||
           sentences.some(row => row.text_id != null && String(row.text_id) !== String(id))) {
         return { ok: false, reason: 'identity', error: new Error('MATERIAL_IDENTITY_MISMATCH') };

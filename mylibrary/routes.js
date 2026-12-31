@@ -14,8 +14,11 @@ const { createDevices } = require('./devices');
 const { createSearch } = require('./search');
 const { createReading } = require('./reading');
 const { createPortions } = require('./portions');
+const { createBookPlan } = require('./bookPlan');
+const { createStudyBooks } = require('./studyBooks');
 const { createOriginals, PART_BYTES } = require('./originals');
 const { createPageImages } = require('./pageImages');
+const { createPageCut } = require('./pageCut');
 const { createOrdersRepo } = require('../assistant/ordersRepo');
 const { REQUIRED_CONSENT_VERSION } = require('../db/learnerArtifactsRepo');
 
@@ -27,12 +30,12 @@ const HTTP = { LIBRARY_FULL: 507, CLOUD_CONSENT_REQUIRED: 409, BOOK_NOT_LISTED: 
   SCAN_EMPTY: 409, SCAN_STALE: 409, SCAN_NOT_FOUND: 404, SCAN_INVALID: 400, BOOK_FROM_FOLDER: 409, LIST_INVALID: 400, CONFIRM_REQUIRED: 400, BOOK_NOT_FOUND: 404,
   CONNECT_INVALID: 400, CONNECT_TAKEN: 409, CONNECT_EXPIRED: 410, DEVICE_DISCONNECTED: 401, DEVICE_NOT_FOUND: 404,
   NO_HEBREW: 422, BOOK_END: 409, QUEUE_FULL: 409, NO_CONNECTION: 409, ORDER_TAKEN: 409, ORDER_STATE: 409, LESSON_NOT_FOUND: 404,
-  SHELF_NOT_FOUND: 404, PLACE_INVALID: 400, QUERY_INVALID: 400, SEARCH_BUSY: 503, SEARCH_FAILED: 503, SEARCH_SUPERSEDED: 409,
-  ORIGINAL_OFFSET: 409, ORIGINAL_DAMAGED: 422, BOX_OFFLINE: 503, RANGE_INVALID: 416, PAGE_UNREADABLE: 422, PAGE_LEFT: 499 };
+  SHELF_NOT_FOUND: 404, PLACE_INVALID: 400, MARKS_INVALID: 400, QUERY_INVALID: 400, SEARCH_BUSY: 503, SEARCH_FAILED: 503, SEARCH_SUPERSEDED: 409,
+  ORIGINAL_OFFSET: 409, ORIGINAL_DAMAGED: 422, BOX_OFFLINE: 503, RANGE_INVALID: 416, PAGE_UNREADABLE: 422, PAGES_UNREADABLE: 422, PAGE_LEFT: 499 };
 const TYPES = { pdf: 'application/pdf', epub: 'application/epub+zip', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' };
 const fail = code => Object.assign(new Error(code), { code });
 
-function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter = (req, res, next) => next(), connectLimiter = limiter, now = () => new Date().toISOString(), nextLook, connected, box = null, render, pagesDir = path.join(os.tmpdir(), 'lp-library-pages') }) {
+function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter = (req, res, next) => next(), connectLimiter = limiter, now = () => new Date().toISOString(), nextLook, connected, box = null, render, cutRun, pagesDir = path.join(os.tmpdir(), 'lp-library-pages') }) {
   const d = () => (typeof db === 'function' ? db() : db);
   const all = (sql, p = []) => new Promise((ok, no) => d().all(sql, p, (e, r) => e ? no(e) : ok(r)));
   const run = (sql, p = []) => new Promise((ok, no) => d().run(sql, p, function (e) { e ? no(e) : ok(this); }));
@@ -44,9 +47,13 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
   // Orders of dot live beside the orders of the person's own assistant and never mix with them.
   const repos = { dot: createOrdersRepo({ db, executor: 'dot', now }), assistant: createOrdersRepo({ db, now }) };
   const portions = createPortions({ db, store, artifacts, repos, now, nextLook, connected });
+  // The owner's dot goes through whole books; everyone else's assistant goes portion by portion after the reader.
+  const plan = createBookPlan({ db, store, artifacts, repo: repos.dot, now, nextLook });
+  const study = createStudyBooks({ db, plan, now });
   const reading = createReading({ db, store, now, portions });
   // The files themselves: only where there is a place for them.
   const originals = box && createOriginals({ db, store, box, now }), images = originals && createPageImages({ originals, dir: pagesDir, render });
+  const cutPages = createPageCut({ run: cutRun });
 
   // One place for access, headers and errors. `who` answers the request itself when it refuses.
   const route = (method, path, who, work, parsers = []) => app[method]('/api/me/library' + path, limiter, async (req, res, next) => {
@@ -154,7 +161,7 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
   route('get', '/home', session, async (user, req, res) => {
     const dot = req.library.user.role === 'owner';
     if (!(await artifacts.hasConsentVersioned(user))?.ok) return { consent: false, consentVersion: REQUIRED_CONSENT_VERSION, dot, reading: null, lessons: [], shelves: [], total: 0, upload: null, originals: null };
-    const body = { ok: true, consent: true, dot, lessons: await portions.lessons(user), ...await reading.home(user), originals: await filesState(user) };
+    const body = { ok: true, consent: true, dot, lessons: await portions.lessons(user), ...(dot ? { study: await plan.books(user) } : {}), ...await reading.home(user), originals: await filesState(user) };
     search.warm(user).catch(() => {});   // the shelves have just been read, so the file is open
     // Browsers send "no-cache" beside their own If-None-Match, so the comparison is made here.
     const tag = '"' + createHash('sha256').update(JSON.stringify(body)).digest('base64url') + '"';
@@ -165,19 +172,53 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
   const reader = consented(session), writer = consented(change), number = v => v === undefined ? undefined : Number(v);
   route('get', '/shelves/:id', reader, (user, req) => reading.shelf(user, req.params.id, { sort: req.query.sort, offset: number(req.query.offset) }));
   route('get', '/books/:sha', reader, async (user, req) => ({
-    ...await reading.book(user, req.params.sha, { n: number(req.query.n), anchor: req.query.anchor }), order: await portions.state(user, req.params.sha),
+    ...await reading.book(user, req.params.sha, { n: number(req.query.n), anchor: req.query.anchor }), order: await orderState(req),
     original: originals ? await originals.state(user, req.params.sha) : null }));
   route('get', '/books/:sha/pages', reader, (user, req) => reading.pages(user, req.params.sha, { from: number(req.query.from), count: number(req.query.count) }));
+  const isOwner = req => req.library.user.role === 'owner';
+  // The first lessons of the owner were ordered part by part and stay materials of their own.
+  async function orderState(req) {
+    const user = req.library.user.id, { sha } = req.params, own = await portions.state(user, sha);
+    if (!isOwner(req)) return own;
+    return { ...await plan.state(user, sha), ...(own.status === 'ready' ? { older: own.textKey } : {}) };
+  }
+  const forOwner = who => async (req, res) => { const auth = await who(req, res); if (auth && auth.user.role !== 'owner') throw fail('BOOK_NOT_FOUND'); return auth; };
   route('put', '/books/:sha/place', writer, (user, req) => reading.setPlace(user, req.params.sha, req.body || {}));
 
-  route('delete', '/books/:sha', writer, async (user, req) => { await uploads.remove(user, req.params.sha); await portions.forget(user, req.params.sha); });
+  route('delete', '/books/:sha', writer, async (user, req) => { await uploads.remove(user, req.params.sha); await portions.forget(user, req.params.sha); await plan.forget(user, req.params.sha); });
 
   // «Сделать учебной»: one press, and the book goes on by itself while it is being read.
-  route('get', '/books/:sha/order', reader, async (user, req) => ({ order: await portions.state(user, req.params.sha) }));
-  route('post', '/books/:sha/order', writer, async (user, req) => ({ order: await portions.order(req.library.user, req.params.sha) }));
+  route('get', '/books/:sha/order', reader, async (user, req) => ({ order: await orderState(req) }));
+  route('post', '/books/:sha/order', writer, async (user, req) => {
+    const { sha } = req.params, { scope, from, to } = req.body || {};
+    if (!isOwner(req)) await portions.order(req.library.user, sha);
+    else if (scope === 'pages') await plan.orderPages(user, sha, from, to);
+    else await plan.orderBook(user, sha);
+    return { order: await orderState(req) };
+  });
+  // The study book of the owner: its size before the order, what is ready, what waits and what was left out.
+  route('get', '/books/:sha/volume', forOwner(reader), async (user, req) => ({ volume: await plan.volume(user, req.params.sha, number(req.query.from), number(req.query.to)) }));
+  route('get', '/books/:sha/lessons', forOwner(reader), async (user, req) => ({ course: await plan.contents(user, req.params.sha) }));
+  route('post', '/books/:sha/order/stop', forOwner(writer), async (user, req) => ({ course: await plan.stop(user, req.params.sha) }));
+  route('post', '/books/:sha/order/resume', forOwner(writer), async (user, req) => ({ course: await plan.resume(user, req.params.sha) }));
+  route('post', '/books/:sha/order/parts/:orderId/retry', forOwner(writer), async (user, req) => ({ course: await plan.retry(user, req.params.sha, req.params.orderId) }));
+  route('post', '/books/:sha/order/parts/:orderId/force', forOwner(writer), async (user, req) => ({ course: await plan.force(user, req.params.sha, req.params.orderId, req.body?.index) }));
   route('post', '/books/:sha/order/cancel', writer, async (user, req) => ({ order: await portions.cancel(user, req.params.sha) }));
   route('post', '/books/:sha/order/retry', writer, async (user, req) => ({ order: await portions.retry(user, req.params.sha) }));
   route('post', '/lessons/:orderId/progress', writer, async (user, req) => { await portions.progress(user, req.params.orderId, req.body || {}); });
+
+  // Study books: what dot has finished, on every device the same.
+  route('get', '/study', reader, async user => ({ owner: study.ownerTag(user), books: await plan.books(user) }));
+  route('get', '/study/:sha', reader, async (user, req) => ({ course: await plan.contents(user, req.params.sha) }));
+  route('get', '/study/parts/:orderId', reader, async (user, req, res) => {
+    const { tag, bundle } = await study.part(user, req.params.orderId), etag = '"' + tag + '"';
+    res.set({ ETag: etag, 'Cache-Control': 'private, no-cache' });
+    if (req.get('if-none-match') === etag) return res.status(304).end();
+    return bundle;
+  });
+  route('put', '/study/parts/:orderId/place', writer, async (user, req) => ({ place: await plan.place(user, req.params.orderId, req.body || {}) }));
+  route('get', '/study/parts/:orderId/marks', reader, async (user, req) => study.state(user, req.params.orderId));
+  route('put', '/study/parts/:orderId/marks', writer, async (user, req) => ({ marks: await study.setMarks(user, req.params.orderId, req.body?.marks) }));
 
   // The question travels in the body: addresses end up in access logs.
   route('post', '/search', reader, (user, req) => search.query(user, req.body || {}));
@@ -198,6 +239,7 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
     await images?.forget(userId);
     await store.remove(userId);
     await portions.forget(userId);
+    await plan.forget(userId);
   }
   route('delete', '', change, async (user, req) => {
     if (req.body?.confirm !== 'DELETE') throw fail('CONFIRM_REQUIRED');
@@ -219,7 +261,7 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
     finally { sweeping = false; }
   }
 
-  return { originals, sweepOriginals, store, uploads, search, portions, repos, forget, sweepRevoked, session, change, consented, route };
+  return { originals, images, cutPages, sweepOriginals, store, uploads, search, portions, plan, repos, forget, sweepRevoked, session, change, consented, route };
 }
 
-module.exports = { install, HTTP };
+module.exports = { install, HTTP, TYPES };

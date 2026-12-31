@@ -132,7 +132,7 @@ test("RU EN HE copyright copy matches the frozen contract and is placed on corpu
   const room = read("public/js/library-ui.js");
   const shell = read("public/library.html");
   assert.match(room, /head\.appendChild\(roomCopyrightNotice\(\{ compact: true/);
-  assert.match(room, /roomRenderReaderCopyright\(\{ localPrivate: readerIsOwnText \}\)/);
+  assert.match(room, /roomRenderReaderCopyright\(\{ localPrivate: readerIsOwnText \|\| !!studyPart \}\)/);
   assert.match(room, /room\.copyright\.localPrivateNote/);
   assert.match(room, /href: 'mailto:peter@kolosei\.com'/);
   assert.match(shell, /id="readerCopyright"/);

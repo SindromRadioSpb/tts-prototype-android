@@ -5,6 +5,7 @@ import { get, send } from './api.mjs';
 import * as offline from './offline.mjs';
 import { joinLines } from '../paragraphs.mjs';
 import { orderButton } from './order.mjs';
+import { bookOrder } from './course.mjs';
 import { dialog, confirmRemoval } from './menu.mjs';
 import { nameOf } from './home.mjs';
 import { originalView, fileLink } from './original.mjs';
@@ -25,7 +26,7 @@ async function sendPlace(sha, place, keepalive) {
 const later = (mine, other) => mine && !(other?.at > mine.at) ? mine : null;   // this device read last
 export async function flushPlaces() { for (const [sha, place] of await offline.places() || []) await sendPlace(sha, place); }
 
-export function readerView({ sha, n, anchor, start, end }, { dot }) {
+export function readerView({ sha, n, anchor, start, end }) {
   const back = el('a', { class: 'lib-icon', href: '#', 'aria-label': t('back') }, icon(ICONS.back, 26));
   const title = el('bdi'), sub = el('bdi');
   const page = el('div', { class: 'lib-page', tabindex: -1 }), scroll = el('div', { class: 'lib-paper' }, page);
@@ -159,7 +160,8 @@ export function readerView({ sha, n, anchor, start, end }, { dot }) {
   async function keepMode() { const others = (await offline.setting('pages') || []).filter(x => x !== sha); await offline.keepSetting('pages', mode === 'page' ? [sha, ...others].slice(0, 50) : others); }
   function setOrder(state) {
     if (order || !state) return;
-    order = orderButton({ sha, dot, state, before: async () => { if (!pending && !moved) remember(leaves.get(at)?.pages[0].n ?? 0); await flush(); } });
+    const before = async () => { if (!pending && !moved) remember(leaves.get(at)?.pages[0].n ?? 0); await flush(); };
+    order = state.kind === 'book' ? bookOrder({ sha, state, page: () => (leaves.get(at)?.pages[0].n ?? 0) + 1, pages: detail.book.format === 'pdf' ? detail.book.pages : 0 }) : orderButton({ sha, state, before });
     footer.replaceChildren(order, pager);
   }
   async function open() {

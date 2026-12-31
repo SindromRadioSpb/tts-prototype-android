@@ -175,3 +175,18 @@
   .lib-inner #lib { padding-top: 14px; }
   .lib-find { display: none; }   /* the keyboard has its own search key; the line needs the room */
 }
+
+/* a study book: how far it is, its parts */
+.lib-order-line > .lib-link { flex: none; white-space: nowrap; }
+.lib-order-quiet { font-weight: 400; min-height: 44px; }
+.lib-course { display: grid; gap: 16px; }
+.lib-course-card { display: grid; gap: 4px; padding: 16px; border: 1.5px solid var(--lp-line-2); border-radius: 16px 13px 17px 14px; background: var(--lp-sheet); }
+.lib-course-card .lib-key { margin: 6px 0 2px; } .lib-course-card small { color: var(--lp-ink-2); } .lib-course-card .lib-link { justify-self: start; padding-inline: 0; }
+.lib-part, .lib-left-out { border-bottom: 1px solid var(--lp-line); } .lib-left-out { padding: 8px 0; } .lib-left-out p { display: grid; gap: 2px; margin: 0; overflow-wrap: anywhere; } .lib-left-out small { color: var(--lp-ink-2); }
+.lib-part-main { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 2px; text-decoration: none; }
+.lib-part-n { min-width: 34px; flex: none; color: var(--lp-ink-2); font-variant-numeric: tabular-nums; text-align: center; }
+.lib-part-text { flex: 1; min-width: 0; display: grid; gap: 1px; overflow-wrap: anywhere; } .lib-part-text small { color: var(--lp-ink-2); font-size: 14.5px; }
+.lib-part .lib-tag { margin: 0; flex: none; } .lib-part > .lib-order-line, .lib-part > .lib-link { padding-inline-start: 48px; } .lib-part > .lib-order-line { font-weight: 400; }
+.lib-part-group > .lib-menu-item { justify-content: space-between; gap: 12px; font-weight: 700; scroll-margin-top: 80px; } .lib-part-group small { color: var(--lp-ink-2); font-weight: 400; }
+.lib-pages { display: grid; gap: 12px; } .lib-pages-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; } .lib-pages label { display: grid; gap: 4px; color: var(--lp-ink-2); }
+.lib-pages input { min-height: 46px; width: 100%; box-sizing: border-box; border: 1.5px solid var(--lp-line-2); border-radius: 12px; background: var(--lp-sheet-2); padding: 0 12px; font-size: 16px; }

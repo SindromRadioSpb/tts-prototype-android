@@ -1,5 +1,5 @@
 import {createFreshMediaHallSession} from '../db/fresh-media-hall-session.mjs?v=1';
-import './fresh-media-cold-link.js?v=1';
+import './fresh-media-cold-link.js?v=1156';
 
 const language=locale=>String(locale||'ru').split('-')[0];
 const words={

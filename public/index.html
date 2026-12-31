@@ -30,7 +30,7 @@
          cold start before the browser discovers the <script type="module">
          tags below. (Direction 7 Phase D.) -->
     <link rel="modulepreload" href="/db/sqlite-api.js?v=1063">
-    <link rel="modulepreload" href="/db/local-db.js?v=1086">
+    <link rel="modulepreload" href="/db/local-db.js?v=1156">
     <link rel="modulepreload" href="/i18n/index.js">
 
     <!-- PWA: manifest + theme color (light/dark via media). Apple iOS
@@ -11167,7 +11167,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <!-- JSZip is loaded lazily via v3LoadJSZip() on first ZIP export/import.
      See v3LoadJSZip in the main script block below (Phase B). -->
 <script type="module">
-  import * as _ldb from '/db/local-db.js?v=1086';
+  import * as _ldb from '/db/local-db.js?v=1156';
   window.__localDB = _ldb;
   window.__localDBInitError = null;
   // Room↔Studio cross-nav (owner iPhone repro 2026-07-05): a bare `location.href` hard-navigation
@@ -11352,6 +11352,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 
 <link rel="stylesheet" href="/css/catalog-discovery.css?v=643">
 <style>.subtitle-speech-badge::after { content: attr(aria-label); }</style>
+<link rel="stylesheet" href="/css/study-books.css?v=1156">
   <link rel="stylesheet" href="/css/lp-gouache.css?v=1139">
 </head>
 <body>
@@ -12520,6 +12521,11 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 </div>
 
     <div class="v3-modal-body">
+<div class="study-tabs" id="studyTabs" role="group" hidden>
+<button type="button" id="myTextsTab" aria-pressed="true" data-i18n="studyBooks.tabTexts" onclick="v3StudyBooksShow(false)">Мои тексты</button>
+<button type="button" id="studyBooksTab" aria-pressed="false" data-i18n="studyBooks.tabBooks" onclick="v3StudyBooksShow(true)">Учебные книги</button>
+</div>
+<div id="studyBooksPanel" hidden></div>
 <div class="sc-shell">
 <aside class="sc-rail">
 <nav id="scViews" aria-label="Каталог">
@@ -13900,8 +13906,8 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 </div>
 
 <!-- i18n: locales + core module (must load before main script) -->
-<script src="/i18n/locales/ru.js?v=1153"></script>
-<script id="lpOptionalLocales" data-en="/i18n/locales/en.js?v=1153" data-he="/i18n/locales/he.js?v=1153">
+<script src="/i18n/locales/ru.js?v=1156"></script>
+<script id="lpOptionalLocales" data-en="/i18n/locales/en.js?v=1156" data-he="/i18n/locales/he.js?v=1156">
   // Existing callers translate synchronously during boot. Insert the saved language
   // at this parser position so it is ready before those callers execute.
   try {
@@ -13987,7 +13993,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <!-- Слой слов Ф2: русский перевод каждой формы парадигмы (офлайн, ленивая загрузка данных). -->
 <script src="/js/ru-forms.js?v=739"></script>
 <script src="/js/dicta-lexicon.js?v=769"></script>
-<script src="/js/dicta-enrich.js?v=781"></script>
+<script src="/js/dicta-enrich.js?v=1156"></script>
 <script src="/js/dicta-autoparse-offer.js?v=781"></script>
 <script src="/js/learning-field-provenance.js?v=802"></script>
 <script src="/js/learning-targets.js?v=804"></script>
@@ -14082,8 +14088,8 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <script src="/js/mentor-today.js?v=1138"></script>
 <script src="/js/studio-catalog.js?v=1108"></script>
 <script src="/js/studio-library-discovery.js?v=780"></script>
-<script src="/js/portable-learning-package-repository.js?v=802"></script>
-<script src="/js/material-open.js?v=815"></script>
+<script src="/js/portable-learning-package-repository.js?v=1156"></script>
+<script src="/js/material-open.js?v=1156"></script>
 <script src="/js/benyehuda-learning-niqqud.js?v=734"></script>
 <script src="/js/benyehuda-learning-niqqud-manifest.js?v=734"></script>
 <script src="/js/material-save.js?v=1043"></script>
@@ -14160,9 +14166,11 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
      POST-RENDER обёрткой renderTable (renderTable заморожен smoke:reader-parity —
      паттерн studio-karaoke; room-mode = читальный вид, инъекция скипается).
      cloud-sync.js — dormant UMD (нужен CS.me()/consents; ничего не вызывает сам). -->
-<script src="/js/cloud-sync.js?v=1150"></script>
+<script src="/js/cloud-sync.js?v=1156"></script>
 <script src="/js/personal-corrections.js?v=1040"></script>
 <script src="/js/assistant-studio.js?v=1150"></script>
+<script src="/js/study-books.js?v=1156"></script>
+<script src="/js/study-books-ui.js?v=1156"></script>
 <script>
   // Orders chip in the utility bar; state comes from /api/me/assistant (signed-out → hidden).
   (function () {
@@ -14221,7 +14229,7 @@ async function v3EnsureApkgExport() {
     // tests/i18n.smoke.js (Suite 10) валит сборку при расхождении.
     // Потребители: stale-tab guard транскрипции (studio-import.js), штамп
     // провенанса asr.codeVersion, source_client_version синка (cloud-sync.js).
-    window.APP_VERSION = "3.11.1155";
+    window.APP_VERSION = "3.11.1156";
 
     // ── LOCAL MODE (OPFS storage on device) ───────────────────────────────────
     // D5 kill switch: if a previous /api/client-config response stashed
@@ -27190,6 +27198,28 @@ document.addEventListener("i18n:changed",()=>{v3RenderPersonalAtlases();v3PaintA
 
 
 let v3StudioCatalogDeferredText = null;
+// Books of «Моя библиотека» made into lessons: a section of their own beside «Мои тексты».
+function v3StudyBooksShow(on) {
+  const panel = v3LibEl("studyBooksPanel");
+  v3LibEl("studyBooksTab").setAttribute("aria-pressed", String(on));
+  v3LibEl("myTextsTab").setAttribute("aria-pressed", String(!on));
+  panel.hidden = !on;
+  document.querySelector("#v3LibraryModal .sc-shell").hidden = on;
+  if (on && !panel.firstChild) panel.append(StudyBooksUI.section({ open: async (orderId) => {
+    const part = await StudyBooks.ensurePart(orderId);
+    await Promise.race([StudyBooks.sync(orderId).catch(() => null), new Promise((r) => setTimeout(r, 2500))]);
+    await v3LibraryOpenText(part.localId, { resume: true, origin: "study-books" });
+    v3LibraryClose();
+  } }));
+}
+async function v3StudyBooksOffer() {
+  if (!window.StudyBooks || !window.StudyBooksUI) return;
+  let signed = StudyBooks.known();
+  try { signed = signed || !!(await window.CloudSync?.me())?.user; } catch (_) {}
+  const books = signed ? (await StudyBooks.list()).books : [];
+  v3LibEl("studyTabs").hidden = !books.length;
+  if (!books.length) v3StudyBooksShow(false);
+}
 function v3LibraryOpen() {
   const m = v3LibEl("v3LibraryModal");
   if (!m) return;
@@ -27197,6 +27227,9 @@ function v3LibraryOpen() {
   v3StudioSetCatalogRoute(true);
   // A material the AI assistant finished may still be only in the cloud copy: fetch it (refreshes the list).
   try { if (window.AssistantStudio) window.AssistantStudio.checkDeliveries(); } catch (_) {}
+  v3LibEl("studyBooksPanel")?.replaceChildren();
+  if (window.StudyBooksUI) v3StudyBooksShow(false);
+  v3StudyBooksOffer().catch(() => {});
   m.classList.remove("hidden");
   v3LoadPersonalAtlases();
   try { orientationFabUpdate(); } catch (_) {}
@@ -27350,7 +27383,7 @@ async function v3LibraryRefresh() {
           for (const m of (await ldb.listTextUserMeta() || [])) overlay.set(String(m.text_key), m);
         for (const r of raw) {
           let corpus = null;
-          try { const sm = r.source_meta_json ? JSON.parse(r.source_meta_json) : null; if (sm && sm.corpus) corpus = sm.corpus; else if (sm && (sm.public_corpus || sm.group_corpus)) r._shared = true; } catch (_) {}
+          try { const sm = r.source_meta_json ? JSON.parse(r.source_meta_json) : null; if (sm && sm.corpus) corpus = sm.corpus; else if (sm && (sm.public_corpus || sm.group_corpus || sm.study_book)) r._shared = true; } catch (_) {}
           r._corpus = corpus || null;
           if (corpus) {
             const m = overlay.get(String(r.text_key));
@@ -39758,7 +39791,7 @@ try {
         const row = hit && hit[0];
         if (!row || !row.text_key) return null;
         let meta = null; try { meta = row.source_meta_json ? JSON.parse(row.source_meta_json) : null; } catch (_) {}
-        if (meta && (meta.corpus || meta.group_corpus || meta.public_corpus)) return null;
+        if (meta && (meta.corpus || meta.group_corpus || meta.public_corpus || meta.study_book)) return null;
         const order = new Map((await db.dbQuery("SELECT id, order_index FROM sentences WHERE text_id = ?", [id])).map(s => [String(s.id), Number(s.order_index)]));
         // The «В контексте (ИИ)» layer lives on this device (an assistant-built layer is nowhere else): the order carries
         // the current layer of the asked rows, so the assistant can update it with the rows it changes.

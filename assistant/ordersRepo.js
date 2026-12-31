@@ -20,6 +20,7 @@ const sha = s => crypto.createHash('sha256').update(s).digest('hex');
 const BIDI = /[‎‏‪-‮⁦-⁩﻿]/g;
 function orderLines(inputs) {
   const t = (inputs || []).find(x => x && x.type === 'text');
+  if (t?.source?.kind === 'book') return t.source.lines.map(l => l.text ?? '');   // a part of a study book: an unread page is an empty line
   if (t?.source?.kind === 'knowledge') return require('./knowledgeLesson').lessonRows(t.text.replace(BIDI, ''), t.source.library === true);
   return t ? String(t.text || '').split(/\r?\n/).map(s => s.replace(BIDI, '').trim()).filter(Boolean) : [];
 }

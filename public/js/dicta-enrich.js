@@ -17,7 +17,7 @@
   var AUTO_KEY = "dictaAutoParseConsent_v1", AUTO_VERSION = "1.0";            // new: parse new personal texts on its own
   var CHUNK = 40;
   var PERSONAL = "t.is_archived = 0 AND (NOT json_valid(t.source_meta_json) OR (json_type(t.source_meta_json, '$.corpus') IS NULL" +
-    " AND json_type(t.source_meta_json, '$.group_corpus') IS NULL AND json_type(t.source_meta_json, '$.public_corpus') IS NULL))";
+    " AND json_type(t.source_meta_json, '$.group_corpus') IS NULL AND json_type(t.source_meta_json, '$.public_corpus') IS NULL AND json_type(t.source_meta_json, '$.study_book') IS NULL))";
 
   function ls() { try { return typeof localStorage !== "undefined" ? localStorage : null; } catch (_) { return null; } }
   function get(k) { var s = ls(); try { return s ? s.getItem(k) : null; } catch (_) { return null; } }
