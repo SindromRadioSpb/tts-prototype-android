@@ -15,7 +15,7 @@ const { sourceFor } = require('./harvest/newsHarvestSources');
 const WORK_PAYLOAD_VERSION = 'news-work-v2';
 const safeEqual = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 
-function mountNewsRoutes(app, { repo, editorAuth, resolveUser, audit = () => {}, readLimiter, writeLimiter, packLimitPerHour = 20, packRate = null, onEditorRevoked = null, harvester = null, offload = null, list = null, marks = null, orders = null, dotTask = null, outletState = null, relayAuth = null, relayIntake = null, relayLimiter = null, prefs = null, cardTranslations = null }) {
+function mountNewsRoutes(app, { repo, editorAuth, resolveUser, audit = () => {}, readLimiter, writeLimiter, packLimitPerHour = 20, packRate = null, onEditorRevoked = null, harvester = null, offload = null, list = null, marks = null, orders = null, dotTask = null, outletState = null, relayAuth = null, relayIntake = null, relayLimiter = null, prefs = null, cardTranslations = null, libraryOrders = null }) {
   const pass = (req, res, next) => next();
   const read = readLimiter || pass, write = writeLimiter || pass;
   const json = express.json({ limit: '64kb' });
@@ -485,7 +485,9 @@ function mountNewsRoutes(app, { repo, editorAuth, resolveUser, audit = () => {},
         const actor = await actorFor(req, res); if (!actor) return;
         // The owner's open orders come first for dot (findability W5, dotTask «Часть 0»).
         // `task`: the current instruction's version — dot re-reads it when the version changes.
-        try { res.json({ ok: true, edition: await harvester.nextEdition(), ...(orders ? { orders: await orders.list({ status: 'open' }) } : {}), task: task.meta() }); } catch (e) { send(res, e); }
+        try { res.json({ ok: true, edition: await harvester.nextEdition(), ...(orders ? { orders: await orders.list({ status: 'open' }) } : {}),
+          // Lessons the owner asked for from their own books (dotTask «Часть 0а»): titles only, for that owner's dot.
+          ...(libraryOrders ? { library_orders: await libraryOrders(actor.kind === 'owner' ? actor.id : actor.owner_id) } : {}), task: task.meta() }); } catch (e) { send(res, e); }
       });
       app.get('/api/news/editor/editions/:id/download', read, noStore, async (req, res) => {
         const actor = await actorFor(req, res); if (!actor) return;

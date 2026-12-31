@@ -3139,6 +3139,8 @@ const libraryApi = require("./mylibrary/routes").install(app, {
   requireUser, requireCsrf,
   limiter: makeRateLimiter({ windowMs: 60_000, max: 1500, name: "my-library" }),
   connectLimiter: makeRateLimiter({ windowMs: 60_000, max: 60, name: "my-library-connect" }),
+  nextLook: async (ms) => require("./news/harvest/newsEditions").nextLook(await newsStore().harvester.loadSchedule(), ms),
+  connected: async (userId) => (await assistantApi.oauth.connections(userId)).length > 0,
 });
 
 // The ChatGPT plugin review (spec 2026-12-11-openai-catalog-prep): a login + password account for the reviewer,
@@ -5022,6 +5024,7 @@ require("./news/newsRoutes").mountNewsRoutes(app, {
   // A news editor revoked on the News page that belongs to an editor connection retires that connection too.
   onEditorRevoked: editorId => editorConnector && editorConnector.editorRevoked(editorId),
   cardTranslations: lazyMember(s => s.cardTranslations),
+  libraryOrders: ownerId => libraryDot.open(ownerId),
   repo: lazyMember(s => s.repo), editorAuth: lazyMember(s => s.auth), harvester: lazyMember(s => s.harvester), offload: lazyMember(s => s.offload), list: lazyMember(s => s.list), marks: lazyMember(s => s.marks), orders: lazyMember(s => s.orders), outletState: lazyMember(s => s.outletState), prefs: lazyMember(s => s.prefs), relayAuth: lazyMember(s => s.relayAuth), relayIntake: lazyMember(s => s.relayIntake),
   resolveUser: req => identityRepo.validateSession(getSessionCookie(req)),
   // audit_log.user_id references users(id): an editor is not a user, so its id rides in the detail.
@@ -5032,6 +5035,12 @@ require("./news/newsRoutes").mountNewsRoutes(app, {
   readLimiter: makeRateLimiter({ windowMs: 60_000, max: 300, name: "news-read" }), writeLimiter: makeRateLimiter({ windowMs: 60_000, max: 30, name: "news-editor-write" }),
   // The home PC's harvest (cards + photos of one hourly run); each relay key also has a daily byte quota.
   relayLimiter: makeRateLimiter({ windowMs: 60_000, max: 120, name: "news-relay" }),
+});
+// dot takes the lessons its owner ordered from their own books (dotTask.md, «Часть 0а»).
+const libraryDot = require("./mylibrary/dotRoutes").mountDotRoutes(app, {
+  db: () => require("./db/sqlite").getDb(), repos: libraryApi.repos, artifacts: require("./db/learnerArtifactsRepo"),
+  editorAuth: lazyMember(s => s.auth), task: require("./news/newsDotTask").createDotTask(),
+  limiter: makeRateLimiter({ windowMs: 60_000, max: 120, name: "library-dot" }),
 });
 // Mediatheque video queue, stage M1 (docs/superpowers/specs/2026-11-27-mediatheque-video-pipeline-design.md §5.1):
 // the owner orders a YouTube video, the home PC (the same lpr_ relay key as the news harvest) downloads the audio,

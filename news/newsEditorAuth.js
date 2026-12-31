@@ -36,7 +36,7 @@ function createNewsEditorAuth({ db, now = () => Date.now() } = {}) {
   }
   async function editorByKey(key) {
     if (!KEY.test(String(key || ''))) return null;
-    return dbGet(db, "SELECT editor_id,label FROM news_editors WHERE key_sha256=? AND status='ACTIVE'", [sha(key)]);
+    return dbGet(db, "SELECT editor_id,label,created_by FROM news_editors WHERE key_sha256=? AND status='ACTIVE'", [sha(key)]);
   }
   async function login(key) {
     const editor = await editorByKey(key);
@@ -56,13 +56,13 @@ function createNewsEditorAuth({ db, now = () => Date.now() } = {}) {
     const h = String(req.headers.authorization || '');
     if (h.startsWith('Bearer ')) {
       const editor = await editorByKey(h.slice(7).trim());
-      return editor ? { id: 'editor:' + editor.editor_id, editor_id: editor.editor_id, label: editor.label, kind: 'editor', via: 'bearer' } : null;
+      return editor ? { id: 'editor:' + editor.editor_id, editor_id: editor.editor_id, label: editor.label, owner_id: editor.created_by || null, kind: 'editor', via: 'bearer' } : null;
     }
     const c = readCookie(req, COOKIE);
     if (!c) return null;
-    const row = await dbGet(db, `SELECT s.editor_id, s.csrf, e.label FROM news_editor_sessions s JOIN news_editors e ON e.editor_id=s.editor_id
+    const row = await dbGet(db, `SELECT s.editor_id, s.csrf, e.label, e.created_by FROM news_editor_sessions s JOIN news_editors e ON e.editor_id=s.editor_id
       WHERE s.session_sha256=? AND s.expires_at>? AND e.status='ACTIVE'`, [sha(c), iso()]);
-    return row ? { id: 'editor:' + row.editor_id, editor_id: row.editor_id, label: row.label, kind: 'editor', via: 'cookie', csrf: row.csrf } : null;
+    return row ? { id: 'editor:' + row.editor_id, editor_id: row.editor_id, label: row.label, owner_id: row.created_by || null, kind: 'editor', via: 'cookie', csrf: row.csrf } : null;
   }
   // An assistant's editor connection (plan 2026-12-11-editor-connector) acts as its own news editor: the id follows
   // from the connection, the key is random and never handed out, so the editor exists only behind /mcp/editor.

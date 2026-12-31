@@ -34,11 +34,12 @@ function createPortions({ db, store, artifacts, repos, now = () => new Date().to
   const isReady = r => r.status === 'READY' || r.status === 'RECEIVED';
   const statusOf = r => isReady(r) ? 'ready' : r.status === 'TAKEN' && r.lease_until > now() ? 'taken' : ['QUEUED', 'TAKEN'].includes(r.status) ? 'queued' : 'failed';
 
-  function view(rows, course) {
+  // `look`: when dot next looks for orders, in milliseconds.
+  function view(rows, course, look) {
     const latest = rows.at(-1);
     if (!latest) return { status: 'none' };
-    const status = statusOf(latest), look = status === 'queued' && latest.executor === 'dot' ? nextLook(Date.parse(now())) : null;
-    const lookAt = look ? { lookAt: new Date(look).toISOString() } : {};
+    const status = statusOf(latest);
+    const lookAt = look && status === 'queued' && latest.executor === 'dot' ? { lookAt: new Date(look).toISOString() } : {};
     const lessons = rows.filter(r => isReady(r) && r.here);
     const lesson = lessons.find(r => r.progress < FINISHED) || lessons.at(-1);
     if (lesson) return { status: 'ready', textKey: 'assistant:' + lesson.order_id,
@@ -47,7 +48,7 @@ function createPortions({ db, store, artifacts, repos, now = () => new Date().to
     if (status === 'ready') return { status: 'none' };      // the person has deleted the lesson
     return { status, ...lookAt, ...(status === 'failed' ? { reason: reasonOf(latest.last_error) } : {}) };
   }
-  const state = async (userId, sha) => view(await rowsOf(userId, sha), await courseOf(userId, sha));
+  const state = async (userId, sha) => view(await rowsOf(userId, sha), await courseOf(userId, sha), await nextLook(Date.parse(now())));
 
   // ── the borders of a portion ──
   async function firstHebrew(lib, book, from) {
@@ -230,8 +231,9 @@ function createPortions({ db, store, artifacts, repos, now = () => new Date().to
     const courses = await all('SELECT * FROM library_courses WHERE user_id=? ORDER BY updated_at DESC', [userId]);
     if (!courses.length) return [];
     const bySha = Map.groupBy(await rowsOf(userId), r => r.sha), lib = await store.has(userId) ? await store.open(userId) : null;
+    const look = await nextLook(Date.parse(now()));
     const here = new Set(lib ? (await lib.books({ ids: courses.map(c => c.sha) })).map(b => b.sha) : []);
-    return courses.map(c => ({ sha: c.sha, title: c.title, author: c.author, here: here.has(c.sha), ...view(bySha.get(c.sha) || [], c) })).filter(x => x.status !== 'none');
+    return courses.map(c => ({ sha: c.sha, title: c.title, author: c.author, here: here.has(c.sha), ...view(bySha.get(c.sha) || [], c, look) })).filter(x => x.status !== 'none');
   }
 
   // The library is being removed: texts waiting in orders go with it, finished lessons stay materials of their own.
