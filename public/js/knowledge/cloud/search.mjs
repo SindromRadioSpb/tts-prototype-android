@@ -10,23 +10,48 @@ function snippet(h) {
 }
 export function searchView(q) {
   const status = el('p', { class: 'lib-status', role: 'status', text: t('loading') }), list = el('div', { class: 'lib-list' }), more = el('div', { class: 'lib-more' });
-  let offset = 0;
-  async function load() {
+  const better = button(t('betterFound'), async () => { better.disabled = true; offset = 0; await load(true); better.disabled = false; }, 'lib-better');
+  let offset = 0, going = false;
+  better.hidden = true;
+  const say = r => { status.textContent = r.total ? t(r.exact ? 'found' : going ? 'foundGoing' : 'foundMore', { n: number(r.total) }) : t(going ? 'loading' : 'nothing'); };
+  const next = total => more.replaceChildren(...(offset < total ? [button(t('more'), () => load())] : []));
+  async function load(anew = false) {
     more.replaceChildren();
     try {
       const r = await send('POST', '/search', { q, lang, offset, limit: 25 });
+      if (anew) { list.replaceChildren(); better.hidden = true; }
       offset += r.hits.length;
-      status.textContent = r.total ? t(r.exact ? 'found' : 'foundMore', { n: number(r.total) }) : t('nothing');
+      const start = !r.exact && offset === r.hits.length && !going && !anew;
+      if (start) going = true;
+      say(r);
       list.append(...r.hits.map(h => bookLine(h, { href: `#b/${h.sha}/${h.n}${h.start == null ? '' : `/${h.start}/${h.end}`}`, more: snippet(h) })));
-      if (offset < r.total && r.hits.length) more.append(button(t('more'), load));
+      if (r.hits.length) next(r.total);
+      if (anew) list.firstElementChild?.scrollIntoView({ block: 'center' });
+      if (start) finish(r);
     } catch (e) {
       // Another device of the same person asked at this moment (the pause is uneven, so two of them do not stop each other for ever); a question replaced on this screen is already off it.
-      if (e.code === 'SEARCH_SUPERSEDED') { setTimeout(() => { if (view.isConnected) load(); }, 200 + Math.random() * 1000); return; }
+      if (e.code === 'SEARCH_SUPERSEDED') { setTimeout(() => { if (view.isConnected) load(anew); }, 200 + Math.random() * 1000); return; }
       status.textContent = t(e.code === 'OFFLINE' ? 'needNet' : 'failed');
-      more.append(button(t('retry'), load));
+      more.append(button(t('retry'), () => load(anew)));
     }
   }
-  const view = el('div', { class: 'lib-search-page' }, el('div', { class: 'lib-page-head' }, el('a', { class: 'lib-back', href: '#', 'aria-label': t('back') }, icon(ICONS.back)), searchBox(q)), status, list, more);
+  // The first answer comes in half a second; the rest of the pages are looked through while the person reads it. The list
+  // under the finger does not move: what turned out better waits for a press.
+  async function finish(last) {
+    const wait = ms => new Promise(ok => setTimeout(ok, ms));
+    for (let i = 0; i < 50 && !view.isConnected; i++) await wait(100);
+    try {
+      while (going && view.isConnected) {
+        if (document.hidden) { await wait(1000); continue; }
+        last = await send('POST', '/search', { q, lang, more: true }, { timeout: 30000 });
+        if (last.done) going = false;
+        say(last);
+      }
+      better.hidden = !(last.better > 0);
+      if (!more.childElementCount && offset) next(last.total);
+    } catch (_) { going = false; say(last); }   // the first answer stays, its number is honest
+  }
+  const view = el('div', { class: 'lib-search-page' }, el('div', { class: 'lib-page-head' }, el('a', { class: 'lib-back', href: '#', 'aria-label': t('back') }, icon(ICONS.back)), searchBox(q)), status, list, more, better);
   view.ready = load();
   return view;
 }

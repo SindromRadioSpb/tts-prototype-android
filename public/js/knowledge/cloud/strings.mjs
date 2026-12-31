@@ -17,6 +17,8 @@ preparing|Готовится|In preparation|בהכנה
 lessonFailed|Не получилось|Did not work out|לא הצליח
 found|Найдено: {n}|Found: {n}|נמצאו: {n}
 foundMore|Найдено больше {n}|More than {n} found|נמצאו יותר מ-{n}
+foundGoing|Досматриваю… уже {n}|Still looking… {n} so far|ממשיכים לחפש… כבר {n}
+betterFound|Нашлись страницы лучше. Показать|Better pages were found. Show|נמצאו עמודים מתאימים יותר. הצגה
 nothing|Ничего не нашлось. Попробуйте другое слово или его начальную форму.|Nothing found. Try another word or its base form.|לא נמצא דבר. נסו מילה אחרת או את צורת היסוד שלה.
 more|Показать ещё|Show more|להציג עוד
 byTitle|По названию|By title|לפי שם

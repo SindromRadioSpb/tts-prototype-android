@@ -76,6 +76,54 @@ test('предел времени: число честное, exact=false', asyn
   assert.equal(r.hits.length > 0, true);
 });
 
+// Goes on with a question to its end, as the screen does.
+async function finish(ask, q) { let r; for (let i = 0; i < 200; i++) { r = await ask(q, { more: true }); if (r.done) return r; } throw Error('never ends'); }
+
+test('поиск досматривает всё: точное число, лучшая страница за пределом, «ещё» без повторов и потерь', async t => {
+  // Longer pages come later in the first look; the best of them, two words side by side, is beyond its limit.
+  const texts = Array.from({ length: 5000 }, (_, i) => 'מילה אחת ואחר כך ' + 'עוד '.repeat(1 + i % 5) + 'מיוחדת ' + i);
+  texts[4990] = 'עוד '.repeat(900) + 'מילה מיוחדת';
+  const { ask } = await setup(t, [0, 1, 2, 3, 4].map(b => one('abcde'[b], texts.slice(b * 1000, b * 1000 + 1000))));
+  const at = performance.now(), first = await ask('מילה מיוחדת');
+  assert.ok(performance.now() - at < 9000); assert.equal(first.exact, false); assert.ok(first.total < 5000);
+  const key = h => h.sha[0] + h.n; assert.ok(!first.hits.some(h => key(h) === 'e990'));
+  const end = await finish(ask, 'מילה מיוחדת');
+  assert.deepEqual([end.total, end.exact], [5000, true]); assert.ok(end.better >= 1, 'better ' + end.better);
+  const more = await ask('מילה מיוחדת', { offset: 25 }); assert.equal(more.total, 5000); assert.equal(more.exact, true);
+  const seen = [...first.hits, ...more.hits].map(key); assert.equal(new Set(seen).size, 50); assert.ok(seen.includes('e990'), 'the better page is next in the list');
+  const anew = await ask('מילה מיוחדת'); assert.equal(key(anew.hits[0]), 'e990'); assert.deepEqual([anew.total, anew.exact], [5000, true]);
+  assert.match(anew.hits[0].snippet, /מילה מיוחדת/); assert.equal(anew.hits[0].snippet.slice(...anew.hits[0].mark).length > 3, true);
+});
+
+test('короткий поиск продолжать нечего', async t => {
+  const { ask } = await setup(t, [one('a', 'שלום עולם')]);
+  const r = await ask('שלום'); assert.deepEqual([r.total, r.exact], [1, true]);
+  assert.deepEqual(await ask('שלום', { more: true }), { hits: [], total: 1, exact: true, better: 0, done: true });
+});
+
+test('новый вопрос прерывает продолжение, другой человек его не ждёт', async t => {
+  const { ask, search, store } = await setup(t, 'abcdef'.split('').map(id => one(id, Array.from({ length: 1000 }, (_, i) => 'מילה מיוחדת ' + 'עוד '.repeat(120) + i))), { budgetMs: 20 });
+  await (await store.open('u2')).putBook(one('z', 'שלום עולם')); await search.query('u2', { q: 'עולם' });
+  const alone = []; for (let i = 0; i < 9; i++) { const at = performance.now(); await search.query('u2', { q: i % 2 ? 'שלום' : 'עולם' }); alone.push(performance.now() - at); }
+  assert.equal((await ask('מיוחדת')).exact, false);
+  const going = finish(ask, 'מיוחדת').then(() => 'finished', e => e.code), beside = [];
+  for (let i = 0; i < 9; i++) { const at = performance.now(); assert.equal((await search.query('u2', { q: i % 2 ? 'שלום' : 'עולם' })).total, 1); beside.push(performance.now() - at); }
+  const middle = a => a.sort((x, y) => x - y)[4]; assert.ok(middle(beside) - middle(alone) < 50, `${middle(alone)} → ${middle(beside)}`);
+  assert.equal((await ask('מילה')).exact, false);
+  assert.equal(await going, 'SEARCH_SUPERSEDED');
+});
+
+test('библиотека изменилась: старое продолжение не выдаёт чужое число', async t => {
+  const { ask, lib } = await setup(t, [one('a', Array.from({ length: 2000 }, (_, i) => `מילה מיוחדת ${i}`))], { budgetMs: 1 });
+  await ask('מיוחדת'); await lib.putBook(one('b', 'מיוחדת'));
+  await assert.rejects(ask('מיוחדת', { more: true }), { code: 'SEARCH_SUPERSEDED' });
+});
+
+test('у продолжения есть предел работы, и число остаётся честным', async t => {
+  const { ask } = await setup(t, [one('a', Array.from({ length: 3000 }, (_, i) => `מילה מיוחדת ${i}`))], { budgetMs: 1, wholeMs: 10 });
+  await ask('מיוחדת'); const r = await finish(ask, 'מיוחדת'); assert.equal(r.exact, false); assert.ok(r.total < 3000);
+});
+
 test('знаки запроса, пустая и длинная строка не ломают поиск', async t => {
   const { ask } = await setup(t, [one('a', 'שלום עולם')]);
   for (const q of ['"', '*', 'NEAR(', 'a AND', '^', 'שלום*', "'; DROP TABLE books;--", '«»']) assert.ok(Array.isArray((await ask(q)).hits), q);

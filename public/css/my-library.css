@@ -108,6 +108,8 @@
 .lib-goto input { min-height: 46px; width: 100%; border: 1.5px solid var(--lp-line-2); border-radius: 12px; background: var(--lp-sheet-2); padding: 0 12px; font-size: 16px; }
 .lib-page-body .lib-larger { font-size: 21px; }
 .lib-toast { position: fixed; z-index: 1200; inset-inline: 16px; bottom: calc(84px + env(safe-area-inset-bottom, 0px)); margin: 0 auto; width: fit-content; max-width: calc(100% - 32px); padding: 11px 18px; background: var(--L, #142441) var(--D, #eef0f8); color: var(--L, #fff) var(--D, #101932); border-radius: 12px; }
+.lib-page-body .lib-better { position: fixed; z-index: 40; inset-inline: 16px; bottom: calc(84px + env(safe-area-inset-bottom, 0px)); margin: 0 auto; width: fit-content; min-height: 44px; padding: 8px 18px; border: 0; border-radius: 22px; background: var(--L, #142441) var(--D, #eef0f8); color: var(--L, #fff) var(--D, #101932); box-shadow: 0 6px 20px rgb(0 0 0 / 25%); }
+.lib-page-body .lib-better[hidden] { display: none; }
 
 /* ── reading: vellum, the whole screen ── */
 .lib-open-book .lib-head, .lib-open-book .lp-quick-links { display: none !important; }

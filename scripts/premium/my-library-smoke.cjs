@@ -290,6 +290,28 @@ async function order(browser, engine) {
   await context.close();
 }
 
+// The look to the end: the number becomes exact, better pages wait for a press and move nothing.
+async function whole(browser, engine) {
+  const { p, context } = await device(browser, { width: 390 }), B = list[0]; let turn = 0, done = false; const asked = [];
+  const hit = (n, title) => ({ sha: B.sha, title, titleRu: '', author: '', authorRu: '', n, snippet: 'מילה ' + n, mark: [0, 4], start: 0, end: 4, field: 'text' });
+  await p.route('**/api/me/library/search', async r => {
+    const b = r.request().postDataJSON(); asked.push(b); let body;
+    if (b.more) { turn++; await new Promise(ok => setTimeout(ok, 400)); done = turn > 1; body = { hits: [], total: done ? 5000 : 3000, exact: done, better: done ? 2 : 0, done }; }
+    else body = { total: done ? 5000 : 900, exact: done, hits: Array.from({ length: 25 }, (_, i) => hit(b.offset + i, (done && !b.offset ? 'טוב ' : 'ראשון ') + (b.offset + i))) };
+    await r.fulfill({ json: body });
+  });
+  await p.goto(srv.base + '/knowledge.html'); await home(p); await p.fill('.lib-search input', 'קונה'); await p.press('.lib-search input', 'Enter'); await p.waitForSelector('.lib-line');
+  await p.waitForFunction(() => /Досматриваю… уже 3.000/.test(document.querySelector('.lib-status').textContent));
+  const place = () => p.evaluate(() => document.querySelectorAll('.lib-line')[3].getBoundingClientRect().top), before = await place();
+  await p.waitForSelector('.lib-better:not([hidden])'); assert.match(await p.textContent('.lib-status'), /^Найдено: 5.000$/); assert.equal(await place(), before);
+  assert.ok(await p.evaluate(() => { const r = document.querySelector('.lib-better').getBoundingClientRect(); return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('.lib-better'); }), 'the button can be pressed');
+  await fits(p, 'whole'); await shot(p, engine + '-27-better');
+  await p.click('text=Показать ещё'); await p.waitForFunction(() => document.querySelectorAll('.lib-line').length === 50); assert.equal(asked.at(-1).offset, 25);
+  await p.click('.lib-better'); await p.waitForFunction(() => /טוב 0/.test(document.querySelector('.lib-line').textContent)); assert.equal(await p.locator('.lib-line').count(), 25); assert.equal(await p.isVisible('.lib-better'), false);
+  const calls = asked.length; await p.waitForTimeout(700); assert.equal(asked.length, calls, 'nothing is asked after the end');
+  await context.close();
+}
+
 // The computer's line: how many files have come, when it was last heard, what lies outside the catalogue.
 async function computer(browser, engine) {
   const { p, context } = await device(browser, { width: 390 });
@@ -339,7 +361,7 @@ async function main() {
       await filled;
       const run = async (name, step) => { if (only && !only.includes(name)) return; const at = Date.now(); try { await step(browser, engine); console.log('ok', engine, name, Date.now() - at + ' ms'); } catch (e) { problems.push(`${engine} ${name}: ${e.message.slice(0, 500)} ${e.stack.split('\n').find(l => l.includes('my-library-smoke')) || ''}`); } };
       // Reading places belong to one account, so the two engines take turns at the step that moves them.
-      await Promise.all([run('looks', looks), run('word', word), run('doors', doors), run('computer', computer), run('installed', installed), run('order', order), run('away', away), run('rules', rules), places = places.then(() => run('reading', reading)).then(() => run('original', original))]);
+      await Promise.all([run('looks', looks), run('word', word), run('doors', doors), run('computer', computer), run('whole', whole), run('installed', installed), run('order', order), run('away', away), run('rules', rules), places = places.then(() => run('reading', reading)).then(() => run('original', original))]);
     } finally { await browser.close(); }
   }));
   if (problems.length) throw Error([...new Set(problems)].join('\n'));
