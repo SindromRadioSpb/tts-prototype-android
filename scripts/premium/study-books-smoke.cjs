@@ -65,14 +65,17 @@ async function room(browser, engine) {
   await guest.p.goto(srv.base + '/library.html'); await guest.p.waitForSelector('[data-corpus="mytexts"]'); await guest.p.waitForTimeout(1000); assert.equal(await guest.p.locator('[data-corpus="studybooks"]').count(), 0); assert.deepEqual(asked, []);
   await guest.context.close();
   // the same browser after signing out, and with another person signed in: nothing of the owner's books is shown or opens
-  await p.goto(srv.base + '/library.html#room=hub'); await p.reload(); await p.waitForSelector('.learning-corpus-list [data-corpus="studybooks"]'); await p.waitForSelector('#roomContent >> text=/Книга для учёбы/');
-  const textId = (await q(p, `SELECT id FROM texts WHERE text_key='studybook:${ids[4]}'`))[0].id, closed = async name => {
-    await p.goto(srv.base + '/library.html#room=hub'); await p.reload(); await p.waitForSelector('.learning-corpus-list [data-corpus="mytexts"]'); await p.waitForTimeout(1500); await shot(p, `${engine}-8-${name}`);
-    assert.equal(await p.locator('[data-corpus="studybooks"]').count(), 0, name); assert.equal(await p.locator('text=/Книга для учёбы/').count(), 0, name + ' sees the book');
-    await p.goto(srv.base + '/library.html?study_book=' + ids[4]); await p.waitForSelector('text=/Часть недоступна/');
-    assert.equal(await p.evaluate(id => MaterialOpen.load(id, { localDb: window.__localDB }).then(r => r.reason), textId), 'notFound', name);
+  const textId = (await q(p, `SELECT id FROM texts WHERE text_key='studybook:${ids[4]}'`))[0].id; let tab = p;
+  // a new tab opens the home, not the section that was open last
+  const home = async () => { await tab.close(); tab = await context.newPage(); await tab.goto(srv.base + '/library.html'); await tab.waitForSelector('.learning-corpus-list [data-corpus="mytexts"]'); };
+  await home(); await tab.waitForSelector('.learning-corpus-list [data-corpus="studybooks"]'); await tab.waitForSelector('#roomContent >> text=/Книга для учёбы/');
+  const closed = async name => {
+    await home(); await tab.waitForTimeout(1500); await shot(tab, `${engine}-8-${name}`);
+    assert.equal(await tab.locator('[data-corpus="studybooks"]').count(), 0, name); assert.equal(await tab.locator('text=/Книга для учёбы/').count(), 0, name + ' sees the book');
+    await tab.goto(srv.base + '/library.html?study_book=' + ids[4]); await tab.waitForSelector('text=/Часть недоступна/');
+    assert.equal(await tab.evaluate(id => MaterialOpen.load(id, { localDb: window.__localDB }).then(r => r.reason), textId), 'notFound', name);
   };
-  await p.evaluate(() => CloudSync.logout()); await closed('signed-out');
+  await tab.evaluate(() => CloudSync.logout()); await closed('signed-out');
   await srv.learner(context, 'same-browser-' + engine); await closed('another');
   await context.close();
 }
@@ -117,9 +120,9 @@ async function main() {
     try {
       await Promise.all(Object.entries({ room, studio, many }).filter(([n]) => !only || only.includes(n)).map(async ([name, step]) => { const at = Date.now();
         try { await step(browser, engine); console.log('ok', engine, name, Date.now() - at + ' ms'); } catch (e) { for (const [i, c] of browser.contexts().entries()) for (const x of c.pages()) await shot(x, `fail-${engine}-${name}-${i}`).catch(() => {}); problems.push(`${engine} ${name}: ${e.message.slice(0, 500)} ${(e.stack || '').split('\n').find(x => x.includes('study-books-smoke')) || ''}`); } }));
-    } finally { await browser.close(); }
+    } finally { await Promise.race([browser.close(), new Promise(r => setTimeout(r, 8000))]); }   // WebKit on Windows sometimes never answers here
   }));
   if (problems.length) throw Error([...new Set(problems)].join('\n'));
   console.log('PASS: study books in the Room and in the Studio; ' + engines.join(', '));
 }
-main().catch(e => { console.error(e.message); process.exitCode = 1; }).finally(() => srv?.stop());
+main().catch(e => { console.error(e.message); process.exitCode = 1; }).finally(async () => { await srv?.stop(); process.exit(); });
