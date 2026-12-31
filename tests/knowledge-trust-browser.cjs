@@ -148,7 +148,7 @@ async function tab(ctx) {
   const p = await ctx.newPage();
   p.on('pageerror',e=>violations.push('runtime: '+e.name));
   p.on('dialog',d=>d.accept());
-  await p.goto(origin+'/knowledge.html');
+  await p.goto(origin+'/knowledge-classic.html');
   return p;
 }
 const total = (action,uid=alice) => records.filter(r=>r.action===action && r.owner===uid).length;

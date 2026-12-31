@@ -2,7 +2,7 @@
 // What the reader sees: the home screen, a shelf, a book opened at the reading place shared by all devices.
 const { shelfTitle } = require('./shelves');
 const fail = code => Object.assign(new Error(code), { code });
-const HOME_BOOKS = 12, SHELF_PAGE = 60, LEAVES_MAX = 8, AROUND = 2, LIVE_MS = 5 * 60 * 1000;
+const HOME_BOOKS = 12, SHELF_PAGE = 60, LEAVES_MAX = 40, AROUND = 2, LIVE_MS = 5 * 60 * 1000;
 const letters = s => String(s).replace(/^[^\p{L}\p{N}]+/u, '');
 const collator = new Intl.Collator(['he', 'ru', 'en'], { numeric: true });
 const integer = (v, max) => Number.isInteger(v) && v >= 0 && v <= max;
@@ -92,7 +92,7 @@ function createReading({ db, store, now = () => new Date().toISOString(), portio
       const target = typeof anchor === 'string' && anchor.length < 60 ? await pageOfAnchor(lib, book, anchor) : integer(n, book.pages - 1) ? n : null;
       const leaf = leafOf(starts, target ?? saved?.n ?? 0);
       const from = Math.max(0, Math.min(leaf - AROUND, starts.length - 2 * AROUND - 1));
-      return { book: { ...card(book), format: book.format, pages: book.pages, needsOcr: book.needsOcr, year: book.year, description: book.description },
+      return { book: { ...card(book), format: book.format, pages: book.pages, version: book.textSha, needsOcr: book.needsOcr, year: book.year, description: book.description },
         chapters: await lib.chapters(sha), place: saved || { n: 0, offset: 0 }, target, leaf, leafCount: starts.length,
         starts: book.format === 'pdf' ? null : starts, leaves: await leavesFrom(lib, book, starts, from, 2 * AROUND + 1) };
     },

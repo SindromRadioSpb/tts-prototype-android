@@ -49,7 +49,7 @@ test('книга открывается на месте чтения одним 
   assert.deepEqual((await h.get(`/books/${sha('a')}?n=2`)).leaves.map(l => l.i), [0, 1, 2, 3, 4]);
   assert.equal((await h.get(`/books/${sha('a')}?anchor=pdf:8`)).leaf, 7);
   assert.deepEqual((await h.get(`/books/${sha('a')}/pages?from=28&count=8`)).leaves.map(l => l.i), [28, 29]);
-  assert.equal((await h.get(`/books/${sha('a')}/pages?from=0&count=50`)).leaves.length, 8);
+  assert.equal((await h.get(`/books/${sha('a')}/pages?from=0&count=50`)).leaves.length, 30);
 });
 
 test('книга из абзацев открывается листами по старой ссылке', async t => {

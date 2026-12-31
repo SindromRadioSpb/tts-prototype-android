@@ -1,0 +1,56 @@
+'use strict';
+// A disposable server with a synthetic library for the browser checks of «Моя библиотека».
+const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), zlib = require('node:zlib');
+const { createHash, randomBytes, randomUUID } = require('node:crypto');
+const { spawn } = require('node:child_process');
+const { smokeServerEnv, SMOKE_SERVER_BOOTSTRAP, waitForSmokeServer, waitForSmokeHealth } = require('../smoke-server-env');
+const { REQUIRED_CONSENT_VERSION } = require('../../db/learnerArtifactsRepo');
+const root = path.resolve(__dirname, '../..'), sha = s => createHash('sha256').update(s).digest('hex');
+
+const H = 'בבוקר ההוא יצאתי מן הבית מוקדם מן הרגיל. הרחוב היה ריק, ורק מוכר העיתונים עמד בפינה וחיכה לקונה הראשון. אמרתי לו שלום, והוא חייך אליי כאילו הכיר אותי שנים רבות.';
+const text = (book, n) => `עמוד ${n + 1} בספר ${book}.\n${H}\n${H.split('. ').reverse().join('. ')}`;
+const TITLES = [['ספר הגעגועים', 'Книга тоски', 'אהוד בן עזר', 'Эхуд Бен-Эзер', 'Книга'], ['התחלה', 'Начало', '', '', 'Книга'], ['סיפור חיי', 'История моей жизни', 'יעקב קציר', 'Яаков Кацир', 'Книга'],
+  ['שוחר שלום', 'Ищущий мира', 'שרת', 'Шарет', 'Книга'], ['אחות רחוקה', 'Далёкая сестра', 'זיוה שמיר', 'Зива Шамир', 'Книга'], ['ספרות כאובדן שליטה', 'Литература как потеря контроля', 'שוורץ', 'Шварц', 'Книга'],
+  ['דחק, כרך ה׳', 'Дхак, том 5', '', '', 'Журнал'], ['מוטיב 132', 'Мотив, № 132', '', '', 'Журнал'], ['סְפָר, גיליון א', 'Сфар, № 1', '', '', 'Журнал']];
+function books(extra = 6) {
+  const list = [...TITLES, ...Array.from({ length: extra }, (_, i) => [`ספר נוסף ${i + 1}`, `Ещё одна книга ${i + 1}`, 'פלוני', 'Имярек', 'Книга'])];
+  return list.map(([title, titleRu, author, authorRu, kind], b) => ({ sha: sha('book' + b), meta: { title, titleRu, author, authorRu, kind, format: 'pdf', year: '2008' },
+    pages: Array.from({ length: b === 0 ? 46 : 12 }, (_, n) => ({ n, anchor: `pdf:${n + 1}`, printed: String(n + 1), chapter: b === 0 && n % 10 === 0 ? `פרק ${n / 10 + 1}` : null,
+      text: b === 0 && n === 5 ? '???' : text(b + 1, n), needsOcr: b === 0 && n === 5, ocr: false })) }));
+}
+
+async function start() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lp-my-library-')), secret = randomBytes(24).toString('hex');
+  const bootstrap = SMOKE_SERVER_BOOTSTRAP + `
+process.on("message", async m => { if (!m || !m.learner) return;
+  const sql = require("./db/sqlite"); await sql._exec(sql.getDb(), "INSERT OR IGNORE INTO users(id, role) VALUES ('" + m.learner + "','learner')");
+  const s = await require("./db/identityRepo").createSession(m.learner); process.send({ learner: m.learner, cookie: s.cookieValue }); });`;
+  const child = spawn(process.execPath, ['-e', bootstrap], { cwd: root, env: { ...smokeServerEnv(dir, 0), AUTH_BOOTSTRAP_SECRET: secret, TTS_ENABLED: 'false' }, stdio: ['ignore', 'ignore', 'pipe', 'ipc'], windowsHide: true });
+  let log = ''; child.stderr.on('data', c => { log = (log + c).slice(-3000); });
+  const stop = () => { child.kill(); };
+  let base;
+  try { base = 'http://127.0.0.1:' + await waitForSmokeServer(child, 45000); await waitForSmokeHealth(base, { timeoutMs: 65000 }); }
+  catch (e) { stop(); throw Error(e.message + '\n' + log); }
+
+  async function owner(context) {
+    const login = await context.request.post(base + '/api/auth/bootstrap-login', { data: { secret } }), who = await login.json();
+    if (login.status() !== 200) throw Error('sign in ' + login.status());
+    return who;
+  }
+  async function learner(context, id) {
+    const cookie = await new Promise(ok => { const on = m => { if (m?.learner === id) { child.off('message', on); ok(m.cookie); } }; child.on('message', on); child.send({ learner: id }); });
+    const [own] = (await (async () => { const c = await context.request.post(base + '/api/auth/bootstrap-login', { data: { secret } }); void c; return context.cookies(base); })()).filter(c => c.httpOnly);
+    await context.clearCookies(); await context.addCookies([{ ...own, value: cookie }]);
+    return (await (await context.request.get(base + '/api/auth/me')).json());
+  }
+  const consent = (context, csrf, granted = true) => context.request.post(base + '/api/auth/consent', { headers: { 'X-LP-CSRF': csrf }, data: { key: 'cloud_texts', granted, version: REQUIRED_CONSENT_VERSION } });
+  async function fill(context, csrf, list) {
+    const call = async (method, url, data, headers = {}) => { const r = await context.request.fetch(base + '/api/me/library' + url, { method, data, headers: { 'X-LP-CSRF': csrf, ...headers } }); if (!r.ok()) throw Error(url + ' ' + r.status() + ' ' + await r.text()); return r.json(); };
+    const { scanId } = await call('POST', '/scans', { sourceId: randomUUID(), kind: 'folder', name: 'Книги' });
+    await call('POST', `/scans/${scanId}/files`, { files: list.map(b => ({ key: sha('key' + b.sha), sha: b.sha, folder: '', meta: b.meta })) });
+    for (const b of list) await call('PUT', `/scans/${scanId}/books/${b.sha}`, zlib.gzipSync(JSON.stringify({ pages: b.pages })), { 'Content-Type': 'application/octet-stream' });
+    await call('POST', `/scans/${scanId}/finish`, {});
+  }
+  return { base, stop, owner, learner, consent, fill, log: () => log };
+}
+module.exports = { start, books, sha, H };

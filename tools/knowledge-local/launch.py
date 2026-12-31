@@ -14,7 +14,7 @@ import sys
 import threading
 import webbrowser
 
-SITE = 'https://linguistpro.kolosei.com/knowledge.html'
+SITE = 'https://linguistpro.kolosei.com/knowledge-classic.html'
 RIVOK_FILE = 'heb_rivok.traineddata'
 RIVOK_SHA256 = '48119fd81f779b3644103b5726f7e08bedfd33cc7f34fa33e13d8cc13ec56d3e'
 LANG = ('ru', 'en', 'he')
@@ -532,7 +532,7 @@ class Window:
                               state='readonly', width=5).pack(side=self.side)
             self.line(c, self.t('ocrHelp'), 'small')
         self.button(self.footer, 'start', self.start, True)
-        self.button(self.row(c), 'setup', lambda: webbrowser.open_new_tab(SITE.replace('.html', '-setup.html')))
+        self.button(self.row(c), 'setup', lambda: webbrowser.open_new_tab(SITE.replace('-classic.html', '-setup.html')))
 
     def running_view(self):
         c = self.card()

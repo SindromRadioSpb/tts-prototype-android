@@ -11,6 +11,7 @@ const { createSearch } = require('./search');
 const { createReading } = require('./reading');
 const { createPortions } = require('./portions');
 const { createOrdersRepo } = require('../assistant/ordersRepo');
+const { REQUIRED_CONSENT_VERSION } = require('../db/learnerArtifactsRepo');
 
 const gunzip = promisify(zlib.gunzip);
 const GB = 1024 ** 3, MB = 1024 ** 2;
@@ -93,7 +94,7 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
   // The home screen explains itself when the person keeps no texts in the account; everything else needs that consent.
   route('get', '/home', session, async (user, req, res) => {
     const dot = req.library.user.role === 'owner';
-    if (!(await artifacts.hasConsentVersioned(user))?.ok) return { consent: false, dot, reading: null, lessons: [], shelves: [], total: 0, upload: null };
+    if (!(await artifacts.hasConsentVersioned(user))?.ok) return { consent: false, consentVersion: REQUIRED_CONSENT_VERSION, dot, reading: null, lessons: [], shelves: [], total: 0, upload: null };
     search.warm();
     const body = { ok: true, consent: true, dot, lessons: await portions.lessons(user), ...await reading.home(user) };
     // Browsers send "no-cache" beside their own If-None-Match, so the comparison is made here.

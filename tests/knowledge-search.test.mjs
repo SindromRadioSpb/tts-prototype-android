@@ -107,3 +107,14 @@ test('shipped paradigms extend queries without changing the index or disclosing 
     assert.ok(rank(plan(query),{text}), query);
   }
 });
+
+test('a word of the query is found with its attached prefixes, below the same word on its own', () => {
+  for (const [query, text, found] of [['קונה','חיכה לקונה הראשון','לקונה'],['רחוב','ראיתי אותו ברחוב','ברחוב'],['בית','הלך לבית הישן','לבית'],
+    ['רחוב','ושברחוב השקט','ושברחוב'],['שָׁלוֹם','בְּשָׁלוֹם','בְּשָׁלוֹם']]) {
+    const hit = rank(plan(query), { text });
+    assert.ok(hit, query + ' ' + text);
+    assert.equal(text.slice(hit.start, hit.end), found);
+    assert.ok(rank(plan(query), { text: query }).score > hit.score);
+  }
+  for (const [query, text] of [['שיר','לשיר'],['ספר','לספר'],['שָׁלוֹם','בְּשִׁלּוּם'],['חם','לחם'],['"קונה"','לקונה']]) assert.equal(rank(plan(query), { text }), null, query + ' ' + text);
+});

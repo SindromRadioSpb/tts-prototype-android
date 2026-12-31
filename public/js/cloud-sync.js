@@ -114,7 +114,17 @@
     _meShared = null;
     try { await jfetch("POST", "/api/auth/logout"); } catch (_) {}
     setCsrf(null);notifySessionChange();
+    forgetLibrary();
     return { ok: true };
+  }
+  // «Моя библиотека» keeps the last books on the device for the person who is signed in, and for nobody else.
+  function forgetLibrary() {
+    try {
+      var user = localStorage.getItem("lp.library.user");
+      if (!user) return;
+      localStorage.removeItem("lp.library.user");
+      indexedDB.deleteDatabase("lp-library-" + user);
+    } catch (_) {}
   }
 
   // ── upload ───────────────────────────────────────────────────────────────

@@ -416,6 +416,11 @@ app.use((req, res, next) => {
     ? "camera=(), microphone=(self), geolocation=(), browsing-topics=(), local-network-access=(self), local-network=(self), loopback-network=(self)"
     : "camera=(), microphone=(), geolocation=(), browsing-topics=()");
   if (req.path === '/knowledge.html') {
+    // «Моя библиотека»: books come from the account only. Inline styles and data: pictures belong to the look and the word card.
+    // Dicta is the word card's «в контексте» reading: one sentence, and only after the person has agreed to it in the card.
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self' https://nakdan-5-1.loadbalancer.dicta.org.il; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'");
+  } else if (req.path === '/knowledge-classic.html') {
     res.setHeader('Referrer-Policy','no-referrer');
     res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=(), local-network-access=(self), local-network=(self), loopback-network=(self)');
     res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self' http://127.0.0.1:47839; img-src 'self' blob:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'");
@@ -1421,7 +1426,7 @@ app.use("/mockups", express.static(path.join(__dirname, "mockups")));
 const SHELL_INTEGRITY_PATHS = [
   "/js/assistant-studio.js?v=1140",
   "/tutor-connect.html",
-  "/js/cloud-sync.js?v=1098",
+  "/js/cloud-sync.js?v=1150",
   "/js/personal-corrections.js?v=1040",
   "/js/dot-corpora-owner.js?v=946",
   "/css/tutor-connect.css?v=1",
@@ -1721,7 +1726,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/world-engine.js?v=908",
   "/js/world-render.js?v=856",
   "/css/world-skin.css?v=908",
-  "/js/app-nav.js?v=1142",
+  "/js/app-nav.js?v=1150",
   "/css/lp-gouache.css?v=1139",
   "/js/lp-gouache.js?v=907",
   "/js/app-footer.js?v=669",

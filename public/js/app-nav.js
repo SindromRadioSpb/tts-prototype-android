@@ -68,7 +68,7 @@
   function currentId() {
     var loc = window.location || {};
     var p = String(loc.pathname || "/");
-    if (p === "/knowledge.html") return "knowledge";
+    if (p === "/knowledge.html" || p === "/knowledge-classic.html") return "knowledge";
     if (p === "/mediatheque.html") return "mediatheque";
     if (p === "/assistant.html") return "assistant";
     if (p === "/practice.html") return "practice";

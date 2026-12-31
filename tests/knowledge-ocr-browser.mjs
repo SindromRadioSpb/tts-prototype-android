@@ -53,7 +53,7 @@ try {
   });
   const page = await context.newPage();
   page.on("pageerror",e => console.error(e.message));
-  await page.goto(origin + "/knowledge.html");
+  await page.goto(origin + "/knowledge-classic.html");
   await page.locator("#pickFiles").waitFor();
   const select = async id => {
     const event = page.waitForEvent("filechooser");

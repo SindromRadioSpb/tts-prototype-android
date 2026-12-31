@@ -29,7 +29,7 @@ process.on('message', args => {
 const Response = require('node:http').ServerResponse;
 const setHeader = Response.prototype.setHeader;
 Response.prototype.setHeader = function(name,value) {
-  if (fixturePort && name.toLowerCase()==='content-security-policy' && this.req?.url==='/knowledge.html') {
+  if (fixturePort && name.toLowerCase()==='content-security-policy' && this.req?.url==='/knowledge-classic.html') {
     value = value.replace('http://127.0.0.1:47839','http://127.0.0.1:'+fixturePort);
   }
   return setHeader.call(this,name,value);
@@ -77,7 +77,7 @@ async function main(){
   const p=await context.newPage();
   p.setDefaultTimeout(40000);
   p.on('pageerror',()=>violations.push('application-error'));
-  await p.goto(base+'/knowledge.html');
+  await p.goto(base+'/knowledge-classic.html');
   await p.click('#enginePC');
   const stamp=Date.now();
   active=true;

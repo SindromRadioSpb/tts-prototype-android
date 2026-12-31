@@ -34,7 +34,7 @@ test('catalogue imports quoted UTF-8 rows, filters non-catalog fields and valida
   assert.throws(()=>csvRows('title\n"no end'),/csv/);
 });
 test('every knowledge page static label and local storage warning has three locales',async()=>{
-  const html=await readFile(new URL('../public/knowledge.html',import.meta.url),'utf8');
+  const html=await readFile(new URL('../public/knowledge-classic.html',import.meta.url),'utf8');
   for(const lang of languages){
     const translate=translator(lang);
     for(const [,key] of html.matchAll(/data-t="([^"]+)"/g))assert.notEqual(translate(key),key);

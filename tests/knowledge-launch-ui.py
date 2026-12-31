@@ -248,7 +248,7 @@ class WindowContract(unittest.TestCase):
             launch.assert_called_once()
             session.remote.enable.assert_not_called()
             window.open_library()
-            browser.open_new_tab.assert_called_once_with('https://linguistpro.kolosei.com/knowledge.html?pc=1')
+            browser.open_new_tab.assert_called_once_with('https://linguistpro.kolosei.com/knowledge-classic.html?pc=1')
             window.toggle()
             window.poll()
             session.library.operate.assert_called_once_with('pause', {})
