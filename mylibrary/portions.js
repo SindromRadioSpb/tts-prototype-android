@@ -29,8 +29,8 @@ function createPortions({ db, store, artifacts, repos, now = () => new Date().to
 
   const rowsOf = (userId, sha) => all(`SELECT p.*,o.status,o.last_error,o.lease_until,o.executor,o.result_key,
       EXISTS(SELECT 1 FROM learner_artifacts a WHERE a.user_id=p.user_id AND a.kind='text_bundle' AND a.artifact_key='assistant:'||p.order_id) here
-    FROM library_portions p JOIN assistant_orders o ON o.order_id=p.order_id WHERE p.user_id=? ${sha ? 'AND p.sha=?' : ''} ORDER BY p.sha,p.ordinal`, sha ? [userId, sha] : [userId]);
-  const courseOf = async (userId, sha) => (await all('SELECT * FROM library_courses WHERE user_id=? AND sha=?', [userId, sha]))[0];
+    FROM library_portions p JOIN assistant_orders o ON o.order_id=p.order_id WHERE p.scope='follow' AND p.user_id=? ${sha ? 'AND p.sha=?' : ''} ORDER BY p.sha,p.ordinal`, sha ? [userId, sha] : [userId]);
+  const courseOf = async (userId, sha) => (await all("SELECT * FROM library_courses WHERE scope='follow' AND user_id=? AND sha=?", [userId, sha]))[0];
   const isReady = r => r.status === 'READY' || r.status === 'RECEIVED';
   const statusOf = r => isReady(r) ? 'ready' : r.status === 'TAKEN' && r.lease_until > now() ? 'taken' : ['QUEUED', 'TAKEN'].includes(r.status) ? 'queued' : 'failed';
 
@@ -228,7 +228,7 @@ function createPortions({ db, store, artifacts, repos, now = () => new Date().to
   });
   async function progress(userId, orderId, { row, rows } = {}) {
     if (!Number.isInteger(row) || !Number.isInteger(rows) || rows < 1 || row < 0 || row > rows) throw fail('PLACE_INVALID');
-    const [p] = await all('SELECT * FROM library_portions WHERE user_id=? AND order_id=?', [userId, String(orderId)]);
+    const [p] = await all('SELECT * FROM library_portions WHERE scope=\'follow\' AND user_id=? AND order_id=?', [userId, String(orderId)]);
     if (!p) throw fail('LESSON_NOT_FOUND');
     const percent = Math.round(100 * row / rows);
     await run('UPDATE library_portions SET progress=MAX(progress,?) WHERE order_id=?', [percent, p.order_id]);
@@ -253,7 +253,7 @@ function createPortions({ db, store, artifacts, repos, now = () => new Date().to
       await repos[r.executor].dropParts(userId, r.order_id);
       await run('DELETE FROM library_portions WHERE order_id=?', [r.order_id]);
     }
-    await run(`DELETE FROM library_courses WHERE user_id=?${sha ? ' AND sha=?' : ''}`, sha ? [userId, sha] : [userId]);
+    await run(`DELETE FROM library_courses WHERE scope='follow' AND user_id=?${sha ? ' AND sha=?' : ''}`, sha ? [userId, sha] : [userId]);
   }
 
   return { order, state, cancel, retry, advance, progress, lessons, forget };

@@ -14,6 +14,7 @@ const { createDevices } = require('./devices');
 const { createSearch } = require('./search');
 const { createReading } = require('./reading');
 const { createPortions } = require('./portions');
+const { createBookPlan } = require('./bookPlan');
 const { createOriginals, PART_BYTES } = require('./originals');
 const { createPageImages } = require('./pageImages');
 const { createPageCut } = require('./pageCut');
@@ -45,6 +46,8 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
   // Orders of dot live beside the orders of the person's own assistant and never mix with them.
   const repos = { dot: createOrdersRepo({ db, executor: 'dot', now }), assistant: createOrdersRepo({ db, now }) };
   const portions = createPortions({ db, store, artifacts, repos, now, nextLook, connected });
+  // The owner's dot goes through whole books; everyone else's assistant goes portion by portion after the reader.
+  const plan = createBookPlan({ db, store, artifacts, repo: repos.dot, now, nextLook });
   const reading = createReading({ db, store, now, portions });
   // The files themselves: only where there is a place for them.
   const originals = box && createOriginals({ db, store, box, now }), images = originals && createPageImages({ originals, dir: pagesDir, render });
@@ -167,16 +170,32 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
   const reader = consented(session), writer = consented(change), number = v => v === undefined ? undefined : Number(v);
   route('get', '/shelves/:id', reader, (user, req) => reading.shelf(user, req.params.id, { sort: req.query.sort, offset: number(req.query.offset) }));
   route('get', '/books/:sha', reader, async (user, req) => ({
-    ...await reading.book(user, req.params.sha, { n: number(req.query.n), anchor: req.query.anchor }), order: await portions.state(user, req.params.sha),
+    ...await reading.book(user, req.params.sha, { n: number(req.query.n), anchor: req.query.anchor }), order: await orderState(req),
     original: originals ? await originals.state(user, req.params.sha) : null }));
   route('get', '/books/:sha/pages', reader, (user, req) => reading.pages(user, req.params.sha, { from: number(req.query.from), count: number(req.query.count) }));
+  const isOwner = req => req.library.user.role === 'owner';
+  const orderState = req => (isOwner(req) ? plan : portions).state(req.library.user.id, req.params.sha);
+  const forOwner = who => async (req, res) => { const auth = await who(req, res); if (auth && auth.user.role !== 'owner') throw fail('BOOK_NOT_FOUND'); return auth; };
   route('put', '/books/:sha/place', writer, (user, req) => reading.setPlace(user, req.params.sha, req.body || {}));
 
-  route('delete', '/books/:sha', writer, async (user, req) => { await uploads.remove(user, req.params.sha); await portions.forget(user, req.params.sha); });
+  route('delete', '/books/:sha', writer, async (user, req) => { await uploads.remove(user, req.params.sha); await portions.forget(user, req.params.sha); await plan.forget(user, req.params.sha); });
 
   // «Сделать учебной»: one press, and the book goes on by itself while it is being read.
-  route('get', '/books/:sha/order', reader, async (user, req) => ({ order: await portions.state(user, req.params.sha) }));
-  route('post', '/books/:sha/order', writer, async (user, req) => ({ order: await portions.order(req.library.user, req.params.sha) }));
+  route('get', '/books/:sha/order', reader, async (user, req) => ({ order: await orderState(req) }));
+  route('post', '/books/:sha/order', writer, async (user, req) => {
+    const { sha } = req.params, { scope, from, to } = req.body || {};
+    if (!isOwner(req)) await portions.order(req.library.user, sha);
+    else if (scope === 'pages') await plan.orderPages(user, sha, from, to);
+    else await plan.orderBook(user, sha);
+    return { order: await orderState(req) };
+  });
+  // The study book of the owner: its size before the order, what is ready, what waits and what was left out.
+  route('get', '/books/:sha/volume', forOwner(reader), async (user, req) => ({ volume: await plan.volume(user, req.params.sha) }));
+  route('get', '/books/:sha/lessons', forOwner(reader), async (user, req) => ({ course: await plan.contents(user, req.params.sha) }));
+  route('post', '/books/:sha/order/stop', forOwner(writer), async (user, req) => ({ course: await plan.stop(user, req.params.sha) }));
+  route('post', '/books/:sha/order/resume', forOwner(writer), async (user, req) => ({ course: await plan.resume(user, req.params.sha) }));
+  route('post', '/books/:sha/order/parts/:orderId/retry', forOwner(writer), async (user, req) => ({ course: await plan.retry(user, req.params.sha, req.params.orderId) }));
+  route('post', '/books/:sha/order/parts/:orderId/force', forOwner(writer), async (user, req) => ({ course: await plan.force(user, req.params.sha, req.params.orderId, req.body?.index) }));
   route('post', '/books/:sha/order/cancel', writer, async (user, req) => ({ order: await portions.cancel(user, req.params.sha) }));
   route('post', '/books/:sha/order/retry', writer, async (user, req) => ({ order: await portions.retry(user, req.params.sha) }));
   route('post', '/lessons/:orderId/progress', writer, async (user, req) => { await portions.progress(user, req.params.orderId, req.body || {}); });
@@ -200,6 +219,7 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
     await images?.forget(userId);
     await store.remove(userId);
     await portions.forget(userId);
+    await plan.forget(userId);
   }
   route('delete', '', change, async (user, req) => {
     if (req.body?.confirm !== 'DELETE') throw fail('CONFIRM_REQUIRED');
@@ -221,7 +241,7 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
     finally { sweeping = false; }
   }
 
-  return { originals, images, cutPages, sweepOriginals, store, uploads, search, portions, repos, forget, sweepRevoked, session, change, consented, route };
+  return { originals, images, cutPages, sweepOriginals, store, uploads, search, portions, plan, repos, forget, sweepRevoked, session, change, consented, route };
 }
 
 module.exports = { install, HTTP, TYPES };

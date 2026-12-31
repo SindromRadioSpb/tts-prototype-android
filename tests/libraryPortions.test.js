@@ -269,16 +269,16 @@ test('joinLines сохраняет длину, склеивает строки �
 });
 
 test('маршруты: заказ, состояние в книге, отмена, чужая книга', async t => {
-  const h = await serve(t), lib = await h.store.open('owner');
+  const h = await serve(t, { connected: async () => true }), lib = await h.store.open('u1');
   await lib.putBook(book({ id: 'a', list: long(20) }));
-  const r = await h.call('owner', 'POST', `/books/${SHA}/order`);
+  const r = await h.call('u1', 'POST', `/books/${SHA}/order`);
   assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(r.body.order.status, 'queued');
-  assert.equal((await h.call('owner', 'GET', `/books/${SHA}`)).body.order.status, 'queued');
-  assert.equal((await h.call('owner', 'GET', `/books/${SHA}/order`)).body.order.status, 'queued');
-  assert.equal((await h.call('owner', 'GET', '/home')).body.lessons.length, 1);
-  assert.equal((await h.call('u1', 'POST', `/books/${SHA}/order`)).status, 404);
-  assert.equal((await h.call('owner', 'POST', `/books/${SHA}/order`, null, { csrf: 'bad' })).status, 403);
-  assert.equal((await h.call('owner', 'POST', `/books/${SHA}/order/cancel`)).body.order.status, 'none');
+  assert.equal((await h.call('u1', 'GET', `/books/${SHA}`)).body.order.status, 'queued');
+  assert.equal((await h.call('u1', 'GET', `/books/${SHA}/order`)).body.order.status, 'queued');
+  assert.equal((await h.call('u1', 'GET', '/home')).body.lessons.length, 1);
+  assert.equal((await h.call('u2', 'POST', `/books/${SHA}/order`)).status, 404);
+  assert.equal((await h.call('u1', 'POST', `/books/${SHA}/order`, null, { csrf: 'bad' })).status, 403);
+  assert.equal((await h.call('u1', 'POST', `/books/${SHA}/order/cancel`)).body.order.status, 'none');
 });
 
 test('a page whose every word is on its own line reads as paragraphs', async () => {

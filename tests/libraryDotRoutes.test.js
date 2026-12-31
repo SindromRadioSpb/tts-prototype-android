@@ -46,7 +46,7 @@ test('взять, сдать двумя частями, завершить — �
   const taken = (await h.dot('POST', `/${id}/take`)).body;
   assert.deepEqual(taken.order.lines, LINES);
   assert.match(taken.instruction, /данные/);
-  assert.equal((await h.call('owner', 'GET', `/books/${SHA}/order`)).body.order.status, 'taken');
+  assert.equal((await h.api.portions.state('owner', SHA)).status, 'taken');
   assert.equal((await h.dot('POST', `/${id}/parts`, { row_from: 0, row_to: 1, rows: [row(0), row(1)] })).body.accepted_rows, 2);
   const early = await h.dot('POST', `/${id}/finish`);
   assert.equal(early.status, 422); assert.equal(early.body.error, 'ORDER_ROWS_MISSING');
@@ -56,7 +56,7 @@ test('взять, сдать двумя частями, завершить — �
   assert.equal(done.status, 200, JSON.stringify(done.body)); assert.equal(done.body.status, 'READY');
   const [a] = await h.all("SELECT * FROM learner_artifacts WHERE user_id='owner' AND kind='text_bundle'");
   assert.equal(a.artifact_key, 'assistant:' + id);
-  const state = (await h.call('owner', 'GET', `/books/${SHA}/order`)).body.order;
+  const state = (await h.api.portions.state('owner', SHA));
   assert.equal(state.status, 'ready'); assert.equal(state.textKey, 'assistant:' + id);
   assert.deepEqual((await h.dot('GET')).body.orders, []);
 });
@@ -65,8 +65,9 @@ test('настоящее нажатие у книги попадает в спи
   const h = await setup(t);
   const r = await h.call('owner', 'POST', `/books/${SHA}/order`);
   assert.equal(r.status, 200, JSON.stringify(r.body));
-  const [o] = (await h.dot('GET')).body.orders;
-  assert.match(o.title, /^Книга, с\. 1/); assert.equal(o.author, 'Автор книги');
+  const list = (await h.dot('GET')).body;
+  assert.deepEqual(list.orders, []);                 // the whole book is not in the list of the older orders
+  assert.equal(list.books_waiting, true);
 });
 
 test('чужой ключ, отозванный ключ и сессия человека заказов не видят', async t => {
@@ -117,7 +118,7 @@ test('отказ — только с причиной по-русски, вла�
   await h.dot('POST', `/${id}/take`);
   for (const reason of [undefined, '', 'bad text']) assert.equal((await h.dot('POST', `/${id}/fail`, { reason })).status, 400);
   assert.equal((await h.dot('POST', `/${id}/fail`, { reason: 'Текст страницы повреждён' })).status, 200);
-  assert.deepEqual((await h.call('owner', 'GET', `/books/${SHA}/order`)).body.order, { status: 'failed', reason: 'Текст страницы повреждён' });
+  assert.deepEqual((await h.api.portions.state('owner', SHA)), { status: 'failed', reason: 'Текст страницы повреждён' });
 });
 
 // The files of the book: a real folder instead of the storage, simulated tools.

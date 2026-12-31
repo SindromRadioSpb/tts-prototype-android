@@ -1,0 +1,20 @@
+-- Finished study books are lost with library_lessons: keep a copy of the table first.
+DROP TABLE library_lesson_marks;
+DROP TABLE library_lessons;
+DROP TABLE library_page_requests;
+DELETE FROM library_portions WHERE scope<>'follow';
+DELETE FROM library_courses WHERE scope<>'follow';
+ALTER TABLE library_portions DROP COLUMN place_at;
+ALTER TABLE library_portions DROP COLUMN place_row;
+ALTER TABLE library_portions DROP COLUMN finished_at;
+ALTER TABLE library_portions DROP COLUMN forced;
+ALTER TABLE library_portions DROP COLUMN fixed;
+ALTER TABLE library_portions DROP COLUMN rows;
+ALTER TABLE library_portions DROP COLUMN skipped_json;
+ALTER TABLE library_portions DROP COLUMN scope;
+ALTER TABLE library_courses DROP COLUMN terms_json;
+ALTER TABLE library_courses DROP COLUMN chars_total;
+ALTER TABLE library_courses DROP COLUMN rows_total;
+ALTER TABLE library_courses DROP COLUMN done;
+ALTER TABLE library_courses DROP COLUMN ordered_at;
+ALTER TABLE library_courses DROP COLUMN scope;
