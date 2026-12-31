@@ -235,6 +235,20 @@ async function sftp(t) {
 }
 test('SFTP: файл из трёх частей виден только после сверки', t => throughParts(t, sftp).then(() => {}));
 test('SFTP: повтор и пропуск части', t => repeated(t, sftp));
+test('настройки хранилища: нет файла или он неполный — хранилища нет', async t => {
+  const f = await folder(t), file = path.join(f.dir, 'library-box.json'), { openBox } = require('../mylibrary/box');
+  assert.equal(openBox(file), null);
+  fs.writeFileSync(file, '{ "host": "h"'); assert.equal(openBox(file), null);
+  fs.writeFileSync(file, JSON.stringify({ host: 'h', user: 'u', hostKey: 'k' })); assert.equal(openBox(file), null, 'без ключа');
+  fs.writeFileSync(path.join(f.dir, 'library-box'), 'key'); assert.equal(typeof openBox(file).append, 'function');
+});
+test('раз в неделю всё сверяется само', async t => {
+  const h = await setup(t), body = randomBytes(10), file = await h.add(body);
+  await h.o.wanted('owner', [file]); await h.send(h.o, file, body);
+  fs.rmSync(path.join(h.dir, fs.readdirSync(h.dir, { recursive: true }).find(n => n.endsWith(file.sha))));
+  h.later(6); await h.o.sweep(); assert.ok(await h.o.state('owner', file.sha));
+  h.later(2); await h.o.sweep(); assert.equal(await h.o.state('owner', file.sha), null);
+});
 test('SFTP: обрыв связи чинится одним повтором, список и удаление работают', async t => {
   const s = await sftp(t);
   await s.box.append('a/b/one', 0, Buffer.from('12345'));

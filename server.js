@@ -3146,6 +3146,8 @@ const libraryApi = require("./mylibrary/routes").install(app, {
   connectLimiter: makeRateLimiter({ windowMs: 60_000, max: 60, name: "my-library-connect" }),
   nextLook: async (ms) => require("./news/harvest/newsEditions").nextLook(await newsStore().harvester.loadSchedule(), ms),
   connected: async (userId) => (await assistantApi.oauth.connections(userId)).length > 0,
+  // The files of the owner's books (spec 2026-12-31-library-originals-design); without this file there are none.
+  box: require("./mylibrary/box").openBox(path.join(DATA_DIR, "keys", "library-box.json")),
 });
 // Waking takes the search some seconds: it is done once the start is over, not when somebody asks.
 setTimeout(() => { if (fs.existsSync(path.join(DATA_DIR, "library"))) libraryApi.search.warm().catch(() => {}); }, 45 * 1000).unref();
@@ -4639,6 +4641,7 @@ async function opsSweepTick() {
       const pr = await laRepo.pruneTombstones(180);
       const rc = await laRepo.reconcileRevokedPurges();
       await libraryApi.sweepRevoked();
+      libraryApi.sweepOriginals();   // reads the box for minutes once a week; nothing here waits for it
       // S1 — production-rebuild derived-меты (краш-окно put'а / пропуски backfill'а)
       const rm = await laRepo.reconcileArtifactMeta(200);
       // Exposure-леджер (мигр. 053): TTL-прюнинг метаданных прочитанных окон (заявлен в карте гранта)

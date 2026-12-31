@@ -13,3 +13,5 @@ CREATE TABLE IF NOT EXISTS library_originals (
   verified_at TEXT,
   PRIMARY KEY (user_id, sha)
 );
+-- How many book-like files the computer has seen beside its catalogue: they are only counted, never sent.
+ALTER TABLE library_devices ADD COLUMN unlisted INTEGER;

@@ -46,6 +46,109 @@ test('архивная бомба обрывается', async t => {
   assert.equal((await h.call('u1', 'PUT', `/scans/${scanId}/books/${A.sha}`, Buffer.from('not gzip'))).status, 400);
 });
 
+// ---- the files themselves ----
+const { createHash, randomBytes } = require('node:crypto');
+const { createFolderBox } = require('../mylibrary/box');
+const fs = require('node:fs');
+const path = require('node:path');
+async function withFile(t, { format = 'pdf', body = randomBytes(500), box: change = b => b } = {}) {
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'lp-box-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const real = createFolderBox(dir), h = await serve(t, { box: change(real) }), hash = createHash('sha256').update(body).digest('hex');
+  await (await h.store.open('owner')).putBook({ ...A, sha: hash, meta: { ...A.meta, format } });
+  await h.run("INSERT INTO library_devices(device_id,user_id,label,key_sha256,created_at) VALUES('d1','owner','ПК',?,'2026-12-31')",
+    [createHash('sha256').update('lpl_' + 'k'.repeat(43)).digest('hex')]);
+  const pc = (method, url, data) => h.call(null, method, url, data, { headers: { authorization: 'Library lpl_' + 'k'.repeat(43) } });
+  const send = async () => {
+    const asked = await pc('POST', '/originals/wanted', { files: [{ sha: hash, bytes: body.length, format }], unlisted: 12 });
+    assert.deepEqual(asked.body, { ok: true, missing: [{ sha: hash, offset: 0 }], first: [] }, JSON.stringify(asked));
+    return pc('PUT', `/originals/${hash}?offset=0&total=${body.length}`, body);
+  };
+  const file = (user, headers = {}) => fetch(`${h.base}/api/me/library/books/${hash}/original`, { headers: { ...(user ? { 'x-test-user': user } : {}), ...headers } });
+  return { ...h, dir, hash, body, pc, send, file };
+}
+
+test('оригинал приходит с компьютера и открывается только владельцу', async t => {
+  const h = await withFile(t);
+  assert.equal((await h.call('owner', 'GET', '/books/' + h.hash)).body.original, null);
+  assert.deepEqual((await h.call('owner', 'GET', '/home')).body.originals, { ready: 0, total: 1, seenAt: null, unlisted: null });
+  const sent = await h.send();
+  assert.deepEqual([sent.status, sent.body], [200, { ok: true, offset: 500, ready: true }]);
+  assert.deepEqual((await h.call('owner', 'GET', '/books/' + h.hash)).body.original, { bytes: 500, format: 'pdf' });
+  const { originals } = (await h.call('owner', 'GET', '/home')).body;
+  assert.deepEqual({ ...originals, seenAt: !!originals.seenAt }, { ready: 1, total: 1, seenAt: true, unlisted: 12 });
+  const r = await h.file('owner');
+  assert.equal(r.status, 200);
+  assert.deepEqual(Buffer.from(await r.arrayBuffer()), h.body);
+  assert.equal(r.headers.get('content-length'), '500');
+  assert.equal(r.headers.get('content-type'), 'application/pdf');
+  assert.match(r.headers.get('content-disposition'), /^attachment; filename="book\.pdf"; filename\*=UTF-8''/);
+  assert.equal(r.headers.get('content-security-policy'), 'sandbox');
+  assert.equal(r.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(r.headers.get('cache-control'), 'private, no-store');
+  assert.equal((await h.file('u1')).status, 404);
+  assert.equal((await h.file(null)).status, 401);
+  assert.equal((await h.file(null, { authorization: 'Library lpl_' + 'k'.repeat(43) })).status, 401, 'ключ компьютера не читает');
+  assert.equal((await h.call('u1', 'GET', '/home')).body.originals, null);
+});
+
+test('оригинал: части файла, HTML только вложением, плохой диапазон', async t => {
+  const h = await withFile(t, { format: 'html', body: Buffer.from('<script>alert(1)</script>'.repeat(20)) });
+  await h.send();
+  const part = await h.file('owner', { range: 'bytes=0-99' });
+  assert.equal(part.status, 206);
+  assert.equal(part.headers.get('content-range'), 'bytes 0-99/500');
+  assert.deepEqual(Buffer.from(await part.arrayBuffer()), h.body.subarray(0, 100));
+  assert.deepEqual(Buffer.from(await (await h.file('owner', { range: 'bytes=490-' })).arrayBuffer()), h.body.subarray(490));
+  assert.deepEqual(Buffer.from(await (await h.file('owner', { range: 'bytes=-5' })).arrayBuffer()), h.body.subarray(495));
+  const bad = await h.file('owner', { range: 'bytes=600-' });
+  assert.deepEqual([bad.status, bad.headers.get('content-range')], [416, 'bytes */500']);
+  assert.equal(part.headers.get('content-type'), 'application/octet-stream');
+  assert.match(part.headers.get('content-disposition'), /^attachment/);
+});
+
+test('оригиналы принимает только ключ компьютера', async t => {
+  const h = await withFile(t), files = [{ sha: h.hash, bytes: 500, format: 'pdf' }];
+  assert.equal((await h.call('owner', 'POST', '/originals/wanted', { files })).status, 401);
+  assert.equal((await h.call('owner', 'PUT', `/originals/${h.hash}?offset=0&total=500`, h.body)).status, 401);
+  await h.pc('POST', '/originals/wanted', { files });
+  const late = await h.pc('PUT', `/originals/${h.hash}?offset=100&total=500`, h.body.subarray(100));
+  assert.deepEqual([late.status, late.body], [409, { ok: false, error: 'ORIGINAL_OFFSET', offset: 0 }]);
+  assert.equal((await h.pc('PUT', `/originals/${h.hash}?offset=0&total=500`, randomBytes(500))).status, 422);
+  assert.equal((await h.pc('PUT', `/originals/${h.hash}?offset=0&total=500`, Buffer.alloc(8 * 1024 * 1024 + 1))).status, 413);
+});
+
+test('хранилище не отвечает: текст книги открывается, оригинал честно недоступен', async t => {
+  let down = false;
+  const offline = () => { throw Object.assign(new Error('storage.example 10.0.0.1'), { code: 'BOX_OFFLINE' }); };
+  const lines = [];
+  for (const k of ['log', 'warn', 'error', 'info']) t.mock.method(console, k, (...a) => lines.push(a.map(String).join(' ')));
+  const h = await withFile(t, { box: b => new Proxy(b, { get: (o, k) => down && k !== 'close' ? async () => offline() : o[k] }) });
+  await h.send(); down = true;
+  const r = await h.file('owner');
+  assert.deepEqual([r.status, await r.json()], [503, { ok: false, error: 'BOX_OFFLINE' }]);
+  const open = await h.call('owner', 'GET', '/books/' + h.hash);
+  assert.equal(open.status, 200); assert.ok(open.body.leaves[0].pages[0].text);
+  assert.ok(!/storage\.example|סוד|Проверочная/.test(lines.join('\n')));
+});
+
+test('без хранилища всё как раньше', async t => {
+  const h = await serve(t);
+  await (await h.store.open('owner')).putBook(A);
+  assert.equal((await h.call('owner', 'GET', '/home')).body.originals, null);
+  assert.equal((await h.call('owner', 'GET', '/books/' + A.sha)).body.original, null);
+  assert.equal((await fetch(`${h.base}/api/me/library/books/${A.sha}/original`, { headers: { 'x-test-user': 'owner' } })).status, 404);
+  await h.api.forget('owner'); await h.api.sweepOriginals();
+});
+
+test('вместе с библиотекой уходят и оригиналы', async t => {
+  const h = await withFile(t);
+  await h.send();
+  assert.equal((await h.call('owner', 'DELETE', '', { confirm: 'DELETE' })).status, 200);
+  assert.deepEqual(fs.readdirSync(h.dir, { recursive: true, withFileTypes: true }).filter(f => f.isFile()), []);
+  assert.deepEqual(await h.all('SELECT * FROM library_originals'), []);
+});
+
 test('в журналах нет названия и текста книги, даже при сбое', async t => {
   const h = await serve(t), lines = [];
   for (const k of ['log', 'warn', 'error', 'info']) t.mock.method(console, k, (...a) => lines.push(a.map(String).join(' ')));

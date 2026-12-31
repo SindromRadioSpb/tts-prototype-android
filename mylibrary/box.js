@@ -176,4 +176,13 @@ function createSftpBox({ host, port = 23, user, key, hostKey }) {
   };
 }
 
-module.exports = { createFolderBox, createSftpBox };
+// Written once on the server beside its key; no file means the site keeps no originals.
+function openBox(file) {
+  try {
+    const { host, port, user, hostKey } = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (![host, user, hostKey].every(v => typeof v === 'string' && v)) return null;
+    return createSftpBox({ host, port, user, hostKey, key: fs.readFileSync(file.replace(/\.json$/, '')) });
+  } catch (_) { return null; }
+}
+
+module.exports = { createFolderBox, createSftpBox, openBox };

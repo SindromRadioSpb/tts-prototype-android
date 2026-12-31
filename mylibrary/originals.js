@@ -132,9 +132,12 @@ function createOriginals({ db, store, box, now = () => new Date().toISOString(),
       await run('UPDATE library_originals SET gone_at=? WHERE user_id=? AND gone_at IS NULL AND sha NOT IN (SELECT value FROM json_each(?))', [now(), userId, list]);
       await run('UPDATE library_originals SET gone_at=NULL WHERE user_id=? AND gone_at IS NOT NULL AND sha IN (SELECT value FROM json_each(?))', [userId, list]);
     }
+    const week = new Date(Date.parse(now()) - 7 * 24 * 3600e3).toISOString();
+    if ((await all("SELECT 1 FROM library_originals WHERE state='READY' AND verified_at<? LIMIT 1", [week])).length) await verify();
   }
   // Once a week: is everything still there, and are some of the files still themselves.
   async function verify() {
+    const at = now();
     const before = await all('SELECT user_id,sha FROM library_originals');
     const found = new Map((await box.list()).filter(f => OURS.test(f.path)).map(f => [f.path, f.size]));
     const rows = await all("SELECT * FROM library_originals WHERE state='READY'"), whole = [];
@@ -149,6 +152,7 @@ function createOriginals({ db, store, box, now = () => new Date().toISOString(),
       const [r] = whole.splice(Math.floor(Math.random() * whole.length), 1);
       if (await digest(nameOf(r.user_id, r.sha)) !== r.sha) await lose(r);
     }
+    await run("UPDATE library_originals SET verified_at=? WHERE state='READY' AND verified_at<?", [at, at]);
     const mine = new Set((await all('SELECT user_id,sha FROM library_originals')).map(r => nameOf(r.user_id, r.sha)));
     for (const p of found.keys()) if (!mine.has(p.replace(/\.part$/, ''))) await box.remove(p);
     return { checked: rows.length, lost };
