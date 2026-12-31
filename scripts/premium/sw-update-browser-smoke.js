@@ -109,7 +109,7 @@ function startProxy() {
       });
     });
     upstream.setTimeout(30000, () => upstream.destroy(new Error("SW_SMOKE_PROXY_TIMEOUT")));
-    upstream.on("error", () => { res.writeHead(502); res.end(); });
+    upstream.on("error", () => { if (!res.headersSent) res.writeHead(502); res.end(); });
     req.pipe(upstream);
   });
   return new Promise((resolve, reject) => {
