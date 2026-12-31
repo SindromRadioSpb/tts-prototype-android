@@ -290,6 +290,23 @@ async function order(browser, engine) {
   await context.close();
 }
 
+// The computer's line: how many files have come, when it was last heard, what lies outside the catalogue.
+async function computer(browser, engine) {
+  const { p, context } = await device(browser, { width: 390 });
+  const say = async originals => {
+    await p.unroute('**/api/me/library/home').catch(() => {}); await p.goto('about:blank'); await p.goto(srv.base + '/knowledge.html'); await home(p);
+    await p.route('**/api/me/library/home', async r => { const a = await r.fetch({ headers: { ...r.request().headers(), 'if-none-match': '' } }); await r.fulfill({ response: a, json: { ...await a.json(), originals } }); });
+    await p.click('#libTools .lib-icon:last-child'); await p.click('dialog >> text=Книги с компьютера'); await p.waitForSelector('.lib-device, .lib-files');
+    return p.textContent('dialog[open]');
+  };
+  const near = new Date(Date.now() - 3600e3).toISOString(), long = new Date(Date.now() - 9 * 864e5).toISOString();
+  const now = (await say({ ready: 3120, total: 6503, seenAt: near, unlisted: 1428 })).replace(/\s/g, ' ');
+  assert.match(now, /Оригиналы: 3 120 из 6 503/); assert.match(now, /Был на связи/); assert.match(now, /вне каталога: 1 428/); assert.doesNotMatch(now, /давно/); await fits(p, 'computer'); await shot(p, engine + '-26-computer');
+  assert.match(await say({ ready: 6503, total: 6503, seenAt: long, unlisted: 0 }), /давно не выходил на связь/); assert.doesNotMatch(await p.textContent('dialog[open]'), /вне каталога/);
+  assert.doesNotMatch(await say(null), /Оригиналы/);
+  await context.close();
+}
+
 async function doors(browser, engine) {
   const guest = await device(browser, { who: null });
   await guest.p.goto(srv.base + '/knowledge.html#connect=' + 'a'.repeat(64) + '&name=' + encodeURIComponent('Стол'));
@@ -322,7 +339,7 @@ async function main() {
       await filled;
       const run = async (name, step) => { if (only && !only.includes(name)) return; const at = Date.now(); try { await step(browser, engine); console.log('ok', engine, name, Date.now() - at + ' ms'); } catch (e) { problems.push(`${engine} ${name}: ${e.message.slice(0, 500)} ${e.stack.split('\n').find(l => l.includes('my-library-smoke')) || ''}`); } };
       // Reading places belong to one account, so the two engines take turns at the step that moves them.
-      await Promise.all([run('looks', looks), run('word', word), run('doors', doors), run('installed', installed), run('order', order), run('away', away), run('rules', rules), places = places.then(() => run('reading', reading)).then(() => run('original', original))]);
+      await Promise.all([run('looks', looks), run('word', word), run('doors', doors), run('computer', computer), run('installed', installed), run('order', order), run('away', away), run('rules', rules), places = places.then(() => run('reading', reading)).then(() => run('original', original))]);
     } finally { await browser.close(); }
   }));
   if (problems.length) throw Error([...new Set(problems)].join('\n'));

@@ -45,7 +45,11 @@ retry|Повторить|Try again|לנסות שוב
 loading|Открываем…|Opening…|פותחים…
 gone|Этой книги нет в библиотеке|This book is not in your library|הספר הזה אינו בספרייה
 classic|Прежний режим|Previous version|הגרסה הקודמת
-computers|Подключённые компьютеры|Connected computers|מחשבים מחוברים
+computers|Книги с компьютера|Books from the computer|ספרים מהמחשב
+filesReady|Оригиналы: {n} из {all}|Originals: {n} of {all}|קובצי מקור: {n} מתוך {all}
+filesSeen|Был на связи: {at}|Last heard from: {at}|קשר אחרון: {at}
+filesSilent|Компьютер давно не выходил на связь. Новые книги пока не приходят.|The computer has not been in touch for a while. New books are not arriving.|המחשב לא יצר קשר זמן רב. ספרים חדשים אינם מגיעים.
+filesOutside|Файлов вне каталога: {n}|Files outside the catalogue: {n}|קבצים מחוץ לקטלוג: {n}
 noComputers|Компьютеры ещё не подключены.|No computers are connected yet.|עדיין לא חוברו מחשבים.
 disconnect|Отключить|Disconnect|ניתוק
 connectTitle|Подключить этот компьютер?|Connect this computer?|לחבר את המחשב הזה?

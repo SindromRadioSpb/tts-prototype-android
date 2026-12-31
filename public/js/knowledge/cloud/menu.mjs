@@ -1,5 +1,5 @@
 import { el, button, icon, ICONS } from './dom.mjs';
-import { t, lang } from './strings.mjs';
+import { t, lang, number } from './strings.mjs';
 import { get, send } from './api.mjs';
 
 export function dialog(title, ...kids) {
@@ -9,12 +9,20 @@ export function dialog(title, ...kids) {
   document.body.append(d); d.showModal();
   return d;
 }
+const WEEK = 7 * 24 * 3600 * 1000;
+// What the program on the computer has brought: the files, when it was last heard, what its catalogue does not name.
+function files(o) {
+  if (!o?.total) return null;
+  const at = o.seenAt && new Date(o.seenAt), line = (key, values) => el('p', { text: t(key, values) });
+  return el('div', { class: 'lib-files' }, line('filesReady', { n: number(o.ready), all: number(o.total) }), o.ready < o.total && el('progress', { class: 'lib-bar', max: o.total, value: o.ready, 'aria-label': t('computers') }),
+    at && line('filesSeen', { at: new Intl.DateTimeFormat(lang, { dateStyle: 'medium', timeStyle: 'short' }).format(at) }), at && Date.now() - at > WEEK && line('filesSilent'), o.unlisted > 0 && line('filesOutside', { n: number(o.unlisted) }));
+}
 async function computers() {
   const list = el('div'), d = dialog(t('computers'), list);
   async function load() {
     try {
-      const { devices } = await get('/devices');
-      list.replaceChildren(...(devices.length ? devices.map(x => el('div', { class: 'lib-device' }, el('span', { dir: 'auto', text: x.label }), button(t('disconnect'), async e => { e.target.disabled = true; try { await send('DELETE', '/devices/' + x.id); } catch (_) {} load(); }))) : [el('p', { text: t('noComputers') })]));
+      const [{ devices }, { originals }] = await Promise.all([get('/devices'), get('/home')]), state = files(originals);
+      list.replaceChildren(...(state ? [state] : []), ...(devices.length ? devices.map(x => el('div', { class: 'lib-device' }, el('span', { dir: 'auto', text: x.label }), button(t('disconnect'), async e => { e.target.disabled = true; try { await send('DELETE', '/devices/' + x.id); } catch (_) {} load(); }))) : [el('p', { text: t('noComputers') })]));
     } catch (_) { list.replaceChildren(el('p', { text: t('failed') }), button(t('retry'), load)); }
   }
   await load();
