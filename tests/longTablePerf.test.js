@@ -29,6 +29,21 @@ test('no :has() whose subject is <html> or <body> in the shipped stylesheets', (
   assert.deepEqual(nested, []);
 });
 
+test('the word maps keep one entry per paradigm, not one per word form', () => {
+  // 3.11.1153: on a phone the entries and one-item lists of ~300 000 forms alone took ≈95 MB of a page's memory.
+  const NA = require('../public/js/notes-autogen.js');
+  const par = (id, he) => ({ pealim_id: id, pos: 'noun', binyan: '', meaning: 'm' + id, root: 'שלמ', lemma: 'שלום', cells: { a: { he: he[0] }, b: { he: he[1] } } });
+  const maps = NA.buildResolverMaps([par('1', ['שָׁלוֹם', 'שְׁלוֹמִי']), par('2', ['שָׁלוֹם', 'שְׁלוֹמוֹ'])]);
+  const lists = [...maps.formIdx.values()];
+  assert.equal(new Set(lists.flat()).size, 2);
+  const ones = lists.filter(l => l.length === 1), both = lists.filter(l => l.length === 2);
+  assert.deepEqual([ones.length, both.length], [2, 1]);
+  assert.deepEqual(both[0].map(x => x.pealim_id), ['1', '2']);
+  const same = NA.buildResolverMaps([par('1', ['שָׁלוֹם', 'שְׁלוֹמִי'])]);
+  assert.equal(new Set(same.formIdx.values()).size, 1);
+  assert.equal(new Set(same.cell.values()).size, 1);
+});
+
 test('word spans are real inline boxes, so a status colour does not re-lay out the table', () => {
   const css = read('public/css/reader-morph.css');
   assert.match(css, /\.rm-w \{ cursor: pointer; border-radius: 3px; padding-inline: \.01px; \}/);

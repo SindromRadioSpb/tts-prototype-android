@@ -221,7 +221,7 @@ def upload(folder, site, key, progress=lambda _: None, stop=None):
                         listed += [{**f, 'textSha': version} for f in by_sha[sha]]
                     missing = set()
                     for i in range(0, len(listed), 1000):
-                        missing.update(ask('POST', scan + '/files', {'files': listed[i:i + 1000]})['missing'])
+                        missing.update(ask('POST', scan + '/files', {'files': listed[i:i + 1000], 'total': total})['missing'])
                     done['books'] += len(part) - len(missing)
                     say()
                     for sha in part:

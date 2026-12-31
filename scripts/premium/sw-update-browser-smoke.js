@@ -12,7 +12,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
 const { spawn, spawnSync } = require("node:child_process");
-const { chromium } = require("playwright");
+const { chromium, webkit, devices } = require("playwright");
+// --webkit: the engine of every browser on an iPhone.
+const WEBKIT = process.argv.includes("--webkit");
 const { smokeServerEnv, SMOKE_SERVER_BOOTSTRAP, waitForSmokeServer } = require("../smoke-server-env");
 
 const ROOT = path.resolve(__dirname, "..", "..");
@@ -28,7 +30,7 @@ const CURRENT = (fs.readFileSync(path.join(ROOT, "public", "sw.js"), "utf8").mat
 if (!CURRENT) throw new Error("CACHE_VERSION not found in public/sw.js");
 const NEXT = CURRENT.replace(/(\d+)$/, (n) => String(Number(n) + 1));
 const only = (process.argv.find((a) => a.startsWith("--only=")) || "").slice(7).split(",").filter(Boolean);
-const caseIds = new Set(["A", "D", "E", "F", "G", "H", "I", "J", "K", ...["A", "E", "F", "I", "J"].flatMap(prefix => ["studio", "room", "mediatheque"].map(surface => prefix + ":" + surface))]);
+const caseIds = new Set(["A", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", ...["A", "E", "F", "I", "J"].flatMap(prefix => ["studio", "room", "mediatheque"].map(surface => prefix + ":" + surface))]);
 if (only.some(id => !caseIds.has(id))) throw new Error("SW_SMOKE_UNKNOWN_CASE");
 
 let phase = "N"; // "N" | "N+1" | "mixed"
@@ -187,7 +189,9 @@ async function waitFor(fn, timeoutMs, stepMs = 250) {
 
 async function freshContext(name) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), `lp-sw-${name}-`));
-  const ctx = await chromium.launchPersistentContext(dir, { viewport: { width: 1280, height: 800 }, timeout: 45000 });
+  // Service workers do not register in a persistent WebKit context of this Playwright.
+  const ctx = WEBKIT ? await (await webkit.launch({ timeout: 45000 })).newContext({ ...devices["iPhone 14"] })
+    : await chromium.launchPersistentContext(dir, { viewport: { width: 1280, height: 800 }, timeout: 45000 });
   const page = ctx.pages()[0] || await ctx.newPage();
   page.setDefaultTimeout(15000);
   page.setDefaultNavigationTimeout(30000);
@@ -199,14 +203,16 @@ async function freshContext(name) {
       keep(diagnostics.failedScripts, { path: new URL(response.url()).pathname, status: response.status() });
     }
   });
-  const cdp = await ctx.newCDPSession(page);
-  cdp.on("ServiceWorker.workerErrorReported", event => {
-    const error = event.errorMessage || {};
-    let source = "";
-    try { source = new URL(error.sourceURL).pathname; } catch (_) {}
-    keep(diagnostics.workerErrors, { message: String(error.errorMessage || "").slice(0, 240), source, line: error.lineNumber });
-  });
-  await bounded(cdp.send("ServiceWorker.enable"), 10000, "SW_SMOKE_CDP_TIMEOUT");
+  if (!WEBKIT) {
+    const cdp = await ctx.newCDPSession(page);
+    cdp.on("ServiceWorker.workerErrorReported", event => {
+      const error = event.errorMessage || {};
+      let source = "";
+      try { source = new URL(error.sourceURL).pathname; } catch (_) {}
+      keep(diagnostics.workerErrors, { message: String(error.errorMessage || "").slice(0, 240), source, line: error.lineNumber });
+    });
+    await bounded(cdp.send("ServiceWorker.enable"), 10000, "SW_SMOKE_CDP_TIMEOUT");
+  }
   page.__swSetupDiagnostics = () => diagnostics;
   await preDismiss(page);
   if (process.env.SW_SMOKE_DEBUG) {
@@ -445,6 +451,35 @@ async function scenarioReloadTwoTabs() {
   } finally { await bounded(ctx.close(), 15000, "SW_SMOKE_CONTEXT_CLOSE_TIMEOUT"); }
 }
 
+// L: «О LinguistPro» → «Очистить кэш» after a deploy must bring N+1, and the footer must stop
+// speaking of a newer version. M: the same with the Reading Room open in another tab.
+async function scenarioClearCache(twoTabs) {
+  const { ctx, page } = await freshContext("clear-cache");
+  try {
+    const start = await installN(page, "studio");
+    let other = null;
+    if (twoTabs) { other = await ctx.newPage(); await other.goto(BASE + SURFACES.room.url); await waitFor(async () => (await swState(other)).controller, 30000, 500); await page.bringToFront(); }
+    phase = "N+1";
+    const footer = () => bounded(page.evaluate(() => (document.querySelector(".lp-footer-version") || {}).textContent || ""), 10000, "SW_SMOKE_FOOTER_TIMEOUT").catch(() => "");
+    const seen = [];
+    await page.reload(); await page.waitForTimeout(2500);
+    seen.push({ step: "returned", html: await readVersion(page), footer: await footer() });
+    for (let i = 0; i < 2; i++) {
+      await page.evaluate(() => window.v3AboutOpen());
+      const about = await page.evaluate(() => document.getElementById("v3AboutVersion").textContent);
+      const nav = page.waitForNavigation({ timeout: 20000 }).catch(() => null);
+      await page.locator("#v3AboutClearCacheBtn").click();
+      await nav; await page.waitForTimeout(12000);
+      seen.push({ step: "cleared", about, html: await readVersion(page), footer: await footer(), sw: await swState(page) });
+    }
+    await page.reload(); await page.waitForTimeout(4000);
+    seen.push({ step: "reloaded", html: await readVersion(page), footer: await footer(), sw: await swState(page) });
+    const first = seen[1], last = seen[seen.length - 1];
+    record(`${twoTabs ? "M:clear cache with the Room in another tab" : "L:clear cache"} → N+1`, start.controlled && first.html === NEXT && first.footer.includes(NEXT) && !first.footer.includes("·")
+      && last.html === NEXT && last.footer.includes(NEXT) && !last.footer.includes("·") && !last.sw.waiting, { start, seen });
+  } finally { await bounded(ctx.close(), 15000, "SW_SMOKE_CONTEXT_CLOSE_TIMEOUT"); }
+}
+
 (async () => {
   const { child, logs } = startServer();
   let proxy = null;
@@ -468,6 +503,8 @@ async function scenarioReloadTwoTabs() {
     if (run("H")) await runCase("H", () => scenarioToastUpdate('room', true));
     for (const surface of ["studio", "room", "mediatheque"]) if (run("J") || run("J:" + surface)) await runCase("J:" + surface, () => scenarioReturnClickOnce(surface));
     if (run("K")) await runCase("K", scenarioFallbackThenSilent);
+    if (run("L")) await runCase("L", () => scenarioClearCache(false));
+    if (run("M")) await runCase("M", () => scenarioClearCache(true));
   } finally {
     if (proxy) proxy.close();
     await stopServer(child);

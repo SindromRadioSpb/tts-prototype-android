@@ -55,9 +55,9 @@ function createUploads({ store, limits, now = () => new Date().toISOString() }) 
       return { scanId };
     },
 
-    async list(userId, scanId, files, { program = false } = {}) {
+    async list(userId, scanId, files, { program = false, total } = {}) {
       const { lib, scan } = await current(userId, scanId, program);
-      if (!Array.isArray(files) || !files.length || files.length > LIST_MAX) throw fail('LIST_INVALID');
+      if (!Array.isArray(files) || !files.length || files.length > LIST_MAX || (total != null && !(Number.isSafeInteger(total) && total > 0))) throw fail('LIST_INVALID');
       const rows = files.map(f => {
         if (!f || !SHA.test(f.key) || !SHA.test(f.sha) || (f.textSha != null && !SHA.test(f.textSha))) throw fail('LIST_INVALID');
         const folder = line(f.folder, 200);
@@ -67,6 +67,7 @@ function createUploads({ store, limits, now = () => new Date().toISOString() }) 
       // The site asks by the fingerprint alone before it reads a file: a book on the shelves keeps its description.
       const missing = new Set(rows.filter(r => !r.meta && !have.has(r.sha)).map(r => r.sha)), listed = rows.filter(r => r.meta || have.has(r.sha));
       await lib.write(async (db, run) => {
+        if (total) await run('UPDATE scans SET listed=? WHERE id=?', [total, scan.id]);
         for (const r of listed) await run(`INSERT INTO files(source_id,file_key,sha,folder,scan_id,text_sha,meta_json) VALUES(?,?,?,?,?,?,?)
           ON CONFLICT(source_id,file_key) DO UPDATE SET sha=excluded.sha,folder=excluded.folder,scan_id=excluded.scan_id,text_sha=excluded.text_sha,meta_json=excluded.meta_json`,
           [scan.source_id, r.key, r.sha, r.folder, scan.id, r.textSha, JSON.stringify(r.meta || metaOf(have.get(r.sha)))]);

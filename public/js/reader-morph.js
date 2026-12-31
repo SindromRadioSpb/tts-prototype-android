@@ -1328,25 +1328,43 @@
     }
     return out;
   }
-  function _canonIndexAdd(idx, p) {
-    var push = function (k, v) { if (!k) return; if (!idx.has(k)) idx.set(k, []); idx.get(k).push(v); };
-    if (!p || /^Conjugation of/.test(p.lemma || "")) return;
-    if (p.lemma_niqqud && !/[A-Za-z]/.test(p.lemma_niqqud)) push(canonForm(p.lemma_niqqud), { p: p, slot: "BASE" });
-    var cells = p.cells || {};
-    Object.keys(cells).forEach(function (k) { if (cells[k] && cells[k].he) push(canonForm(cells[k].he), { p: p, slot: k }); });
+  // canonical form → its places. A place is one number (paradigm × 1024 + slot), unpacked when asked for:
+  // an object and a list per form took ≈33 MB on a phone.
+  function _newCanonIndex() {
+    var map = new Map(), pars = [], slots = [], slotNo = new Map();
+    var add = function (k, slot) {
+      if (!k) return;
+      var n = slotNo.get(slot); if (n === undefined) { n = slots.length; slots.push(slot); slotNo.set(slot, n); }
+      var v = (pars.length - 1) * 1024 + n, had = map.get(k);
+      if (had === undefined) map.set(k, v); else if (typeof had === "number") map.set(k, [had, v]); else had.push(v);
+    };
+    return {
+      add: function (p) {
+        if (!p || /^Conjugation of/.test(p.lemma || "")) return;
+        pars.push(p);
+        if (p.lemma_niqqud && !/[A-Za-z]/.test(p.lemma_niqqud)) add(canonForm(p.lemma_niqqud), "BASE");
+        var cells = p.cells || {};
+        Object.keys(cells).forEach(function (k) { if (cells[k] && cells[k].he) add(canonForm(cells[k].he), k); });
+      },
+      get: function (k) {
+        var v = map.get(k); if (v === undefined) return undefined;
+        return (typeof v === "number" ? [v] : v).map(function (x) { return { p: pars[Math.floor(x / 1024)], slot: slots[x % 1024] }; });
+      },
+      keys: function () { return map.keys(); },
+    };
   }
   function _canonIndex(eng) {
     if (eng.canonIdx) return eng.canonIdx;
-    var idx = new Map();
-    eng.pidMap.forEach(function (p) { _canonIndexAdd(idx, p); });
+    var idx = _newCanonIndex();
+    eng.pidMap.forEach(function (p) { idx.add(p); });
     eng.canonIdx = idx;
     return idx;
   }
   // the same index built in slices (identical result: pidMap insertion order is kept)
   async function _canonIndexAsync(eng, shouldYield, pause) {
     if (eng.canonIdx) return eng.canonIdx;
-    var idx = new Map(), n = 0, list = Array.from(eng.pidMap.values());
-    for (var i = 0; i < list.length; i++) { _canonIndexAdd(idx, list[i]); if ((++n & 63) === 0 && shouldYield()) await pause(); }
+    var idx = _newCanonIndex(), n = 0, list = Array.from(eng.pidMap.values());
+    for (var i = 0; i < list.length; i++) { idx.add(list[i]); if ((++n & 63) === 0 && shouldYield()) await pause(); }
     eng.canonIdx = idx;
     return idx;
   }

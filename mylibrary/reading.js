@@ -117,7 +117,7 @@ function createReading({ db, store, now = () => new Date().toISOString(), portio
 
   // «2 214 из 6 503»: a scan that is still bringing books in.
   async function uploading(lib) {
-    const [scan] = await lib.all(`SELECT s.id,COUNT(DISTINCT f.sha) total,COUNT(DISTINCT b.sha) done,MAX(s.started_at,COALESCE(MAX(b.added_at),'')) at
+    const [scan] = await lib.all(`SELECT s.id,MAX(COUNT(DISTINCT f.sha),s.listed) total,COUNT(DISTINCT b.sha) done,MAX(s.started_at,COALESCE(MAX(b.added_at),'')) at
       FROM scans s JOIN files f ON f.scan_id=s.id LEFT JOIN books b ON b.sha=f.sha WHERE s.finished_at IS NULL GROUP BY s.id ORDER BY at DESC LIMIT 1`);
     if (!scan || scan.done >= scan.total || Date.parse(now()) - Date.parse(scan.at) > LIVE_MS) return null;
     return { done: scan.done, total: scan.total };
