@@ -142,6 +142,45 @@ async function installed(browser, engine) {
   await context.close();
 }
 
+// One press → the helper's real channel → the lesson in the Room → half of it read → the next part → back to the place in the book.
+async function order(browser, engine) {
+  if (engine !== engines[0]) return;
+  const { p, context, user } = await device(browser, { who: 'smokeE', quiet: [/./] }), B = A;
+  await srv.consent(context, user.csrf); await srv.fill(context, user.csrf, list.slice(0, 2));
+  await p.goto(srv.base + '/knowledge.html#b/' + B.sha + '/0'); await p.click('text=Сделать учебной');
+  await p.waitForFunction(() => /подключ/i.test(document.querySelector('.lib-order').textContent));   // no helper yet
+  const ask = await srv.helper('smokeE'), posts = [];
+  p.on('request', r => { if (r.method() === 'POST' && /\/order|\/progress/.test(r.url())) posts.push(r.url().split('/library/')[1]); });
+  await p.locator('.lib-order button', { hasText: 'Сделать учебной' }).dblclick(); await p.waitForSelector('text=Заказано, ждёт помощника');
+  assert.deepEqual(posts, [`books/${B.sha}/order`]); await fits(p, 'ordered'); await shot(p, engine + '-13-ordered');
+  await p.click('text=Отменить'); await p.waitForSelector('.lib-order button:has-text("Сделать учебной")');
+  await p.click('.lib-order button'); await p.waitForSelector('text=Заказано, ждёт помощника');
+  const { order } = await ask('next_order'), lines = order.lines;
+  assert.ok(lines.length > 8, 'lines ' + lines.length);
+  await p.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await p.waitForSelector('text=Помощник готовит урок');
+  for (let from = 0; from < lines.length; from += 20) {
+    const rows = lines.slice(from, from + 20).map(he => ({ he_plain: he, he_niqqud: he, translit: 'x', translit_ru: 'х', ru: 'Строка урока', glosses: he.split(/\s+/).map(() => ({ gloss: 'слово' })) }));
+    const give = () => ask('submit_part', { order_id: order.order_id, row_from: from, row_to: from + rows.length - 1, rows });
+    let r = await give(); assert.ok(r.ok, JSON.stringify(r).slice(0, 400));
+    if (r.gloss_rows_rejected?.length) { for (const x of r.gloss_rows_rejected) rows[x.row - from].glosses = x.words.map(() => ({ gloss: 'слово' })); r = await give(); assert.equal(r.gloss_rows_rejected?.length || 0, 0, JSON.stringify(r).slice(0, 400)); }
+  }
+  const done = await ask('finish_order', { order_id: order.order_id }); assert.equal(done.status, 'READY', JSON.stringify(done).slice(0, 300));
+  await p.goto(srv.base + '/knowledge.html'); await home(p); await p.locator('#lib a[href^="/library.html?open="]').scrollIntoViewIfNeeded(); await shot(p, engine + '-14-lessons'); await shot(p, engine + '-14-lessons');
+  posts.length = 0; await p.click('#lib a[href^="/library.html?open="]');
+  const table = '#roomReaderTable tbody tr[data-row-idx]'; await p.waitForSelector(table, { timeout: 40000 });
+  assert.equal(await p.locator(table).count(), lines.length);
+  await p.waitForTimeout(1500); assert.deepEqual(posts, [], 'opening a lesson is not reading it');
+  const half = p.waitForResponse(r => /\/progress$/.test(r.url()), { timeout: 15000 });
+  await p.locator(table).nth(Math.ceil(lines.length / 2) + 1).scrollIntoViewIfNeeded(); await p.locator(table).nth(Math.ceil(lines.length / 2) + 1).click({ position: { x: 12, y: 6 } });
+  assert.equal((await half).status(), 200);
+  const back = p.locator('#readerAssistantSlot a[href^="/knowledge.html#"]'); await back.waitFor({ state: 'attached' });
+  await p.goto(await back.evaluate(a => a.href)); await p.waitForFunction(() => /עמוד 1 /.test(document.querySelector('.lib-page p')?.textContent));
+  await p.waitForSelector('text=Открыть урок');
+  const { order: state } = await (await context.request.get(srv.base + `/api/me/library/books/${B.sha}/order`)).json();
+  assert.equal(state.status, 'ready'); assert.equal(state.next, 'queued', JSON.stringify(state)); assert.match(await p.textContent('.lib-order'), /Следующая часть/); await shot(p, engine + '-15-back');
+  await context.close();
+}
+
 async function doors(browser, engine) {
   const guest = await device(browser, { who: null });
   await guest.p.goto(srv.base + '/knowledge.html#connect=' + 'a'.repeat(64) + '&name=' + encodeURIComponent('Стол'));
@@ -174,7 +213,7 @@ async function main() {
       await filled;
       const run = async (name, step) => { if (only && !only.includes(name)) return; const at = Date.now(); try { await step(browser, engine); console.log('ok', engine, name, Date.now() - at + ' ms'); } catch (e) { problems.push(`${engine} ${name}: ${e.message.slice(0, 500)} ${e.stack.split('\n').find(l => l.includes('my-library-smoke')) || ''}`); } };
       // Reading places belong to one account, so the two engines take turns at the step that moves them.
-      await Promise.all([run('looks', looks), run('word', word), run('doors', doors), run('installed', installed), run('away', away), places = places.then(() => run('reading', reading))]);
+      await Promise.all([run('looks', looks), run('word', word), run('doors', doors), run('installed', installed), run('order', order), run('away', away), places = places.then(() => run('reading', reading))]);
     } finally { await browser.close(); }
   }));
   if (problems.length) throw Error([...new Set(problems)].join('\n'));

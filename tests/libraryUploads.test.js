@@ -129,3 +129,28 @@ test('полка: вид, иначе папка, иначе «Книги»', () 
   assert.deepEqual(own.title, { ru: 'Учебники', en: 'Учебники', he: 'Учебники' });
   assert.ok(shelfOf({}).title.he && shelfOf({}).title.en);
 });
+
+test('файл без описания: известная книга узнаётся по отпечатку, неизвестная просится целиком', async t => {
+  const { up: uploads, store } = await setup(t), A = book({ id: 'a', title: 'ספר ידוע' });
+  const one = await uploads.begin('u1', { sourceId: 'web', kind: 'files', name: '' });
+  await uploads.list('u1', one.scanId, [{ key: sha('1'), sha: A.sha, folder: '', meta: A.meta }]);
+  await uploads.book('u1', one.scanId, A.sha, { pages: A.pages });
+  const two = await uploads.begin('u1', { sourceId: 'folder', kind: 'folder', name: 'Книги' });
+  const r = await uploads.list('u1', two.scanId, [{ key: sha('2'), sha: A.sha, folder: '' }, { key: sha('3'), sha: sha('b'), folder: '' }]);
+  assert.deepEqual(r.missing, [sha('b')]);
+  await uploads.finish('u1', two.scanId, {});
+  const lib = await store.open('u1');
+  assert.equal((await lib.book(A.sha)).title, 'ספר ידוע');
+  assert.deepEqual((await lib.all('SELECT sha FROM files WHERE source_id=?', ['folder'])).map(f => f.sha), [A.sha]);
+  await assert.rejects(uploads.book('u1', two.scanId, sha('b'), { pages: A.pages }), { code: /SCAN_STALE|BOOK_NOT_LISTED/ });
+});
+
+test('описание из каталога программы не заменяется именем файла с сайта', async t => {
+  const { up: uploads, store } = await setup(t), A = book({ id: 'a', title: 'ספר מהקטלוג' });
+  const pc = await uploads.begin('u1', { sourceId: 'pc', kind: 'program', name: 'ПК' });
+  await uploads.list('u1', pc.scanId, [{ key: sha('1'), sha: A.sha, folder: '', meta: A.meta }]);
+  await uploads.book('u1', pc.scanId, A.sha, { pages: A.pages });
+  const web = await uploads.begin('u1', { sourceId: 'web', kind: 'files', name: '' });
+  await uploads.list('u1', web.scanId, [{ key: sha('2'), sha: A.sha, folder: '', meta: { ...A.meta, title: 'scan_001' } }]);
+  assert.equal((await (await store.open('u1')).book(A.sha)).title, 'ספר מהקטלוג');
+});

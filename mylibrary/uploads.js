@@ -23,6 +23,7 @@ function cleanMeta(meta, folder) {
   out.shelf = shelfOf(out).id;
   return out;
 }
+const metaOf = book => Object.fromEntries([...Object.keys(LIMITS), 'format', 'folder', 'shelf'].map(key => [key, book[key]]));
 const sameMeta = (book, meta) => Object.keys(meta).every(key => book[key] === meta[key]);
 
 function createUploads({ store, limits, now = () => new Date().toISOString() }) {
@@ -57,19 +58,22 @@ function createUploads({ store, limits, now = () => new Date().toISOString() }) 
       const rows = files.map(f => {
         if (!f || !SHA.test(f.key) || !SHA.test(f.sha) || (f.textSha != null && !SHA.test(f.textSha))) throw fail('LIST_INVALID');
         const folder = line(f.folder, 200);
-        return { key: f.key, sha: f.sha, textSha: f.textSha || null, folder, meta: cleanMeta(f.meta, folder) };
+        return { key: f.key, sha: f.sha, textSha: f.textSha || null, folder, meta: f.meta == null ? null : cleanMeta(f.meta, folder) };
       });
       const have = new Map((await lib.books({ ids: rows.map(r => r.sha) })).map(b => [b.sha, b]));
+      // The site asks by the fingerprint alone before it reads a file: a book on the shelves keeps its description.
+      const missing = new Set(rows.filter(r => !r.meta && !have.has(r.sha)).map(r => r.sha)), listed = rows.filter(r => r.meta || have.has(r.sha));
       await lib.write(async (db, run) => {
-        for (const r of rows) await run(`INSERT INTO files(source_id,file_key,sha,folder,scan_id,text_sha,meta_json) VALUES(?,?,?,?,?,?,?)
+        for (const r of listed) await run(`INSERT INTO files(source_id,file_key,sha,folder,scan_id,text_sha,meta_json) VALUES(?,?,?,?,?,?,?)
           ON CONFLICT(source_id,file_key) DO UPDATE SET sha=excluded.sha,folder=excluded.folder,scan_id=excluded.scan_id,text_sha=excluded.text_sha,meta_json=excluded.meta_json`,
-          [scan.source_id, r.key, r.sha, r.folder, scan.id, r.textSha, JSON.stringify(r.meta)]);
+          [scan.source_id, r.key, r.sha, r.folder, scan.id, r.textSha, JSON.stringify(r.meta || metaOf(have.get(r.sha)))]);
       });
-      const missing = new Set();
-      for (const r of rows) {
+      // The PC program knows the person's catalogue; a file name from the site does not replace it.
+      const known = scan.kind === 'program' ? new Set() : new Set((await lib.all(`SELECT DISTINCT f.sha FROM files f JOIN sources s ON s.id=f.source_id WHERE s.kind='program'`)).map(f => f.sha));
+      for (const r of listed) {
         const book = have.get(r.sha);
         if (!book || (r.textSha && r.textSha !== book.textSha)) missing.add(r.sha);
-        else if (!sameMeta(book, r.meta)) await lib.setMeta(r.sha, r.meta);
+        else if (r.meta && !known.has(r.sha) && !sameMeta(book, r.meta)) await lib.setMeta(r.sha, r.meta);
       }
       return { missing: [...missing] };
     },

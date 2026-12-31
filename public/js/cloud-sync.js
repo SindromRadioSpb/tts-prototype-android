@@ -114,17 +114,22 @@
     _meShared = null;
     try { await jfetch("POST", "/api/auth/logout"); } catch (_) {}
     setCsrf(null);notifySessionChange();
-    forgetLibrary();
+    await forgetLibrary();
     return { ok: true };
   }
   // «Моя библиотека» keeps the last books on the device for the person who is signed in, and for nobody else.
+  // Signing out ends when the copy is gone; another open tab closes its own connection when asked to.
   function forgetLibrary() {
-    try {
-      var user = localStorage.getItem("lp.library.user");
-      if (!user) return;
-      localStorage.removeItem("lp.library.user");
-      indexedDB.deleteDatabase("lp-library-" + user);
-    } catch (_) {}
+    return new Promise(function (done) {
+      try {
+        var user = localStorage.getItem("lp.library.user");
+        if (!user) return done();
+        localStorage.removeItem("lp.library.user");
+        var r = indexedDB.deleteDatabase("lp-library-" + user);
+        r.onsuccess = r.onerror = done;
+        setTimeout(done, 3000);
+      } catch (_) { done(); }
+    });
   }
 
   // ── upload ───────────────────────────────────────────────────────────────

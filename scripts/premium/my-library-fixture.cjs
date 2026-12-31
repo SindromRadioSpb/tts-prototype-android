@@ -22,7 +22,15 @@ function books(extra = 6) {
 async function start() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lp-my-library-')), secret = randomBytes(24).toString('hex');
   const bootstrap = SMOKE_SERVER_BOOTSTRAP + `
-process.on("message", async m => { if (!m || !m.learner) return;
+process.on("message", async m => {
+  if (m && m.helper) {
+    const sql = require("./db/sqlite"), run = q => sql._exec(sql.getDb(), q), at = new Date().toISOString();
+    await run("INSERT INTO assistant_oauth_clients(client_id,client_name,redirect_uris_json,created_at) VALUES('fixture','Fixture','[]','" + at + "')");
+    await run("INSERT INTO assistant_connections(connection_id,user_id,client_id,client_name,created_at,scope) VALUES('fixture','" + m.helper + "','fixture','Fixture','" + at + "','orders')");
+    await run("INSERT INTO assistant_tokens(token_sha256,connection_id,user_id,kind,expires_at) VALUES('" + m.hash + "','fixture','" + m.helper + "','access','" + new Date(Date.now() + 600000).toISOString() + "')");
+    return process.send({ helper: m.helper });
+  }
+  if (!m || !m.learner) return;
   const sql = require("./db/sqlite"); await sql._exec(sql.getDb(), "INSERT OR IGNORE INTO users(id, role) VALUES ('" + m.learner + "','learner')");
   const s = await require("./db/identityRepo").createSession(m.learner); process.send({ learner: m.learner, cookie: s.cookieValue }); });`;
   const child = spawn(process.execPath, ['-e', bootstrap], { cwd: root, env: { ...smokeServerEnv(dir, 0), AUTH_BOOTSTRAP_SECRET: secret, TTS_ENABLED: 'false' }, stdio: ['ignore', 'ignore', 'pipe', 'ipc'], windowsHide: true });
@@ -43,6 +51,17 @@ process.on("message", async m => { if (!m || !m.learner) return;
     await context.clearCookies(); await context.addCookies([{ ...own, value: cookie }]);
     return (await (await context.request.get(base + '/api/auth/me')).json());
   }
+  // The learner's own helper: a function that calls its real channel.
+  async function helper(id) {
+    const token = randomBytes(24).toString('hex');
+    await new Promise(ok => { const on = m => { if (m?.helper === id) { child.off('message', on); ok(); } }; child.on('message', on); child.send({ helper: id, hash: sha(token) }); });
+    return async (name, args = {}) => {
+      const r = await fetch(base + '/mcp/assistant', { method: 'POST', headers: { authorization: 'Bearer ' + token, accept: 'application/json, text/event-stream', 'content-type': 'application/json', 'mcp-protocol-version': '2025-11-25' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) });
+      const body = await r.text(), out = body.startsWith('event:') ? body.split(/\r?\n/).filter(x => x.startsWith('data:')).at(-1).slice(5) : body;
+      return JSON.parse(out).result.structuredContent;
+    };
+  }
   const consent = (context, csrf, granted = true) => context.request.post(base + '/api/auth/consent', { headers: { 'X-LP-CSRF': csrf }, data: { key: 'cloud_texts', granted, version: REQUIRED_CONSENT_VERSION } });
   async function fill(context, csrf, list) {
     const call = async (method, url, data, headers = {}) => { const r = await context.request.fetch(base + '/api/me/library' + url, { method, data, headers: { 'X-LP-CSRF': csrf, ...headers } }); if (!r.ok()) throw Error(url + ' ' + r.status() + ' ' + await r.text()); return r.json(); };
@@ -51,6 +70,6 @@ process.on("message", async m => { if (!m || !m.learner) return;
     for (const b of list) await call('PUT', `/scans/${scanId}/books/${b.sha}`, zlib.gzipSync(JSON.stringify({ pages: b.pages })), { 'Content-Type': 'application/octet-stream' });
     await call('POST', `/scans/${scanId}/finish`, {});
   }
-  return { base, stop, owner, learner, consent, fill, log: () => log };
+  return { base, stop, owner, learner, helper, consent, fill, log: () => log };
 }
 module.exports = { start, books, sha, H };

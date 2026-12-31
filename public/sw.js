@@ -192,7 +192,7 @@ const PRECACHE_URLS = [
   "/db/fresh-media-hall-session.mjs?v=1",
   "/db/fresh-media-snapshot.mjs?v=1",
   "/db/fresh-media-receipt.mjs?v=1",
-  "/js/library-ui.js?v=1138",
+  "/js/library-ui.js?v=1150",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-reader.js?v=912",
@@ -253,6 +253,7 @@ const PRECACHE_URLS = [
   "/js/knowledge/cloud/order.mjs",
   "/js/knowledge/cloud/menu.mjs",
   "/js/knowledge/cloud/upload.mjs",
+  "/js/knowledge/cloud/books-worker.mjs",
   // Knowledge Map v3.8 (root-centric, always on)
   "/js/knowledge-map-data.js",
   "/js/knowledge-map-view.js",
@@ -299,7 +300,7 @@ const PRECACHE_URLS = [
   // CLG-P3 — Cloud Sync engine (dormant until explicit login+sync)
   "/js/cloud-sync.js?v=1150",
   "/js/personal-corrections.js?v=1040",
-  "/js/assistant-studio.js?v=1140",
+  "/js/assistant-studio.js?v=1150",
   "/css/assistant-studio.css?v=1099",
   "/js/dot-corpora-owner.js?v=946",
   "/js/publication-center.js?v=520",
@@ -474,9 +475,9 @@ const PRECACHE_URLS = [
   // i18n
   "/i18n/index.js",
   "/i18n/index.js?v=999",
-  "/i18n/locales/ru.js?v=1140",
-  "/i18n/locales/en.js?v=1140",
-  "/i18n/locales/he.js?v=1140",
+  "/i18n/locales/ru.js?v=1150",
+  "/i18n/locales/en.js?v=1150",
+  "/i18n/locales/he.js?v=1150",
   // Local DB layer (OPFS + wa-sqlite WASM glue)
   "/db/wa-sqlite.mjs",
   "/db/wa-sqlite.wasm",

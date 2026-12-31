@@ -3,18 +3,19 @@ import { el, button, icon, ICONS } from './dom.mjs';
 import { t, setLang } from './strings.mjs';
 import { me, raw, site } from './api.mjs';
 import * as offline from './offline.mjs';
-import { homeView, shelfView } from './home.mjs';
+import { homeView, shelfView, phone } from './home.mjs';
 import { searchView } from './search.mjs';
 import { readerView, flushPlaces } from './reader.mjs';
-import { menu, connectView } from './menu.mjs';
+import { menu, connectView, dialog } from './menu.mjs';
 import { createUpload } from './upload.mjs';
 
 setLang(document.documentElement.lang);
 const $ = id => document.getElementById(id), main = $('lib'), head = $('libHead'), banner = $('libBanner');
 let user = null, home = null, etag = null, current = null, shown = '', homeTimer;
 $('libTitle').textContent = t('library');
-const add = el('button', { type: 'button', class: 'lib-quiet lib-add', hidden: true, onclick: () => upload.choose() }, icon(ICONS.plus, 18), t('addBooks'));
-const more = el('button', { type: 'button', class: 'lib-icon', 'aria-label': t('menu'), hidden: true, onclick: () => menu({ total: home?.total || 0, add: () => upload.choose(), changed: () => { location.hash = ''; refresh(); } }) }, icon(ICONS.menu, 26));
+const choose = () => { const d = dialog(t('addBooks'), el('p', { text: t(phone() ? 'emptyPhone' : 'emptyPc') }), el('div', { class: 'lib-actions' }, upload.buttons(phone())), el('small', { text: t('formats') })); d.addEventListener('click', e => { if (e.target.closest('.lib-actions button')) d.close(); }); };
+const add = el('button', { type: 'button', class: 'lib-quiet lib-add', hidden: true, onclick: choose }, icon(ICONS.plus, 18), t('addBooks'));
+const more = el('button', { type: 'button', class: 'lib-icon', 'aria-label': t('menu'), hidden: true, onclick: () => menu({ total: home?.total || 0, add: home?.consent ? choose : null, changed: () => { location.hash = ''; refresh(); } }) }, icon(ICONS.menu, 26));
 $('libTools').append(add, more);
 
 const upload = createUpload({ changed: () => refresh() });

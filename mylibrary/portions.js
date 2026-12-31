@@ -105,7 +105,7 @@ function createPortions({ db, store, artifacts, repos, now = () => new Date().to
     if (!segments.length || !HEBREW.test(raw)) throw fail('NO_HEBREW');
     let text = ['pdf', 'txt'].includes(book.format) ? (await paragraphs).joinLines(raw) : raw;
     if (text.length > CHARS) text = text.slice(0, border(text, segments));
-    while (lessonRows(text).length > ROWS) text = text.slice(0, text.lastIndexOf('\n', Math.floor(text.length * 0.8)));
+    while (lessonRows(text, true).length > ROWS) text = text.slice(0, text.lastIndexOf('\n', Math.floor(text.length * 0.8)));
     const end = segments.filter(s => s.at < text.length || (s.at === 0)).at(-1), inside = text.length - end.at;
     const to = inside >= end.length ? { n: end.n + 1, off: 0 } : { n: end.n, off: end.off + inside };
     return { from: { n, off }, to, text, first: segments[0], end, last: to.n >= book.pages };
@@ -232,8 +232,8 @@ function createPortions({ db, store, artifacts, repos, now = () => new Date().to
     if (!courses.length) return [];
     const bySha = Map.groupBy(await rowsOf(userId), r => r.sha), lib = await store.has(userId) ? await store.open(userId) : null;
     const look = await nextLook(Date.parse(now()));
-    const here = new Set(lib ? (await lib.books({ ids: courses.map(c => c.sha) })).map(b => b.sha) : []);
-    return courses.map(c => ({ sha: c.sha, title: c.title, author: c.author, here: here.has(c.sha), ...view(bySha.get(c.sha) || [], c, look) })).filter(x => x.status !== 'none');
+    const here = new Map(lib ? (await lib.books({ ids: courses.map(c => c.sha) })).map(b => [b.sha, b]) : []);
+    return courses.map(c => ({ sha: c.sha, title: here.get(c.sha)?.title || c.title, author: here.get(c.sha)?.author || c.author, here: here.has(c.sha), ...view(bySha.get(c.sha) || [], c, look) })).filter(x => x.status !== 'none');
   }
 
   // The library is being removed: texts waiting in orders go with it, finished lessons stay materials of their own.

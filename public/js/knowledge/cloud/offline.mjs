@@ -29,6 +29,9 @@ const range = sha => IDBKeyRange.bound([sha, 0], [sha, 1e9]);
 
 export const home = safe(() => ask(store('one').get('home')));
 export const keepHome = safe(value => ask(store('one', 'readwrite').put(value, 'home')));
+// The folder chosen on this computer and small marks of the upload.
+export const setting = safe(key => ask(store('one').get('set-' + key)));
+export const keepSetting = safe((key, value) => ask(store('one', 'readwrite').put(value, 'set-' + key)));
 export const book = safe(sha => ask(store('books').get(sha)));
 export const leaf = safe((sha, i) => ask(store('leaves').get([sha, i])));
 export const leafKeys = safe(sha => ask(store('leaves').getAllKeys(range(sha))));

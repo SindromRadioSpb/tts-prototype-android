@@ -51,9 +51,23 @@ function knowledgeLesson(body, userId) {
 
 // Long paragraphs need shorter rows for the standard translation and gloss contracts.
 // Keep line breaks and sentence boundaries where possible. The source remains untouched.
-function lessonRows(text) {
+// Lessons from the account library: a sentence in each row, a very short one stays with its neighbour.
+const SHORT = 40, ENDS = /[.?!׃…]["'”״׳)\]]*\s+/g, INITIAL = /(?:^|[\s"'(])(?:\p{L}|\d+)\.\s+$/u;
+// Spaces and control marks a PDF leaves between the pieces of a line.
+const tidy = line => line.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/ +(?=[,.;:?!…])/g, '').replace(/\s+/g, ' ').trim();
+function sentences(line) {
+  const out = [];
+  let from = 0;
+  for (const m of line.matchAll(ENDS)) {
+    const end = m.index + m[0].length, piece = line.slice(from, end);
+    if (piece.trim().length < SHORT || line.length - end < SHORT / 2 || INITIAL.test(piece)) continue;
+    out.push(piece.trim()); from = end;
+  }
+  return [...out, line.slice(from)];
+}
+function lessonRows(text, bySentence = false) {
   const rows = [];
-  for (const line of text.split(/\r?\n/)) {
+  for (const line of text.split(/\r?\n/).flatMap(l => bySentence ? sentences(tidy(l)) : l)) {
     let rest = line.trim();
     while (rest.length > 350) {
       const head = rest.slice(0, 350);

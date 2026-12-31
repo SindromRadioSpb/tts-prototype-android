@@ -488,11 +488,21 @@
     if (!/^[a-f0-9]{64}$/.test(k.excerptSha256)) return null;
     var reference = [k.sha256, k.anchor, k.start, k.end, k.excerptSha256];
     if (k.endAnchor != null) {
-      if (!/^(docx|epub|txt|html)(:\d{1,10}){1,3}$/.test(k.endAnchor)) return null;
+      // Only a lesson cut on the server from the account library joins several PDF pages.
+      if (!(k.library === true ? /^(pdf|docx|epub|txt|html)(:\d{1,10}){1,3}$/ : /^(docx|epub|txt|html)(:\d{1,10}){1,3}$/).test(k.endAnchor)) return null;
       reference.push(k.endAnchor);
     }
     var href = '/knowledge.html#' + reference.map(encodeURIComponent).join('/');
     return el('a', { href: href, dir: 'auto' }, t('room.knowledgeLibrary') + ' · ' + [k.anchor, k.endAnchor].filter(Boolean).join(' – '));
+  }
+  // Half of a lesson from the person's own book has been read: the next part of the book may be ordered.
+  var halves = {};
+  async function lessonRow(at) {
+    var id = /^assistant:(ao_[a-f0-9]{24})$/.exec(at && at.text_key || ''), k = at && at.source_meta && at.source_meta.knowledge;
+    if (!id || !k || k.library !== true || halves[id[1]] || !(at.rows > 0) || (at.row + 1) * 2 < at.rows) return;
+    halves[id[1]] = true;
+    var r = await req('POST', '/api/me/library/lessons/' + id[1] + '/progress', { row: Math.min(at.row + 1, at.rows), rows: at.rows });
+    if (r.status !== 200 && r.status !== 404) halves[id[1]] = false;
   }
   function mountCorrect(container, getContext, opts) {
     if (!container) return null;
@@ -702,7 +712,7 @@
     }
     return out;
   }
-  window.AssistantStudio = { orderTitle: orderTitle, layerOf: layerOf, sourceNote: sourceNote, watch: watch, checkDeliveries: checkDeliveries, checkPending: checkPending, load: load, statusText: statusText, silentTooLong: silentTooLong, order: order, cancel: cancel,
+  window.AssistantStudio = { knowledgeLink: knowledgeLink, lessonRow: lessonRow, orderTitle: orderTitle, layerOf: layerOf, sourceNote: sourceNote, watch: watch, checkDeliveries: checkDeliveries, checkPending: checkPending, load: load, statusText: statusText, silentTooLong: silentTooLong, order: order, cancel: cancel,
     retry: retry, rename: rename, disconnect: disconnect, openSignin: openSignin, openConnect: openConnect,
     openOrder: openOrder, openOrders: openOrders, mountChip: mountChip, onProviderChosen: onProviderChosen,
     orderFromStudio: orderFromStudio, linesOf: linesOf, askCorrection: askCorrection, openCorrection: openCorrection, markRows: markRows,

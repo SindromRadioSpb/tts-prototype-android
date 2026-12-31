@@ -20,7 +20,7 @@ const sha = s => crypto.createHash('sha256').update(s).digest('hex');
 const BIDI = /[‎‏‪-‮⁦-⁩﻿]/g;
 function orderLines(inputs) {
   const t = (inputs || []).find(x => x && x.type === 'text');
-  if (t?.source?.kind === 'knowledge') return require('./knowledgeLesson').lessonRows(t.text.replace(BIDI, ''));
+  if (t?.source?.kind === 'knowledge') return require('./knowledgeLesson').lessonRows(t.text.replace(BIDI, ''), t.source.library === true);
   return t ? String(t.text || '').split(/\r?\n/).map(s => s.replace(BIDI, '').trim()).filter(Boolean) : [];
 }
 // Hebrew without niqqud and cantillation (U+0591–U+05C7 except the maqaf U+05BE, which joins words).

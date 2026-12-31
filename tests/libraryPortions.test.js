@@ -227,7 +227,7 @@ test('уроки книги видны на главном экране и по�
   const h = await setup(t);
   await h.p.order(owner, SHA);
   const [{ order_id }] = await h.orders();
-  assert.deepEqual((await h.p.lessons('owner')).map(x => [x.sha, x.title, x.status]), [[SHA, 'Книга', 'queued']]);
+  assert.deepEqual((await h.p.lessons('owner')).map(x => [x.sha, x.title, x.status]), [[SHA, 'ספר', 'queued']]);
   await h.ready(order_id);
   await h.lib.dropBooks([SHA]);
   assert.deepEqual((await h.p.lessons('owner')).map(x => [x.status, x.textKey, x.here]), [['ready', 'assistant:' + order_id, false]]);
@@ -279,4 +279,24 @@ test('маршруты: заказ, состояние в книге, отмен
   assert.equal((await h.call('u1', 'POST', `/books/${SHA}/order`)).status, 404);
   assert.equal((await h.call('owner', 'POST', `/books/${SHA}/order`, null, { csrf: 'bad' })).status, 403);
   assert.equal((await h.call('owner', 'POST', `/books/${SHA}/order/cancel`)).body.order.status, 'none');
+});
+
+test('a page whose every word is on its own line reads as paragraphs', async () => {
+  const { joinLines } = await import('../public/js/knowledge/paragraphs.mjs');
+  const words = 'בבוקר ההוא יצאתי מן הבית מוקדם מן הרגיל. הרחוב היה ריק, ורק מוכר העיתונים עמד בפינה וחיכה לקונה הראשון.'.split(' ');
+  const long = Array.from({ length: 8 }, () => words).flat();
+  for (const [name, text] of [['words', long.join('\n')], ['with empty lines between', long.join('\n \n')], ['after an ordinary line', 'שורה רגילה וארוכה של טקסט מודפס בספר שנסרקה כראוי והיא נמשכת\n' + long.join('\n')]]) {
+    const out = joinLines(text), rows = out.split('\n').filter(r => r.trim());
+    assert.equal(out.length, text.length, name);
+    assert.ok(rows.length >= 2 && rows.length <= 5, name + ' ' + rows.length);
+    assert.ok(rows.slice(0, -1).every(r => /[.]\s*$/.test(r)), name);
+  }
+  // pieces of one printed line on lines of their own, between ordinary pieces
+  const torn = ['הילד הלך אל ', 'הבית', ' הישן', ', ', 'שעמד ליד הנהר ', 'ו', 'ראה את ', 'אמו', '. ', 'היא חיכתה לו ', 'שם', ' זמן רב', '.'], text = Array.from({ length: 6 }, () => torn).flat().join('\n');
+  const out = joinLines(text); assert.equal(out.length, text.length); assert.ok(out.split('\n').length <= 3, String(out.split('\n').length));
+  // a poem and a short list of words stay as they are printed
+  const poem = Array.from({ length: 12 }, (_, i) => ['שיר קטן בלילה', 'ירח מעל הים', 'ואני הולך לבד'][i % 3]).join('\n');
+  assert.equal(joinLines(poem), poem);
+  const few = 'שלום\nבית\nילד\nספר\nשורה אחרונה של הרשימה';
+  assert.equal(joinLines(few), few);
 });
