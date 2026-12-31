@@ -5049,7 +5049,7 @@ require("./news/newsRoutes").mountNewsRoutes(app, {
 });
 // dot takes the lessons its owner ordered from their own books (dotTask.md, «Часть 0а»).
 const libraryDot = require("./mylibrary/dotRoutes").mountDotRoutes(app, {
-  db: () => require("./db/sqlite").getDb(), repos: libraryApi.repos, artifacts: require("./db/learnerArtifactsRepo"),
+  ...libraryApi, db: () => require("./db/sqlite").getDb(), artifacts: require("./db/learnerArtifactsRepo"),
   editorAuth: lazyMember(s => s.auth), task: require("./news/newsDotTask").createDotTask(),
   limiter: makeRateLimiter({ windowMs: 60_000, max: 120, name: "library-dot" }),
 });

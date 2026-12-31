@@ -93,18 +93,21 @@ function createPageImages({ originals, dir, limitBytes = GB, minFree = 7 * GB, t
     await tidy().catch(() => {});
   }
 
-  async function start(job) {
-    const state = await originals.state(job.userId, job.sha);
+  // The file of a book for some work: while it lasts, the file is not tidied away.
+  async function withFile(userId, sha, work) {
+    const state = await originals.state(userId, sha);
     if (!state) throw fail('BOOK_NOT_FOUND');
     if (state.format !== 'pdf') throw fail('PAGE_UNREADABLE');
-    const pdf = path.join(folder(job.userId), job.sha + '.pdf');
+    const pdf = path.join(folder(userId), sha + '.pdf');
     used.set(pdf, (used.get(pdf) || 0) + 1);
-    try {
-      job.pdf = await bookFile(job.userId, job.sha, state.bytes);
-      if (!job.waiting) throw fail('PAGE_LEFT');
-      return await new Promise((ok, no) => { Object.assign(job, { ok, no }); queue.push(job); pump(); });
-    } finally { if (used.get(pdf) > 1) used.set(pdf, used.get(pdf) - 1); else used.delete(pdf); }
+    try { return await work(await bookFile(userId, sha, state.bytes)); }
+    finally { if (used.get(pdf) > 1) used.set(pdf, used.get(pdf) - 1); else used.delete(pdf); }
   }
+  const start = job => withFile(job.userId, job.sha, pdf => {
+    job.pdf = pdf;
+    if (!job.waiting) throw fail('PAGE_LEFT');
+    return new Promise((ok, no) => { Object.assign(job, { ok, no }); queue.push(job); pump(); });
+  });
 
   async function page(userId, sha, n, { ahead = false, signal } = {}) {
     const file = path.join(folder(userId), `${sha}-${n}.jpg`);
@@ -131,7 +134,7 @@ function createPageImages({ originals, dir, limitBytes = GB, minFree = 7 * GB, t
     ages.set(userId, (ages.get(userId) || 0) + 1);
     await fs.promises.rm(folder(userId), { recursive: true, force: true });
   }
-  return { page, forget };
+  return { page, withFile, forget };
 }
 
 module.exports = { createPageImages, renderPage };

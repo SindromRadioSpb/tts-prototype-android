@@ -16,6 +16,7 @@ const { createReading } = require('./reading');
 const { createPortions } = require('./portions');
 const { createOriginals, PART_BYTES } = require('./originals');
 const { createPageImages } = require('./pageImages');
+const { createPageCut } = require('./pageCut');
 const { createOrdersRepo } = require('../assistant/ordersRepo');
 const { REQUIRED_CONSENT_VERSION } = require('../db/learnerArtifactsRepo');
 
@@ -28,11 +29,11 @@ const HTTP = { LIBRARY_FULL: 507, CLOUD_CONSENT_REQUIRED: 409, BOOK_NOT_LISTED: 
   CONNECT_INVALID: 400, CONNECT_TAKEN: 409, CONNECT_EXPIRED: 410, DEVICE_DISCONNECTED: 401, DEVICE_NOT_FOUND: 404,
   NO_HEBREW: 422, BOOK_END: 409, QUEUE_FULL: 409, NO_CONNECTION: 409, ORDER_TAKEN: 409, ORDER_STATE: 409, LESSON_NOT_FOUND: 404,
   SHELF_NOT_FOUND: 404, PLACE_INVALID: 400, QUERY_INVALID: 400, SEARCH_BUSY: 503, SEARCH_FAILED: 503, SEARCH_SUPERSEDED: 409,
-  ORIGINAL_OFFSET: 409, ORIGINAL_DAMAGED: 422, BOX_OFFLINE: 503, RANGE_INVALID: 416, PAGE_UNREADABLE: 422, PAGE_LEFT: 499 };
+  ORIGINAL_OFFSET: 409, ORIGINAL_DAMAGED: 422, BOX_OFFLINE: 503, RANGE_INVALID: 416, PAGE_UNREADABLE: 422, PAGES_UNREADABLE: 422, PAGE_LEFT: 499 };
 const TYPES = { pdf: 'application/pdf', epub: 'application/epub+zip', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' };
 const fail = code => Object.assign(new Error(code), { code });
 
-function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter = (req, res, next) => next(), connectLimiter = limiter, now = () => new Date().toISOString(), nextLook, connected, box = null, render, pagesDir = path.join(os.tmpdir(), 'lp-library-pages') }) {
+function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter = (req, res, next) => next(), connectLimiter = limiter, now = () => new Date().toISOString(), nextLook, connected, box = null, render, cutRun, pagesDir = path.join(os.tmpdir(), 'lp-library-pages') }) {
   const d = () => (typeof db === 'function' ? db() : db);
   const all = (sql, p = []) => new Promise((ok, no) => d().all(sql, p, (e, r) => e ? no(e) : ok(r)));
   const run = (sql, p = []) => new Promise((ok, no) => d().run(sql, p, function (e) { e ? no(e) : ok(this); }));
@@ -47,6 +48,7 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
   const reading = createReading({ db, store, now, portions });
   // The files themselves: only where there is a place for them.
   const originals = box && createOriginals({ db, store, box, now }), images = originals && createPageImages({ originals, dir: pagesDir, render });
+  const cutPages = createPageCut({ run: cutRun });
 
   // One place for access, headers and errors. `who` answers the request itself when it refuses.
   const route = (method, path, who, work, parsers = []) => app[method]('/api/me/library' + path, limiter, async (req, res, next) => {
@@ -219,7 +221,7 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
     finally { sweeping = false; }
   }
 
-  return { originals, sweepOriginals, store, uploads, search, portions, repos, forget, sweepRevoked, session, change, consented, route };
+  return { originals, images, cutPages, sweepOriginals, store, uploads, search, portions, repos, forget, sweepRevoked, session, change, consented, route };
 }
 
-module.exports = { install, HTTP };
+module.exports = { install, HTTP, TYPES };
