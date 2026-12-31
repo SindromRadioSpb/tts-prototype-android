@@ -38,6 +38,24 @@ workers|Потоки обработки|Workers|תהליכי עיבוד
 ocrHelp|Для иврита выберите папку с heb_rivok.traineddata (Rivok Hebrew 2.2, int8). Эта модель читает также огласовки, английский и цифры. Другие языковые файлы рядом с ней не используются. Папка с heb.traineddata без Rivok включает Tesseract Fast.|Choose the folder containing heb_rivok.traineddata (Rivok Hebrew 2.2, int8). It also reads vowel points, English and digits. Other language files in that folder are ignored. A folder with heb.traineddata but no Rivok selects Tesseract Fast.|בחרו את התיקייה שמכילה את heb_rivok.traineddata מדגם Rivok Hebrew 2.2 בגרסת int8. המודל מזהה גם ניקוד, אנגלית וספרות. קובצי שפה נוספים בתיקייה לא ישמשו לזיהוי. תיקייה עם heb.traineddata בלי Rivok מפעילה את Tesseract Fast.
 start|Запустить библиотеку|Start library|הפעלת הספרייה
 exit|Выйти|Exit|יציאה
+cloud|Книги в аккаунте LinguistPro|Books in your LinguistPro account|הספרים בחשבון LinguistPro
+cloudHint|Тексты книг появятся в «Моей библиотеке» на телефоне и на любом компьютере. Видите их только вы. Файлы остаются здесь.|The texts will appear in “My library” on your phone and any computer. Only you see them. The files stay here.|הטקסטים יופיעו ב«הספרייה שלי» בטלפון ובכל מחשב. רק אתם רואים אותם. הקבצים נשארים כאן.
+cloudSend|Отправить книги в аккаунт|Send books to the account|שליחת הספרים לחשבון
+cloudStop|Остановить|Stop|עצירה
+cloudWait|Нажмите «Подключить этот компьютер» в открывшемся окне браузера.|Press “Connect this computer” in the browser window that has opened.|לחצו «חיבור המחשב הזה» בחלון הדפדפן שנפתח.
+cloudProgress|Отправлено книг|Books sent|ספרים שנשלחו
+cloudLine|Продолжим, когда появится связь.|We will go on when the connection is back.|נמשיך כשהחיבור יחזור.
+cloudDone|Готово. Новые книги будут отправляться сами.|Done. New books will be sent by themselves.|הסתיים. ספרים חדשים יישלחו מעצמם.
+cloudSome|Не удалось отправить книг|Books that could not be sent|ספרים שלא נשלחו
+cloudStopped|Остановлено. Отправленные книги уже в аккаунте.|Stopped. The books already sent are in the account.|נעצר. הספרים שנשלחו כבר בחשבון.
+cloudDisconnected|Компьютер отключён от аккаунта. Нажмите кнопку, чтобы подключить снова.|This computer has been disconnected. Press the button to connect again.|המחשב נותק מהחשבון. לחצו על הכפתור כדי לחבר שוב.
+cloudFull|Место для книг закончилось.|There is no more room for books.|נגמר המקום לספרים.
+cloudConsent|Откройте «Мою библиотеку» на сайте и включите хранение текстов в аккаунте.|Open “My library” on the site and turn on keeping texts in the account.|פתחו את «הספרייה שלי» באתר והפעילו שמירת טקסטים בחשבון.
+cloudExpired|Время подключения вышло. Нажмите кнопку ещё раз.|The time to connect has run out. Press the button again.|זמן החיבור תם. לחצו שוב.
+cloudBusy|Эти книги уже отправляет другое окно.|Another window is already sending these books.|חלון אחר כבר שולח את הספרים.
+cloudEmpty|Пока нет готовых книг.|No books are ready yet.|עדיין אין ספרים מוכנים.
+cloudOffline|Сайт не отвечает. Попробуйте позже.|The site does not answer. Try again later.|האתר אינו עונה. נסו מאוחר יותר.
+cloudFailed|Не получилось отправить. Попробуйте ещё раз.|Sending failed. Try again.|השליחה נכשלה. נסו שוב.
 change|Другой каталог|Switch catalogue|החלפת קטלוג
 setup|Как настроить|Setup guide|מדריך הגדרה
 waiting|Подготовка…|Preparing…|בהכנה…
@@ -370,6 +388,7 @@ class Window:
         self.warning = warning
         self.status = {}
         self.counter = 0
+        self.cloud, self.cloud_due = None, True
         self.remote_clipboard = None
         self.resume_on_start=bool(resume_existing)
         try:
@@ -546,6 +565,7 @@ class Window:
         controls = self.row(c)
         self.button(controls, 'renew', self.renew)
         self.revoke_button = self.button(controls, 'revoke', self.revoke)
+        self.cloud_view()
         self.remote_view()
         c = self.card()
         self.phase = self.line(c, '', 'head')
@@ -557,6 +577,72 @@ class Window:
         self.scan = self.button(row, 'scan', lambda: self.control('scan'))
         self.button(self.footer, 'change', self.change)
         self.display()
+
+    # «Книги в аккаунте»: one press; afterwards new books go by themselves each time the library is open.
+    def cloud_view(self):
+        c = self.card()
+        self.line(c, self.t('cloud'), 'head')
+        self.line(c, self.t('cloudHint'), 'small')
+        self.cloud_text = self.line(c, '')
+        self.cloud_button = self.button(self.row(c), 'cloudSend', self.cloud_press, True)
+        self.cloud_display()
+
+    def cloud_display(self):
+        job = self.cloud
+        text = ''
+        if job:
+            state = job['state']
+            if job['result']:
+                text = self.t('cloudDone') + ('\n%s: %d' % (self.t('cloudSome'), job['result'].failed) if job['result'].failed else '')
+            elif job['error']:
+                text = self.t(job['error'])
+            elif state.get('waiting'):
+                text = self.t('cloudLine')
+            elif state:
+                text = '%s: %d / %d' % (self.t('cloudProgress'), state['done'], state['total'])
+            else:
+                text = self.t('cloudWait' if job['connecting'] else 'waiting')
+        self.cloud_text.configure(text=text)
+        self.cloud_button.configure(text=self.t('cloudStop' if job and job['running'] else 'cloudSend'))
+
+    def cloud_press(self):
+        if self.cloud and self.cloud['running']:
+            self.cloud['stop'].set()
+        else:
+            self.cloud_start()
+
+    def cloud_start(self):
+        import cloud_upload
+        folder = self.active.config.data
+        self.cloud_due = False
+        job = self.cloud = {'running': True, 'stop': threading.Event(), 'state': {}, 'error': '', 'result': None, 'connecting': False}
+
+        def work():
+            try:
+                key = cloud_upload.saved_key(folder)
+                if not key:
+                    job['connecting'] = True
+                    key = cloud_upload.connect_account(cloud_upload.SITE, folder, stop=job['stop'])
+                    job['connecting'] = False
+                job['result'] = cloud_upload.upload(folder, cloud_upload.SITE, key, lambda state: job.update(state=state), job['stop'])
+            except cloud_upload.CloudError as e:
+                job['error'] = str(e).split(':')[0]
+            except Exception:
+                job['error'] = 'cloudFailed'
+            finally:
+                job['running'] = False
+
+        threading.Thread(target=work, daemon=True).start()
+        self.cloud_display()
+
+    def cloud_poll(self):
+        # Without a key nothing is ever sent before the person presses the button.
+        busy = self.status.get('filesBusy')
+        if busy:
+            self.cloud_due = True
+        elif busy is False and self.cloud_due and not (self.cloud and self.cloud['running']) and (Path(self.active.config.data) / 'cloud-key.bin').is_file():
+            self.cloud_start()
+        self.cloud_display()
 
     def remote_view(self):
         c=self.card()
@@ -770,6 +856,7 @@ class Window:
         self.pause.configure(text=self.t('resume' if stage == 'paused' else 'pause'))
         if not self.waiting:
             self.scan.configure(state='disabled' if status.get('filesBusy',name=='processing') or name=='paused' else 'normal')
+        self.cloud_poll()
         self.remote_refresh()
 
     @staticmethod
@@ -910,9 +997,11 @@ class Window:
     def shutdown(self, keep, exit_app):
         self.remote_clean_clipboard()
         session = self.active
+        if self.cloud:
+            self.cloud['stop'].set()
 
         def stopped(_):
-            self.active = None
+            self.active, self.cloud, self.cloud_due = None, None, True
             if exit_app:
                 self.terminated = True
                 self.root.destroy()

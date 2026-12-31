@@ -70,6 +70,6 @@ process.on("message", async m => {
     for (const b of list) await call('PUT', `/scans/${scanId}/books/${b.sha}`, zlib.gzipSync(JSON.stringify({ pages: b.pages })), { 'Content-Type': 'application/octet-stream' });
     await call('POST', `/scans/${scanId}/finish`, {});
   }
-  return { base, stop, owner, learner, helper, consent, fill, log: () => log };
+  return { base, stop, secret, version: REQUIRED_CONSENT_VERSION, owner, learner, helper, consent, fill, log: () => log };
 }
 module.exports = { start, books, sha, H };

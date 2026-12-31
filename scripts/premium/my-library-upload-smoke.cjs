@@ -105,9 +105,10 @@ const steps = {
 };
 async function main() {
   srv = await start();
-  const browsers = { chromium: await playwright.chromium.launch(), webkit: await playwright.webkit.launch() };
+  const engines = (process.env.LP_LIBRARY_ENGINES || 'chromium,webkit').split(',');
+  const browsers = Object.fromEntries(await Promise.all(engines.map(async e => [e, await playwright[e].launch()])));
   try {
-    await Promise.all(Object.entries(steps).filter(([n]) => !only || only.includes(n)).map(async ([name, step]) => { const at = Date.now();
+    await Promise.all(Object.entries(steps).filter(([n]) => (!only || only.includes(n)) && (n !== 'phone' || browsers.webkit)).map(async ([name, step]) => { const at = Date.now();
       try { await step(browsers[name === 'phone' ? 'webkit' : 'chromium']); console.log('ok', name, Date.now() - at + ' ms'); }
       catch (e) { problems.push(`${name}: ${e.message.slice(0, 600)} ${e.stack.split('\n').find(l => l.includes('upload-smoke')) || ''}`); } }));
   } finally { for (const b of Object.values(browsers)) await b.close(); }

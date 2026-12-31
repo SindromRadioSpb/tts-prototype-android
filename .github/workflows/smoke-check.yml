@@ -95,6 +95,9 @@ jobs:
           python -B tests/knowledge-neural.py
           python -B tests/knowledge-revisions.py
           python -B tests/knowledge-launch-ui.py
+          python -B tests/library-cloud-upload.py
+          LP_LIBRARY_ENGINES=chromium node scripts/premium/my-library-smoke.cjs
+          LP_LIBRARY_ENGINES=chromium node scripts/premium/my-library-upload-smoke.cjs
           node tests/knowledge-engine-browser.cjs
           node tests/knowledge-local-browser.cjs
           node tools/knowledge-local/package.cjs .tmp/knowledge-local.zip
