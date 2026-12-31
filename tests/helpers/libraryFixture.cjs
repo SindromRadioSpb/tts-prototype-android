@@ -16,7 +16,8 @@ async function people(t, { upTo = 999 } = {}) {
   const db = sql.getDb();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lp-library-'));
   const store = createLibraryStore({ dir });
-  t.after(async () => { await store.closeAll(); await sql.closeDb(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const closing = [];   // what holds the files goes first
+  t.after(async () => { for (const stop of closing) await stop(); await store.closeAll(); await sql.closeDb(); fs.rmSync(dir, { recursive: true, force: true }); });
   const exec = s => new Promise((ok, no) => db.exec(s, e => e ? no(e) : ok()));
   const run = (s, p = []) => new Promise((ok, no) => db.run(s, p, function (e) { e ? no(e) : ok(this); }));
   const all = (s, p = []) => new Promise((ok, no) => db.all(s, p, (e, r) => e ? no(e) : ok(r)));
@@ -27,7 +28,7 @@ async function people(t, { upTo = 999 } = {}) {
     run('INSERT INTO consent_records(id,user_id,consent_key,granted,consent_version,created_at) VALUES(?,?,?,?,?,?)',
       ['grant-' + ++tick, user, 'cloud_texts', Number(on), version, new Date(Date.UTC(2026, 0, 1) + tick * 1000).toISOString()]);
   for (const u of ['owner', 'u1', 'u2']) await grant(u);
-  return { db, dir, store, artifacts, exec, run, all, grant, migration: read, down: n => read(n, path.join(dirMigrations, 'down')) };
+  return { closing, db, dir, store, artifacts, exec, run, all, grant, migration: read, down: n => read(n, path.join(dirMigrations, 'down')) };
 }
 
 const sha = c => String(c).repeat(64).slice(0, 64);
@@ -50,6 +51,7 @@ async function serve(t, options = {}) {
     requireCsrf: (req, res, auth) => req.get('X-LP-CSRF') === 'csrf-' + auth.user.id || (res.status(403).json({ ok: false, error: 'BAD_CSRF' }), false),
     ...options
   });
+  f.closing.push(() => api.search.close());
   const server = await new Promise(ok => { const s = app.listen(0, '127.0.0.1', () => ok(s)); });
   t.after(() => new Promise(ok => { server.close(ok); server.closeAllConnections(); }));
   const base = 'http://127.0.0.1:' + server.address().port;

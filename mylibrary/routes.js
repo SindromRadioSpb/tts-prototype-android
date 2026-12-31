@@ -6,6 +6,7 @@ const zlib = require('node:zlib');
 const { promisify } = require('node:util');
 const { createUploads } = require('./uploads');
 const { createDevices } = require('./devices');
+const { createSearch } = require('./search');
 
 const gunzip = promisify(zlib.gunzip);
 const GB = 1024 ** 3, MB = 1024 ** 2;
@@ -13,7 +14,8 @@ const PACKED_MAX = 12 * MB, OPEN_MAX = 40 * MB;
 const LIMITS = { owner: 2 * GB, others: 100 * MB, minFree: 3 * GB };
 const HTTP = { LIBRARY_FULL: 507, CLOUD_CONSENT_REQUIRED: 409, BOOK_NOT_LISTED: 409, BOOK_DAMAGED: 422, BOOK_INVALID: 400, BOOK_TOO_LARGE: 413,
   SCAN_EMPTY: 409, SCAN_STALE: 409, SCAN_NOT_FOUND: 404, SCAN_INVALID: 400, LIST_INVALID: 400, CONFIRM_REQUIRED: 400, BOOK_NOT_FOUND: 404,
-  CONNECT_INVALID: 400, CONNECT_TAKEN: 409, CONNECT_EXPIRED: 410, DEVICE_DISCONNECTED: 401, DEVICE_NOT_FOUND: 404 };
+  CONNECT_INVALID: 400, CONNECT_TAKEN: 409, CONNECT_EXPIRED: 410, DEVICE_DISCONNECTED: 401, DEVICE_NOT_FOUND: 404,
+  QUERY_INVALID: 400, SEARCH_BUSY: 503, SEARCH_FAILED: 503, SEARCH_SUPERSEDED: 409 };
 const fail = code => Object.assign(new Error(code), { code });
 
 function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter = (req, res, next) => next(), connectLimiter = limiter, now = () => new Date().toISOString() }) {
@@ -24,6 +26,7 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
   const uploads = createUploads({ store, now, limits: { bytesFor, minFree: LIMITS.minFree } });
 
   const devices = createDevices({ db, now });
+  const search = createSearch({ store });
 
   // One place for access, headers and errors. `who` answers the request itself when it refuses.
   const route = (method, path, who, work, parsers = []) => app[method]('/api/me/library' + path, limiter, async (req, res, next) => {
@@ -78,6 +81,9 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
   }, packed);
   route('post', '/scans/:id/finish', upload, (user, req) => uploads.finish(user, req.params.id, { emptied: req.body?.emptied === true }));
 
+  // The question travels in the body: addresses end up in access logs.
+  route('post', '/search', session, (user, req) => search.query(user, req.body || {}));
+
   route('get', '/devices', session, async user => ({ devices: await devices.list(user) }));
   route('post', '/devices', change, (user, req) => devices.approve(user, req.body || {}));
   route('delete', '/devices/:id', change, (user, req) => devices.revoke(user, req.params.id));
@@ -88,6 +94,7 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
 
   // The texts and what names them; the reading places stay for the day the books come back.
   async function forget(userId) {
+    await search.drop(userId);
     await store.remove(userId);
     await run('DELETE FROM library_courses WHERE user_id=?', [userId]);
   }
@@ -102,7 +109,7 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
     for (const { user_id } of rows) if (await store.has(user_id)) await forget(user_id);
   }
 
-  return { store, uploads, forget, sweepRevoked, session, change, consented, route };
+  return { store, uploads, search, forget, sweepRevoked, session, change, consented, route };
 }
 
 module.exports = { install, HTTP };

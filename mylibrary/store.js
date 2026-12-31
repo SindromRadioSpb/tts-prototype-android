@@ -8,6 +8,7 @@ const { promisify } = require('node:util');
 const { createHash } = require('node:crypto');
 const sqlite3 = require('sqlite3');
 const { textVersion, cleanText } = require('./textVersion');
+const { indexText } = require('./textIndex');
 
 const deflate = promisify(zlib.deflateRaw), inflate = promisify(zlib.inflateRaw);
 const BLOCK = 16, PAGES_MAX = 65535, LEAF_CHARS = 1800, IDLE_MS = 10 * 60 * 1000;
@@ -31,12 +32,6 @@ CREATE INDEX IF NOT EXISTS files_sha ON files(sha);
 CREATE VIRTUAL TABLE IF NOT EXISTS terms USING fts5(projection, content='', contentless_delete=1,
   tokenize='unicode61 remove_diacritics 0');
 `;
-
-const HE_MARKS = /[\u0591-\u05bd\u05bf\u05c1\u05c2\u05c4\u05c5\u05c7]/g;
-const BIDI = /[\u00ad\u200c-\u200f\u202a-\u202e\u2066-\u2069]/g;
-// The same words as projection() in tools/knowledge-local/catalog_db.py.
-const projection = text => String(text).normalize('NFKC').replace(BIDI, '').replace(HE_MARKS, '')
-  .toLowerCase().replaceAll('ё', 'е').replaceAll('־', ' ');
 
 const META = [['title', 'title'], ['titleRu', 'title_ru'], ['author', 'author'], ['authorRu', 'author_ru'], ['format', 'format'],
   ['kind', 'kind'], ['folder', 'folder'], ['year', 'year'], ['section', 'section'], ['description', 'description'], ['shelf', 'shelf']];
@@ -135,7 +130,7 @@ async function openLibrary(file, now) {
         else id = (await run(db, `INSERT INTO books(sha,added_at,${columns.join(',')}) VALUES(?,?${',?'.repeat(columns.length)})`, [sha, now(), ...values])).lastID;
         for (const [first, count, data] of blocks) await run(db, 'INSERT INTO blocks(book_id,first,count,data) VALUES(?,?,?,?)', [id, first, count, data]);
         for (const p of clean) if (!p.needsOcr && p.text.trim())
-          await run(db, 'INSERT INTO terms(rowid,projection) VALUES(?*65536+?,?)', [id, p.n, projection(p.text)]);
+          await run(db, 'INSERT INTO terms(rowid,projection) VALUES(?*65536+?,?)', [id, p.n, indexText(p.text)]);
         return { id, textSha, pages: clean.length, needsOcr };
       });
     },
@@ -219,4 +214,4 @@ function createLibraryStore({ dir, now = () => new Date().toISOString() }) {
   };
 }
 
-module.exports = { createLibraryStore, projection, BLOCK };
+module.exports = { createLibraryStore };
