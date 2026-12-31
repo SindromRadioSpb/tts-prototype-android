@@ -1,13 +1,15 @@
 """Send the texts of this computer's library to the person's own LinguistPro account.
 
-Reads the index only (mode=ro), so the library program keeps working beside it. The originals, paths and
-search queries never leave the computer. Standard library only; no titles in any output.
+Reads the index only (mode=ro), so the library program keeps working beside it. Paths and search queries never
+leave the computer; the files themselves go only through send_originals, to a site that asks for them.
+Standard library only; no titles in any output.
 """
 from __future__ import annotations
 
 import argparse
 import gzip
 import hashlib
+import http.client
 import json
 import os
 from collections import namedtuple
@@ -28,11 +30,14 @@ from catalog_db import catalog_metadata, connect
 SITE = 'https://linguistpro.kolosei.com'
 API = '/api/me/library'
 PAUSE, PATIENCE, THREADS, BATCH = 1.0, 900, 4, 500
+PART, WHOLE, SENDERS = 8 * 1024 * 1024, 64 * 1024 * 1024, 2
 Summary = namedtuple('Summary', 'books pages sent skipped failed')
+Files = namedtuple('Files', 'total sent postponed')
 
 
 class CloudError(RuntimeError):
-    """The message is the name of a text shown to the person."""
+    """The message is the name of a text shown to the person; `answer` is what the site said."""
+    answer = {}
 
 
 class Stopped(CloudError):
@@ -106,13 +111,16 @@ def _request(site, method, path, body=None, key=None, stop=None, packed=False, o
                 raw = e.read() if e.code not in (429, 502, 503, 504) else None
             if raw is not None:
                 try:
-                    code = json.loads(raw).get('error')
+                    answer = json.loads(raw)
+                    code = answer.get('error')
                 except (ValueError, AttributeError):
-                    code = None
+                    answer, code = {}, None
                 if code or e.code != 404:   # a bare 404 is the proxy between two versions of the site
-                    raise CloudError({'DEVICE_DISCONNECTED': 'cloudDisconnected', 'LIBRARY_FULL': 'cloudFull', 'CLOUD_CONSENT_REQUIRED': 'cloudConsent',
-                                      'CONNECT_EXPIRED': 'cloudExpired', 'SCAN_STALE': 'cloudBusy'}.get(code, 'cloudFailed:' + str(code or e.code))) from None
-        except (OSError, ValueError):
+                    trouble = CloudError({'DEVICE_DISCONNECTED': 'cloudDisconnected', 'LIBRARY_FULL': 'cloudFull', 'CLOUD_CONSENT_REQUIRED': 'cloudConsent',
+                                      'CONNECT_EXPIRED': 'cloudExpired', 'SCAN_STALE': 'cloudBusy'}.get(code, 'cloudFailed:' + str(code or e.code)))
+                    trouble.answer = answer
+                    raise trouble from None
+        except (OSError, ValueError, http.client.HTTPException):   # also an answer cut off in the middle
             pass
         if time.monotonic() > give_up:
             raise CloudError('cloudOffline')
@@ -245,6 +253,116 @@ def upload(folder, site, key, progress=lambda _: None, stop=None):
         raise
     finally:
         db.close()
+
+
+# ── the files themselves ──
+def _digest(stream):
+    return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def _send_file(f, offset, ask, stop):
+    """True when the site has the whole file; False when the file is not the one of the index now."""
+    path = Path(f['path'])
+    same = lambda: (lambda st: st.st_size == f['bytes'] and st.st_mtime_ns == f['modified_ns'])(path.stat())
+    try:
+        if not same():
+            return False
+        with path.open('rb') as source:
+            data = source.read() if f['bytes'] <= WHOLE else None
+            if (hashlib.sha256(data).hexdigest() if data is not None else _digest(source)) != f['sha']:
+                return False
+            for _ in range(f['bytes'] // PART + 20):   # every part and a few corrections of the place
+                if stop.is_set():
+                    raise Stopped('cloudStopped')
+                if data is not None:
+                    part = data[offset:offset + PART]
+                else:
+                    source.seek(offset)
+                    part = source.read(min(PART, f['bytes'] - offset))
+                    if not same():
+                        return False
+                try:
+                    r = ask('PUT', '/originals/%s?offset=%d&total=%d' % (f['sha'], offset, f['bytes']), part, True)
+                except CloudError as e:
+                    if e.answer.get('error') != 'ORIGINAL_OFFSET':
+                        raise
+                    offset = int(e.answer.get('offset', 0))
+                    continue
+                if r['ready']:
+                    return True
+                offset = r['offset']
+    except OSError:   # the disk is off, another program holds the file
+        return False
+    return False
+
+
+class _Either:
+    """Set when the person stops the program or when one of these files met trouble; the program itself goes on."""
+    def __init__(self, outer):
+        self.outer, self.own = outer, threading.Event()
+
+    def set(self):
+        self.own.set()
+
+    def is_set(self):
+        return self.own.is_set() or self.outer.is_set()
+
+    def wait(self, seconds):
+        until = time.monotonic() + seconds
+        while not self.is_set() and time.monotonic() < until:
+            self.own.wait(min(.5, max(0, until - time.monotonic())))
+        return self.is_set()
+
+
+def send_originals(folder, site, key, progress=lambda _: None, stop=None, unlisted=None):
+    """The site names what it lacks and from which place; what is read or ordered there goes first."""
+    site, stop = checked_site(site), _Either(stop or threading.Event())
+    db = connect(folder, readonly=True)
+    try:
+        rows = {r['sha']: dict(r) for r in db.execute("""SELECT f.path,f.sha,f.bytes,f.modified_ns,d.format FROM files f JOIN docs d ON d.sha=f.sha
+            WHERE f.active=1 AND f.status='ready' AND f.bytes>0 ORDER BY f.path DESC""")}
+    finally:
+        db.close()
+    files = list(rows.values())
+    done = {'sent': 0, 'postponed': 0}
+    say = lambda left, waiting=False: progress({'done': len(files) - left, 'total': len(files), **({'waiting': True} if waiting else {})})
+    ask = lambda method, path, body, packed=False: _request(site, method, API + path, body, key, stop, packed)
+    missing, first = {}, []
+    try:
+        for i in range(0, len(files), 1000):
+            r = ask('POST', '/originals/wanted', {'files': [{'sha': f['sha'], 'bytes': f['bytes'], 'format': {'htm': 'html'}.get(f['format'], f['format'])} for f in files[i:i + 1000]],
+                                                  **({} if unlisted is None else {'unlisted': unlisted})})
+            missing.update((m['sha'], m['offset']) for m in r['missing'])
+            first += r['first']
+        order = list(dict.fromkeys(first + list(missing)))
+        say(len(order))
+        with ThreadPoolExecutor(SENDERS) as pool:
+            def one(sha):
+                try:
+                    return _send_file(rows[sha], missing[sha], ask, stop)
+                except CloudError as e:
+                    if str(e).split(':')[0] != 'cloudFailed':
+                        stop.set()   # no net, no key: the other files would only wait for the same
+                        raise
+                    return False
+            jobs = [pool.submit(one, sha) for sha in order]
+            trouble = None
+            for n, job in enumerate(jobs, 1):
+                try:
+                    done['sent' if job.result() else 'postponed'] += 1
+                    say(len(order) - n)
+                except CloudError as e:
+                    if trouble is None or isinstance(trouble, Stopped):
+                        trouble = e
+            if trouble:
+                raise trouble
+    except CloudError as e:
+        if str(e) == 'cloudFailed:BOOK_NOT_FOUND':   # this site keeps no files
+            return Files(0, 0, 0)
+        if str(e) == 'cloudDisconnected':
+            forget_key(folder)
+        raise
+    return Files(len(files), done['sent'], done['postponed'])
 
 
 def connect_account(site, folder, browser=webbrowser.open_new_tab, label=None, stop=None, patience=600):

@@ -17,6 +17,8 @@ preparing|Готовится|In preparation|בהכנה
 lessonFailed|Не получилось|Did not work out|לא הצליח
 found|Найдено: {n}|Found: {n}|נמצאו: {n}
 foundMore|Найдено больше {n}|More than {n} found|נמצאו יותר מ-{n}
+foundGoing|Досматриваю… уже {n}|Still looking… {n} so far|ממשיכים לחפש… כבר {n}
+betterFound|Нашлись страницы лучше. Показать|Better pages were found. Show|נמצאו עמודים מתאימים יותר. הצגה
 nothing|Ничего не нашлось. Попробуйте другое слово или его начальную форму.|Nothing found. Try another word or its base form.|לא נמצא דבר. נסו מילה אחרת או את צורת היסוד שלה.
 more|Показать ещё|Show more|להציג עוד
 byTitle|По названию|By title|לפי שם
@@ -45,7 +47,11 @@ retry|Повторить|Try again|לנסות שוב
 loading|Открываем…|Opening…|פותחים…
 gone|Этой книги нет в библиотеке|This book is not in your library|הספר הזה אינו בספרייה
 classic|Прежний режим|Previous version|הגרסה הקודמת
-computers|Подключённые компьютеры|Connected computers|מחשבים מחוברים
+computers|Книги с компьютера|Books from the computer|ספרים מהמחשב
+filesReady|Оригиналы: {n} из {all}|Originals: {n} of {all}|קובצי מקור: {n} מתוך {all}
+filesSeen|Был на связи: {at}|Last heard from: {at}|קשר אחרון: {at}
+filesSilent|Компьютер давно не выходил на связь. Новые книги пока не приходят.|The computer has not been in touch for a while. New books are not arriving.|המחשב לא יצר קשר זמן רב. ספרים חדשים אינם מגיעים.
+filesOutside|Файлов вне каталога: {n}|Files outside the catalogue: {n}|קבצים מחוץ לקטלוג: {n}
 noComputers|Компьютеры ещё не подключены.|No computers are connected yet.|עדיין לא חוברו מחשבים.
 disconnect|Отключить|Disconnect|ניתוק
 connectTitle|Подключить этот компьютер?|Connect this computer?|לחבר את המחשב הזה?
@@ -66,6 +72,14 @@ smaller|Мельче|Smaller|הקטנה
 next|Дальше|Next|הבא
 prev|Назад|Back|הקודם
 unread|На этой странице текст не распознан|The text on this page has not been recognised|הטקסט בעמוד הזה לא זוהה
+viewText|Текст|Text|טקסט
+viewPage|Страница|Page|עמוד
+view|Вид страницы|Page view|תצוגת העמוד
+pageAlt|Страница {n} оригинала|Page {n} of the original|עמוד {n} במקור
+unreadShown|Текст не распознан, это сама страница|The text has not been recognised, this is the page itself|הטקסט לא זוהה, זה העמוד עצמו
+pageBad|Эту страницу показать нельзя|This page cannot be shown|אי אפשר להציג את העמוד הזה
+fileAway|Оригинал сейчас недоступен|The original is not available right now|המקור אינו זמין כרגע
+openFile|Открыть файл|Open the file|פתיחת הקובץ
 emptyPage|Пустая страница|Empty page|עמוד ריק
 goTo|Перейти к странице|Go to page|מעבר לעמוד
 orderDot|Сделать учебной (заказ dot)|Make it a lesson (order from dot)|להפוך לשיעור (הזמנה מ-dot)

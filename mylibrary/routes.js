@@ -2,14 +2,20 @@
 // «Моя библиотека» in the account: everything under /api/me/library belongs to the person of the session.
 // Titles, texts and queries never reach a log or an error message: only codes do.
 const express = require('express');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const zlib = require('node:zlib');
 const { promisify } = require('node:util');
+const { pipeline } = require('node:stream/promises');
 const { createHash } = require('node:crypto');
 const { createUploads } = require('./uploads');
 const { createDevices } = require('./devices');
 const { createSearch } = require('./search');
 const { createReading } = require('./reading');
 const { createPortions } = require('./portions');
+const { createOriginals, PART_BYTES } = require('./originals');
+const { createPageImages } = require('./pageImages');
 const { createOrdersRepo } = require('../assistant/ordersRepo');
 const { REQUIRED_CONSENT_VERSION } = require('../db/learnerArtifactsRepo');
 
@@ -21,10 +27,12 @@ const HTTP = { LIBRARY_FULL: 507, CLOUD_CONSENT_REQUIRED: 409, BOOK_NOT_LISTED: 
   SCAN_EMPTY: 409, SCAN_STALE: 409, SCAN_NOT_FOUND: 404, SCAN_INVALID: 400, BOOK_FROM_FOLDER: 409, LIST_INVALID: 400, CONFIRM_REQUIRED: 400, BOOK_NOT_FOUND: 404,
   CONNECT_INVALID: 400, CONNECT_TAKEN: 409, CONNECT_EXPIRED: 410, DEVICE_DISCONNECTED: 401, DEVICE_NOT_FOUND: 404,
   NO_HEBREW: 422, BOOK_END: 409, QUEUE_FULL: 409, NO_CONNECTION: 409, ORDER_TAKEN: 409, ORDER_STATE: 409, LESSON_NOT_FOUND: 404,
-  SHELF_NOT_FOUND: 404, PLACE_INVALID: 400, QUERY_INVALID: 400, SEARCH_BUSY: 503, SEARCH_FAILED: 503, SEARCH_SUPERSEDED: 409 };
+  SHELF_NOT_FOUND: 404, PLACE_INVALID: 400, QUERY_INVALID: 400, SEARCH_BUSY: 503, SEARCH_FAILED: 503, SEARCH_SUPERSEDED: 409,
+  ORIGINAL_OFFSET: 409, ORIGINAL_DAMAGED: 422, BOX_OFFLINE: 503, RANGE_INVALID: 416, PAGE_UNREADABLE: 422, PAGE_LEFT: 499 };
+const TYPES = { pdf: 'application/pdf', epub: 'application/epub+zip', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' };
 const fail = code => Object.assign(new Error(code), { code });
 
-function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter = (req, res, next) => next(), connectLimiter = limiter, now = () => new Date().toISOString(), nextLook, connected }) {
+function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter = (req, res, next) => next(), connectLimiter = limiter, now = () => new Date().toISOString(), nextLook, connected, box = null, render, pagesDir = path.join(os.tmpdir(), 'lp-library-pages') }) {
   const d = () => (typeof db === 'function' ? db() : db);
   const all = (sql, p = []) => new Promise((ok, no) => d().all(sql, p, (e, r) => e ? no(e) : ok(r)));
   const run = (sql, p = []) => new Promise((ok, no) => d().run(sql, p, function (e) { e ? no(e) : ok(this); }));
@@ -37,6 +45,8 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
   const repos = { dot: createOrdersRepo({ db, executor: 'dot', now }), assistant: createOrdersRepo({ db, now }) };
   const portions = createPortions({ db, store, artifacts, repos, now, nextLook, connected });
   const reading = createReading({ db, store, now, portions });
+  // The files themselves: only where there is a place for them.
+  const originals = box && createOriginals({ db, store, box, now }), images = originals && createPageImages({ originals, dir: pagesDir, render });
 
   // One place for access, headers and errors. `who` answers the request itself when it refuses.
   const route = (method, path, who, work, parsers = []) => app[method]('/api/me/library' + path, limiter, async (req, res, next) => {
@@ -48,7 +58,7 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
   function answer(res, e) {
     const known = HTTP[e?.code];
     if (!known) console.error('[library]', String(e?.code || e?.name || 'ERROR').replace(/[^\w.-]/g, '').slice(0, 40));
-    if (!res.headersSent) res.status(known || 500).json({ ok: false, error: known ? e.code : 'LIBRARY_ERROR' });
+    if (!res.headersSent) res.status(known || 500).json({ ok: false, error: known ? e.code : 'LIBRARY_ERROR', ...(known && e.detail) });
   }
   const session = async (req, res) => requireUser(req, res, 'account');
   const change = async (req, res) => {
@@ -65,6 +75,11 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
   const upload = consented(async (req, res) => {
     const device = await devices.resolve(req);
     return device ? { user: { id: device.userId }, program: true } : change(req, res);
+  });
+  const computer = consented(async (req, res) => {
+    const device = await devices.resolve(req);
+    if (!device) throw fail('DEVICE_DISCONNECTED');
+    return { user: { id: device.userId }, deviceId: device.deviceId };
   });
 
   // A few large books at once must not take the server's memory: they are unpacked and stored one or two at a time.
@@ -94,11 +109,52 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
   }, packed);
   route('post', '/scans/:id/finish', upload, (user, req) => uploads.finish(user, req.params.id, { emptied: req.body?.emptied === true }, req.library));
 
+  // ---- the files themselves: they come from the computer and are read by the person ----
+  const files = () => { if (!originals) throw fail('BOOK_NOT_FOUND'); return originals; };
+  route('post', '/originals/wanted', computer, async (user, req) => {
+    const answer = await files().wanted(user, req.body?.files), n = req.body?.unlisted;
+    if (Number.isSafeInteger(n) && n >= 0) await run('UPDATE library_devices SET unlisted=? WHERE device_id=?', [n, req.library.deviceId]);
+    return answer;
+  });
+  route('put', '/originals/:sha', computer, (user, req) => files().append(user, req.params.sha, { offset: Number(req.query.offset), total: Number(req.query.total) }, req.body),
+    [express.raw({ type: 'application/octet-stream', limit: PART_BYTES }), packed[1]]);
+  route('get', '/books/:sha/original', consented(session), async (user, req, res) => {
+    const { sha } = req.params, file = await files().state(user, sha);
+    if (!file) throw fail('BOOK_NOT_FOUND');
+    const asked = /^bytes=(\d*)-(\d*)$/.exec(req.get('range') || ''), end = file.bytes - 1;
+    const range = !asked || !(asked[1] || asked[2]) ? null : asked[1] ? { start: Number(asked[1]), end: asked[2] ? Math.min(Number(asked[2]), end) : end }
+      : { start: Math.max(0, file.bytes - Number(asked[2])), end };
+    if (range && (range.start > range.end || range.start > end)) { res.set('Content-Range', `bytes */${file.bytes}`); throw fail('RANGE_INVALID'); }
+    const stream = await originals.open(user, sha, range || undefined), { title, titleRu } = await (await store.open(user)).book(sha);
+    const name = encodeURIComponent(`${(titleRu || title).replace(/[\\/:*?"<>|\p{Cc}]/gu, ' ').trim().slice(0, 100).toWellFormed()}.${file.format}`).replace(/['()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+    res.status(range ? 206 : 200).set({ 'Content-Type': TYPES[file.format] || 'application/octet-stream', 'Content-Security-Policy': 'sandbox', 'Accept-Ranges': 'bytes',
+      'Content-Length': String(range ? range.end - range.start + 1 : file.bytes), 'Content-Disposition': `attachment; filename="book.${file.format}"; filename*=UTF-8''${name}`,
+      ...(range ? { 'Content-Range': `bytes ${range.start}-${range.end}/${file.bytes}` } : {}) });
+    await pipeline(stream, res).catch(() => res.destroy());   // the reader has left or the box went silent halfway
+  });
+  route('get', '/books/:sha/image/:n', consented(session), async (user, req, res) => {
+    const n = /^\d{1,5}$/.test(req.params.n) ? Number(req.params.n) : -1;
+    if (!await files().state(user, req.params.sha)) throw fail('BOOK_NOT_FOUND');
+    if (n < 0 || n >= (await (await store.open(user)).book(req.params.sha)).pages) throw fail('PLACE_INVALID');
+    const left = new AbortController();
+    res.once('close', () => left.abort());
+    const file = await images.page(user, req.params.sha, n, { ahead: req.query.ahead === '1', signal: left.signal });
+    const picture = await fs.promises.readFile(file).catch(() => { throw fail('BOX_OFFLINE'); });   // tidied away at this very moment
+    res.set({ 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=86400' }).end(picture);
+  });
+  // «3 120 из 6 503»: how many files have arrived, and when the computer was last heard.
+  async function filesState(user) {
+    const counts = originals && await originals.counts(user);
+    if (!counts) return null;
+    const [seen] = await all('SELECT last_seen_at,unlisted FROM library_devices WHERE user_id=? AND revoked_at IS NULL ORDER BY last_seen_at DESC LIMIT 1', [user]);
+    return { ...counts, seenAt: seen?.last_seen_at || null, unlisted: seen?.unlisted ?? null };
+  }
+
   // The home screen explains itself when the person keeps no texts in the account; everything else needs that consent.
   route('get', '/home', session, async (user, req, res) => {
     const dot = req.library.user.role === 'owner';
-    if (!(await artifacts.hasConsentVersioned(user))?.ok) return { consent: false, consentVersion: REQUIRED_CONSENT_VERSION, dot, reading: null, lessons: [], shelves: [], total: 0, upload: null };
-    const body = { ok: true, consent: true, dot, lessons: await portions.lessons(user), ...await reading.home(user) };
+    if (!(await artifacts.hasConsentVersioned(user))?.ok) return { consent: false, consentVersion: REQUIRED_CONSENT_VERSION, dot, reading: null, lessons: [], shelves: [], total: 0, upload: null, originals: null };
+    const body = { ok: true, consent: true, dot, lessons: await portions.lessons(user), ...await reading.home(user), originals: await filesState(user) };
     search.warm(user).catch(() => {});   // the shelves have just been read, so the file is open
     // Browsers send "no-cache" beside their own If-None-Match, so the comparison is made here.
     const tag = '"' + createHash('sha256').update(JSON.stringify(body)).digest('base64url') + '"';
@@ -109,7 +165,8 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
   const reader = consented(session), writer = consented(change), number = v => v === undefined ? undefined : Number(v);
   route('get', '/shelves/:id', reader, (user, req) => reading.shelf(user, req.params.id, { sort: req.query.sort, offset: number(req.query.offset) }));
   route('get', '/books/:sha', reader, async (user, req) => ({
-    ...await reading.book(user, req.params.sha, { n: number(req.query.n), anchor: req.query.anchor }), order: await portions.state(user, req.params.sha) }));
+    ...await reading.book(user, req.params.sha, { n: number(req.query.n), anchor: req.query.anchor }), order: await portions.state(user, req.params.sha),
+    original: originals ? await originals.state(user, req.params.sha) : null }));
   route('get', '/books/:sha/pages', reader, (user, req) => reading.pages(user, req.params.sha, { from: number(req.query.from), count: number(req.query.count) }));
   route('put', '/books/:sha/place', writer, (user, req) => reading.setPlace(user, req.params.sha, req.body || {}));
 
@@ -137,6 +194,8 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
   async function forget(userId) {
     await devices.revokeAll(userId);
     await search.drop(userId);
+    await originals?.forget(userId);
+    await images?.forget(userId);
     await store.remove(userId);
     await portions.forget(userId);
   }
@@ -151,7 +210,16 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
     for (const { user_id } of rows) if (await store.has(user_id)) await forget(user_id);
   }
 
-  return { store, uploads, search, portions, repos, forget, sweepRevoked, session, change, consented, route };
+  let sweeping = false;
+  async function sweepOriginals() {
+    if (!originals || sweeping) return;
+    sweeping = true;
+    try { await originals.sweep(); }
+    catch (e) { console.error('[library] originals sweep', String(e?.code || e?.name || 'ERROR').replace(/[^\w.-]/g, '').slice(0, 40)); }
+    finally { sweeping = false; }
+  }
+
+  return { originals, sweepOriginals, store, uploads, search, portions, repos, forget, sweepRevoked, session, change, consented, route };
 }
 
 module.exports = { install, HTTP };

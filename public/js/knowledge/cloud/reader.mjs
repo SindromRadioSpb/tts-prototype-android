@@ -7,6 +7,7 @@ import { joinLines } from '../paragraphs.mjs';
 import { orderButton } from './order.mjs';
 import { dialog, confirmRemoval } from './menu.mjs';
 import { nameOf } from './home.mjs';
+import { originalView, fileLink } from './original.mjs';
 import { wordAt, openWord, closeWord, wrapWords } from './words.mjs';
 
 const VOWELS = /[\u05b0-\u05bc\u05c1\u05c2\u05c7]/, MARKS = /[\u0591-\u05bd\u05bf\u05c1\u05c2\u05c4\u05c5\u05c7]/g;
@@ -28,17 +29,19 @@ export function readerView({ sha, n, anchor, start, end }, { dot }) {
   const back = el('a', { class: 'lib-icon', href: '#', 'aria-label': t('back') }, icon(ICONS.back, 26));
   const title = el('bdi'), sub = el('bdi');
   const page = el('div', { class: 'lib-page', tabindex: -1 }), scroll = el('div', { class: 'lib-paper' }, page);
-  const prev = button('', () => go(at - 1), 'lib-turn'), next = button('', () => go(at + 1), 'lib-turn'), counter = el('span', { class: 'lib-counter' });
+  const prev = button('', () => go(goal - 1), 'lib-turn'), next = button('', () => go(goal + 1), 'lib-turn'), counter = el('span', { class: 'lib-counter' });
   const footer = el('footer', { class: 'lib-reader-foot' }), pager = el('div', { class: 'lib-pager' }, prev, counter, next);
   const tools = el('div', { class: 'lib-reader-tools' });
   const view = el('div', { class: 'lib-reader' }, el('header', { class: 'lib-reader-head' }, back, el('div', { class: 'lib-reader-name' }, el('b', {}, title), el('small', {}, sub)), tools), scroll, footer);
   prev.append(t('prev')); next.append(t('next'));
   let detail = null, at = 0, moved = false, timer = null, pending = null, order = null, quote = null, closed = false, rtl = true, turn = 0;
+  let goal = 0;   // the page asked for last: quick presses count from it even while its text is on the way
+  let mode = 'text', scan = null, rest = null;   // the text or the page itself; the place in the text while the page is looked at
   const leaves = new Map(), asked = new Map();
 
   let size = 2;
   try { size = Math.min(SIZES - 1, Math.max(0, Number(localStorage.getItem('lib.size') ?? 2))); } catch (_) {}
-  const resize = d => { size = Math.min(SIZES - 1, Math.max(0, size + d)); view.dataset.size = size; try { localStorage.setItem('lib.size', size); } catch (_) {} };
+  const resize = d => { if (mode === 'page' && scan) return scan.larger(d); size = Math.min(SIZES - 1, Math.max(0, size + d)); view.dataset.size = size; try { localStorage.setItem('lib.size', size); } catch (_) {} };
   resize(0);
 
   // ── pages ──
@@ -55,20 +58,20 @@ export function readerView({ sha, n, anchor, start, end }, { dot }) {
   }
   async function go(i, { top = true, user = true } = {}) {
     if (!detail || i < 0 || i >= detail.leafCount) return;
-    const mine = ++turn;
+    const mine = ++turn; goal = i;
     if (user) moved = true;
     closeWord();
     let leaf = leaves.get(i);
     if (!leaf) {
       scroll.setAttribute('aria-busy', 'true');
       try { leaf = await bring(i); } catch (e) {
-        if (mine === turn) { scroll.removeAttribute('aria-busy'); document.dispatchEvent(new CustomEvent('lib-toast', { detail: t(e.code === 'OFFLINE' ? 'needNet' : 'failed') })); }
+        if (mine === turn) { goal = at; scroll.removeAttribute('aria-busy'); document.dispatchEvent(new CustomEvent('lib-toast', { detail: t(e.code === 'OFFLINE' ? 'needNet' : 'failed') })); }
         return;
       }
       if (mine !== turn) return;
     }
     scroll.removeAttribute('aria-busy');
-    if (!leaf) return;
+    if (!leaf) { goal = at; return; }
     at = i; draw(leaf, top);
     if (user) remember(leaf.pages[0].n);
     for (const d of [1, -1, 2, -2]) bring(i + d).catch(() => {});
@@ -78,6 +81,7 @@ export function readerView({ sha, n, anchor, start, end }, { dot }) {
     let target = null, hebrew = 0, letters = 0, base = null;
     for (const p of leaf.pages) {
       if (p.chapter && !joined && p.chapter !== blocks.chapter) blocks.chapter = p.chapter;
+      if (p.needsOcr && scan) { blocks.push(el('p', { class: 'lib-unread lib-unread-shown', text: t('unreadShown') })); continue; }
       if (p.needsOcr) { blocks.push(el('p', { class: 'lib-unread', text: t('unread') })); continue; }
       const text = joined ? joinLines(p.text) : p.text;
       hebrew += (text.match(/[א-ת]/g) || []).length; letters += (text.match(/\p{L}/gu) || []).length;
@@ -105,7 +109,11 @@ export function readerView({ sha, n, anchor, start, end }, { dot }) {
     if (!blocks.length) blocks.push(el('p', { class: 'lib-unread', text: t('emptyPage') }));
     rtl = hebrew * 2 >= letters;
     page.dir = rtl ? 'rtl' : 'ltr'; page.lang = rtl ? 'he' : '';
-    page.replaceChildren(...blocks); page.sentences = rows; wrapWords(page);
+    const picture = scan && (mode === 'page' || leaf.pages.some(p => p.needsOcr));
+    page.classList.toggle('lib-page-scan', !!picture);
+    if (picture && mode === 'page') { page.replaceChildren(scan.el); page.sentences = []; target = null; }
+    else { page.replaceChildren(...blocks, ...(picture ? [scan.el] : [])); page.sentences = rows; wrapWords(page); }
+    if (picture) scan.show(leaf.pages[0].n); else scan?.rest();
     pager.dir = rtl ? 'rtl' : 'ltr';
     if (target) target.scrollIntoView({ block: 'center' }); else if (top) scroll.scrollTop = 0;
     const first = leaf.pages[0], last = detail.leafCount - 1, chapter = leaf.pages.find(p => p.chapter)?.chapter || detail.chapters.filter(c => c.n <= first.n).at(-1)?.title;
@@ -130,11 +138,25 @@ export function readerView({ sha, n, anchor, start, end }, { dot }) {
   async function show(r, first) {
     detail = r; have(r.leaves);
     title.textContent = nameOf(r.book); document.title = nameOf(r.book) + ' · LinguistPro';
-    if (first) {
-      tools.replaceChildren(...(r.chapters.length > 1 || !r.starts || r.book.removable ? [el('button', { type: 'button', class: 'lib-icon', 'aria-label': t('contents'), onclick: contents }, icon(ICONS.list))] : []),
+    const paged = r.original?.format === 'pdf' && !r.starts;
+    if (paged && !scan) scan = originalView({ sha, pages: r.book.pages, scroll, view });
+    if (!paged && scan) { scan.close(); scan = null; mode = 'text'; }
+    if (first || !!r.original !== !!tools.querySelector('[data-original]')) {
+      tools.replaceChildren(...(paged ? [modes] : []), ...(r.chapters.length > 1 || !r.starts || r.book.removable || r.original ? [el('button', { type: 'button', class: 'lib-icon', 'aria-label': t('contents'), 'data-original': !!r.original, onclick: contents }, icon(ICONS.list))] : []),
         el('button', { type: 'button', class: 'lib-icon lib-size', 'aria-label': t('textSize'), text: 'Аа', onclick: sizes }));
     }
   }
+  const modes = el('div', { class: 'lib-mode', role: 'group', 'aria-label': t('view') }, ['text', 'page'].map(m => el('button', { type: 'button', 'data-mode': m, text: t(m === 'page' ? 'viewPage' : 'viewText'), onclick: () => { choose(m); keepMode(); } })));
+  const mark = () => { for (const b of modes.children) b.setAttribute('aria-pressed', String(b.dataset.mode === mode)); };
+  mark();
+  function choose(m) {
+    if (m === mode || !leaves.has(at)) return;
+    if (m === 'page') rest = { at, top: scroll.scrollTop };
+    mode = m; mark(); closeWord(); draw(leaves.get(at), true);
+    if (m === 'text' && rest?.at === at) scroll.scrollTop = rest.top;
+  }
+  // The books looked at as pages, the last fifty of them, on this device.
+  async function keepMode() { const others = (await offline.setting('pages') || []).filter(x => x !== sha); await offline.keepSetting('pages', mode === 'page' ? [sha, ...others].slice(0, 50) : others); }
   function setOrder(state) {
     if (order || !state) return;
     order = orderButton({ sha, dot, state, before: async () => { if (!pending && !moved) remember(leaves.get(at)?.pages[0].n ?? 0); await flush(); } });
@@ -145,6 +167,8 @@ export function readerView({ sha, n, anchor, start, end }, { dot }) {
     const query = new URLSearchParams(); if (n != null) query.set('n', n); if (anchor) query.set('anchor', anchor);
     const net = get(`/books/${sha}${query.size ? '?' + query : ''}`), kept = await offline.book(sha), local = await offline.place(sha);
     net.catch(() => {});
+    // A quotation is marked in the text, so it opens as text.
+    if (start == null && (await offline.setting('pages') || []).includes(sha)) { mode = 'page'; mark(); }
     const early = kept && await Promise.race([net.then(() => null, e => e.code === 'BOOK_NOT_FOUND' ? null : 'old'), wait(500).then(() => 'old')]);
     if (early === 'old') {
       await show(kept.detail, true);
@@ -188,14 +212,16 @@ export function readerView({ sha, n, anchor, start, end }, { dot }) {
     dialog(t('textSize'), el('div', { class: 'lib-actions' }, button(t('smaller'), () => resize(-1)), button(t('larger'), () => resize(1))));
   }
   function contents() {
+    const file = detail.original && fileLink(sha);
     const input = el('input', { type: 'number', min: 1, max: detail.leafCount, value: at + 1, inputmode: 'numeric', 'aria-label': t('goTo') });
     const d = dialog(t('contents'), el('form', { class: 'lib-goto', onsubmit: e => { e.preventDefault(); d.close(); go(Math.min(detail.leafCount, Math.max(1, Number(input.value) || 1)) - 1); } }, el('label', {}, t('goTo'), input), el('button', { class: 'lib-quiet', type: 'submit', text: t('find') })),
       el('div', { class: 'lib-chapters' }, detail.chapters.map(c => button(c.title, () => { d.close(); go(leafAt(detail.starts, c.n)); }, 'lib-menu-item'))));
     d.querySelectorAll('.lib-chapters button').forEach(b => { b.dir = 'auto'; });
+    if (file) d.append(file);
     if (detail.book.removable) d.append(button(t('removeOne'), () => { d.close(); confirmRemoval(t('removeOne'), t('removeOneAsk'), async () => { await send('DELETE', '/books/' + sha, {}); await offline.dropBook(sha); pending = null; location.hash = ''; }); }, 'lib-menu-item'));
   }
   page.addEventListener('click', e => {
-    if (String(getSelection())) return;
+    if (String(getSelection()) || e.target.closest?.('.lib-scan')) return;
     if (e.target.closest?.('.rm-w')) return;   // the word card listens to its own words
     const hit = wordAt(e.clientX, e.clientY);
     if (hit) openWord(page, hit, e.clientX, e.clientY).catch(() => document.dispatchEvent(new CustomEvent('lib-toast', { detail: t(navigator.onLine ? 'failed' : 'needNet') })));
@@ -203,19 +229,19 @@ export function readerView({ sha, n, anchor, start, end }, { dot }) {
   let touch = null;
   scroll.addEventListener('touchstart', e => { touch = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() } : null; }, { passive: true });
   scroll.addEventListener('touchend', e => {
-    if (!touch || String(getSelection())) return;
+    if (!touch || String(getSelection()) || e.touches.length || scan?.enlarged()) return;
     const dx = e.changedTouches[0].clientX - touch.x, dy = e.changedTouches[0].clientY - touch.y;
-    if (Date.now() - touch.t < 700 && Math.abs(dx) > 70 && Math.abs(dy) < Math.abs(dx) / 2) go(at + ((dx > 0) === rtl ? 1 : -1));
+    if (Date.now() - touch.t < 700 && Math.abs(dx) > 70 && Math.abs(dy) < Math.abs(dx) / 2) go(goal + ((dx > 0) === rtl ? 1 : -1));
   }, { passive: true });
   const keys = e => {
     if (document.querySelector('dialog[open]') || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) || document.querySelector('.rm-sheet.rm-open')) return;
-    if (e.key === 'ArrowLeft') go(at + (rtl ? 1 : -1)); else if (e.key === 'ArrowRight') go(at + (rtl ? -1 : 1));
-    else if (e.key === 'PageDown' && scroll.scrollTop + scroll.clientHeight >= scroll.scrollHeight - 4) go(at + 1);
+    if (e.key === 'ArrowLeft') go(goal + (rtl ? 1 : -1)); else if (e.key === 'ArrowRight') go(goal + (rtl ? -1 : 1));
+    else if (e.key === 'PageDown' && scroll.scrollTop + scroll.clientHeight >= scroll.scrollHeight - 4) go(goal + 1);
     else if (e.key === 'Escape') location.hash = '';
   };
   const leaving = () => { if (document.hidden) flush(true); };
   document.addEventListener('keydown', keys); document.addEventListener('visibilitychange', leaving); addEventListener('pagehide', leaving);
-  view.close = () => { closed = true; closeWord(); flush(true); document.removeEventListener('keydown', keys); document.removeEventListener('visibilitychange', leaving); removeEventListener('pagehide', leaving); };
+  view.close = () => { closed = true; scan?.close(); closeWord(); flush(true); document.removeEventListener('keydown', keys); document.removeEventListener('visibilitychange', leaving); removeEventListener('pagehide', leaving); };
   view.ready = open();
   return view;
 }

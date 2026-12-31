@@ -7,9 +7,9 @@ const { fork } = require('node:child_process');
 const fail = code => Object.assign(new Error(code), { code });
 const EMPTY = { hits: [], total: 0, exact: true };
 
-function createSearch({ store, budgetMs = 450, hangMs = 5000, idleMs = 12 * 60 * 60 * 1000, testing = false, script = path.join(__dirname, 'searchWorker.mjs') }) {
+function createSearch({ store, budgetMs = 450, sliceMs = 25, wholeMs = 90000, turnMs = 5000, hangMs = 5000, idleMs = 12 * 60 * 60 * 1000, testing = false, script = path.join(__dirname, 'searchWorker.mjs') }) {
   let thread = null, running = null, seq = 0, idle;
-  const queue = [];
+  const queue = [], pause = ms => new Promise(ok => setTimeout(ok, ms));
 
   function start() {
     if (thread) return thread;
@@ -66,12 +66,21 @@ function createSearch({ store, budgetMs = 450, hangMs = 5000, idleMs = 12 * 60 *
   }
 
   const api = {
-    async query(userId, { q, lang = 'ru', offset = 0, limit = 25 } = {}) {
+    async query(userId, { q, lang = 'ru', offset = 0, limit = 25, more = false } = {}) {
       if (typeof q !== 'string' || q.length > 180) throw fail('QUERY_INVALID');
       if (!q.trim()) return { ...EMPTY };
       const from = Number.isInteger(offset) && offset >= 0 ? offset : 0;
       if (!await store.has(userId)) return { ...EMPTY };
       await store.open(userId);   // the journal of the last writes stays readable for the thread
+      if (more === true) {
+        // In parts, each behind the questions that came meanwhile, with a rest between them for the rest of the server.
+        const until = Date.now() + turnMs;
+        for (;;) {
+          const r = await push(userId, { type: 'more', file: store.fileOf(userId), q: q.trim(), lang, sliceMs, wholeMs, budgetMs });
+          if (r.done || Date.now() > until) return r;
+          await pause(sliceMs / 2);
+        }
+      }
       for (let i = queue.length - 1; i >= 0; i--) if (queue[i].userId === userId && queue[i].message.type === 'search') queue.splice(i, 1)[0].no(fail('SEARCH_SUPERSEDED'));
       if (running?.userId === userId && running.message.type === 'search') tell(thread?.worker, { type: 'cancel', id: running.id });
       return push(userId, { type: 'search', file: store.fileOf(userId), q: q.trim(), lang, offset: from, limit: Math.min(50, Math.max(1, limit | 0 || 25)), budgetMs });

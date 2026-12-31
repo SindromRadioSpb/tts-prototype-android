@@ -264,9 +264,14 @@ function preview(text, start, end) {
 function evaluate(q, text, field, lang) {
   const n = q.parts.length;
   const latest = Array(n);
+  // Most words of a page fit no part of the question, and they repeat from page to page: such a word is examined once.
+  // Short ones only: V8 keeps the whole page alive for a piece of it of 13 characters and more.
+  const miss = q.miss ||= new Set();
   let best, count = 0, i = -1;
   for (const m of text.matchAll(words)) {
     i++;
+    if (miss.has(m[0])) continue;
+    let any = false;
     const t = token(m[0]);
     const base = !q.exact && baseOf(t);
     if (q.exact) {
@@ -289,6 +294,7 @@ function evaluate(q, text, field, lang) {
       }
       if (!hit) hit = unprefixed(q.parts[j], t);
       if (!hit) continue;
+      any = true;
       latest[j] = { ...hit, i, start:m.index, end:m.index + m[0].length };
       if (latest.includes(undefined)) continue;
       const ordered = [...latest].sort((a,b) => a.i-b.i);
@@ -303,6 +309,7 @@ function evaluate(q, text, field, lang) {
         best = { score, start:first.start, end:last.end, mode:weakest.mode };
       }
     }
+    if (!any && m[0].length < 13 && miss.size < 50000) miss.add(m[0]);
   }
   if (!best) return null;
   const { start, end, mode } = best;

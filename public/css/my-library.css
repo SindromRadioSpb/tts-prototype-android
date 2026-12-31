@@ -101,12 +101,15 @@
 .lib-dialog p { margin-bottom: 14px; }
 .lib-page-body .lib-menu-item { display: flex; align-items: center; width: 100%; min-height: 48px; padding: 8px 4px; border: 0; border-bottom: 1px solid var(--lp-line); background: none; text-align: start; text-decoration: none; cursor: pointer; overflow-wrap: anywhere; }
 .lib-menu-item:last-child { border-bottom: 0; }
+.lib-files { margin-bottom: 8px; } .lib-files p { margin: 4px 0; }
 .lib-device { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--lp-line); }
 .lib-goto { display: flex; gap: 10px; align-items: flex-end; padding-bottom: 10px; }
 .lib-goto label { flex: 1; display: grid; gap: 4px; color: var(--lp-ink-2); }
 .lib-goto input { min-height: 46px; width: 100%; border: 1.5px solid var(--lp-line-2); border-radius: 12px; background: var(--lp-sheet-2); padding: 0 12px; font-size: 16px; }
 .lib-page-body .lib-larger { font-size: 21px; }
 .lib-toast { position: fixed; z-index: 1200; inset-inline: 16px; bottom: calc(84px + env(safe-area-inset-bottom, 0px)); margin: 0 auto; width: fit-content; max-width: calc(100% - 32px); padding: 11px 18px; background: var(--L, #142441) var(--D, #eef0f8); color: var(--L, #fff) var(--D, #101932); border-radius: 12px; }
+.lib-page-body .lib-better { position: fixed; z-index: 40; inset-inline: 16px; bottom: calc(84px + env(safe-area-inset-bottom, 0px)); margin: 0 auto; width: fit-content; min-height: 44px; padding: 8px 18px; border: 0; border-radius: 22px; background: var(--L, #142441) var(--D, #eef0f8); color: var(--L, #fff) var(--D, #101932); box-shadow: 0 6px 20px rgb(0 0 0 / 25%); }
+.lib-page-body .lib-better[hidden] { display: none; }
 
 /* ── reading: vellum, the whole screen ── */
 .lib-open-book .lib-head, .lib-open-book .lp-quick-links { display: none !important; }
@@ -129,6 +132,19 @@
 .lib-reader[data-size="0"] { --size: 18px; } .lib-reader[data-size="1"] { --size: 20px; } .lib-reader[data-size="2"] { --size: 22px; }
 .lib-reader[data-size="3"] { --size: 25px; } .lib-reader[data-size="4"] { --size: 29px; } .lib-reader[data-size="5"] { --size: 34px; }
 .lib-unread { font: 400 17px/1.5 var(--lp-font-ui, "Golos Text", sans-serif); color: var(--lp-sepia); padding: 24px 0; }
+.lib-unread-shown { padding: 0; text-align: center; }
+/* the page of the original: the picture may be larger than the screen, the site itself never is */
+.lib-page.lib-page-scan { max-width: none; padding: 0 0 12px; cursor: auto; }
+.lib-page-scan > .lib-unread { margin: 10px 20px; }
+.lib-scan { display: grid; justify-items: center; align-content: start; min-height: 50vh; touch-action: pan-x pan-y; font: 400 17px/1.5 var(--lp-font-ui, "Golos Text", sans-serif); color: var(--lp-sepia); }
+.lib-scan img { display: block; justify-self: start; margin-inline: auto; width: calc(min(100cqw, 900px) * var(--zoom, 1)); max-width: none; height: auto; background: #fff; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.lib-paper { container-type: inline-size; }
+.lib-scan-note { display: grid; justify-items: center; gap: 12px; padding: 40px 20px; text-align: center; }
+.lib-scan-note p { margin: 0; }
+.lib-mode { display: flex; align-items: center; }
+.lib-page-body .lib-mode button { min-height: 46px; min-width: 46px; padding: 0 10px; border: 0; border-radius: 12px; background: none; color: var(--lp-iron); font-weight: 700; cursor: pointer; }
+.lib-page-body .lib-mode button[aria-pressed="true"] { background: color-mix(in srgb, var(--lp-sepia) 22%, transparent); }
+@media (max-width: 599px) { .lib-page-body .lib-mode button[aria-pressed="true"] { display: none; } .lib-page-body .lib-mode button { text-decoration: underline; text-underline-offset: 4px; } }
 ::highlight(lib-word) { background-color: #f0c65a99; }
 .lib-reader-foot { flex: none; padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px)); background: var(--lp-vellum-head); display: grid; gap: 6px; justify-items: center; }
 .lib-order { width: min(100%, 520px); display: grid; gap: 4px; justify-items: stretch; }

@@ -26,6 +26,7 @@ class Site:
         self.books, self.files, self.puts, self.calls = {}, {}, [], []
         self.trouble = lambda *_: None
         self.key, self.challenge, self.finished = KEY, None, 0
+        self.originals, self.parts, self.first, self.unlisted, self.asked, self.keeps = {}, [], [], None, 0, True
         site, lock = self, threading.Lock()
 
         class Handler(BaseHTTPRequestHandler):
@@ -40,6 +41,7 @@ class Site:
                     site.calls.append((self.command, path))
                     bad = site.trouble(self.command, path, len(site.calls))
                     if bad == 'cut': self.close_connection = True; self.connection.close(); return
+                    if bad == 'half': self.send_response(200); self.send_header('Content-Length', '500'); self.end_headers(); self.wfile.write(b'{"ok"'); self.close_connection = True; return
                     if bad == 'gone': self.send_response(404); self.send_header('Content-Length', '19'); self.end_headers(); self.wfile.write(b'404 page not found\n'); return
                     if bad: return self.answer(bad, {'ok': False, 'error': {507: 'LIBRARY_FULL', 413: 'BOOK_TOO_LARGE'}.get(bad, 'BUSY')})
                     if path == '/api/library-connect':
@@ -57,6 +59,21 @@ class Site:
                         site.books[path[-64:]] = body
                         return self.answer(200, {'ok': True})
                     if path == '/scans/s1/finish': site.finished += 1; return self.answer(200, {'ok': True, 'books': len(site.books), 'removed': 0})
+                    if path.startswith('/originals/') and not site.keeps: return self.answer(404, {'ok': False, 'error': 'BOOK_NOT_FOUND'})
+                    if path == '/originals/wanted':
+                        body = json.loads(raw); assert len(body['files']) <= 1000; site.asked += 1; site.unlisted = body.get('unlisted', site.unlisted)
+                        for f in body['files']: site.originals.setdefault(f['sha'], {**f, 'data': b'', 'ready': False}); assert set(f) == {'sha', 'bytes', 'format'}
+                        lacks = [f['sha'] for f in body['files'] if not site.originals[f['sha']]['ready']]
+                        return self.answer(200, {'ok': True, 'missing': [{'sha': s, 'offset': len(site.originals[s]['data'])} for s in lacks], 'first': [s for s in site.first if s in lacks]})
+                    if path.startswith('/originals/'):
+                        name, query = path[11:].split('?'); ask = dict(x.split('=') for x in query.split('&')); o = site.originals[name]
+                        site.parts.append((name, int(ask['offset']), len(raw)))
+                        if int(ask['offset']) != len(o['data']): return self.answer(409, {'ok': False, 'error': 'ORIGINAL_OFFSET', 'offset': len(o['data'])})
+                        o['data'] += raw
+                        if len(o['data']) == o['bytes']:
+                            if hashlib.sha256(o['data']).hexdigest() != name: o['data'] = b''; return self.answer(422, {'ok': False, 'error': 'ORIGINAL_DAMAGED'})
+                            o['ready'] = True
+                        return self.answer(200, {'ok': True, 'offset': len(o['data']), 'ready': o['ready']})
                     self.answer(404, {'ok': False})
             do_GET = do_POST = do_PUT = handle_one
 
@@ -187,6 +204,76 @@ class Upload(unittest.TestCase):
     def test_only_the_site_or_this_computer(self):
         for bad in ('http://example.test', 'ftp://linguistpro.kolosei.com', 'https://user@linguistpro.kolosei.com'):
             with self.assertRaisesRegex(cloud.CloudError, 'cloudFailed'): cloud.upload(self.folder, bad, KEY, self.said.append)
+
+
+class Originals(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); self.folder = Path(self.tmp.name) / 'profile'; self.books = Path(self.tmp.name) / 'books'
+        self.folder.mkdir(); self.books.mkdir()
+        self.site = Site(); self.addCleanup(self.tmp.cleanup); self.addCleanup(self.site.close)
+        for name, value in (('PAUSE', .01), ('PART', 10)):
+            old = getattr(cloud, name); setattr(cloud, name, value); self.addCleanup(setattr, cloud, name, old)
+        self.shas = []
+        db = catalog_db.connect(self.folder)
+        for i in range(5):
+            data = bytes([65 + i]) * (7 + 9 * i); s = hashlib.sha256(data).hexdigest(); path = self.books / ('סוד%d.%s' % (i, 'htm' if i == 4 else 'pdf')); path.write_bytes(data)
+            db.execute("INSERT INTO docs(sha,title,format,active) VALUES(?,?,?,1)", (s, 'סוד', path.suffix[1:]))
+            db.execute("INSERT INTO files(path,sha,active,status,bytes,modified_ns) VALUES(?,?,1,'ready',?,?)", (str(path), s, len(data), path.stat().st_mtime_ns)); self.shas.append(s)
+        db.commit(); db.close(); self.said = []
+
+    def send(self, **options):
+        return cloud.send_originals(self.folder, self.site.url, KEY, self.said.append, **options)
+
+    def test_files_go_in_parts_and_only_once(self):
+        r = self.send(unlisted=3)
+        self.assertEqual((r.total, r.sent, r.postponed), (5, 5, 0)); self.assertEqual(self.site.unlisted, 3)
+        self.assertEqual([hashlib.sha256(self.site.originals[s]['data']).hexdigest() for s in self.shas], self.shas)
+        self.assertEqual([p[1:] for p in self.site.parts if p[0] == self.shas[3]], [(0, 10), (10, 10), (20, 10), (30, 4)])
+        self.assertEqual({o['format'] for o in self.site.originals.values()}, {'pdf', 'html'})
+        self.assertNotIn('סוד', json.dumps([self.said, self.site.calls], ensure_ascii=False)); count = len(self.site.parts)
+        self.assertEqual(self.send().sent, 0); self.assertEqual(len(self.site.parts), count)
+
+    def test_goes_on_from_the_place_the_site_names(self):
+        def trouble(method, path, count): return 'cut' if self.shas[4] in path and 'offset=20' in path and count % 2 else None
+        self.site.trouble = trouble; self.assertEqual(self.send().sent, 5)
+        s = self.shas[4]; data = self.site.originals[s]['data']; self.site.originals[s].update(ready=False, data=data[:13]); self.site.trouble = lambda *_: None; self.site.parts.clear()
+        self.assertEqual(self.send().sent, 1); self.assertEqual(self.site.parts[0], (s, 13, 10))
+
+    def test_the_site_lost_a_part_between_the_question_and_the_file(self):
+        def trouble(method, path, count):
+            if self.shas[3] in path and 'offset=20' in path and not self.site.originals[self.shas[3]].get('cut'): self.site.originals[self.shas[3]].update(data=b'D' * 10, cut=1)
+        self.site.trouble = trouble; self.assertEqual(self.send().sent, 5); self.assertTrue(self.site.originals[self.shas[3]]['ready'])
+
+    def test_a_changed_or_unreachable_file_waits(self):
+        (self.books / 'סוד0.pdf').write_bytes(b'other'); (self.books / 'סוד1.pdf').unlink()
+        # the same size and time, other bytes
+        p = self.books / 'סוד2.pdf'; st = p.stat(); p.write_bytes(b'x' * st.st_size); import os; os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))
+        r = self.send(); self.assertEqual((r.sent, r.postponed), (2, 3)); self.assertEqual({p[0] for p in self.site.parts}, {self.shas[3], self.shas[4]})
+
+    def test_a_file_changed_while_it_is_being_sent(self):
+        path = self.books / 'סוד4.htm'; old, cloud.WHOLE = cloud.WHOLE, 5; self.addCleanup(setattr, cloud, 'WHOLE', old)
+        def trouble(method, p, count):
+            if self.shas[4] in p and 'offset=10' in p: path.write_bytes(b'z' * 50)
+        self.site.trouble = trouble; r = self.send(); self.assertEqual((r.sent, r.postponed), (4, 1)); self.assertFalse(self.site.originals[self.shas[4]]['ready'])
+
+    def test_the_book_being_read_goes_first(self):
+        self.site.first = [self.shas[3], self.shas[1]]; old, cloud.SENDERS = cloud.SENDERS, 1; self.addCleanup(setattr, cloud, 'SENDERS', old)
+        self.send(); self.assertEqual(list(dict.fromkeys(p[0] for p in self.site.parts))[:2], [self.shas[3], self.shas[1]])
+
+    def test_trouble_on_one_file_stops_the_others_but_not_the_program(self):
+        old, cloud.PATIENCE = cloud.PATIENCE, .2; self.addCleanup(setattr, cloud, 'PATIENCE', old); stop = threading.Event()
+        self.site.trouble = lambda m, p, c: 503 if self.shas[4] in p else None
+        with self.assertRaisesRegex(cloud.CloudError, 'cloudOffline'): self.send(stop=stop)
+        self.assertFalse(stop.is_set()); self.site.trouble = lambda *_: None; self.send(stop=stop); self.assertTrue(all(o['ready'] for o in self.site.originals.values()))
+
+    def test_an_answer_cut_in_the_middle_is_asked_again(self):
+        cut = []
+        def trouble(m, p, c):
+            if m == 'PUT' and not cut: cut.append(1); return 'half'
+        self.site.trouble = trouble; self.assertEqual(self.send().sent, 5)
+
+    def test_a_site_that_keeps_no_originals(self):
+        self.site.keeps = False; self.assertEqual(self.send(), cloud.Files(0, 0, 0))
 
 
 if __name__ == '__main__':
