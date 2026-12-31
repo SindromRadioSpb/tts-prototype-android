@@ -235,8 +235,9 @@ async function main() {
     }),true,'Room header at '+width);
   }
   await entrance.click();
+  await page.waitForURL(base+'/knowledge.html',{waitUntil:'domcontentloaded'});
+  await page.goto(base+'/knowledge-classic.html');
   await page.locator('#pickFiles').waitFor();
-  assert.equal(new URL(page.url()).pathname,'/knowledge.html');
   observe=true;
   const chooser=page.waitForEvent('filechooser');
   await page.click('#pickFiles');
@@ -339,7 +340,7 @@ async function main() {
   }
   const phone=await device(true);
   assert.equal(first.id,phone.id);
-  await phone.p.goto(base+'/knowledge.html');
+  await phone.p.goto(base+'/knowledge-classic.html');
   await phone.p.locator('#pickFiles').waitFor();
   await phone.p.selectOption('#lang','he');
   await phone.p.waitForFunction(()=>document.documentElement.dir==='rtl');

@@ -13,7 +13,7 @@ const get = (db, s, p = []) => new Promise((res, rej) => db.get(s, p, (e, r) => 
 
 async function fresh() {
   const db = new sqlite3.Database(':memory:');
-  await exec(db, 'PRAGMA foreign_keys=ON;' + mig('020_identity.sql') + mig('122_assistant_orders.sql'));
+  await exec(db, 'PRAGMA foreign_keys=ON;' + mig('020_identity.sql') + mig('122_assistant_orders.sql') + mig('153_my_library.sql'));
   await exec(db, "INSERT INTO users(id, role) VALUES ('ua','learner'),('ub','learner')");
   let t = Date.UTC(2026, 11, 10, 12, 0, 0);
   const clock = { now: () => new Date(t).toISOString(), add: ms => { t += ms; } };

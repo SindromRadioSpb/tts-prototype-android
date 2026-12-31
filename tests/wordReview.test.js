@@ -22,7 +22,7 @@ async function setup(t){
   t.after(async()=>{await sqlite.closeDb();fs.rmSync(root,{recursive:true,force:true});});
   await sqlite.initDb(path.join(root,'app.db'));
   const db=sqlite.getDb();
-  for(const f of ['020_identity','021_cloud_event_log','022_srs_projections','023_learner_artifacts','122_assistant_orders','123_assistant_oauth',
+  for(const f of ['020_identity','021_cloud_event_log','022_srs_projections','023_learner_artifacts','122_assistant_orders','153_my_library','123_assistant_oauth',
     '124_assistant_display_name','125_assistant_connection_scope','143_assistant_study_access','144_learning_plans','147_word_review'])await sqlite._exec(db,mig(f));
   for(const f of fs.readdirSync(path.join(__dirname,'../migrations')).filter(x=>x.endsWith('.sql')&&/ALTER TABLE srs_projections/.test(mig(x.slice(0,-4)))))await sqlite._exec(db,mig(f.slice(0,-4)));
   await sqlite._exec(db,"INSERT INTO users(id,role) VALUES('ua','learner'),('ub','learner')");

@@ -1,0 +1,116 @@
+// The words of «Моя библиотека». Every line: key | ru | en | he.
+const table = `library|Моя библиотека|My library|הספרייה שלי
+reading|Вы читаете|You are reading|אתם קוראים
+continue|Читать дальше|Continue reading|להמשיך לקרוא
+page|страница {n} из {all}|page {n} of {all}|עמוד {n} מתוך {all}
+part|часть {n} из {all}|part {n} of {all}|חלק {n} מתוך {all}
+percent|прочитано {n} %|{n}% read|נקראו {n}%
+search|Слово, тема, автор или название|Word, topic, author or title|מילה, נושא, מחבר או שם ספר
+find|Найти|Search|חיפוש
+lessons|Учебные|Lessons|ללימוד
+all|Все|All|הכול
+allOf|{shelf}: все книги|{shelf}: all books|{shelf}: כל הספרים
+lessonReady|Урок готов|Lesson ready|השיעור מוכן
+waitsDot|Ждёт dot|Waiting for dot|ממתין ל-dot
+waitsHelper|Ждёт помощника|Waiting for the assistant|ממתין לעוזר
+preparing|Готовится|In preparation|בהכנה
+lessonFailed|Не получилось|Did not work out|לא הצליח
+found|Найдено: {n}|Found: {n}|נמצאו: {n}
+foundMore|Найдено больше {n}|More than {n} found|נמצאו יותר מ-{n}
+nothing|Ничего не нашлось. Попробуйте другое слово или его начальную форму.|Nothing found. Try another word or its base form.|לא נמצא דבר. נסו מילה אחרת או את צורת היסוד שלה.
+more|Показать ещё|Show more|להציג עוד
+byTitle|По названию|By title|לפי שם
+byAuthor|По автору|By author|לפי מחבר
+byRecent|Недавно добавленные|Recently added|נוספו לאחרונה
+sort|Порядок|Order|סדר
+back|Назад|Back|חזרה
+menu|Меню|Menu|תפריט
+close|Закрыть|Close|סגירה
+addBooks|Добавить книги|Add books|הוספת ספרים
+folder|Выбрать папку|Choose a folder|בחירת תיקייה
+files|Выбрать файлы|Choose files|בחירת קבצים
+emptyTitle|Соберите свои книги в одном месте|Bring your books together|כל הספרים שלכם במקום אחד
+emptyPc|Их тексты появятся и на телефоне, в этом же аккаунте. Видите их только вы.|Their texts will also appear on your phone, in the same account. Only you can see them.|הטקסטים יופיעו גם בטלפון, באותו חשבון. רק אתם רואים אותם.
+emptyPhone|Добавьте книги на компьютере, здесь они появятся сами.|Add books on your computer and they will appear here by themselves.|הוסיפו ספרים במחשב והם יופיעו כאן מעצמם.
+formats|PDF, EPUB, DOCX, HTML, TXT|PDF, EPUB, DOCX, HTML, TXT|PDF, EPUB, DOCX, HTML, TXT
+signIn|Войдите, чтобы открыть свои книги|Sign in to open your books|התחברו כדי לפתוח את הספרים שלכם
+signInButton|Войти через Google|Sign in with Google|כניסה עם Google
+consentTitle|Книги хранятся в вашем аккаунте|Your books are kept in your account|הספרים נשמרים בחשבון שלכם
+consentText|Хранение текстов в аккаунте сейчас выключено. Включите его, и книги будут открываться на всех ваших устройствах. Видите их только вы.|Keeping texts in your account is turned off. Turn it on and your books will open on all your devices. Only you can see them.|שמירת טקסטים בחשבון כבויה כעת. הפעילו אותה והספרים ייפתחו בכל המכשירים שלכם. רק אתם רואים אותם.
+consentButton|Включить хранение текстов в аккаунте|Keep texts in my account|הפעלת שמירת טקסטים בחשבון
+offline|Нет сети. Доступны последние открытые книги.|You are offline. Recently opened books are available.|אין חיבור. הספרים האחרונים שנפתחו זמינים.
+needNet|Нужен интернет|Internet connection needed|נדרש חיבור לאינטרנט
+failed|Не получилось загрузить. Проверьте связь и попробуйте ещё раз.|Could not load. Check your connection and try again.|הטעינה נכשלה. בדקו את החיבור ונסו שוב.
+retry|Повторить|Try again|לנסות שוב
+loading|Открываем…|Opening…|פותחים…
+gone|Этой книги нет в библиотеке|This book is not in your library|הספר הזה אינו בספרייה
+classic|Прежний режим|Previous version|הגרסה הקודמת
+computers|Подключённые компьютеры|Connected computers|מחשבים מחוברים
+noComputers|Компьютеры ещё не подключены.|No computers are connected yet.|עדיין לא חוברו מחשבים.
+disconnect|Отключить|Disconnect|ניתוק
+connectTitle|Подключить этот компьютер?|Connect this computer?|לחבר את המחשב הזה?
+connectText|Программа LinguistPro на компьютере «{name}» сможет добавлять книги в вашу библиотеку. Больше ей ничего не доступно.|The LinguistPro program on “{name}” will be able to add books to your library. It gets access to nothing else.|תוכנת LinguistPro במחשב „{name}” תוכל להוסיף ספרים לספרייה שלכם. אין לה גישה לשום דבר אחר.
+connectButton|Подключить этот компьютер|Connect this computer|חיבור המחשב הזה
+connected|Готово. Можно вернуться в программу.|Done. You can go back to the program.|מוכן. אפשר לחזור לתוכנה.
+connectFailed|Не получилось подключить. Начните ещё раз в программе.|Could not connect. Start again in the program.|החיבור נכשל. התחילו שוב בתוכנה.
+removeAll|Удалить все книги из аккаунта|Remove all books from the account|הסרת כל הספרים מהחשבון
+removeAsk|Книги исчезнут с полок на всех устройствах. Файлы на компьютере и готовые уроки останутся. Подключённые компьютеры отключатся.|The books will leave the shelves on all devices. Files on your computer and finished lessons will stay. Connected computers will be disconnected.|הספרים ייעלמו מהמדפים בכל המכשירים. הקבצים במחשב והשיעורים המוכנים יישארו. מחשבים מחוברים ינותקו.
+removeOne|Удалить эту книгу|Remove this book|הסרת הספר הזה
+removeOneAsk|Книга исчезнет с полок на всех устройствах. Готовые уроки останутся.|The book will leave the shelves on all devices. Finished lessons will stay.|הספר ייעלם מהמדפים בכל המכשירים. שיעורים מוכנים יישארו.
+remove|Удалить|Remove|הסרה
+cancel|Отменить|Cancel|ביטול
+contents|Оглавление|Contents|תוכן העניינים
+textSize|Размер текста|Text size|גודל הטקסט
+larger|Крупнее|Larger|הגדלה
+smaller|Мельче|Smaller|הקטנה
+next|Дальше|Next|הבא
+prev|Назад|Back|הקודם
+unread|На этой странице текст не распознан|The text on this page has not been recognised|הטקסט בעמוד הזה לא זוהה
+emptyPage|Пустая страница|Empty page|עמוד ריק
+goTo|Перейти к странице|Go to page|מעבר לעמוד
+orderDot|Сделать учебной (заказ dot)|Make it a lesson (order from dot)|להפוך לשיעור (הזמנה מ-dot)
+orderHelper|Сделать учебной|Make it a lesson|להפוך לשיעור
+queuedDot|Заказано, ждёт dot|Ordered, waiting for dot|הוזמן, ממתין ל-dot
+queuedHelper|Заказано, ждёт помощника|Ordered, waiting for the assistant|הוזמן, ממתין לעוזר
+takenDot|dot готовит урок|dot is preparing the lesson|dot מכין את השיעור
+takenHelper|Помощник готовит урок|The assistant is preparing the lesson|העוזר מכין את השיעור
+openLesson|Открыть урок|Open the lesson|פתיחת השיעור
+failedDot|dot не смог: {reason}|dot could not do it: {reason}|dot לא הצליח: {reason}
+failedHelper|Помощник не смог: {reason}|The assistant could not do it: {reason}|העוזר לא הצליח: {reason}
+look|dot заглянет около {time}|dot will look in at about {time}|dot יבדוק בסביבות {time}
+nextQueued|Следующая часть: ждёт dot|Next part: waiting for dot|החלק הבא: ממתין ל-dot
+nextQueuedHelper|Следующая часть: ждёт помощника|Next part: waiting for the assistant|החלק הבא: ממתין לעוזר
+nextTaken|Следующая часть готовится|The next part is being prepared|החלק הבא בהכנה
+nextFailed|Следующая часть не получилась: {reason}|The next part did not work out: {reason}|החלק הבא לא הצליח: {reason}
+orderNext|Заказать следующую часть|Order the next part|להזמין את החלק הבא
+queueFull|У dot уже 20 книг в очереди|dot already has 20 books waiting|ל-dot כבר יש 20 ספרים בתור
+queueFullHelper|У помощника уже 20 заказов в очереди|The assistant already has 20 orders waiting|לעוזר כבר יש 20 הזמנות בתור
+noHebrew|Здесь нет текста на иврите|There is no Hebrew text here|אין כאן טקסט בעברית
+bookEnd|Книга закончилась, все части уже заказаны|The book is finished, every part has been ordered|הספר הסתיים, כל החלקים הוזמנו
+noHelper|Сначала подключите ИИ-ассистента|Connect an AI assistant first|קודם חברו עוזר AI
+connectHelper|Подключить|Connect|חיבור
+taken|Урок уже готовится, отменить нельзя|The lesson is already being prepared and cannot be cancelled|השיעור כבר בהכנה ואי אפשר לבטל
+reading2|Читаем книги: {done} из {all}|Reading books: {done} of {all}|קוראים ספרים: {done} מתוך {all}
+looking|Просматриваем папку…|Looking through the folder…|עוברים על התיקייה…
+uploadDone|Готово, книги в библиотеке|Done, the books are in the library|מוכן, הספרים בספרייה
+stop|Остановить|Stop|עצירה
+stopped|Остановлено. Прочитанные книги уже на полках.|Stopped. The books already read are on the shelves.|נעצר. הספרים שכבר נקראו נמצאים על המדפים.
+waitNet|Продолжим, когда появится связь|We will go on when the connection is back|נמשיך כשהחיבור יחזור
+unreadable|Не удалось прочитать: {n}|Could not be read: {n}|לא ניתן היה לקרוא: {n}
+full|Место для книг закончилось|There is no more room for books|נגמר המקום לספרים
+badPassword|Файл защищён паролем|The file is password-protected|הקובץ מוגן בסיסמה
+badFile|Файл повреждён|The file is damaged|הקובץ פגום
+badSize|Файл слишком большой|The file is too large|הקובץ גדול מדי
+badEmpty|В файле нет текста|There is no text in the file|אין טקסט בקובץ
+badAccess|Нет доступа к файлу|The file cannot be opened|אין גישה לקובץ
+folderAsk|Проверить папку «{name}» на новые книги?|Check the folder “{name}” for new books?|לבדוק אם יש ספרים חדשים בתיקייה „{name}”?
+check|Проверить|Check|בדיקה
+folderLost|Папка «{name}» сейчас недоступна. Книги остаются на полках.|The folder “{name}” is not available right now. The books stay on the shelves.|התיקייה „{name}” אינה זמינה כעת. הספרים נשארים על המדפים.
+moveOld|В этом браузере уже прочитано книг: {n}|Books already read in this browser: {n}|ספרים שכבר נקראו בדפדפן זה: {n}
+move|Перенести в аккаунт|Move to the account|העברה לחשבון`;
+export const languages = ['ru', 'en', 'he'];
+export const strings = Object.fromEntries(table.split('\n').map(line => { const [key, ...v] = line.split('|'); return [key, Object.fromEntries(languages.map((l, i) => [l, v[i]]))]; }));
+export let lang = 'ru';
+export function setLang(l) { lang = languages.includes(l) ? l : 'ru'; }
+export const t = (key, values = {}) => strings[key][lang].replace(/\{(\w+)\}/g, (m, k) => values[k] ?? m);
+export const number = n => new Intl.NumberFormat(lang === 'he' ? 'he-IL' : lang === 'en' ? 'en-US' : 'ru-RU').format(n);

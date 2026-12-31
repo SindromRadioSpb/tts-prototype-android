@@ -80,7 +80,7 @@ async function run() {
     };
     for (const [width, lang] of [[380, 'he'], [1280, 'en'], [1280, 'ru']]) {
       const page = await device(width, lang);
-      await page.goto(base + '/knowledge.html');
+      await page.goto(base + '/knowledge-classic.html');
       const chooser = page.waitForEvent('filechooser');
       await page.click('#pickFiles');
       await (await chooser).setFiles({ name: other, mimeType: 'text/plain', buffer: Buffer.from(original) });
@@ -150,10 +150,11 @@ async function run() {
         digest(quotation.text)].map(encodeURIComponent).join('/'));
       await otherDevice.screenshot({ path: path.join(out, 'room.png') });
       await source.click();
+      await otherDevice.click('.lib-page a[href^="/knowledge-classic.html#"]');   // not in the account library: the previous screen has it
       await otherDevice.waitForSelector('#notice:not([hidden])');
       assert.ok(!await otherDevice.locator('#reader').isVisible());
       await page.goto('about:blank');
-      await page.goto(returnLink);
+      await page.goto(returnLink.replace('/knowledge.html', '/knowledge-classic.html'));
       await page.waitForSelector('#passage mark');
       assert.equal(await page.textContent('#passage mark'), quotation.text);
       const chapter = quotation.text + '\n' + quotation.text;
@@ -182,6 +183,7 @@ async function run() {
       assert.equal(await source.evaluate(a => a.href), base + '/knowledge.html#' + [digest(html), 'html:1', 0,
         chapter.length, digest(chapter), 'html:2'].map(encodeURIComponent).join('/'));
       await source.click();
+      await otherDevice.click('.lib-page a[href^="/knowledge-classic.html#"]');
       await otherDevice.waitForSelector('#passage mark');
       assert.equal(await otherDevice.textContent('#passage mark'), chapter);
       console.log('PASS · chapter bounded by next heading → private lesson → exact multi-paragraph source');

@@ -296,6 +296,8 @@ async function exportUserData(userId) {
   if (out.tables.user_sessions) for (const s of out.tables.user_sessions) { delete s.token_hash; delete s.csrf_token; }
   // Access proofs and request fingerprints aren't the learner's program or history.
   for (const row of out.tables.assistant_tokens || []) delete row.token_sha256;
+  for (const row of out.tables.library_devices || []) delete row.key_sha256;
+  for (const row of out.tables.library_connects || []) delete row.challenge;
   for (const row of out.tables.assistant_oauth_codes || []) { delete row.code_sha256; delete row.code_challenge; }
   // Operation receipts and unconfirmed ranking measurements are transient
   // implementation state, never part of the learner's portable history.

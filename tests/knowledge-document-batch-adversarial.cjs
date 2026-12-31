@@ -20,7 +20,7 @@ async function fixture(){
  const all=(q,p=[])=>new Promise((r,j)=>db.all(q,p,(e,v)=>e?j(e):r(v)));
  const run=(q,p=[])=>new Promise((r,j)=>db.run(q,p,function(e){e?j(e):r(this);}));
  const migrations=path.join(__dirname,'..','migrations');
- for(const n of [20,23,48,50,105,122,123,124,125,130,143,144,145,147,152]){
+ for(const n of [20,23,48,50,105,122,123,124,125,130,143,144,145,147,152,153]){
   const f=fs.readdirSync(migrations).find(x=>x.startsWith(String(n).padStart(3,'0')+'_'));await exec(fs.readFileSync(path.join(migrations,f),'utf8'));
  }
  await exec("INSERT INTO users(id, role) VALUES ('alice','learner'),('bob','learner')");

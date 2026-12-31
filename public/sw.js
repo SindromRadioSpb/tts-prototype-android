@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.1149";
+const CACHE_VERSION = "v3.11.1150";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -192,7 +192,7 @@ const PRECACHE_URLS = [
   "/db/fresh-media-hall-session.mjs?v=1",
   "/db/fresh-media-snapshot.mjs?v=1",
   "/db/fresh-media-receipt.mjs?v=1",
-  "/js/library-ui.js?v=1138",
+  "/js/library-ui.js?v=1150",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-reader.js?v=912",
@@ -235,6 +235,25 @@ const PRECACHE_URLS = [
   "/css/reader-core.css?v=661",
   "/css/reader-morph.css?v=1081",
   "/css/lexical-resolution.css?v=6",
+  // «Моя библиотека»: the last opened books are on the device, so the screen itself must open without a network too
+  "/knowledge.html",
+  "/css/my-library.css?v=1150",
+  "/js/knowledge/paragraphs.mjs",
+  "/js/knowledge/cloud/boot.js?v=1150",
+  "/js/knowledge/cloud/app.mjs?v=1150",
+  "/js/knowledge/cloud/dom.mjs",
+  "/js/knowledge/cloud/strings.mjs",
+  "/js/knowledge/cloud/api.mjs",
+  "/js/knowledge/cloud/offline.mjs",
+  "/js/knowledge/cloud/home.mjs",
+  "/js/knowledge/cloud/cover.mjs",
+  "/js/knowledge/cloud/search.mjs",
+  "/js/knowledge/cloud/reader.mjs",
+  "/js/knowledge/cloud/words.mjs",
+  "/js/knowledge/cloud/order.mjs",
+  "/js/knowledge/cloud/menu.mjs",
+  "/js/knowledge/cloud/upload.mjs",
+  "/js/knowledge/cloud/books-worker.mjs",
   // Knowledge Map v3.8 (root-centric, always on)
   "/js/knowledge-map-data.js",
   "/js/knowledge-map-view.js",
@@ -279,9 +298,9 @@ const PRECACHE_URLS = [
   "/js/train-queue.js?v=461",
   "/js/retention-report.js?v=461",
   // CLG-P3 — Cloud Sync engine (dormant until explicit login+sync)
-  "/js/cloud-sync.js?v=1098",
+  "/js/cloud-sync.js?v=1150",
   "/js/personal-corrections.js?v=1040",
-  "/js/assistant-studio.js?v=1140",
+  "/js/assistant-studio.js?v=1150",
   "/css/assistant-studio.css?v=1099",
   "/js/dot-corpora-owner.js?v=946",
   "/js/publication-center.js?v=520",
@@ -412,7 +431,7 @@ const PRECACHE_URLS = [
   "/js/world-engine.js?v=908",
   "/js/world-render.js?v=856",
   "/css/world-skin.css?v=908",
-  "/js/app-nav.js?v=1142",
+  "/js/app-nav.js?v=1150",
   // «Гуашь» look (3.11.898): the stylesheet and the one-breath canvas; paintings are fetched on demand
   "/css/lp-gouache.css?v=1139",
   "/js/lp-gouache.js?v=907",
@@ -456,9 +475,9 @@ const PRECACHE_URLS = [
   // i18n
   "/i18n/index.js",
   "/i18n/index.js?v=999",
-  "/i18n/locales/ru.js?v=1140",
-  "/i18n/locales/en.js?v=1140",
-  "/i18n/locales/he.js?v=1140",
+  "/i18n/locales/ru.js?v=1150",
+  "/i18n/locales/en.js?v=1150",
+  "/i18n/locales/he.js?v=1150",
   // Local DB layer (OPFS + wa-sqlite WASM glue)
   "/db/wa-sqlite.mjs",
   "/db/wa-sqlite.wasm",

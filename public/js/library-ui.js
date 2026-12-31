@@ -5946,7 +5946,7 @@ function roomCloudInit() {
     // purge→полная перезаливка и съел tombstone удаления — теперь снятие требует подтверждения.
     if (!granted) {
       const okRevoke = window.confirm(tt('room.cloud.revokeConfirm',
-        'Выключить синхронизацию? Облачные копии всех текстов будут УДАЛЕНЫ с сервера немедленно (локальные останутся). Повторное включение зальёт всё заново.'));
+        'Выключить синхронизацию? Облачные копии всех текстов будут УДАЛЕНЫ с сервера немедленно (локальные останутся). Книги «Моей библиотеки» на сервере тоже будут удалены. Повторное включение зальёт всё заново.'));
       if (!okRevoke) { els.textsCb.checked = true; return; }
     }
     try {
@@ -7396,6 +7396,7 @@ function recordProgress(idx) {
   clearMaterialsSolutionWorkingRow();   // работа в условии снимает выделение строки решения
   setCurrentWorkingRow(_sessionLastRow);
   if (_roomReaderPresentationReadOnly) return;
+  reportLessonRow(_sessionLastRow);
   const tid = readerTextId, row = _sessionLastRow;
   if (_progressTimer) clearTimeout(_progressTimer);
   _progressTimer = setTimeout(() => {
@@ -7404,6 +7405,14 @@ function recordProgress(idx) {
   }, 800);
 }
 
+// A lesson made from a book of «Моя библиотека»: at its half the book's next part is ordered by the server.
+function reportLessonRow(row) {
+  if (readerIsOwnText && readerSourceMeta?.knowledge?.library && row != null) window.AssistantStudio?.lessonRow({ text_key: readerTextKey, source_meta: readerSourceMeta, row, rows: readerRows.length });
+}
+// Scrolled into view is enough to prepare the next part of a book; the working row stays where it was.
+function reportLessonView() {
+  if (readerSourceMeta?.knowledge?.library) reportLessonRow(currentTopRowIdx());
+}
 async function flushReaderProgress(options = {}) {
   const tid = readerTextId;
   if (_progressTimer) { clearTimeout(_progressTimer); _progressTimer = null; }
@@ -7459,6 +7468,7 @@ function wireProgressScroll() {
       if (Date.now() < _programmaticProgressUntil) return;
       // Passive scrolling may inspect neighbouring paragraphs without choosing a
       // new working row. It only contributes the honest end-of-text visibility signal.
+      reportLessonView();
       maybeShowEndOfText();   // Epic-5 W1 — last row in view → «✓ Прочитано» card
     }, 600);
   };

@@ -14,7 +14,7 @@ const exec = (db, s) => new Promise((res, rej) => db.exec(s, e => e ? rej(e) : r
 
 async function setup(consent = { ok: true }) {
   const db = new sqlite3.Database(':memory:');
-  await exec(db, 'PRAGMA foreign_keys=ON;' + mig('020_identity.sql') + mig('122_assistant_orders.sql'));
+  await exec(db, 'PRAGMA foreign_keys=ON;' + mig('020_identity.sql') + mig('122_assistant_orders.sql') + mig('153_my_library.sql'));
   await exec(db, "INSERT INTO users(id, role) VALUES ('u_demo_review','learner')");
   const repo = createOrdersRepo({ db });
   const puts = [];

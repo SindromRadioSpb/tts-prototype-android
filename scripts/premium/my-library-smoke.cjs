@@ -1,0 +1,273 @@
+'use strict';
+// «Моя библиотека» in real browsers against a disposable server: shelves, search, reading, words, no network, another person.
+// LP_LIBRARY_SHOTS=<folder> also saves pictures of the screens. LP_LIBRARY_ENGINES=chromium,webkit
+const assert = require('node:assert/strict');
+const path = require('node:path'), fs = require('node:fs');
+const playwright = require('playwright');
+const { start, books, H } = require('./my-library-fixture.cjs');
+const shots = process.env.LP_LIBRARY_SHOTS, engines = (process.env.LP_LIBRARY_ENGINES || 'chromium,webkit').split(',');
+const list = books(), A = list[0], problems = [];
+const POLICY = {
+  '/knowledge.html': "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self' https://nakdan-5-1.loadbalancer.dicta.org.il; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'",
+  '/knowledge-classic.html': "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self' http://127.0.0.1:47839; img-src 'self' blob:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'" };
+let srv;
+const only = process.env.LP_LIBRARY_ONLY?.split(',');
+
+async function device(browser, { width = 380, height = 780, lang = 'ru', theme = 'light', who = 'owner', quiet = [], shell = false } = {}) {
+  const context = await browser.newContext({ viewport: { width, height }, hasTouch: width < 600, serviceWorkers: shell ? 'allow' : 'block' });
+  const user = who === 'owner' ? await srv.owner(context) : who ? await srv.learner(context, who) : null;
+  await context.addInitScript(({ lang, theme }) => { if (location.protocol === 'about:') return; localStorage.setItem('app.locale', lang); localStorage.setItem('appTheme_v1', theme); }, { lang, theme });
+  context.setDefaultTimeout(12000);
+  const p = await context.newPage();
+  p.on('pageerror', e => { if (!/due to access control checks/.test(e.message)) problems.push('error ' + e.message.slice(0, 200)); });   // WebKit: a request cut by leaving the page
+  p.on('console', m => { if (['error', 'warning'].includes(m.type()) && !/status of (4|5)\d\d|ERR_(FAILED|INTERNET)|Failed to load resource|due to access control|frame-ancestors' is ignored|AccessHandlePool/.test(m.text()) && !quiet.some(q => q.test(m.text()))) problems.push(m.type() + ' ' + m.text().slice(0, 240)); });
+  p.on('dialog', d => { problems.push('dialog'); d.dismiss(); });
+  return { context, p, user };
+}
+const shot = async (p, name) => { if (shots) { fs.mkdirSync(shots, { recursive: true }); await p.screenshot({ path: path.join(shots, name + '.png'), animations: 'disabled' }); } };
+async function fits(p, name) {
+  const wide = await p.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
+  if (wide[0] > wide[1]) problems.push(`${name}: wider than the screen ${wide}`);
+  const small = await p.evaluate(() => [...document.querySelectorAll('#lib button, #lib a, #libHead button, dialog[open] button')].filter(b => b.getClientRects().length).map(b => [b.textContent.slice(0, 24), b.getBoundingClientRect()])
+    .filter(([, r]) => r.height < 43 || r.width < 43).map(([x, r]) => `${x} ${Math.round(r.width)}x${Math.round(r.height)}`));
+  if (small.length) problems.push(`${name}: small targets ${small.slice(0, 4).join('; ')}`);
+}
+const home = p => p.waitForSelector('.lib-shelf .lib-book');
+
+async function looks(browser, engine) {
+  const NAME = { ru: 'Моя библиотека', en: 'My library', he: 'הספרייה שלי' };
+  const cases = engine === 'webkit' ? [[390, 'ru', 'light'], [390, 'he', 'dark']] : [[380, 'ru', 'light'], [1280, 'ru', 'light'], [380, 'he', 'dark'], [1280, 'en', 'dark'], [380, 'en', 'light']];
+  await Promise.all(cases.map(async ([width, lang, theme]) => {
+    const name = [engine, width, lang, theme].join('-'), { p, context } = await device(browser, { width, lang, theme });
+    await p.goto(srv.base + '/knowledge.html'); await home(p);
+    assert.equal((await p.textContent('#libTitle')), NAME[lang]);
+    assert.equal(await p.evaluate(() => document.documentElement.dir), lang === 'he' ? 'rtl' : 'ltr');
+    await fits(p, name + ' home'); await shot(p, name + '-1-home');
+    await p.fill('.lib-search input', 'קונה'); await p.press('.lib-search input', 'Enter');
+    await p.waitForSelector('.lib-snippet mark');
+    await fits(p, name + ' search'); await shot(p, name + '-2-search');
+    await p.goto(srv.base + '/knowledge.html#s/books'); await p.waitForSelector('.lib-shelf-page .lib-line');
+    await fits(p, name + ' shelf'); await shot(p, name + '-3-shelf');
+    await p.goto(srv.base + '/knowledge.html#b/' + A.sha); await p.waitForSelector('.lib-page p'); await p.waitForSelector('.lib-order .lib-key');
+    await fits(p, name + ' book'); await shot(p, name + '-4-book');
+    await context.close();
+  }));
+}
+
+async function reading(browser, engine) {
+  const { p, context } = await device(browser), asked = [];
+  p.on('request', r => { if (r.url().includes('/api/me/library')) asked.push(r.method() + ' ' + new URL(r.url()).pathname + new URL(r.url()).search); });
+  await p.goto(srv.base + '/knowledge.html#b/' + A.sha); await p.waitForSelector('.lib-page p');
+  // the next page is already here: what is on the screen now, the page after it
+  await p.goto(srv.base + '/knowledge.html#b/' + A.sha + '/0'); await p.waitForFunction(() => /עמוד 1 /.test(document.querySelector('.lib-page p')?.textContent));
+  await p.waitForSelector('.lib-order .lib-key');
+  const t = await p.evaluate(async () => { const a = performance.now(); document.querySelectorAll('.lib-turn')[1].click(); await new Promise(r => requestAnimationFrame(r)); return [document.querySelector('.lib-page p').textContent, performance.now() - a]; });
+  assert.match(t[0], /עמוד 2 /); assert.ok(t[1] < 200, 'next page ' + t[1]);
+  for (let i = 0; i < 4; i++) await p.click('.lib-turn >> nth=1');
+  await p.waitForSelector('.lib-unread'); assert.match(await p.textContent('.lib-unread'), /не распознан/);
+  await p.click('.lib-turn >> nth=1');
+  await p.waitForFunction(() => /עמוד 7 /.test(document.querySelector('.lib-page p').textContent));
+  assert.equal(await p.evaluate(() => document.querySelector('.lib-page').dir), 'rtl');
+  // the place goes to the account and another device opens there
+  await p.waitForResponse(r => r.request().method() === 'PUT' && r.url().includes('/place') && r.ok());
+  const other = await device(browser);
+  await other.p.goto(srv.base + '/knowledge.html'); await other.p.waitForSelector('.lib-now');
+  assert.match(await other.p.textContent('.lib-now'), /Книга тоски/);
+  await shot(other.p, engine + '-5-reading-home');
+  await other.p.click('.lib-now'); await other.p.waitForSelector('.lib-page p');
+  await other.p.waitForFunction(() => /עמוד 7 /.test(document.querySelector('.lib-page p').textContent));
+  await other.context.close();
+  // contents, a quotation from search and from an old lesson's link
+  await p.click('.lib-reader-tools .lib-icon'); await p.click('.lib-chapters button >> nth=2');
+  await p.waitForFunction(() => /עמוד 21 /.test(document.querySelector('.lib-page p').textContent));
+  const { start, end } = await p.evaluate(async sha => { const r = await (await fetch(`/api/me/library/books/${sha}/pages?from=2&count=1`)).json(); const s = r.leaves[0].pages[0].text, a = s.indexOf('לקונה'); return { start: a, end: a + 5 }; }, A.sha);
+  await p.goto(srv.base + '/knowledge.html'); await home(p);
+  await p.goto(`${srv.base}/knowledge.html#${A.sha}/pdf%3A3/${start}/${end}/${'0'.repeat(64)}`);
+  await p.waitForSelector('.lib-page mark'); assert.equal(await p.textContent('.lib-page mark'), 'לקונה');
+  await context.close();
+}
+
+async function word(browser, engine) {
+  const { p, context } = await device(browser);
+  await p.goto(srv.base + '/knowledge.html#b/' + A.sha); await p.waitForSelector('.lib-page p >> nth=1');
+  const at = await p.evaluate(() => { const n = document.querySelectorAll('.lib-page p')[1].querySelector('.lib-s').firstChild, i = n.data.indexOf('הבית'), r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + 4); const b = r.getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; });
+  await p.mouse.click(...at);
+  await p.waitForSelector('.rm-sheet.rm-open', { timeout: 30000 });
+  await p.waitForFunction(() => /[א-ת]/.test(document.querySelector('.rm-sheet.rm-open').textContent), null, { timeout: 30000 });
+  // the next word opens by the card's own listener, on another page too
+  await p.keyboard.press('Escape'); await p.waitForSelector('.rm-sheet.rm-open', { state: 'detached' }).catch(() => {});
+  assert.ok(await p.locator('.lib-page .rm-w').count() > 20);
+  assert.equal(await p.evaluate(() => document.querySelector('.lib-page p:nth-of-type(2)').textContent.slice(0, 160)), H.slice(0, 160));
+  await p.locator('.lib-page .rm-w', { hasText: 'הרחוב' }).first().click(); await p.waitForFunction(() => /הרחוב/.test(document.querySelector('.rm-sheet.rm-open')?.textContent));
+  await p.waitForTimeout(700); await shot(p, engine + '-6-word');
+  await context.close();
+}
+
+async function away(browser, engine) {
+  const { p, context, user } = await device(browser, { quiet: [/./], who: 'smokeA' + engine });
+  await srv.consent(context, user.csrf); await srv.fill(context, user.csrf, list.slice(0, 6));
+  await p.goto(srv.base + '/knowledge.html'); await home(p);
+  for (const b of list.slice(0, 6)) { await p.goto(srv.base + '/knowledge.html#b/' + b.sha + '/0'); await p.waitForFunction(x => document.querySelector('.lib-page p')?.textContent.includes(x), b.pages[0].text.split('\n')[0].slice(0, 12)); await p.waitForSelector('.lib-order'); }
+  await p.waitForSelector('.lib-reader[data-kept]', { timeout: 15000 });
+  // the page itself comes from the test server; only the library stops answering
+  await context.route('**/api/**', r => r.abort());
+  await p.goto(srv.base + '/library.html', { waitUntil: 'commit' }); await p.goto(srv.base + '/knowledge.html');
+  await p.waitForSelector('#libBanner:not([hidden])'); await home(p); await shot(p, engine + '-7-offline');
+  await p.goto(srv.base + '/knowledge.html#b/' + list[5].sha); await p.waitForFunction(() => /עמוד 1 /.test(document.querySelector('.lib-page p')?.textContent));
+  await p.click('.lib-turn >> nth=1'); await p.waitForFunction(() => /עמוד 2 /.test(document.querySelector('.lib-page p')?.textContent));
+  await p.goto(srv.base + '/knowledge.html#b/' + list[0].sha); await p.waitForFunction(() => /Нужен интернет/.test(document.querySelector('.lib-page')?.textContent), null, { timeout: 20000 });
+  await context.unroute('**/api/**');
+  // another person signs in on the same device: not one name of the previous reader, from the first frame on
+  await srv.learner(context, 'smokeB' + engine);
+  await context.addInitScript(() => { window.seen = ''; new MutationObserver(() => { window.seen += document.body?.innerText || ''; }).observe(document, { childList: true, subtree: true, characterData: true }); });
+  await p.goto('about:blank'); await p.goto(srv.base + '/knowledge.html'); await p.waitForSelector('.lib-empty');
+  const seen = await p.evaluate(() => window.seen + document.body.innerText);
+  assert.doesNotMatch(seen, /Книга тоски|ספר הגעגועים|Начало/);
+  const kept = () => p.evaluate(async () => (await indexedDB.databases()).filter(d => d.name.startsWith('lp-library-')).length);
+  assert.equal(await kept(), 1);
+  await p.addScriptTag({ url: '/js/cloud-sync.js' }); await p.evaluate(() => window.CloudSync.logout());
+  assert.equal(await kept(), 0, 'signing out clears the books');
+  await context.close();
+}
+
+// What the reader must not lose or see by surprise: the text being typed, the later place, another person's shelves.
+async function rules(browser, engine) {
+  const who = 'smokeR' + engine, { p, context, user } = await device(browser, { quiet: [/./], who }), B = list[1], extra = list[3];
+  const api = async (method, url, data) => (await context.request.fetch(srv.base + '/api/me/library' + url, { method, data, headers: { 'X-LP-CSRF': user.csrf } })).json();
+  const placeOf = async b => (await api('GET', '/books/' + b.sha)).place.n, rest = () => p.waitForTimeout(2600);
+  const db = (name, work) => p.evaluate(async ([name, work]) => { const d = await new Promise((ok, no) => { const r = indexedDB.open('lp-library-' + localStorage.getItem('lp.library.user')); r.onsuccess = () => ok(r.result); r.onerror = no; });
+    const s = d.transaction(name, 'readwrite').objectStore(name), r = work.put ? s.put(work.put, work.key) : work.get ? s.get(work.get) : s.count(); const v = await new Promise(ok => { r.onsuccess = () => ok(r.result ?? null); }); d.close(); return v; }, [name, work]);
+  const page = n => p.waitForFunction(n => new RegExp(`עמוד ${n} `).test(document.querySelector('.lib-page p')?.textContent), n);
+  await srv.consent(context, user.csrf); await srv.fill(context, user.csrf, [A, B, ...list.slice(4, 12)]);
+  await p.goto(srv.base + '/knowledge.html'); await home(p);
+  // books keep arriving while a question is being typed
+  await p.fill('.lib-search input', 'קיב'); await p.focus('.lib-search input'); await p.evaluate(() => { document.querySelector('.lib-row').scrollLeft = 260; });
+  const left = await p.evaluate(() => document.querySelector('.lib-row').scrollLeft); assert.ok(left);
+  await srv.fill(context, user.csrf, [extra], 'files');
+  await p.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await p.waitForFunction(x => [...document.querySelectorAll('.lib-book')].some(b => b.textContent.includes(x)), extra.meta.titleRu);
+  assert.deepEqual(await p.evaluate(() => [document.querySelector('.lib-search input').value, document.activeElement === document.querySelector('.lib-search input'), document.querySelector('.lib-row').scrollLeft]), ['קיב', true, left], 'the search box and the shelf stay as they were');
+  // the PC read further while this phone still keeps an older unsent place
+  await api('PUT', `/books/${B.sha}/place`, { n: 8, offset: 0, at: new Date().toISOString() });
+  await db('places', { put: { n: 3, offset: 0, at: '2026-01-01T10:00:00.000Z' }, key: B.sha });
+  await p.goto(srv.base + '/knowledge.html#b/' + B.sha); await page(9); await p.waitForSelector('.lib-order .lib-key'); await rest(); assert.equal(await placeOf(B), 8);
+  // a look at a page found by search is not a reading place, turning a page from there is
+  await p.goto(srv.base + '/knowledge.html#b/' + B.sha + '/1'); await page(2); await p.waitForSelector('.lib-order .lib-key'); await rest(); assert.equal(await placeOf(B), 8, 'a look does not move the place');
+  await p.click('.lib-turn >> nth=1'); await page(3); await rest(); assert.equal(await placeOf(B), 2);
+  assert.equal((await db('books', { get: B.sha })).detail.place.n, 2, 'the place sent is the place kept for the road');
+  // one book added as a file is removed by itself, a book of a folder is not offered for that
+  await p.click('.lib-reader-tools .lib-icon'); assert.equal(await p.locator('dialog >> text=Удалить эту книгу').count(), 0); await p.click('dialog .lib-icon');
+  await p.goto(srv.base + '/knowledge.html#b/' + extra.sha); await p.waitForSelector('.lib-order .lib-key');
+  await p.click('.lib-reader-tools .lib-icon'); await p.click('dialog >> text=Удалить эту книгу'); await fits(p, 'remove one'); await p.click('dialog .lib-danger'); await home(p);
+  await p.waitForFunction(x => ![...document.querySelectorAll('.lib-book')].some(b => b.textContent.includes(x)), extra.meta.titleRu);
+  assert.equal((await api('GET', '/home')).total, 10);
+  // the server answers with an error: whose device this is cannot be known, nothing is shown until it can
+  await p.waitForSelector('.lib-now');
+  await context.route('**/api/auth/me', r => r.fulfill({ status: 503, body: 'restart' }));
+  await p.goto('about:blank'); await p.goto(srv.base + '/knowledge.html'); await p.waitForSelector('.lib-empty'); assert.equal(await p.locator('.lib-book, .lib-now').count(), 0);
+  await context.unroute('**/api/auth/me'); await home(p);
+  // somebody else signs in on another page of the site: the copy of this person goes at once
+  await srv.learner(context, 'smokeS' + engine); await p.goto(srv.base + '/news.html');
+  await p.waitForFunction(() => !localStorage.getItem('lp.library.user')); assert.equal(await p.evaluate(async () => (await indexedDB.databases()).filter(d => d.name.startsWith('lp-library-')).length), 0);
+  await context.route('**/api/**', r => r.abort()); await p.goto(srv.base + '/knowledge.html'); await p.waitForSelector('.lib-empty'); assert.equal(await p.locator('.lib-book, .lib-now').count(), 0);
+  await context.unroute('**/api/**');
+  // removing everything also clears the device
+  await srv.learner(context, who); await p.goto('about:blank'); await p.goto(srv.base + '/knowledge.html#b/' + B.sha); await page(3); await p.waitForSelector('.lib-order .lib-key');
+  await p.waitForSelector('.lib-reader[data-kept]', { timeout: 15000 }); await db('one', { put: { name: 'Книги' }, key: 'set-folder' });
+  await p.click('.lib-reader-head .lib-icon'); await home(p); await p.click('#libTools .lib-icon'); await p.click('text=Удалить все книги из аккаунта'); await p.click('dialog .lib-danger');
+  await p.waitForFunction(() => /Соберите свои книги/.test(document.querySelector('.lib-empty')?.textContent));
+  assert.deepEqual([await db('books', {}), await db('leaves', {}), await db('one', { get: 'set-folder' })], [0, 0, null]);
+  await context.close();
+}
+
+// With the installed app shell and no network at all.
+async function installed(browser, engine) {
+  if (engine !== 'chromium') return;   // Playwright's WebKit has no service workers here
+  const { p, context, user } = await device(browser, { quiet: [/./], who: 'smokeD', shell: true });
+  await srv.consent(context, user.csrf); await srv.fill(context, user.csrf, list.slice(0, 2));
+  await p.goto(srv.base + '/knowledge.html#b/' + list[1].sha); await p.waitForSelector('.lib-reader[data-kept]', { timeout: 20000 });
+  await p.evaluate(async () => { const r = await navigator.serviceWorker.register('/sw.js'); await Promise.race([navigator.serviceWorker.ready, new Promise((_, no) => setTimeout(() => no(Error('worker not ready')), 45000))]); void r; });
+  await context.setOffline(true); await p.goto('about:blank'); await p.goto(srv.base + '/knowledge.html'); await home(p);
+  await p.click('.lib-book[href$="' + list[1].sha + '"]'); await p.waitForSelector('.lib-page p .lib-s');
+  await context.close();
+}
+
+// One press → the helper's real channel → the lesson in the Room → half of it read → the next part → back to the place in the book.
+async function order(browser, engine) {
+  if (engine !== engines[0]) return;
+  const { p, context, user } = await device(browser, { who: 'smokeE', quiet: [/./] }), B = A;
+  await srv.consent(context, user.csrf); await srv.fill(context, user.csrf, list.slice(0, 2));
+  await p.goto(srv.base + '/knowledge.html#b/' + B.sha + '/0'); await p.click('text=Сделать учебной');
+  await p.waitForFunction(() => /подключ/i.test(document.querySelector('.lib-order').textContent));   // no helper yet
+  const ask = await srv.helper('smokeE'), posts = [];
+  p.on('request', r => { if (r.method() === 'POST' && /\/order|\/progress/.test(r.url())) posts.push(r.url().split('/library/')[1]); });
+  await p.locator('.lib-order button', { hasText: 'Сделать учебной' }).dblclick(); await p.waitForSelector('text=Заказано, ждёт помощника');
+  assert.deepEqual(posts, [`books/${B.sha}/order`]); await fits(p, 'ordered'); await shot(p, engine + '-13-ordered');
+  await p.click('text=Отменить'); await p.waitForSelector('.lib-order button:has-text("Сделать учебной")');
+  await p.click('.lib-order button'); await p.waitForSelector('text=Заказано, ждёт помощника');
+  const { order } = await ask('next_order'), lines = order.lines;
+  assert.ok(lines.length > 8, 'lines ' + lines.length);
+  await p.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await p.waitForSelector('text=Помощник готовит урок');
+  for (let from = 0; from < lines.length; from += 20) {
+    const rows = lines.slice(from, from + 20).map(he => ({ he_plain: he, he_niqqud: he, translit: 'x', translit_ru: 'х', ru: 'Строка урока', glosses: he.split(/\s+/).map(() => ({ gloss: 'слово' })) }));
+    const give = () => ask('submit_part', { order_id: order.order_id, row_from: from, row_to: from + rows.length - 1, rows });
+    let r = await give(); assert.ok(r.ok, JSON.stringify(r).slice(0, 400));
+    if (r.gloss_rows_rejected?.length) { for (const x of r.gloss_rows_rejected) rows[x.row - from].glosses = x.words.map(() => ({ gloss: 'слово' })); r = await give(); assert.equal(r.gloss_rows_rejected?.length || 0, 0, JSON.stringify(r).slice(0, 400)); }
+  }
+  const done = await ask('finish_order', { order_id: order.order_id }); assert.equal(done.status, 'READY', JSON.stringify(done).slice(0, 300));
+  await p.goto(srv.base + '/knowledge.html'); await home(p); await p.locator('#lib a[href^="/library.html?open="]').scrollIntoViewIfNeeded(); await shot(p, engine + '-14-lessons'); await shot(p, engine + '-14-lessons');
+  posts.length = 0; await p.click('#lib a[href^="/library.html?open="]');
+  const table = '#roomReaderTable tbody tr[data-row-idx]'; await p.waitForSelector(table, { timeout: 40000 });
+  assert.equal(await p.locator(table).count(), lines.length);
+  await p.waitForTimeout(1500); assert.deepEqual(posts, [], 'opening a lesson is not reading it');
+  const half = p.waitForResponse(r => /\/progress$/.test(r.url()), { timeout: 15000 });
+  await p.locator(table).nth(Math.ceil(lines.length / 2) + 1).scrollIntoViewIfNeeded(); await p.locator(table).nth(Math.ceil(lines.length / 2) + 1).click({ position: { x: 12, y: 6 } });
+  assert.equal((await half).status(), 200);
+  const back = p.locator('#readerAssistantSlot a[href^="/knowledge.html#"]'); await back.waitFor({ state: 'attached' });
+  await p.goto(await back.evaluate(a => a.href)); await p.waitForFunction(() => /עמוד 1 /.test(document.querySelector('.lib-page p')?.textContent));
+  await p.waitForSelector('text=Открыть урок');
+  const { order: state } = await (await context.request.get(srv.base + `/api/me/library/books/${B.sha}/order`)).json();
+  assert.equal(state.status, 'ready'); assert.equal(state.next, 'queued', JSON.stringify(state)); assert.match(await p.textContent('.lib-order'), /Следующая часть/); await shot(p, engine + '-15-back');
+  await context.close();
+}
+
+async function doors(browser, engine) {
+  const guest = await device(browser, { who: null });
+  await guest.p.goto(srv.base + '/knowledge.html#connect=' + 'a'.repeat(64) + '&name=' + encodeURIComponent('Стол'));
+  assert.match(await guest.p.getAttribute('.lib-empty .lib-key', 'href'), /^\/api\/auth\/google\/start\?return=/);
+  await fits(guest.p, 'guest'); await shot(guest.p, engine + '-8-guest'); await guest.context.close();
+
+  const fresh = await device(browser, { who: 'smokeC' + engine });
+  await fresh.p.goto(srv.base + '/knowledge.html'); await fresh.p.waitForSelector('.lib-empty');
+  assert.match(await fresh.p.textContent('.lib-empty'), /хранение текстов/i); await shot(fresh.p, engine + '-9-consent');
+  await fresh.p.click('.lib-empty .lib-key'); await fresh.p.waitForFunction(() => /Соберите свои книги/.test(document.querySelector('.lib-empty').textContent));
+  await fits(fresh.p, 'empty'); await shot(fresh.p, engine + '-10-empty'); await fresh.context.close();
+
+  const { p, context } = await device(browser, { width: 1280 });
+  await p.goto(srv.base + '/knowledge.html#connect=' + 'b'.repeat(64) + '&name=' + encodeURIComponent('Рабочий стол'));
+  await p.waitForSelector('.lib-empty'); assert.match(await p.textContent('.lib-empty'), /Рабочий стол/); await shot(p, engine + '-11-connect');
+  await p.click('.lib-empty .lib-key'); await p.waitForFunction(() => /Готово/.test(document.querySelector('.lib-empty').textContent));
+  await p.click('.lib-empty button'); await home(p);
+  await p.click('#libTools .lib-icon'); await fits(p, 'menu'); await shot(p, engine + '-12-menu');
+  assert.equal(await p.getAttribute('dialog a', 'href'), '/knowledge-classic.html');
+  await context.close();
+}
+
+async function main() {
+  srv = await start();
+  for (const [url, policy] of Object.entries(POLICY)) assert.equal((await fetch(srv.base + url)).headers.get('content-security-policy'), policy, url);
+  await Promise.all(engines.map(async engine => {
+    const browser = await playwright[engine].launch({ headless: true });
+    try {
+      if (engine === engines[0]) { const c = await browser.newContext(); const who = await srv.owner(c); await srv.consent(c, who.csrf); await srv.fill(c, who.csrf, list); await c.close(); ready(); }
+      await filled;
+      const run = async (name, step) => { if (only && !only.includes(name)) return; const at = Date.now(); try { await step(browser, engine); console.log('ok', engine, name, Date.now() - at + ' ms'); } catch (e) { problems.push(`${engine} ${name}: ${e.message.slice(0, 500)} ${e.stack.split('\n').find(l => l.includes('my-library-smoke')) || ''}`); } };
+      // Reading places belong to one account, so the two engines take turns at the step that moves them.
+      await Promise.all([run('looks', looks), run('word', word), run('doors', doors), run('installed', installed), run('order', order), run('away', away), run('rules', rules), places = places.then(() => run('reading', reading))]);
+    } finally { await browser.close(); }
+  }));
+  if (problems.length) throw Error([...new Set(problems)].join('\n'));
+  console.log('PASS: library shelves, search, reading, words, offline, another person; ' + engines.join(', '));
+}
+let places = Promise.resolve(), ready; const filled = new Promise(ok => { ready = ok; });
+main().catch(e => { console.error(e.message); process.exitCode = 1; }).finally(() => srv?.stop());

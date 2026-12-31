@@ -592,3 +592,30 @@ test('the plaque: a declined order says why and offers to try again', async () =
   assert.match(p.textContent, /assistantStudio\.translation\.failed/);
   assert.ok(p.querySelector('[data-retry-translation]'));
 });
+
+const lessonMeta = (over = {}) => ({ knowledge: { kind: 'knowledge', library: true, sha256: 'a'.repeat(64), anchor: 'pdf:3', endAnchor: 'pdf:5', start: 10, end: 7000, excerptSha256: 'b'.repeat(64), ...over } });
+const LESSON = 'assistant:ao_' + 'c'.repeat(24);
+
+test('a lesson made from a library PDF of several pages links back to its place', () => {
+  const { A } = boot({});
+  const link = m => A.knowledgeLink({ text_key: LESSON, source_meta: m });
+  assert.equal(link(lessonMeta()).getAttribute('href'), '/knowledge.html#' + ['a'.repeat(64), 'pdf%3A3', 10, 7000, 'b'.repeat(64), 'pdf%3A5'].join('/'));
+  // the PC program never cuts a PDF passage across pages, so such a mark is still refused there
+  assert.equal(link(lessonMeta({ library: undefined })), null);
+  assert.equal(link(lessonMeta({ endAnchor: 'javascript:1' })), null);
+});
+
+test('the Room reports half of a library lesson once', async () => {
+  const url = 'POST /api/me/library/lessons/ao_' + 'c'.repeat(24) + '/progress';
+  let status = 503;
+  const { A, calls } = boot({ 'GET /api/auth/me': me, [url]: () => ({ status, json: { ok: status === 200 } }) });
+  const at = (row, over = {}) => A.lessonRow({ text_key: LESSON, source_meta: lessonMeta(), row, rows: 20, ...over });
+  const sent = () => calls.filter(c => c.key === url);
+  await at(8); assert.equal(sent().length, 0);
+  await at(9); assert.deepEqual(sent().map(c => c.body), [{ row: 10, rows: 20 }]);
+  status = 200; await at(10); assert.equal(sent().length, 2, 'a failed report is repeated');
+  await at(15); await Promise.all([at(19), at(19)]); assert.equal(sent().length, 2);
+  await at(19, { source_meta: lessonMeta({ library: undefined }), text_key: 'assistant:ao_' + 'd'.repeat(24) });
+  await at(19, { source_meta: null }); await at(19, { text_key: 'my-text' });
+  assert.equal(calls.filter(c => c.key.startsWith('POST')).length, 2);
+});

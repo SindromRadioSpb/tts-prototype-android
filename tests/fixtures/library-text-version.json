@@ -1,0 +1,23 @@
+{
+ "pages": [
+  {
+   "n": 0,
+   "anchor": "pdf:1",
+   "text": "שָׁלוֹם עולם\nПривет, ёлка",
+   "needsOcr": false
+  },
+  {
+   "n": 1,
+   "anchor": "pdf:2",
+   "text": "",
+   "needsOcr": true
+  },
+  {
+   "n": 2,
+   "anchor": "pdf:3",
+   "text": "a\u0000b 😀 𐤀",
+   "needsOcr": false
+  }
+ ],
+ "textSha": "5efbcef2f6556dea46c25c8432650895fd2f48ca76bbacbdff696132f144ccf8"
+}

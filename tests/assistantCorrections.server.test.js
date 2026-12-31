@@ -22,7 +22,7 @@ const ROWS = [['מחסום', 'шлагбаум'], ['יש מחסום', 'есть 
 
 async function setup({ wrap = j => j } = {}) {
   const db = new sqlite3.Database(':memory:');
-  await exec(db, 'PRAGMA foreign_keys=ON;' + mig('020_identity.sql') + mig('122_assistant_orders.sql') + mig('105_publication_corrections.sql'));
+  await exec(db, 'PRAGMA foreign_keys=ON;' + mig('020_identity.sql') + mig('122_assistant_orders.sql') + mig('153_my_library.sql') + mig('105_publication_corrections.sql'));
   await exec(db, "INSERT INTO users(id, role) VALUES ('ua','learner'),('ub','learner'),('own','owner')");
   const clouds = { ua: new Map([['tk-1', copy(ROWS)]]), ub: new Map([['tk-b', copy([['ים', 'море']])]]) };
   const artifacts = {
@@ -124,7 +124,7 @@ test('routes: order a correction, see its changes, roll back; another person get
   const express = require('express');
   const { install } = require('../assistant/routes');
   const db = new sqlite3.Database(':memory:');
-  await exec(db, 'PRAGMA foreign_keys=ON;' + mig('020_identity.sql') + mig('122_assistant_orders.sql') + mig('123_assistant_oauth.sql') + mig('124_assistant_display_name.sql') + mig('125_assistant_connection_scope.sql') + mig('130_assistant_receiver.sql') + mig('105_publication_corrections.sql'));
+  await exec(db, 'PRAGMA foreign_keys=ON;' + mig('020_identity.sql') + mig('122_assistant_orders.sql') + mig('153_my_library.sql') + mig('123_assistant_oauth.sql') + mig('124_assistant_display_name.sql') + mig('125_assistant_connection_scope.sql') + mig('130_assistant_receiver.sql') + mig('105_publication_corrections.sql'));
   await exec(db, "INSERT INTO users(id, role) VALUES ('ua','learner'),('ub','learner'),('own','owner')");
   const clouds = { ua: new Map([['tk-1', copy(ROWS)]]) };
   const artifacts = {
@@ -256,7 +256,7 @@ test('changes journaled as «noop» by the 3.11.976–977 race are shown and und
 test('layer: the assistant sees each row\'s words and layer, and sends the new layer with the new translation', async () => {
   const { rowGlossInput } = require('../publication/glossRowKey');
   const db = new sqlite3.Database(':memory:');
-  await exec(db, 'PRAGMA foreign_keys=ON;' + mig('020_identity.sql') + mig('122_assistant_orders.sql') + mig('105_publication_corrections.sql'));
+  await exec(db, 'PRAGMA foreign_keys=ON;' + mig('020_identity.sql') + mig('122_assistant_orders.sql') + mig('153_my_library.sql') + mig('105_publication_corrections.sql'));
   await exec(db, "INSERT INTO users(id, role) VALUES ('ua','learner'),('own','owner')");
   const clouds = { ua: new Map([['tk-1', copy([['יש מחסום', 'есть шлагбаум'], ['ים', 'море']])]]) };
   const artifacts = { listWithMeta: async () => [], payloadJsonFor: async r => r.payload_json,
@@ -304,7 +304,7 @@ test('layer: an order without the layer field refuses gloss changes; the tool ta
 // so the order carried context_ai: null. The device sends the current layer of the rows with the order.
 test('layer: the device sends the rows\' current layer with the order; the assistant sees it and may change it', async () => {
   const db = new sqlite3.Database(':memory:');
-  await exec(db, 'PRAGMA foreign_keys=ON;' + mig('020_identity.sql') + mig('122_assistant_orders.sql') + mig('105_publication_corrections.sql'));
+  await exec(db, 'PRAGMA foreign_keys=ON;' + mig('020_identity.sql') + mig('122_assistant_orders.sql') + mig('153_my_library.sql') + mig('105_publication_corrections.sql'));
   await exec(db, "INSERT INTO users(id, role) VALUES ('ua','learner'),('own','owner')");
   const clouds = { ua: new Map([['tk-1', copy([['יש מחסום', 'есть шлагбаум'], ['ים', 'море']])]]) };
   const artifacts = { listWithMeta: async () => [], payloadJsonFor: async r => r.payload_json,

@@ -82,6 +82,7 @@
       var r = await jfetch("GET", "/api/auth/me");
       if (r.status !== 200 || !r.json || !r.json.ok) return null;
       setCsrf(r.json.csrf);
+      if (r.json.user) forgetLibrary(r.json.user.id);
       return r.json;
     })();
     _meShared.catch(function () { _meShared = null; });
@@ -98,6 +99,7 @@
     var r = await jfetch("POST", "/api/auth/bootstrap-login", { secret: secret, deviceLabel: deviceLabel || "" });
     if (r.status !== 200 || !r.json || !r.json.ok) return { ok: false, status: r.status, error: (r.json && r.json.error) || "LOGIN_FAILED" };
     setCsrf(r.json.csrf);notifySessionChange();
+    if (r.json.user) await forgetLibrary(r.json.user.id);
     return { ok: true, user: r.json.user };
   }
   // Accounts for everyone: which sign-in providers the server offers, and whether the signed-in
@@ -114,7 +116,23 @@
     _meShared = null;
     try { await jfetch("POST", "/api/auth/logout"); } catch (_) {}
     setCsrf(null);notifySessionChange();
+    await forgetLibrary();
     return { ok: true };
+  }
+  // «Моя библиотека» keeps the last books on the device for the person who is signed in, and for nobody else.
+  // Signing out ends when the copy is gone; another open tab closes its own connection when asked to.
+  // With an id: only when the copy belongs to somebody else.
+  function forgetLibrary(except) {
+    return new Promise(function (done) {
+      try {
+        var user = localStorage.getItem("lp.library.user");
+        if (!user || user === String(except)) return done();
+        localStorage.removeItem("lp.library.user");
+        var r = indexedDB.deleteDatabase("lp-library-" + user);
+        r.onsuccess = r.onerror = done;
+        setTimeout(done, 3000);
+      } catch (_) { done(); }
+    });
   }
 
   // ── upload ───────────────────────────────────────────────────────────────

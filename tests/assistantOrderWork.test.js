@@ -18,7 +18,7 @@ const row = (he, extra = {}) => ({ he_plain: he, he_niqqud: he, translit: 'x', t
 
 async function fresh({ consent = true } = {}) {
   const db = new sqlite3.Database(':memory:');
-  await exec(db, 'PRAGMA foreign_keys=ON;' + mig('020_identity.sql') + mig('122_assistant_orders.sql'));
+  await exec(db, 'PRAGMA foreign_keys=ON;' + mig('020_identity.sql') + mig('122_assistant_orders.sql') + mig('153_my_library.sql'));
   await exec(db, "INSERT INTO users(id, role) VALUES ('ua','learner'),('ub','learner')");
   let t = Date.UTC(2026, 11, 10, 12, 0, 0);
   const clock = { now: () => new Date(t).toISOString(), add: ms => { t += ms; } };

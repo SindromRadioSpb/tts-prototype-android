@@ -73,4 +73,15 @@ function dueSlot(ms, schedule, editionsOfDay) {
   return { day, slot: last.slot, cutoffMs: last.cutoffMs, readyMs: last.readyMs, skip: passed.slice(0, -1).filter(s => !has(s.slot)).map(s => s.slot) };
 }
 
-module.exports = { SLOTS, DEFAULT_SCHEDULE, normalizeSchedule, israelAt, dayOf, slotTimes, dueSlot, failedBuildCount };
+// When dot next looks for work: 15 minutes after the nearest cut-off (dotTask.md, the schedule).
+const LOOK_AFTER_MS = 15 * 60e3;
+function nextLook(schedule, ms) {
+  const today = Date.parse(dayOf(ms, schedule) + 'T12:00:00Z');
+  for (let d = 0; d < 3; d++) {
+    const hit = slotTimes(new Date(today + d * 86400e3).toISOString().slice(0, 10), schedule).find(s => s.cutoffMs + LOOK_AFTER_MS > ms);
+    if (hit) return hit.cutoffMs + LOOK_AFTER_MS;
+  }
+  return null;
+}
+
+module.exports = { nextLook, SLOTS, DEFAULT_SCHEDULE, normalizeSchedule, israelAt, dayOf, slotTimes, dueSlot, failedBuildCount };

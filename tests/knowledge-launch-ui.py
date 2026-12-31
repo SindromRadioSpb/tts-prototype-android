@@ -4,12 +4,14 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 import sys
+import tempfile
 import threading
 import unittest
 from unittest.mock import MagicMock, Mock, patch
 
 HERE = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location('library_launcher', HERE / 'tools/knowledge-local/launch.py')
+sys.path.insert(0, str(HERE / 'tools/knowledge-local'))
 ui = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(ui)
 DUMMY = HERE / '.tmp' / 'fictional-only'
@@ -248,7 +250,7 @@ class WindowContract(unittest.TestCase):
             launch.assert_called_once()
             session.remote.enable.assert_not_called()
             window.open_library()
-            browser.open_new_tab.assert_called_once_with('https://linguistpro.kolosei.com/knowledge.html?pc=1')
+            browser.open_new_tab.assert_called_once_with('https://linguistpro.kolosei.com/knowledge-classic.html?pc=1')
             window.toggle()
             window.poll()
             session.library.operate.assert_called_once_with('pause', {})
@@ -274,6 +276,37 @@ class WindowContract(unittest.TestCase):
             session.close.assert_called_once_with(True)
             root.destroy.assert_called_once()
 
+
+    def test_books_go_to_the_account_after_one_press_and_then_by_themselves(self):
+        import cloud_upload
+        fake=MagicMock();fake.StringVar=fake.BooleanVar=FakeVar
+        fake.ttk.Style.return_value.theme_names.return_value=('clam',)
+        root=MagicMock();root.winfo_screenwidth.return_value=1200;root.winfo_screenheight.return_value=840
+        with tempfile.TemporaryDirectory() as folder, patch.dict(sys.modules,{'tkinter':fake}), patch.object(ui,'launch') as launch, patch.object(ui,'checked',return_value=args()), \
+                patch.object(cloud_upload,'upload') as send, patch.object(cloud_upload,'connect_account') as join, \
+                patch.object(ui.threading,'Thread',side_effect=lambda target,**_:SimpleNamespace(start=target)):
+            window=ui.Window(root,DATA,ui.preferences(args(),'ru'))
+            session=launch.return_value;session.config=SimpleNamespace(**{**vars(args()),'data':Path(folder)})
+            session.library.access=SimpleNamespace(lock=threading.Lock(),clock=lambda:10,expires=610,public_key=None,sessions={},code='synthetic',attempts=0)
+            session.library.status.return_value={'state':'idle','filesBusy':False}
+            session.remote.snapshot.return_value=dict(state='off',pairs=[],phones=[],claimPending=False);session.remote.has_remembered_grant.return_value=False
+            window.start();window.poll();window.display()
+            send.assert_not_called();join.assert_not_called()
+            window.cloud_text=MagicMock()   # its own label: the fakes of one class share one mock
+            send.side_effect=cloud_upload.CloudError('cloudFull');join.return_value='key'
+            window.cloud_press();join.assert_called_once();window.cloud_display()
+            window.cloud_text.configure.assert_called_with(text=window.t('cloudFull'))
+            send.side_effect=None;send.return_value=cloud_upload.Summary(3,9,2,0,1)
+            window.cloud_press();window.cloud_display()
+            window.cloud_text.configure.assert_called_with(text=window.t('cloudDone')+'\n'+window.t('cloudSome')+': 1')
+            cloud_upload.keep_key(folder,'lpl_'+'k'*43);join.reset_mock();send.reset_mock()
+            window.display();send.assert_not_called()          # nothing has changed since
+            window.status={'state':'running','filesBusy':True};window.display()
+            window.status={'state':'idle','filesBusy':False};window.display();window.display()
+            send.assert_called_once();join.assert_not_called() # new books: once, by themselves
+            for lang in ui.LANG:
+                window.lang.set(lang)
+                for key in [k for k in ui.TEXT if k.startswith('cloud')]:self.assertTrue(window.t(key))
 
     def test_cold_start_registration_steps_copy_expiry_and_manual_restart(self):
         fake=MagicMock();fake.StringVar=fake.BooleanVar=FakeVar

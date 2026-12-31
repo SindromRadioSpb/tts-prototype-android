@@ -80,7 +80,7 @@ function fail(reason){
   $('gate').replaceChildren(el('p',t(reason)));
   const link=el('a',t('signin'));
   const pc=new URLSearchParams(location.search).get('pc')==='1';
-  link.href='/api/auth/google/start?return='+encodeURIComponent(pc?'/knowledge.html?pc=1':'/knowledge.html')+'&mode=login';
+  link.href='/api/auth/google/start?return='+encodeURIComponent(pc?'/knowledge-classic.html?pc=1':'/knowledge-classic.html')+'&mode=login';
   if(reason==='signin'){
     const copy=el('div');
     link.className='signin';

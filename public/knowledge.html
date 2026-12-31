@@ -1,77 +1,26 @@
 <!doctype html>
-<html lang="ru">
+<html lang="ru" data-look="gouache" data-lp-section="room">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#17494c">
 <title>Моя библиотека · LinguistPro</title>
-<link rel="stylesheet" href="/css/knowledge.css">
-<link rel="stylesheet" href="/css/knowledge-lesson.css">
-<link rel="stylesheet" href="/css/knowledge-engine.css">
+<link rel="icon" href="/icons/icon-192.png">
+<link rel="stylesheet" href="/css/reader-morph.css?v=1081">
 <link rel="stylesheet" href="/css/app-nav.css?v=1142">
-<script type="module" src="/js/knowledge/main.mjs"></script>
+<link rel="stylesheet" href="/css/lp-gouache.css?v=1139">
+<link rel="stylesheet" href="/css/my-library.css?v=1150">
+<script type="module" src="/js/knowledge/cloud/app.mjs?v=1150"></script>
 </head>
-<body>
-<script src="/js/app-nav.js?v=1142"></script>
-<header><nav><a href="/" class="brand">LinguistPro</a><a href="/library.html" data-t="room"></a><a href="/plan/" data-t="plan"></a><select id="lang" aria-label="Language"><option value="ru">РУ</option><option value="en">EN</option><option value="he">עב</option></select></nav></header>
-<main>
-<section id="gate" role="status"><p>…</p></section>
-<div id="app" hidden>
-<div class="heading"><div><span id="identity"></span><h1 data-t="library"></h1></div>
-<div class="actions"><button id="manage" data-t="manage"></button><button class="primary" id="add" data-t="add"></button></div></div>
-<div id="notice" role="status" hidden></div>
-<div id="progress" hidden><div class="row"><span id="task"></span><button id="pause" data-t="pause"></button><button id="cancel" data-t="cancel"></button></div><progress></progress><small id="stats"></small></div>
-<section id="engine"></section>
-<div id="browserLibrary">
-<section id="empty" hidden>
-<svg viewBox="0 0 260 188" aria-hidden="true">
-<ellipse cx="128" cy="166" rx="112" ry="9" fill="#27483f" opacity=".09"/>
-<path fill="#286963" d="M30 39l37-4 14 126-37 4z"/><path fill="#132e39" d="M83 23h42v141H83z"/>
-<path fill="#c25b39" d="M130 48h27v116h-27z"/><path fill="#d69a39" d="M158 41l32-10 40 124-32 10z"/>
-<path fill="none" stroke="#fff2cb" stroke-width="4" d="M36 59l31-4M46 146l30-4M89 37h30M89 44h30M89 143h30M89 150h30M135 66h17M135 146h17M169 55l23-7M199 146l22-7"/>
-<path d="M104 69l9 14-9 15-9-15z" fill="#e9c473"/><circle cx="144" cy="95" r="5" fill="#fff2cb"/>
-</svg>
-<div><h2 data-t="first"></h2><p data-t="privacy"></p><p data-t="device"></p>
-<div class="actions"><button id="pickFolder" class="primary" data-t="folder"></button><button id="pickFiles" data-t="files"></button></div>
-<small>PDF · EPUB · DOCX · HTML · TXT</small></div>
-</section>
-<section id="catalog" hidden>
-<form id="search" role="search">
-<div class="searchbar"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M15 15l7 7"/></svg>
-<input id="query" type="search" dir="auto" maxlength="180" autocomplete="off"><button class="primary" data-t="search"></button></div>
-<div class="filters"><select id="field"></select><select id="type"></select><select id="source"></select><select id="sort"></select></div>
-</form>
-<div class="row"><h2 id="resultTitle" role="status"></h2><button id="research" hidden data-t="research"></button></div>
-<small id="explain"></small><div id="results"></div><button hidden id="more" data-t="more"></button>
-</section>
-</div>
-</div>
-</main>
-<dialog id="settings" aria-labelledby="sourceTitle">
-<div class="row"><h2 id="sourceTitle" data-t="manage"></h2><button data-close data-t="close"></button></div>
-<p data-t="privacy"></p><div class="actions"><button id="newFolder" class="primary" data-t="folder"></button><button id="newFiles" data-t="files"></button></div>
-<p data-t="device"></p>
-<div id="sources"></div>
-<details><summary data-t="ocr"></summary><p data-t="ocrInfo"></p><input type="file" id="ocrFiles" multiple accept=".traineddata,.gz"><p id="languages"></p></details>
-<details><summary data-t="catalogImport"></summary><p data-t="csvInfo"></p><button id="importCsv" data-t="csvButton"></button></details>
-<details><summary data-t="backup"></summary><p data-t="backupInfo"></p><div class="actions"><button id="export" data-t="export"></button><button id="import" data-t="restore"></button></div><p id="storage"></p></details>
-</dialog>
-<dialog id="reader" aria-labelledby="book">
-<div class="row"><h2 id="book" dir="auto"></h2><button data-close data-t="close"></button></div>
-<div class="row"><button id="prev" data-t="prev"></button><span id="locator"></span><button id="next" data-t="next"></button></div>
-<div id="paper" tabindex="0"><div id="passage" dir="auto"></div><canvas id="pdf" hidden></canvas></div>
-<small id="context"></small>
-<div class="actions"><button class="primary" id="study" data-t="study"></button><button id="expand" aria-pressed="false" hidden></button><button id="original" data-t="original"></button><button id="metadata" data-t="card"></button></div>
-<div id="readerStatus" role="status"></div>
-</dialog>
-<dialog id="editor" aria-labelledby="cardTitle"><div class="row"><h2 id="cardTitle" data-t="card"></h2><button data-close data-t="close"></button></div>
-<p id="edition"></p><form id="edit"><div class="grid"></div><p data-t="rightsNote"></p><button class="primary" data-t="save"></button></form>
-<details><summary data-t="history"></summary><div id="history"></div></details>
-</dialog>
-<dialog id="evidence" aria-labelledby="researchTitle"><div class="row"><h2 id="researchTitle" data-t="research"></h2><button data-close data-t="close"></button></div><div id="citations"></div></dialog>
-<input type="file" multiple id="files" hidden accept=".pdf,.docx,.epub,.htm,.html,.txt">
-<input type="file" multiple id="folder" hidden webkitdirectory>
-<input type="file" id="csv" hidden accept=".csv">
-<input type="file" id="restore" hidden accept=".gz">
-<input type="file" id="reopen" hidden>
+<body class="lib-page-body">
+<script src="/js/app-nav.js?v=1150"></script>
+<script src="/js/knowledge/cloud/boot.js?v=1150"></script>
+<header class="room-header lib-head" id="libHead">
+<div class="room-brand-block"><h1 class="room-title" id="libTitle"></h1></div>
+<div class="lib-tools" id="libTools"></div>
+</header>
+<p class="lib-banner" id="libBanner" role="status" hidden></p>
+<main id="lib" aria-busy="true"></main>
+<div class="lib-toast" id="libToast" role="status" aria-live="polite" hidden></div>
 </body></html>

@@ -46,6 +46,20 @@ function baseOf(t) {
   }
 }
 
+// In a page of a book any word may carry a prefix. The rest of the word must be what the person asked for.
+function unprefixed(part, t) {
+  if (t.bare.length < 4 || !hebrew.test(t.bare) || noPrefix.has(t.key)) return;
+  const prefix = t.bare.match(/^(?:ו?ש?[בכלמה]|ו?ש|ו)/)?.[0];
+  if (!prefix) return;
+  for (let n = prefix.length; n > 0; n--) {
+    const key = t.bare.slice(n);
+    if (key.length < 3 || !part.has(key)) continue;
+    const reading = t.reading.replace(new RegExp('^(?:[א-ת]\\p{M}*){' + n + '}', 'u'), '').replace(/^([א-ת][\u05b0-\u05bb\u05c1\u05c2]*)\u05bc/, '$1');
+    const hit = match(part, { key, bare:key, reading }, false);
+    if (hit) return { points:hit.points - 2, mode:hit.mode === 'literal' ? 'form' : hit.mode };
+  }
+}
+
 export function terms(text) {
   const out = new Set();
   for (const m of String(text ?? '').matchAll(words)) {
@@ -256,6 +270,7 @@ function evaluate(q, text, field, lang) {
           if (hit.mode === 'literal') hit.mode = 'form';
         }
       }
+      if (!hit) hit = unprefixed(q.parts[j], t);
       if (!hit) continue;
       latest[j] = { ...hit, i, start:m.index, end:m.index + m[0].length };
       if (latest.includes(undefined)) continue;

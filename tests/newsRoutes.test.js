@@ -285,7 +285,7 @@ test('marks over the cap answer 409', async t => {
 });
 
 // Findability W5: the owner's orders for dot.
-async function ordersApp(t, { orderForOwner } = {}) {
+async function ordersApp(t, { orderForOwner, libraryOrders } = {}) {
   const { openDb } = require('./helpers/newsDb.cjs');
   const { createOwnerOrders } = require('../news/newsOwnerOrders');
   const { createNewsMarks } = require('../db/newsMarks');
@@ -304,7 +304,7 @@ async function ordersApp(t, { orderForOwner } = {}) {
     nextEdition: async () => ({ edition_id: 'ne_x' }) };
   const owner = { user: { id: 'owner', role: 'owner' }, session: { csrf: 'oc' } };
   const app = express();
-  mountNewsRoutes(app, { repo: {}, harvester, marks, orders, resolveUser: async req => req.headers.cookie === 'o' ? owner : null,
+  mountNewsRoutes(app, { repo: {}, harvester, marks, orders, libraryOrders, resolveUser: async req => req.headers.cookie === 'o' ? owner : null,
     editorAuth: { resolve: async req => req.headers.authorization === 'Bearer dot' ? { id: 'editor:e1', kind: 'editor', via: 'bearer' } : null } });
   const server = await new Promise(r => { const s = app.listen(0, () => r(s)); });
   t.after(() => new Promise(r => server.close(() => db.close(r))));
@@ -313,6 +313,12 @@ async function ordersApp(t, { orderForOwner } = {}) {
   const call = (method, url, headers, json) => fetch(base + url, { method, headers: { ...headers, ...(json ? { 'content-type': 'application/json' } : {}) }, body: json ? JSON.stringify(json) : undefined });
   return { call, OWN, DOTH, K, orders, marks };
 }
+test('editions/next: a trouble with the library does not take the news away from dot', async t => {
+  const { call, OWN, K, DOTH } = await ordersApp(t, { libraryOrders: async () => { throw Object.assign(Error('broken'), { code: 'SQLITE_BUSY' }); } });
+  await call('POST', '/api/news/orders', OWN, { item_key: K(1), note_ru: 'x' });
+  const r = await call('GET', '/api/news/editor/editions/next', DOTH), next = await r.json();
+  assert.equal(r.status, 200); assert.equal(next.edition.edition_id, 'ne_x'); assert.equal(next.orders.length, 1); assert.deepEqual(next.library_orders, []);
+});
 test('orders: owner creates, dot lists, takes (draft zip) and fails with a reason; editions/next carries open orders', async t => {
   const { call, OWN, DOTH, K } = await ordersApp(t);
   assert.equal((await call('POST', '/api/news/orders', {}, { item_key: K(1), note_ru: 'x' })).status, 401);

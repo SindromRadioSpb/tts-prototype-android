@@ -12,7 +12,7 @@ set -Eeuo pipefail
 # Optional:
 #   LINGUISTPRO_BACKUP_DIR=/opt/backups/linguistpro
 #   LINGUISTPRO_BACKUP_KEEP_DAYS=14
-#   LINGUISTPRO_BACKUP_EXCLUDE="backups"   # volume-relative dirs left OUT of a daily archive
+#   LINGUISTPRO_BACKUP_EXCLUDE="backups library"   # volume-relative dirs left OUT of a daily archive
 #   LINGUISTPRO_BACKUP_KEEP_FULL_DAYS=28   # retention for --full archives
 #   LINGUISTPRO_BACKUP_MIN_FREE_MB=2048    # room the live app must keep after the run
 #   LINGUISTPRO_BACKUP_REMOTE=uNNN@uNNN.your-storagebox.de   # off-server target (Hetzner Storage Box)
@@ -66,7 +66,8 @@ REMOTE_TMP=""
 # Дневной архив не хранит того, что восстанавливать незачем: вложенный каталог backups/ —
 # это снимки ВНУТРИ тома, и каждую ночь они переархивировались заново (замер 2026-09-11:
 # 598 МБ в каждой из 8 копий). Полный прогон (--full) не исключает ничего.
-EXCLUDE_DEFAULT="backups"
+# library/ — тексты «Моей библиотеки»: их копия — сами книги на компьютере человека, программа отправит их снова.
+EXCLUDE_DEFAULT="backups library"
 FULL_RUN=0
 for arg in "$@"; do
   case "$arg" in

@@ -5,7 +5,7 @@ const fs=require('node:fs'), path=require('node:path'), crypto=require('node:cry
 const AdmZip=require('adm-zip');
 const base=path.resolve(__dirname,'../..');
 const stamp=new Date('2026-01-01T00:00:00Z');
-const scripts=['catalog_db.py','jobs.py','build.py','bridge.py','retrieval.py','neural.py','neural_query.py',
+const scripts=['catalog_db.py','cloud_upload.py','jobs.py','build.py','bridge.py','retrieval.py','neural.py','neural_query.py',
   'launch.py','verify.cjs','revisions.py','layout.py','neural_audit.py','neural_repair.py','docx_scans.py','ocr.py','ocr-engine.cjs','lexical.mjs','extract-local.mjs','Library.cmd',
   // R1 remote access remains disabled until the owner explicitly enables it.
   // Explicit source-only inclusion. Never package a paired profile, key or credential.

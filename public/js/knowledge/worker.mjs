@@ -276,6 +276,17 @@ const methods={
     delete page.terms;
     return page;
   },
+  // A book already read in this browser, ready for the account library.
+  async book({sha256}){
+    const doc=await get(db,'docs',sha256);
+    if(!doc)throw Error('unavailable');
+    const pages=await request(store(db,'pages').index('loc').getAll(IDBKeyRange.bound([sha256,0],[sha256,Infinity])));
+    const m=doc.metadata,text=v=>String(v??'');
+    const meta={title:text(m.title),titleRu:text(m.titleRu),author:text(m.author),authorRu:'',year:text(m.year),
+      kind:['story','article','monograph'].includes(m.type)?m.type:'',section:'',description:text(m.summary).slice(0,1600),format:doc.format};
+    const body=JSON.stringify({pages:pages.map((p,n)=>({n,anchor:p.anchor,printed:p.printed??null,chapter:p.chapter??null,text:p.text,needsOcr:!!p.needsOcr,ocr:!!p.ocr}))});
+    return {meta,book:await new Response(new Blob([body]).stream().pipeThrough(new CompressionStream('gzip'))).blob()};
+  },
   async backup(args){return (await import('./backup.mjs')).backup(db,owner,args);},
   async restore(args){return (await import('./backup.mjs')).restore(db,owner,args);}
 };

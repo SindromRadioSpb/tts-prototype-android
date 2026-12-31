@@ -416,6 +416,11 @@ app.use((req, res, next) => {
     ? "camera=(), microphone=(self), geolocation=(), browsing-topics=(), local-network-access=(self), local-network=(self), loopback-network=(self)"
     : "camera=(), microphone=(), geolocation=(), browsing-topics=()");
   if (req.path === '/knowledge.html') {
+    // «Моя библиотека»: books come from the account only. Inline styles and data: pictures belong to the look and the word card.
+    // Dicta is the word card's «в контексте» reading: one sentence, and only after the person has agreed to it in the card.
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self' https://nakdan-5-1.loadbalancer.dicta.org.il; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'");
+  } else if (req.path === '/knowledge-classic.html') {
     res.setHeader('Referrer-Policy','no-referrer');
     res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=(), local-network-access=(self), local-network=(self), loopback-network=(self)');
     res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self' http://127.0.0.1:47839; img-src 'self' blob:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'");
@@ -1419,9 +1424,9 @@ app.use("/mockups", express.static(path.join(__dirname, "mockups")));
 // containers. The service worker verifies these content hashes before it
 // activates a new shell cache, so a mixed release fails closed and retries.
 const SHELL_INTEGRITY_PATHS = [
-  "/js/assistant-studio.js?v=1140",
+  "/js/assistant-studio.js?v=1150",
   "/tutor-connect.html",
-  "/js/cloud-sync.js?v=1098",
+  "/js/cloud-sync.js?v=1150",
   "/js/personal-corrections.js?v=1040",
   "/js/dot-corpora-owner.js?v=946",
   "/css/tutor-connect.css?v=1",
@@ -1606,7 +1611,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/db/fresh-media-hall-session.mjs?v=1",
   "/db/fresh-media-snapshot.mjs?v=1",
   "/db/fresh-media-receipt.mjs?v=1",
-  "/js/library-ui.js?v=1138",
+  "/js/library-ui.js?v=1150",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-prefs.js?v=920",
@@ -1721,7 +1726,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/world-engine.js?v=908",
   "/js/world-render.js?v=856",
   "/css/world-skin.css?v=908",
-  "/js/app-nav.js?v=1142",
+  "/js/app-nav.js?v=1150",
   "/css/lp-gouache.css?v=1139",
   "/js/lp-gouache.js?v=907",
   "/js/app-footer.js?v=669",
@@ -1732,9 +1737,9 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/table-niqqud-normalizer.js?v=735",
   "/js/product-telemetry.js?v=669",
   "/i18n/index.js?v=999",
-  "/i18n/locales/ru.js?v=1140",
-  "/i18n/locales/en.js?v=1140",
-  "/i18n/locales/he.js?v=1140",
+  "/i18n/locales/ru.js?v=1150",
+  "/i18n/locales/en.js?v=1150",
+  "/i18n/locales/he.js?v=1150",
 ];
 let shellIntegrityCache = null;
 function shellIntegrity() {
@@ -3131,6 +3136,18 @@ const assistantApi = require("./assistant/routes").install(app, {
   documentWriteLimiter: makeRateLimiter({ windowMs: 60_000, max: 120, name: "document-order-parts" }),
 });
 
+// «Моя библиотека» in the account (spec 2026-12-30-my-library-cloud-design): one private SQLite file per person.
+const libraryApi = require("./mylibrary/routes").install(app, {
+  store: require("./mylibrary/store").createLibraryStore({ dir: path.join(DATA_DIR, "library") }),
+  db: () => require("./db/sqlite").getDb(),
+  artifacts: require("./db/learnerArtifactsRepo"),
+  requireUser, requireCsrf,
+  limiter: makeRateLimiter({ windowMs: 60_000, max: 1500, name: "my-library" }),
+  connectLimiter: makeRateLimiter({ windowMs: 60_000, max: 60, name: "my-library-connect" }),
+  nextLook: async (ms) => require("./news/harvest/newsEditions").nextLook(await newsStore().harvester.loadSchedule(), ms),
+  connected: async (userId) => (await assistantApi.oauth.connections(userId)).length > 0,
+});
+
 // The ChatGPT plugin review (spec 2026-12-11-openai-catalog-prep): a login + password account for the reviewer,
 // enabled only by DEMO_REVIEW_LOGIN / DEMO_REVIEW_PASSWORD in the environment, and the domain challenge token.
 require("./auth/demoReviewLogin").mountDemoReviewLogin(app, {
@@ -3361,6 +3378,7 @@ app.post("/api/auth/consent", rlConsent, async (req, res) => {
     // «воскресающий доступ агента» при повторном включении синка месяцы спустя запрещён.
     if (key === "cloud_texts" && !granted) {
       try {
+        await libraryApi.forget(auth.user.id);   // the texts of the person's own books go first
         const purged = await require("./db/learnerArtifactsRepo").purgeAllForUser(auth.user.id);
         await require("./db/learnerArtifactsRepo").markConsentPurged(consentRowId);
         const grantsRevoked = await require("./db/agentTextGrantsRepo").revokeAllForUser(auth.user.id);
@@ -3452,7 +3470,9 @@ app.post("/api/account/delete", async (req, res) => {
       const purged = await channelLinkRepo.purgeTelegramTraceForUser(auth.user.id);
       identityRepo.audit("telegram_trace_purge", auth.user.id, purged, req.ip);
     } catch (e2) { identityRepo.audit("telegram_trace_purge_failed", auth.user.id, { message: String(e2 && e2.message).slice(0, 120) }, req.ip); }
+    await libraryApi.forget(auth.user.id);
     const { tables } = await identityRepo.deleteUserData(auth.user.id);
+    await libraryApi.forget(auth.user.id);   // a book that was being sent at that moment does not stay behind
     identityRepo.audit("account_delete", null, { tables: tables.length }, req.ip);   // user_id=null: the row must survive the cascade
     setSessionCookie(req, res, "", 0);
     res.json({ ok: true, tablesPurged: tables });
@@ -4616,6 +4636,7 @@ async function opsSweepTick() {
       const laRepo = require("./db/learnerArtifactsRepo");
       const pr = await laRepo.pruneTombstones(180);
       const rc = await laRepo.reconcileRevokedPurges();
+      await libraryApi.sweepRevoked();
       // S1 — production-rebuild derived-меты (краш-окно put'а / пропуски backfill'а)
       const rm = await laRepo.reconcileArtifactMeta(200);
       // Exposure-леджер (мигр. 053): TTL-прюнинг метаданных прочитанных окон (заявлен в карте гранта)
@@ -5009,6 +5030,7 @@ require("./news/newsRoutes").mountNewsRoutes(app, {
   // A news editor revoked on the News page that belongs to an editor connection retires that connection too.
   onEditorRevoked: editorId => editorConnector && editorConnector.editorRevoked(editorId),
   cardTranslations: lazyMember(s => s.cardTranslations),
+  libraryOrders: ownerId => libraryDot.open(ownerId),
   repo: lazyMember(s => s.repo), editorAuth: lazyMember(s => s.auth), harvester: lazyMember(s => s.harvester), offload: lazyMember(s => s.offload), list: lazyMember(s => s.list), marks: lazyMember(s => s.marks), orders: lazyMember(s => s.orders), outletState: lazyMember(s => s.outletState), prefs: lazyMember(s => s.prefs), relayAuth: lazyMember(s => s.relayAuth), relayIntake: lazyMember(s => s.relayIntake),
   resolveUser: req => identityRepo.validateSession(getSessionCookie(req)),
   // audit_log.user_id references users(id): an editor is not a user, so its id rides in the detail.
@@ -5019,6 +5041,12 @@ require("./news/newsRoutes").mountNewsRoutes(app, {
   readLimiter: makeRateLimiter({ windowMs: 60_000, max: 300, name: "news-read" }), writeLimiter: makeRateLimiter({ windowMs: 60_000, max: 30, name: "news-editor-write" }),
   // The home PC's harvest (cards + photos of one hourly run); each relay key also has a daily byte quota.
   relayLimiter: makeRateLimiter({ windowMs: 60_000, max: 120, name: "news-relay" }),
+});
+// dot takes the lessons its owner ordered from their own books (dotTask.md, «Часть 0а»).
+const libraryDot = require("./mylibrary/dotRoutes").mountDotRoutes(app, {
+  db: () => require("./db/sqlite").getDb(), repos: libraryApi.repos, artifacts: require("./db/learnerArtifactsRepo"),
+  editorAuth: lazyMember(s => s.auth), task: require("./news/newsDotTask").createDotTask(),
+  limiter: makeRateLimiter({ windowMs: 60_000, max: 120, name: "library-dot" }),
 });
 // Mediatheque video queue, stage M1 (docs/superpowers/specs/2026-11-27-mediatheque-video-pipeline-design.md §5.1):
 // the owner orders a YouTube video, the home PC (the same lpr_ relay key as the news harvest) downloads the audio,

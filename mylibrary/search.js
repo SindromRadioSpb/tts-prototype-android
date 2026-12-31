@@ -1,0 +1,83 @@
+'use strict';
+// The queue in front of the search thread: one question at a time, a newer question of the same person replaces the
+// older one, a stuck thread is replaced, an idle one gives its memory back.
+const path = require('node:path');
+const { Worker } = require('node:worker_threads');
+const fail = code => Object.assign(new Error(code), { code });
+const EMPTY = { hits: [], total: 0, exact: true };
+
+function createSearch({ store, budgetMs = 450, hangMs = 5000, idleMs = 10 * 60 * 1000, testing = false, script = path.join(__dirname, 'searchWorker.mjs') }) {
+  let thread = null, running = null, seq = 0, idle;
+  const queue = [];
+
+  function start() {
+    if (thread) return thread;
+    const worker = new Worker(script, { resourceLimits: { maxOldGenerationSizeMb: 384 },
+      workerData: { testing }, stdout: true, stderr: true });
+    worker.unref();
+    thread = { worker, ready: false };
+    const mine = thread, lost = () => {
+      if (thread !== mine) return;
+      thread = null;
+      // A thread that never came up will not come up for the next question either: everybody is answered now.
+      if (!mine.ready) for (const job of queue.splice(0)) job.no(fail('SEARCH_BUSY'));
+      settle(fail('SEARCH_BUSY'));
+    };
+    worker.on('message', m => {
+      if (thread !== mine) return;
+      if (m.ready) { mine.ready = true; pump(); return; }
+      if (running?.id === m.id) settle(m.error ? fail('SEARCH_FAILED') : null, m.result);
+    });
+    worker.on('error', lost); worker.on('exit', lost);
+    return thread;
+  }
+  function settle(error, value) {
+    const job = running;
+    running = null;
+    if (job) {
+      clearTimeout(job.timer);
+      if (error) job.no(error); else if (value) job.ok(value); else job.no(fail('SEARCH_SUPERSEDED'));
+    }
+    pump();
+  }
+  function pump() {
+    if (running || !queue.length) return;
+    const t = start();
+    if (!t.ready) return;
+    running = queue.shift();
+    running.timer = setTimeout(() => { const w = t.worker; thread = null; w.terminate(); settle(fail('SEARCH_BUSY')); }, budgetMs + hangMs);
+    t.worker.postMessage({ ...running.message, id: running.id });
+  }
+  function rest() {
+    clearTimeout(idle);
+    idle = setTimeout(() => { if (!running && !queue.length) api.close(); }, idleMs);
+    idle.unref();
+  }
+  function push(userId, message) {
+    rest();
+    return new Promise((ok, no) => { queue.push({ id: ++seq, userId, message, ok, no }); pump(); });
+  }
+
+  const api = {
+    async query(userId, { q, lang = 'ru', offset = 0, limit = 25 } = {}) {
+      if (typeof q !== 'string' || q.length > 180) throw fail('QUERY_INVALID');
+      if (!q.trim()) return { ...EMPTY };
+      const from = Number.isInteger(offset) && offset >= 0 ? offset : 0;
+      if (!await store.has(userId)) return { ...EMPTY };
+      await store.open(userId);   // the journal of the last writes stays readable for the thread
+      for (let i = queue.length - 1; i >= 0; i--) if (queue[i].userId === userId && queue[i].message.type === 'search') queue.splice(i, 1)[0].no(fail('SEARCH_SUPERSEDED'));
+      if (running?.userId === userId && running.message.type === 'search') thread?.worker.postMessage({ type: 'cancel', id: running.id });
+      return push(userId, { type: 'search', file: store.fileOf(userId), q: q.trim(), lang, offset: from, limit: Math.min(50, Math.max(1, limit | 0 || 25)), budgetMs });
+    },
+    // The dictionary takes a second to load: it is ready before the first question.
+    warm() { start(); rest(); },
+    awake: () => !!thread,
+    // Lets go of a file that is about to be removed.
+    async drop(userId) { if (thread) await push(userId, { type: 'drop', file: store.fileOf(userId) }).catch(() => {}); },
+    worker: () => start().worker,
+    async close() { clearTimeout(idle); const t = thread; thread = null; if (t) await t.worker.terminate(); settle(fail('SEARCH_BUSY')); }
+  };
+  return api;
+}
+
+module.exports = { createSearch };

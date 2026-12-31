@@ -40,7 +40,7 @@ const site = createServer((req, res) => {
     if (!owner) return res.writeHead(401).end();
     return res.writeHead(200, {'Content-Type':'application/json'}).end(JSON.stringify({user:{id:owner,displayName:owner}}));
   }
-  if (/^\/(?:icons\/linguistpro-ui\.svg|js\/app-nav\.js|css\/app-nav\.css|knowledge\.html|css\/knowledge(?:-[a-z]+)?\.css|js\/(?:atlas-search\.js|knowledge\/[a-z0-9-]+\.mjs))$/.test(name)) {
+  if (/^\/(?:icons\/linguistpro-ui\.svg|js\/app-nav\.js|css\/app-nav\.css|knowledge(?:-classic)?\.html|css\/knowledge(?:-[a-z]+)?\.css|js\/(?:atlas-search\.js|knowledge\/[a-z0-9-]+\.mjs))$/.test(name)) {
     const file = path.join(root,'public',name);
     if (fs.existsSync(file)) return res.writeHead(200,{'Content-Type':name.endsWith('.svg') ? 'image/svg+xml' : name.endsWith('.css') ? 'text/css' :
       name.endsWith('.html') ? 'text/html' : 'text/javascript'}).end(name === '/js/knowledge/local-engine.mjs' && local !== standard
@@ -148,7 +148,7 @@ async function tab(ctx) {
   const p = await ctx.newPage();
   p.on('pageerror',e=>violations.push('runtime: '+e.name));
   p.on('dialog',d=>d.accept());
-  await p.goto(origin+'/knowledge.html');
+  await p.goto(origin+'/knowledge-classic.html');
   return p;
 }
 const total = (action,uid=alice) => records.filter(r=>r.action===action && r.owner===uid).length;

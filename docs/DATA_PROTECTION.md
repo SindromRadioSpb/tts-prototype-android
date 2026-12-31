@@ -65,6 +65,10 @@ retention never touches (`-maxdepth 1`). The 2.6 GB volume is dominated by
 of re-synthesising server-side TTS audio after a restore — that trade-off is the
 owner's call and is NOT applied by default.
 
+`library/` (texts of the account library «Моя библиотека», one SQLite file per person) is left out as well:
+the books themselves stay on the person's computer, and the PC program or the site sends them again.
+Reading places, orders and lessons live in `app.db` and are in every archive.
+
 Before replacing the installed script, keep a rollback copy. The mandatory
 installation proof is: `bash -n` → one real run → snapshot integrity → `gzip -t`
 → archive-entry/checksum verification → freshness, health, and disk checks.

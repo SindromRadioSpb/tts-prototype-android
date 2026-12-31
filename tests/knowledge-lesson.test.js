@@ -111,3 +111,14 @@ test('private delivery keeps the exact source on the same lesson across slim upl
   assert.equal(again.reused, true);
   assert.equal((await get()).title, uploaded.title);
 });
+
+test('a lesson from the account library has a sentence in each row; earlier private lessons keep their rows', () => {
+  const { orderLines } = require('../assistant/ordersRepo');
+  const S = ['בבוקר ההוא יצאתי מן הבית מוקדם מן הרגיל והלכתי ברחוב הריק.', 'מוכר העיתונים עמד בפינה וחיכה בסבלנות לקונה הראשון של אותו היום!', 'לא.', 'הוא חייך אליי כאילו הכיר אותי שנים רבות, ואמר: "שלום."', 'את הספר כתב א. ב. יהושע בשנת 1977. זה היה מזמן.'];
+  const input = library => [{ type: 'text', text: 'כותרת\n' + S.join(' '), source: { kind: 'knowledge', ...(library ? { library: true } : {}) } }];
+  assert.deepEqual(orderLines(input(true)), ['כותרת', S[0], S[1], S[2] + ' ' + S[3], S[4]]);
+  assert.deepEqual(orderLines(input(false)), ['כותרת', S.join(' ')]);
+  assert.deepEqual(lessonRows('הילד הלך  אל הבית , וראה את אמו שחיכתה לו\u0001 . ', true), ['הילד הלך אל הבית, וראה את אמו שחיכתה לו.']);
+  const endless = 'מילה '.repeat(400).trim(), rows = lessonRows(endless, true);
+  assert.ok(rows.every(r => r.length <= 350)); assert.equal(rows.join(' '), endless);
+});
