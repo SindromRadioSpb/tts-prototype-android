@@ -223,7 +223,8 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
   // Words, tags and names travel in the body: addresses end up in access logs.
   route('post', '/books/list', reader, (user, req) => reading.list(user, req.body || {}));
   route('post', '/authors', reader, (user, req) => reading.authors(user, req.body || {}));
-  route('post', '/search', reader, (user, req) => search.query(user, req.body || {}));
+  route('post', '/search', reader, async (user, req) => search.query(user, { ...req.body, only: await reading.only(user, req.body?.filter) }));
+  route('post', '/search/book', reader, (user, req) => search.inBook(user, req.body || {}));
 
   route('get', '/devices', session, async user => ({ devices: await devices.list(user) }));
   route('post', '/devices', change, (user, req) => devices.approve(user, req.body || {}));

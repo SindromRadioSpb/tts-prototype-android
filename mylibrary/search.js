@@ -5,7 +5,7 @@
 const path = require('node:path');
 const { fork } = require('node:child_process');
 const fail = code => Object.assign(new Error(code), { code });
-const EMPTY = { hits: [], total: 0, exact: true };
+const EMPTY = { hits: [], total: 0, places: 0, exact: true };
 
 function createSearch({ store, budgetMs = 450, sliceMs = 25, wholeMs = 90000, turnMs = 5000, hangMs = 5000, idleMs = 12 * 60 * 60 * 1000, testing = false, script = path.join(__dirname, 'searchWorker.mjs') }) {
   let thread = null, running = null, seq = 0, idle;
@@ -66,24 +66,50 @@ function createSearch({ store, budgetMs = 450, sliceMs = 25, wholeMs = 90000, tu
   }
 
   const api = {
-    async query(userId, { q, lang = 'ru', offset = 0, limit = 25, more = false } = {}) {
+    // only: numbers of the books to look in; without it, everywhere.
+    async query(userId, { q, lang = 'ru', offset = 0, limit = 25, more = false, only = null, sort = 'match' } = {}) {
       if (typeof q !== 'string' || q.length > 180) throw fail('QUERY_INVALID');
       if (!q.trim()) return { ...EMPTY };
       const from = Number.isInteger(offset) && offset >= 0 ? offset : 0;
       if (!await store.has(userId)) return { ...EMPTY };
       await store.open(userId);   // the journal of the last writes stays readable for the thread
+      const about = { file: store.fileOf(userId), q: q.trim(), lang, only, sort, budgetMs };
       if (more === true) {
         // In parts, each behind the questions that came meanwhile, with a rest between them for the rest of the server.
         const until = Date.now() + turnMs;
         for (;;) {
-          const r = await push(userId, { type: 'more', file: store.fileOf(userId), q: q.trim(), lang, sliceMs, wholeMs, budgetMs });
+          const r = await push(userId, { ...about, type: 'more', sliceMs, wholeMs });
           if (r.done || Date.now() > until) return r;
           await pause(sliceMs / 2);
         }
       }
       for (let i = queue.length - 1; i >= 0; i--) if (queue[i].userId === userId && queue[i].message.type === 'search') queue.splice(i, 1)[0].no(fail('SEARCH_SUPERSEDED'));
       if (running?.userId === userId && running.message.type === 'search') tell(thread?.worker, { type: 'cancel', id: running.id });
-      return push(userId, { type: 'search', file: store.fileOf(userId), q: q.trim(), lang, offset: from, limit: Math.min(50, Math.max(1, limit | 0 || 25)), budgetMs });
+      return push(userId, { ...about, type: 'search', offset: from, limit: Math.min(50, Math.max(1, limit | 0 || 25)) });
+    },
+    async inBook(userId, { q, lang = 'ru', sha, offset = 0 } = {}) {
+      if (typeof q !== 'string' || q.length > 180 || typeof sha !== 'string') throw fail('QUERY_INVALID');
+      if (!await store.has(userId)) throw fail('BOOK_NOT_FOUND');
+      await store.open(userId);
+      const r = await push(userId, { type: 'book', file: store.fileOf(userId), q: q.trim(), lang, sha, offset: Number.isInteger(offset) && offset >= 0 ? offset : 0, limit: 25, budgetMs });
+      if (r.missing) throw fail('BOOK_NOT_FOUND');
+      return r;
+    },
+    // Every book of the answer, looked through to its end. Another question may stand in between: then it is asked again.
+    async found(userId, { q, lang = 'ru', only = null } = {}) {
+      const first = { q, lang, only, limit: 1 }, until = Date.now() + wholeMs;
+      for (let tries = 0; ; ) {
+        try {
+          const r = await api.query(userId, first);
+          if (!r.total && r.exact) return [];
+          for (;;) {
+            const part = await push(userId, { type: 'more', books: true, file: store.fileOf(userId), q: q.trim(), lang, only, sort: 'match', sliceMs, wholeMs, budgetMs });
+            if (part.done) return part.books;
+            if (Date.now() > until) throw fail('SEARCH_BUSY');
+            await pause(sliceMs / 2);
+          }
+        } catch (e) { if (e.code !== 'SEARCH_SUPERSEDED' || ++tries > 5) throw e; await pause(200); }
+      }
     },
     // The dictionary takes the live server five seconds to load, the names of a big library one more: both are ready
     // before the first question, and the search does not go to sleep between two visits of a day.

@@ -2,7 +2,7 @@
 // What the reader sees: the home screen, a shelf, a book opened at the reading place shared by all devices.
 const { shelfTitle, sectionTitle } = require('./shelves');
 const { createCatalog } = require('./catalog');
-const { cleanFilter, choose, facets, sortBooks, authors } = require('./filter');
+const { cleanFilter, isEmpty, choose, facets, sortBooks, authors } = require('./filter');
 const fail = code => Object.assign(new Error(code), { code });
 const HOME_BOOKS = 12, SHELF_PAGE = 60, LEAVES_MAX = 40, AROUND = 2, LIVE_MS = 5 * 60 * 1000;
 const integer = (v, max) => Number.isInteger(v) && v >= 0 && v <= max;
@@ -76,6 +76,12 @@ function createReading({ db, store, now = () => new Date().toISOString(), portio
       const n = counted === true && facets(books, wanted, ctx);
       return { total: found.length, books: found.slice(from, from + SHELF_PAGE).map(line),
         ...(n && { facets: { ...n, section: named(n.section, sectionTitle), shelf: named(n.shelf, id => shelfTitle(id, byShelf.get(id)?.[0].folder)) } }) };
+    },
+    // The books the filter leaves for the search; null when there is no filter.
+    async only(userId, filter) {
+      const wanted = cleanFilter(filter);
+      if (isEmpty(wanted)) return null;
+      return choose((await catalog(userId)).books, wanted, await context(userId)).map(b => b.id);
     },
     async authors(userId, { text, filter } = {}) {
       const { books } = await catalog(userId);
