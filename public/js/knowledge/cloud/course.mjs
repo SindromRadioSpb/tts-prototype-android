@@ -118,7 +118,7 @@ export function courseView(sha) {
     const next = on?.progress >= 98 ? ready.find(p => p.number > on.number) || on : on || ready[0], book = c.scope === 'book';
     title.textContent = c.title || t('lessons'); document.title = title.textContent + ' · LinguistPro';
     const line = (text, ...kids) => el('div', { class: 'lib-order-line' }, el('span', { text }), ...kids);
-    const now = c.status === 'none' ? t('notOrdered') : c.status === 'stopped' ? t('courseStopped') : c.status === 'done' ? t('courseDone') : working ? t('dotDoes', { pages: pagesOf(working) || t('partN', { n: number(working.number) }) }) : t(book ? 'bookOrdered' : 'pagesOrdered');
+    const now = c.status === 'none' ? t('notOrdered') : c.status === 'stopped' ? t(c.here ? 'courseStopped' : 'fileGone') : c.status === 'done' ? t('courseDone') : working ? t('dotDoes', { pages: pagesOf(working) || t('partN', { n: number(working.number) }) }) : t(book ? 'bookOrdered' : 'pagesOrdered');
     const control = !c.here ? null : c.status === 'active' ? button(t('stop'), () => act('/stop'), 'lib-link') : c.status === 'stopped' ? button(t('goOn'), () => act('/resume'), 'lib-link') : null;
     card.replaceChildren(...[el('b', { text: readyText({ ready: ready.length, percent: c.percent }) }), c.percent != null && el('progress', { class: 'lib-bar', max: 100, value: c.percent, 'aria-label': t('lessons') }),
       next && el('a', { class: 'lib-key', href: partHref(next.orderId), text: t('readPart', { n: number(next.number) }) }), line(now, control),

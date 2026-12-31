@@ -6,15 +6,15 @@ const { createHash } = require('node:crypto');
 const zlib = require('node:zlib');
 const { promisify } = require('node:util');
 const { lessonRows } = require('../assistant/knowledgeLesson');
-const { hebrewMatchKey } = require('../assistant/ordersRepo');
+const { hebrewMatchKey, LEASE_MS } = require('../assistant/ordersRepo');
 const gzip = promisify(zlib.gzip), gunzip = promisify(zlib.gunzip);
 const CHARS = 8000, EARLIEST = 4000, PAGES = 12, LINES = 600, SCAN_CHARS = 2000, DAY = 24 * 3600e3;
-const FIRST_PARTS = 2, AHEAD = 2, READING_DAYS = 14, TERMS_MAX = 300;
+const FIRST_PARTS = 2, AHEAD = 2, READING_DAYS = 14, TERMS_MAX = 300, FAILS_MAX = 3, SAME_RUN = 10 * 60e3;
 const OPTIONS = { niqqud: true, translit: true, en: false, context: true };
 const fail = code => Object.assign(new Error(code), { code });
 const digest = s => createHash('sha256').update(s).digest('hex');
 const parse = (s, d) => { try { return s == null ? d : JSON.parse(s); } catch (_) { return d; } };
-const REASONS = { SOURCE_LOST: 'урок пришёл неполным', CONTEXT_MISSING: 'урок пришёл без перевода слов' };
+const REASONS = { SOURCE_LOST: 'урок пришёл неполным', CONTEXT_MISSING: 'урок пришёл без перевода слов', STUCK: 'dot трижды не смог закончить эту часть' };
 const reasonOf = v => REASONS[v] || (/[а-яё]/i.test(v || '') ? v : 'урок не получился');
 
 // Sentence, else line, else space: where a long page may be cut.
@@ -145,10 +145,10 @@ function createBookPlan({ db, store, artifacts, repo, now = () => new Date().toI
     await run('INSERT OR IGNORE INTO library_page_requests(user_id,sha,from_n,to_n,created_at) VALUES(?,?,?,?,?)', [user, sha, from, to, now()]);
     return contents(user, sha);
   });
-  // What is taken is finished; everything that waits is withdrawn, and its pages are free again.
+  // What is taken is finished; everything that waits is withdrawn, and its pages are free again. The wish itself stays
+  // for «Продолжить»: pages asked for, and lines left out that were ordered anew.
   const stop = (user, sha) => alone(user, async () => {
-    for (const r of await rowsOf(user, sha)) if (r.status === 'QUEUED') await withdraw(user, r);
-    await run('DELETE FROM library_page_requests WHERE user_id=? AND sha=?', [user, sha]);
+    for (const r of await rowsOf(user, sha)) if (statusOf(r) === 'queued') await withdraw(user, r);
     await run("UPDATE library_courses SET state='STOPPED',updated_at=? WHERE user_id=? AND sha=? AND scope<>'follow'", [now(), user, sha]);
     return contents(user, sha);
   });
@@ -158,6 +158,15 @@ function createBookPlan({ db, store, artifacts, repo, now = () => new Date().toI
     await run('DELETE FROM library_lesson_marks WHERE order_id=?', [r.order_id]);
     await run('DELETE FROM library_lessons WHERE order_id=?', [r.order_id]);
     await run('DELETE FROM library_portions WHERE order_id=?', [r.order_id]);
+    if (!r.forced) {
+      if (r.scope === 'pages') await run('INSERT OR IGNORE INTO library_page_requests(user_id,sha,from_n,to_n,created_at) VALUES(?,?,?,?,?)', [user, r.sha, r.from_n, r.to_off ? r.to_n : r.to_n - 1, r.asked_at]);
+      return;
+    }
+    for (const p of await all('SELECT order_id,skipped_json FROM library_portions WHERE user_id=? AND sha=? AND skipped_json IS NOT NULL', [user, r.sha])) {
+      const list = parse(p.skipped_json, []);
+      if (list.some(s => s.forced === r.order_id)) await run('UPDATE library_portions SET skipped_json=? WHERE order_id=?',
+        [JSON.stringify(list.map(({ forced, ...s }) => forced && forced !== r.order_id ? { ...s, forced } : s)), p.order_id]);
+    }
   }
   const resume = (user, sha) => alone(user, async () => {
     await opened(user, sha);
@@ -177,8 +186,7 @@ function createBookPlan({ db, store, artifacts, repo, now = () => new Date().toI
     if (!s.forced) {
       const { book } = await opened(user, sha);
       const part = { from: { n: r.from_n, off: r.from_off }, to: { n: r.to_n, off: r.to_off }, textSha: r.text_sha, chars: 0, lines: s.lines, first: { n: s.lines[0].page - 1 }, last: { n: s.lines.at(-1).page - 1 } };
-      await make(user, book, part, { scope: r.scope, forced: `${orderId}:${index}` });
-      skipped[index] = { ...s, forced: true };
+      skipped[index] = { ...s, forced: await make(user, book, part, { scope: r.scope, forced: `${orderId}:${index}` }) };
       await run('UPDATE library_portions SET skipped_json=? WHERE order_id=?', [JSON.stringify(skipped), orderId]);
     }
     return contents(user, sha);
@@ -213,9 +221,9 @@ function createBookPlan({ db, store, artifacts, repo, now = () => new Date().toI
   }
   async function candidates(user) {
     const rows = await all(ROWS, [user]), courses = await all("SELECT * FROM library_courses WHERE user_id=? AND scope<>'follow'", [user]);
-    const list = [], add = (rank, at, get) => list.push({ rank, at, get });
+    const list = [], add = (rank, at, get) => list.push({ rank, at, get }), stopped = new Set(courses.filter(c => c.state === 'STOPPED').map(c => c.sha));
     for (const r of rows) if (r.status === 'QUEUED') add(r.scope === 'pages' ? 1 : 2, r.asked_at, async () => r.order_id);
-    for (const q of await all('SELECT * FROM library_page_requests WHERE user_id=?', [user])) add(1, q.created_at, async () => {
+    for (const q of await all('SELECT * FROM library_page_requests WHERE user_id=?', [user])) if (!stopped.has(q.sha)) add(1, q.created_at, async () => {
       const id = await piece(user, q.sha, q.from_n, q.to_n + 1, 'pages');
       if (!id) await run('DELETE FROM library_page_requests WHERE user_id=? AND sha=? AND from_n=? AND to_n=?', [user, q.sha, q.from_n, q.to_n]);
       return id;
@@ -235,9 +243,13 @@ function createBookPlan({ db, store, artifacts, repo, now = () => new Date().toI
   }
   const nextFor = user => alone(user, async () => {
     if (!(await artifacts.hasConsentVersioned(user))?.ok) return null;
-    // What is begun is finished first: a run that lost its thread gets the same portion again.
-    const [held] = await all(ROWS + " AND o.status='TAKEN' ORDER BY o.taken_at LIMIT 1", [user]);
-    if (held) return take(user, held.order_id);
+    // What is begun is finished first: a run that lost its thread gets the same portion again. The third run in a row
+    // that adds nothing to it puts it aside, so that one bad portion never holds up the other books.
+    for (const held of await all(ROWS.replace('o.status,', 'o.status,o.attempts,') + " AND o.status='TAKEN' ORDER BY o.taken_at", [user])) {
+      const idle = Date.parse(now()) - (Date.parse(held.lease_until) - LEASE_MS) >= SAME_RUN;
+      if (!idle || await repo.recordFailure(user, held.order_id, 'STUCK') < FAILS_MAX) return take(user, held.order_id);
+      await repo.setStatus(user, held.order_id, ['TAKEN'], 'FAILED');
+    }
     for (const c of await candidates(user)) {
       let id = null;
       try { id = await c.get(); } catch (e) { if (!['BOOK_NOT_FOUND', 'OPEN_ORDERS_LIMIT'].includes(e.code)) throw e; }
@@ -307,17 +319,18 @@ function createBookPlan({ db, store, artifacts, repo, now = () => new Date().toI
   }
   const doneChars = rows => rows.filter(isReady).reduce((n, r) => n + r.chars, 0);
   const percentOf = (c, rows) => c.scope !== 'book' ? null : c.done && !rows.some(r => !isReady(r)) ? 100 : Math.min(99, Math.floor(100 * doneChars(rows) / Math.max(1, c.chars_total)));
-  const stateOf = (c, rows, waiting) => c.state === 'STOPPED' ? 'stopped' : rows.some(r => ['queued', 'taken'].includes(statusOf(r))) || waiting ? 'active'
-    : c.scope === 'book' && !c.done ? 'active' : 'done';
+  // A book whose file is gone from the library stands still; the same file back again goes on by itself.
+  const stateOf = (c, rows, waiting, here) => c.state === 'STOPPED' ? 'stopped' : rows.some(r => ['queued', 'taken'].includes(statusOf(r))) ? 'active'
+    : waiting || (c.scope === 'book' && !c.done) ? here ? 'active' : 'stopped' : 'done';
 
   async function contents(user, sha) {
     const c = await courseOf(user, sha);
     if (!c) return { status: 'none', scope: null, percent: null, parts: [], skipped: [], days: null };
     const rows = await rowsOf(user, sha), requests = await all('SELECT * FROM library_page_requests WHERE user_id=? AND sha=? ORDER BY from_n', [user, sha]);
     const lib = await store.has(user) ? await store.open(user) : null, book = lib && await lib.book(sha), chapters = book ? await lib.chapters(sha) : [];
-    const pdf = !book || book.format === 'pdf', status = stateOf(c, rows, requests.length > 0);
+    const pdf = !book || book.format === 'pdf', status = stateOf(c, rows, requests.length > 0, !!book);
     // Pages are asked for and not cut yet: they are shown as waiting until a part covers them.
-    const waiting = book ? requests.filter(q => gap(rows, book, { n: q.from_n, off: 0 }, { n: q.to_n + 1, off: 0 })) : [];
+    const waiting = book && status !== 'stopped' ? requests.filter(q => gap(rows, book, { n: q.from_n, off: 0 }, { n: q.to_n + 1, off: 0 })) : [];
     const reads = rows.filter(r => r.place_at).sort((a, b) => a.place_at < b.place_at ? 1 : -1)[0];
     const rate = status === 'active' && c.scope === 'book' ? await speed(user) : null;
     let days = null;
@@ -348,7 +361,7 @@ function createBookPlan({ db, store, artifacts, repo, now = () => new Date().toI
       // Where to go on: the part being read, or the one after it when it is read to the end.
       const on = last && last.progress >= 98 ? ready.find(r => byPlace(r, last) > 0) || last : last || ready[0];
       return { sha: c.sha, title: here.get(c.sha)?.title || c.title, titleRu: c.title, author: here.get(c.sha)?.author || c.author, authorRu: c.author, here: here.has(c.sha), scope: c.scope,
-        status: stateOf(c, rows, asked.has(c.sha)), percent: percentOf(c, rows), ready: ready.length, rows: ready.reduce((n, r) => n + (r.rows || 0), 0), failed: rows.filter(r => statusOf(r) === 'failed').length,
+        status: stateOf(c, rows, asked.has(c.sha), here.has(c.sha)), percent: percentOf(c, rows), ready: ready.length, rows: ready.reduce((n, r) => n + (r.rows || 0), 0), failed: rows.filter(r => statusOf(r) === 'failed').length,
         reading: on ? { orderId: on.order_id, number: rows.indexOf(on) + 1, progress: on.progress } : null, updatedAt: [c.updated_at, last?.place_at || ''].sort().at(-1) };
     }).filter(b => sha || b.ready || b.status !== 'done').sort((a, b) => a.updatedAt < b.updatedAt ? 1 : -1);
   }
@@ -379,8 +392,12 @@ function createBookPlan({ db, store, artifacts, repo, now = () => new Date().toI
     if (sha) await run("UPDATE library_courses SET state='STOPPED' WHERE user_id=? AND sha=? AND scope<>'follow'", p);
     else await run("DELETE FROM library_courses WHERE user_id=? AND scope<>'follow'", p);
   });
-  const waiting = async user => (await all(`SELECT (SELECT COUNT(*) FROM library_courses WHERE user_id=?1 AND scope='book' AND state='ACTIVE' AND done=0)
-    + (SELECT COUNT(*) FROM library_page_requests WHERE user_id=?1) + (SELECT COUNT(*) FROM library_portions p JOIN assistant_orders o ON o.order_id=p.order_id WHERE p.user_id=?1 AND p.scope<>'follow' AND o.status IN ('QUEUED','TAKEN')) n`, [user]))[0].n > 0;
+  async function waiting(user) {
+    if ((await all("SELECT 1 FROM library_portions p JOIN assistant_orders o ON o.order_id=p.order_id WHERE p.user_id=? AND p.scope<>'follow' AND o.status IN ('QUEUED','TAKEN') LIMIT 1", [user])).length) return true;
+    const wished = await all(`SELECT c.sha FROM library_courses c WHERE c.user_id=? AND c.scope<>'follow' AND c.state='ACTIVE'
+      AND ((c.scope='book' AND c.done=0) OR EXISTS (SELECT 1 FROM library_page_requests q WHERE q.user_id=c.user_id AND q.sha=c.sha))`, [user]);
+    return wished.length > 0 && await store.has(user) && (await (await store.open(user)).books({ ids: wished.map(c => c.sha) })).length > 0;
+  }
 
   return { volume, orderBook, orderPages, stop, resume, retry, force, nextFor, complete, portion, lesson, previous, termsOf, contents, state, books, place, forget, waiting };
 }

@@ -14089,7 +14089,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <script src="/js/studio-catalog.js?v=1108"></script>
 <script src="/js/studio-library-discovery.js?v=780"></script>
 <script src="/js/portable-learning-package-repository.js?v=1156"></script>
-<script src="/js/material-open.js?v=815"></script>
+<script src="/js/material-open.js?v=1156"></script>
 <script src="/js/benyehuda-learning-niqqud.js?v=734"></script>
 <script src="/js/benyehuda-learning-niqqud-manifest.js?v=734"></script>
 <script src="/js/material-save.js?v=1043"></script>
@@ -14166,7 +14166,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
      POST-RENDER обёрткой renderTable (renderTable заморожен smoke:reader-parity —
      паттерн studio-karaoke; room-mode = читальный вид, инъекция скипается).
      cloud-sync.js — dormant UMD (нужен CS.me()/consents; ничего не вызывает сам). -->
-<script src="/js/cloud-sync.js?v=1150"></script>
+<script src="/js/cloud-sync.js?v=1156"></script>
 <script src="/js/personal-corrections.js?v=1040"></script>
 <script src="/js/assistant-studio.js?v=1150"></script>
 <script src="/js/study-books.js?v=1156"></script>
@@ -27214,7 +27214,7 @@ function v3StudyBooksShow(on) {
 }
 async function v3StudyBooksOffer() {
   if (!window.StudyBooks || !window.StudyBooksUI) return;
-  let signed = navigator.onLine === false;
+  let signed = StudyBooks.known();
   try { signed = signed || !!(await window.CloudSync?.me())?.user; } catch (_) {}
   const books = signed ? (await StudyBooks.list()).books : [];
   v3LibEl("studyTabs").hidden = !books.length;

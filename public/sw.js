@@ -299,7 +299,7 @@ const PRECACHE_URLS = [
   "/js/train-queue.js?v=461",
   "/js/retention-report.js?v=461",
   // CLG-P3 — Cloud Sync engine (dormant until explicit login+sync)
-  "/js/cloud-sync.js?v=1150",
+  "/js/cloud-sync.js?v=1156",
   "/js/personal-corrections.js?v=1040",
   "/js/assistant-studio.js?v=1150",
   "/js/study-books.js?v=1156",
@@ -391,7 +391,7 @@ const PRECACHE_URLS = [
   "/js/import-center-core.js?v=527",
   "/js/portable-learning-package-repository.js?v=1156",
   "/js/studio-media-package.js?v=796",
-  "/js/material-open.js?v=815",
+  "/js/material-open.js?v=1156",
   "/js/material-save.js?v=1043",
   "/js/studio-session.js?v=1153",
   "/js/studio-media-editor.js?v=628",

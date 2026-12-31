@@ -1,4 +1,4 @@
-import '/js/material-open.js?v=815';
+import '/js/material-open.js?v=1156';
 // library-ui.js — BRR-P0-002 Reading Room surface (Layout A: track tabs +
 // vertical shelf stack with horizontal work-card carousels).
 //
@@ -13490,7 +13490,10 @@ function renderBookmarkCard(b) {
 async function injectBookmarksShelf(body) {
   try {
     let items = [];
-    try { items = await localDb.listBookmarks(null, 16); } catch (_) { items = []; }
+    try {
+      const others = new Set(await window.StudyBooks?.others() || []);
+      items = (await localDb.listBookmarks(null, 16 + others.size * 16)).filter(b => !others.has(String(b.text_id))).slice(0, 16);
+    } catch (_) { items = []; }
     if (!items || !items.length || corpusL1Body !== body || corpusFilterActive()) return;
     const sec = el('section', { class: 'shelf corpus-bookmarks' });
     const head = el('div', { class: 'shelf-head' });
@@ -15633,7 +15636,7 @@ var roomStudyBooks = 0, roomStudySha = null, _roomStudyAsk = 0;   // var: the fi
 async function roomLoadStudyBooks() {
   const S = window.StudyBooks, ask = ++_roomStudyAsk;
   if (!S) return;
-  const books = roomSessionUserId ? (await S.list()).books : navigator.onLine === false ? S.remembered() : [];
+  const books = roomSessionUserId || S.known() ? (await S.list()).books : [];   // known: signed out in the meantime, the server says so
   if (ask !== _roomStudyAsk || books.length === roomStudyBooks) return;
   roomStudyBooks = books.length;
   roomRefreshCorpusSwitchers();
@@ -16021,6 +16024,7 @@ async function getLearningHomeContinue() {
       const protectedId = source && source.group_corpus && source.group_corpus.corpus_id;
       // A previously materialized protected work is not a current entitlement. Surface it only
       // while the membership-filtered server catalog still authorizes that corpus.
+      if (source && source.study_book && !window.StudyBooks?.mine(source.study_book)) continue;
       if (protectedId && !groupCorpora.some((item) => String(item.corpus_id || '') === String(protectedId))) continue;
       return row;
     }
@@ -16043,7 +16047,7 @@ function learningHomeSource(row) {
     return (group && group.title) || tt('room.home.groupSource', 'Учебный корпус');
   }
   if (source && source.corpus) return corpusTitleOf(corpusById('benyehuda'));
-  return corpusTitleOf(corpusById('mytexts'));
+  return corpusTitleOf(corpusById(source && source.study_book ? 'studybooks' : 'mytexts'));
 }
 
 function learningHomePlainClick(event, action) {

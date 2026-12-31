@@ -330,7 +330,7 @@ async function course(browser, engine) {
   await p.click('.lib-part[data-status="failed"] button'); await p.waitForSelector('.lib-part[data-status="queued"]');
   await p.click('text=Пропущено строк: 2'); await p.waitForSelector('dialog >> text=Колонтитул повторяется'); await fits(p, 'left out'); await shot(p, engine + '-33-left-out');
   await p.click('dialog >> text=Всё равно сделать'); await p.waitForFunction(() => document.querySelectorAll('.lib-part').length === 3); assert.equal(await p.locator('text=Пропущено строк').count(), 0);
-  await p.click('text=Остановить'); await p.waitForSelector('text=Продолжить'); assert.equal((await ask('/next')).order, null, 'stopped'); await p.click('text=Продолжить'); await p.waitForSelector('text=Заказана вся книга');
+  await p.click('text=Остановить'); await p.waitForSelector('text=Продолжить'); assert.equal(await p.locator('text=Пропущено строк: 2').count(), 1, 'withdrawn lines are listed again'); assert.equal((await ask('/next')).order, null, 'stopped'); await p.click('text=Продолжить'); await p.waitForSelector('text=Заказана вся книга');
   while (await srv.make(ask)); await back(); await p.waitForSelector('text=Всё заказанное готово'); assert.match(await p.textContent('.lib-course-card'), /100 %/);
   await p.goto(url('')); await p.waitForSelector(`[data-course="${B.sha}"]`); await p.locator(`[data-course="${B.sha}"]`).scrollIntoViewIfNeeded(); await shot(p, engine + '-34-home');
   // only some pages of another book, the open one is offered

@@ -131,3 +131,13 @@ test('остановка между записью урока и статусо�
   assert.equal((await h.dot(`/${a.order_id}/finish`, { review: REVIEW })).body.status, 'READY');
   assert.equal((await h.all('SELECT * FROM library_lessons')).length, 1);
 });
+
+test('слова без перевода три раза подряд: часть отложена с причиной; сделанное по дороге обнуляет счёт', async t => {
+  const h = await setup(t), a = await h.next(), finish = () => h.dot(`/${a.order_id}/finish`, { review: REVIEW });
+  await h.send(a.order_id, 0, [row(0, { glosses: [] }), row(1), row(2), row(3, { glosses: [] })]);
+  await finish(); await finish();
+  await h.send(a.order_id, 0, [row(0), row(1), row(2), row(3, { glosses: [] })]);
+  await finish(); await finish(); assert.equal(await h.status(a.order_id), 'TAKEN');
+  await finish(); assert.equal(await h.status(a.order_id), 'FAILED');
+  assert.equal((await h.api.plan.contents('owner', A)).parts[0].reason, 'урок пришёл без перевода слов');
+});

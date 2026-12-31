@@ -113,6 +113,7 @@ pagesOrdered|Страницы заказаны|The pages are ordered|העמוד�
 dotWorking|dot готовит следующую часть|dot is preparing the next part|dot מכין את החלק הבא
 dotDoes|Сейчас dot делает: {pages}|dot is now doing: {pages}|dot מכין עכשיו: {pages}
 courseStopped|Остановлено|Stopped|נעצר
+fileGone|Этого файла больше нет в библиотеке. Готовые части остались|This file is no longer in the library. The finished parts are kept|הקובץ הזה כבר לא בספרייה. החלקים המוכנים נשמרו
 courseDone|Всё заказанное готово|Everything ordered is ready|כל מה שהוזמן מוכן
 notOrdered|Книга ещё не заказана|The book has not been ordered yet|הספר עדיין לא הוזמן
 goOn|Продолжить|Go on|להמשיך

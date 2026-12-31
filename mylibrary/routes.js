@@ -208,7 +208,7 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
   route('post', '/lessons/:orderId/progress', writer, async (user, req) => { await portions.progress(user, req.params.orderId, req.body || {}); });
 
   // Study books: what dot has finished, on every device the same.
-  route('get', '/study', reader, async user => ({ books: await plan.books(user) }));
+  route('get', '/study', reader, async user => ({ owner: study.ownerTag(user), books: await plan.books(user) }));
   route('get', '/study/:sha', reader, async (user, req) => ({ course: await plan.contents(user, req.params.sha) }));
   route('get', '/study/parts/:orderId', reader, async (user, req, res) => {
     const { tag, bundle } = await study.part(user, req.params.orderId), etag = '"' + tag + '"';

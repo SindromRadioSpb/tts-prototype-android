@@ -63,7 +63,18 @@ async function room(browser, engine) {
   await other.p.goto(srv.base + '/library.html?study_book=' + ids[2]); await other.p.waitForSelector('text=/Часть недоступна/'); await other.context.close();
   const guest = await device(browser, { who: null }), asked = []; guest.p.on('request', r => { if (r.url().includes('/library/study')) asked.push(r.url()); });
   await guest.p.goto(srv.base + '/library.html'); await guest.p.waitForSelector('[data-corpus="mytexts"]'); await guest.p.waitForTimeout(1000); assert.equal(await guest.p.locator('[data-corpus="studybooks"]').count(), 0); assert.deepEqual(asked, []);
-  await guest.context.close(); await context.close();
+  await guest.context.close();
+  // the same browser after signing out, and with another person signed in: nothing of the owner's books is shown or opens
+  await p.goto(srv.base + '/library.html#room=hub'); await p.reload(); await p.waitForSelector('.learning-corpus-list [data-corpus="studybooks"]'); await p.waitForSelector('#roomContent >> text=/Книга для учёбы/');
+  const textId = (await q(p, `SELECT id FROM texts WHERE text_key='studybook:${ids[4]}'`))[0].id, closed = async name => {
+    await p.goto(srv.base + '/library.html#room=hub'); await p.reload(); await p.waitForSelector('.learning-corpus-list [data-corpus="mytexts"]'); await p.waitForTimeout(1500); await shot(p, `${engine}-8-${name}`);
+    assert.equal(await p.locator('[data-corpus="studybooks"]').count(), 0, name); assert.equal(await p.locator('text=/Книга для учёбы/').count(), 0, name + ' sees the book');
+    await p.goto(srv.base + '/library.html?study_book=' + ids[4]); await p.waitForSelector('text=/Часть недоступна/');
+    assert.equal(await p.evaluate(id => MaterialOpen.load(id, { localDb: window.__localDB }).then(r => r.reason), textId), 'notFound', name);
+  };
+  await p.evaluate(() => CloudSync.logout()); await closed('signed-out');
+  await srv.learner(context, 'same-browser-' + engine); await closed('another');
+  await context.close();
 }
 
 async function studio(browser, engine) {

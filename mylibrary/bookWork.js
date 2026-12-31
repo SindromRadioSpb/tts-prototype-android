@@ -29,15 +29,26 @@ function createBookWork({ plan, repo, store, originals, now = () => new Date().t
       lease_until: o.lease_until, ...(whole ? {} : { missing_ranges: missing }), book: { percent, parts_ready: parts.filter(p => p.status === 'ready').length } } };
   }
 
+  // What is still to do: a line without words is half done.
+  const left = a => a.missing.reduce((n, [x, y]) => n + 2 * (y - x + 1), 0) + a.withoutContext.length;
+  // What has been handed in stays: a repeated order goes on from there.
+  async function incomplete(user, orderId, code, extra) {
+    const attempts = await repo.recordFailure(user, orderId, code);
+    if (attempts >= FAILS_MAX) await repo.setStatus(user, orderId, ['TAKEN'], 'FAILED');
+    return err(code, { ...extra, attempts });
+  }
   async function submit(user, orderId, body) {
     const { o, source, fail } = await held(user, orderId);
     if (fail) return fail;
     if (source.forced && body?.skipped?.length) return err('ORDER_FORCED');
     const r = checkPart(source.lines, body);
     if (!r.ok) { await repo.event(o.order_id, user, 'part_rejected', { code: r.error }); return err(r.error, { detail: r.detail }); }
+    const before = left(assemble(source.lines, await repo.parts(user, orderId)));
     const stored = await repo.putPart(user, orderId, { from: body.src_from, to: body.src_to, body: r.body });
     if (stored.ok === false) return err(stored.error);
     const a = assemble(source.lines, await repo.parts(user, orderId));
+    // Work that moves on starts the count of failures anew.
+    if (left(a) < before) await repo.setStatus(user, orderId, ['TAKEN'], 'TAKEN', { attempts: 0 });
     await repo.event(orderId, user, 'part_accepted', { from: body.src_from, to: body.src_to, rows: r.body.rows.length, skipped: r.body.skipped.length });
     return { ok: true, accepted_rows: r.body.rows.length, missing_ranges: a.missing, ...(r.context.length ? { rows_without_context: r.context } : {}) };
   }
@@ -59,13 +70,8 @@ function createBookWork({ plan, repo, store, originals, now = () => new Date().t
     const { o, source, fail } = await held(user, orderId);
     if (fail) return fail;
     const a = assemble(source.lines, await repo.parts(user, orderId));
-    if (a.missing.length) {
-      const attempts = await repo.recordFailure(user, orderId, 'SOURCE_LOST');
-      // What has been handed in stays: a repeated order goes on from there.
-      if (attempts >= FAILS_MAX) await repo.setStatus(user, orderId, ['TAKEN'], 'FAILED');
-      return err('SOURCE_LOST', { missing_ranges: a.missing, attempts });
-    }
-    if (a.withoutContext.length) return err('CONTEXT_MISSING', { src: a.withoutContext });
+    if (a.missing.length) return incomplete(user, orderId, 'SOURCE_LOST', { missing_ranges: a.missing });
+    if (a.withoutContext.length) return incomplete(user, orderId, 'CONTEXT_MISSING', { src: a.withoutContext });
     if (words(review?.note, 1000).length < 5) return err('REVIEW_REQUIRED');
     const { terms, bad } = termsFrom(given);
     if (bad) return err('TERM_INVALID', { detail: bad });

@@ -159,3 +159,11 @@ test('sentence anchors resolve the same durable row in DB and UI projections, in
   assert.equal(sentenceIndex([{ id: 'other' }], 'missing'), -1);
   assert.equal(sentenceIndex([], null), -1);
 });
+
+test('a part of a study book opens only for the person it belongs to', async () => {
+  const db = { getTextByIdLite: async id => ({ id, source_meta_json: JSON.stringify({ study_book: { owner: 'one' } }) }), getSentences: async () => [] };
+  try {
+    globalThis.StudyBooks = { mine: s => s.owner === 'one' }; assert.equal((await load('A', { localDb: db })).ok, true);
+    globalThis.StudyBooks = { mine: s => s.owner === 'two' }; assert.equal((await load('A', { localDb: db })).reason, 'notFound');
+  } finally { delete globalThis.StudyBooks; }
+});

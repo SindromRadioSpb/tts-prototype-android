@@ -216,3 +216,68 @@ test('без согласия на облачные тексты и без кн�
   await h.grant('owner', false);
   await assert.rejects(h.plan.orderBook('owner', A), code('CLOUD_CONSENT_REQUIRED'));
 });
+
+test('часть, которая никак не получается, откладывается с причиной и не держит остальные книги', async t => {
+  const h = await setup(t, { a: list(40), b: list(3) });
+  await h.plan.orderBook('owner', A);
+  const a = await h.next();
+  for (let i = 0; i < 4; i++) { h.pass(0.05); assert.equal((await h.next()).order_id, a.order_id); }   // the same run asks again
+  await h.plan.orderPages('owner', B, 0, 0);
+  h.pass(1); assert.equal((await h.next()).order_id, a.order_id);
+  h.pass(1); assert.equal((await h.next()).order_id, a.order_id);
+  h.pass(1); assert.equal(await shaOf(h, await h.next()), B);
+  const [part] = (await h.plan.contents('owner', A)).parts;
+  assert.equal(part.status, 'failed'); assert.match(part.reason, /не смог/);
+});
+
+test('остановка снимает и ту часть, которую dot бросил', async t => {
+  const h = await setup(t);
+  await h.plan.orderBook('owner', A); await h.next(); h.pass(5);
+  assert.deepEqual((await h.plan.stop('owner', A)).parts, []);
+  assert.equal(await h.next(), null);
+  await h.plan.resume('owner', A);
+  assert.equal((await h.next()).lines[0].page, 1);
+});
+
+test('«всё равно сделать», остановить, продолжить: пропущенные строки снова видны, а не потеряны', async t => {
+  const h = await setup(t, { a: list(8) });
+  await h.plan.orderBook('owner', A);
+  const a = await h.next();
+  await h.done(a, { skipped: [{ reason: 'Повтор обложки', lines: a.lines.slice(0, 2) }] });
+  await h.plan.force('owner', A, a.order_id, 0);
+  assert.equal((await h.plan.contents('owner', A)).skipped.length, 0);
+  assert.equal((await h.plan.stop('owner', A)).skipped.length, 1);
+  await h.plan.resume('owner', A);
+  await h.plan.force('owner', A, a.order_id, 0);
+  let forced = 0;
+  for (let o; (o = await h.step());) forced += o.forced;
+  assert.equal(forced, 1);
+});
+
+test('страницы: остановить и продолжить не теряет заказ, даже повторённый', async t => {
+  const h = await setup(t);
+  await h.plan.orderPages('owner', A, 2, 9);
+  const stopped = await h.plan.stop('owner', A);
+  assert.equal(stopped.status, 'stopped'); assert.deepEqual(stopped.waiting, []);
+  assert.equal(await h.plan.waiting('owner'), false); assert.equal(await h.next(), null);
+  assert.equal((await h.plan.resume('owner', A)).status, 'active');
+  const a = await h.step(), b = await h.next();
+  await h.repo.setStatus('owner', b.order_id, ['TAKEN'], 'DECLINED', { last_error: 'Не вышло' });
+  while (await h.step());
+  await h.plan.retry('owner', A, b.order_id); await h.plan.stop('owner', A); await h.plan.resume('owner', A);
+  const c = await h.step();
+  assert.deepEqual([a.lines[0].page, c.lines[0].page, c.lines.at(-1).page], [3, b.lines[0].page, b.lines.at(-1).page]);
+  assert.equal(await h.next(), null); assert.equal((await h.plan.contents('owner', A)).status, 'done');
+});
+
+test('файл книги заменили на ПК: заказ не висит, готовое остаётся; файл вернулся — продолжается', async t => {
+  const h = await setup(t);
+  await h.plan.orderBook('owner', A); const a = await h.step();
+  await h.lib.dropBooks([A]);
+  assert.equal(await h.next(), null); assert.equal(await h.plan.waiting('owner'), false);
+  const c = await h.plan.contents('owner', A);
+  assert.deepEqual([c.status, c.here, c.parts.length], ['stopped', false, 1]);
+  assert.equal((await h.plan.books('owner'))[0].status, 'stopped');
+  await h.put('a', list(40));
+  assert.equal(await h.plan.waiting('owner'), true); assert.equal((await h.next()).lines[0].page, a.lines.at(-1).page + 1);
+});

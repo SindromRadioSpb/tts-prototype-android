@@ -1,6 +1,9 @@
 'use strict';
 // The finished parts of the person's study books: read on any device, with the same notes and bookmarks on all of them.
+const { createHash } = require('node:crypto');
 const MARKS_MAX = 1000, BODY_MAX = 20000;
+// On a device that several people use, a part says whose it is.
+const ownerTag = user => createHash('sha256').update('study-books:' + user).digest('hex').slice(0, 16);
 const fail = code => Object.assign(new Error(code), { code });
 
 function createStudyBooks({ db, plan, now = () => new Date().toISOString() }) {
@@ -16,7 +19,8 @@ function createStudyBooks({ db, plan, now = () => new Date().toISOString() }) {
   async function part(user, orderId) {
     const l = await plan.lesson(user, orderId);
     if (!l) throw fail('LESSON_NOT_FOUND');
-    return { tag: l.tag, bundle: { library: { texts: [l.text] } } };
+    const meta = l.text.source_meta;
+    return { tag: l.tag, bundle: { library: { texts: [{ ...l.text, source_meta: { ...meta, study_book: { ...meta?.study_book, owner: ownerTag(user) } } }] } } };
   }
   async function marks(user, orderId) {
     await rowsIn(user, orderId);
@@ -36,7 +40,7 @@ function createStudyBooks({ db, plan, now = () => new Date().toISOString() }) {
     [String(orderId), user, m.row, m.kind, m.deleted ? '' : m.body || '', new Date(Math.min(Date.parse(m.at), top)).toISOString(), Number(!!m.deleted)]);
     return marks(user, orderId);
   }
-  return { part, state, setMarks };
+  return { part, state, setMarks, ownerTag };
 }
 
 module.exports = { createStudyBooks };
