@@ -64,17 +64,23 @@ export function listView(first, { own, ownChanged }) {
   const shelf = () => state.own && own().find(s => s.id === state.own);
   const known = s => s && s.query.q === state.q && s.query.sort === state.sort && same(s.query.filter, state.filter);
 
+  // Only what has changed is drawn again: the words being typed and an open choice of the order stay.
+  let asked = null, ordered = null;
   function drawHead() {
     const s = shelf(), n = chosen(state.filter), one = !s && !state.q && n === 1 && state.filter.shelf.length === 1;
-    head.replaceChildren(el('a', { class: 'lib-back', href: '#', 'aria-label': t('back') }, icon(ICONS.back)), searchBox(state.q, q => go({ q, sort: !q === !state.q ? state.sort : undefined })));
+    if (asked !== state.q) { asked = state.q; head.replaceChildren(el('a', { class: 'lib-back', href: '#', 'aria-label': t('back') }, icon(ICONS.back)), searchBox(state.q, q => go({ q, sort: !q === !state.q ? state.sort : undefined }))); }
     title.replaceChildren(...(s ? [el('h2', {}, el('bdi', { text: shelfName(s) })), s.id !== 'star' && el('button', { type: 'button', class: 'lib-icon lib-shelf-more', 'aria-label': t('changeShelf', { name: s.name }), onclick: () => shelfMenu(s, own(), (row, gone) => { ownChanged(row); if (gone) go({}, true); else drawHead(); }) }, icon(ICONS.menu))].filter(Boolean)
       : one ? [el('h2', { text: choices(state.filter, facets)[0].text })] : []));
-    const pick = el('select', { 'aria-label': t('sort'), onchange: () => go({ sort: pick.value, own: state.own }) }, sortsOf(state.q).map(k => el('option', { value: k, text: t(SORT[k]), selected: k === state.sort })));
-    tools.replaceChildren(el('button', { type: 'button', class: 'lib-quiet lib-filter-key', 'aria-haspopup': 'dialog', onclick: openPanel }, icon(ICONS.filter, 18), n ? t('filterOn', { n: number(n) }) : t('filter')), pick);
+    if (ordered !== [n, !state.q, state.sort].join()) { ordered = [n, !state.q, state.sort].join(); drawTools(n); }
     const list = choices(state.filter, facets);
     marks.replaceChildren(...list.map(c => el('button', { type: 'button', class: 'lib-chosen-one', 'aria-label': t('unchoose', { name: c.text }), onclick: () => go({ filter: c.next, own: state.own }) }, el('bdi', { text: c.text }), icon(ICONS.close, 15))),
       ...(list.length > 1 ? [button(t('resetFilter'), () => go({ filter: emptyFilter() }), 'lib-link')] : []));
     marks.hidden = !list.length;
+  }
+  function drawTools(n) {
+    const focus = tools.contains(document.activeElement) && document.activeElement.tagName === 'SELECT', pick = el('select', { 'aria-label': t('sort'), onchange: () => go({ sort: pick.value, own: state.own }) }, sortsOf(state.q).map(k => el('option', { value: k, text: t(SORT[k]), selected: k === state.sort })));
+    tools.replaceChildren(el('button', { type: 'button', class: 'lib-quiet lib-filter-key', 'aria-haspopup': 'dialog', onclick: openPanel }, icon(ICONS.filter, 18), n ? t('filterOn', { n: number(n) }) : t('filter')), pick);
+    if (focus) pick.focus();
   }
   function drawStatus() {
     status.textContent = total ? [t(going ? 'foundGoing' : 'booksN', { n: number(total) }), state.q && places_ > 0 && t('placesN', { n: number(places_) })].filter(Boolean).join(' · ') : t(going ? 'loading' : chosen(state.filter) ? 'nothingFilter' : 'nothing');

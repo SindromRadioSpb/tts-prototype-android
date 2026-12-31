@@ -418,6 +418,10 @@ async function shelves(browser, engine) {
   await p.click('.lib-reader-head > .lib-icon'); await p.waitForSelector('.lib-place'); assert.match(p.url(), /#f\/q=/);
   // the list of all tags
   await p.click('.lib-tag-key'); await p.click('dialog >> text=Все теги'); await p.waitForSelector('.lib-tag-row'); await fits(p, engine + ' all tags'); await shot(p, engine + '-45-all-tags'); await p.fill('.lib-tag-row input', 'Реки'); await p.press('.lib-tag-row input', 'Enter'); await p.waitForFunction(() => [...document.querySelectorAll('.lib-tags')].some(x => x.textContent === '#Реки'));
+  // words typed while the numbers of the filter are still on their way are not lost, nor is the focus of the order
+  await context.route('**/books/list', async r => { await new Promise(ok => setTimeout(ok, 700)); await r.continue(); });
+  const slow = await context.newPage(); await slow.goto(at('#f/')); await slow.waitForSelector('.lib-page-head input'); await slow.fill('.lib-page-head input', 'מים'); await slow.focus('.lib-list-tools select'); await slow.waitForSelector('.lib-item');
+  assert.equal(await slow.inputValue('.lib-page-head input'), 'מים'); assert.equal(await slow.evaluate(() => document.activeElement.tagName), 'SELECT'); await slow.close(); await context.unroute('**/books/list');
   // a wide screen: the filter stands beside the list and works from the keyboard without losing its place
   const wide = await context.newPage(); await wide.setViewportSize({ width: 1280, height: 800 }); await wide.goto(at('#f/')); await wide.waitForSelector('.lib-side [data-key="section-society"]'); await wide.focus('[data-key="section-society"]'); await wide.keyboard.press('Enter');
   await wide.waitForFunction(() => /: 5$/.test(document.querySelector('.lib-status').textContent) && document.activeElement?.dataset.key === 'section-society'); await fits(wide, engine + ' wide'); await shot(wide, engine + '-46-wide'); await wide.close();
