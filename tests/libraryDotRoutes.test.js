@@ -185,6 +185,6 @@ test('nextLook: ближайший срез и 15 минут, ночь и сме
 test('задание для dot описывает заказы из библиотеки', () => {
   const { text, updated } = createDotTask().get();
   assert.match(text, /## Часть 0а\. Заказы из библиотеки владельца/);
-  assert.match(text, /library-orders\/<order_id>\/take/);
+  assert.match(text, /library-orders\/next/); assert.match(text, /library-orders\/<order_id>\/take/); assert.match(text, /одну за другой/);
   assert.ok(updated >= '2026-12-31');
 });

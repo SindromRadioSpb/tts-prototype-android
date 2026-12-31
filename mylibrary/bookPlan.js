@@ -6,6 +6,7 @@ const { createHash } = require('node:crypto');
 const zlib = require('node:zlib');
 const { promisify } = require('node:util');
 const { lessonRows } = require('../assistant/knowledgeLesson');
+const { hebrewMatchKey } = require('../assistant/ordersRepo');
 const gzip = promisify(zlib.gzip), gunzip = promisify(zlib.gunzip);
 const CHARS = 8000, EARLIEST = 4000, PAGES = 12, LINES = 600, SCAN_CHARS = 2000, DAY = 24 * 3600e3;
 const FIRST_PARTS = 2, AHEAD = 2, READING_DAYS = 14, TERMS_MAX = 300;
@@ -272,7 +273,7 @@ function createBookPlan({ db, store, artifacts, repo, now = () => new Date().toI
     return { terms_kept: kept };
   });
   // The first accepted spelling of a name stays for the whole book.
-  const termKey = he => String(he).normalize('NFKC').replace(/[^א-ת]+/g, ' ').trim();
+  const termKey = he => hebrewMatchKey(he).replace(/[^א-ת]+/g, ' ').trim();
   async function addTerms(user, sha, terms) {
     const known = await termsOf(user, sha), by = new Map(known.map(t => [termKey(t.he), t])), kept = [];
     for (const t of terms) {
@@ -287,6 +288,7 @@ function createBookPlan({ db, store, artifacts, repo, now = () => new Date().toI
     const [r] = await all('SELECT l.*,p.ordinal FROM library_lessons l JOIN library_portions p ON p.order_id=l.order_id WHERE l.user_id=? AND l.order_id=?', [user, String(orderId)]);
     return r ? { sha: r.sha, tag: r.payload_sha256, ...JSON.parse(await gunzip(r.payload)) } : null;
   }
+  const portion = async (user, orderId) => (await all("SELECT * FROM library_portions WHERE user_id=? AND order_id=? AND scope<>'follow'", [user, String(orderId)]))[0] || null;
   // The part that ends where this one begins.
   async function previous(user, order) {
     const r = (await rowsOf(user, order.sha)).find(x => x.lesson && !x.forced && x.text_sha === order.textSha && x.to_n === order.from.n && x.to_off === order.from.off);
@@ -376,7 +378,7 @@ function createBookPlan({ db, store, artifacts, repo, now = () => new Date().toI
   const waiting = async user => (await all(`SELECT (SELECT COUNT(*) FROM library_courses WHERE user_id=?1 AND scope='book' AND state='ACTIVE' AND done=0)
     + (SELECT COUNT(*) FROM library_page_requests WHERE user_id=?1) + (SELECT COUNT(*) FROM library_portions p JOIN assistant_orders o ON o.order_id=p.order_id WHERE p.user_id=?1 AND p.scope<>'follow' AND o.status IN ('QUEUED','TAKEN')) n`, [user]))[0].n > 0;
 
-  return { volume, orderBook, orderPages, stop, resume, retry, force, nextFor, complete, lesson, previous, termsOf, contents, state, books, place, forget, waiting };
+  return { volume, orderBook, orderPages, stop, resume, retry, force, nextFor, complete, portion, lesson, previous, termsOf, contents, state, books, place, forget, waiting };
 }
 
 module.exports = { createBookPlan, CHARS, LINES };

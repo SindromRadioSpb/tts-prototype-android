@@ -5035,7 +5035,7 @@ require("./news/newsRoutes").mountNewsRoutes(app, {
   // A news editor revoked on the News page that belongs to an editor connection retires that connection too.
   onEditorRevoked: editorId => editorConnector && editorConnector.editorRevoked(editorId),
   cardTranslations: lazyMember(s => s.cardTranslations),
-  libraryOrders: ownerId => libraryDot.open(ownerId),
+  libraryOrders: ownerId => libraryDot.open(ownerId), libraryBooks: ownerId => libraryDot.waiting(ownerId),
   repo: lazyMember(s => s.repo), editorAuth: lazyMember(s => s.auth), harvester: lazyMember(s => s.harvester), offload: lazyMember(s => s.offload), list: lazyMember(s => s.list), marks: lazyMember(s => s.marks), orders: lazyMember(s => s.orders), outletState: lazyMember(s => s.outletState), prefs: lazyMember(s => s.prefs), relayAuth: lazyMember(s => s.relayAuth), relayIntake: lazyMember(s => s.relayIntake),
   resolveUser: req => identityRepo.validateSession(getSessionCookie(req)),
   // audit_log.user_id references users(id): an editor is not a user, so its id rides in the detail.
