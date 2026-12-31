@@ -311,6 +311,7 @@ export async function listMediathequeMaterials({ after = '', limit = 500 } = {})
     FROM texts t LEFT JOIN text_progress tp ON tp.text_id=t.id
     WHERE t.is_archived=0 AND t.id>? AND json_type(${safeSource},'$.corpus') IS NULL
       AND json_type(${safeSource},'$.group_corpus') IS NULL
+      AND json_type(${safeSource},'$.study_book') IS NULL
     ORDER BY t.id LIMIT ?`, [String(after), Math.max(1, Math.min(1000, Math.trunc(Number(limit) || 500)))]);
   return rows.map(({ media_projection, ...row }) => ({ ...row, media: globalThis.MediathequeMetadata.normalize(media_projection) }));
 }
@@ -689,7 +690,7 @@ export async function listTextsLight({ limit = 500, archived = false } = {}) {
 // primary key so an old material is reachable regardless of its last visit.
 export async function listStudioCatalogPage({ after = '', archived = false } = {}) {
   const meta = "CASE WHEN json_valid(t.source_meta_json) THEN t.source_meta_json ELSE '{}' END";
-  const fields = ['corpus', 'group_corpus', 'public_corpus', 'provider', 'actual_provider',
+  const fields = ['corpus', 'group_corpus', 'public_corpus', 'study_book', 'provider', 'actual_provider',
     'translator_provider', 'assistant.name', 'bibliography', 'intake.batch', 'collections', 'catalog_path'];
   const jsonField = key => `json_extract(${meta}, '$.${key}')`;
   return q(`SELECT t.id,t.text_key,t.title,t.topic,t.source,t.level,t.tags_json,t.manual_smart_tag,
@@ -713,6 +714,7 @@ const _PERSONAL_TEXT_PREDICATE = `t.is_archived = 0
   AND (NOT json_valid(t.source_meta_json)
        OR (json_type(t.source_meta_json, '$.corpus') IS NULL
            AND json_type(t.source_meta_json, '$.group_corpus') IS NULL
+           AND json_type(t.source_meta_json, '$.study_book') IS NULL
            AND json_type(t.source_meta_json, '$.public_corpus') IS NULL))`;
 
 // Personal collection membership is independent of the bibliographic issue.
@@ -759,7 +761,7 @@ export async function applyPersonalCatalogPlan(entries, seq) {
     let meta;
     try { meta=JSON.parse(row.source_meta_json||'{}') ?? {}; } catch (_) { return { status:'conflict' }; }
     if (!meta || typeof meta!=='object' || Array.isArray(meta) || row.is_archived ||
-        ['corpus','group_corpus','public_corpus'].some(k=>Object.hasOwn(meta,k)) ||
+        ['corpus','group_corpus','public_corpus','study_book'].some(k=>Object.hasOwn(meta,k)) ||
         (Object.hasOwn(meta,'bibliography') && (!meta.bibliography || typeof meta.bibliography!=='object' || Array.isArray(meta.bibliography)))) return {status:'conflict'};
     const changes=entry.changes;
     if (!Array.isArray(changes) || !changes.length || new Set(changes.map(c=>c?.field)).size!==changes.length) return {status:'invalid'};
@@ -2186,6 +2188,9 @@ export async function listNotes(textId) {
 // Upsert a sentence-bound free note. Same legacy semantics: one note per
 // (text_id, sentence_id) pair; passing a new body replaces the old.
 // Returns the row in the legacy {id, text_id, sentence_id, note, ...} shape.
+// A part of a study book is read on several devices: its notes, bookmarks and place go to the server too.
+function _studyTouched(textId, row) { if (textId != null) globalThis.StudyBooks?.touched(textId, row); }
+
 export async function upsertNote(textId, sentenceId, note) {
   const now = new Date().toISOString();
   const proposed = _buildBodyJson('free', note);
@@ -2232,6 +2237,7 @@ export async function upsertNote(textId, sentenceId, note) {
     } catch (_) { /* non-fatal */ }
   }
 
+  _studyTouched(textId);
   // Read back via the VIEW so the caller gets the legacy shape.
   const rows = await q(
     `SELECT * FROM sentence_notes WHERE text_id = ? AND sentence_id = ?`,
@@ -2249,6 +2255,7 @@ export async function deleteNote(textId, sentenceId) {
         AND target_id = ? AND note_type = 'free'`,
     [textId, sentenceId]
   );
+  _studyTouched(textId);
 }
 
 // Backwards-compat: searches sentence-bound free notes (the legacy domain).
@@ -2336,6 +2343,7 @@ export async function createNote(opts) {
     await _stampVersionDiffSummary(id, 1, '', bodyJson);
   } catch (_) { /* non-fatal — history will pick up on next save */ }
 
+  _studyTouched(textId);
   const rows = await q('SELECT * FROM notes_v2 WHERE id = ?', [id]);
   return rows[0] ?? null;
 }
@@ -2412,6 +2420,7 @@ export async function updateNote(id, patch) {
     `UPDATE notes_v2 SET ${fields.join(', ')} WHERE id = ?`,
     values
   );
+  _studyTouched(cur.text_id);
   const rows = await q('SELECT * FROM notes_v2 WHERE id = ?', [id]);
   return rows[0] ?? null;
 }
@@ -2472,9 +2481,10 @@ export async function convertNoteType(id, newType) {
 // via FK. Returns { ok: true, deleted: 1 } or { ok: true, deleted: 0 }.
 export async function deleteNoteById(id) {
   if (!id) return { ok: true, deleted: 0 };
-  const before = await q('SELECT 1 FROM notes_v2 WHERE id = ?', [id]);
+  const before = await q('SELECT text_id FROM notes_v2 WHERE id = ?', [id]);
   if (!before.length) return { ok: true, deleted: 0 };
   await r('DELETE FROM notes_v2 WHERE id = ?', [id]);
+  _studyTouched(before[0].text_id);
   return { ok: true, deleted: 1 };
 }
 
@@ -4478,7 +4488,7 @@ async function listOwnTextsForSyncUnlocked() {
     const out = [];
     for (const t of (rows || [])) {
       let corpus = false;
-      try { const sm = t.source_meta_json ? JSON.parse(t.source_meta_json) : null; corpus = !!(sm && (sm.corpus || sm.group_corpus || sm.public_corpus)); } catch (_) {}
+      try { const sm = t.source_meta_json ? JSON.parse(t.source_meta_json) : null; corpus = !!(sm && (sm.corpus || sm.group_corpus || sm.public_corpus || sm.study_book)); } catch (_) {}
       if (corpus) continue;
       if (!t.text_key) continue;
       out.push({ id: String(t.id), text_key: String(t.text_key), title: t.title || "", updated_at: String(t.updated_at || "") });
@@ -4508,7 +4518,7 @@ export async function queueArtifactDeleteForText(textId) {
     const rows = await q(`SELECT text_key, source_meta_json FROM texts WHERE id = ?`, [String(textId)]);
     const t = rows && rows[0];
     if (!t || !t.text_key) return false;
-    try { const sm = t.source_meta_json ? JSON.parse(t.source_meta_json) : null; if (sm && (sm.corpus || sm.group_corpus || sm.public_corpus)) return false; } catch (_) {}
+    try { const sm = t.source_meta_json ? JSON.parse(t.source_meta_json) : null; if (sm && (sm.corpus || sm.group_corpus || sm.public_corpus || sm.study_book)) return false; } catch (_) {}
     return await queueArtifactIntent('delete', t.text_key, new Date().toISOString());
   } catch (_) { return false; }
 }
@@ -5355,6 +5365,7 @@ export async function setProgress(textId, { last_row_idx, last_step_id }) {
        updated_at = excluded.updated_at`,
     [textId, last_row_idx ?? null, last_step_id ?? null, now]
   );
+  _studyTouched(textId, last_row_idx);
 }
 
 // BRR Epic 5 W1 «continue-mark-read» — mark a text as READ (durable, per-text). NARROW UPSERT that
@@ -5461,15 +5472,19 @@ export async function addBookmark(bm) {
        WHERE text_id = ? AND sentence_id IS ?`,
     [bm.snippet ?? null, bm.title ?? null, bm.order_index ?? null, bm.text_key ?? null, bm.text_id, bm.sentence_id ?? null]
   );
+  _studyTouched(bm.text_id);
   return (await isBookmarked(bm.text_id, bm.sentence_id)) || id;
 }
 
 export async function removeBookmark(textId, sentenceId) {
   await r('DELETE FROM bookmarks WHERE text_id = ? AND sentence_id IS ?', [textId, sentenceId ?? null]);
+  _studyTouched(textId);
 }
 
 export async function removeBookmarkById(id) {
+  const [bm] = await q('SELECT text_id FROM bookmarks WHERE id = ?', [id]);
   await r('DELETE FROM bookmarks WHERE id = ?', [id]);
+  _studyTouched(bm?.text_id);
 }
 
 // List bookmarks for one text (reading order) or, with no textId, the newest across

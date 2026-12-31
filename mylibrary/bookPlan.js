@@ -269,7 +269,10 @@ function createBookPlan({ db, store, artifacts, repo, now = () => new Date().toI
       throw fail('ORDER_STATE');
     }
     await repo.dropParts(user, orderId);
-    await run('UPDATE library_courses SET updated_at=? WHERE user_id=? AND sha=?', [now(), user, p.sha]);
+    // The last part closes the book at once, not at dot's next question.
+    const book = await store.has(user) ? await (await store.open(user)).book(p.sha) : null;
+    const all_ = book && !gap(await rowsOf(user, p.sha), book, { n: 0, off: 0 }, { n: book.pages, off: 0 });
+    await run('UPDATE library_courses SET updated_at=?,done=MAX(done,?) WHERE user_id=? AND sha=?', [now(), Number(!!all_), user, p.sha]);
     return { terms_kept: kept };
   });
   // The first accepted spelling of a name stays for the whole book.

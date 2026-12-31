@@ -15,6 +15,7 @@ const { createSearch } = require('./search');
 const { createReading } = require('./reading');
 const { createPortions } = require('./portions');
 const { createBookPlan } = require('./bookPlan');
+const { createStudyBooks } = require('./studyBooks');
 const { createOriginals, PART_BYTES } = require('./originals');
 const { createPageImages } = require('./pageImages');
 const { createPageCut } = require('./pageCut');
@@ -29,7 +30,7 @@ const HTTP = { LIBRARY_FULL: 507, CLOUD_CONSENT_REQUIRED: 409, BOOK_NOT_LISTED: 
   SCAN_EMPTY: 409, SCAN_STALE: 409, SCAN_NOT_FOUND: 404, SCAN_INVALID: 400, BOOK_FROM_FOLDER: 409, LIST_INVALID: 400, CONFIRM_REQUIRED: 400, BOOK_NOT_FOUND: 404,
   CONNECT_INVALID: 400, CONNECT_TAKEN: 409, CONNECT_EXPIRED: 410, DEVICE_DISCONNECTED: 401, DEVICE_NOT_FOUND: 404,
   NO_HEBREW: 422, BOOK_END: 409, QUEUE_FULL: 409, NO_CONNECTION: 409, ORDER_TAKEN: 409, ORDER_STATE: 409, LESSON_NOT_FOUND: 404,
-  SHELF_NOT_FOUND: 404, PLACE_INVALID: 400, QUERY_INVALID: 400, SEARCH_BUSY: 503, SEARCH_FAILED: 503, SEARCH_SUPERSEDED: 409,
+  SHELF_NOT_FOUND: 404, PLACE_INVALID: 400, MARKS_INVALID: 400, QUERY_INVALID: 400, SEARCH_BUSY: 503, SEARCH_FAILED: 503, SEARCH_SUPERSEDED: 409,
   ORIGINAL_OFFSET: 409, ORIGINAL_DAMAGED: 422, BOX_OFFLINE: 503, RANGE_INVALID: 416, PAGE_UNREADABLE: 422, PAGES_UNREADABLE: 422, PAGE_LEFT: 499 };
 const TYPES = { pdf: 'application/pdf', epub: 'application/epub+zip', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' };
 const fail = code => Object.assign(new Error(code), { code });
@@ -48,6 +49,7 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
   const portions = createPortions({ db, store, artifacts, repos, now, nextLook, connected });
   // The owner's dot goes through whole books; everyone else's assistant goes portion by portion after the reader.
   const plan = createBookPlan({ db, store, artifacts, repo: repos.dot, now, nextLook });
+  const study = createStudyBooks({ db, plan, now });
   const reading = createReading({ db, store, now, portions });
   // The files themselves: only where there is a place for them.
   const originals = box && createOriginals({ db, store, box, now }), images = originals && createPageImages({ originals, dir: pagesDir, render });
@@ -199,6 +201,19 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
   route('post', '/books/:sha/order/cancel', writer, async (user, req) => ({ order: await portions.cancel(user, req.params.sha) }));
   route('post', '/books/:sha/order/retry', writer, async (user, req) => ({ order: await portions.retry(user, req.params.sha) }));
   route('post', '/lessons/:orderId/progress', writer, async (user, req) => { await portions.progress(user, req.params.orderId, req.body || {}); });
+
+  // Study books: what dot has finished, on every device the same.
+  route('get', '/study', reader, async user => ({ books: await plan.books(user) }));
+  route('get', '/study/:sha', reader, async (user, req) => ({ course: await plan.contents(user, req.params.sha) }));
+  route('get', '/study/parts/:orderId', reader, async (user, req, res) => {
+    const { tag, bundle } = await study.part(user, req.params.orderId), etag = '"' + tag + '"';
+    res.set({ ETag: etag, 'Cache-Control': 'private, no-cache' });
+    if (req.get('if-none-match') === etag) return res.status(304).end();
+    return bundle;
+  });
+  route('put', '/study/parts/:orderId/place', writer, async (user, req) => ({ place: await plan.place(user, req.params.orderId, req.body || {}) }));
+  route('get', '/study/parts/:orderId/marks', reader, async (user, req) => study.state(user, req.params.orderId));
+  route('put', '/study/parts/:orderId/marks', writer, async (user, req) => ({ marks: await study.setMarks(user, req.params.orderId, req.body?.marks) }));
 
   // The question travels in the body: addresses end up in access logs.
   route('post', '/search', reader, (user, req) => search.query(user, req.body || {}));

@@ -302,6 +302,7 @@ const PRECACHE_URLS = [
   "/js/cloud-sync.js?v=1150",
   "/js/personal-corrections.js?v=1040",
   "/js/assistant-studio.js?v=1150",
+  "/js/study-books.js?v=1156",
   "/css/assistant-studio.css?v=1099",
   "/js/dot-corpora-owner.js?v=946",
   "/js/publication-center.js?v=520",
