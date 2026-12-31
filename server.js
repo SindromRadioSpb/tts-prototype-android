@@ -3147,6 +3147,8 @@ const libraryApi = require("./mylibrary/routes").install(app, {
   nextLook: async (ms) => require("./news/harvest/newsEditions").nextLook(await newsStore().harvester.loadSchedule(), ms),
   connected: async (userId) => (await assistantApi.oauth.connections(userId)).length > 0,
 });
+// Waking takes the search some seconds: it is done once the start is over, not when somebody asks.
+setTimeout(() => { if (fs.existsSync(path.join(DATA_DIR, "library"))) libraryApi.search.warm().catch(() => {}); }, 45 * 1000).unref();
 
 // The ChatGPT plugin review (spec 2026-12-11-openai-catalog-prep): a login + password account for the reviewer,
 // enabled only by DEMO_REVIEW_LOGIN / DEMO_REVIEW_PASSWORD in the environment, and the domain challenge token.

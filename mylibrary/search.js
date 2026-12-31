@@ -7,7 +7,7 @@ const { fork } = require('node:child_process');
 const fail = code => Object.assign(new Error(code), { code });
 const EMPTY = { hits: [], total: 0, exact: true };
 
-function createSearch({ store, budgetMs = 450, hangMs = 5000, idleMs = 10 * 60 * 1000, testing = false, script = path.join(__dirname, 'searchWorker.mjs') }) {
+function createSearch({ store, budgetMs = 450, hangMs = 5000, idleMs = 12 * 60 * 60 * 1000, testing = false, script = path.join(__dirname, 'searchWorker.mjs') }) {
   let thread = null, running = null, seq = 0, idle;
   const queue = [];
 
@@ -17,7 +17,7 @@ function createSearch({ store, budgetMs = 450, hangMs = 5000, idleMs = 10 * 60 *
     const env = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP', 'NODE_ENV'].filter(k => process.env[k]).map(k => [k, process.env[k]]));
     const worker = fork(script, testing ? ['testing'] : [], { execArgv: ['--max-old-space-size=384'], env, stdio: ['ignore', 'ignore', 'ignore', 'ipc'], windowsHide: true });
     hold(worker, false);
-    thread = { worker, ready: false };
+    thread = { worker, ready: false, known: new Set() };
     const mine = thread, lost = () => {
       if (thread !== mine) return;
       thread = null;
@@ -76,11 +76,12 @@ function createSearch({ store, budgetMs = 450, hangMs = 5000, idleMs = 10 * 60 *
       if (running?.userId === userId && running.message.type === 'search') tell(thread?.worker, { type: 'cancel', id: running.id });
       return push(userId, { type: 'search', file: store.fileOf(userId), q: q.trim(), lang, offset: from, limit: Math.min(50, Math.max(1, limit | 0 || 25)), budgetMs });
     },
-    // The dictionary and the names of the books take a second to load: they are ready before the first question.
+    // The dictionary takes the live server five seconds to load, the names of a big library one more: both are ready
+    // before the first question, and the search does not go to sleep between two visits of a day.
     async warm(userId) {
-      if (thread) { rest(); return false; }
-      start(); rest();
-      if (!userId || !await store.has(userId)) return false;
+      const { known } = start(); rest();
+      if (!userId || known.has(userId) || !await store.has(userId)) return false;
+      known.add(userId);
       return push(userId, { type: 'warm', file: store.fileOf(userId) }).then(() => true, () => false);
     },
     awake: () => !!thread,

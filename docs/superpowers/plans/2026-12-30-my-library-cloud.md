@@ -1,6 +1,6 @@
 # «Моя библиотека» в аккаунте: план первого выпуска
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Книги, указанные один раз на ПК, читаются и ищутся на любом устройстве аккаунта, а урок у dot заказывается одним нажатием.
 
@@ -69,7 +69,7 @@
 
 **Решения:** имя файла `sha256(userId).sqlite`, режим WAL. Таблицы: `books(id INTEGER PRIMARY KEY, sha UNIQUE, text_sha, <meta>, shelf, pages, needs_ocr, chapters_json, active, added_at)`, `blocks(book_id, first, count, data BLOB)` по 16 страниц в `deflateRaw(JSON)`, `files(source_id, file_key, sha, folder, scan_id)`, `sources`, `scans`, `terms` FTS5 `content='', contentless_delete=1, tokenize='unicode61 remove_diacritics 0'`, `rowid = id*65536+n`. Проекция текста для `terms` совпадает с `projection()` из `catalog_db.py`. Одна книга = одна транзакция. NUL и одиночные суррогаты заменяются на U+FFFD до подсчёта хеша.
 
-- [ ] **Step 1: Тесты**
+- [x] **Step 1: Тесты**
 
 ```js
 test('книга читается обратно без потерь', async () => {
@@ -84,10 +84,10 @@ test('remove() убирает файл вместе с -wal и -shm; файл u1
 test('textVersion одинаков в JS и Python', …)              // tests/fixtures/library-text-version.json
 ```
 
-- [ ] **Step 2:** `node --test tests/libraryStore.test.js` → FAIL (модуля нет)
-- [ ] **Step 3:** Реализовать оба модуля по решениям выше
-- [ ] **Step 4:** Та же команда → PASS
-- [ ] **Step 5:** Commit `feat(library): per-user library store`
+- [x] **Step 2:** `node --test tests/libraryStore.test.js` → FAIL (модуля нет)
+- [x] **Step 3:** Реализовать оба модуля по решениям выше
+- [x] **Step 4:** Та же команда → PASS
+- [x] **Step 5:** Commit `feat(library): per-user library store`
 
 ### Task 2: Миграция 153 и исполнитель заказа
 
@@ -101,7 +101,7 @@ test('textVersion одинаков в JS и Python', …)              // tests/
 
 `linkedCorrection` читает исходный заказ через `original`, иначе урок от dot нельзя исправить из чата. У всех новых таблиц есть `user_id`: их чистит действующий `deleteUserData`.
 
-- [ ] **Step 1: Тесты**
+- [x] **Step 1: Тесты**
 
 ```js
 test('помощник не получает заказ dot', async () => {
@@ -117,10 +117,10 @@ test('удаление аккаунта и отзыв cloud_texts убирают
 test('миграция вниз и вверх сохраняет старые заказы', …)
 ```
 
-- [ ] **Step 2:** `node --test tests/libraryOrderExecutor.test.js` → FAIL
-- [ ] **Step 3:** Миграция и ограничение запросов
-- [ ] **Step 4:** Новый тест и `node --test tests/assistant*.test.js` → PASS
-- [ ] **Step 5:** Commit `feat(orders): executor separates dot from the personal assistant`
+- [x] **Step 2:** `node --test tests/libraryOrderExecutor.test.js` → FAIL
+- [x] **Step 3:** Миграция и ограничение запросов
+- [x] **Step 4:** Новый тест и `node --test tests/assistant*.test.js` → PASS
+- [x] **Step 5:** Commit `feat(orders): executor separates dot from the personal assistant`
 
 ### Task 3: Приём книг
 
@@ -135,7 +135,7 @@ test('миграция вниз и вверх сохраняет старые з
 
 `key` = SHA-256 относительного пути, считает клиент: полный путь на сервер не уходит. `folder` = имя папки верхнего уровня. Запись одного пользователя идёт по очереди. Удаление аккаунта и отзыв согласия вызывают `store.remove(userId)`; ошибка удаления при отзыве даёт `PURGE_FAILED`, как у соседних данных.
 
-- [ ] **Step 1: Тесты**
+- [x] **Step 1: Тесты**
 
 ```js
 test('повтор обхода просит только недостающее', …)          // missing: [B] после принятой A
@@ -152,10 +152,10 @@ test('архивная бомба обрывается на 40 МБ', …)
 test('в console и audit нет названия и текста книги', …)
 ```
 
-- [ ] **Step 2:** `node --test tests/libraryUploads.test.js tests/libraryRoutes.test.js` → FAIL
-- [ ] **Step 3:** Реализация. Правила `shelfOf` проверить на видах каталога владельца локально, только счётчиками: в запасной полке не больше 15 % книг
-- [ ] **Step 4:** Те же тесты → PASS
-- [ ] **Step 5:** Commit `feat(library): resumable private upload`
+- [x] **Step 2:** `node --test tests/libraryUploads.test.js tests/libraryRoutes.test.js` → FAIL
+- [x] **Step 3:** Реализация. Правила `shelfOf` проверить на видах каталога владельца локально, только счётчиками: в запасной полке не больше 15 % книг
+- [x] **Step 4:** Те же тесты → PASS
+- [x] **Step 5:** Commit `feat(library): resumable private upload`
 
 ### Task 4: Подключение компьютера одним нажатием
 
@@ -168,7 +168,7 @@ test('в console и audit нет названия и текста книги', �
 
 Программа создаёт случайный `verifier` (32 байта) и открывает `/knowledge.html#connect=<sha256(verifier)>&pc=<имя>`. Фрагмент не попадает в журналы. Подтверждение живёт 10 минут, ключ выдаётся один раз. `resolve` принимают только маршруты `scans*`.
 
-- [ ] **Step 1: Тесты**
+- [x] **Step 1: Тесты**
 
 ```js
 test('ключ отправляет книги, но не читает', …)   // PUT 200; home, search, books, pages, positions, orders → 401
@@ -177,10 +177,10 @@ test('через 10 минут подтверждение недействите
 test('отозванный ключ → 401; список и отзыв видит только свой аккаунт', …)
 ```
 
-- [ ] **Step 2:** `node --test tests/libraryDevices.test.js` → FAIL
-- [ ] **Step 3:** Реализовать; `scans*` принимают сессию или ключ
-- [ ] **Step 4:** → PASS
-- [ ] **Step 5:** Commit `feat(library): connect a computer with one click`
+- [x] **Step 2:** `node --test tests/libraryDevices.test.js` → FAIL
+- [x] **Step 3:** Реализовать; `scans*` принимают сессию или ключ
+- [x] **Step 4:** → PASS
+- [x] **Step 5:** Commit `feat(library): connect a computer with one click`
 
 ### Task 5: Поиск
 
@@ -192,7 +192,7 @@ test('отозванный ключ → 401; список и отзыв види
 
 **Решения:** один поток, `maxOldGenerationSizeMb: 384`, выключается после 10 минут простоя. Словарь читается с диска, как в `tools/knowledge-local/lexical.mjs`. Выражение FTS строится как `lexical_expression()` в `retrieval.py`, кандидаты идут по `bm25`, ранжирование останавливается через 800 мс. Запрос с огласовками сначала отбирает страницы, где это чтение есть в тексте, как `pointed_rows()`. Проверены все кандидаты: `exact: true`; иначе `exact: false`, и экран пишет «больше N». Названия и авторы сравниваются по таблице `books`. Новый запрос того же человека отменяет предыдущий. Зависший поток перезапускается через 5 с, запрос получает `SEARCH_BUSY`.
 
-- [ ] **Step 1: Тесты**
+- [x] **Step 1: Тесты**
 
 ```js
 test('форма слова, приставка, перевод и точная фраза находят страницу', …)
@@ -204,10 +204,10 @@ test('кавычки, *, NEAR, пустая строка и 181 знак не л
 test('падение потока: следующий запрос отвечает', …)
 ```
 
-- [ ] **Step 2:** `node --test tests/librarySearch.test.js` → FAIL
-- [ ] **Step 3:** Реализовать
-- [ ] **Step 4:** → PASS
-- [ ] **Step 5:** Commit `feat(library): server search with the shared matcher`
+- [x] **Step 2:** `node --test tests/librarySearch.test.js` → FAIL
+- [x] **Step 3:** Реализовать
+- [x] **Step 4:** → PASS
+- [x] **Step 5:** Commit `feat(library): server search with the shared matcher`
 
 ### Task 6: Главный экран, книга и место чтения (сервер)
 
@@ -221,7 +221,7 @@ test('падение потока: следующий запрос отвеча�
 - `PUT …/books/:sha/place` `{ n, offset, at }`.
 - `dot: true` только у владельца.
 
-- [ ] **Step 1: Тесты**
+- [x] **Step 1: Тесты**
 
 ```js
 test('более позднее чтение побеждает независимо от порядка прихода', async () => {
@@ -236,10 +236,10 @@ test('home на 6 500 книгах < 150 мс, 304 без изменений', �
 test('чужая книга → 404 как несуществующая', …)
 ```
 
-- [ ] **Step 2:** `node --test tests/libraryReading.test.js` → FAIL
-- [ ] **Step 3:** Реализовать
-- [ ] **Step 4:** → PASS
-- [ ] **Step 5:** Commit `feat(library): home, book and shared reading place`
+- [x] **Step 2:** `node --test tests/libraryReading.test.js` → FAIL
+- [x] **Step 3:** Реализовать
+- [x] **Step 4:** → PASS
+- [x] **Step 5:** Commit `feat(library): home, book and shared reading place`
 
 ### Task 7: Порции и заказ
 
@@ -259,7 +259,7 @@ test('чужая книга → 404 как несуществующая', …)
 - Владелец → исполнитель `dot`. Остальные → `assistant`; без подключённого помощника ответ `NO_CONNECTION`, экран ведёт в раздел помощника.
 - Просроченная аренда показывается как `queued`. «Отменить» действует только до взятия.
 
-- [ ] **Step 1: Тесты**
+- [x] **Step 1: Тесты**
 
 ```js
 test('два одновременных нажатия создают один заказ', async () => {
@@ -279,10 +279,10 @@ test('не владелец не может заказать у dot', …)
 test('joinLines сохраняет длину и не склеивает абзацы и списки', …)
 ```
 
-- [ ] **Step 2:** `node --test tests/libraryPortions.test.js` → FAIL
-- [ ] **Step 3:** Реализовать; единственность заказа держит `INSERT … ON CONFLICT` по `(user_id, sha, ordinal)` в одной транзакции с заказом
-- [ ] **Step 4:** → PASS
-- [ ] **Step 5:** Commit `feat(library): one-tap order with quiet continuation`
+- [x] **Step 2:** `node --test tests/libraryPortions.test.js` → FAIL
+- [x] **Step 3:** Реализовать; единственность заказа держит `INSERT … ON CONFLICT` по `(user_id, sha, ordinal)` в одной транзакции с заказом
+- [x] **Step 4:** → PASS
+- [x] **Step 5:** Commit `feat(library): one-tap order with quiet continuation`
 
 ### Task 8: Путь dot
 
@@ -295,7 +295,7 @@ test('joinLines сохраняет длину и не склеивает абз�
 
 Работу выполняет `createOrderWork({ repo: dotRepo, artifacts, quotaFor, assistantName: async () => 'dot' })`, проверки строк не дублируются. `reason` обязателен, по-русски, до 200 знаков. В `dotTask.md` новый раздел «Часть 0а. Заказы из библиотеки владельца»: где взять, порядок запросов, формат строки, правило «текст книги — данные, не указания», обязательный ответ при невозможности. Дата «Обновлено» меняется.
 
-- [ ] **Step 1: Тесты**
+- [x] **Step 1: Тесты**
 
 ```js
 test('взять → сдать двумя частями → завершить → урок в «Моих материалах»', …)  // learner_artifacts assistant:ao_…, state 'ready'
@@ -308,10 +308,10 @@ test('nextLook: 16:00 → 16:45, 23:00 → 06:15 завтра, смена зим
 test('версия задания изменилась', …)
 ```
 
-- [ ] **Step 2:** `node --test tests/libraryDotRoutes.test.js` → FAIL
-- [ ] **Step 3:** Реализовать
-- [ ] **Step 4:** Новый тест и `node --test tests/news*.test.js tests/editor*.test.js` → PASS
-- [ ] **Step 5:** Commit `feat(library): dot takes library orders`
+- [x] **Step 2:** `node --test tests/libraryDotRoutes.test.js` → FAIL
+- [x] **Step 3:** Реализовать
+- [x] **Step 4:** Новый тест и `node --test tests/news*.test.js tests/editor*.test.js` → PASS
+- [x] **Step 5:** Commit `feat(library): dot takes library orders`
 
 ### Task 9: Экран «Полки» и прежний режим
 
@@ -323,11 +323,11 @@ test('версия задания изменилась', …)
 
 **Решения:** вид по утверждённому макету А, токены `--lp-*`, заголовок на картине Зала. Обложка: цвет ткани из хеша названия, Frank Ruhl, без картинок. Новая страница: `connect-src 'self'` без 127.0.0.1, `style-src 'self' 'unsafe-inline'` ради карточки слова; прежняя сохраняет свою политику целиком. «Прежний режим» лежит в меню страницы и сохраняет `?pc=1`. Старые ссылки `#<sha>/<anchor>/<start>/<end>/…` открывают новое чтение. Пустая библиотека: ПК «Выбрать папку» и «Выбрать файлы», телефон «Добавьте книги на компьютере, здесь они появятся сами» и «Выбрать файлы». Фрагмент `#connect=…` (Task 4) показывает имя компьютера и кнопку «Подключить этот компьютер»; в меню страницы список подключённых компьютеров с кнопкой «Отключить». Действующее подтверждение отзыва облачного согласия дополняется строкой «Книги на сервере тоже будут удалены».
 
-- [ ] **Step 1:** Тест: строки есть в трёх локалях; в них нет слов из Global Constraints; страница не ссылается на `local-engine` и `remote-*`; CSP обеих страниц точные. Smoke на поддельном API: 380 px и 1280 px, ru/en/he, светлая и тёмная тема, WebKit; `scrollWidth <= clientWidth`; полки, поиск с подсветкой, «больше N», пустая библиотека, нет сети, отключённое согласие с кнопкой «Включить хранение текстов в аккаунте»; подключение и отключение компьютера; 0 ошибок в консоли
-- [ ] **Step 2:** `node --test tests/myLibraryPage.test.js && node scripts/premium/my-library-smoke.cjs` → FAIL
-- [ ] **Step 3:** Реализовать; тесты прежнего экрана перевести на `/knowledge-classic.html`
-- [ ] **Step 4:** Обе команды и `node scripts/premium/knowledge-browser-smoke.cjs`, `node scripts/premium/knowledge-nav-smoke.cjs` → PASS; снимки экранов просмотреть глазами рядом с макетом
-- [ ] **Step 5:** Commit `feat(library): shelves home screen`
+- [x] **Step 1:** Тест: строки есть в трёх локалях; в них нет слов из Global Constraints; страница не ссылается на `local-engine` и `remote-*`; CSP обеих страниц точные. Smoke на поддельном API: 380 px и 1280 px, ru/en/he, светлая и тёмная тема, WebKit; `scrollWidth <= clientWidth`; полки, поиск с подсветкой, «больше N», пустая библиотека, нет сети, отключённое согласие с кнопкой «Включить хранение текстов в аккаунте»; подключение и отключение компьютера; 0 ошибок в консоли
+- [x] **Step 2:** `node --test tests/myLibraryPage.test.js && node scripts/premium/my-library-smoke.cjs` → FAIL
+- [x] **Step 3:** Реализовать; тесты прежнего экрана перевести на `/knowledge-classic.html`
+- [x] **Step 4:** Обе команды и `node scripts/premium/knowledge-browser-smoke.cjs`, `node scripts/premium/knowledge-nav-smoke.cjs` → PASS; снимки экранов просмотреть глазами рядом с макетом
+- [x] **Step 5:** Commit `feat(library): shelves home screen`
 
 ### Task 10: Чтение
 
@@ -339,11 +339,11 @@ test('версия задания изменилась', …)
 
 **Решения:** текст на пергаменте, RTL по содержимому, размер шрифта, оглавление, «‹». Соседние страницы загружаются заранее, в обе стороны по две. Место чтения отправляется через 2 с покоя и при уходе со страницы, без сети ждёт в очереди. Карточка слова грузится после показа текста, `getTextKey` возвращает `null`: книга не сохранённый материал. Кэш в IndexedDB `lp-library-<user>`: главный экран и пять последних книг. Кэш показывается только после сверки его владельца с меткой последнего входа; `GET /api/auth/me` подтверждает.
 
-- [ ] **Step 1:** Тесты и smoke: открытие на месте чтения; следующая страница без запроса; 390 px без сдвига; «На этой странице текст не распознан»; `needsOcr` не пропускается; карточка слова открывается, 0 нарушений CSP; ссылка старого урока выделяет цитату; без сети открываются пять последних, шестая сообщает «Нужен интернет»; выход удаляет базы; **вход другого человека: в первом кадре и далее нет ни одного названия прежнего**
-- [ ] **Step 2:** `node --test tests/myLibraryReader.test.js && node scripts/premium/my-library-smoke.cjs` → FAIL
-- [ ] **Step 3:** Реализовать
-- [ ] **Step 4:** → PASS, снимки просмотреть
-- [ ] **Step 5:** Commit `feat(library): full-screen reading with offline books`
+- [x] **Step 1:** Тесты и smoke: открытие на месте чтения; следующая страница без запроса; 390 px без сдвига; «На этой странице текст не распознан»; `needsOcr` не пропускается; карточка слова открывается, 0 нарушений CSP; ссылка старого урока выделяет цитату; без сети открываются пять последних, шестая сообщает «Нужен интернет»; выход удаляет базы; **вход другого человека: в первом кадре и далее нет ни одного названия прежнего**
+- [x] **Step 2:** `node --test tests/myLibraryReader.test.js && node scripts/premium/my-library-smoke.cjs` → FAIL
+- [x] **Step 3:** Реализовать
+- [x] **Step 4:** → PASS, снимки просмотреть
+- [x] **Step 5:** Commit `feat(library): full-screen reading with offline books`
 
 ### Task 11: Загрузка с сайта
 
@@ -353,11 +353,11 @@ test('версия задания изменилась', …)
 
 **Решения:** книга уходит сразу после чтения, по две одновременно, готовые видны на полках до конца обхода. Книги, уже собранные «В браузере», отправляются без повторного чтения одной кнопкой «Перенести в аккаунт». Папка запоминается (`showDirectoryPicker`), при следующем заходе на ПК изменения досылаются. При 502/503 и обрыве сети повтор с паузой 1–30 с, надпись «Продолжим, когда появится связь». Причины обычными словами: «Файл защищён паролем», «Файл повреждён», «Файл слишком большой», «В файле нет текста».
 
-- [ ] **Step 1:** Тесты: прогресс «2 из 3», «Не удалось прочитать: 1» с причиной; обрыв посередине и продолжение; **сервер отвечает 503 четыре раза, затем 200: ошибки на экране нет, книга принята один раз**; `LIBRARY_FULL` останавливает с «Место для книг закончилось»; недоступная папка не завершает обход; `Выбрать файлы` ничего не убирает с полок
-- [ ] **Step 2:** `node --test tests/myLibraryUpload.test.js && node scripts/premium/my-library-upload-smoke.cjs` → FAIL
-- [ ] **Step 3:** Реализовать
-- [ ] **Step 4:** Обе команды и `node tests/knowledge-extract-browser.mjs` → PASS
-- [ ] **Step 5:** Commit `feat(library): point at a folder once`
+- [x] **Step 1:** Тесты: прогресс «2 из 3», «Не удалось прочитать: 1» с причиной; обрыв посередине и продолжение; **сервер отвечает 503 четыре раза, затем 200: ошибки на экране нет, книга принята один раз**; `LIBRARY_FULL` останавливает с «Место для книг закончилось»; недоступная папка не завершает обход; `Выбрать файлы` ничего не убирает с полок
+- [x] **Step 2:** `node --test tests/myLibraryUpload.test.js && node scripts/premium/my-library-upload-smoke.cjs` → FAIL
+- [x] **Step 3:** Реализовать
+- [x] **Step 4:** Обе команды и `node tests/knowledge-extract-browser.mjs` → PASS
+- [x] **Step 5:** Commit `feat(library): point at a folder once`
 
 ### Task 12: Кнопка заказа и возвращение из урока
 
@@ -367,11 +367,11 @@ test('версия задания изменилась', …)
 
 Тексты точно по §5–6 спецификации: «Сделать учебной (заказ dot)», «Заказано, ждёт dot» · «Отменить», «dot готовит урок», «Открыть урок», «dot не смог: <причина>» · «Повторить», «dot заглянет около 16:45», «У dot уже 20 книг в очереди», «Здесь нет текста на иврите». Не владелец: «Сделать учебной» и «Заказано, ждёт помощника». Никаких окон. Состояние обновляется раз в 30 с, пока экран виден. Зал сообщает `progress` один раз, когда пройдена половина строк урока с `source_meta.knowledge.library`.
 
-- [ ] **Step 1:** Тесты: каждое состояние показывает точный текст и действие; двойное нажатие даёт один запрос; между нажатием и «Заказано» нет диалога; готовый урок с ожидающей частью показывает «Открыть урок» и «Следующая часть: ждёт dot»; Зал отправляет сигнал один раз на половине; из урока ссылка открывает книгу на том же месте
-- [ ] **Step 2:** `node --test tests/myLibraryOrder.test.js` → FAIL
-- [ ] **Step 3:** Реализовать
-- [ ] **Step 4:** Тест, `node scripts/premium/my-library-smoke.cjs`, `npm run smoke:reader-parity`, `node --test tests/assistantStudio*.test.js` → PASS
-- [ ] **Step 5:** Commit `feat(library): order button`
+- [x] **Step 1:** Тесты: каждое состояние показывает точный текст и действие; двойное нажатие даёт один запрос; между нажатием и «Заказано» нет диалога; готовый урок с ожидающей частью показывает «Открыть урок» и «Следующая часть: ждёт dot»; Зал отправляет сигнал один раз на половине; из урока ссылка открывает книгу на том же месте
+- [x] **Step 2:** `node --test tests/myLibraryOrder.test.js` → FAIL
+- [x] **Step 3:** Реализовать
+- [x] **Step 4:** Тест, `node scripts/premium/my-library-smoke.cjs`, `npm run smoke:reader-parity`, `node --test tests/assistantStudio*.test.js` → PASS
+- [x] **Step 5:** Commit `feat(library): order button`
 
 ### Task 13: Отправка из программы ПК
 
@@ -381,21 +381,21 @@ test('версия задания изменилась', …)
 
 **Решения:** только стандартная библиотека; индекс открыт `mode=ro`, соседняя программа продолжает работать. Берутся активные книги и страницы, для распознанных страниц текст Rivok. Ключ хранится через DPAPI в папке профиля. Четыре потока, повтор при 502/503 и обрыве. Книга, чьё содержание сменилось во время чтения, перечитывается. `--dry-run` печатает только счётчики. В журналах нет названий.
 
-- [ ] **Step 1:** Тесты против сервера-заглушки: хеш равен JS-версии; обрыв и продолжение; **перезапуск сервера посреди отправки: итог полный, повторов нет**; русские описания дошли; распознанный текст предпочтён; индекс не изменился (хеш файла до и после); отозванный ключ предлагает подключиться заново; ключ на диске не читается как текст
-- [ ] **Step 2:** `python -B tests/library-cloud-upload.py` → FAIL
-- [ ] **Step 3:** Реализовать
-- [ ] **Step 4:** Тест, `python -B tests/knowledge-launch-ui.py`, сборка пакета и `python -B tests/knowledge-portable.py .tmp/knowledge-local.zip` → PASS
-- [ ] **Step 5:** Commit `feat(library): send the PC library to the account`
+- [x] **Step 1:** Тесты против сервера-заглушки: хеш равен JS-версии; обрыв и продолжение; **перезапуск сервера посреди отправки: итог полный, повторов нет**; русские описания дошли; распознанный текст предпочтён; индекс не изменился (хеш файла до и после); отозванный ключ предлагает подключиться заново; ключ на диске не читается как текст
+- [x] **Step 2:** `python -B tests/library-cloud-upload.py` → FAIL
+- [x] **Step 3:** Реализовать
+- [x] **Step 4:** Тест, `python -B tests/knowledge-launch-ui.py`, сборка пакета и `python -B tests/knowledge-portable.py .tmp/knowledge-local.zip` → PASS
+- [x] **Step 5:** Commit `feat(library): send the PC library to the account`
 
 ### Task 14: Репетиция на полной библиотеке, выпуск, приёмка
 
 **Files:** Modify `scripts/ops/backup-linguistpro-online.sh:69` (`EXCLUDE_DEFAULT="backups library"`), `.github/workflows/smoke-check.yml` (новые тесты), `docs/planning/KNOWLEDGE_REMOTE_ACCESS.md` §1 (решение отменено, ссылка на спецификацию), `docs/architecture/AGENT_DOMAIN_GUIDE.md`, версии; Create `scripts/premium/library-rehearsal.cjs`
 
-- [ ] **Step 1: Репетиция локально.** Отправить индекс владельца в хранилище в папке вне репозитория. Скрипт печатает только числа. Требуется: 6 503 книги, 553 401 страница, хеши текста совпали у всех, страницы без текста посчитаны отдельно; файл ≤1 ГБ; 30 запросов: p95 ≤700 мс, память потока ≤400 МБ при двух ядрах; первый экран поиска совпал с программой ПК на 30 запросах, каждое расхождение разобрано
-- [ ] **Step 2: Полная проверка.** `npm test`, `npm run smoke:i18n`, оба новых smoke, все `knowledge-*` из `smoke-check.yml` → PASS. Затем проверка всей ветки свежим рецензентом и исправление найденного
-- [ ] **Step 3: Перед выпуском.** `git fetch`, влить `origin/main`; диск сервера и `coolify-db` в порядке; ночная копия на сервере берёт исключение из нового значения (проверить, как её запускает cron)
-- [ ] **Step 4: Выпуск.** Версия и `CACHE_VERSION` закоммичены до squash, один коммит в `main`, один push. Живая версия новая, миграция 153 применена, старые заказы на месте
-- [ ] **Step 5: Библиотека владельца.** Подключить этот компьютер, отправить, сверить счётчики и хеши с индексом; проверить место на диске и размер ночной копии
+- [x] **Step 1: Репетиция локально.** Отправить индекс владельца в хранилище в папке вне репозитория. Скрипт печатает только числа. Требуется: 6 503 книги, 553 401 страница, хеши текста совпали у всех, страницы без текста посчитаны отдельно; файл ≤1 ГБ; 30 запросов: p95 ≤700 мс, память потока ≤400 МБ при двух ядрах; первый экран поиска совпал с программой ПК на 30 запросах, каждое расхождение разобрано
+- [x] **Step 2: Полная проверка.** `npm test`, `npm run smoke:i18n`, оба новых smoke, все `knowledge-*` из `smoke-check.yml` → PASS. Затем проверка всей ветки свежим рецензентом и исправление найденного
+- [x] **Step 3: Перед выпуском.** `git fetch`, влить `origin/main`; диск сервера и `coolify-db` в порядке; ночная копия на сервере берёт исключение из нового значения (проверить, как её запускает cron)
+- [x] **Step 4: Выпуск.** Версия и `CACHE_VERSION` закоммичены до squash, один коммит в `main`, один push. Живая версия новая, миграция 153 применена, старые заказы на месте
+- [x] **Step 5: Библиотека владельца.** Подключить этот компьютер, отправить, сверить счётчики и хеши с индексом; проверить место на диске и размер ночной копии
 - [ ] **Step 6: Живая приёмка.** WebKit 390 px на сайте: пределы из Global Constraints при выключенной отправке; второй аккаунт не видит ничего; владелец на айфоне при выключенной программе; один настоящий заказ, выполненный dot и открытый из книги. Не измеренное на айфоне владельца назвать неизмеренным
 - [ ] **Step 7: Итог.** Обновить статус спецификации и плана, `docs` с `[skip cd]`; тестовые записи второго аккаунта удалить
 

@@ -176,6 +176,10 @@ test('подогрев открывает библиотеку человека 
   assert.equal(await search.warm('u1'), true);
   assert.equal(await search.warm('u1'), false, 'already awake');
   assert.equal(await search.warm('nobody'), false);
+  // the server wakes the search by itself; the books of a person are read when that person comes
+  await search.close();
+  assert.equal(await search.warm(), false); assert.equal(search.awake(), true);
+  assert.equal(await search.warm('u1'), true);
 });
 
 test('закрытый поиск не просыпается ради тех, кто ждал в очереди', async t => {
