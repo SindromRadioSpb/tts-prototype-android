@@ -57,6 +57,7 @@ CREATE TABLE IF NOT EXISTS library_portions (
   to_off     INTEGER NOT NULL,
   chars      INTEGER NOT NULL,
   last       INTEGER NOT NULL DEFAULT 0,
+  progress   INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
   PRIMARY KEY (user_id, sha, ordinal)
 );

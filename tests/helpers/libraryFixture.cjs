@@ -12,6 +12,7 @@ const MIGRATIONS = [20, 21, 22, 23, 48, 50, 105, 122, 123, 124, 125, 130, 143, 1
 const read = (n, dir = dirMigrations) => fs.readFileSync(path.join(dir, fs.readdirSync(dir).find(f => f.startsWith(String(n).padStart(3, '0') + '_'))), 'utf8');
 
 async function people(t, { upTo = 999 } = {}) {
+  await sql.closeDb();   // a second library inside one test starts from nothing
   await sql.initDb(':memory:');
   const db = sql.getDb();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lp-library-'));

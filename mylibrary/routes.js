@@ -9,6 +9,8 @@ const { createUploads } = require('./uploads');
 const { createDevices } = require('./devices');
 const { createSearch } = require('./search');
 const { createReading } = require('./reading');
+const { createPortions } = require('./portions');
+const { createOrdersRepo } = require('../assistant/ordersRepo');
 
 const gunzip = promisify(zlib.gunzip);
 const GB = 1024 ** 3, MB = 1024 ** 2;
@@ -17,10 +19,11 @@ const LIMITS = { owner: 2 * GB, others: 100 * MB, minFree: 3 * GB };
 const HTTP = { LIBRARY_FULL: 507, CLOUD_CONSENT_REQUIRED: 409, BOOK_NOT_LISTED: 409, BOOK_DAMAGED: 422, BOOK_INVALID: 400, BOOK_TOO_LARGE: 413,
   SCAN_EMPTY: 409, SCAN_STALE: 409, SCAN_NOT_FOUND: 404, SCAN_INVALID: 400, LIST_INVALID: 400, CONFIRM_REQUIRED: 400, BOOK_NOT_FOUND: 404,
   CONNECT_INVALID: 400, CONNECT_TAKEN: 409, CONNECT_EXPIRED: 410, DEVICE_DISCONNECTED: 401, DEVICE_NOT_FOUND: 404,
+  NO_HEBREW: 422, BOOK_END: 409, QUEUE_FULL: 409, NO_CONNECTION: 409, ORDER_TAKEN: 409, ORDER_STATE: 409, LESSON_NOT_FOUND: 404,
   SHELF_NOT_FOUND: 404, PLACE_INVALID: 400, QUERY_INVALID: 400, SEARCH_BUSY: 503, SEARCH_FAILED: 503, SEARCH_SUPERSEDED: 409 };
 const fail = code => Object.assign(new Error(code), { code });
 
-function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter = (req, res, next) => next(), connectLimiter = limiter, now = () => new Date().toISOString() }) {
+function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter = (req, res, next) => next(), connectLimiter = limiter, now = () => new Date().toISOString(), nextLook, connected }) {
   const d = () => (typeof db === 'function' ? db() : db);
   const all = (sql, p = []) => new Promise((ok, no) => d().all(sql, p, (e, r) => e ? no(e) : ok(r)));
   const run = (sql, p = []) => new Promise((ok, no) => d().run(sql, p, function (e) { e ? no(e) : ok(this); }));
@@ -29,7 +32,10 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
 
   const devices = createDevices({ db, now });
   const search = createSearch({ store });
-  const reading = createReading({ db, store, now });
+  // Orders of dot live beside the orders of the person's own assistant and never mix with them.
+  const repos = { dot: createOrdersRepo({ db, executor: 'dot', now }), assistant: createOrdersRepo({ db, now }) };
+  const portions = createPortions({ db, store, artifacts, repos, now, nextLook, connected });
+  const reading = createReading({ db, store, now, portions });
 
   // One place for access, headers and errors. `who` answers the request itself when it refuses.
   const route = (method, path, who, work, parsers = []) => app[method]('/api/me/library' + path, limiter, async (req, res, next) => {
@@ -89,7 +95,7 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
     const dot = req.library.user.role === 'owner';
     if (!(await artifacts.hasConsentVersioned(user))?.ok) return { consent: false, dot, reading: null, lessons: [], shelves: [], total: 0, upload: null };
     search.warm();
-    const body = { ok: true, consent: true, dot, lessons: [], ...await reading.home(user) };
+    const body = { ok: true, consent: true, dot, lessons: await portions.lessons(user), ...await reading.home(user) };
     // Browsers send "no-cache" beside their own If-None-Match, so the comparison is made here.
     const tag = '"' + createHash('sha256').update(JSON.stringify(body)).digest('base64url') + '"';
     res.set('ETag', tag);
@@ -98,9 +104,17 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
   });
   const reader = consented(session), writer = consented(change), number = v => v === undefined ? undefined : Number(v);
   route('get', '/shelves/:id', reader, (user, req) => reading.shelf(user, req.params.id, { sort: req.query.sort, offset: number(req.query.offset) }));
-  route('get', '/books/:sha', reader, (user, req) => reading.book(user, req.params.sha, { n: number(req.query.n), anchor: req.query.anchor }));
+  route('get', '/books/:sha', reader, async (user, req) => ({
+    ...await reading.book(user, req.params.sha, { n: number(req.query.n), anchor: req.query.anchor }), order: await portions.state(user, req.params.sha) }));
   route('get', '/books/:sha/pages', reader, (user, req) => reading.pages(user, req.params.sha, { from: number(req.query.from), count: number(req.query.count) }));
   route('put', '/books/:sha/place', writer, (user, req) => reading.setPlace(user, req.params.sha, req.body || {}));
+
+  // «Сделать учебной»: one press, and the book goes on by itself while it is being read.
+  route('get', '/books/:sha/order', reader, async (user, req) => ({ order: await portions.state(user, req.params.sha) }));
+  route('post', '/books/:sha/order', writer, async (user, req) => ({ order: await portions.order(req.library.user, req.params.sha) }));
+  route('post', '/books/:sha/order/cancel', writer, async (user, req) => ({ order: await portions.cancel(user, req.params.sha) }));
+  route('post', '/books/:sha/order/retry', writer, async (user, req) => ({ order: await portions.retry(user, req.params.sha) }));
+  route('post', '/lessons/:orderId/progress', writer, async (user, req) => { await portions.progress(user, req.params.orderId, req.body || {}); });
 
   // The question travels in the body: addresses end up in access logs.
   route('post', '/search', reader, (user, req) => search.query(user, req.body || {}));
@@ -117,7 +131,7 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
   async function forget(userId) {
     await search.drop(userId);
     await store.remove(userId);
-    await run('DELETE FROM library_courses WHERE user_id=?', [userId]);
+    await portions.forget(userId);
   }
   route('delete', '', change, async (user, req) => {
     if (req.body?.confirm !== 'DELETE') throw fail('CONFIRM_REQUIRED');
@@ -130,7 +144,7 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
     for (const { user_id } of rows) if (await store.has(user_id)) await forget(user_id);
   }
 
-  return { store, uploads, search, forget, sweepRevoked, session, change, consented, route };
+  return { store, uploads, search, portions, repos, forget, sweepRevoked, session, change, consented, route };
 }
 
 module.exports = { install, HTTP };
