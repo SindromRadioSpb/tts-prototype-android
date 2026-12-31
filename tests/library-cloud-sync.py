@@ -8,6 +8,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 import sys
 import tempfile
+import time
 import unittest
 
 HERE = Path(__file__).resolve().parents[1]
@@ -41,11 +42,12 @@ class Sync(unittest.TestCase):
         with self.catalog.open('w', encoding='utf-8', newline='') as f:
             w = csv.DictWriter(f, ['status', 'id', 'title', 'local', 'sha256'], delimiter=';'); w.writeheader(); w.writerows(self.rows)
 
-    def build(self, profile):   # what build.py leaves behind, without its processes
+    def build(self, profile, stop=None):   # what build.py leaves behind, without its processes
         self.built += 1; db = catalog_db.connect(self.folder)
         for path, sha, r in catalog_db.refresh(db, self.folder, self.catalog):
             if db.execute('SELECT status FROM files WHERE path=?', (path,)).fetchone()[0] == 'ready': continue
-            catalog_db.append_page(db, sha, 0, 'txt:1', None, Path(path).read_text('utf-8'), 0); st = Path(path).stat()
+            if not db.execute('SELECT 1 FROM pages WHERE sha=?', (sha,)).fetchone(): catalog_db.append_page(db, sha, 0, 'txt:1', None, Path(path).read_text('utf-8'), 0)
+            st = Path(path).stat()
             db.execute("UPDATE files SET status='ready',bytes=?,modified_ns=? WHERE path=?", (st.st_size, st.st_mtime_ns, path)); db.execute('INSERT INTO events(kind) VALUES(?)', ('ready',))
         db.commit(); db.close()
 
@@ -76,6 +78,54 @@ class Sync(unittest.TestCase):
     def test_texts_recognised_later_are_sent_without_a_new_catalogue(self):
         db = catalog_db.connect(self.folder); s = self.rows[3]['sha256']; db.execute('UPDATE pages SET active=0 WHERE sha=?', (s,)); catalog_db.append_page(db, s, 0, 'txt:1', None, 'זוהה', 0, ocr=1); db.commit(); db.close()
         self.assertEqual(self.sync.look(), 'sent'); self.assertEqual((self.built, self.site.books[s]['pages'][0]['text']), (1, 'זוהה'))
+
+    def test_reading_that_was_cut_off_is_finished_at_the_next_look(self):
+        self.add(30); self.add(31); self.write(); whole = self.sync.build
+        def cut(profile, stop=None):   # the computer is switched off right after the catalogue was taken in
+            db = catalog_db.connect(self.folder); catalog_db.refresh(db, self.folder, self.catalog); db.close(); raise OSError
+        self.sync.build = cut; self.sync.look(); self.sync.build = whole
+        self.assertEqual(len(self.site.books), 30); self.sync.state['stuck'] = 0
+        self.assertEqual(self.sync.look(), 'sent'); self.assertEqual(len(self.site.books), 32)
+        db = catalog_db.connect(self.folder); db.execute("UPDATE files SET status='error',error='denied' WHERE path LIKE '%31.txt'"); db.commit(); db.close()
+        self.sync.state['retried'] = 0
+        built = self.built; self.sync.look(); self.assertEqual(self.built, built + 1); self.assertEqual(self.sync.look(), 'quiet'); self.assertEqual(self.built, built + 1)
+
+    def test_a_reading_that_fails_every_time_does_not_stop_the_sending(self):
+        self.add(30); self.write(); tries = []
+        def bad(profile, stop=None):
+            tries.append(1); db = catalog_db.connect(self.folder); catalog_db.refresh(db, self.folder, self.catalog); db.close(); raise OSError
+        self.sync.build = bad; next(iter(self.site.originals.values())).update(ready=False, data=b'')
+        self.sync.look(); self.assertTrue(all(o['ready'] for o in self.site.originals.values()))
+        self.sync.look(); self.assertEqual(len(tries), 1)
+
+    def test_the_reading_is_ended_when_asked_or_when_it_hangs(self):
+        old = sync.reading, sync.HANGS, sync.GRACE; self.addCleanup(lambda: (setattr(sync, 'reading', old[0]), setattr(sync, 'HANGS', old[1]), setattr(sync, 'GRACE', old[2])))
+        sync.reading = lambda profile: [sys.executable, '-c', 'import subprocess,sys;subprocess.run([sys.executable,"-c","import time;time.sleep(60)"])']; sync.GRACE = .3
+        profile = json.loads((self.folder / 'profile.json').read_text('utf-8')); stop = sync.threading.Event(); stop.set()
+        at = time.monotonic()
+        with self.assertRaises(OSError): sync.build_index(profile, stop)
+        sync.HANGS = .5
+        with self.assertRaises(OSError): sync.build_index(profile, sync.threading.Event())
+        self.assertLess(time.monotonic() - at, 15); self.assertFalse((self.folder / 'stop-text').exists())
+
+    def test_no_room_on_the_disk_only_postpones_the_reading(self):
+        old = sync.shutil.disk_usage; self.addCleanup(setattr, sync.shutil, 'disk_usage', old); sync.shutil.disk_usage = lambda _: type('U', (), {'free': 10 ** 9})()
+        self.add(30); self.write(); self.assertEqual(self.sync.look(), 'busy'); self.assertEqual(self.built, 1)
+        sync.shutil.disk_usage = old; self.assertEqual(self.sync.look(), 'sent')
+
+    def test_a_shorter_catalogue_that_stays_a_day_is_the_new_one(self):
+        self.rows = self.rows[:20]; self.write(); self.assertEqual(self.sync.look(), 'odd'); self.assertEqual(self.sync.look(), 'odd')
+        self.sync.state['short'][1] -= sync.DAY + 1; self.assertEqual(self.sync.look(), 'sent'); self.assertEqual((self.built, self.site.finished), (2, 2))
+
+    def test_an_unforeseen_trouble_is_only_one_bad_look(self):
+        old = cloud.upload, sync.EVERY; self.addCleanup(lambda: (setattr(cloud, 'upload', old[0]), setattr(sync, 'EVERY', old[1]))); looks = []
+        def bad(*_, **__):
+            looks.append(1)
+            if len(looks) == 3: (self.folder / 'cloud-sync.stop').touch()
+            raise sync.sqlite3.OperationalError('locked')
+        cloud.upload, sync.EVERY = bad, .05; (self.folder / 'cloud-sync.json').unlink()
+        with redirect_stdout(io.StringIO()): self.assertEqual(sync.main(['--data', str(self.folder), '--site', self.site.url]), 0)
+        self.assertGreaterEqual(len(looks), 3)
 
     def test_no_key_nothing_is_asked_and_no_window_opens(self):
         self.site.key = 'other'; self.assertEqual(self.sync.look(), 'disconnected'); self.assertIsNone(cloud.saved_key(self.folder))

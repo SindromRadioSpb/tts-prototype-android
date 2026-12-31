@@ -41,6 +41,7 @@ class Site:
                     site.calls.append((self.command, path))
                     bad = site.trouble(self.command, path, len(site.calls))
                     if bad == 'cut': self.close_connection = True; self.connection.close(); return
+                    if bad == 'half': self.send_response(200); self.send_header('Content-Length', '500'); self.end_headers(); self.wfile.write(b'{"ok"'); self.close_connection = True; return
                     if bad == 'gone': self.send_response(404); self.send_header('Content-Length', '19'); self.end_headers(); self.wfile.write(b'404 page not found\n'); return
                     if bad: return self.answer(bad, {'ok': False, 'error': {507: 'LIBRARY_FULL', 413: 'BOOK_TOO_LARGE'}.get(bad, 'BUSY')})
                     if path == '/api/library-connect':
@@ -258,6 +259,18 @@ class Originals(unittest.TestCase):
     def test_the_book_being_read_goes_first(self):
         self.site.first = [self.shas[3], self.shas[1]]; old, cloud.SENDERS = cloud.SENDERS, 1; self.addCleanup(setattr, cloud, 'SENDERS', old)
         self.send(); self.assertEqual(list(dict.fromkeys(p[0] for p in self.site.parts))[:2], [self.shas[3], self.shas[1]])
+
+    def test_trouble_on_one_file_stops_the_others_but_not_the_program(self):
+        old, cloud.PATIENCE = cloud.PATIENCE, .2; self.addCleanup(setattr, cloud, 'PATIENCE', old); stop = threading.Event()
+        self.site.trouble = lambda m, p, c: 503 if self.shas[4] in p else None
+        with self.assertRaisesRegex(cloud.CloudError, 'cloudOffline'): self.send(stop=stop)
+        self.assertFalse(stop.is_set()); self.site.trouble = lambda *_: None; self.send(stop=stop); self.assertTrue(all(o['ready'] for o in self.site.originals.values()))
+
+    def test_an_answer_cut_in_the_middle_is_asked_again(self):
+        cut = []
+        def trouble(m, p, c):
+            if m == 'PUT' and not cut: cut.append(1); return 'half'
+        self.site.trouble = trouble; self.assertEqual(self.send().sent, 5)
 
     def test_a_site_that_keeps_no_originals(self):
         self.site.keeps = False; self.assertEqual(self.send(), cloud.Files(0, 0, 0))

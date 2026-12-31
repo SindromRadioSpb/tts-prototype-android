@@ -16,7 +16,8 @@ function createOriginals({ db, store, box, now = () => new Date().toISOString(),
   const rowOf = async (userId, sha) => (await all('SELECT * FROM library_originals WHERE user_id=? AND sha=?', [userId, sha]))[0];
 
   // Whatever touches one file goes one after another.
-  const queues = new Map();
+  const queues = new Map(), clearing = new Set();
+  let tidied = 0;   // when the box was last searched for files nobody owns
   function alone(key, work) {
     const next = (queues.get(key) || Promise.resolve()).then(work), kept = next.catch(() => {});
     queues.set(key, kept);
@@ -117,7 +118,10 @@ function createOriginals({ db, store, box, now = () => new Date().toISOString(),
     return { ready: Math.min(row.n, total), total };
   }
 
+  // Only what is still out of the library: the same book may have been sent again while this waited.
   async function drop(userId, sha) {
+    const row = await rowOf(userId, sha);
+    if (row && !row.gone_at) return;
     await box.remove(nameOf(userId, sha) + '.part');
     await box.remove(nameOf(userId, sha));
     await run('DELETE FROM library_originals WHERE user_id=? AND sha=?', [userId, sha]);
@@ -134,12 +138,19 @@ function createOriginals({ db, store, box, now = () => new Date().toISOString(),
     }
     const week = new Date(Date.parse(now()) - 7 * 24 * 3600e3).toISOString();
     if ((await all("SELECT 1 FROM library_originals WHERE state='READY' AND verified_at<? LIMIT 1", [week])).length) await verify();
+    // The records of a removed account go with it, so what the box did not delete then is found by looking there.
+    if (Date.parse(now()) - tidied > 7 * 24 * 3600e3) { await tidy(await listed()); tidied = Date.parse(now()); }
+  }
+  const listed = async () => new Map((await box.list()).filter(f => OURS.test(f.path)).map(f => [f.path, f.size]));
+  async function tidy(found) {
+    const mine = new Set((await all('SELECT user_id,sha FROM library_originals')).map(r => nameOf(r.user_id, r.sha)));
+    for (const p of found.keys()) if (!mine.has(p.replace(/\.part$/, ''))) await box.remove(p);
   }
   // Once a week: is everything still there, and are some of the files still themselves.
   async function verify() {
     const at = now();
     const before = await all('SELECT user_id,sha FROM library_originals');
-    const found = new Map((await box.list()).filter(f => OURS.test(f.path)).map(f => [f.path, f.size]));
+    const found = await listed();
     const rows = await all("SELECT * FROM library_originals WHERE state='READY'"), whole = [];
     let lost = 0;
     const lose = async r => { lost += await run("UPDATE library_originals SET state='LOST',received=0 WHERE user_id=? AND sha=? AND state='READY' AND verified_at=?", [r.user_id, r.sha, r.verified_at]); };
@@ -153,20 +164,20 @@ function createOriginals({ db, store, box, now = () => new Date().toISOString(),
       if (await digest(nameOf(r.user_id, r.sha)) !== r.sha) await lose(r);
     }
     await run("UPDATE library_originals SET verified_at=? WHERE state='READY' AND verified_at<?", [at, at]);
-    const mine = new Set((await all('SELECT user_id,sha FROM library_originals')).map(r => nameOf(r.user_id, r.sha)));
-    for (const p of found.keys()) if (!mine.has(p.replace(/\.part$/, ''))) await box.remove(p);
+    await tidy(found);
     return { checked: rows.length, lost };
   }
-  // At once out of sight; what the box could not delete now is deleted by the sweep.
+  // At once out of sight; the box deletes thousands of files for a minute, so nobody waits for it, and what it could
+  // not delete now is deleted by the sweep.
   async function forget(userId) {
     await run("UPDATE library_originals SET state='LOST',received=0,gone_at='1970' WHERE user_id=?", [userId]);
-    for (const { sha } of await all('SELECT sha FROM library_originals WHERE user_id=?', [userId])) {
-      try { await alone(userId + sha, () => drop(userId, sha)); }
-      catch (e) { if (e.code === 'BOX_OFFLINE') return; throw e; }
-    }
+    const left = (await all('SELECT sha FROM library_originals WHERE user_id=?', [userId])).map(r => r.sha);
+    const one = async () => { while (left.length) { const sha = left.pop(); await alone(userId + sha, () => drop(userId, sha)); } };
+    const work = Promise.all([one(), one(), one(), one()]).catch(() => { tidied = 0; }).then(() => { clearing.delete(work); });
+    clearing.add(work);
   }
 
-  return { wanted, append, state, open, counts, sweep, verify, forget, close: () => box.close() };
+  return { wanted, append, state, open, counts, sweep, verify, forget, idle: () => Promise.all(clearing), close: () => box.close() };
 }
 
 module.exports = { createOriginals, PART_BYTES };

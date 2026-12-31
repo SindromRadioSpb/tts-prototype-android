@@ -157,7 +157,7 @@ test('без хранилища всё как раньше', async t => {
 test('вместе с библиотекой уходят и оригиналы', async t => {
   const h = await withFile(t);
   await h.send();
-  assert.equal((await h.call('owner', 'DELETE', '', { confirm: 'DELETE' })).status, 200);
+  assert.equal((await h.call('owner', 'DELETE', '', { confirm: 'DELETE' })).status, 200); await h.api.originals.idle();
   assert.deepEqual(fs.readdirSync(h.dir, { recursive: true, withFileTypes: true }).filter(f => f.isFile()), []);
   assert.deepEqual(await h.all('SELECT * FROM library_originals'), []);
 });

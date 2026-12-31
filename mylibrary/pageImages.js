@@ -11,7 +11,7 @@ const GB = 1024 ** 3, FORGET_BAD_MS = 10 * 60 * 1000;
 const fail = code => Object.assign(new Error(code), { code });
 
 const renderPage = (pdf, n, out, signal) => new Promise((ok, no) => {
-  const child = execFile('pdftoppm', ['-jpeg', '-jpegopt', 'quality=80', '-cropbox', '-scale-to', '1600', '-f', n + 1, '-l', n + 1, '-singlefile', pdf, out.replace(/\.jpg$/, '')].map(String),
+  const child = execFile('pdftoppm', ['-q', '-jpeg', '-jpegopt', 'quality=80', '-cropbox', '-scale-to', '1600', '-f', n + 1, '-l', n + 1, '-singlefile', pdf, out.replace(/\.jpg$/, '')].map(String),
     { signal, killSignal: 'SIGKILL', windowsHide: true, maxBuffer: 1024 * 1024 }, e => e ? no(e) : ok());
   try { os.setPriority(child.pid, 10); } catch (_) { /* it has already finished */ }
 });

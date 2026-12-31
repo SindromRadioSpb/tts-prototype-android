@@ -182,7 +182,7 @@ test('forget при недоступном хранилище: сразу не �
   const h = await setup(t), body = randomBytes(10), file = await h.add(body);
   await h.o.wanted('owner', [file]); await h.send(h.o, file, body);
   const down = { ...h.box, remove: async () => { throw Object.assign(new Error('x'), { code: 'BOX_OFFLINE' }); } };
-  await h.create(down).forget('owner');
+  const o = h.create(down); await o.forget('owner'); await o.idle();
   assert.equal(await h.o.state('owner', file.sha), null);
   assert.deepEqual(h.names(), [file.sha]);
   await h.o.sweep();
@@ -193,9 +193,29 @@ test('forget убирает файлы, части и записи сразу', 
   const h = await setup(t), a = randomBytes(10), b = randomBytes(25), fa = await h.add(a), fb = await h.add(b);
   await h.o.wanted('owner', [fa, fb]); await h.send(h.o, fa, a);
   await h.o.append('owner', fb.sha, { offset: 0, total: 25 }, b.subarray(0, 10));
-  await h.o.forget('owner');
+  await h.o.forget('owner'); await h.o.idle();
   assert.deepEqual(h.names(), []);
   assert.deepEqual(await h.all('SELECT * FROM library_originals'), []);
+});
+
+test('forget не ждёт хранилище, а книга, отправленная снова, не пропадает', async t => {
+  const h = await setup(t), body = randomBytes(10), file = await h.add(body);
+  await h.o.wanted('owner', [file]); await h.send(h.o, file, body);
+  let go; const gate = new Promise(ok => { go = ok; }), slow = h.create({ ...h.box, remove: async n => { await gate; return h.box.remove(n); } });
+  assert.equal(await Promise.race([slow.forget('owner').then(() => 'answered'), new Promise(ok => setTimeout(ok, 500, 'waits'))]), 'answered');
+  assert.equal(await slow.state('owner', file.sha), null);
+  const again = slow.wanted('owner', [file]); go(); await slow.idle(); assert.equal((await again).missing[0].offset, 0);
+  assert.equal((await h.send(slow, file, body)).ready, true); await slow.sweep();
+  assert.equal((await slow.state('owner', file.sha)).bytes, 10);
+});
+
+test('аккаунт удалён при недоступном хранилище: файлы убирает обход', async t => {
+  const h = await setup(t), body = randomBytes(10), file = await h.add(body);
+  await h.o.wanted('owner', [file]); await h.send(h.o, file, body); await h.o.sweep();
+  const down = { on: true }, o = h.create({ ...h.box, remove: async n => { if (down.on) throw Object.assign(new Error('x'), { code: 'BOX_OFFLINE' }); return h.box.remove(n); } });
+  await o.sweep(); await o.forget('owner'); await o.idle();
+  await new Promise(ok => h.db.run('DELETE FROM library_originals', ok)); assert.deepEqual(h.names(), [file.sha]);
+  await assert.rejects(o.sweep(), { code: 'BOX_OFFLINE' }); down.on = false; await o.sweep(); assert.deepEqual(h.names(), []);
 });
 
 // The same behaviour over SFTP, against a small server from the same package.

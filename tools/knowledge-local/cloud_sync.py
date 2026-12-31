@@ -14,6 +14,8 @@ import hashlib
 import io
 import json
 import os
+import shutil
+import sqlite3
 from pathlib import Path
 import subprocess
 import sys
@@ -25,7 +27,8 @@ from build import priority
 from catalog_db import atom, connect
 
 HERE = Path(__file__).resolve().parent
-EVERY, DAY = 15 * 60, 24 * 3600
+EVERY, HOUR, DAY = 15 * 60, 3600, 24 * 3600
+HANGS, GRACE, ROOM = 30 * 60, 30, 6 * 1024 ** 3   # no file read for so long; time to end by itself; build.py waits below 5 GB
 BOOKS = ('.pdf', '.epub', '.docx', '.html', '.htm', '.txt')
 LINK = 'LinguistPro Library.lnk'
 HIDDEN = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
@@ -55,16 +58,45 @@ def python(windowed=False):
     return str(other if os.name == 'nt' and other.is_file() else exe)
 
 
-def build_index(profile):
+def reading(profile):
     folder, models = Path(profile['data']), profile.get('models')
     command = [python(), '-B', str(HERE / 'build.py'), '--data', str(folder), '--catalog', profile['catalog'], '--workers', '2', '--follow']
     if profile.get('root'):
         command += ['--root', profile['root']]
     if models and (Path(models) / 'heb_rivok.traineddata').is_file():
         command.append('--rivok')
-    (folder / 'stop-text').unlink(missing_ok=True)   # the program that asked to stop has ended: nobody holds the index
-    subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=HERE, check=True,
-                   creationflags=HIDDEN | getattr(subprocess, 'BELOW_NORMAL_PRIORITY_CLASS', 0), env={**os.environ, 'PYTHONDONTWRITEBYTECODE': '1', 'PYTHONUTF8': '1'})
+    return command
+
+
+def build_index(profile, stop):
+    """Reads the new files into the index. Ended when the program is stopped or when a file hangs it."""
+    folder, flag = Path(profile['data']), Path(profile['data']) / 'stop-text'
+    flag.unlink(missing_ok=True)   # the program that asked to stop has ended: nobody holds the index
+    child = subprocess.Popen(reading(profile), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=HERE, start_new_session=os.name != 'nt',
+                             creationflags=HIDDEN | getattr(subprocess, 'BELOW_NORMAL_PRIORITY_CLASS', 0), env={**os.environ, 'PYTHONDONTWRITEBYTECODE': '1', 'PYTHONUTF8': '1'})
+    done, moved = None, time.monotonic()
+    while child.poll() is None:
+        try:
+            now = json.loads((folder / 'text-status.json').read_text('utf-8')).get('processed')
+        except (OSError, ValueError, AttributeError):
+            now = done
+        if now != done:
+            done, moved = now, time.monotonic()
+        if stop.is_set() or time.monotonic() - moved > HANGS:
+            flag.touch()
+            try:
+                child.wait(GRACE)
+            except subprocess.TimeoutExpired:   # it waits for its own children, one of them is stuck
+                if os.name == 'nt':
+                    subprocess.run(['taskkill', '/PID', str(child.pid), '/T', '/F'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=HIDDEN)
+                else:
+                    os.killpg(child.pid, 9)
+                child.wait(10)
+            flag.unlink(missing_ok=True)
+            raise OSError('ended')
+        stop.wait(.5)
+    if child.returncode:
+        raise OSError('failed')
 
 
 class Sync:
@@ -102,10 +134,17 @@ class Sync:
             saved = [r for r in rows if r['status'] == 'saved']
         except (ValueError, csv.Error):
             return 'odd'
-        # Written a moment at a time by another program: a sudden loss of books is more likely a file cut short.
-        if not saved or any(r['sha256'] is None or len(r['sha256']) != 64 for r in saved) or len(saved) < .95 * known.get('valid', 0):
+        if not saved or any(r['sha256'] is None or len(r['sha256']) != 64 for r in saved):
             return 'odd'
-        return 'same' if hashlib.sha256(raw).hexdigest() == known.get('hash') else 'new'
+        now = hashlib.sha256(raw).hexdigest()
+        # Written a moment at a time by another program: a sudden loss of books is more likely a file cut short. The same
+        # short catalogue a day later is what the person wanted.
+        if len(saved) < .95 * known.get('valid', 0) and now != known.get('hash'):
+            if (self.state.get('short') or [None])[0] != now:
+                self.state['short'] = [now, time.time()]
+            if time.time() - self.state['short'][1] < DAY:
+                return 'odd'
+        return 'same' if now == known.get('hash') else 'new'
 
     def _signature(self):
         db = connect(self.folder, readonly=True)
@@ -128,16 +167,32 @@ class Sync:
         return sum(os.path.splitext(name)[1].lower() in BOOKS and os.path.normcase(os.path.join(at, name)) not in known
                    for at, _, names in os.walk(self.root) for name in names)
 
-    def _index(self):
-        """Reads what is new in the catalogue. 'busy' when the library program is at it itself."""
+    def _unread(self):
+        """Files the index knows of but has not read: the computer was switched off, or somebody held them."""
+        db = connect(self.folder, readonly=True)
+        try:
+            waits, held_by = db.execute("SELECT SUM(status='pending'),SUM(status='error' AND error IN ('missing','denied')) FROM files WHERE active=1").fetchone()
+        finally:
+            db.close()
+        return time.time() - self.state.get('stuck', 0) > DAY and (bool(waits) or (bool(held_by) and time.time() - self.state.get('retried', 0) > HOUR))
+
+    def _index(self, new):
+        """Reads what the index lacks. A word when it cannot be done now; what the index already has is sent all the same."""
         with held(self.folder / 'writer.lock') as free:
             pass
-        if (self.folder / 'paused').exists():
-            return 'busy'
-        if not free:
+        if not free and new:
             (self.folder / 'scan-request').touch()
+        if not free or (self.folder / 'paused').exists() or shutil.disk_usage(self.folder).free < ROOM:
             return 'busy'
-        self.build(self.profile)
+        self.state['retried'] = time.time()
+        try:
+            self.build(self.profile, self.stop)
+            self.state.pop('stuck', None)
+        except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError):
+            if self.stop.is_set():
+                return 'stopped'
+            self.state['stuck'] = time.time()   # the same file would hang it every time: once a day is enough
+            return 'failed'
         return None
 
     def look(self):
@@ -154,10 +209,13 @@ class Sync:
         if catalogue in ('away', 'odd'):
             return catalogue
         try:
-            if catalogue == 'new' or not (self.folder / 'index.sqlite').is_file():
-                word = self._index()
-                if word:
-                    return word
+            word, empty = None, not (self.folder / 'index.sqlite').is_file()
+            if catalogue == 'new' or empty or self._unread():
+                word = self._index(catalogue == 'new' or empty)
+                if word == 'stopped' or not (self.folder / 'index.sqlite').is_file():
+                    return word or 'failed'
+                if catalogue == 'same' and word == 'busy':   # the library program is reading them itself
+                    word = None
             sent, now = False, self._signature()
             # Comparing the texts reads the whole index: only when something in it has changed, and once a day in any case.
             if self.state.get('signature') != now or time.time() - self.state.get('texts', 0) > DAY:
@@ -166,10 +224,10 @@ class Sync:
                 sent = True
             files = cloud.send_originals(self.folder, self.site, key, self._progress, self.stop, unlisted=self._unlisted())
             self.note(files=files.total, postponed=files.postponed)
-            return 'sent' if sent or files.sent else 'quiet'
+            return word or ('sent' if sent or files.sent else 'quiet')
         except cloud.CloudError as e:
             return {'cloudDisconnected': 'disconnected', 'cloudOffline': 'offline', 'cloudStopped': 'stopped', 'cloudBusy': 'busy', 'cloudFull': 'full', 'cloudConsent': 'consent'}.get(str(e), 'failed')
-        except (OSError, ValueError, subprocess.SubprocessError):
+        except Exception:   # one bad look, whatever it was: nobody would see this program end
             return 'failed'
 
     def _progress(self, state):
@@ -237,7 +295,7 @@ def main(argv=None):
         while True:
             try:
                 word = Sync(args.data, args.site, stop).look()
-            except (OSError, ValueError, KeyError):   # the profile is being written, the disk is asleep
+            except Exception:   # the profile is being written, the disk is asleep
                 word = 'failed'
             if sys.stdout:
                 print(json.dumps({'state': word}), flush=True)

@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import gzip
 import hashlib
+import http.client
 import json
 import os
 from collections import namedtuple
@@ -119,7 +120,7 @@ def _request(site, method, path, body=None, key=None, stop=None, packed=False, o
                                       'CONNECT_EXPIRED': 'cloudExpired', 'SCAN_STALE': 'cloudBusy'}.get(code, 'cloudFailed:' + str(code or e.code)))
                     trouble.answer = answer
                     raise trouble from None
-        except (OSError, ValueError):
+        except (OSError, ValueError, http.client.HTTPException):   # also an answer cut off in the middle
             pass
         if time.monotonic() > give_up:
             raise CloudError('cloudOffline')
@@ -295,9 +296,27 @@ def _send_file(f, offset, ask, stop):
     return False
 
 
+class _Either:
+    """Set when the person stops the program or when one of these files met trouble; the program itself goes on."""
+    def __init__(self, outer):
+        self.outer, self.own = outer, threading.Event()
+
+    def set(self):
+        self.own.set()
+
+    def is_set(self):
+        return self.own.is_set() or self.outer.is_set()
+
+    def wait(self, seconds):
+        until = time.monotonic() + seconds
+        while not self.is_set() and time.monotonic() < until:
+            self.own.wait(min(.5, max(0, until - time.monotonic())))
+        return self.is_set()
+
+
 def send_originals(folder, site, key, progress=lambda _: None, stop=None, unlisted=None):
     """The site names what it lacks and from which place; what is read or ordered there goes first."""
-    site, stop = checked_site(site), stop or threading.Event()
+    site, stop = checked_site(site), _Either(stop or threading.Event())
     db = connect(folder, readonly=True)
     try:
         rows = {r['sha']: dict(r) for r in db.execute("""SELECT f.path,f.sha,f.bytes,f.modified_ns,d.format FROM files f JOIN docs d ON d.sha=f.sha
