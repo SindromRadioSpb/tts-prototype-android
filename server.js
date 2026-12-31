@@ -3138,6 +3138,7 @@ const libraryApi = require("./mylibrary/routes").install(app, {
   artifacts: require("./db/learnerArtifactsRepo"),
   requireUser, requireCsrf,
   limiter: makeRateLimiter({ windowMs: 60_000, max: 1500, name: "my-library" }),
+  connectLimiter: makeRateLimiter({ windowMs: 60_000, max: 60, name: "my-library-connect" }),
 });
 
 // The ChatGPT plugin review (spec 2026-12-11-openai-catalog-prep): a login + password account for the reviewer,

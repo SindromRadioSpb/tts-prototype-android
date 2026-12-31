@@ -5,21 +5,25 @@ const express = require('express');
 const zlib = require('node:zlib');
 const { promisify } = require('node:util');
 const { createUploads } = require('./uploads');
+const { createDevices } = require('./devices');
 
 const gunzip = promisify(zlib.gunzip);
 const GB = 1024 ** 3, MB = 1024 ** 2;
 const PACKED_MAX = 12 * MB, OPEN_MAX = 40 * MB;
 const LIMITS = { owner: 2 * GB, others: 100 * MB, minFree: 3 * GB };
 const HTTP = { LIBRARY_FULL: 507, CLOUD_CONSENT_REQUIRED: 409, BOOK_NOT_LISTED: 409, BOOK_DAMAGED: 422, BOOK_INVALID: 400, BOOK_TOO_LARGE: 413,
-  SCAN_EMPTY: 409, SCAN_STALE: 409, SCAN_NOT_FOUND: 404, SCAN_INVALID: 400, LIST_INVALID: 400, CONFIRM_REQUIRED: 400, BOOK_NOT_FOUND: 404 };
+  SCAN_EMPTY: 409, SCAN_STALE: 409, SCAN_NOT_FOUND: 404, SCAN_INVALID: 400, LIST_INVALID: 400, CONFIRM_REQUIRED: 400, BOOK_NOT_FOUND: 404,
+  CONNECT_INVALID: 400, CONNECT_TAKEN: 409, CONNECT_EXPIRED: 410, DEVICE_DISCONNECTED: 401, DEVICE_NOT_FOUND: 404 };
 const fail = code => Object.assign(new Error(code), { code });
 
-function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter = (req, res, next) => next(), now = () => new Date().toISOString() }) {
+function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter = (req, res, next) => next(), connectLimiter = limiter, now = () => new Date().toISOString() }) {
   const d = () => (typeof db === 'function' ? db() : db);
   const all = (sql, p = []) => new Promise((ok, no) => d().all(sql, p, (e, r) => e ? no(e) : ok(r)));
   const run = (sql, p = []) => new Promise((ok, no) => d().run(sql, p, function (e) { e ? no(e) : ok(this); }));
   const bytesFor = async userId => (await all('SELECT role FROM users WHERE id=?', [userId]))[0]?.role === 'owner' ? LIMITS.owner : LIMITS.others;
   const uploads = createUploads({ store, now, limits: { bytesFor, minFree: LIMITS.minFree } });
+
+  const devices = createDevices({ db, now });
 
   // One place for access, headers and errors. `who` answers the request itself when it refuses.
   const route = (method, path, who, work, parsers = []) => app[method]('/api/me/library' + path, limiter, async (req, res, next) => {
@@ -44,7 +48,11 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
     if (!(await artifacts.hasConsentVersioned(auth.user.id))?.ok) throw fail('CLOUD_CONSENT_REQUIRED');
     return auth;
   };
-  const upload = consented(change);
+  // Books come from the person's page or from their computer's program; the program's key opens only this door.
+  const upload = consented(async (req, res) => {
+    const device = await devices.resolve(req);
+    return device ? { user: { id: device.userId }, device } : change(req, res);
+  });
 
   // A few large books at once must not take the server's memory: they are unpacked one or two at a time.
   let busy = 0;
@@ -69,6 +77,14 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
     return uploads.book(user, req.params.id, req.params.sha, await unpack(req.body));
   }, packed);
   route('post', '/scans/:id/finish', upload, (user, req) => uploads.finish(user, req.params.id, { emptied: req.body?.emptied === true }));
+
+  route('get', '/devices', session, async user => ({ devices: await devices.list(user) }));
+  route('post', '/devices', change, (user, req) => devices.approve(user, req.body || {}));
+  route('delete', '/devices/:id', change, (user, req) => devices.revoke(user, req.params.id));
+  app.post('/api/library-connect', connectLimiter, async (req, res) => {
+    res.set({ 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
+    try { res.json({ ok: true, ...await devices.claim(req.body?.verifier) }); } catch (e) { answer(res, e); }
+  });
 
   // The texts and what names them; the reading places stay for the day the books come back.
   async function forget(userId) {
