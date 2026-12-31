@@ -36,4 +36,32 @@ const meta = (extra = {}) => ({ title: 'ספר בדיקה', titleRu: 'Прове
   folder: '', year: '1970', section: '', description: '', shelf: 'books', ...extra });
 const book = ({ id = 'a', pages = 3, list, ...extra } = {}) => ({ sha: sha(id), meta: meta(extra), pages: list || Array.from({ length: pages }, (_, n) => page(n)) });
 
-module.exports = { people, sha, page, meta, book };
+// The real routes on a random port. Only the two sessions are simulated.
+async function serve(t, options = {}) {
+  const f = await people(t), express = require('express'), app = express();
+  app.use(express.json({ limit: '10mb' }));
+  const api = require('../../mylibrary/routes').install(app, {
+    store: f.store, db: () => f.db, artifacts: f.artifacts,
+    requireUser: async (req, res) => {
+      const id = req.get('x-test-user');
+      if (['owner', 'u1', 'u2'].includes(id)) return { user: { id, role: id === 'owner' ? 'owner' : 'learner' } };
+      res.status(401).json({ ok: false, error: 'AUTH_REQUIRED' }); return null;
+    },
+    requireCsrf: (req, res, auth) => req.get('X-LP-CSRF') === 'csrf-' + auth.user.id || (res.status(403).json({ ok: false, error: 'BAD_CSRF' }), false),
+    ...options
+  });
+  const server = await new Promise(ok => { const s = app.listen(0, '127.0.0.1', () => ok(s)); });
+  t.after(() => new Promise(ok => { server.close(ok); server.closeAllConnections(); }));
+  const base = 'http://127.0.0.1:' + server.address().port;
+  const call = async (user, method, url, body, { csrf = 'csrf-' + user, headers = {} } = {}) => {
+    const raw = Buffer.isBuffer(body);
+    const r = await fetch(base + (url.startsWith('/api/') ? url : '/api/me/library' + url), { method,
+      headers: { ...(user ? { 'x-test-user': user, 'X-LP-CSRF': csrf } : {}), ...(body ? { 'content-type': raw ? 'application/octet-stream' : 'application/json' } : {}), ...headers },
+      ...(body ? { body: raw ? body : JSON.stringify(body) } : {}) });
+    const text = await r.text();
+    return { status: r.status, headers: r.headers, body: text ? JSON.parse(text) : null };
+  };
+  return { ...f, app, api, base, call };
+}
+
+module.exports = { serve, people, sha, page, meta, book };

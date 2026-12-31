@@ -3131,6 +3131,15 @@ const assistantApi = require("./assistant/routes").install(app, {
   documentWriteLimiter: makeRateLimiter({ windowMs: 60_000, max: 120, name: "document-order-parts" }),
 });
 
+// «Моя библиотека» in the account (spec 2026-12-30-my-library-cloud-design): one private SQLite file per person.
+const libraryApi = require("./mylibrary/routes").install(app, {
+  store: require("./mylibrary/store").createLibraryStore({ dir: path.join(DATA_DIR, "library") }),
+  db: () => require("./db/sqlite").getDb(),
+  artifacts: require("./db/learnerArtifactsRepo"),
+  requireUser, requireCsrf,
+  limiter: makeRateLimiter({ windowMs: 60_000, max: 1500, name: "my-library" }),
+});
+
 // The ChatGPT plugin review (spec 2026-12-11-openai-catalog-prep): a login + password account for the reviewer,
 // enabled only by DEMO_REVIEW_LOGIN / DEMO_REVIEW_PASSWORD in the environment, and the domain challenge token.
 require("./auth/demoReviewLogin").mountDemoReviewLogin(app, {
@@ -3361,6 +3370,7 @@ app.post("/api/auth/consent", rlConsent, async (req, res) => {
     // «воскресающий доступ агента» при повторном включении синка месяцы спустя запрещён.
     if (key === "cloud_texts" && !granted) {
       try {
+        await libraryApi.forget(auth.user.id);   // the texts of the person's own books go first
         const purged = await require("./db/learnerArtifactsRepo").purgeAllForUser(auth.user.id);
         await require("./db/learnerArtifactsRepo").markConsentPurged(consentRowId);
         const grantsRevoked = await require("./db/agentTextGrantsRepo").revokeAllForUser(auth.user.id);
@@ -3452,6 +3462,7 @@ app.post("/api/account/delete", async (req, res) => {
       const purged = await channelLinkRepo.purgeTelegramTraceForUser(auth.user.id);
       identityRepo.audit("telegram_trace_purge", auth.user.id, purged, req.ip);
     } catch (e2) { identityRepo.audit("telegram_trace_purge_failed", auth.user.id, { message: String(e2 && e2.message).slice(0, 120) }, req.ip); }
+    await libraryApi.forget(auth.user.id);
     const { tables } = await identityRepo.deleteUserData(auth.user.id);
     identityRepo.audit("account_delete", null, { tables: tables.length }, req.ip);   // user_id=null: the row must survive the cascade
     setSessionCookie(req, res, "", 0);
@@ -4616,6 +4627,7 @@ async function opsSweepTick() {
       const laRepo = require("./db/learnerArtifactsRepo");
       const pr = await laRepo.pruneTombstones(180);
       const rc = await laRepo.reconcileRevokedPurges();
+      await libraryApi.sweepRevoked();
       // S1 — production-rebuild derived-меты (краш-окно put'а / пропуски backfill'а)
       const rm = await laRepo.reconcileArtifactMeta(200);
       // Exposure-леджер (мигр. 053): TTL-прюнинг метаданных прочитанных окон (заявлен в карте гранта)

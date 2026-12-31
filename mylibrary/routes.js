@@ -1,0 +1,92 @@
+'use strict';
+// «Моя библиотека» in the account: everything under /api/me/library belongs to the person of the session.
+// Titles, texts and queries never reach a log or an error message: only codes do.
+const express = require('express');
+const zlib = require('node:zlib');
+const { promisify } = require('node:util');
+const { createUploads } = require('./uploads');
+
+const gunzip = promisify(zlib.gunzip);
+const GB = 1024 ** 3, MB = 1024 ** 2;
+const PACKED_MAX = 12 * MB, OPEN_MAX = 40 * MB;
+const LIMITS = { owner: 2 * GB, others: 100 * MB, minFree: 3 * GB };
+const HTTP = { LIBRARY_FULL: 507, CLOUD_CONSENT_REQUIRED: 409, BOOK_NOT_LISTED: 409, BOOK_DAMAGED: 422, BOOK_INVALID: 400, BOOK_TOO_LARGE: 413,
+  SCAN_EMPTY: 409, SCAN_STALE: 409, SCAN_NOT_FOUND: 404, SCAN_INVALID: 400, LIST_INVALID: 400, CONFIRM_REQUIRED: 400, BOOK_NOT_FOUND: 404 };
+const fail = code => Object.assign(new Error(code), { code });
+
+function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter = (req, res, next) => next(), now = () => new Date().toISOString() }) {
+  const d = () => (typeof db === 'function' ? db() : db);
+  const all = (sql, p = []) => new Promise((ok, no) => d().all(sql, p, (e, r) => e ? no(e) : ok(r)));
+  const run = (sql, p = []) => new Promise((ok, no) => d().run(sql, p, function (e) { e ? no(e) : ok(this); }));
+  const bytesFor = async userId => (await all('SELECT role FROM users WHERE id=?', [userId]))[0]?.role === 'owner' ? LIMITS.owner : LIMITS.others;
+  const uploads = createUploads({ store, now, limits: { bytesFor, minFree: LIMITS.minFree } });
+
+  // One place for access, headers and errors. `who` answers the request itself when it refuses.
+  const route = (method, path, who, work, parsers = []) => app[method]('/api/me/library' + path, limiter, async (req, res, next) => {
+    res.set({ 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
+    try { const auth = await who(req, res); if (!auth) return; req.library = auth; next(); } catch (e) { answer(res, e); }
+  }, ...parsers, async (req, res) => {
+    try { const body = await work(req.library.user.id, req, res); if (!res.headersSent) res.json({ ok: true, ...body }); } catch (e) { answer(res, e); }
+  });
+  function answer(res, e) {
+    const known = HTTP[e?.code];
+    if (!known) console.error('[library]', String(e?.code || e?.name || 'ERROR').replace(/[^\w.-]/g, '').slice(0, 40));
+    if (!res.headersSent) res.status(known || 500).json({ ok: false, error: known ? e.code : 'LIBRARY_ERROR' });
+  }
+  const session = async (req, res) => requireUser(req, res, 'account');
+  const change = async (req, res) => {
+    const auth = await requireUser(req, res, 'account');
+    return auth && requireCsrf(req, res, auth) ? auth : null;
+  };
+  const consented = who => async (req, res) => {
+    const auth = await who(req, res);
+    if (!auth) return null;
+    if (!(await artifacts.hasConsentVersioned(auth.user.id))?.ok) throw fail('CLOUD_CONSENT_REQUIRED');
+    return auth;
+  };
+  const upload = consented(change);
+
+  // A few large books at once must not take the server's memory: they are unpacked one or two at a time.
+  let busy = 0;
+  const waiting = [];
+  const unpack = async buffer => {
+    if (busy >= 2) await new Promise(ok => waiting.push(ok)); else busy++;
+    try {
+      const text = await gunzip(buffer, { maxOutputLength: OPEN_MAX });
+      const value = JSON.parse(text);
+      if (!value || typeof value !== 'object') throw fail('BOOK_INVALID');
+      return value;
+    } catch (e) { throw fail(e.code === 'ERR_BUFFER_TOO_LARGE' ? 'BOOK_TOO_LARGE' : 'BOOK_INVALID'); }
+    finally { const next = waiting.shift(); if (next) next(); else busy--; }
+  };
+  const packed = [express.raw({ type: 'application/octet-stream', limit: PACKED_MAX, inflate: false }),
+    (err, req, res, next) => answer(res, fail(err.type === 'entity.too.large' ? 'BOOK_TOO_LARGE' : 'BOOK_INVALID'))];
+
+  route('post', '/scans', upload, (user, req) => uploads.begin(user, req.body || {}));
+  route('post', '/scans/:id/files', upload, (user, req) => uploads.list(user, req.params.id, req.body?.files));
+  route('put', '/scans/:id/books/:sha', upload, async (user, req) => {
+    if (!Buffer.isBuffer(req.body)) throw fail('BOOK_INVALID');
+    return uploads.book(user, req.params.id, req.params.sha, await unpack(req.body));
+  }, packed);
+  route('post', '/scans/:id/finish', upload, (user, req) => uploads.finish(user, req.params.id, { emptied: req.body?.emptied === true }));
+
+  // The texts and what names them; the reading places stay for the day the books come back.
+  async function forget(userId) {
+    await store.remove(userId);
+    await run('DELETE FROM library_courses WHERE user_id=?', [userId]);
+  }
+  route('delete', '', change, async (user, req) => {
+    if (req.body?.confirm !== 'DELETE') throw fail('CONFIRM_REQUIRED');
+    await forget(user);
+  });
+  // A withdrawal whose file could not be removed at once is finished by the regular sweep.
+  async function sweepRevoked() {
+    const rows = await all(`SELECT user_id FROM consent_records c WHERE consent_key='cloud_texts' AND granted=0
+      AND id=(SELECT id FROM consent_records WHERE user_id=c.user_id AND consent_key='cloud_texts' ORDER BY created_at DESC,id DESC LIMIT 1)`);
+    for (const { user_id } of rows) if (await store.has(user_id)) await forget(user_id);
+  }
+
+  return { store, uploads, forget, sweepRevoked, session, change, consented, route };
+}
+
+module.exports = { install, HTTP };

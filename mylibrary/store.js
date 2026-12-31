@@ -90,7 +90,7 @@ async function openLibrary(file, now) {
   const write = work => {
     const next = queue.then(async () => {
       await run(w, 'BEGIN IMMEDIATE');
-      try { const value = await work(w); await run(w, 'COMMIT'); return value; }
+      try { const value = await work(w, (sql, p) => run(w, sql, p)); await run(w, 'COMMIT'); return value; }
       catch (error) { await run(w, 'ROLLBACK').catch(() => {}); throw error; }
     });
     queue = next.catch(() => {});
