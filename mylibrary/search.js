@@ -1,8 +1,9 @@
 'use strict';
-// The queue in front of the search thread: one question at a time, a newer question of the same person replaces the
-// older one, a stuck thread is replaced, an idle one gives its memory back.
+// The queue in front of the search: one question at a time, a newer question of the same person replaces the older
+// one, a stuck search is replaced, an idle one gives its memory back. It is a process, not a thread: stopping a thread
+// inside a read of SQLite takes the whole server down with it.
 const path = require('node:path');
-const { Worker } = require('node:worker_threads');
+const { fork } = require('node:child_process');
 const fail = code => Object.assign(new Error(code), { code });
 const EMPTY = { hits: [], total: 0, exact: true };
 
@@ -12,9 +13,10 @@ function createSearch({ store, budgetMs = 450, hangMs = 5000, idleMs = 10 * 60 *
 
   function start() {
     if (thread) return thread;
-    const worker = new Worker(script, { resourceLimits: { maxOldGenerationSizeMb: 384 },
-      workerData: { testing }, stdout: true, stderr: true });
-    worker.unref();
+    // It needs no setting of the server, so it is given none of its keys.
+    const env = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP', 'NODE_ENV'].filter(k => process.env[k]).map(k => [k, process.env[k]]));
+    const worker = fork(script, testing ? ['testing'] : [], { execArgv: ['--max-old-space-size=384'], env, stdio: ['ignore', 'ignore', 'ignore', 'ipc'], windowsHide: true });
+    hold(worker, false);
     thread = { worker, ready: false };
     const mine = thread, lost = () => {
       if (thread !== mine) return;
@@ -31,6 +33,9 @@ function createSearch({ store, budgetMs = 450, hangMs = 5000, idleMs = 10 * 60 *
     worker.on('error', lost); worker.on('exit', lost);
     return thread;
   }
+  // It keeps the program alive only while somebody waits for an answer.
+  const hold = (worker, on) => { if (!worker) return; worker[on ? 'ref' : 'unref'](); worker.channel?.[on ? 'ref' : 'unref'](); };
+  const tell = (worker, message) => { if (worker?.connected) worker.send(message, () => {}); };   // a lost one is noticed by its exit
   function settle(error, value) {
     const job = running;
     running = null;
@@ -41,12 +46,14 @@ function createSearch({ store, budgetMs = 450, hangMs = 5000, idleMs = 10 * 60 *
     pump();
   }
   function pump() {
-    if (running || !queue.length) return;
+    if (running) return;
+    if (!queue.length) { hold(thread?.worker, false); return; }
     const t = start();
+    hold(t.worker, true);
     if (!t.ready) return;
     running = queue.shift();
-    running.timer = setTimeout(() => { const w = t.worker; thread = null; w.terminate(); settle(fail('SEARCH_BUSY')); }, budgetMs + hangMs);
-    t.worker.postMessage({ ...running.message, id: running.id });
+    running.timer = setTimeout(() => { const w = t.worker; thread = null; w.kill('SIGKILL'); settle(fail('SEARCH_BUSY')); }, budgetMs + hangMs);
+    tell(t.worker, { ...running.message, id: running.id });
   }
   function rest() {
     clearTimeout(idle);
@@ -66,16 +73,21 @@ function createSearch({ store, budgetMs = 450, hangMs = 5000, idleMs = 10 * 60 *
       if (!await store.has(userId)) return { ...EMPTY };
       await store.open(userId);   // the journal of the last writes stays readable for the thread
       for (let i = queue.length - 1; i >= 0; i--) if (queue[i].userId === userId && queue[i].message.type === 'search') queue.splice(i, 1)[0].no(fail('SEARCH_SUPERSEDED'));
-      if (running?.userId === userId && running.message.type === 'search') thread?.worker.postMessage({ type: 'cancel', id: running.id });
+      if (running?.userId === userId && running.message.type === 'search') tell(thread?.worker, { type: 'cancel', id: running.id });
       return push(userId, { type: 'search', file: store.fileOf(userId), q: q.trim(), lang, offset: from, limit: Math.min(50, Math.max(1, limit | 0 || 25)), budgetMs });
     },
-    // The dictionary takes a second to load: it is ready before the first question.
-    warm() { start(); rest(); },
+    // The dictionary and the names of the books take a second to load: they are ready before the first question.
+    async warm(userId) {
+      if (thread) { rest(); return false; }
+      start(); rest();
+      if (!userId || !await store.has(userId)) return false;
+      return push(userId, { type: 'warm', file: store.fileOf(userId) }).then(() => true, () => false);
+    },
     awake: () => !!thread,
     // Lets go of a file that is about to be removed.
     async drop(userId) { if (thread) await push(userId, { type: 'drop', file: store.fileOf(userId) }).catch(() => {}); },
     worker: () => start().worker,
-    async close() { clearTimeout(idle); const t = thread; thread = null; if (t) await t.worker.terminate(); settle(fail('SEARCH_BUSY')); }
+    async close() { clearTimeout(idle); const t = thread; thread = null; for (const job of queue.splice(0)) job.no(fail('SEARCH_BUSY')); settle(fail('SEARCH_BUSY')); if (t?.worker.pid && t.worker.exitCode === null && t.worker.signalCode === null) await new Promise(ok => { hold(t.worker, true); t.worker.once('exit', ok); t.worker.kill('SIGKILL'); }); }
   };
   return api;
 }

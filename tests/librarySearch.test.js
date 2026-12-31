@@ -87,10 +87,10 @@ test('знаки запроса, пустая и длинная строка н�
 test('после падения и зависания потока следующий запрос отвечает', async t => {
   const { ask, search } = await setup(t, [one('a', 'שלום עולם')], { hangMs: 300 });
   await ask('שלום');
-  search.worker().postMessage({ type: 'hang' });
+  search.worker().send({ type: 'hang' });
   await assert.rejects(ask('שלום'), { code: 'SEARCH_BUSY' });
   assert.equal((await ask('שלום')).total, 1);
-  await search.worker().terminate();
+  await new Promise(ok => { const w = search.worker(); w.ref(); w.once('exit', ok); w.kill('SIGKILL'); });
   assert.equal((await ask('שלום')).total, 1);
 });
 
@@ -143,4 +143,59 @@ test('подогретый, но не спрошенный поиск отдаё
   assert.equal(search.awake(), true);
   await new Promise(ok => setTimeout(ok, 400));
   assert.equal(search.awake(), false);
+});
+
+test('по словам названий отбираются все книги, которые нашла бы полная сверка', async () => {
+  const { plan, rank, reach } = await import('../public/js/knowledge/search.mjs');
+  const titles = ['ספר הגעגועים', 'הילדים והים', 'לילדים שבבית', 'סֵפֶר הַיָּם', 'ובספרים', 'התחלה חדשה', 'Книга тоски', 'Книги о море', 'Дети и книги', 'Ёлка для детей', 'שלום עליכם: כתבים', 'Hebrew reader 2024', 'מספר ימים בקיבוץ', 'הקיבוץ והכפר'];
+  const queries = ['ספר', 'ילד', 'дети', 'книга', 'книга дети', '"שלום עליכם"', 'סֵפֶר', 'ים', 'קיבוץ', 'елка', '2024', 'ספר ילדים', 'море', 'התחלה'];
+  let hits = 0;
+  for (const query of queries) for (const text of titles) {
+    const q = plan(query, 'ru'), keys = reach(text), chosen = q.parts.every(p => [...p.keys()].some(k => keys.has(k)));
+    if (rank(q, { text: '' }, { title: text })) { hits++; assert.ok(chosen, query + ' / ' + text); }
+  }
+  assert.ok(hits > 15, 'hits ' + hits);
+});
+
+test('названия большой библиотеки не разбираются заново при каждом вопросе', async t => {
+  const { plan, rank } = await import('../public/js/knowledge/search.mjs');
+  const name = i => `מחקר ${i} על החינוך, החברה והתרבות בישראל: עיונים במקורות היסטוריים, כרך ${i % 40}`;
+  const { ask } = await setup(t, Array.from({ length: 6000 }, (_, i) => one(String(i).padStart(4, '0'), 'טקסט', { title: name(i), titleRu: `Исследование ${i} об образовании, обществе и культуре Израиля` })));
+  const q = plan('горы', 'ru');
+  let whole = Infinity;
+  for (let k = 0; k < 3; k++) { const from = performance.now(); for (let i = 0; i < 6000; i++) rank(q, { text: '' }, { title: name(i) + `\nИсследование ${i} об образовании, обществе и культуре Израиля` }); whole = Math.min(whole, performance.now() - from); }
+  await ask('море');
+  const times = []; for (const w of ['горы', 'река', 'поле', 'небо', 'снег']) { const at = performance.now(); await ask(w); times.push(performance.now() - at); }
+  const best = Math.min(...times);
+  assert.ok(best < whole / 2, `${Math.round(best)} ms, every title again takes ${Math.round(whole)} ms`);
+  assert.equal((await ask('исследование 77 образование')).hits[0].titleRu.includes('77'), true);
+});
+
+test('подогрев открывает библиотеку человека до первого вопроса', async t => {
+  const { search } = await setup(t, [one('a', 'טקסט')]);
+  assert.equal(await search.warm('u1'), true);
+  assert.equal(await search.warm('u1'), false, 'already awake');
+  assert.equal(await search.warm('nobody'), false);
+});
+
+test('закрытый поиск не просыпается ради тех, кто ждал в очереди', async t => {
+  const { search, ask } = await setup(t, [one('a', 'טקסט')]);
+  const waiting = search.warm('u1'), asked = ask('טקסט').then(() => 'answered', e => e.code);
+  await new Promise(ok => setTimeout(ok, 5));
+  await search.close();
+  assert.equal(await asked, 'SEARCH_BUSY'); assert.equal(await waiting, false);
+  assert.equal(search.awake(), false);
+});
+
+test('остановка посреди чтения базы не роняет сервер', async t => {
+  const f = await people(t), lib = await f.store.open('u1');
+  for (const id of ['a', 'b', 'c']) await lib.putBook(book({ id, pages: 60 }));
+  // In a process of its own: what is checked is whether it survives.
+  const code = `const { createLibraryStore } = require('./mylibrary/store'), { createSearch } = require('./mylibrary/search');
+    (async () => { const store = createLibraryStore({ dir: process.argv[1] });
+      for (let i = 0; i < 8; i++) { const s = createSearch({ store }); await s.query('u1', { q: 'ספר' }); s.query('u1', { q: 'עמוד' }).catch(() => {}); await new Promise(ok => setTimeout(ok, i * 2)); await s.close(); }
+      await store.closeAll(); })();`;
+  const { spawn } = require('node:child_process'), path = require('node:path');
+  const codes = await Promise.all([1, 2, 3].map(() => new Promise(ok => spawn(process.execPath, ['-e', code, f.dir], { cwd: path.join(__dirname, '..'), stdio: 'ignore' }).on('exit', ok))));
+  assert.deepEqual(codes, [0, 0, 0]);
 });

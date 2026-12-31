@@ -47,9 +47,10 @@ function baseOf(t) {
 }
 
 // In a page of a book any word may carry a prefix. The rest of the word must be what the person asked for.
+const bound = /^(?:ו?ש?[בכלמה]|ו?ש|ו)/;
 function unprefixed(part, t) {
   if (t.bare.length < 4 || !hebrew.test(t.bare) || noPrefix.has(t.key)) return;
-  const prefix = t.bare.match(/^(?:ו?ש?[בכלמה]|ו?ש|ו)/)?.[0];
+  const prefix = t.bare.match(bound)?.[0];
   if (!prefix) return;
   for (let n = prefix.length; n > 0; n--) {
     const key = t.bare.slice(n);
@@ -69,6 +70,22 @@ export function terms(text) {
     if (base) out.add(base.key);
   }
   return [...out];
+}
+
+// Every key through which evaluate() can find a word of this text: the word, its base, the rest after a prefix.
+// Whoever has no key of some part of a question cannot match it, so long lists of names are read once.
+export function reach(text) {
+  const out = new Set();
+  for (const m of String(text ?? '').matchAll(words)) {
+    const t = token(m[0]);
+    out.add(t.key);
+    const base = baseOf(t);
+    if (base) out.add(base.key);
+    if (t.bare.length < 4 || !hebrew.test(t.bare) || noPrefix.has(t.key)) continue;
+    const prefix = t.bare.match(bound)?.[0];
+    for (let n = prefix ? prefix.length : 0; n > 0; n--) if (t.bare.length - n >= 3) out.add(t.bare.slice(n));
+  }
+  return out;
 }
 
 let expanded, ready;

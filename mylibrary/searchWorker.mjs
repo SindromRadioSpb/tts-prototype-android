@@ -1,10 +1,9 @@
-// Search over one person's books, off the server's main thread. The same matcher as the browser and the PC program
+// Search over one person's books, in a process of its own (see search.js). The same matcher as the browser and the PC program
 // (public/js/knowledge/search.mjs); FTS only picks the pages to look at. Nothing about a query is ever logged.
-import { parentPort, workerData } from 'node:worker_threads';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { inflateRawSync } from 'node:zlib';
-import { plan, rank, prepareSearch } from '../public/js/knowledge/search.mjs';
+import { plan, rank, reach, prepareSearch } from '../public/js/knowledge/search.mjs';
 
 const require = createRequire(import.meta.url);
 const sqlite3 = require('sqlite3');
@@ -33,6 +32,8 @@ async function open(file) {
   if (version !== entry.version || !entry.books) {
     entry.books = (await all(entry.db, 'SELECT id,sha,title,title_ru,author,author_ru FROM books ORDER BY title,id')).map(b => ({ ...b,
       names: [b.title, b.title_ru, b.author, b.author_ru].map(projection) }));
+    entry.words = new Map();   // a word of a name → the books that have it, in the order of the list
+    entry.books.forEach((b, i) => { for (const k of reach([b.title, b.title_ru, b.author, b.author_ru].join('\n'))) { const at = entry.words.get(k); if (at) at.push(i); else entry.words.set(k, [i]); } });
     entry.byId = new Map(entry.books.map(b => [b.id, b]));
     entry.version = version;
     entry.last = null;
@@ -49,15 +50,17 @@ function markIn(text, hit) {
   return [from, from + hit.end - hit.start];
 }
 
-function namesFound(books, q, query) {
+function namesFound({ books, words }, q, query) {
   const wanted = projection(query.replace(/["«»“”״]/g, '')).trim();
   if (!wanted) return [];
   const pointed = isMarked.test(query), literal = [], forms = [];
-  for (const b of books) {
+  // Only a book whose name has a word for every part of the question can match by its forms.
+  const parts = q.parts.map(p => new Set([...p.keys()].flatMap(k => words.get(k) || [])));
+  for (const [i, b] of books.entries()) {
     if (b.names.some(n => n.includes(wanted))) {
       if (pointed && ![b.title, b.title_ru, b.author, b.author_ru].some(v => v.normalize('NFKC').includes(query.normalize('NFKC')))) continue;
       literal.push({ book: b, field: b.names[0].includes(wanted) || b.names[1].includes(wanted) ? 'title' : 'author' });
-    } else {
+    } else if (parts.every(p => p.has(i))) {
       const hit = rank(q, { text: '' }, { title: b.title + '\n' + b.title_ru, author: b.author + '\n' + b.author_ru });
       if (hit) forms.push({ book: b, field: hit.field });
     }
@@ -120,7 +123,7 @@ async function search({ file, q: query, lang, offset, limit, budgetMs, id }) {
   [...hits].sort((a, b) => b[1].hit.score - a[1].hit.score || a[0] - b[0]).forEach(([key, h], k) => results.set(key, {
     score: 1.3 / (12 + k) + h.hit.score * 0.002 + (h.pointed ? POINTED_BONUS : 0),
     book: h.book, n: h.n, snippet: h.hit.snippet, mark: h.mark, start: h.hit.start, end: h.hit.end, field: 'text' }));
-  if (q.parts.length) namesFound(entry.books, q, query).forEach(({ book, field }, k) => {
+  if (q.parts.length) namesFound(entry, q, query).forEach(({ book, field }, k) => {
     const key = book.id * 65536, prior = results.get(key), score = 1.3 / (12 + k) + 0.018;
     if (prior) { prior.score = Math.max(prior.score, score); prior.field = field; }
     else results.set(key, { score, book, n: 0, snippet: null, mark: null, start: null, end: null, field });
@@ -134,17 +137,19 @@ function screen({ order, complete }, offset, limit) {
 }
 
 const cancelled = new Set();
-parentPort.on('message', async m => {
+const say = m => { if (process.connected) process.send(m, () => {}); };
+process.on('disconnect', () => process.exit());   // the server is gone
+process.on('message', async m => {
   if (m.type === 'cancel') { cancelled.add(m.id); return; }
-  if (m.type === 'hang' && workerData?.testing) for (;;); // the test of a stuck thread
+  if (m.type === 'hang' && process.argv[2] === 'testing') for (;;); // the test of a stuck thread
   if (m.type === 'drop') {
     const e = files.get(m.file); files.delete(m.file);
     if (e) await close(e.db);
-    parentPort.postMessage({ id: m.id, result: {} });
+    say({ id: m.id, result: {} });
     return;
   }
-  try { parentPort.postMessage({ id: m.id, result: await search(m) }); }
-  catch (e) { parentPort.postMessage({ id: m.id, error: String(e?.code || e?.name || 'ERROR').slice(0, 40) }); }
+  try { say({ id: m.id, result: m.type === 'warm' ? (await open(m.file), {}) : await search(m) }); }
+  catch (e) { say({ id: m.id, error: String(e?.code || e?.name || 'ERROR').slice(0, 40) }); }
   finally { cancelled.delete(m.id); }
 });
-parentPort.postMessage({ ready: true });
+say({ ready: true });
