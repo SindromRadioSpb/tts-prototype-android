@@ -95,15 +95,19 @@
   }
   function resolverMapsBuilder() {
     var alias = new Map(), cell = new Map(), formIdx = new Map(), rootAlias = new Map();
+    // All forms of a paradigm share its entry and, while a form belongs to it alone, its one-item list:
+    // an object and a list per form took ≈60 MB on a phone. Lists are therefore never changed in place.
+    var gloss, form;
+    var put = function (map, kk, one) { var list = map.get(kk); map.set(kk, list ? list.concat(one) : one); };
     var push = function (map, kk, par) {
-      if (!kk) return; if (!map.has(kk)) map.set(kk, []);
+      if (!kk) return;
       var list = map.get(kk);
-      if (!list.some(function (x) { return x.binyan === (par.binyan || "") && x.meaning === par.meaning; })) list.push({ binyan: par.binyan || "", pos: par.pos || "", meaning: par.meaning, pealim_id: par.pealim_id || null });
+      if (!list || !list.some(function (x) { return x.binyan === (par.binyan || "") && x.meaning === par.meaning; })) put(map, kk, gloss);
     };
     var pushForm = function (kk, par) {
-      if (!kk) return; if (!formIdx.has(kk)) formIdx.set(kk, []);
+      if (!kk) return;
       var list = formIdx.get(kk);
-      if (!list.some(function (x) { return x.pealim_id === par.pealim_id; })) list.push({ binyan: par.binyan || "", pos: par.pos || "", meaning: par.meaning || "", pealim_id: par.pealim_id || null, root: stripNiqqud(par.root) });
+      if (!list || !list.some(function (x) { return x.pealim_id === par.pealim_id; })) put(formIdx, kk, form);
     };
     var pushRoot = function (kk, par) {
       var r = stripNiqqud(par.root); if (!kk || !r) return;
@@ -113,6 +117,8 @@
     };
     var add = function (par) {
       if (!par) return;
+      gloss = [{ binyan: par.binyan || "", pos: par.pos || "", meaning: par.meaning, pealim_id: par.pealim_id || null }];
+      form = [{ binyan: par.binyan || "", pos: par.pos || "", meaning: par.meaning || "", pealim_id: par.pealim_id || null, root: stripNiqqud(par.root) }];
       if (par.meaning) { [par.root, par.lemma, par.form].forEach(function (k) { push(alias, stripNiqqud(k), par); }); }
       if (/noun|adjective|verb/.test(par.pos || "") && par.root) {
         [par.lemma, par.root, par.form].forEach(function (k) { pushRoot(stripNiqqud(k), par); });

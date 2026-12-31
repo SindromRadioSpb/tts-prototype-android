@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.1152";
+const CACHE_VERSION = "v3.11.1153";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -317,14 +317,14 @@ const PRECACHE_URLS = [
   "/js/dicta-autoparse-offer.js?v=781",
   "/js/learning-field-provenance.js?v=802",
   "/js/learning-bidi.js?v=1024",
-  "/js/reader-morph.js?v=1064",
+  "/js/reader-morph.js?v=1153",
   "/js/ru-forms.js?v=739",
   "/js/word-gloss.js?v=908",
   "/js/word-gloss-ai.js?v=1086",
   "/js/public-word-audio.js?v=453",
   "/js/corpus-place-parse.js?v=785",
   "/js/morph-host.js?v=807",
-  "/js/studio-morph.js?v=909",
+  "/js/studio-morph.js?v=1153",
   // BRR-P1-008d — Studio per-row word-karaoke driver (reuses ReaderMorph.tokenize for
   // offset parity with the server's SSML marks; timing sidecars are lazy, not precached).
   "/js/studio-karaoke.js",
@@ -389,7 +389,7 @@ const PRECACHE_URLS = [
   "/js/studio-media-package.js?v=796",
   "/js/material-open.js?v=815",
   "/js/material-save.js?v=1043",
-  "/js/studio-session.js?v=723",
+  "/js/studio-session.js?v=1153",
   "/js/studio-media-editor.js?v=628",
   "/js/studio-material-revision.js",
   "/js/studio-portable-learning-package.js?v=756",
@@ -475,9 +475,9 @@ const PRECACHE_URLS = [
   // i18n
   "/i18n/index.js",
   "/i18n/index.js?v=999",
-  "/i18n/locales/ru.js?v=1150",
-  "/i18n/locales/en.js?v=1150",
-  "/i18n/locales/he.js?v=1150",
+  "/i18n/locales/ru.js?v=1153",
+  "/i18n/locales/en.js?v=1153",
+  "/i18n/locales/he.js?v=1153",
   // Local DB layer (OPFS + wa-sqlite WASM glue)
   "/db/wa-sqlite.mjs",
   "/db/wa-sqlite.wasm",

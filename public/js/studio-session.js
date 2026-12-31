@@ -29,7 +29,25 @@
       return next;
     }
     function forget(id) {try{const last=parse(local.getItem(LAST));if(last&&String(last.textId)===String(id))local.removeItem(LAST);}catch(_){} }
-    return {bootstrap,read,write,remember,forget};
+    // A phone closes a page that takes too much memory and loads it again: the same heavy text would open and close
+    // it once more, round and round. After such an end the text waits for the person's own press.
+    // → {textId, times} of the text that waits, or null.
+    function guard(win,doc,clock=Date.now) {
+      const ALIVE='studio.alive.v1', SHORT=10*60000;
+      let held=null, state={at:clock(),beat:clock(),clean:false,times:0};
+      try {
+        const was=parse(tab.getItem(ALIVE)), session=read();
+        if(was&&!was.clean&&was.beat-was.at<SHORT&&clock()-was.beat<SHORT&&session&&['library','saved'].includes(session.mode)&&session.textId) {
+          held={textId:String(session.textId),times:(Number(was.times)||0)+1};state.times=held.times;tab.removeItem(SESSION);
+        }
+      }catch(_){}
+      const save=clean=>{state.beat=clock();state.clean=clean;if(state.beat-state.at>SHORT)state.times=0;try{tab.setItem(ALIVE,JSON.stringify(state));}catch(_){} };
+      const look=()=>save(doc.visibilityState!=='visible');
+      look();win.setInterval(look,5000);
+      win.addEventListener('pagehide',()=>save(true));win.addEventListener('pageshow',look);doc.addEventListener('visibilitychange',look);
+      return held;
+    }
+    return {bootstrap,read,write,remember,forget,guard};
   }
   return {create,keys:{SESSION,LAST,MIGRATED}};
 });

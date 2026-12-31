@@ -475,6 +475,7 @@
   // opens, so a material's first colours do not wait for it (it is built in slices).
   function warmWordEngine() {
     try {
+      if (window.__v3HeldText) return;   // the last text waits for a press: nothing to colour yet
       var gloss = window.WordGloss && window.WordGloss.enabled && window.WordGloss.enabled("studio", "Gloss");
       if ((wordStatusEnabled() || gloss) && window.ReaderMorph && window.ReaderMorph.warmEngine) window.ReaderMorph.warmEngine();
     } catch (_) {}
@@ -486,6 +487,12 @@
     refresh: refresh,
     wordStatusEnabled: wordStatusEnabled,
     wordStatusSet: wordStatusSet,
+    // After the page was closed twice in a row: the layers that need the whole dictionary go off,
+    // and their switches show it.
+    quiet: function () {
+      wordStatusSet(false);
+      if (window.WordGloss && window.WordGloss.setEnabled) ["Gloss", "Ribbon", "GlossAi"].forEach(function (what) { window.WordGloss.setEnabled("studio", what, false); });
+    },
     attachOnce: attachOnce,
     // wrap one row now (karaoke reuses the morph spans of the row it highlights)
     ensureRow: function (tr) { try { if (editModeOn()) return; ensureWork(); prepareRow(tr); } catch (_) {} },

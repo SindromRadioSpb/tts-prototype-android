@@ -115,6 +115,10 @@ test('загрузка видна на другом устройстве, пок
   await h.api.uploads.list('u1', scanId, [a, b].map((x, i) => ({ key: sha(i + 1), sha: x.sha, folder: '', meta: x.meta })));
   await h.api.uploads.book('u1', scanId, a.sha, { pages: a.pages });
   assert.deepEqual((await h.get('/home')).upload, { done: 1, total: 2 });
+  // Files are listed by portions: the sender says at once how many there are in all.
+  await h.api.uploads.list('u1', scanId, [{ key: sha(1), sha: a.sha, folder: '', meta: a.meta }], { total: 6503 });
+  assert.deepEqual((await h.get('/home')).upload, { done: 1, total: 6503 });
+  await assert.rejects(h.api.uploads.list('u1', scanId, [{ key: sha(1), sha: a.sha, folder: '', meta: a.meta }], { total: 'many' }), { code: 'LIST_INVALID' });
   await h.api.uploads.finish('u1', scanId, {});
   assert.equal((await h.get('/home')).upload, null);
 });

@@ -66,7 +66,7 @@ export function createUpload({ changed }) {
     changed();
   }
   async function put(mine, item, meta, book) {
-    const listed = { files: [{ key: item.key, sha: item.sha, folder: item.folder, meta }] };
+    const listed = { files: [{ key: item.key, sha: item.sha, folder: item.folder, meta }], total: mine.total || undefined };
     const { missing } = await post(mine, `/scans/${mine.scan}/files`, listed);
     mine.listed = true;
     if (missing.length) await sure(mine, () => send('PUT', `/scans/${mine.scan}/books/${item.sha}`, book, { signal: mine.abort.signal, timeout: 180000 }));
@@ -90,7 +90,7 @@ export function createUpload({ changed }) {
         batch.push({ ...item, sha: m.sha, key: await w.ask('key', { path: what.handle ? item.path : item.path + '#' + m.sha }) });
       }
       if (!batch.length) continue;
-      const missing = new Set((await post(mine, `/scans/${mine.scan}/files`, { files: batch.map(b => ({ key: b.key, sha: b.sha, folder: b.folder })) })).missing);
+      const missing = new Set((await post(mine, `/scans/${mine.scan}/files`, { total: mine.total, files: batch.map(b => ({ key: b.key, sha: b.sha, folder: b.folder })) })).missing);
       if (batch.some(b => !missing.has(b.sha))) mine.listed = true;
       for (const b of batch) if (missing.has(b.sha) && !shas.has(b.sha)) { shas.add(b.sha); wanted.push(b); } else step(mine);
       // New books are read as soon as they are found: the first ones are on the shelves long before the folder ends.

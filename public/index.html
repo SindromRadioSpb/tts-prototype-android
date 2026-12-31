@@ -13900,8 +13900,8 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 </div>
 
 <!-- i18n: locales + core module (must load before main script) -->
-<script src="/i18n/locales/ru.js?v=1150"></script>
-<script id="lpOptionalLocales" data-en="/i18n/locales/en.js?v=1150" data-he="/i18n/locales/he.js?v=1150">
+<script src="/i18n/locales/ru.js?v=1153"></script>
+<script id="lpOptionalLocales" data-en="/i18n/locales/en.js?v=1153" data-he="/i18n/locales/he.js?v=1153">
   // Existing callers translate synchronously during boot. Insert the saved language
   // at this parser position so it is ready before those callers execute.
   try {
@@ -13992,7 +13992,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <script src="/js/learning-field-provenance.js?v=802"></script>
 <script src="/js/learning-targets.js?v=804"></script>
 <script src="/js/learning-bidi.js?v=1024"></script>
-<script src="/js/reader-morph.js?v=1064"></script>
+<script src="/js/reader-morph.js?v=1153"></script>
 <!-- Слой слов Ф1: подстрочник + лента слов (общий для Студии и Зала). -->
 <script src="/js/word-gloss.js?v=908"></script>
 <!-- Слой слов Ф3: перевод слов в контексте (Gemini, опция). -->
@@ -14087,7 +14087,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <script src="/js/benyehuda-learning-niqqud.js?v=734"></script>
 <script src="/js/benyehuda-learning-niqqud-manifest.js?v=734"></script>
 <script src="/js/material-save.js?v=1043"></script>
-<script src="/js/studio-session.js?v=723"></script>
+<script src="/js/studio-session.js?v=1153"></script>
 <script src="/js/studio-media-package.js?v=796"></script>
 <script src="/js/studio-media-editor.js?v=628"></script>
 <script src="/js/studio-material-revision.js"></script>
@@ -14132,7 +14132,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
      same fail-closed projector before the Studio adapter; no word_study dual-write. -->
 <script src="/js/lexical-resolution-core.js"></script>
 <script src="/js/lexical-resolution-service.js?v=802"></script>
-<script src="/js/studio-morph.js?v=909"></script>
+<script src="/js/studio-morph.js?v=1153"></script>
 
 <!-- W2-S5a Studio Ingest captions/video deps — pure, no cross-deps between the two, but BOTH
      must load before studio-import.js (calls CaptionsParse.parse/StudioYtPlayer.*) and before
@@ -14221,7 +14221,7 @@ async function v3EnsureApkgExport() {
     // tests/i18n.smoke.js (Suite 10) валит сборку при расхождении.
     // Потребители: stale-tab guard транскрипции (studio-import.js), штамп
     // провенанса asr.codeVersion, source_client_version синка (cloud-sync.js).
-    window.APP_VERSION = "3.11.1152";
+    window.APP_VERSION = "3.11.1153";
 
     // ── LOCAL MODE (OPFS storage on device) ───────────────────────────────────
     // D5 kill switch: if a previous /api/client-config response stashed
@@ -14274,8 +14274,7 @@ async function v3EnsureApkgExport() {
                 window.__v3AppVersion = String(j.version);
                 const fv = document.getElementById('appFooterVersion');
                 if (fv) fv.textContent = 'v' + window.__v3AppVersion;
-                const av = document.getElementById('v3AboutVersion');
-                if (av) av.textContent = window.__v3AppVersion;
+                if (typeof v3AboutRefreshUpdateStatus === 'function') v3AboutRefreshUpdateStatus();
               } catch (_) {}
             }
           })
@@ -14454,6 +14453,7 @@ async function v3ToggleLearningNiqqud() {
 }
 const v3SessionStore = StudioSession.create(localStorage, sessionStorage);
 v3SessionStore.bootstrap();
+const v3HeldText = window.__v3HeldText = v3SessionStore.guard(window, document);
 function v3RememberOpenedMaterial(textId, opts) {
   if (!(opts && (opts.fromRestore || opts.origin === "restore"))) v3SessionStore.remember(textId);
 }
@@ -14727,7 +14727,7 @@ v3IdeLoadState();
 const classicSt = (typeof v3SessionGet === "function") ? v3SessionGet() : null;
 const sessionTextId = classicSt && (classicSt.mode === "library" || classicSt.mode === "saved") && classicSt.textId
   ? String(classicSt.textId) : null;
-const restoreTextId = fromClassicTextId ? String(fromClassicTextId) : (sessionTextId || v3IdeState.activeTextId);
+const restoreTextId = fromClassicTextId ? String(fromClassicTextId) : (sessionTextId || (window.__v3HeldText ? null : v3IdeState.activeTextId));
 if (restoreTextId && String(v3IdeState.activeTextId || "") !== String(restoreTextId)) {
   v3IdeState.activeTextId = String(restoreTextId);
   v3IdeState.selectedRowIdx = null;
@@ -52543,6 +52543,29 @@ async function v3NotesDelete() {
 // bind once
 initRowUxDelegatesOnce();
 
+// The last text waits for a press after the phone closed the page (StudioSession.guard).
+function v3ShowHeldText(held) {
+  const light = held.times > 1, box = document.createElement("div");
+  box.id = "v3HeldText"; box.setAttribute("role", "status");
+  box.style.cssText = "margin:12px;padding:12px 14px;border-radius:10px;border:1px solid var(--theme-border-strong,#b9a98a);background:var(--theme-surface,#fffaf0);color:var(--theme-text-primary,#1f2937);display:flex;flex-wrap:wrap;gap:10px;align-items:center;font-size:15px;line-height:1.4;";
+  const text = document.createElement("span");
+  text.style.flex = "1 1 220px"; text.textContent = t(light ? "app.heldTextLight" : "app.heldText");
+  const open = document.createElement("button");
+  open.type = "button"; open.className = "btn-primary"; open.style.minHeight = "44px"; open.textContent = t("app.heldTextOpen");
+  open.addEventListener("click", () => {
+    box.remove(); window.__v3HeldText = null;
+    // The colours of words and the line under them need the whole dictionary in memory.
+    if (light) try { if (window.StudioMorph && StudioMorph.quiet) StudioMorph.quiet(); } catch (_) {}
+    const opts = { openMode: "resume", resume: true };
+    Promise.resolve(v3IdeModeEnabled() ? v3IdeOpenTextInCenter(held.textId, undefined, undefined, opts) : v3LibraryOpenText(held.textId, opts))
+      .catch((e) => console.warn("held text", e));
+  });
+  box.append(text, open);
+  const card = document.getElementById("main-card"), center = document.getElementById("v3IdeCenterContent");
+  if (v3IdeModeEnabled() && center) center.prepend(box);
+  else if (card && card.parentNode) card.parentNode.insertBefore(box, card); else document.body.prepend(box);
+}
+
 // Restore last opened Library/Dashboard text after the DOM is ready (F5).
 // Do not wait for window.load: a slow font, image, or third-party resource must
 // not leave the compatible Studio shell without its saved card and media.
@@ -52566,6 +52589,8 @@ try {
   } catch (e) {
     console.warn("[NAV-DEEPLINK] Boot error (non-fatal, continue with session restore):", e);
   }
+
+  if (v3HeldText) v3ShowHeldText(v3HeldText);
 
   if (v3StudioCatalogRoute()) {
     window.__v3_restoreOnLoadRan = true;
@@ -53245,7 +53270,7 @@ document.addEventListener("i18n:changed", function () {
       <div class="v3-about-row">
         <div class="v3-about-label" data-i18n="about.versionLabel">Версия</div>
         <div class="v3-about-value" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          <span id="v3AboutVersion">3.0.0</span>
+          <span id="v3AboutVersion"></span>
           <span id="v3AboutUpdateStatus"></span>
         </div>
       </div>
@@ -53303,14 +53328,39 @@ document.addEventListener("i18n:changed", function () {
   function v3AboutRefreshUpdateStatus() {
     const statusEl = document.getElementById("v3AboutUpdateStatus");
     if (!statusEl) return;
+    // The version of the page that is open, not of the server: with the server's one here an old page
+    // looked up to date while the footer spoke of a newer version (owner, 2026-12-31).
+    const versionEl = document.getElementById("v3AboutVersion");
+    if (versionEl) versionEl.textContent = window.APP_VERSION;
     const waiting = window.__v3WaitingWorker;
-    if (waiting) {
+    if (waiting || (window.__v3AppVersion && window.__v3AppVersion !== window.APP_VERSION)) {
       statusEl.innerHTML =
         '<span style="color:#1B4FB8;font-size:12px;font-weight:600;">→ Доступно обновление</span>' +
         ' <button onclick="window.__v3ApplyUpdate()" style="padding:3px 10px;background:#1B4FB8;color:#fff;border:0;border-radius:4px;font-size:11.5px;font-weight:600;cursor:pointer;">Обновить</button>';
     } else {
       statusEl.innerHTML = '<span style="color:#16a34a;font-size:12px;">✓ Актуальная</span>';
     }
+  }
+
+  // → true when a newer worker has been installed and took over; its activation removes the old caches.
+  async function v3InstallLatest() {
+    if (!("serviceWorker" in navigator)) return false;
+    const reached = (worker, states, ms) => new Promise((done) => {
+      const look = () => { if (states.includes(worker.state)) { clearTimeout(timer); worker.removeEventListener("statechange", look); done(); } };
+      const timer = setTimeout(() => { worker.removeEventListener("statechange", look); done(); }, ms);
+      worker.addEventListener("statechange", look); look();
+    });
+    try {
+      const reg = await navigator.serviceWorker.getRegistration("/");
+      if (!reg || !reg.active) return false;
+      await Promise.race([reg.update().catch(() => {}), new Promise((done) => setTimeout(done, 10000))]);
+      const next = reg.installing || reg.waiting;
+      if (!next) return false;
+      await reached(next, ["installed", "activating", "activated", "redundant"], 40000);
+      if (next.state === "installed") next.postMessage({ type: "SKIP_WAITING" });
+      await reached(next, ["activated", "redundant"], 8000);
+      return next.state === "activated";
+    } catch (_) { return false; }
   }
 
   function v3AboutOpen() {
@@ -53325,8 +53375,7 @@ document.addEventListener("i18n:changed", function () {
           .then((j) => {
             const v = (j && j.version) || "3.0.0";
             window.__v3AppVersion = v;
-            const el = document.getElementById("v3AboutVersion");
-            if (el) el.textContent = v;
+            v3AboutRefreshUpdateStatus();
             const fv = document.getElementById("appFooterVersion");
             if (fv) fv.textContent = "v" + v;
           }).catch(() => {});
@@ -53350,8 +53399,11 @@ document.addEventListener("i18n:changed", function () {
           Promise.resolve(p).catch(() => {}),
           new Promise((res) => setTimeout(res, ms)),
         ]);
-        const hardReload = setTimeout(() => { try { location.reload(); } catch (_) {} }, 6000);
+        const hardReload = setTimeout(() => { try { location.reload(); } catch (_) {} }, 60000);
         try {
+          // A newer release first. Unregistering alone brings the old worker back to life while another tab of
+          // the site is open: the page then offered the new version for ever and this button did not help.
+          if (await v3InstallLatest()) { clearTimeout(hardReload); location.reload(); return; }
           if ("serviceWorker" in navigator) {
             await withTimeout((async () => {
               const regs = await navigator.serviceWorker.getRegistrations();

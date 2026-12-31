@@ -87,7 +87,7 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
     (err, req, res, next) => answer(res, fail(err.type === 'entity.too.large' ? 'BOOK_TOO_LARGE' : 'BOOK_INVALID'))];
 
   route('post', '/scans', upload, (user, req) => uploads.begin(user, req.body || {}, req.library));
-  route('post', '/scans/:id/files', upload, (user, req) => uploads.list(user, req.params.id, req.body?.files, req.library));
+  route('post', '/scans/:id/files', upload, (user, req) => uploads.list(user, req.params.id, req.body?.files, { ...req.library, total: req.body?.total }));
   route('put', '/scans/:id/books/:sha', upload, async (user, req) => {
     if (!Buffer.isBuffer(req.body)) throw fail('BOOK_INVALID');
     return unpack(req.body, book => uploads.book(user, req.params.id, req.params.sha, book, req.library));
