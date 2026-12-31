@@ -338,6 +338,8 @@ def send_originals(folder, site, key, progress=lambda _: None, stop=None, unlist
         say(len(order))
         with ThreadPoolExecutor(SENDERS) as pool:
             def one(sha):
+                if stop.is_set():   # the thousands still in the queue are not read any more
+                    raise Stopped('cloudStopped')
                 try:
                     return _send_file(rows[sha], missing[sha], ask, stop)
                 except CloudError as e:

@@ -251,6 +251,28 @@ async function installed(browser, engine) {
   await context.close();
 }
 
+// A new version waits for a press here as well; the open book is not covered by the offer.
+async function update(browser, engine) {
+  const { p, context } = await device(browser);
+  await p.addInitScript(() => {
+    if (sessionStorage.getItem('updated')) return;
+    const sw = new EventTarget(), reg = new EventTarget();
+    sw.controller = {}; sw.getRegistration = async () => reg; reg.update = async () => { window.asked = (window.asked || 0) + 1; };
+    window.arrive = () => { reg.installing = Object.assign(new EventTarget(), { state: 'installed' }); reg.dispatchEvent(new Event('updatefound')); reg.waiting = { postMessage: m => { if (m.type === 'SKIP_WAITING') { sessionStorage.setItem('updated', '1'); sw.dispatchEvent(new Event('controllerchange')); } } }; reg.installing.dispatchEvent(new Event('statechange')); };
+    Object.defineProperty(navigator, 'serviceWorker', { value: sw, configurable: true });
+  });
+  await p.goto(srv.base + '/knowledge.html'); await home(p);
+  assert.equal(await p.isVisible('#libUpdate'), false);
+  await p.evaluate(() => window.arrive()); await p.waitForSelector('#libUpdate button');
+  assert.match(await p.textContent('#libUpdate'), /Вышла новая версия/); await fits(p, 'update'); await shot(p, engine + '-17-update');
+  assert.ok((await p.locator('#libUpdate button').boundingBox()).height >= 44);
+  await p.evaluate(sha => { location.hash = 'b/' + sha; }, A.sha); await p.waitForSelector('.lib-page p'); assert.equal(await p.isVisible('#libUpdate'), false);
+  await p.goBack(); await home(p); await p.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await p.waitForFunction(() => window.asked > 0);
+  await Promise.all([p.waitForNavigation(), p.click('#libUpdate button')]); await home(p);
+  assert.equal(await p.isVisible('#libUpdate'), false);
+  await context.close();
+}
+
 // One press → the helper's real channel → the lesson in the Room → half of it read → the next part → back to the place in the book.
 async function order(browser, engine) {
   if (engine !== engines[0]) return;
@@ -361,7 +383,7 @@ async function main() {
       await filled;
       const run = async (name, step) => { if (only && !only.includes(name)) return; const at = Date.now(); try { await step(browser, engine); console.log('ok', engine, name, Date.now() - at + ' ms'); } catch (e) { problems.push(`${engine} ${name}: ${e.message.slice(0, 500)} ${e.stack.split('\n').find(l => l.includes('my-library-smoke')) || ''}`); } };
       // Reading places belong to one account, so the two engines take turns at the step that moves them.
-      await Promise.all([run('looks', looks), run('word', word), run('doors', doors), run('computer', computer), run('whole', whole), run('installed', installed), run('order', order), run('away', away), run('rules', rules), places = places.then(() => run('reading', reading)).then(() => run('original', original))]);
+      await Promise.all([run('looks', looks), run('word', word), run('doors', doors), run('update', update), run('computer', computer), run('whole', whole), run('installed', installed), run('order', order), run('away', away), run('rules', rules), places = places.then(() => run('reading', reading)).then(() => run('original', original))]);
     } finally { await browser.close(); }
   }));
   if (problems.length) throw Error([...new Set(problems)].join('\n'));

@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.1154";
+const CACHE_VERSION = "v3.11.1155";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -237,10 +237,10 @@ const PRECACHE_URLS = [
   "/css/lexical-resolution.css?v=6",
   // «Моя библиотека»: the last opened books are on the device, so the screen itself must open without a network too
   "/knowledge.html",
-  "/css/my-library.css?v=1150",
+  "/css/my-library.css?v=1155",
   "/js/knowledge/paragraphs.mjs",
   "/js/knowledge/cloud/boot.js?v=1150",
-  "/js/knowledge/cloud/app.mjs?v=1150",
+  "/js/knowledge/cloud/app.mjs?v=1155",
   "/js/knowledge/cloud/dom.mjs",
   "/js/knowledge/cloud/strings.mjs",
   "/js/knowledge/cloud/api.mjs",

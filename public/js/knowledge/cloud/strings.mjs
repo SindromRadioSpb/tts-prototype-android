@@ -41,6 +41,8 @@ consentTitle|Книги хранятся в вашем аккаунте|Your boo
 consentText|Хранение текстов в аккаунте сейчас выключено. Включите его, и книги будут открываться на всех ваших устройствах. Видите их только вы.|Keeping texts in your account is turned off. Turn it on and your books will open on all your devices. Only you can see them.|שמירת טקסטים בחשבון כבויה כעת. הפעילו אותה והספרים ייפתחו בכל המכשירים שלכם. רק אתם רואים אותם.
 consentButton|Включить хранение текстов в аккаунте|Keep texts in my account|הפעלת שמירת טקסטים בחשבון
 offline|Нет сети. Доступны последние открытые книги.|You are offline. Recently opened books are available.|אין חיבור. הספרים האחרונים שנפתחו זמינים.
+newVersion|Вышла новая версия приложения.|A new version of the app is ready.|יש גרסה חדשה של האפליקציה.
+update|Обновить|Update|עדכון
 needNet|Нужен интернет|Internet connection needed|נדרש חיבור לאינטרנט
 failed|Не получилось загрузить. Проверьте связь и попробуйте ещё раз.|Could not load. Check your connection and try again.|הטעינה נכשלה. בדקו את החיבור ונסו שוב.
 retry|Повторить|Try again|לנסות שוב

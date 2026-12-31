@@ -7,7 +7,7 @@
 .lib-page-body *, .lib-page-body *::before { box-sizing: border-box; }
 .lib-page-body [hidden] { display: none !important; }
 :where(#lib, .lib-dialog) :where(h2, p) { margin: 0; }
-:where(#lib, .lib-head, .lib-dialog) :where(button, input, select) { font: inherit; color: inherit; }
+:where(#lib, .lib-head, .lib-update, .lib-dialog) :where(button, input, select) { font: inherit; color: inherit; }
 :where(#lib, .lib-dialog) :where(a) { color: inherit; }
 .lib-page-body :focus-visible { outline: 2px solid var(--lp-focus); outline-offset: 2px; }
 
@@ -16,6 +16,10 @@
 #lib { max-width: 1192px; margin: 0 auto; padding: 26px 16px 40px; }
 #lib[aria-busy="true"] { min-height: 60vh; }
 .lib-banner { max-width: 1160px; margin: 22px auto 0 !important; padding: 10px 16px; background: var(--lp-warn-soft); color: var(--lp-warn); font-weight: 600; border-radius: var(--lp-r-m); width: calc(100% - 32px); }
+
+.lib-update { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.lib-update .lib-key { flex: none; }
+.lib-update[hidden], .lib-open-book .lib-update { display: none; }
 
 /* ── buttons ── */
 .lib-key, .lib-quiet, .lib-danger { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 46px; padding: 8px 18px; border-radius: 12px 10px 13px 11px; cursor: pointer; text-decoration: none; font-weight: 700; text-align: center; }

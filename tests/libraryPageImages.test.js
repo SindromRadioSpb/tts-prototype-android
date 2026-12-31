@@ -113,8 +113,8 @@ test('forget убирает картинки человека, даже рису
   assert.equal(h.files().length, 2);
 });
 
-const poppler = spawnSync('pdftoppm', ['-v']).status === 0;
-test('настоящая отрисовка: страница, повреждённый файл, файл под паролем', { skip: !poppler && 'pdftoppm не установлен' }, async t => {
+const poppler = spawnSync('pdftocairo', ['-v']).status === 0;
+test('настоящая отрисовка: страница, повреждённый файл, файл под паролем', { skip: !poppler && 'pdftocairo не установлен' }, async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lp-poppler-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const objects = ['<</Type/Catalog/Pages 2 0 R>>', '<</Type/Pages/Kids[3 0 R]/Count 1>>', '<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 300]/CropBox[0 0 200 200]>>'];
   let body = '%PDF-1.4\n'; const at = objects.map((o, i) => { const p = body.length; body += `${i + 1} 0 obj${o}endobj\n`; return p; });

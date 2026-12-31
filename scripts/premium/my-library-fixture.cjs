@@ -25,7 +25,7 @@ const cp = require("node:child_process"), zlib = require("node:zlib"), pfs = req
 const some = folder ? pfs.readdirSync(folder).filter(f => f.endsWith(".jpg")).sort() : [];
 const chunk = (type, data) => { const b = Buffer.concat([Buffer.from(type), data]), c = Buffer.alloc(4), l = Buffer.alloc(4); l.writeUInt32BE(data.length); c.writeUInt32BE(zlib.crc32(b)); return Buffer.concat([l, b, c]); };
 cp.execFile = (file, args, options, done) => {
-  if (file !== "pdftoppm") return real(file, args, options, done);
+  if (file !== "pdftocairo") return real(file, args, options, done);
   const n = Number(args[args.indexOf("-f") + 1]), out = args.at(-1) + ".jpg", w = 1000 + n, h = 1400, head = Buffer.alloc(13);
   if (n === 5) { setImmediate(done, new Error("broken page")); return { pid: 0 }; }
   head.writeUInt32BE(w, 0); head.writeUInt32BE(h, 4); head.set([8, 0, 0, 0, 0], 8);
