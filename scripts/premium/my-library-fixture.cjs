@@ -86,10 +86,10 @@ process.on("message", async m => {
     return async (url, body = {}) => (await fetch(base + '/api/news/editor/library-orders' + url, { method: 'POST', headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json' }, body: JSON.stringify(body) })).json();
   }
   // One portion made as dot makes it. `skip`: numbers of lines left out.
-  async function make(ask, { skip = [], reason = 'Колонтитул повторяется на каждой странице' } = {}) {
+  async function make(ask, { skip = [], reason = 'Колонтитул повторяется на каждой странице', change = r => r } = {}) {
     const { order } = await ask('/next');
     if (!order) return null;
-    const rows = order.lines.filter(l => !skip.includes(l.i)).map(l => { const he = l.text ?? 'שורה מן התמונה'; return { src: [l.i], he_plain: he, he_niqqud: /[א-ת]/.test(he) ? he.replace(/([א-ת])(?=[א-ת])/, '$1ָ') : he, translit: 'x', translit_ru: 'х', ru: 'Строка урока ' + (l.i + 1), glosses: (he.match(/[א-ת\u05b0-\u05c7"'׳״]+/g) || []).map(() => ({ gloss: 'слово' })) }; });
+    const rows = order.lines.filter(l => !skip.includes(l.i)).map(l => { const he = l.text ?? 'שורה מן התמונה'; return { src: [l.i], he_plain: he, he_niqqud: /[א-ת]/.test(he) ? he.replace(/([א-ת])(?=[א-ת])/, '$1ָ') : he, translit: 'x', translit_ru: 'х', ru: 'Строка урока ' + (l.i + 1), glosses: (he.match(/[א-ת\u05b0-\u05c7"'׳״]+/g) || []).map(() => ({ gloss: 'слово' })) }; }).map(change);
     for (let from = 0; from < order.lines.length; from += 40) {
       const to = Math.min(order.lines.length, from + 40) - 1, within = x => x >= from && x <= to, left = skip.filter(within), part = rows.filter(r => within(r.src[0]));
       const give = () => ask(`/${order.order_id}/parts`, { src_from: from, src_to: to, rows: part, skipped: left.length ? [{ src: left, reason }] : [] });

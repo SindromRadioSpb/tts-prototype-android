@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.1155";
+const CACHE_VERSION = "v3.11.1156";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -185,14 +185,14 @@ const PRECACHE_URLS = [
   "/css/pronunciation.css",
   "/js/pronunciation-lab.js",
   "/js/pronunciation-entry.js",
-  "/js/fresh-media-hall-view.mjs?v=2",
+  "/js/fresh-media-hall-view.mjs?v=1156",
   "/js/fresh-media-studio-client.mjs?v=1",
   "/js/fresh-media-native-source.js?v=1",
-  "/js/fresh-media-cold-link.js?v=1",
+  "/js/fresh-media-cold-link.js?v=1156",
   "/db/fresh-media-hall-session.mjs?v=1",
   "/db/fresh-media-snapshot.mjs?v=1",
   "/db/fresh-media-receipt.mjs?v=1",
-  "/js/library-ui.js?v=1150",
+  "/js/library-ui.js?v=1156",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-reader.js?v=912",
@@ -206,7 +206,7 @@ const PRECACHE_URLS = [
   "/css/news.css?v=952",
   "/js/atlas-progress-export.js?v=876",
   "/js/atlas-edition.js?v=941",
-  "/js/corpus-registry.js?v=1025",
+  "/js/corpus-registry.js?v=1156",
   "/js/course-hebrew.js?v=854",
   "/js/course-checker.js?v=861",
   "/js/course-format.js?v=861",
@@ -222,8 +222,7 @@ const PRECACHE_URLS = [
   "/js/course-review-reader.js?v=861",
   "/js/course-reader.js?v=861",
   "/css/course-reader.css?v=859",
-  "/js/room-b6-core.js?v=971",
-  "/js/room-b6-core.js?v=1026",
+  "/js/room-b6-core.js?v=1156",
   "/js/learning-compass-core.js",
   "/js/learning-compass-ingredients.js",
   "/js/learning-compass-worker.js",
@@ -237,10 +236,10 @@ const PRECACHE_URLS = [
   "/css/lexical-resolution.css?v=6",
   // «Моя библиотека»: the last opened books are on the device, so the screen itself must open without a network too
   "/knowledge.html",
-  "/css/my-library.css?v=1155",
+  "/css/my-library.css?v=1156",
   "/js/knowledge/paragraphs.mjs",
   "/js/knowledge/cloud/boot.js?v=1150",
-  "/js/knowledge/cloud/app.mjs?v=1155",
+  "/js/knowledge/cloud/app.mjs?v=1156",
   "/js/knowledge/cloud/dom.mjs",
   "/js/knowledge/cloud/strings.mjs",
   "/js/knowledge/cloud/api.mjs",
@@ -304,6 +303,8 @@ const PRECACHE_URLS = [
   "/js/personal-corrections.js?v=1040",
   "/js/assistant-studio.js?v=1150",
   "/js/study-books.js?v=1156",
+  "/js/study-books-ui.js?v=1156",
+  "/css/study-books.css?v=1156",
   "/css/assistant-studio.css?v=1099",
   "/js/dot-corpora-owner.js?v=946",
   "/js/publication-center.js?v=520",
@@ -316,7 +317,7 @@ const PRECACHE_URLS = [
   // BRR-P1-011 — Reading-Room light morphology-on-tap (reuses the three loaders above;
   // the 3.3 MB Pealim dataset itself stays lazy via the inflection runtime cache).
   "/js/dicta-lexicon.js?v=769",
-  "/js/dicta-enrich.js?v=781",
+  "/js/dicta-enrich.js?v=1156",
   "/js/dicta-autoparse-offer.js?v=781",
   "/js/learning-field-provenance.js?v=802",
   "/js/learning-bidi.js?v=1024",
@@ -388,7 +389,7 @@ const PRECACHE_URLS = [
   "/js/material-revision-repository.js?v=783",
   "/js/portable-learning-package-core.js?v=742",
   "/js/import-center-core.js?v=527",
-  "/js/portable-learning-package-repository.js?v=802",
+  "/js/portable-learning-package-repository.js?v=1156",
   "/js/studio-media-package.js?v=796",
   "/js/material-open.js?v=815",
   "/js/material-save.js?v=1043",
@@ -478,9 +479,9 @@ const PRECACHE_URLS = [
   // i18n
   "/i18n/index.js",
   "/i18n/index.js?v=999",
-  "/i18n/locales/ru.js?v=1153",
-  "/i18n/locales/en.js?v=1153",
-  "/i18n/locales/he.js?v=1153",
+  "/i18n/locales/ru.js?v=1156",
+  "/i18n/locales/en.js?v=1156",
+  "/i18n/locales/he.js?v=1156",
   // Local DB layer (OPFS + wa-sqlite WASM glue)
   "/db/wa-sqlite.mjs",
   "/db/wa-sqlite.wasm",
@@ -522,7 +523,7 @@ const PRECACHE_URLS = [
   "/grammar/grammar.css?v=1138",
   "/chatgpt/materials.js?v=1094",
   "/chatgpt/studio-picker.js?v=1094",
-  "/db/local-db.js?v=1086",
+  "/db/local-db.js?v=1156",
   "/js/nakdan-derived-core.js",
   "/db/migrations.js?v=1086",
   "/db/tag.js",

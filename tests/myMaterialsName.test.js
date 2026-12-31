@@ -19,7 +19,7 @@ test("outside the Reading Room no Russian string calls the saved cards «биб�
   (function walk(o, p) {
     for (const [k, v] of Object.entries(o)) {
       const key = p ? p + "." + k : k;
-      if (typeof v === "string") { if (/библиотек/i.test(v) && !/^(room|discovery|phoneDownload)\./.test(key)) bad.push(key + " = " + v); }
+      if (typeof v === "string") { if (/библиотек/i.test(v) && !/^(room|discovery|phoneDownload|studyBooks)\./.test(key)) bad.push(key + " = " + v); }
       else if (v && typeof v === "object") walk(v, key);
     }
   })(ru, "");

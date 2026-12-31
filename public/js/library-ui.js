@@ -9,7 +9,7 @@ import '/js/material-open.js?v=815';
 //
 // i18n globals (window.t / applyI18n / appSetLocale) come from i18n/index.js,
 // loaded before this module; <html dir> flips to rtl for Hebrew automatically.
-import * as localDbRaw from '/db/local-db.js?v=1086';
+import * as localDbRaw from '/db/local-db.js?v=1156';
 // O-020: while the canon imports in the background, its long transaction owns the DB worker, and
 // any other BEGIN fails («cannot start a transaction within a transaction» — measured: opening a
 // text then failed for good). Room writes wait for the import; reads and the import itself go
@@ -33,9 +33,9 @@ const localDb = new Proxy(localDbRaw, {
 });
 import * as readerCore from '/js/reader-core.js?v=1024';
 import { scheduleRowWork } from '/js/reader-row-work.js?v=935';
-import { CORPORA, CAPABILITY_BADGES, corpusById } from '/js/corpus-registry.js?v=1025';
+import { CORPORA, CAPABILITY_BADGES, corpusById } from '/js/corpus-registry.js?v=1156';
 import { adaptBenYehudaItem, adaptMyTextItem, adaptGroupCorpusItem, adaptPublicCorpusItem, learningSignals } from '/js/corpus-item-presenter.js?v=877';
-import * as roomB6 from '/js/room-b6-core.js?v=1026';
+import * as roomB6 from '/js/room-b6-core.js?v=1156';
 
 // Studio exposes the same adapter for repository-backed media bindings. Room
 // reuses it read-only so exact timing survives a cold open without duplicating
@@ -804,7 +804,7 @@ function roomCurrentPresentationState(overrides = {}) {
     v: 1, surface, corpus, mode: corpusBrowseMode,
     drill: { level: corpusNav.level || 'home', eraId: corpusNav.era || '', authorId: roomAuthorId(corpusNav.author), workId: '' },
     filters: sourceFilters, visible: ROOM_BROWSE_PAGE, page: Math.floor(Number(sourceFilters.start || 0) / ROOM_BROWSE_PAGE) + 1,
-    anchor: overrides.anchor || (String(corpus).startsWith('course:') && roomCoursePosition) || (String(corpus).startsWith('atlas:') && roomAtlasPosition) || { itemId: readerOpen ? String(readerTextId) : '', rowIndex: 0 },
+    anchor: overrides.anchor || (String(corpus).startsWith('course:') && roomCoursePosition) || (String(corpus).startsWith('atlas:') && roomAtlasPosition) || (corpus === 'studybooks' && !readerOpen && { bookSha: roomStudySha || '' }) || { itemId: readerOpen ? String(readerTextId) : '', rowIndex: 0 },
     ...overrides,
   });
 }
@@ -812,7 +812,7 @@ function roomStateUrl(state) {
   const url = new URL(location.href);
   // Reader identity belongs in the request URL. A fragment describes only the
   // transient presentation and cannot distinguish works to a crawler or recipient.
-  for (const key of ['corpus_work', 'part', 'public_corpus', 'public_work', 'public_snapshot', 'group_corpus', 'group_work', 'my_text', 'open', 'at', 'to', 'play', 'news']) url.searchParams.delete(key);
+  for (const key of ['study_book', 'corpus_work', 'part', 'public_corpus', 'public_work', 'public_snapshot', 'group_corpus', 'group_work', 'my_text', 'open', 'at', 'to', 'play', 'news']) url.searchParams.delete(key);
   if (state.surface === 'reader' && roomReaderLinkIdentity) {
     for (const [key, value] of Object.entries(roomReaderLinkIdentity)) url.searchParams.set(key, value);
   }
@@ -839,7 +839,7 @@ function roomInitialMyTextsAnchor() {
 function roomDecodeInitialPresentation() {
   if (location.hash === '#mentor' || location.hash === '#lesson-builder') return null;
   const query = new URLSearchParams(location.search);
-  if (['corpus_work', 'public_corpus', 'my_text', 'group_corpus', 'open', 'news'].some((key) => query.has(key))) return null;
+  if (['study_book', 'corpus_work', 'public_corpus', 'my_text', 'group_corpus', 'open', 'news'].some((key) => query.has(key))) return null;
   if (String(location.hash || '').startsWith('#room=') && !roomB6.presentationStateFromHash(location.hash)) {
     _roomHistoryFallbackNotice = true;
     return null;
@@ -858,6 +858,9 @@ function roomApplyStateFields(state) {
   if (safe.corpus === 'mytexts') {
     myCorpusState = filters;
     corpusNav = { corpus: 'mytexts', level: 'home', era: null, author: null };
+  } else if (safe.corpus === 'studybooks' && safe.surface !== 'hub') {
+    corpusNav = { corpus: 'studybooks', level: 'home', era: null, author: null };
+    if (safe.surface !== 'reader') roomStudySha = safe.anchor.bookSha || null;
   } else if (String(safe.corpus).startsWith('group:')) {
     groupCorpusStates.set(String(safe.corpus).slice(6), filters);
     corpusNav = { corpus: safe.corpus, level: 'home', era: null, author: null };
@@ -6572,6 +6575,7 @@ function attachReaderAudio() {
   attachReaderMorph(activeReaderMorphMount(), morphOverrides);
   if (morphOverrides) applyDecorations();
   applyReveal(activeReaderMorphMount());
+  if (readerSourceMeta?.study_book && String(readerSourceMeta.study_book.order_id) === String(readerTextKey || '').slice(10)) window.StudyBooksUI?.decorate(mount, readerRows, readerSourceMeta.study_book.sha256);
   attachBookmarks(mount);   // BRR-P2-003 — POST-render ☆/★ per row (Room-only, parity-safe)
   attachExplainButtons(mount);   // CLG-P6.2 — POST-render mentor per row (только свои тексты)
   const tutorTextKey = readerTextKey;
@@ -9936,10 +9940,10 @@ async function openReader(textId, title, opts) {
     readerGroupCorpusId = groupMeta && groupMeta.corpus_id ? String(groupMeta.corpus_id) : null;
     readerPublicCorpusSlug = publicMeta && publicMeta.slug ? String(publicMeta.slug) : null;
     readerPublicWorkId = publicMeta && publicMeta.public_work_id ? String(publicMeta.public_work_id) : null;
-    readerIsOwnText = !!readerTextKey && !(meta && (meta.corpus || meta.group_corpus || meta.public_corpus));
+    readerIsOwnText = !!readerTextKey && !(meta && (meta.corpus || meta.group_corpus || meta.public_corpus || meta.study_book));
     // PAS-A1 — id работы: та же фолбэк-цепочка, что loadProcliticOverlay (ранние импорты
     // могли не иметь поля в source_meta_json)
-    if (!readerIsOwnText && !readerGroupCorpusId && readerTextKey) {
+    if (!readerIsOwnText && !readerGroupCorpusId && readerTextKey && !meta?.study_book) {
       const t0 = res.text || {};
       let bid = (t0.byehuda_id || (t0.corpus && t0.corpus.byehuda_id) || (meta && meta.corpus && meta.corpus.byehuda_id)) || '';
       if (!bid && !readerPublicCorpusSlug) { const m = String(textId == null ? '' : textId).match(/(\d+)/); bid = m ? m[1] : ''; }
@@ -9949,7 +9953,9 @@ async function openReader(textId, title, opts) {
   } catch (_) { readerIsOwnText = !!readerTextKey; }
   renderPersonalChapter(res?.ok ? res.text : null);
   const readerNewsMeta = renderReaderNewsSource(res && res.ok ? res.text : null, openEpoch);
-  if (readerNewsMeta && readerPublicWorkId) roomReaderLinkIdentity = { news: readerPublicWorkId };
+  const studyPart = readerSourceMeta?.study_book || null;
+  if (studyPart) { roomReaderLinkIdentity = { study_book: studyPart.order_id }; roomStudySha = studyPart.sha256; try { window.StudyBooksUI.decorate($('roomReaderTable'), readerRows, studyPart.sha256); } catch (_) {} }
+  else if (readerNewsMeta && readerPublicWorkId) roomReaderLinkIdentity = { news: readerPublicWorkId };
   else if (readerGroupCorpusId && roomReaderLinkIdentity?.group_work) roomReaderLinkIdentity = { group_corpus: readerGroupCorpusId, group_work: roomReaderLinkIdentity.group_work };
   else if (readerPublicCorpusSlug && readerPublicWorkId) roomReaderLinkIdentity = { public_corpus: readerPublicCorpusSlug, public_work: readerPublicWorkId,
     ...(roomExcerptHere() ? { at: String(roomExcerpt.from), to: String(roomExcerpt.to) } : {}) };
@@ -9971,11 +9977,11 @@ async function openReader(textId, title, opts) {
   try { setReaderSubtitle(res && res.ok && res.text ? res.text : null); } catch (_) {}   // Epic-6 W1-a — per-work source/context
   Promise.resolve(attachPartContext(res && res.ok ? res.text : null, openEpoch)).catch(() => {});   // F4 — part bar + next part
   renderReaderLearningNiqqud();
-  roomRenderReaderCopyright({ localPrivate: readerIsOwnText });
+  roomRenderReaderCopyright({ localPrivate: readerIsOwnText || !!studyPart });
   try { window.AssistantStudio?.refreshCorrect(); } catch (_) {}
   if (res && res.ok) {
     let calibrationSource = null;
-    if (readerIsOwnText) {
+    if (readerIsOwnText || studyPart) {
       // O-083: the worker's calibration ingredients count every word — they never become the card's cache on list keys
       const cacheDescriptor = myKeysScanOn() && _myKeysGen ? null : myCompassDescriptor({ ...res.text, id: textId });
       calibrationSource = { text_id: textId, source_class: 'mytext', source_key: String(readerTextKey || textId),
@@ -10122,7 +10128,8 @@ async function closeReader(options) {
   readerOpens.cancel();
   const returnRoute = readerReturnRoute;
   const returnHome = !!(options && options.returnHome === true);
-  const returnContext = options && options.presentationReturnContext ? options.presentationReturnContext : (returnHome
+  const returnContext = options && options.studyContents ? { nav: { corpus: 'studybooks', level: 'home', era: null, author: null }, scrollX: 0, scrollY: 0, anchorTop: null, continuityKey: '', focusAction: '', focusKey: '' }
+    : options && options.presentationReturnContext ? options.presentationReturnContext : (returnHome
     ? { nav: { corpus: 'hub', level: 'home', era: null, author: null }, scrollX: 0, scrollY: 0, anchorTop: null, continuityKey: '', focusAction: '', focusKey: 'learning-home-feature-open', disclosures: [] }
     : readerReturnContext);
   const back = $('readerBack'); if (back) { back.disabled = true; back.dataset.busy = 'true'; back.setAttribute('aria-disabled', 'true'); }
@@ -10494,6 +10501,7 @@ async function attachPartContext(textRow, epoch) {
   $('roomReader')?.classList.remove('is-work-page');
   let meta = textRow && textRow.source_meta_json;
   if (typeof meta === 'string') { try { meta = JSON.parse(meta); } catch (_) { meta = null; } }
+  if (meta && meta.study_book) return attachStudyPart(meta.study_book, epoch);
   const part = meta && meta.public_learning && meta.public_learning.part;
   if (!part || !part.work_id || !window.WorkParts) return;
   try { if (!corpusIndex) await loadCorpusIndex(); } catch (_) { return; }
@@ -10516,18 +10524,19 @@ function renderPartBar() {
   const table = $('roomReaderTable');
   if (!ctx || !table) return;
   const bar = el('nav', { class: 'room-part-bar', attrs: { id: 'roomPartBar', 'aria-label': tt('room.work.partsNav', 'Части произведения') } });
-  const go = (p) => () => openCorpusWork(ctx.card, { partId: p.part_id, resume: true });
+  const study = ctx.study, nav = study ? ctx : ctx.nav;
+  const go = (p) => () => study ? openStudyFrom(p) : openCorpusWork(ctx.card, { partId: p.part_id, resume: true });
   const rtl = (document.documentElement.getAttribute('dir') || '') === 'rtl';   // arrows follow the reading direction
   const prev = el('button', { class: 'room-part-prev', text: (rtl ? '› ' : '‹ ') + tt('room.work.prev', 'Предыдущая'), attrs: { type: 'button' } });
-  if (ctx.nav.prev) prev.addEventListener('click', go(ctx.nav.prev)); else prev.disabled = true;
+  if (nav.prev) prev.addEventListener('click', go(nav.prev)); else prev.disabled = true;
   const toc = el('button', { class: 'room-part-toc', attrs: { type: 'button' } });
-  toc.textContent = ctx.nav.parent
+  toc.textContent = study ? fmt('room.work.partOf', 'Часть {n} из {total}', { n: ctx.number, total: ctx.total }) : ctx.nav.parent
     ? fmt('room.work.partOfNote', 'Часть {n} из {total} · {track}', { n: ctx.nav.number, total: ctx.nav.total, track: workTrackLabel(ctx.part.track) })
     : fmt('room.work.partOf', 'Часть {n} из {total}', { n: ctx.nav.number, total: ctx.nav.total });
   toc.title = tt('room.work.toc', 'Оглавление');
-  toc.addEventListener('click', () => openWorkPage(ctx.card, { fromPart: true }));
+  toc.addEventListener('click', () => study ? openStudyContents(study.sha256) : openWorkPage(ctx.card, { fromPart: true }));
   const next = el('button', { class: 'room-part-next', text: tt('room.work.next', 'Следующая') + (rtl ? ' ‹' : ' ›'), attrs: { type: 'button' } });
-  if (ctx.nav.next) next.addEventListener('click', go(ctx.nav.next)); else next.disabled = true;
+  if (nav.next) next.addEventListener('click', go(nav.next)); else next.disabled = true;
   bar.append(prev, toc, next);
   table.before(bar);
 }
@@ -10536,6 +10545,14 @@ function appendNextPartToEndCard(card) {
   const ctx = readerPartContext;
   if (!ctx || !card) return;
   const box = el('div', { class: 'reader-end-next-part' });
+  if (ctx.study) {
+    const b = ctx.next && el('button', { class: 'reader-end-next-part-btn', text: tt('studyBooks.nextPart') + ': ' + (ctx.next.chapter || ctx.next.number), attrs: { type: 'button' } }), all = el('button', { class: 'reader-end-toc', text: tt('room.work.toc', 'Оглавление'), attrs: { type: 'button' } });
+    if (b) b.addEventListener('click', () => openStudyFrom(ctx.next));
+    all.addEventListener('click', () => openStudyContents(ctx.study.sha256));
+    box.append(b || el('p', { class: 'reader-end-work-done', text: tt('studyBooks.noNext') }), all);
+    card.insertBefore(box, card.children[1] || null);
+    return;
+  }
   if (ctx.nav.next) {
     const b = el('button', { class: 'reader-end-next-part-btn', attrs: { type: 'button' } });
     b.textContent = fmt('room.work.nextPart', 'Следующая часть: {title}', { title: workPartTitle(ctx.card, ctx.nav.next, ctx.nav.number + 1) }) + ' (' + fmt('room.work.rowsCount', '{n} строк', { n: ctx.nav.next.rows }) + ')';
@@ -11692,7 +11709,7 @@ function wireNewsReading(work, epoch) {
 // Offline or withdrawn articles fall back to this device's copy, which stays the learner's.
 async function openInitialNewsMaterial(query) {
   const entry = window.NewsReader && window.NewsReader.parseEntry(location.search);
-  if (!entry || ['my_text', 'open', 'group_corpus', 'corpus_work', 'handoff', 'public_corpus'].some(key => query.has(key))) return false;
+  if (!entry || ['study_book', 'my_text', 'open', 'group_corpus', 'corpus_work', 'handoff', 'public_corpus'].some(key => query.has(key))) return false;
   const epoch = ++readerOpenEpoch, token = ++corpusRenderToken;
   const isCurrent = () => epoch === readerOpenEpoch && token === corpusRenderToken;
   setActiveTrack('corpus', { deferRender: true });
@@ -11736,7 +11753,7 @@ async function openInitialNewsMaterial(query) {
 // Claim the route before awaiting anything; a later navigation owns the screen.
 function startPublicMaterialReads(query) {
   const slug = query.get('public_corpus'), id = query.get('public_work');
-  if (!slug || !id || ['my_text', 'open', 'group_corpus', 'corpus_work', 'handoff'].some(key => query.has(key))) return null;
+  if (!slug || !id || ['study_book', 'my_text', 'open', 'group_corpus', 'corpus_work', 'handoff'].some(key => query.has(key))) return null;
   const publications = loadPublicCorpora();
   const catalog = publications.then(listing => listing.ok && publicCorpora.some(item => item.slug === slug)
     ? ensurePublicCatalog(slug) : null).catch(() => null);
@@ -11754,7 +11771,7 @@ function startPublicMaterialReads(query) {
 }
 async function openInitialPublicMaterial(query, initialPresentation, earlyCatalogs) {
   const slug = query.get('public_corpus'), workId = query.get('public_work');
-  if (!slug || !workId || ['my_text', 'open', 'group_corpus', 'corpus_work', 'handoff'].some(key => query.has(key))) return false;
+  if (!slug || !workId || ['study_book', 'my_text', 'open', 'group_corpus', 'corpus_work', 'handoff'].some(key => query.has(key))) return false;
   const epoch = ++readerOpenEpoch, token = ++corpusRenderToken;
   const isCurrent = () => epoch === readerOpenEpoch && token === corpusRenderToken;
   if (initialPresentation && initialPresentation.corpus === 'public:' + slug) roomApplyStateFields(initialPresentation);
@@ -12952,7 +12969,7 @@ function renderFinishedCard(item) {
 // console; the expanded view links there instead. ONE listTexts query, zero per-item fan-out
 // (feedback_test_with_nonempty_profile).
 function isCorpusTextRow(r) {
-  try { const sm = r && r.source_meta_json ? JSON.parse(r.source_meta_json) : null; return !!(sm && (sm.corpus || sm.group_corpus)); } catch (_) { return false; }
+  try { const sm = r && r.source_meta_json ? JSON.parse(r.source_meta_json) : null; return !!(sm && (sm.corpus || sm.group_corpus || sm.study_book)); } catch (_) { return false; }
 }
 function myTextTags(r) {
   try { const t = r && r.tags_json ? JSON.parse(r.tags_json) : null; return Array.isArray(t) ? t.filter(Boolean).map(String) : []; } catch (_) { return []; }
@@ -14008,6 +14025,7 @@ function corpusNavToCorpus(id, options = {}) {
   }
   corpusNav = { corpus: id, level: 'home', era: null, author: null };
   roomCoursePosition = null; roomCourseAnchor = null;
+  roomStudySha = options.bookSha || null;
   roomAtlasPosition = null;  // entering any corpus starts at its contents
   corpusReveal = 0;
   // Boot is resolving a material link, not navigating to its parent. Keep the
@@ -14056,6 +14074,7 @@ async function renderCorpus() {
   destroyAtlasReader();
   if (corpusNav.corpus === 'hub') return renderCorpusHub(token);
   if (corpusNav.corpus === 'mytexts') return renderMyTextsCorpus(token);
+  if (corpusNav.corpus === 'studybooks') return renderStudyBooks();
   if (String(corpusNav.corpus || '').startsWith('public:')) return renderPublicCorpus(String(corpusNav.corpus).slice(7), token);
   if (String(corpusNav.corpus || '').startsWith('group:')) return renderGroupCorpus(String(corpusNav.corpus).slice(6), token);
   if (String(corpusNav.corpus || '').startsWith('course:')) return renderCourseCorpus(String(corpusNav.corpus).slice(7), token);
@@ -15590,6 +15609,7 @@ function corpusTitleOf(c) { return tt(c.title.key, c.title.fb); }
 function roomClearSessionRole() {
   roomSessionRoleSequence++;
   roomSetSessionRole(null);
+  roomLoadStudyBooks().catch(() => {});
 }
 function roomSetSessionRole(session) {
   const role = session && session.user && session.user.role || '';
@@ -15607,20 +15627,67 @@ function roomSetSessionRole(session) {
     if (activeTrack === 'corpus' && corpusNav.corpus === 'hub') renderCorpus();
   }
 }
+
+// ── «Мои учебные книги»: books of «Моя библиотека» made into lessons, on the server and part by part here ──
+var roomStudyBooks = 0, roomStudySha = null, _roomStudyAsk = 0;   // var: the first presentation is read before this line runs
+async function roomLoadStudyBooks() {
+  const S = window.StudyBooks, ask = ++_roomStudyAsk;
+  if (!S) return;
+  const books = roomSessionUserId ? (await S.list()).books : navigator.onLine === false ? S.remembered() : [];
+  if (ask !== _roomStudyAsk || books.length === roomStudyBooks) return;
+  roomStudyBooks = books.length;
+  roomRefreshCorpusSwitchers();
+  const own = document.querySelector('.learning-corpus-list [data-corpus="mytexts"]');   // the home is on the screen: only this entry changes
+  document.querySelector('.learning-corpus-list [data-corpus="studybooks"]')?.remove();
+  if (own && roomStudyBooks) own.after(roomStudyEntry());
+}
+const roomStudyEntry = () => learningHomeCorpusEntry(corpusById('studybooks'), roomNumber(roomStudyBooks) + ' ' + tt('studyBooks.booksN'));
+function renderStudyBooks() {
+  const main = $('roomContent'), wrap = el('div', { class: 'corpus-nav' });
+  main.replaceChildren(wrap);
+  wrap.append(corpusSwitcherBar('studybooks'), corpusShellHeader(corpusById('studybooks'), {}),
+    window.StudyBooksUI.section({ sha: roomStudySha, open: (id) => openStudyPart(id), go: (sha) => { roomStudySha = sha; roomPushPresentationState(); } }));
+}
+async function openStudyPart(orderId, openOpts = {}) {
+  const S = window.StudyBooks, openEpoch = ++readerOpenEpoch;
+  await corpusOpenQueue.run(async () => {
+    const part = await S.ensurePart(orderId);
+    // The place and the notes of the other device come first, but never hold the text back for long.
+    await Promise.race([S.sync(orderId).catch(() => null), new Promise((r) => setTimeout(r, 2500))]);
+    if (openEpoch !== readerOpenEpoch) return;
+    await openReader(part.localId, part.title, { resume: true, ...openOpts, _readerOpenEpoch: openEpoch, linkIdentity: { study_book: String(orderId) } });
+  }, () => openEpoch === readerOpenEpoch);
+}
+async function attachStudyPart(study, epoch) {
+  const c = await window.StudyBooks.contents(study.sha256);
+  if (epoch !== readerOpenEpoch) return;
+  const at = c.parts.findIndex((p) => p.orderId === study.order_id), ready = (list) => list.find((p) => p.status === 'ready') || null;
+  if (at < 0) return;
+  readerPartContext = { study, number: c.parts[at].number, total: c.parts.length, prev: ready(c.parts.slice(0, at).reverse()), next: ready(c.parts.slice(at + 1)) };
+  renderPartBar();
+  if (navigator.onLine !== false) window.StudyBooks.ahead(study.sha256, study.order_id);
+}
+function openStudyContents(sha) {
+  roomStudySha = sha;
+  return closeReader({ studyContents: true });
+}
+const openStudyFrom = (part) => openStudyPart(part.orderId).catch(() => roomToast(tt('studyBooks.openFailed')));
 async function roomRefreshSessionRole() {
   const sequence = ++roomSessionRoleSequence;
   let session = null;
   try { session = window.CloudSync ? await window.CloudSync.me() : null; } catch (_) {}
   if (sequence !== roomSessionRoleSequence) return null;
   roomSetSessionRole(session);
+  roomLoadStudyBooks().catch(() => {});
   return session;
 }
 function roomRefreshCorpusSwitchers() {
   if (typeof document === 'undefined') return;
   for (const bar of document.querySelectorAll('.corpus-switchbar')) bar.refreshCorpusOptions?.();
 }
+const roomCorpora = () => CORPORA.filter(corpus => (!corpus.ownerOnly || roomSessionRole === 'owner') && (corpus.id !== 'studybooks' || roomStudyBooks > 0));
 function authorizedCorpusOptions() {
-  const options = CORPORA.filter(corpus => !corpus.ownerOnly || roomSessionRole === 'owner');
+  const options = roomCorpora();
   for (const published of publicCorpora) {
     if (!published || !published.slug) continue;
     if (published.dot_corpus) {
@@ -15714,7 +15781,7 @@ function corpusShellHeader(corpus, options) {
     trust.appendChild(disclosure);
   }
   if (trust.children.length) head.appendChild(trust);
-  head.appendChild(roomCopyrightNotice({ compact: true, localPrivate: corpus && corpus.id === 'mytexts' }));
+  head.appendChild(roomCopyrightNotice({ compact: true, localPrivate: corpus && (corpus.id === 'mytexts' || corpus.id === 'studybooks') }));
   return head;
 }
 function corpusSecondaryDisclosure(label, description) {
@@ -16386,13 +16453,13 @@ async function renderCorpusHub(token) {
   const corporaTitle = el('h2', { class: 'learning-home-section-title', text: tt('room.home.corporaTitle', 'Все библиотеки') });
   corporaTitle.id = 'learningHomeCorporaTitle'; corporaHead.appendChild(corporaTitle); corpora.appendChild(corporaHead);
   const list = el('div', { class: 'learning-corpus-list' });
-  for (const corpus of CORPORA.filter(corpus => !corpus.ownerOnly || roomSessionRole === 'owner')) {
+  for (const corpus of roomCorpora()) {
     let count = '';
     if (corpus.id === 'benyehuda') {
       const total = Number(corpusRoot && corpusRoot.counts && corpusRoot.counts.works) || 0;
       count = roomNumber(ready.length) + ' ' + tt('room.hub.ready', 'готово') + (total ? ' · ' + roomNumber(total) + ' ' + tt('room.hub.total', 'всего') : '');
     } else if (corpus.id === 'mytexts' && ownCount != null) count = ownCount + ' ' + tt('room.hub.textsN', 'текст(ов)');
-    list.appendChild(learningHomeCorpusEntry(corpus, count));
+    list.appendChild(corpus.id === 'studybooks' ? roomStudyEntry() : learningHomeCorpusEntry(corpus, count));
   }
   list.appendChild(learningHomeCorpusEntry(grammarCorpus(), ''));
   for (const published of publicCorpora) {
@@ -18427,8 +18494,8 @@ function bootPersonalAtlas(id) {
 async function boot() {
   const initialQuery = new URLSearchParams(location.search);
   if (initialQuery.has('fresh_media_v1') &&
-      !['my_text','open','public_corpus','group_corpus','corpus_work','handoff','personal_atlas','news'].some(k=>initialQuery.has(k))) {
-    const {mountFreshMediaHall}=await import('/js/fresh-media-hall-view.mjs?v=2');
+      !['study_book','my_text','open','public_corpus','group_corpus','corpus_work','handoff','personal_atlas','news'].some(k=>initialQuery.has(k))) {
+    const {mountFreshMediaHall}=await import('/js/fresh-media-hall-view.mjs?v=1156');
     if (mountFreshMediaHall({root:$('roomContent'),db:localDbRaw,locale:window.appGetLocale?.(),
       authButton:$('roomCloud'),logoutButton:$('roomCloudLogoutBtn'),consentToggle:$('roomCloudTexts')})) {
       hydrateRoomIcons(document);
@@ -18444,7 +18511,7 @@ async function boot() {
   if (initialQuery.has('personal_atlas')) return bootPersonalAtlas(initialQuery.get('personal_atlas'));
   // Overlap public reads with SQLite startup. Only the route owner may import or render.
   const earlyCatalogs = startPublicMaterialReads(initialQuery);
-  const incomingMaterialLink = ['corpus_work', 'public_corpus', 'my_text', 'group_corpus', 'open', 'news'].some((key) => initialQuery.has(key));
+  const incomingMaterialLink = ['study_book', 'corpus_work', 'public_corpus', 'my_text', 'group_corpus', 'open', 'news'].some((key) => initialQuery.has(key));
   const initialPresentation = roomDecodeInitialPresentation();
   let localLinkOpened = false;
   loadReaderCfg();   // BRR-P1-006 — restore persisted scaffolding modes before any reader render
@@ -18478,6 +18545,13 @@ async function boot() {
     } catch (_) {}
     // A local material needs only LocalDb. Catalogs, group membership and the
     // shipped canon are unrelated to its first readable table.
+    if (initialQuery.has('study_book')) {
+      activeTrack = 'corpus'; _roomPresentationReady = true;
+      corpusNav = { corpus: 'studybooks', level: 'home', era: null, author: null };
+      showState('room.state.loading', '⏳');
+      try { await openStudyPart(initialQuery.get('study_book'), { replaceInitialHistory: true }); localLinkOpened = !!readerTextId; }
+      catch (_) { roomToast(tt('studyBooks.gone')); }
+    }
     if ((initialQuery.has('my_text') || initialQuery.has('open')) &&
         !['corpus_work', 'public_corpus', 'group_corpus'].some(key => initialQuery.has(key))) {
       let row = initialQuery.has('my_text')
@@ -18515,7 +18589,7 @@ async function boot() {
     // O-020/O-196: direct readers must not share a pending canon import.
     // renderTrack defers it to a shelf that needs it.
     _canonDeferred = readerReturnRoute === 'mediatheque' || localLinkOpened ||
-      (!incomingMaterialLink && String(initialPresentation?.corpus || '').startsWith('atlas:'));
+      (!incomingMaterialLink && /^(?:atlas:|studybooks$)/.test(String(initialPresentation?.corpus || '')));
     let canonInBackground = false;
     if (!_canonDeferred && (publicLinkHandled || (canonImportLikelyNeeded() && !initialPresentation))) {
       if (!publicLinkHandled) await corpusCatalogLoad;

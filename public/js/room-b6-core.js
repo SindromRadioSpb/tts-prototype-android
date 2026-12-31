@@ -135,7 +135,7 @@ export function decodeBrowseCursor(cursor, expected = {}) {
 
 function cleanCorpus(value) {
   const corpus = String(value == null ? '' : value).trim();
-  if (corpus === 'benyehuda' || corpus === 'mytexts') return corpus;
+  if (corpus === 'benyehuda' || corpus === 'mytexts' || corpus === 'studybooks') return corpus;
   if (/^public:[a-z0-9][a-z0-9-]{0,119}$/.test(corpus)) return corpus;
   if (/^group:[A-Za-z0-9._:-]{1,240}$/.test(corpus)) return corpus;
   if (isAtlas(corpus) || isCourse(corpus)) return corpus;
@@ -147,6 +147,7 @@ function cleanCorpus(value) {
 function isAtlas(value) { return /^atlas:[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/.test(String(value || '')); }
 
 function isCourse(value) { return /^course:[a-z0-9-]{1,40}$/.test(String(value || '')); }
+function cleanSha(value) { return /^[a-f0-9]{64}$/.test(String(value || '')) ? String(value) : ''; }
 function cleanLessonId(value) { return typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value) ? value : ''; }
 function cleanCourseStep(value) { return /^(?:0|[1-9]\d*)$/.test(String(value)) && Number.isSafeInteger(Number(value)) ? Number(value) : 0; }
 
@@ -208,6 +209,7 @@ export function sanitizePresentationState(input = {}) {
       if (runId) state.anchor.reviewRunId = runId;
     }
   }
+  if (corpus === 'studybooks') state.anchor.bookSha = cleanSha(anchorIn.bookSha);
   if (isAtlas(corpus) && typeof anchorIn.query === 'string' && anchorIn.query.trim()) {
     state.anchor.query = boundedString(anchorIn.query, 2000);
     state.anchor.scope = anchorIn.scope === 'section' ? 'section' : 'book';
@@ -272,6 +274,7 @@ export function presentationStateFromHash(hash) {
   let input;
   if (route === 'hub') input = { surface: 'hub', corpus: 'benyehuda' };
   else if (route === 'mytexts') input = { surface: 'mytexts', corpus: 'mytexts' };
+  else if (route === 'studybooks') return sanitizePresentationState({ surface: 'corpus', corpus: route, anchor: { bookSha: params.get('bk') } });
   else if (route === 'group') input = { surface: 'group', corpus: '' };
   else if (route === 'benyehuda' || isPublicCorpus(route)) input = { surface: 'corpus', corpus: route };
   else if (cleanCorpus(route).startsWith('group:')) input = { surface: 'group', corpus: route }; // v1 decode only
@@ -343,6 +346,7 @@ function publicPresentationHash(state, sharedQuery) {
     : state.surface === 'group' || state.corpus.startsWith('group:') ? 'group' : state.corpus;
   const params = new URLSearchParams();
   params.set('room', route || 'hub');
+  if (route === 'studybooks' && state.anchor.bookSha) params.set('bk', state.anchor.bookSha);
   if (isCourse(route) && state.anchor.lessonId) {
     params.set('les', state.anchor.lessonId);
     params.set('st', String(state.anchor.step));

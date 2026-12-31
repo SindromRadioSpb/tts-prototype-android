@@ -51,7 +51,7 @@ import '../js/mediatheque-core.js';
 import '../js/mediatheque-local-repository.js';
 import '../js/mediatheque-metadata.js';
 import { LEXICAL_RESOLUTION_SCHEMA_SQL } from './migrations.js?v=1086';
-import { encodeBrowseCursor, decodeBrowseCursor, fingerprintBrowseFilters, normalizeBrowseFilters, ROOM_B6_LIMITS } from '../js/room-b6-core.js?v=971';
+import { encodeBrowseCursor, decodeBrowseCursor, fingerprintBrowseFilters, normalizeBrowseFilters, ROOM_B6_LIMITS } from '../js/room-b6-core.js?v=1156';
 
 const _nakdanDerived = globalThis.NakdanDerivedCore;
 

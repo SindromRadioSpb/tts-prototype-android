@@ -46,6 +46,15 @@ export const CORPORA = [
     cta: 'add',   // the import funnel: «+ Добавить текст» → Studio (later: PDF import)
   },
   {
+    // Books of «Моя библиотека» made into lessons part by part; listed only for the person who has them.
+    id: 'studybooks',
+    icon: '📚',
+    kind: 'study-books',
+    title: { key: 'studyBooks.corpusTitle', fb: 'Мои учебные книги' },
+    desc: { key: 'studyBooks.corpusDesc', fb: 'Книги из «Моей библиотеки», разобранные по частям' },
+    capabilities: ['morph', 'ownTranslations'],
+  },
+  {
     // Engineering atlas: a page-anchored bilingual reference book (new material type), not a work catalog.
     // Spec: docs/planning/ENGINEERING_FORMULARY_ATLAS_DESIGN_2026_10_30.md. Rendered by public/js/atlas-reader.js.
     id: 'atlas:a97002',
