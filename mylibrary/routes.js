@@ -2,6 +2,9 @@
 // «Моя библиотека» in the account: everything under /api/me/library belongs to the person of the session.
 // Titles, texts and queries never reach a log or an error message: only codes do.
 const express = require('express');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const zlib = require('node:zlib');
 const { promisify } = require('node:util');
 const { pipeline } = require('node:stream/promises');
@@ -12,6 +15,7 @@ const { createSearch } = require('./search');
 const { createReading } = require('./reading');
 const { createPortions } = require('./portions');
 const { createOriginals, PART_BYTES } = require('./originals');
+const { createPageImages } = require('./pageImages');
 const { createOrdersRepo } = require('../assistant/ordersRepo');
 const { REQUIRED_CONSENT_VERSION } = require('../db/learnerArtifactsRepo');
 
@@ -24,11 +28,11 @@ const HTTP = { LIBRARY_FULL: 507, CLOUD_CONSENT_REQUIRED: 409, BOOK_NOT_LISTED: 
   CONNECT_INVALID: 400, CONNECT_TAKEN: 409, CONNECT_EXPIRED: 410, DEVICE_DISCONNECTED: 401, DEVICE_NOT_FOUND: 404,
   NO_HEBREW: 422, BOOK_END: 409, QUEUE_FULL: 409, NO_CONNECTION: 409, ORDER_TAKEN: 409, ORDER_STATE: 409, LESSON_NOT_FOUND: 404,
   SHELF_NOT_FOUND: 404, PLACE_INVALID: 400, QUERY_INVALID: 400, SEARCH_BUSY: 503, SEARCH_FAILED: 503, SEARCH_SUPERSEDED: 409,
-  ORIGINAL_OFFSET: 409, ORIGINAL_DAMAGED: 422, BOX_OFFLINE: 503, RANGE_INVALID: 416 };
+  ORIGINAL_OFFSET: 409, ORIGINAL_DAMAGED: 422, BOX_OFFLINE: 503, RANGE_INVALID: 416, PAGE_UNREADABLE: 422, PAGE_LEFT: 499 };
 const TYPES = { pdf: 'application/pdf', epub: 'application/epub+zip', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' };
 const fail = code => Object.assign(new Error(code), { code });
 
-function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter = (req, res, next) => next(), connectLimiter = limiter, now = () => new Date().toISOString(), nextLook, connected, box = null }) {
+function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter = (req, res, next) => next(), connectLimiter = limiter, now = () => new Date().toISOString(), nextLook, connected, box = null, render, pagesDir = path.join(os.tmpdir(), 'lp-library-pages') }) {
   const d = () => (typeof db === 'function' ? db() : db);
   const all = (sql, p = []) => new Promise((ok, no) => d().all(sql, p, (e, r) => e ? no(e) : ok(r)));
   const run = (sql, p = []) => new Promise((ok, no) => d().run(sql, p, function (e) { e ? no(e) : ok(this); }));
@@ -42,7 +46,7 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
   const portions = createPortions({ db, store, artifacts, repos, now, nextLook, connected });
   const reading = createReading({ db, store, now, portions });
   // The files themselves: only where there is a place for them.
-  const originals = box && createOriginals({ db, store, box, now });
+  const originals = box && createOriginals({ db, store, box, now }), images = originals && createPageImages({ originals, dir: pagesDir, render });
 
   // One place for access, headers and errors. `who` answers the request itself when it refuses.
   const route = (method, path, who, work, parsers = []) => app[method]('/api/me/library' + path, limiter, async (req, res, next) => {
@@ -128,6 +132,16 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
       ...(range ? { 'Content-Range': `bytes ${range.start}-${range.end}/${file.bytes}` } : {}) });
     await pipeline(stream, res).catch(() => res.destroy());   // the reader has left or the box went silent halfway
   });
+  route('get', '/books/:sha/image/:n', consented(session), async (user, req, res) => {
+    const n = /^\d{1,5}$/.test(req.params.n) ? Number(req.params.n) : -1;
+    if (!await files().state(user, req.params.sha)) throw fail('BOOK_NOT_FOUND');
+    if (n < 0 || n >= (await (await store.open(user)).book(req.params.sha)).pages) throw fail('PLACE_INVALID');
+    const left = new AbortController();
+    res.once('close', () => left.abort());
+    const file = await images.page(user, req.params.sha, n, { ahead: req.query.ahead === '1', signal: left.signal });
+    const picture = await fs.promises.readFile(file).catch(() => { throw fail('BOX_OFFLINE'); });   // tidied away at this very moment
+    res.set({ 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=86400' }).end(picture);
+  });
   // «3 120 из 6 503»: how many files have arrived, and when the computer was last heard.
   async function filesState(user) {
     const counts = originals && await originals.counts(user);
@@ -181,6 +195,7 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
     await devices.revokeAll(userId);
     await search.drop(userId);
     await originals?.forget(userId);
+    await images?.forget(userId);
     await store.remove(userId);
     await portions.forget(userId);
   }

@@ -51,10 +51,10 @@ const { createHash, randomBytes } = require('node:crypto');
 const { createFolderBox } = require('../mylibrary/box');
 const fs = require('node:fs');
 const path = require('node:path');
-async function withFile(t, { format = 'pdf', body = randomBytes(500), box: change = b => b } = {}) {
+async function withFile(t, { format = 'pdf', body = randomBytes(500), box: change = b => b, render } = {}) {
   const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'lp-box-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const real = createFolderBox(dir), h = await serve(t, { box: change(real) }), hash = createHash('sha256').update(body).digest('hex');
+  const real = createFolderBox(dir), h = await serve(t, { box: change(real), render, pagesDir: path.join(dir, 'pages') }), hash = createHash('sha256').update(body).digest('hex');
   await (await h.store.open('owner')).putBook({ ...A, sha: hash, meta: { ...A.meta, format } });
   await h.run("INSERT INTO library_devices(device_id,user_id,label,key_sha256,created_at) VALUES('d1','owner','ПК',?,'2026-12-31')",
     [createHash('sha256').update('lpl_' + 'k'.repeat(43)).digest('hex')]);
@@ -130,6 +130,19 @@ test('хранилище не отвечает: текст книги откры
   const open = await h.call('owner', 'GET', '/books/' + h.hash);
   assert.equal(open.status, 200); assert.ok(open.body.leaves[0].pages[0].text);
   assert.ok(!/storage\.example|סוד|Проверочная/.test(lines.join('\n')));
+});
+
+test('страница оригинала картинкой', async t => {
+  const h = await withFile(t, { render: async (pdf, n, out) => { if (n === 2) throw new Error('bad'); fs.writeFileSync(out, 'jpeg ' + n); } });
+  const image = (user, n) => fetch(`${h.base}/api/me/library/books/${h.hash}/image/${n}`, { headers: { 'x-test-user': user } });
+  assert.equal((await image('owner', 0)).status, 404, 'файла ещё нет');
+  await h.send();
+  const r = await image('owner', 1);
+  assert.deepEqual([r.status, r.headers.get('content-type'), r.headers.get('cache-control'), await r.text()], [200, 'image/jpeg', 'private, max-age=86400', 'jpeg 1']);
+  const bad = await image('owner', 2);
+  assert.deepEqual([bad.status, bad.headers.get('cache-control'), (await bad.json()).error], [422, 'private, no-store', 'PAGE_UNREADABLE']);
+  assert.equal((await image('u1', 1)).status, 404);
+  for (const n of ['3', '-1', '1.5', 'x']) assert.equal((await image('owner', n)).status, 400, n);
 });
 
 test('без хранилища всё как раньше', async t => {

@@ -25,7 +25,8 @@ FROM node:22-alpine
 WORKDIR /app
 
 # The owner playlist preview only lists metadata. No media codecs or JS engine needed.
-RUN apk add --no-cache sqlite yt-dlp-core && python3 -I -m yt_dlp --version
+# Poppler draws the pages of the owner's books; a file without its own fonts comes out blank without the font.
+RUN apk add --no-cache sqlite yt-dlp-core poppler-utils font-dejavu && python3 -I -m yt_dlp --version && pdftoppm -v
 
 # Copy production node_modules from deps stage
 COPY --from=deps /app/node_modules ./node_modules
