@@ -79,6 +79,28 @@ process.on("message", async m => {
       return JSON.parse(out).result.structuredContent;
     };
   }
+  // dot: the owner's editor key and the real addresses it works through.
+  async function dot(context, csrf) {
+    const made = await (await context.request.post(base + '/api/news/editor/editors', { headers: { 'X-LP-CSRF': csrf }, data: { label: 'dot ' + randomBytes(4).toString('hex') } })).json(), key = made.key || made.editor?.key;
+    if (!key) throw Error('editor ' + JSON.stringify(Object.keys(made)));
+    return async (url, body = {}) => (await fetch(base + '/api/news/editor/library-orders' + url, { method: 'POST', headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json' }, body: JSON.stringify(body) })).json();
+  }
+  // One portion made as dot makes it. `skip`: numbers of lines left out.
+  async function make(ask, { skip = [], reason = 'Колонтитул повторяется на каждой странице' } = {}) {
+    const { order } = await ask('/next');
+    if (!order) return null;
+    const rows = order.lines.filter(l => !skip.includes(l.i)).map(l => { const he = l.text ?? 'שורה מן התמונה'; return { src: [l.i], he_plain: he, he_niqqud: /[א-ת]/.test(he) ? he.replace(/([א-ת])(?=[א-ת])/, '$1ָ') : he, translit: 'x', translit_ru: 'х', ru: 'Строка урока ' + (l.i + 1), glosses: (he.match(/[א-ת\u05b0-\u05c7"'׳״]+/g) || []).map(() => ({ gloss: 'слово' })) }; });
+    for (let from = 0; from < order.lines.length; from += 40) {
+      const to = Math.min(order.lines.length, from + 40) - 1, within = x => x >= from && x <= to, left = skip.filter(within), part = rows.filter(r => within(r.src[0]));
+      const give = () => ask(`/${order.order_id}/parts`, { src_from: from, src_to: to, rows: part, skipped: left.length ? [{ src: left, reason }] : [] });
+      let r = await give();
+      if (r.rows_without_context) { for (const x of r.rows_without_context) part[x.row].glosses = x.words.map(() => ({ gloss: 'слово' })); r = await give(); }
+      if (!r.ok || r.rows_without_context) throw Error('part ' + JSON.stringify(r).slice(0, 400));
+    }
+    const done = await ask(`/${order.order_id}/finish`, { review: { fixed: [], note: 'Перечитано целиком' } });
+    if (done.status !== 'READY') throw Error('finish ' + JSON.stringify(done).slice(0, 400));
+    return order;
+  }
   const consent = (context, csrf, granted = true) => context.request.post(base + '/api/auth/consent', { headers: { 'X-LP-CSRF': csrf }, data: { key: 'cloud_texts', granted, version: REQUIRED_CONSENT_VERSION } });
   async function fill(context, csrf, list, kind = 'folder') {
     const call = async (method, url, data, headers = {}) => { const r = await context.request.fetch(base + '/api/me/library' + url, { method, data, headers: { 'X-LP-CSRF': csrf, ...headers } }); if (!r.ok()) throw Error(url + ' ' + r.status() + ' ' + await r.text()); return r.json(); };
@@ -99,6 +121,6 @@ process.on("message", async m => {
     await pc('POST', '/originals/wanted', { files: list.map(b => ({ sha: b.sha, bytes: Buffer.byteLength(b.file), format: b.meta.format })), ...extra });
     for (const b of list) { const file = Buffer.from(b.file), r = await pc('PUT', `/originals/${b.sha}?offset=0&total=${file.length}`, file); if (!r.ready) throw Error(JSON.stringify(r)); }
   }
-  return { computer, originals, base, stop, secret, version: REQUIRED_CONSENT_VERSION, owner, learner, helper, consent, fill, log: () => log };
+  return { dot, make, computer, originals, base, stop, secret, version: REQUIRED_CONSENT_VERSION, owner, learner, helper, consent, fill, log: () => log };
 }
 module.exports = { start, books, sha, H };

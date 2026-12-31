@@ -9,6 +9,7 @@ const shots = process.env.LP_LIBRARY_SHOTS, engines = (process.env.LP_LIBRARY_EN
 const list = books(), A = list[0], problems = [];
 const own = (id, format, titleRu) => ({ file: id, sha: sha(id), meta: { ...list[1].meta, title: 'ספר עם עמודים', titleRu, format }, pages: list[1].pages.map(p => p.n === 2 && format === 'pdf' ? { ...p, text: '???', needsOcr: true } : p) });
 const S = own('scan', 'pdf', 'Книга со страницами'), U = own('epub', 'epub', 'Книга-файл');
+const L = { ...A, sha: sha('study'), meta: { ...A.meta, title: 'ספר לימוד', titleRu: 'Книга для учёбы' } };   // ordered as a whole, so nobody else reads it
 const POLICY = {
   '/knowledge.html': "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self' https://nakdan-5-1.loadbalancer.dicta.org.il; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'",
   '/knowledge-classic.html': "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self' http://127.0.0.1:47839; img-src 'self' blob:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'" };
@@ -312,6 +313,48 @@ async function order(browser, engine) {
   await context.close();
 }
 
+// «Сделать учебной»: the whole book by one press, its parts as dot finishes them, what was left out, some pages only.
+async function course(browser, engine) {
+  if (engine !== engines[0]) return;
+  const { p, context, user } = await device(browser), B = L, C = list[12], ask = await srv.dot(context, user.csrf);
+  const back = () => p.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))), order = '.lib-order', url = x => srv.base + '/knowledge.html#' + x;
+  await p.goto(url('b/' + B.sha + '/20')); await p.waitForFunction(() => /Вся книга: строк: \d/.test(document.querySelector('.lib-order')?.textContent)); await fits(p, 'before the order'); await shot(p, engine + '-30-order');
+  const posts = []; p.on('request', r => { if (r.method() === 'POST') posts.push(new URL(r.url()).pathname.split('/library/')[1]); });
+  await p.locator(order + ' .lib-key').dblclick(); await p.waitForSelector('text=Заказана вся книга'); assert.deepEqual(posts, [`books/${B.sha}/order`]);
+  await p.click(order + ' a:has-text("Все части")'); await p.waitForSelector('.lib-course-card .lib-bar'); assert.match(await p.textContent('.lib-course-card'), /Готово частей: 0 · 0 %/);
+  const first = await srv.make(ask, { skip: [0, 3] }); assert.equal(first.lines[0].page, 1, 'from the very first page');
+  await back(); await p.waitForSelector('.lib-part[data-status="ready"]'); assert.match(await p.textContent('.lib-course-card'), /Читать часть 1/);
+  const second = (await ask('/next')).order; await back(); await p.waitForFunction(() => /Сейчас dot делает: с\. \d+–\d+/.test(document.querySelector('.lib-course-card').textContent));
+  assert.equal(await p.locator('.lib-part').count(), 2); await fits(p, 'course'); await shot(p, engine + '-31-course');
+  await ask(`/${second.order_id}/fail`, { reason: 'Страница не открывается' }); await back(); await p.waitForSelector('text=Страница не открывается'); await shot(p, engine + '-32-failed');
+  await p.click('.lib-part[data-status="failed"] button'); await p.waitForSelector('.lib-part[data-status="queued"]');
+  await p.click('text=Пропущено строк: 2'); await p.waitForSelector('dialog >> text=Колонтитул повторяется'); await fits(p, 'left out'); await shot(p, engine + '-33-left-out');
+  await p.click('dialog >> text=Всё равно сделать'); await p.waitForFunction(() => document.querySelectorAll('.lib-part').length === 3); assert.equal(await p.locator('text=Пропущено строк').count(), 0);
+  await p.click('text=Остановить'); await p.waitForSelector('text=Продолжить'); assert.equal((await ask('/next')).order, null, 'stopped'); await p.click('text=Продолжить'); await p.waitForSelector('text=Заказана вся книга');
+  while (await srv.make(ask)); await back(); await p.waitForSelector('text=Всё заказанное готово'); assert.match(await p.textContent('.lib-course-card'), /100 %/);
+  await p.goto(url('')); await p.waitForSelector(`[data-course="${B.sha}"]`); await p.locator(`[data-course="${B.sha}"]`).scrollIntoViewIfNeeded(); await shot(p, engine + '-34-home');
+  // only some pages of another book, the open one is offered
+  await p.goto(url('b/' + C.sha + '/2')); await p.waitForSelector(order + ' .lib-key'); await p.click('text=Только страницы…');
+  assert.equal(await p.inputValue('dialog input >> nth=0'), '3'); await p.fill('dialog input >> nth=1', '4'); await p.waitForSelector('dialog >> text=/^строк: \\d+$/'); await fits(p, 'pages'); await shot(p, engine + '-35-pages');
+  await p.click('dialog .lib-key'); await p.waitForSelector('text=Страницы заказаны'); const pages = await srv.make(ask); assert.deepEqual([...new Set(pages.lines.map(l => l.page))], [3, 4]); assert.equal((await ask('/next')).order, null);
+  await p.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await p.waitForSelector(order + ' a:has-text("Читать часть 1")'); await p.waitForSelector('text=Сделать всю книгу'); await fits(p, 'pages ready'); await shot(p, engine + '-36-pages-ready');
+  await context.close();
+}
+// A very long book: 384 parts, few rows on the screen at a time.
+async function parts(browser, engine) {
+  for (const [width, lang, theme] of engine === 'webkit' ? [[390, 'ru', 'light']] : [[380, 'he', 'dark'], [1280, 'ru', 'light']]) {
+    const { p, context } = await device(browser, { width, lang, theme }), id = n => 'ao_' + String(n).padStart(24, '0');
+    const all = Array.from({ length: 384 }, (_, i) => ({ orderId: id(i), number: i + 1, status: i < 120 ? 'ready' : 'queued', chapter: 'פרק ' + (1 + i % 9), from: i * 12 + 1, to: i * 12 + 12, rows: 90, fixed: i % 7, progress: i < 70 ? 100 : 0 }));
+    await p.route('**/api/me/library/study/*', r => r.fulfill({ json: { ok: true, course: { status: 'active', scope: 'book', title: 'Очень длинная книга с названием на две строки экрана телефона', author: '', here: true, rows: 47025, percent: 31, days: 9, lookAt: null, waiting: [], reading: { orderId: id(69), row: 90 }, parts: all, skipped: [{ orderId: id(75), index: 0, reason: 'Колонтитул', from: 900, to: 912, lines: 12 }] } } }));
+    await p.goto(srv.base + '/knowledge.html#c/' + 'b'.repeat(64)); await p.waitForSelector('.lib-part');
+    const drawn = () => p.locator('.lib-part').count(); assert.ok(await drawn() <= 80, 'rows ' + await drawn()); assert.equal(await p.getAttribute('.lib-part', 'data-part'), id(50), 'the group being read is open');
+    assert.match(await p.getAttribute('.lib-course-card .lib-key', 'href'), new RegExp(id(70))); await fits(p, 'parts ' + lang); await shot(p, `${engine}-37-parts-${width}-${lang}`);
+    await p.locator('.lib-part-group > button').last().click(); assert.equal(await p.getAttribute('.lib-part', 'data-part'), id(350)); assert.ok(await drawn() <= 80);
+    assert.ok(await p.evaluate(() => { const r = document.querySelector('.lib-part').getBoundingClientRect(); return r.top >= 0 && r.top < innerHeight; }), 'the opened group is on the screen');
+    await context.close();
+  }
+}
+
 // The look to the end: the number becomes exact, better pages wait for a press and move nothing.
 async function whole(browser, engine) {
   const { p, context } = await device(browser, { width: 390 }), B = list[0]; let turn = 0, done = false; const asked = [];
@@ -379,11 +422,11 @@ async function main() {
   await Promise.all(engines.map(async engine => {
     const browser = await playwright[engine].launch({ headless: true });
     try {
-      if (engine === engines[0]) { const c = await browser.newContext(); const who = await srv.owner(c); await srv.consent(c, who.csrf); await srv.fill(c, who.csrf, [...list, S, U]); await srv.originals(c, who.csrf, [S, U], { unlisted: 1428 }); await c.close(); ready(); }
+      if (engine === engines[0]) { const c = await browser.newContext(); const who = await srv.owner(c); await srv.consent(c, who.csrf); await srv.fill(c, who.csrf, [...list, S, U, L]); await srv.originals(c, who.csrf, [S, U], { unlisted: 1428 }); await c.close(); ready(); }
       await filled;
       const run = async (name, step) => { if (only && !only.includes(name)) return; const at = Date.now(); try { await step(browser, engine); console.log('ok', engine, name, Date.now() - at + ' ms'); } catch (e) { problems.push(`${engine} ${name}: ${e.message.slice(0, 500)} ${e.stack.split('\n').find(l => l.includes('my-library-smoke')) || ''}`); } };
       // Reading places belong to one account, so the two engines take turns at the step that moves them.
-      await Promise.all([run('looks', looks), run('word', word), run('doors', doors), run('update', update), run('computer', computer), run('whole', whole), run('installed', installed), run('order', order), run('away', away), run('rules', rules), places = places.then(() => run('reading', reading)).then(() => run('original', original))]);
+      await Promise.all([run('looks', looks), run('word', word), run('doors', doors), run('update', update), run('computer', computer), run('whole', whole), run('installed', installed), run('order', order), run('course', course), run('parts', parts), run('away', away), run('rules', rules), places = places.then(() => run('reading', reading)).then(() => run('original', original))]);
     } finally { await browser.close(); }
   }));
   if (problems.length) throw Error([...new Set(problems)].join('\n'));

@@ -58,19 +58,20 @@ function createBookPlan({ db, store, artifacts, repo, now = () => new Date().toI
   // ---- how large the book is ----
   const linesOf = async (text, format) => lessonRows(['pdf', 'txt'].includes(format) ? (await paragraphs).joinLines(text) : text, true);
   const volumes = new Map();
-  async function volumeOf(lib, book) {
-    const kept = volumes.get(book.sha + book.textSha);
+  async function volumeOf(lib, book, from = 0, to = book.pages - 1) {
+    const whole = from === 0 && to === book.pages - 1, kept = whole && volumes.get(book.sha + book.textSha);
     if (kept) return kept;
     const v = { pages: book.pages, rows: 0, chars: 0, scans: 0 };
-    for (let n = 0; n < book.pages; n += 64) for (const p of await lib.pages(book.sha, n, 64)) {
+    for (let n = from; n <= to; n += 64) for (const p of await lib.pages(book.sha, n, Math.min(64, to - n + 1))) {
       if (p.needsOcr) { v.scans++; v.chars += SCAN_CHARS; }
       else if (p.text.trim()) { v.rows += (await linesOf(p.text, book.format)).length; v.chars += p.text.length; }
     }
+    if (!whole) return v;
     if (volumes.size > 500) volumes.clear();
     volumes.set(book.sha + book.textSha, v);
     return v;
   }
-  async function volume(userId, sha) { const { lib, book } = await opened(userId, sha); return volumeOf(lib, book); }
+  async function volume(userId, sha, from, to) { const { lib, book } = await opened(userId, sha); return volumeOf(lib, book, from ?? 0, Math.min(to ?? Infinity, book.pages - 1)); }
 
   // ---- places in the book ----
   const same = (r, book) => r.text_sha === book.textSha;

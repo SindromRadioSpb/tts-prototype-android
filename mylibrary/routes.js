@@ -161,7 +161,7 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
   route('get', '/home', session, async (user, req, res) => {
     const dot = req.library.user.role === 'owner';
     if (!(await artifacts.hasConsentVersioned(user))?.ok) return { consent: false, consentVersion: REQUIRED_CONSENT_VERSION, dot, reading: null, lessons: [], shelves: [], total: 0, upload: null, originals: null };
-    const body = { ok: true, consent: true, dot, lessons: await portions.lessons(user), ...await reading.home(user), originals: await filesState(user) };
+    const body = { ok: true, consent: true, dot, lessons: await portions.lessons(user), ...(dot ? { study: await plan.books(user) } : {}), ...await reading.home(user), originals: await filesState(user) };
     search.warm(user).catch(() => {});   // the shelves have just been read, so the file is open
     // Browsers send "no-cache" beside their own If-None-Match, so the comparison is made here.
     const tag = '"' + createHash('sha256').update(JSON.stringify(body)).digest('base64url') + '"';
@@ -176,7 +176,12 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
     original: originals ? await originals.state(user, req.params.sha) : null }));
   route('get', '/books/:sha/pages', reader, (user, req) => reading.pages(user, req.params.sha, { from: number(req.query.from), count: number(req.query.count) }));
   const isOwner = req => req.library.user.role === 'owner';
-  const orderState = req => (isOwner(req) ? plan : portions).state(req.library.user.id, req.params.sha);
+  // The first lessons of the owner were ordered part by part and stay materials of their own.
+  async function orderState(req) {
+    const user = req.library.user.id, { sha } = req.params, own = await portions.state(user, sha);
+    if (!isOwner(req)) return own;
+    return { ...await plan.state(user, sha), ...(own.status === 'ready' ? { older: own.textKey } : {}) };
+  }
   const forOwner = who => async (req, res) => { const auth = await who(req, res); if (auth && auth.user.role !== 'owner') throw fail('BOOK_NOT_FOUND'); return auth; };
   route('put', '/books/:sha/place', writer, (user, req) => reading.setPlace(user, req.params.sha, req.body || {}));
 
@@ -192,7 +197,7 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
     return { order: await orderState(req) };
   });
   // The study book of the owner: its size before the order, what is ready, what waits and what was left out.
-  route('get', '/books/:sha/volume', forOwner(reader), async (user, req) => ({ volume: await plan.volume(user, req.params.sha) }));
+  route('get', '/books/:sha/volume', forOwner(reader), async (user, req) => ({ volume: await plan.volume(user, req.params.sha, number(req.query.from), number(req.query.to)) }));
   route('get', '/books/:sha/lessons', forOwner(reader), async (user, req) => ({ course: await plan.contents(user, req.params.sha) }));
   route('post', '/books/:sha/order/stop', forOwner(writer), async (user, req) => ({ course: await plan.stop(user, req.params.sha) }));
   route('post', '/books/:sha/order/resume', forOwner(writer), async (user, req) => ({ course: await plan.resume(user, req.params.sha) }));

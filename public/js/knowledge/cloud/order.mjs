@@ -8,10 +8,9 @@ const ERRORS = { NO_HEBREW: 'noHebrew', BOOK_END: 'bookEnd', ORDER_TAKEN: 'taken
 export const lessonHref = key => '/library.html?open=' + encodeURIComponent(key);
 export const waiting = s => ['queued', 'taken'].includes(s?.status) || ['queued', 'taken'].includes(s?.next);
 
-export function orderButton({ sha, dot, state, before, onChange }) {
+export function orderButton({ sha, state, before, onChange }) {
   const box = el('div', { class: 'lib-order', role: 'group', 'aria-live': 'polite' });
   let current = state, busy = false, note = '', timer;
-  const word = (d, h) => dot ? d : h;
   const time = iso => new Intl.DateTimeFormat(lang === 'he' ? 'he-IL' : lang === 'en' ? 'en-GB' : 'ru-RU', { hour: '2-digit', minute: '2-digit' }).format(new Date(iso));
   async function act(name) {
     if (busy) return;
@@ -19,7 +18,7 @@ export function orderButton({ sha, dot, state, before, onChange }) {
     box.querySelectorAll('button').forEach(b => { b.disabled = true; });
     try { if (!name) await before?.(); set((await send('POST', `/books/${sha}/order${name}`)).order); }
     catch (e) {
-      note = e.code === 'QUEUE_FULL' ? t(word('queueFull', 'queueFullHelper')) : t(ERRORS[e.code] || 'failed');
+      note = e.code === 'QUEUE_FULL' ? t('queueFullHelper') : t(ERRORS[e.code] || 'failed');
       if (e.code === 'NO_CONNECTION') note = 'connect';
       if (e.code === 'ORDER_TAKEN') await refresh();
     } finally { busy = false; draw(); }
@@ -40,13 +39,13 @@ export function orderButton({ sha, dot, state, before, onChange }) {
     const line = (text, ...actions) => parts.push(el('div', { class: 'lib-order-line' }, el('span', { text }), ...actions));
     const look = s.lookAt && el('small', { text: t('look', { time: time(s.lookAt) }) });
     const cancel = () => button(t('cancel'), () => act('/cancel'), 'lib-link');
-    if (s.status === 'none') parts.push(button(t(word('orderDot', 'orderHelper')), () => act(''), 'lib-key'));
-    if (s.status === 'queued') { line(t(word('queuedDot', 'queuedHelper')), cancel()); if (look) parts.push(look); }
-    if (s.status === 'taken') line(t(word('takenDot', 'takenHelper')));
-    if (s.status === 'failed') line(t(word('failedDot', 'failedHelper'), { reason: s.reason }), button(t('retry'), () => act('/retry'), 'lib-link'));
+    if (s.status === 'none') parts.push(button(t('orderHelper'), () => act(''), 'lib-key'));
+    if (s.status === 'queued') { line(t('queuedHelper'), cancel()); if (look) parts.push(look); }
+    if (s.status === 'taken') line(t('takenHelper'));
+    if (s.status === 'failed') line(t('failedHelper', { reason: s.reason }), button(t('retry'), () => act('/retry'), 'lib-link'));
     if (s.status === 'ready') {
       parts.push(el('a', { class: 'lib-key lib-done', href: lessonHref(s.textKey), text: t('openLesson') }));
-      if (s.next === 'queued') { line(t(word('nextQueued', 'nextQueuedHelper')), cancel()); if (look) parts.push(look); }
+      if (s.next === 'queued') { line(t('nextQueuedHelper'), cancel()); if (look) parts.push(look); }
       if (s.next === 'taken') line(t('nextTaken'));
       if (s.next === 'failed') line(t('nextFailed', { reason: s.reason }), button(t('retry'), () => act('/retry'), 'lib-link'));
       if (s.more) parts.push(button(t('orderNext'), () => act(''), 'lib-link'));

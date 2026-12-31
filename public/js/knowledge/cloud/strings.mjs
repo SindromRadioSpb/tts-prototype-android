@@ -86,20 +86,53 @@ emptyPage|Пустая страница|Empty page|עמוד ריק
 goTo|Перейти к странице|Go to page|מעבר לעמוד
 orderDot|Сделать учебной (заказ dot)|Make it a lesson (order from dot)|להפוך לשיעור (הזמנה מ-dot)
 orderHelper|Сделать учебной|Make it a lesson|להפוך לשיעור
-queuedDot|Заказано, ждёт dot|Ordered, waiting for dot|הוזמן, ממתין ל-dot
 queuedHelper|Заказано, ждёт помощника|Ordered, waiting for the assistant|הוזמן, ממתין לעוזר
-takenDot|dot готовит урок|dot is preparing the lesson|dot מכין את השיעור
 takenHelper|Помощник готовит урок|The assistant is preparing the lesson|העוזר מכין את השיעור
 openLesson|Открыть урок|Open the lesson|פתיחת השיעור
-failedDot|dot не смог: {reason}|dot could not do it: {reason}|dot לא הצליח: {reason}
 failedHelper|Помощник не смог: {reason}|The assistant could not do it: {reason}|העוזר לא הצליח: {reason}
 look|dot заглянет около {time}|dot will look in at about {time}|dot יבדוק בסביבות {time}
-nextQueued|Следующая часть: ждёт dot|Next part: waiting for dot|החלק הבא: ממתין ל-dot
 nextQueuedHelper|Следующая часть: ждёт помощника|Next part: waiting for the assistant|החלק הבא: ממתין לעוזר
 nextTaken|Следующая часть готовится|The next part is being prepared|החלק הבא בהכנה
 nextFailed|Следующая часть не получилась: {reason}|The next part did not work out: {reason}|החלק הבא לא הצליח: {reason}
 orderNext|Заказать следующую часть|Order the next part|להזמין את החלק הבא
-queueFull|У dot уже 20 книг в очереди|dot already has 20 books waiting|ל-dot כבר יש 20 ספרים בתור
+studyBooks|Учебные книги|Study books|ספרי לימוד
+wholeBook|Вся книга: {size}|The whole book: {size}|כל הספר: {size}
+rowsCount|строк: {n}|lines: {n}|שורות: {n}
+scansCount|страниц-картинок: {n}|picture pages: {n}|עמודי תמונה: {n}
+fixedCount|исправлено по странице: {n}|corrected from the page: {n}|תוקן לפי העמוד: {n}
+linesCount|строк в файле: {n}|lines in the file: {n}|שורות בקובץ: {n}
+makeWhole|Сделать всю книгу|Make the whole book|להכין את כל הספר
+onlyPages|Только страницы…|Only some pages…|רק עמודים…
+orderPages|Заказать страницы|Order these pages|להזמין את העמודים
+pageFrom|С какой страницы|From page|מעמוד
+pageTo|По какую|To page|עד עמוד
+pagesWrong|Проверьте номера страниц|Check the page numbers|בדקו את מספרי העמודים
+changed|Здесь уже что-то изменилось. Откройте книгу ещё раз.|Something has changed here. Open the book again.|משהו השתנה כאן. פתחו את הספר שוב.
+bookOrdered|Заказана вся книга|The whole book is ordered|כל הספר הוזמן
+pagesOrdered|Страницы заказаны|The pages are ordered|העמודים הוזמנו
+dotWorking|dot готовит следующую часть|dot is preparing the next part|dot מכין את החלק הבא
+dotDoes|Сейчас dot делает: {pages}|dot is now doing: {pages}|dot מכין עכשיו: {pages}
+courseStopped|Остановлено|Stopped|נעצר
+courseDone|Всё заказанное готово|Everything ordered is ready|כל מה שהוזמן מוכן
+notOrdered|Книга ещё не заказана|The book has not been ordered yet|הספר עדיין לא הוזמן
+goOn|Продолжить|Go on|להמשיך
+allParts|Все части|All parts|כל החלקים
+cardParts|частей: {n}|parts: {n}|חלקים: {n}
+partsReady|Готово частей: {n}|Parts ready: {n}|חלקים מוכנים: {n}
+partsRange|Части {from}–{to}|Parts {from}–{to}|חלקים {from}–{to}
+partN|часть {n}|part {n}|חלק {n}
+readPart|Читать часть {n}|Read part {n}|לקרוא את חלק {n}
+readyPart|готово|ready|מוכן
+readDone|прочитано|read|נקרא
+emptyPart|пропущено|left out|הושמט
+onePage|с. {n}|p. {n}|עמ׳ {n}
+pagesRange|с. {from}–{to}|pp. {from}–{to}|עמ׳ {from}–{to}
+leftOut|Пропущено строк: {n}|Lines left out: {n}|שורות שהושמטו: {n}
+leftOutTitle|Что пропустил dot|What dot left out|מה dot השמיט
+doAnyway|Всё равно сделать|Do it anyway|להכין בכל זאת
+failedParts|Не получилось: {n}|Did not work out: {n}|לא הצליחו: {n}
+daysLeft|Осталось примерно дней: {n}|About {n} more days|נותרו בערך {n} ימים
+openBook|Открыть книгу|Open the book|לפתוח את הספר
 queueFullHelper|У помощника уже 20 заказов в очереди|The assistant already has 20 orders waiting|לעוזר כבר יש 20 הזמנות בתור
 noHebrew|Здесь нет текста на иврите|There is no Hebrew text here|אין כאן טקסט בעברית
 bookEnd|Книга закончилась, все части уже заказаны|The book is finished, every part has been ordered|הספר הסתיים, כל החלקים הוזמנו
