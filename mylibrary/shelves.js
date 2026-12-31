@@ -29,4 +29,13 @@ function shelfOf({ kind, folder } = {}) {
 // The title of a stored shelf; a folder shelf carries its folder's name.
 const shelfTitle = (id, folder) => TITLES.get(id) || (folder ? { ru: folder, en: folder, he: folder } : BOOKS.title);
 
-module.exports = { shelfOf, shelfTitle };
+// The subjects of the PC program's catalogue; a subject it does not know is shown as it is.
+const SECTIONS = {
+  other: ['Разное', 'Miscellaneous', 'שונות'], literature: ['Литература', 'Literature', 'ספרות'], history_books: ['История', 'History', 'היסטוריה'],
+  industry: ['Промышленность', 'Industry', 'תעשייה'], middle_east: ['Ближний Восток', 'The Middle East', 'המזרח התיכון'], literary_journals: ['Литературные журналы', 'Literary journals', 'כתבי עת לספרות'],
+  society: ['Общество', 'Society', 'חברה'], aliyah: ['Алия и местная история', 'Aliyah and local history', 'עלייה והיסטוריה מקומית'], recovery: ['Эвакуация и восстановление', 'Evacuation and recovery', 'פינוי ושיקום'],
+  children: ['Детям', 'For children', 'לילדים'], modern_translation: ['Современные переводы', 'Modern translations', 'תרגומים עכשוויים'],
+  modern_original: ['Современные произведения', 'Modern writing', 'יצירה עכשווית'], historical_memoirs: ['Исторические воспоминания', 'Historical memoirs', 'זיכרונות היסטוריים'] };
+const sectionTitle = id => { const [ru, en, he] = Object.hasOwn(SECTIONS, id) ? SECTIONS[id] : [id, id, id]; return { ru, en, he }; };
+
+module.exports = { shelfOf, shelfTitle, sectionTitle };

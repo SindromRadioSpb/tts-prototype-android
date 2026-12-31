@@ -50,7 +50,7 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
   // The owner's dot goes through whole books; everyone else's assistant goes portion by portion after the reader.
   const plan = createBookPlan({ db, store, artifacts, repo: repos.dot, now, nextLook });
   const study = createStudyBooks({ db, plan, now });
-  const reading = createReading({ db, store, now, portions });
+  const reading = createReading({ db, store, now, portions, study: plan.books });
   // The files themselves: only where there is a place for them.
   const originals = box && createOriginals({ db, store, box, now }), images = originals && createPageImages({ originals, dir: pagesDir, render });
   const cutPages = createPageCut({ run: cutRun });
@@ -220,7 +220,9 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
   route('get', '/study/parts/:orderId/marks', reader, async (user, req) => study.state(user, req.params.orderId));
   route('put', '/study/parts/:orderId/marks', writer, async (user, req) => ({ marks: await study.setMarks(user, req.params.orderId, req.body?.marks) }));
 
-  // The question travels in the body: addresses end up in access logs.
+  // Words, tags and names travel in the body: addresses end up in access logs.
+  route('post', '/books/list', reader, (user, req) => reading.list(user, req.body || {}));
+  route('post', '/authors', reader, (user, req) => reading.authors(user, req.body || {}));
   route('post', '/search', reader, (user, req) => search.query(user, req.body || {}));
 
   route('get', '/devices', session, async user => ({ devices: await devices.list(user) }));
