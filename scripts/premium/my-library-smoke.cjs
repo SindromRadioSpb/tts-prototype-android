@@ -16,9 +16,9 @@ const POLICY = {
 let srv;
 const only = process.env.LP_LIBRARY_ONLY?.split(',');
 
-async function device(browser, { width = 380, height = 780, lang = 'ru', theme = 'light', who = 'owner', quiet = [], shell = false } = {}) {
+async function device(browser, { width = 380, height = 780, lang = 'ru', theme = 'light', who = 'owner', agreed = false, quiet = [], shell = false } = {}) {
   const context = await browser.newContext({ viewport: { width, height }, hasTouch: width < 600, serviceWorkers: shell ? 'allow' : 'block' });
-  const user = who === 'owner' ? await srv.owner(context) : who ? await srv.learner(context, who) : null;
+  const user = who === 'owner' ? await srv.owner(context) : who ? await srv.learner(context, who, agreed) : null;
   await context.addInitScript(({ lang, theme }) => { if (location.protocol === 'about:') return; localStorage.setItem('app.locale', lang); localStorage.setItem('appTheme_v1', theme); }, { lang, theme });
   context.setDefaultTimeout(12000);
   const p = await context.newPage();
@@ -379,9 +379,9 @@ async function whole(browser, engine) {
 
 // Filter, ★, tags, everything found at once, own shelves: one person's whole way, and what another person sees.
 async function shelves(browser, engine) {
-  const small = engine === 'webkit' ? 390 : 380, { p, context, user } = await device(browser, { width: small, who: 'smokeShelves' + engine });
+  const small = engine === 'webkit' ? 390 : 380, { p, context, user } = await device(browser, { width: small, who: 'smokeShelves' + engine, agreed: true });
   const mine = books().map((b, i) => ({ ...b, meta: { ...b.meta, section: ['industry', 'society', 'other'][i % 3], year: String(2008 + i), description: i === 3 ? 'Книга о плотинах' : '' } }));
-  await srv.consent(context, user.csrf); await srv.fill(context, user.csrf, mine);
+  await srv.fill(context, user.csrf, mine);
   const at = s => srv.base + '/knowledge.html' + s, lines = () => p.locator('.lib-item').count(), status = text => p.waitForFunction(x => document.querySelector('.lib-status')?.textContent.replace(/\s/g, ' ') === x, text), toast = text => p.waitForFunction(x => { const e = document.getElementById('libToast'); return !e.hidden && e.textContent.includes(x); }, text);
   const heads = () => p.evaluate(() => [...document.querySelectorAll('.lib-home .lib-shelf h2 bdi')].map(b => b.textContent)), closed = () => p.waitForFunction(() => !document.querySelector('dialog'));
   await p.goto(at('')); await home(p); await p.click('.lib-ask .lib-filter-key'); await p.waitForSelector('.lib-sheet .lib-pick');
@@ -425,7 +425,7 @@ async function shelves(browser, engine) {
   // a wide screen: the filter stands beside the list and works from the keyboard without losing its place
   const wide = await context.newPage(); await wide.setViewportSize({ width: 1280, height: 800 }); await wide.goto(at('#f/')); await wide.waitForSelector('.lib-side [data-key="section-society"]'); await wide.focus('[data-key="section-society"]'); await wide.keyboard.press('Enter');
   await wide.waitForFunction(() => /: 5$/.test(document.querySelector('.lib-status').textContent) && document.activeElement?.dataset.key === 'section-society'); await fits(wide, engine + ' wide'); await shot(wide, engine + '-46-wide'); await wide.close();
-  const other = await device(browser, { who: 'smokeOther' + engine }); await srv.consent(other.context, other.user.csrf); await srv.fill(other.context, other.user.csrf, mine.slice(0, 2)); await other.p.goto(at('#f/')); await other.p.waitForSelector('.lib-item'); assert.equal(await other.p.locator('.lib-tags, .lib-star[aria-pressed="true"]').count(), 0); await other.p.goto(at('#')); await home(other.p); assert.equal(await other.p.locator('.lib-shelf-more').count(), 0);
+  const other = await device(browser, { who: 'smokeNeighbour' + engine, agreed: true }); await srv.fill(other.context, other.user.csrf, mine.slice(0, 2)); await other.p.goto(at('#f/')); await other.p.waitForSelector('.lib-item'); assert.equal(await other.p.locator('.lib-tags, .lib-star[aria-pressed="true"]').count(), 0); await other.p.goto(at('#')); await home(other.p); assert.equal(await other.p.locator('.lib-shelf-more').count(), 0);
   await other.context.close(); await context.close();
 }
 

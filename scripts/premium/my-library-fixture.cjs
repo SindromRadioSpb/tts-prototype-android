@@ -49,6 +49,7 @@ process.on("message", async m => {
   }
   if (!m || !m.learner) return;
   const sql = require("./db/sqlite"); await sql._exec(sql.getDb(), "INSERT OR IGNORE INTO users(id, role) VALUES ('" + m.learner + "','learner')");
+  if (m.consent) await sql._exec(sql.getDb(), "INSERT INTO consent_records(id,user_id,consent_key,granted,consent_version) VALUES ('fixture-" + m.learner + "','" + m.learner + "','cloud_texts',1,'" + m.consent + "')");
   const s = await require("./db/identityRepo").createSession(m.learner); process.send({ learner: m.learner, cookie: s.cookieValue }); });`;
   const child = spawn(process.execPath, ['-e', bootstrap], { cwd: root, env: { ...smokeServerEnv(dir, 0), AUTH_BOOTSTRAP_SECRET: secret, TTS_ENABLED: 'false', LP_LIBRARY_PAGES: process.env.LP_LIBRARY_PAGES || '' }, stdio: ['ignore', 'ignore', 'pipe', 'ipc'], windowsHide: true });
   let log = ''; child.stderr.on('data', c => { log = (log + c).slice(-3000); });
@@ -62,8 +63,9 @@ process.on("message", async m => {
     if (login.status() !== 200) throw Error('sign in ' + login.status());
     return who;
   }
-  async function learner(context, id) {
-    const cookie = await new Promise(ok => { const on = m => { if (m?.learner === id) { child.off('message', on); ok(m.cookie); } }; child.on('message', on); child.send({ learner: id }); });
+  // agreed: the consent is written straight into the base; the server itself takes ten of them a minute.
+  async function learner(context, id, agreed = false) {
+    const cookie = await new Promise(ok => { const on = m => { if (m?.learner === id) { child.off('message', on); ok(m.cookie); } }; child.on('message', on); child.send({ learner: id, consent: agreed ? REQUIRED_CONSENT_VERSION : null }); });
     const [own] = (await (async () => { const c = await context.request.post(base + '/api/auth/bootstrap-login', { data: { secret } }); void c; return context.cookies(base); })()).filter(c => c.httpOnly);
     await context.clearCookies(); await context.addCookies([{ ...own, value: cookie }]);
     return (await (await context.request.get(base + '/api/auth/me')).json());
@@ -83,7 +85,12 @@ process.on("message", async m => {
   async function dot(context, csrf) {
     const made = await (await context.request.post(base + '/api/news/editor/editors', { headers: { 'X-LP-CSRF': csrf }, data: { label: 'dot ' + randomBytes(4).toString('hex') } })).json(), key = made.key || made.editor?.key;
     if (!key) throw Error('editor ' + JSON.stringify(Object.keys(made)));
-    return async (url, body = {}) => (await fetch(base + '/api/news/editor/library-orders' + url, { method: 'POST', headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json' }, body: JSON.stringify(body) })).json();
+    return async function ask(url, body = {}) {
+      const r = await (await fetch(base + '/api/news/editor/library-orders' + url, { method: 'POST', headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json' }, body: JSON.stringify(body) })).json();
+      if (r.error !== 'TOO_MANY_REQUESTS') return r;
+      await new Promise(ok => setTimeout(ok, 2000));   // dot waits too
+      return ask(url, body);
+    };
   }
   // One portion made as dot makes it. `skip`: numbers of lines left out.
   async function make(ask, { skip = [], reason = 'Колонтитул повторяется на каждой странице', change = r => r } = {}) {
