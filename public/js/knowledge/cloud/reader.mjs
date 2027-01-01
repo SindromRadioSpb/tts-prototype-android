@@ -7,7 +7,8 @@ import { joinLines } from '../paragraphs.mjs';
 import { orderButton } from './order.mjs';
 import { bookOrder } from './course.mjs';
 import { dialog, confirmRemoval } from './menu.mjs';
-import { nameOf } from './home.mjs';
+import { nameOf, place as came } from './names.mjs';
+import { starButton, tagsLine, tagsDialog } from './tags.mjs';
 import { originalView, fileLink } from './original.mjs';
 import { wordAt, openWord, closeWord, wrapWords } from './words.mjs';
 
@@ -27,7 +28,7 @@ const later = (mine, other) => mine && !(other?.at > mine.at) ? mine : null;   /
 export async function flushPlaces() { for (const [sha, place] of await offline.places() || []) await sendPlace(sha, place); }
 
 export function readerView({ sha, n, anchor, start, end }) {
-  const back = el('a', { class: 'lib-icon', href: '#', 'aria-label': t('back') }, icon(ICONS.back, 26));
+  const back = el('a', { class: 'lib-icon', href: came.back, 'aria-label': t('back') }, icon(ICONS.back, 26));
   const title = el('bdi'), sub = el('bdi');
   const page = el('div', { class: 'lib-page', tabindex: -1 }), scroll = el('div', { class: 'lib-paper' }, page);
   const prev = button('', () => go(goal - 1), 'lib-turn'), next = button('', () => go(goal + 1), 'lib-turn'), counter = el('span', { class: 'lib-counter' });
@@ -143,7 +144,7 @@ export function readerView({ sha, n, anchor, start, end }) {
     if (paged && !scan) scan = originalView({ sha, pages: r.book.pages, scroll, view });
     if (!paged && scan) { scan.close(); scan = null; mode = 'text'; }
     if (first || !!r.original !== !!tools.querySelector('[data-original]')) {
-      tools.replaceChildren(...(paged ? [modes] : []), ...(r.chapters.length > 1 || !r.starts || r.book.removable || r.original ? [el('button', { type: 'button', class: 'lib-icon', 'aria-label': t('contents'), 'data-original': !!r.original, onclick: contents }, icon(ICONS.list))] : []),
+      tools.replaceChildren(...(paged ? [modes] : []), el('button', { type: 'button', class: 'lib-icon', 'aria-label': t('contents'), 'data-original': !!r.original, onclick: contents }, icon(ICONS.list)),
         el('button', { type: 'button', class: 'lib-icon lib-size', 'aria-label': t('textSize'), text: 'Аа', onclick: sizes }));
     }
   }
@@ -216,7 +217,8 @@ export function readerView({ sha, n, anchor, start, end }) {
   function contents() {
     const file = detail.original && fileLink(sha);
     const input = el('input', { type: 'number', min: 1, max: detail.leafCount, value: at + 1, inputmode: 'numeric', 'aria-label': t('goTo') });
-    const d = dialog(t('contents'), el('form', { class: 'lib-goto', onsubmit: e => { e.preventDefault(); d.close(); go(Math.min(detail.leafCount, Math.max(1, Number(input.value) || 1)) - 1); } }, el('label', {}, t('goTo'), input), el('button', { class: 'lib-quiet', type: 'submit', text: t('find') })),
+    const book = detail.book, tags = el('button', { type: 'button', class: 'lib-link', onclick: () => { d.close(); tagsDialog(book); } }, tagsLine(book) || t('addTags'));
+    const d = dialog(t('contents'), el('div', { class: 'lib-book-marks' }, starButton(book), tags), el('form', { class: 'lib-goto', onsubmit: e => { e.preventDefault(); d.close(); go(Math.min(detail.leafCount, Math.max(1, Number(input.value) || 1)) - 1); } }, el('label', {}, t('goTo'), input), el('button', { class: 'lib-quiet', type: 'submit', text: t('find') })),
       el('div', { class: 'lib-chapters' }, detail.chapters.map(c => button(c.title, () => { d.close(); go(leafAt(detail.starts, c.n)); }, 'lib-menu-item'))));
     d.querySelectorAll('.lib-chapters button').forEach(b => { b.dir = 'auto'; });
     if (file) d.append(file);

@@ -1,6 +1,7 @@
 // Search over one person's books, in a process of its own (see search.js). The same matcher as the browser and the PC program
 // (public/js/knowledge/search.mjs); FTS only picks the pages to look at. Nothing about a query is ever logged.
 import { readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { inflateRawSync } from 'node:zlib';
 import { plan, rank, reach, prepareSearch } from '../public/js/knowledge/search.mjs';
@@ -8,6 +9,7 @@ import { plan, rank, reach, prepareSearch } from '../public/js/knowledge/search.
 const require = createRequire(import.meta.url);
 const sqlite3 = require('sqlite3');
 const { projection, pointedTokens, expression } = require('./textIndex');
+const { yearOf } = require('./catalog');
 
 const SHORTLIST = 4000, STEP = 48, POINTED_BONUS = 0.3;
 globalThis.fetch = async path => {
@@ -30,10 +32,11 @@ async function open(file) {
   files.delete(file); files.set(file, entry);
   const [{ data_version: version }] = await all(entry.db, 'PRAGMA data_version');
   if (version !== entry.version || !entry.books) {
-    entry.books = (await all(entry.db, 'SELECT id,sha,title,title_ru,author,author_ru FROM books ORDER BY title,id')).map(b => ({ ...b,
+    entry.books = (await all(entry.db, 'SELECT id,sha,title,title_ru,author,author_ru,year,description,format,pages FROM books ORDER BY title,id')).map(b => ({ ...b, yearN: yearOf(b.year),
       names: [b.title, b.title_ru, b.author, b.author_ru].map(projection) }));
-    entry.words = new Map();   // a word of a name → the books that have it, in the order of the list
-    entry.books.forEach((b, i) => { for (const k of reach([b.title, b.title_ru, b.author, b.author_ru].join('\n'))) { const at = entry.words.get(k); if (at) at.push(i); else entry.words.set(k, [i]); } });
+    entry.words = new Map(); entry.about = new Map();   // a word of a name or of a description → the books that have it, in the order of the list
+    const put = (map, k, i) => { const at = map.get(k); if (at) at.push(i); else map.set(k, [i]); };
+    entry.books.forEach((b, i) => { for (const k of reach([b.title, b.title_ru, b.author, b.author_ru].join('\n'))) put(entry.words, k, i); for (const k of reach(b.description)) put(entry.about, k, i); });
     entry.byId = new Map(entry.books.map(b => [b.id, b]));
     entry.version = version;
     entry.last = null;
@@ -68,20 +71,38 @@ function namesFound({ books, words }, q, query) {
   return [...literal, ...forms];
 }
 
-// One question: what has been looked at, how many pages match, the best of them. A page is kept as its number and its
-// score only; its words are read again when it is shown, so half a million found pages cost nothing.
-const KEEP = 4000;
-const better = (a, b) => (b.pointed - a.pointed) || b.score - a.score || a.key - b.key;
-function question(entry, asked, query, lang) {
-  const q = plan(query, lang), names = new Map(q.parts.length ? namesFound(entry, q, query).map((f, k) => [f.book.id * 65536, { ...f, k }]) : []);
-  return { asked, q, names, marked: pointedTokens(query), expr: q.parts.length ? expression(q.groups) : '', checked: new Set(), best: [], pages: 0, both: 0,
+// Books whose description has every word of the question. A single word is taken by its key alone: thousands of
+// descriptions are not read again for it, the place in the text is found when the book is shown.
+function aboutFound({ books, about }, q, query, taken) {
+  const wanted = projection(query.replace(/["«»“”״]/g, '')).trim(), out = [];
+  if (!wanted || isMarked.test(query)) return out;
+  const parts = q.parts.map(p => new Set([...p.keys()].flatMap(k => about.get(k) || [])));
+  for (const i of [...(parts[0] || [])].sort((a, b) => a - b)) {
+    const b = books[i];
+    if (taken(b) || !parts.every(p => p.has(i)) || ((parts.length > 1 || q.exact) && !rank(q, { text: b.description }))) continue;
+    out.push(b);
+  }
+  return out;
+}
+
+// One question: what has been looked at, how many pages match, the best page of every book. A page is kept as its
+// number and its score only; its words are read again when it is shown.
+const FEW = 1000;
+const better = (a, b) => (b.pointed - a.pointed) || b.score - a.score || a.n - b.n;
+function question(entry, asked, m) {
+  const q = plan(m.q, m.lang), only = m.only ? new Set(m.only) : null, mine = b => !only || only.has(b.id);
+  const names = new Map(q.parts.length ? namesFound(entry, q, m.q).filter(f => mine(f.book)).map((f, k) => [f.book.id, { field: f.field, k }]) : []);
+  const abouts = new Map(q.parts.length ? aboutFound(entry, q, m.q, b => !mine(b) || names.has(b.id)).map((b, k) => [b.id, k]) : []);
+  return { asked, q, only: only && JSON.stringify(m.only), sort: m.sort, names, abouts, marked: pointedTokens(m.q), expr: q.parts.length ? expression(q.groups) : '', checked: new Set(), found: new Map(), pages: 0,
     from: -1, complete: true, spent: 0, order: [], shown: 0, better: 0 };
 }
+// The pages of these books only.
+const within = (s, sql) => [sql.replace('/*only*/', s.only ? 'AND (rowid>>16) IN (SELECT value FROM json_each(?))' : ''), s.only ? [s.only] : []];
 async function readBlock(entry, bookId, first) {
   const [row] = await all(entry.db, 'SELECT data FROM blocks WHERE book_id=? AND first=?', [bookId, first]);
   return row ? JSON.parse(inflateRawSync(row.data)) : null;
 }
-async function look(entry, s, rowids) {
+async function look(entry, s, rowids, each) {
   const wanted = new Map();   // pages of one block are unpacked together
   for (const rowid of rowids) {
     const bookId = Math.floor(rowid / 65536), n = rowid % 65536, key = bookId + ':' + (n - n % 16);
@@ -94,46 +115,55 @@ async function look(entry, s, rowids) {
     for (const n of pages) {
       const text = block[n - first]?.text, hit = text && rank(s.q, { text });
       if (!hit) continue;
-      const key = bookId * 65536 + n, found = s.marked.length ? pointedTokens(text.slice(hit.start, hit.end)) : null;
-      s.pages++; if (s.names.has(key)) s.both++;
-      s.best.push({ key, score: hit.score, pointed: found && s.marked.every(w => found.includes(w)) ? 1 : 0 });
+      if (each) { each(n, text, hit); continue; }
+      const read = s.marked.length ? pointedTokens(text.slice(hit.start, hit.end)) : null, page = { n, score: hit.score, pointed: read && s.marked.every(w => read.includes(w)) ? 1 : 0 };
+      const book = s.found.get(bookId);
+      s.pages++;
+      if (!book) s.found.set(bookId, { places: 1, best: page }); else { book.places++; if (better(book.best, page) > 0) book.best = page; }
     }
   }
-  if (s.best.length > KEEP * 2) { s.best.sort(better); s.best = s.best.filter((h, i) => i < KEEP || s.names.has(h.key)); }
 }
-// The order of the PC program: retrieval.py, search().
-function ordered(s) {
-  const results = new Map();
-  s.best.sort((a, b) => b.score - a.score || a.key - b.key).forEach((h, k) => results.set(h.key, { key: h.key, score: 1.3 / (12 + k) + h.score * 0.002 + (h.pointed ? POINTED_BONUS : 0), field: 'text' }));
-  for (const [key, { field, k }] of s.names) {
-    const prior = results.get(key), score = 1.3 / (12 + k) + 0.018;
-    if (prior) { prior.score = Math.max(prior.score, score); prior.field = field; } else results.set(key, { key, score, field, name: true });
-  }
-  return [...results.values()].sort((a, b) => b.score - a.score || a.key - b.key);
+// One line for a book: found by its name, by its text, by both, or by its description.
+function ordered(entry, s) {
+  const lines = new Map(), at = (id, score, field, n) => { const l = lines.get(id); if (l) { l.score += score; l.field = field; l.n = n; } else lines.set(id, { id, score, field, n }); };
+  [...s.found].sort((a, b) => b[1].best.score - a[1].best.score || a[0] - b[0]).forEach(([id, { best }], k) => at(id, 1.3 / (12 + k) + best.score * 0.002 + (best.pointed ? POINTED_BONUS : 0), 'text', best.n));
+  for (const [id, { field, k }] of s.names) at(id, 1.3 / (12 + k) + 0.018, field, 0);
+  for (const [id, k] of s.abouts) if (!lines.has(id)) at(id, 1.3 / (12 + k) + 0.010, 'about', 0);
+  const list = [...lines.values()].sort((a, b) => b.score - a.score || a.id - b.id);
+  if (s.sort !== 'new' && s.sort !== 'old') return list;
+  const year = l => entry.byId.get(l.id)?.yearN ?? null, sign = s.sort === 'new' ? -1 : 1;
+  return list.sort((a, b) => (year(a) === null) - (year(b) === null) || sign * ((year(a) ?? 0) - (year(b) ?? 0)));
 }
+const totals = s => { let extra = 0; for (const id of s.names.keys()) if (!s.found.has(id)) extra++; for (const id of s.abouts.keys()) if (!s.found.has(id)) extra++; return { total: s.found.size + extra, places: s.pages, exact: s.complete }; };
+const place = (n, text, hit) => ({ n, snippet: hit.snippet, mark: markIn(text, hit), start: hit.start, end: hit.end });
+const nowhere = { n: 0, snippet: null, mark: null, start: null, end: null };
 async function screen(entry, s, offset, limit) {
   const hits = [];
-  for (const r of s.order.slice(offset, offset + limit)) {
-    const book = entry.byId.get(Math.floor(r.key / 65536)), n = r.key % 65536;
-    const text = r.name ? null : (await readBlock(entry, book.id, n - n % 16))?.[n % 16]?.text, hit = text && rank(s.q, { text });
-    hits.push({ sha: book.sha, title: book.title, titleRu: book.title_ru, author: book.author, authorRu: book.author_ru, n,
-      snippet: hit ? hit.snippet : null, mark: hit ? markIn(text, hit) : null, start: hit ? hit.start : null, end: hit ? hit.end : null, field: r.field });
+  for (const l of s.order.slice(offset, offset + limit)) {
+    const book = entry.byId.get(l.id);
+    const text = l.field === 'text' ? (await readBlock(entry, book.id, l.n - l.n % 16))?.[l.n % 16]?.text : l.field === 'about' ? book.description : null, hit = text && rank(s.q, { text });
+    hits.push({ sha: book.sha, title: book.title, titleRu: book.title_ru, author: book.author, authorRu: book.author_ru, year: book.year, pages: book.format === 'pdf' ? book.pages : null, ...(hit ? place(l.n, text, hit) : { ...nowhere, n: l.n }),
+      ...(l.field === 'about' && { start: null, end: null, snippet: hit?.snippet ?? book.description.slice(0, 170), mark: hit ? markIn(text, hit) : [0, 0] }), field: l.field, places: s.found.get(l.id)?.places || 0 });
   }
   s.shown = Math.max(s.shown, offset + hits.length);
-  return { total: s.pages + s.names.size - s.both, exact: s.complete, hits };
+  return { ...totals(s), hits };
 }
 
-async function search({ file, q: query, lang, offset, limit, budgetMs, id }) {
-  const entry = await open(file), asked = lang + '|' + query, last = entry.last;
+const name = m => [m.lang, m.sort || 'match', m.q, m.only ? createHash('sha256').update(m.only.join()).digest('hex') : '*'].join('|');
+async function search(m) {
+  const { file, offset, limit, budgetMs, id } = m, entry = await open(file), asked = name(m), last = entry.last;
   // «Ещё» goes on with the same list: a new look would stop at another page and repeat or lose books.
   if (last?.asked === asked && (offset || last.ended)) {
     if (!offset && last.final) { last.order = last.final; last.shown = 0; last.better = 0; }
     return screen(entry, last, offset, limit);
   }
-  const started = performance.now(), late = () => performance.now() - started > budgetMs, s = question(entry, asked, query, lang);
+  const started = performance.now(), late = () => performance.now() - started > budgetMs, s = question(entry, asked, m);
   async function walk(expr, cap) {
     if (!expr) return;
-    const rows = await all(entry.db, 'SELECT rowid FROM terms WHERE terms MATCH ? ORDER BY rank LIMIT ?', [expr, cap]);
+    const [few, only] = within(s, `SELECT rowid FROM terms WHERE terms MATCH ? /*only*/ ORDER BY rowid LIMIT ${FEW + 1}`), [best] = within(s, 'SELECT rowid FROM terms WHERE terms MATCH ? /*only*/ ORDER BY rank LIMIT ?');
+    // A few books of a very frequent word: their pages are taken as they stand, weighing all the others takes seconds.
+    let rows = s.only ? await all(entry.db, few, [expr, ...only]) : null;
+    if (!rows || rows.length > FEW) rows = await all(entry.db, best, [expr, ...only, cap]);
     if (rows.length === cap) s.complete = false;
     for (let i = 0; i < rows.length; i += STEP) {
       if (cancelled.has(id)) return;
@@ -146,20 +176,21 @@ async function search({ file, q: query, lang, offset, limit, budgetMs, id }) {
   if (s.marked.length) await walk(s.marked.map(t => `"${t}"`).join(' AND '), 400);
   if (!cancelled.has(id)) await walk(s.expr, SHORTLIST);
   if (cancelled.has(id)) return null;
-  s.order = ordered(s); s.ended = s.complete;
+  s.order = ordered(entry, s); s.ended = s.complete;
   entry.last = s;
-  return screen(entry, s, offset, limit);
+  // The set of books has changed since the first screen: the list begins anew and says so.
+  return offset ? { ...await screen(entry, s, 0, limit), anew: true } : screen(entry, s, 0, limit);
 }
 // The rest of the same question, a few hundredths of a second at a time: somebody else's question may stand between two
 // parts. The pages go in the order of the books, so a block is unpacked once.
-async function goOn({ file, q: query, lang, sliceMs, wholeMs }) {
-  const entry = await open(file), s = entry.last;
-  if (s?.asked !== lang + '|' + query) return null;
-  const started = performance.now();
+async function goOn(m) {
+  const { file, sliceMs, wholeMs } = m, entry = await open(file), s = entry.last;
+  if (s?.asked !== name(m)) return null;
+  const started = performance.now(), [next, only] = within(s, 'SELECT rowid FROM terms WHERE terms MATCH ? /*only*/ AND rowid>? ORDER BY rowid LIMIT 2000');
   while (!s.ended && performance.now() - started < sliceMs) {
     s.rows ||= []; s.at ||= 0;
     if (s.at >= s.rows.length) {
-      s.rows = (await all(entry.db, 'SELECT rowid FROM terms WHERE terms MATCH ? AND rowid>? ORDER BY rowid LIMIT 2000', [s.expr, s.from])).map(r => r.rowid); s.at = 0;
+      s.rows = (await all(entry.db, next, [s.expr, ...only, s.from])).map(r => r.rowid); s.at = 0;
       if (!s.rows.length) { s.complete = s.ended = true; break; }
       s.from = s.rows[s.rows.length - 1];
     }
@@ -170,11 +201,21 @@ async function goOn({ file, q: query, lang, sliceMs, wholeMs }) {
   if (!s.ended && s.spent > wholeMs) s.ended = true;   // the number stays «more than»
   if (s.ended && !s.final) {
     // What has been shown stays where it is; the rest follows in the true order.
-    const shown = s.order.slice(0, s.shown), seen = new Set(shown.map(r => r.key));
-    s.final = ordered(s); s.better = s.final.slice(0, s.shown).filter(r => !seen.has(r.key)).length;
-    s.order = [...shown, ...s.final.filter(r => !seen.has(r.key))]; s.rows = []; s.checked.clear();
+    const shown = s.order.slice(0, s.shown), seen = new Set(shown.map(l => l.id));
+    s.final = ordered(entry, s); s.better = s.final.slice(0, s.shown).filter(l => !seen.has(l.id)).length;
+    s.order = [...shown, ...s.final.filter(l => !seen.has(l.id))]; s.rows = []; s.checked.clear();
   }
-  return { hits: [], total: s.pages + s.names.size - s.both, exact: s.complete, better: s.better, done: s.ended };
+  if (m.books) return { done: s.ended, books: s.ended ? s.order.map(l => entry.byId.get(l.id).sha) : null };
+  return { hits: [], ...totals(s), better: s.better, done: s.ended };
+}
+// Every place in one book, in the order of its pages.
+async function inBook({ file, q: query, lang, sha, offset, limit }) {
+  const entry = await open(file), book = entry.books.find(b => b.sha === sha), q = plan(query, lang), hits = [];
+  if (!book) return { missing: true };
+  if (!q.parts.length) return { hits, more: false };
+  const rows = (await all(entry.db, 'SELECT rowid FROM terms WHERE terms MATCH ? AND rowid BETWEEN ? AND ? ORDER BY rowid', [expression(q.groups), book.id * 65536, book.id * 65536 + 65535])).map(r => r.rowid);
+  for (let i = 0; i < rows.length && hits.length <= offset + limit; i += 16) await look(entry, { q, marked: [] }, rows.slice(i, i + 16), (n, text, hit) => hits.push(place(n, text, hit)));
+  return { hits: hits.slice(offset, offset + limit), more: hits.length > offset + limit };
 }
 
 const cancelled = new Set();
@@ -189,7 +230,7 @@ process.on('message', async m => {
     say({ id: m.id, result: {} });
     return;
   }
-  try { say({ id: m.id, result: m.type === 'warm' ? (await open(m.file), {}) : m.type === 'more' ? await goOn(m) : await search(m) }); }
+  try { say({ id: m.id, result: m.type === 'warm' ? (await open(m.file), {}) : m.type === 'more' ? await goOn(m) : m.type === 'book' ? await inBook(m) : await search(m) }); }
   catch (e) { say({ id: m.id, error: String(e?.code || e?.name || 'ERROR').slice(0, 40) }); }
   finally { cancelled.delete(m.id); }
 });

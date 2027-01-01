@@ -1,10 +1,12 @@
 // «Моя библиотека»: who is here, what the address asks for, one screen at a time.
 import { el, button, icon, ICONS } from './dom.mjs';
 import { t, setLang } from './strings.mjs';
-import { me, raw, site } from './api.mjs';
+import { me, raw, send, site } from './api.mjs';
 import * as offline from './offline.mjs';
-import { homeView, shelfView, phone } from './home.mjs';
-import { searchView } from './search.mjs';
+import { homeView } from './home.mjs';
+import { listView } from './list.mjs';
+import { fromHash, toHash } from './filter.mjs';
+import { phone, place } from './names.mjs';
 import { readerView, flushPlaces } from './reader.mjs';
 import { courseView } from './course.mjs';
 import { menu, connectView, dialog } from './menu.mjs';
@@ -13,6 +15,7 @@ import { createUpload } from './upload.mjs';
 setLang(document.documentElement.lang);
 const $ = id => document.getElementById(id), main = $('lib'), head = $('libHead'), banner = $('libBanner');
 let user = null, home = null, etag = null, current = null, shown = '', homeTimer;
+let behind = null;   // the list under an open book: { view, y }
 $('libTitle').textContent = t('library');
 const choose = () => { const d = dialog(t('addBooks'), el('p', { text: t(phone() ? 'emptyPhone' : 'emptyPc') }), el('div', { class: 'lib-actions' }, upload.buttons(phone())), el('small', { text: t('formats') })); d.addEventListener('click', e => { if (e.target.closest('.lib-actions button')) d.close(); }); };
 const add = el('button', { type: 'button', class: 'lib-quiet lib-add', hidden: true, onclick: choose }, icon(ICONS.plus, 18), t('addBooks'));
@@ -22,14 +25,22 @@ $('libTools').append(add, more);
 const upload = createUpload({ changed: () => refresh() });
 const say = text => { banner.textContent = text || ''; banner.hidden = !text; };
 let toastTimer;
-document.addEventListener('lib-toast', e => { const x = $('libToast'); x.textContent = e.detail; x.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { x.hidden = true; }, 4000); });
+document.addEventListener('lib-toast', ({ detail }) => {
+  const { text, action, ms = 4000 } = typeof detail === 'string' ? { text: detail } : detail, x = $('libToast'), hide = () => { x.hidden = true; };
+  x.replaceChildren(el('span', { text }), ...(action ? [button(action.label, () => { hide(); action.run(); }, 'lib-toast-key')] : []));
+  x.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(hide, ms);
+});
+document.addEventListener('lib-marked', ({ detail }) => { behind?.view.marked(detail); current?.marked?.(detail); });
+document.addEventListener('lib-tags-changed', () => { behind = null; if (shown === 'list') current.again(); });
 
 function put(view, { reading = false, name = '' } = {}) {
   current?.close?.();
+  if (shown === 'list' && current !== view) { if (['book', 'course'].includes(name)) behind = { view: current, y: scrollY }; else current.drop(); }
+  if (behind && !['book', 'course'].includes(name)) { if (behind.view !== view) behind.view.drop(); behind = null; }
   current = view; shown = name;
   document.body.classList.toggle('room-reading', reading);
   document.documentElement.classList.toggle('lib-open-book', reading);
-  document.body.classList.toggle('lib-inner', ['shelf', 'search', 'course'].includes(name));
+  document.body.classList.toggle('lib-inner', ['list', 'course'].includes(name));
   main.replaceChildren(view); main.removeAttribute('aria-busy');
   if (!reading) document.title = t('library') + ' · LinguistPro';
 }
@@ -59,38 +70,47 @@ function tools() { more.hidden = !user; add.hidden = !user || !home?.consent || 
 function drawHome() {
   const y = scrollY;
   if (!home.consent) put(message(t('consentTitle'), t('consentText'), button(t('consentButton'), turnOn, 'lib-key')), { name: 'home' });
-  else { upload.elsewhere(home.upload); if (shown === 'home' && current?.update) current.update(home); else put(homeView(home, { upload }), { name: 'home' }); }
+  else { upload.elsewhere(home.upload); if (shown === 'home' && current?.update) current.update(home); else put(homeView(home, { upload, ownChanged }), { name: 'home' }); }
   scrollTo(0, y);
 }
+function ownChanged(own) { home = { ...home, own }; if (shown === 'home') drawHome(); }
 async function turnOn(e) {
   e.target.disabled = true;
   try { await site('POST', '/api/auth/consent', { key: 'cloud_texts', granted: true, version: home.consentVersion }); await refresh(); drawHome(); }
   catch (_) { e.target.disabled = false; document.dispatchEvent(new CustomEvent('lib-toast', { detail: t('failed') })); }
 }
 
-// ── addresses: #b/<book>[/<page>[/<from>/<to>]]  #c/<study book>  #s/<shelf>  #q/<words>  #connect=…  and links from earlier lessons ──
+// ── addresses: #b/<book>[/<page>[/<from>/<to>]]  #c/<study book>  #f/<filter, words, order>  #connect=…  and links from earlier lessons ──
 const HEX = /^[a-f0-9]{64}$/, whole = v => /^\d{1,9}$/.test(v || '') ? Number(v) : null;
 function parse() {
   const h = location.hash.slice(1), p = h.split('/').map(x => { try { return decodeURIComponent(x); } catch (_) { return ''; } });
   if (/^connect=[a-f0-9]{64}(&|$)/.test(h)) return { kind: 'connect', params: new URLSearchParams(h) };
   if (p[0] === 'b' && HEX.test(p[1])) return { kind: 'book', book: { sha: p[1], n: whole(p[2]), start: whole(p[3]), end: whole(p[4]) } };
   if (p[0] === 'c' && HEX.test(p[1])) return { kind: 'course', sha: p[1] };
-  if (p[0] === 's' && p[1]) return { kind: 'shelf', id: p[1] };
-  if (p[0] === 'q' && p[1]) return { kind: 'search', q: p.slice(1).join('/').slice(0, 180) };
+  const list = fromHash(location.hash);
+  if (list) return { kind: 'list', list };
   if (HEX.test(p[0]) && /^(pdf|docx|epub|txt|html)(:\d{1,10}){1,3}$/.test(p[1] || '')) return { kind: 'book', book: { sha: p[0], n: null, anchor: p[1], start: whole(p[2]), end: whole(p[3]) } };
   return { kind: 'home' };
+}
+function showList(list) {
+  if (shown === 'list') current.update(list);
+  else if (behind?.view.hash() === toHash(list)) { const { view, y } = behind; put(view, { name: 'list' }); scrollTo(0, y); }
+  else { put(listView(list, { own: () => home?.own || [], ownChanged }), { name: 'list' }); scrollTo(0, 0); }
+  // An own shelf has been looked at: from now on only later books are new on it.
+  const shelf = home?.own?.find(s => s.id === list.own);
+  if (shelf?.fresh) { shelf.fresh = 0; send('POST', `/own-shelves/${shelf.id}/seen`, {}).catch(() => {}); }
 }
 function show() {
   if (!user) return;
   const r = parse();
   if (r.kind === 'connect') return put(connectView(r.params, () => { location.hash = ''; }), { name: 'connect' });
   if (home && !home.consent) return drawHome();
-  if (r.kind === 'book') put(readerView(r.book), { reading: true, name: 'book' });
-  else if (r.kind === 'shelf' || r.kind === 'course') {
-    put(r.kind === 'shelf' ? shelfView(r.id) : courseView(r.sha), { name: r.kind });
+  if (r.kind === 'list') return showList(r.list);
+  if (r.kind === 'book') { place.back = shown === 'list' ? current.hash() : behind?.view.hash() || '#'; put(readerView(r.book), { reading: true, name: 'book' }); }
+  else if (r.kind === 'course') {
+    put(courseView(r.sha), { name: r.kind });
     current.ready.catch(e => put(message(t(e.code === 'OFFLINE' ? 'needNet' : 'failed'), '', button(t('retry'), show)), { name: r.kind })); scrollTo(0, 0);
   }
-  else if (r.kind === 'search') { put(searchView(r.q), { name: 'search' }); scrollTo(0, 0); }
   else { drawHome(); refresh(); }
 }
 
@@ -98,7 +118,7 @@ function show() {
 function signedOut() {
   // A computer that asked to be connected waits through the sign-in: Google's answer drops the address fragment.
   if (parse().kind === 'connect') try { sessionStorage.setItem('lib.connect', location.hash); } catch (_) {}
-  user = null; home = null; etag = null; upload.stop(); offline.wipe(); tools();
+  behind = null; user = null; home = null; etag = null; upload.stop(); offline.wipe(); tools();
   put(message(t('signIn'), '', el('a', { class: 'lib-key', href: '/api/auth/google/start?return=' + encodeURIComponent('/knowledge.html') + '&mode=login', text: t('signInButton') })), { name: 'gate' });
 }
 async function boot() {

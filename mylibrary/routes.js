@@ -13,6 +13,8 @@ const { createUploads } = require('./uploads');
 const { createDevices } = require('./devices');
 const { createSearch } = require('./search');
 const { createReading } = require('./reading');
+const { createMarks, STAR } = require('./marks');
+const { createOwnShelves } = require('./ownShelves');
 const { createPortions } = require('./portions');
 const { createBookPlan } = require('./bookPlan');
 const { createStudyBooks } = require('./studyBooks');
@@ -30,7 +32,7 @@ const HTTP = { LIBRARY_FULL: 507, CLOUD_CONSENT_REQUIRED: 409, BOOK_NOT_LISTED: 
   SCAN_EMPTY: 409, SCAN_STALE: 409, SCAN_NOT_FOUND: 404, SCAN_INVALID: 400, BOOK_FROM_FOLDER: 409, LIST_INVALID: 400, CONFIRM_REQUIRED: 400, BOOK_NOT_FOUND: 404,
   CONNECT_INVALID: 400, CONNECT_TAKEN: 409, CONNECT_EXPIRED: 410, DEVICE_DISCONNECTED: 401, DEVICE_NOT_FOUND: 404,
   NO_HEBREW: 422, BOOK_END: 409, QUEUE_FULL: 409, NO_CONNECTION: 409, ORDER_TAKEN: 409, ORDER_STATE: 409, LESSON_NOT_FOUND: 404,
-  SHELF_NOT_FOUND: 404, PLACE_INVALID: 400, MARKS_INVALID: 400, QUERY_INVALID: 400, SEARCH_BUSY: 503, SEARCH_FAILED: 503, SEARCH_SUPERSEDED: 409,
+  SHELF_NOT_FOUND: 404, TAG_INVALID: 400, TAGS_FULL: 409, SHELF_INVALID: 400, SHELVES_FULL: 409, PLACE_INVALID: 400, MARKS_INVALID: 400, QUERY_INVALID: 400, SEARCH_BUSY: 503, SEARCH_FAILED: 503, SEARCH_SUPERSEDED: 409,
   ORIGINAL_OFFSET: 409, ORIGINAL_DAMAGED: 422, BOX_OFFLINE: 503, RANGE_INVALID: 416, PAGE_UNREADABLE: 422, PAGES_UNREADABLE: 422, PAGE_LEFT: 499 };
 const TYPES = { pdf: 'application/pdf', epub: 'application/epub+zip', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' };
 const fail = code => Object.assign(new Error(code), { code });
@@ -40,7 +42,8 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
   const all = (sql, p = []) => new Promise((ok, no) => d().all(sql, p, (e, r) => e ? no(e) : ok(r)));
   const run = (sql, p = []) => new Promise((ok, no) => d().run(sql, p, function (e) { e ? no(e) : ok(this); }));
   const bytesFor = async userId => (await all('SELECT role FROM users WHERE id=?', [userId]))[0]?.role === 'owner' ? LIMITS.owner : LIMITS.others;
-  const uploads = createUploads({ store, now, limits: { bytesFor, minFree: LIMITS.minFree } });
+  const marks = createMarks({ db, now }), shelves = createOwnShelves({ db, now });
+  const uploads = createUploads({ store, now, limits: { bytesFor, minFree: LIMITS.minFree }, replaced: marks.replace });
 
   const devices = createDevices({ db, now });
   const search = createSearch({ store });
@@ -50,7 +53,7 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
   // The owner's dot goes through whole books; everyone else's assistant goes portion by portion after the reader.
   const plan = createBookPlan({ db, store, artifacts, repo: repos.dot, now, nextLook });
   const study = createStudyBooks({ db, plan, now });
-  const reading = createReading({ db, store, now, portions });
+  const reading = createReading({ db, store, now, portions, study: plan.books, marks, shelves });
   // The files themselves: only where there is a place for them.
   const originals = box && createOriginals({ db, store, box, now }), images = originals && createPageImages({ originals, dir: pagesDir, render });
   const cutPages = createPageCut({ run: cutRun });
@@ -160,7 +163,7 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
   // The home screen explains itself when the person keeps no texts in the account; everything else needs that consent.
   route('get', '/home', session, async (user, req, res) => {
     const dot = req.library.user.role === 'owner';
-    if (!(await artifacts.hasConsentVersioned(user))?.ok) return { consent: false, consentVersion: REQUIRED_CONSENT_VERSION, dot, reading: null, lessons: [], shelves: [], total: 0, upload: null, originals: null };
+    if (!(await artifacts.hasConsentVersioned(user))?.ok) return { consent: false, consentVersion: REQUIRED_CONSENT_VERSION, dot, reading: null, lessons: [], own: [], shelves: [], total: 0, upload: null, originals: null };
     const body = { ok: true, consent: true, dot, lessons: await portions.lessons(user), ...(dot ? { study: await plan.books(user) } : {}), ...await reading.home(user), originals: await filesState(user) };
     search.warm(user).catch(() => {});   // the shelves have just been read, so the file is open
     // Browsers send "no-cache" beside their own If-None-Match, so the comparison is made here.
@@ -209,7 +212,7 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
 
   // Study books: what dot has finished, on every device the same.
   route('get', '/study', reader, async user => ({ owner: study.ownerTag(user), books: await plan.books(user) }));
-  route('get', '/study/:sha', reader, async (user, req) => ({ course: await plan.contents(user, req.params.sha) }));
+  route('get', '/study/:sha', reader, async (user, req) => ({ course: (await reading.withMarks(user, [{ ...await plan.contents(user, req.params.sha), sha: req.params.sha }]))[0] }));
   route('get', '/study/parts/:orderId', reader, async (user, req, res) => {
     const { tag, bundle } = await study.part(user, req.params.orderId), etag = '"' + tag + '"';
     res.set({ ETag: etag, 'Cache-Control': 'private, no-cache' });
@@ -220,8 +223,47 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
   route('get', '/study/parts/:orderId/marks', reader, async (user, req) => study.state(user, req.params.orderId));
   route('put', '/study/parts/:orderId/marks', writer, async (user, req) => ({ marks: await study.setMarks(user, req.params.orderId, req.body?.marks) }));
 
-  // The question travels in the body: addresses end up in access logs.
-  route('post', '/search', reader, (user, req) => search.query(user, req.body || {}));
+  // Words, tags and names travel in the body: addresses end up in access logs.
+  route('post', '/books/list', reader, (user, req) => reading.list(user, req.body || {}));
+  route('post', '/authors', reader, (user, req) => reading.authors(user, req.body || {}));
+  route('post', '/search', reader, async (user, req) => {
+    const r = await search.query(user, { ...req.body, only: await reading.only(user, req.body?.filter) });
+    return { ...r, hits: r.hits.length ? await reading.withMarks(user, r.hits) : r.hits };
+  });
+  route('post', '/search/book', reader, (user, req) => search.inBook(user, req.body || {}));
+
+  // ★ and tags, for one book or for everything found; the last press can be taken back.
+  route('get', '/tags', reader, async user => {
+    const [of, labels, { bySha }] = await Promise.all([marks.of(user), marks.labels(user), reading.catalog(user)]), n = new Map();
+    for (const [sha, tags] of of) if (bySha.has(sha)) for (const t of tags) if (t !== STAR) n.set(t, (n.get(t) || 0) + 1);
+    return { tags: [...n].map(([tag, count]) => ({ tag, label: labels.get(tag) || tag, n: count })).sort((a, b) => b.n - a.n || (a.tag < b.tag ? -1 : 1)) };
+  });
+  route('put', '/books/:sha/tags', writer, async (user, req) => {
+    const { sha } = req.params;
+    if (!(await reading.catalog(user)).bySha.has(sha)) throw fail('BOOK_NOT_FOUND');
+    await marks.set(user, sha, req.body?.label, req.body?.on === true);
+    const [{ star, tags }] = await reading.withMarks(user, [{ sha }]);
+    return { star, tags };
+  });
+  route('post', '/marks/all', writer, async (user, req) => {
+    const { q, lang, filter, label, on } = req.body || {}, words = typeof q === 'string' && q.trim();
+    const found = words ? await search.found(user, { q, lang, only: await reading.only(user, filter) }) : await reading.chosen(user, filter);
+    return marks.setAll(user, found, label, on === true);
+  });
+  route('post', '/marks/undo', writer, (user, req) => marks.undo(user, req.body?.act));
+  route('post', '/tags/rename', writer, async (user, req) => {
+    const tag = await marks.rename(user, req.body?.tag, req.body?.label);
+    await shelves.renameTag(user, req.body.tag, tag);
+    return { tag };
+  });
+  route('post', '/tags/remove', writer, (user, req) => marks.drop(user, req.body?.tag));
+
+  // Own shelves: a name and a question; every answer is the whole row as the home screen shows it.
+  const standing = async (user, more) => ({ ...more, own: await reading.own(user) });
+  route('post', '/own-shelves', writer, async (user, req) => { await shelves.save(user, req.body || {}); return standing(user); });
+  route('put', '/own-shelves/:id', writer, async (user, req) => { await shelves.change(user, req.params.id, req.body || {}); return standing(user); });
+  route('delete', '/own-shelves/:id', writer, async (user, req) => { const shelf = await shelves.remove(user, req.params.id); return standing(user, { shelf }); });
+  route('post', '/own-shelves/:id/seen', writer, (user, req) => shelves.seen(user, req.params.id));
 
   route('get', '/devices', session, async user => ({ devices: await devices.list(user) }));
   route('post', '/devices', change, (user, req) => devices.approve(user, req.body || {}));

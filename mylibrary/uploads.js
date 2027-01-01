@@ -26,7 +26,8 @@ function cleanMeta(meta, folder) {
 const metaOf = book => Object.fromEntries([...Object.keys(LIMITS), 'format', 'folder', 'shelf'].map(key => [key, book[key]]));
 const sameMeta = (book, meta) => Object.keys(meta).every(key => book[key] === meta[key]);
 
-function createUploads({ store, limits, now = () => new Date().toISOString() }) {
+// `replaced(user, [[old, new]…], gone)`: another file lies where a book was; told once, after the look is over.
+function createUploads({ store, limits, now = () => new Date().toISOString(), replaced = async () => {} }) {
   // `program`: the request comes with a computer's key, which knows nothing but its own books.
   async function current(userId, scanId, program) {
     const lib = await store.has(userId) ? await store.open(userId) : null;
@@ -68,6 +69,9 @@ function createUploads({ store, limits, now = () => new Date().toISOString() }) 
       const missing = new Set(rows.filter(r => !r.meta && !have.has(r.sha)).map(r => r.sha)), listed = rows.filter(r => r.meta || have.has(r.sha));
       await lib.write(async (db, run) => {
         if (total) await run('UPDATE scans SET listed=? WHERE id=?', [total, scan.id]);
+        // A book that is on the shelves already has only changed its place.
+        const fresh = JSON.stringify(listed.filter(r => !have.has(r.sha)).map(r => [r.key, r.sha]));
+        await run(`INSERT OR IGNORE INTO replaced(old,new) SELECT f.sha,value->>1 FROM json_each(?) JOIN files f ON f.source_id=? AND f.file_key=value->>0 AND f.sha<>value->>1`, [fresh, scan.source_id]);
         for (const r of listed) await run(`INSERT INTO files(source_id,file_key,sha,folder,scan_id,text_sha,meta_json) VALUES(?,?,?,?,?,?,?)
           ON CONFLICT(source_id,file_key) DO UPDATE SET sha=excluded.sha,folder=excluded.folder,scan_id=excluded.scan_id,text_sha=excluded.text_sha,meta_json=excluded.meta_json`,
           [scan.source_id, r.key, r.sha, r.folder, scan.id, r.textSha, JSON.stringify(r.meta || metaOf(have.get(r.sha)))]);
@@ -106,6 +110,12 @@ function createUploads({ store, limits, now = () => new Date().toISOString() }) 
       });
       const gone = await lib.all('SELECT sha FROM books WHERE sha NOT IN (SELECT sha FROM files)');
       await lib.dropBooks(gone.map(b => b.sha));
+      const pairs = await lib.all('SELECT id,old,new FROM replaced WHERE new IN (SELECT sha FROM books) ORDER BY id');
+      if (pairs.length) try {
+        const kept = new Set((await lib.all('SELECT DISTINCT sha FROM files WHERE sha IN (SELECT old FROM replaced)')).map(f => f.sha));
+        await replaced(userId, pairs.map(p => [p.old, p.new]), new Set(pairs.map(p => p.old).filter(s => !kept.has(s))));
+        await lib.write((db, run) => run('DELETE FROM replaced WHERE id<=?', [pairs.at(-1).id]));
+      } catch (e) { console.error('[library] replaced', String(e?.code || e?.name || 'ERROR').replace(/[^\w.-]/g, '').slice(0, 40)); }   // told again after the next look
       return { books: (await lib.get('SELECT COUNT(*) n FROM books')).n, removed: gone.length };
     },
 

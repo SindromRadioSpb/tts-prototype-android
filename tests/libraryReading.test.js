@@ -151,3 +151,19 @@ test('ответ о книге несёт время места и говори�
   assert.equal((await h.call('u1', 'DELETE', '/books/' + sha('a'), {})).status, 200);
   assert.equal((await h.call('u1', 'GET', '/books/' + sha('a'))).status, 404);
 });
+
+test('список книг по фильтру: тема, год, числа; чужой и гость ничего не видят', async t => {
+  const h = await setup(t, [book({ id: 'a', section: 'industry', year: '2020', title: 'אלף' }), book({ id: 'b', section: 'industry', year: 'б. г.', title: 'בית' }), book({ id: 'c', section: 'aliyah', year: '2021', title: 'גימל' })]);
+  const list = async (body, user = 'u1') => (await h.call(user, 'POST', '/books/list', body)).body, ids = r => r.books.map(b => b.sha[0]);
+  assert.deepEqual(ids(await list({})), ['a', 'b', 'c']);
+  const r = await list({ filter: { section: ['industry'], from: 2000 }, facets: true });
+  assert.deepEqual([ids(r), r.total], [['a'], 1]);
+  assert.deepEqual(r.facets.section.map(s => [s.value, s.n]), [['aliyah', 1], ['industry', 1]]);
+  assert.equal(r.facets.section[0].title.ru, 'Алия и местная история'); assert.equal(r.facets.shelf[0].title.ru, 'Книги');
+  await h.place('c', { n: 1, offset: 0, at: '2026-01-01T00:00:00.000Z' });
+  assert.deepEqual(ids(await list({ filter: { read: ['opened'] } })), ['c']); assert.deepEqual(ids(await list({ filter: { read: ['new'] } })), ['a', 'b']);
+  assert.equal(r.books[0].year, '2020');
+  assert.deepEqual((await list({}, 'u2')).books, []); assert.equal((await h.call('guest', 'POST', '/books/list', {})).status, 401);
+  assert.equal((await h.call('u1', 'POST', '/books/list', {}, { csrf: 'bad' })).status, 200, 'it changes nothing');
+  assert.deepEqual((await h.call('u1', 'POST', '/authors', { text: 'פלו' })).body.authors, [{ name: 'פלוני', n: 3 }]);
+});

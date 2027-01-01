@@ -16,9 +16,9 @@ const POLICY = {
 let srv;
 const only = process.env.LP_LIBRARY_ONLY?.split(',');
 
-async function device(browser, { width = 380, height = 780, lang = 'ru', theme = 'light', who = 'owner', quiet = [], shell = false } = {}) {
+async function device(browser, { width = 380, height = 780, lang = 'ru', theme = 'light', who = 'owner', agreed = false, quiet = [], shell = false } = {}) {
   const context = await browser.newContext({ viewport: { width, height }, hasTouch: width < 600, serviceWorkers: shell ? 'allow' : 'block' });
-  const user = who === 'owner' ? await srv.owner(context) : who ? await srv.learner(context, who) : null;
+  const user = who === 'owner' ? await srv.owner(context) : who ? await srv.learner(context, who, agreed) : null;
   await context.addInitScript(({ lang, theme }) => { if (location.protocol === 'about:') return; localStorage.setItem('app.locale', lang); localStorage.setItem('appTheme_v1', theme); }, { lang, theme });
   context.setDefaultTimeout(12000);
   const p = await context.newPage();
@@ -49,7 +49,7 @@ async function looks(browser, engine) {
     await p.fill('.lib-search input', 'קונה'); await p.press('.lib-search input', 'Enter');
     await p.waitForSelector('.lib-snippet mark');
     await fits(p, name + ' search'); await shot(p, name + '-2-search');
-    await p.goto(srv.base + '/knowledge.html#s/books'); await p.waitForSelector('.lib-shelf-page .lib-line');
+    await p.goto(srv.base + '/knowledge.html#s/books'); await p.waitForSelector('.lib-list-page .lib-line');
     await fits(p, name + ' shelf'); await shot(p, name + '-3-shelf');
     await p.goto(srv.base + '/knowledge.html#b/' + A.sha); await p.waitForSelector('.lib-page p'); await p.waitForSelector('.lib-order .lib-key');
     await fits(p, name + ' book'); await shot(p, name + '-4-book');
@@ -357,8 +357,8 @@ async function parts(browser, engine) {
 
 // The look to the end: the number becomes exact, better pages wait for a press and move nothing.
 async function whole(browser, engine) {
-  const { p, context } = await device(browser, { width: 390 }), B = list[0]; let turn = 0, done = false; const asked = [];
-  const hit = (n, title) => ({ sha: B.sha, title, titleRu: '', author: '', authorRu: '', n, snippet: 'מילה ' + n, mark: [0, 4], start: 0, end: 4, field: 'text' });
+  const { p, context } = await device(browser, { width: 390 }); let turn = 0, done = false; const asked = [];
+  const hit = (n, title) => ({ sha: sha('whole' + n), places: 1, star: false, tags: [], title, titleRu: '', author: '', authorRu: '', n, snippet: 'מילה ' + n, mark: [0, 4], start: 0, end: 4, field: 'text' });
   await p.route('**/api/me/library/search', async r => {
     const b = r.request().postDataJSON(); asked.push(b); let body;
     if (b.more) { turn++; await new Promise(ok => setTimeout(ok, 400)); done = turn > 1; body = { hits: [], total: done ? 5000 : 3000, exact: done, better: done ? 2 : 0, done }; }
@@ -366,15 +366,67 @@ async function whole(browser, engine) {
     await r.fulfill({ json: body });
   });
   await p.goto(srv.base + '/knowledge.html'); await home(p); await p.fill('.lib-search input', 'קונה'); await p.press('.lib-search input', 'Enter'); await p.waitForSelector('.lib-line');
-  await p.waitForFunction(() => /Досматриваю… уже 3.000/.test(document.querySelector('.lib-status').textContent));
+  await p.waitForFunction(() => /Досматриваю… книг уже: 3.000/.test(document.querySelector('.lib-status').textContent));
   const place = () => p.evaluate(() => document.querySelectorAll('.lib-line')[3].getBoundingClientRect().top), before = await place();
-  await p.waitForSelector('.lib-better:not([hidden])'); assert.match(await p.textContent('.lib-status'), /^Найдено: 5.000$/); assert.equal(await place(), before);
+  await p.waitForSelector('.lib-better:not([hidden])'); assert.match(await p.textContent('.lib-status'), /^Книг: 5.000$/); assert.equal(await place(), before);
   assert.ok(await p.evaluate(() => { const r = document.querySelector('.lib-better').getBoundingClientRect(); return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('.lib-better'); }), 'the button can be pressed');
   await fits(p, 'whole'); await shot(p, engine + '-27-better');
   await p.click('text=Показать ещё'); await p.waitForFunction(() => document.querySelectorAll('.lib-line').length === 50); assert.equal(asked.at(-1).offset, 25);
   await p.click('.lib-better'); await p.waitForFunction(() => /טוב 0/.test(document.querySelector('.lib-line').textContent)); assert.equal(await p.locator('.lib-line').count(), 25); assert.equal(await p.isVisible('.lib-better'), false);
   const calls = asked.length; await p.waitForTimeout(700); assert.equal(asked.length, calls, 'nothing is asked after the end');
   await context.close();
+}
+
+// Filter, ★, tags, everything found at once, own shelves: one person's whole way, and what another person sees.
+async function shelves(browser, engine) {
+  const small = engine === 'webkit' ? 390 : 380, { p, context, user } = await device(browser, { width: small, who: 'smokeShelves' + engine, agreed: true });
+  const mine = books().map((b, i) => ({ ...b, meta: { ...b.meta, section: ['industry', 'society', 'other'][i % 3], year: String(2008 + i), description: i === 3 ? 'Книга о плотинах' : '' } }));
+  await srv.fill(context, user.csrf, mine);
+  const at = s => srv.base + '/knowledge.html' + s, lines = () => p.locator('.lib-item').count(), status = text => p.waitForFunction(x => document.querySelector('.lib-status')?.textContent.replace(/\s/g, ' ') === x, text), toast = text => p.waitForFunction(x => { const e = document.getElementById('libToast'); return !e.hidden && e.textContent.includes(x); }, text);
+  const heads = () => p.evaluate(() => [...document.querySelectorAll('.lib-home .lib-shelf h2 bdi')].map(b => b.textContent)), closed = () => p.waitForFunction(() => !document.querySelector('dialog'));
+  await p.goto(at('')); await home(p); await p.click('.lib-ask .lib-filter-key'); await p.waitForSelector('.lib-sheet .lib-pick');
+  await p.click('[data-key="section-industry"]'); await p.waitForFunction(() => document.querySelector('[data-key="section-industry"]').getAttribute('aria-pressed') === 'true');
+  await p.fill('.lib-years input >> nth=0', '2010'); await p.press('.lib-years input >> nth=0', 'Tab'); await p.waitForFunction(() => /: 4$/.test(document.querySelector('.lib-sheet-foot').textContent)); await fits(p, engine + ' sheet'); await shot(p, engine + '-40-filter');
+  await p.click('.lib-sheet-foot button'); await closed(); await status('Книг: 4'); assert.equal(await lines(), 4); assert.match(p.url(), /#f\/about=industry&from=2010$/); await fits(p, engine + ' list');
+  await p.goBack(); await status('Книг: 15'); await p.goForward(); await status('Книг: 4');   // the whole sheet is one step
+  // ★ and a tag travel between the list, the open book and another visit
+  const first = p.locator('.lib-item').first(); await first.locator('.lib-star').click(); await p.waitForFunction(() => document.querySelector('.lib-item .lib-star[aria-pressed="true"]')); await p.waitForResponse(r => r.url().endsWith('/tags')).catch(() => {});
+  const y = await p.evaluate(() => { scrollTo(0, 60); return scrollY; });
+  await first.locator('.lib-line').click(); await p.waitForSelector('.lib-page p'); await p.click('.lib-reader-tools .lib-icon'); await p.waitForSelector('dialog .lib-star[aria-pressed="true"]'); await fits(p, engine + ' book menu'); await shot(p, engine + '-41-book-menu');
+  await p.click('dialog >> text=Добавить теги'); await p.fill('dialog input', ' Вода '); await p.press('dialog input', 'Enter'); await p.waitForSelector('dialog .lib-pick[aria-pressed="true"]'); await fits(p, engine + ' tags'); await p.click('dialog .lib-icon'); await closed();
+  await p.click('.lib-reader-head > .lib-icon'); await p.waitForSelector('.lib-list-page'); assert.equal(await lines(), 4, 'the same list, not asked again'); assert.match(await first.textContent(), /#Вода/); assert.ok(Math.abs(await p.evaluate(() => scrollY) - y) < 3, 'the same place');
+  await p.reload(); await status('Книг: 4'); assert.equal(await first.locator('.lib-star').getAttribute('aria-pressed'), 'true');
+  // everything found: one press, taken back, done again; the number is known before
+  const all = async () => { await p.click('text=Отметить все'); await p.waitForFunction(() => /\(4\)/.test(document.querySelector('dialog h2').textContent)); await p.click('dialog .lib-pick >> text=#Вода'); await fits(p, engine + ' all'); await p.click('dialog >> text="Отметить"'); await toast('Отмечено книг: 3'); await closed(); await p.waitForFunction(() => document.querySelectorAll('.lib-tags').length === 4); };
+  await all(); await shot(p, engine + '-42-marked'); await fits(p, engine + ' toast'); await p.click('.lib-toast-key'); await toast('Отменено'); await p.waitForFunction(() => document.querySelectorAll('.lib-tags').length === 1); await all();
+  // no network: the star says so and stays as it was
+  await context.route('**/books/*/tags', r => r.abort()); const last = p.locator('.lib-item').last().locator('.lib-star'); await last.click(); await toast('Нужен интернет'); assert.equal(await last.getAttribute('aria-pressed'), 'false'); await context.unroute('**/books/*/tags');
+  // an own shelf
+  await p.click('text=Сохранить как полку'); assert.equal(await p.inputValue('dialog input'), 'Промышленность · с 2010 года'); await p.fill('dialog input', 'Завод'); await p.press('dialog input', 'Enter'); await closed(); await p.waitForFunction(() => document.querySelector('.lib-list-title h2')?.textContent === 'Завод');
+  await p.goto(at('#q/' + encodeURIComponent('плотинах'))); await p.waitForSelector('.lib-from'); await p.waitForFunction(() => /^Книг: 1/.test(document.querySelector('.lib-status').textContent)); await p.click('text=Сохранить как полку'); await p.press('dialog input', 'Enter'); await closed();
+  await p.goto(at('#')); await home(p); assert.deepEqual(await heads(), ['★ Избранное', 'Завод', '«плотинах»']); await fits(p, engine + ' own'); await shot(p, engine + '-43-own');
+  assert.equal(await p.evaluate(() => document.querySelector('.lib-home .lib-shelf h2').textContent), '★ Избранное1', 'own shelves stand before the others');
+  const menu = async (name, item) => { await p.click(`[aria-label="Изменить полку «${name}»"]`); await p.click(`dialog >> text="${item}"`); };
+  await menu('«плотинах»', 'Выше'); await p.waitForFunction(() => document.querySelectorAll('.lib-home .lib-shelf h2 bdi')[1].textContent === '«плотинах»');
+  await menu('Завод', 'Переименовать'); await p.fill('dialog input', 'Заводы'); await p.press('dialog input', 'Enter'); await closed(); await p.waitForFunction(() => document.querySelectorAll('.lib-home .lib-shelf h2 bdi')[2].textContent === 'Заводы');
+  await p.click('.lib-shelf h2 a:has-text("Заводы")'); await status('Книг: 4'); await p.click('.lib-chosen-one >> nth=1'); await status('Книг: 5'); await p.click('text=Обновить полку'); await toast('Полка обновлена');
+  await p.goto(at('#')); await home(p); await p.waitForFunction(() => /Заводы5/.test(document.querySelector('.lib-home').textContent));
+  await menu('Заводы', 'Удалить полку'); await toast('Полка удалена'); assert.deepEqual(await heads(), ['★ Избранное', '«плотинах»']); await p.click('.lib-toast-key'); await p.waitForFunction(() => document.querySelectorAll('.lib-home .lib-shelf h2 bdi').length === 3); assert.deepEqual(await heads(), ['★ Избранное', '«плотинах»', 'Заводы']);
+  // the places of one book open under it and lead to the page
+  await p.goto(at('#q/' + encodeURIComponent('קונה'))); await p.waitForSelector('.lib-more-places button'); await p.click('.lib-more-places button'); await p.waitForSelector('.lib-place'); await fits(p, engine + ' places'); await shot(p, engine + '-44-places');
+  assert.match(await p.textContent('.lib-place'), /^с\. \d/); await p.click('.lib-place >> nth=1'); await p.waitForSelector('.lib-page mark');
+  await p.click('.lib-reader-head > .lib-icon'); await p.waitForSelector('.lib-place'); assert.match(p.url(), /#f\/q=/);
+  // the list of all tags
+  await p.click('.lib-tag-key'); await p.click('dialog >> text=Все теги'); await p.waitForSelector('.lib-tag-row'); await fits(p, engine + ' all tags'); await shot(p, engine + '-45-all-tags'); await p.fill('.lib-tag-row input', 'Реки'); await p.press('.lib-tag-row input', 'Enter'); await p.waitForFunction(() => [...document.querySelectorAll('.lib-tags')].some(x => x.textContent === '#Реки'));
+  // words typed while the numbers of the filter are still on their way are not lost, nor is the focus of the order
+  await context.route('**/books/list', async r => { await new Promise(ok => setTimeout(ok, 700)); await r.continue(); });
+  const slow = await context.newPage(); await slow.goto(at('#f/')); await slow.waitForSelector('.lib-page-head input'); await slow.fill('.lib-page-head input', 'מים'); await slow.focus('.lib-list-tools select'); await slow.waitForSelector('.lib-item');
+  assert.equal(await slow.inputValue('.lib-page-head input'), 'מים'); assert.equal(await slow.evaluate(() => document.activeElement.tagName), 'SELECT'); await slow.close(); await context.unroute('**/books/list');
+  // a wide screen: the filter stands beside the list and works from the keyboard without losing its place
+  const wide = await context.newPage(); await wide.setViewportSize({ width: 1280, height: 800 }); await wide.goto(at('#f/')); await wide.waitForSelector('.lib-side [data-key="section-society"]'); await wide.focus('[data-key="section-society"]'); await wide.keyboard.press('Enter');
+  await wide.waitForFunction(() => /: 5$/.test(document.querySelector('.lib-status').textContent) && document.activeElement?.dataset.key === 'section-society'); await fits(wide, engine + ' wide'); await shot(wide, engine + '-46-wide'); await wide.close();
+  const other = await device(browser, { who: 'smokeNeighbour' + engine, agreed: true }); await srv.fill(other.context, other.user.csrf, mine.slice(0, 2)); await other.p.goto(at('#f/')); await other.p.waitForSelector('.lib-item'); assert.equal(await other.p.locator('.lib-tags, .lib-star[aria-pressed="true"]').count(), 0); await other.p.goto(at('#')); await home(other.p); assert.equal(await other.p.locator('.lib-shelf-more').count(), 0);
+  await other.context.close(); await context.close();
 }
 
 // The computer's line: how many files have come, when it was last heard, what lies outside the catalogue.
@@ -426,7 +478,7 @@ async function main() {
       await filled;
       const run = async (name, step) => { if (only && !only.includes(name)) return; const at = Date.now(); try { await step(browser, engine); console.log('ok', engine, name, Date.now() - at + ' ms'); } catch (e) { problems.push(`${engine} ${name}: ${e.message.slice(0, 500)} ${e.stack.split('\n').find(l => l.includes('my-library-smoke')) || ''}`); } };
       // Reading places belong to one account, so the two engines take turns at the step that moves them.
-      await Promise.all([run('looks', looks), run('word', word), run('doors', doors), run('update', update), run('computer', computer), run('whole', whole), run('installed', installed), run('order', order), run('course', course), run('parts', parts), run('away', away), run('rules', rules), places = places.then(() => run('reading', reading)).then(() => run('original', original))]);
+      await Promise.all([run('looks', looks), run('word', word), run('doors', doors), run('update', update), run('computer', computer), run('whole', whole), run('shelves', shelves), run('installed', installed), run('order', order), run('course', course), run('parts', parts), run('away', away), run('rules', rules), places = places.then(() => run('reading', reading)).then(() => run('original', original))]);
     } finally { await browser.close(); }
   }));
   if (problems.length) throw Error([...new Set(problems)].join('\n'));

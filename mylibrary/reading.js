@@ -1,34 +1,28 @@
 'use strict';
 // What the reader sees: the home screen, a shelf, a book opened at the reading place shared by all devices.
-const { shelfTitle } = require('./shelves');
+const { shelfTitle, sectionTitle } = require('./shelves');
+const { createCatalog, collator } = require('./catalog');
+const { STAR } = require('./marks');
+const { cleanFilter, isEmpty, choose, facets, sortBooks, authors } = require('./filter');
 const fail = code => Object.assign(new Error(code), { code });
 const HOME_BOOKS = 12, SHELF_PAGE = 60, LEAVES_MAX = 40, AROUND = 2, LIVE_MS = 5 * 60 * 1000;
-const letters = s => String(s).replace(/^[^\p{L}\p{N}]+/u, '');
-const collator = new Intl.Collator(['he', 'ru', 'en'], { numeric: true });
 const integer = (v, max) => Number.isInteger(v) && v >= 0 && v <= max;
 
-function createReading({ db, store, now = () => new Date().toISOString(), portions = {} }) {
+function createReading({ db, store, now = () => new Date().toISOString(), portions = {}, study = async () => [], marks = null, shelves = null }) {
   const d = () => (typeof db === 'function' ? db() : db);
   const run = (sql, p = []) => new Promise((ok, no) => d().run(sql, p, function (e) { e ? no(e) : ok(this.changes); }));
   const all = (sql, p = []) => new Promise((ok, no) => d().all(sql, p, (e, r) => e ? no(e) : ok(r)));
-  const catalogs = new WeakMap();
+  const { load: catalog } = createCatalog({ store });
 
-  // The list of books without texts, kept while the file does not change.
-  async function catalog(userId) {
-    const lib = await store.has(userId) ? await store.open(userId) : null;
-    if (!lib) return { books: [], byShelf: new Map(), bySha: new Map() };
-    const { data_version: version } = await lib.get('PRAGMA data_version');
-    const kept = catalogs.get(lib);
-    if (kept?.version === version) return kept;
-    const books = (await lib.all('SELECT sha,title,title_ru,author,author_ru,shelf,folder,pages,format,added_at FROM books')).map(b => ({ sha: b.sha, title: b.title, titleRu: b.title_ru,
-      author: b.author, authorRu: b.author_ru, pages: b.pages, format: b.format, shelf: b.shelf, folder: b.folder, addedAt: b.added_at, key: letters(b.title) }));
-    books.sort((a, b) => collator.compare(a.key, b.key));
-    const byShelf = new Map();
-    for (const b of books) { if (!byShelf.has(b.shelf)) byShelf.set(b.shelf, []); byShelf.get(b.shelf).push(b); }
-    const next = { lib, version, books, byShelf, bySha: new Map(books.map(b => [b.sha, b])) };
-    catalogs.set(lib, next);
-    return next;
+  // What the filter needs beside the catalogue: the opened books, the last first, and what dot has done.
+  async function context(userId) {
+    const [positions, courses, tags, labels] = await Promise.all([all('SELECT sha FROM library_positions WHERE user_id=? ORDER BY at DESC', [userId]), study(userId), marks?.of(userId), marks?.labels(userId)]);
+    const states = new Map(courses.map(c => [c.sha, new Set(['ordered', ...(c.ready ? ['parts'] : []), ...(c.status === 'done' ? ['whole'] : [])])])), none = new Set();
+    return { opened: new Set(positions.map(p => p.sha)), studyOf: sha => states.get(sha) || none, tagsOf: sha => tags?.get(sha) || none, labels: labels || new Map(), year: Number(now().slice(0, 4)) };
   }
+  // The star and the names of the other tags of a book.
+  const marked = (ctx, sha) => { const own = ctx.tagsOf(sha); return { star: own.has(STAR), tags: [...own].filter(t => t !== STAR).map(t => ctx.labels.get(t) || t).sort(collator.compare) }; };
+  const line = (b, ctx) => ({ ...card(b), year: b.year, pages: b.format === 'pdf' ? b.pages : null, ...marked(ctx, b.sha) });
   const card = b => ({ sha: b.sha, title: b.title, titleRu: b.titleRu, author: b.author, authorRu: b.authorRu });
 
   async function opened(userId, sha) {
@@ -61,12 +55,25 @@ function createReading({ db, store, now = () => new Date().toISOString(), portio
     return 0;
   }
 
+  // «Мои полки»: the starred books by themselves first. A shelf with words is only named: a search for each would hold the screen.
+  async function own(userId) {
+    const [{ books }, list, ctx] = [await catalog(userId), await shelves?.list(userId) || [], await context(userId)];
+    const star = { id: 'star', name: '', query: { q: '', filter: cleanFilter({ tags: [STAR] }), sort: 'title' }, seenAt: null };
+    return [star, ...list].flatMap(({ id, name, query, seenAt }) => {
+      if (query.q) return [{ id, name, query, words: true }];
+      const found = choose(books, query.filter, ctx);
+      if (id === 'star' && !found.length) return [];
+      return [{ id, name, query, count: found.length, fresh: seenAt ? found.filter(b => b.addedAt > seenAt).length : 0, books: sortBooks(found, query.sort, ctx).slice(0, HOME_BOOKS).map(card) }];
+    });
+  }
+
   return {
+    catalog, own,
     async home(userId) {
       const { lib, books, byShelf, bySha } = await catalog(userId);
       const read = (await all('SELECT sha,n FROM library_positions WHERE user_id=? ORDER BY at DESC LIMIT 200', [userId])).filter(p => bySha.has(p.sha));
       const recent = new Map(read.map((p, i) => [p.sha, i]));
-      const shelves = [...byShelf].map(([id, list]) => ({ id, title: shelfTitle(id, list[0].folder), count: list.length,
+      const standing = [...byShelf].map(([id, list]) => ({ id, title: shelfTitle(id, list[0].folder), count: list.length,
         rank: Math.min(...list.map(b => recent.get(b.sha) ?? Infinity)),
         books: [...list.filter(b => recent.has(b.sha)).sort((a, b) => recent.get(a.sha) - recent.get(b.sha)), ...list.filter(b => !recent.has(b.sha))].slice(0, HOME_BOOKS).map(card) }))
         .sort((a, b) => a.rank - b.rank || b.count - a.count || (a.id < b.id ? -1 : 1)).map(({ rank, ...s }) => s);
@@ -76,13 +83,33 @@ function createReading({ db, store, now = () => new Date().toISOString(), portio
         reading = { ...card(b), page: n + 1, pages: b.pages, format: b.format, percent: b.pages > 1 ? Math.round(100 * n / (b.pages - 1)) : 0,
           chapter: chapters.filter(c => c.n <= n).at(-1)?.title || null };
       }
-      return { reading, shelves, total: books.length, upload: lib ? await uploading(lib) : null };
+      return { reading, own: await own(userId), shelves: standing, total: books.length, upload: lib ? await uploading(lib) : null };
+    },
+    async list(userId, { filter, sort, offset, facets: counted } = {}) {
+      const { books, byShelf } = await catalog(userId), ctx = await context(userId), wanted = cleanFilter(filter);
+      const found = sortBooks(choose(books, wanted, ctx), sort, ctx), from = integer(offset, 1e6) ? offset : 0;
+      const named = (list, title) => list.map(x => ({ ...x, title: title(x.value) }));
+      const n = counted === true && facets(books, wanted, ctx);
+      return { total: found.length, books: found.slice(from, from + SHELF_PAGE).map(b => line(b, ctx)),
+        ...(n && { facets: { ...n, tags: n.tags.map(x => ({ ...x, label: ctx.labels.get(x.value) || x.value })), section: named(n.section, sectionTitle), shelf: named(n.shelf, id => shelfTitle(id, byShelf.get(id)?.[0].folder)) } }) };
+    },
+    // The same marks beside anything that names books.
+    async withMarks(userId, list) { const ctx = await context(userId); return list.map(x => ({ ...x, ...marked(ctx, x.sha) })); },
+    async chosen(userId, filter) { return choose((await catalog(userId)).books, cleanFilter(filter), await context(userId)).map(b => b.sha); },
+    // The books the filter leaves for the search; null when there is no filter.
+    async only(userId, filter) {
+      const wanted = cleanFilter(filter);
+      if (isEmpty(wanted)) return null;
+      return choose((await catalog(userId)).books, wanted, await context(userId)).map(b => b.id);
+    },
+    async authors(userId, { text, filter } = {}) {
+      const { books } = await catalog(userId);
+      return { authors: typeof text === 'string' && text.length < 120 ? authors(books, text, cleanFilter(filter), await context(userId)) : [] };
     },
     async shelf(userId, id, { sort = 'title', offset = 0 } = {}) {
       const { byShelf } = await catalog(userId), list = byShelf.get(id);
       if (!list) throw fail('SHELF_NOT_FOUND');
-      const order = sort === 'author' ? [...list].sort((a, b) => !a.author - !b.author || collator.compare(letters(a.author), letters(b.author)))
-        : sort === 'recent' ? [...list].sort((a, b) => a.addedAt < b.addedAt ? 1 : a.addedAt > b.addedAt ? -1 : 0) : list;
+      const order = sortBooks(list, sort === 'recent' ? 'added' : sort);
       const from = integer(offset, 1e6) ? offset : 0;
       return { id, title: shelfTitle(id, list[0].folder), count: list.length, books: order.slice(from, from + SHELF_PAGE).map(card) };
     },
@@ -92,7 +119,7 @@ function createReading({ db, store, now = () => new Date().toISOString(), portio
       const target = typeof anchor === 'string' && anchor.length < 60 ? await pageOfAnchor(lib, book, anchor) : integer(n, book.pages - 1) ? n : null;
       const leaf = leafOf(starts, target ?? saved?.n ?? 0);
       const from = Math.max(0, Math.min(leaf - AROUND, starts.length - 2 * AROUND - 1));
-      return { book: { ...card(book), format: book.format, pages: book.pages, version: book.textSha, needsOcr: book.needsOcr, removable: await lib.removable(sha), year: book.year, description: book.description },
+      return { book: { ...card(book), ...marked(await context(userId), sha), format: book.format, pages: book.pages, version: book.textSha, needsOcr: book.needsOcr, removable: await lib.removable(sha), year: book.year, description: book.description },
         chapters: await lib.chapters(sha), place: saved || { n: 0, offset: 0 }, target, leaf, leafCount: starts.length,
         starts: book.format === 'pdf' ? null : starts, leaves: await leavesFrom(lib, book, starts, from, 2 * AROUND + 1) };
     },

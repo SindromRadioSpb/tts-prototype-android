@@ -4,6 +4,7 @@ import { t, lang, number } from './strings.mjs';
 import { get, send } from './api.mjs';
 import { dialog } from './menu.mjs';
 import { cover } from './cover.mjs';
+import { starButton, tagsButton, tagsLine } from './tags.mjs';
 
 const EVERY = 30000, GROUP = 50;
 const ERRORS = { OFFLINE: 'needNet', ORDER_STATE: 'changed', PLACE_INVALID: 'pagesWrong' };
@@ -84,13 +85,16 @@ export function bookOrder({ sha, state, page, pages }) {
 
 // ── the study book itself ──
 export function courseView(sha) {
-  const card = el('section', { class: 'lib-course-card', 'aria-live': 'polite' }), list = el('div', { class: 'lib-course-parts' }), title = el('h2', { dir: 'auto' });
-  const view = el('div', { class: 'lib-course' }, el('div', { class: 'lib-page-head' }, el('a', { class: 'lib-back', href: '#', 'aria-label': t('back') }, icon(ICONS.back)), title), card, list);
+  const card = el('section', { class: 'lib-course-card', 'aria-live': 'polite' }), list = el('div', { class: 'lib-course-parts' }), title = el('h2', { dir: 'auto' }), marks = el('span', { class: 'lib-actions' });
+  const view = el('div', { class: 'lib-course' }, el('div', { class: 'lib-page-head' }, el('a', { class: 'lib-back', href: '#', 'aria-label': t('back') }, icon(ICONS.back)), title, marks), card, list);
+  // ★ and tags belong to the book, so they are the same here and in the list.
+  function drawMarks() { marks.replaceChildren(...(c.here ? [tagsLine(c) || '', starButton(c), tagsButton(c)] : [])); }
+  view.marked = m => { if (c && m.sha === sha) { c.star = m.star; c.tags = m.tags; drawMarks(); } };
   card.append(el('span', { text: t('loading') }));
   let c = null, kept = '', opened = null, note = '';
   const refresh = async () => { try { set((await get('/study/' + sha)).course); } catch (e) { if (!c) throw e; } };
   const again = follow(view, () => c?.status === 'active', refresh);
-  function set(next) { const s = JSON.stringify(next); if (s !== kept || note) { kept = s; c = next; note = ''; draw(); } again(); }
+  function set(next) { next = { star: c?.star, tags: c?.tags, ...next }; const s = JSON.stringify(next); if (s !== kept || note) { kept = s; c = next; note = ''; draw(); } again(); }
   async function act(path, body) {
     view.querySelectorAll('button').forEach(b => { b.disabled = true; });
     try { kept = ''; set((await send('POST', `/books/${sha}/order${path}`, body)).course); }
@@ -116,7 +120,7 @@ export function courseView(sha) {
   function draw() {
     const ready = c.parts.filter(p => p.status === 'ready'), working = c.parts.find(p => p.status === 'taken'), on = c.parts.find(p => p.orderId === c.reading?.orderId);
     const next = on?.progress >= 98 ? ready.find(p => p.number > on.number) || on : on || ready[0], book = c.scope === 'book';
-    title.textContent = c.title || t('lessons'); document.title = title.textContent + ' · LinguistPro';
+    title.textContent = c.title || t('lessons'); drawMarks(); document.title = title.textContent + ' · LinguistPro';
     const line = (text, ...kids) => el('div', { class: 'lib-order-line' }, el('span', { text }), ...kids);
     const now = c.status === 'none' ? t('notOrdered') : c.status === 'stopped' ? t(c.here ? 'courseStopped' : 'fileGone') : c.status === 'done' ? t('courseDone') : working ? t('dotDoes', { pages: pagesOf(working) || t('partN', { n: number(working.number) }) }) : t(book ? 'bookOrdered' : 'pagesOrdered');
     const control = !c.here ? null : c.status === 'active' ? button(t('stop'), () => act('/stop'), 'lib-link') : c.status === 'stopped' ? button(t('goOn'), () => act('/resume'), 'lib-link') : null;
