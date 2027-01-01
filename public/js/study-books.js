@@ -6,7 +6,7 @@
   else root.StudyBooks = api.create();
 })(typeof globalThis !== 'undefined' ? globalThis : this, function (root) {
   'use strict';
-  var KEY = /^studybook:([\w-]{1,80})$/, STATE = 'lp.study.', LIST = 'lp.studybooks.list', WHO = 'lp.studybooks.who', BASE = '/api/me/library/study';
+  var KEY = /^studybook:([\w-]{1,80})$/, STATE = 'lp.study.', LIST = 'lp.studybooks.list', WHO = 'lp.studybooks.who', HOME = '/api/me/library', BASE = HOME + '/study';
 
   function create(opts) {
     opts = opts || {};
@@ -19,10 +19,10 @@
     function get(k) { try { return JSON.parse(store.getItem(k)) || null; } catch (_) { return null; } }
     function set(k, v) { try { store.setItem(k, JSON.stringify(v)); } catch (_) {} }
 
-    async function call(method, url, body) {
+    async function call(method, url, body, base) {
       for (var attempt = 0; ; attempt++) {
         if (method !== 'GET' && !csrf) csrf = ((await (await fetchIt('/api/auth/me', { credentials: 'same-origin', cache: 'no-store' })).json()) || {}).csrf || '';
-        var r = await fetchIt(BASE + url, { method: method, credentials: 'same-origin', cache: 'no-store',
+        var r = await fetchIt((base || BASE) + url, { method: method, credentials: 'same-origin', cache: 'no-store',
           headers: method === 'GET' ? {} : { 'Content-Type': 'application/json', 'X-LP-CSRF': csrf }, body: body ? JSON.stringify(body) : undefined });
         if (r.status === 403 && method !== 'GET' && !attempt) { csrf = ''; continue; }
         var j = await r.json().catch(function () { return null; });
@@ -46,6 +46,14 @@
       }
     }
     var remembered = function () { return get(LIST) || []; };
+    // ★ and tags: the same marks as in «Моя библиотека». Only the server sets them; the remembered list follows its answer.
+    async function setTag(sha, label, on) {
+      var r = await call('PUT', '/books/' + sha + '/tags', { label: label, on: !!on }, HOME), books = remembered();
+      books.forEach(function (b) { if (b.sha === sha) { b.star = r.star; b.tags = r.tags; } });
+      set(LIST, books);
+      return books;
+    }
+    async function allTags() { return (await call('GET', '/tags', null, HOME)).tags.map(function (x) { return x.label; }); }
     async function contents(sha) {
       var here = new Set((await onDevice(sha)).map(function (p) { return p.orderId; }));
       try {
@@ -54,7 +62,7 @@
         return Object.assign({ ok: true }, course);
       } catch (e) {
         var parts = refused(e) ? [] : await onDevice(sha), b = remembered().find(function (x) { return x.sha === sha; }) || {};
-        return { ok: false, status: b.status || 'none', title: b.titleRu || b.title || '', author: b.authorRu || '', percent: b.percent, waiting: [], skipped: [], reading: b.reading || null, parts: parts };
+        return { ok: false, status: b.status || 'none', title: b.titleRu || b.title || '', author: b.authorRu || '', percent: b.percent, waiting: [], skipped: [], reading: b.reading || null, star: b.star, tags: b.tags, parts: parts };
       }
     }
     async function onDevice(sha) {
@@ -209,7 +217,7 @@
       for (var k of keys) if ((get(k) || {}).waits) await sync(k.slice(STATE.length)).catch(function () {});
     }
     if (root.addEventListener && !opts.fetch) root.addEventListener('online', flush);
-    return { list: list, remembered: remembered, contents: contents, ensurePart: ensurePart, ahead: ahead, sync: sync, touched: touched, flush: flush,
+    return { list: list, remembered: remembered, setTag: setTag, allTags: allTags, contents: contents, ensurePart: ensurePart, ahead: ahead, sync: sync, touched: touched, flush: flush,
       mine: mine, others: others, known: function () { return !!who(); }, forget: forget,
       orderOf: function (key) { var m = KEY.exec(key || ''); return m ? m[1] : null; } };
   }

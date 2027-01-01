@@ -96,6 +96,7 @@ findsN|Находок: {n}|Saved places: {n}|מקומות שמורים: {n}
 findsSearch|Слова цитаты или пометки|Words of a quotation or a note|מילים מהציטוט או מההערה
 findsBook|Книга|Book|ספר
 allBooks|Все книги|All books|כל הספרים
+byNew|Сначала новые|Newest first|החדשים תחילה
 byBooks|По книгам|By book|לפי ספרים
 nothingFinds|Таких находок нет|No such saved places|אין מקומות כאלה
 noFinds|Пока пусто. Выделите текст в книге и нажмите «Сохранить место».|Nothing yet. Select text in a book and press “Save this place”.|עדיין ריק. סמנו טקסט בספר ולחצו על "שמירת המקום".

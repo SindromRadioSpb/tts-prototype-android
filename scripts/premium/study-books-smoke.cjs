@@ -56,6 +56,16 @@ async function room(browser, engine) {
   await second.context.close();
   // back to the contents from the reader
   await p.click('#roomPartBar .room-part-toc'); await p.waitForSelector('[data-part]');
+  // ★ and a tag at the open book, then the list: the star chooses, a reload keeps it, the library has the same marks
+  const tag = 'вода ' + engine, line = `.study-line:has([data-book="${book.sha}"])`, saved = () => p.waitForResponse(r => r.url().endsWith('/tags') && r.request().method() === 'PUT' && r.ok());
+  await Promise.all([saved(), p.click('.study-marks .study-star')]); await p.waitForSelector('.study-marks .study-star[aria-pressed="true"]');
+  await p.click('.study-marks .study-back'); await p.fill('.study-dialog .study-find', tag); await Promise.all([saved(), p.click('.study-dialog form button')]); await p.waitForSelector('.study-dialog .study-chip[aria-pressed="true"]'); await fits(p, 'tags'); await shot(p, engine + '-9-tags');
+  await p.click('.study-dialog-head button'); await p.waitForSelector(`.study-marks >> text=#${tag}`); await shot(p, engine + '-9-head');
+  await p.click('.study-head .study-back'); await p.waitForSelector(line + ` >> text=#${tag}`); await p.click('.study-chips .study-chip'); await p.waitForSelector(line); await fits(p, 'starred'); await shot(p, engine + '-9-list');
+  await p.reload(); await p.waitForSelector(line + ' .study-star[aria-pressed="true"]');
+  const same = await (await context.request.get(srv.base + '/api/me/library/books/' + book.sha + '/lessons')).json(); assert.equal(same.ok, true);
+  await context.setOffline(true); await p.click(line + ' .study-star'); await p.waitForSelector(line + ' >> text=/когда есть интернет/'); await p.waitForSelector(line + ' .study-star[aria-pressed="true"]'); await context.setOffline(false);
+  await p.click(`[data-book="${book.sha}"]`); await p.waitForSelector('[data-part]');
   // without a network: what is here opens, the picture says why it is not
   await p.click(`[data-part="${ids[4]}"]`); await table(p); await p.waitForSelector('.study-mark'); await context.setOffline(true); await p.click('.study-mark'); await p.waitForSelector('.study-dialog >> text=Нужен интернет'); await context.setOffline(false);
   // another person and a guest see no such corpus
@@ -83,7 +93,7 @@ async function room(browser, engine) {
 async function studio(browser, engine) {
   const { p, context } = await device(browser, { width: engine === 'webkit' ? 390 : 1280 }), { book, ids } = made[engine];
   await p.goto(srv.base + '/index.html'); await p.waitForFunction(() => window.__localDB && window.v3LibraryOpen); await p.evaluate(() => v3LibraryOpen());
-  await p.click('#studyBooksTab'); await p.click(`[data-book="${book.sha}"]`); await p.waitForSelector('[data-part]'); assert.equal(await p.locator('[data-part]').count(), PARTS);
+  await p.click('#studyBooksTab'); await p.waitForSelector(`.study-line:has([data-book="${book.sha}"]) .study-star`); await fits(p, 'studio books'); await shot(p, engine + '-5-studio-books'); await p.click(`[data-book="${book.sha}"]`); await p.waitForSelector('[data-part]'); assert.equal(await p.locator('[data-part]').count(), PARTS);
   assert.equal(await p.isVisible('.sc-shell'), false); await fits(p, 'studio'); await shot(p, engine + '-5-studio');
   await p.click(`[data-part="${ids[1]}"]`); await p.waitForFunction(() => document.querySelector('#v3LibraryModal').classList.contains('hidden') && document.querySelectorAll('#proTable tr[data-row-idx]').length > 20);
   await p.evaluate(() => v3LibraryOpen()); await p.click('#myTextsTab'); await p.waitForSelector('.sc-shell'); await p.waitForTimeout(800); assert.deepEqual((await p.locator('#v3LibraryList .v3-lib-card').allTextContents()).filter(x => /учёбы|לימוד/.test(x)), [], 'a part is not among my texts');
@@ -93,11 +103,14 @@ async function studio(browser, engine) {
 // 300 books and a book of 384 parts: few rows at a time; Hebrew, dark, a narrow phone.
 async function many(browser, engine) {
   const { p, context } = await device(browser, { width: engine === 'webkit' ? 390 : 380, lang: 'he', theme: 'dark' }), id = n => 'ao_' + String(n).padStart(24, '0');
-  const list = Array.from({ length: 300 }, (_, i) => ({ sha: sha('many' + i), title: 'ספר ' + (i + 1), titleRu: 'Книга ' + (i + 1), author: 'פלוני', authorRu: '', here: true, status: 'active', percent: i % 100, ready: i, rows: 90, failed: 0, reading: null }));
+  const list = Array.from({ length: 300 }, (_, i) => ({ sha: sha('many' + i), title: 'ספר ' + (i + 1), titleRu: 'Книга ' + (i + 1), author: 'פלוני', authorRu: '', here: true, status: 'active', percent: i % 100, ready: i, rows: 90, failed: 0, reading: null, star: i % 50 === 0, tags: i % 3 ? [] : i % 2 ? ['מים'] : ['מים', 'תגית ארוכה מאוד של ספר ' + (i % 12)], opened: i % 7 ? null : '2026-12-' + String(10 + i % 20) }));
   await p.route('**/api/me/library/study', r => r.fulfill({ json: { ok: true, books: list } }));
   await p.route('**/api/me/library/study/*', r => r.fulfill({ json: { ok: true, course: { status: 'active', scope: 'book', title: 'ספר ארוך מאוד עם שם של שתי שורות על מסך הטלפון', here: true, percent: 31, waiting: [], skipped: [], reading: { orderId: id(69), row: 90 },
     parts: Array.from({ length: 384 }, (_, i) => ({ orderId: id(i), number: i + 1, status: i < 120 ? 'ready' : 'queued', chapter: 'פרק ' + (1 + i % 9), from: i * 12 + 1, to: i * 12 + 12, rows: 90, progress: i < 70 ? 100 : 0 })) } } }));
   await p.goto(srv.base + '/library.html#room=studybooks'); await p.waitForSelector('[data-book]'); assert.ok(await p.locator('.study-row').count() <= 80); await fits(p, 'many'); await shot(p, engine + '-6-many');
+  await p.click('.study-chip[aria-expanded]'); await fits(p, 'many filter'); await shot(p, engine + '-6-many-filter'); const first = () => p.getAttribute('.study-row', 'data-book');
+  await p.click('.study-chip:has-text("#מים")'); await p.click('.study-chips .study-chip >> nth=0'); await p.waitForFunction(() => document.querySelectorAll('.study-row').length === 2);
+  await p.selectOption('.study-tools select', 'title'); assert.equal(await first(), list[0].sha); await p.click('.study-chip:has-text("#מים")'); await p.waitForFunction(() => document.querySelectorAll('.study-row').length === 6); await p.selectOption('.study-tools select', 'ready'); assert.equal(await first(), list[50].sha); await p.click('.study-chips .study-chip >> nth=0'); await p.selectOption('.study-tools select', 'recent');
   await p.click('[data-book]'); await p.waitForSelector('[data-part]'); assert.ok(await p.locator('.study-row').count() <= 80); assert.equal(await p.getAttribute('.study-row', 'data-part'), id(50)); await fits(p, 'long'); await shot(p, engine + '-7-long');
   await context.close();
 }

@@ -88,7 +88,7 @@ export function courseView(sha) {
   const card = el('section', { class: 'lib-course-card', 'aria-live': 'polite' }), list = el('div', { class: 'lib-course-parts' }), title = el('h2', { dir: 'auto' }), marks = el('span', { class: 'lib-actions' });
   const view = el('div', { class: 'lib-course' }, el('div', { class: 'lib-page-head' }, el('a', { class: 'lib-back', href: '#', 'aria-label': t('back') }, icon(ICONS.back)), title, marks), card, list);
   // ★ and tags belong to the book, so they are the same here and in the list.
-  function drawMarks() { marks.replaceChildren(...(c.here ? [tagsLine(c) || '', starButton(c), tagsButton(c)] : [])); }
+  function drawMarks() { marks.replaceChildren(...(c.here || c.status !== 'none' ? [tagsLine(c) || '', starButton(c), tagsButton(c)] : [])); }
   view.marked = m => { if (c && m.sha === sha) { c.star = m.star; c.tags = m.tags; drawMarks(); } };
   card.append(el('span', { text: t('loading') }));
   let c = null, kept = '', opened = null, note = '';

@@ -213,7 +213,7 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
   route('post', '/lessons/:orderId/progress', writer, async (user, req) => { await portions.progress(user, req.params.orderId, req.body || {}); });
 
   // Study books: what dot has finished, on every device the same.
-  route('get', '/study', reader, async user => ({ owner: study.ownerTag(user), books: await plan.books(user) }));
+  route('get', '/study', reader, async user => ({ owner: study.ownerTag(user), books: await reading.withMarks(user, await plan.books(user)) }));
   route('get', '/study/:sha', reader, async (user, req) => ({ course: (await reading.withMarks(user, [{ ...await plan.contents(user, req.params.sha), sha: req.params.sha }]))[0] }));
   route('get', '/study/parts/:orderId', reader, async (user, req, res) => {
     const { tag, bundle } = await study.part(user, req.params.orderId), etag = '"' + tag + '"';
@@ -242,7 +242,8 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
   });
   route('put', '/books/:sha/tags', writer, async (user, req) => {
     const { sha } = req.params;
-    if (!(await reading.catalog(user)).bySha.has(sha)) throw fail('BOOK_NOT_FOUND');
+    // A study book keeps its marks when the file has left the library.
+    if (!(await reading.catalog(user)).bySha.has(sha) && !(await plan.books(user, sha)).length) throw fail('BOOK_NOT_FOUND');
     await marks.set(user, sha, req.body?.label, req.body?.on === true);
     const [{ star, tags }] = await reading.withMarks(user, [{ sha }]);
     return { star, tags };

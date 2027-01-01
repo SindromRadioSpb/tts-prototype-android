@@ -73,7 +73,7 @@ export function findsView() {
   let text = '', sha = null, sort = 'new', offset = 0, total = 0, turn = 0, typing;
   const input = el('input', { type: 'search', dir: 'auto', maxlength: 180, autocomplete: 'off', placeholder: t('findsSearch'), 'aria-label': t('findsSearch'), oninput: () => { clearTimeout(typing); typing = setTimeout(ask, 300); } });
   const ask = () => { clearTimeout(typing); if (input.value.trim() !== text) { text = input.value.trim(); load(true); } };
-  const books = el('select', { 'aria-label': t('findsBook'), onchange: () => { sha = books.value || null; load(true); } }), order = el('select', { 'aria-label': t('sort'), onchange: () => { sort = order.value; load(true); } }, [['new', 'byRecent'], ['book', 'byBooks']].map(([v, k]) => el('option', { value: v, text: t(k) })));
+  const books = el('select', { 'aria-label': t('findsBook'), onchange: () => { sha = books.value || null; load(true); } }), order = el('select', { 'aria-label': t('sort'), onchange: () => { sort = order.value; load(true); } }, [['new', 'byNew'], ['book', 'byBooks']].map(([v, k]) => el('option', { value: v, text: t(k) })));
   const status = el('p', { class: 'lib-status', role: 'status', text: t('loading') }), list = el('div', { class: 'lib-find-list' }), more = el('div', { class: 'lib-more' });
   const view = el('div', { class: 'lib-finds-page' }, el('div', { class: 'lib-page-head' }, el('a', { class: 'lib-back', href: '#', 'aria-label': t('back') }, icon(ICONS.back)), el('h2', { text: t('finds') })),
     el('form', { class: 'lib-search', role: 'search', onsubmit: e => { e.preventDefault(); input.blur(); ask(); } }, icon(ICONS.search), input), el('div', { class: 'lib-list-tools' }, books, order), status, list, more);
