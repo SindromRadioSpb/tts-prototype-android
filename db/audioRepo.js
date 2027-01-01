@@ -3,6 +3,7 @@
 const fs = require("fs");
 const path = require("path");
 const { getDb } = require("./sqlite");
+const { withTxnLock } = require("./txnLock");
 const { AUDIO_CACHE_DIR } = require("../storage");
 
 function dbGet(db, sql, params = []) {
@@ -174,6 +175,7 @@ async function setSentenceDefaultAudio(sentenceId, audioId) {
   const sId = String(sentenceId);
   const aId = String(audioId);
 
+  return withTxnLock(async () => {   // the shared connection: one transaction at a time (O-212)
   await dbRun(db, "BEGIN IMMEDIATE TRANSACTION;");
   try {
     // Ensure a single default per sentence
@@ -195,6 +197,7 @@ async function setSentenceDefaultAudio(sentenceId, audioId) {
     try { await dbRun(db, "ROLLBACK;"); } catch (_) {}
     throw e;
   }
+  });
 }
 
 async function setTextDefaultAudio(textId, audioId) {
@@ -204,6 +207,7 @@ async function setTextDefaultAudio(textId, audioId) {
   const tId = String(textId);
   const aId = String(audioId);
 
+  return withTxnLock(async () => {   // the shared connection: one transaction at a time (O-212)
   await dbRun(db, "BEGIN IMMEDIATE TRANSACTION;");
   try {
     // Ensure a single default per text
@@ -225,6 +229,7 @@ async function setTextDefaultAudio(textId, audioId) {
     try { await dbRun(db, "ROLLBACK;"); } catch (_) {}
     throw e;
   }
+  });
 }
 
 async function getDefaultSentenceAudioMap(sentenceIds) {

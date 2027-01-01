@@ -12,6 +12,7 @@ function uuidv4() {
 }
 
 const { getDb } = require("./sqlite");
+const { withTxnLock } = require("./txnLock");
 const { normalizeHebrew, normalizeQuery, containsHebrew } = require("./hebrewNorm");
 const { generateSnippetForFields } = require("./searchUtils");
 
@@ -198,6 +199,7 @@ async function createTextWithSentences({
   const tId = id;
   const now = nowIso();
 
+  return withTxnLock(async () => {   // the shared connection: one transaction at a time (O-212)
   await dbExec(db, "BEGIN IMMEDIATE;");
   try {
     await dbRun(
@@ -269,6 +271,7 @@ async function createTextWithSentences({
   }
 
   return getTextById(tId);
+  });
 }
 
 async function updateTextWithSentences({
@@ -379,6 +382,7 @@ async function updateTextWithSentences({
     };
   });
 
+  return withTxnLock(async () => {   // the shared connection: one transaction at a time (O-212)
   await dbExec(db, "BEGIN IMMEDIATE;");
   try {
     // Update text row (do not touch pin/archive fields)
@@ -535,6 +539,7 @@ await dbRun(db, `UPDATE sentences SET order_index = order_index + ? WHERE text_i
   }
 
   return getTextById(tId);
+  });
 }
 
 async function listTexts({ limit = 15, includeArchived = false, q = null, level = null, tags = null } = {}) {

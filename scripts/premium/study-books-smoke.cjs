@@ -96,6 +96,13 @@ async function studio(browser, engine) {
   await p.click('#studyBooksTab'); await p.waitForSelector(`.study-line:has([data-book="${book.sha}"]) .study-star`); await fits(p, 'studio books'); await shot(p, engine + '-5-studio-books'); await p.click(`[data-book="${book.sha}"]`); await p.waitForSelector('[data-part]'); assert.equal(await p.locator('[data-part]').count(), PARTS);
   assert.equal(await p.isVisible('.sc-shell'), false); await fits(p, 'studio'); await shot(p, engine + '-5-studio');
   await p.click(`[data-part="${ids[1]}"]`); await p.waitForFunction(() => document.querySelector('#v3LibraryModal').classList.contains('hidden') && document.querySelectorAll('#proTable tr[data-row-idx]').length > 20);
+  // O-219: the text of a row is edited, the rows stay where they are; an ordinary text keeps all the buttons.
+  await p.evaluate(() => tableEditModeEnter()); await p.waitForSelector('#tableEditRowsNote:visible', { state: 'attached' });
+  const edit = await p.evaluate(() => { const before = currentTableData.map(r => r._v3_sentenceId).join(), shown = s => [...document.querySelectorAll(s)].filter(e => e.getClientRects().length).length;
+    tableEditMoveRowByOne(0, 1); tableEditMoveRow(0, 1); tableEditAddRow(); tableEditDeleteRow(0);
+    return { same: before === currentTableData.map(r => r._v3_sentenceId).join(), moves: shown('#tableEditAddBtn,.btn-up,.btn-down,.btn-del,.tbl-reorder-mobile-ctrls'), note: shown('#tableEditRowsNote') }; });
+  assert.deepEqual(edit, { same: true, moves: 0, note: 1 }); await p.locator('#tableEditToolbar').scrollIntoViewIfNeeded(); await shot(p, engine + '-5-studio-edit'); await p.evaluate(() => tableEditModeExit(true));
+  assert.equal(await p.evaluate(() => { const was = v3StudyPartId; v3StudyPartId = ''; tableEditModeEnter(); const n = [...document.querySelectorAll('#tableEditAddBtn,#proTable .btn-del')].filter(e => e.getClientRects().length).length; tableEditModeExit(true); v3StudyPartId = was; return n > 1; }), true);
   await p.evaluate(() => v3LibraryOpen()); await p.click('#myTextsTab'); await p.waitForSelector('.sc-shell'); await p.waitForTimeout(800); assert.deepEqual((await p.locator('#v3LibraryList .v3-lib-card').allTextContents()).filter(x => /учёбы|לימוד/.test(x)), [], 'a part is not among my texts');
   await context.close();
 }

@@ -3,6 +3,7 @@
 const crypto = require("crypto");
 
 const { getDb } = require("./sqlite");
+const { withTxnLock } = require("./txnLock");
 
 const DEFAULT_TEMPLATE_CODE = "ru_to_he";
 
@@ -394,6 +395,7 @@ async function createSentenceCard({ sentenceId, templateCode = DEFAULT_TEMPLATE_
   const sid = String(sentenceId || "").trim();
   if (!sid) throw new Error("BAD_SENTENCE_ID");
 
+  return withTxnLock(async () => {   // the shared connection: one transaction at a time (O-212)
   await dbRun(db, "BEGIN IMMEDIATE;");
   try {
     const template = await resolveTemplate(db, templateCode, templateId);
@@ -424,6 +426,7 @@ async function createSentenceCard({ sentenceId, templateCode = DEFAULT_TEMPLATE_
     await dbRun(db, "ROLLBACK;").catch(() => {});
     throw error;
   }
+  });
 }
 
 async function generateSentenceCards({ sentenceId, templateCodes = [] }) {
@@ -535,6 +538,7 @@ async function reviewSentenceCard({
   const ratingNum = Number(rating);
   if (![1, 2, 3, 4].includes(ratingNum)) throw new Error("BAD_RATING");
 
+  return withTxnLock(async () => {   // the shared connection: one transaction at a time (O-212)
   await dbRun(db, "BEGIN IMMEDIATE;");
   try {
     let snapshot = await loadCardForReview(db, { sentenceId, cardId, templateCode, templateId });
@@ -598,6 +602,7 @@ async function reviewSentenceCard({
     await dbRun(db, "ROLLBACK;").catch(() => {});
     throw error;
   }
+  });
 }
 
 async function listTodayCards({ limit = 25, templateCode = "" } = {}) {

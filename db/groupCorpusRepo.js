@@ -11,6 +11,7 @@ const fs = require("fs");
 const crypto = require("crypto");
 const { Worker } = require("worker_threads");
 const { getDb } = require("./sqlite");
+const { withTxnLock } = require("./txnLock");
 const { DATA_DIR } = require("../storage");
 const IngredientCore = require("../public/js/learning-compass-ingredients.js");
 
@@ -300,12 +301,15 @@ async function updateCatalogMetadata(userId, corpusId, input) {
     return { workId, title, artist, level, topic, sourceUrl, tagsJson: JSON.stringify(tags) };
   });
   if (new Set(clean.map((w) => w.workId)).size !== known.size) fail("GROUP_CORPUS_IMPORT_INVALID");
-  const now = new Date().toISOString(); await exec(db(), "BEGIN IMMEDIATE");
+  const now = new Date().toISOString();
+  await withTxnLock(async () => {
+  await exec(db(), "BEGIN IMMEDIATE");
   try {
     for (const w of clean) await run(db(), `UPDATE group_corpus_works SET title=?,artist=?,level=?,topic=?,source_url=?,tags_json=?,updated_at=? WHERE corpus_id=? AND work_id=?`,
       [w.title,w.artist,w.level,w.topic,w.sourceUrl,w.tagsJson,now,corpus.corpus_id,w.workId]);
     await exec(db(), "COMMIT");
   } catch (e) { try { await exec(db(), "ROLLBACK"); } catch (_) {} throw e; }
+  });
   return { corpus_id: corpus.corpus_id, updated: clean.length };
 }
 

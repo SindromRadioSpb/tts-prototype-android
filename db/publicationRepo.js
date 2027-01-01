@@ -10,6 +10,7 @@ const crypto = require("crypto");
 const AdmZip = require("adm-zip");
 const { Worker } = require("worker_threads");
 const { getDb } = require("./sqlite");
+const { withTxnLock } = require("./txnLock");
 const { DATA_DIR } = require("../storage");
 const IngredientCore = require("../public/js/learning-compass-ingredients.js");
 const CatalogDiscovery = require("../public/js/catalog-discovery-core.js");
@@ -151,7 +152,8 @@ function createPublicationRepo(options = {}) {
     writeQueue = result.catch(() => {});
     return result;
   };
-  const transaction = async task => {
+  // The process-wide line: news, corrections and the learner log write on the same connection (O-212).
+  const transaction = task => withTxnLock(async () => {
     await dbExec(database, "BEGIN IMMEDIATE");
     try {
       const result = await task();
@@ -161,7 +163,7 @@ function createPublicationRepo(options = {}) {
       try { await dbExec(database, "ROLLBACK"); } catch (_) {}
       throw error;
     }
-  };
+  });
   const actorId = actor => cleanId(actor && actor.id, "PUBLISHER_FORBIDDEN");
   const requestHash = value => sha256(Buffer.from(canonicalJson(value), "utf8"));
   const idemKey = value => {

@@ -1359,6 +1359,7 @@ export async function updateText(id, fields) {
 // Versioned media continues through MaterialRevisionRepository instead.
 export async function replaceStudioText(id, { expectedUpdatedAt, fields, rows }) {
   if (!expectedUpdatedAt) throw new DbUnavailableError('DB_TEXT_CHANGED');
+  await _assertRowsMayChange(id);
   await x('BEGIN IMMEDIATE;');
   try {
     const current = await getTextById(id);
@@ -1959,6 +1960,15 @@ export async function bulkSaveLemmaInflections(rows, opts) {
   return written;
 }
 
+// A part of a study book keeps the rows of the server's edition: notes, bookmarks and the place go by the number of the
+// row (O-219). The text of a row may be changed; a superfluous or a lost row is for «Исправить урок».
+async function _assertRowsMayChange(textId) {
+  if (!(await q("SELECT 1 FROM texts WHERE id=? AND text_key LIKE 'studybook:%'", [textId])).length) return;
+  const e = new Error('STUDY_ROWS_FIXED');
+  e.code = 'STUDY_ROWS_FIXED';
+  throw e;
+}
+
 async function _assertLegacySentenceWriter(textId) {
   // L3a.3 do-no-harm guard. A promoted material owns its immutable table canon;
   // typed sentence CRUD is no longer allowed to mutate the compatibility projection.
@@ -1976,6 +1986,7 @@ async function _assertLegacySentenceWriter(textId) {
 export async function addSentence(textId, data) {
   if (!textId) throw new Error('addSentence: textId is required');
   if (!data || !data.id) throw new Error('addSentence: data.id is required');
+  await _assertRowsMayChange(textId);
   await _assertLegacySentenceWriter(textId);
   const { id, he_plain, he_niqqud, translit, translit_ru, ru, meta_json, edit_meta_json,
           translation_provider, translation_meta_json } = data;
@@ -2087,6 +2098,7 @@ export async function updateSentence(textId, sentenceId, fields) {
 }
 
 export async function deleteSentence(textId, sentenceId) {
+  await _assertRowsMayChange(textId);
   await _assertLegacySentenceWriter(textId);
   await r('DELETE FROM sentences WHERE id = ? AND text_id = ?', [sentenceId, textId]);
   await clearDerivedNiqqud(textId);
@@ -2102,6 +2114,7 @@ export async function resetSentence(textId, sentenceId) {
 }
 
 export async function reorderSentences(textId, orderedIds) {
+  await _assertRowsMayChange(textId);
   await _assertLegacySentenceWriter(textId);
   // sentences has UNIQUE(text_id, order_index) — naive sequential updates
   // cause UNIQUE conflicts mid-loop (e.g. row A→2 collides with row B already at 2).
