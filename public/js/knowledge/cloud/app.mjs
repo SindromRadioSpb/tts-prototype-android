@@ -17,6 +17,8 @@ setLang(document.documentElement.lang);
 const $ = id => document.getElementById(id), main = $('lib'), head = $('libHead'), banner = $('libBanner');
 let user = null, home = null, etag = null, current = null, shown = '', homeTimer;
 let behind = null;   // the list under an open book: { view, y }
+let keptFinds = null;   // the finds under an open book, the same way
+document.addEventListener('lib-find-saved', () => { keptFinds = null; });
 $('libTitle').textContent = t('library');
 const choose = () => { const d = dialog(t('addBooks'), el('p', { text: t(phone() ? 'emptyPhone' : 'emptyPc') }), el('div', { class: 'lib-actions' }, upload.buttons(phone())), el('small', { text: t('formats') })); d.addEventListener('click', e => { if (e.target.closest('.lib-actions button')) d.close(); }); };
 const add = el('button', { type: 'button', class: 'lib-quiet lib-add', hidden: true, onclick: choose }, icon(ICONS.plus, 18), t('addBooks'));
@@ -36,6 +38,7 @@ document.addEventListener('lib-tags-changed', () => { behind = null; if (shown =
 
 function put(view, { reading = false, name = '' } = {}) {
   current?.close?.();
+  if (shown === 'finds' && name === 'book') keptFinds = { view: current, y: scrollY }; else if (name !== 'book') keptFinds = null;
   if (shown === 'list' && current !== view) { if (['book', 'course'].includes(name)) behind = { view: current, y: scrollY }; else current.drop(); }
   if (behind && !['book', 'course'].includes(name)) { if (behind.view !== view) behind.view.drop(); behind = null; }
   current = view; shown = name;
@@ -109,7 +112,7 @@ function show() {
   if (r.kind === 'connect') return put(connectView(r.params, () => { location.hash = ''; }), { name: 'connect' });
   if (home && !home.consent) return drawHome();
   if (r.kind === 'list') return showList(r.list);
-  if (r.kind === 'finds') { put(findsView(), { name: 'finds' }); return scrollTo(0, 0); }
+  if (r.kind === 'finds') { const { view, y } = keptFinds || { view: findsView(), y: 0 }; put(view, { name: 'finds' }); return scrollTo(0, y); }
   if (r.kind === 'find') {
     const here = location.hash;
     if (!current) put(message(t('loading')), { name: 'gate' });

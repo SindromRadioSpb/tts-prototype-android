@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.1157";
+const CACHE_VERSION = "v3.11.1158";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -236,10 +236,10 @@ const PRECACHE_URLS = [
   "/css/lexical-resolution.css?v=6",
   // «Моя библиотека»: the last opened books are on the device, so the screen itself must open without a network too
   "/knowledge.html",
-  "/css/my-library.css?v=1157",
+  "/css/my-library.css?v=1158",
   "/js/knowledge/paragraphs.mjs",
   "/js/knowledge/cloud/boot.js?v=1150",
-  "/js/knowledge/cloud/app.mjs?v=1157",
+  "/js/knowledge/cloud/app.mjs?v=1158",
   "/js/knowledge/cloud/dom.mjs",
   "/js/knowledge/cloud/strings.mjs",
   "/js/knowledge/cloud/api.mjs",
@@ -307,9 +307,9 @@ const PRECACHE_URLS = [
   "/js/cloud-sync.js?v=1156",
   "/js/personal-corrections.js?v=1040",
   "/js/assistant-studio.js?v=1150",
-  "/js/study-books.js?v=1156",
-  "/js/study-books-ui.js?v=1156",
-  "/css/study-books.css?v=1156",
+  "/js/study-books.js?v=1158",
+  "/js/study-books-ui.js?v=1158",
+  "/css/study-books.css?v=1158",
   "/css/assistant-studio.css?v=1099",
   "/js/dot-corpora-owner.js?v=946",
   "/js/publication-center.js?v=520",
@@ -484,9 +484,9 @@ const PRECACHE_URLS = [
   // i18n
   "/i18n/index.js",
   "/i18n/index.js?v=999",
-  "/i18n/locales/ru.js?v=1156",
-  "/i18n/locales/en.js?v=1156",
-  "/i18n/locales/he.js?v=1156",
+  "/i18n/locales/ru.js?v=1158",
+  "/i18n/locales/en.js?v=1158",
+  "/i18n/locales/he.js?v=1158",
   // Local DB layer (OPFS + wa-sqlite WASM glue)
   "/db/wa-sqlite.mjs",
   "/db/wa-sqlite.wasm",

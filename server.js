@@ -1425,8 +1425,8 @@ app.use("/mockups", express.static(path.join(__dirname, "mockups")));
 // activates a new shell cache, so a mixed release fails closed and retries.
 const SHELL_INTEGRITY_PATHS = [
   "/js/assistant-studio.js?v=1150",
-  "/js/study-books.js?v=1156",
-  "/js/study-books-ui.js?v=1156",
+  "/js/study-books.js?v=1158",
+  "/js/study-books-ui.js?v=1158",
   "/tutor-connect.html",
   "/js/cloud-sync.js?v=1156",
   "/js/personal-corrections.js?v=1040",
@@ -1738,9 +1738,9 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/table-niqqud-normalizer.js?v=735",
   "/js/product-telemetry.js?v=669",
   "/i18n/index.js?v=999",
-  "/i18n/locales/ru.js?v=1156",
-  "/i18n/locales/en.js?v=1156",
-  "/i18n/locales/he.js?v=1156",
+  "/i18n/locales/ru.js?v=1158",
+  "/i18n/locales/en.js?v=1158",
+  "/i18n/locales/he.js?v=1158",
 ];
 let shellIntegrityCache = null;
 function shellIntegrity() {
