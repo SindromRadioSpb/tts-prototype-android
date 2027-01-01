@@ -362,7 +362,7 @@ function createBookPlan({ db, store, artifacts, repo, now = () => new Date().toI
       const on = last && last.progress >= 98 ? ready.find(r => byPlace(r, last) > 0) || last : last || ready[0];
       return { sha: c.sha, title: here.get(c.sha)?.title || c.title, titleRu: c.title, author: here.get(c.sha)?.author || c.author, authorRu: c.author, here: here.has(c.sha), scope: c.scope,
         status: stateOf(c, rows, asked.has(c.sha), here.has(c.sha)), percent: percentOf(c, rows), ready: ready.length, rows: ready.reduce((n, r) => n + (r.rows || 0), 0), failed: rows.filter(r => statusOf(r) === 'failed').length,
-        reading: on ? { orderId: on.order_id, number: rows.indexOf(on) + 1, progress: on.progress } : null, updatedAt: [c.updated_at, last?.place_at || ''].sort().at(-1) };
+        reading: on ? { orderId: on.order_id, number: rows.indexOf(on) + 1, progress: on.progress } : null, opened: last?.place_at || null, updatedAt: [c.updated_at, last?.place_at || ''].sort().at(-1) };
     }).filter(b => sha || b.ready || b.status !== 'done').sort((a, b) => a.updatedAt < b.updatedAt ? 1 : -1);
   }
   // The button at the open book.

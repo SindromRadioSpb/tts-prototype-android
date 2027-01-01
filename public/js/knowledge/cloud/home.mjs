@@ -8,6 +8,7 @@ import { phone, nameOf, authorOf, bookHref, searchBox } from './names.mjs';
 import { toHash, emptyFilter } from './filter.mjs';
 import { openWithFilter } from './list.mjs';
 import { ownRows } from './own.mjs';
+import { homeFinds } from './finds.mjs';
 
 const shelfBook = b => el('a', { class: 'lib-book', href: bookHref(b.sha) }, cover(b), el('span', { class: 'lib-book-name', dir: 'auto', text: nameOf(b) }));
 
@@ -38,6 +39,7 @@ export function homeView(home, { upload, ownChanged }) {
       part('search', 0, () => el('div', { class: 'lib-ask' }, searchBox(), el('button', { type: 'button', class: 'lib-quiet lib-filter-key', onclick: openWithFilter }, icon(ICONS.filter, 18), t('filter'))));
       part('upload', 0, () => upload.panel());
       for (const x of ownRows(home.own || [], shelfBook, ownChanged)) part(...x);
+      if (home.finds?.total) part('finds', home.finds, () => homeFinds(home.finds));
       if (home.lessons.length + study.length) part('lessons', [study, home.lessons, home.dot], () => row(t(home.dot ? 'studyBooks' : 'lessons'), [...study.map(courseCard), ...home.lessons.map(l => lessonCard(l, home.dot))]));
       for (const s of home.shelves) part('s-' + s.id, s, () => row(s.title[lang], s.books.map(shelfBook), s.count > s.books.length && { href: toHash({ filter: { ...emptyFilter(), shelf: [s.id] } }), label: t('allOf', { shelf: s.title[lang] }) }));
     }

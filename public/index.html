@@ -11352,7 +11352,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 
 <link rel="stylesheet" href="/css/catalog-discovery.css?v=643">
 <style>.subtitle-speech-badge::after { content: attr(aria-label); }</style>
-<link rel="stylesheet" href="/css/study-books.css?v=1156">
+<link rel="stylesheet" href="/css/study-books.css?v=1158">
   <link rel="stylesheet" href="/css/lp-gouache.css?v=1139">
 </head>
 <body>
@@ -13906,8 +13906,8 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 </div>
 
 <!-- i18n: locales + core module (must load before main script) -->
-<script src="/i18n/locales/ru.js?v=1156"></script>
-<script id="lpOptionalLocales" data-en="/i18n/locales/en.js?v=1156" data-he="/i18n/locales/he.js?v=1156">
+<script src="/i18n/locales/ru.js?v=1158"></script>
+<script id="lpOptionalLocales" data-en="/i18n/locales/en.js?v=1158" data-he="/i18n/locales/he.js?v=1158">
   // Existing callers translate synchronously during boot. Insert the saved language
   // at this parser position so it is ready before those callers execute.
   try {
@@ -14169,8 +14169,8 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <script src="/js/cloud-sync.js?v=1156"></script>
 <script src="/js/personal-corrections.js?v=1040"></script>
 <script src="/js/assistant-studio.js?v=1150"></script>
-<script src="/js/study-books.js?v=1156"></script>
-<script src="/js/study-books-ui.js?v=1156"></script>
+<script src="/js/study-books.js?v=1158"></script>
+<script src="/js/study-books-ui.js?v=1158"></script>
 <script>
   // Orders chip in the utility bar; state comes from /api/me/assistant (signed-out → hidden).
   (function () {
@@ -14229,7 +14229,7 @@ async function v3EnsureApkgExport() {
     // tests/i18n.smoke.js (Suite 10) валит сборку при расхождении.
     // Потребители: stale-tab guard транскрипции (studio-import.js), штамп
     // провенанса asr.codeVersion, source_client_version синка (cloud-sync.js).
-    window.APP_VERSION = "3.11.1157";
+    window.APP_VERSION = "3.11.1158";
 
     // ── LOCAL MODE (OPFS storage on device) ───────────────────────────────────
     // D5 kill switch: if a previous /api/client-config response stashed

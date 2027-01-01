@@ -15,6 +15,7 @@ const { createSearch } = require('./search');
 const { createReading } = require('./reading');
 const { createMarks, STAR } = require('./marks');
 const { createOwnShelves } = require('./ownShelves');
+const { createFinds } = require('./finds');
 const { createPortions } = require('./portions');
 const { createBookPlan } = require('./bookPlan');
 const { createStudyBooks } = require('./studyBooks');
@@ -32,7 +33,7 @@ const HTTP = { LIBRARY_FULL: 507, CLOUD_CONSENT_REQUIRED: 409, BOOK_NOT_LISTED: 
   SCAN_EMPTY: 409, SCAN_STALE: 409, SCAN_NOT_FOUND: 404, SCAN_INVALID: 400, BOOK_FROM_FOLDER: 409, LIST_INVALID: 400, CONFIRM_REQUIRED: 400, BOOK_NOT_FOUND: 404,
   CONNECT_INVALID: 400, CONNECT_TAKEN: 409, CONNECT_EXPIRED: 410, DEVICE_DISCONNECTED: 401, DEVICE_NOT_FOUND: 404,
   NO_HEBREW: 422, BOOK_END: 409, QUEUE_FULL: 409, NO_CONNECTION: 409, ORDER_TAKEN: 409, ORDER_STATE: 409, LESSON_NOT_FOUND: 404,
-  SHELF_NOT_FOUND: 404, TAG_INVALID: 400, TAGS_FULL: 409, SHELF_INVALID: 400, SHELVES_FULL: 409, PLACE_INVALID: 400, MARKS_INVALID: 400, QUERY_INVALID: 400, SEARCH_BUSY: 503, SEARCH_FAILED: 503, SEARCH_SUPERSEDED: 409,
+  SHELF_NOT_FOUND: 404, TAG_INVALID: 400, TAGS_FULL: 409, SHELF_INVALID: 400, SHELVES_FULL: 409, FIND_INVALID: 400, FINDS_FULL: 409, FIND_NOT_FOUND: 404, PLACE_INVALID: 400, MARKS_INVALID: 400, QUERY_INVALID: 400, SEARCH_BUSY: 503, SEARCH_FAILED: 503, SEARCH_SUPERSEDED: 409,
   ORIGINAL_OFFSET: 409, ORIGINAL_DAMAGED: 422, BOX_OFFLINE: 503, RANGE_INVALID: 416, PAGE_UNREADABLE: 422, PAGES_UNREADABLE: 422, PAGE_LEFT: 499 };
 const TYPES = { pdf: 'application/pdf', epub: 'application/epub+zip', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' };
 const fail = code => Object.assign(new Error(code), { code });
@@ -42,8 +43,9 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
   const all = (sql, p = []) => new Promise((ok, no) => d().all(sql, p, (e, r) => e ? no(e) : ok(r)));
   const run = (sql, p = []) => new Promise((ok, no) => d().run(sql, p, function (e) { e ? no(e) : ok(this); }));
   const bytesFor = async userId => (await all('SELECT role FROM users WHERE id=?', [userId]))[0]?.role === 'owner' ? LIMITS.owner : LIMITS.others;
-  const marks = createMarks({ db, now }), shelves = createOwnShelves({ db, now });
-  const uploads = createUploads({ store, now, limits: { bytesFor, minFree: LIMITS.minFree }, replaced: marks.replace });
+  const marks = createMarks({ db, now }), shelves = createOwnShelves({ db, now }), finds = createFinds({ db, store, now });
+  const uploads = createUploads({ store, now, limits: { bytesFor, minFree: LIMITS.minFree }, 
+    replaced: async (...about) => { await marks.replace(...about); await finds.replace(...about); } });
 
   const devices = createDevices({ db, now });
   const search = createSearch({ store });
@@ -53,7 +55,7 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
   // The owner's dot goes through whole books; everyone else's assistant goes portion by portion after the reader.
   const plan = createBookPlan({ db, store, artifacts, repo: repos.dot, now, nextLook });
   const study = createStudyBooks({ db, plan, now });
-  const reading = createReading({ db, store, now, portions, study: plan.books, marks, shelves });
+  const reading = createReading({ db, store, now, portions, study: plan.books, marks, shelves, finds });
   // The files themselves: only where there is a place for them.
   const originals = box && createOriginals({ db, store, box, now }), images = originals && createPageImages({ originals, dir: pagesDir, render });
   const cutPages = createPageCut({ run: cutRun });
@@ -163,7 +165,7 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
   // The home screen explains itself when the person keeps no texts in the account; everything else needs that consent.
   route('get', '/home', session, async (user, req, res) => {
     const dot = req.library.user.role === 'owner';
-    if (!(await artifacts.hasConsentVersioned(user))?.ok) return { consent: false, consentVersion: REQUIRED_CONSENT_VERSION, dot, reading: null, lessons: [], own: [], shelves: [], total: 0, upload: null, originals: null };
+    if (!(await artifacts.hasConsentVersioned(user))?.ok) return { consent: false, consentVersion: REQUIRED_CONSENT_VERSION, dot, reading: null, lessons: [], own: [], finds: { total: 0, last: [] }, shelves: [], total: 0, upload: null, originals: null };
     const body = { ok: true, consent: true, dot, lessons: await portions.lessons(user), ...(dot ? { study: await plan.books(user) } : {}), ...await reading.home(user), originals: await filesState(user) };
     search.warm(user).catch(() => {});   // the shelves have just been read, so the file is open
     // Browsers send "no-cache" beside their own If-None-Match, so the comparison is made here.
@@ -211,7 +213,7 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
   route('post', '/lessons/:orderId/progress', writer, async (user, req) => { await portions.progress(user, req.params.orderId, req.body || {}); });
 
   // Study books: what dot has finished, on every device the same.
-  route('get', '/study', reader, async user => ({ owner: study.ownerTag(user), books: await plan.books(user) }));
+  route('get', '/study', reader, async user => ({ owner: study.ownerTag(user), books: await reading.withMarks(user, await plan.books(user)) }));
   route('get', '/study/:sha', reader, async (user, req) => ({ course: (await reading.withMarks(user, [{ ...await plan.contents(user, req.params.sha), sha: req.params.sha }]))[0] }));
   route('get', '/study/parts/:orderId', reader, async (user, req, res) => {
     const { tag, bundle } = await study.part(user, req.params.orderId), etag = '"' + tag + '"';
@@ -240,7 +242,8 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
   });
   route('put', '/books/:sha/tags', writer, async (user, req) => {
     const { sha } = req.params;
-    if (!(await reading.catalog(user)).bySha.has(sha)) throw fail('BOOK_NOT_FOUND');
+    // A study book keeps its marks when the file has left the library.
+    if (!(await reading.catalog(user)).bySha.has(sha) && !(await plan.books(user, sha)).length) throw fail('BOOK_NOT_FOUND');
     await marks.set(user, sha, req.body?.label, req.body?.on === true);
     const [{ star, tags }] = await reading.withMarks(user, [{ sha }]);
     return { star, tags };
@@ -265,6 +268,14 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
   route('delete', '/own-shelves/:id', writer, async (user, req) => { const shelf = await shelves.remove(user, req.params.id); return standing(user, { shelf }); });
   route('post', '/own-shelves/:id/seen', writer, (user, req) => shelves.seen(user, req.params.id));
 
+  // Finds: places saved in books. Their words travel in bodies too.
+  route('post', '/finds', writer, (user, req) => finds.add(user, req.body || {}));
+  route('post', '/finds/list', reader, (user, req) => finds.list(user, req.body || {}));
+  route('post', '/finds/back', writer, (user, req) => finds.back(user, req.body?.find?.id));
+  route('put', '/finds/:id', writer, async (user, req) => ({ find: await finds.change(user, req.params.id, req.body || {}) }));
+  route('delete', '/finds/:id', writer, async (user, req) => ({ find: await finds.remove(user, req.params.id) }));
+  route('get', '/finds/:id/place', reader, (user, req) => finds.place(user, req.params.id));
+
   route('get', '/devices', session, async user => ({ devices: await devices.list(user) }));
   route('post', '/devices', change, (user, req) => devices.approve(user, req.body || {}));
   route('delete', '/devices/:id', change, (user, req) => devices.revoke(user, req.params.id));
@@ -273,12 +284,13 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
     try { res.json({ ok: true, ...await devices.claim(req.body?.verifier) }); } catch (e) { answer(res, e); }
   });
 
-  // The texts and what names them; the reading places stay for the day the books come back.
+  // The texts, the quotations from them and what names them; reading places, ★, tags and shelves stay for the day the books come back.
   async function forget(userId) {
     await devices.revokeAll(userId);
     await search.drop(userId);
     await originals?.forget(userId);
     await images?.forget(userId);
+    await finds.forget(userId);
     await store.remove(userId);
     await portions.forget(userId);
     await plan.forget(userId);
@@ -303,7 +315,7 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
     finally { sweeping = false; }
   }
 
-  return { originals, images, cutPages, sweepOriginals, store, uploads, search, portions, plan, repos, forget, sweepRevoked, session, change, consented, route };
+  return { finds, originals, images, cutPages, sweepOriginals, store, uploads, search, portions, plan, repos, forget, sweepRevoked, session, change, consented, route };
 }
 
 module.exports = { install, HTTP, TYPES };

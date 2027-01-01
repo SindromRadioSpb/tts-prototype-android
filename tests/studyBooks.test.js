@@ -46,7 +46,7 @@ async function world(t) {
     const context = await browser.newContext(), p = await context.newPage();
     p.on('pageerror', e => console.error(e.stack));
     await p.goto('http://127.0.0.1:' + server.address().port + '/');
-    for (const f of ['reader-morph', 'word-gloss-ai', 'study-books']) await p.addScriptTag({ path: path.join(root, 'js/' + f + '.js') });
+    for (const f of ['reader-morph', 'word-gloss-ai', 'study-books', 'study-books-ui']) await p.addScriptTag({ path: path.join(root, 'js/' + f + '.js') });
     await p.evaluate(async () => { const db = window.db = window.__localDB = await import('/db/local-db.js'); await db.initLocalDB();
       window.marksOf = async id => ({ notes: (await db.listNotes(id)).map(n => n.note), bookmarks: (await db.listBookmarks(id)).map(b => b.order_index), at: (await db.getProgress(id))?.last_row_idx ?? null }); });
     return { p, offline: on => context.setOffline(on) };
@@ -137,4 +137,32 @@ test('другой человек и гость в том же браузере 
   await d.offline(true); assert.deepEqual(await look(), { open: false, parts: 0, shelf: 0, books: 0, others: 1, sync: false }, 'offline'); await d.offline(false);
   w.user = 'owner'; await d.p.evaluate(() => StudyBooks.list());
   assert.equal((await look()).open, true);
+});
+
+test('отбор и порядок учебных книг: два тега вместе, состояния, готовность, автор', { skip, timeout: 60000 }, async t => {
+  const d = await (await world(t)).device();
+  const books = [{ sha: '1', title: 'ב', titleRu: 'Бета', authorRu: 'Яков', star: true, tags: ['вода', 'курс'], status: 'active', percent: 40, opened: '2026-12-30' },
+    { sha: '2', title: 'א', titleRu: 'Альфа', authorRu: '', star: false, tags: ['вода'], status: 'done', percent: 100, opened: null },
+    { sha: '3', title: 'ג', titleRu: 'Гамма', authorRu: 'Анна', status: 'stopped', percent: 70, opened: '2026-12-31' }, { sha: '4', title: 'ד', titleRu: 'Дельта', authorRu: 'Борис', status: 'done', percent: null, opened: null }];
+  const pick = about => d.p.evaluate(([b, a]) => StudyBooksUI.pick(b, a).map(x => x.sha).join(''), [books, about]);
+  assert.equal(await pick({}), '1234', 'the order of the server is kept');
+  assert.deepEqual([await pick({ tags: ['вода'] }), await pick({ tags: ['вода', 'курс'] }), await pick({ tags: ['★'] }), await pick({ tags: ['★', 'нет'] })], ['12', '1', '1', '']);
+  assert.deepEqual([await pick({ state: 'opened' }), await pick({ state: 'whole' }), await pick({ state: 'making' })], ['13', '2', '1']);
+  assert.deepEqual([await pick({ sort: 'title' }), await pick({ sort: 'author' }), await pick({ sort: 'ready' }), await pick({ sort: 'opened' })], ['2134', '3412', '2314', '3124']);
+  assert.deepEqual([await pick({ query: 'яков' }), await pick({ query: 'бета вода' }), await pick({ query: 'альф', tags: ['курс'] })], ['1', '', '']);
+  assert.equal(await d.p.evaluate(b => { StudyBooksUI.pick(b, { sort: 'title' }); return b.map(x => x.sha).join(''); }, books), '1234', 'the list itself is not touched');
+});
+
+test('★ и теги одни и те же в Зале и в библиотеке; книги в библиотеке уже нет — метка ставится; без сети отказ; выход стирает', { skip, timeout: 60000 }, async t => {
+  const w = await world(t), d = await w.device(), of = async () => (await w.h.call('owner', 'POST', '/books/list', { filter: {} })).body.books.map(b => [b.star, b.tags]);
+  const setTag = (label, on) => d.p.evaluate(([a, l, on]) => StudyBooks.setTag(a, l, on).then(b => b.map(x => [x.star, x.tags]), e => 'refused ' + !!e), [A, label, on]), seen = () => d.p.evaluate(() => StudyBooks.remembered().map(x => [x.star, x.tags]));
+  await d.p.evaluate(() => StudyBooks.list()); assert.deepEqual(await seen(), [[false, []]]);
+  assert.deepEqual(await setTag('★', true), [[true, []]]); assert.deepEqual(await setTag('вода', true), [[true, ['вода']]]); assert.deepEqual(await of(), [[true, ['вода']]]);
+  await w.h.call('owner', 'PUT', `/books/${A}/tags`, { label: 'курс', on: true }); assert.deepEqual((await d.p.evaluate(() => StudyBooks.list())).books.map(b => b.tags), [['вода', 'курс']]);
+  await d.offline(true); assert.equal(await setTag('вода', false), 'refused true'); assert.deepEqual(await seen(), [[true, ['вода', 'курс']]]); await d.offline(false);
+  await (await w.h.store.open('owner')).dropBooks([A]); assert.deepEqual(await setTag('вода', false), [[true, ['курс']]]);
+  assert.equal((await w.h.call('owner', 'PUT', `/books/${sha('f')}/tags`, { label: 'x', on: true })).body.error, 'BOOK_NOT_FOUND'); assert.equal((await w.h.call('u1', 'PUT', `/books/${A}/tags`, { label: 'x', on: true })).status, 404);
+  const [b] = (await w.h.call('owner', 'GET', '/study')).body.books; assert.equal(b.opened, null);
+  await w.h.call('owner', 'PUT', `/study/parts/${w.ids[1]}/place`, { row: 2, rows: 3, at: '2026-12-30T10:00:00.000Z' }); assert.equal((await w.h.call('owner', 'GET', '/study')).body.books[0].opened, '2026-12-30T10:00:00.000Z');
+  w.user = null; await d.p.evaluate(() => StudyBooks.list()); assert.deepEqual(await seen(), []);
 });

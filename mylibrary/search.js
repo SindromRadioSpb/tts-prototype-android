@@ -7,7 +7,7 @@ const { fork } = require('node:child_process');
 const fail = code => Object.assign(new Error(code), { code });
 const EMPTY = { hits: [], total: 0, places: 0, exact: true };
 
-function createSearch({ store, budgetMs = 450, sliceMs = 25, wholeMs = 90000, turnMs = 5000, hangMs = 5000, idleMs = 12 * 60 * 60 * 1000, testing = false, script = path.join(__dirname, 'searchWorker.mjs') }) {
+function createSearch({ store, budgetMs = 450, sliceMs = 25, wholeMs = 90000, turnMs = 5000, hangMs = 5000, idleMs = 12 * 60 * 60 * 1000, many = 40000, testing = false, script = path.join(__dirname, 'searchWorker.mjs') }) {
   let thread = null, running = null, seq = 0, idle;
   const queue = [], pause = ms => new Promise(ok => setTimeout(ok, ms));
 
@@ -73,7 +73,7 @@ function createSearch({ store, budgetMs = 450, sliceMs = 25, wholeMs = 90000, tu
       const from = Number.isInteger(offset) && offset >= 0 ? offset : 0;
       if (!await store.has(userId)) return { ...EMPTY };
       await store.open(userId);   // the journal of the last writes stays readable for the thread
-      const about = { file: store.fileOf(userId), q: q.trim(), lang, only, sort, budgetMs };
+      const about = { file: store.fileOf(userId), q: q.trim(), lang, only, sort, budgetMs, many };
       if (more === true) {
         // In parts, each behind the questions that came meanwhile, with a rest between them for the rest of the server.
         const until = Date.now() + turnMs;
