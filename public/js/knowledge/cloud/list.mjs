@@ -7,6 +7,7 @@ import { dialog } from './menu.mjs';
 import { nameOf, authorOf, bookHref, searchBox } from './names.mjs';
 import { toHash, sortsOf, choices, chosen, filterPanel, emptyFilter, same } from './filter.mjs';
 import { starButton, tagsButton, tagsLine, allDialog, toast } from './tags.mjs';
+import { saveButton } from './finds.mjs';
 import { saveShelf, updateShelf, shelfMenu, shelfName } from './own.mjs';
 
 const SORT = { match: 'byMatch', title: 'byTitle', author: 'byAuthor', new: 'byNew', old: 'byOld', added: 'byRecent', opened: 'byOpened', short: 'byShort' };
@@ -25,7 +26,7 @@ function item(b, q) {
   draw();
   const line = el('a', { class: 'lib-line', href: placeHref(b.sha, b) }, cover(b, 'lib-cover-small'), el('span', { class: 'lib-line-text' }, el('b', { dir: 'auto', text: nameOf(b) }),
     el('small', {}, [authorOf(b), b.year].filter(Boolean).flatMap((x, i) => [i ? ' · ' : '', el('bdi', { text: x })])), tags, b.field === 'about' && el('small', { class: 'lib-from', text: t('fromAbout') }), snippet(b)));
-  const star = starButton(b), box = el('div', { class: 'lib-item', 'data-sha': b.sha }, line, el('span', { class: 'lib-item-side' }, star, tagsButton(b)));
+  const star = starButton(b), box = el('div', { class: 'lib-item', 'data-sha': b.sha }, line, el('span', { class: 'lib-item-side' }, star, tagsButton(b), b.start != null && saveButton({ sha: b.sha, n: b.n, start: b.start, end: b.end, around: true })));
   box.marked = m => { b.star = m.star; b.tags = m.tags; star.draw(); draw(); };
   if (rest > 0) box.append(places(b, q, rest));
   return box;
@@ -40,7 +41,7 @@ function places(b, q, rest) {
     try {
       const r = await send('POST', '/search/book', { q, lang, sha: b.sha, offset });
       offset += r.hits.length;
-      list.append(...r.hits.filter(h => b.field !== 'text' || h.n !== b.n).map(h => el('a', { class: 'lib-place', href: placeHref(b.sha, h) }, b.pages && el('small', { text: t('onePage', { n: number(h.n + 1) }) }), snippet(h))));
+      list.append(...r.hits.filter(h => b.field !== 'text' || h.n !== b.n).map(h => el('div', { class: 'lib-place-row' }, el('a', { class: 'lib-place', href: placeHref(b.sha, h) }, b.pages && el('small', { text: t('onePage', { n: number(h.n + 1) }) }), snippet(h)), h.start != null && saveButton({ sha: b.sha, n: h.n, start: h.start, end: h.end, around: true }))));
       if (r.more) { const next = button(t('more'), () => { next.remove(); load(); }, 'lib-link'); list.append(next); }
     } catch (e) { const again = button(t('retry'), () => { again.remove(); load(); }, 'lib-link'); list.append(el('small', { text: t(e.code === 'OFFLINE' ? 'needNet' : 'failed') }), again); }
     wait.remove();

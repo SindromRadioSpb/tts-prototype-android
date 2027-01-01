@@ -33,6 +33,13 @@ function within(text, quote, near) {
   while (end < text.length && MARK.test(text[end])) end++;
   return { start: at[best], end };
 }
+// The sentence around a word found by the search; a sentence without an end is cut at a word.
+const END = /[.!?…׃]["'”״»)\]]*\s|\n\s*\n/g, SIDE = 280;
+function sentence(text, start, end) {
+  const from = Math.max(0, start - SIDE), to = Math.min(text.length, end + SIDE), before = text.slice(from, start), after = text.slice(end, to + 1);
+  const last = [...before.matchAll(END)].at(-1), next = after.match(new RegExp(END.source));
+  return { start: last ? from + last.index + last[0].length : from ? from + Math.max(0, before.search(/\s/)) : 0, end: next ? end + next.index + next[0].length : to < text.length ? end + Math.max(0, after.search(/\s\S*$/)) : to };
+}
 // What was marked, without the spaces around it, without half a letter, and no longer than a quotation may be.
 function trimmed(text, start, end) {
   if (low(text.charCodeAt(start)) && start) start--;
@@ -65,7 +72,7 @@ function createFinds({ db, store, now = () => new Date().toISOString() }) {
   const chapterOf = async (lib, sha, page) => page.chapter || (await lib.chapters(sha)).filter(c => c.n <= page.n).at(-1)?.title || null;
 
   return {
-    async add(user, { sha, n, start = null, end = null, note: words } = {}) {
+    async add(user, { sha, n, start = null, end = null, note: words, around = false } = {}) {
       const clean = note(words), lib = await library(user), book = typeof sha === 'string' && lib && await lib.book(sha);
       if (!book) throw fail('BOOK_NOT_FOUND');
       const [page] = whole(n) ? await lib.pages(sha, n, 1) : [];
@@ -73,7 +80,8 @@ function createFinds({ db, store, now = () => new Date().toISOString() }) {
       let place = { start: null, end: null, cut: false };
       if (start !== null || end !== null) {
         if (!whole(start) || !whole(end) || start >= end || end > page.text.length) throw fail('FIND_INVALID');
-        place = trimmed(page.text, start, end);
+        const wider = around === true ? sentence(page.text, start, end) : { start, end };
+        place = trimmed(page.text, wider.start, wider.end);
         if (place.start >= place.end) throw fail('FIND_INVALID');
       }
       const same = async () => (await all('SELECT * FROM library_finds WHERE user_id=? AND sha=? AND n=? AND start_at IS ? AND end_at IS ?', [user, sha, n, place.start, place.end]))[0];

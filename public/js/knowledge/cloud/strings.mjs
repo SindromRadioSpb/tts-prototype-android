@@ -90,6 +90,33 @@ moreShelves|Ещё полки: {n}|More shelves: {n}|עוד מדפים: {n}
 freshN|новых книг: {n}|new books: {n}|ספרים חדשים: {n}
 shelvesFull|Своих полок уже 200, удалите лишние|You already have 200 shelves, remove some|כבר יש 200 מדפים, מחקו מיותרים
 shelfBad|Название полки: от 1 до 80 знаков|A shelf name has 1 to 80 characters|שם מדף: בין תו אחד ל-80 תווים
+finds|Находки|Saved places|מקומות שמורים
+find1|Находка|Saved place|מקום שמור
+findsN|Находок: {n}|Saved places: {n}|מקומות שמורים: {n}
+findsSearch|Слова цитаты или пометки|Words of a quotation or a note|מילים מהציטוט או מההערה
+findsBook|Книга|Book|ספר
+allBooks|Все книги|All books|כל הספרים
+byBooks|По книгам|By book|לפי ספרים
+nothingFinds|Таких находок нет|No such saved places|אין מקומות כאלה
+noFinds|Пока пусто. Выделите текст в книге и нажмите «Сохранить место».|Nothing yet. Select text in a book and press “Save this place”.|עדיין ריק. סמנו טקסט בספר ולחצו על "שמירת המקום".
+savePlace|Сохранить место|Save this place|שמירת המקום
+saveFind|Сохранить это место|Save this place|לשמור את המקום הזה
+savePage|Сохранить эту страницу|Save this page|לשמור את העמוד הזה
+wholePage|Страница целиком|The whole page|העמוד כולו
+findSaved|Сохранено в «Находках»|Saved in “Saved places”|נשמר ב"מקומות שמורים"
+findCut|Сохранено. Цитата длинная, осталось начало.|Saved. The quotation is long, its beginning is kept.|נשמר. הציטוט ארוך, נשמרה תחילתו.
+findAlready|Это место уже сохранено|This place is already saved|המקום הזה כבר שמור
+findsFull|Находок уже 5000, удалите лишние|You already have 5000 saved places, remove some|כבר יש 5000 מקומות שמורים, מחקו מיותרים
+findGone|Этой находки больше нет|This saved place is gone|המקום השמור הזה כבר לא קיים
+findRemoved|Находка удалена|The saved place is removed|המקום השמור נמחק
+findMenu|Что сделать с находкой|Actions for the saved place|פעולות למקום השמור
+removeFind|Удалить находку|Remove the saved place|מחיקת המקום השמור
+note|Пометка|Note|הערה
+copySource|Скопировать с источником|Copy with its source|העתקה עם המקור
+copied|Скопировано|Copied|הועתק
+bookAway|книги сейчас нет в библиотеке|the book is not in the library now|הספר לא נמצא כעת בספרייה
+placeMoved|Текст книги обновился, место найдено по цитате|The text of the book has changed; the place was found by its quotation|טקסט הספר התעדכן, המקום נמצא לפי הציטוט
+placeLost|Текст книги обновился, цитата не нашлась. Открыта прежняя страница.|The text of the book has changed and the quotation was not found. The same page is open.|טקסט הספר התעדכן והציטוט לא נמצא. נפתח אותו עמוד.
 lessons|Учебные|Lessons|ללימוד
 all|Все|All|הכול
 allOf|{shelf}: все книги|{shelf}: all books|{shelf}: כל הספרים
@@ -143,7 +170,7 @@ connectButton|Подключить этот компьютер|Connect this comp
 connected|Готово. Можно вернуться в программу.|Done. You can go back to the program.|מוכן. אפשר לחזור לתוכנה.
 connectFailed|Не получилось подключить. Начните ещё раз в программе.|Could not connect. Start again in the program.|החיבור נכשל. התחילו שוב בתוכנה.
 removeAll|Удалить все книги из аккаунта|Remove all books from the account|הסרת כל הספרים מהחשבון
-removeAsk|Книги исчезнут с полок на всех устройствах. Файлы на компьютере и готовые уроки останутся. Подключённые компьютеры отключатся.|The books will leave the shelves on all devices. Files on your computer and finished lessons will stay. Connected computers will be disconnected.|הספרים ייעלמו מהמדפים בכל המכשירים. הקבצים במחשב והשיעורים המוכנים יישארו. מחשבים מחוברים ינותקו.
+removeAsk|Книги исчезнут с полок на всех устройствах. Файлы на компьютере и готовые уроки останутся. Подключённые компьютеры отключатся. Находки с цитатами удалятся, ★, теги и полки останутся.|The books will leave the shelves on all devices. Files on your computer and finished lessons will stay. Connected computers will be disconnected. Saved places with quotations are removed; ★, tags and shelves stay.|הספרים ייעלמו מהמדפים בכל המכשירים. הקבצים במחשב והשיעורים המוכנים יישארו. מחשבים מחוברים ינותקו. מקומות שמורים עם ציטוטים יימחקו; ★, תגיות ומדפים יישארו.
 removeOne|Удалить эту книгу|Remove this book|הסרת הספר הזה
 removeOneAsk|Книга исчезнет с полок на всех устройствах. Готовые уроки останутся.|The book will leave the shelves on all devices. Finished lessons will stay.|הספר ייעלם מהמדפים בכל המכשירים. שיעורים מוכנים יישארו.
 remove|Удалить|Remove|הסרה

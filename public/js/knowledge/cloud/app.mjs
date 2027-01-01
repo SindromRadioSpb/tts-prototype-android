@@ -5,6 +5,7 @@ import { me, raw, send, site } from './api.mjs';
 import * as offline from './offline.mjs';
 import { homeView } from './home.mjs';
 import { listView } from './list.mjs';
+import { findsView, openFind } from './finds.mjs';
 import { fromHash, toHash } from './filter.mjs';
 import { phone, place } from './names.mjs';
 import { readerView, flushPlaces } from './reader.mjs';
@@ -40,7 +41,7 @@ function put(view, { reading = false, name = '' } = {}) {
   current = view; shown = name;
   document.body.classList.toggle('room-reading', reading);
   document.documentElement.classList.toggle('lib-open-book', reading);
-  document.body.classList.toggle('lib-inner', ['list', 'course'].includes(name));
+  document.body.classList.toggle('lib-inner', ['list', 'course', 'finds'].includes(name));
   main.replaceChildren(view); main.removeAttribute('aria-busy');
   if (!reading) document.title = t('library') + ' · LinguistPro';
 }
@@ -80,13 +81,15 @@ async function turnOn(e) {
   catch (_) { e.target.disabled = false; document.dispatchEvent(new CustomEvent('lib-toast', { detail: t('failed') })); }
 }
 
-// ── addresses: #b/<book>[/<page>[/<from>/<to>]]  #c/<study book>  #f/<filter, words, order>  #connect=…  and links from earlier lessons ──
+// ── addresses: #b/<book>[/<page>[/<from>/<to>]]  #c/<study book>  #f/<filter, words, order>  #finds  #n/<find>  #connect=…  and links from earlier lessons ──
 const HEX = /^[a-f0-9]{64}$/, whole = v => /^\d{1,9}$/.test(v || '') ? Number(v) : null;
 function parse() {
   const h = location.hash.slice(1), p = h.split('/').map(x => { try { return decodeURIComponent(x); } catch (_) { return ''; } });
   if (/^connect=[a-f0-9]{64}(&|$)/.test(h)) return { kind: 'connect', params: new URLSearchParams(h) };
   if (p[0] === 'b' && HEX.test(p[1])) return { kind: 'book', book: { sha: p[1], n: whole(p[2]), start: whole(p[3]), end: whole(p[4]) } };
   if (p[0] === 'c' && HEX.test(p[1])) return { kind: 'course', sha: p[1] };
+  if (p[0] === 'n' && /^[\w-]{8,64}$/.test(p[1] || '')) return { kind: 'find', id: p[1] };
+  if (h === 'finds') return { kind: 'finds' };
   const list = fromHash(location.hash);
   if (list) return { kind: 'list', list };
   if (HEX.test(p[0]) && /^(pdf|docx|epub|txt|html)(:\d{1,10}){1,3}$/.test(p[1] || '')) return { kind: 'book', book: { sha: p[0], n: null, anchor: p[1], start: whole(p[2]), end: whole(p[3]) } };
@@ -106,7 +109,13 @@ function show() {
   if (r.kind === 'connect') return put(connectView(r.params, () => { location.hash = ''; }), { name: 'connect' });
   if (home && !home.consent) return drawHome();
   if (r.kind === 'list') return showList(r.list);
-  if (r.kind === 'book') { place.back = shown === 'list' ? current.hash() : behind?.view.hash() || '#'; put(readerView(r.book), { reading: true, name: 'book' }); }
+  if (r.kind === 'finds') { put(findsView(), { name: 'finds' }); return scrollTo(0, 0); }
+  if (r.kind === 'find') {
+    const here = location.hash;
+    if (!current) put(message(t('loading')), { name: 'gate' });
+    return openFind(r.id).catch(e => { if (location.hash === here) put(message(t(e.code === 'OFFLINE' ? 'needNet' : e.code === 'FIND_NOT_FOUND' ? 'findGone' : 'failed'), '', button(t('retry'), show), button(t('finds'), () => { location.hash = '#finds'; })), { name: 'gate' }); });
+  }
+  if (r.kind === 'book') { place.back = shown === 'list' ? current.hash() : shown === 'finds' ? '#finds' : behind?.view.hash() || '#'; put(readerView(r.book), { reading: true, name: 'book' }); }
   else if (r.kind === 'course') {
     put(courseView(r.sha), { name: r.kind });
     current.ready.catch(e => put(message(t(e.code === 'OFFLINE' ? 'needNet' : 'failed'), '', button(t('retry'), show)), { name: r.kind })); scrollTo(0, 0);

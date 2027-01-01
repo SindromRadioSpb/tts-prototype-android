@@ -9,6 +9,7 @@ import { bookOrder } from './course.mjs';
 import { dialog, confirmRemoval } from './menu.mjs';
 import { nameOf, place as came } from './names.mjs';
 import { starButton, tagsLine, tagsDialog } from './tags.mjs';
+import { selectionPlace, saveFind } from './finds.mjs';
 import { originalView, fileLink } from './original.mjs';
 import { wordAt, openWord, closeWord, wrapWords } from './words.mjs';
 
@@ -97,9 +98,10 @@ export function readerView({ sha, n, anchor, start, end }) {
           let at = 0;
           const par = el('p', { dir: 'auto' }, sentencesOf(line).map(s => {
             const cut = inside && !quote.long ? [Math.max(0, a - at), Math.min(s.length, b - at)] : [0, 0], pointed = VOWELS.test(s);
+            const stands = pos + at;
             at += s.length;
             rows.push(pointed ? { he: s.replace(MARKS, ''), he_niqqud: s } : { he: s, he_niqqud: '' });
-            return el('span', { class: 'lib-s', 'data-i': rows.length - 1, 'data-col': pointed ? 'niqqud' : 'he' }, cut[1] > cut[0] ? [s.slice(0, cut[0]), el('mark', { text: s.slice(...cut) }), s.slice(cut[1])] : s);
+            return el('span', { class: 'lib-s', 'data-i': rows.length - 1, 'data-n': p.n, 'data-at': stands, 'data-col': pointed ? 'niqqud' : 'he' }, cut[1] > cut[0] ? [s.slice(0, cut[0]), el('mark', { text: s.slice(...cut) }), s.slice(cut[1])] : s);
           }));
           if (inside && !target) target = par.querySelector('mark') || par;
           blocks.push(par);
@@ -221,9 +223,18 @@ export function readerView({ sha, n, anchor, start, end }) {
     const d = dialog(t('contents'), el('div', { class: 'lib-book-marks' }, starButton(book), tags), el('form', { class: 'lib-goto', onsubmit: e => { e.preventDefault(); d.close(); go(Math.min(detail.leafCount, Math.max(1, Number(input.value) || 1)) - 1); } }, el('label', {}, t('goTo'), input), el('button', { class: 'lib-quiet', type: 'submit', text: t('find') })),
       el('div', { class: 'lib-chapters' }, detail.chapters.map(c => button(c.title, () => { d.close(); go(leafAt(detail.starts, c.n)); }, 'lib-menu-item'))));
     d.querySelectorAll('.lib-chapters button').forEach(b => { b.dir = 'auto'; });
+    d.append(button(t('savePage'), () => { d.close(); saveFind({ sha, n: leaves.get(at)?.pages[0].n ?? 0 }); }, 'lib-menu-item'));
     if (file) d.append(file);
     if (detail.book.removable) d.append(button(t('removeOne'), () => { d.close(); confirmRemoval(t('removeOne'), t('removeOneAsk'), async () => { await send('DELETE', '/books/' + sha, {}); await offline.dropBook(sha); pending = null; location.hash = ''; }); }, 'lib-menu-item'));
   }
+  // «Сохранить место» stands while something is selected. On a phone the press itself takes the selection away before the
+  // button hears it, so the last place is remembered for a moment.
+  const keep = el('button', { type: 'button', class: 'lib-key lib-keep', hidden: true, text: t('savePlace'), onclick: async () => { const place = held; if (!place) return; keep.disabled = true; if (await saveFind({ sha, ...place })) { getSelection()?.removeAllRanges(); keep.hidden = true; } keep.disabled = false; } });
+  let held = null, settle = null;
+  const selected = () => { clearTimeout(settle); settle = setTimeout(() => { const place = detail && mode === 'text' ? selectionPlace(page, getSelection()) : null; if (place) { held = place; keep.hidden = false; } else if (!keep.disabled) keep.hidden = true; }, getSelection()?.isCollapsed === false ? 120 : 700); };
+  keep.addEventListener('pointerdown', () => clearTimeout(settle));
+  document.addEventListener('selectionchange', selected);
+  view.append(keep);
   page.addEventListener('click', e => {
     if (String(getSelection()) || e.target.closest?.('.lib-scan')) return;
     if (e.target.closest?.('.rm-w')) return;   // the word card listens to its own words
@@ -245,7 +256,7 @@ export function readerView({ sha, n, anchor, start, end }) {
   };
   const leaving = () => { if (document.hidden) flush(true); };
   document.addEventListener('keydown', keys); document.addEventListener('visibilitychange', leaving); addEventListener('pagehide', leaving);
-  view.close = () => { closed = true; scan?.close(); closeWord(); flush(true); document.removeEventListener('keydown', keys); document.removeEventListener('visibilitychange', leaving); removeEventListener('pagehide', leaving); };
+  view.close = () => { closed = true; scan?.close(); closeWord(); flush(true); clearTimeout(settle); document.removeEventListener('selectionchange', selected); document.removeEventListener('keydown', keys); document.removeEventListener('visibilitychange', leaving); removeEventListener('pagehide', leaving); };
   view.ready = open();
   return view;
 }

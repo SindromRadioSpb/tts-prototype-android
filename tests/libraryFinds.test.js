@@ -79,3 +79,10 @@ test('«Удалить все книги» и отзыв согласия сти
   assert.equal((await h.save('שלום')).error, 'FINDS_FULL'); assert.equal((await h.save('הרחוב')).already, true);
   await h.call('u1', 'DELETE', '', { confirm: 'DELETE' }); assert.equal((await h.list()).total, 0); assert.equal((await h.all('SELECT * FROM library_marks')).length, 1);
 });
+
+test('место из поиска сохраняется предложением, а не одним словом', async t => {
+  const h = await setup(t), { find } = await h.save('מוכר', { around: true }); assert.equal(find.quote, 'הרחוב היה ריק, ורק מוכר העיתונים עמד בפינה.');
+  const first = await h.save('יָצָאתִי', { around: true }); assert.equal(first.find.quote, 'בַּבֹּקֶר הַהוּא יָצָאתִי מִן הַבַּיִת.');
+  const long = 'מילה '.repeat(300) + 'יעד ' + 'מילה '.repeat(300); await h.lib.putBook(book({ id: 'e', list: [page(0, long)] }));
+  const start = long.indexOf('יעד'), r = (await h.call('u1', 'POST', '/finds', { sha: sha('e'), n: 0, start, end: start + 3, around: true })).body; assert.ok(r.find.quote.length <= 600 && r.find.quote.includes('יעד') && /^מילה .* מילה$/.test(r.find.quote)); assert.equal(r.cut, false);
+});

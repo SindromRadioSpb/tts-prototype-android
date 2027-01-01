@@ -251,6 +251,7 @@ const PRECACHE_URLS = [
   "/js/knowledge/cloud/list.mjs",
   "/js/knowledge/cloud/tags.mjs",
   "/js/knowledge/cloud/own.mjs",
+  "/js/knowledge/cloud/finds.mjs",
   "/js/knowledge/cloud/original.mjs",
   "/js/knowledge/cloud/reader.mjs",
   "/js/knowledge/cloud/words.mjs",

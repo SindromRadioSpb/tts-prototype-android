@@ -429,6 +429,35 @@ async function shelves(browser, engine) {
   await other.context.close(); await context.close();
 }
 
+// Finds: saved from a search, from a selection and as a page; found again, copied, noted, removed and brought back.
+async function finds(browser, engine) {
+  const small = engine === 'webkit' ? 390 : 380, { p, context, user } = await device(browser, { width: small, who: 'smokeFinds' + engine, agreed: true }), at = s => srv.base + '/knowledge.html' + s;
+  const epub = own('finds-epub', 'epub', 'Книга-файл'); await srv.fill(context, user.csrf, [list[0], list[1], epub]);
+  if (engine === 'chromium') await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const toast = text => p.waitForFunction(x => { const e = document.getElementById('libToast'); return !e.hidden && e.textContent.includes(x); }, text), closed = () => p.waitForFunction(() => !document.querySelector('dialog')), mark = () => p.evaluate(() => [...document.querySelectorAll('.lib-page mark')].map(m => m.textContent).join(' '));
+  await p.goto(at('#q/' + encodeURIComponent('קונה'))); await p.waitForSelector('.lib-item .lib-save'); await p.click('.lib-item .lib-save'); await toast('Сохранено в «Находках»'); await fits(p, engine + ' save');
+  await p.click('.lib-toast-key'); await p.fill('dialog textarea', 'Про покупателя'); await p.click('dialog button[type=submit]'); await closed();
+  await p.click('.lib-item .lib-save'); await toast('уже сохранено');
+  // a selection inside one paragraph, then one that runs over two; the words of the page are wrapped after the first tap
+  await p.goto(at('#b/' + list[1].sha + '/0')); await p.waitForSelector('.lib-page .lib-s');
+  const select = (from, to, a, b) => p.evaluate(([from, to, a, b]) => { const s = [...document.querySelectorAll('.lib-page .lib-s')], point = (span, n) => { const w = document.createTreeWalker(span, 4); let x, left = n; while ((x = w.nextNode())) { if (left <= x.data.length) return [x, left]; left -= x.data.length; } }; const r = document.createRange(); r.setStart(...point(s[from], a)); r.setEnd(...point(s[to < 0 ? s.length + to : to], b)); getSelection().removeAllRanges(); getSelection().addRange(r); return getSelection().toString(); }, [from, to, a, b]);
+  const inside = (await select(1, 1, 7, 20)).trim(); await p.waitForSelector('.lib-keep:not([hidden])'); await fits(p, engine + ' selection'); await shot(p, engine + '-50-selection'); await p.click('.lib-keep'); await toast('Сохранено'); await p.waitForSelector('.lib-keep', { state: 'hidden' });
+  await select(0, 2, 2, 9); await p.waitForSelector('.lib-keep:not([hidden])'); await p.click('.lib-keep'); await toast('Сохранено');
+  await p.click('.lib-turn >> nth=1'); await p.waitForFunction(() => /עמוד 2 /.test(document.querySelector('.lib-page p').textContent)); await p.click('.lib-reader-tools .lib-icon'); await p.click('dialog >> text=Сохранить эту страницу'); await toast('Сохранено');
+  await p.goto(at('#b/' + epub.sha + '/0')); await p.waitForFunction(() => document.querySelector('.lib-reader-head')?.textContent.includes('Книга-файл') && document.querySelector('.lib-page .lib-s')); await select(0, -1, 3, 4); await p.waitForSelector('.lib-keep:not([hidden])'); await p.click('.lib-keep'); await toast('Сохранено');
+  // the first screen shows the last three; a press opens the place
+  await p.goto(at('#')); await p.waitForSelector('.lib-finds .lib-find'); assert.equal(await p.locator('.lib-finds .lib-find').count(), 3); await fits(p, engine + ' home finds'); await shot(p, engine + '-51-home-finds');
+  await p.click('.lib-finds h2 a'); await p.waitForFunction(() => document.querySelector('.lib-status')?.textContent === 'Находок: 5'); await fits(p, engine + ' finds'); await shot(p, engine + '-52-finds');
+  const quote = f => p.locator('.lib-find').filter({ has: p.locator('.lib-find-quote').getByText(f, { exact: true }) }), clean = s => s.replace(/\s+/g, ' ').trim();
+  await quote(inside).click(); await p.waitForSelector('.lib-page mark'); assert.equal(clean(await mark()), clean(inside)); await p.click('.lib-reader-head > .lib-icon'); await p.waitForSelector('.lib-find-box'); assert.match(p.url(), /#finds$/);
+  await p.fill('.lib-finds-page input', 'покупат'); await p.waitForFunction(() => document.querySelectorAll('.lib-find-box').length === 1); assert.match(await p.textContent('.lib-find'), /Про покупателя/); await p.fill('.lib-finds-page input', ''); await p.waitForFunction(() => document.querySelectorAll('.lib-find-box').length === 5);
+  await p.selectOption('.lib-list-tools select >> nth=0', list[1].sha); await p.waitForFunction(() => document.querySelectorAll('.lib-find-box').length === 3);
+  const box = p.locator('.lib-find-box').filter({ has: quote(inside) }); await box.locator('button').click(); await fits(p, engine + ' find menu'); await p.click('dialog >> text=Скопировать с источником');
+  if (engine === 'chromium') { await toast('Скопировано'); assert.match(await p.evaluate(() => navigator.clipboard.readText()), /^«[^»]+»\r?\n.*התחלה, 2008, с\. 1$/); } else { await p.waitForFunction(() => document.querySelector('.lib-copy') || /Скопировано/.test(document.getElementById('libToast').textContent)); if (await p.locator('dialog .lib-icon').count()) await p.click('dialog .lib-icon'); await closed(); }
+  await box.locator('button').click(); await p.click('dialog >> text=Удалить находку'); await toast('Находка удалена'); await p.waitForFunction(() => document.querySelectorAll('.lib-find-box').length === 2); await p.click('.lib-toast-key'); await p.waitForFunction(() => document.querySelectorAll('.lib-find-box').length === 3);
+  await context.close();
+}
+
 // The computer's line: how many files have come, when it was last heard, what lies outside the catalogue.
 async function computer(browser, engine) {
   const { p, context } = await device(browser, { width: 390 });
@@ -478,7 +507,7 @@ async function main() {
       await filled;
       const run = async (name, step) => { if (only && !only.includes(name)) return; const at = Date.now(); try { await step(browser, engine); console.log('ok', engine, name, Date.now() - at + ' ms'); } catch (e) { problems.push(`${engine} ${name}: ${e.message.slice(0, 500)} ${e.stack.split('\n').find(l => l.includes('my-library-smoke')) || ''}`); } };
       // Reading places belong to one account, so the two engines take turns at the step that moves them.
-      await Promise.all([run('looks', looks), run('word', word), run('doors', doors), run('update', update), run('computer', computer), run('whole', whole), run('shelves', shelves), run('installed', installed), run('order', order), run('course', course), run('parts', parts), run('away', away), run('rules', rules), places = places.then(() => run('reading', reading)).then(() => run('original', original))]);
+      await Promise.all([run('looks', looks), run('word', word), run('doors', doors), run('update', update), run('computer', computer), run('whole', whole), run('shelves', shelves), run('finds', finds), run('installed', installed), run('order', order), run('course', course), run('parts', parts), run('away', away), run('rules', rules), places = places.then(() => run('reading', reading)).then(() => run('original', original))]);
     } finally { await browser.close(); }
   }));
   if (problems.length) throw Error([...new Set(problems)].join('\n'));

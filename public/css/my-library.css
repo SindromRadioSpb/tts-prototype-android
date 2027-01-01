@@ -242,3 +242,14 @@
   .lib-side { display: block; position: sticky; top: 14px; max-height: calc(100dvh - 28px); overflow: auto; overscroll-behavior: contain; padding-inline-end: 8px; }
   .lib-list-tools .lib-filter-key { display: none; } .lib-list-tools { margin-top: 0; } .lib-list-tools > select { flex: 0 1 300px; }
 }
+
+/* finds */
+.lib-find { display: flex; flex-direction: column; gap: 3px; min-width: 0; min-height: 44px; flex: 1; padding: 12px 2px; text-decoration: none; } .lib-find small { color: var(--lp-ink-2); font-size: 14.5px; overflow-wrap: anywhere; }
+.lib-find-quote { font: 500 18px/1.5 "Frank Ruhl Libre", serif; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; } .lib-find-page { font-weight: 600; }
+.lib-find-note { padding-inline-start: 10px; border-inline-start: 3px solid var(--lp-pig); white-space: pre-wrap; overflow-wrap: anywhere; }
+.lib-find-row > .lib-find { border-bottom: 1px solid var(--lp-line); } .lib-find-row .lib-find-quote, .lib-find-row .lib-find-note { -webkit-line-clamp: 2; } .lib-find-row .lib-find-note { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; }
+.lib-finds-page { max-width: 760px; } .lib-finds-page > .lib-search { margin-top: 10px; } .lib-find-box { display: flex; align-items: flex-start; gap: 6px; border-bottom: 1px solid var(--lp-line); } .lib-page-body .lib-find-box > .lib-icon { width: 44px; height: 44px; margin-top: 6px; background: none; color: var(--lp-ink-2); }
+.lib-place-row { display: flex; align-items: flex-start; border-top: 1px solid var(--lp-line); } .lib-place-row > .lib-place { flex: 1; min-width: 0; border: 0; } .lib-page-body .lib-save { width: 44px; height: 44px; background: none; color: var(--lp-ink-3); } .lib-save[aria-pressed="true"] { color: var(--lp-pig-deep) !important; } .lib-save[aria-pressed="true"] path { fill: currentColor; }
+.lib-note-form { display: grid; gap: 10px; } .lib-note-form textarea, .lib-copy { width: 100%; box-sizing: border-box; border: 1.5px solid var(--lp-line-2); border-radius: 12px; background: var(--lp-sheet-2); color: inherit; padding: 10px 12px; font: inherit; font-size: 16px; resize: vertical; }
+.lib-page-body .lib-keep { position: absolute; z-index: 3; inset-inline: 0; margin: 0 auto; width: fit-content; bottom: calc(132px + env(safe-area-inset-bottom, 0px)); } .lib-page-body .lib-keep[hidden] { display: none; }
+@media (min-width: 900px) { .lib-find-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 26px; } .lib-page-body .lib-keep { bottom: 84px; } }

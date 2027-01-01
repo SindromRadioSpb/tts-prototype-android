@@ -64,3 +64,13 @@ test('there is no «read to the end» among the choices', async () => {
   assert.equal(strings.readNew.ru, 'Не открывал'); assert.equal(strings.readOpened.ru, 'Открывал');
   assert.doesNotMatch(code, /readDone|прочитан/);
 });
+
+test('a quotation is copied with its source: the book in its own language, the printed page, the chapter where there are no pages', async () => {
+  const { sourceText } = await module_('finds.mjs'), { setLang } = await module_('strings.mjs');
+  const find = { quote: 'שלום עולם', title: 'ספר המים', titleRu: 'Книга воды', author: 'דוד לוי', authorRu: 'Давид Леви', year: '2015', n: 11, printed: '9', chapter: 'שער א', format: 'pdf', note: 'моё' };
+  assert.equal(sourceText(find), '«שלום עולם»\nדוד לוי, ספר המים, 2015, с. 9');
+  assert.equal(sourceText({ ...find, author: '', authorRu: '', printed: null, year: '' }), '«שלום עולם»\nספר המים, с. 12');
+  assert.equal(sourceText({ ...find, format: 'epub', printed: null }), '«שלום עולם»\nדוד לוי, ספר המים, 2015, שער א');
+  assert.equal(sourceText({ ...find, quote: '' }), 'דוד לוי, ספר המים, 2015, с. 9');
+  setLang('he'); assert.equal(sourceText(find), '"שלום עולם"\nדוד לוי, ספר המים, 2015, עמ׳ 9'); setLang('en'); assert.match(sourceText(find), /^“.*”\n.*p\. 9$/); setLang('ru');
+});
