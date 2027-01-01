@@ -7,7 +7,7 @@ import { cover } from './cover.mjs';
 import { starButton, tagsButton, tagsLine } from './tags.mjs';
 
 const EVERY = 30000, GROUP = 50;
-const ERRORS = { OFFLINE: 'needNet', ORDER_STATE: 'changed', PLACE_INVALID: 'pagesWrong' };
+const ERRORS = { OFFLINE: 'needNet', ORDER_STATE: 'changed', ORDER_TAKEN: 'fixTaken', LESSON_NOT_FOUND: 'fixNoBook', BOOK_NOT_LISTED: 'fixNoBook', PLACE_INVALID: 'pagesWrong' };
 export const partHref = orderId => '/library.html?study_book=' + encodeURIComponent(orderId);
 export const courseHref = sha => '#c/' + sha;
 const say = e => t(ERRORS[e.code] || 'failed');
@@ -83,6 +83,24 @@ export function bookOrder({ sha, state, page, pages }) {
   return box;
 }
 
+// «Исправить урок»: the same lesson is checked by dot once more and stays readable meanwhile.
+const fixText = f => f.status !== 'done' ? t({ queued: 'fixWaits', taken: 'fixGoes' }[f.status] || 'fixFailed') : f.undone ? t('fixUndone') : f.changed ? t('fixDone', { n: number(f.changed) }) : t('fixNothing');
+function fixDialog(p, done) {
+  const note = el('p', { class: 'lib-note', role: 'status' }), box = el('div', { class: 'lib-fix' }), d = dialog(t('fix'), box, note), url = `/study/parts/${p.orderId}/fix`, f = p.fix;
+  async function act(method, path, body) {
+    const keys = box.querySelectorAll('button'); keys.forEach(b => { b.disabled = true; }); note.textContent = '';
+    try { await send(method, url + path, body); d.close(); done(); } catch (e) { note.textContent = say(e); keys.forEach(b => { b.disabled = false; }); }
+  }
+  const form = wish => {
+    const text = el('textarea', { rows: 3, maxlength: 500, dir: 'auto', placeholder: t('fixWish'), 'aria-label': t('fixWish') });
+    text.value = wish || '';
+    return el('form', { onsubmit: e => { e.preventDefault(); act('POST', '', { wish: text.value, row: null, tag: p.tag }); } }, el('p', { class: 'lib-note', text: t('fixAbout') }), text, el('button', { type: 'submit', class: 'lib-key', text: t('fixSend') }));
+  };
+  const state = f && el('div', {}, el('b', { text: fixText(f) }), el('p', { dir: 'auto', text: f.status === 'failed' ? f.reason : f.status === 'done' ? f.answer : f.wish && `«${f.wish}»` })), drop = () => button(t('fixCancel'), () => act('DELETE', ''), 'lib-link'), read = () => el('p', { class: 'lib-note', text: t('fixRead') });
+  box.append(...(!f ? [form()] : f.status === 'queued' ? [state, read(), drop()] : f.status === 'taken' ? [state, read()] : f.status === 'failed' ? [state, form(f.wish), drop()]
+    : [state, f.back && button(t(f.undone ? 'fixAgain' : 'fixBack'), () => act('POST', '/swap', {}), 'lib-link'), el('details', {}, el('summary', { text: t('fixMore') }), form())]).filter(Boolean));
+}
+
 // ── the study book itself ──
 export function courseView(sha) {
   const card = el('section', { class: 'lib-course-card', 'aria-live': 'polite' }), list = el('div', { class: 'lib-course-parts' }), title = el('h2', { dir: 'auto' }), marks = el('span', { class: 'lib-actions' });
@@ -93,7 +111,7 @@ export function courseView(sha) {
   card.append(el('span', { text: t('loading') }));
   let c = null, kept = '', opened = null, note = '';
   const refresh = async () => { try { set((await get('/study/' + sha)).course); } catch (e) { if (!c) throw e; } };
-  const again = follow(view, () => c?.status === 'active', refresh);
+  const again = follow(view, () => c?.status === 'active' || c?.fixing, refresh);
   function set(next) { next = { star: c?.star, tags: c?.tags, ...next }; const s = JSON.stringify(next); if (s !== kept || note) { kept = s; c = next; note = ''; draw(); } again(); }
   async function act(path, body) {
     view.querySelectorAll('button').forEach(b => { b.disabled = true; });
@@ -115,7 +133,8 @@ export function courseView(sha) {
     const main = el(p.status === 'ready' ? 'a' : 'span', { class: 'lib-part-main', href: p.status === 'ready' ? partHref(p.orderId) : null }, el('span', { class: 'lib-part-n', text: number(p.number) }), text,
       el('span', { class: 'lib-tag lib-tag-' + (p.status === 'ready' ? 'ok' : p.status === 'failed' ? 'bad' : 'wait'), text: state }));
     const left = skipped(p);
-    return el('div', { class: 'lib-part', 'data-part': p.orderId, 'data-status': p.status }, main, p.status === 'failed' && el('div', { class: 'lib-order-line' }, el('span', { text: p.reason }), c.here && button(t('retry'), () => act(`/parts/${p.orderId}/retry`), 'lib-link')), left);
+    return el('div', { class: 'lib-part', 'data-part': p.orderId, 'data-status': p.status }, main, p.status === 'failed' && el('div', { class: 'lib-order-line' }, el('span', { text: p.reason }), c.here && button(t('retry'), () => act(`/parts/${p.orderId}/retry`), 'lib-link')),
+      p.status === 'ready' && (p.canFix || p.fix) ? el('div', { class: 'lib-order-line lib-fix-line' }, left, button(t('fix'), () => fixDialog(p, refresh), 'lib-link'), p.fix && el('small', { text: fixText(p.fix) })) : left);
   }
   function draw() {
     const ready = c.parts.filter(p => p.status === 'ready'), working = c.parts.find(p => p.status === 'taken'), on = c.parts.find(p => p.orderId === c.reading?.orderId);

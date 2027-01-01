@@ -186,7 +186,7 @@
 .lib-part-main { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 2px; text-decoration: none; }
 .lib-part-n { min-width: 34px; flex: none; color: var(--lp-ink-2); font-variant-numeric: tabular-nums; text-align: center; }
 .lib-part-text { flex: 1; min-width: 0; display: grid; gap: 1px; overflow-wrap: anywhere; } .lib-part-text small { color: var(--lp-ink-2); font-size: 14.5px; }
-.lib-part .lib-tag { margin: 0; flex: none; } .lib-part > .lib-order-line, .lib-part > .lib-link { padding-inline-start: 48px; } .lib-part > .lib-order-line { font-weight: 400; }
+.lib-part .lib-tag { margin: 0; flex: none; } .lib-part > .lib-order-line, .lib-part > .lib-link { padding-inline-start: 48px; } .lib-part > .lib-order-line { font-weight: 400; } .lib-part > .lib-fix-line { justify-content: flex-start; flex-wrap: wrap; gap: 0 18px; } .lib-fix-line .lib-link { padding-inline: 0; }
 .lib-part-group > .lib-menu-item { justify-content: space-between; gap: 12px; font-weight: 700; scroll-margin-top: 80px; } .lib-part-group small { color: var(--lp-ink-2); font-weight: 400; }
 .lib-pages { display: grid; gap: 12px; } .lib-pages-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; } .lib-pages label { display: grid; gap: 4px; color: var(--lp-ink-2); }
 .lib-pages input { min-height: 46px; width: 100%; box-sizing: border-box; border: 1.5px solid var(--lp-line-2); border-radius: 12px; background: var(--lp-sheet-2); padding: 0 12px; font-size: 16px; }
@@ -253,3 +253,6 @@
 .lib-note-form { display: grid; gap: 10px; } .lib-note-form textarea, .lib-copy { width: 100%; box-sizing: border-box; border: 1.5px solid var(--lp-line-2); border-radius: 12px; background: var(--lp-sheet-2); color: inherit; padding: 10px 12px; font: inherit; font-size: 16px; resize: vertical; }
 .lib-page-body .lib-keep { position: absolute; z-index: 3; inset-inline: 0; margin: 0 auto; width: fit-content; bottom: calc(150px + env(safe-area-inset-bottom, 0px)); } .lib-page-body .lib-keep[hidden] { display: none; }
 @media (min-width: 900px) { .lib-kept-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 26px; } .lib-page-body .lib-keep { bottom: 84px; } }
+.lib-fix, .lib-fix form { display: grid; gap: 10px; justify-items: start; } .lib-fix p { margin: 0; white-space: pre-line; overflow-wrap: anywhere; } .lib-fix form .lib-key { width: 100%; } .lib-fix details { width: 100%; }
+.lib-fix textarea { box-sizing: border-box; width: 100%; min-height: 92px; padding: 10px 12px; font: inherit; font-size: 16px; color: inherit; background: transparent; border: 1.5px solid currentColor; border-radius: 11px; resize: vertical; }
+.lib-fix summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }

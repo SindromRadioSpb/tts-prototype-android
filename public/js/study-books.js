@@ -19,10 +19,10 @@
     function get(k) { try { return JSON.parse(store.getItem(k)) || null; } catch (_) { return null; } }
     function set(k, v) { try { store.setItem(k, JSON.stringify(v)); } catch (_) {} }
 
-    async function call(method, url, body, base) {
+    async function call(method, url, body, base, limit) {
       for (var attempt = 0; ; attempt++) {
         if (method !== 'GET' && !csrf) csrf = ((await (await fetchIt('/api/auth/me', { credentials: 'same-origin', cache: 'no-store' })).json()) || {}).csrf || '';
-        var r = await fetchIt((base || BASE) + url, { method: method, credentials: 'same-origin', cache: 'no-store',
+        var r = await fetchIt((base || BASE) + url, { method: method, credentials: 'same-origin', cache: 'no-store', signal: limit && root.AbortSignal && root.AbortSignal.timeout ? root.AbortSignal.timeout(limit) : undefined,
           headers: method === 'GET' ? {} : { 'Content-Type': 'application/json', 'X-LP-CSRF': csrf }, body: body ? JSON.stringify(body) : undefined });
         if (r.status === 403 && method !== 'GET' && !attempt) { csrf = ''; continue; }
         var j = await r.json().catch(function () { return null; });
@@ -73,15 +73,15 @@
     }
 
     async function localIdOf(orderId) {
-      var rows = await D().dbQuery("SELECT id,title,json_extract(source_meta_json,'$.study_book.owner') owner FROM texts WHERE text_key=?", ['studybook:' + orderId]);
-      return rows && rows[0] ? { localId: rows[0].id, title: rows[0].title, owner: rows[0].owner } : null;
+      var rows = await D().dbQuery("SELECT id,title,json_extract(source_meta_json,'$.study_book.owner') owner,json_extract(source_meta_json,'$.study_book.tag') tag FROM texts WHERE text_key=?", ['studybook:' + orderId]);
+      return rows && rows[0] ? { localId: rows[0].id, title: rows[0].title, owner: rows[0].owner, tag: rows[0].tag } : null;
     }
     // The parts on this device that belong to another person.
     async function others() {
       if (!D()) return [];
       return (await D().dbQuery("SELECT id FROM texts WHERE text_key LIKE 'studybook:%' AND json_extract(source_meta_json,'$.study_book.owner') IS NOT ?", [who()])).map(function (r) { return String(r.id); });
     }
-    // A finished part never changes: what is on the device is not asked for again.
+    // What is on the device opens at once; a corrected edition comes through sync() and renew().
     function ensurePart(orderId) {
       return inTurn('part ' + orderId, async function () {
         var here = await localIdOf(orderId), give = function (p) { return { localId: p.localId, title: p.title }; };
@@ -99,7 +99,11 @@
       try {
         var parts = (await call('GET', '/' + sha)).course.parts, at = parts.findIndex(function (p) { return p.orderId === orderId; });
         var next = parts.slice(at + 1).filter(function (p) { return p.status === 'ready'; }).slice(0, 2);
-        for (var i = 0; at >= 0 && i < next.length; i++) await ensurePart(next[i].orderId);
+        for (var i = 0; at >= 0 && i < next.length; i++) {
+          await ensurePart(next[i].orderId);
+          var has = await localIdOf(next[i].orderId);
+          if (has && has.tag && next[i].tag && has.tag !== next[i].tag && (await sync(next[i].orderId)).stale) await renew(next[i].orderId);
+        }
       } catch (_) {}
     }
 
@@ -143,9 +147,16 @@
         var url = '/parts/' + encodeURIComponent(orderId), place = known.place, got;
         try {
           got = await call('GET', url + '/marks');
-          var out = toSend(own, seen.when, base, gone, got.marks);
-          for (var i = 0; i < out.length; i += 1000) await call('PUT', url + '/marks', { marks: out.slice(i, i + 1000) });
-          if (place) await call('PUT', url + '/place', place);
+          var stale = !!here.tag && !!got.tag && got.tag !== here.tag, out = toSend(own, seen.when, base, gone, stale ? [] : got.marks);
+          for (var i = 0; i < out.length; i += 1000) await call('PUT', url + '/marks', { tag: here.tag, marks: out.slice(i, i + 1000) });
+          if (place) await call('PUT', url + '/place', Object.assign({ tag: here.tag }, place));
+          if (stale) {
+            // Rows are counted differently there: what was done here has gone with the mark of this edition, the rest waits for renew().
+            var more = (get(key) || {}).place, later = more && (!place || more.at !== place.at) ? more : null;
+            set(key, { text: id, base: own, ids: seen.notes, place: later, waits: !!later });
+            if (root.dispatchEvent && root.CustomEvent) root.dispatchEvent(new root.CustomEvent('study-part-corrected', { detail: { orderId: orderId } }));
+            return { ok: true, stale: true };
+          }
           if (out.length || place) got = await call('GET', url + '/marks');
         } catch (e) {
           var latest = get(key) || {};
@@ -185,6 +196,41 @@
         return { ok: true, changed: changed };
       });
     }
+    // The corrected edition takes the place of the copy here: never under a reader that is open.
+    function renew(orderId) {
+      return inTurn('sync ' + orderId, async function () {
+        var key = STATE + orderId, here = await localIdOf(orderId);
+        if (!mine(here) || !here.tag) return false;
+        var id = here.localId, bundle = await call('GET', '/parts/' + encodeURIComponent(orderId) + '?from=' + here.tag, null, null, 8000), map = bundle.map;
+        if (!map) return false;
+        var known = get(key), base = {}, ids = {};
+        applying.add(id);
+        try {
+          await D().reviseStudyText(id, bundle, map);
+          if (known && known.text === id) {
+            for (var k of Object.keys(known.base)) {
+              var p = k.split(':'), to = map[Number(p[0])] + ':' + p[1], note = (known.ids || {})[k];
+              // Notes of rows that are one now: the server has them joined, one note here takes the whole.
+              if (to in base) { if (note) await D().deleteNoteById(note); continue; }
+              base[to] = known.base[k]; if (note) ids[to] = note;
+            }
+            var at = known.place;
+            set(key, { text: id, base: base, ids: ids, place: at && at.row > 0 ? { row: map[Math.min(at.row, map.length) - 1] + 1, rows: bundle.library.texts[0].rows.length, at: at.at } : null, waits: !!at });
+          }
+          orders.delete(id);
+        } finally { applying.delete(id); }
+        return true;
+      });
+    }
+    // «Исправить урок»: what is wrong goes to dot; the part stays as it is until the answer.
+    async function fix(method, orderId, tail, body) { return call(method, '/parts/' + encodeURIComponent(orderId) + '/fix' + tail, body); }
+    async function askFix(orderId, about) { var here = D() && await localIdOf(orderId); return fix('POST', orderId, '', Object.assign({}, about, here && here.tag ? { tag: here.tag } : {})); }
+    // The part as it should be opened: with the marks of other devices and in its newest edition, but never late.
+    async function fresh(orderId, limit) {
+      var part = await ensurePart(orderId), got = await Promise.race([sync(orderId).catch(function () { return null; }), new Promise(function (r) { setTimeout(r, limit || 2500); })]);
+      if (got && got.stale) try { if (await renew(orderId)) { await sync(orderId); part = await ensurePart(orderId); } } catch (e) { console.warn('[study-books] the corrected edition has not come:', e && e.message); }
+      return part;
+    }
     function inTurn(name, work) {
       var run = (chains.get(name) || Promise.resolve()).catch(function () {}).then(work);
       chains.set(name, run);
@@ -217,7 +263,7 @@
       for (var k of keys) if ((get(k) || {}).waits) await sync(k.slice(STATE.length)).catch(function () {});
     }
     if (root.addEventListener && !opts.fetch) root.addEventListener('online', flush);
-    return { list: list, remembered: remembered, setTag: setTag, allTags: allTags, contents: contents, ensurePart: ensurePart, ahead: ahead, sync: sync, touched: touched, flush: flush,
+    return { list: list, remembered: remembered, setTag: setTag, allTags: allTags, contents: contents, ensurePart: ensurePart, ahead: ahead, fresh: fresh, renew: renew, askFix: askFix, dropFix: function (o) { return fix('DELETE', o, ''); }, swapFix: function (o) { return fix('POST', o, '/swap'); }, sync: sync, touched: touched, flush: flush,
       mine: mine, others: others, known: function () { return !!who(); }, forget: forget,
       orderOf: function (key) { var m = KEY.exec(key || ''); return m ? m[1] : null; } };
   }

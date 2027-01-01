@@ -123,7 +123,7 @@
       function row(p) {
         var tag = p.status === 'ready' ? p.progress >= 98 ? t('read') : p.progress ? num(p.progress) + ' %' : '' : t('state.' + p.status), here = !c.ok || p.here;
         return el('button', { type: 'button', class: 'study-row', 'data-part': p.orderId, disabled: p.status !== 'ready', onclick: function (e) { open(p, e); } }, el('span', { class: 'study-n', text: num(p.number) }),
-          el('span', { class: 'study-row-text' }, el('bdi', { class: 'study-title', text: p.chapter || t('part', { n: num(p.number) }) }), el('small', { text: dots([pagesOf(p), p.rows && t('rows', { n: num(p.rows) }), p.status === 'ready' && here && t('here')]) })),
+          el('span', { class: 'study-row-text' }, el('bdi', { class: 'study-title', text: p.chapter || t('part', { n: num(p.number) }) }), el('small', { text: dots([pagesOf(p), p.rows && t('rows', { n: num(p.rows) }), p.status === 'ready' && here && t('here'), p.fix && p.fix.status !== 'done' && fixText(p.fix)]) })),
           tag && el('span', { class: 'study-tag', text: tag }));
       }
       function fill() {
@@ -159,7 +159,8 @@
     if (typeof m === 'string') try { m = JSON.parse(m); } catch (_) { m = null; }
     return m && m.book || null;
   }
-  function decorate(mount, rows, sha) {
+  // fix(row): «Исправить урок» from a corrected row.
+  function decorate(mount, rows, sha, fix) {
     mount.querySelectorAll('tr[data-row-idx]').forEach(function (tr) {
       var b = layerOf(rows[Number(tr.dataset.rowIdx)]);
       if (!b || tr.querySelector('.study-mark')) return;
@@ -167,15 +168,50 @@
       if (!b.fixed && !b.was) return;   // read from a picture as it is: nothing was corrected
       var cell = tr.querySelector('.col-action-cell') || tr.lastElementChild;
       cell.append(el('button', { type: 'button', class: 'study-mark', text: '✎', title: t('fixedRow'), 'aria-label': t('fixedRow'),
-        onclick: function (e) { e.preventDefault(); e.stopPropagation(); showMark(b, sha); } }));
+        onclick: function (e) { e.preventDefault(); e.stopPropagation(); showMark(b, sha, fix && function () { fix(Number(tr.dataset.rowIdx)); }); } }));
     });
   }
-  function showMark(b, sha) {
+  function showMark(b, sha, fix) {
     var line = function (name, value) { return value ? el('p', {}, el('b', { text: t(name) }), el('bdi', { text: value })) : ''; };
     var page = b.page ? el('div', { class: 'study-page' }) : '', img = b.page && el('img', { alt: t('page', { n: num(b.page) }), src: '/api/me/library/books/' + sha + '/image/' + (b.page - 1) });
     if (img) { img.addEventListener('error', function () { page.replaceChildren(el('p', { class: 'study-note', text: t(navigator.onLine === false ? 'needNet' : 'noPicture') })); }); page.append(img); }
-    dialog('fixedRow', [line('was', b.was), line('whatFixed', b.fixed), page,
-      b.page ? el('a', { class: 'study-link', href: '/knowledge.html#b/' + sha + '/' + (b.page - 1), text: t('openInBook') }) : '']);
+    var d = dialog('fixedRow', [line('was', b.was), line('whatFixed', b.fixed), page,
+      b.page ? el('a', { class: 'study-link', href: '/knowledge.html#b/' + sha + '/' + (b.page - 1), text: t('openInBook') }) : '',
+      fix ? el('button', { type: 'button', class: 'study-back', text: t('fix'), onclick: function () { d.close(); fix(); } }) : '']);
   }
-  root.StudyBooksUI = { section: section, pick: pick, decorate: decorate, layerOf: layerOf };
+
+  // ---- «Исправить урок» ----
+  // What stands at a finished part: nothing was asked, it waits, dot is at it, it did not work out, it is corrected.
+  function fixText(fix) {
+    if (!fix) return '';
+    if (fix.status !== 'done') return t({ queued: 'fixWaits', taken: 'fixGoes' }[fix.status] || 'fixFailed');
+    return fix.undone ? t('fixUndone') : fix.changed ? t('fixDone', { n: num(fix.changed) }) : t('fixNothing');
+  }
+  // part: { orderId, fix }; about: { row, text } - the row the person is at; changed(fix, edition) - after every answer of the server.
+  function fixDialog(part, about, changed) {
+    var S = root.StudyBooks, note = el('p', { class: 'study-note', role: 'status' }), box = el('div', { class: 'study-fix' }), d = dialog('fix', [box, note]);
+    var why = function (e) { return t(!e.status ? 'fixNeedNet' : { ORDER_TAKEN: 'fixTaken', LESSON_CHANGED: 'fixReload', ORDER_STATE: 'fixReload', BOOK_NOT_LISTED: 'fixNoBook', BOOK_NOT_FOUND: 'fixNoBook', LESSON_NOT_FOUND: 'fixNoBook' }[e.message] || 'marksFailed'); };
+    function act(work, close) {
+      note.textContent = ''; box.querySelectorAll('button').forEach(function (b) { b.disabled = true; });
+      work().then(function (r) { var was = part.tag; part.fix = r.fix; part.tag = r.tag; changed(r.fix, was !== r.tag); if (close) d.close(); else draw(); },
+        function (e) { note.textContent = why(e); box.querySelectorAll('button').forEach(function (b) { b.disabled = false; }); });
+    }
+    function form(wish) {
+      var text = el('textarea', { class: 'study-find', rows: 3, maxlength: 500, dir: 'auto', placeholder: t('fixWish'), 'aria-label': t('fixWish') }), at = about && el('input', { type: 'checkbox' });
+      text.value = wish || ''; if (at) at.checked = !!about.chosen;
+      return el('form', { class: 'study-fix-form', onsubmit: function (e) { e.preventDefault(); act(function () { return S.askFix(part.orderId, { wish: text.value, row: at && at.checked ? about.row : null }); }); } },
+        el('p', { class: 'study-note', text: t('fixAbout') }), text,
+        at && el('label', { class: 'study-check' }, at, el('span', {}, t('fixRow'), el('bdi', { class: 'study-note', dir: 'auto', text: about.text }))), el('button', { type: 'submit', class: 'study-go', text: t('fixSend') }));
+    }
+    var key = function (name, work, close) { return el('button', { type: 'button', class: 'study-back', text: t(name), onclick: function () { act(work, close); } }); };
+    function draw() {
+      var f = part.fix, state = f && el('p', {}, el('b', { text: fixText(f) }), f.status === 'failed' && f.reason && el('span', { dir: 'auto', text: f.reason }), f.status !== 'done' && f.wish && el('bdi', { class: 'study-note', dir: 'auto', text: '«' + f.wish + '»' }), f.status === 'done' && f.answer && el('bdi', { dir: 'auto', text: f.answer }));
+      var drop = function () { return S.dropFix(part.orderId); }, kids = !f ? [form()] : f.status === 'queued' ? [state, el('p', { class: 'study-note', text: t('fixRead') }), key('fixCancel', drop, true)] : f.status === 'taken' ? [state, el('p', { class: 'study-note', text: t('fixRead') })]
+        : f.status === 'failed' ? [state, form(f.wish), key('fixCancel', drop, true)] : [state, f.back && key(f.undone ? 'fixAgain' : 'fixBack', function () { return S.swapFix(part.orderId); }, true), el('details', {}, el('summary', { text: t('fixMore') }), form())];
+      box.replaceChildren.apply(box, kids.filter(Boolean));
+    }
+    draw();
+    return d;
+  }
+  root.StudyBooksUI = { fixDialog: fixDialog, fixText: fixText, section: section, pick: pick, decorate: decorate, layerOf: layerOf };
 })(window);

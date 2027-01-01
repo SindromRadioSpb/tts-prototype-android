@@ -1804,7 +1804,7 @@
     .room-toast-msg { min-width: 0; }
     .room-toast-action {
       pointer-events: auto; flex: none; appearance: none; cursor: pointer; background: transparent;
-      border: 0; color: var(--accent); font: inherit; font-weight: 700; text-decoration: underline; padding: 2px 2px;
+      border: 0; color: inherit; font: inherit; font-weight: 700; text-decoration: underline; padding: 12px 4px; margin: -10px 0;
     }
     .room-toast-action:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--accent); border-radius: 4px; }
     /* The toast stays laid out at opacity:0 after fade-out; ungate the action's hit-testing so an invisible
@@ -3372,7 +3372,7 @@ body:not(.room-reading) .room-header .room-brand-block{display:grid;align-items:
 <link rel="stylesheet" href="/css/catalog-discovery.css?v=643">
 <link rel="stylesheet" href="/css/room-discovery.css?v=1070">
 <style>.subtitle-speech-badge::after { content: attr(aria-label); }</style>
-<link rel="stylesheet" href="/css/study-books.css?v=1158">
+<link rel="stylesheet" href="/css/study-books.css?v=1159">
   <link rel="stylesheet" href="/css/lp-gouache.css?v=1139">
   <link rel="stylesheet" href="/css/assistant-studio.css?v=1099">
 <style>
@@ -3572,7 +3572,7 @@ body.room-study #roomReader:has(#readerPersonalChapter:not([hidden])) #roomReade
       <a href="/db-diagnostics.html" target="_blank" rel="noopener" data-i18n="dashboard.secDiag">Диагностика системы</a>
       <a href="/privacy.html" target="_blank" rel="noopener" data-i18n="room.cloud.privacyLink">Конфиденциальность</a>
       <a href="/terms.html" target="_blank" rel="noopener" data-i18n="room.cloud.termsLink">Условия</a>
-      <button class="room-footer-version" id="roomFooterVersion" type="button" data-i18n-title="room.footer.about" title="О Зале">v3.11.1158</button>
+      <button class="room-footer-version" id="roomFooterVersion" type="button" data-i18n-title="room.footer.about" title="О Зале">v3.11.1159</button>
     </p>
   </div>
 </div>
@@ -3762,8 +3762,8 @@ body.room-study #roomReader:has(#readerPersonalChapter:not([hidden])) #roomReade
      до TTL 30 мин), завершение — только явной кнопкой с подтверждением. -->
 
 <!-- i18n: locales BEFORE core (sets <html dir> for Hebrew) -->
-    <script src="/i18n/locales/ru.js?v=1158"></script>
-    <script id="lpOptionalLocales" data-en="/i18n/locales/en.js?v=1158" data-he="/i18n/locales/he.js?v=1158">
+    <script src="/i18n/locales/ru.js?v=1159"></script>
+    <script id="lpOptionalLocales" data-en="/i18n/locales/en.js?v=1159" data-he="/i18n/locales/he.js?v=1159">
   // Existing callers translate synchronously during boot. Insert the saved language
   // at this parser position so it is ready before those callers execute.
   try {
@@ -3805,8 +3805,8 @@ body.room-study #roomReader:has(#readerPersonalChapter:not([hidden])) #roomReade
 <script src="/js/retention-report.js?v=461"></script>
 <!-- CLG-P3 — Cloud Sync engine (dormant until explicit login+sync; local-first Tier 1 untouched) -->
     <script src="/js/assistant-studio.js?v=1150"></script>
-    <script src="/js/study-books.js?v=1158"></script>
-    <script src="/js/study-books-ui.js?v=1158"></script>
+    <script src="/js/study-books.js?v=1159"></script>
+    <script src="/js/study-books-ui.js?v=1159"></script>
     <script src="/js/assistant-translation.js?v=1041"></script>
 <script src="/js/cloud-sync.js?v=1156"></script>
     <script src="/js/personal-corrections.js?v=1040"></script>
@@ -3838,7 +3838,7 @@ body.room-study #roomReader:has(#readerPersonalChapter:not([hidden])) #roomReade
 <!-- Слой слов Ф1: подстрочник + лента слов (общий для Студии и Зала). -->
 <script src="/js/word-gloss.js?v=908"></script>
 <!-- Слой слов Ф3: перевод слов в контексте (Gemini, опция). -->
-<script src="/js/word-gloss-ai.js?v=1086"></script>
+<script src="/js/word-gloss-ai.js?v=1159"></script>
 <!-- Tier-3 «точный режим»: client-side Dicta context morphology (opt-in; no outbound until toggled on). -->
 <script src="/js/reader-dicta.js"></script>
 <!-- B7 Learning Compass 2.0: shared exact-count contract used by Room and Agent Access. -->
@@ -3912,8 +3912,8 @@ body.room-study #roomReader:has(#readerPersonalChapter:not([hidden])) #roomReade
 <script src="/js/playback-source.js?v=1060"></script>
 <script src="/js/personal-media.js?v=1048"></script>
 <script src="/js/youtube-timing.js?v=593"></script>
-<script src="/js/youtube-asr.js?v=593"></script>
-<script src="/js/youtube-full-timing.js?v=557"></script>
+<script src="/js/youtube-asr.js?v=1159"></script>
+<script src="/js/youtube-full-timing.js?v=1159"></script>
 <script src="/js/subtitle-text-decode.js?v=794"></script>
 <script src="/js/study-timing-repair.js?v=795"></script>
 <script src="/js/study-video-transfer.js"></script>

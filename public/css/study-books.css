@@ -39,3 +39,11 @@
 .study-dialog::backdrop { background: rgb(10 18 30 / .5); }
 .study-dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; } .study-dialog h3 { margin: 0; font-size: 19px; } .study-dialog p { display: grid; gap: 2px; margin: 8px 0; overflow-wrap: anywhere; }
 .study-page { min-height: 60px; margin: 10px 0; } .study-page img { display: block; width: 100%; height: auto; border: 1px solid var(--sb-line); border-radius: 8px; background: #fff; }
+
+/* «Исправить урок» */
+.study-fix, .study-fix-form { display: grid; gap: 10px; justify-items: start; } .study-dialog textarea.study-find { min-height: 92px; padding: 10px 12px; resize: vertical; } .study-fix bdi { white-space: pre-line; }
+.study-check { display: flex; align-items: flex-start; gap: 10px; min-height: 44px; cursor: pointer; } .study-check input { flex: none; width: 22px; height: 22px; margin: 1px 0 0; accent-color: var(--sb-key); } .study-check bdi { display: block; }
+.study-dialog .study-go { min-height: 48px; width: 100%; margin: 0; padding: 8px 18px; border: 0; border-radius: 12px; background: var(--sb-key); color: #fff; font-weight: 700; cursor: pointer; } .study-dialog :disabled { opacity: .55; }
+.study-fix details { width: 100%; } .study-fix summary { min-height: 44px; display: flex; align-items: center; color: var(--sb-link); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.room-study-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0 12px; padding: 0 16px; font-size: 14.5px; } .room-study-line span { color: var(--theme-text-secondary, var(--text-secondary, #52635b)); }
+#roomReader .room-study-key { min-height: 44px; min-width: 44px; width: auto; margin: 0; padding: 0; border: 0; background: none; box-shadow: none; color: inherit; font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }

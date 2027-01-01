@@ -11352,7 +11352,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 
 <link rel="stylesheet" href="/css/catalog-discovery.css?v=643">
 <style>.subtitle-speech-badge::after { content: attr(aria-label); }</style>
-<link rel="stylesheet" href="/css/study-books.css?v=1158">
+<link rel="stylesheet" href="/css/study-books.css?v=1159">
   <link rel="stylesheet" href="/css/lp-gouache.css?v=1139">
 </head>
 <body>
@@ -13906,8 +13906,8 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 </div>
 
 <!-- i18n: locales + core module (must load before main script) -->
-<script src="/i18n/locales/ru.js?v=1158"></script>
-<script id="lpOptionalLocales" data-en="/i18n/locales/en.js?v=1158" data-he="/i18n/locales/he.js?v=1158">
+<script src="/i18n/locales/ru.js?v=1159"></script>
+<script id="lpOptionalLocales" data-en="/i18n/locales/en.js?v=1159" data-he="/i18n/locales/he.js?v=1159">
   // Existing callers translate synchronously during boot. Insert the saved language
   // at this parser position so it is ready before those callers execute.
   try {
@@ -14002,7 +14002,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <!-- Слой слов Ф1: подстрочник + лента слов (общий для Студии и Зала). -->
 <script src="/js/word-gloss.js?v=908"></script>
 <!-- Слой слов Ф3: перевод слов в контексте (Gemini, опция). -->
-<script src="/js/word-gloss-ai.js?v=1086"></script>
+<script src="/js/word-gloss-ai.js?v=1159"></script>
 <!-- Tier-3 «точный режим» карточки (Dicta, consent-gated) — тот же модуль, что в Зале. -->
 <script src="/js/reader-dicta.js"></script>
 <script src="/js/studio-karaoke.js"></script>
@@ -14063,7 +14063,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <script src="/js/playback-source.js?v=1060"></script>
 <script src="/js/personal-media.js?v=1048"></script>
 <script src="/js/youtube-timing.js?v=593"></script>
-<script src="/js/youtube-full-timing.js?v=557"></script>
+<script src="/js/youtube-full-timing.js?v=1159"></script>
 <script src="/js/subtitle-text-decode.js?v=794"></script>
 <script src="/js/study-timing-repair.js?v=795"></script>
 <script src="/js/study-video-transfer.js"></script>
@@ -14071,7 +14071,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <script src="/js/subtitle-timing-status.js?v=587"></script>
 <script src="/js/room-media-attach.js?v=796"></script>
 <script src="/js/study-video-source-ui.js?v=1138"></script>
-<script src="/js/youtube-asr.js?v=593"></script>
+<script src="/js/youtube-asr.js?v=1159"></script>
 <script src="/js/table-source-recovery.js?v=551"></script>
 <script src="/js/learning-material-task.js?v=1048"></script>
 <script src="/js/asr-draft-table.js?v=1039"></script>
@@ -14169,8 +14169,8 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <script src="/js/cloud-sync.js?v=1156"></script>
 <script src="/js/personal-corrections.js?v=1040"></script>
 <script src="/js/assistant-studio.js?v=1150"></script>
-<script src="/js/study-books.js?v=1158"></script>
-<script src="/js/study-books-ui.js?v=1158"></script>
+<script src="/js/study-books.js?v=1159"></script>
+<script src="/js/study-books-ui.js?v=1159"></script>
 <script>
   // Orders chip in the utility bar; state comes from /api/me/assistant (signed-out → hidden).
   (function () {
@@ -14229,7 +14229,7 @@ async function v3EnsureApkgExport() {
     // tests/i18n.smoke.js (Suite 10) валит сборку при расхождении.
     // Потребители: stale-tab guard транскрипции (studio-import.js), штамп
     // провенанса asr.codeVersion, source_client_version синка (cloud-sync.js).
-    window.APP_VERSION = "3.11.1158";
+    window.APP_VERSION = "3.11.1159";
 
     // ── LOCAL MODE (OPFS storage on device) ───────────────────────────────────
     // D5 kill switch: if a previous /api/client-config response stashed
@@ -27206,8 +27206,7 @@ function v3StudyBooksShow(on) {
   panel.hidden = !on;
   document.querySelector("#v3LibraryModal .sc-shell").hidden = on;
   if (on && !panel.firstChild) panel.append(StudyBooksUI.section({ open: async (orderId) => {
-    const part = await StudyBooks.ensurePart(orderId);
-    await Promise.race([StudyBooks.sync(orderId).catch(() => null), new Promise((r) => setTimeout(r, 2500))]);
+    const part = await StudyBooks.fresh(orderId);
     await v3LibraryOpenText(part.localId, { resume: true, origin: "study-books" });
     v3LibraryClose();
   } }));
@@ -36123,7 +36122,7 @@ window.LearningMaterialTaskUI.configure({
   },
   // Цена перевода слов до старта: текст — точное число слов; ссылка — по длительности.
   estimateWordGloss(input, durationSec) {
-    const usdPer1k = (window.WordGlossAI && window.WordGlossAI.USD_PER_1K_WORDS) || 0.15;
+    const usdPer1k = (window.WordGlossAI && window.WordGlossAI.USD_PER_1K_WORDS) || 0.30;
     const text = String(input && input.source_text || '');
     if (text.trim()) {
       const words = window.ReaderMorph ? window.ReaderMorph.words(text).length : text.split(/\s+/).filter(Boolean).length;

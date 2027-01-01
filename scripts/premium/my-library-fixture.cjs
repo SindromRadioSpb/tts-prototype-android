@@ -108,6 +108,17 @@ process.on("message", async m => {
     if (done.status !== 'READY') throw Error('finish ' + JSON.stringify(done).slice(0, 400));
     return order;
   }
+  // dot corrects a lesson: one row, or none when `ru` is empty. between(order) runs while dot is at it.
+  async function correct(ask, ru, note, between = async () => {}) {
+    const { order } = await ask('/next');
+    if (!order?.fix) throw Error('no correction ' + JSON.stringify(order).slice(0, 200));
+    await between(order);
+    const row = order.fix.rows[order.fix.row ?? 2];
+    if (ru) { const r = await ask(`/${order.order_id}/parts`, { src_from: row.src[0], src_to: row.src.at(-1), rows: [{ ...row, ru }], skipped: [] }); if (!r.ok) throw Error('correction ' + JSON.stringify(r).slice(0, 400)); }
+    const done = await ask(`/${order.order_id}/finish`, { review: { fixed: [], note } });
+    if (done.status !== 'READY') throw Error('correction finish ' + JSON.stringify(done).slice(0, 400));
+    return order;
+  }
   const consent = (context, csrf, granted = true) => context.request.post(base + '/api/auth/consent', { headers: { 'X-LP-CSRF': csrf }, data: { key: 'cloud_texts', granted, version: REQUIRED_CONSENT_VERSION } });
   async function fill(context, csrf, list, kind = 'folder') {
     const call = async (method, url, data, headers = {}) => { const r = await context.request.fetch(base + '/api/me/library' + url, { method, data, headers: { 'X-LP-CSRF': csrf, ...headers } }); if (!r.ok()) throw Error(url + ' ' + r.status() + ' ' + await r.text()); return r.json(); };
@@ -128,6 +139,6 @@ process.on("message", async m => {
     await pc('POST', '/originals/wanted', { files: list.map(b => ({ sha: b.sha, bytes: Buffer.byteLength(b.file), format: b.meta.format })), ...extra });
     for (const b of list) { const file = Buffer.from(b.file), r = await pc('PUT', `/originals/${b.sha}?offset=0&total=${file.length}`, file); if (!r.ready) throw Error(JSON.stringify(r)); }
   }
-  return { dot, make, computer, originals, base, stop, secret, version: REQUIRED_CONSENT_VERSION, owner, learner, helper, consent, fill, log: () => log };
+  return { dot, make, correct, computer, originals, base, stop, secret, version: REQUIRED_CONSENT_VERSION, owner, learner, helper, consent, fill, log: () => log };
 }
 module.exports = { start, books, sha, H };

@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.1158";
+const CACHE_VERSION = "v3.11.1159";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -135,7 +135,7 @@ const PRECACHE_URLS = [
   "/js/playback-source.js?v=1060",
   "/js/personal-media.js?v=1048",
   "/js/youtube-timing.js?v=593",
-  "/js/youtube-full-timing.js?v=557",
+  "/js/youtube-full-timing.js?v=1159",
   "/js/subtitle-text-decode.js?v=794",
   "/js/study-timing-repair.js?v=795",
   "/js/study-video-transfer.js",
@@ -144,7 +144,7 @@ const PRECACHE_URLS = [
   "/js/subtitle-timing-status.js?v=587",
   "/js/room-media-attach.js?v=796",
   "/js/study-video-source-ui.js?v=1138",
-  "/js/youtube-asr.js?v=593",
+  "/js/youtube-asr.js?v=1159",
   "/js/table-source-recovery.js?v=551",
   "/js/learning-material-task.js?v=1048",
   "/js/asr-draft-table.js?v=1039",
@@ -236,10 +236,10 @@ const PRECACHE_URLS = [
   "/css/lexical-resolution.css?v=6",
   // «Моя библиотека»: the last opened books are on the device, so the screen itself must open without a network too
   "/knowledge.html",
-  "/css/my-library.css?v=1158",
+  "/css/my-library.css?v=1159",
   "/js/knowledge/paragraphs.mjs",
   "/js/knowledge/cloud/boot.js?v=1150",
-  "/js/knowledge/cloud/app.mjs?v=1158",
+  "/js/knowledge/cloud/app.mjs?v=1159",
   "/js/knowledge/cloud/dom.mjs",
   "/js/knowledge/cloud/strings.mjs",
   "/js/knowledge/cloud/api.mjs",
@@ -307,9 +307,9 @@ const PRECACHE_URLS = [
   "/js/cloud-sync.js?v=1156",
   "/js/personal-corrections.js?v=1040",
   "/js/assistant-studio.js?v=1150",
-  "/js/study-books.js?v=1158",
-  "/js/study-books-ui.js?v=1158",
-  "/css/study-books.css?v=1158",
+  "/js/study-books.js?v=1159",
+  "/js/study-books-ui.js?v=1159",
+  "/css/study-books.css?v=1159",
   "/css/assistant-studio.css?v=1099",
   "/js/dot-corpora-owner.js?v=946",
   "/js/publication-center.js?v=520",
@@ -329,7 +329,7 @@ const PRECACHE_URLS = [
   "/js/reader-morph.js?v=1153",
   "/js/ru-forms.js?v=739",
   "/js/word-gloss.js?v=908",
-  "/js/word-gloss-ai.js?v=1086",
+  "/js/word-gloss-ai.js?v=1159",
   "/js/public-word-audio.js?v=453",
   "/js/corpus-place-parse.js?v=785",
   "/js/morph-host.js?v=807",
@@ -484,9 +484,9 @@ const PRECACHE_URLS = [
   // i18n
   "/i18n/index.js",
   "/i18n/index.js?v=999",
-  "/i18n/locales/ru.js?v=1158",
-  "/i18n/locales/en.js?v=1158",
-  "/i18n/locales/he.js?v=1158",
+  "/i18n/locales/ru.js?v=1159",
+  "/i18n/locales/en.js?v=1159",
+  "/i18n/locales/he.js?v=1159",
   // Local DB layer (OPFS + wa-sqlite WASM glue)
   "/db/wa-sqlite.mjs",
   "/db/wa-sqlite.wasm",
