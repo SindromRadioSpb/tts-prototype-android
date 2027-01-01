@@ -319,3 +319,13 @@ test('все найденные книги целиком, даже когда �
   const got = await search.found('u1', { q: 'מיוחדת', lang: 'ru' }); assert.deepEqual([...got].sort(), Array.from({ length: 80 }, (_, b) => sha(name(b))).sort());
   assert.deepEqual(await search.found('u1', { q: 'אין כזה' }), []);
 });
+
+test('a word of every page is not weighed: one page of every book at once, the rest by the look to the end', async t => {
+  const f = await people(t), lib = await f.store.open('u1');
+  for (let b = 0; b < 30; b++) await lib.putBook(book({ id: 'abcdef'[b % 6] + b, title: 'כותר ' + b, list: Array.from({ length: 5 }, (_, n) => page(n, n ? 'וזה של הבית' : 'כאן אין')) }));
+  const search = createSearch({ store: f.store, many: 50, budgetMs: 20000 }); f.closing.push(() => search.close());
+  const only = (await lib.all('SELECT id FROM books ORDER BY id LIMIT 3')).map(b => b.id);
+  const first = await search.query('u1', { q: 'של', limit: 50 }); assert.equal(first.exact, false); assert.ok(first.total > 10); assert.equal(first.places, first.total, 'different books');
+  const end = await search.query('u1', { q: 'של', more: true }); assert.deepEqual([end.total, end.places, end.exact, end.done], [30, 120, true, true]);
+  assert.deepEqual(await search.query('u1', { q: 'של', only }).then(r => [r.total, r.places, r.exact]), [3, 12, true], 'a few books are read whole');
+});

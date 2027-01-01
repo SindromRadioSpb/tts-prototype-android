@@ -151,7 +151,7 @@ async function screen(entry, s, offset, limit) {
 
 const name = m => [m.lang, m.sort || 'match', m.q, m.only ? createHash('sha256').update(m.only.join()).digest('hex') : '*'].join('|');
 async function search(m) {
-  const { file, offset, limit, budgetMs, id } = m, entry = await open(file), asked = name(m), last = entry.last;
+  const { file, offset, limit, budgetMs, many, id } = m, entry = await open(file), asked = name(m), last = entry.last;
   // «Ещё» goes on with the same list: a new look would stop at another page and repeat or lose books.
   if (last?.asked === asked && (offset || last.ended)) {
     if (!offset && last.final) { last.order = last.final; last.shown = 0; last.better = 0; }
@@ -160,10 +160,19 @@ async function search(m) {
   const started = performance.now(), late = () => performance.now() - started > budgetMs, s = question(entry, asked, m);
   async function walk(expr, cap) {
     if (!expr) return;
-    const [few, only] = within(s, `SELECT rowid FROM terms WHERE terms MATCH ? /*only*/ ORDER BY rowid LIMIT ${FEW + 1}`), [best] = within(s, 'SELECT rowid FROM terms WHERE terms MATCH ? /*only*/ ORDER BY rank LIMIT ?');
+    const [few, only] = within(s, `SELECT rowid FROM terms WHERE terms MATCH ? /*only*/ ORDER BY rowid LIMIT ${FEW + 1}`), [best] = within(s, 'SELECT rowid FROM terms WHERE terms MATCH ? /*only*/ ORDER BY rank LIMIT ?'), [each] = within(s, 'SELECT rowid FROM terms WHERE terms MATCH ? /*only*/ ORDER BY rowid LIMIT ?');
     // A few books of a very frequent word: their pages are taken as they stand, weighing all the others takes seconds.
     let rows = s.only ? await all(entry.db, few, [expr, ...only]) : null;
-    if (!rows || rows.length > FEW) rows = await all(entry.db, best, [expr, ...only, cap]);
+    if (!rows || rows.length > FEW) {
+      const [{ n }] = await all(entry.db, 'SELECT count(*) n FROM (SELECT 1 FROM terms WHERE terms MATCH ? LIMIT ?)', [expr, many]);
+      if (n >= many) {
+        // A word of nearly every page: weighing takes seven seconds and says nothing. One page of each book is enough for
+        // the first screen, the rest comes with the look to the end.
+        const books = new Set();
+        rows = (await all(entry.db, each, [expr, ...only, many])).filter(r => { const b = Math.floor(r.rowid / 65536); return !books.has(b) && books.add(b); });
+        s.complete = false;
+      } else rows = await all(entry.db, best, [expr, ...only, cap]);
+    }
     if (rows.length === cap) s.complete = false;
     for (let i = 0; i < rows.length; i += STEP) {
       if (cancelled.has(id)) return;

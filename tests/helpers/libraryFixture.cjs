@@ -8,7 +8,7 @@ const artifacts = require('../../db/learnerArtifactsRepo');
 const { createLibraryStore } = require('../../mylibrary/store');
 
 const dirMigrations = path.join(__dirname, '..', '..', 'migrations');
-const MIGRATIONS = [20, 21, 22, 23, 48, 50, 105, 122, 123, 124, 125, 130, 143, 144, 145, 147, 152, 153, 154, 155, 156];
+const MIGRATIONS = [20, 21, 22, 23, 48, 50, 105, 122, 123, 124, 125, 130, 143, 144, 145, 147, 152, 153, 154, 155, 156, 157];
 const read = (n, dir = dirMigrations) => fs.readFileSync(path.join(dir, fs.readdirSync(dir).find(f => f.startsWith(String(n).padStart(3, '0') + '_'))), 'utf8');
 
 async function people(t, { upTo = 999 } = {}) {

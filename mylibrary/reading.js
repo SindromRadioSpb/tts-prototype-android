@@ -8,7 +8,7 @@ const fail = code => Object.assign(new Error(code), { code });
 const HOME_BOOKS = 12, SHELF_PAGE = 60, LEAVES_MAX = 40, AROUND = 2, LIVE_MS = 5 * 60 * 1000;
 const integer = (v, max) => Number.isInteger(v) && v >= 0 && v <= max;
 
-function createReading({ db, store, now = () => new Date().toISOString(), portions = {}, study = async () => [], marks = null, shelves = null }) {
+function createReading({ db, store, now = () => new Date().toISOString(), portions = {}, study = async () => [], marks = null, shelves = null, finds = null }) {
   const d = () => (typeof db === 'function' ? db() : db);
   const run = (sql, p = []) => new Promise((ok, no) => d().run(sql, p, function (e) { e ? no(e) : ok(this.changes); }));
   const all = (sql, p = []) => new Promise((ok, no) => d().all(sql, p, (e, r) => e ? no(e) : ok(r)));
@@ -83,7 +83,7 @@ function createReading({ db, store, now = () => new Date().toISOString(), portio
         reading = { ...card(b), page: n + 1, pages: b.pages, format: b.format, percent: b.pages > 1 ? Math.round(100 * n / (b.pages - 1)) : 0,
           chapter: chapters.filter(c => c.n <= n).at(-1)?.title || null };
       }
-      return { reading, own: await own(userId), shelves: standing, total: books.length, upload: lib ? await uploading(lib) : null };
+      return { reading, own: await own(userId), finds: await finds?.home(userId), shelves: standing, total: books.length, upload: lib ? await uploading(lib) : null };
     },
     async list(userId, { filter, sort, offset, facets: counted } = {}) {
       const { books, byShelf } = await catalog(userId), ctx = await context(userId), wanted = cleanFilter(filter);
