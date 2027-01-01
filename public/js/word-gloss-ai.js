@@ -2,7 +2,7 @@
 //
 // Спека: docs/planning/word-layer/F3_SPEC_2026_10_11.md. Решения владельца: опция, по умолчанию ВЫКЛ
 // (D2); кнопка «весь текст» + ленивый режим (звучащая строка и следующие, видимые строки);
-// модель gemini-3.8-flash (≈2% вводящих в заблуждение на «Шура», ≈$0.15 за 1000 слов).
+// модель gemini-3.8-flash (≈2% вводящих в заблуждение на «Шура», ≈$0.30 за 1000 слов с 2027-01-01).
 //
 // Строка таблицы → { he, ru, words:[{ w, hint }] } (hint = офлайн-подпись того же слова) → сервер
 // /api/word-gloss-ctx (BYOK, кэш по строке) → { glosses:[{gloss, wrong_hint}], mwe:[{from,to,gloss}] }.
@@ -17,7 +17,7 @@
     try { if (typeof window.t === "function") { var v = window.t(key); if (v && v !== key) return v; } } catch (_) {}
     return fb;
   }
-  var USD_PER_1K_WORDS = 0.15;          // measured, gemini-3.8-flash on the Shura card (F3 spec §4)
+  var USD_PER_1K_WORDS = 0.30;          // measured 0.15 on the Shura card (F3 spec §4); both rates doubled 2027-01-01
   var BATCH = 8, CONCURRENCY = 3;       // ≤12 rows/request server-side; 8 keeps a request ≈20 s
 
   // ── row identity: content hash of the row DATA (vocalized words + translation) ──
@@ -448,7 +448,7 @@
 
   // ── lazy mode: the playing row and the next ones, plus rows scrolled into view ──
   // thinking tokens are a per-request overhead: a 3-row request cost ≈6× more per word than 8–12 rows,
-  // so the lazy mode always asks for the playing row plus the next 7 (≈$0.13 / 1000 words measured).
+  // so the lazy mode always asks for the playing row plus the next 7 (≈$0.26 / 1000 words).
   var LAZY_AHEAD = 7, _lazy = new WeakMap();
   function startLazy(mount, enabledFn) {
     if (!mount || _lazy.has(mount) || typeof IntersectionObserver !== "function") return;

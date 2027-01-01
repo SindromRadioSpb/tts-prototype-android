@@ -73,9 +73,7 @@
   function retryable(code) { return RETRYABLE.includes(String(code)); }
 
   const ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models/';
-  // Стандартный прайс, сверенный 2026-09-09 (см. youtube-gemini-pilot.cjs): выход включает thinking.
-  // Смета, а не выписка по счёту. Пересматривать вместе с моделью.
-  const USD_PER_MTOK_IN = 0.75, USD_PER_MTOK_OUT = 3.75;
+  // Смета, а не выписка по счёту. Цена одна на все сметы: AsrTranscript.GEMINI_PRICE.
   const OUT_TOKENS_PER_SEC = 7.5;   // замер: 11 754 выходных токена на 1560 с речи
   const RETRY_DELAYS_MS = [4000, 12000, 30000];
 
@@ -131,8 +129,8 @@
       video_id: target.video_id, url: target.url, durationSec,
       windows: wins.length || 1, inputTokens, billedTokens,
       timingQuote,
-      estimatedUsd: billedTokens * USD_PER_MTOK_IN / 1e6 +
-        (durationSec || 0) * OUT_TOKENS_PER_SEC * USD_PER_MTOK_OUT / 1e6 + timingQuote.estimatedUsd,
+      estimatedUsd: billedTokens * AT().GEMINI_PRICE.inUsd / 1e6 +
+        (durationSec || 0) * OUT_TOKENS_PER_SEC * AT().GEMINI_PRICE.outUsd / 1e6 + timingQuote.estimatedUsd,
     };
   }
 
@@ -150,7 +148,7 @@
     return {schema:'youtube-timing-quote-v1',video_id:source.video_id,url:source.url,
       durationSec:source.durationSec,windows,maxCalls:windows.length,
       ...(plan.spans?{spans:plan.spans}:{}),
-      estimatedUsd:(tokens*USD_PER_MTOK_IN+seconds*OUT_TOKENS_PER_SEC*USD_PER_MTOK_OUT)/1e6};
+      estimatedUsd:(tokens*AT().GEMINI_PRICE.inUsd+seconds*OUT_TOKENS_PER_SEC*AT().GEMINI_PRICE.outUsd)/1e6};
   }
 
   async function verifySavedTiming(deps,source,timeline,quote,onProgress,onEvidence){

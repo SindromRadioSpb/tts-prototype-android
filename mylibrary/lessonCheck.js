@@ -106,7 +106,7 @@ function assemble(source, parts) {
     for (const r of g.rows) layers.set(r, { page: r.page, kind: r.kind, was, unread, changed, ...(r.fixed ? { fixed: r.fixed } : {}) });
   }
   const list = rows.map(r => layers.get(r));
-  return { rows: rows.map((r, i) => ({ ...r.table, order_index: i })), gloss: rows.flatMap((r, i) => r.gloss ? [{ ...r.gloss, order_index: i }] : []), layers: list,
+  return { src: rows.map(r => r.src), made: rows, rows: rows.map((r, i) => ({ ...r.table, order_index: i })), gloss: rows.flatMap((r, i) => r.gloss ? [{ ...r.gloss, order_index: i }] : []), layers: list,
     fixed: list.filter(l => l.changed || l.fixed).length, missing, withoutContext: [...new Set(rows.filter(r => r.noContext).flatMap(r => r.src))].sort((a, b) => a - b),
     skipped: [...skipped].map(([reason, src]) => ({ reason, lines: src.sort((a, b) => a - b).map(s => source[s]) })) };
 }

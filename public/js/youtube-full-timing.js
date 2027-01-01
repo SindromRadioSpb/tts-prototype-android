@@ -1,7 +1,7 @@
 // Full-video alignment to an immutable existing transcript; no table regeneration.
 (function(root,factory){const api=factory();if(typeof module==='object'&&module.exports)module.exports=api;if(root)root.YoutubeFullTiming=api;})(typeof globalThis!=='undefined'?globalThis:this,function(){
   'use strict';
-  const MODEL='gemini-3.8-flash',OUTPUT_LIMIT=8192,INPUT_RATE=.75,OUTPUT_RATE=3.75;
+  const MODEL='gemini-3.8-flash',OUTPUT_LIMIT=8192;
   const T=()=>typeof require==='function'?require('./youtube-timing'):globalThis.YoutubeTiming;
   const A=()=>typeof require==='function'?require('./asr-transcript'):globalThis.AsrTranscript;
   const P=()=>typeof require==='function'?require('./playback-source'):globalThis.PlaybackSource;
@@ -42,8 +42,8 @@
   async function estimate(deps,source,rows){
     const sourceHash=await identity(source,rows),windows=plan(source.durationSec),inputTokens=[];
     for(const window of windows){const response=await post(deps,'countTokens',{contents:request(source,rows,window).contents});const n=Number(response.totalTokens);if(!Number.isFinite(n)||n<=0)throw Error('TIMING_QUOTE_INVALID');inputTokens.push(n);}
-    const maxUsd=(inputTokens.reduce((a,b)=>a+b,0)*INPUT_RATE+windows.length*OUTPUT_LIMIT*OUTPUT_RATE)/1e6;
-    return {schema:'youtube-full-timing-quote-v1',model:MODEL,sourceHash,windows,inputTokens,maxOutputTokens:OUTPUT_LIMIT,maxCalls:windows.length,maxUsd,estimatedUsd:maxUsd,createdAt:Date.now(),expiresAt:Math.min(Date.now()+30*60000,Date.UTC(2027,0,1))};
+    const price=A().GEMINI_PRICE,maxUsd=(inputTokens.reduce((a,b)=>a+b,0)*price.inUsd+windows.length*OUTPUT_LIMIT*price.outUsd)/1e6;
+    return {schema:'youtube-full-timing-quote-v1',model:MODEL,sourceHash,windows,inputTokens,maxOutputTokens:OUTPUT_LIMIT,maxCalls:windows.length,maxUsd,estimatedUsd:maxUsd,createdAt:Date.now(),expiresAt:Date.now()+30*60000};
   }
   function collect(evidence){
     const rows=evidence.timeline,choices=new Map(),interior=new Map(),conflicts=new Set(),rejected=[],approximate=[];

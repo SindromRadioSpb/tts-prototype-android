@@ -235,6 +235,23 @@ readPart|Читать часть {n}|Read part {n}|לקרוא את חלק {n}
 readyPart|готово|ready|מוכן
 readDone|прочитано|read|נקרא
 emptyPart|пропущено|left out|הושמט
+fix|Исправить урок|Correct the lesson|לתקן את השיעור
+fixAbout|dot сверит урок со страницей книги и исправит найденное. Урок можно читать и сейчас.|dot will check the lesson against the page of the book and correct what it finds. You can go on reading.|dot ישווה את השיעור לעמוד בספר ויתקן את מה שימצא. אפשר להמשיך לקרוא.
+fixWish|Что не так (можно не писать)|What is wrong (optional)|מה לא בסדר (לא חובה)
+fixSend|Отправить dot|Send to dot|לשלוח ל-dot
+fixWaits|Исправление ждёт dot|The correction is waiting for dot|התיקון ממתין ל-dot
+fixGoes|dot исправляет урок|dot is correcting the lesson|dot מתקן את השיעור
+fixFailed|Исправить не получилось|The correction did not work out|התיקון לא הצליח
+fixDone|Исправлено строк: {n}|Lines corrected: {n}|שורות שתוקנו: {n}
+fixUndone|Открыт прежний вариант|This is the earlier version|מוצגת הגרסה הקודמת
+fixNothing|Проверено, ошибок нет|Checked, no mistakes|נבדק, אין טעויות
+fixRead|Урок можно читать, пока он исправляется.|You can read the lesson while it is being corrected.|אפשר לקרוא את השיעור בזמן התיקון.
+fixCancel|Отменить исправление|Cancel the correction|לבטל את התיקון
+fixBack|Вернуть прежний вариант|Bring back the earlier version|להחזיר את הגרסה הקודמת
+fixAgain|Вернуть исправленный вариант|Bring back the corrected version|להחזיר את הגרסה המתוקנת
+fixMore|Исправить ещё|Correct more|לתקן עוד
+fixTaken|dot уже работает над этим уроком|dot is already working on this lesson|dot כבר עובד על השיעור הזה
+fixNoBook|Этой книги больше нет в «Моей библиотеке»|This book is no longer in “My library”|הספר הזה כבר לא ב„הספרייה שלי”
 onePage|с. {n}|p. {n}|עמ׳ {n}
 pagesRange|с. {from}–{to}|pp. {from}–{to}|עמ׳ {from}–{to}
 leftOut|Пропущено строк: {n}|Lines left out: {n}|שורות שהושמטו: {n}

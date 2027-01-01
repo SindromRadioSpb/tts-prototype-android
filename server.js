@@ -1425,8 +1425,8 @@ app.use("/mockups", express.static(path.join(__dirname, "mockups")));
 // activates a new shell cache, so a mixed release fails closed and retries.
 const SHELL_INTEGRITY_PATHS = [
   "/js/assistant-studio.js?v=1150",
-  "/js/study-books.js?v=1158",
-  "/js/study-books-ui.js?v=1158",
+  "/js/study-books.js?v=1159",
+  "/js/study-books-ui.js?v=1159",
   "/tutor-connect.html",
   "/js/cloud-sync.js?v=1156",
   "/js/personal-corrections.js?v=1040",
@@ -1520,7 +1520,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/playback-source.js?v=1060",
   "/js/personal-media.js?v=1048",
   "/js/youtube-timing.js?v=593",
-  "/js/youtube-full-timing.js?v=557",
+  "/js/youtube-full-timing.js?v=1159",
   "/js/subtitle-text-decode.js?v=794",
   "/js/captions-parse.js?v=796",
   "/js/study-timing-repair.js?v=795",
@@ -1539,7 +1539,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/subtitle-timing-status.js?v=587",
   "/js/room-media-attach.js?v=796",
   "/js/study-video-source-ui.js?v=1138",
-  "/js/youtube-asr.js?v=593",
+  "/js/youtube-asr.js?v=1159",
   "/js/asr-m4a-slice.js?v=1042",
   "/js/transcribe-client.js?v=1042",
   "/js/transcribe-resume-store.js?v=1042",
@@ -1659,7 +1659,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/pealim-function-links.js?v=802",
   "/js/ru-forms.js?v=739",
   "/js/word-gloss.js?v=908",
-  "/js/word-gloss-ai.js?v=1086",
+  "/js/word-gloss-ai.js?v=1159",
   "/js/atlas-context-contract.js?v=879",
   "/js/atlas-context-addressed.js?v=879",
   "/js/atlas-context-rc32-loader.js?v=879",
@@ -1738,9 +1738,9 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/table-niqqud-normalizer.js?v=735",
   "/js/product-telemetry.js?v=669",
   "/i18n/index.js?v=999",
-  "/i18n/locales/ru.js?v=1158",
-  "/i18n/locales/en.js?v=1158",
-  "/i18n/locales/he.js?v=1158",
+  "/i18n/locales/ru.js?v=1159",
+  "/i18n/locales/en.js?v=1159",
+  "/i18n/locales/he.js?v=1159",
 ];
 let shellIntegrityCache = null;
 function shellIntegrity() {

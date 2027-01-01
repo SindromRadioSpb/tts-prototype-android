@@ -559,8 +559,8 @@ test("estimateAsrCostUsd: backward-compat (no opts) unchanged, video adds frame 
   const video = A.estimateAsrCostUsd(600, { video: true });
   assert.ok(audio > 0);
   assert.ok(video > audio);
-  const expectedVideo = (32 + A.VIDEO_FRAME_TOKENS_PER_SEC_LOW) * 600 / 1e6 * 1.0 +
-                         4 * 600 / 1e6 * 2.5;
+  const expectedVideo = (32 + A.VIDEO_FRAME_TOKENS_PER_SEC_LOW) * 600 / 1e6 * 1.5 +
+                         4 * 600 / 1e6 * 7.5;
   assert.ok(Math.abs(video - expectedVideo) < 1e-9);
   // opts omitted entirely still works (backward compat call shape)
   assert.equal(A.estimateAsrCostUsd(600), audio);
@@ -912,12 +912,12 @@ test("estimateLongJob: 2ч подкаст в замеренных рамках; 
   const e = A.estimateLongJob(7200, { video: false, chunkSize: 120 });
   // S12.4 fix1 (I3, R16): вход оплачивается за d + OVERLAP*(окон-1) — шовная зона уходит в модель
   // дважды. 8 окон → 7 швов → +210с звука. Проверяем по построению, а не «на глаз».
-  const billedIn = (7200 + A.ASR_WINDOW_OVERLAP_SEC * (e.windows - 1)) * 32 / 1e6 * 1.0;
-  assert.ok(Math.abs(e.asrUsd - (billedIn + 7200 * 8 / 1e6 * 2.5)) < 1e-9, "asrUsd=" + e.asrUsd);
+  const billedIn = (7200 + A.ASR_WINDOW_OVERLAP_SEC * (e.windows - 1)) * 32 / 1e6 * 1.5;
+  assert.ok(Math.abs(e.asrUsd - (billedIn + 7200 * 8 / 1e6 * 7.5)) < 1e-9, "asrUsd=" + e.asrUsd);
   // и строго больше доперекрытийной формулы (по d) — иначе перекрытие снова не учтено
-  assert.ok(e.asrUsd > 7200 * 32 / 1e6 * 1.0 + 7200 * 8 / 1e6 * 2.5, "asrUsd=" + e.asrUsd);
-  assert.ok(e.asrUsd > 0.15 && e.asrUsd < 0.5, "asrUsd=" + e.asrUsd);
-  assert.ok(e.totalUsd > 0.4 && e.totalUsd < 1.5, "totalUsd=" + e.totalUsd);
+  assert.ok(e.asrUsd > 7200 * 32 / 1e6 * 1.5 + 7200 * 8 / 1e6 * 7.5, "asrUsd=" + e.asrUsd);
+  assert.ok(e.asrUsd > 0.5 && e.asrUsd < 1.2, "asrUsd=" + e.asrUsd);
+  assert.ok(e.totalUsd > 1.2 && e.totalUsd < 4, "totalUsd=" + e.totalUsd);
   assert.ok(e.minutes >= 10 && e.minutes <= 35, "minutes=" + e.minutes);
   assert.equal(e.windows, 8);
   assert.ok(e.chunks >= 5 && e.chunks <= 8);

@@ -17,7 +17,7 @@ import * as localDbRaw from '/db/local-db.js?v=1156';
 let _canonPending = false;
 let _canonReadyPromise = null;
 let _canonDeferred = false;
-const ROOM_DB_WRITES = new Set(['importBundle', 'rebasePublicText', 'reconcileAudioLinks', 'setProgress', 'touchOpened', 'setTextFinished',
+const ROOM_DB_WRITES = new Set(['importBundle', 'reviseStudyText', 'rebasePublicText', 'reconcileAudioLinks', 'setProgress', 'touchOpened', 'setTextFinished',
   'clearTextFinished', 'setWordStatus', 'saveDerivedNiqqud', 'insertWordContexts', 'createNote', 'upsertAudioAsset',
   'linkSentenceAudio', 'addBookmark', 'removeBookmark', 'recordRecall', 'updateSrsSource', 'commitReviewAttempt',
   'appendReviewLog', 'commitLearningTargetMark', 'putLearningCompassIngredients', 'putLearningCompassIngredientsBatch', 'deleteLearningCompassGroupCorpus', 'applyAssistantVideoEdit', 'applyPublicStructuralRevision']);
@@ -6575,7 +6575,7 @@ function attachReaderAudio() {
   attachReaderMorph(activeReaderMorphMount(), morphOverrides);
   if (morphOverrides) applyDecorations();
   applyReveal(activeReaderMorphMount());
-  if (readerSourceMeta?.study_book && String(readerSourceMeta.study_book.order_id) === String(readerTextKey || '').slice(10)) window.StudyBooksUI?.decorate(mount, readerRows, readerSourceMeta.study_book.sha256);
+  if (readerSourceMeta?.study_book && String(readerSourceMeta.study_book.order_id) === String(readerTextKey || '').slice(10)) window.StudyBooksUI?.decorate(mount, readerRows, readerSourceMeta.study_book.sha256, askStudyFix);
   attachBookmarks(mount);   // BRR-P2-003 — POST-render ☆/★ per row (Room-only, parity-safe)
   attachExplainButtons(mount);   // CLG-P6.2 — POST-render mentor per row (только свои тексты)
   const tutorTextKey = readerTextKey;
@@ -9954,7 +9954,7 @@ async function openReader(textId, title, opts) {
   renderPersonalChapter(res?.ok ? res.text : null);
   const readerNewsMeta = renderReaderNewsSource(res && res.ok ? res.text : null, openEpoch);
   const studyPart = readerSourceMeta?.study_book || null;
-  if (studyPart) { roomReaderLinkIdentity = { study_book: studyPart.order_id }; roomStudySha = studyPart.sha256; try { window.StudyBooksUI.decorate($('roomReaderTable'), readerRows, studyPart.sha256); } catch (_) {} }
+  if (studyPart) { roomReaderLinkIdentity = { study_book: studyPart.order_id }; roomStudySha = studyPart.sha256; try { window.StudyBooksUI.decorate($('roomReaderTable'), readerRows, studyPart.sha256, askStudyFix); } catch (_) {} }
   else if (readerNewsMeta && readerPublicWorkId) roomReaderLinkIdentity = { news: readerPublicWorkId };
   else if (readerGroupCorpusId && roomReaderLinkIdentity?.group_work) roomReaderLinkIdentity = { group_corpus: readerGroupCorpusId, group_work: roomReaderLinkIdentity.group_work };
   else if (readerPublicCorpusSlug && readerPublicWorkId) roomReaderLinkIdentity = { public_corpus: readerPublicCorpusSlug, public_work: readerPublicWorkId,
@@ -10150,7 +10150,7 @@ async function closeReader(options) {
   const readerResources = $('readerTaskResources'); if (readerResources) { readerResources.replaceChildren(); readerResources.hidden = true; }
   const readerLearning = $('readerTaskLearningSupport'); if (readerLearning) { readerLearning.replaceChildren(); readerLearning.hidden = true; }
   try { setReaderSubtitle(null); } catch (_) {}   // Epic-6 W1-a — drop the per-work byline on close
-  readerPartContext = null; $('roomPartBar')?.remove(); $('roomReader')?.classList.remove('is-work-page');
+  readerPartContext = null; $('roomPartBar')?.remove(); $('roomStudyLine')?.remove(); $('roomReader')?.classList.remove('is-work-page');
   if (revealMount && revealHandler) { try { revealMount.removeEventListener('click', revealHandler, true); } catch (_) {} revealHandler = null; revealMount = null; }
   const reader = $('roomReader'), content = $('roomContent');
   if (content) content.setAttribute('aria-busy', 'true');
@@ -10518,6 +10518,40 @@ async function attachPartContext(textRow, epoch) {
   try { roomCommitPresentation('replace'); } catch (_) {}
   renderPartBar();
 }
+// «Исправить урок» at the open part: one line under the bar. While dot is at it, the line asks again by itself.
+var roomStudyOpening = null, roomStudyAsk = 0;
+document.addEventListener('visibilitychange', () => { if (!document.hidden && readerPartContext?.own?.fix && readerPartContext.own.fix.status !== 'done') roomStudyRefresh(); });
+window.addEventListener('study-part-corrected', (e) => {
+  const ctx = readerPartContext, id = String(e.detail.orderId);
+  if (roomStudyOpening === id || window.StudyBooks.orderOf(readerTextKey) !== id || ctx?.old) return;
+  if (ctx?.study) { ctx.old = true; drawStudyLine(); }
+  roomToast(tt('studyBooks.fixReady'), tt('studyBooks.fixUpdate'), studyUpdate, 12000);
+});
+const studyUpdate = () => { _roomToastEl?.classList.remove('show'); return openStudyPart(readerPartContext.study.order_id, { replaceInitialHistory: true, studyWait: 20000 }).catch(() => roomToast(tt('studyBooks.openFailed'))); };   // asked for by a press: a slow network is waited for
+async function roomStudyRefresh() {
+  const ctx = readerPartContext, c = ctx?.study && await window.StudyBooks.contents(ctx.study.sha256), own = c?.ok && c.parts.find((p) => p.orderId === ctx.study.order_id);
+  if (!own || ctx !== readerPartContext) return;
+  const was = ctx.old;
+  ctx.own = own; ctx.old = !!(own.tag && ctx.study.tag && own.tag !== ctx.study.tag); drawStudyLine();
+  if (ctx.old && !was) roomToast(tt('studyBooks.fixReady'), tt('studyBooks.fixUpdate'), studyUpdate, 12000);
+}
+function askStudyFix(row) {
+  const ctx = readerPartContext;
+  if (!ctx?.study || !ctx.own) return;
+  const at = Number.isInteger(row) ? row : _sessionLastRow, r = readerRows[at], text = String(r?.he_plain || r?.he || '').slice(0, 90);
+  window.StudyBooksUI.fixDialog(ctx.own, text ? { row: at, text, chosen: Number.isInteger(row) } : null, (fix, edition) => { if (edition) studyUpdate(); else drawStudyLine(); });
+}
+function drawStudyLine() {
+  const ctx = readerPartContext, bar = $('roomPartBar');
+  $('roomStudyLine')?.remove(); clearTimeout(roomStudyAsk);
+  if (!bar || !ctx?.study || !ctx.own?.canFix && !ctx.own?.fix) return;
+  const fix = ctx.own.fix, key = (name, press) => { const b = el('button', { class: 'room-study-key', text: tt('studyBooks.' + name), attrs: { type: 'button' } }); b.addEventListener('click', press); return b; };
+  const text = ctx.old ? tt('studyBooks.fixReady') : window.StudyBooksUI.fixText(fix), line = el('div', { class: 'room-study-line', attrs: { id: 'roomStudyLine', role: 'status' } });
+  if (text) line.append(el('span', { text }));
+  line.append(ctx.old ? key('fixUpdate', studyUpdate) : key(fix ? 'fixOpen' : 'fix', () => askStudyFix()));
+  bar.after(line);
+  if (fix && fix.status !== 'done' && !ctx.old) roomStudyAsk = setTimeout(() => { if (document.hidden) return; roomStudyRefresh(); }, 30000);
+}
 function renderPartBar() {
   $('roomPartBar')?.remove();
   const ctx = readerPartContext;
@@ -10539,6 +10573,7 @@ function renderPartBar() {
   if (nav.next) next.addEventListener('click', go(nav.next)); else next.disabled = true;
   bar.append(prev, toc, next);
   table.before(bar);
+  drawStudyLine();
 }
 // The end card offers the next part first; the last part of the main text says the work is finished.
 function appendNextPartToEndCard(card) {
@@ -10550,6 +10585,7 @@ function appendNextPartToEndCard(card) {
     if (b) b.addEventListener('click', () => openStudyFrom(ctx.next));
     all.addEventListener('click', () => openStudyContents(ctx.study.sha256));
     box.append(b || el('p', { class: 'reader-end-work-done', text: tt('studyBooks.noNext') }), all);
+    if (ctx.own?.canFix) { const f = el('button', { class: 'reader-end-toc', text: tt('studyBooks.fix'), attrs: { type: 'button' } }); f.addEventListener('click', () => askStudyFix()); box.append(f); }
     card.insertBefore(box, card.children[1] || null);
     return;
   }
@@ -15653,10 +15689,12 @@ function renderStudyBooks() {
 }
 async function openStudyPart(orderId, openOpts = {}) {
   const S = window.StudyBooks, openEpoch = ++readerOpenEpoch;
+  // The same part once more: its rows may be counted differently after this, so the place is written now and not at the change of texts.
+  if (S.orderOf(readerTextKey) === String(orderId)) { try { await flushReaderProgress(); } catch (_) {} _sessionLastRow = -1; }
   await corpusOpenQueue.run(async () => {
-    const part = await S.ensurePart(orderId);
-    // The place and the notes of the other device come first, but never hold the text back for long.
-    await Promise.race([S.sync(orderId).catch(() => null), new Promise((r) => setTimeout(r, 2500))]);
+    // The place, the notes and the corrected edition come first, but never hold the text back for long.
+    roomStudyOpening = String(orderId);
+    const part = await S.fresh(orderId, openOpts.studyWait).finally(() => { roomStudyOpening = null; });
     if (openEpoch !== readerOpenEpoch) return;
     await openReader(part.localId, part.title, { resume: true, ...openOpts, _readerOpenEpoch: openEpoch, linkIdentity: { study_book: String(orderId) } });
   }, () => openEpoch === readerOpenEpoch);
@@ -15664,9 +15702,9 @@ async function openStudyPart(orderId, openOpts = {}) {
 async function attachStudyPart(study, epoch) {
   const c = await window.StudyBooks.contents(study.sha256);
   if (epoch !== readerOpenEpoch) return;
-  const at = c.parts.findIndex((p) => p.orderId === study.order_id), ready = (list) => list.find((p) => p.status === 'ready') || null;
+  const at = c.parts.findIndex((p) => p.orderId === study.order_id), own = c.parts[at], ready = (list) => list.find((p) => p.status === 'ready') || null;
   if (at < 0) return;
-  readerPartContext = { study, number: c.parts[at].number, total: c.parts.length, prev: ready(c.parts.slice(0, at).reverse()), next: ready(c.parts.slice(at + 1)) };
+  readerPartContext = { study, own, old: !!(own.tag && study.tag && own.tag !== study.tag), number: own.number, total: c.parts.length, prev: ready(c.parts.slice(0, at).reverse()), next: ready(c.parts.slice(at + 1)) };
   renderPartBar();
   if (navigator.onLine !== false) window.StudyBooks.ahead(study.sha256, study.order_id);
 }

@@ -1408,6 +1408,56 @@ export async function rebasePublicText(id, { fromTextKey, textKey, title, topic,
   } catch (error) { await x('ROLLBACK;').catch(() => {}); throw error; }
 }
 
+// A part of a study book in a new edition (spec 2027-01-01-library-lesson-correction-design): the same text and the same
+// row ids, so cards, notes, word statuses and history stay where they are. `map`: old row → its row in the new edition.
+// A row that is gone gives what the person attached to it to the row it has become part of, or to the next one.
+// What the person has typed into a row in the Studio stays theirs.
+const NEXT_EDITION = 'studybook-next:';
+export async function reviseStudyText(id, bundle, map) {
+  const { word_gloss_ai_layer: layer, ...next } = bundle.library.texts[0], key = NEXT_EDITION + crypto.randomUUID();
+  await r("DELETE FROM texts WHERE text_key LIKE ?", [NEXT_EDITION + '%']);
+  const got = await importBundle({ library: { texts: [{ ...next, text_key: key }] } }, { mode: 'skip' }), fresh = got.importedIds[0];
+  if (!fresh) throw new DbUnavailableError('DB_TEXT_CHANGED');
+  return withArtifactDbLock(async () => {
+    const old = await q('SELECT * FROM sentences WHERE text_id=? ORDER BY order_index', [id]), rows = await q('SELECT * FROM sentences WHERE text_id=? ORDER BY order_index', [fresh]);
+    const cols = (await q('PRAGMA table_info(sentences)')).map(c => c.name).filter(c => !['id', 'text_id', 'order_index', 'created_at'].includes(c)), list = cols.map(c => `"${c}"`).join(',');
+    const owner = new Array(rows.length).fill(null), lost = [];
+    old.forEach((s, i) => { const to = map[i] ?? rows.length - 1; if (owner[to] === null) owner[to] = s; else lost.push([s, to]); });
+    // Translations of words are kept by the id of the row: they come first, so an edition is never here without them.
+    if (layer && globalThis.WordGlossAI) await globalThis.WordGlossAI.rememberStructural(layer, rows.map((n, i) => owner[i] ? { ...n, id: owner[i].id } : n), next.rows, old);
+    await x('BEGIN IMMEDIATE;');
+    try {
+      const place = (await q('SELECT last_row_idx FROM text_progress WHERE text_id=?', [id]))[0]?.last_row_idx;
+      await r('UPDATE sentences SET order_index=-1-order_index WHERE text_id=?', [id]);
+      for (let n = 0; n < rows.length; n++) {
+        const s = owner[n];
+        if (!s) { await r('UPDATE sentences SET text_id=?,order_index=? WHERE id=?', [id, n, rows[n].id]); owner[n] = rows[n]; continue; }
+        await r(`UPDATE sentences SET order_index=?,(${list})=(SELECT ${list} FROM sentences WHERE id=?) WHERE id=?`, [n, rows[n].id, s.id]);
+        let edited = null;
+        try { edited = JSON.parse(s.edit_meta_json)?.edited; } catch (_) {}
+        const typed = Object.keys(edited || {}).filter(c => ['he_plain', 'he_niqqud', 'translit', 'translit_ru', 'ru'].includes(c));
+        if (typed.length) await r(`UPDATE sentences SET ${typed.map(c => c + '=?').join(',')},edit_meta_json=? WHERE id=?`, [...typed.map(c => s[c]), s.edit_meta_json, s.id]);
+        if (s.he_plain !== rows[n].he_plain || s.he_niqqud !== rows[n].he_niqqud) for (const t of ['sentence_audio', 'sentence_morph']) await r(`DELETE FROM ${t} WHERE sentence_id=?`, [s.id]);
+      }
+      for (const [s, to] of lost) {
+        const now = owner[to].id;
+        await r("UPDATE notes_v2 SET target_id=? WHERE target_kind='sentence' AND target_id=?", [now, s.id]);
+        for (const t of ['bookmarks', 'note_occurrences']) await r(`UPDATE OR IGNORE ${t} SET sentence_id=? WHERE sentence_id=?`, [now, s.id]);
+        await r('DELETE FROM note_occurrences WHERE sentence_id=?', [s.id]);
+        await r('DELETE FROM bookmarks WHERE sentence_id=?', [s.id]);
+        await r('UPDATE srs_cards SET source_sentence_id=? WHERE source_sentence_id=?', [now, s.id]);
+        await r('UPDATE word_status SET srs_sentence_id=? WHERE srs_sentence_id=?', [now, s.id]);
+        await r('DELETE FROM sentences WHERE id=?', [s.id]);
+      }
+      await r('UPDATE bookmarks SET order_index=(SELECT order_index FROM sentences s WHERE s.id=bookmarks.sentence_id) WHERE text_id=?', [id]);
+      if (place != null && place >= 0) await r('UPDATE text_progress SET last_row_idx=? WHERE text_id=?', [map[Math.min(place, map.length - 1)], id]);
+      await r('UPDATE texts SET title=?,source_meta_json=?,updated_at=? WHERE id=?', [String(next.title || ''), JSON.stringify(next.source_meta), new Date().toISOString(), id]);
+      await r('DELETE FROM texts WHERE id=?', [fresh]);
+      await x('COMMIT;');
+    } catch (error) { await x('ROLLBACK;').catch(() => {}); await r('DELETE FROM texts WHERE id=?', [fresh]).catch(() => {}); throw error; }
+  });
+}
+
 // B+C: a repeated local media import must not silently create another random text_key.
 // The media SHA lives in the versioned provenance passport (either save path may own it),
 // so this stays additive and requires no schema migration.

@@ -7,7 +7,8 @@ const zlib = require('node:zlib');
 const { promisify } = require('node:util');
 const { lessonRows } = require('../assistant/knowledgeLesson');
 const { hebrewMatchKey, LEASE_MS } = require('../assistant/ordersRepo');
-const gzip = promisify(zlib.gzip), gunzip = promisify(zlib.gunzip);
+const { createLessonFixes, pack } = require('./lessonFixes');
+const gunzip = promisify(zlib.gunzip);
 const CHARS = 8000, EARLIEST = 4000, PAGES = 12, LINES = 600, SCAN_CHARS = 2000, DAY = 24 * 3600e3;
 const FIRST_PARTS = 2, AHEAD = 2, READING_DAYS = 14, TERMS_MAX = 300, FAILS_MAX = 3, SAME_RUN = 10 * 60e3;
 const OPTIONS = { niqqud: true, translit: true, en: false, context: true };
@@ -31,6 +32,7 @@ function createBookPlan({ db, store, artifacts, repo, now = () => new Date().toI
   const run = (sql, p = []) => new Promise((ok, no) => d().run(sql, p, function (e) { e ? no(e) : ok(this.changes); }));
   const all = (sql, p = []) => new Promise((ok, no) => d().all(sql, p, (e, r) => e ? no(e) : ok(r)));
   const paragraphs = import('../public/js/knowledge/paragraphs.mjs');
+  const fixes = createLessonFixes({ db, repo, now });
 
   // Everything that changes one person's queue goes one after another.
   const chains = new Map();
@@ -41,14 +43,21 @@ function createBookPlan({ db, store, artifacts, repo, now = () => new Date().toI
     return next;
   }
 
-  const ROWS = `SELECT p.*,o.status,o.last_error,o.lease_until,o.created_at asked_at,l.order_id lesson
+  const ROWS = `SELECT p.*,o.status,o.last_error,o.lease_until,o.created_at asked_at,l.order_id lesson,l.payload_sha256 tag,l.work IS NOT NULL kept,
+    f.asked_at fix_at,f.wish,f.row fix_row,f.answer,f.changed,f.answered_at,f.back,f.undone
     FROM library_portions p JOIN assistant_orders o ON o.order_id=p.order_id LEFT JOIN library_lessons l ON l.order_id=p.order_id
+    LEFT JOIN library_lesson_fixes f ON f.order_id=p.order_id
     WHERE p.scope<>'follow' AND p.user_id=?`;
   const byPlace = (a, b) => a.from_n - b.from_n || a.from_off - b.from_off || a.forced - b.forced || a.ordinal - b.ordinal;
   const rowsOf = async (userId, sha) => (await all(ROWS + ' AND p.sha=?', [userId, sha])).sort(byPlace);
   const courseOf = async (userId, sha) => (await all("SELECT * FROM library_courses WHERE user_id=? AND sha=? AND scope<>'follow'", [userId, sha]))[0];
-  const isReady = r => r.status === 'READY' || r.status === 'RECEIVED';
-  const statusOf = r => isReady(r) ? (r.lesson ? 'ready' : 'empty') : r.status === 'TAKEN' && r.lease_until > now() ? 'taken' : ['QUEUED', 'TAKEN'].includes(r.status) ? 'queued' : 'failed';
+  const isShut = r => r.status === 'READY' || r.status === 'RECEIVED';
+  // A finished part whose order is open again is being corrected: it is read all the while.
+  const fixing = r => !!r.lesson && !!r.fix_at && !isShut(r), isReady = r => isShut(r) || fixing(r);
+  const orderStatus = r => r.status === 'TAKEN' && r.lease_until > now() ? 'taken' : ['QUEUED', 'TAKEN'].includes(r.status) ? 'queued' : 'failed';
+  const statusOf = r => isReady(r) ? (r.lesson ? 'ready' : 'empty') : orderStatus(r);
+  const fixOf = r => fixing(r) ? { status: orderStatus(r), wish: r.wish, ...(orderStatus(r) === 'failed' ? { reason: reasonOf(r.last_error) } : {}) }
+    : r.answer != null ? { status: 'done', answer: r.answer, changed: r.changed, at: r.answered_at, back: r.back !== null, undone: !!r.undone } : null;
   async function opened(userId, sha) {
     const lib = await store.has(userId) ? await store.open(userId) : null, book = lib && await lib.book(String(sha));
     if (!book) throw fail('BOOK_NOT_FOUND');
@@ -155,6 +164,7 @@ function createBookPlan({ db, store, artifacts, repo, now = () => new Date().toI
   async function withdraw(user, r) {
     if (!await repo.setStatus(user, r.order_id, [r.status], 'CANCELLED', { inputs_json: null })) return;
     await repo.dropParts(user, r.order_id);
+    await fixes.forget(r.order_id);
     await run('DELETE FROM library_lesson_marks WHERE order_id=?', [r.order_id]);
     await run('DELETE FROM library_lessons WHERE order_id=?', [r.order_id]);
     await run('DELETE FROM library_portions WHERE order_id=?', [r.order_id]);
@@ -179,14 +189,34 @@ function createBookPlan({ db, store, artifacts, repo, now = () => new Date().toI
     if (statusOf(r) === 'failed' && !await repo.retry(user, r.order_id)) throw fail('ORDER_STATE');
     return contents(user, sha);
   });
+  // ---- a finished part once more ----
+  const part = async (user, orderId) => (await all(ROWS + ' AND p.order_id=?', [user, String(orderId)]))[0];
+  const withPart = (user, orderId, work) => alone(user, async () => {
+    const r = await part(user, orderId);
+    if (!r?.lesson) throw fail('LESSON_NOT_FOUND');
+    await work(r);
+    return { ...(({ tag, rows }) => ({ tag, rows }))(await part(user, orderId)), fix: fixOf(await part(user, orderId)) };
+  });
+  const askFix = (user, orderId, body) => withPart(user, orderId, async r => {
+    if (!(await artifacts.hasConsentVersioned(user))?.ok) throw fail('CLOUD_CONSENT_REQUIRED');
+    await opened(user, r.sha);
+    await fixes.ask(user, r, fixing(r) && orderStatus(r) === 'taken', body);
+  });
+  const dropFix = (user, orderId) => withPart(user, orderId, async r => {
+    if (!fixing(r)) return;
+    if (orderStatus(r) === 'taken') throw fail('ORDER_TAKEN');
+    await fixes.drop(user, r);
+  });
+  const swapFix = (user, orderId) => withPart(user, orderId, r => fixes.swap(user, r));
+
   // The lines dot has left out become a small part of their own, right after the part they belong to.
   const force = (user, sha, orderId, index) => alone(user, async () => {
     const r = (await rowsOf(user, sha)).find(x => x.order_id === orderId), skipped = parse(r?.skipped_json, []), s = skipped[index];
     if (!s) throw fail('LESSON_NOT_FOUND');
     if (!s.forced) {
       const { book } = await opened(user, sha);
-      const part = { from: { n: r.from_n, off: r.from_off }, to: { n: r.to_n, off: r.to_off }, textSha: r.text_sha, chars: 0, lines: s.lines, first: { n: s.lines[0].page - 1 }, last: { n: s.lines.at(-1).page - 1 } };
-      skipped[index] = { ...s, forced: await make(user, book, part, { scope: r.scope, forced: `${orderId}:${index}` }) };
+      const piece = { from: { n: r.from_n, off: r.from_off }, to: { n: r.to_n, off: r.to_off }, textSha: r.text_sha, chars: 0, lines: s.lines, first: { n: s.lines[0].page - 1 }, last: { n: s.lines.at(-1).page - 1 } };
+      skipped[index] = { ...s, forced: await make(user, book, piece, { scope: r.scope, forced: orderId + ':' + digest(JSON.stringify(s.lines)) }) };
       await run('UPDATE library_portions SET skipped_json=? WHERE order_id=?', [JSON.stringify(skipped), orderId]);
     }
     return contents(user, sha);
@@ -222,7 +252,8 @@ function createBookPlan({ db, store, artifacts, repo, now = () => new Date().toI
   async function candidates(user) {
     const rows = await all(ROWS, [user]), courses = await all("SELECT * FROM library_courses WHERE user_id=? AND scope<>'follow'", [user]);
     const list = [], add = (rank, at, get) => list.push({ rank, at, get }), stopped = new Set(courses.filter(c => c.state === 'STOPPED').map(c => c.sha));
-    for (const r of rows) if (r.status === 'QUEUED') add(r.scope === 'pages' ? 1 : 2, r.asked_at, async () => r.order_id);
+    for (const r of rows) if (r.status === 'QUEUED' && fixing(r)) add(0, r.fix_at, async () => { await opened(user, r.sha); return r.order_id; });
+      else if (r.status === 'QUEUED') add(r.scope === 'pages' ? 1 : 2, r.asked_at, async () => r.order_id);
     for (const q of await all('SELECT * FROM library_page_requests WHERE user_id=?', [user])) if (!stopped.has(q.sha)) add(1, q.created_at, async () => {
       const id = await piece(user, q.sha, q.from_n, q.to_n + 1, 'pages');
       if (!id) await run('DELETE FROM library_page_requests WHERE user_id=? AND sha=? AND from_n=? AND to_n=?', [user, q.sha, q.from_n, q.to_n]);
@@ -261,19 +292,29 @@ function createBookPlan({ db, store, artifacts, repo, now = () => new Date().toI
     const o = await repo.takeById(user, orderId), source = o?.inputs?.[0]?.source;
     if (!source) return null;
     const [p] = await all('SELECT * FROM library_portions WHERE order_id=?', [orderId]), pdf = source.format === 'pdf';
-    return { order_id: o.order_id, title: o.title, sha: p.sha, format: source.format, chapter: source.chapter, forced: !!source.forced, source,
+    const r = await part(user, orderId);
+    return { order_id: o.order_id, title: o.title, sha: p.sha, ...(fixing(r) ? { fix: { wish: r.wish, row: r.fix_row } } : {}), format: source.format, chapter: source.chapter, forced: !!source.forced, source,
       lines: source.lines, lease_until: o.lease_until, from: { n: p.from_n, off: p.from_off }, textSha: p.text_sha,
       pages: pdf ? { from: p.from_n + 1, to: p.to_off ? p.to_n + 1 : p.to_n } : null };
   }
 
   // ---- a finished part ----
   // The status is written last: whatever stops this halfway, the order is still held and can be finished again.
-  const complete = (user, orderId, { payload, rows, fixed, skipped = [], terms = [] }) => alone(user, async () => {
+  const complete = (user, orderId, { payload, rows, fixed, skipped = [], terms = [], work = null, answer = '', changed = 0 }) => alone(user, async () => {
     const [p] = await all('SELECT * FROM library_portions WHERE user_id=? AND order_id=?', [user, orderId]);
     if (!p) throw fail('ORDER_NOT_FOUND');
+    if (fixing(await part(user, orderId))) {
+      if (!rows) throw fail('LESSON_EMPTY');
+      await fixes.publish(user, orderId, { payload, work, rows, fixed, skipped, answer, changed });
+      const kept = await addTerms(user, p.sha, terms);
+      if (!await repo.setStatus(user, orderId, ['TAKEN'], 'READY', { delivered_at: now(), inputs_json: null, last_error: null })) throw fail('ORDER_STATE');
+      await repo.dropParts(user, orderId);
+      await run('UPDATE library_courses SET updated_at=? WHERE user_id=? AND sha=?', [now(), user, p.sha]);
+      return { terms_kept: kept };
+    }
     if (rows) {
-      const data = await gzip(JSON.stringify(payload));
-      await run('INSERT OR REPLACE INTO library_lessons(order_id,user_id,sha,payload,payload_sha256,created_at) VALUES(?,?,?,?,?,?)', [orderId, user, p.sha, data, digest(data), now()]);
+      const data = await pack(payload);
+      await run('INSERT OR REPLACE INTO library_lessons(order_id,user_id,sha,payload,payload_sha256,created_at,work) VALUES(?,?,?,?,?,?,?)', [orderId, user, p.sha, data, digest(data), now(), work && await pack(work)]);
     }
     await run('UPDATE library_portions SET rows=?,fixed=?,skipped_json=?,finished_at=? WHERE order_id=?', [rows, fixed, skipped.length ? JSON.stringify(skipped) : null, now(), orderId]);
     const kept = await addTerms(user, p.sha, terms);
@@ -340,11 +381,12 @@ function createBookPlan({ db, store, artifacts, repo, now = () => new Date().toI
         left += Math.max(0, x.chars_total - doneChars(x.sha === sha ? rows : await rowsOf(user, x.sha)));
       days = Math.max(1, Math.ceil(left / rate));
     }
-    const look = status === 'active' && !rows.some(r => statusOf(r) === 'taken') ? await nextLook(Date.parse(now())) : null;
-    return { status, scope: c.scope, title: c.title, author: c.author, here: !!book, rows: c.rows_total, percent: percentOf(c, rows), days, lookAt: look ? new Date(look).toISOString() : null,
+    const open = rows.filter(r => !isShut(r)).map(orderStatus), toFix = rows.some(r => fixing(r) && orderStatus(r) !== 'failed');
+    const look = (status === 'active' || toFix) && !open.includes('taken') ? await nextLook(Date.parse(now())) : null;
+    return { status, fixing: toFix, scope: c.scope, title: c.title, author: c.author, here: !!book, rows: c.rows_total, percent: percentOf(c, rows), days, lookAt: look ? new Date(look).toISOString() : null,
       waiting: waiting.map(q => ({ from: q.from_n + 1, to: q.to_n + 1 })), reading: reads ? { orderId: reads.order_id, row: reads.place_row } : null,
       parts: rows.map((r, i) => { const s = statusOf(r); return { orderId: r.order_id, number: i + 1, status: s, chapter: chapters.filter(x => x.n <= r.from_n).at(-1)?.title || null,
-        from: pdf ? r.from_n + 1 : null, to: pdf ? Math.max(r.from_n + 1, r.to_off ? r.to_n + 1 : r.to_n) : null, n: r.from_n, rows: r.rows, fixed: r.fixed || 0, progress: r.progress, forced: !!r.forced,
+        from: pdf ? r.from_n + 1 : null, to: pdf ? Math.max(r.from_n + 1, r.to_off ? r.to_n + 1 : r.to_n) : null, n: r.from_n, rows: r.rows, fixed: r.fixed || 0, progress: r.progress, forced: !!r.forced, ...(r.lesson ? { tag: r.tag, fix: fixOf(r), canFix: !!r.kept && !!book } : {}),
         ...(s === 'failed' ? { reason: reasonOf(r.last_error) } : {}) }; }),
       skipped: rows.flatMap(r => parse(r.skipped_json, []).map((s, index) => ({ s, r, index }))).filter(x => !x.s.forced)
         .map(({ s, r, index }) => ({ orderId: r.order_id, index, reason: s.reason, from: pdf ? s.lines[0].page : null, to: pdf ? s.lines.at(-1).page : null, lines: s.lines.length })) };
@@ -374,7 +416,13 @@ function createBookPlan({ db, store, artifacts, repo, now = () => new Date().toI
     return { kind: 'book', status: b.status, scope: b.scope, percent: b.percent, ready: b.ready, failed: b.failed, reading: b.reading, working, lookAt: look ? new Date(look).toISOString() : null };
   }
   // The later reading wins whatever order the devices report in; a clock ahead of the server counts as now.
-  async function place(user, orderId, { row, rows, at } = {}) {
+  const place = (user, orderId, about) => alone(user, () => setPlace(user, orderId, about));
+  async function setPlace(user, orderId, { row, rows, at, tag } = {}) {
+    if (tag && Number.isInteger(row) && row > 0) {
+      // Read on a copy of an earlier edition.
+      const map = await fixes.mapFrom(user, String(orderId), tag);
+      if (map) { row = (map[Math.min(row, map.length) - 1] ?? 0) + 1; rows = (await portion(user, orderId)).rows; }
+    }
     if (![row, rows].every(Number.isInteger) || rows < 1 || row < 0 || row > rows || !(Date.parse(at) > 0)) throw fail('PLACE_INVALID');
     const when = new Date(Math.min(Date.parse(at), Date.parse(now()))).toISOString();
     if (!(await all("SELECT 1 FROM library_portions WHERE user_id=? AND order_id=? AND scope<>'follow'", [user, String(orderId)])).length) throw fail('LESSON_NOT_FOUND');
@@ -387,7 +435,7 @@ function createBookPlan({ db, store, artifacts, repo, now = () => new Date().toI
   // One book left the shelves: what is ready stays. The whole library: nothing stays.
   const forget = (user, sha) => alone(user, async () => {
     const rows = sha ? await rowsOf(user, sha) : await all(ROWS, [user]), tail = sha ? ' AND sha=?' : '', p = sha ? [user, sha] : [user];
-    for (const r of rows) if (!sha || !isReady(r)) await withdraw(user, r);
+    for (const r of rows) if (sha && fixing(r)) await fixes.drop(user, r); else if (!sha || !isReady(r)) await withdraw(user, r);
     await run('DELETE FROM library_page_requests WHERE user_id=?' + tail, p);
     if (sha) await run("UPDATE library_courses SET state='STOPPED' WHERE user_id=? AND sha=? AND scope<>'follow'", p);
     else await run("DELETE FROM library_courses WHERE user_id=? AND scope<>'follow'", p);
@@ -399,7 +447,7 @@ function createBookPlan({ db, store, artifacts, repo, now = () => new Date().toI
     return wished.length > 0 && await store.has(user) && (await (await store.open(user)).books({ ids: wished.map(c => c.sha) })).length > 0;
   }
 
-  return { volume, orderBook, orderPages, stop, resume, retry, force, nextFor, complete, portion, lesson, previous, termsOf, contents, state, books, place, forget, waiting };
+  return { inTurn: alone, askFix, dropFix, swapFix, mapFrom: fixes.mapFrom, volume, orderBook, orderPages, stop, resume, retry, force, nextFor, complete, portion, lesson, previous, termsOf, contents, state, books, place, forget, waiting };
 }
 
 module.exports = { createBookPlan, CHARS, LINES };

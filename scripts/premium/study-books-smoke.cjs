@@ -115,13 +115,42 @@ async function many(browser, engine) {
   await context.close();
 }
 
+// «Исправить урок»: asked from a row, read meanwhile, renewed by a press, taken back and asked again. One browser at a time: dot has one queue.
+let dotTurn = Promise.resolve();
+function fix(browser, engine) { return dotTurn = dotTurn.catch(() => {}).then(() => correction(browser, engine)); }
+async function correction(browser, engine) {
+  const { p, context } = await device(browser, engine === 'webkit' ? { width: 390, theme: 'dark' } : {}), { ids, ask } = made[engine], id = ids[6], ROW = 5;
+  const line = text => p.waitForFunction(t => document.querySelector('#roomStudyLine')?.textContent.includes(t), text), back = () => p.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))), has = text => p.waitForFunction(t => document.querySelector('#roomReaderTable')?.textContent.includes(t), text);
+  await p.goto(srv.base + '/library.html?study_book=' + id); await table(p); await line('Исправить урок'); await fits(p, 'line'); await shot(p, engine + '-10-line');
+  await p.evaluate(async ({ id, row }) => { const D = window.__localDB, t = (await D.dbQuery("SELECT id FROM texts WHERE text_key=?", ['studybook:' + id]))[0].id, r = await D.getSentences(t); await D.upsertNote(t, r[row].id, 'моя заметка'); await D.setProgress(t, { last_row_idx: row }); }, { id, row: ROW });
+  await p.waitForResponse(r => r.url().includes('/place') && r.ok()); await p.reload(); await table(p); await line('Исправить урок');
+  await p.locator(`#roomReaderTable tr[data-row-idx="${ROW}"] td`).first().click(); await p.keyboard.press('Escape');
+  await p.evaluate(() => document.querySelector('#roomStudyLine button').click()); await p.waitForSelector('.study-dialog textarea'); await p.fill('.study-dialog textarea', 'Имя переведено неверно');
+  const at = await p.locator('.study-check input').count(); if (at) await p.check('.study-check input'); await fits(p, 'ask'); await shot(p, engine + '-11-ask');
+  assert.equal(at, 1, 'the row is offered'); await p.click('.study-dialog .study-go'); await p.waitForSelector('.study-dialog >> text=Исправление ждёт dot'); await fits(p, 'waits'); await shot(p, engine + '-12-waits');
+  await p.click('.study-dialog-head button'); await line('Исправление ждёт dot');
+  const order = await srv.correct(ask, 'Исправленный перевод', 'Имя исправлено по странице книги', async () => { await back(); await line('dot исправляет урок'); });
+  assert.equal(order.order_id, id); assert.equal(order.fix.wish, 'Имя переведено неверно'); assert.equal(order.fix.row, ROW);
+  await back(); await line('Урок исправлен.'); assert.ok(!(await p.textContent('#roomReaderTable')).includes('Исправленный перевод'), 'the open part does not change by itself'); await shot(p, engine + '-13-ready');
+  await p.evaluate(() => document.querySelector('#roomStudyLine button').click()); await has('Исправленный перевод'); await line('Исправлено строк: 1');
+  const kept = () => q(p, `SELECT s.order_index i,json_extract(n.body_json,'$.markdown') note,(SELECT last_row_idx FROM text_progress WHERE text_id=t.id) at FROM texts t JOIN notes_v2 n ON n.text_id=t.id JOIN sentences s ON s.id=n.target_id WHERE t.text_key='studybook:${id}'`);
+  assert.deepEqual(await kept(), [{ i: ROW, note: 'моя заметка', at: ROW }]);
+  await p.click('#roomStudyLine button'); await p.waitForSelector('.study-dialog >> text=Имя исправлено по странице книги'); await fits(p, 'answer'); await shot(p, engine + '-14-answer');
+  await p.click('.study-dialog >> text=Вернуть прежний вариант'); await line('Открыт прежний вариант'); await p.waitForFunction(() => !document.querySelector('#roomReaderTable').textContent.includes('Исправленный перевод')); await table(p);
+  await p.click('#roomStudyLine button'); await p.click('.study-dialog >> text=Вернуть исправленный вариант'); await line('Исправлено строк: 1'); await has('Исправленный перевод');
+  assert.deepEqual(await kept(), [{ i: ROW, note: 'моя заметка', at: ROW }]);
+  // without a network it says so and the wish stays
+  await p.click('#roomStudyLine button'); await p.click('.study-dialog summary'); await p.fill('.study-dialog textarea', 'ещё'); await context.setOffline(true); await p.click('.study-dialog .study-go'); await p.waitForSelector('.study-dialog >> text=Нужен интернет'); assert.equal(await p.inputValue('.study-dialog textarea'), 'ещё'); await context.setOffline(false);
+  await context.close();
+}
+
 async function prepare(engine) {
   const c = await (await playwright[engines[0]].launch()).newContext(), who = await srv.owner(c), book = bookOf('study-' + engine);
   await srv.consent(c, who.csrf); await srv.fill(c, who.csrf, [book]); await c.request.post(srv.base + `/api/me/library/books/${book.sha}/order`, { headers: { 'X-LP-CSRF': who.csrf }, data: {} });
   await srv.originals(c, who.csrf, [{ ...book, file: 'study-' + engine }]);
   const ask = await srv.dot(c, who.csrf), ids = [];
   for (let o; (o = await srv.make(ask, { change: r => r.src[0] === 0 ? { ...r, kind: 'heading' } : r.src[0] === 3 ? { ...r, he_plain: r.he_plain + '!', he_niqqud: r.he_niqqud + '!', fixed: 'Восстановлен знак' } : r }));) ids.push(o.order_id);
-  assert.equal(ids.length, PARTS, 'parts ' + ids.length); made[engine] = { book, ids };
+  assert.equal(ids.length, PARTS, 'parts ' + ids.length); made[engine] = { book, ids, ask };
   await c.browser().close();
 }
 
@@ -131,7 +160,7 @@ async function main() {
   await Promise.all(engines.map(async engine => {
     const browser = await playwright[engine].launch({ headless: true });
     try {
-      await Promise.all(Object.entries({ room, studio, many }).filter(([n]) => !only || only.includes(n)).map(async ([name, step]) => { const at = Date.now();
+      await Promise.all(Object.entries({ room, studio, many, fix }).filter(([n]) => !only || only.includes(n)).map(async ([name, step]) => { const at = Date.now();
         try { await step(browser, engine); console.log('ok', engine, name, Date.now() - at + ' ms'); } catch (e) { for (const [i, c] of browser.contexts().entries()) for (const x of c.pages()) await shot(x, `fail-${engine}-${name}-${i}`).catch(() => {}); problems.push(`${engine} ${name}: ${e.message.slice(0, 500)} ${(e.stack || '').split('\n').find(x => x.includes('study-books-smoke')) || ''}`); } }));
     } finally { await Promise.race([browser.close(), new Promise(r => setTimeout(r, 8000))]); }   // WebKit on Windows sometimes never answers here
   }));

@@ -33,7 +33,7 @@ const HTTP = { LIBRARY_FULL: 507, CLOUD_CONSENT_REQUIRED: 409, BOOK_NOT_LISTED: 
   SCAN_EMPTY: 409, SCAN_STALE: 409, SCAN_NOT_FOUND: 404, SCAN_INVALID: 400, BOOK_FROM_FOLDER: 409, LIST_INVALID: 400, CONFIRM_REQUIRED: 400, BOOK_NOT_FOUND: 404,
   CONNECT_INVALID: 400, CONNECT_TAKEN: 409, CONNECT_EXPIRED: 410, DEVICE_DISCONNECTED: 401, DEVICE_NOT_FOUND: 404,
   NO_HEBREW: 422, BOOK_END: 409, QUEUE_FULL: 409, NO_CONNECTION: 409, ORDER_TAKEN: 409, ORDER_STATE: 409, LESSON_NOT_FOUND: 404,
-  SHELF_NOT_FOUND: 404, TAG_INVALID: 400, TAGS_FULL: 409, SHELF_INVALID: 400, SHELVES_FULL: 409, FIND_INVALID: 400, FINDS_FULL: 409, FIND_NOT_FOUND: 404, PLACE_INVALID: 400, MARKS_INVALID: 400, QUERY_INVALID: 400, SEARCH_BUSY: 503, SEARCH_FAILED: 503, SEARCH_SUPERSEDED: 409,
+  SHELF_NOT_FOUND: 404, TAG_INVALID: 400, TAGS_FULL: 409, SHELF_INVALID: 400, SHELVES_FULL: 409, FIND_INVALID: 400, FINDS_FULL: 409, FIND_NOT_FOUND: 404, PLACE_INVALID: 400, MARKS_INVALID: 400, LESSON_CHANGED: 409, QUERY_INVALID: 400, SEARCH_BUSY: 503, SEARCH_FAILED: 503, SEARCH_SUPERSEDED: 409,
   ORIGINAL_OFFSET: 409, ORIGINAL_DAMAGED: 422, BOX_OFFLINE: 503, RANGE_INVALID: 416, PAGE_UNREADABLE: 422, PAGES_UNREADABLE: 422, PAGE_LEFT: 499 };
 const TYPES = { pdf: 'application/pdf', epub: 'application/epub+zip', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' };
 const fail = code => Object.assign(new Error(code), { code });
@@ -216,14 +216,18 @@ function install(app, { store, db, artifacts, requireUser, requireCsrf, limiter 
   route('get', '/study', reader, async user => ({ owner: study.ownerTag(user), books: await reading.withMarks(user, await plan.books(user)) }));
   route('get', '/study/:sha', reader, async (user, req) => ({ course: (await reading.withMarks(user, [{ ...await plan.contents(user, req.params.sha), sha: req.params.sha }]))[0] }));
   route('get', '/study/parts/:orderId', reader, async (user, req, res) => {
-    const { tag, bundle } = await study.part(user, req.params.orderId), etag = '"' + tag + '"';
+    const { tag, bundle } = await study.part(user, req.params.orderId, /^[0-9a-f]{64}$/.test(req.query.from || '') ? req.query.from : null), etag = '"' + tag + '"';
     res.set({ ETag: etag, 'Cache-Control': 'private, no-cache' });
     if (req.get('if-none-match') === etag) return res.status(304).end();
     return bundle;
   });
   route('put', '/study/parts/:orderId/place', writer, async (user, req) => ({ place: await plan.place(user, req.params.orderId, req.body || {}) }));
   route('get', '/study/parts/:orderId/marks', reader, async (user, req) => study.state(user, req.params.orderId));
-  route('put', '/study/parts/:orderId/marks', writer, async (user, req) => ({ marks: await study.setMarks(user, req.params.orderId, req.body?.marks) }));
+  route('put', '/study/parts/:orderId/marks', writer, async (user, req) => ({ marks: await study.setMarks(user, req.params.orderId, req.body?.marks, req.body?.tag) }));
+  // «Исправить урок»: the same part in a new edition, and the earlier one back.
+  route('post', '/study/parts/:orderId/fix', forOwner(writer), (user, req) => plan.askFix(user, req.params.orderId, req.body || {}));
+  route('delete', '/study/parts/:orderId/fix', forOwner(writer), (user, req) => plan.dropFix(user, req.params.orderId));
+  route('post', '/study/parts/:orderId/fix/swap', forOwner(writer), (user, req) => plan.swapFix(user, req.params.orderId));
 
   // Words, tags and names travel in the body: addresses end up in access logs.
   route('post', '/books/list', reader, (user, req) => reading.list(user, req.body || {}));

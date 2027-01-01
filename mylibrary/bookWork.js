@@ -20,15 +20,27 @@ function createBookWork({ plan, repo, store, originals, now = () => new Date().t
     const o = await plan.nextFor(user);
     if (!o) return { order: null };
     const book = await (await store.open(user)).book(o.sha), file = originals && await originals.state(user, o.sha), url = `${base}/${o.order_id}`;
-    const { missing } = assemble(o.lines, await repo.parts(user, o.order_id)), whole = missing.length === 1 && missing[0][0] === 0 && missing[0][1] === o.lines.length - 1;
+    const a = assemble(o.lines, await repo.parts(user, o.order_id)), { missing } = a, whole = missing.length === 1 && missing[0][0] === 0 && missing[0][1] === o.lines.length - 1;
     const last = (await plan.previous(user, o))?.text.rows.slice(-BEFORE) || [], { percent, parts } = await plan.contents(user, o.sha);
     return { order: { order_id: o.order_id, title: o.title, author: book?.authorRu || book?.author || '', about: (book?.description || '').slice(0, 1000), chapter: o.chapter, forced: o.forced,
       ...(!file ? {} : file.format === 'pdf' && o.pages ? { pages: { ...o.pages, pdf: url + '/pages.pdf', images: Array.from({ length: o.pages.to - o.pages.from + 1 }, (_, i) => `${url}/pages/${o.pages.from + i}.jpg`) } }
         : file.format !== 'pdf' ? { file: url + '/file' } : {}),
       lines: o.lines.map((l, i) => ({ i, ...l })), terms: await plan.termsOf(user, o.sha), before: last.map(r => ({ he: r.hebrew_plain, ru: r.russian })),
-      lease_until: o.lease_until, ...(whole ? {} : { missing_ranges: missing }), book: { percent, parts_ready: parts.filter(p => p.status === 'ready').length } } };
+      lease_until: o.lease_until, ...(whole || (o.fix && !missing.length) ? {} : { missing_ranges: missing }), ...(o.fix ? { fix: { ...o.fix, rows: a.made.map(given), skipped: a.skipped.map(s => ({ reason: s.reason, lines: s.lines.length })) } } : {}), book: { percent, parts_ready: parts.filter(p => p.status === 'ready').length } } };
   }
 
+  // A row of the lesson in the form dot hands it in.
+  const given = ({ src, page, kind, table: t, gloss: g, fixed }) => ({ src, page, kind, he_plain: t.hebrew_plain, ...(t.hebrew_niqqud ? { he_niqqud: t.hebrew_niqqud, translit: t.translit, translit_ru: t.translit_ru } : {}), ru: t.russian,
+    ...(g ? { glosses: g.glosses.map(x => ({ gloss: x.gloss })), ...(g.mwe?.length ? { mwe: g.mwe } : {}) } : {}), ...(fixed ? { fixed } : {}) });
+  // How many rows of the lesson are not as they were.
+  function changes(was, is) {
+    const signs = text => { const words = new Map((text.word_gloss_ai_layer?.rows || []).map(g => [g.order_index, [g.glosses, g.mwe || []]]));
+      return text.rows.map((r, i) => JSON.stringify([r.hebrew_plain, r.hebrew_niqqud, r.translit, r.translit_ru, r.russian, r.translation_meta?.book, words.get(i) || null])); };
+    const left = signs(was);
+    let added = 0;
+    for (const s of signs(is)) { const i = left.indexOf(s); if (i < 0) added++; else left.splice(i, 1); }
+    return added || left.length;
+  }
   // What is still to do: a line without words is half done.
   const left = a => a.missing.reduce((n, [x, y]) => n + 2 * (y - x + 1), 0) + a.withoutContext.length;
   // What has been handed in stays: a repeated order goes on from there.
@@ -84,7 +96,10 @@ function createBookWork({ plan, repo, store, originals, now = () => new Date().t
         knowledge: { kind: 'knowledge', library: true, sha256: p.sha, anchor: source.anchor || anchorOf(source), ...(source.endAnchor && source.endAnchor !== source.anchor ? { endAnchor: source.endAnchor } : {}),
           ...(source.format === 'pdf' ? { physical: source.lines[0].page } : {}) } },
       rows, ...(a.gloss.length ? { word_gloss_ai_layer: { schema: 'word-gloss-ai-layer-v1', rows: a.gloss } } : {}) };
-    const { terms_kept } = await plan.complete(user, orderId, { payload: { text }, rows: rows.length, fixed: a.fixed, skipped: a.skipped, terms });
+    const old = await plan.lesson(user, orderId);
+    if (old) text.created_at = old.text.created_at;
+    const { terms_kept } = await plan.complete(user, orderId, { payload: { text }, rows: rows.length, fixed: a.fixed, skipped: a.skipped, terms, work: { source, parts: await repo.parts(user, orderId), src: a.src },
+      answer: words(review.note, 1000), changed: old ? changes(old.text, text) : 0 });
     await repo.event(orderId, user, 'ready', { rows: rows.length, fixed: a.fixed, skipped: a.skipped.reduce((n, s) => n + s.lines.length, 0) });
     return { ok: true, status: 'READY', rows: rows.length, ...(terms_kept.length ? { terms_kept } : {}) };
   }

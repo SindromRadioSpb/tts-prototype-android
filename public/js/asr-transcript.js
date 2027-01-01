@@ -22,12 +22,15 @@
     '{"language":"he|mixed|other","segments":[{"start":"M:SS","text":"..."}],"warnings":[]}',
   ].join("\n");
 
-  // R16: константы сметы — ЕДИНСТВЕННОЕ место цен ASR. Gemini Flash: аудио-вход ≈32 ток/сек
-  // ($1.00/1M ток), выход-транскрипт ≈4 ток/сек речи ($2.50/1M). Пересмотреть при смене модели.
+  // R16: ЕДИНСТВЕННОЕ место цен Gemini для смет в браузере (ASR, YouTube, таблица). Standard, доллары за 1M токенов,
+  // вход одинаков для текста, звука и видео, выход включает thinking. До 2026-12-31 было 0.75 / 3.75, с 2027-01-01
+  // вдвое больше. Пересмотреть при смене модели или цены; слой слов меряется отдельно (word-gloss-ai.js).
+  var GEMINI_PRICE = { model: "gemini-3.8-flash", inUsd: 1.5, outUsd: 7.5, checked: "2027-01-01" };
+  // Аудио-вход ≈32 ток/сек, выход-транскрипт ≈4 ток/сек речи.
   var ASR_TOKENS_PER_SEC = 32;
-  var USD_PER_MTOK_AUDIO_IN = 1.0;
+  var USD_PER_MTOK_AUDIO_IN = GEMINI_PRICE.inUsd;
   var OUT_TOKENS_PER_SEC = 4;
-  var USD_PER_MTOK_OUT = 2.5;
+  var USD_PER_MTOK_OUT = GEMINI_PRICE.outUsd;
   // Gemini video input at generationConfig.mediaResolution=MEDIA_RESOLUTION_LOW ≈66 tokens/frame
   // @1fps (default MEDIUM ≈258/frame ≈ ~9× audio — мы всегда шлём LOW для видео, кадры нам не
   // нужны, API не даёт отключить их совсем). Проверено live-smoke S4.2.
@@ -946,7 +949,7 @@
   // кусок таблицы 147–224 с (берём 140 с консервативно на 120 сегм); окно ASR 21–139 с (берём 45).
   var TABLE_OUT_TOKENS_PER_ROW = 220;
   var TABLE_IN_TOKENS_PER_SEG = 40;
-  var USD_PER_MTOK_TEXT_IN = 0.30;
+  var USD_PER_MTOK_TEXT_IN = GEMINI_PRICE.inUsd;
   var ASR_OUT_TOKENS_PER_SEC_TOTAL = 8; // candidates+thinking, замер 75-мин прогона
   var TABLE_SEC_PER_CHUNK = 140;
   var ASR_SEC_PER_WINDOW = 45;
@@ -1512,7 +1515,7 @@
   }
 
   var API = {
-    ASR_MODEL: ASR_MODEL, ASR_PROMPT: ASR_PROMPT,
+    ASR_MODEL: ASR_MODEL, GEMINI_PRICE: GEMINI_PRICE, ASR_PROMPT: ASR_PROMPT,
     secondsFromTimestamp: secondsFromTimestamp, parseAsrResponse: parseAsrResponse,
     validateSegments: validateSegments, singleLineText: singleLineText, buildRowTiming: buildRowTiming,
     buildPartialProvenTiming: buildPartialProvenTiming,

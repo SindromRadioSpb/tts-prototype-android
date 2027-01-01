@@ -26,13 +26,13 @@ async function world(t) {
   const root = path.resolve(__dirname, '../public'), asked = [];
   const server = http.createServer(async (req, res) => {
     res.setHeader('Cross-Origin-Opener-Policy', 'same-origin'); res.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');
-    const { pathname } = new URL(req.url, 'http://localhost');
+    const { pathname, search } = new URL(req.url, 'http://localhost');
     if (pathname === '/') { res.setHeader('Content-Type', 'text/html'); return res.end('<!DOCTYPE html>'); }
     if (pathname === '/api/auth/me') { res.setHeader('Content-Type', 'application/json'); return res.end('{"csrf":"csrf-owner"}'); }
     if (pathname.startsWith('/api/')) {
       asked.push(req.method + ' ' + pathname);
       const chunks = []; for await (const c of req) chunks.push(c);
-      const r = await fetch(h.base + pathname, { method: req.method, headers: { ...(w.user ? { 'x-test-user': w.user } : {}), 'x-lp-csrf': req.headers['x-lp-csrf'] || '', 'content-type': 'application/json' }, ...(chunks.length ? { body: Buffer.concat(chunks) } : {}) });
+      const r = await fetch(h.base + pathname + search, { method: req.method, headers: { ...(w.user ? { 'x-test-user': w.user } : {}), 'x-lp-csrf': req.headers['x-lp-csrf'] || '', 'content-type': 'application/json' }, ...(chunks.length ? { body: Buffer.concat(chunks) } : {}) });
       res.writeHead(r.status, { 'Content-Type': 'application/json' }); return res.end(Buffer.from(await r.arrayBuffer()));
     }
     const file = path.resolve(root, '.' + pathname);
@@ -165,4 +165,51 @@ test('★ и теги одни и те же в Зале и в библиотек
   const [b] = (await w.h.call('owner', 'GET', '/study')).body.books; assert.equal(b.opened, null);
   await w.h.call('owner', 'PUT', `/study/parts/${w.ids[1]}/place`, { row: 2, rows: 3, at: '2026-12-30T10:00:00.000Z' }); assert.equal((await w.h.call('owner', 'GET', '/study')).body.books[0].opened, '2026-12-30T10:00:00.000Z');
   w.user = null; await d.p.evaluate(() => StudyBooks.list()); assert.deepEqual(await seen(), []);
+});
+
+test('исправленный урок: копия обновляется на месте, заметка, закладка, место и карточка на своих строках, сделанное без сети доезжает', { skip, timeout: 60000 }, async t => {
+  const w = await world(t), id = w.ids[0], one = await w.device(), two = await w.device(), HE = ['שלום', 'עולם', 'תודה', 'רבה'];
+  // The part as if dot had made it from four lines of the book, then corrected: 0 and 1 joined, 2 split, 3 left out.
+  const { pack } = require('../mylibrary/lessonFixes'), { createHash } = require('node:crypto'), { rowGlossKey } = require('../publication/glossRowKey');
+  const edition = async (src, words) => {
+    const { tag, sha: _, ...payload } = await w.h.api.plan.lesson('owner', id);
+    payload.text.rows = words.map((he, i) => ({ ...payload.text.rows[0], order_index: i, hebrew_plain: he, hebrew_niqqud: he, russian: 'перевод ' + he }));
+    payload.text.word_gloss_ai_layer = { schema: 'word-gloss-ai-layer-v1', rows: payload.text.rows.map((r, i) => ({ order_index: i, key: rowGlossKey(r), model: 'dot', glosses: r.hebrew_plain.split(' ').map(x => ({ gloss: words.length + ':' + x })), mwe: [] })) };
+    const data = await pack(payload);
+    return { payload, work: { source: {}, parts: [], src }, data, tag: createHash('sha256').update(data).digest('hex') };
+  };
+  const a = await edition([[0], [1], [2], [3]], HE);
+  await w.h.run('UPDATE library_lessons SET payload=?,payload_sha256=?,work=? WHERE order_id=?', [a.data, a.tag, await pack(a.work), id]);
+  await w.h.run('UPDATE library_portions SET rows=4 WHERE order_id=?', [id]);
+  const open = d => d.p.evaluate(async id => { const p = await StudyBooks.fresh(id), rows = await db.getSentences(p.localId);
+    return { localId: p.localId, he: rows.map(r => r.he_plain), ids: rows.map(r => r.id), ...await marksOf(p.localId) }; }, id);
+  const first = await open(one), other = await open(two);
+  assert.deepEqual(first.he, HE);
+  await one.p.evaluate(async ({ localId, ids }) => {
+    await db.upsertNote(localId, ids[0], 'первая'); await db.upsertNote(localId, ids[1], 'вторая'); await db.addBookmark({ text_id: localId, sentence_id: ids[2], order_index: 2 });
+    await db.setProgress(localId, { last_row_idx: 2 }); await db.dbRun("INSERT INTO srs_cards(id,entity_type,entity_id,template_id,source_sentence_id) VALUES('c1','lemma','x','tpl_audio_to_he',?)", [ids[1]]);
+  }, first);
+  await one.p.waitForTimeout(2300);
+  // Typed in the Studio by the person, and a word translated by hand.
+  await one.p.evaluate(async ({ localId, ids }) => { await db.updateSentence(localId, ids[2], { ru: 'мой перевод', edit_meta_json: JSON.stringify({ edited: { ru: true } }) }); }, first);
+  const b = await edition([[0, 1], [2], [2]], ['שלום עולם', 'תודה', 'תודה רבה']);
+  await two.offline(true);
+  await two.p.evaluate(({ localId, ids }) => db.upsertNote(localId, ids[3], 'без сети'), other); await two.p.waitForTimeout(1800);
+  await w.h.run("INSERT INTO library_lesson_fixes(order_id,user_id,asked_at) VALUES(?,'owner','2026-01-01T00:00:00.000Z')", [id]);
+  await w.h.run("UPDATE assistant_orders SET status='TAKEN' WHERE order_id=?", [id]);
+  await w.h.api.plan.complete('owner', id, { payload: b.payload, work: b.work, rows: 3, fixed: 0, skipped: [], answer: 'исправил', changed: 3 });
+  await two.offline(false);
+  const d2 = await open(two), d1 = await open(one);
+  assert.equal(d1.localId, first.localId); assert.deepEqual(d1.he, ['שלום עולם', 'תודה', 'תודה רבה']);
+  assert.deepEqual([d1.ids[0], d1.ids[1]], [first.ids[0], first.ids[2]], 'строки те же'); assert.equal(d1.ids[2], first.ids[3], 'пропущенная строка отдала своё место следующей');
+  assert.deepEqual([d1.notes.sort(), d1.bookmarks, d1.at], [['без сети', 'первая\n\nвторая'], [1], 1]);
+  assert.equal((await one.p.evaluate(() => db.dbQuery("SELECT source_sentence_id s FROM srs_cards WHERE id='c1'")))[0].s, d1.ids[0], 'карточка стоит на объединённой строке');
+  const words = d => d.p.evaluate(async id => { const r = await db.dbQuery('SELECT * FROM sentences WHERE text_id=(SELECT id FROM texts WHERE text_key=?) ORDER BY order_index', ['studybook:' + id]), l = await WordGlossAI.portable(r); return [r.map(x => x.ru), l.rows.map(x => [x.order_index, ...x.glosses.map(g => g.gloss)])]; }, id);
+  const own = await words(one); assert.equal(own[0][1], 'мой перевод', 'своя правка строки цела');
+  assert.deepEqual((await words(two))[1], [[0, '3:שלום', '3:עולם'], [1, '3:תודה'], [2, '3:תודה', '3:רבה']], 'переводы слов новой редакции');
+  const again = await open(two);
+  assert.deepEqual([again.he, again.notes.sort(), again.bookmarks], [d1.he, ['без сети', 'первая\n\nвторая'], [1]]); assert.equal(d2.localId, other.localId);
+  await w.h.api.plan.swapFix('owner', id);
+  const back = await open(one); assert.deepEqual(back.he, HE); assert.equal(back.localId, first.localId);
+  const left = await one.p.evaluate(() => db.dbQuery("SELECT COUNT(*) n FROM texts")); assert.equal(left[0].n, 1, 'временная копия убрана');
 });
