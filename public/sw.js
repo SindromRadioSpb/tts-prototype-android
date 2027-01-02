@@ -28,7 +28,7 @@
 // Bumping CACHE_VERSION invalidates all caches. The version is derived
 // from the deploy: bump on every release that ships new shell assets.
 
-const CACHE_VERSION = "v3.11.1159";
+const CACHE_VERSION = "v3.11.1160";
 const PRECACHE = `linguistpro-precache-${CACHE_VERSION}`;
 const RUNTIME = `linguistpro-runtime-${CACHE_VERSION}`;
 const CONFIG_CACHE = `linguistpro-config-${CACHE_VERSION}`;
@@ -110,9 +110,9 @@ const PRECACHE_URLS = [
   "/js/dictionary-progress-core.js?v=774",
   "/js/xlsx-core.js?v=753",
   "/js/dictionary-workbook.js?v=763",
-  "/js/dictionary-ui.js?v=1063",
+  "/js/dictionary-ui.js?v=1160",
   "/css/mediatheque.css?v=1083",
-  "/js/mediatheque-ui.js?v=1139",
+  "/js/mediatheque-ui.js?v=1160",
   "/js/mediatheque-video-queue.js?v=1086",
   "/js/mentor-library.js?v=1086",
   "/js/mediatheque-lesson-revisions.js?v=1",
@@ -143,7 +143,7 @@ const PRECACHE_URLS = [
   "/js/subtitle-row-language.js?v=582",
   "/js/subtitle-timing-status.js?v=587",
   "/js/room-media-attach.js?v=796",
-  "/js/study-video-source-ui.js?v=1138",
+  "/js/study-video-source-ui.js?v=1160",
   "/js/youtube-asr.js?v=1159",
   "/js/table-source-recovery.js?v=551",
   "/js/learning-material-task.js?v=1048",
@@ -192,7 +192,7 @@ const PRECACHE_URLS = [
   "/db/fresh-media-hall-session.mjs?v=1",
   "/db/fresh-media-snapshot.mjs?v=1",
   "/db/fresh-media-receipt.mjs?v=1",
-  "/js/library-ui.js?v=1156",
+  "/js/library-ui.js?v=1160",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-reader.js?v=912",
@@ -484,9 +484,9 @@ const PRECACHE_URLS = [
   // i18n
   "/i18n/index.js",
   "/i18n/index.js?v=999",
-  "/i18n/locales/ru.js?v=1159",
-  "/i18n/locales/en.js?v=1159",
-  "/i18n/locales/he.js?v=1159",
+  "/i18n/locales/ru.js?v=1160",
+  "/i18n/locales/en.js?v=1160",
+  "/i18n/locales/he.js?v=1160",
   // Local DB layer (OPFS + wa-sqlite WASM glue)
   "/db/wa-sqlite.mjs",
   "/db/wa-sqlite.wasm",
@@ -528,7 +528,7 @@ const PRECACHE_URLS = [
   "/grammar/grammar.css?v=1138",
   "/chatgpt/materials.js?v=1094",
   "/chatgpt/studio-picker.js?v=1094",
-  "/db/local-db.js?v=1156",
+  "/db/local-db.js?v=1160",
   "/js/nakdan-derived-core.js",
   "/db/migrations.js?v=1086",
   "/db/tag.js",

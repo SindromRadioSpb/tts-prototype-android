@@ -5,14 +5,14 @@ import { lang } from './strings.mjs';
 const SCRIPTS = ['/i18n/index.js', '/js/notes-autogen.js', '/js/inflection-render.js?v=763', '/js/lemma-canon.js', '/js/fsrs-core.js', '/js/key-alias-core.js?v=804', '/js/inflection-dict.js',
   '/js/pealim-function-links.js?v=802', '/js/function-usage.js', '/js/pealim-identity-overrides.js', '/js/proclitic-segment.js', '/js/ru-forms.js?v=739', '/js/dicta-lexicon.js?v=769', '/js/dicta-enrich.js?v=1156',
   '/js/learning-field-provenance.js?v=802', '/js/learning-targets.js?v=804', '/js/reader-morph.js?v=1153', '/js/word-gloss.js?v=908', '/js/reader-dicta.js', '/js/word-gloss-ai.js?v=1159', '/js/lexical-resolution-core.js', '/js/morph-host.js?v=807'];
-const LOCALE = { ru: '/i18n/locales/ru.js?v=1159', en: '/i18n/locales/en.js?v=1159', he: '/i18n/locales/he.js?v=1159' };
+const LOCALE = { ru: '/i18n/locales/ru.js?v=1160', en: '/i18n/locales/en.js?v=1160', he: '/i18n/locales/he.js?v=1160' };
 const add = src => new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.async = false; s.onload = ok; s.onerror = no; document.head.append(s); });
 let loading = null, base = null, host = null, handle = null, mounted = null;
 
 async function load() {
   // `async = false` keeps the order, the files themselves arrive together
   await Promise.all([add(LOCALE[lang]), ...SCRIPTS.map(add)]);
-  base = await import('/db/local-db.js?v=1156');
+  base = await import('/db/local-db.js?v=1160');
   await base.initLocalDB?.();
   const toast = text => document.dispatchEvent(new CustomEvent('lib-toast', { detail: text }));
   const day = () => { const d = new Date(); return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-'); };

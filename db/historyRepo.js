@@ -3,6 +3,7 @@
 const crypto = require("crypto");
 
 const { getDb, _exec } = require("./sqlite");
+const { withTxnLock } = require("./txnLock");
 
 // init-once guard (и защита от параллельных вызовов)
 let _schemaReady = false;
@@ -218,6 +219,7 @@ async function recordRowTtsEvent({ id, eventType, textId, sentenceId, assetKey }
   const createdAt = nowIso();
 
   // Важно: транзакция, чтобы recent_texts и recent_rows не расходились.
+  return withTxnLock(async () => {   // the shared connection: one transaction at a time (O-212)
   await dbRun(db, "BEGIN IMMEDIATE;");
   try {
     await insertHistoryEvent({
@@ -252,6 +254,7 @@ async function recordRowTtsEvent({ id, eventType, textId, sentenceId, assetKey }
   }
 
   return { ok: true, id: eid, createdAt };
+  });
 }
 
 /**

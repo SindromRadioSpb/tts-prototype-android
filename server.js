@@ -1492,9 +1492,9 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/dictionary-progress-core.js?v=774",
   "/js/xlsx-core.js?v=753",
   "/js/dictionary-workbook.js?v=763",
-  "/js/dictionary-ui.js?v=1063",
+  "/js/dictionary-ui.js?v=1160",
   "/css/mediatheque.css?v=1083",
-  "/js/mediatheque-ui.js?v=1139",
+  "/js/mediatheque-ui.js?v=1160",
   "/js/mediatheque-video-queue.js?v=1086",
   "/js/mentor-library.js?v=1086",
   "/js/mediatheque-lesson-revisions.js?v=1",
@@ -1538,7 +1538,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/subtitle-row-language.js?v=582",
   "/js/subtitle-timing-status.js?v=587",
   "/js/room-media-attach.js?v=796",
-  "/js/study-video-source-ui.js?v=1138",
+  "/js/study-video-source-ui.js?v=1160",
   "/js/youtube-asr.js?v=1159",
   "/js/asr-m4a-slice.js?v=1042",
   "/js/transcribe-client.js?v=1042",
@@ -1613,7 +1613,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/db/fresh-media-hall-session.mjs?v=1",
   "/db/fresh-media-snapshot.mjs?v=1",
   "/db/fresh-media-receipt.mjs?v=1",
-  "/js/library-ui.js?v=1156",
+  "/js/library-ui.js?v=1160",
   // News section (3.11.885)
   "/js/news-outlets.js?v=918",
   "/js/news-prefs.js?v=920",
@@ -1697,7 +1697,7 @@ const SHELL_INTEGRITY_PATHS = [
   "/grammar/grammar.css?v=1138",
   "/chatgpt/materials.js?v=1094",
   "/chatgpt/studio-picker.js?v=1094",
-  "/db/local-db.js?v=1156",
+  "/db/local-db.js?v=1160",
   "/db/migrations.js?v=1086",
   "/db/db-worker.js",
   "/db/vfs-order.js",
@@ -1738,9 +1738,9 @@ const SHELL_INTEGRITY_PATHS = [
   "/js/table-niqqud-normalizer.js?v=735",
   "/js/product-telemetry.js?v=669",
   "/i18n/index.js?v=999",
-  "/i18n/locales/ru.js?v=1159",
-  "/i18n/locales/en.js?v=1159",
-  "/i18n/locales/he.js?v=1159",
+  "/i18n/locales/ru.js?v=1160",
+  "/i18n/locales/en.js?v=1160",
+  "/i18n/locales/he.js?v=1160",
 ];
 let shellIntegrityCache = null;
 function shellIntegrity() {
@@ -5107,7 +5107,7 @@ require('./mediaqueue/lessonRevisionRoutes').mountLessonRevisionRoutes(app, {
 // «Разложить» (spec 2026-11-28): hourly, «Видео дня» keeps 5 days; unplaced materials move to «Нераспределённые».
 const sweepMediaDaily = () => mediaOwnerActor().then(owner => getPublicationRepo().sweepMediathequeDaily(owner))
   .then(r => { if (r.expired.length) console.log("[media-daily] swept", { expired: r.expired.length, unsorted: r.unsorted.length }); })
-  .catch(e => console.error("[media-daily] sweep failed:", e && (e.code || e.message)));
+  .catch(e => console.error("[media-daily] sweep failed:", e && (e.message || e.code)));
 const _mediaDailyTick = setInterval(sweepMediaDaily, 60 * 60 * 1000);
 if (_mediaDailyTick.unref) _mediaDailyTick.unref();
 const _mediaDailyBoot = setTimeout(sweepMediaDaily, 4 * 60 * 1000);

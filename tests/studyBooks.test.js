@@ -213,3 +213,22 @@ test('исправленный урок: копия обновляется на 
   const back = await open(one); assert.deepEqual(back.he, HE); assert.equal(back.localId, first.localId);
   const left = await one.p.evaluate(() => db.dbQuery("SELECT COUNT(*) n FROM texts")); assert.equal(left[0].n, 1, 'временная копия убрана');
 });
+
+test('в части учебной книги строки не добавляются, не удаляются, не меняются местами и не заменяются; текст строки правится', { skip, timeout: 60000 }, async t => {
+  const w = await world(t), d = await w.device();
+  const got = await d.p.evaluate(async id => {
+    const { localId } = await StudyBooks.ensurePart(id), before = await db.getSentences(localId), ids = before.map(r => r.id);
+    const code = f => f().then(() => 'done', e => e.code || e.message);
+    const text = await db.getTextById(localId);
+    const out = { add: await code(() => db.addSentence(localId, { id: crypto.randomUUID() })), del: await code(() => db.deleteSentence(localId, ids[0])),
+      move: await code(() => db.reorderSentences(localId, [...ids].reverse())),
+      all: await code(() => db.replaceStudioText(localId, { expectedUpdatedAt: text.updated_at, fields: {}, rows: [{ id: crypto.randomUUID() }] })) };
+    await db.updateSentence(localId, ids[1], { ru: 'моя строка' });
+    const after = await db.getSentences(localId);
+    // An ordinary text is not touched by the rule.
+    await db.createText({ id: 'own', text_key: 'own', title: 'x' }); await db.addSentence('own', { id: 's1' }); await db.addSentence('own', { id: 's2' });
+    await db.reorderSentences('own', ['s2', 's1']); await db.deleteSentence('own', 's1');
+    return { out, same: JSON.stringify(after.map(r => r.id)) === JSON.stringify(ids), ru: after[1].ru, own: (await db.getSentences('own')).map(r => r.id) };
+  }, w.ids[0]);
+  assert.deepEqual(got, { out: { add: 'STUDY_ROWS_FIXED', del: 'STUDY_ROWS_FIXED', move: 'STUDY_ROWS_FIXED', all: 'STUDY_ROWS_FIXED' }, same: true, ru: 'моя строка', own: ['s2'] });
+});

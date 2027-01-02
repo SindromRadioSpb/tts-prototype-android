@@ -30,7 +30,7 @@
          cold start before the browser discovers the <script type="module">
          tags below. (Direction 7 Phase D.) -->
     <link rel="modulepreload" href="/db/sqlite-api.js?v=1063">
-    <link rel="modulepreload" href="/db/local-db.js?v=1156">
+    <link rel="modulepreload" href="/db/local-db.js?v=1160">
     <link rel="modulepreload" href="/i18n/index.js">
 
     <!-- PWA: manifest + theme color (light/dark via media). Apple iOS
@@ -3585,6 +3585,10 @@ body:not(.theme-light) .row-note-btn .row-note-btn-count { color: var(--theme-bg
   white-space: nowrap;
 }
 .tbl-edit-add-btn:hover { background: #b3e5fc; }
+/* A part of a study book: the text of a row is edited, the rows stay (O-219). */
+body.edit-rows-fixed :is(#tableEditAddBtn, .row-edit-btn.btn-up, .row-edit-btn.btn-down, .row-edit-btn.btn-del, #proTable .tbl-reorder-mobile-ctrls) { display: none !important; }
+body.edit-rows-fixed #proTable.tbl-edit-mode tbody tr[data-draggable="1"] { cursor: auto; }
+.tbl-edit-rows-note { font-size: .78rem; color: inherit; opacity: .85; flex: 1 1 14rem; }
 
 /* Edit mode table state */
 #proTable.tbl-edit-mode tbody td[data-col="he"],
@@ -11167,7 +11171,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <!-- JSZip is loaded lazily via v3LoadJSZip() on first ZIP export/import.
      See v3LoadJSZip in the main script block below (Phase B). -->
 <script type="module">
-  import * as _ldb from '/db/local-db.js?v=1156';
+  import * as _ldb from '/db/local-db.js?v=1160';
   window.__localDB = _ldb;
   window.__localDBInitError = null;
   // Room↔Studio cross-nav (owner iPhone repro 2026-07-05): a bare `location.href` hard-navigation
@@ -12421,6 +12425,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
                           <span id="tableEditStatus" class="tbl-edit-status"></span>
                           <button id="tableEditAddBtn" class="tbl-edit-add-btn" type="button" title="Добавить пустую строку в конец" data-i18n="classic.editAddRow">+ Строка</button>
                           <button id="tableEditResetAllBtn" class="tbl-edit-reset-all-btn" type="button" title="Сбросить все ручные правки к оригинальным значениям" data-i18n="classic.editResetAll">↺ Сбросить всё</button>
+                          <span id="tableEditRowsNote" class="tbl-edit-rows-note" data-i18n="studyBooks.rowsFixed" hidden>Строки книги остаются на своих местах. Лишнюю или пропавшую строку поправит «Исправить урок».</span>
                         </div>
                         <!-- W2-S4 Task 10: media bar — «Оригинал» playback for imported audio with row-timing.
                              Placed above #tableContainer (outside the collapsible table-settings <details>)
@@ -13906,8 +13911,8 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 </div>
 
 <!-- i18n: locales + core module (must load before main script) -->
-<script src="/i18n/locales/ru.js?v=1159"></script>
-<script id="lpOptionalLocales" data-en="/i18n/locales/en.js?v=1159" data-he="/i18n/locales/he.js?v=1159">
+<script src="/i18n/locales/ru.js?v=1160"></script>
+<script id="lpOptionalLocales" data-en="/i18n/locales/en.js?v=1160" data-he="/i18n/locales/he.js?v=1160">
   // Existing callers translate synchronously during boot. Insert the saved language
   // at this parser position so it is ready before those callers execute.
   try {
@@ -14070,7 +14075,7 @@ body.room-mode .room-prov-attr { font-size: 11px; color: var(--theme-text-second
 <script src="/js/subtitle-row-language.js?v=582"></script>
 <script src="/js/subtitle-timing-status.js?v=587"></script>
 <script src="/js/room-media-attach.js?v=796"></script>
-<script src="/js/study-video-source-ui.js?v=1138"></script>
+<script src="/js/study-video-source-ui.js?v=1160"></script>
 <script src="/js/youtube-asr.js?v=1159"></script>
 <script src="/js/table-source-recovery.js?v=551"></script>
 <script src="/js/learning-material-task.js?v=1048"></script>
@@ -14229,7 +14234,7 @@ async function v3EnsureApkgExport() {
     // tests/i18n.smoke.js (Suite 10) валит сборку при расхождении.
     // Потребители: stale-tab guard транскрипции (studio-import.js), штамп
     // провенанса asr.codeVersion, source_client_version синка (cloud-sync.js).
-    window.APP_VERSION = "3.11.1159";
+    window.APP_VERSION = "3.11.1160";
 
     // ── LOCAL MODE (OPFS storage on device) ───────────────────────────────────
     // D5 kill switch: if a previous /api/client-config response stashed
@@ -24252,6 +24257,7 @@ updatePlaylistButtonUI();
 -------------------------------------------------------- */
 
 var v3ActiveTextId = null;
+var v3StudyPartId = "";   // the open part of a study book: its rows are not added, removed or moved (O-219)
 let v3ActiveLibraryTextMeta = null;
 
 // seq counter for "newer wins" logic on the client
@@ -28605,6 +28611,7 @@ const resume = !!(opts && (opts.resume || resumeSentenceId));
   }
   v3SetLearningNiqqud(material);
   const { text, sentences } = material;
+  v3StudyPartId = /^studybook:/.test(String(text?.text_key || "")) ? String(textId) : "";
   let immutableMaterial = false;
   // Notes are optional; start after the critical reads have been queued.
   const notesPromise = (ldb ? ldb.listNotes(textId).then(notes => ({ ok: true, notes }))
@@ -29354,6 +29361,7 @@ async function v3LibraryUpdateCurrentCore(textId, meta) {
       showToast(t("toast.textForUpdateNotFound"), "error");
       return null;
     }
+    if (e?.code === 'STUDY_ROWS_FIXED') { showToast(t('studyBooks.rowsFixedSave'), 'warning'); return null; }
     if (e?.code === 'DB_TEXT_CHANGED') {
       showToast(t('saveMeta.concurrentChange'), 'warning');
       return null;
@@ -40727,7 +40735,18 @@ function classicOrientationHint(target) {
     hint._hintTimer = setTimeout(function() { hint.classList.add("hidden"); }, 3000);
 }
 
+// A part of a study book keeps its rows: notes, bookmarks and the place go by the number of the row (O-219).
+// Only the text of a row is edited here; the buttons that add, remove or move a row are hidden by the body class.
+function tableRowsFixed() {
+    const row = Array.isArray(currentTableData) && currentTableData.find(function(r) { return r && r._v3_textId; });
+    return !!row && !!v3StudyPartId && String(row._v3_textId) === v3StudyPartId;
+}
+function tableRowsFixedSay() { showToast(t("studyBooks.rowsFixed"), "info"); }
+
 function tableEditUpdateStatus() {
+    const fixed = tableEditActive && tableRowsFixed(), note = document.getElementById("tableEditRowsNote");
+    document.body.classList.toggle("edit-rows-fixed", fixed);
+    if (note) note.hidden = !fixed;
     const el = document.getElementById("tableEditStatus");
     const resetBtn = document.getElementById("tableEditResetAllBtn");
     if (!el) return;
@@ -41141,6 +41160,7 @@ function tableEditResetRow(rowIdx) {
 }
 
 async function tableEditDeleteRow(rowIdx) {
+    if (tableRowsFixed()) return tableRowsFixedSay();
     const row = currentTableData && currentTableData[rowIdx];
     if (!row || !row._v3_sentenceId || !row._v3_textId) return;
     // Direction 6: native confirm → v3ConfirmModal (premium UX, locale-aware).
@@ -41170,6 +41190,7 @@ async function tableEditDeleteRow(rowIdx) {
 }
 
 function tableEditMoveRow(rowIdx, direction) {
+    if (tableRowsFixed()) return tableRowsFixedSay();
     const rows = currentTableData;
     if (!rows) return;
     const targetIdx = rowIdx + direction;
@@ -41208,6 +41229,7 @@ function tableEditMoveRow(rowIdx, direction) {
 }
 
 function tableEditAddRow() {
+    if (tableRowsFixed()) return tableRowsFixedSay();
     const rows = currentTableData;
     if (!rows || !rows.length) return;
     const firstLibRow = rows.find(function(r) { return r && r._v3_textId; });
@@ -41374,7 +41396,7 @@ function tableEditDndEnable() {
     tbl._dndAttached = true;
 
     tbl.addEventListener("mousedown", function(e) {
-        if (!tableEditActive) return;
+        if (!tableEditActive || tableRowsFixed()) return;
         const tr = e.target.closest("tr[data-draggable='1']");
         if (!tr) return;
         // Don't activate drag if clicking inside a textarea or button
@@ -41517,6 +41539,7 @@ function tableEditAttachMobileReorder() {
 }
 
 function tableEditMoveRowByOne(fromIdx, dir) {
+    if (tableRowsFixed()) return tableRowsFixedSay();
     if (!Array.isArray(currentTableData) || currentTableData.length < 2) return;
     const toIdx = fromIdx + dir;
     if (toIdx < 0 || toIdx >= currentTableData.length) return;  // edge
